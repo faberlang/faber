@@ -1,0 +1,910 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/cfg.fab} lowers LIR multi-block control flow to
+LLVM 18+ basic blocks and \texttt{phi} nodes. It follows
+\texttt{docs/design/llvm-lir-contract.md} §4--§5: all six terminators,
+the entry-block \texttt{alloca} invariant, duplicate-edge splitting,
+unreachable-parameter \texttt{poison} binding, and trap discriminants.
+
+\subsection*{Phi predecessors}
+Each LIR block records an \texttt{exit\_label}. Instruction lowerings that
+split a block (guarded division and float-to-int, owned by later Phase 1
+slices) update that label so successor \texttt{phi} nodes name the real
+LLVM predecessor. Duplicate outgoing edges with identical arguments keep
+LLVM edge multiplicity; distinct argument tuples insert
+\texttt{\_\_edge\_bbP\_slot\_to\_bbT} trampolines.
+
++++ faber
+# Multi-block CFG, phi, and terminator lowering for textual LLVM 18+.
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "./symbols"
+
+@ public
+class CfgError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+class CfgEdge {
+    let signed slot
+    let signed target
+    let list<signed> args
+}
+
+class Trampoline {
+    let string label
+    let signed target
+}
+
+class Incoming {
+    let string pred
+    let list<string> vals
+}
+
+class BlockBody {
+    let signed id
+    mut list<string> lines
+}
+
+@ public
+class EmittedFunction {
+    let string text
+    let signed next_meta
+}
+
+class LowerCtx {
+    mut map<signed, string> val_repr = empty
+    mut map<signed, types.Ty> val_ty = empty
+    mut map<signed, string> exit_label = empty
+    mut map<string, string> edge_dest = empty
+    mut list<Trampoline> trampolines = empty
+    mut list<string> metadata = empty
+    mut signed next_meta = 0
+    mut bool needs_trap = false
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → CfgError {
+    return CfgError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn llvm_ty(types.Ty ty) → string {
+    match ty {
+        case types.Ty.I8 then return "i8"
+        case types.Ty.I16 then return "i16"
+        case types.Ty.I32 then return "i32"
+        case types.Ty.I64 then return "i64"
+        case types.Ty.I128 then return "i128"
+        case types.Ty.F32 then return "float"
+        case types.Ty.F64 then return "double"
+        case types.Ty.Ptr then return "ptr"
+        case types.Ty.V128 let lane {
+            match lane {
+                case types.LaneTy.I8 then return "<16 x i8>"
+                case types.LaneTy.I16 then return "<8 x i16>"
+                case types.LaneTy.I32 then return "<4 x i32>"
+                case types.LaneTy.I64 then return "<2 x i64>"
+                case types.LaneTy.F32 then return "<4 x float>"
+                case types.LaneTy.F64 then return "<2 x double>"
+            }
+        }
+    }
+}
+
+@ public
+fn llvm_cc(types.CallConv cc) → string {
+    match cc {
+        case FaberFast then return "fastcc"
+        case PlatformC then return "ccc"
+    }
+}
+
+@ public
+fn trap_kind_code(types.TrapKind kind) → signed {
+    match kind {
+        case ProgramLogic then return 0
+        case ConversionFailed then return 1
+        case StoreOverflow then return 3
+        case DivisionByZero then return 4
+        case IndexOutOfBounds then return 5
+        case UnhandledError then return 6
+    }
+}
+
+@ public
+fn block_label(signed id) → string {
+    return "%bb§"(id)
+}
+
+@ public
+fn default_exit_label(signed id) → string {
+    return block_label(id)
+}
+
+fn bind_val(mut LowerCtx ctx, signed id, string repr, types.Ty ty) → void {
+    ctx.val_repr[id] ← repr
+    ctx.val_ty[id] ← ty
+}
+
+fn lookup_repr(LowerCtx ctx, signed id) → string ⇥ CfgError {
+    let string ∪ none found ← ctx.val_repr.get(id)
+
+    if found ≢ null then return found
+
+    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing lowered SSA value v§"(id), protocol.EXIT_DATA_ERROR)
+}
+
+fn lookup_ty(LowerCtx ctx, signed id) → types.Ty ⇥ CfgError {
+    let types.Ty ∪ none found ← ctx.val_ty.get(id)
+
+    if found ≢ null then return found
+
+    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing type for SSA value v§"(id), protocol.EXIT_DATA_ERROR)
+}
+
+fn find_block(program.Function func, signed id) → ir.Block ⇥ CfgError {
+    let ir.Block ∪ none found ← program.find_block(func, id)
+
+    if found ≢ null then return found
+
+    throw make_error("validation", "llvm_validation_failed", "unknown-block", "missing block bb§"(id), protocol.EXIT_DATA_ERROR)
+}
+
+fn args_equal(list<signed> a, list<signed> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for range 0 ‥ a.length() let i {
+        if a[i] ≢ b[i] then return false
+    }
+
+    return true
+}
+
+fn edge_key(signed pred, signed slot) → string {
+    return "§:§"(pred, slot)
+}
+
+fn trampoline_label(signed pred, signed slot, signed target) → string {
+    return "%__edge_bb§_§_to_bb§"(pred, slot, target)
+}
+
+fn enumerate_edges(ir.Term term) → list<CfgEdge> {
+    mut list<CfgEdge> edges ← empty
+
+    match term {
+        case Jump let target, args then edges.append(CfgEdge { slot ← 0, target ← target, args ← args })
+        case Branch let ?, then_bb, then_args, else_bb, else_args {
+            edges.append(CfgEdge { slot ← 0, target ← then_bb, args ← then_args })
+            edges.append(CfgEdge { slot ← 1, target ← else_bb, args ← else_args })
+        }
+        case Switch let ?, cases, default_bb, default_args {
+            for range 0 ‥ cases.length() let i {
+                edges.append(CfgEdge { slot ← i, target ← cases[i].target, args ← cases[i].args })
+            }
+
+            edges.append(CfgEdge { slot ← cases.length(), target ← default_bb, args ← default_args })
+        }
+        case _ {}
+    }
+
+    return edges
+}
+
+fn term_targets_block(ir.Term term, signed bid) → bool {
+    for from enumerate_edges(term) let e {
+        if e.target ≡ bid then return true
+    }
+
+    return false
+}
+
+fn entry_has_predecessor(program.Function func) → bool {
+    if func.blocks.is_empty() then return false
+
+    let signed entry_id ← func.blocks[0].id
+
+    for from func.blocks let bb {
+        if term_targets_block(bb.term, entry_id) then return true
+    }
+
+    return false
+}
+
+fn dest_label(LowerCtx ctx, signed pred, signed slot, signed target) → string {
+    let string ∪ none rewritten ← ctx.edge_dest.get(edge_key(pred, slot))
+
+    if rewritten ≢ null then return rewritten
+
+    return block_label(target)
+}
+
+fn exit_of(LowerCtx ctx, signed bid) → string {
+    let string ∪ none found ← ctx.exit_label.get(bid)
+
+    if found ≢ null then return found
+
+    return default_exit_label(bid)
+}
+
+fn note_exit_label(mut LowerCtx ctx, signed bid, string label) → void {
+    ctx.exit_label[bid] ← label
+}
+
+fn edges_to_target(list<CfgEdge> edges, signed target) → list<CfgEdge> {
+    mut list<CfgEdge> group ← empty
+
+    for from edges let e {
+        if e.target ≡ target {
+            group.append(e)
+        }
+    }
+
+    return group
+}
+
+fn group_args_identical(list<CfgEdge> group) → bool {
+    for range 1 ‥ group.length() let k {
+        if ¬ args_equal(group[k].args, group[0].args) then return false
+    }
+
+    return true
+}
+
+fn split_distinct_group(mut LowerCtx ctx, signed pred, list<CfgEdge> group) → void {
+    for range 1 ‥ group.length() let k {
+        if args_equal(group[k].args, group[0].args) then continue
+
+        let string tramp ← trampoline_label(pred, group[k].slot, group[k].target)
+        ctx.edge_dest[edge_key(pred, group[k].slot)] ← tramp
+        ctx.trampolines.append(Trampoline { label ← tramp, target ← group[k].target })
+    }
+}
+
+fn plan_block_edges(mut LowerCtx ctx, program.Function func, ir.Block bb) → void ⇥ CfgError {
+    let list<CfgEdge> edges ← enumerate_edges(bb.term)
+    mut set<signed> seen_targets ← empty
+
+    for from edges let e {
+        if seen_targets.has(e.target) then continue
+
+        seen_targets.add(e.target)
+        let list<CfgEdge> group ← edges_to_target(edges, e.target)
+
+        if group.length() ≺ 2 then continue
+
+        let ir.Block target ← find_block(func, e.target)
+
+        if target.params.length() ≡ 0 then continue
+
+        if group_args_identical(group) then continue
+
+        split_distinct_group(mut ctx, bb.id, group)
+    }
+}
+
+fn plan_duplicate_edges(mut LowerCtx ctx, program.Function func) → void ⇥ CfgError {
+    for from func.blocks let bb {
+        plan_block_edges(mut ctx, func, bb)
+    }
+}
+
+fn check_switch_cases(ir.Term term) → void ⇥ CfgError {
+    match term {
+        case Switch let ?, cases, ?, ? {
+            mut set<signed> seen ← empty
+
+            for from cases let c {
+                if seen.has(c.value) then throw make_error("lowering", "llvm_duplicate_switch_case", "switch", "duplicate SwitchCase.value §"(c.value), protocol.EXIT_DATA_ERROR)
+
+                seen.add(c.value)
+            }
+        }
+        case _ {}
+    }
+}
+
+fn hint_of(program.Function func, signed bid) → ir.BlockHint ⇥ CfgError {
+    let ir.Block bb ← find_block(func, bid)
+    return bb.hint
+}
+
+fn mixed_hints(ir.BlockHint a, ir.BlockHint b) → bool {
+    return a ≢ b
+}
+
+fn attach_prof(mut LowerCtx ctx, signed then_w, signed else_w) → string {
+    let signed id ← ctx.next_meta
+    ctx.next_meta ← id + 1
+    ctx.metadata.append(«!§ = !{!"branch_weights", i32 §, i32 §}»(id, then_w, else_w))
+    return ", !prof !§"(id)
+}
+
+fn branch_prof(mut LowerCtx ctx, program.Function func, signed then_bb, signed else_bb) → string ⇥ CfgError {
+    let ir.BlockHint th ← hint_of(func, then_bb)
+    let ir.BlockHint eh ← hint_of(func, else_bb)
+
+    if ¬ mixed_hints(th, eh) then return ""
+
+    let signed tw ← when th ≡ ir.BlockHint.Cold then 1 else 2000
+    let signed ew ← when eh ≡ ir.BlockHint.Cold then 1 else 2000
+    return attach_prof(mut ctx, tw, ew)
+}
+
+fn switch_prof(mut LowerCtx ctx, program.Function func, list<ir.SwitchCase> cases, signed default_bb) → string ⇥ CfgError {
+    mut bool any_cold ← hint_of(func, default_bb) ≡ ir.BlockHint.Cold
+    mut bool any_normal ← hint_of(func, default_bb) ≡ ir.BlockHint.Normal
+
+    for from cases let c {
+        let ir.BlockHint h ← hint_of(func, c.target)
+
+        if h ≡ ir.BlockHint.Cold {
+            any_cold ← true
+        }
+        else {
+            any_normal ← true
+        }
+    }
+
+    if ¬ any_cold or ¬ any_normal {
+        return ""
+    }
+
+    let signed id ← ctx.next_meta
+    ctx.next_meta ← id + 1
+    mut list<string> weights ← empty
+    let signed dw ← when hint_of(func, default_bb) ≡ ir.BlockHint.Cold then 1 else 2000
+    weights.append("i32 §"(dw))
+
+    for from cases let c {
+        let signed w ← when hint_of(func, c.target) ≡ ir.BlockHint.Cold then 1 else 2000
+        weights.append("i32 §"(w))
+    }
+
+    ctx.metadata.append(«!§ = !{!"branch_weights", §}»(id, weights.join(", ")))
+    return ", !prof !§"(id)
+}
+
+fn emit_const_repr(ir.Constant c) → string ⇥ CfgError {
+    match c {
+        case ir.Constant.I8 let v then return "§"(v)
+        case ir.Constant.I16 let v then return "§"(v)
+        case ir.Constant.I32 let v then return "§"(v)
+        case ir.Constant.I64 let v then return "§"(v)
+        case ir.Constant.NullPtr then return "null"
+        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "constant variant is not yet implemented in Phase 1a CFG lowering", protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+fn emit_mem_ptr(LowerCtx ctx, mut list<string> lines, signed bb_id, signed inst_idx, signed addr_val, signed offset) → string ⇥ CfgError {
+    let string base ← lookup_repr(ctx, addr_val)
+
+    if offset ≡ 0 then return base
+
+    let string ptr_name ← "%__gep_bb§_§"(bb_id, inst_idx)
+    lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, base, offset))
+    return ptr_name
+}
+
+fn emit_inst(mut LowerCtx ctx, mut list<string> lines, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+    match inst.op {
+        case Const let value {
+            let ir.ValBinding res ← inst.results[0]
+            let string repr ← emit_const_repr(value)
+            bind_val(mut ctx, res.val, repr, res.ty)
+        }
+        case StackAddr let slot {
+            let ir.ValBinding res ← inst.results[0]
+            bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
+        }
+        case IntBin let op, lhs, rhs {
+            match op {
+                case ir.IntBinOp.Add {
+                    let ir.ValBinding res ← inst.results[0]
+                    let string l ← lookup_repr(ctx, lhs)
+                    let string r ← lookup_repr(ctx, rhs)
+                    let string name ← "%v§"(res.val)
+                    lines.append("  § = add § §, §"(name, llvm_ty(res.ty), l, r))
+                    bind_val(mut ctx, res.val, name, res.ty)
+                }
+                case _ then throw make_error("not_yet", "llvm_unsupported_op", "int." + ir.int_bin_name(op), "integer op `§` is not yet implemented in Phase 1a CFG lowering"(ir.int_bin_name(op)), protocol.EXIT_UNSUPPORTED)
+            }
+        }
+        case ir.Op.Load let addr, offset, ty, flags {
+            let ir.ValBinding res ← inst.results[0]
+            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
+            let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
+            let string vol ← when flags.volatile then "volatile " else ""
+            let string name ← "%v§"(res.val)
+            lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
+            bind_val(mut ctx, res.val, name, ty)
+        }
+        case ir.Op.Store let addr, offset, val, flags {
+            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
+            let string val_repr ← lookup_repr(ctx, val)
+            let types.Ty vty ← lookup_ty(ctx, val)
+            let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
+            let string vol ← when flags.volatile then "volatile " else ""
+            lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
+        }
+        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 1a CFG lowering", protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+fn resolve_args(LowerCtx ctx, list<signed> args) → list<string> ⇥ CfgError {
+    mut list<string> vals ← empty
+
+    for from args let a {
+        vals.append(lookup_repr(ctx, a))
+    }
+
+    return vals
+}
+
+fn emit_return(LowerCtx ctx, mut list<string> lines, list<signed> vals, types.Sig sig) → void ⇥ CfgError {
+    if vals.length() ≡ 0 {
+        lines.append("  ret void")
+        return
+    }
+
+    if vals.length() ≡ 1 {
+        let string repr ← lookup_repr(ctx, vals[0])
+        lines.append("  ret § §"(llvm_ty(sig.rets[0]), repr))
+        return
+    }
+
+    if vals.length() ≡ 2 {
+        let string r0 ← lookup_repr(ctx, vals[0])
+        let string r1 ← lookup_repr(ctx, vals[1])
+        let string t0 ← llvm_ty(sig.rets[0])
+        let string t1 ← llvm_ty(sig.rets[1])
+        lines.append("  %__ret_pack0 = insertvalue { §, § } poison, § §, 0"(t0, t1, t0, r0))
+        lines.append("  %__ret_pack1 = insertvalue { §, § } %__ret_pack0, § §, 1"(t0, t1, t1, r1))
+        lines.append("  ret { §, § } %__ret_pack1"(t0, t1))
+        return
+    }
+
+    throw make_error("lowering", "llvm_unsupported_entry_sig", "ret-multi", "return arity § is not supported"(vals.length()), protocol.EXIT_DATA_ERROR)
+}
+
+fn emit_term(mut LowerCtx ctx, mut list<string> lines, program.Function func, ir.Block bb) → void ⇥ CfgError {
+    check_switch_cases(bb.term)
+
+    match bb.term {
+        case Jump let target, ? then lines.append("  br label §"(dest_label(ctx, bb.id, 0, target)))
+        case Branch let cond, then_bb, ?, else_bb, ? {
+            let string crepr ← lookup_repr(ctx, cond)
+            let string cname ← "%__br_bb§"(bb.id)
+            lines.append("  § = icmp ne i8 §, 0"(cname, crepr))
+            let string prof ← branch_prof(mut ctx, func, then_bb, else_bb)
+            lines.append("  br i1 §, label §, label §§"(cname, dest_label(ctx, bb.id, 0, then_bb), dest_label(ctx, bb.id, 1, else_bb), prof))
+        }
+        case Switch let val, cases, default_bb, ? {
+            let string vrepr ← lookup_repr(ctx, val)
+            let types.Ty vty ← lookup_ty(ctx, val)
+            let string prof ← switch_prof(mut ctx, func, cases, default_bb)
+            lines.append("  switch § §, label § ["(llvm_ty(vty), vrepr, dest_label(ctx, bb.id, cases.length(), default_bb)))
+
+            for range 0 ‥ cases.length() let i {
+                lines.append("    § §, label §"(llvm_ty(vty), cases[i].value, dest_label(ctx, bb.id, i, cases[i].target)))
+            }
+
+            lines.append("  ]§"(prof))
+        }
+        case Return let vals then emit_return(ctx, mut lines, vals, func.sig)
+        case Trap let kind, site {
+            ctx.needs_trap ← true
+            lines.append("  call ccc void §(ptr null, i32 §, i32 §) noreturn"(symbols.trap_helper_symbol(), trap_kind_code(kind), site))
+            lines.append("  unreachable")
+        }
+        case Unreachable then lines.append("  unreachable")
+    }
+}
+
+fn bind_block_params(mut LowerCtx ctx, ir.Block bb, bool as_args) → void {
+    for range 0 ‥ bb.params.length() let i {
+        let ir.ValBinding p ← bb.params[i]
+        let string name ← when as_args then "%arg§"(i) else "%v§"(p.val)
+        bind_val(mut ctx, p.val, name, p.ty)
+    }
+}
+
+fn lower_block_body(mut LowerCtx ctx, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
+    mut list<string> lines ← empty
+    note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
+
+    for range 0 ‥ bb.insts.length() let idx {
+        emit_inst(mut ctx, mut lines, bb.id, bb.insts[idx], idx)
+    }
+
+    if split_exit ≢ null {
+        let string cont ← split_exit
+        lines.append("  br label §"(cont))
+        mut list<string> cont_lines ← empty
+        cont_lines.append("§:"(cont.slice(1, cont.length()) ⊥ cont))
+        note_exit_label(mut ctx, bb.id, cont)
+        emit_term(mut ctx, mut cont_lines, func, bb)
+        lines.extend(cont_lines)
+        return BlockBody { id ← bb.id, lines ← lines }
+    }
+
+    emit_term(mut ctx, mut lines, func, bb)
+    return BlockBody { id ← bb.id, lines ← lines }
+}
+
+fn collect_incoming(LowerCtx ctx, program.Function func, bool looping_entry) → map<signed, list<Incoming>> ⇥ CfgError {
+    mut map<signed, list<Incoming>> incoming ← empty
+
+    for from func.blocks let bb {
+        incoming[bb.id] ← empty
+    }
+
+    if looping_entry {
+        let ir.Block entry ← func.blocks[0]
+        mut list<string> arg_vals ← empty
+
+        for range 0 ‥ entry.params.length() let i {
+            arg_vals.append("%arg§"(i))
+        }
+
+        mut list<Incoming> entry_in ← incoming[entry.id]
+        entry_in.append(Incoming { pred ← "%__entry", vals ← arg_vals })
+        incoming[entry.id] ← entry_in
+    }
+
+    for from func.blocks let bb {
+        let list<CfgEdge> edges ← enumerate_edges(bb.term)
+
+        for from edges let e {
+            let string dest ← dest_label(ctx, bb.id, e.slot, e.target)
+            let string pred ← when dest.starts_with("%__edge_") then dest else exit_of(ctx, bb.id)
+            let list<string> vals ← resolve_args(ctx, e.args)
+            mut list<Incoming> cur ← incoming[e.target]
+            cur.append(Incoming { pred ← pred, vals ← vals })
+            incoming[e.target] ← cur
+        }
+    }
+
+    return incoming
+}
+
+fn emit_phis(mut list<string> lines, ir.Block bb, list<Incoming> preds) → void {
+    for range 0 ‥ bb.params.length() let j {
+        let ir.ValBinding p ← bb.params[j]
+        let string name ← "%v§"(p.val)
+        let string ty ← llvm_ty(p.ty)
+        mut list<string> arms ← empty
+
+        for from preds let inc {
+            arms.append("[ §, § ]"(inc.vals[j], inc.pred))
+        }
+
+        lines.append("  § = phi § §"(name, ty, arms.join(", ")))
+    }
+}
+
+fn format_param_list(list<types.Ty> params) → string {
+    mut list<string> out ← empty
+
+    for range 0 ‥ params.length() let i {
+        out.append("§ %arg§"(llvm_ty(params[i]), i))
+    }
+
+    return out.join(", ")
+}
+
+fn ret_ty_of(types.Sig sig) → string {
+    if sig.rets.length() ≡ 0 then return "void"
+
+    if sig.rets.length() ≡ 1 then return llvm_ty(sig.rets[0])
+
+    return "{ §, § }"(llvm_ty(sig.rets[0]), llvm_ty(sig.rets[1]))
+}
+
+fn emit_allocas(mut list<string> lines, list<program.StackSlot> slots) → void {
+    for from slots let s {
+        lines.append("  %slot_s§ = alloca [§ x i8], align §"(s.id, s.size, s.align))
+    }
+}
+
+@ public
+fn function_needs_trap(program.Function func) → bool {
+    for from func.blocks let bb {
+        match bb.term {
+            case Trap let ?, ? then return true
+            case _ {}
+        }
+    }
+
+    return false
+}
+
+@ public
+fn emit_function(program.Function func) → string ⇥ CfgError {
+    let EmittedFunction emitted ← emit_function_from(func, 0)
+    return emitted.text
+}
+
+@ public
+fn emit_function_from(program.Function func, signed meta_start) → EmittedFunction ⇥ CfgError {
+    let map<signed, string> none_splits ← empty
+    return emit_function_with_splits_from(func, none_splits, meta_start)
+}
+
+fn lower_all_bodies(mut LowerCtx ctx, program.Function func, map<signed, string> splits, bool looping_entry) → list<BlockBody> ⇥ CfgError {
+    mut list<BlockBody> bodies ← empty
+
+    for range 0 ‥ func.blocks.length() let i {
+        let ir.Block bb ← func.blocks[i]
+        let bool as_args ← i ≡ 0 and ¬ looping_entry
+        bind_block_params(mut ctx, bb, as_args)
+        let string ∪ none split ← splits.get(bb.id)
+        bodies.append(lower_block_body(mut ctx, func, bb, split))
+    }
+
+    return bodies
+}
+
+fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string {
+    mut list<string> lines ← empty
+    let ir.Block entry ← func.blocks[0]
+    lines.append("define § § § §(§) {"(symbols.single_cgu_fn_linkage(), llvm_cc(func.sig.cc), ret_ty_of(func.sig), symbols.fn_symbol(func.id), format_param_list(func.sig.params)))
+
+    if looping_entry {
+        lines.append("__entry:")
+        emit_allocas(mut lines, func.slots)
+        lines.append("  br label §"(block_label(entry.id)))
+    }
+
+    for range 0 ‥ func.blocks.length() let i {
+        let ir.Block bb ← func.blocks[i]
+        let list<Incoming> preds ← incoming[bb.id]
+        let bool is_llvm_entry ← i ≡ 0 and ¬ looping_entry
+
+        if ¬ is_llvm_entry and preds.length() ≡ 0 {
+            continue
+        }
+
+        lines.append("bb§:"(bb.id))
+
+        if is_llvm_entry {
+            emit_allocas(mut lines, func.slots)
+        }
+
+        if ¬ is_llvm_entry and bb.params.length() ≻ 0 {
+            emit_phis(mut lines, bb, preds)
+        }
+
+        lines.extend(bodies[i].lines)
+    }
+
+    for from ctx.trampolines let t {
+        lines.append("§:"(t.label.slice(1, t.label.length()) ⊥ t.label))
+        lines.append("  br label §"(block_label(t.target)))
+    }
+
+    lines.append("}")
+
+    for from ctx.metadata let m {
+        lines.append(m)
+    }
+
+    return lines.join("\n")
+}
+
+@ public
+fn emit_function_with_splits(program.Function func, map<signed, string> splits) → string ⇥ CfgError {
+    let EmittedFunction emitted ← emit_function_with_splits_from(func, splits, 0)
+    return emitted.text
+}
+
+fn emit_function_with_splits_from(program.Function func, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
+    if func.blocks.length() ≡ 0 then throw make_error("validation", "llvm_validation_failed", "empty-function", "function has no blocks", protocol.EXIT_DATA_ERROR)
+
+    mut LowerCtx ctx ← LowerCtx {}
+    ctx.next_meta ← meta_start
+    plan_duplicate_edges(mut ctx, func)
+    let bool looping_entry ← entry_has_predecessor(func)
+    let list<BlockBody> bodies ← lower_all_bodies(mut ctx, func, splits, looping_entry)
+    let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, looping_entry)
+    return EmittedFunction { text ← assemble_function(ctx, func, bodies, incoming, looping_entry), next_meta ← ctx.next_meta }
+}
+
++++ faber test
+import from "norma:lir/decode" let lir_decode
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/validate" let lir_validate
+import from "./cfg" let cfg
+
+fn decode_fn(string lir) → program.Function {
+    do {
+        let lir_decode.DecodedLir decoded ← lir_decode.decode_with_header(lir)
+        let lir_validate.ValidatedLir valid ← lir_validate.validate_proof(decoded.prog)
+        return valid.program.functions[0]
+    }
+    catch err {
+        panic "decode failed"
+    }
+}
+
+fn emit_fn(string lir) → string {
+    return cfg.emit_function(decode_fn(lir)) ⊥ ""
+}
+
+fn emit_fn_err(string lir) → string {
+    do {
+        let program.Function func ← decode_fn(lir)
+        let _ ? ← cfg.emit_function(func)
+        return ""
+    }
+    catch err {
+        match err {
+            case cfg.CfgError let e then return e.issue
+            case _ then return "decode"
+        }
+    }
+}
+
+fn diamond_lir() → string {
+    return «(lir (schema 1) (name "d") (functions (fn fn0 "d" (sig (cc fast) (params i8 i32) (rets i32)) (block bb0 (params (v0 i8) (v1 i32)) (br v0 (bb1 v1) (bb2 v1))) (block bb1 (params (v2 i32)) (jmp (bb3 v2))) (block bb2 (params (v3 i32)) (jmp (bb3 v3))) (block bb3 (params (v4 i32)) (ret v4)))))»
+}
+
+fn loop_lir() → string {
+    return «(lir (schema 1) (name "lp") (functions (fn fn0 "lp" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (jmp (bb1 v0))) (block bb1 (params (v1 i32)) (jmp (bb1 v1))))))»
+}
+
+fn looping_entry_lir() → string {
+    return «(lir (schema 1) (name "le") (functions (fn fn0 "le" (sig (cc fast) (params i32) (rets)) (slots (slot s0 local (size 4) (align 4))) (block bb0 (params (v0 i32)) (inst (res (v1 ptr)) (stack.addr s0)) (inst (res) (store v1 +0 v0 natural)) (jmp (bb0 v0))))))»
+}
+
+fn identical_dup_lir() → string {
+    return «(lir (schema 1) (name "idup") (functions (fn fn0 "idup" (sig (cc fast) (params i8 i32) (rets i32)) (block bb0 (params (v0 i8) (v1 i32)) (br v0 (bb1 v1) (bb1 v1))) (block bb1 (params (v2 i32)) (ret v2)))))»
+}
+
+fn distinct_dup_lir() → string {
+    return «(lir (schema 1) (name "ddup") (functions (fn fn0 "ddup" (sig (cc fast) (params i8 i32 i32) (rets i32)) (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (br v0 (bb1 v1) (bb1 v2))) (block bb1 (params (v3 i32)) (ret v3)))))»
+}
+
+fn switch_dup_edge_lir() → string {
+    return «(lir (schema 1) (name "sw") (functions (fn fn0 "sw" (sig (cc fast) (params i32 i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32) (v2 i32)) (switch v0 (cases (0 (bb1 v1)) (1 (bb1 v2))) (bb1 v1))) (block bb1 (params (v3 i32)) (ret v3)))))»
+}
+
+fn unreachable_param_lir() → string {
+    return «(lir (schema 1) (name "un") (functions (fn fn0 "un" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (ret v0)) (block bb1 (params (v1 i32)) (ret v1)))))»
+}
+
+fn pair_ret_lir() → string {
+    return «(lir (schema 1) (name "pr") (functions (fn fn0 "pr" (sig (cc fast) (params i32 i8) (rets i32 i8)) (block bb0 (params (v0 i32) (v1 i8)) (ret v0 v1)))))»
+}
+
+fn trap_lir(string kind, signed site) → string {
+    return «(lir (schema 1) (name "tr") (functions (fn fn0 "tr" (sig (cc fast) (params) (rets)) (block bb0 (trap § §)))))»(kind, site)
+}
+
+fn cold_branch_lir() → string {
+    return «(lir (schema 1) (name "cb") (functions (fn fn0 "cb" (sig (cc fast) (params i8) (rets)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret)) (block bb2 (hint cold) (ret)))))»
+}
+
+fn dup_switch_case_lir() → string {
+    return «(lir (schema 1) (name "ds") (functions (fn fn0 "ds" (sig (cc fast) (params i32) (rets)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1)) (1 (bb2))) (bb1))) (block bb1 (ret)) (block bb2 (ret)))))»
+}
+
+fn offset_load_two_blocks_lir() → string {
+    return «(lir (schema 1) (name "ol") (functions (fn fn0 "ol" (sig (cc fast) (params ptr i8) (rets i32)) (block bb0 (params (v0 ptr) (v1 i8)) (br v1 (bb1) (bb2))) (block bb1 (inst (res (v2 i32)) (load i32 v0 +4 natural)) (ret v2)) (block bb2 (inst (res (v3 i32)) (load i32 v0 +8 natural)) (ret v3)))))»
+}
+
+describe "multi-block CFG and phi lowering" {
+    test "lowers a diamond with join phis" {
+        let string ll ← emit_fn(diamond_lir())
+        assert ll.contains("define internal fastcc i32 @__faber_fn_0(i8 %arg0, i32 %arg1)")
+        assert ¬ ll.contains("%v0 = ")
+        assert ll.contains("br i1 %__br_bb0, label %bb1, label %bb2")
+        assert ll.contains("%v4 = phi i32 [ %v2, %bb1 ], [ %v3, %bb2 ]")
+        assert ll.contains("ret i32 %v4")
+        assert ¬ ll.contains("llvm_unsupported_cfg")
+    }
+
+    test "lowers a loop backedge phi" {
+        let string ll ← emit_fn(loop_lir())
+        assert ll.contains("%v1 = phi i32 [ %arg0, %bb0 ], [ %v1, %bb1 ]")
+        assert ll.contains("br label %bb1")
+    }
+
+    test "synthesizes %__entry when bb0 is a loop header and hoists allocas" {
+        let string ll ← emit_fn(looping_entry_lir())
+        assert ll.contains("__entry:")
+        assert ll.contains("%slot_s0 = alloca [4 x i8], align 4")
+        assert ll.contains("br label %bb0")
+        assert ll.contains("%v0 = phi i32 [ %arg0, %__entry ], [ %v0, %bb0 ]")
+        let signed alloca_at ← ll.find("%slot_s0 = alloca") ⁇ -1
+        let signed bb0_at ← ll.find("bb0:") ⁇ -1
+        assert alloca_at ≻ 0
+        assert alloca_at ≺ bb0_at
+    }
+
+    test "patches phi predecessors to the internal split exit label" {
+        mut map<signed, string> splits ← empty
+        splits[1] ← "%bb1_cont"
+        let string ll ← cfg.emit_function_with_splits(decode_fn(diamond_lir()), splits) ⊥ ""
+        assert ll.contains("bb1_cont:")
+        assert ll.contains("%v4 = phi i32 [ %v2, %bb1_cont ], [ %v3, %bb2 ]")
+        assert ¬ ll.contains("[ %v2, %bb1 ]")
+    }
+
+    test "keeps identical-arg duplicate Branch edges as phi multiplicity" {
+        let string ll ← emit_fn(identical_dup_lir())
+        assert ll.contains("[ %arg1, %bb0 ], [ %arg1, %bb0 ]")
+        assert ¬ ll.contains("__edge_bb0_")
+    }
+
+    test "splits distinct-arg duplicate Branch edges through trampolines" {
+        let string ll ← emit_fn(distinct_dup_lir())
+        assert ll.contains("__edge_bb0_1_to_bb1:")
+        assert ll.contains("br label %bb1")
+        assert ll.contains("[ %arg1, %bb0 ]")
+        assert ll.contains("[ %arg2, %__edge_bb0_1_to_bb1 ]")
+    }
+
+    test "splits distinct-arg duplicate Switch edges through trampolines" {
+        let string ll ← emit_fn(switch_dup_edge_lir())
+        assert ll.contains("switch i32 %arg0, label %bb1")
+        assert ll.contains("__edge_bb0_1_to_bb1:")
+        assert ll.contains("[ %arg2, %__edge_bb0_1_to_bb1 ]")
+    }
+
+    test "omits unreachable blocks that carry parameters" {
+        let string ll ← emit_fn(unreachable_param_lir())
+        assert ¬ ll.contains("bb1:")
+        assert ¬ ll.contains("%v1 = phi")
+        assert ll.contains("ret i32 %arg0")
+    }
+}
+
+describe "terminators, traps, and refusals" {
+    test "packs 2-value FaberFast returns from poison" {
+        let string ll ← emit_fn(pair_ret_lir())
+        assert ll.contains("define internal fastcc { i32, i8 } @__faber_fn_0(i32 %arg0, i8 %arg1)")
+        assert ll.contains("%__ret_pack0 = insertvalue { i32, i8 } poison, i32 %arg0, 0")
+        assert ll.contains("%__ret_pack1 = insertvalue { i32, i8 } %__ret_pack0, i8 %arg1, 1")
+        assert ll.contains("ret { i32, i8 } %__ret_pack1")
+    }
+
+    test "emits trap helper calls with contract discriminants" {
+        assert cfg.trap_kind_code(variant ProgramLogic) ≡ 0
+        assert cfg.trap_kind_code(variant ConversionFailed) ≡ 1
+        assert cfg.trap_kind_code(variant StoreOverflow) ≡ 3
+        assert cfg.trap_kind_code(variant DivisionByZero) ≡ 4
+        assert cfg.trap_kind_code(variant IndexOutOfBounds) ≡ 5
+        assert cfg.trap_kind_code(variant UnhandledError) ≡ 6
+        let string ll ← emit_fn(trap_lir("div-by-zero", 7))
+        assert ll.contains("call ccc void @__faber_rt_v1_trap_kind_site(ptr null, i32 4, i32 7) noreturn")
+        assert ll.contains("unreachable")
+        assert cfg.function_needs_trap(decode_fn(trap_lir("program-logic", 0)))
+    }
+
+    test "attaches mixed BlockHint branch weights" {
+        let string ll ← emit_fn(cold_branch_lir())
+        assert ll.contains("!prof !0")
+        assert ll.contains("!0 = !{!\"branch_weights\", i32 2000, i32 1}")
+    }
+
+    test "names offset GEPs uniquely across blocks" {
+        let string ll ← emit_fn(offset_load_two_blocks_lir())
+        assert ll.contains("%__gep_bb1_0 = getelementptr i8, ptr %arg0, i32 4")
+        assert ll.contains("%__gep_bb2_0 = getelementptr i8, ptr %arg0, i32 8")
+        assert ¬ ll.contains("%__gep_0")
+    }
+
+    test "refuses duplicate SwitchCase.value with llvm_duplicate_switch_case" {
+        assert emit_fn_err(dup_switch_case_lir()) ≡ "llvm_duplicate_switch_case"
+    }
+}
