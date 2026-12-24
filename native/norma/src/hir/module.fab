@@ -741,12 +741,11 @@ class Module {
 @ public
 fn lookup_function(Unit unit, envelope.DefId id) → Function ⇥ envelope.HirError {
     envelope.check_def_owner(unit.tables.artifact.owner, id)
+    let Function ∪ none found ← unit.functions.find(fn (Function candidate) capture → bool ∴ candidate.definition.raw ≡ id.raw)
 
-    for from unit.functions let candidate {
-        if candidate.definition.raw ≡ id.raw then return candidate
-    }
+    if found ≡ null then throw variant InvalidReference { reason = "function definition not found" }
 
-    throw variant InvalidReference { reason = "function definition not found" }
+    return found
 }
 
 fn child(sexp.Tree tree, signed node, signed index) → signed ⇥ envelope.HirError {
@@ -897,17 +896,12 @@ fn unsigned_u32(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
         }
     }
 
-    mut signed value ← 0
-
-    for from raw ↦ list<b8> let byte {
-        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
-
-        if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
-
-        value ← value * 10 + digit
+    do {
+        return (raw ↦ u32) ↦ signed
     }
-
-    return value
+    catch err {
+        throw variant Malformed { reason = "integer out of range", node = node }
+    }
 }
 
 fn signed_i64(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
@@ -922,39 +916,12 @@ fn signed_i64(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
         }
     }
 
-    let list<b8> bytes ↤ raw
-    let signed first ↤ bytes[0] ↦ u8
-    mut signed start ← 0
-    mut bool negative ← false
-    mut string bound ← "9223372036854775807"
-
-    if first ≡ 43 or first ≡ 45 then start ← 1
-
-    if first ≡ 45 {
-        negative ← true
-        bound ← "9223372036854775808"
+    do {
+        return raw ↦ signed
     }
-
-    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
-        start ↑
+    catch err {
+        throw variant Malformed { reason = "integer out of range", node = node }
     }
-
-    let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
-
-    if magnitude.length() ≻ 19 or (magnitude.length() ≡ 19 and magnitude ≻ bound) then throw variant Malformed { reason = "integer out of range", node = node }
-
-    if negative and magnitude ≡ "9223372036854775808" then return -9223372036854775807 - 1
-
-    mut signed value ← 0
-
-    for range start ‥ bytes.length() let i {
-        let signed digit ← ((bytes[i] ↦ u8) ↦ signed) - 48
-        value ← value * 10 + digit
-    }
-
-    if negative then return 0 - value
-
-    return value
 }
 
 fn span_value(sexp.Tree tree, signed node, bool folded) → Span ∪ none ⇥ envelope.HirError {
@@ -2030,7 +1997,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     let signed library_rows ← child(tree, libraries, 1)
     shape(tree, library_rows, "bindings", -1)
     mut list<LibraryBinding> library_bindings ← []
-    mut map<signed, bool> binding_keys ← empty
+    mut set<signed> binding_keys ← empty
 
     for range 1 ‥ arity(tree, library_rows) let i {
         let signed row ← child(tree, library_rows, i)
@@ -2043,14 +2010,14 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
 
         if binding_keys.has(key.raw) then throw variant Malformed { reason = "duplicate library binding", node = row }
 
-        binding_keys[key.raw] ← true
+        binding_keys.add(key.raw)
         mut string rt_mod ← ""
         mut bool has_rt_mod ← false
 
         if ¬ canonical {
             let signed methods ← child(tree, row, 5)
             shape(tree, methods, "methods", -1)
-            mut map<string, bool> method_names ← empty
+            mut set<string> method_names ← empty
 
             for range 1 ‥ arity(tree, methods) let j {
                 let signed method ← child(tree, methods, j)
@@ -2059,7 +2026,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
 
                 if method_names.has(name) then throw variant Malformed { reason = "duplicate library method", node = method }
 
-                method_names[name] ← true
+                method_names.add(name)
             }
 
             let signed rt_mod_node ← child(tree, row, 4)
@@ -2073,7 +2040,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     let signed items ← child(tree, libraries, 2)
     shape(tree, items, "items", -1)
     mut list<LibraryItem> library_items ← []
-    mut map<signed, bool> item_keys ← empty
+    mut set<signed> item_keys ← empty
 
     for range 1 ‥ arity(tree, items) let i {
         let signed row ← child(tree, items, i)
@@ -2086,7 +2053,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
 
         if item_keys.has(key.raw) then throw variant Malformed { reason = "duplicate library item", node = row }
 
-        item_keys[key.raw] ← true
+        item_keys.add(key.raw)
         mut string rt_ty ← ""
         mut bool has_rt_ty ← false
         mut bool elide_rust_decl ← false
@@ -2104,7 +2071,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     let signed exports ← child(tree, libraries, 3)
     shape(tree, exports, "exports", -1)
     mut list<LibraryExport> library_exports ← []
-    mut map<signed, bool> export_keys ← empty
+    mut set<signed> export_keys ← empty
 
     for range 1 ‥ arity(tree, exports) let i {
         let signed row ← child(tree, exports, i)
@@ -2113,10 +2080,10 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
 
         if export_keys.has(key.raw) then throw variant Malformed { reason = "duplicate library exports", node = row }
 
-        export_keys[key.raw] ← true
+        export_keys.add(key.raw)
         let signed names ← child(tree, row, 2)
         shape(tree, names, "names", -1)
-        mut map<string, bool> seen_names ← empty
+        mut set<string> seen_names ← empty
         mut list<string> export_names ← []
 
         for range 1 ‥ arity(tree, names) let j {
@@ -2124,7 +2091,7 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
 
             if seen_names.has(name) then throw variant Malformed { reason = "duplicate library export name", node = row }
 
-            seen_names[name] ← true
+            seen_names.add(name)
             export_names.append(name)
         }
 
@@ -2134,20 +2101,20 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     let signed reexports ← child(tree, libraries, 4)
     shape(tree, reexports, "reexports", -1)
     mut list<LibraryReexport> library_reexports ← []
-    mut map<string, map<signed, bool>> reexport_keys ← empty
+    mut map<string, set<signed>> reexport_keys ← empty
 
     for range 1 ‥ arity(tree, reexports) let i {
         let signed row ← child(tree, reexports, i)
         shape(tree, row, "reexport", 4)
         let envelope.DefId key ← envelope.decode_def(tree, child(tree, row, 1), owner)
         let string name ← text(tree, child(tree, row, 2))
-        mut map<signed, bool> definitions ← empty
+        mut set<signed> definitions ← empty
 
         if reexport_keys.has(name) then definitions ← reexport_keys[name]
 
         if definitions.has(key.raw) then throw variant Malformed { reason = "duplicate library reexport", node = row }
 
-        definitions[key.raw] ← true
+        definitions.add(key.raw)
         reexport_keys[name] ← definitions
         library_reexports.append(LibraryReexport { definition = key, name = name, target = text(tree, child(tree, row, 3)) })
     }
