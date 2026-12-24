@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+# Virtual ISA schema-1 facade: scalar CFG construction, identity validation,
+# and deterministic traversal helpers.
+#
+# Public import: import from "norma:isa" let isa
+# Depends on: norma:isa/ir
+import from "norma:isa/ir" public let ir
+
+@ public
+const signed SCHEMA_VERSION = 1
+
+@ public
+fn schema_version() → signed {
+    return SCHEMA_VERSION
+}
+
+@ public
+fn find_func(ir.Module m, signed id) → ir.Func ∪ none {
+    return ir.find_func(m, id)
+}
