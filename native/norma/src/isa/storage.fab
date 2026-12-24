@@ -1,0 +1,386 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/storage} defines the target-neutral storage, symbol
+reference, and memory-access constraint model for virtual ISA functions
+(\texttt{StackSlotDecl}, \texttt{DataSymbolDecl}, \texttt{MemAccess},
+\texttt{StoragePlan}) together with its verifier
+(\texttt{verify\_storage\_plan}).
+
+\subsection*{Address Spaces and Invariants}
+\begin{itemize}
+  \item \textbf{Address width separation:} \texttt{target\_address\_bytes}
+        maps \texttt{Stack}, \texttt{Data}, and \texttt{LinearMemory} to
+        \texttt{p.ptr\_bytes} (4 bytes on \texttt{wasm32}, 8 bytes on native
+        64-bit targets), while keeping \texttt{OpaqueHandle} at 8 bytes on every
+        target so host handles are never truncated to 32-bit linear pointers.
+  \item \textbf{Slot promotability:} \texttt{is\_slot\_promotable} admits
+        register/local promotion only for \texttt{SlotStorageKind.Local} slots
+        with \texttt{address\_taken = false}; escaped slots and
+        \texttt{OutParam} slots stay memory-backed.
+  \item \textbf{Layout and access checks:} \texttt{verify\_storage\_plan}
+        rejects stale function revisions, duplicate/negative IDs, missing source
+        origins, non-positive sizes, non-power-of-two alignments (via
+        \texttt{profile.is\_power\_of\_two}), invalid widths outside
+        $\{1, 2, 4, 8, 16\}$, unknown stack slots or data symbols, stores into
+        readonly data symbols, direct dereferences of \texttt{OpaqueHandle},
+        out-of-range offsets (including 4\,GiB \texttt{wasm32} linear-memory
+        bounds), and misaligned backed accesses.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Constraint model only:} this module validates logical storage
+        declarations and accesses without assigning concrete native frame
+        offsets, spill slots, or Wasm shadow-stack addresses; those live in the
+        downstream native frame-layout and Wasm memory-plan modules.
+  \item \textbf{Linear memory upper bound:} on 64-bit targets
+        \texttt{ADDR64\_LIMIT} is clamped to signed 64-bit max ($2^{63}-1$)
+        because \texttt{signed} offsets are signed 64-bit host integers.
+  \item \textbf{Dynamic base offsets:} for \texttt{LinearMemory} accesses,
+        \texttt{base\_ref} is checked only as a non-negative SSA value ID;
+        runtime pointer bounds remain dynamic.
+\end{itemize}
+
++++ faber
+# Storage, symbol reference, and address constraint model for virtual ISA.
+#
+# Public import: import from "norma:isa/storage"
+# Depends on: norma:isa/ir, norma:isa/profile
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+
+const signed WASM32_ADDR_LIMIT = 4294967296
+const signed ADDR64_LIMIT = 9223372036854775807
+
+@ public
+enum SlotStorageKind {
+    Local,
+    OutParam
+}
+
+@ public
+enum AddressSpace {
+    Stack,
+    Data,
+    LinearMemory,
+    OpaqueHandle
+}
+
+@ public
+class StackSlotDecl {
+    let signed id
+    let signed size_bytes
+    let signed align_bytes
+    let SlotStorageKind kind
+    let bool address_taken
+    let ir.Origin origin
+}
+
+@ public
+class DataSymbolDecl {
+    let signed id
+    let string name
+    let signed size_bytes
+    let signed align_bytes
+    let bool readonly
+    let ir.Origin origin
+}
+
+@ public
+enum AccessKind {
+    Load,
+    Store
+}
+
+@ public
+class MemAccess {
+    let signed id
+    let AccessKind kind
+    let AddressSpace space
+    let signed base_ref
+    let signed offset_bytes
+    let signed width_bytes
+    let signed align_bytes
+    let bool volatile
+    let ir.Origin origin
+}
+
+@ public
+class StoragePlan {
+    let signed func_id
+    let signed func_revision
+    let list<StackSlotDecl> slots
+    let list<DataSymbolDecl> symbols
+    let list<MemAccess> accesses
+}
+
+@ public
+enum StorageErrorKind {
+    InvalidId,
+    DuplicateSlot,
+    DuplicateSymbol,
+    DuplicateAccess,
+    UnknownSlot,
+    UnknownSymbol,
+    InvalidSize,
+    InvalidAlignment,
+    RangeOverflow,
+    ReadonlyStore,
+    OpaqueHandleDereference,
+    MissingOrigin,
+    StaleRevision
+}
+
+@ public
+class StorageError {
+    let StorageErrorKind kind
+    let signed func_id
+    let signed ref_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+fn is_slot_promotable(StackSlotDecl slot) → bool {
+    return ¬ slot.address_taken and slot.kind ≡ SlotStorageKind.Local
+}
+
+@ public
+fn target_address_bytes(profile.TargetProfile p, AddressSpace space) → signed {
+    if space ≡ AddressSpace.OpaqueHandle then return 8
+
+    return p.ptr_bytes
+}
+
+@ public
+fn storage_error_kind_name(StorageErrorKind kind) → string {
+    match kind {
+        case StorageErrorKind.InvalidId then return "invalid-id"
+        case StorageErrorKind.DuplicateSlot then return "duplicate-slot"
+        case StorageErrorKind.DuplicateSymbol then return "duplicate-symbol"
+        case StorageErrorKind.DuplicateAccess then return "duplicate-access"
+        case StorageErrorKind.UnknownSlot then return "unknown-slot"
+        case StorageErrorKind.UnknownSymbol then return "unknown-symbol"
+        case StorageErrorKind.InvalidSize then return "invalid-size"
+        case StorageErrorKind.InvalidAlignment then return "invalid-alignment"
+        case StorageErrorKind.RangeOverflow then return "range-overflow"
+        case StorageErrorKind.ReadonlyStore then return "readonly-store"
+        case StorageErrorKind.OpaqueHandleDereference then return "opaque-handle-dereference"
+        case StorageErrorKind.MissingOrigin then return "missing-origin"
+        case StorageErrorKind.StaleRevision then return "stale-revision"
+    }
+}
+
+@ public
+fn format_storage_error(StorageError err) → string {
+    return "storage error [§{kind}] fn§{func} ref§{ref} origin(§{orig}): §{msg}"(kind: storage_error_kind_name(err.kind), func: err.func_id, ref: err.ref_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn emit(mut list<StorageError> errors, StorageErrorKind kind, signed func_id, signed ref_id, ir.Origin orig, string message) → void {
+    errors.append(StorageError { kind ← kind, func_id ← func_id, ref_id ← ref_id, origin ← orig, message ← message })
+}
+
+fn is_valid_width(signed w) → bool {
+    return w ∈ [1, 2, 4, 8, 16]
+}
+
+fn has_valid_origin(ir.Origin o) → bool {
+    return o.lir_func ≽ 0 and o.derived_step ≽ 0
+}
+
+fn range_fits(signed offset, signed width, signed limit) → bool {
+    if offset ≺ 0 or width ≺ 0 or limit ≺ 0 {
+        return false
+    }
+
+    if offset ≻ limit then return false
+
+    return width ≼ limit - offset
+}
+
+fn linear_memory_limit(profile.TargetProfile p) → signed {
+    if target_address_bytes(p, AddressSpace.LinearMemory) ≡ 4 then return WASM32_ADDR_LIMIT
+
+    return ADDR64_LIMIT
+}
+
+fn check_decl_layout(signed func_id, signed ref_id, signed size_bytes, signed align_bytes, ir.Origin orig, string label, mut list<StorageError> errors) → void {
+    if size_bytes ≼ 0 {
+        emit(mut errors, StorageErrorKind.InvalidSize, func_id, ref_id, orig, "§{label} size must be positive, got §{size}"(label: label, size: size_bytes))
+    }
+
+    if ¬ profile.is_power_of_two(align_bytes) {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, ref_id, orig, "§{label} alignment must be a positive power of two, got §{align}"(label: label, align: align_bytes))
+    }
+
+    if ¬ has_valid_origin(orig) {
+        emit(mut errors, StorageErrorKind.MissingOrigin, func_id, ref_id, orig, "§ is missing a valid source origin"(label))
+    }
+}
+
+fn verify_slot(signed func_id, StackSlotDecl slot, mut map<signed, StackSlotDecl> seen, mut list<StorageError> errors) → void {
+    if slot.id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, slot.id, slot.origin, "negative stack slot id §"(slot.id))
+    }
+    elif seen.has(slot.id) {
+        emit(mut errors, StorageErrorKind.DuplicateSlot, func_id, slot.id, slot.origin, "duplicate stack slot id §"(slot.id))
+    }
+    else {
+        seen[slot.id] ← slot
+    }
+
+    check_decl_layout(func_id, slot.id, slot.size_bytes, slot.align_bytes, slot.origin, "stack slot", mut errors)
+}
+
+fn verify_symbol(signed func_id, DataSymbolDecl sym, mut map<signed, DataSymbolDecl> seen, mut list<StorageError> errors) → void {
+    if sym.id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, sym.id, sym.origin, "negative data symbol id §"(sym.id))
+    }
+    elif seen.has(sym.id) {
+        emit(mut errors, StorageErrorKind.DuplicateSymbol, func_id, sym.id, sym.origin, "duplicate data symbol id §"(sym.id))
+    }
+    else {
+        seen[sym.id] ← sym
+    }
+
+    if sym.name.is_empty() {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, sym.id, sym.origin, "data symbol § has empty name"(sym.id))
+    }
+
+    check_decl_layout(func_id, sym.id, sym.size_bytes, sym.align_bytes, sym.origin, "data symbol", mut errors)
+}
+
+fn check_access_range(signed func_id, MemAccess acc, signed limit, string label, mut list<StorageError> errors) → void {
+    if acc.offset_bytes ≺ 0 {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, acc.id, acc.origin, "§{label} access offset cannot be negative, got §{offset}"(label: label, offset: acc.offset_bytes))
+    }
+    elif is_valid_width(acc.width_bytes) and ¬ range_fits(acc.offset_bytes, acc.width_bytes, limit) {
+        emit(mut errors, StorageErrorKind.RangeOverflow, func_id, acc.id, acc.origin, "§{label} access offset §{offset} with width §{width} exceeds limit §{limit}"(label: label, offset: acc.offset_bytes, width: acc.width_bytes, limit: limit))
+    }
+}
+
+fn check_backed_align(signed func_id, MemAccess acc, signed backing_align, string label, mut list<StorageError> errors) → void {
+    if ¬ profile.is_power_of_two(backing_align) or ¬ profile.is_power_of_two(acc.align_bytes) {
+        return
+    }
+
+    if backing_align ≺ acc.align_bytes {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, acc.id, acc.origin, "access alignment §{acc} exceeds §{label} alignment §{backing}"(acc: acc.align_bytes, label: label, backing: backing_align))
+    }
+    elif acc.offset_bytes ≽ 0 and acc.offset_bytes % acc.align_bytes ≢ 0 {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, acc.id, acc.origin, "§{label} access offset §{offset} is not aligned to §{align} bytes"(label: label, offset: acc.offset_bytes, align: acc.align_bytes))
+    }
+}
+
+fn check_stack_access(signed func_id, MemAccess acc, map<signed, StackSlotDecl> slots, mut list<StorageError> errors) → void {
+    if acc.base_ref ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, acc.id, acc.origin, "negative stack slot reference §"(acc.base_ref))
+        return
+    }
+
+    let StackSlotDecl ∪ none slot ← slots.get(acc.base_ref)
+
+    if slot ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSlot, func_id, acc.id, acc.origin, "access references unknown stack slot §"(acc.base_ref))
+        return
+    }
+
+    check_access_range(func_id, acc, slot.size_bytes, "stack slot", mut errors)
+    check_backed_align(func_id, acc, slot.align_bytes, "stack slot", mut errors)
+}
+
+fn check_data_access(signed func_id, MemAccess acc, map<signed, DataSymbolDecl> syms, mut list<StorageError> errors) → void {
+    if acc.base_ref ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, acc.id, acc.origin, "negative data symbol reference §"(acc.base_ref))
+        return
+    }
+
+    let DataSymbolDecl ∪ none sym ← syms.get(acc.base_ref)
+
+    if sym ⊨ none {
+        emit(mut errors, StorageErrorKind.UnknownSymbol, func_id, acc.id, acc.origin, "access references unknown data symbol §"(acc.base_ref))
+        return
+    }
+
+    if acc.kind ≡ AccessKind.Store and sym.readonly {
+        emit(mut errors, StorageErrorKind.ReadonlyStore, func_id, acc.id, acc.origin, "cannot store to readonly data symbol `§`"(sym.name))
+    }
+
+    check_access_range(func_id, acc, sym.size_bytes, "data symbol", mut errors)
+    check_backed_align(func_id, acc, sym.align_bytes, "data symbol", mut errors)
+}
+
+fn check_linear_access(signed func_id, MemAccess acc, profile.TargetProfile p, mut list<StorageError> errors) → void {
+    if acc.base_ref ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, acc.id, acc.origin, "negative linear-memory base value id §"(acc.base_ref))
+    }
+
+    check_access_range(func_id, acc, linear_memory_limit(p), "linear memory", mut errors)
+}
+
+fn verify_access_common(signed func_id, MemAccess acc, mut map<signed, bool> seen, mut list<StorageError> errors) → void {
+    if acc.id ≺ 0 {
+        emit(mut errors, StorageErrorKind.InvalidId, func_id, acc.id, acc.origin, "negative memory access id §"(acc.id))
+    }
+    elif seen.has(acc.id) {
+        emit(mut errors, StorageErrorKind.DuplicateAccess, func_id, acc.id, acc.origin, "duplicate memory access id §"(acc.id))
+    }
+    else {
+        seen[acc.id] ← true
+    }
+
+    if ¬ has_valid_origin(acc.origin) {
+        emit(mut errors, StorageErrorKind.MissingOrigin, func_id, acc.id, acc.origin, "memory access is missing a valid source origin")
+    }
+
+    if ¬ is_valid_width(acc.width_bytes) {
+        emit(mut errors, StorageErrorKind.InvalidSize, func_id, acc.id, acc.origin, "memory access width must be 1, 2, 4, 8, or 16, got §"(acc.width_bytes))
+    }
+
+    if ¬ profile.is_power_of_two(acc.align_bytes) {
+        emit(mut errors, StorageErrorKind.InvalidAlignment, func_id, acc.id, acc.origin, "memory access alignment must be a positive power of two, got §"(acc.align_bytes))
+    }
+}
+
+fn verify_access(signed func_id, MemAccess acc, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, profile.TargetProfile p, mut map<signed, bool> seen, mut list<StorageError> errors) → void {
+    verify_access_common(func_id, acc, mut seen, mut errors)
+
+    match acc.space {
+        case AddressSpace.Stack then check_stack_access(func_id, acc, slots, mut errors)
+        case AddressSpace.Data then check_data_access(func_id, acc, syms, mut errors)
+        case AddressSpace.LinearMemory then check_linear_access(func_id, acc, p, mut errors)
+        case AddressSpace.OpaqueHandle then emit(mut errors, StorageErrorKind.OpaqueHandleDereference, func_id, acc.id, acc.origin, "opaque handle cannot be dereferenced directly")
+    }
+}
+
+@ public
+fn verify_storage_plan(StoragePlan plan, ir.Func func, profile.TargetProfile p) → list<StorageError> {
+    mut list<StorageError> errors ← empty
+
+    if plan.func_id ≢ func.id or plan.func_revision ≢ func.revision {
+        emit(mut errors, StorageErrorKind.StaleRevision, func.id, plan.func_revision, ir.origin(func.id, func.entry_block, -1, 0), "storage plan for fn§{pf} rev §{pr} does not match fn§{f} rev §{r}"(pf: plan.func_id, pr: plan.func_revision, f: func.id, r: func.revision))
+    }
+
+    mut map<signed, StackSlotDecl> slots ← empty
+
+    for from plan.slots let slot {
+        verify_slot(func.id, slot, mut slots, mut errors)
+    }
+
+    mut map<signed, DataSymbolDecl> syms ← empty
+
+    for from plan.symbols let sym {
+        verify_symbol(func.id, sym, mut syms, mut errors)
+    }
+
+    mut map<signed, bool> seen_accesses ← empty
+
+    for from plan.accesses let acc {
+        verify_access(func.id, acc, slots, syms, p, mut seen_accesses, mut errors)
+    }
+
+    return errors
+}
