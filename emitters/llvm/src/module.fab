@@ -19,11 +19,12 @@ protocol-v1 refusal taxonomy in \texttt{docs/design/llvm-lir-contract.md}.
 No partial \texttt{.ll} output is returned when any check fails.
 
 \subsection*{Modularity}
-Target header selection (\texttt{resolve\_target\_header}), type/calling
-convention formatting (\texttt{llvm\_ty}, \texttt{llvm\_cc}), and instruction
-lowering (\texttt{emit\_inst}, \texttt{emit\_term}) are separated so target
-ABI profiles and full CFG/operation lowering can replace or extend them
-without rewriting ingress or CLI wiring.
+Target header selection is delegated to \texttt{./target}
+(\texttt{resolve\_target} and \texttt{format\_target\_header}), while
+type/calling convention formatting (\texttt{llvm\_ty}, \texttt{llvm\_cc})
+and instruction lowering (\texttt{emit\_inst}, \texttt{emit\_term}) are
+separated so full CFG/operation lowering can extend them without rewriting
+ingress or CLI wiring.
 
 +++ faber
 # Minimal LIR-to-LLVM 18+ textual IR (.ll) module emitter (Phase 0 scaffold).
@@ -33,6 +34,7 @@ import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let lir_validate
+import from "./target"
 
 @ public
 class EmitError {
@@ -41,12 +43,6 @@ class EmitError {
     let string shape
     let string message
     let signed exit_code
-}
-
-@ public
-class TargetHeader {
-    let string triple
-    let string datalayout
 }
 
 class EmitCtx {
@@ -64,19 +60,6 @@ fn make_error(string category, string issue, string shape, string message, signe
 @ public
 fn to_refusal(EmitError err) → protocol.Refusal {
     return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-@ public
-fn resolve_target_header(string arch) → TargetHeader ⇥ EmitError {
-    switch arch {
-        case "" then return TargetHeader { triple ← "", datalayout ← "" }
-        case "aarch64-apple-darwin" then return TargetHeader { triple ← "aarch64-apple-darwin", datalayout ← "e-m:o-i64:64-i128:128-n32:64-S128-Fn32" }
-        case "aarch64-unknown-linux-gnu" then return TargetHeader { triple ← "aarch64-unknown-linux-gnu", datalayout ← "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32" }
-        case "x86_64-unknown-linux-gnu" then return TargetHeader { triple ← "x86_64-unknown-linux-gnu", datalayout ← "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128" }
-        case "x86_64-pc-windows-msvc" then return TargetHeader { triple ← "x86_64-pc-windows-msvc", datalayout ← "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128" }
-        case "wasm32" then throw make_error("capability", "llvm_narrow_ptr_unsupported", "wasm32", "LLVM lowering requires 8-byte pointers; target profile wasm32 uses 4-byte pointers", protocol.EXIT_UNSUPPORTED)
-        default then throw make_error("capability", "llvm_unknown_target", arch, "unknown target profile `§`"(arch), protocol.EXIT_UNSUPPORTED)
-    }
 }
 
 @ public
@@ -414,7 +397,15 @@ fn emit_entry_wrapper(program.Program prog, program.Entry entry) → string ⇥ 
 
 @ public
 fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ EmitError {
-    let TargetHeader target ← resolve_target_header(arch)
+    mut target.LlvmTarget ∪ none resolved ← null
+
+    do {
+        resolved ← target.resolve_target(arch)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
+
     let program.Program prog ← valid.program
 
     if prog.data.length() ≻ 0 then throw make_error("not_yet", "llvm_unsupported_data", "data", "static data objects are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
@@ -427,12 +418,8 @@ fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ Emit
     header.append(«; ModuleID = "§"»(mod_name))
     header.append(«source_filename = "§"»(mod_name))
 
-    if target.datalayout.length() ≻ 0 {
-        header.append(«target datalayout = "§"»(target.datalayout))
-    }
-
-    if target.triple.length() ≻ 0 {
-        header.append(«target triple = "§"»(target.triple))
+    if resolved ≢ null {
+        header.append(target.format_target_header(resolved))
     }
 
     sections.append(header.join("\n"))
@@ -493,7 +480,7 @@ describe "minimal LLVM 18+ module emission" {
     test "emits opaque-pointer .ll with no nsw/nuw for add32 slice" {
         let string ll ← mod.emit_document(add32_lir(), "aarch64-apple-darwin") ⊥ ""
         assert ll.contains(«; ModuleID = "faber_lir"»)
-        assert ll.contains(«target datalayout = "»)
+        assert ll.contains(«target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"»)
         assert ll.contains(«target triple = "aarch64-apple-darwin"»)
         assert ll.contains("define internal fastcc i32 @__faber_fn_0(ptr %v0, i32 %v1, i32 %v3)")
         assert ll.contains("%slot_s0 = alloca [4 x i8], align 4")
@@ -502,6 +489,14 @@ describe "minimal LLVM 18+ module emission" {
         assert ¬ ll.contains("nsw")
         assert ¬ ll.contains("nuw")
         assert ¬ ll.contains("i32*")
+    }
+
+    test "normalizes aliases and emits riscv64 target header" {
+        let string mac_ll ← mod.emit_document(add32_lir(), "arm64-apple-darwin") ⊥ ""
+        assert mac_ll.contains(«target triple = "aarch64-apple-darwin"»)
+        let string rv_ll ← mod.emit_document(add32_lir(), "riscv64-linux-gnu") ⊥ ""
+        assert rv_ll.contains(«target datalayout = "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"»)
+        assert rv_ll.contains(«target triple = "riscv64-unknown-linux-gnu"»)
     }
 
     test "omits target triple and datalayout when arch is empty" {
