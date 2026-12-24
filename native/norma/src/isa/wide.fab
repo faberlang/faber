@@ -1,0 +1,1052 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/wide} defines the target-neutral wide integer
+(\texttt{i128}, two 64-bit limbs) constraint model, verifier, lowering
+classifier, and exact mathematical reference evaluator for the Faber virtual
+ISA across native register targets (\texttt{aarch64}, \texttt{x86\_64}) and
+stack targets (\texttt{wasm32}). It aligns its op families, overflow flags,
+saturation clamping, trap expectations, rounding modes, and control shapes with
+\texttt{emitters/isa/src/reg\_wide\_ops.fab},
+\texttt{emitters/isa/src/reg\_wide\_overflow.fab}, and
+\texttt{emitters/isa/src/reg\_wide\_control.fab}.
+
+\subsection*{Key Types, Constraints, and Verification}
+\begin{itemize}
+  \item \textbf{Limb order and endianness:} \texttt{LimbOrder} binds
+        \texttt{lo\_index} and \texttt{hi\_index} to \texttt{profile.Endian}
+        (\texttt{[Low, High]} with indices $(0, 1)$ for little-endian targets
+        and \texttt{[High, Low]} with indices $(1, 0)$ for big-endian targets).
+  \item \textbf{Signedness and carry propagation:} \texttt{Signedness}
+        (\texttt{Signless}, \texttt{Signed}, \texttt{Unsigned}) and
+        \texttt{CarryMode} (\texttt{None}, \texttt{AddCarry},
+        \texttt{SubBorrow}, \texttt{MulPartial}, \texttt{ShiftCrossLimb})
+        preserve exact limb-chaining requirements (\texttt{lo $\to$ hi}) for
+        arithmetic, checked overflow, saturation, multiplication, and cross-limb
+        shifts.
+  \item \textbf{Op families and reused enums:} \texttt{WideOp} reuses
+        \texttt{ir.IntBinOp}, \texttt{ir.BitOp}, \texttt{ir.CmpOp},
+        \texttt{types.Ty}, and \texttt{types.RoundingMode}, adding
+        \texttt{WideOvfOp}, \texttt{WideSatOp}, \texttt{WideConvertOp},
+        \texttt{BitNot}, \texttt{Select}, \texttt{LoopArg}, and
+        \texttt{SpillArg}.
+  \item \textbf{Overflow flags, saturation, and trap rules:} checked overflow
+        ops (\texttt{sadd.ovf}, \texttt{ssub.ovf}, \texttt{smul.ovf},
+        \texttt{uadd.ovf}, \texttt{usub.ovf}, \texttt{umul.ovf}) require an
+        \texttt{i8} flag output and never trap; saturating ops clamp instead of
+        setting a flag; \texttt{sdiv.floor} carries both \texttt{DivByZero} and
+        \texttt{SignedMinDivNegOne} trap rules (exit status 70, reusing
+        \texttt{types.TrapKind}), while \texttt{srem.floor}, \texttt{udiv}, and
+        \texttt{urem} carry \texttt{DivByZero}.
+  \item \textbf{Out-slot ABI pressure:} \texttt{op\_needs\_out\_slot} checks
+        whether an operation's flattened scalar result slots exceed
+        \texttt{p.max\_fast\_returns} (for example \texttt{IntOvf} returns
+        $(i128, i8)$, three slots against \texttt{max\_fast\_returns = 2}).
+  \item \textbf{Structured diagnostics and fail-closed proof:}
+        \texttt{verify\_wide\_constraint} validates profiles, target feature
+        support (\texttt{classify\_wide\_op} not \texttt{Refused}), origins,
+        limb widths and counts, endian-bound limb ordering, carry chains,
+        signedness on both constraint and value specs, overflow flags,
+        saturation flags, trap expectations, rounding modes, and operand/result
+        shapes, returning \texttt{WideError} values whose
+        \texttt{format\_wide\_error} preserves \texttt{ir.format\_origin}.
+        \texttt{verify\_wide\_constraint\_proof} produces a fail-closed
+        \texttt{VerifiedWideConstraint} bound to its target profile and
+        lowering mode.
+  \item \textbf{Exact reference model:} \texttt{split\_i128\_limbs},
+        \texttt{join\_i128\_limbs}, \texttt{eval\_wide\_int},
+        \texttt{eval\_wide\_ovf}, \texttt{eval\_wide\_sat},
+        \texttt{eval\_wide\_bit}, \texttt{eval\_wide\_bitnot}, and
+        \texttt{eval\_wide\_cmp} use Faber's exact \texttt{inf} integer domain
+        to compare baseline, checked-overflow, saturating, and trapping results.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Constraint model only:} this module does not emit machine
+        instructions or register/stack schedules; each target emitter owns its
+        concrete 64-bit limb lowering (for example \texttt{adds}/\texttt{adcs},
+        \texttt{add}/\texttt{adc}, or Wasm \texttt{i64} pairs).
+  \item \textbf{128-bit pair scope:} only \texttt{i128} values composed of two
+        64-bit limbs are modeled; arbitrary \texttt{i256}/\texttt{i512} limb
+        vectors are outside this module's scope.
+  \item \textbf{Float conversion evaluation:} \texttt{sitofp}, \texttt{uitofp},
+        \texttt{fptosi}, and \texttt{fptoui} shape and rounding-mode constraints
+        are verified, while raw IEEE-754 bit-level float vector evaluation stays
+        in the dedicated wide-float regression suites.
+  \item \textbf{Division lowering classification:} 128-bit division/remainder
+        and float conversions classify as \texttt{RuntimeHelper} on every
+        current target profile because hardware 64-bit targets and Wasm MVP do
+        not expose single native 128-bit instructions for them.
+\end{itemize}
+
++++ faber
+# Wide integer (i128 / 2x64-bit limb) constraint model, verifier, lowering
+# classifier, and exact inf reference evaluator for the virtual ISA.
+#
+# Public import: import from "norma:isa/wide"
+# Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:lir/types"
+
+@ public
+const signed WIDE_BITS_I128 = 128
+
+@ public
+const signed LIMB_BITS = 64
+
+@ public
+enum Signedness {
+    Signless,
+    Signed,
+    Unsigned
+}
+
+@ public
+enum LimbRole {
+    Low,
+    High
+}
+
+@ public
+class LimbOrder {
+    let profile.Endian endian
+    let signed lo_index
+    let signed hi_index
+}
+
+@ public
+enum CarryMode {
+    None,
+    AddCarry,
+    SubBorrow,
+    MulPartial,
+    ShiftCrossLimb
+}
+
+@ public
+enum WideOvfOp {
+    SAdd,
+    SSub,
+    SMul,
+    UAdd,
+    USub,
+    UMul
+}
+
+@ public
+enum WideSatOp {
+    SAdd,
+    SSub,
+    UAdd,
+    USub
+}
+
+@ public
+enum WideConvertOp {
+    SExt,
+    ZExt,
+    Trunc,
+    SiToFp,
+    UiToFp,
+    FpToSi,
+    FpToUi
+}
+
+@ public
+union WideOp {
+    Const {
+        inf value
+    },
+    Int {
+        ir.IntBinOp op
+    },
+    IntOvf {
+        WideOvfOp op
+    },
+    IntSat {
+        WideSatOp op
+    },
+    Bit {
+        ir.BitOp op
+    },
+    BitNot,
+    Cmp {
+        ir.CmpOp op
+    },
+    Convert {
+        WideConvertOp op
+        types.Ty src_ty
+        types.Ty dst_ty
+        types.RoundingMode ∪ none rounding
+    },
+    Select,
+    LoopArg,
+    SpillArg {
+        signed prior_scalar_args
+    }
+}
+
+@ public
+enum TrapCondition {
+    DivByZero,
+    SignedMinDivNegOne
+}
+
+@ public
+class TrapRule {
+    let TrapCondition condition
+    let types.TrapKind kind
+    let signed exit_code
+    let string message
+}
+
+@ public
+class WideValueSpec {
+    let signed total_bits
+    let signed limb_bits
+    let Signedness signedness
+    let LimbOrder order
+    let list<LimbRole> limbs
+}
+
+@ public
+class WideConstraint {
+    let signed id
+    let ir.Origin origin
+    let WideOp op
+    let Signedness signedness
+    let list<WideValueSpec> operands
+    let WideValueSpec ∪ none wide_result
+    let types.Ty ∪ none scalar_result_ty
+    let types.Ty ∪ none overflow_flag_ty
+    let CarryMode carry
+    let bool carry_connected
+    let bool saturating
+    let list<TrapRule> trap_rules
+    let types.RoundingMode ∪ none rounding
+}
+
+@ public
+enum WideLoweringMode {
+    NativePair,
+    StackPair,
+    RuntimeHelper,
+    Refused
+}
+
+@ public
+enum WideErrorKind {
+    InvalidProfile,
+    InvalidOrigin,
+    LimbOrderMismatch,
+    InvalidLimbCount,
+    TruncatedWidth,
+    MissingCarryChain,
+    UnexpectedCarryFlag,
+    SignednessMismatch,
+    MissingOverflowFlag,
+    UnexpectedOverflowFlag,
+    SaturationMismatch,
+    MissingTrapRule,
+    MissingRoundingMode,
+    InvalidConvertShape,
+    InvalidResultShape,
+    UnsupportedTargetFeature
+}
+
+@ public
+class VerifiedWideConstraint {
+    let WideConstraint constraint
+    let string profile_id
+    let WideLoweringMode lowering_mode
+}
+
+@ public
+class WideError {
+    let WideErrorKind kind
+    let signed constraint_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class WideEvalResult {
+    let inf value
+    let signed overflow_flag
+    let TrapCondition ∪ none trap
+}
+
+fn u64_mod() → inf {
+    return 18446744073709551616
+}
+
+fn u128_mod() → inf {
+    return 340282366920938463463374607431768211456
+}
+
+fn i128_half() → inf {
+    return 170141183460469231731687303715884105728
+}
+
+fn wrap_i128(inf value) → inf {
+    let inf modulus ← u128_mod()
+    let inf half ← i128_half()
+    let inf bits ← value % modulus
+
+    if bits ≽ half then return bits - modulus
+
+    return bits
+}
+
+fn is_i128_ty(types.Ty ty) → bool {
+    return types.ty_eq(ty, variant types.Ty.I128)
+}
+
+fn is_i8_ty(types.Ty ty) → bool {
+    return types.ty_eq(ty, variant types.Ty.I8)
+}
+
+fn is_narrower_int(types.Ty ty) → bool {
+    let signed ∪ none bits ← types.ty_int_bits(ty)
+
+    if bits ⊨ none then return false
+
+    return bits ≺ WIDE_BITS_I128
+}
+
+fn has_valid_origin(ir.Origin o) → bool {
+    return o.lir_func ≽ 0 and o.derived_step ≽ 0
+}
+
+fn emit(mut list<WideError> errors, WideErrorKind kind, signed id, ir.Origin orig, string message) → void {
+    errors.append(WideError { kind ← kind, constraint_id ← id, origin ← orig, message ← message })
+}
+
+@ public
+fn limb_order_for(profile.Endian endian) → LimbOrder {
+    match endian {
+        case profile.Endian.Little then return LimbOrder { endian ← endian, lo_index ← 0, hi_index ← 1 }
+        case profile.Endian.Big then return LimbOrder { endian ← endian, lo_index ← 1, hi_index ← 0 }
+    }
+}
+
+@ public
+fn expected_limbs(profile.Endian endian) → list<LimbRole> {
+    match endian {
+        case profile.Endian.Little then return [LimbRole.Low, LimbRole.High]
+        case profile.Endian.Big then return [LimbRole.High, LimbRole.Low]
+    }
+}
+
+@ public
+fn i128_spec(profile.TargetProfile p, Signedness signedness) → WideValueSpec {
+    return WideValueSpec { total_bits ← WIDE_BITS_I128, limb_bits ← LIMB_BITS, signedness ← signedness, order ← limb_order_for(p.endian), limbs ← expected_limbs(p.endian) }
+}
+
+@ public
+fn signedness_name(Signedness s) → string {
+    match s {
+        case Signedness.Signless then return "signless"
+        case Signedness.Signed then return "signed"
+        case Signedness.Unsigned then return "unsigned"
+    }
+}
+
+@ public
+fn carry_mode_name(CarryMode mode) → string {
+    match mode {
+        case CarryMode.None then return "none"
+        case CarryMode.AddCarry then return "add-carry"
+        case CarryMode.SubBorrow then return "sub-borrow"
+        case CarryMode.MulPartial then return "mul-partial"
+        case CarryMode.ShiftCrossLimb then return "shift-cross-limb"
+    }
+}
+
+@ public
+fn ovf_op_name(WideOvfOp op) → string {
+    match op {
+        case WideOvfOp.SAdd then return "sadd.ovf"
+        case WideOvfOp.SSub then return "ssub.ovf"
+        case WideOvfOp.SMul then return "smul.ovf"
+        case WideOvfOp.UAdd then return "uadd.ovf"
+        case WideOvfOp.USub then return "usub.ovf"
+        case WideOvfOp.UMul then return "umul.ovf"
+    }
+}
+
+@ public
+fn sat_op_name(WideSatOp op) → string {
+    match op {
+        case WideSatOp.SAdd then return "sadd.sat"
+        case WideSatOp.SSub then return "ssub.sat"
+        case WideSatOp.UAdd then return "uadd.sat"
+        case WideSatOp.USub then return "usub.sat"
+    }
+}
+
+@ public
+fn convert_op_name(WideConvertOp op) → string {
+    match op {
+        case WideConvertOp.SExt then return "sext"
+        case WideConvertOp.ZExt then return "zext"
+        case WideConvertOp.Trunc then return "trunc"
+        case WideConvertOp.SiToFp then return "sitofp"
+        case WideConvertOp.UiToFp then return "uitofp"
+        case WideConvertOp.FpToSi then return "fptosi"
+        case WideConvertOp.FpToUi then return "fptoui"
+    }
+}
+
+fn int_bin_name(ir.IntBinOp op) → string {
+    match op {
+        case ir.IntBinOp.Add then return "add"
+        case ir.IntBinOp.Sub then return "sub"
+        case ir.IntBinOp.Mul then return "mul"
+        case ir.IntBinOp.SDivFloor then return "sdiv.floor"
+        case ir.IntBinOp.SRemFloor then return "srem.floor"
+        case ir.IntBinOp.UDiv then return "udiv"
+        case ir.IntBinOp.URem then return "urem"
+    }
+}
+
+fn bit_op_name(ir.BitOp op) → string {
+    match op {
+        case ir.BitOp.And then return "and"
+        case ir.BitOp.Or then return "or"
+        case ir.BitOp.Xor then return "xor"
+        case ir.BitOp.Shl then return "shl"
+        case ir.BitOp.LShr then return "lshr"
+        case ir.BitOp.AShr then return "ashr"
+    }
+}
+
+fn cmp_op_name(ir.CmpOp op) → string {
+    match op {
+        case ir.CmpOp.Eq then return "eq"
+        case ir.CmpOp.Ne then return "ne"
+        case ir.CmpOp.SLt then return "slt"
+        case ir.CmpOp.SLe then return "sle"
+        case ir.CmpOp.SGt then return "sgt"
+        case ir.CmpOp.SGe then return "sge"
+        case ir.CmpOp.ULt then return "ult"
+        case ir.CmpOp.ULe then return "ule"
+        case ir.CmpOp.UGt then return "ugt"
+        case ir.CmpOp.UGe then return "uge"
+    }
+}
+
+@ public
+fn op_name(WideOp op) → string {
+    match op {
+        case Const let ? then return "const"
+        case Int let iop then return int_bin_name(iop)
+        case IntOvf let oop then return ovf_op_name(oop)
+        case IntSat let sop then return sat_op_name(sop)
+        case Bit let bop then return bit_op_name(bop)
+        case BitNot then return "bitnot"
+        case Cmp let cop then return cmp_op_name(cop)
+        case Convert let cvop, ?, ?, ? then return convert_op_name(cvop)
+        case Select then return "select"
+        case LoopArg then return "loop-arg"
+        case SpillArg let ? then return "spill-arg"
+    }
+}
+
+@ public
+fn lowering_mode_name(WideLoweringMode mode) → string {
+    match mode {
+        case WideLoweringMode.NativePair then return "native-pair"
+        case WideLoweringMode.StackPair then return "stack-pair"
+        case WideLoweringMode.RuntimeHelper then return "runtime-helper"
+        case WideLoweringMode.Refused then return "refused"
+    }
+}
+
+@ public
+fn wide_error_kind_name(WideErrorKind kind) → string {
+    match kind {
+        case WideErrorKind.InvalidProfile then return "invalid-profile"
+        case WideErrorKind.InvalidOrigin then return "invalid-origin"
+        case WideErrorKind.LimbOrderMismatch then return "limb-order-mismatch"
+        case WideErrorKind.InvalidLimbCount then return "invalid-limb-count"
+        case WideErrorKind.TruncatedWidth then return "truncated-width"
+        case WideErrorKind.MissingCarryChain then return "missing-carry-chain"
+        case WideErrorKind.UnexpectedCarryFlag then return "unexpected-carry-flag"
+        case WideErrorKind.SignednessMismatch then return "signedness-mismatch"
+        case WideErrorKind.MissingOverflowFlag then return "missing-overflow-flag"
+        case WideErrorKind.UnexpectedOverflowFlag then return "unexpected-overflow-flag"
+        case WideErrorKind.SaturationMismatch then return "saturation-mismatch"
+        case WideErrorKind.MissingTrapRule then return "missing-trap-rule"
+        case WideErrorKind.MissingRoundingMode then return "missing-rounding-mode"
+        case WideErrorKind.InvalidConvertShape then return "invalid-convert-shape"
+        case WideErrorKind.InvalidResultShape then return "invalid-result-shape"
+        case WideErrorKind.UnsupportedTargetFeature then return "unsupported-target-feature"
+    }
+}
+
+@ public
+fn format_wide_error(WideError err) → string {
+    return "wide error [§{kind}] c§{cid} origin(§{orig}): §{msg}"(kind: wide_error_kind_name(err.kind), cid: err.constraint_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn int_bin_signedness(ir.IntBinOp op) → Signedness {
+    if op ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor] then return Signedness.Signed
+
+    if op ∈ [ir.IntBinOp.UDiv, ir.IntBinOp.URem] then return Signedness.Unsigned
+
+    return Signedness.Signless
+}
+
+fn ovf_signedness(WideOvfOp op) → Signedness {
+    if op ∈ [WideOvfOp.SAdd, WideOvfOp.SSub, WideOvfOp.SMul] then return Signedness.Signed
+
+    return Signedness.Unsigned
+}
+
+fn sat_signedness(WideSatOp op) → Signedness {
+    if op ∈ [WideSatOp.SAdd, WideSatOp.SSub] then return Signedness.Signed
+
+    return Signedness.Unsigned
+}
+
+fn bit_signedness(ir.BitOp op) → Signedness {
+    if op ≡ ir.BitOp.LShr then return Signedness.Unsigned
+
+    if op ≡ ir.BitOp.AShr then return Signedness.Signed
+
+    return Signedness.Signless
+}
+
+fn cmp_signedness(ir.CmpOp op) → Signedness {
+    if op ∈ [ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe] then return Signedness.Signed
+
+    if op ∈ [ir.CmpOp.ULt, ir.CmpOp.ULe, ir.CmpOp.UGt, ir.CmpOp.UGe] then return Signedness.Unsigned
+
+    return Signedness.Signless
+}
+
+fn convert_signedness(WideConvertOp op) → Signedness {
+    if op ∈ [WideConvertOp.SExt, WideConvertOp.SiToFp, WideConvertOp.FpToSi] then return Signedness.Signed
+
+    if op ∈ [WideConvertOp.ZExt, WideConvertOp.UiToFp, WideConvertOp.FpToUi] then return Signedness.Unsigned
+
+    return Signedness.Signless
+}
+
+@ public
+fn op_signedness(WideOp op) → Signedness {
+    match op {
+        case Int let iop then return int_bin_signedness(iop)
+        case IntOvf let oop then return ovf_signedness(oop)
+        case IntSat let sop then return sat_signedness(sop)
+        case Bit let bop then return bit_signedness(bop)
+        case Cmp let cop then return cmp_signedness(cop)
+        case Convert let cvop, ?, ?, ? then return convert_signedness(cvop)
+        case _ then return Signedness.Signless
+    }
+}
+
+fn int_bin_carry(ir.IntBinOp op) → CarryMode {
+    match op {
+        case ir.IntBinOp.Add then return CarryMode.AddCarry
+        case ir.IntBinOp.Sub then return CarryMode.SubBorrow
+        case ir.IntBinOp.Mul then return CarryMode.MulPartial
+        case _ then return CarryMode.None
+    }
+}
+
+fn ovf_carry(WideOvfOp op) → CarryMode {
+    if op ∈ [WideOvfOp.SAdd, WideOvfOp.UAdd] then return CarryMode.AddCarry
+
+    if op ∈ [WideOvfOp.SSub, WideOvfOp.USub] then return CarryMode.SubBorrow
+
+    return CarryMode.MulPartial
+}
+
+fn sat_carry(WideSatOp op) → CarryMode {
+    if op ∈ [WideSatOp.SAdd, WideSatOp.UAdd] then return CarryMode.AddCarry
+
+    return CarryMode.SubBorrow
+}
+
+@ public
+fn op_carry_mode(WideOp op) → CarryMode {
+    match op {
+        case Int let iop then return int_bin_carry(iop)
+        case IntOvf let oop then return ovf_carry(oop)
+        case IntSat let sop then return sat_carry(sop)
+        case Bit let bop {
+            if bop ∈ [ir.BitOp.Shl, ir.BitOp.LShr, ir.BitOp.AShr] then return CarryMode.ShiftCrossLimb
+
+            return CarryMode.None
+        }
+        case _ then return CarryMode.None
+    }
+}
+
+@ public
+fn op_trap_rules(WideOp op) → list<TrapRule> {
+    match op {
+        case Int let iop {
+            if ¬ ir.int_bin_is_div(iop) then return empty
+
+            mut list<TrapRule> rules ← [TrapRule { condition ← TrapCondition.DivByZero, kind ← types.TrapKind.DivisionByZero, exit_code ← 70, message ← "integer division failed" }]
+
+            if iop ≡ ir.IntBinOp.SDivFloor {
+                rules.append(TrapRule { condition ← TrapCondition.SignedMinDivNegOne, kind ← types.TrapKind.StoreOverflow, exit_code ← 70, message ← "integer overflow" })
+            }
+
+            return rules
+        }
+        case _ then return empty
+    }
+}
+
+@ public
+fn op_needs_out_slot(profile.TargetProfile p, WideOp op) → bool {
+    match op {
+        case IntOvf let ? then return 3 ≻ p.max_fast_returns
+        case _ then return false
+    }
+}
+
+fn float_feature_for(types.Ty ty) → profile.Feature ∪ none {
+    if types.ty_eq(ty, variant types.Ty.F32) then return profile.Feature.Float32
+
+    if types.ty_eq(ty, variant types.Ty.F64) then return profile.Feature.Float64
+
+    return null
+}
+
+fn classify_convert(profile.TargetProfile p, WideConvertOp op, types.Ty src_ty, types.Ty dst_ty) → WideLoweringMode {
+    if op ∈ [WideConvertOp.SExt, WideConvertOp.ZExt, WideConvertOp.Trunc] {
+        if profile.is_stack(p) then return WideLoweringMode.StackPair
+
+        return WideLoweringMode.NativePair
+    }
+
+    let types.Ty fp_ty ← when op ∈ [WideConvertOp.SiToFp, WideConvertOp.UiToFp] then dst_ty else src_ty
+    let profile.Feature ∪ none req ← float_feature_for(fp_ty)
+
+    if req ⊨ none or ¬ profile.supports(p, req) {
+        return WideLoweringMode.Refused
+    }
+
+    return WideLoweringMode.RuntimeHelper
+}
+
+@ public
+fn classify_wide_op(profile.TargetProfile p, WideOp op) → WideLoweringMode {
+    if ¬ profile.supports(p, profile.Feature.Int64) then return WideLoweringMode.Refused
+
+    match op {
+        case Int let iop {
+            if ir.int_bin_is_div(iop) then return WideLoweringMode.RuntimeHelper
+        }
+        case IntOvf let oop {
+            if oop ∈ [WideOvfOp.SMul, WideOvfOp.UMul] and profile.is_register(p) and ¬ profile.supports(p, profile.Feature.MulOvf64) {
+                return WideLoweringMode.RuntimeHelper
+            }
+        }
+        case Convert let cvop, src_ty, dst_ty, ? then return classify_convert(p, cvop, src_ty, dst_ty)
+        case Select {
+            if ¬ p.has_select then return WideLoweringMode.Refused
+        }
+        case _ {}
+    }
+
+    if profile.is_stack(p) then return WideLoweringMode.StackPair
+
+    if profile.supports(p, profile.Feature.I128Arith) then return WideLoweringMode.NativePair
+
+    return WideLoweringMode.RuntimeHelper
+}
+
+fn expected_operand_count(WideOp op) → signed {
+    match op {
+        case Const let ? then return 0
+        case BitNot then return 1
+        case LoopArg then return 1
+        case Convert let cvop, ?, ?, ? {
+            if cvop ∈ [WideConvertOp.Trunc, WideConvertOp.SiToFp, WideConvertOp.UiToFp] then return 1
+
+            return 0
+        }
+        case _ then return 2
+    }
+}
+
+fn expected_scalar_result(WideOp op) → types.Ty ∪ none {
+    match op {
+        case Cmp let ? then return variant types.Ty.I8
+        case Convert let cvop, ?, dst_ty, ? {
+            if cvop ∈ [WideConvertOp.Trunc, WideConvertOp.SiToFp, WideConvertOp.UiToFp] then return dst_ty
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+@ public
+fn build_constraint(signed id, ir.Origin origin, profile.TargetProfile p, WideOp op, types.RoundingMode ∪ none rounding) → WideConstraint {
+    let Signedness s ← op_signedness(op)
+    let CarryMode carry ← op_carry_mode(op)
+    let signed op_count ← expected_operand_count(op)
+    mut list<WideValueSpec> ops ← empty
+
+    for exclusive op_count {
+        ops.append(i128_spec(p, s))
+    }
+
+    let types.Ty ∪ none scalar_ty ← expected_scalar_result(op)
+    let WideValueSpec ∪ none wide_res ← when scalar_ty ⊨ none then i128_spec(p, s) else null
+    mut types.Ty ∪ none ovf_ty ← null
+    mut bool is_sat ← false
+
+    match op {
+        case IntOvf let ? then ovf_ty ← variant types.Ty.I8
+        case IntSat let ? then is_sat ← true
+        case _ {}
+    }
+
+    return WideConstraint { id ← id, origin ← origin, op ← op, signedness ← s, operands ← ops, wide_result ← wide_res, scalar_result_ty ← scalar_ty, overflow_flag_ty ← ovf_ty, carry ← carry, carry_connected ← carry ≢ CarryMode.None, saturating ← is_sat, trap_rules ← op_trap_rules(op), rounding ← rounding }
+}
+
+fn check_value_spec(signed id, ir.Origin orig, string label, WideValueSpec spec, Signedness want_sign, profile.TargetProfile p, mut list<WideError> errors) → void {
+    if spec.total_bits ≢ WIDE_BITS_I128 or spec.limb_bits ≢ LIMB_BITS {
+        emit(mut errors, WideErrorKind.TruncatedWidth, id, orig, "§{label} expected §{tw}-bit value with §{lw}-bit limbs, got §{gt}-bit / §{gl}-bit"(label: label, tw: WIDE_BITS_I128, lw: LIMB_BITS, gt: spec.total_bits, gl: spec.limb_bits))
+    }
+
+    if spec.signedness ≢ want_sign {
+        emit(mut errors, WideErrorKind.SignednessMismatch, id, orig, "§{label} expected signedness §{want}, got §{got}"(label: label, want: signedness_name(want_sign), got: signedness_name(spec.signedness)))
+    }
+
+    if spec.limbs.length() ≢ 2 {
+        emit(mut errors, WideErrorKind.InvalidLimbCount, id, orig, "§{label} expected 2 limbs, got §{count}"(label: label, count: spec.limbs.length()))
+        return
+    }
+
+    let LimbOrder want_order ← limb_order_for(p.endian)
+    let list<LimbRole> want_limbs ← expected_limbs(p.endian)
+
+    if spec.order ≢ want_order or spec.limbs ≢ want_limbs {
+        emit(mut errors, WideErrorKind.LimbOrderMismatch, id, orig, "§{label} limb order does not match target endianness"(label))
+    }
+}
+
+fn check_carry_and_flags(WideConstraint c, mut list<WideError> errors) → void {
+    let CarryMode want_carry ← op_carry_mode(c.op)
+
+    if c.carry ≢ want_carry or (want_carry ≢ CarryMode.None and ¬ c.carry_connected) {
+        emit(mut errors, WideErrorKind.MissingCarryChain, c.id, c.origin, "op §{op} requires carry mode §{mode} with connected chain"(op: op_name(c.op), mode: carry_mode_name(want_carry)))
+    }
+    elif want_carry ≡ CarryMode.None and c.carry_connected {
+        emit(mut errors, WideErrorKind.UnexpectedCarryFlag, c.id, c.origin, "op § does not carry across limbs"(op_name(c.op)))
+    }
+
+    mut bool is_ovf ← false
+    mut bool is_sat ← false
+
+    match c.op {
+        case IntOvf let ? then is_ovf ← true
+        case IntSat let ? then is_sat ← true
+        case _ {}
+    }
+
+    if is_ovf and (c.overflow_flag_ty ⊨ none or ¬ is_i8_ty(c.overflow_flag_ty)) {
+        emit(mut errors, WideErrorKind.MissingOverflowFlag, c.id, c.origin, "op § requires i8 overflow flag output"(op_name(c.op)))
+    }
+    elif ¬ is_ovf and c.overflow_flag_ty ⊭ none {
+        emit(mut errors, WideErrorKind.UnexpectedOverflowFlag, c.id, c.origin, "op § must not declare an overflow flag output"(op_name(c.op)))
+    }
+
+    if c.saturating ≢ is_sat {
+        emit(mut errors, WideErrorKind.SaturationMismatch, c.id, c.origin, "op § saturation flag mismatch"(op_name(c.op)))
+    }
+}
+
+fn trap_rule_present(TrapRule want, list<TrapRule> rules) → bool {
+    for from rules let got {
+        if got.condition ≡ want.condition and got.kind ≡ want.kind and got.exit_code ≡ want.exit_code {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn check_traps(WideConstraint c, mut list<WideError> errors) → void {
+    for from op_trap_rules(c.op) let want {
+        if ¬ trap_rule_present(want, c.trap_rules) {
+            emit(mut errors, WideErrorKind.MissingTrapRule, c.id, c.origin, "op §{op} missing trap rule §{msg} (exit §{code})"(op: op_name(c.op), msg: want.message, code: want.exit_code))
+        }
+    }
+}
+
+fn convert_shape_ok(WideConvertOp op, types.Ty src_ty, types.Ty dst_ty) → bool {
+    if op ∈ [WideConvertOp.SExt, WideConvertOp.ZExt] then return is_narrower_int(src_ty) and is_i128_ty(dst_ty)
+
+    if op ≡ WideConvertOp.Trunc then return is_i128_ty(src_ty) and is_narrower_int(dst_ty)
+
+    if op ∈ [WideConvertOp.SiToFp, WideConvertOp.UiToFp] then return is_i128_ty(src_ty) and types.ty_is_float(dst_ty)
+
+    return types.ty_is_float(src_ty) and is_i128_ty(dst_ty)
+}
+
+fn rounding_matches(types.RoundingMode ∪ none a, types.RoundingMode ∪ none b) → bool {
+    if a ⊨ none and b ⊨ none {
+        return true
+    }
+
+    if a ⊨ none or b ⊨ none {
+        return false
+    }
+
+    return a ≡ b
+}
+
+fn check_convert(WideConstraint c, WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, types.RoundingMode ∪ none op_rounding, mut list<WideError> errors) → void {
+    if ¬ convert_shape_ok(op, src_ty, dst_ty) {
+        emit(mut errors, WideErrorKind.InvalidConvertShape, c.id, c.origin, "invalid convert §{op}: §{src} → §{dst}"(op: convert_op_name(op), src: types.ty_name(src_ty), dst: types.ty_name(dst_ty)))
+    }
+
+    if ¬ rounding_matches(op_rounding, c.rounding) {
+        emit(mut errors, WideErrorKind.MissingRoundingMode, c.id, c.origin, "convert § rounding mode disagrees between op and constraint"(convert_op_name(op)))
+    }
+
+    if op ∈ [WideConvertOp.FpToSi, WideConvertOp.FpToUi] and c.rounding ⊨ none {
+        emit(mut errors, WideErrorKind.MissingRoundingMode, c.id, c.origin, "convert § requires an explicit rounding mode"(convert_op_name(op)))
+    }
+}
+
+fn check_result_shape(WideConstraint c, mut list<WideError> errors) → void {
+    let signed want_ops ← expected_operand_count(c.op)
+
+    if c.operands.length() ≢ want_ops {
+        emit(mut errors, WideErrorKind.InvalidResultShape, c.id, c.origin, "op §{op} expected §{want} wide operands, got §{got}"(op: op_name(c.op), want: want_ops, got: c.operands.length()))
+    }
+
+    let types.Ty ∪ none want_scalar ← expected_scalar_result(c.op)
+
+    if want_scalar ⊨ none {
+        if c.wide_result ⊨ none or c.scalar_result_ty ⊭ none {
+            emit(mut errors, WideErrorKind.InvalidResultShape, c.id, c.origin, "op § must produce a wide i128 result"(op_name(c.op)))
+        }
+    }
+    elif c.wide_result ⊭ none or c.scalar_result_ty ⊨ none or ¬ types.ty_eq(c.scalar_result_ty, want_scalar) {
+        emit(mut errors, WideErrorKind.InvalidResultShape, c.id, c.origin, "op §{op} must produce scalar result §{ty}"(op: op_name(c.op), ty: types.ty_name(want_scalar)))
+    }
+}
+
+@ public
+fn verify_wide_constraint(WideConstraint c, profile.TargetProfile p) → list<WideError> {
+    mut list<WideError> errors ← empty
+
+    for from profile.validate_profile(p) let pe {
+        emit(mut errors, WideErrorKind.InvalidProfile, c.id, c.origin, profile.format_profile_error(pe))
+    }
+
+    if classify_wide_op(p, c.op) ≡ WideLoweringMode.Refused {
+        emit(mut errors, WideErrorKind.UnsupportedTargetFeature, c.id, c.origin, "profile §{prof} does not support wide op §{op}"(prof: p.id, op: op_name(c.op)))
+    }
+
+    if ¬ has_valid_origin(c.origin) {
+        emit(mut errors, WideErrorKind.InvalidOrigin, c.id, c.origin, "constraint origin must have non-negative lir_func and derived_step")
+    }
+
+    let Signedness want_sign ← op_signedness(c.op)
+
+    for from c.operands at [i] let spec {
+        check_value_spec(c.id, c.origin, "operand §"(i), spec, want_sign, p, mut errors)
+    }
+
+    if c.wide_result ⊭ none {
+        check_value_spec(c.id, c.origin, "result", c.wide_result, want_sign, p, mut errors)
+    }
+
+    if c.signedness ≢ want_sign {
+        emit(mut errors, WideErrorKind.SignednessMismatch, c.id, c.origin, "op §{op} expected signedness §{want}, got §{got}"(op: op_name(c.op), want: signedness_name(want_sign), got: signedness_name(c.signedness)))
+    }
+
+    check_carry_and_flags(c, mut errors)
+    check_traps(c, mut errors)
+
+    match c.op {
+        case Convert let cvop, src_ty, dst_ty, op_round then check_convert(c, cvop, src_ty, dst_ty, op_round, mut errors)
+        case SpillArg let prior {
+            if prior ≺ 0 {
+                emit(mut errors, WideErrorKind.InvalidResultShape, c.id, c.origin, "spill-arg prior_scalar_args must be non-negative, got §"(prior))
+            }
+        }
+        case _ {}
+    }
+
+    check_result_shape(c, mut errors)
+    return errors
+}
+
+@ public
+fn verify_wide_constraint_proof(WideConstraint c, profile.TargetProfile p) → VerifiedWideConstraint ⇥ list<WideError> {
+    let list<WideError> errors ← verify_wide_constraint(c, p)
+    require errors.is_empty() throw errors
+    return VerifiedWideConstraint { constraint ← c, profile_id ← p.id, lowering_mode ← classify_wide_op(p, c.op) }
+}
+
+@ public
+fn split_i128_limbs(inf value, profile.Endian endian) → list<inf> {
+    let inf u ← value % u128_mod()
+    let inf base ← u64_mod()
+    let inf lo ← u % base
+    let inf hi ← u / base
+
+    match endian {
+        case profile.Endian.Little then return [lo, hi]
+        case profile.Endian.Big then return [hi, lo]
+    }
+}
+
+@ public
+fn join_i128_limbs(list<inf> limbs, profile.Endian endian, ir.Origin origin) → inf ⇥ WideError {
+    require limbs.length() ≡ 2 throw WideError { kind ← WideErrorKind.InvalidLimbCount, constraint_id ← -1, origin ← origin, message ← "expected 2 64-bit limbs, got §"(limbs.length()) }
+    let LimbOrder order ← limb_order_for(endian)
+    let inf base ← u64_mod()
+    let inf lo ← limbs[order.lo_index]
+    let inf hi ← limbs[order.hi_index]
+    require lo ≽ 0 and lo ≺ base and hi ≽ 0 and hi ≺ base throw WideError { kind ← WideErrorKind.TruncatedWidth, constraint_id ← -1, origin ← origin, message ← "each limb must fit in unsigned 64-bit range [0, 2^64)" }
+    return wrap_i128(hi * base + lo)
+}
+
+@ public
+fn eval_wide_int(ir.IntBinOp op, inf lhs, inf rhs) → WideEvalResult {
+    let inf modulus ← u128_mod()
+    let inf min_val ← -i128_half()
+    let inf ua ← lhs % modulus
+    let inf ub ← rhs % modulus
+
+    match op {
+        case ir.IntBinOp.Add then return WideEvalResult { value ← wrap_i128(lhs + rhs), overflow_flag ← 0, trap ← null }
+        case ir.IntBinOp.Sub then return WideEvalResult { value ← wrap_i128(lhs - rhs), overflow_flag ← 0, trap ← null }
+        case ir.IntBinOp.Mul then return WideEvalResult { value ← wrap_i128(lhs * rhs), overflow_flag ← 0, trap ← null }
+        case ir.IntBinOp.SDivFloor {
+            if rhs ≡ 0 then return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← TrapCondition.DivByZero }
+
+            if lhs ≡ min_val and rhs ≡ -1 {
+                return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← TrapCondition.SignedMinDivNegOne }
+            }
+
+            return WideEvalResult { value ← lhs / rhs, overflow_flag ← 0, trap ← null }
+        }
+        case ir.IntBinOp.SRemFloor {
+            if rhs ≡ 0 then return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← TrapCondition.DivByZero }
+
+            return WideEvalResult { value ← lhs % rhs, overflow_flag ← 0, trap ← null }
+        }
+        case ir.IntBinOp.UDiv {
+            if ub ≡ 0 then return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← TrapCondition.DivByZero }
+
+            return WideEvalResult { value ← wrap_i128(ua / ub), overflow_flag ← 0, trap ← null }
+        }
+        case ir.IntBinOp.URem {
+            if ub ≡ 0 then return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← TrapCondition.DivByZero }
+
+            return WideEvalResult { value ← wrap_i128(ua % ub), overflow_flag ← 0, trap ← null }
+        }
+    }
+}
+
+fn eval_ovf_exact(WideOvfOp op, inf a, inf b) → inf {
+    if op ∈ [WideOvfOp.SAdd, WideOvfOp.UAdd] then return a + b
+
+    if op ∈ [WideOvfOp.SSub, WideOvfOp.USub] then return a - b
+
+    return a * b
+}
+
+@ public
+fn eval_wide_ovf(WideOvfOp op, inf lhs, inf rhs) → WideEvalResult {
+    let inf modulus ← u128_mod()
+    let inf half ← i128_half()
+    let bool is_unsigned ← ovf_signedness(op) ≡ Signedness.Unsigned
+    let inf a ← when is_unsigned then lhs % modulus else lhs
+    let inf b ← when is_unsigned then rhs % modulus else rhs
+    let inf exact ← eval_ovf_exact(op, a, b)
+    let bool overflowed ← when is_unsigned then exact ≺ 0 or exact ≽ modulus else exact ≺ -half or exact ≽ half
+    let signed flag ← when overflowed then 1 else 0
+    return WideEvalResult { value ← wrap_i128(exact), overflow_flag ← flag, trap ← null }
+}
+
+@ public
+fn eval_wide_sat(WideSatOp op, inf lhs, inf rhs) → WideEvalResult {
+    let inf modulus ← u128_mod()
+    let inf half ← i128_half()
+    let bool is_unsigned ← sat_signedness(op) ≡ Signedness.Unsigned
+    let inf a ← when is_unsigned then lhs % modulus else lhs
+    let inf b ← when is_unsigned then rhs % modulus else rhs
+    let inf exact ← when op ∈ [WideSatOp.SAdd, WideSatOp.UAdd] then a + b else a - b
+
+    if is_unsigned {
+        if exact ≺ 0 then return WideEvalResult { value ← 0, overflow_flag ← 0, trap ← null }
+
+        if exact ≽ modulus then return WideEvalResult { value ← -1, overflow_flag ← 0, trap ← null }
+
+        return WideEvalResult { value ← wrap_i128(exact), overflow_flag ← 0, trap ← null }
+    }
+
+    if exact ≺ -half then return WideEvalResult { value ← -half, overflow_flag ← 0, trap ← null }
+
+    if exact ≽ half then return WideEvalResult { value ← half - 1, overflow_flag ← 0, trap ← null }
+
+    return WideEvalResult { value ← exact, overflow_flag ← 0, trap ← null }
+}
+
+@ public
+fn eval_wide_bit(ir.BitOp op, inf lhs, inf rhs) → inf {
+    let inf modulus ← u128_mod()
+    let inf a ← lhs % modulus
+    let inf b ← rhs % modulus
+    let signed shift ↤ rhs % WIDE_BITS_I128 ⊥ 0
+
+    match op {
+        case ir.BitOp.And then return wrap_i128(a ∧ b)
+        case ir.BitOp.Or then return wrap_i128(a ∨ b)
+        case ir.BitOp.Xor then return wrap_i128(a ⊻ b)
+        case ir.BitOp.Shl then return wrap_i128(a ⇐ shift)
+        case ir.BitOp.LShr then return wrap_i128(a ⇒ shift)
+        case ir.BitOp.AShr then return wrap_i128(lhs ⇒ shift)
+    }
+}
+
+@ public
+fn eval_wide_bitnot(inf value) → inf {
+    return wrap_i128(-value - 1)
+}
+
+@ public
+fn eval_wide_cmp(ir.CmpOp op, inf lhs, inf rhs) → signed {
+    let inf modulus ← u128_mod()
+    let bool is_unsigned ← cmp_signedness(op) ≡ Signedness.Unsigned
+    let inf a ← when is_unsigned then lhs % modulus else lhs
+    let inf b ← when is_unsigned then rhs % modulus else rhs
+    mut bool res ← false
+
+    match op {
+        case ir.CmpOp.Eq then res ← a ≡ b
+        case ir.CmpOp.Ne then res ← a ≢ b
+        case ir.CmpOp.SLt then res ← a ≺ b
+        case ir.CmpOp.ULt then res ← a ≺ b
+        case ir.CmpOp.SLe then res ← a ≼ b
+        case ir.CmpOp.ULe then res ← a ≼ b
+        case ir.CmpOp.SGt then res ← a ≻ b
+        case ir.CmpOp.UGt then res ← a ≻ b
+        case ir.CmpOp.SGe then res ← a ≽ b
+        case ir.CmpOp.UGe then res ← a ≽ b
+    }
+
+    return when res then 1 else 0
+}
