@@ -26,6 +26,16 @@ class CodeWriter {
         if self.depth ≻ 0 then self.depth ↓
     }
 
+    fn indent_line() → void {
+        if self.at_line_start {
+            for exclusive self.depth {
+                self.chunks.append("    ")
+            }
+
+            self.at_line_start ← false
+        }
+    }
+
     fn write(string value) → void {
         let list<b8> bytes ↤ value
         let signed n ← bytes.length()
@@ -34,14 +44,7 @@ class CodeWriter {
         for exclusive n let i {
             if (bytes[i] ↦ u8) ↦ signed ≡ 10 {
                 if i ≻ start {
-                    if self.at_line_start {
-                        for exclusive self.depth {
-                            self.chunks.append("    ")
-                        }
-
-                        self.at_line_start ← false
-                    }
-
+                    self.indent_line()
                     self.chunks.append(bytes[start ‥ i] ↦ string ⊥ "")
                 }
 
@@ -52,13 +55,7 @@ class CodeWriter {
         }
 
         if start ≺ n {
-            if self.at_line_start {
-                for exclusive self.depth {
-                    self.chunks.append("    ")
-                }
-
-                self.at_line_start ← false
-            }
+            self.indent_line()
 
             if start ≡ 0 {
                 self.chunks.append(value)
@@ -116,6 +113,19 @@ fn refusal(string code, string detail) → Reply {
     return Reply { status = 1, stdout = "", stderr = "(error (code " + code + ") (detail " + quoted(detail) + "))\n" }
 }
 
+# Count UTF-8 leading bytes in a half-open range.
+fn character_count(list<b8> bytes, signed start, signed end) → signed {
+    mut signed count ← 0
+
+    for range start ‥ end let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 128 or b ≽ 192 then count ↑
+    }
+
+    return count
+}
+
 # Preserve the string entry point while selecting on original UTF-8 bytes.
 @ public
 fn select_section(string input, string tier) → string ⇥ string {
@@ -125,24 +135,11 @@ fn select_section(string input, string tier) → string ⇥ string {
     mut string selected ← input
 
     if section.start ≻ 0 or section.end ≺ total {
-        mut signed char_start ← 0
-
-        for exclusive section.start let i {
-            let signed b ↤ bytes[i] ↦ u8
-
-            if b ≺ 128 or b ≽ 192 then char_start ↑
-        }
-
+        let signed char_start ← character_count(bytes, 0, section.start)
         mut signed char_end ← input.length()
 
         if section.end ≺ total {
-            char_end ← char_start
-
-            for range section.start ‥ section.end let i {
-                let signed b ↤ bytes[i] ↦ u8
-
-                if b ≺ 128 or b ≽ 192 then char_end ↑
-            }
+            char_end ← char_start + character_count(bytes, section.start, section.end)
         }
 
         selected ← input[char_start ‥ char_end]
@@ -201,38 +198,42 @@ fn kir_schema(sexp.Tree tree, signed id) → string ⇥ string {
     return version
 }
 
+fn kir_collection_schema(sexp.Tree tree, list<signed> root) → string ⇥ string {
+    if symbol_is(tree, root[0], "kir") then return kir_schema(tree, tree.root)
+
+    if ¬ symbol_is(tree, root[0], "kir-programs") then throw "wrong envelope tier"
+
+    mut string version ← ""
+
+    for from root[1 ‥ root.length()] let program {
+        let string found ← kir_schema(tree, program)
+
+        if version ≢ "" and version ≢ found then throw "mixed KIR schemas"
+
+        version ← found
+    }
+
+    return version
+}
+
+fn hir_artifact_schema(sexp.Tree tree, signed id) → string ⇥ string {
+    let list<signed> header ← sexp.kids_of(tree, id)
+
+    if header.length() ≢ 3 then throw "invalid HIR header"
+
+    if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
+
+    return sexp.text(tree, header[1])
+}
+
 fn schema_of(sexp.Tree tree, string tier) → string ⇥ string {
     let list<signed> root ← sexp.kids_of(tree, tree.root)
 
     if root.length() ≺ 2 then throw "missing envelope"
 
-    if tier ≡ "kir" {
-        if symbol_is(tree, root[0], "kir") then return kir_schema(tree, tree.root)
+    if tier ≡ "kir" then return kir_collection_schema(tree, root)
 
-        if ¬ symbol_is(tree, root[0], "kir-programs") then throw "wrong envelope tier"
-
-        mut string version ← ""
-
-        for from root[1 ‥ root.length()] let program {
-            let string found ← kir_schema(tree, program)
-
-            if version ≢ "" and version ≢ found then throw "mixed KIR schemas"
-
-            version ← found
-        }
-
-        return version
-    }
-
-    if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") {
-        let list<signed> header ← sexp.kids_of(tree, root[1])
-
-        if header.length() ≢ 3 then throw "invalid HIR header"
-
-        if ¬ symbol_is(tree, header[0], "header") or ¬ sexp.is_symbol(tree, header[1]) or ¬ sexp.is_symbol(tree, header[2]) then throw "invalid HIR header"
-
-        return sexp.text(tree, header[1])
-    }
+    if tier ≡ "hir" and symbol_is(tree, root[0], "artifact") then return hir_artifact_schema(tree, root[1])
 
     if ¬ symbol_is(tree, root[0], tier) then throw "wrong envelope tier"
 
@@ -349,5 +350,49 @@ fn write_reply(Reply reply) → void {
     }
     catch err {
         process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./emitter" let emitter
+import from "norma:sexp"
+
+fn test_emit(sexp.Tree tree) → string ⇥ string {
+    let _ ? ← tree
+    return "ok"
+}
+
+describe "emitter assembly" {
+    test "writes chunks and indents only nonempty lines" {
+        mut emitter.CodeWriter out ← emitter.CodeWriter {}
+        out.indent()
+        out.write("α")
+        out.write("b\n\nλ\nend")
+        out.dedent()
+        out.write("!\n")
+        out.write("")
+        assert out.finish() ≡ "    αb\n\n    λ\n    end!\n"
+    }
+
+    test "selects UTF-8 content and normalizes CRLF" {
+        let string input ← "+++ toml\r\nname = \"é\"\r\n+++ sexp mir\r\n(mir (schema 2) (text \"λ\"))\r\n+++ text stdout\r\nignored\r\n"
+        assert emitter.select_section(input, "mir") ≡ "(mir (schema 2) (text \"λ\"))\n"
+        assert emitter.select_section("(mir (schema 2))\r\n", "mir") ≡ "(mir (schema 2))\n"
+    }
+
+    test "dispatches a valid schema" {
+        let emitter.Reply reply ← emitter.dispatch(["emit"], "+++ sexp mir\n(mir (schema 2))\n", "mir", "2", "", test_emit)
+        assert reply.status ≡ 0 and reply.stdout ≡ "ok" and reply.stderr ≡ ""
+    }
+
+    test "reports schema failures through dispatch" {
+        let emitter.Reply duplicate ← emitter.dispatch(["emit"], "+++ sexp mir\n(mir (schema 2) (schema 2))\n", "mir", "2", "", test_emit)
+        assert duplicate.status ≡ 1 and duplicate.stdout ≡ "" and duplicate.stderr ≡ "(error (code schema) (detail \"duplicate schema\"))\n"
+        let emitter.Reply header ← emitter.dispatch(["emit"], "+++ sexp hir\n(artifact (header 1))\n", "hir", "1", "", test_emit)
+        assert header.status ≡ 1 and header.stderr ≡ "(error (code schema) (detail \"invalid HIR header\"))\n"
+        let emitter.Reply missing ← emitter.dispatch(["emit"], "+++ sexp kir\n(kir (object (\"other\" (number 1))))\n", "kir", "1", "", test_emit)
+        assert missing.status ≡ 1 and missing.stderr ≡ "(error (code schema) (detail \"missing schema\"))\n"
+        let emitter.Reply mixed ← emitter.dispatch(["emit"], "+++ sexp kir\n(kir-programs (kir (object (\"schema\" (number 1)))) (kir (object (\"schema\" (number 2)))))\n", "kir", "1", "", test_emit)
+        assert mixed.status ≡ 1 and mixed.stderr ≡ "(error (code schema) (detail \"mixed KIR schemas\"))\n"
     }
 }
