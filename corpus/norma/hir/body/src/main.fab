@@ -137,6 +137,12 @@ fn test_all_statements() → void ⇥ envelope.HirError {
     let list<body.Expression> walked ← hir.walk_block(unit.tables, blk, 32)
     assert walked.length() ≡ 8
     assert walked[0].literal_value ≡ "42"
+    assert walked[1].literal_value ≡ "1"
+    assert walked[2].literal_value ≡ "2"
+    assert walked[3].literal_value ≡ "3"
+    assert walked[4].literal_value ≡ "4"
+    assert walked[5].literal_value ≡ "5"
+    assert hir.walk_block(unit.tables, blk, 8).length() ≡ 8
     assert walked[6].literal_value ≡ "6"
     assert walked[7].literal_value ≡ "7"
 
