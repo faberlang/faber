@@ -291,9 +291,11 @@ fn check_diamond_and_swap_loop(profile.TargetProfile p) → void {
     assert_no_overlapping_reg_conflicts(d_plan, bank)
     let ir.Func loop_f ← make_swap_loop_func()
     let reg_plan.RegPlan l_plan ← must_plan(loop_f, p, 1, reg_plan.AllocMode.Optimized)
+
     if bank.allocatable_gprs.length() ≽ 6 {
         assert l_plan.spill_requests.is_empty()
     }
+
     assert_no_overlapping_reg_conflicts(l_plan, bank)
     let reg_plan.RegAssignment ∪ none a_limit ← reg_plan.assignment_for_val(l_plan, 2)
     let reg_plan.RegAssignment ∪ none a_step ← reg_plan.assignment_for_val(l_plan, 7)
@@ -306,12 +308,15 @@ fn check_diamond_and_swap_loop(profile.TargetProfile p) → void {
     let reg_plan.PhysReg ∪ none rx ← assigned_reg(l_plan, 4)
     let reg_plan.PhysReg ∪ none ry ← assigned_reg(l_plan, 5)
     let reg_plan.PhysReg ∪ none rlim ← assigned_reg(l_plan, 2)
+
     if rx ⊭ none and ry ⊭ none {
         assert rx.id ≢ ry.id
     }
+
     if rx ⊭ none and rlim ⊭ none {
         assert rx.id ≢ rlim.id
     }
+
     if ry ⊭ none and rlim ⊭ none {
         assert ry.id ≢ rlim.id
     }
