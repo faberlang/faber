@@ -1,3 +1,3 @@
-Simplify emitter assembly and schema validation
+Simplify HIR numeric width and literal decoding
 
-Extract focused helpers while preserving output and error behavior.
+Extract focused validators while preserving wire decoding behavior.
