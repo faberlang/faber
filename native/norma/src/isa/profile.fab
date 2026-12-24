@@ -1,12 +1,61 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/profile} models target compilation profiles along orthogonal
+axes so register-machine native targets (\texttt{aarch64}, \texttt{x86\_64}) and
+stack-machine WebAssembly targets (\texttt{wasm32}) share one legalization and
+planning pipeline without hard-coding OS or target-triple switches.
+
+\subsection*{Axes, Built-in Profiles, and Validation}
+\begin{itemize}
+  \item \textbf{Orthogonal axes:} \texttt{Arch}, \texttt{ExecModel}
+        (\texttt{Register} vs.\ \texttt{Stack}), \texttt{Abi},
+        \texttt{Container} (\texttt{MachO}, \texttt{Elf}, \texttt{Coff},
+        \texttt{Wasm}), \texttt{Endian}, \texttt{HostEnv}, and declarative
+        \texttt{Feature} capabilities.
+  \item \textbf{Built-in profiles:} \texttt{aarch64\_apple\_darwin},
+        \texttt{aarch64\_unknown\_linux\_gnu},
+        \texttt{x86\_64\_unknown\_linux\_gnu},
+        \texttt{x86\_64\_pc\_windows\_msvc}, and \texttt{wasm32}, all looked up
+        by canonical ID via \texttt{by\_id}.
+  \item \textbf{Feature tags:} \texttt{feature\_tag} and
+        \texttt{parse\_feature\_tag} map between \texttt{Feature} values and the
+        versioned LIR capability tag vocabulary (e.g.\ \texttt{int-64-v1},
+        \texttt{multi-return-v1}) mirroring \texttt{crates/radix-lir}.
+  \item \textbf{Self-validation:} \texttt{validate\_profile} checks axis
+        compatibility (architecture vs.\ execution model, ABI, and pointer
+        width; ABI vs.\ container; container vs.\ host environment), power-of-two
+        stack alignment (\texttt{is\_power\_of\_two}), red-zone legality,
+        positive fast-return limits, and duplicate features.
+  \item \textbf{Host specialization:} \texttt{with\_host\_env} adapts a profile's
+        host environment (for example \texttt{wasm32} from \texttt{Freestanding}
+        to \texttt{Wasi}, \texttt{Browser}, or \texttt{Worker}) while enforcing
+        container/host compatibility.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Only the five current Faber target profiles are pre-populated;
+        \texttt{riscv64}, \texttt{wasm64}, and big-endian targets are not yet
+        represented in \texttt{Arch} or \texttt{by\_id}.
+  \item \texttt{Feature} entries are declarative capability bits; whether a
+        specific instruction lowers directly, expands, requires a runtime
+        helper, or is refused is decided by \texttt{norma:isa/legalize} and
+        downstream target planners.
+  \item \texttt{wasm32()} defaults to \texttt{HostEnv.Freestanding} and enables
+        only \texttt{Int64}, \texttt{IntDiv}, \texttt{Float32},
+        \texttt{Float64}, and \texttt{MultiReturn}; SIMD128 and atomics stay
+        disabled on the baseline MVP profile.
+\end{itemize}
+
 +++ faber
 # Target profile separating architecture, execution model, ABI, container,
 # host environment, and capability features.
 #
-# Built-in profiles mirror crates/radix-lir/src/target.rs and
-# crates/radix-lir/src/capability.rs.
+# Public import: import from "norma:isa/profile"
+# Mirrors crates/radix-lir/src/target.rs and crates/radix-lir/src/capability.rs.
 
 @ public
 enum Arch {
@@ -158,20 +207,7 @@ fn feature_name(Feature f) → string {
 
 @ public
 fn feature_tag(Feature f) → string {
-    match f {
-        case Feature.Int64 then return "int-64-v1"
-        case Feature.IntDiv then return "int-div-v1"
-        case Feature.Float32 then return "float-32-v1"
-        case Feature.Float64 then return "float-64-v1"
-        case Feature.I128Arith then return "i128-arith-v1"
-        case Feature.Fma then return "fma-v1"
-        case Feature.Simd128 then return "simd-128-v1"
-        case Feature.MultiReturn then return "multi-return-v1"
-        case Feature.Atomics then return "atomics-v1"
-        case Feature.SaturatingArith then return "saturating-arith-v1"
-        case Feature.MulOvf64 then return "mul-ovf-64-v1"
-        case Feature.FuncAddr then return "func-addr-v1"
-    }
+    return "§-v1"(feature_name(f))
 }
 
 @ public
@@ -246,18 +282,14 @@ fn host_env_name(HostEnv env) → string {
 
 @ public
 fn supports(TargetProfile p, Feature f) → bool {
-    for from p.features let item {
-        if item ≡ f then return true
-    }
-
-    return false
+    return f ∈ p.features
 }
 
 @ public
 fn supports_tag(TargetProfile p, string tag) → bool {
     let Feature ∪ none f ← parse_feature_tag(tag)
 
-    if f ≡ null then return false
+    if f ⊨ none then return false
 
     return supports(p, f)
 }
@@ -270,6 +302,11 @@ fn is_register(TargetProfile p) → bool {
 @ public
 fn is_stack(TargetProfile p) → bool {
     return p.exec_model ≡ ExecModel.Stack
+}
+
+@ public
+fn is_power_of_two(signed n) → bool {
+    return n ≻ 0 and n ∧ (n - 1) ≡ 0
 }
 
 @ public
@@ -307,20 +344,6 @@ fn by_id(string id) → TargetProfile ∪ none {
         case "wasm32" then return wasm32()
         default then return null
     }
-}
-
-fn is_power_of_two(signed n) → bool {
-    if n ≼ 0 then return false
-
-    mut signed x ← n
-
-    for ∞ while x ≻ 1 {
-        if x % 2 ≢ 0 then return false
-
-        x ← x / 2
-    }
-
-    return true
 }
 
 fn arch_matches_exec(Arch arch, ExecModel exec_model) → bool {
@@ -367,14 +390,13 @@ fn container_admits_host(Container container, HostEnv env) → bool {
 }
 
 fn requires_zero_red_zone(TargetProfile p) → bool {
-    return p.exec_model ≡ ExecModel.Stack or p.abi ≡ Abi.Win64 or p.abi ≡ Abi.LinuxAapcs64
+    return p.exec_model ≡ ExecModel.Stack or p.abi ∈ [Abi.Win64, Abi.LinuxAapcs64]
 }
 
 @ public
 fn with_host_env(TargetProfile p, HostEnv env) → TargetProfile ⇥ ProfileError {
-    if ¬ container_admits_host(p.container, env) then throw variant ContainerHostMismatch { container ← p.container, host_env ← env }
-
-    return TargetProfile { id ← p.id, arch ← p.arch, exec_model ← p.exec_model, abi ← p.abi, container ← p.container, host_env ← env, ptr_bytes ← p.ptr_bytes, endian ← p.endian, stack_align ← p.stack_align, red_zone_bytes ← p.red_zone_bytes, simd_bytes ← p.simd_bytes, max_fast_returns ← p.max_fast_returns, has_select ← p.has_select, features ← p.features }
+    require container_admits_host(p.container, env) throw variant ContainerHostMismatch { container ← p.container, host_env ← env }
+    return TargetProfile { host_env ← env } from p
 }
 
 fn check_profile_axes(TargetProfile p, mut list<ProfileError> errors) → void {
@@ -408,7 +430,7 @@ fn check_profile_layout(TargetProfile p, mut list<ProfileError> errors) → void
         errors.append(variant InvalidRedZone { reason ← "red zone cannot be negative", bytes ← p.red_zone_bytes })
     }
     elif p.red_zone_bytes ≻ 0 and requires_zero_red_zone(p) {
-        errors.append(variant InvalidRedZone { reason ← "red zone must be zero for § / §"(exec_model_name(p.exec_model), abi_name(p.abi)), bytes ← p.red_zone_bytes })
+        errors.append(variant InvalidRedZone { reason ← "red zone must be zero for §{model} / §{abi}"(model: exec_model_name(p.exec_model), abi: abi_name(p.abi)), bytes ← p.red_zone_bytes })
     }
 
     if p.max_fast_returns ≼ 0 {
@@ -433,7 +455,7 @@ fn check_duplicate_features(TargetProfile p, mut list<ProfileError> errors) → 
 
 @ public
 fn validate_profile(TargetProfile p) → list<ProfileError> {
-    mut list<ProfileError> errors ← []
+    mut list<ProfileError> errors ← empty
     check_profile_axes(p, mut errors)
     check_profile_layout(p, mut errors)
     check_duplicate_features(p, mut errors)
@@ -442,12 +464,12 @@ fn validate_profile(TargetProfile p) → list<ProfileError> {
 
 @ public
 fn check_required_tags(TargetProfile p, list<string> tags) → list<ProfileError> {
-    mut list<ProfileError> errors ← []
+    mut list<ProfileError> errors ← empty
 
     for from tags let tag {
         let Feature ∪ none f ← parse_feature_tag(tag)
 
-        if f ≡ null {
+        if f ⊨ none {
             errors.append(variant UnknownFeatureTag { tag ← tag })
         }
         elif ¬ supports(p, f) {
@@ -478,16 +500,16 @@ fn profile_error_name(ProfileError err) → string {
 @ public
 fn format_profile_error(ProfileError err) → string {
     match err {
-        case ArchExecMismatch let arch, exec_model then return "arch § incompatible with execution model §"(arch_name(arch), exec_model_name(exec_model))
-        case ArchAbiMismatch let arch, abi then return "arch § incompatible with ABI §"(arch_name(arch), abi_name(abi))
-        case ArchPtrBytesMismatch let arch, ptr_bytes then return "arch § cannot use §-byte pointers"(arch_name(arch), ptr_bytes)
-        case AbiContainerMismatch let abi, container then return "ABI § incompatible with container §"(abi_name(abi), container_name(container))
-        case ContainerHostMismatch let container, host_env then return "container § incompatible with host environment §"(container_name(container), host_env_name(host_env))
+        case ArchExecMismatch let arch, exec_model then return "arch §{arch} incompatible with execution model §{model}"(arch: arch_name(arch), model: exec_model_name(exec_model))
+        case ArchAbiMismatch let arch, abi then return "arch §{arch} incompatible with ABI §{abi}"(arch: arch_name(arch), abi: abi_name(abi))
+        case ArchPtrBytesMismatch let arch, ptr_bytes then return "arch §{arch} cannot use §{bytes}-byte pointers"(arch: arch_name(arch), bytes: ptr_bytes)
+        case AbiContainerMismatch let abi, container then return "ABI §{abi} incompatible with container §{container}"(abi: abi_name(abi), container: container_name(container))
+        case ContainerHostMismatch let container, host_env then return "container §{container} incompatible with host environment §{host}"(container: container_name(container), host: host_env_name(host_env))
         case InvalidStackAlign let align then return "stack alignment must be a positive power of two, got §"(align)
-        case InvalidRedZone let reason, bytes then return "§ (got §)"(reason, bytes)
+        case InvalidRedZone let reason, bytes then return "§{reason} (got §{bytes})"(reason: reason, bytes: bytes)
         case InvalidMaxFastReturns let count then return "max_fast_returns must be positive, got §"(count)
         case DuplicateFeature let feature then return "duplicate feature § in profile"(feature_name(feature))
         case UnknownFeatureTag let tag then return "unknown feature tag `§`"(tag)
-        case UnsupportedFeature let target_id, feature then return "target `§` does not support required feature §"(target_id, feature_name(feature))
+        case UnsupportedFeature let target_id, feature then return "target `§{target}` does not support required feature §{feature}"(target: target_id, feature: feature_name(feature))
     }
 }

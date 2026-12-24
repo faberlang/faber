@@ -24,7 +24,7 @@ fn must_block(signed id, ir.BlockHint hint, list<ir.BlockParam> params, list<ir.
         return ir.build_block(id, hint, params, insts, term, term_origin)
     }
     catch err {
-        panic "build_block failed: " + ir.format_build_error(err)
+        panic "build_block failed: §"(ir.format_build_error(err))
     }
 }
 
@@ -33,7 +33,7 @@ fn must_func(signed id, string name, signed revision, list<ir.FuncParam> params,
         return ir.build_func(id, name, revision, params, rets, entry_block, blocks)
     }
     catch err {
-        panic "build_func failed: " + ir.format_build_error(err)
+        panic "build_func failed: §"(ir.format_build_error(err))
     }
 }
 
@@ -42,16 +42,12 @@ fn must_module(string name, signed revision, list<ir.Func> functions, list<ir.Ex
         return ir.build_module(name, revision, functions, exports)
     }
     catch err {
-        panic "build_module failed: " + ir.format_build_error(err)
+        panic "build_module failed: §"(ir.format_build_error(err))
     }
 }
 
 fn assert_eq_ids(list<signed> got, list<signed> expected) → void {
-    assert got.length() ≡ expected.length()
-
-    for range 0 ‥ expected.length() let i {
-        assert got[i] ≡ expected[i]
-    }
+    assert got ≡ expected
 }
 
 fn make_diamond_func() → ir.Func {
@@ -150,7 +146,14 @@ fn check_scalar_types() → void {
     assert ir.parse_scalar_ty("i16") ⁇ ir.ScalarTy.I64 ≡ ir.ScalarTy.I16
     assert ir.parse_scalar_ty("i32") ⁇ ir.ScalarTy.I64 ≡ ir.ScalarTy.I32
     assert ir.parse_scalar_ty("i64") ⁇ ir.ScalarTy.I8 ≡ ir.ScalarTy.I64
-    assert ir.parse_scalar_ty("f64") ≡ null
+    assert ir.parse_scalar_ty("f64") ⊨ none
+    assert ir.format_origin(ir.origin(1, 2, 3, 4)) ≡ "1:2:3+4"
+    assert ir.int_bin_is_div(ir.IntBinOp.SDivFloor)
+    assert ir.int_bin_is_div(ir.IntBinOp.SRemFloor)
+    assert ir.int_bin_is_div(ir.IntBinOp.UDiv)
+    assert ir.int_bin_is_div(ir.IntBinOp.URem)
+    assert ¬ ir.int_bin_is_div(ir.IntBinOp.Add)
+    assert ¬ ir.int_bin_is_div(ir.IntBinOp.Mul)
 }
 
 fn check_fixtures() → void {
@@ -163,14 +166,14 @@ fn check_fixtures() → void {
     # Fixture 1: pure scalar diamond traversal and RPO
     assert (isa.find_func(m, 0) ⁇ trapping).name ≡ "diamond"
     assert (ir.find_func(m, 0) ⁇ trapping).name ≡ "diamond"
-    assert ir.find_func(m, 99) ≡ null
+    assert ir.find_func(m, 99) ⊨ none
     assert_eq_ids(ir.block_ids(diamond), [0, 1, 2, 3])
     assert_eq_ids(ir.rpo_block_ids(diamond), [0, 1, 2, 3])
     assert_eq_ids(ir.predecessor_blocks(diamond, 3), [1, 2])
     let ir.Inst ∪ none sel_opt ← ir.find_inst(diamond, 4)
-    assert sel_opt ≢ null
+    assert sel_opt ⊭ none
     assert_eq_ids(ir.inst_used_vals(sel_opt ⁇ diamond.blocks[0].insts[0]), [3, 6, 1])
-    assert ir.find_inst(diamond, 999) ≡ null
+    assert ir.find_inst(diamond, 999) ⊨ none
     let ir.Block b0 ← ir.find_block(diamond, 0) ⁇ diamond.blocks[0]
     assert_eq_ids(ir.term_used_vals(b0.term), [3])
     assert ir.term_edges(b0.term).length() ≡ 2

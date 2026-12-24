@@ -1,10 +1,59 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/validate} is the semantic verifier for \texttt{norma:isa/ir}
+scalar functions and modules. Downstream passes such as legalization and
+if-conversion consume its revision-bound proof wrappers
+(\texttt{VerifiedFunc}, \texttt{VerifiedModule}) so malformed or stale IR cannot
+reach target lowering or encoding.
+
+\subsection*{Checks Performed}
+\begin{itemize}
+  \item \textbf{Structural hygiene:} non-negative and unique function, block,
+        value, instruction, and edge IDs; non-empty block list; valid entry
+        block with empty block parameters; valid module export table.
+  \item \textbf{Dominance and SSA:} builds the CFG and iterative
+        Cooper--Harvey--Kennedy dominator tree, then walks the dominator tree
+        with a scoped undo log to reject undefined values, intra-block forward
+        or self uses, and cross-branch dominance violations.
+  \item \textbf{Typing and conversions:} enforces matching operand/result
+        widths for \texttt{IntBin}/\texttt{BitBin}, \texttt{i8} predicates on
+        \texttt{Cmp}/\texttt{Select}/\texttt{Branch}, strict widening for
+        \texttt{SExt}/\texttt{ZExt}, strict narrowing for \texttt{Trunc}, and
+        exact arity/type agreement on every branch/jump edge and \texttt{Return}.
+  \item \textbf{Unreachable blocks:} unreachable and duplicate-ID blocks are
+        still checked locally with an empty dominating scope so local type and
+        undefined-value defects are not silently masked.
+  \item \textbf{Proof freshness:} \texttt{verify\_func\_proof} and
+        \texttt{verify\_module\_proof} fail closed on any error; callers verify
+        currency against graph edits with \texttt{is\_func\_proof\_current} and
+        \texttt{is\_module\_proof\_current}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Core scalar IR only:} validates \texttt{norma:isa/ir} constructs
+        only. Storage plans, call plans, edge-copy schedules, register plans,
+        and stack plans are verified by their dedicated \texttt{norma:isa/*}
+        verifiers.
+  \item \textbf{No structural mutation guards:} \texttt{VerifiedFunc} and
+        \texttt{VerifiedModule} detect revision drift by comparing
+        \texttt{verified\_revision} against \texttt{Func.revision} /
+        \texttt{Module.revision}; passes that mutate a graph must call
+        \texttt{ir.bump\_func\_revision} / \texttt{ir.bump\_module\_revision}.
+  \item \textbf{No constant-range overflow check:} \texttt{ScalarConst} payload
+        ranges (for example whether an \texttt{I8} literal fits $[-128, 127]$)
+        are not range-checked here beyond matching \texttt{Inst.ty}.
+\end{itemize}
+
 +++ faber
-# Verifier for virtual ISA scalar CFG definitions, dominance, types, and control flow.
+# Verifier for virtual ISA scalar CFG definitions, dominance, types, and
+# control flow, with typed diagnostics and revision-bound proof wrappers.
 #
-# Provides typed diagnostics with source origins and graph-revision proof wrappers.
+# Public import: import from "norma:isa/validate"
+# Depends on: norma:isa/ir
 import from "norma:isa/ir"
 
 @ public
@@ -74,8 +123,7 @@ fn error_kind_name(VerifyErrorKind kind) → string {
 
 @ public
 fn format_error(VerifyError err) → string {
-    let ir.Origin o ← err.origin
-    return "verify error [§] fn§ bb§ inst§ origin(§:§:§+§): §"(error_kind_name(err.kind), err.func_id, err.block_id, err.inst_id, o.lir_func, o.lir_block, o.lir_inst, o.derived_step, err.message)
+    return "verify error [§{kind}] fn§{func} bb§{block} inst§{inst} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, block: err.block_id, inst: err.inst_id, orig: ir.format_origin(err.origin), msg: err.message)
 }
 
 fn emit(mut list<VerifyError> errors, VerifyErrorKind kind, signed func_id, signed block_id, signed inst_id, ir.Origin orig, string message) → void {
@@ -91,33 +139,17 @@ fn const_ty(ir.ScalarConst c) → ir.ScalarTy {
     }
 }
 
-fn get_int_list(map<signed, list<signed>> m, signed key) → list<signed> {
-    let list<signed> ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return []
-}
-
-fn get_int_or(map<signed, signed> m, signed key, signed fallback) → signed {
-    let signed ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return fallback
-}
-
 fn get_block_at(ir.Func f, map<signed, signed> first_idx, signed bid) → ir.Block ∪ none {
     let signed ∪ none idx ← first_idx.get(bid)
 
-    if idx ≡ null then return null
+    if idx ⊨ none then return null
 
     return f.blocks[idx]
 }
 
 fn check_id_nonneg(signed func_id, signed block_id, signed inst_id, ir.Origin orig, string kind, signed id, mut list<VerifyError> errors) → void {
     if id ≺ 0 {
-        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst_id, orig, "negative § id §"(kind, id))
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst_id, orig, "negative §{kind} id §{id}"(kind: kind, id: id))
     }
 }
 
@@ -125,7 +157,7 @@ fn claim_unique_id(signed func_id, signed block_id, signed inst_id, ir.Origin or
     check_id_nonneg(func_id, block_id, inst_id, orig, kind, id, mut errors)
 
     if seen.has(id) {
-        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst_id, orig, "duplicate § id §"(kind, id))
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst_id, orig, "duplicate §{kind} id §{id}"(kind: kind, id: id))
         return
     }
 
@@ -168,7 +200,7 @@ fn collect_block_edges(signed func_id, ir.Block b, mut map<signed, bool> seen_ed
 }
 
 fn collect_block_params(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → list<ir.ScalarTy> {
-    mut list<ir.ScalarTy> ptys ← []
+    mut list<ir.ScalarTy> ptys ← empty
 
     for from b.params let p {
         ptys.append(p.ty)
@@ -188,8 +220,7 @@ fn index_func(ir.Func f, mut list<VerifyError> errors) → FuncIndex {
     mut map<signed, bool> seen_edges ← empty
     collect_func_params(f, mut all_vals, mut errors)
 
-    for range 0 ‥ f.blocks.length() let bi {
-        let ir.Block b ← f.blocks[bi]
+    for from f.blocks at [bi] let b {
         claim_unique_id(f.id, b.id, -1, b.term_origin, "block", b.id, mut seen_blocks, mut errors)
 
         if ¬ first_idx.has(b.id) {
@@ -210,19 +241,24 @@ fn index_func(ir.Func f, mut list<VerifyError> errors) → FuncIndex {
 }
 
 fn build_cfg_edges(ir.Func f, map<signed, signed> first_idx, mut map<signed, list<signed>> preds, mut map<signed, list<signed>> succs) → void {
-    for range 0 ‥ f.blocks.length() let bi {
-        let ir.Block b ← f.blocks[bi]
+    for from f.blocks at [bi] let b {
+        if first_idx.get(b.id) ⁇ (-1) ≢ bi then continue
 
-        if get_int_or(first_idx, b.id, -1) ≢ bi then continue
-
-        mut list<signed> out_succs ← []
+        mut list<signed> out_succs ← empty
 
         for from ir.term_edges(b.term) let e {
             if first_idx.has(e.target) {
                 out_succs.append(e.target)
-                mut list<signed> plist ← get_int_list(preds, e.target)
-                plist.append(b.id)
-                preds[e.target] ← plist
+                let list<signed> ∪ none existing ← preds.get(e.target)
+
+                if existing ⊭ none {
+                    mut list<signed> plist ← copy existing
+                    plist.append(b.id)
+                    preds[e.target] ← plist
+                }
+                else {
+                    preds[e.target] ← [b.id]
+                }
             }
         }
 
@@ -231,20 +267,20 @@ fn build_cfg_edges(ir.Func f, map<signed, signed> first_idx, mut map<signed, lis
 }
 
 fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut map<signed, bool> reachable) → list<signed> {
-    mut list<signed> post ← []
+    mut list<signed> post ← empty
     mut list<signed> stack_bid ← [entry]
     mut list<signed> stack_idx ← [0]
     reachable[entry] ← true
 
-    for ∞ while stack_bid.length() ≻ 0 {
+    for ∞ while ¬ stack_bid.is_empty() {
         let signed top ← stack_bid.length() - 1
         let signed cur ← stack_bid[top]
         let signed idx ← stack_idx[top]
-        let list<signed> nexts ← get_int_list(succs, cur)
+        let list<signed> ∪ none nexts_opt ← succs.get(cur)
 
-        if idx ≺ nexts.length() {
+        if nexts_opt ⊭ none and idx ≺ nexts_opt.length() {
             stack_idx[top] ← idx + 1
-            let signed nx ← nexts[idx]
+            let signed nx ← nexts_opt[idx]
 
             if ¬ reachable.has(nx) {
                 reachable[nx] ← true
@@ -263,12 +299,11 @@ fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut map<signed, 
 }
 
 fn reverse_to_rpo(list<signed> postorder, mut map<signed, signed> rpo_pos) → list<signed> {
-    mut list<signed> rpo ← []
+    mut list<signed> rpo ← copy postorder
+    rpo.reverse()
 
-    for reverse 0 ‥ postorder.length() let i {
-        let signed bid ← postorder[i]
-        rpo_pos[bid] ← rpo.length()
-        rpo.append(bid)
+    for from rpo at [pos] let bid {
+        rpo_pos[bid] ← pos
     }
 
     return rpo
@@ -277,8 +312,8 @@ fn reverse_to_rpo(list<signed> postorder, mut map<signed, signed> rpo_pos) → l
 fn step_idom_finger(signed node, signed target_pos, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
     mut signed cur ← node
 
-    for ∞ while get_int_or(rpo_pos, cur, 0) ≻ target_pos {
-        let signed nxt ← get_int_or(idom, cur, cur)
+    for ∞ while rpo_pos.get(cur) ⁇ 0 ≻ target_pos {
+        let signed nxt ← idom.get(cur) ⁇ cur
 
         if nxt ≡ cur then break
 
@@ -293,12 +328,12 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
     mut signed f2 ← b2
 
     for ∞ while f1 ≢ f2 {
-        f1 ← step_idom_finger(f1, get_int_or(rpo_pos, f2, 0), idom, rpo_pos)
-        f2 ← step_idom_finger(f2, get_int_or(rpo_pos, f1, 0), idom, rpo_pos)
+        f1 ← step_idom_finger(f1, rpo_pos.get(f2) ⁇ 0, idom, rpo_pos)
+        f2 ← step_idom_finger(f2, rpo_pos.get(f1) ⁇ 0, idom, rpo_pos)
 
-        if f1 ≢ f2 and get_int_or(rpo_pos, f1, 0) ≡ get_int_or(rpo_pos, f2, 0) {
-            let signed next1 ← get_int_or(idom, f1, f1)
-            let signed next2 ← get_int_or(idom, f2, f2)
+        if f1 ≢ f2 and rpo_pos.get(f1) ⁇ 0 ≡ rpo_pos.get(f2) ⁇ 0 {
+            let signed next1 ← idom.get(f1) ⁇ f1
+            let signed next2 ← idom.get(f2) ⁇ f2
 
             if next1 ≡ f1 and next2 ≡ f2 {
                 break
@@ -313,9 +348,13 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
 }
 
 fn compute_block_idom(signed b, map<signed, list<signed>> preds, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    let list<signed> ∪ none b_preds ← preds.get(b)
+
+    if b_preds ⊨ none then return -1
+
     mut signed new_idom ← -1
 
-    for from get_int_list(preds, b) let p {
+    for from b_preds let p {
         if ¬ idom.has(p) then continue
 
         if new_idom ≺ 0 {
@@ -341,7 +380,7 @@ fn compute_idoms(signed entry, list<signed> rpo, map<signed, list<signed>> preds
             let signed b ← rpo[ri]
             let signed new_idom ← compute_block_idom(b, preds, idom, rpo_pos)
 
-            if new_idom ≽ 0 and get_int_or(idom, b, -1) ≢ new_idom {
+            if new_idom ≽ 0 and idom.get(b) ⁇ (-1) ≢ new_idom {
                 idom[b] ← new_idom
                 changed ← true
             }
@@ -361,12 +400,19 @@ fn build_dom_children(ir.Func f, signed entry, map<signed, signed> idom) → map
         }
 
         seen[b.id] ← true
-        let signed parent ← get_int_or(idom, b.id, -1)
+        let signed parent ← idom.get(b.id) ⁇ (-1)
 
         if parent ≽ 0 {
-            mut list<signed> cl ← get_int_list(children, parent)
-            cl.append(b.id)
-            children[parent] ← cl
+            let list<signed> ∪ none existing ← children.get(parent)
+
+            if existing ⊭ none {
+                mut list<signed> cl ← copy existing
+                cl.append(b.id)
+                children[parent] ← cl
+            }
+            else {
+                children[parent] ← [b.id]
+            }
         }
     }
 
@@ -392,7 +438,7 @@ fn compute_dom_tree(ir.Func f, map<signed, signed> first_idx) → DomTree {
 fn lookup_val(signed func_id, signed block_id, signed inst_id, ir.Origin orig, signed v, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → ir.ScalarTy ∪ none {
     let ir.ScalarTy ∪ none found ← available.get(v)
 
-    if found ≢ null then return found
+    if found ⊭ none then return found
 
     if all_vals.has(v) {
         emit(mut errors, VerifyErrorKind.DominanceViolation, func_id, block_id, inst_id, orig, "value v§ does not dominate use"(v))
@@ -407,12 +453,12 @@ fn check_bin_op(signed func_id, signed block_id, ir.Inst inst, string label, sig
     let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
     let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
 
-    if lt ≡ null or rt ≡ null {
+    if lt ⊨ none or rt ⊨ none {
         return
     }
 
     if lt ≢ rt or lt ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§ requires matching operands and result type, got (§, §) → §"(label, ir.scalar_ty_name(lt), ir.scalar_ty_name(rt), ir.scalar_ty_name(inst.ty)))
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{op} requires matching operands and result type, got (§{lhs}, §{rhs}) → §{res}"(op: label, lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt), res: ir.scalar_ty_name(inst.ty)))
     }
 }
 
@@ -420,12 +466,12 @@ fn check_cmp_op(signed func_id, signed block_id, ir.Inst inst, signed lhs, signe
     let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
     let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
 
-    if lt ≡ null or rt ≡ null {
+    if lt ⊨ none or rt ⊨ none {
         return
     }
 
     if lt ≢ rt {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "cmp operands must match, got § and §"(ir.scalar_ty_name(lt), ir.scalar_ty_name(rt)))
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "cmp operands must match, got §{lhs} and §{rhs}"(lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
         return
     }
 
@@ -439,12 +485,12 @@ fn check_select_op(signed func_id, signed block_id, ir.Inst inst, signed cond, s
     let ir.ScalarTy ∪ none tt ← lookup_val(func_id, block_id, inst.id, inst.origin, then_val, available, all_vals, mut errors)
     let ir.ScalarTy ∪ none ft ← lookup_val(func_id, block_id, inst.id, inst.origin, else_val, available, all_vals, mut errors)
 
-    if ct ≡ null or tt ≡ null or ft ≡ null {
+    if ct ⊨ none or tt ⊨ none or ft ⊨ none {
         return
     }
 
     if ct ≢ ir.ScalarTy.I8 or tt ≢ ft or tt ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "select requires (i8, T, T) → T, got (§, §, §) → §"(ir.scalar_ty_name(ct), ir.scalar_ty_name(tt), ir.scalar_ty_name(ft), ir.scalar_ty_name(inst.ty)))
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "select requires (i8, T, T) → T, got (§{cond}, §{tv}, §{fv}) → §{res}"(cond: ir.scalar_ty_name(ct), tv: ir.scalar_ty_name(tt), fv: ir.scalar_ty_name(ft), res: ir.scalar_ty_name(inst.ty)))
     }
 }
 
@@ -462,15 +508,15 @@ fn convert_width_ok(ir.ConvertOp cop, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) �
 fn check_convert_op(signed func_id, signed block_id, ir.Inst inst, ir.ConvertOp cop, signed src, ir.ScalarTy dst_ty, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
 
-    if st ≡ null then return
+    if st ⊨ none then return
 
     if dst_ty ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "convert dst_ty § does not match inst type §"(ir.scalar_ty_name(dst_ty), ir.scalar_ty_name(inst.ty)))
+        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "convert dst_ty §{dst} does not match inst type §{inst}"(dst: ir.scalar_ty_name(dst_ty), inst: ir.scalar_ty_name(inst.ty)))
         return
     }
 
     if ¬ convert_width_ok(cop, st, dst_ty) {
-        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "invalid convert from § to §"(ir.scalar_ty_name(st), ir.scalar_ty_name(dst_ty)))
+        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "invalid convert from §{src} to §{dst}"(src: ir.scalar_ty_name(st), dst: ir.scalar_ty_name(dst_ty)))
     }
 }
 
@@ -480,7 +526,7 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
             let ir.ScalarTy cty ← const_ty(c)
 
             if cty ≢ inst.ty {
-                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "const width § does not match inst type §"(ir.scalar_ty_name(cty), ir.scalar_ty_name(inst.ty)))
+                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "const width §{const_ty} does not match inst type §{inst_ty}"(const_ty: ir.scalar_ty_name(cty), inst_ty: ir.scalar_ty_name(inst.ty)))
             }
         }
         case IntBin let ?, lhs, rhs then check_bin_op(func_id, block_id, inst, "intbin", lhs, rhs, available, all_vals, mut errors)
@@ -490,8 +536,8 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
         case Copy let src {
             let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
 
-            if st ≢ null and st ≢ inst.ty {
-                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "copy source § does not match inst type §"(ir.scalar_ty_name(st), ir.scalar_ty_name(inst.ty)))
+            if st ⊭ none and st ≢ inst.ty {
+                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "copy source §{src} does not match inst type §{inst}"(src: ir.scalar_ty_name(st), inst: ir.scalar_ty_name(inst.ty)))
             }
         }
         case Convert let cop, src, dst_ty then check_convert_op(func_id, block_id, inst, cop, src, dst_ty, available, all_vals, mut errors)
@@ -501,21 +547,23 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
 fn check_edge(signed func_id, signed from_bb, ir.Origin orig, ir.Edge edge, map<signed, ir.ScalarTy> available, FuncIndex idx, mut list<VerifyError> errors) → void {
     let list<ir.ScalarTy> ∪ none expected ← idx.block_params.get(edge.target)
 
-    if expected ≡ null {
-        emit(mut errors, VerifyErrorKind.MissingTarget, func_id, from_bb, -1, orig, "edge e§ targets missing block bb§"(edge.id, edge.target))
+    if expected ⊨ none {
+        emit(mut errors, VerifyErrorKind.MissingTarget, func_id, from_bb, -1, orig, "edge e§{edge} targets missing block bb§{target}"(edge: edge.id, target: edge.target))
         return
     }
 
-    if edge.args.length() ≢ expected.length() {
-        emit(mut errors, VerifyErrorKind.EdgeArityMismatch, func_id, from_bb, -1, orig, "edge e§ to bb§ passes § args, expected §"(edge.id, edge.target, edge.args.length(), expected.length()))
+    let list<signed> args ← edge.args
+
+    if args.length() ≢ expected.length() {
+        emit(mut errors, VerifyErrorKind.EdgeArityMismatch, func_id, from_bb, -1, orig, "edge e§{edge} to bb§{target} passes §{got} args, expected §{want}"(edge: edge.id, target: edge.target, got: args.length(), want: expected.length()))
         return
     }
 
-    for range 0 ‥ edge.args.length() let i {
-        let ir.ScalarTy ∪ none got ← lookup_val(func_id, from_bb, -1, orig, edge.args[i], available, idx.all_vals, mut errors)
+    for from args with expected at [i] let arg with exp_ty {
+        let ir.ScalarTy ∪ none got ← lookup_val(func_id, from_bb, -1, orig, arg, available, idx.all_vals, mut errors)
 
-        if got ≢ null and got ≢ expected[i] {
-            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, from_bb, -1, orig, "edge e§ arg § has type §, expected §"(edge.id, i, ir.scalar_ty_name(got), ir.scalar_ty_name(expected[i])))
+        if got ⊭ none and got ≢ exp_ty {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, from_bb, -1, orig, "edge e§{edge} arg §{index} has type §{got}, expected §{want}"(edge: edge.id, index: i, got: ir.scalar_ty_name(got), want: ir.scalar_ty_name(exp_ty)))
         }
     }
 }
@@ -523,7 +571,7 @@ fn check_edge(signed func_id, signed from_bb, ir.Origin orig, ir.Edge edge, map<
 fn check_branch(signed func_id, signed block_id, ir.Origin orig, signed cond, ir.Edge then_edge, ir.Edge else_edge, map<signed, ir.ScalarTy> available, FuncIndex idx, mut list<VerifyError> errors) → void {
     let ir.ScalarTy ∪ none ct ← lookup_val(func_id, block_id, -1, orig, cond, available, idx.all_vals, mut errors)
 
-    if ct ≢ null and ct ≢ ir.ScalarTy.I8 {
+    if ct ⊭ none and ct ≢ ir.ScalarTy.I8 {
         emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, -1, orig, "branch condition must be i8, got §"(ir.scalar_ty_name(ct)))
     }
 
@@ -532,16 +580,18 @@ fn check_branch(signed func_id, signed block_id, ir.Origin orig, signed cond, ir
 }
 
 fn check_return(ir.Func f, signed block_id, ir.Origin orig, list<signed> values, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
-    if values.length() ≢ f.rets.length() {
-        emit(mut errors, VerifyErrorKind.ReturnArityMismatch, f.id, block_id, -1, orig, "return passes § values, expected §"(values.length(), f.rets.length()))
+    let list<ir.ScalarTy> rets ← f.rets
+
+    if values.length() ≢ rets.length() {
+        emit(mut errors, VerifyErrorKind.ReturnArityMismatch, f.id, block_id, -1, orig, "return passes §{got} values, expected §{want}"(got: values.length(), want: rets.length()))
         return
     }
 
-    for range 0 ‥ values.length() let i {
-        let ir.ScalarTy ∪ none got ← lookup_val(f.id, block_id, -1, orig, values[i], available, all_vals, mut errors)
+    for from values with rets at [i] let val with ret_ty {
+        let ir.ScalarTy ∪ none got ← lookup_val(f.id, block_id, -1, orig, val, available, all_vals, mut errors)
 
-        if got ≢ null and got ≢ f.rets[i] {
-            emit(mut errors, VerifyErrorKind.TypeMismatch, f.id, block_id, -1, orig, "return value § has type §, expected §"(i, ir.scalar_ty_name(got), ir.scalar_ty_name(f.rets[i])))
+        if got ⊭ none and got ≢ ret_ty {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, f.id, block_id, -1, orig, "return value §{index} has type §{got}, expected §{want}"(index: i, got: ir.scalar_ty_name(got), want: ir.scalar_ty_name(ret_ty)))
         }
     }
 }
@@ -558,7 +608,7 @@ fn check_term(ir.Func f, ir.Block b, map<signed, ir.ScalarTy> available, FuncInd
 fn bind_val(signed val, ir.ScalarTy ty, mut map<signed, ir.ScalarTy> available, mut list<UndoEntry> undo_log) → void {
     let ir.ScalarTy ∪ none prev ← available.get(val)
 
-    if prev ≢ null {
+    if prev ⊭ none {
         undo_log.append(UndoEntry { val ← val, had_prev ← true, prev_ty ← prev })
     }
     else {
@@ -613,10 +663,10 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
 
     mut list<signed> work_bid ← [f.entry_block]
     mut list<bool> work_enter ← [true]
-    mut list<UndoEntry> undo_log ← []
-    mut list<signed> frame_marks ← []
+    mut list<UndoEntry> undo_log ← empty
+    mut list<signed> frame_marks ← empty
 
-    for ∞ while work_bid.length() ≻ 0 {
+    for ∞ while ¬ work_bid.is_empty() {
         let signed top ← work_bid.length() - 1
         let signed bid ← work_bid[top]
         let bool entering ← work_enter[top]
@@ -635,25 +685,28 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
         work_enter.append(false)
         let ir.Block ∪ none b ← get_block_at(f, idx.first_block_idx, bid)
 
-        if b ≢ null {
+        if b ⊭ none {
             check_block_body(f, b, idx, mut available, mut undo_log, mut errors)
         }
 
-        push_children(get_int_list(dom_tree.children, bid), mut work_bid, mut work_enter)
+        let list<signed> ∪ none kids ← dom_tree.children.get(bid)
+
+        if kids ⊭ none {
+            push_children(kids, mut work_bid, mut work_enter)
+        }
     }
 }
 
 fn verify_unreachable_blocks(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
-    for range 0 ‥ f.blocks.length() let bi {
-        let ir.Block b ← f.blocks[bi]
-        let signed first_bi ← get_int_or(idx.first_block_idx, b.id, -1)
+    for from f.blocks at [bi] let b {
+        let signed first_bi ← idx.first_block_idx.get(b.id) ⁇ (-1)
 
         if dom_tree.reachable.has(b.id) and first_bi ≡ bi {
             continue
         }
 
         mut map<signed, ir.ScalarTy> available ← empty
-        mut list<UndoEntry> undo_log ← []
+        mut list<UndoEntry> undo_log ← empty
         check_block_body(f, b, idx, mut available, mut undo_log, mut errors)
     }
 }
@@ -662,7 +715,7 @@ fn check_func_header(ir.Func f, FuncIndex idx, mut list<VerifyError> errors) →
     let ir.Origin zero_orig ← ir.origin(f.id, f.entry_block, -1, 0)
     check_id_nonneg(f.id, f.entry_block, -1, zero_orig, "func", f.id, mut errors)
 
-    if f.blocks.length() ≡ 0 {
+    if f.blocks.is_empty() {
         emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, -1, -1, zero_orig, "function has no blocks")
         return false
     }
@@ -670,12 +723,12 @@ fn check_func_header(ir.Func f, FuncIndex idx, mut list<VerifyError> errors) →
     check_id_nonneg(f.id, f.entry_block, -1, zero_orig, "entry block", f.entry_block, mut errors)
     let ir.Block ∪ none entry_bb ← get_block_at(f, idx.first_block_idx, f.entry_block)
 
-    if entry_bb ≡ null {
+    if entry_bb ⊨ none {
         emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, f.entry_block, -1, zero_orig, "missing entry block bb§"(f.entry_block))
         return true
     }
 
-    if entry_bb.params.length() ≻ 0 {
+    if ¬ entry_bb.params.is_empty() {
         emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, entry_bb.id, -1, entry_bb.term_origin, "entry block params must be empty")
     }
 
@@ -684,7 +737,7 @@ fn check_func_header(ir.Func f, FuncIndex idx, mut list<VerifyError> errors) →
 
 @ public
 fn verify_func(ir.Func f) → list<VerifyError> {
-    mut list<VerifyError> errors ← []
+    mut list<VerifyError> errors ← empty
     let FuncIndex idx ← index_func(f, mut errors)
 
     if ¬ check_func_header(f, idx, mut errors) then return errors
@@ -709,23 +762,20 @@ fn validate_module_exports(ir.Module m, map<signed, bool> seen_funcs, mut list<V
         }
 
         if ex.func_id ≺ 0 or ¬ seen_funcs.has(ex.func_id) {
-            emit(mut errors, VerifyErrorKind.InvalidStructure, ex.func_id, -1, -1, orig, "export `§` references missing function fn§"(ex.name, ex.func_id))
+            emit(mut errors, VerifyErrorKind.InvalidStructure, ex.func_id, -1, -1, orig, "export `§{name}` references missing function fn§{func}"(name: ex.name, func: ex.func_id))
         }
     }
 }
 
 @ public
 fn verify_module(ir.Module m) → list<VerifyError> {
-    mut list<VerifyError> errors ← []
+    mut list<VerifyError> errors ← empty
     mut map<signed, bool> seen_funcs ← empty
 
     for from m.functions let f {
         let ir.Origin orig ← ir.origin(f.id, -1, -1, 0)
         claim_unique_id(f.id, -1, -1, orig, "func", f.id, mut seen_funcs, mut errors)
-
-        for from verify_func(f) let err {
-            errors.append(err)
-        }
+        errors.extend(verify_func(f))
     }
 
     validate_module_exports(m, seen_funcs, mut errors)
@@ -735,18 +785,14 @@ fn verify_module(ir.Module m) → list<VerifyError> {
 @ public
 fn verify_func_proof(ir.Func f) → VerifiedFunc ⇥ list<VerifyError> {
     let list<VerifyError> errors ← verify_func(f)
-
-    if errors.length() ≻ 0 then throw errors
-
+    require errors.is_empty() throw errors
     return VerifiedFunc { func ← f, verified_revision ← f.revision }
 }
 
 @ public
 fn verify_module_proof(ir.Module m) → VerifiedModule ⇥ list<VerifyError> {
     let list<VerifyError> errors ← verify_module(m)
-
-    if errors.length() ≻ 0 then throw errors
-
+    require errors.is_empty() throw errors
     return VerifiedModule { module ← m, verified_revision ← m.revision }
 }
 
@@ -758,8 +804,8 @@ fn is_func_proof_current(VerifiedFunc proof, ir.Func current) → bool {
 fn funcs_match_revisions(list<ir.Func> expected, list<ir.Func> current) → bool {
     if expected.length() ≢ current.length() then return false
 
-    for range 0 ‥ expected.length() let i {
-        if expected[i].id ≢ current[i].id or expected[i].revision ≢ current[i].revision {
+    for from expected with current let ef with cf {
+        if ef.id ≢ cf.id or ef.revision ≢ cf.revision {
             return false
         }
     }
