@@ -773,3 +773,48 @@ fn group_outer_lane_inner_composes_coordinates_but_nested_group_is_refused() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn propagation_equation_work_scales_with_deep_initializers() {
+    fn run(n: usize) -> u64 {
+        let mut declarations = String::new();
+        for i in 0..n {
+            declarations.push_str(&format!("sit i32 a{i} ← (((1 + 2) + 3) + 4)\n"));
+        }
+        let source = format!(
+            "incipit {{\n{declarations}\n varia tensor<i32, [3]> lanes ← vacua\n itera ex lanes apud [k] filum lane sit value {{ lanes[[k]] ← value }}\n}}"
+        );
+        super::thread_independence::work::take_equations();
+        let result = analyze_source_la(&source);
+        let work = super::thread_independence::work::take_equations();
+        assert!(result.success(), "{:?}", result.diagnostics);
+        work
+    }
+    let n = run(32);
+    let twice = run(64);
+    assert!(n > 0 && twice <= 3 * n, "{n} vs {twice}");
+}
+
+#[test]
+fn propagation_reaches_reversed_alias_chain_and_cycle() {
+    let prefix = r"incipit {
+    varia tensor<signatus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> other ← vacua
+    varia tensor<signatus, [4]> a ← other
+    varia tensor<signatus, [4]> b ← other
+    varia tensor<signatus, [4]> c ← other
+    a ← b
+    b ← c
+    c ← a
+    c ← grid
+";
+    accepted(&format!(
+        "{prefix}\n itera ex grid apud [i] filum lane sit value {{ grid[i] ← a[i] }}\n}}"
+    ));
+    rejected(
+        &format!(
+            "{prefix}\n itera ex grid apud [i] filum lane sit value {{ grid[i] ← a[i + 1] }}\n}}"
+        ),
+        "written_storage_neighbor_read",
+    );
+}
