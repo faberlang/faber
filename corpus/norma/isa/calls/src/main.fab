@@ -86,6 +86,20 @@ fn check_valid_plan() → void {
     let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [rt], sites ← [s1, s2, s3] }
     assert calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [bind]).length() ≡ 0
     assert calls.verify_call_plan(plan, m, f, profile.wasm32(), [bind]).length() ≡ 0
+    mut bool proof_ok ← false
+
+    do {
+        let calls.VerifiedCallPlan proof ← calls.verify_call_plan_proof(plan, m, f, profile.aarch64_apple_darwin(), [bind])
+        assert calls.is_call_plan_proof_current(proof, f)
+        let ir.Func bumped ← ir.bump_func_revision(f)
+        assert ¬ calls.is_call_plan_proof_current(proof, bumped)
+        proof_ok ← true
+    }
+    catch errs {
+        assert errs.length() ≺ 0
+    }
+
+    assert proof_ok
 }
 
 fn check_missing_and_incompatible() → void {
@@ -122,6 +136,17 @@ fn check_runtime_binding_failures() → void {
     assert unresolved[0].origin.lir_inst ≡ 77
     assert unresolved[0].origin.derived_step ≡ 2
     assert_error_shape(unresolved[0], calls.CallErrorKind.UnresolvedRuntimeBinding)
+    mut bool rejected_unresolved ← false
+
+    do {
+        let _ unused ← calls.verify_call_plan_proof(plan, m, f, profile.aarch64_apple_darwin(), [])
+        assert unused.verified_func_id ≺ 0
+    }
+    catch errs {
+        rejected_unresolved ← has_kind(errs, calls.CallErrorKind.UnresolvedRuntimeBinding)
+    }
+
+    assert rejected_unresolved
     let list<calls.CallError> mismatch_arena ← calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [no_arena])
     assert has_kind(mismatch_arena, calls.CallErrorKind.RuntimeBindingMismatch)
     assert_error_shape(mismatch_arena[0], calls.CallErrorKind.RuntimeBindingMismatch)

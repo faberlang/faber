@@ -6,12 +6,18 @@ locale = "en"
 \texttt{norma:isa/calls} defines typed call sites, calling conventions,
 canonical/display symbol identity, runtime import declarations, and runtime
 binding verification for virtual ISA plans (\texttt{CallPlan},
-\texttt{verify\_call\_plan}). It reuses \texttt{norma:lir/types.CallConv} and
-\texttt{cc\_max\_returns} so calling-convention semantics stay single-sourced
-with LIR.
+\texttt{verify\_call\_plan}, \texttt{VerifiedCallPlan},
+\texttt{verify\_call\_plan\_proof}, \texttt{is\_call\_plan\_proof\_current}).
+It reuses \texttt{norma:lir/types.CallConv} and \texttt{cc\_max\_returns} so
+calling-convention semantics stay single-sourced with LIR.
 
 \subsection*{Verification Rules}
 \begin{itemize}
+  \item \textbf{Fail-closed proof boundary:} downstream writers accept
+        \texttt{VerifiedCallPlan}, which is only produced by
+        \texttt{verify\_call\_plan\_proof} when \texttt{verify\_call\_plan}
+        returns zero errors; \texttt{is\_call\_plan\_proof\_current} rejects
+        proofs whose function ID or revision has drifted.
   \item \textbf{Revision and ID hygiene:} verifies that \texttt{CallPlan}
         matches the target \texttt{ir.Func} ID and revision and that runtime
         import symbol IDs and call-site IDs are unique.
@@ -125,6 +131,13 @@ class CallPlan {
     let signed func_revision
     let list<RuntimeImportDecl> imports
     let list<CallSite> sites
+}
+
+@ public
+class VerifiedCallPlan {
+    let CallPlan plan
+    let signed verified_func_id
+    let signed verified_revision
 }
 
 @ public
@@ -412,4 +425,16 @@ fn verify_call_plan(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile
     }
 
     return errors
+}
+
+@ public
+fn verify_call_plan_proof(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile p, list<RuntimeBinding> bindings) → VerifiedCallPlan ⇥ list<CallError> {
+    let list<CallError> errors ← verify_call_plan(plan, m, f, p, bindings)
+    require errors.is_empty() throw errors
+    return VerifiedCallPlan { plan ← plan, verified_func_id ← f.id, verified_revision ← f.revision }
+}
+
+@ public
+fn is_call_plan_proof_current(VerifiedCallPlan proof, ir.Func current) → bool {
+    return proof.verified_func_id ≡ current.id and proof.verified_revision ≡ current.revision
 }
