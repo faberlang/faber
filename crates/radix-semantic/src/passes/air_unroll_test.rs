@@ -2055,3 +2055,106 @@ functio countdown() → vacuum {
     walk_program(&mut values, hir);
     assert_eq!(values.0, vec![4, 2, 0]);
 }
+
+#[test]
+fn speculative_presentation_commits_and_rolls_back_nested_work() {
+    for trivia in [false, true] {
+        for refuse in [false, true] {
+            let comment = if trivia { "# retained trivia\n" } else { "" };
+            let last_bound = if refuse { "n" } else { "2" };
+            let source = format!(
+                r#"
+functio transaction(signatus n) → vacuum {{
+    {comment}itera ab 0‥2 sit i {{
+        itera ab 0‥2 sit j {{
+            sit signatus value ← j
+        }}
+        itera ab 0‥{last_bound} sit k {{
+            sit signatus other ← k
+        }}
+    }}
+}}
+"#
+            );
+            let lex = crate::test_support::lex_latin(&source);
+            let mut parse = radix_parser::parse(lex);
+            let program = parse.program.expect("parse");
+            let mut result = crate::analyze(
+                &program,
+                &PassConfig::for_target(Target::MirWasm),
+                &mut parse.interner,
+            );
+            assert!(result.is_ok(), "{:?}", result.diagnostics);
+            let mut hir = result.hir.take().expect("HIR");
+            let before = result.presentation.clone();
+            let mut lanes = RadixLaneMetadata::default();
+            for item in &hir.items {
+                if matches!(item.kind, HirItemKind::Function(_)) {
+                    lanes.insert(item.def_id, RadixLane::Air);
+                }
+            }
+            let outcome = super::air_unroll::unroll(
+                &mut hir,
+                &mut result.presentation,
+                &lanes,
+                &mut parse.interner,
+                &result.types,
+            );
+            assert_eq!(outcome.is_err(), refuse);
+            let mut loops = CountIteras(0);
+            walk_program(&mut loops, &hir);
+            if refuse {
+                assert_eq!(loops.0, 3);
+                assert_eq!(
+                    result.presentation, before,
+                    "nested refusal must undo earlier emitted type records"
+                );
+            } else {
+                assert_eq!(loops.0, 0);
+                assert!(result.presentation.authored_types.len() > before.authored_types.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_loops_ignore_unrelated_presentation_size() {
+    let mut deltas = Vec::new();
+    for count in [16, 32] {
+        let mut source = String::from("functio loops() → vacuum {\n");
+        for _ in 0..2 {
+            source.push_str("itera ab 0‥2 sit i { sit signatus value ← i }\n");
+        }
+        source.push_str("}\n");
+        for n in 0..count {
+            source.push_str(&format!(
+                "functio unrelated{n}(signatus x) → signatus {{ redde x }}\n"
+            ));
+        }
+        let lex = crate::test_support::lex_latin(&source);
+        let mut parse = radix_parser::parse(lex);
+        let program = parse.program.expect("parse");
+        let mut result = crate::analyze(
+            &program,
+            &PassConfig::for_target(Target::MirWasm),
+            &mut parse.interner,
+        );
+        assert!(result.is_ok(), "{:?}", result.diagnostics);
+        let mut hir = result.hir.take().expect("HIR");
+        let before = result.presentation.authored_types.len();
+        let mut lanes = RadixLaneMetadata::default();
+        lanes.insert(hir.items[0].def_id, RadixLane::Air);
+        super::air_unroll::unroll(
+            &mut hir,
+            &mut result.presentation,
+            &lanes,
+            &mut parse.interner,
+            &result.types,
+        )
+        .expect("unroll");
+        assert!(!has_itera(&hir));
+        deltas.push(result.presentation.authored_types.len() as isize - before as isize);
+    }
+    assert_eq!(deltas[0], deltas[1]);
+    assert!(deltas[0] > 0);
+}
