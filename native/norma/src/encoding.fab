@@ -166,6 +166,11 @@ fn decode_base64(string data) → list<b8> ⇥ string {
         throw "norma:encoding.decode_base64: invalid padding"
     }
 
+    return pack_base64(sextets)
+}
+
+@ private
+fn pack_base64(list<signed> sextets) → list<b8> {
     mut list<b8> out ← []
     let signed n ← sextets.length()
 
@@ -237,12 +242,12 @@ fn decode_hex(string data) → list<b8> ⇥ string {
 
     for from data let ch {
         let string digit ← "§"(ch)
-        let u32 v ← digit ↦ u32 via hex ⊥ 256
+        let u32 v ↤ digit via hex ⊥ 256
 
         if v ≽ 256 then throw "norma:encoding.decode_hex: invalid hex digit"
 
         if hi ≺ 0 {
-            hi ← v ↦ signed
+            hi ↤ v
         }
         else {
             out.append(as_b8(hi * 16 + (v ↦ signed)))
@@ -317,6 +322,20 @@ fn url(string data) → string {
 }
 
 @ private
+fn percent_digit(string digit) → signed ⇥ string {
+    let u32 v ↤ digit via hex ⊥ 256
+
+    if v ≽ 256 then throw "norma:encoding.decode_url: invalid escape"
+
+    return v ↦ signed
+}
+
+@ private
+fn check_escape_length(signed remaining) → void ⇥ string {
+    if remaining ≺ 3 then throw "norma:encoding.decode_url: truncated escape"
+}
+
+@ private
 fn decode_percent(string data, bool plus_space) → string ⇥ string {
     let signed blen ← data.length()
     mut list<b8> out ← []
@@ -327,41 +346,37 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
     mut signed run_start ← 0
 
     for from data let ch {
-        if pending ≡ 0 {
-            let u32 cp ↤ ch ↦ u32 via code
+        if pending ≢ 0 {
+            let signed value ← percent_digit("§"(ch))
 
-            if plus_space and cp ≡ 43 {
-                let list<b8> run ↤ data.slice(run_start, pos)
-                out.extend(run)
-                out.append(space)
+            if pending ≡ 2 {
+                hi ← value
+                pending ← 1
+            }
+            else {
+                out.append(as_b8(hi * 16 + value))
                 run_start ← pos + 1
+                pending ← 0
             }
-            elif cp ≡ 37 {
-                if blen - pos ≺ 3 then throw "norma:encoding.decode_url: truncated escape"
 
-                let list<b8> run ↤ data.slice(run_start, pos)
-                out.extend(run)
-                pending ← 2
-            }
+            pos ↑
+            continue
         }
-        elif pending ≡ 2 {
-            let string digit ← "§"(ch)
-            let u32 v ← digit ↦ u32 via hex ⊥ 256
 
-            if v ≽ 256 then throw "norma:encoding.decode_url: invalid escape"
+        let u32 cp ↤ ch ↦ u32 via code
 
-            hi ← v ↦ signed
-            pending ← 1
-        }
-        else {
-            let string digit ← "§"(ch)
-            let u32 v ← digit ↦ u32 via hex ⊥ 256
-
-            if v ≽ 256 then throw "norma:encoding.decode_url: invalid escape"
-
-            out.append(as_b8(hi * 16 + (v ↦ signed)))
+        if plus_space and cp ≡ 43 {
+            let list<b8> run ↤ data.slice(run_start, pos)
+            out.extend(run)
+            out.append(space)
             run_start ← pos + 1
-            pending ← 0
+        }
+        elif cp ≡ 37 {
+            check_escape_length(blen - pos)
+
+            let list<b8> run ↤ data.slice(run_start, pos)
+            out.extend(run)
+            pending ← 2
         }
 
         pos ↑
@@ -391,4 +406,49 @@ fn encode_url_component(string data) → string {
 @ public
 fn decode_url_component(string data) → string ⇥ string {
     return decode_percent(data, false)
+}
+
++++ faber test
+import from "./encoding" let encoding
+
+fn base64_error(string input) → string {
+    do {
+        let list<b8> result ← encoding.decode_base64(input)
+        return "success"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn url_error(string input) → string {
+    do {
+        let string result ← encoding.decode_url(input)
+        return "success"
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "encoding decode boundaries" {
+    test "base64 bytes and error precedence" {
+        assert (encoding.decode_base64(" Y W I = \n") ⊥ ||) ≡ |61 62|
+        assert (encoding.decode_base64("//79") ⊥ ||) ≡ |ff fe fd|
+        assert (encoding.decode_base64("") ⊥ |ff|) ≡ ||
+        assert base64_error("A!===") ≡ "norma:encoding.decode_base64: invalid character"
+        assert base64_error("A=!") ≡ "norma:encoding.decode_base64: invalid character after padding"
+        assert base64_error("A===") ≡ "norma:encoding.decode_base64: truncated input"
+        assert base64_error("YQ=") ≡ "norma:encoding.decode_base64: invalid padding"
+        assert encoding.try_decode_base64("YQ=") ⊨ none
+    }
+    test "percent runs and escape errors" {
+        assert (encoding.decode_url("a%20b+c%C3%A9") ⊥ "error") ≡ "a b cé"
+        assert (encoding.decode_url_component("a%20b+c") ⊥ "error") ≡ "a b+c"
+        assert (encoding.decode_url("%00%7F") ⊥ "error") ↦ list<b8> ≡ |00 7f|
+        assert url_error("%") ≡ "norma:encoding.decode_url: truncated escape"
+        assert url_error("%1") ≡ "norma:encoding.decode_url: truncated escape"
+        assert url_error("%X0") ≡ "norma:encoding.decode_url: invalid escape"
+        assert url_error("%0X") ≡ "norma:encoding.decode_url: invalid escape"
+    }
 }
