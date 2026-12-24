@@ -770,3 +770,68 @@ fn constant_private_array_rules_are_enforced() {
         "write to constant private array"
     ));
 }
+
+#[test]
+fn split_store_diagnostics_keep_first_seen_order_at_scale() {
+    for count in [16, 32] {
+        let mut body = vec![unit_store()];
+        for i in 0..count {
+            let name = format!("extra{i}");
+            body.push(store_f32(&name, lit(0), Expr::f32(1.0)));
+            body.push(store_f32(&name, lit(0), Expr::f32(1.0)));
+        }
+        // Same spelling in different memory spaces must not collapse.
+        body.push(Stmt::Atomic {
+            op: AtomicOp::Add,
+            target: expr::scratch_at("out", lit(0)),
+            value: Expr::u32(1),
+            expected: None,
+            scope: Scope::Device,
+            order: MemoryOrder::Relaxed,
+            result: None,
+        });
+        let mut missing = owned_out();
+        missing.target = WriteTarget::Buffer("missing".into());
+        let mut never = owned_out();
+        never.target = WriteTarget::Buffer("never".into());
+        let mut program = split_program(
+            body,
+            false,
+            vec![owned_out(), missing, never],
+            KernelDomain::Cooperative,
+        );
+        let kernel = kernel_mut(&mut program.stages[0]);
+        for name in (0..count)
+            .map(|i| format!("extra{i}"))
+            .chain(std::iter::once("never".into()))
+        {
+            kernel
+                .params
+                .push(Param::buffer(&name, ScalarType::F32, Access::Read));
+        }
+        kernel.signature = kernel.params.clone();
+        let reasons: Vec<_> = errors_of(&program, &metal())
+            .into_iter()
+            .filter_map(|error| match error {
+                ValidationError::StageSpan { reason, .. }
+                    if reason.contains("not a buffer or scratch")
+                        || reason.contains("never stored to")
+                        || reason.contains("is stored to but is not an owned write") =>
+                {
+                    Some(reason)
+                }
+                _ => None,
+            })
+            .collect();
+        let mut expected = vec![
+            "owned write Buffer(\"missing\") is not a buffer or scratch of the program".to_string(),
+            "owned write Buffer(\"never\") is never stored to".to_string(),
+        ];
+        expected.extend(
+            (0..count)
+                .map(|i| format!("Buffer(\"extra{i}\") is stored to but is not an owned write")),
+        );
+        expected.push("Scratch(\"out\") is stored to but is not an owned write".into());
+        assert_eq!(reasons, expected);
+    }
+}

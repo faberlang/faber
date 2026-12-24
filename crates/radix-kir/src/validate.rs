@@ -892,11 +892,9 @@ fn span_checks(
             if *workgroups_per_unit == 0 {
                 fail("zero workgroups per unit".to_owned());
             }
-            for (index, read) in reads.iter().enumerate() {
-                if reads[..index]
-                    .iter()
-                    .any(|previous| previous.target == read.target)
-                {
+            let mut seen = HashSet::new();
+            for read in reads {
+                if !seen.insert(&read.target) {
                     fail(format!("stated read windows state {read:?} twice"));
                 }
             }
@@ -942,6 +940,7 @@ fn span_checks(
     }
     // Every device buffer or scratch the kernel stores to.
     let mut stored: Vec<WriteTarget> = Vec::new();
+    let mut stored_set = HashSet::new();
     crate::walk::for_each_stmt(&kernel.body, &mut |stmt| {
         let place = match stmt {
             Stmt::Store { target, .. } => Some(target),
@@ -956,45 +955,52 @@ fn span_checks(
             Some(Place::Scratch { name, .. }) => WriteTarget::Scratch(name.clone()),
             _ => return,
         };
-        if !stored.contains(&target) {
+        if stored_set.insert(target.clone()) {
             stored.push(target);
         }
     });
+    // Keep the first declaration, just as the original linear searches did.
+    // A buffer can be known without having a value element type.
+    let mut buffer_names = HashSet::new();
+    let mut buffer_bytes = HashMap::new();
+    for param in &kernel.params {
+        if let Param::Buffer { name, elem, .. } = param {
+            buffer_names.insert(name.as_str());
+            if let crate::types::ElemType::Value(ty) = elem {
+                buffer_bytes
+                    .entry(name.as_str())
+                    .or_insert(u64::from(ty.size_bytes()));
+            }
+        }
+    }
+    let mut scratch_bytes = HashMap::new();
+    for scratch in &program.scratch {
+        scratch_bytes
+            .entry(scratch.name.as_str())
+            .or_insert(u64::from(scratch.elem.size_bytes()));
+    }
     let elem_bytes = |target: &WriteTarget| -> Option<u64> {
         match target {
-            WriteTarget::Buffer(name) => kernel.params.iter().find_map(|p| match p {
-                Param::Buffer {
-                    name: n,
-                    elem: crate::types::ElemType::Value(ty),
-                    ..
-                } if n == name => Some(u64::from(ty.size_bytes())),
-                _ => None,
-            }),
-            WriteTarget::Scratch(name) => program
-                .scratch
-                .iter()
-                .find(|s| &s.name == name)
-                .map(|s| u64::from(s.elem.size_bytes())),
+            WriteTarget::Buffer(name) => buffer_bytes.get(name.as_str()).copied(),
+            WriteTarget::Scratch(name) => scratch_bytes.get(name.as_str()).copied(),
         }
     };
+    let owned_set: HashSet<_> = owned.iter().map(|write| &write.target).collect();
     for write in owned {
         let known = match &write.target {
-            WriteTarget::Buffer(name) => kernel
-                .params
-                .iter()
-                .any(|p| matches!(p, Param::Buffer { name: n, .. } if n == name)),
-            WriteTarget::Scratch(name) => program.scratch.iter().any(|s| &s.name == name),
+            WriteTarget::Buffer(name) => buffer_names.contains(name.as_str()),
+            WriteTarget::Scratch(name) => scratch_bytes.contains_key(name.as_str()),
         };
         if !known {
             fail(format!(
                 "owned write {:?} is not a buffer or scratch of the program",
                 write.target
             ));
-        } else if !stored.contains(&write.target) {
+        } else if !stored_set.contains(&write.target) {
             fail(format!("owned write {:?} is never stored to", write.target));
         }
     }
-    let owns = |target: &WriteTarget| owned.iter().any(|write| &write.target == target);
+    let owns = |target: &WriteTarget| owned_set.contains(target);
     for param in &kernel.params {
         if let Param::Buffer {
             name,
@@ -1061,15 +1067,17 @@ fn span_checks(
     }
     if let StageSpan::SplitLanes { reads, .. } = &stage.span {
         let derived = crate::read_window::lane_read_windows(stage);
-        for (index, stated) in reads.iter().enumerate() {
-            let duplicate = reads[..index]
-                .iter()
-                .any(|previous| previous.target == stated.target);
+        let mut derived_by_target = HashMap::new();
+        for window in &derived {
+            derived_by_target.entry(&window.target).or_insert(window);
+        }
+        let mut seen = HashSet::new();
+        for stated in reads {
+            let duplicate = !seen.insert(&stated.target);
             let proven = !duplicate
                 && (stated.relative.is_some() || stated.absolute.is_some())
-                && derived
-                    .iter()
-                    .find(|window| window.target == stated.target)
+                && derived_by_target
+                    .get(&stated.target)
                     .is_some_and(|window| stated_components_proven(stated, window));
             if !proven {
                 errors.push(ValidationError::ReadWindowUnproven {
