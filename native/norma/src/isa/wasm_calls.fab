@@ -245,15 +245,7 @@ fn ty_sig(list<stack_plan.WasmValTy> tys) → string {
 }
 
 fn count_val_ty(list<stack_plan.WasmValTy> tys, stack_plan.WasmValTy target) → signed {
-    mut signed count ← 0
-
-    for from tys let ty {
-        if ty ≡ target {
-            count ↑
-        }
-    }
-
-    return count
+    return tys.filter(fn (stack_plan.WasmValTy ty) capture ∴ ty ≡ target).length()
 }
 
 fn is_reordered_tys(list<stack_plan.WasmValTy> a, list<stack_plan.WasmValTy> b) → bool {
@@ -296,7 +288,7 @@ fn validate_stack_profile_single(profile.TargetProfile p, ir.Origin orig) → vo
 fn validate_closure_env_single(ClosureEnvSpec env, signed base_param_count, ir.Origin orig) → void ⇥ WasmCallError {
     let stack_plan.WasmValTy want_ty ← expected_env_ty(env)
     require env.env_ty ≡ want_ty throw make_error(WasmCallErrorKind.ClosureEnvMismatch, orig.lir_func, orig.lir_inst, orig, "closure env type §{got} does not match expected §{want} (opaque=§{opaque})"(got: stack_plan.wasm_val_ty_name(env.env_ty), want: stack_plan.wasm_val_ty_name(want_ty), opaque: env.is_opaque_handle))
-    require env.param_index ≽ 0 and env.param_index ≼ base_param_count throw make_error(WasmCallErrorKind.ClosureEnvMismatch, orig.lir_func, orig.lir_inst, orig, "closure env param_index §{idx} out of bounds for §{count} param(s)"(idx: env.param_index, count: base_param_count))
+    require env.param_index ∈ 0 … base_param_count throw make_error(WasmCallErrorKind.ClosureEnvMismatch, orig.lir_func, orig.lir_inst, orig, "closure env param_index §{idx} out of bounds for §{count} param(s)"(idx: env.param_index, count: base_param_count))
 }
 
 fn validate_multi_result_single(calls.CallSig sig, profile.TargetProfile p, MultiResultMode mode, ir.Origin orig) → void ⇥ WasmCallError {
@@ -410,13 +402,7 @@ fn lower_func_as_wasm_type(ir.Func target, profile.TargetProfile p, MultiResultM
 }
 
 fn site_requests_out_param(list<WasmCallSite> sites, signed table_id, signed type_index) → bool {
-    for from sites let s {
-        if s.table_id ⊭ none and s.table_id ≡ table_id and s.type_index ≡ type_index and s.multi_result_mode ≡ MultiResultMode.OutParamPointer {
-            return true
-        }
-    }
-
-    return false
+    return sites.any(fn (WasmCallSite s) capture ∴ s.table_id ⊭ none and s.table_id ≡ table_id and s.type_index ≡ type_index and s.multi_result_mode ≡ MultiResultMode.OutParamPointer)
 }
 
 fn table_entry_matches_func(ir.Func target, WasmFuncType ft, profile.TargetProfile p, signed table_id, list<WasmCallSite> sites) → bool {
@@ -450,15 +436,15 @@ fn check_table_bounds(signed func_id, WasmFuncTable table, ir.Origin fallback, m
     }
 }
 
-fn check_single_table_entry(signed func_id, WasmFuncTable table, WasmTableEntry entry, map<signed, WasmFuncType> type_map, ir.Module m, profile.TargetProfile p, list<WasmCallSite> sites, mut map<signed, bool> seen_slots, mut list<WasmCallError> errors) → void {
-    if entry.slot_index ≺ 0 or entry.slot_index ≽ table.min_size {
+fn check_single_table_entry(signed func_id, WasmFuncTable table, WasmTableEntry entry, map<signed, WasmFuncType> type_map, ir.Module m, profile.TargetProfile p, list<WasmCallSite> sites, mut set<signed> seen_slots, mut list<WasmCallError> errors) → void {
+    if entry.slot_index ∉ 0 … table.min_size - 1 {
         emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} out of bounds for min_size §{min}"(name: table.name, slot: entry.slot_index, min: table.min_size))
     }
     elif seen_slots.has(entry.slot_index) {
         emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` has duplicate entry at slot §{slot}"(name: table.name, slot: entry.slot_index))
     }
     else {
-        seen_slots[entry.slot_index] ← true
+        seen_slots.add(entry.slot_index)
     }
 
     let ir.Func ∪ none target ← ir.find_func(m, entry.func_id)
@@ -494,7 +480,7 @@ fn index_and_check_tables(signed func_id, ir.Origin fallback, list<WasmFuncTable
         }
 
         check_table_bounds(func_id, table, fallback, mut errors)
-        mut map<signed, bool> seen_slots ← empty
+        mut set<signed> seen_slots ← empty
 
         for from table.entries let entry {
             check_single_table_entry(func_id, table, entry, type_map, m, p, sites, mut seen_slots, mut errors)
@@ -505,19 +491,11 @@ fn index_and_check_tables(signed func_id, ir.Origin fallback, list<WasmFuncTable
 }
 
 fn find_isa_site(list<calls.CallSite> sites, signed site_id) → calls.CallSite ∪ none {
-    for from sites let s {
-        if s.id ≡ site_id then return s
-    }
-
-    return null
+    return sites.find(fn (calls.CallSite s) capture ∴ s.id ≡ site_id)
 }
 
 fn table_has_type_index(WasmFuncTable table, signed type_index) → bool {
-    for from table.entries let entry {
-        if entry.type_index ≡ type_index then return true
-    }
-
-    return false
+    return table.entries.any(fn (WasmTableEntry entry) capture ∴ entry.type_index ≡ type_index)
 }
 
 fn check_closure_env_params(signed func_id, WasmCallSite site, list<stack_plan.WasmValTy> base_params, mut list<WasmCallError> errors) → bool {
@@ -715,22 +693,22 @@ fn check_single_site(signed func_id, WasmCallSite site, calls.CallPlan call_plan
 }
 
 fn check_site_ids_and_coverage(signed func_id, list<WasmCallSite> wasm_sites, calls.CallPlan call_plan, mut list<WasmCallError> errors) → void {
-    mut map<signed, bool> seen_ids ← empty
-    mut map<signed, bool> seen_isa ← empty
+    mut set<signed> seen_ids ← empty
+    mut set<signed> seen_isa ← empty
 
     for from wasm_sites let site {
         if seen_ids.has(site.id) {
             emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate Wasm call site id §"(site.id))
         }
         else {
-            seen_ids[site.id] ← true
+            seen_ids.add(site.id)
         }
 
         if seen_isa.has(site.isa_call_site_id) {
             emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate mapping for ISA call site §"(site.isa_call_site_id))
         }
         else {
-            seen_isa[site.isa_call_site_id] ← true
+            seen_isa.add(site.isa_call_site_id)
         }
     }
 
