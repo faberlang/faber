@@ -817,6 +817,7 @@ impl FnLowerer<'_> {
     pub(crate) fn lower_channel_set_opener(
         &mut self,
         args: &[MirOperand],
+        previous: Option<&radix_mir::MirStatement>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
@@ -851,10 +852,54 @@ impl FnLowerer<'_> {
             if let Some(slot) = ChannelSlot::from_operand(channel_op) {
                 mark_pending_dispatched(&mut self.channel_handlers, slot, handler_id, open_site);
             }
+            // MIR boxes route openers for dynamic dispatch. A local by-value text
+            // handler can use the original text when the immediately preceding
+            // statement boxed it into this exact payload slot.
+            let text_source = previous.and_then(|statement| {
+                let sig = self.fn_map.get(&handler_id)?;
+                let payload = ChannelSlot::from_operand(payload_op)?;
+                let MirStatementKind::RuntimeCall {
+                    destination: Some(dest),
+                    call,
+                } = &statement.kind
+                else {
+                    return None;
+                };
+                let MirIntrinsic::Convert(conv) = &call.intrinsic else {
+                    return None;
+                };
+                let [source] = call.args.as_slice() else {
+                    return None;
+                };
+                let repr = |ty| {
+                    crate::classify_repr_with_channels(
+                        self.mir_ctx,
+                        ty,
+                        &self.name,
+                        self.channel_handles,
+                    )
+                };
+                (ChannelSlot::from_place(dest)? == payload
+                    && matches!(
+                        sig.param_reprs.as_slice(),
+                        [ValueRepr::Handle(HandleKind::Text)]
+                    )
+                    && !sig.param_by_ref.first().copied().unwrap_or(false)
+                    && conv.flavor == radix_mir::MirConversionFlavor::Runtime
+                    && matches!(
+                        repr(conv.source_ty),
+                        Ok(ValueRepr::Handle(HandleKind::Text))
+                    )
+                    && matches!(
+                        repr(conv.target_ty),
+                        Ok(ValueRepr::Handle(HandleKind::Value))
+                    ))
+                .then_some(source)
+            });
             return self.invoke_ad_handler(
                 handler_id,
                 channel_ptr,
-                Some(payload_op),
+                Some(text_source.unwrap_or(payload_op)),
                 cursor,
                 completed,
             );
