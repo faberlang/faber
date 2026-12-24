@@ -1747,7 +1747,9 @@ fn generate_expr_with_emitter_inner(
             step,
             kind,
             ..
-        } => generate_range_value_with_emitter(emitter, start, end, step.as_deref(), *kind)?,
+        } => {
+            generate_range_value_with_emitter(emitter, start, end, step.as_deref(), *kind, expr.ty)?
+        }
         HirExpressionKind::Assign(target, value) => {
             generate_assign_expr_with_emitter(emitter, target, value)?;
         }
