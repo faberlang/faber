@@ -852,6 +852,32 @@ fn function_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError 
     return variant Function { params = params, result = envelope.TypeId { owner = owner, index = result }, error_index = error_index, flags = flags, type_params = generic }
 }
 
+fn applied_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.TypeId base ← type_ref(tables, child(tree, node, 1))
+    mut list<AppliedArg> args ← []
+
+    for range 2 ‥ arity(tree, node) let i {
+        let signed arg ← child(tree, node, i)
+        let string atag ← tag_at(tree, child(tree, arg, 0))
+
+        if atag ≡ "type" {
+            args.append(variant TypeArg { ty = type_ref(tables, child(tree, arg, 1)) })
+        }
+        elif atag ≡ "size" {
+            args.append(variant SizeArg { size = index_ref(tables, child(tree, arg, 1)) })
+        }
+        elif atag ≡ "policy" {
+            args.append(variant PolicyArg { policy = decode_policy_arg(tree, child(tree, arg, 1)) })
+        }
+        else {
+            throw variant Malformed { reason = "invalid applied arg", node = arg }
+        }
+    }
+
+    return variant Applied { base = base, args = args }
+}
+
 @ public
 fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError {
     envelope.check_type_owner(tables.artifact.owner, id)
@@ -979,30 +1005,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "param" then return variant Param { name = str_at(tree, child(tree, node, 1)) }
 
-    if tag ≡ "applied" {
-        let envelope.TypeId base ← type_ref(tables, child(tree, node, 1))
-        mut list<AppliedArg> args ← []
-
-        for range 2 ‥ arity(tree, node) let i {
-            let signed arg ← child(tree, node, i)
-            let string atag ← tag_at(tree, child(tree, arg, 0))
-
-            if atag ≡ "type" {
-                args.append(variant TypeArg { ty = type_ref(tables, child(tree, arg, 1)) })
-            }
-            elif atag ≡ "size" {
-                args.append(variant SizeArg { size = index_ref(tables, child(tree, arg, 1)) })
-            }
-            elif atag ≡ "policy" {
-                args.append(variant PolicyArg { policy = decode_policy_arg(tree, child(tree, arg, 1)) })
-            }
-            else {
-                throw variant Malformed { reason = "invalid applied arg", node = arg }
-            }
-        }
-
-        return variant Applied { base = base, args = args }
-    }
+    if tag ≡ "applied" then return applied_type(tables, node)
 
     if tag ≡ "infer" then return variant Infer { var_id = parse_uint_int(tree, child(tree, node, 1)) }
 
