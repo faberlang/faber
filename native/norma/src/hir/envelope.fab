@@ -1998,7 +1998,7 @@ fn shift_context(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     wire.integer(tree, wire.child(tree, id, 2), false)
 }
 
-fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
+fn edge_rows_calls(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed calls ← wire.child(tree, edges, 1)
 
     for range 1 ‥ wire.arity(tree, calls) let i {
@@ -2006,7 +2006,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
         wire.integer(tree, wire.child(tree, row, 1), false)
         edge_policy(tree, wire.child(tree, row, 2))
     }
+}
 
+fn edge_rows_view_exprs(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed view_exprs ← wire.child(tree, edges, 3)
 
     for range 1 ‥ wire.arity(tree, view_exprs) let i {
@@ -2014,7 +2016,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
         wire.integer(tree, wire.child(tree, row, 1), false)
         shift_context(tree, wire.child(tree, row, 2))
     }
+}
 
+fn edge_rows_view_bindings(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed view_bindings ← wire.child(tree, edges, 5)
 
     for range 1 ‥ wire.arity(tree, view_bindings) let i {
@@ -2022,7 +2026,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
         def_shape(tree, wire.child(tree, row, 1))
         shift_context(tree, wire.child(tree, row, 2))
     }
+}
 
+fn edge_rows_contexts(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed contexts ← wire.child(tree, edges, 6)
 
     for range 1 ‥ wire.arity(tree, contexts) let i {
@@ -2030,7 +2036,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
         wire.integer(tree, wire.child(tree, row, 1), false)
         shift_context(tree, wire.child(tree, row, 2))
     }
+}
 
+fn edge_rows_fn_reqs(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed fn_reqs ← wire.child(tree, edges, 7)
 
     for range 1 ‥ wire.arity(tree, fn_reqs) let i {
@@ -2047,7 +2055,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
             wire.integer(tree, wire.child(tree, req, 3), false)
         }
     }
+}
 
+fn edge_rows_impls(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed impls ← wire.child(tree, edges, 8)
 
     for range 1 ‥ wire.arity(tree, impls) let i {
@@ -2057,7 +2067,9 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
         wire.integer(tree, wire.child(tree, row, 3), false)
         edge_policy(tree, wire.child(tree, row, 4))
     }
+}
 
+fn edge_rows_cmps(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed cmps ← wire.child(tree, edges, 9)
 
     for range 1 ‥ wire.arity(tree, cmps) let i {
@@ -2073,10 +2085,14 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
             let signed disc ← wire.child(tree, item, 2)
             let signed disc_kind ← wire.hir_atom_kind(tree, disc, 40)
 
-            if disc_kind ≢ 1 and disc_kind ≢ 2 then throw variant Invalid { reason = "expected discriminant integer", node = disc }
+            if disc_kind ≢ 1 and disc_kind ≢ 2 {
+                throw variant Invalid { reason = "expected discriminant integer", node = disc }
+            }
         }
     }
+}
 
+fn edge_rows_routes(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     let signed routes ← wire.child(tree, edges, 10)
 
     for range 1 ‥ wire.arity(tree, routes) let i {
@@ -2097,6 +2113,37 @@ fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
     }
 }
 
+fn edge_rows(sexp.Tree tree, signed edges) → void ⇥ wire.WireError {
+    edge_rows_calls(tree, edges)
+    edge_rows_view_exprs(tree, edges)
+    edge_rows_view_bindings(tree, edges)
+    edge_rows_contexts(tree, edges)
+    edge_rows_fn_reqs(tree, edges)
+    edge_rows_impls(tree, edges)
+    edge_rows_cmps(tree, edges)
+    edge_rows_routes(tree, edges)
+}
+
+fn shape_obligation_items(sexp.Tree tree, signed row, bool is_relations, bool folded) → void ⇥ wire.WireError {
+    let signed nested ← wire.child(tree, row, 2)
+
+    for range 1 ‥ wire.arity(tree, nested) let j {
+        let signed item ← wire.child(tree, nested, j)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+        tagged_span(tree, item, 3, folded)
+
+        if is_relations {
+            let signed bnode ← wire.child(tree, item, 4)
+            let string boundary ← wire.symbol(tree, bnode)
+
+            if boundary ≢ "call" and boundary ≢ "function-entry" and boundary ≢ "function-return" and boundary ≢ "store" {
+                throw variant Invalid { reason = "invalid shape boundary", node = bnode }
+            }
+        }
+    }
+}
+
 fn shape_obligation_rows(sexp.Tree tree, signed shapes, signed index, bool def_key, bool is_relations, bool folded) → void ⇥ wire.WireError {
     let signed container ← wire.child(tree, shapes, index)
 
@@ -2110,21 +2157,7 @@ fn shape_obligation_rows(sexp.Tree tree, signed shapes, signed index, bool def_k
             wire.integer(tree, wire.child(tree, row, 1), false)
         }
 
-        let signed nested ← wire.child(tree, row, 2)
-
-        for range 1 ‥ wire.arity(tree, nested) let j {
-            let signed item ← wire.child(tree, nested, j)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-            tagged_span(tree, item, 3, folded)
-
-            if is_relations {
-                let signed bnode ← wire.child(tree, item, 4)
-                let string boundary ← wire.symbol(tree, bnode)
-
-                if boundary ≢ "call" and boundary ≢ "function-entry" and boundary ≢ "function-return" and boundary ≢ "store" then throw variant Invalid { reason = "invalid shape boundary", node = bnode }
-            }
-        }
+        shape_obligation_items(tree, row, is_relations, folded)
     }
 }
 
@@ -2133,7 +2166,9 @@ fn shape_obligations(sexp.Tree tree, signed parent, signed index, bool folded) �
     let signed shapes ← wire.child(tree, parent, index)
     let signed count ← wire.arity(tree, shapes)
 
-    if count ≺ 7 or count ≻ 10 then throw variant Invalid { reason = "invalid shape-obligations arity", node = shapes }
+    if count ≺ 7 or count ≻ 10 {
+        throw variant Invalid { reason = "invalid shape-obligations arity", node = shapes }
+    }
 
     tagged(tree, shapes, 1, "calls", -1)
     tagged(tree, shapes, 2, "call-size-bindings", -1)
@@ -2184,33 +2219,37 @@ fn shape_obligations(sexp.Tree tree, signed parent, signed index, bool folded) �
     }
 }
 
+fn provenance_borrow(sexp.Tree tree, signed row) → void ⇥ wire.WireError {
+    let signed borrow ← wire.child(tree, row, 2)
+    let string btag ← wire.symbol(tree, wire.child(tree, borrow, 0))
+    let signed bn ← wire.arity(tree, borrow)
+
+    if btag ≡ "none" {
+        wire.expect_arity(tree, borrow, 1)
+    }
+    elif btag ≡ "parameter" or btag ≡ "definition" or btag ≡ "receiver" {
+        wire.expect_arity(tree, borrow, 2)
+        def_shape(tree, wire.child(tree, borrow, 1))
+    }
+    elif btag ≡ "receiver-and-parameters" or btag ≡ "parameters" {
+        if bn ≺ 3 then throw variant Invalid { reason = "invalid returned borrow", node = borrow }
+
+        for range 1 ‥ bn let k {
+            def_shape(tree, wire.child(tree, borrow, k))
+        }
+    }
+    else {
+        throw variant Invalid { reason = "invalid returned borrow", node = borrow }
+    }
+}
+
 fn provenance_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.WireError {
     let signed table ← wire.child(tree, root, 8 + off)
 
     for range 1 ‥ wire.arity(tree, table) let i {
         let signed row ← wire.child(tree, table, i)
         def_shape(tree, wire.child(tree, row, 1))
-        let signed borrow ← wire.child(tree, row, 2)
-        let string btag ← wire.symbol(tree, wire.child(tree, borrow, 0))
-        let signed bn ← wire.arity(tree, borrow)
-
-        if btag ≡ "none" {
-            wire.expect_arity(tree, borrow, 1)
-        }
-        elif btag ≡ "parameter" or btag ≡ "definition" or btag ≡ "receiver" {
-            wire.expect_arity(tree, borrow, 2)
-            def_shape(tree, wire.child(tree, borrow, 1))
-        }
-        elif btag ≡ "receiver-and-parameters" or btag ≡ "parameters" {
-            if bn ≺ 3 then throw variant Invalid { reason = "invalid returned borrow", node = borrow }
-
-            for range 1 ‥ bn let k {
-                def_shape(tree, wire.child(tree, borrow, k))
-            }
-        }
-        else {
-            throw variant Invalid { reason = "invalid returned borrow", node = borrow }
-        }
+        provenance_borrow(tree, row)
 
         tagged(tree, row, 3, "regions", -1)
         rows(tree, row, 3, "region", 3)
@@ -2234,7 +2273,7 @@ fn provenance_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.Wi
     }
 }
 
-fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool folded) → void ⇥ wire.WireError {
+fn presentation_decls_dmarks(sexp.Tree tree, signed decls) → void ⇥ wire.WireError {
     let signed dmarks ← wire.child(tree, decls, 1)
 
     for range 1 ‥ wire.arity(tree, dmarks) let i {
@@ -2242,11 +2281,15 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
         let signed knode ← wire.child(tree, row, 1)
         let string kind ← wire.symbol(tree, knode)
 
-        if kind ≢ "await-assign" and kind ≢ "yield-await" and kind ≢ "comptime-local" and kind ≢ "kernel-head" and kind ≢ "associated-size" then throw variant Invalid { reason = "invalid definition mark", node = knode }
+        if kind ≢ "await-assign" and kind ≢ "yield-await" and kind ≢ "comptime-local" and kind ≢ "kernel-head" and kind ≢ "associated-size" {
+            throw variant Invalid { reason = "invalid definition mark", node = knode }
+        }
 
         def_shape(tree, wire.child(tree, row, 2))
     }
+}
 
+fn presentation_decls_enums(sexp.Tree tree, signed decls) → void ⇥ wire.WireError {
     let signed enums ← wire.child(tree, decls, 2)
 
     for range 1 ‥ wire.arity(tree, enums) let i {
@@ -2261,10 +2304,14 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
             def_shape(tree, wire.child(tree, m, 1))
             let signed val ← wire.child(tree, m, 2)
 
-            if ¬ is_nil(tree, val) then wire.symbol(tree, wire.child(tree, val, 0))
+            if ¬ is_nil(tree, val) {
+                wire.symbol(tree, wire.child(tree, val, 0))
+            }
         }
     }
+}
 
+fn presentation_decls_vpaths(sexp.Tree tree, signed decls) → void ⇥ wire.WireError {
     let signed vpaths ← wire.child(tree, decls, 3)
 
     for range 1 ‥ wire.arity(tree, vpaths) let i {
@@ -2272,7 +2319,9 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
         def_shape(tree, wire.child(tree, row, 1))
         text_list(tree, wire.child(tree, row, 2), "symbols")
     }
+}
 
+fn presentation_decls_authored(sexp.Tree tree, signed presentation) → void ⇥ wire.WireError {
     let signed authored ← wire.child(tree, presentation, 6)
 
     for range 1 ‥ wire.arity(tree, authored) let i {
@@ -2296,7 +2345,9 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
         wire.symbol(tree, wire.child(tree, wire.child(tree, site, 2), 0))
         wire.symbol(tree, wire.child(tree, wire.child(tree, row, 2), 0))
     }
+}
 
+fn presentation_decls_preludes(sexp.Tree tree, signed presentation) → void ⇥ wire.WireError {
     let signed preludes ← wire.child(tree, presentation, 7)
 
     for range 1 ‥ wire.arity(tree, preludes) let i {
@@ -2305,7 +2356,9 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
         tagged(tree, row, 2, "locals", -1)
         integer_rows(tree, row, 2)
     }
+}
 
+fn presentation_decls_hooks(sexp.Tree tree, signed presentation, bool folded) → void ⇥ wire.WireError {
     let signed hooks ← wire.child(tree, presentation, 8)
 
     for range 1 ‥ wire.arity(tree, hooks) let i {
@@ -2314,12 +2367,23 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
         let signed knode ← wire.child(tree, row, 2)
         let string kind ← wire.symbol(tree, knode)
 
-        if kind ≢ "setup" and kind ≢ "setup-async" and kind ≢ "teardown" and kind ≢ "teardown-async" then throw variant Invalid { reason = "invalid hook kind", node = knode }
+        if kind ≢ "setup" and kind ≢ "setup-async" and kind ≢ "teardown" and kind ≢ "teardown-async" {
+            throw variant Invalid { reason = "invalid hook kind", node = knode }
+        }
 
         cli_bool(tree, wire.child(tree, row, 3))
         tagged(tree, row, 4, "block", 7)
         tagged_span(tree, row, 5, folded)
     }
+}
+
+fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool folded) → void ⇥ wire.WireError {
+    presentation_decls_dmarks(tree, decls)
+    presentation_decls_enums(tree, decls)
+    presentation_decls_vpaths(tree, decls)
+    presentation_decls_authored(tree, presentation)
+    presentation_decls_preludes(tree, presentation)
+    presentation_decls_hooks(tree, presentation, folded)
 }
 
 fn nominal_kind(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
