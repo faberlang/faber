@@ -201,27 +201,30 @@ fn parse_string(list<b8> wire, signed start) → cursor.ScanResult ⇥ string {
             index ↑
         }
         else {
-            if index + 1 ≽ wire_size then throw "unterminated JSON escape"
-
-            let signed escaped ← byte_at(wire, index + 1)
-
-            if escaped ≡ 117 {
-                let cursor.ScanResult unicode ← parse_unicode_escape(wire, index)
-                append_scalar(mut decoded, unicode.payload ↦ signed)
-                index ← unicode.index
-            }
-            else {
-                let signed ∪ none replacement ← lexer.unescape_byte(escaped)
-
-                if replacement ⊨ none then throw "invalid JSON escape at position §"(index)
-
-                decoded.append(replacement ↦ u8 ⊥ 0)
-                index ← index + 2
-            }
+            index ← parse_string_escape(wire, index, mut decoded)
         }
     }
 
     throw "unterminated JSON string"
+}
+
+fn parse_string_escape(list<b8> wire, signed index, mut list<u8> decoded) → signed ⇥ string {
+    if index + 1 ≽ wire.length() then throw "unterminated JSON escape"
+
+    let signed escaped ← byte_at(wire, index + 1)
+
+    if escaped ≡ 117 {
+        let cursor.ScanResult unicode ← parse_unicode_escape(wire, index)
+        append_scalar(mut decoded, unicode.payload ↦ signed)
+        return unicode.index
+    }
+
+    let signed ∪ none replacement ← lexer.unescape_byte(escaped)
+
+    if replacement ⊨ none then throw "invalid JSON escape at position §"(index)
+
+    decoded.append(replacement ↦ u8 ⊥ 0)
+    return index + 2
 }
 
 fn parse_unicode_escape(list<b8> wire, signed slash) → cursor.ScanResult ⇥ string {
