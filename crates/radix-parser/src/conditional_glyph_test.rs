@@ -70,3 +70,55 @@ fn nested_diagnostic_points_at_the_inner_conditional() {
     nested_error_span("sit _ v ← c ✓ 1 ✗ d ✓ 2 ✗ 3", "d ✓");
     nested_error_span("sit _ v ← c ✓ f(d ✓ 1 ✗ 2) ✗ 3", "d ✓");
 }
+
+#[test]
+fn conditional_history_lookup_scales() {
+    use crate::{ParseOptions, Parser, test_support::lex_source_la};
+    fn inspections(n: usize) -> usize {
+        let source = (0..n)
+            .map(|i| format!("sit _ v{i} ← c ✓ 1 ✗ 2\n"))
+            .collect::<String>();
+        let lexed = lex_source_la(&source);
+        let mut parser = Parser::new(lexed.tokens, lexed.interner, ParseOptions::default());
+        let result = parser.parse_program();
+        assert!(result.success(), "{:?}", result.errors);
+        assert_eq!(parser.conditionals.len(), n);
+        parser.conditional_lookup_inspections
+    }
+    let n = 128;
+    let small = inspections(n);
+    let large = inspections(2 * n);
+    // A full-history scan examines n*(n-1)/2 and quadruples at 2N.
+    assert!(small < n * 10, "{small}");
+    assert!(large < small * 3, "{small} -> {large}");
+}
+
+#[test]
+fn conditional_history_survives_recovery_and_speculation() {
+    use crate::{ParseOptions, Parser, test_support::lex_source_la};
+    // A discarded real expression must remove its conditional before IDs are reused.
+    let lexed = lex_source_la("c ✓ 1 ✗ 2");
+    let mut parser = Parser::new(lexed.tokens, lexed.interner, ParseOptions::default());
+    let discarded: Option<()> = parser.speculate(|p| {
+        p.parse_expression()?;
+        Ok(None)
+    });
+    assert!(discarded.is_none());
+    assert!(parser.conditionals.is_empty());
+    parser.parse_expression().expect("reparse after discard");
+    assert_eq!(parser.conditionals.len(), 1);
+
+    nested_error_span("sit _ v ← f(a ✓ 1 ✗ 2) ✓ 3 ✗ 4", "a ✓");
+    nested_error_span("sit _ v ← c ✓ f(a ✓ 1 ✗ 2, b ✓ 3 ✗ 4) ✗ 5", "a ✓");
+    let source = "sit _ bad ← c ✓ 1\nsit _ good ← d ✓ 2 ✗ 3";
+    let result = parse_program_la(source);
+    assert!(!result.success());
+    assert!(
+        !result.errors.iter().any(|e| crate::test_support::has_id(
+            e,
+            radix_diagnostics::DiagnosticId::ConditionalNested
+        )),
+        "{:?}",
+        result.errors
+    );
+}
