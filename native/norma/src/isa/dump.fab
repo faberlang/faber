@@ -152,6 +152,7 @@ fn fmt_op(ir.ScalarOp op) → string {
         case ir.ScalarOp.Select let cond, then_val, else_val then return "select v§{cond} v§{tv} v§{fv}"(cond: cond, tv: then_val, fv: else_val)
         case ir.ScalarOp.Memory let addr, offset, alignment, stored {
             if stored ⊭ none then return "store v§ v§ offset=§ align=§"(addr, stored, offset, alignment)
+
             return "load v§ offset=§ align=§"(addr, offset, alignment)
         }
         case ir.ScalarOp.Copy let src then return "copy v§"(src)

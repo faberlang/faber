@@ -814,6 +814,7 @@ fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, 
 @ public
 fn dynamic_ops(stack_validate.VerifiedFuncStackPlan vfsp) → list<MemoryOpPlan> {
     mut list<MemoryOpPlan> ops ← empty
+
     for from vfsp.plan.insts let si {
         match si.op {
             case stack_plan.StackOp.Memory let addr, val, store, ty, offset, alignment {
@@ -823,6 +824,7 @@ fn dynamic_ops(stack_validate.VerifiedFuncStackPlan vfsp) → list<MemoryOpPlan>
             case _ {}
         }
     }
+
     return ops
 }
 
@@ -830,24 +832,33 @@ fn same_operation(MemoryOpPlan a, MemoryOpPlan b) → bool {
     if a.access_id ≢ b.access_id or a.address_val ≢ b.address_val or a.value_val ≢ b.value_val {
         return false
     }
+
     if a.kind ≢ b.kind or a.ty ≢ b.ty or a.offset_bytes ≢ b.offset_bytes or a.align_bytes ≢ b.align_bytes {
         return false
     }
+
     return ir.origin_matches(a.origin, b.origin.lir_func, b.origin.lir_block, b.origin.lir_inst) and a.origin.derived_step ≡ b.origin.derived_step
 }
 
 fn dynamic_valid(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed revision) → bool {
     if ¬ stack_validate.verify_func_stack_plan(vfsp.plan, func, p, revision).is_empty() then return false
+
     let list<MemoryOpPlan> expected ← dynamic_ops(vfsp)
+
     if expected.length() ≢ plan.operations.length() then return false
+
     if expected.is_empty() then return true
+
     if plan.config.null_guard_bytes ≢ 1 or ¬ plan.data_segments.is_empty() or plan.config.shadow_stack_size ≢ 0 {
         return false
     }
+
     for from expected at [i] let a {
         let MemoryOpPlan b ← plan.operations[i]
+
         if ¬ same_operation(a, b) then return false
     }
+
     return true
 }
 
@@ -856,9 +867,11 @@ fn verify_wasm_memory_plan(WasmMemoryPlan plan, stack_validate.VerifiedFuncStack
     mut list<WasmMemError> errors ← empty
     let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
     check_profile_and_revision(plan, vfsp, func, p, profile_revision, mut errors)
+
     if ¬ dynamic_valid(plan, vfsp, func, p, profile_revision) {
         emit(mut errors, WasmMemErrorKind.StorageViolation, func.id, -1, orig, "dynamic accesses do not match the verified stack plan or memory regions")
     }
+
     let signed init_bytes ← check_config_pages(func.id, plan.config, orig, mut errors)
     check_config_regions(func.id, plan.config, init_bytes, p, orig, mut errors)
     let list<WasmDataSegment> valid_segs ← check_data_segments(func.id, plan.data_segments, plan.config, init_bytes, mut errors)

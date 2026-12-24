@@ -619,9 +619,11 @@ fn verify_stack(stack_plan.FuncStackPlan fp, ir.Func func, profile.TargetProfile
 
 fn verify_memory(stack_plan.FuncStackPlan fp, ir.Func func, profile.TargetProfile p, signed revision, string name, wasm_memory.WasmMemoryConfig cfg) → list<wasm_memory.MemoryOpPlan> ⇥ EncodeError {
     if ¬ fp.insts.any(stack_validate.is_memory) then return empty
+
     let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
     let stack_validate.VerifiedFuncStackPlan stack ← verify_stack(fp, func, p, revision)
     let wasm_memory.WasmMemoryPlan plan ← wasm_memory.WasmMemoryPlan { module_name ← name, graph_revision ← func.revision, profile_revision ← revision, target_id ← p.id, config ← cfg, data_segments ← [], shadow_frames ← [], accesses ← [], operations ← wasm_memory.dynamic_ops(stack), storage_plan ← null }
+
     do {
         let wasm_memory.VerifiedWasmMemoryPlan proof ← wasm_memory.verify_wasm_memory_plan_proof(plan, stack, func, p, revision)
         return proof.plan.operations
@@ -641,9 +643,11 @@ fn encode_func(stack_plan.FuncStackPlan fp, list<wasm_memory.MemoryOpPlan> opera
     let ScratchLocals sc ← plan_scratch_locals(fp, mut body_local_tys)
     mut binary.ByteBuf body ← binary.new_buf()
     let signed scratch ← fp.param_tys.length() + body_local_tys.length()
+
     if ¬ operations.is_empty() {
         body_local_tys.append(binary.VAL_I32)
     }
+
     mut signed next_op ← 0
 
     for from fp.insts let si {
@@ -683,13 +687,16 @@ fn encode_verified_module(stack_validate.VerifiedModuleStackPlan proof, ir.Modul
 
     let wasm_memory.WasmMemoryConfig cfg ← wasm_memory.WasmMemoryConfig { initial_pages ← 1, max_pages ← 1, null_guard_bytes ← 1, data_base ← 16, data_limit ← 16, shadow_stack_base ← 16, shadow_stack_size ← 0, stack_pointer_global ← 0 }
     mut list<binary.MemoryDef> memories ← empty
+
     for from proof.plan.functions at [idx] let fp {
         let signed tidx ← intern_func_type(mut pool, map_val_codes(fp.param_tys), map_val_codes(fp.result_tys))
         func_type_indices.append(tidx)
         let list<wasm_memory.MemoryOpPlan> operations ← verify_memory(fp, m.functions[idx], p, profile_revision, m.name, cfg)
+
         if ¬ operations.is_empty() and memories.is_empty() {
             memories.append(binary.MemoryDef { limits ← binary.WasmLimits { min ← cfg.initial_pages, max ← cfg.max_pages } })
         }
+
         codes.append(encode_func(fp, operations, mut pool))
     }
 

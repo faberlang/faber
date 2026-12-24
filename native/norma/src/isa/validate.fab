@@ -186,6 +186,7 @@ fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> 
     for from b.insts let inst {
         check_id_nonneg(func_id, b.id, inst.id, inst.origin, "derived_step", inst.origin.derived_step, mut errors)
         claim_unique_id(func_id, b.id, inst.id, inst.origin, "inst", inst.id, mut seen_insts, mut errors)
+
         if ir.has_result(inst) {
             claim_val_def(func_id, b.id, inst.id, inst.origin, inst.result, inst.ty, mut all_vals, mut errors)
         }
@@ -523,14 +524,18 @@ fn check_convert_op(signed func_id, signed block_id, ir.Inst inst, ir.ConvertOp 
 
 fn check_memory(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, signed alignment, signed ∪ none stored, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     let ir.ScalarTy ∪ none base ← lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+
     if base ⊭ none and base ≢ ir.ScalarTy.I32 {
         emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "linear address must be i32")
     }
+
     if offset ∉ -2147483648 … 2147483647 or alignment ∉ [1, 2, 4, 8] or alignment ≻ ir.scalar_ty_bytes(inst.ty) {
         emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "invalid memory offset or alignment")
     }
+
     if stored ⊭ none {
         let ir.ScalarTy ∪ none value_ty ← lookup_val(func_id, block_id, inst.id, inst.origin, stored, available, all_vals, mut errors)
+
         if inst.result ≢ -1 or (value_ty ⊭ none and value_ty ≢ inst.ty) {
             emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store requires matching operand and no result")
         }
@@ -660,6 +665,7 @@ fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.Sca
 
     for from b.insts let inst {
         check_inst(f.id, b.id, inst, available, idx.all_vals, mut errors)
+
         if ir.has_result(inst) {
             bind_val(inst.result, inst.ty, mut available, mut undo_log)
         }

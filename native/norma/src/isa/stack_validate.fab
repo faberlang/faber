@@ -1245,9 +1245,11 @@ fn memory_consistent(stack_plan.FuncStackPlan plan, ir.Func current, profile.Tar
     if ¬ plan.insts.any(is_memory) and ¬ current.blocks.any(fn (ir.Block b) capture ∴ b.insts.any(fn (ir.Inst i) capture ∴ ir.is_memory(i))) {
         return true
     }
+
     if p.arch ≢ profile.Arch.Wasm32 or p.ptr_bytes ≢ 4 {
         return false
     }
+
     do {
         let validate.VerifiedFunc vf ← validate.verify_func_proof(current)
         let stack_plan.FuncStackPlan expected ← stack_plan.plan_func(vf, p, plan.profile_revision)
@@ -1268,9 +1270,11 @@ fn verify_func_stack_plan(stack_plan.FuncStackPlan plan, ir.Func current, profil
     check_region_table(plan, mut errors)
     simulate_plan(plan, p, mut errors)
     verify_cfg_edge_transfers(plan, current, p, mut errors)
+
     if ¬ memory_consistent(plan, current, p) {
         errors.append(make_error(StackVerifyErrorKind.UnsupportedOp, current.id, current.entry_block, -1, null, ir.origin(current.id, current.entry_block, -1, 0), "memory plan differs from ISA operands or instruction order"))
     }
+
     return errors
 }
 

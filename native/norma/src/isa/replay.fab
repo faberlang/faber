@@ -704,13 +704,15 @@ fn read_convert_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
 }
 
 fn read_memory_op(mut LineCursor c, bool store) → ir.ScalarOp ⇥ ReplayError {
-    expect_lit(mut c, when store then "store " else "load ")
-    let signed address ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, when store then "store v" else "load v")
+    let signed address ← read_signed(mut c, [32])
     mut signed ∪ none stored ← null
+
     if store {
         expect_lit(mut c, " ")
         stored ← read_prefixed_id(mut c, "v", [32])
     }
+
     expect_lit(mut c, " offset=")
     let signed offset ← read_signed(mut c, [32])
     expect_lit(mut c, " align=")
@@ -733,9 +735,9 @@ fn read_scalar_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
 
     if starts_lit(c, "convert.") then return read_convert_op(mut c)
 
-    if starts_lit(c, "load ") then return read_memory_op(mut c, false)
+    if starts_lit(c, "load v") then return read_memory_op(mut c, false)
 
-    if starts_lit(c, "store ") then return read_memory_op(mut c, true)
+    if starts_lit(c, "store v") then return read_memory_op(mut c, true)
 
     let string tag ← read_until_stops(mut c, [32])
     throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown op tag `§`"(tag))

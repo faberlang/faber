@@ -440,9 +440,11 @@ fn validate_block_params(signed func_id, list<BlockParam> params, mut set<signed
 fn validate_block_insts(signed func_id, list<Inst> insts, mut set<signed> seen_vals, mut set<signed> seen_insts) → void ⇥ BuildError {
     for from insts let inst {
         claim_inst(func_id, inst.id, mut seen_insts)
+
         if has_result(inst) {
             claim_val(func_id, inst.result, mut seen_vals)
         }
+
         check_origin_step(inst.origin)
     }
 }
@@ -648,6 +650,7 @@ fn inst_used_vals(Inst inst) → list<signed> {
         case Select let cond, then_val, else_val then return [cond, then_val, else_val]
         case Memory let addr, ?, ?, stored {
             if stored ⊭ none then return [addr, stored]
+
             return [addr]
         }
         case Copy let src then return [src]

@@ -409,6 +409,27 @@ import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
 
 describe "norma:isa/stack_validate" {
+    test "distinguishes a resultless memory store from a local transfer" {
+        let _ orig ← ir.origin(2, 0, 0, 0)
+        let _ param ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← orig }
+        let signed ∪ none stored ← 0
+        let _ op ← variant ir.ScalarOp.Memory { addr ← 0, offset ← 4, alignment ← 4, stored ← stored }
+        let _ store ← ir.Inst { id ← 0, result ← -1, ty ← ir.ScalarTy.I32, op ← op, origin ← orig }
+        let _ block ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [store], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+        let _ func ← ir.Func { id ← 2, name ← "store", revision ← 1, params ← [param], rets ← [], entry_block ← 0, blocks ← [block] }
+        do {
+            let _ vf ← validate.verify_func_proof(func)
+            let _ plan ← stack_plan.plan_func(vf, profile.wasm32(), 1)
+            assert ir.is_memory(store)
+            assert ¬ ir.has_result(store)
+            assert stack_validate.is_memory(plan.insts[0])
+            assert ¬ stack_validate.is_memory(plan.insts[1])
+            assert plan.locals.length() ≡ 1
+            assert stack_validate.verify_func_stack_plan(plan, func, profile.wasm32(), 1).is_empty()
+        }
+        catch err { assert false }
+    }
+
     test "verifies valid stack plan and detects stale revision" {
         let ir.Origin orig ← ir.origin(1, 0, 0, 0)
         let ir.Inst c ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 7 } }, origin ← orig }

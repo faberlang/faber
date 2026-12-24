@@ -517,6 +517,7 @@ fn assign_block_locals(ir.Block b, mut list<LocalSlot> locals, mut map<signed, L
 
     for from b.insts let inst {
         if ¬ ir.has_result(inst) then continue
+
         let signed ? ← append_local(mut locals, mut val_locals, inst.ty, wasm_ty_of(inst.ty), inst.result, LocalRole.Value, inst.origin)
     }
 }
@@ -606,6 +607,7 @@ fn emit_scalar_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst) → void 
         }
         case _ {}
     }
+
     let LocalSlot dst ← pb.val_locals[inst.result]
 
     match inst.op {

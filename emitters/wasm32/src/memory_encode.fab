@@ -96,11 +96,14 @@ fn write_dynamic(mut binary.ByteBuf buf, wasm_memory.MemoryOpPlan op, signed add
     binary.write_byte(mut buf, binary.OP_UNREACHABLE)
     binary.write_byte(mut buf, binary.OP_END)
     binary.write_local_get(mut buf, scratch)
+
     if op.kind ≡ wasm_memory.MemoryOpKind.Store {
         binary.write_local_get(mut buf, val)
     }
+
     binary.write_byte(mut buf, opcode(op.kind, op.ty))
     binary.write_memarg(mut buf, alignment_log2(op.align_bytes), 0)
+
     if op.kind ≡ wasm_memory.MemoryOpKind.Load {
         binary.write_local_set(mut buf, val)
     }

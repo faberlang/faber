@@ -129,6 +129,7 @@ fn map_scalar_ty(types.Ty ty, signed func_id, signed block_id, signed inst_idx, 
     if wasm and ty ≡ variant types.Ty.Ptr {
         return lower_isa.ty_i32()
     }
+
     match ty {
         case types.Ty.I8 then return lower_isa.ty_i8()
         case types.Ty.I16 then return lower_isa.ty_i16()
@@ -142,6 +143,7 @@ fn map_const(ir.Constant c, signed func_id, signed block_id, signed inst_idx, bo
     if wasm and c ≡ variant ir.Constant.NullPtr {
         return lower_isa.const_i32(0)
     }
+
     match c {
         case ir.Constant.I8 let value then return lower_isa.const_i8(value)
         case ir.Constant.I16 let value then return lower_isa.const_i16(value)
@@ -233,8 +235,10 @@ fn lower_op(ir.Op op, signed func_id, signed block_id, signed inst_idx, bool was
         case ir.Op.Convert let cop, src, dst {
             if wasm and cop ≡ variant ir.ConvertOp.Bitcast {
                 if dst ≡ variant types.Ty.Ptr then return lower_isa.op_convert(lower_isa.conv_trunc(), src, lower_isa.ty_i32())
+
                 if dst ≡ variant types.Ty.I64 then return lower_isa.op_convert(lower_isa.conv_zext(), src, lower_isa.ty_i64())
             }
+
             let ConvertOp mapped ← map_convert_op(cop, func_id, block_id, inst_idx)
             let ScalarTy dst_ty ← map_scalar_ty(dst, func_id, block_id, inst_idx, wasm)
             return lower_isa.op_convert(mapped, src, dst_ty)
@@ -345,6 +349,7 @@ fn lower_block(ir.Block b, signed func_id, bool is_entry, mut LowerState st) →
         if st.wasm and lower_address(inst, origin(func_id, b.id, idx, 0), mut st, mut insts) {
             continue
         }
+
         insts.append(lower_inst(inst, func_id, b.id, idx, mut st))
     }
 
@@ -373,14 +378,17 @@ fn lower_func(program.Function f, bool wasm) → Func ⇥ LowerError {
     let ir.Block entry_bb ← f.blocks[0]
     let list<FuncParam> params ← lower_func_params(entry_bb, f.id, wasm)
     mut _ st ← LowerState { wasm ← wasm }
+
     if wasm {
         for from f.blocks let b {
             index_values(b.params, mut st)
+
             for from b.insts let inst {
                 index_values(inst.results, mut st)
             }
         }
     }
+
     mut list<Block> blocks ← empty
 
     for from f.blocks at [bi] let b {

@@ -135,6 +135,7 @@ fn emitter_cmd(RunConfig cfg, list<string> emit_args) → list<string> {
         direct.extend(emit_args)
         return direct
     }
+
     mut list<string> argv ← [cfg.faber_bin, "run"]
 
     if ¬ cfg.library_home.is_empty() {
@@ -171,6 +172,7 @@ fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, strin
 
 fn expect_trap(string wasm_path, string func_name, list<string> fn_args) → void {
     let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+
     if res.status ≢ 0 and ¬ res.stderr.contains("wasm trap:") {
         panic "unexpected Wasmtime failure: §"(res.stderr)
     }
