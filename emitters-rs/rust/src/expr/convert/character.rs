@@ -25,13 +25,28 @@ pub(super) fn try_emit_character_conversion(
     let code = params
         .iter()
         .any(|param| radix_types::is_code_point_hint(emitter.codegen.resolve_symbol(*param)));
+    let scalar = super::super::is_scalar_char_carrier(emitter, source);
     match (source_ty, target) {
         (src, tgt)
-            if code
-                && is_single_scalar_text(src, emitter.types)
-                && matches!(tgt, Type::SizedNumeric(Primitive::Int, _)) =>
+            if code && (scalar || is_single_scalar_text(src, emitter.types)) && is_integer(tgt) =>
         {
-            super::super::ops::generate_parenthesized_as_cast(emitter, source, "u32")?;
+            let width = type_to_rust(emitter.codegen, target_id, emitter.types);
+            if scalar {
+                super::super::ops::generate_parenthesized_as_cast(emitter, source, &width)?;
+            } else {
+                emit_option(
+                    emitter,
+                    recovery,
+                    "character code point conversion failed",
+                    |e| {
+                        super::super::generate_postfix_receiver(e, source)?;
+                        e.writer.write(&format!(
+                            ".to_textus().chars().next().map(|ch| ch as {width})"
+                        ));
+                        Ok(())
+                    },
+                )?;
+            }
         }
         (src, tgt) if code && is_integer(src) && is_single_scalar_text(tgt, emitter.types) => {
             emit_option(
@@ -67,7 +82,7 @@ pub(super) fn try_emit_character_conversion(
                 },
             )?;
         }
-        (src, tgt) if is_single_scalar_text(src, emitter.types) && is_integer(tgt) => {
+        (src, tgt) if (scalar || is_single_scalar_text(src, emitter.types)) && is_integer(tgt) => {
             let width = type_to_rust(emitter.codegen, target_id, emitter.types);
             emit_option(
                 emitter,
@@ -75,7 +90,16 @@ pub(super) fn try_emit_character_conversion(
                 "character to integer conversion failed",
                 |e| {
                     super::super::generate_postfix_receiver(e, source)?;
-                    e.writer.write(".to_digit(10).map(|digit| digit as ");
+                    if !scalar {
+                        e.writer
+                            .write(".to_textus().chars().next().and_then(|ch| ch");
+                    }
+                    let radix = super::radix_hint_of(e, params).unwrap_or(10);
+                    e.writer.write(&format!(".to_digit({radix})"));
+                    if !scalar {
+                        e.writer.write(")");
+                    }
+                    e.writer.write(".map(|digit| digit as ");
                     e.writer.write(&width);
                     e.writer.write(")");
                     Ok(())
@@ -128,7 +152,7 @@ fn is_single_scalar_text(ty: &Type, types: &radix_types::TypeTable) -> bool {
 
 fn is_integer(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
         Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     }

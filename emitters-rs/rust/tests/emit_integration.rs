@@ -2764,3 +2764,34 @@ main {}
         "{write}"
     );
 }
+
+#[test]
+fn scalar_hex_and_code_conversions_keep_their_hints() {
+    let source = r#"+++ toml
+locale = "en"
++++ faber
+fn digit(signed cp) → signed {
+    let string[1] ch ↤ cp via code ⊥ "?"
+    let signed value ↤ ch via hex ⊥ 256
+    return value
+}
+fn hex(string text) → u32 {
+    mut list<string> chars ← []
+    for from text let ch {
+        chars ⇇ ch
+        if ch ≡ "+" { return 256 }
+        return ch ↦ u32 via hex ⊥ 256
+    }
+    return 256
+}
+fn code_return(signed cp) → string[1] {
+    return cp ↦ string[1] via code ⊥ "?"
+}
+"#;
+    let Some(code) = emit_from_faber(source) else {
+        return;
+    };
+    assert!(!code.contains("l_ch.to_textus()"), "{code}");
+    assert_eq!(code.matches("char::from_u32").count(), 2, "{code}");
+    assert!(code.contains(".to_digit(16)"), "{code}");
+}

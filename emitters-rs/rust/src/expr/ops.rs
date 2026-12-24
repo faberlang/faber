@@ -3683,14 +3683,15 @@ fn write_text_operand_as_str(
 ) -> Result<(), CodegenError> {
     // WHY: `sponte` parameters are `Option<T>` in Rust; text compares need the inner value.
     let is_option_param = matches!(&expr.kind, HirExpressionKind::Path(def_id) if emitter.codegen.binding_stores_option(*def_id));
-    let needs_conversion = expr.ty.is_some_and(|ty| {
-        matches!(
-            peeled_type_from_id(ty, emitter.types),
-            Type::Primitive(Primitive::Ascii)
-                | Type::BoundedAscii { .. }
-                | Type::BoundedString { .. }
-        )
-    });
+    let needs_conversion = super::is_scalar_char_carrier(emitter, expr)
+        || expr.ty.is_some_and(|ty| {
+            matches!(
+                peeled_type_from_id(ty, emitter.types),
+                Type::Primitive(Primitive::Ascii)
+                    | Type::BoundedAscii { .. }
+                    | Type::BoundedString { .. }
+            )
+        });
     if needs_conversion {
         emitter.writer.write("(&");
     }
