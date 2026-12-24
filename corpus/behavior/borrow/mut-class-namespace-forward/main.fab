@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./buffer" buffer
+
+fn forward(mut buffer.Buffer buf) → void {
+    buffer.write(mut buf)
+}
+
+main {}

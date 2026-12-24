@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+class Buffer {
+    mut signed value
+}
+
+@ public
+fn write(mut Buffer buf) → void {
+    buf.value ← 1
+}

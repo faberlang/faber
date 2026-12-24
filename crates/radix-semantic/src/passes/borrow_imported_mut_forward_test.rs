@@ -191,3 +191,43 @@ fn mut_tensor_forwarded_only_to_imported_nonmut_parameter_still_warns_for_each_i
         );
     }
 }
+
+#[test]
+fn mut_class_forwarding_counts_as_use_but_read_only_does_not() {
+    let source = r#"
+class Buffer {
+    mut signed value = 0
+}
+fn write(mut Buffer buf) → void {
+    buf.value ← 1
+}
+fn read(Buffer buf) → signed {
+    return buf.value
+}
+BODY
+main {}
+"#;
+    for (body, expected) in [
+        ("fn forward(mut Buffer buf) → void { write(mut buf) }", 0),
+        (
+            "fn read_only(mut Buffer buf) → signed { return read(buf) }",
+            1,
+        ),
+    ] {
+        let mut config = PassConfig::for_target(Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        let result = analyze_source_with_config(&source.replace("BODY", body), config);
+        assert_no_errors(&result);
+        assert_eq!(
+            warning_count(&result),
+            expected,
+            "{body}: {:?}",
+            result.diagnostics
+        );
+    }
+}
