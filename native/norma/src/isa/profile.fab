@@ -439,7 +439,7 @@ fn check_profile_layout(TargetProfile p, mut list<ProfileError> errors) → void
 }
 
 fn check_duplicate_features(TargetProfile p, mut list<ProfileError> errors) → void {
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for from p.features let f {
         let string key ← feature_name(f)
@@ -448,7 +448,7 @@ fn check_duplicate_features(TargetProfile p, mut list<ProfileError> errors) → 
             errors.append(variant DuplicateFeature { feature ← f })
         }
         else {
-            seen[key] ← true
+            seen.add(key)
         }
     }
 }

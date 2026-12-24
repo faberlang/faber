@@ -321,7 +321,7 @@ fn check_linear_access(signed func_id, MemAccess acc, profile.TargetProfile p, m
     check_access_range(func_id, acc, linear_memory_limit(p), "linear memory", mut errors)
 }
 
-fn verify_access_common(signed func_id, MemAccess acc, mut map<signed, bool> seen, mut list<StorageError> errors) → void {
+fn verify_access_common(signed func_id, MemAccess acc, mut set<signed> seen, mut list<StorageError> errors) → void {
     if acc.id ≺ 0 {
         emit(mut errors, StorageErrorKind.InvalidId, func_id, acc.id, acc.origin, "negative memory access id §"(acc.id))
     }
@@ -329,7 +329,7 @@ fn verify_access_common(signed func_id, MemAccess acc, mut map<signed, bool> see
         emit(mut errors, StorageErrorKind.DuplicateAccess, func_id, acc.id, acc.origin, "duplicate memory access id §"(acc.id))
     }
     else {
-        seen[acc.id] ← true
+        seen.add(acc.id)
     }
 
     if ¬ has_valid_origin(acc.origin) {
@@ -345,7 +345,7 @@ fn verify_access_common(signed func_id, MemAccess acc, mut map<signed, bool> see
     }
 }
 
-fn verify_access(signed func_id, MemAccess acc, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, profile.TargetProfile p, mut map<signed, bool> seen, mut list<StorageError> errors) → void {
+fn verify_access(signed func_id, MemAccess acc, map<signed, StackSlotDecl> slots, map<signed, DataSymbolDecl> syms, profile.TargetProfile p, mut set<signed> seen, mut list<StorageError> errors) → void {
     verify_access_common(func_id, acc, mut seen, mut errors)
 
     match acc.space {
@@ -376,7 +376,7 @@ fn verify_storage_plan(StoragePlan plan, ir.Func func, profile.TargetProfile p) 
         verify_symbol(func.id, sym, mut syms, mut errors)
     }
 
-    mut map<signed, bool> seen_accesses ← empty
+    mut set<signed> seen_accesses ← empty
 
     for from plan.accesses let acc {
         verify_access(func.id, acc, slots, syms, p, mut seen_accesses, mut errors)

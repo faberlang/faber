@@ -188,17 +188,17 @@ fn fmt_rets(list<ir.ScalarTy> rets) → string {
 
 fn canonical_block_order(ir.Func f) → list<signed> {
     mut list<signed> order ← ir.rpo_block_ids(f)
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
 
     for from order let bid {
-        seen[bid] ← true
+        seen.add(bid)
     }
 
     mut list<signed> unreachable ← empty
 
     for from f.blocks let b {
         if ¬ seen.has(b.id) {
-            seen[b.id] ← true
+            seen.add(b.id)
             unreachable.append(b.id)
         }
     }

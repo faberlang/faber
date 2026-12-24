@@ -182,12 +182,8 @@ fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
 
 @ public
 fn classify_inst_typed(profile.TargetProfile p, ir.Inst inst, map<signed, ir.ScalarTy> types) → Decision {
-    if ¬ profile.supports(p, profile.Feature.Int64) {
-        for from ir.inst_used_vals(inst) let val {
-            if types.has(val) and types[val] ≡ ir.ScalarTy.I64 {
-                return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
-            }
-        }
+    if ¬ profile.supports(p, profile.Feature.Int64) and ir.inst_used_vals(inst).any(fn (signed val) capture ∴ types.has(val) and types[val] ≡ ir.ScalarTy.I64) {
+        return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
     }
 
     return classify_inst(p, inst)
@@ -196,30 +192,28 @@ fn classify_inst_typed(profile.TargetProfile p, ir.Inst inst, map<signed, ir.Sca
 fn value_types(ir.Func f) → map<signed, ir.ScalarTy> {
     mut map<signed, ir.ScalarTy> types ← empty
 
-    for from f.params let param { types[param.val] ← param.ty }
+    for from f.params let param {
+        types[param.val] ← param.ty
+    }
 
     for from f.blocks let b {
-        for from b.params let param { types[param.val] ← param.ty }
+        for from b.params let param {
+            types[param.val] ← param.ty
+        }
 
-        for from b.insts let inst { types[inst.result] ← inst.ty }
+        for from b.insts let inst {
+            types[inst.result] ← inst.ty
+        }
     }
 
     return types
 }
 
 fn refuse_i64_params(ir.Func f, mut LegalizeState st) → void {
-    for from f.params let param {
-        if param.ty ≡ ir.ScalarTy.I64 {
-            st.refusals.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" })
-        }
-    }
+    st.refusals.extend(f.params.filter(fn (ir.FuncParam param) capture ∴ param.ty ≡ ir.ScalarTy.I64).map(fn (ir.FuncParam param) capture ∴ LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" }))
 
     for from f.blocks let b {
-        for from b.params let param {
-            if param.ty ≡ ir.ScalarTy.I64 {
-                st.refusals.append(LegalizeError { func_id ← f.id, block_id ← b.id, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" })
-            }
-        }
+        st.refusals.extend(b.params.filter(fn (ir.BlockParam param) capture ∴ param.ty ≡ ir.ScalarTy.I64).map(fn (ir.BlockParam param) capture ∴ LegalizeError { func_id ← f.id, block_id ← b.id, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" }))
     }
 }
 
@@ -322,14 +316,8 @@ fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, map<signe
 }
 
 fn invalid_profile_errors(ir.Func f, list<profile.ProfileError> perrs) → list<LegalizeError> {
-    mut list<LegalizeError> out ← empty
     let ir.Origin orig ← ir.origin(f.id, f.entry_block, -1, 0)
-
-    for from perrs let pe {
-        out.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← orig, kind ← "invalid-profile", message ← profile.format_profile_error(pe) })
-    }
-
-    return out
+    return perrs.map(fn (profile.ProfileError pe) capture ∴ LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← orig, kind ← "invalid-profile", message ← profile.format_profile_error(pe) })
 }
 
 fn finalize_func(ir.Func f, list<ir.Block> new_blocks, bool expanded, mut list<LegalizeError> refusals) → ir.Func {
@@ -366,7 +354,9 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     mut LegalizeState st ← init_state(f)
     let map<signed, ir.ScalarTy> types ← value_types(f)
 
-    if ¬ profile.supports(p, profile.Feature.Int64) then refuse_i64_params(f, mut st)
+    if ¬ profile.supports(p, profile.Feature.Int64) {
+        refuse_i64_params(f, mut st)
+    }
 
     mut list<ir.Block> new_blocks ← empty
 
@@ -380,9 +370,9 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
 
 fn find_inst_block_id(ir.Func f, signed inst_id) → signed {
     for from f.blocks let b {
-        for from b.insts let inst {
-            if inst.id ≡ inst_id then return b.id
-        }
+        let ir.Inst ∪ none hit ← b.insts.find(fn (ir.Inst inst) capture ∴ inst.id ≡ inst_id)
+
+        if hit ⊭ none then return b.id
     }
 
     return -1

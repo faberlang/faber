@@ -330,15 +330,7 @@ fn check_program_supported(program.Program prog) → void ⇥ LowerError {
 }
 
 fn lower_exports(list<program.Entry> entries) → list<ExportEntry> {
-    mut list<ExportEntry> out ← empty
-
-    for from entries let e {
-        if e.kind ∈ [program.EntryKind.Export, program.EntryKind.Main] {
-            out.append(ExportEntry { name ← e.name, func_id ← e.func })
-        }
-    }
-
-    return out
+    return entries.filter(fn (program.Entry e) capture ∴ e.kind ∈ [program.EntryKind.Export, program.EntryKind.Main]).map(fn (program.Entry e) capture ∴ ExportEntry { name ← e.name, func_id ← e.func })
 }
 
 fn verify_lowered_module(Module m) → validate.VerifiedModule ⇥ LowerError {
