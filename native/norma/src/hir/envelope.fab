@@ -2989,6 +2989,36 @@ fn provider_rows(sexp.Tree tree, signed container, bool folded) → void ⇥ wir
     }
 }
 
+fn kernel_eligibility_reason(sexp.Tree tree, signed reason, bool folded) → void ⇥ wire.WireError {
+    let string rtag ← wire.symbol(tree, wire.child(tree, reason, 0))
+
+    if rtag ≡ "missing-body" or rtag ≡ "missing-analysis" or rtag ≡ "generic" or rtag ≡ "recursion" {
+        wire.expect_arity(tree, reason, 1)
+    }
+    elif rtag ≡ "unresolved" or rtag ≡ "dependency" {
+        wire.expect_arity(tree, reason, 2)
+        def_shape(tree, wire.child(tree, reason, 1))
+    }
+    elif rtag ≡ "outside" or rtag ≡ "unknown-call" {
+        wire.expect_arity(tree, reason, 2)
+        tagged_span(tree, reason, 1, folded)
+    }
+    elif rtag ≡ "legality" {
+        wire.expect_arity(tree, reason, 2)
+        let signed diag ← wire.child(tree, reason, 1)
+        wire.expect_tag(tree, diag, "diag")
+        wire.expect_arity(tree, diag, 5)
+        wire.string_atom(tree, wire.child(tree, diag, 1))
+        optional_text(tree, wire.child(tree, diag, 2))
+        tagged_span(tree, diag, 3, folded)
+        tagged(tree, diag, 4, "args", -1)
+        rows(tree, diag, 4, "arg", 3)
+    }
+    else {
+        throw variant Invalid { reason = "invalid eligibility reason", node = reason }
+    }
+}
+
 fn kernel_eligibility_rows(sexp.Tree tree, signed root, bool folded, signed off) → void ⇥ wire.WireError {
     let signed table ← wire.child(tree, root, 22 + off)
 
@@ -2998,40 +3028,16 @@ fn kernel_eligibility_rows(sexp.Tree tree, signed root, bool folded, signed off)
         let signed snode ← wire.child(tree, row, 2)
         let string status ← wire.symbol(tree, snode)
 
-        if status ≢ "proven" and status ≢ "conditional" and status ≢ "rejected" and status ≢ "unproven" then throw variant Invalid { reason = "invalid eligibility status", node = snode }
+        if status ≢ "proven" and status ≢ "conditional" and status ≢ "rejected" and status ≢ "unproven" {
+            throw variant Invalid { reason = "invalid eligibility status", node = snode }
+        }
 
         tagged(tree, row, 3, "reasons", -1)
         let signed reasons ← wire.child(tree, row, 3)
 
         for range 1 ‥ wire.arity(tree, reasons) let j {
             let signed reason ← wire.child(tree, reasons, j)
-            let string rtag ← wire.symbol(tree, wire.child(tree, reason, 0))
-
-            if rtag ≡ "missing-body" or rtag ≡ "missing-analysis" or rtag ≡ "generic" or rtag ≡ "recursion" {
-                wire.expect_arity(tree, reason, 1)
-            }
-            elif rtag ≡ "unresolved" or rtag ≡ "dependency" {
-                wire.expect_arity(tree, reason, 2)
-                def_shape(tree, wire.child(tree, reason, 1))
-            }
-            elif rtag ≡ "outside" or rtag ≡ "unknown-call" {
-                wire.expect_arity(tree, reason, 2)
-                tagged_span(tree, reason, 1, folded)
-            }
-            elif rtag ≡ "legality" {
-                wire.expect_arity(tree, reason, 2)
-                let signed diag ← wire.child(tree, reason, 1)
-                wire.expect_tag(tree, diag, "diag")
-                wire.expect_arity(tree, diag, 5)
-                wire.string_atom(tree, wire.child(tree, diag, 1))
-                optional_text(tree, wire.child(tree, diag, 2))
-                tagged_span(tree, diag, 3, folded)
-                tagged(tree, diag, 4, "args", -1)
-                rows(tree, diag, 4, "arg", 3)
-            }
-            else {
-                throw variant Invalid { reason = "invalid eligibility reason", node = reason }
-            }
+            kernel_eligibility_reason(tree, reason, folded)
         }
 
         tagged(tree, row, 4, "dependencies", -1)
@@ -3079,59 +3085,89 @@ fn bits_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     }
 }
 
+fn numeric_signed_bits(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, id, 2)
+    let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
+
+    if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+        throw variant Invalid { reason = "non-canonical signed width", node = id }
+    }
+}
+
+fn numeric_unsigned_bits(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, id, 2)
+    let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
+
+    if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+        throw variant Invalid { reason = "non-canonical unsigned width", node = id }
+    }
+}
+
+fn numeric_float_bits(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, id, 4)
+    let bool signed ← hir_bool_value(tree, wire.child(tree, id, 1))
+    let signed exp ← parse_small_uint(tree, wire.child(tree, id, 2), 255)
+    let signed mant ← parse_small_uint(tree, wire.child(tree, id, 3), 255)
+    mut signed sign_bits ← 0
+
+    if signed {
+        sign_bits ← 1
+    }
+
+    if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 {
+        throw variant Invalid { reason = "invalid float width", node = id }
+    }
+
+    if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) {
+        throw variant Invalid { reason = "non-canonical float width", node = id }
+    }
+}
+
+fn numeric_decimal_bits(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, id, 3)
+    let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 255)
+    let signed scale ← parse_small_uint(tree, wire.child(tree, id, 2), 255)
+
+    if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) {
+        throw variant Invalid { reason = "invalid decimal width", node = id }
+    }
+
+    let signed ten ← 10
+    let signed unit ← ten.power(scale) ⊥ 0
+    mut signed max_carrier ← 9223372036854775807
+
+    if bits ≺ 64 {
+        max_carrier ← (1 ⇐ (bits - 1)) - 1
+    }
+
+    if unit ≻ max_carrier then throw variant Invalid { reason = "invalid decimal width", node = id }
+}
+
+fn numeric_width_symbol(signed id, string text) → void ⇥ wire.WireError {
+    if text ∉ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f16", "bf16", "f32", "f64", "d64", "inf"] then throw variant Invalid { reason = "invalid numeric width", node = id }
+}
+
 fn numeric_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let sexp.SexpNode node ← wire.node(tree, id)
 
     match node {
-        case Symbol let text {
-            if text ≢ "i8" and text ≢ "i16" and text ≢ "i32" and text ≢ "i64" and text ≢ "u8" and text ≢ "u16" and text ≢ "u32" and text ≢ "u64" and text ≢ "f16" and text ≢ "bf16" and text ≢ "f32" and text ≢ "f64" and text ≢ "d64" and text ≢ "inf" then throw variant Invalid { reason = "invalid numeric width", node = id }
-        }
+        case Symbol let text then numeric_width_symbol(id, text)
         case List let ?, ? {
             if wire.arity(tree, id) ≺ 2 then throw variant Invalid { reason = "invalid numeric width", node = id }
 
             let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
 
             if tag ≡ "signed-bits" {
-                wire.expect_arity(tree, id, 2)
-                let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
-
-                if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Invalid { reason = "non-canonical signed width", node = id }
+                numeric_signed_bits(tree, id)
             }
             elif tag ≡ "unsigned-bits" {
-                wire.expect_arity(tree, id, 2)
-                let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
-
-                if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Invalid { reason = "non-canonical unsigned width", node = id }
+                numeric_unsigned_bits(tree, id)
             }
             elif tag ≡ "float-bits" {
-                wire.expect_arity(tree, id, 4)
-                let bool signed ← hir_bool_value(tree, wire.child(tree, id, 1))
-                let signed exp ← parse_small_uint(tree, wire.child(tree, id, 2), 255)
-                let signed mant ← parse_small_uint(tree, wire.child(tree, id, 3), 255)
-                mut signed sign_bits ← 0
-
-                if signed then sign_bits ← 1
-
-                if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 then throw variant Invalid { reason = "invalid float width", node = id }
-
-                if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) then throw variant Invalid { reason = "non-canonical float width", node = id }
+                numeric_float_bits(tree, id)
             }
             elif tag ≡ "decimal-bits" {
-                wire.expect_arity(tree, id, 3)
-                let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 255)
-                let signed scale ← parse_small_uint(tree, wire.child(tree, id, 2), 255)
-
-                if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) then throw variant Invalid { reason = "invalid decimal width", node = id }
-
-                let signed ten ← 10
-                let signed unit ← ten.power(scale) ⊥ 0
-                mut signed max_carrier ← 9223372036854775807
-
-                if bits ≺ 64 {
-                    max_carrier ← (1 ⇐ (bits - 1)) - 1
-                }
-
-                if unit ≻ max_carrier then throw variant Invalid { reason = "invalid decimal width", node = id }
+                numeric_decimal_bits(tree, id)
             }
             else {
                 throw variant Invalid { reason = "invalid numeric width", node = id }
@@ -3173,6 +3209,53 @@ fn kernel_value_range(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     kernel_range_expr(tree, wire.child(tree, id, 2))
 }
 
+fn kernel_failure_shape(sexp.Tree tree, signed fail, bool folded) → void ⇥ wire.WireError {
+    let string ftag ← wire.symbol(tree, wire.child(tree, fail, 0))
+
+    if ftag ≡ "recursive-call" {
+        wire.expect_arity(tree, fail, 1)
+    }
+    elif ftag ≡ "callee-not-admitted" {
+        wire.expect_arity(tree, fail, 2)
+        def_shape(tree, wire.child(tree, fail, 1))
+    }
+    elif ftag ≡ "unsupported-int-range" or ftag ≡ "divide-by-zero-possible" or ftag ≡ "negative-shift-count-possible" or ftag ≡ "edge-policy-deferred" {
+        wire.expect_arity(tree, fail, 2)
+        tagged_span(tree, fail, 1, folded)
+    }
+    elif ftag ≡ "unsupported-int-width" or ftag ≡ "unsupported-float-width" or ftag ≡ "checked-store-lowering-unsupported" or ftag ≡ "saturating-lowering-deferred" {
+        wire.expect_arity(tree, fail, 3)
+        tagged_span(tree, fail, 1, folded)
+        numeric_width_shape(tree, wire.child(tree, fail, 2))
+    }
+    elif ftag ≡ "intermediate-out-of-range" or ftag ≡ "store-out-of-range" {
+        wire.expect_arity(tree, fail, 3)
+        tagged_span(tree, fail, 1, folded)
+        kernel_value_range(tree, wire.child(tree, fail, 2))
+    }
+    else {
+        throw variant Invalid { reason = "invalid kernel failure", node = fail }
+    }
+}
+
+fn kernel_width_shape(sexp.Tree tree, signed w, bool folded) → void ⇥ wire.WireError {
+    tagged_span(tree, w, 1, folded)
+    let signed pnode ← wire.child(tree, w, 2)
+    let string prim ← wire.symbol(tree, pnode)
+
+    if prim ≢ "integer" and prim ≢ "float" {
+        throw variant Invalid { reason = "invalid kernel primitive", node = pnode }
+    }
+
+    numeric_width_shape(tree, wire.child(tree, w, 3))
+    let signed pol_node ← wire.child(tree, w, 4)
+    let string pol ← wire.symbol(tree, pol_node)
+
+    if pol ≢ "exact" and pol ≢ "wrapping" and pol ≢ "saturating" and pol ≢ "saturating-ranged" and pol ≢ "policy-float" {
+        throw variant Invalid { reason = "invalid kernel numeric policy", node = pol_node }
+    }
+}
+
 fn kernel_body_rows(sexp.Tree tree, signed node, signed offset, bool folded) → void ⇥ wire.WireError {
     tagged(tree, node, offset, "callees", -1)
     definition_rows(tree, node, offset)
@@ -3182,17 +3265,7 @@ fn kernel_body_rows(sexp.Tree tree, signed node, signed offset, bool folded) →
 
     for range 1 ‥ wire.arity(tree, widths) let k {
         let signed w ← wire.child(tree, widths, k)
-        tagged_span(tree, w, 1, folded)
-        let signed pnode ← wire.child(tree, w, 2)
-        let string prim ← wire.symbol(tree, pnode)
-
-        if prim ≢ "integer" and prim ≢ "float" then throw variant Invalid { reason = "invalid kernel primitive", node = pnode }
-
-        numeric_width_shape(tree, wire.child(tree, w, 3))
-        let signed pol_node ← wire.child(tree, w, 4)
-        let string pol ← wire.symbol(tree, pol_node)
-
-        if pol ≢ "exact" and pol ≢ "wrapping" and pol ≢ "saturating" and pol ≢ "saturating-ranged" and pol ≢ "policy-float" then throw variant Invalid { reason = "invalid kernel numeric policy", node = pol_node }
+        kernel_width_shape(tree, w, folded)
     }
 
     tagged(tree, node, offset + 2, "extents", -1)
@@ -3222,32 +3295,7 @@ fn kernel_body_rows(sexp.Tree tree, signed node, signed offset, bool folded) →
 
     for range 1 ‥ wire.arity(tree, failures) let k {
         let signed fail ← wire.child(tree, failures, k)
-        let string ftag ← wire.symbol(tree, wire.child(tree, fail, 0))
-
-        if ftag ≡ "recursive-call" {
-            wire.expect_arity(tree, fail, 1)
-        }
-        elif ftag ≡ "callee-not-admitted" {
-            wire.expect_arity(tree, fail, 2)
-            def_shape(tree, wire.child(tree, fail, 1))
-        }
-        elif ftag ≡ "unsupported-int-range" or ftag ≡ "divide-by-zero-possible" or ftag ≡ "negative-shift-count-possible" or ftag ≡ "edge-policy-deferred" {
-            wire.expect_arity(tree, fail, 2)
-            tagged_span(tree, fail, 1, folded)
-        }
-        elif ftag ≡ "unsupported-int-width" or ftag ≡ "unsupported-float-width" or ftag ≡ "checked-store-lowering-unsupported" or ftag ≡ "saturating-lowering-deferred" {
-            wire.expect_arity(tree, fail, 3)
-            tagged_span(tree, fail, 1, folded)
-            numeric_width_shape(tree, wire.child(tree, fail, 2))
-        }
-        elif ftag ≡ "intermediate-out-of-range" or ftag ≡ "store-out-of-range" {
-            wire.expect_arity(tree, fail, 3)
-            tagged_span(tree, fail, 1, folded)
-            kernel_value_range(tree, wire.child(tree, fail, 2))
-        }
-        else {
-            throw variant Invalid { reason = "invalid kernel failure", node = fail }
-        }
+        kernel_failure_shape(tree, fail, folded)
     }
 }
 
