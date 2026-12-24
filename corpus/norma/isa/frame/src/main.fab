@@ -1,0 +1,500 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/frame native frame layout, spill-slot reuse,
+# large frames (8 KiB / 128 KiB / 1 MiB), ABI alignment, red-zone bounds,
+# address-taken storage pinning, and fail-closed proof verification.
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+import from "norma:isa/validate"
+
+const signed FRAME_8K = 8192
+const signed FRAME_128K = 131072
+const signed FRAME_1M = 1048576
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_inst(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn mk_storage_slot(signed id, signed size_bytes, signed align_bytes, bool address_taken, ir.Origin orig) → storage.StackSlotDecl {
+    return storage.StackSlotDecl { id ← id, size_bytes ← size_bytes, align_bytes ← align_bytes, kind ← storage.SlotStorageKind.Local, address_taken ← address_taken, origin ← orig }
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_reg_plan(ir.Func f, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(must_verify(f), p, prof_rev, mode)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn must_build_frame(ir.Func f, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, signed outgoing, profile.TargetProfile p, signed prof_rev) → frame.FramePlan {
+    do {
+        return frame.build_frame_plan(f, rp, sp, outgoing, p, prof_rev)
+    }
+    catch errs {
+        panic "expected valid frame plan: §"(frame.format_frame_error(errs[0]))
+    }
+}
+
+fn must_verify_frame(frame.FramePlan plan, ir.Func f, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed prof_rev) → frame.VerifiedFramePlan {
+    do {
+        return frame.verify_frame_plan_proof(plan, f, rp, sp, p, prof_rev)
+    }
+    catch errs {
+        panic "expected verified frame proof: §"(frame.format_frame_error(errs[0]))
+    }
+}
+
+fn has_error(list<frame.FrameError> errors, frame.FrameErrorKind expected, string expected_origin) → bool {
+    let string exp_name ← frame.frame_error_kind_name(expected)
+    mut bool matched ← false
+
+    for from errors let err {
+        let string formatted ← frame.format_frame_error(err)
+        assert formatted.contains("[§]"(frame.frame_error_kind_name(err.kind)))
+
+        if err.kind ≡ expected and formatted.contains("origin(§)"(expected_origin)) {
+            matched ← true
+        }
+
+        if frame.frame_error_kind_name(err.kind) ≡ exp_name and expected_origin.is_empty() {
+            matched ← true
+        }
+    }
+
+    return matched
+}
+
+fn assert_verify_fails(frame.FramePlan plan, ir.Func f, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed prof_rev, frame.FrameErrorKind expected, string expected_origin) → void {
+    let list<frame.FrameError> errs ← frame.verify_frame_plan(plan, f, rp, sp, p, prof_rev)
+    assert has_error(errs, expected, expected_origin)
+
+    do {
+        let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(plan, f, rp, sp, p, prof_rev)
+        panic "expected verify_frame_plan_proof to fail with §"(frame.frame_error_kind_name(expected))
+    }
+    catch proof_errs {
+        assert has_error(proof_errs, expected, expected_origin)
+    }
+}
+
+fn make_simple_func(signed id) → ir.Func {
+    let ir.Origin o0 ← ir.origin(id, 0, 0, 0)
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, id, 0)]
+    let list<ir.Inst> insts ← [mk_inst(0, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, o0)]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← "simple", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+# High-pressure fixture: 12 simultaneously live i64 values summed at the end,
+# guaranteeing spills on both AArch64 (10 allocatable GPRs) and x86_64 (5 GPRs).
+fn make_high_pressure_func(signed id) → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, id, 0)]
+    mut list<ir.Inst> insts ← empty
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+    mut list<signed> live_vals ← empty
+
+    for exclusive 12 let k {
+        let signed v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, v, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k + 1 } }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        live_vals.append(v)
+    }
+
+    mut signed acc ← 0
+
+    for from live_vals let lv {
+        let signed out_v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, out_v, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← lv }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        acc ← out_v
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [acc] }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← "high_pressure", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+# Two-phase sequential chain producing strictly disjoint Baseline spills
+# so build_frame_plan legally reuses spill slots across disjoint lifetimes.
+fn make_disjoint_chain_func(signed id, signed steps) → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, id, 0)]
+    mut list<ir.Inst> insts ← empty
+    mut signed prev ← 0
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+
+    for exclusive steps {
+        let signed cval ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, cval, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        let signed sval ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, sval, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← prev, rhs ← cval }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        prev ← sval
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [prev] }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← "disjoint_chain", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+fn check_labels() → void {
+    assert frame.frame_slot_kind_name(frame.FrameSlotKind.FrameRecord) ≡ "frame-record"
+    assert frame.frame_slot_kind_name(frame.FrameSlotKind.CalleeSaved) ≡ "callee-saved"
+    assert frame.frame_slot_kind_name(frame.FrameSlotKind.LocalStorage) ≡ "local-storage"
+    assert frame.frame_slot_kind_name(frame.FrameSlotKind.Spill) ≡ "spill"
+    assert frame.frame_slot_kind_name(frame.FrameSlotKind.OutgoingArgs) ≡ "outgoing-args"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.StackProfileForbidden) ≡ "stack-profile-forbidden"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.InvalidProfile) ≡ "invalid-profile"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.StaleRevision) ≡ "stale-revision"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.InvalidAlignment) ≡ "invalid-alignment"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.UnalignedFrame) ≡ "unaligned-frame"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.UnalignedSlot) ≡ "unaligned-slot"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.OutOfFrameSlot) ≡ "out-of-frame-slot"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.OverlappingLiveSlots) ≡ "overlapping-live-slots"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.AddressTakenOverlap) ≡ "address-taken-overlap"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.InvalidSpillWidth) ≡ "invalid-spill-width"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.MissingSpillSlot) ≡ "missing-spill-slot"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.MissingStorageSlot) ≡ "missing-storage-slot"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.RedZoneViolation) ≡ "red-zone-violation"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.DuplicateSlotId) ≡ "duplicate-slot-id"
+    assert frame.frame_error_kind_name(frame.FrameErrorKind.StoragePlanError) ≡ "storage-plan-error"
+}
+
+fn check_large_frame(profile.TargetProfile p, signed func_id, signed slot_bytes, signed outgoing_bytes) → void {
+    let ir.Func f ← make_simple_func(func_id)
+    let reg_plan.RegPlan rp ← must_reg_plan(f, p, 1, reg_plan.AllocMode.Optimized)
+    let ir.Origin slot_orig ← ir.origin(func_id, 0, 0, 1)
+    let storage.StackSlotDecl s0 ← mk_storage_slot(0, slot_bytes, 16, true, slot_orig)
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← func_id, func_revision ← 1, slots ← [s0], symbols ← empty, accesses ← empty }
+    let frame.FramePlan fp ← must_build_frame(f, rp, sp, outgoing_bytes, p, 1)
+    assert fp.total_frame_bytes % p.stack_align ≡ 0
+    assert fp.total_frame_bytes ≽ slot_bytes + outgoing_bytes
+    assert fp.locals_bytes ≡ slot_bytes
+    assert fp.outgoing_args_bytes ≡ outgoing_bytes
+    assert fp.red_zone_used_bytes ≡ 0
+    assert fp.uses_frame_pointer
+    let frame.FrameSlot ∪ none fs0 ← frame.slot_for_storage(fp, 0)
+    assert fs0 ⊭ none
+    assert fs0.address_taken
+    assert fs0.size_bytes ≡ slot_bytes
+    assert fs0.offset_bytes % 16 ≡ 0
+    assert fs0.live_start ≡ 0 and fs0.live_end ≽ rp.program_points
+    let frame.VerifiedFramePlan vf ← must_verify_frame(fp, f, rp, sp, p, 1)
+    assert frame.is_verified_frame_plan_current(vf, f, p, 1)
+    assert ¬ frame.is_verified_frame_plan_current(vf, ir.bump_func_revision(f), p, 1)
+    assert ¬ frame.is_verified_frame_plan_current(vf, f, p, 2)
+}
+
+fn check_large_frames_for_target(profile.TargetProfile p, signed base_id, signed outgoing_bytes) → void {
+    check_large_frame(p, base_id, FRAME_8K, outgoing_bytes)
+    check_large_frame(p, base_id + 1, FRAME_128K, outgoing_bytes)
+    check_large_frame(p, base_id + 2, FRAME_1M, outgoing_bytes)
+}
+
+fn check_high_pressure_and_reuse(profile.TargetProfile p) → void {
+    # Forced high-pressure spills under Optimized linear scan.
+    let ir.Func hp ← make_high_pressure_func(20)
+    let reg_plan.RegPlan rp_hp ← must_reg_plan(hp, p, 1, reg_plan.AllocMode.Optimized)
+    assert ¬ rp_hp.spill_requests.is_empty()
+    let frame.FramePlan fp_hp ← must_build_frame(hp, rp_hp, null, 0, p, 1)
+    assert fp_hp.spills_bytes ≻ 0
+    assert fp_hp.total_frame_bytes % p.stack_align ≡ 0
+    let reg_plan.SpillRequest first_req ← rp_hp.spill_requests[0]
+    let frame.FrameSlot ∪ none fs ← frame.slot_for_spill_val(fp_hp, first_req.val)
+    assert fs ⊭ none
+    assert fs.size_bytes ≽ first_req.byte_size
+    assert fs.align_bytes ≽ first_req.align_bytes
+    let frame.VerifiedFramePlan ? ← must_verify_frame(fp_hp, hp, rp_hp, null, p, 1)
+
+    # Legal spill-slot reuse across strictly disjoint Baseline lifetimes.
+    let ir.Func ch ← make_disjoint_chain_func(21, 10)
+    let reg_plan.RegPlan rp_ch ← must_reg_plan(ch, p, 1, reg_plan.AllocMode.Baseline)
+    assert rp_ch.spill_requests.length() ≽ 2
+    let frame.FramePlan fp_ch ← must_build_frame(ch, rp_ch, null, 0, p, 1)
+    let signed total_spill_request_bytes ← rp_ch.spill_requests.length() * 8
+    assert fp_ch.spills_bytes ≺ total_spill_request_bytes
+    let frame.VerifiedFramePlan ? ← must_verify_frame(fp_ch, ch, rp_ch, null, p, 1)
+}
+
+fn replace_slot_at(list<frame.FrameSlot> slots, signed idx, frame.FrameSlot next) → list<frame.FrameSlot> {
+    mut list<frame.FrameSlot> out ← copy slots
+    out[idx] ← next
+    return out
+}
+
+fn check_spill_tamper_rejections(profile.TargetProfile p) → void {
+    let ir.Func hp ← make_high_pressure_func(30)
+    let reg_plan.RegPlan rp ← must_reg_plan(hp, p, 1, reg_plan.AllocMode.Optimized)
+    assert rp.spill_requests.length() ≽ 2
+    let frame.FramePlan good ← must_build_frame(hp, rp, null, 0, p, 1)
+    mut signed spill_a ← -1
+    mut signed spill_b ← -1
+
+    for from good.slots at [i] let s {
+        if s.kind ≡ frame.FrameSlotKind.Spill {
+            if spill_a ≺ 0 {
+                spill_a ← i
+            }
+            elif spill_b ≺ 0 {
+                spill_b ← i
+            }
+        }
+    }
+
+    assert spill_a ≽ 0 and spill_b ≽ 0
+    let frame.FrameSlot sa ← good.slots[spill_a]
+    let frame.FrameSlot sb ← good.slots[spill_b]
+    let string orig_b ← ir.format_origin(sb.origin)
+
+    # 1. Overlapping live spill slots (move spill_b onto spill_a's offset).
+    let frame.FrameSlot overlap_b ← frame.FrameSlot { offset_bytes ← sa.offset_bytes } from sb
+    let frame.FramePlan bad_overlap ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_b, overlap_b) } from good
+    assert_verify_fails(bad_overlap, hp, rp, null, p, 1, frame.FrameErrorKind.OverlappingLiveSlots, orig_b)
+
+    # 2. Truncated spill width.
+    let frame.FrameSlot narrow_b ← frame.FrameSlot { size_bytes ← 4 } from sb
+    let frame.FramePlan bad_width ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_b, narrow_b) } from good
+    assert_verify_fails(bad_width, hp, rp, null, p, 1, frame.FrameErrorKind.InvalidSpillWidth, orig_b)
+
+    # 3. Missing spill slot (drop spill_b).
+    mut list<frame.FrameSlot> dropped ← empty
+
+    for from good.slots at [i] let s {
+        if i ≢ spill_b {
+            dropped.append(s)
+        }
+    }
+
+    let frame.FramePlan bad_missing ← frame.FramePlan { slots ← dropped } from good
+    assert_verify_fails(bad_missing, hp, rp, null, p, 1, frame.FrameErrorKind.MissingSpillSlot, orig_b)
+
+    # 4. Duplicate slot id.
+    let frame.FrameSlot dup_b ← frame.FrameSlot { id ← sa.id } from sb
+    let frame.FramePlan bad_dup ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_b, dup_b) } from good
+    assert_verify_fails(bad_dup, hp, rp, null, p, 1, frame.FrameErrorKind.DuplicateSlotId, orig_b)
+
+    # 5. Unaligned spill slot offset.
+    let frame.FrameSlot unaligned_b ← frame.FrameSlot { offset_bytes ← sb.offset_bytes + 4 } from sb
+    let frame.FramePlan bad_slot_align ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_b, unaligned_b) } from good
+    assert_verify_fails(bad_slot_align, hp, rp, null, p, 1, frame.FrameErrorKind.UnalignedSlot, orig_b)
+
+    # 6. Out-of-frame slot reference.
+    let frame.FrameSlot oof_b ← frame.FrameSlot { offset_bytes ← good.total_frame_bytes } from sb
+    let frame.FramePlan bad_oof ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_b, oof_b) } from good
+    assert_verify_fails(bad_oof, hp, rp, null, p, 1, frame.FrameErrorKind.OutOfFrameSlot, orig_b)
+}
+
+fn check_storage_and_layout_rejections(profile.TargetProfile p) → void {
+    let ir.Func hp ← make_high_pressure_func(40)
+    let reg_plan.RegPlan rp ← must_reg_plan(hp, p, 1, reg_plan.AllocMode.Optimized)
+    let ir.Origin slot_orig ← ir.origin(40, 0, 0, 9)
+    let storage.StackSlotDecl s0 ← mk_storage_slot(0, 16, 16, true, slot_orig)
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 40, func_revision ← 1, slots ← [s0], symbols ← empty, accesses ← empty }
+    let frame.FramePlan good ← must_build_frame(hp, rp, sp, 0, p, 1)
+    mut signed local_idx ← -1
+    mut signed spill_idx ← -1
+
+    for from good.slots at [i] let s {
+        if s.kind ≡ frame.FrameSlotKind.LocalStorage {
+            local_idx ← i
+        }
+        elif s.kind ≡ frame.FrameSlotKind.Spill and spill_idx ≺ 0 {
+            spill_idx ← i
+        }
+    }
+
+    assert local_idx ≽ 0 and spill_idx ≽ 0
+    let frame.FrameSlot ls ← good.slots[local_idx]
+    let frame.FrameSlot sp0 ← good.slots[spill_idx]
+
+    # 1. Address-taken storage overlap.
+    let frame.FrameSlot overlap_spill ← frame.FrameSlot { offset_bytes ← ls.offset_bytes } from sp0
+    let frame.FramePlan bad_at ← frame.FramePlan { slots ← replace_slot_at(good.slots, spill_idx, overlap_spill) } from good
+    assert_verify_fails(bad_at, hp, rp, sp, p, 1, frame.FrameErrorKind.AddressTakenOverlap, ir.format_origin(sp0.origin))
+
+    # 2. Address-taken storage slot with truncated lifetime.
+    let frame.FrameSlot short_ls ← frame.FrameSlot { live_end ← 1 } from ls
+    let frame.FramePlan bad_short ← frame.FramePlan { slots ← replace_slot_at(good.slots, local_idx, short_ls) } from good
+    assert_verify_fails(bad_short, hp, rp, sp, p, 1, frame.FrameErrorKind.AddressTakenOverlap, ir.format_origin(slot_orig))
+
+    # 3. Missing storage slot.
+    mut list<frame.FrameSlot> no_local ← empty
+
+    for from good.slots at [i] let s {
+        if i ≢ local_idx {
+            no_local.append(s)
+        }
+    }
+
+    let frame.FramePlan bad_missing_s ← frame.FramePlan { slots ← no_local } from good
+    assert_verify_fails(bad_missing_s, hp, rp, sp, p, 1, frame.FrameErrorKind.MissingStorageSlot, ir.format_origin(slot_orig))
+
+    # 4. Unaligned total frame extent.
+    let frame.FramePlan bad_frame_align ← frame.FramePlan { total_frame_bytes ← good.total_frame_bytes + 8 } from good
+    assert_verify_fails(bad_frame_align, hp, rp, sp, p, 1, frame.FrameErrorKind.UnalignedFrame, "40:0:-1+0")
+
+    # 5. Unaligned storage declaration rejected via StoragePlanError.
+    let storage.StackSlotDecl bad_decl ← mk_storage_slot(1, 16, 3, false, ir.origin(40, 0, 1, 7))
+    let storage.StoragePlan bad_sp ← storage.StoragePlan { func_id ← 40, func_revision ← 1, slots ← [bad_decl], symbols ← empty, accesses ← empty }
+    assert_verify_fails(good, hp, rp, bad_sp, p, 1, frame.FrameErrorKind.StoragePlanError, "40:0:1+7")
+
+    # 6. Red-zone overflow & non-zero red zone with outgoing args.
+    let frame.FramePlan bad_rz ← frame.FramePlan { red_zone_used_bytes ← p.red_zone_bytes + 16 } from good
+    assert_verify_fails(bad_rz, hp, rp, sp, p, 1, frame.FrameErrorKind.RedZoneViolation, "40:0:-1+0")
+    let frame.FramePlan bad_rz_out ← frame.FramePlan { outgoing_args_bytes ← 16, red_zone_used_bytes ← 16 } from good
+    assert_verify_fails(bad_rz_out, hp, rp, sp, p, 1, frame.FrameErrorKind.RedZoneViolation, "40:0:-1+0")
+
+    # 7. Valid leaf red-zone usage on Darwin arm64 / Linux x86-64.
+    if p.red_zone_bytes ≻ 0 {
+        let frame.FramePlan ok_rz ← frame.FramePlan { red_zone_used_bytes ← p.red_zone_bytes } from good
+        let frame.VerifiedFramePlan ? ← must_verify_frame(ok_rz, hp, rp, sp, p, 1)
+    }
+
+    # 8. Stale revision (function revision bumped and profile revision bumped).
+    assert_verify_fails(good, ir.bump_func_revision(hp), rp, sp, p, 1, frame.FrameErrorKind.StaleRevision, "40:0:-1+0")
+    assert_verify_fails(good, hp, rp, sp, p, 2, frame.FrameErrorKind.StaleRevision, "40:0:-1+0")
+}
+
+fn check_stack_and_profile_refusals() → void {
+    let ir.Func f ← make_simple_func(50)
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let reg_plan.RegPlan rp ← must_reg_plan(f, arm, 1, reg_plan.AllocMode.Optimized)
+    let frame.FramePlan fp ← must_build_frame(f, rp, null, 0, arm, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+
+    do {
+        let frame.FramePlan ? ← frame.build_frame_plan(f, rp, null, 0, wasm, 1)
+        panic "expected wasm32 build_frame_plan rejection"
+    }
+    catch errs {
+        assert has_error(errs, frame.FrameErrorKind.StackProfileForbidden, "50:0:-1+0")
+    }
+
+    assert_verify_fails(fp, f, rp, null, wasm, 1, frame.FrameErrorKind.StackProfileForbidden, "50:0:-1+0")
+    let profile.TargetProfile bad_align ← profile.TargetProfile { stack_align ← 12 } from arm
+    assert_verify_fails(fp, f, rp, null, bad_align, 1, frame.FrameErrorKind.InvalidProfile, "50:0:-1+0")
+    let profile.TargetProfile linux_arm ← profile.aarch64_unknown_linux_gnu()
+    let reg_plan.RegPlan rp_la ← must_reg_plan(f, linux_arm, 1, reg_plan.AllocMode.Optimized)
+    let frame.FramePlan fp_la ← must_build_frame(f, rp_la, null, 0, linux_arm, 1)
+    let frame.FramePlan bad_la_rz ← frame.FramePlan { red_zone_used_bytes ← 16 } from fp_la
+    assert_verify_fails(bad_la_rz, f, rp_la, null, linux_arm, 1, frame.FrameErrorKind.RedZoneViolation, "50:0:-1+0")
+}
+
+main {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile linux_x86 ← profile.x86_64_unknown_linux_gnu()
+    check_labels()
+
+    # Outgoing spilled arg extents matching Darwin (40/48) and SysV (32) ABI tests.
+    check_large_frames_for_target(darwin, 10, 40)
+    check_large_frames_for_target(linux_x86, 15, 32)
+    check_high_pressure_and_reuse(darwin)
+    check_high_pressure_and_reuse(linux_x86)
+    check_spill_tamper_rejections(darwin)
+    check_spill_tamper_rejections(linux_x86)
+    check_storage_and_layout_rejections(darwin)
+    check_storage_and_layout_rejections(linux_x86)
+    check_stack_and_profile_refusals()
+}
+
++++ faber test
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+import from "norma:isa/validate"
+
+fn make_test_func(signed id) → ir.Func {
+    let ir.Origin o0 ← ir.origin(id, 0, 0, 0)
+    let list<ir.FuncParam> params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 0, -1, 0) }]
+    let list<ir.Inst> insts ← [ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, origin ← o0 }]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← "tf", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+describe "norma:isa/frame" {
+    test "large 8k 128k 1m frames align to 16 bytes on darwin arm64 and linux x86_64" {
+        let list<signed> sizes ← [8192, 131072, 1048576]
+        let list<profile.TargetProfile> targets ← [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu()]
+
+        for from targets let p {
+            for from sizes at [i] let sz {
+                let ir.Func f ← make_test_func(100 + i)
+                let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← sz, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← ir.origin(f.id, 0, 0, 0) }
+                let storage.StoragePlan sp ← storage.StoragePlan { func_id ← f.id, func_revision ← 1, slots ← [s0], symbols ← empty, accesses ← empty }
+
+                do {
+                    let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+                    let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 1, reg_plan.AllocMode.Optimized)
+                    let frame.FramePlan fp ← frame.build_frame_plan(f, rp, sp, 40, p, 1)
+                    let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, sp, p, 1)
+                    assert fp.total_frame_bytes % 16 ≡ 0
+                    assert fp.total_frame_bytes ≽ sz + 40
+                    assert frame.is_verified_frame_plan_current(vfp, f, p, 1)
+                }
+                catch err {
+                    assert false
+                }
+            }
+        }
+    }
+
+    test "wasm32 stack profile is forbidden for frame planning" {
+        let ir.Func f ← make_test_func(200)
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
+            let frame.FramePlan ? ← frame.build_frame_plan(f, rp, null, 0, profile.wasm32(), 1)
+            assert false
+        }
+        catch err {
+            assert true
+        }
+    }
+
+    test "red zone violation is rejected on zero-red-zone linux arm64" {
+        let ir.Func f ← make_test_func(201)
+        let profile.TargetProfile p ← profile.aarch64_unknown_linux_gnu()
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 1, reg_plan.AllocMode.Optimized)
+            let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+            let frame.FramePlan bad ← frame.FramePlan { red_zone_used_bytes ← 32 } from fp
+            let list<frame.FrameError> errs ← frame.verify_frame_plan(bad, f, rp, null, p, 1)
+            assert errs.length() ≡ 1
+            assert errs[0].kind ≡ frame.FrameErrorKind.RedZoneViolation
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout
