@@ -2,10 +2,10 @@
 locale = "en"
 
 +++ faber
-import from "norma:lir" let lir
-import from "norma:lir/types" let types
+import from "norma:lir"
+import from "norma:lir/types"
 import from "norma:lir/validate" let validator
-import from "norma:sexp" let sexp
+import from "norma:sexp"
 
 fn codec_err(string input) → string {
     do {
@@ -70,8 +70,8 @@ main {
     assert codec_err(«(lir (schema 1 2) (name "n"))») ≡ "invalid-envelope"
 
     # 4. Duplicate envelope fields, missing name, unknown/empty fields.
-    assert codec_err(«(lir (schema 1))») ≡ "malformed"
-    assert codec_err(«(lir (schema 1) (functions))») ≡ "malformed"
+    assert codec_err("(lir (schema 1))") ≡ "malformed"
+    assert codec_err("(lir (schema 1) (functions))") ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "a") (name "b"))») ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") (data) (data))») ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") (imports) (imports))») ≡ "malformed"
@@ -79,6 +79,13 @@ main {
     assert codec_err(«(lir (schema 1) (name "n") (functions) (functions))») ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") (bogus))») ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") ())») ≡ "malformed"
+
+    # Data attributes and section item boundaries.
+    let string rt ← "#true"
+    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly §) ())))»(rt)) ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly §) (bytes 256))))»(rt)) ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (imports (import imp0 "x")))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (entries (entry bogus "x" fn0)))») ≡ "malformed"
 
     # 5. Syntax error and resource limit refusal.
     assert codec_err("(lir (schema 1)") ≡ "syntax"
@@ -137,7 +144,7 @@ main {
     # 8. Canonical (format 1) (requires (...)) rejections and zero aliasing.
     assert codec_err(«(lir (format 0) (requires ()) (name "n"))») ≡ "unsupported-format"
     assert codec_err(«(lir (format 2) (requires ()) (name "n"))») ≡ "unsupported-format"
-    assert codec_err(«(lir (format 1))») ≡ "invalid-envelope"
+    assert codec_err("(lir (format 1))") ≡ "invalid-envelope"
     assert codec_err(«(lir (format "1") (requires ()) (name "n"))») ≡ "invalid-envelope"
     assert codec_err(«(lir (format 1) (name "n"))») ≡ "malformed"
     assert codec_err(«(lir (format 1) (schema 1) (name "n"))») ≡ "malformed"
