@@ -265,33 +265,43 @@ fn dispatch(list<string> args, string document, string tier, string schema, stri
 
     do {
         let string section ← select_section(document, tier)
-
-        do {
-            let sexp.Tree tree ← sexp.parse(section)
-
-            do {
-                let string found ← schema_of(tree, tier)
-
-                if found ≢ schema then return refusal("schema", "unsupported schema " + found)
-
-                do {
-                    let string output ← emit(tree)
-                    return Reply { status = 0, stdout = output, stderr = "" }
-                }
-                catch err {
-                    return refusal("emit", err)
-                }
-            }
-            catch err {
-                return refusal("schema", err)
-            }
-        }
-        catch err {
-            return refusal("sexp", sexp.describe(err))
-        }
+        return dispatch_section(section, tier, schema, emit)
     }
     catch err {
         return refusal("section", err)
+    }
+}
+
+fn dispatch_section(string section, string tier, string schema, (sexp.Tree) → string ⇥ string emit) → Reply {
+    do {
+        let sexp.Tree tree ← sexp.parse(section)
+        return dispatch_tree(tree, tier, schema, emit)
+    }
+    catch err {
+        return refusal("sexp", sexp.describe(err))
+    }
+}
+
+fn dispatch_tree(sexp.Tree tree, string tier, string schema, (sexp.Tree) → string ⇥ string emit) → Reply {
+    do {
+        let string found ← schema_of(tree, tier)
+
+        if found ≢ schema then return refusal("schema", "unsupported schema " + found)
+
+        return dispatch_emit(tree, emit)
+    }
+    catch err {
+        return refusal("schema", err)
+    }
+}
+
+fn dispatch_emit(sexp.Tree tree, (sexp.Tree) → string ⇥ string emit) → Reply {
+    do {
+        let string output ← emit(tree)
+        return Reply { status = 0, stdout = output, stderr = "" }
+    }
+    catch err {
+        return refusal("emit", err)
     }
 }
 
@@ -314,18 +324,30 @@ fn serve(string tier, string schema, string capabilities, (sexp.Tree) → string
 
     mut string input ← ""
 
-    if lines.length() ≻ 0 then input ← lines.join("\n") + "\n"
+    if lines.length() ≻ 0 {
+        input ← lines.join("\n") + "\n"
+    }
 
     let Reply reply ← dispatch(args, input, tier, schema, capabilities, emit)
 
-    do {
-        if reply.stdout ≢ "" then console.write_partial(reply.stdout)
+    write_reply(reply)
 
-        if reply.stderr ≢ "" then console.warn_line(reply.stderr[0 ‥ reply.stderr.length() - 1])
+    if reply.status ≢ 0 {
+        process.exit_process(reply.status)
+    }
+}
+
+fn write_reply(Reply reply) → void {
+    do {
+        if reply.stdout ≢ "" {
+            console.write_partial(reply.stdout)
+        }
+
+        if reply.stderr ≢ "" {
+            console.warn_line(reply.stderr[0 ‥ reply.stderr.length() - 1])
+        }
     }
     catch err {
         process.exit_process(1)
     }
-
-    if reply.status ≢ 0 then process.exit_process(reply.status)
 }

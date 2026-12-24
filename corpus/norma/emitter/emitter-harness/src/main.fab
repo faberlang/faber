@@ -75,6 +75,8 @@ main {
     }
 
     assert duplicate_error ≡ "duplicate IR section"
+    let emitter.Reply no_args ← emitter.dispatch([], "", "mir", "2", "", must_not_run)
+    assert no_args.status ≡ 1 and no_args.stdout ≡ "" and no_args.stderr ≡ "(error (code command) (detail \"expected one command\"))\n"
     let emitter.Reply cap ← emitter.dispatch(["capabilities"], "", "mir", "2", "(capabilities mir)", sample)
     assert cap.status ≡ 0 and cap.stdout ≡ "(capabilities mir)\n" and cap.stderr ≡ ""
     let emitter.Reply emitted ← emitter.dispatch(["emit"], good, "mir", "2", "", sample)
