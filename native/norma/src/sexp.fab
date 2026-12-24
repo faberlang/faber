@@ -248,53 +248,73 @@ fn parse_profile(list<b8> raw, Limits limits, signed profile) → Tree ⇥ SexpE
 
 # Validate without converting the document to another full-sized allocation.
 # Invalid input reports a byte offset rather than a character offset.
+fn utf8_count(signed first) → signed {
+    if first ≺ 128 then return 1
+
+    if first ≽ 194 and first ≼ 223 {
+        return 2
+    }
+
+    if first ≽ 224 and first ≼ 239 {
+        return 3
+    }
+
+    if first ≽ 240 and first ≼ 244 {
+        return 4
+    }
+
+    return 0
+}
+
+fn utf8_second_valid(signed first, signed second) → bool {
+    if second ≺ 128 or second ≻ 191 {
+        return false
+    }
+
+    if first ≡ 224 and second ≺ 160 {
+        return false
+    }
+
+    if first ≡ 237 and second ≻ 159 {
+        return false
+    }
+
+    if first ≡ 240 and second ≺ 144 {
+        return false
+    }
+
+    if first ≡ 244 and second ≻ 143 {
+        return false
+    }
+
+    return true
+}
+
+fn validate_utf8_tail(list<b8> bytes, signed i, signed count) → void ⇥ SexpError {
+    if count ≼ 1 then return
+
+    if ¬ utf8_second_valid(byte_at(bytes, i), byte_at(bytes, i + 1)) then throw invalid_utf8(bytes, i)
+
+    for range 2 ‥ count let j {
+        let signed c ← byte_at(bytes, i + j)
+
+        if c ≺ 128 or c ≻ 191 {
+            throw invalid_utf8(bytes, i)
+        }
+    }
+}
+
 fn validate_utf8(list<b8> bytes) → void ⇥ SexpError {
     mut signed i ← 0
 
     for ∞ while i ≺ bytes.length() {
-        let signed first ← byte_at(bytes, i)
-        mut signed count ← 0
-        mut signed lower ← 128
-        mut signed upper ← 191
+        let signed count ← utf8_count(byte_at(bytes, i))
 
-        if first ≺ 128 {
-            count ← 1
-        }
-        elif first ≽ 194 and first ≼ 223 {
-            count ← 2
-        }
-        elif first ≽ 224 and first ≼ 239 {
-            count ← 3
-
-            if first ≡ 224 then lower ← 160
-
-            if first ≡ 237 then upper ← 159
-        }
-        elif first ≽ 240 and first ≼ 244 {
-            count ← 4
-
-            if first ≡ 240 then lower ← 144
-
-            if first ≡ 244 then upper ← 143
-        }
-        else {
+        if count ≡ 0 or count ≻ bytes.length() - i {
             throw invalid_utf8(bytes, i)
         }
 
-        if count ≻ bytes.length() - i then throw invalid_utf8(bytes, i)
-
-        if count ≻ 1 {
-            let signed second ← byte_at(bytes, i + 1)
-
-            if second ≺ lower or second ≻ upper then throw invalid_utf8(bytes, i)
-
-            for range 2 ‥ count let j {
-                let signed c ← byte_at(bytes, i + j)
-
-                if c ≺ 128 or c ≻ 191 then throw invalid_utf8(bytes, i)
-            }
-        }
-
+        validate_utf8_tail(bytes, i, count)
         i ← i + count
     }
 }
@@ -398,6 +418,43 @@ fn render_form(Tree tree, signed id, signed depth, mut list<string> out) → voi
 }
 
 # Render a List node: inline when empty or all-atom, else one item per line.
+fn render_inline_list(Tree tree, signed first, signed n, signed depth, mut list<string> out) → void {
+    out.append("(")
+    mut bool first_item ← true
+
+    for from tree.kids[first ‥ first + n] let child {
+        if ¬ first_item {
+            out.append(" ")
+        }
+
+        first_item ← false
+        render_form(tree, child, depth, mut out)
+    }
+
+    out.append(")")
+}
+
+fn render_nested_list(Tree tree, signed first, signed n, signed depth, mut list<string> out) → void {
+    let string inner_pad ← pad(depth + 1)
+    mut signed start ← first
+    out.append("(")
+
+    if atom_kind(tree, tree.kids[first]) ≢ 0 {
+        render_form(tree, tree.kids[first], depth + 1, mut out)
+        start ← first + 1
+    }
+
+    for from tree.kids[start ‥ first + n] let child {
+        out.append("\n")
+        out.append(inner_pad)
+        render_form(tree, child, depth + 1, mut out)
+    }
+
+    out.append("\n")
+    out.append(pad(depth))
+    out.append(")")
+}
+
 fn render_list(Tree tree, signed id, signed depth, mut list<string> out) → void {
     let SexpNode current ← node(tree, id)
 
@@ -409,49 +466,11 @@ fn render_list(Tree tree, signed id, signed depth, mut list<string> out) → voi
             }
 
             if all_atoms(tree, first, n) {
-                out.append("(")
-                mut bool first_item ← true
-
-                for from tree.kids[first ‥ first + n] let child {
-                    if ¬ first_item then out.append(" ")
-
-                    first_item ← false
-                    render_form(tree, child, depth, mut out)
-                }
-
-                out.append(")")
+                render_inline_list(tree, first, n, depth, mut out)
                 return
             }
 
-            let string inner_pad ← pad(depth + 1)
-
-            if atom_kind(tree, tree.kids[first]) ≢ 0 {
-                out.append("(")
-                render_form(tree, tree.kids[first], depth + 1, mut out)
-
-                for from tree.kids[first + 1 ‥ first + n] let child {
-                    out.append("\n")
-                    out.append(inner_pad)
-                    render_form(tree, child, depth + 1, mut out)
-                }
-
-                out.append("\n")
-                out.append(pad(depth))
-                out.append(")")
-                return
-            }
-
-            out.append("(")
-
-            for from tree.kids[first ‥ first + n] let child {
-                out.append("\n")
-                out.append(inner_pad)
-                render_form(tree, child, depth + 1, mut out)
-            }
-
-            out.append("\n")
-            out.append(pad(depth))
-            out.append(")")
+            render_nested_list(tree, first, n, depth, mut out)
         }
         case _ {}
     }
@@ -1246,6 +1265,42 @@ describe "sexp parsing" {
     }
 }
 
+describe "bounded UTF-8 validation" {
+    test "accepts scalar boundaries and rejects malformed sequences" {
+        let codec.Limits limits ← codec.Limits { bytes = 100, nodes = 10, children = 10, atom_bytes = 100, depth = 10 }
+        do {
+            codec.parse_bounded("(a é ࠀ ퟿  𐀀 􏿿)" ↦ list<b8>, limits)
+        }
+        catch err { panic codec.describe(err) }
+        let list<list<b8>> invalid ← [
+            [192 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8],
+            [128 ↦ u8 ↦ b8],
+            [226 ↦ u8 ↦ b8, 130 ↦ u8 ↦ b8],
+            [224 ↦ u8 ↦ b8, 159 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8],
+            [237 ↦ u8 ↦ b8, 160 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8],
+            [240 ↦ u8 ↦ b8, 143 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8],
+            [244 ↦ u8 ↦ b8, 144 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8],
+            [225 ↦ u8 ↦ b8, 128 ↦ u8 ↦ b8, 65 ↦ u8 ↦ b8]
+        ]
+        for from invalid let bad {
+            mut list<b8> raw ← "é\nx" ↦ list<b8>
+            for from bad let byte { raw.append(byte) }
+            do {
+                codec.parse_bounded(raw, limits)
+                assert false
+            }
+            catch err {
+                match err {
+                    case Syntax let line, column, offset, reason {
+                        assert line ≡ 2 and column ≡ 2 and offset ≡ 4
+                        assert reason ≡ "invalid UTF-8"
+                    }
+                }
+            }
+        }
+    }
+}
+
 describe "sexp printing" {
     test "prints all-atom lists inline" {
         assert print_ok("(add $u/x \"hi\")") ≡ "(add $u/x \"hi\")"
@@ -1257,6 +1312,10 @@ describe "sexp printing" {
     test "prints nested lists one item per line" {
         let string printed ← print_ok("(module (schema 1) (name \"odin\"))")
         assert printed ≡ "(module\n  (schema 1)\n  (name \"odin\")\n)"
+    }
+
+    test "renders lists without an atom head" {
+        assert print_ok("((a) (b))") ≡ "(\n  (a)\n  (b)\n)"
     }
 
     test "re-prints canonically: print ∘ parse ∘ print is print" {
