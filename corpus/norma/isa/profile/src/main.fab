@@ -1,0 +1,186 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:isa"
+import from "norma:isa/profile"
+
+fn has_error(list<profile.ProfileError> errors, string expected) → bool {
+    for from errors let err {
+        let string name ← profile.profile_error_name(err)
+        let string msg ← profile.format_profile_error(err)
+        assert name.length() ≻ 0
+        assert msg.length() ≻ 0
+
+        if name ≡ expected then return true
+    }
+
+    return false
+}
+
+fn check_builtin_profiles() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile linux_arm ← profile.aarch64_unknown_linux_gnu()
+    let profile.TargetProfile linux_x64 ← profile.x86_64_unknown_linux_gnu()
+    let profile.TargetProfile win_x64 ← profile.x86_64_pc_windows_msvc()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    assert profile.validate_profile(mac).length() ≡ 0
+    assert profile.validate_profile(linux_arm).length() ≡ 0
+    assert profile.validate_profile(linux_x64).length() ≡ 0
+    assert profile.validate_profile(win_x64).length() ≡ 0
+    assert profile.validate_profile(wasm).length() ≡ 0
+    assert profile.is_register(mac) and ¬ profile.is_stack(mac)
+    assert profile.is_register(linux_arm) and linux_arm.red_zone_bytes ≡ 0
+    assert profile.is_register(linux_x64) and linux_x64.red_zone_bytes ≡ 128
+    assert profile.is_register(win_x64) and win_x64.abi ≡ profile.Abi.Win64 and win_x64.container ≡ profile.Container.Coff
+    assert profile.is_stack(wasm) and ¬ profile.is_register(wasm) and wasm.ptr_bytes ≡ 4
+    assert mac.red_zone_bytes ≡ 128 and mac.ptr_bytes ≡ 8 and mac.stack_align ≡ 16 and mac.simd_bytes ≡ 16 and mac.max_fast_returns ≡ 2 and mac.has_select
+    assert wasm.features.length() ≡ 5
+    assert profile.by_id("aarch64-apple-darwin") ≢ null
+    assert profile.by_id("aarch64-unknown-linux-gnu") ≢ null
+    assert profile.by_id("x86_64-unknown-linux-gnu") ≢ null
+    assert profile.by_id("x86_64-pc-windows-msvc") ≢ null
+    assert profile.by_id("wasm32") ≢ null
+    assert isa.profile_by_id("wasm32") ≢ null
+    assert isa.profile_by_id("unknown-target") ≡ null
+    assert profile.by_id("unknown-target") ≡ null
+}
+
+fn check_axes_and_features() → void {
+    assert profile.arch_name(profile.Arch.AArch64) ≡ "aarch64"
+    assert profile.arch_name(profile.Arch.X86_64) ≡ "x86_64"
+    assert profile.arch_name(profile.Arch.Wasm32) ≡ "wasm32"
+    assert profile.exec_model_name(profile.ExecModel.Register) ≡ "register"
+    assert profile.exec_model_name(profile.ExecModel.Stack) ≡ "stack"
+    assert profile.abi_name(profile.Abi.DarwinAapcs64) ≡ "darwin-aapcs64"
+    assert profile.abi_name(profile.Abi.LinuxAapcs64) ≡ "linux-aapcs64"
+    assert profile.abi_name(profile.Abi.SysVAmd64) ≡ "sysv-amd64"
+    assert profile.abi_name(profile.Abi.Win64) ≡ "win64"
+    assert profile.abi_name(profile.Abi.Wasm32Mvp) ≡ "wasm32-mvp"
+    assert profile.container_name(profile.Container.MachO) ≡ "mach-o"
+    assert profile.container_name(profile.Container.Elf) ≡ "elf"
+    assert profile.container_name(profile.Container.Coff) ≡ "coff"
+    assert profile.container_name(profile.Container.Wasm) ≡ "wasm"
+    assert profile.host_env_name(profile.HostEnv.Darwin) ≡ "darwin"
+    assert profile.host_env_name(profile.HostEnv.Linux) ≡ "linux"
+    assert profile.host_env_name(profile.HostEnv.Windows) ≡ "windows"
+    assert profile.host_env_name(profile.HostEnv.Freestanding) ≡ "freestanding"
+    assert profile.host_env_name(profile.HostEnv.Wasi) ≡ "wasi"
+    assert profile.host_env_name(profile.HostEnv.Browser) ≡ "browser"
+    assert profile.host_env_name(profile.HostEnv.Worker) ≡ "worker"
+    let list<profile.Feature> all ← profile.all_features()
+    assert all.length() ≡ 12
+
+    for from all let f {
+        let string name ← profile.feature_name(f)
+        let string tag ← profile.feature_tag(f)
+        assert tag ≡ "§-v1"(name)
+        assert profile.parse_feature_tag(tag) ⁇ profile.Feature.Int64 ≡ f
+    }
+
+    assert profile.parse_feature_tag("nope-v1") ≡ null
+}
+
+fn check_host_env_switching() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let profile.TargetProfile linux_x64 ← profile.x86_64_unknown_linux_gnu()
+
+    do {
+        let profile.TargetProfile wasi ← profile.with_host_env(wasm, profile.HostEnv.Wasi)
+        let profile.TargetProfile browser ← profile.with_host_env(wasm, profile.HostEnv.Browser)
+        let profile.TargetProfile worker ← profile.with_host_env(wasm, profile.HostEnv.Worker)
+        let profile.TargetProfile free_elf ← profile.with_host_env(linux_x64, profile.HostEnv.Freestanding)
+        assert wasi.host_env ≡ profile.HostEnv.Wasi
+        assert browser.host_env ≡ profile.HostEnv.Browser
+        assert worker.host_env ≡ profile.HostEnv.Worker
+        assert free_elf.host_env ≡ profile.HostEnv.Freestanding
+    }
+    catch err {
+        panic "valid with_host_env failed: " + profile.format_profile_error(err)
+    }
+
+    do {
+        profile.with_host_env(wasm, profile.HostEnv.Darwin)
+        assert false
+    }
+    catch err {
+        assert profile.profile_error_name(err) ≡ "container-host-mismatch"
+    }
+}
+
+fn check_validation_errors() → void {
+    let profile.TargetProfile bad_exec ← profile.TargetProfile { id ← "bad-exec", arch ← profile.Arch.AArch64, exec_model ← profile.ExecModel.Stack, abi ← profile.Abi.SysVAmd64, container ← profile.Container.Coff, host_env ← profile.HostEnv.Windows, ptr_bytes ← 4, endian ← profile.Endian.Little, stack_align ← 12, red_zone_bytes ← -4, simd_bytes ← 0, max_fast_returns ← 0, has_select ← false, features ← [profile.Feature.Int64, profile.Feature.Int64] }
+    let list<profile.ProfileError> errs ← profile.validate_profile(bad_exec)
+    assert has_error(errs, "arch-exec-mismatch")
+    assert has_error(errs, "arch-abi-mismatch")
+    assert has_error(errs, "arch-ptr-bytes-mismatch")
+    assert has_error(errs, "abi-container-mismatch")
+    assert has_error(errs, "invalid-stack-align")
+    assert has_error(errs, "invalid-red-zone")
+    assert has_error(errs, "invalid-max-fast-returns")
+    assert has_error(errs, "duplicate-feature")
+    let profile.TargetProfile bad_host ← profile.TargetProfile { id ← "bad-host", arch ← profile.Arch.AArch64, exec_model ← profile.ExecModel.Register, abi ← profile.Abi.DarwinAapcs64, container ← profile.Container.MachO, host_env ← profile.HostEnv.Linux, ptr_bytes ← 8, endian ← profile.Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← [] }
+    assert has_error(profile.validate_profile(bad_host), "container-host-mismatch")
+    let profile.TargetProfile bad_rz ← profile.TargetProfile { id ← "bad-rz", arch ← profile.Arch.X86_64, exec_model ← profile.ExecModel.Register, abi ← profile.Abi.Win64, container ← profile.Container.Coff, host_env ← profile.HostEnv.Windows, ptr_bytes ← 8, endian ← profile.Endian.Little, stack_align ← 16, red_zone_bytes ← 128, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← [] }
+    assert has_error(profile.validate_profile(bad_rz), "invalid-red-zone")
+}
+
+fn check_capabilities() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    assert profile.supports(mac, profile.Feature.Fma)
+    assert profile.supports_tag(mac, "simd-128-v1")
+    assert ¬ profile.supports_tag(mac, "bogus-v1")
+    assert profile.supports(wasm, profile.Feature.MultiReturn)
+    assert ¬ profile.supports(wasm, profile.Feature.Atomics)
+    assert profile.check_required_tags(mac, ["int-64-v1", "atomics-v1", "func-addr-v1"]).length() ≡ 0
+    let list<profile.ProfileError> wasm_errs ← profile.check_required_tags(wasm, ["int-64-v1", "atomics-v1", "unknown-v9"])
+    assert wasm_errs.length() ≡ 2
+    assert has_error(wasm_errs, "unsupported-feature")
+    assert has_error(wasm_errs, "unknown-feature-tag")
+}
+
+main {
+    check_builtin_profiles()
+    check_axes_and_features()
+    check_host_env_switching()
+    check_validation_errors()
+    check_capabilities()
+}
+
++++ faber test
+
+import from "norma:isa"
+import from "norma:isa/profile" let profile
+
+describe "isa target profiles" {
+    test "built-in profiles validate cleanly" {
+        assert isa.profile_by_id("wasm32") ≢ null
+        assert profile.validate_profile(profile.aarch64_apple_darwin()).length() ≡ 0
+        assert profile.validate_profile(profile.aarch64_unknown_linux_gnu()).length() ≡ 0
+        assert profile.validate_profile(profile.x86_64_unknown_linux_gnu()).length() ≡ 0
+        assert profile.validate_profile(profile.x86_64_pc_windows_msvc()).length() ≡ 0
+        assert profile.validate_profile(profile.wasm32()).length() ≡ 0
+    }
+
+    test "wasm32 separates container from host environment" {
+        do {
+            let profile.TargetProfile wasi ← profile.with_host_env(profile.wasm32(), profile.HostEnv.Wasi)
+            assert wasi.container ≡ profile.Container.Wasm
+            assert wasi.host_env ≡ profile.HostEnv.Wasi
+            assert profile.is_stack(wasi)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "required feature tags report missing and unknown tags" {
+        let list<profile.ProfileError> errs ← profile.check_required_tags(profile.wasm32(), ["fma-v1", "unknown-v1"])
+        assert errs.length() ≡ 2
+        assert profile.profile_error_name(errs[0]) ≡ "unsupported-feature"
+        assert profile.profile_error_name(errs[1]) ≡ "unknown-feature-tag"
+    }
+}
+
++++ text stdout

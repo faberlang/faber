@@ -1,0 +1,493 @@
++++ toml
+locale = "en"
+
++++ faber
+# Target profile separating architecture, execution model, ABI, container,
+# host environment, and capability features.
+#
+# Built-in profiles mirror crates/radix-lir/src/target.rs and
+# crates/radix-lir/src/capability.rs.
+
+@ public
+enum Arch {
+    AArch64,
+    X86_64,
+    Wasm32
+}
+
+@ public
+enum ExecModel {
+    Register,
+    Stack
+}
+
+@ public
+enum Abi {
+    DarwinAapcs64,
+    LinuxAapcs64,
+    SysVAmd64,
+    Win64,
+    Wasm32Mvp
+}
+
+@ public
+enum Container {
+    MachO,
+    Elf,
+    Coff,
+    Wasm
+}
+
+@ public
+enum Endian {
+    Little,
+    Big
+}
+
+@ public
+enum HostEnv {
+    Darwin,
+    Linux,
+    Windows,
+    Freestanding,
+    Wasi,
+    Browser,
+    Worker
+}
+
+@ public
+enum Feature {
+    Int64,
+    IntDiv,
+    Float32,
+    Float64,
+    I128Arith,
+    Fma,
+    Simd128,
+    MultiReturn,
+    Atomics,
+    SaturatingArith,
+    MulOvf64,
+    FuncAddr
+}
+
+@ public
+class TargetProfile {
+    let string id
+    let Arch arch
+    let ExecModel exec_model
+    let Abi abi
+    let Container container
+    let HostEnv host_env
+    let signed ptr_bytes
+    let Endian endian
+    let signed stack_align
+    let signed red_zone_bytes
+    let signed simd_bytes
+    let signed max_fast_returns
+    let bool has_select
+    let list<Feature> features
+}
+
+@ public
+union ProfileError {
+    ArchExecMismatch {
+        Arch arch
+        ExecModel exec_model
+    },
+    ArchAbiMismatch {
+        Arch arch
+        Abi abi
+    },
+    ArchPtrBytesMismatch {
+        Arch arch
+        signed ptr_bytes
+    },
+    AbiContainerMismatch {
+        Abi abi
+        Container container
+    },
+    ContainerHostMismatch {
+        Container container
+        HostEnv host_env
+    },
+    InvalidStackAlign {
+        signed align
+    },
+    InvalidRedZone {
+        string reason
+        signed bytes
+    },
+    InvalidMaxFastReturns {
+        signed count
+    },
+    DuplicateFeature {
+        Feature feature
+    },
+    UnknownFeatureTag {
+        string tag
+    },
+    UnsupportedFeature {
+        string target_id
+        Feature feature
+    }
+}
+
+@ public
+fn all_features() → list<Feature> {
+    return [Feature.Atomics, Feature.Float32, Feature.Float64, Feature.Fma, Feature.FuncAddr, Feature.I128Arith, Feature.Int64, Feature.IntDiv, Feature.MulOvf64, Feature.MultiReturn, Feature.SaturatingArith, Feature.Simd128]
+}
+
+@ public
+fn feature_name(Feature f) → string {
+    match f {
+        case Feature.Int64 then return "int-64"
+        case Feature.IntDiv then return "int-div"
+        case Feature.Float32 then return "float-32"
+        case Feature.Float64 then return "float-64"
+        case Feature.I128Arith then return "i128-arith"
+        case Feature.Fma then return "fma"
+        case Feature.Simd128 then return "simd-128"
+        case Feature.MultiReturn then return "multi-return"
+        case Feature.Atomics then return "atomics"
+        case Feature.SaturatingArith then return "saturating-arith"
+        case Feature.MulOvf64 then return "mul-ovf-64"
+        case Feature.FuncAddr then return "func-addr"
+    }
+}
+
+@ public
+fn feature_tag(Feature f) → string {
+    match f {
+        case Feature.Int64 then return "int-64-v1"
+        case Feature.IntDiv then return "int-div-v1"
+        case Feature.Float32 then return "float-32-v1"
+        case Feature.Float64 then return "float-64-v1"
+        case Feature.I128Arith then return "i128-arith-v1"
+        case Feature.Fma then return "fma-v1"
+        case Feature.Simd128 then return "simd-128-v1"
+        case Feature.MultiReturn then return "multi-return-v1"
+        case Feature.Atomics then return "atomics-v1"
+        case Feature.SaturatingArith then return "saturating-arith-v1"
+        case Feature.MulOvf64 then return "mul-ovf-64-v1"
+        case Feature.FuncAddr then return "func-addr-v1"
+    }
+}
+
+@ public
+fn parse_feature_tag(string tag) → Feature ∪ none {
+    switch tag {
+        case "int-64-v1" then return Feature.Int64
+        case "int-div-v1" then return Feature.IntDiv
+        case "float-32-v1" then return Feature.Float32
+        case "float-64-v1" then return Feature.Float64
+        case "i128-arith-v1" then return Feature.I128Arith
+        case "fma-v1" then return Feature.Fma
+        case "simd-128-v1" then return Feature.Simd128
+        case "multi-return-v1" then return Feature.MultiReturn
+        case "atomics-v1" then return Feature.Atomics
+        case "saturating-arith-v1" then return Feature.SaturatingArith
+        case "mul-ovf-64-v1" then return Feature.MulOvf64
+        case "func-addr-v1" then return Feature.FuncAddr
+        default then return null
+    }
+}
+
+@ public
+fn arch_name(Arch a) → string {
+    match a {
+        case Arch.AArch64 then return "aarch64"
+        case Arch.X86_64 then return "x86_64"
+        case Arch.Wasm32 then return "wasm32"
+    }
+}
+
+@ public
+fn exec_model_name(ExecModel m) → string {
+    match m {
+        case ExecModel.Register then return "register"
+        case ExecModel.Stack then return "stack"
+    }
+}
+
+@ public
+fn abi_name(Abi abi) → string {
+    match abi {
+        case Abi.DarwinAapcs64 then return "darwin-aapcs64"
+        case Abi.LinuxAapcs64 then return "linux-aapcs64"
+        case Abi.SysVAmd64 then return "sysv-amd64"
+        case Abi.Win64 then return "win64"
+        case Abi.Wasm32Mvp then return "wasm32-mvp"
+    }
+}
+
+@ public
+fn container_name(Container c) → string {
+    match c {
+        case Container.MachO then return "mach-o"
+        case Container.Elf then return "elf"
+        case Container.Coff then return "coff"
+        case Container.Wasm then return "wasm"
+    }
+}
+
+@ public
+fn host_env_name(HostEnv env) → string {
+    match env {
+        case HostEnv.Darwin then return "darwin"
+        case HostEnv.Linux then return "linux"
+        case HostEnv.Windows then return "windows"
+        case HostEnv.Freestanding then return "freestanding"
+        case HostEnv.Wasi then return "wasi"
+        case HostEnv.Browser then return "browser"
+        case HostEnv.Worker then return "worker"
+    }
+}
+
+@ public
+fn supports(TargetProfile p, Feature f) → bool {
+    for from p.features let item {
+        if item ≡ f then return true
+    }
+
+    return false
+}
+
+@ public
+fn supports_tag(TargetProfile p, string tag) → bool {
+    let Feature ∪ none f ← parse_feature_tag(tag)
+
+    if f ≡ null then return false
+
+    return supports(p, f)
+}
+
+@ public
+fn is_register(TargetProfile p) → bool {
+    return p.exec_model ≡ ExecModel.Register
+}
+
+@ public
+fn is_stack(TargetProfile p) → bool {
+    return p.exec_model ≡ ExecModel.Stack
+}
+
+@ public
+fn aarch64_apple_darwin() → TargetProfile {
+    return TargetProfile { id ← "aarch64-apple-darwin", arch ← Arch.AArch64, exec_model ← ExecModel.Register, abi ← Abi.DarwinAapcs64, container ← Container.MachO, host_env ← HostEnv.Darwin, ptr_bytes ← 8, endian ← Endian.Little, stack_align ← 16, red_zone_bytes ← 128, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← all_features() }
+}
+
+@ public
+fn aarch64_unknown_linux_gnu() → TargetProfile {
+    return TargetProfile { id ← "aarch64-unknown-linux-gnu", arch ← Arch.AArch64, exec_model ← ExecModel.Register, abi ← Abi.LinuxAapcs64, container ← Container.Elf, host_env ← HostEnv.Linux, ptr_bytes ← 8, endian ← Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← all_features() }
+}
+
+@ public
+fn x86_64_unknown_linux_gnu() → TargetProfile {
+    return TargetProfile { id ← "x86_64-unknown-linux-gnu", arch ← Arch.X86_64, exec_model ← ExecModel.Register, abi ← Abi.SysVAmd64, container ← Container.Elf, host_env ← HostEnv.Linux, ptr_bytes ← 8, endian ← Endian.Little, stack_align ← 16, red_zone_bytes ← 128, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← all_features() }
+}
+
+@ public
+fn x86_64_pc_windows_msvc() → TargetProfile {
+    return TargetProfile { id ← "x86_64-pc-windows-msvc", arch ← Arch.X86_64, exec_model ← ExecModel.Register, abi ← Abi.Win64, container ← Container.Coff, host_env ← HostEnv.Windows, ptr_bytes ← 8, endian ← Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← all_features() }
+}
+
+@ public
+fn wasm32() → TargetProfile {
+    return TargetProfile { id ← "wasm32", arch ← Arch.Wasm32, exec_model ← ExecModel.Stack, abi ← Abi.Wasm32Mvp, container ← Container.Wasm, host_env ← HostEnv.Freestanding, ptr_bytes ← 4, endian ← Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← [Feature.Int64, Feature.IntDiv, Feature.Float32, Feature.Float64, Feature.MultiReturn] }
+}
+
+@ public
+fn by_id(string id) → TargetProfile ∪ none {
+    switch id {
+        case "aarch64-apple-darwin" then return aarch64_apple_darwin()
+        case "aarch64-unknown-linux-gnu" then return aarch64_unknown_linux_gnu()
+        case "x86_64-unknown-linux-gnu" then return x86_64_unknown_linux_gnu()
+        case "x86_64-pc-windows-msvc" then return x86_64_pc_windows_msvc()
+        case "wasm32" then return wasm32()
+        default then return null
+    }
+}
+
+fn is_power_of_two(signed n) → bool {
+    if n ≼ 0 then return false
+
+    mut signed x ← n
+
+    for ∞ while x ≻ 1 {
+        if x % 2 ≢ 0 then return false
+
+        x ← x / 2
+    }
+
+    return true
+}
+
+fn arch_matches_exec(Arch arch, ExecModel exec_model) → bool {
+    match arch {
+        case Arch.AArch64 then return exec_model ≡ ExecModel.Register
+        case Arch.X86_64 then return exec_model ≡ ExecModel.Register
+        case Arch.Wasm32 then return exec_model ≡ ExecModel.Stack
+    }
+}
+
+fn arch_matches_abi(Arch arch, Abi abi) → bool {
+    match arch {
+        case Arch.AArch64 then return abi ∈ [Abi.DarwinAapcs64, Abi.LinuxAapcs64]
+        case Arch.X86_64 then return abi ∈ [Abi.SysVAmd64, Abi.Win64]
+        case Arch.Wasm32 then return abi ≡ Abi.Wasm32Mvp
+    }
+}
+
+fn arch_expected_ptr_bytes(Arch arch) → signed {
+    match arch {
+        case Arch.AArch64 then return 8
+        case Arch.X86_64 then return 8
+        case Arch.Wasm32 then return 4
+    }
+}
+
+fn abi_matches_container(Abi abi, Container container) → bool {
+    match abi {
+        case Abi.DarwinAapcs64 then return container ≡ Container.MachO
+        case Abi.LinuxAapcs64 then return container ≡ Container.Elf
+        case Abi.SysVAmd64 then return container ≡ Container.Elf
+        case Abi.Win64 then return container ≡ Container.Coff
+        case Abi.Wasm32Mvp then return container ≡ Container.Wasm
+    }
+}
+
+fn container_admits_host(Container container, HostEnv env) → bool {
+    match container {
+        case Container.MachO then return env ≡ HostEnv.Darwin
+        case Container.Elf then return env ∈ [HostEnv.Linux, HostEnv.Freestanding]
+        case Container.Coff then return env ≡ HostEnv.Windows
+        case Container.Wasm then return env ∈ [HostEnv.Freestanding, HostEnv.Wasi, HostEnv.Browser, HostEnv.Worker]
+    }
+}
+
+fn requires_zero_red_zone(TargetProfile p) → bool {
+    return p.exec_model ≡ ExecModel.Stack or p.abi ≡ Abi.Win64 or p.abi ≡ Abi.LinuxAapcs64
+}
+
+@ public
+fn with_host_env(TargetProfile p, HostEnv env) → TargetProfile ⇥ ProfileError {
+    if ¬ container_admits_host(p.container, env) then throw variant ContainerHostMismatch { container ← p.container, host_env ← env }
+
+    return TargetProfile { id ← p.id, arch ← p.arch, exec_model ← p.exec_model, abi ← p.abi, container ← p.container, host_env ← env, ptr_bytes ← p.ptr_bytes, endian ← p.endian, stack_align ← p.stack_align, red_zone_bytes ← p.red_zone_bytes, simd_bytes ← p.simd_bytes, max_fast_returns ← p.max_fast_returns, has_select ← p.has_select, features ← p.features }
+}
+
+fn check_profile_axes(TargetProfile p, mut list<ProfileError> errors) → void {
+    if ¬ arch_matches_exec(p.arch, p.exec_model) {
+        errors.append(variant ArchExecMismatch { arch ← p.arch, exec_model ← p.exec_model })
+    }
+
+    if ¬ arch_matches_abi(p.arch, p.abi) {
+        errors.append(variant ArchAbiMismatch { arch ← p.arch, abi ← p.abi })
+    }
+
+    if p.ptr_bytes ≢ arch_expected_ptr_bytes(p.arch) {
+        errors.append(variant ArchPtrBytesMismatch { arch ← p.arch, ptr_bytes ← p.ptr_bytes })
+    }
+
+    if ¬ abi_matches_container(p.abi, p.container) {
+        errors.append(variant AbiContainerMismatch { abi ← p.abi, container ← p.container })
+    }
+
+    if ¬ container_admits_host(p.container, p.host_env) {
+        errors.append(variant ContainerHostMismatch { container ← p.container, host_env ← p.host_env })
+    }
+}
+
+fn check_profile_layout(TargetProfile p, mut list<ProfileError> errors) → void {
+    if ¬ is_power_of_two(p.stack_align) {
+        errors.append(variant InvalidStackAlign { align ← p.stack_align })
+    }
+
+    if p.red_zone_bytes ≺ 0 {
+        errors.append(variant InvalidRedZone { reason ← "red zone cannot be negative", bytes ← p.red_zone_bytes })
+    }
+    elif p.red_zone_bytes ≻ 0 and requires_zero_red_zone(p) {
+        errors.append(variant InvalidRedZone { reason ← "red zone must be zero for § / §"(exec_model_name(p.exec_model), abi_name(p.abi)), bytes ← p.red_zone_bytes })
+    }
+
+    if p.max_fast_returns ≼ 0 {
+        errors.append(variant InvalidMaxFastReturns { count ← p.max_fast_returns })
+    }
+}
+
+fn check_duplicate_features(TargetProfile p, mut list<ProfileError> errors) → void {
+    mut map<string, bool> seen ← empty
+
+    for from p.features let f {
+        let string key ← feature_name(f)
+
+        if seen.has(key) {
+            errors.append(variant DuplicateFeature { feature ← f })
+        }
+        else {
+            seen[key] ← true
+        }
+    }
+}
+
+@ public
+fn validate_profile(TargetProfile p) → list<ProfileError> {
+    mut list<ProfileError> errors ← []
+    check_profile_axes(p, mut errors)
+    check_profile_layout(p, mut errors)
+    check_duplicate_features(p, mut errors)
+    return errors
+}
+
+@ public
+fn check_required_tags(TargetProfile p, list<string> tags) → list<ProfileError> {
+    mut list<ProfileError> errors ← []
+
+    for from tags let tag {
+        let Feature ∪ none f ← parse_feature_tag(tag)
+
+        if f ≡ null {
+            errors.append(variant UnknownFeatureTag { tag ← tag })
+        }
+        elif ¬ supports(p, f) {
+            errors.append(variant UnsupportedFeature { target_id ← p.id, feature ← f })
+        }
+    }
+
+    return errors
+}
+
+@ public
+fn profile_error_name(ProfileError err) → string {
+    match err {
+        case ArchExecMismatch let ?, ? then return "arch-exec-mismatch"
+        case ArchAbiMismatch let ?, ? then return "arch-abi-mismatch"
+        case ArchPtrBytesMismatch let ?, ? then return "arch-ptr-bytes-mismatch"
+        case AbiContainerMismatch let ?, ? then return "abi-container-mismatch"
+        case ContainerHostMismatch let ?, ? then return "container-host-mismatch"
+        case InvalidStackAlign let ? then return "invalid-stack-align"
+        case InvalidRedZone let ?, ? then return "invalid-red-zone"
+        case InvalidMaxFastReturns let ? then return "invalid-max-fast-returns"
+        case DuplicateFeature let ? then return "duplicate-feature"
+        case UnknownFeatureTag let ? then return "unknown-feature-tag"
+        case UnsupportedFeature let ?, ? then return "unsupported-feature"
+    }
+}
+
+@ public
+fn format_profile_error(ProfileError err) → string {
+    match err {
+        case ArchExecMismatch let arch, exec_model then return "arch § incompatible with execution model §"(arch_name(arch), exec_model_name(exec_model))
+        case ArchAbiMismatch let arch, abi then return "arch § incompatible with ABI §"(arch_name(arch), abi_name(abi))
+        case ArchPtrBytesMismatch let arch, ptr_bytes then return "arch § cannot use §-byte pointers"(arch_name(arch), ptr_bytes)
+        case AbiContainerMismatch let abi, container then return "ABI § incompatible with container §"(abi_name(abi), container_name(container))
+        case ContainerHostMismatch let container, host_env then return "container § incompatible with host environment §"(container_name(container), host_env_name(host_env))
+        case InvalidStackAlign let align then return "stack alignment must be a positive power of two, got §"(align)
+        case InvalidRedZone let reason, bytes then return "§ (got §)"(reason, bytes)
+        case InvalidMaxFastReturns let count then return "max_fast_returns must be positive, got §"(count)
+        case DuplicateFeature let feature then return "duplicate feature § in profile"(feature_name(feature))
+        case UnknownFeatureTag let tag then return "unknown feature tag `§`"(tag)
+        case UnsupportedFeature let target_id, feature then return "target `§` does not support required feature §"(target_id, feature_name(feature))
+    }
+}
