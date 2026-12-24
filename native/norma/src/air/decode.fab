@@ -1179,51 +1179,59 @@ fn expect_no_attrs(string op_sym, list<signed> attrs) → void ⇥ types.CodecEr
     if attrs.length() ≢ 0 then throw malformed("tensor op " + op_sym + " takes no attributes")
 }
 
+class RmsNormState {
+    mut signed axis = 0
+    mut bool has_axis = false
+    mut string ∪ none epsilon_bits = null
+    mut bool epsilon_operand = false
+}
+
+fn decode_rms_attribute(sexp.Tree tree, signed attr_id, mut RmsNormState state) → void ⇥ types.CodecError {
+    let signed a_arity ← w_arity(tree, attr_id, "rms-norm attribute")
+
+    if a_arity ≺ 1 then throw malformed("rms-norm attribute must start with a symbol")
+
+    let string name ← w_bare_sym(tree, w_child(tree, attr_id, 0, "rms-norm attribute"), "rms-norm attribute")
+
+    if name ≡ "axis" {
+        if state.has_axis then throw malformed("duplicate rms-norm axis")
+
+        state.axis ← decode_named_i64(tree, attr_id, "rms-norm axis")
+        state.has_axis ← true
+    }
+    elif name ≡ "epsilon-bits" {
+        if state.epsilon_operand then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
+
+        if state.epsilon_bits ≢ null then throw malformed("duplicate rms-norm epsilon-bits")
+
+        state.epsilon_bits ← decode_named_u64_text(tree, attr_id, "rms-norm epsilon-bits")
+    }
+    elif name ≡ "epsilon-operand" {
+        if a_arity ≢ 1 then throw malformed("epsilon-operand takes no arguments")
+
+        if state.epsilon_bits ≢ null then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
+
+        if state.epsilon_operand then throw malformed("duplicate rms-norm epsilon-operand")
+
+        state.epsilon_operand ← true
+    }
+    else {
+        throw malformed("unknown rms-norm attribute " + name)
+    }
+}
+
 fn decode_rms_norm(sexp.Tree tree, list<signed> attrs) → ir.TensorOp ⇥ types.CodecError {
-    mut signed axis ← 0
-    mut bool has_axis ← false
-    mut string ∪ none epsilon_bits ← null
-    mut bool epsilon_operand ← false
+    mut RmsNormState state ← RmsNormState {}
 
     for from attrs let attr_id {
-        let signed a_arity ← w_arity(tree, attr_id, "rms-norm attribute")
-
-        if a_arity ≺ 1 then throw malformed("rms-norm attribute must start with a symbol")
-
-        let string name ← w_bare_sym(tree, w_child(tree, attr_id, 0, "rms-norm attribute"), "rms-norm attribute")
-
-        if name ≡ "axis" {
-            if has_axis then throw malformed("duplicate rms-norm axis")
-
-            axis ← decode_named_i64(tree, attr_id, "rms-norm axis")
-            has_axis ← true
-        }
-        elif name ≡ "epsilon-bits" {
-            if epsilon_operand then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
-
-            if epsilon_bits ≢ null then throw malformed("duplicate rms-norm epsilon-bits")
-
-            epsilon_bits ← decode_named_u64_text(tree, attr_id, "rms-norm epsilon-bits")
-        }
-        elif name ≡ "epsilon-operand" {
-            if a_arity ≢ 1 then throw malformed("epsilon-operand takes no arguments")
-
-            if epsilon_bits ≢ null then throw malformed("rms-norm cannot mix epsilon-bits and epsilon-operand")
-
-            if epsilon_operand then throw malformed("duplicate rms-norm epsilon-operand")
-
-            epsilon_operand ← true
-        }
-        else {
-            throw malformed("unknown rms-norm attribute " + name)
-        }
+        decode_rms_attribute(tree, attr_id, mut state)
     }
 
-    if ¬ has_axis then throw malformed("rms-norm requires (axis K)")
+    if ¬ state.has_axis then throw malformed("rms-norm requires (axis K)")
 
-    if ¬ epsilon_operand and epsilon_bits ≡ null then throw malformed("rms-norm requires (epsilon-bits U) or (epsilon-operand)")
+    if ¬ state.epsilon_operand and state.epsilon_bits ≡ null then throw malformed("rms-norm requires (epsilon-bits U) or (epsilon-operand)")
 
-    return variant ir.TensorOp.RmsNorm { axis ← axis, epsilon_bits ← epsilon_bits }
+    return variant ir.TensorOp.RmsNorm { axis ← state.axis, epsilon_bits ← state.epsilon_bits }
 }
 
 fn decode_tensor_op(sexp.Tree tree, string op_sym, list<signed> attrs) → ir.TensorOp ⇥ types.CodecError {
@@ -1482,6 +1490,38 @@ fn decode_axis_size(sexp.Tree tree, signed id, bool allow_runtime) → ir.AxisSi
     throw malformed("unknown axis size head: " + head)
 }
 
+fn decode_group_quotient(sexp.Tree tree, signed id, signed n) → ir.GroupWidth ⇥ types.CodecError {
+    if n ≺ 2 then throw malformed("quotient expects (coefficient U)")
+
+    mut string ∪ none coeff ← null
+    mut list<string> factors ← []
+
+    for range 1 ‥ n let i {
+        let signed f_id ← w_child(tree, id, i, "quotient field")
+        let signed f_arity ← w_arity(tree, f_id, "quotient field")
+
+        if f_arity ≺ 1 then throw malformed("quotient field must start with a symbol")
+
+        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "quotient field"), "quotient field")
+
+        if fname ≡ "coefficient" {
+            if coeff ≢ null then throw malformed("duplicate quotient coefficient")
+
+            coeff ← decode_named_u64_text(tree, f_id, "coefficient")
+        }
+        elif fname ≡ "factor" {
+            factors.append(decode_named_str(tree, f_id, "factor"))
+        }
+        else {
+            throw malformed("unknown quotient field " + fname)
+        }
+    }
+
+    if coeff ≡ null then throw malformed("quotient missing coefficient")
+
+    return variant ir.GroupWidth.Quotient { coefficient ← coeff, factors ← factors }
+}
+
 fn decode_group_width(sexp.Tree tree, signed id) → ir.GroupWidth ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "group-width")
 
@@ -1491,37 +1531,7 @@ fn decode_group_width(sexp.Tree tree, signed id) → ir.GroupWidth ⇥ types.Cod
 
     if head ≡ "literal" and n ≡ 2 then return variant ir.GroupWidth.Literal { value ← w_uint_text(tree, w_child(tree, id, 1, "group-width"), "group-width") }
 
-    if head ≡ "quotient" {
-        if n ≺ 2 then throw malformed("quotient expects (coefficient U)")
-
-        mut string ∪ none coeff ← null
-        mut list<string> factors ← []
-
-        for range 1 ‥ n let i {
-            let signed f_id ← w_child(tree, id, i, "quotient field")
-            let signed f_arity ← w_arity(tree, f_id, "quotient field")
-
-            if f_arity ≺ 1 then throw malformed("quotient field must start with a symbol")
-
-            let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "quotient field"), "quotient field")
-
-            if fname ≡ "coefficient" {
-                if coeff ≢ null then throw malformed("duplicate quotient coefficient")
-
-                coeff ← decode_named_u64_text(tree, f_id, "coefficient")
-            }
-            elif fname ≡ "factor" {
-                factors.append(decode_named_str(tree, f_id, "factor"))
-            }
-            else {
-                throw malformed("unknown quotient field " + fname)
-            }
-        }
-
-        if coeff ≡ null then throw malformed("quotient missing coefficient")
-
-        return variant ir.GroupWidth.Quotient { coefficient ← coeff, factors ← factors }
-    }
+    if head ≡ "quotient" then return decode_group_quotient(tree, id, n)
 
     throw malformed("unknown group-width head: " + head)
 }
@@ -1540,6 +1550,47 @@ fn decode_scaled_orientation(sexp.Tree tree, signed field_id) → ir.ScaledOrien
         case "untransposed-right" then return ir.ScaledOrientation.UntransposedRight
         default then throw malformed("unknown orientation " + word)
     }
+}
+
+class ScaledOperand {
+    mut signed weights = -1
+    mut signed scales = -1
+    mut signed ∪ none biases = null
+}
+
+fn decode_scaled_operand(sexp.Tree tree, signed operand_id) → ScaledOperand ⇥ types.CodecError {
+    let signed op_arity ← w_arity(tree, operand_id, "operand")
+    mut ScaledOperand result ← ScaledOperand {}
+
+    for range 1 ‥ op_arity let i {
+        let signed f_id ← w_child(tree, operand_id, i, "operand field")
+        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "operand field"), "operand field")
+
+        if fname ≡ "weights" {
+            if result.weights ≽ 0 then throw malformed("duplicate operand weights")
+
+            result.weights ← decode_named_type_handle(tree, f_id, "weights")
+        }
+        elif fname ≡ "scales" {
+            if result.scales ≽ 0 then throw malformed("duplicate operand scales")
+
+            result.scales ← decode_named_type_handle(tree, f_id, "scales")
+        }
+        elif fname ≡ "biases" {
+            if result.biases ≢ null then throw malformed("duplicate operand biases")
+
+            result.biases ← decode_named_type_handle(tree, f_id, "biases")
+        }
+        else {
+            throw malformed("unknown operand field " + fname)
+        }
+    }
+
+    if result.weights ≺ 0 then throw malformed("operand missing weights")
+
+    if result.scales ≺ 0 then throw malformed("operand missing scales")
+
+    return result
 }
 
 fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types.CodecError {
@@ -1569,38 +1620,7 @@ fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types
     let ir.ScaledOrientation orientation ← decode_scaled_orientation(tree, matched[0])
     let signed peer ← decode_named_type_handle(tree, matched[1], "peer")
     let signed element ← decode_named_type_handle(tree, matched[2], "element")
-    let signed op_arity ← w_arity(tree, matched[3], "operand")
-    mut signed weights ← -1
-    mut signed scales ← -1
-    mut signed ∪ none biases ← null
-
-    for range 1 ‥ op_arity let i {
-        let signed f_id ← w_child(tree, matched[3], i, "operand field")
-        let string fname ← w_bare_sym(tree, w_child(tree, f_id, 0, "operand field"), "operand field")
-
-        if fname ≡ "weights" {
-            if weights ≽ 0 then throw malformed("duplicate operand weights")
-
-            weights ← decode_named_type_handle(tree, f_id, "weights")
-        }
-        elif fname ≡ "scales" {
-            if scales ≽ 0 then throw malformed("duplicate operand scales")
-
-            scales ← decode_named_type_handle(tree, f_id, "scales")
-        }
-        elif fname ≡ "biases" {
-            if biases ≢ null then throw malformed("duplicate operand biases")
-
-            biases ← decode_named_type_handle(tree, f_id, "biases")
-        }
-        else {
-            throw malformed("unknown operand field " + fname)
-        }
-    }
-
-    if weights ≺ 0 then throw malformed("operand missing weights")
-
-    if scales ≺ 0 then throw malformed("operand missing scales")
+    let ScaledOperand operand ← decode_scaled_operand(tree, matched[3])
 
     let list<signed> ev ← match_named_fields(tree, matched[4], 1, ["rows", "contracted", "groups", "group-width"], "evidence")
 
@@ -1616,11 +1636,11 @@ fn decode_scaled_contraction(sexp.Tree tree, signed id) → ir.AirExpr ⇥ types
     let ir.GroupWidth group_width ← decode_group_width(tree, w_child(tree, ev[3], 1, "group-width"))
     mut signed expected ← 3
 
-    if biases ≢ null then expected ↑
+    if operand.biases ≢ null then expected ↑
 
     if args.length() ≢ expected then throw malformed("scaled-contraction expects § value args"(expected))
 
-    let ir.ScaledContraction contract ← ir.ScaledContraction { orientation ← orientation, peer ← peer, element ← element, weights ← weights, scales ← scales, biases ← biases, rows ← rows, contracted ← contracted, groups ← groups, group_width ← group_width }
+    let ir.ScaledContraction contract ← ir.ScaledContraction { orientation ← orientation, peer ← peer, element ← element, weights ← operand.weights, scales ← operand.scales, biases ← operand.biases, rows ← rows, contracted ← contracted, groups ← groups, group_width ← group_width }
     return variant ir.AirExpr.ScaledContraction { contract ← contract, args ← args }
 }
 
@@ -2322,5 +2342,64 @@ describe "air/decode/literal" {
         expect_literal_error("(bool maybe)", "bool expects true or false")
         expect_literal_error("(nil true)", "nil takes no operands")
         expect_literal_error("(exact_dec \"1.\")", "exact_dec text outside the v1 decimal grammar")
+    }
+}
+
+fn expression_document(string expression) → string {
+    return «(air (schema 1)
+      (types (t0 (exact)))
+      (origins (o0 (def 1) (span 0 1) (role primal)))
+      (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1)
+        (device false) (params) (ret t0)
+        (body (block (span 0 1)
+          (bind v0 (ty t0) (origin o0) (span 0 1) §)
+          (result v0)))))
+      (companions))»(expression)
+}
+
+fn expect_expression_ok(string expression) {
+    do {
+        let _ ? ← decoder.decode(expression_document(expression))
+    }
+    catch err {
+        panic types.format_codec_error(err)
+    }
+}
+
+fn expect_expression_error(string expression, string message) {
+    do {
+        let _ ? ← decoder.decode(expression_document(expression))
+        assert false
+    }
+    catch err {
+        assert types.codec_error_name(err) ≡ "malformed"
+        assert types.format_codec_error(err) ≡ message
+    }
+}
+
+fn contraction(string width, string operand, string args) → string {
+    return "(scaled-contraction (orientation left) (peer t0) (element t0) (operand §) (evidence (rows (literal 1)) (contracted (literal 2)) (groups 1) (group-width §)) §)"(operand, width, args)
+}
+
+describe "air/decode/norm-and-contraction" {
+    test "rms norm attributes" {
+        expect_expression_ok("(tensor rms-norm v0 (axis -1) (epsilon-bits 1))")
+        expect_expression_ok("(tensor rms-norm v0 (axis 0) (epsilon-operand))")
+        expect_expression_error("(tensor rms-norm (axis 0) (axis 1))", "duplicate rms-norm axis")
+        expect_expression_error("(tensor rms-norm (axis 0) (epsilon-bits 1) (epsilon-bits 2))", "duplicate rms-norm epsilon-bits")
+        expect_expression_error("(tensor rms-norm (axis 0) (epsilon-operand) (epsilon-operand))", "duplicate rms-norm epsilon-operand")
+        expect_expression_error("(tensor rms-norm (axis 0) (epsilon-bits 1) (epsilon-operand))", "rms-norm cannot mix epsilon-bits and epsilon-operand")
+        expect_expression_error("(tensor rms-norm (other 1))", "unknown rms-norm attribute other")
+        expect_expression_error("(tensor rms-norm (epsilon-operand))", "rms-norm requires (axis K)")
+        expect_expression_error("(tensor rms-norm (axis 0))", "rms-norm requires (epsilon-bits U) or (epsilon-operand)")
+    }
+    test "group width and scaled contraction" {
+        let string operand ← "(weights t0) (scales t0)"
+        expect_expression_ok(contraction("(literal 4)", operand, "v0 v1 v2"))
+        expect_expression_ok(contraction("(quotient (coefficient 8) (factor \"a\") (factor \"b\"))", operand + " (biases t0)", "v0 v1 v2 v3"))
+        expect_expression_error(contraction("(quotient (factor \"a\"))", operand, "v0 v1 v2"), "quotient missing coefficient")
+        expect_expression_error(contraction("(quotient (other 1))", operand, "v0 v1 v2"), "unknown quotient field other")
+        expect_expression_error(contraction("(literal 4)", operand, "v0 v1"), "scaled-contraction expects 3 value args")
+        expect_expression_error(contraction("(literal 4)", operand, "v0 (other 1)"), "scaled-contraction metadata must precede value args")
     }
 }
