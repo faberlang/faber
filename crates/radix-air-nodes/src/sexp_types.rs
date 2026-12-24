@@ -209,11 +209,7 @@ pub fn decode_types(body: &[Sexp]) -> Result<Vec<AirType>, TypeCodecError> {
 /// # Errors
 /// Returns [`TypeCodecError::UnsupportedType`] for types outside the v1 subset.
 pub fn project_types(types: &TypeTable, ids: &[TypeId]) -> Result<Vec<AirType>, TypeCodecError> {
-    let mut out = Vec::with_capacity(ids.len());
-    for (index, &id) in ids.iter().enumerate() {
-        out.push(project_type(types, id, &ids[..index], None)?);
-    }
-    Ok(out)
+    project_types_inner(types, ids, None)
 }
 
 /// Project live [`TypeTable`] rows into schema-1 wire forms, resolving record
@@ -226,9 +222,19 @@ pub fn project_types_with_names(
     ids: &[TypeId],
     interner: &Interner,
 ) -> Result<Vec<AirType>, TypeCodecError> {
+    project_types_inner(types, ids, Some(interner))
+}
+
+fn project_types_inner(
+    types: &TypeTable,
+    ids: &[TypeId],
+    interner: Option<&Interner>,
+) -> Result<Vec<AirType>, TypeCodecError> {
     let mut out = Vec::with_capacity(ids.len());
+    let mut prior = handroll::FxHashMap::default();
     for (index, &id) in ids.iter().enumerate() {
-        out.push(project_type(types, id, &ids[..index], Some(interner))?);
+        out.push(project_type(types, id, &prior, interner)?);
+        prior.entry(id).or_insert(index);
     }
     Ok(out)
 }
@@ -680,7 +686,7 @@ fn list1(head: &str) -> Sexp {
 fn project_type(
     types: &TypeTable,
     id: TypeId,
-    table: &[TypeId],
+    table: &handroll::FxHashMap<TypeId, usize>,
     interner: Option<&Interner>,
 ) -> Result<AirType, TypeCodecError> {
     match types.get(id) {
@@ -755,7 +761,7 @@ fn project_type(
         Type::Tuple(members) => {
             let mut handles = Vec::with_capacity(members.len());
             for member in members {
-                let Some(index) = table.iter().position(|id| *id == *member) else {
+                let Some(index) = table.get(member).copied() else {
                     return Err(unsupported("tuple member missing from dense types table"));
                 };
                 let index =
@@ -772,7 +778,7 @@ fn project_type(
             };
             let mut entries = Vec::with_capacity(fields.len());
             for (name, member) in fields {
-                let Some(index) = table.iter().position(|id| *id == *member) else {
+                let Some(index) = table.get(member).copied() else {
                     return Err(unsupported("record field missing from dense types table"));
                 };
                 let index =
@@ -811,9 +817,9 @@ fn bits_to_endpoint(bits: u64, is_low: bool) -> Result<FloatEndpoint, TypeCodecE
 fn project_element(
     types: &TypeTable,
     element: TypeId,
-    table: &[TypeId],
+    table: &handroll::FxHashMap<TypeId, usize>,
 ) -> Result<TypeElement, TypeCodecError> {
-    if let Some(index) = table.iter().position(|id| *id == element) {
+    if let Some(index) = table.get(&element).copied() {
         let index = u32::try_from(index).map_err(|_| unsupported("element handle overflow"))?;
         // Prefer inline markers for plain widths/bool so emit matches the docs;
         // still accept `tN` on decode. Nested compound elements keep the handle.
