@@ -33,12 +33,12 @@ use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId,
     MirBuiltinEdgePolicy, MirCallee, MirCaptureMode, MirClosureEnvironment,
     MirClosureEnvironmentId, MirCollectionOp, MirConstant, MirConversion, MirDeviceBlockOp,
-    MirEdgePolicy, MirFunction, MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch,
-    MirIntrinsic, MirLiftOp, MirLocalId, MirNamedOperand, MirOperand, MirOptionChainLink,
-    MirOptionOp, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
-    MirRuntimeCall, MirSermoOp, MirShapeCheck, MirStatement, MirStatementKind, MirSwitchCase,
-    MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId,
-    MirValueKind,
+    MirEdgePolicy, MirFunction, MirFunctionId, MirFunctionIndex, MirHostLaneCaptureMode,
+    MirHostLaneLaunch, MirIntrinsic, MirLiftOp, MirLocalId, MirNamedOperand, MirOperand,
+    MirOptionChainLink, MirOptionOp, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirProviderKind, MirRuntimeCall, MirSermoOp, MirShapeCheck, MirStatement,
+    MirStatementKind, MirSwitchCase, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
+    MirValue, MirValueId, MirValueKind,
 };
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
@@ -1220,6 +1220,7 @@ struct ModuleState<'a> {
     inline_call_depth: bool,
     /// MIR-to-module IDs for declarations already queued or defined.
     functions: FxHashMap<MirFunctionId, FuncId>,
+    function_index: MirFunctionIndex,
     pending: Vec<MirFunctionId>,
     /// ABI imports interned by static symbol name.
     runtime: FxHashMap<&'static str, FuncId>,
@@ -1262,6 +1263,7 @@ fn build_module_state<'a>(
         pointer,
         inline_call_depth: mode == EntryMode::Process,
         functions: FxHashMap::default(),
+        function_index: input.program.function_index(),
         pending: Vec::new(),
         runtime: FxHashMap::default(),
         strings: FxHashMap::default(),
@@ -1295,9 +1297,7 @@ fn drain_pending_lowering(state: &mut ModuleState<'_>) -> Result<(), Decline> {
             let function = state
                 .input
                 .program
-                .functions
-                .iter()
-                .find(|function| function.id == id)
+                .indexed_function(&state.function_index, id)
                 .ok_or_else(|| Decline::new("unknown callee"))?;
             lower_function(state, function)?;
         } else if let Some(id) = state.pending_shims.pop() {
@@ -2721,3 +2721,7 @@ mod text_bytes_view_test;
 mod pair_scalar_lowering_test;
 
 pub(crate) use jit::lower_library_for_target;
+
+#[cfg(test)]
+#[path = "lower/function_index_test.rs"]
+mod function_index_test;

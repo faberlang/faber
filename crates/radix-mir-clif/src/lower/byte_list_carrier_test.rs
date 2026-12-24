@@ -2042,6 +2042,7 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         pointer,
         inline_call_depth: false,
         functions: Default::default(),
+        function_index: program.function_index(),
         pending: vec![],
         runtime: Default::default(),
         strings: Default::default(),
