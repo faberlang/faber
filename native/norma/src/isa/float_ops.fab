@@ -1,0 +1,714 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/float\_ops} models and verifies scalar IEEE-754 floating-point
+(\texttt{f32}, \texttt{f64}) operation constraints for virtual ISA lowering
+across register-machine native targets (\texttt{aarch64}, \texttt{x86\_64}) and
+stack-machine WebAssembly targets (\texttt{wasm32}). It reuses
+\texttt{norma:isa/ir} origins, \texttt{norma:isa/profile} target capability
+validation, and \texttt{norma:lir/types} rounding and trap vocabularies.
+
+\subsection*{Key Types, Policies, and Verification}
+\begin{itemize}
+  \item \textbf{Widths and operand classes:} \texttt{FloatTy} (\texttt{F32},
+        \texttt{F64}), \texttt{IntDestTy} (\texttt{S8}--\texttt{S64},
+        \texttt{U8}--\texttt{U64}), and \texttt{OperandClass}
+        (\texttt{FloatReg}, \texttt{IntReg}, \texttt{StackOperand}). Register
+        profiles require \texttt{FloatReg} for float operands and
+        \texttt{IntReg} for integer conversion operands and comparison results;
+        stack profiles (\texttt{wasm32}) require \texttt{StackOperand} for every
+        operand.
+  \item \textbf{Contraction policy:} \texttt{ContractionPolicy}
+        (\texttt{FusedRequired}, \texttt{UnfusedRequired},
+        \texttt{ContractForbidden}) governs FMA lowering.
+        \texttt{FusedRequired} emits \texttt{DirectFused} only when the target
+        advertises \texttt{profile.Feature.Fma} and the constraint policy allows
+        fusion; \texttt{UnfusedRequired} emits
+        \texttt{ExpandUnfused \{ rule = "expand-fma-to-mul-add" \}} even without
+        \texttt{Feature.Fma}; \texttt{ContractForbidden} fails closed against
+        fused contraction.
+  \item \textbf{IEEE-754 comparison rules:} \texttt{FloatCmpRule} records
+        signed-zero equality (\texttt{-0.0 == +0.0}), NaN mode
+        (\texttt{Quiet} vs.\ \texttt{Signaling}), and orderedness.
+        \texttt{default\_cmp\_rule} and \texttt{eval\_cmp\_f64} enforce that
+        \texttt{fne} returns true when either operand is NaN while
+        \texttt{feq}, \texttt{flt}, \texttt{fle}, \texttt{fgt}, and \texttt{fge}
+        return false, and \texttt{-0.0} compares equal to \texttt{+0.0}.
+  \item \textbf{Float-to-int rounding and trap bounds:}
+        \texttt{float\_to\_int\_range} matches the native selector bounds for
+        all signed and unsigned integer widths up to 64 bits (using exclusive
+        upper bounds $2^{63}$ and $2^{64}$ for \texttt{s64}/\texttt{u64}).
+        \texttt{FpToInt} and \texttt{Round} require an explicit
+        \texttt{types.RoundingMode}, and \texttt{FpToInt} requires
+        \texttt{types.TrapKind.ConversionFailed}.
+  \item \textbf{Fail-closed proof wrapper:}
+        \texttt{verify\_float\_constraint\_proof} returns a revision- and
+        target-bound \texttt{VerifiedFloatConstraint} with its lowering
+        \texttt{FloatDecision} or throws \texttt{list<FloatError>} preserving
+        formatted \texttt{ir.Origin} diagnostics.
+        \texttt{is\_float\_proof\_current} checks freshness against a target
+        profile and source \texttt{ir.Func}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar binary32/binary64 only:} \texttt{f16}, \texttt{bf16},
+        128-bit integer float conversions, and \texttt{v128} SIMD float lanes
+        are not yet modeled in \texttt{FloatTy} or \texttt{IntDestTy}.
+  \item \textbf{Signaling NaN traps:} \texttt{NanMode.Signaling} is checked and
+        validated in \texttt{FloatCmpRule}, but current native/Wasm selector
+        profiles use quiet comparisons by default (\texttt{default\_cmp\_rule}).
+  \item \textbf{Constraint-level verifier:} this module verifies individual
+        floating-point operation constraints and produces lowering decisions
+        rather than rewriting full \texttt{ir.Func} CFGs.
+\end{itemize}
+
++++ faber
+# Floating-point, rounding, IEEE-754 comparison, and FMA contraction constraints.
+#
+# Public import: import from "norma:isa/float_ops"
+# Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:lir/types"
+
+const f64 EXACT_INT_F64_LIMIT = 4503599627370496.0
+
+@ public
+enum FloatTy {
+    F32,
+    F64
+}
+
+@ public
+enum IntDestTy {
+    S8,
+    S16,
+    S32,
+    S64,
+    U8,
+    U16,
+    U32,
+    U64
+}
+
+@ public
+enum OperandClass {
+    FloatReg,
+    IntReg,
+    StackOperand
+}
+
+@ public
+enum ContractionPolicy {
+    FusedRequired,
+    UnfusedRequired,
+    ContractForbidden
+}
+
+@ public
+enum FloatBinOp {
+    FAdd,
+    FSub,
+    FMul,
+    FDiv
+}
+
+@ public
+enum FloatCmpOp {
+    FEq,
+    FNe,
+    FLt,
+    FLe,
+    FGt,
+    FGe
+}
+
+@ public
+enum NanMode {
+    Quiet,
+    Signaling
+}
+
+@ public
+class FloatCmpRule {
+    let bool signed_zero_equal
+    let NanMode nan_mode
+    let bool ordered
+}
+
+@ public
+class FloatIntRange {
+    let f64 min_val
+    let f64 max_val
+    let bool upper_exclusive
+}
+
+@ public
+union FloatOp {
+    Bin {
+        FloatBinOp op
+        FloatTy lhs_ty
+        FloatTy rhs_ty
+        FloatTy dst_ty
+        OperandClass lhs
+        OperandClass rhs
+        OperandClass dst
+    },
+    Fma {
+        FloatTy a_ty
+        FloatTy b_ty
+        FloatTy c_ty
+        FloatTy dst_ty
+        ContractionPolicy contraction
+        OperandClass a
+        OperandClass b
+        OperandClass c
+        OperandClass dst
+    },
+    Cmp {
+        FloatCmpOp op
+        FloatTy lhs_ty
+        FloatTy rhs_ty
+        FloatCmpRule rule
+        OperandClass lhs
+        OperandClass rhs
+        OperandClass dst
+    },
+    FpToInt {
+        bool is_signed
+        FloatTy src_ty
+        IntDestTy dst_ty
+        types.RoundingMode ∪ none rounding
+        types.TrapKind trap_kind
+        OperandClass src
+        OperandClass dst
+    },
+    IntToFp {
+        bool is_signed
+        IntDestTy src_ty
+        FloatTy dst_ty
+        OperandClass src
+        OperandClass dst
+    },
+    FpCast {
+        FloatTy src_ty
+        FloatTy dst_ty
+        OperandClass src
+        OperandClass dst
+    },
+    Round {
+        FloatTy src_ty
+        FloatTy dst_ty
+        types.RoundingMode ∪ none rounding
+        OperandClass src
+        OperandClass dst
+    }
+}
+
+@ public
+class FloatConstraint {
+    let signed id
+    let signed func_id
+    let signed func_revision
+    let FloatOp op
+    let ContractionPolicy contraction_policy
+    let ir.Origin origin
+}
+
+@ public
+union FloatDecision {
+    Direct,
+    DirectFused,
+    ExpandUnfused {
+        string rule
+    },
+    DirectWithRounding {
+        types.RoundingMode mode
+    }
+}
+
+@ public
+enum FloatErrorKind {
+    InvalidProfile,
+    InvalidOrigin,
+    InvalidId,
+    StaleRevision,
+    UnsupportedFeature,
+    UnsupportedContraction,
+    ContractionForbidden,
+    InvalidOperandClass,
+    WidthMismatch,
+    MissingRoundingMode,
+    InvalidCompareRule,
+    InvalidCast,
+    InvalidTrapKind
+}
+
+@ public
+class FloatError {
+    let FloatErrorKind kind
+    let signed func_id
+    let signed constraint_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class VerifiedFloatConstraint {
+    let FloatConstraint constraint
+    let string target_id
+    let signed verified_revision
+    let FloatDecision decision
+}
+
+@ public
+fn float_ty_bits(FloatTy ty) → signed {
+    match ty {
+        case FloatTy.F32 then return 32
+        case FloatTy.F64 then return 64
+    }
+}
+
+@ public
+fn float_ty_bytes(FloatTy ty) → signed {
+    match ty {
+        case FloatTy.F32 then return 4
+        case FloatTy.F64 then return 8
+    }
+}
+
+@ public
+fn float_ty_name(FloatTy ty) → string {
+    match ty {
+        case FloatTy.F32 then return "f32"
+        case FloatTy.F64 then return "f64"
+    }
+}
+
+@ public
+fn float_ty_feature(FloatTy ty) → profile.Feature {
+    match ty {
+        case FloatTy.F32 then return profile.Feature.Float32
+        case FloatTy.F64 then return profile.Feature.Float64
+    }
+}
+
+@ public
+fn int_dest_name(IntDestTy ty) → string {
+    match ty {
+        case IntDestTy.S8 then return "s8"
+        case IntDestTy.S16 then return "s16"
+        case IntDestTy.S32 then return "s32"
+        case IntDestTy.S64 then return "s64"
+        case IntDestTy.U8 then return "u8"
+        case IntDestTy.U16 then return "u16"
+        case IntDestTy.U32 then return "u32"
+        case IntDestTy.U64 then return "u64"
+    }
+}
+
+@ public
+fn int_dest_signed(IntDestTy ty) → bool {
+    return ty ∈ [IntDestTy.S8, IntDestTy.S16, IntDestTy.S32, IntDestTy.S64]
+}
+
+@ public
+fn int_dest_bits(IntDestTy ty) → signed {
+    match ty {
+        case IntDestTy.S8 then return 8
+        case IntDestTy.U8 then return 8
+        case IntDestTy.S16 then return 16
+        case IntDestTy.U16 then return 16
+        case IntDestTy.S32 then return 32
+        case IntDestTy.U32 then return 32
+        case IntDestTy.S64 then return 64
+        case IntDestTy.U64 then return 64
+    }
+}
+
+@ public
+fn operand_class_name(OperandClass cls) → string {
+    match cls {
+        case OperandClass.FloatReg then return "float-reg"
+        case OperandClass.IntReg then return "int-reg"
+        case OperandClass.StackOperand then return "stack-operand"
+    }
+}
+
+@ public
+fn contraction_policy_name(ContractionPolicy pol) → string {
+    match pol {
+        case ContractionPolicy.FusedRequired then return "fused-required"
+        case ContractionPolicy.UnfusedRequired then return "unfused-required"
+        case ContractionPolicy.ContractForbidden then return "contract-forbidden"
+    }
+}
+
+@ public
+fn float_bin_name(FloatBinOp op) → string {
+    match op {
+        case FloatBinOp.FAdd then return "fadd"
+        case FloatBinOp.FSub then return "fsub"
+        case FloatBinOp.FMul then return "fmul"
+        case FloatBinOp.FDiv then return "fdiv"
+    }
+}
+
+@ public
+fn float_cmp_name(FloatCmpOp op) → string {
+    match op {
+        case FloatCmpOp.FEq then return "feq"
+        case FloatCmpOp.FNe then return "fne"
+        case FloatCmpOp.FLt then return "flt"
+        case FloatCmpOp.FLe then return "fle"
+        case FloatCmpOp.FGt then return "fgt"
+        case FloatCmpOp.FGe then return "fge"
+    }
+}
+
+@ public
+fn nan_mode_name(NanMode mode) → string {
+    match mode {
+        case NanMode.Quiet then return "quiet"
+        case NanMode.Signaling then return "signaling"
+    }
+}
+
+@ public
+fn float_decision_name(FloatDecision d) → string {
+    match d {
+        case FloatDecision.Direct then return "direct"
+        case FloatDecision.DirectFused then return "direct-fused"
+        case FloatDecision.ExpandUnfused let ? then return "expand-unfused"
+        case FloatDecision.DirectWithRounding let ? then return "direct-with-rounding"
+    }
+}
+
+@ public
+fn float_error_kind_name(FloatErrorKind kind) → string {
+    match kind {
+        case FloatErrorKind.InvalidProfile then return "invalid-profile"
+        case FloatErrorKind.InvalidOrigin then return "invalid-origin"
+        case FloatErrorKind.InvalidId then return "invalid-id"
+        case FloatErrorKind.StaleRevision then return "stale-revision"
+        case FloatErrorKind.UnsupportedFeature then return "unsupported-feature"
+        case FloatErrorKind.UnsupportedContraction then return "unsupported-contraction"
+        case FloatErrorKind.ContractionForbidden then return "contraction-forbidden"
+        case FloatErrorKind.InvalidOperandClass then return "invalid-operand-class"
+        case FloatErrorKind.WidthMismatch then return "width-mismatch"
+        case FloatErrorKind.MissingRoundingMode then return "missing-rounding-mode"
+        case FloatErrorKind.InvalidCompareRule then return "invalid-compare-rule"
+        case FloatErrorKind.InvalidCast then return "invalid-cast"
+        case FloatErrorKind.InvalidTrapKind then return "invalid-trap-kind"
+    }
+}
+
+@ public
+fn format_float_error(FloatError err) → string {
+    return "float error [§{kind}] fn§{func} c§{cid} origin(§{orig}): §{msg}"(kind: float_error_kind_name(err.kind), func: err.func_id, cid: err.constraint_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+@ public
+fn default_cmp_rule(FloatCmpOp op) → FloatCmpRule {
+    return FloatCmpRule { signed_zero_equal ← true, nan_mode ← NanMode.Quiet, ordered ← op ≢ FloatCmpOp.FNe }
+}
+
+@ public
+fn eval_cmp_nan(FloatCmpOp op) → bool {
+    return op ≡ FloatCmpOp.FNe
+}
+
+@ public
+fn eval_cmp_f64(FloatCmpOp op, f64 lhs, f64 rhs) → bool {
+    if lhs.nan() or rhs.nan() {
+        return eval_cmp_nan(op)
+    }
+
+    match op {
+        case FloatCmpOp.FEq then return lhs ≡ rhs
+        case FloatCmpOp.FNe then return lhs ≢ rhs
+        case FloatCmpOp.FLt then return lhs ≺ rhs
+        case FloatCmpOp.FLe then return lhs ≼ rhs
+        case FloatCmpOp.FGt then return lhs ≻ rhs
+        case FloatCmpOp.FGe then return lhs ≽ rhs
+    }
+}
+
+@ public
+fn float_to_int_range(IntDestTy dst) → FloatIntRange {
+    match dst {
+        case IntDestTy.S8 then return FloatIntRange { min_val ← -128.0, max_val ← 127.0, upper_exclusive ← false }
+        case IntDestTy.S16 then return FloatIntRange { min_val ← -32768.0, max_val ← 32767.0, upper_exclusive ← false }
+        case IntDestTy.S32 then return FloatIntRange { min_val ← -2147483648.0, max_val ← 2147483647.0, upper_exclusive ← false }
+        case IntDestTy.S64 then return FloatIntRange { min_val ← -9223372036854775808.0, max_val ← 9223372036854775808.0, upper_exclusive ← true }
+        case IntDestTy.U8 then return FloatIntRange { min_val ← 0.0, max_val ← 255.0, upper_exclusive ← false }
+        case IntDestTy.U16 then return FloatIntRange { min_val ← 0.0, max_val ← 65535.0, upper_exclusive ← false }
+        case IntDestTy.U32 then return FloatIntRange { min_val ← 0.0, max_val ← 4294967295.0, upper_exclusive ← false }
+        case IntDestTy.U64 then return FloatIntRange { min_val ← 0.0, max_val ← 18446744073709551616.0, upper_exclusive ← true }
+    }
+}
+
+@ public
+fn round_float_f64(f64 value, types.RoundingMode mode) → f64 {
+    if value.nan() or value.infinite() or value.abs() ≽ EXACT_INT_F64_LIMIT {
+        return value
+    }
+
+    match mode {
+        case types.RoundingMode.HalfEven then return ⌊value⌉ ↦ f64
+        case types.RoundingMode.Floor then return ⌊value⌋ ↦ f64
+        case types.RoundingMode.Ceil then return ⌈value⌉ ↦ f64
+        case types.RoundingMode.Trunc then return value.truncate() ↦ f64
+    }
+}
+
+@ public
+fn float_to_int_traps(f64 value, IntDestTy dst, types.RoundingMode mode) → bool {
+    if value.nan() or value.infinite() {
+        return true
+    }
+
+    let f64 rounded ← round_float_f64(value, mode)
+    let FloatIntRange bounds ← float_to_int_range(dst)
+
+    if rounded ≺ bounds.min_val then return true
+
+    if bounds.upper_exclusive then return rounded ≽ bounds.max_val
+
+    return rounded ≻ bounds.max_val
+}
+
+fn emit(mut list<FloatError> errors, FloatConstraint c, FloatErrorKind kind, string message) → void {
+    errors.append(FloatError { kind ← kind, func_id ← c.func_id, constraint_id ← c.id, origin ← c.origin, message ← message })
+}
+
+fn has_valid_origin(ir.Origin o) → bool {
+    return o.lir_func ≽ 0 and o.lir_block ≽ 0 and o.derived_step ≽ 0
+}
+
+fn check_header(FloatConstraint c, profile.TargetProfile p, mut list<FloatError> errors) → void {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    for from perrs let pe {
+        emit(mut errors, c, FloatErrorKind.InvalidProfile, profile.format_profile_error(pe))
+    }
+
+    if c.id ≺ 0 {
+        emit(mut errors, c, FloatErrorKind.InvalidId, "negative float constraint id §"(c.id))
+    }
+
+    if c.func_id ≺ 0 {
+        emit(mut errors, c, FloatErrorKind.InvalidId, "negative function id §"(c.func_id))
+    }
+
+    if c.func_revision ≺ 0 {
+        emit(mut errors, c, FloatErrorKind.StaleRevision, "negative function revision §"(c.func_revision))
+    }
+
+    if ¬ has_valid_origin(c.origin) {
+        emit(mut errors, c, FloatErrorKind.InvalidOrigin, "float constraint is missing a valid source origin")
+    }
+}
+
+fn check_feature(FloatConstraint c, profile.TargetProfile p, profile.Feature feat, string context, mut list<FloatError> errors) → void {
+    if ¬ profile.supports(p, feat) {
+        emit(mut errors, c, FloatErrorKind.UnsupportedFeature, "target `§{target}` lacks §{feat} required for §{ctx}"(target: p.id, feat: profile.feature_name(feat), ctx: context))
+    }
+}
+
+fn check_float_ty(FloatConstraint c, profile.TargetProfile p, FloatTy ty, string context, mut list<FloatError> errors) → void {
+    check_feature(c, p, float_ty_feature(ty), context, mut errors)
+}
+
+fn check_operand_class(FloatConstraint c, profile.TargetProfile p, OperandClass actual, OperandClass reg_expected, string slot, mut list<FloatError> errors) → void {
+    let OperandClass expected ← when profile.is_stack(p) then OperandClass.StackOperand else reg_expected
+
+    if actual ≢ expected {
+        emit(mut errors, c, FloatErrorKind.InvalidOperandClass, "§{slot} operand class §{got} invalid for target `§{target}` (expected §{want})"(slot: slot, got: operand_class_name(actual), target: p.id, want: operand_class_name(expected)))
+    }
+}
+
+fn check_width_match(FloatConstraint c, FloatTy expected, FloatTy actual, string slot, mut list<FloatError> errors) → void {
+    if expected ≢ actual {
+        emit(mut errors, c, FloatErrorKind.WidthMismatch, "§{slot} width §{got} does not match expected §{want}"(slot: slot, got: float_ty_name(actual), want: float_ty_name(expected)))
+    }
+}
+
+fn check_bin(FloatConstraint c, profile.TargetProfile p, FloatBinOp op, FloatTy lhs_ty, FloatTy rhs_ty, FloatTy dst_ty, OperandClass lhs, OperandClass rhs, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    let string label ← float_bin_name(op)
+    check_float_ty(c, p, lhs_ty, label, mut errors)
+    check_float_ty(c, p, rhs_ty, label, mut errors)
+    check_float_ty(c, p, dst_ty, label, mut errors)
+    check_width_match(c, lhs_ty, rhs_ty, "rhs", mut errors)
+    check_width_match(c, lhs_ty, dst_ty, "dst", mut errors)
+    check_operand_class(c, p, lhs, OperandClass.FloatReg, "lhs", mut errors)
+    check_operand_class(c, p, rhs, OperandClass.FloatReg, "rhs", mut errors)
+    check_operand_class(c, p, dst, OperandClass.FloatReg, "dst", mut errors)
+    return variant FloatDecision.Direct
+}
+
+fn resolve_fma_decision(FloatConstraint c, profile.TargetProfile p, ContractionPolicy op_pol, mut list<FloatError> errors) → FloatDecision {
+    if op_pol ≡ ContractionPolicy.UnfusedRequired then return variant FloatDecision.ExpandUnfused { rule ← "expand-fma-to-mul-add" }
+
+    if op_pol ≡ ContractionPolicy.ContractForbidden or c.contraction_policy ≢ ContractionPolicy.FusedRequired {
+        emit(mut errors, c, FloatErrorKind.ContractionForbidden, "FMA contraction forbidden by policy (op=§{op}, constraint=§{con})"(op: contraction_policy_name(op_pol), con: contraction_policy_name(c.contraction_policy)))
+        return variant FloatDecision.DirectFused
+    }
+
+    if ¬ profile.supports(p, profile.Feature.Fma) {
+        emit(mut errors, c, FloatErrorKind.UnsupportedContraction, "target `§` does not support fused multiply-add (missing feature fma)"(p.id))
+    }
+
+    return variant FloatDecision.DirectFused
+}
+
+fn check_fma(FloatConstraint c, profile.TargetProfile p, FloatTy a_ty, FloatTy b_ty, FloatTy c_ty, FloatTy dst_ty, ContractionPolicy op_pol, OperandClass a, OperandClass b, OperandClass cc, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    check_float_ty(c, p, a_ty, "fma", mut errors)
+    check_float_ty(c, p, b_ty, "fma", mut errors)
+    check_float_ty(c, p, c_ty, "fma", mut errors)
+    check_float_ty(c, p, dst_ty, "fma", mut errors)
+    check_width_match(c, a_ty, b_ty, "b", mut errors)
+    check_width_match(c, a_ty, c_ty, "c", mut errors)
+    check_width_match(c, a_ty, dst_ty, "dst", mut errors)
+    check_operand_class(c, p, a, OperandClass.FloatReg, "a", mut errors)
+    check_operand_class(c, p, b, OperandClass.FloatReg, "b", mut errors)
+    check_operand_class(c, p, cc, OperandClass.FloatReg, "c", mut errors)
+    check_operand_class(c, p, dst, OperandClass.FloatReg, "dst", mut errors)
+    return resolve_fma_decision(c, p, op_pol, mut errors)
+}
+
+fn check_cmp(FloatConstraint c, profile.TargetProfile p, FloatCmpOp op, FloatTy lhs_ty, FloatTy rhs_ty, FloatCmpRule rule, OperandClass lhs, OperandClass rhs, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    let string label ← float_cmp_name(op)
+    check_float_ty(c, p, lhs_ty, label, mut errors)
+    check_float_ty(c, p, rhs_ty, label, mut errors)
+    check_width_match(c, lhs_ty, rhs_ty, "rhs", mut errors)
+    check_operand_class(c, p, lhs, OperandClass.FloatReg, "lhs", mut errors)
+    check_operand_class(c, p, rhs, OperandClass.FloatReg, "rhs", mut errors)
+    check_operand_class(c, p, dst, OperandClass.IntReg, "dst", mut errors)
+
+    if ¬ rule.signed_zero_equal {
+        emit(mut errors, c, FloatErrorKind.InvalidCompareRule, "IEEE-754 § requires signed zero equality (-0.0 == +0.0)"(label))
+    }
+
+    let bool want_ordered ← op ≢ FloatCmpOp.FNe
+
+    if rule.ordered ≢ want_ordered {
+        emit(mut errors, c, FloatErrorKind.InvalidCompareRule, "§{op} has invalid NaN orderedness flag §{flag}"(op: label, flag: rule.ordered))
+    }
+
+    if rule.nan_mode ≡ NanMode.Signaling {
+        emit(mut errors, c, FloatErrorKind.InvalidCompareRule, "§ signaling NaN comparisons are not supported by quiet selector rules"(label))
+    }
+
+    return variant FloatDecision.Direct
+}
+
+fn check_fptoint(FloatConstraint c, profile.TargetProfile p, bool is_signed, FloatTy src_ty, IntDestTy dst_ty, types.RoundingMode ∪ none rounding, types.TrapKind trap_kind, OperandClass src, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    let string label ← when is_signed then "fptosi" else "fptoui"
+    check_float_ty(c, p, src_ty, label, mut errors)
+
+    if int_dest_bits(dst_ty) ≡ 64 {
+        check_feature(c, p, profile.Feature.Int64, label, mut errors)
+    }
+
+    check_operand_class(c, p, src, OperandClass.FloatReg, "src", mut errors)
+    check_operand_class(c, p, dst, OperandClass.IntReg, "dst", mut errors)
+
+    if int_dest_signed(dst_ty) ≢ is_signed {
+        emit(mut errors, c, FloatErrorKind.InvalidCast, "§{op} destination §{dst} has mismatched signedness"(op: label, dst: int_dest_name(dst_ty)))
+    }
+
+    if trap_kind ≢ types.TrapKind.ConversionFailed {
+        emit(mut errors, c, FloatErrorKind.InvalidTrapKind, "§{op} must trap with conversion-failed, got §{got}"(op: label, got: types.trap_name(trap_kind)))
+    }
+
+    if rounding ⊨ none {
+        emit(mut errors, c, FloatErrorKind.MissingRoundingMode, "§ requires an explicit rounding mode"(label))
+        return variant FloatDecision.Direct
+    }
+
+    return variant FloatDecision.DirectWithRounding { mode ← rounding }
+}
+
+fn check_inttofp(FloatConstraint c, profile.TargetProfile p, bool is_signed, IntDestTy src_ty, FloatTy dst_ty, OperandClass src, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    let string label ← when is_signed then "sitofp" else "uitofp"
+    check_float_ty(c, p, dst_ty, label, mut errors)
+
+    if int_dest_bits(src_ty) ≡ 64 {
+        check_feature(c, p, profile.Feature.Int64, label, mut errors)
+    }
+
+    check_operand_class(c, p, src, OperandClass.IntReg, "src", mut errors)
+    check_operand_class(c, p, dst, OperandClass.FloatReg, "dst", mut errors)
+
+    if int_dest_signed(src_ty) ≢ is_signed {
+        emit(mut errors, c, FloatErrorKind.InvalidCast, "§{op} source §{src} has mismatched signedness"(op: label, src: int_dest_name(src_ty)))
+    }
+
+    return variant FloatDecision.Direct
+}
+
+fn check_fpcast(FloatConstraint c, profile.TargetProfile p, FloatTy src_ty, FloatTy dst_ty, OperandClass src, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    check_float_ty(c, p, src_ty, "fpcast", mut errors)
+    check_float_ty(c, p, dst_ty, "fpcast", mut errors)
+    check_operand_class(c, p, src, OperandClass.FloatReg, "src", mut errors)
+    check_operand_class(c, p, dst, OperandClass.FloatReg, "dst", mut errors)
+
+    if src_ty ≡ dst_ty {
+        emit(mut errors, c, FloatErrorKind.InvalidCast, "float cast requires distinct widths, got §{src} → §{dst}"(src: float_ty_name(src_ty), dst: float_ty_name(dst_ty)))
+    }
+
+    return variant FloatDecision.Direct
+}
+
+fn check_round(FloatConstraint c, profile.TargetProfile p, FloatTy src_ty, FloatTy dst_ty, types.RoundingMode ∪ none rounding, OperandClass src, OperandClass dst, mut list<FloatError> errors) → FloatDecision {
+    check_float_ty(c, p, src_ty, "round", mut errors)
+    check_float_ty(c, p, dst_ty, "round", mut errors)
+    check_width_match(c, src_ty, dst_ty, "dst", mut errors)
+    check_operand_class(c, p, src, OperandClass.FloatReg, "src", mut errors)
+    check_operand_class(c, p, dst, OperandClass.FloatReg, "dst", mut errors)
+
+    if rounding ⊨ none {
+        emit(mut errors, c, FloatErrorKind.MissingRoundingMode, "round requires an explicit rounding mode")
+        return variant FloatDecision.Direct
+    }
+
+    return variant FloatDecision.DirectWithRounding { mode ← rounding }
+}
+
+fn evaluate_constraint(FloatConstraint c, profile.TargetProfile p, mut list<FloatError> errors) → FloatDecision {
+    check_header(c, p, mut errors)
+
+    match c.op {
+        case FloatOp.Bin let op, lhs_ty, rhs_ty, dst_ty, lhs, rhs, dst then return check_bin(c, p, op, lhs_ty, rhs_ty, dst_ty, lhs, rhs, dst, mut errors)
+        case FloatOp.Fma let a_ty, b_ty, c_ty, dst_ty, contraction, a, b, cc, dst then return check_fma(c, p, a_ty, b_ty, c_ty, dst_ty, contraction, a, b, cc, dst, mut errors)
+        case FloatOp.Cmp let op, lhs_ty, rhs_ty, rule, lhs, rhs, dst then return check_cmp(c, p, op, lhs_ty, rhs_ty, rule, lhs, rhs, dst, mut errors)
+        case FloatOp.FpToInt let is_signed, src_ty, dst_ty, rounding, trap_kind, src, dst then return check_fptoint(c, p, is_signed, src_ty, dst_ty, rounding, trap_kind, src, dst, mut errors)
+        case FloatOp.IntToFp let is_signed, src_ty, dst_ty, src, dst then return check_inttofp(c, p, is_signed, src_ty, dst_ty, src, dst, mut errors)
+        case FloatOp.FpCast let src_ty, dst_ty, src, dst then return check_fpcast(c, p, src_ty, dst_ty, src, dst, mut errors)
+        case FloatOp.Round let src_ty, dst_ty, rounding, src, dst then return check_round(c, p, src_ty, dst_ty, rounding, src, dst, mut errors)
+    }
+}
+
+@ public
+fn verify_float_constraint(FloatConstraint c, profile.TargetProfile p) → list<FloatError> {
+    mut list<FloatError> errors ← empty
+    let _ ? ← evaluate_constraint(c, p, mut errors)
+    return errors
+}
+
+@ public
+fn verify_float_constraint_proof(FloatConstraint c, profile.TargetProfile p) → VerifiedFloatConstraint ⇥ list<FloatError> {
+    mut list<FloatError> errors ← empty
+    let FloatDecision decision ← evaluate_constraint(c, p, mut errors)
+    require errors.is_empty() throw errors
+    return VerifiedFloatConstraint { constraint ← c, target_id ← p.id, verified_revision ← c.func_revision, decision ← decision }
+}
+
+@ public
+fn is_float_proof_current(VerifiedFloatConstraint proof, profile.TargetProfile p, ir.Func func) → bool {
+    return proof.target_id ≡ p.id and proof.constraint.func_id ≡ func.id and proof.verified_revision ≡ func.revision
+}
