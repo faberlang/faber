@@ -3972,6 +3972,6 @@ describe "envelope validator boundaries" {
         assert result(fixture) ≡ "ok"
         assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) global-invocation-x))")) ≡ "ok"
         assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) invalid))")) ≡ "invalid gpu builtin"
-        assert result(fixture.replace("(primitive decimal)\n    )\n  )", "(primitive decimal)\n    )\n    (authored-wide-int #nil)\n    (authored-over-128-int #nil)\n  )")) ≡ "invalid type-table provenance order"
+        assert result(fixture.replace("(primitive decimal)\n    )\n  )", "(primitive decimal)\n    )\n    (authored-wide-int " + "#nil)\n    (authored-over-128-int " + "#nil)\n  )")) ≡ "invalid type-table provenance order"
     }
 }
