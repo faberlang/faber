@@ -4224,6 +4224,28 @@ pub(super) fn generate_assign_expr_with_emitter(
         return Ok(());
     }
 
+    // Evaluate a list selector before borrowing its receiver mutably.  In
+    // particular, a selector may itself read from the receiver's RefCell.
+    if let HirExpressionKind::Index(object, index) = &target.kind
+        && matches!(
+            peeled_index_object_type(emitter, object),
+            Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
+        )
+        && !matches!(index.kind, HirExpressionKind::Literal(_))
+    {
+        let temp = emitter.codegen.temp_name('i', index.id.0);
+        emitter.writer.write(&format!("{{ let {temp} = "));
+        if !super::access::try_write_wide_list_index(emitter, index)? {
+            emitter.expr_unwrapped(index)?;
+        }
+        emitter.writer.write("; ");
+        write_assignment_place_with_temps(emitter, target, &[(index.id, temp)])?;
+        emitter.writer.write(" = ");
+        write_assignment_value(emitter, target_ty, value)?;
+        emitter.writer.write("; }");
+        return Ok(());
+    }
+
     // Place emit: field/index assignment must not clone the LHS (clone() is not
     // a place — E0070). Field *loads* still clone via generate_field_expr.
     write_assignment_place(emitter, target)?;
@@ -4755,7 +4777,7 @@ fn write_pre_eval_index(
         emitter.writer.write(temp);
         Ok(())
     } else {
-        emitter.generate_narrowed_use(index)
+        emitter.expr_unwrapped(index)
     }
 }
 
