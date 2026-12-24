@@ -55,6 +55,12 @@ class BlockBody {
     mut list<string> lines
 }
 
+@ public
+class EmittedFunction {
+    let string text
+    let signed next_meta
+}
+
 class LowerCtx {
     mut map<signed, string> val_repr = empty
     mut map<signed, types.Ty> val_ty = empty
@@ -378,17 +384,17 @@ fn emit_const_repr(ir.Constant c) → string ⇥ CfgError {
     }
 }
 
-fn emit_mem_ptr(LowerCtx ctx, mut list<string> lines, signed inst_idx, signed addr_val, signed offset) → string ⇥ CfgError {
+fn emit_mem_ptr(LowerCtx ctx, mut list<string> lines, signed bb_id, signed inst_idx, signed addr_val, signed offset) → string ⇥ CfgError {
     let string base ← lookup_repr(ctx, addr_val)
 
     if offset ≡ 0 then return base
 
-    let string ptr_name ← "%__gep_§"(inst_idx)
+    let string ptr_name ← "%__gep_bb§_§"(bb_id, inst_idx)
     lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, base, offset))
     return ptr_name
 }
 
-fn emit_inst(mut LowerCtx ctx, mut list<string> lines, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+fn emit_inst(mut LowerCtx ctx, mut list<string> lines, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
     match inst.op {
         case Const let value {
             let ir.ValBinding res ← inst.results[0]
@@ -414,7 +420,7 @@ fn emit_inst(mut LowerCtx ctx, mut list<string> lines, ir.Inst inst, signed inst
         }
         case ir.Op.Load let addr, offset, ty, flags {
             let ir.ValBinding res ← inst.results[0]
-            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, inst_idx, addr, offset)
+            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
             let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
             let string vol ← when flags.volatile then "volatile " else ""
             let string name ← "%v§"(res.val)
@@ -422,7 +428,7 @@ fn emit_inst(mut LowerCtx ctx, mut list<string> lines, ir.Inst inst, signed inst
             bind_val(mut ctx, res.val, name, ty)
         }
         case ir.Op.Store let addr, offset, val, flags {
-            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, inst_idx, addr, offset)
+            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
             let string val_repr ← lookup_repr(ctx, val)
             let types.Ty vty ← lookup_ty(ctx, val)
             let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
@@ -516,7 +522,7 @@ fn lower_block_body(mut LowerCtx ctx, program.Function func, ir.Block bb, string
     note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
 
     for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, mut lines, bb.insts[idx], idx)
+        emit_inst(mut ctx, mut lines, bb.id, bb.insts[idx], idx)
     }
 
     if split_exit ≢ null {
@@ -623,8 +629,14 @@ fn function_needs_trap(program.Function func) → bool {
 
 @ public
 fn emit_function(program.Function func) → string ⇥ CfgError {
+    let EmittedFunction emitted ← emit_function_from(func, 0)
+    return emitted.text
+}
+
+@ public
+fn emit_function_from(program.Function func, signed meta_start) → EmittedFunction ⇥ CfgError {
     let map<signed, string> none_splits ← empty
-    return emit_function_with_splits(func, none_splits)
+    return emit_function_with_splits_from(func, none_splits, meta_start)
 }
 
 fn lower_all_bodies(mut LowerCtx ctx, program.Function func, map<signed, string> splits, bool looping_entry) → list<BlockBody> ⇥ CfgError {
@@ -690,14 +702,20 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
 
 @ public
 fn emit_function_with_splits(program.Function func, map<signed, string> splits) → string ⇥ CfgError {
+    let EmittedFunction emitted ← emit_function_with_splits_from(func, splits, 0)
+    return emitted.text
+}
+
+fn emit_function_with_splits_from(program.Function func, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
     if func.blocks.length() ≡ 0 then throw make_error("validation", "llvm_validation_failed", "empty-function", "function has no blocks", protocol.EXIT_DATA_ERROR)
 
     mut LowerCtx ctx ← LowerCtx {}
+    ctx.next_meta ← meta_start
     plan_duplicate_edges(mut ctx, func)
     let bool looping_entry ← entry_has_predecessor(func)
     let list<BlockBody> bodies ← lower_all_bodies(mut ctx, func, splits, looping_entry)
     let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, looping_entry)
-    return assemble_function(ctx, func, bodies, incoming, looping_entry)
+    return EmittedFunction { text ← assemble_function(ctx, func, bodies, incoming, looping_entry), next_meta ← ctx.next_meta }
 }
 
 +++ faber test
@@ -778,6 +796,10 @@ fn cold_branch_lir() → string {
 
 fn dup_switch_case_lir() → string {
     return «(lir (schema 1) (name "ds") (functions (fn fn0 "ds" (sig (cc fast) (params i32) (rets)) (block bb0 (params (v0 i32)) (switch v0 (cases (1 (bb1)) (1 (bb2))) (bb1))) (block bb1 (ret)) (block bb2 (ret)))))»
+}
+
+fn offset_load_two_blocks_lir() → string {
+    return «(lir (schema 1) (name "ol") (functions (fn fn0 "ol" (sig (cc fast) (params ptr i8) (rets i32)) (block bb0 (params (v0 ptr) (v1 i8)) (br v1 (bb1) (bb2))) (block bb1 (inst (res (v2 i32)) (load i32 v0 +4 natural)) (ret v2)) (block bb2 (inst (res (v3 i32)) (load i32 v0 +8 natural)) (ret v3)))))»
 }
 
 describe "multi-block CFG and phi lowering" {
@@ -873,6 +895,13 @@ describe "terminators, traps, and refusals" {
         let string ll ← emit_fn(cold_branch_lir())
         assert ll.contains("!prof !0")
         assert ll.contains("!0 = !{!\"branch_weights\", i32 2000, i32 1}")
+    }
+
+    test "names offset GEPs uniquely across blocks" {
+        let string ll ← emit_fn(offset_load_two_blocks_lir())
+        assert ll.contains("%__gep_bb1_0 = getelementptr i8, ptr %arg0, i32 4")
+        assert ll.contains("%__gep_bb2_0 = getelementptr i8, ptr %arg0, i32 8")
+        assert ¬ ll.contains("%__gep_0")
     }
 
     test "refuses duplicate SwitchCase.value with llvm_duplicate_switch_case" {

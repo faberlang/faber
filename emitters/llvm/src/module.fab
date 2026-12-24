@@ -205,14 +205,14 @@ fn format_param_list(list<types.Ty> params, list<string> names) → string {
     return out.join(", ")
 }
 
-fn emit_function(program.Function func) → string ⇥ EmitError {
+fn emit_function(program.Function func, signed meta_start) → cfg.EmittedFunction ⇥ EmitError {
     if func.section ≢ null {
         let string sec ← func.section
         throw make_error("capability", "llvm_unsupported_section", sec, "section placement `§` is not yet implemented in Phase 0 scaffold"(sec), protocol.EXIT_UNSUPPORTED)
     }
 
     do {
-        return cfg.emit_function(func)
+        return cfg.emit_function_from(func, meta_start)
     }
     catch err {
         throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
@@ -302,8 +302,12 @@ fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ Emit
         sections.append(declare_lines.join("\n"))
     }
 
+    mut signed next_meta ← 0
+
     for from prog.functions let func {
-        sections.append(emit_function(func))
+        let cfg.EmittedFunction emitted ← emit_function(func, next_meta)
+        sections.append(emitted.text)
+        next_meta ← emitted.next_meta
     }
 
     for from prog.entries let entry {
@@ -383,6 +387,16 @@ describe "minimal LLVM 18+ module emission" {
         assert ¬ ll.contains("target triple")
         assert ¬ ll.contains("target datalayout")
         assert ll.contains("define ")
+    }
+
+    test "allocates unique !prof metadata ids across functions" {
+        let string two_fn ← «(lir (schema 1) (name "two") (functions (fn fn0 "a" (sig (cc fast) (params i8) (rets)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret)) (block bb2 (hint cold) (ret))) (fn fn1 "b" (sig (cc fast) (params i8) (rets)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret)) (block bb2 (hint cold) (ret)))))»
+        let string ll ← mod.emit_document(two_fn, "") ⊥ ""
+        assert ll.contains("!prof !0")
+        assert ll.contains("!prof !1")
+        assert ll.contains("!0 = !{!\"branch_weights\", i32 2000, i32 1}")
+        assert ll.contains("!1 = !{!\"branch_weights\", i32 2000, i32 1}")
+        assert ¬ ll.contains("!1 = !{!\"branch_weights\", i32 2000, i32 1}\n!1")
     }
 }
 
