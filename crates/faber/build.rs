@@ -349,6 +349,8 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
         panic!("repository root {}: {err}", repo_root.display());
     });
+    let core_root = repo_root.join("runtime/rt-v1-core");
+    println!("cargo:rerun-if-changed={}", core_root.display());
     let clif_root = repo_root.join("runtime/clif");
     println!("cargo:rerun-if-changed={}", clif_root.display());
     let manifest = clif_root.join("Cargo.toml");
@@ -379,6 +381,9 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let mut clif_files = Vec::new();
     if clif_root.is_dir() {
         collect_runtime_files(&clif_root, &mut clif_files);
+    }
+    if core_root.is_dir() {
+        collect_runtime_files(&core_root, &mut clif_files);
     }
     clif_files.sort();
     for file in &clif_files {

@@ -21,6 +21,7 @@ test-counters = []
 workspace = true
 
 [dependencies]
+faber-rt-v1-core = { path = "../rt-v1-core" }
 allocator-api2 = "0.2.21"
 # One archive, no feature split: the conversation core links the same native
 # leaves `faber run` and generated Rust use (sync-first; the archive-size
