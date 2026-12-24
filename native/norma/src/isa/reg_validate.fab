@@ -180,11 +180,7 @@ fn same_phys_reg(reg_plan.PhysReg a, reg_plan.PhysReg b) → bool {
 }
 
 fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
-    for from regs let r {
-        if same_phys_reg(r, target) then return true
-    }
-
-    return false
+    return regs.any(fn (reg_plan.PhysReg r) capture ∴ same_phys_reg(r, target))
 }
 
 fn phys_reg_id_valid(reg_plan.TargetRegBank bank, reg_plan.PhysReg reg) → bool {
@@ -421,9 +417,7 @@ fn compute_true_liveness(ir.Func f) → TrueLiveness {
 }
 
 fn range_covers(reg_plan.LiveRange declared, reg_plan.LiveRange truth, signed program_points) → bool {
-    if declared.start_pos ≺ 0 or declared.start_pos ≻ declared.end_pos {
-        return false
-    }
+    if declared.start_pos ∉ 0 … declared.end_pos then return false
 
     if declared.end_pos ≽ program_points then return false
 
@@ -536,7 +530,7 @@ fn check_plan_live_ranges(ir.Func f, reg_plan.RegPlan plan, TrueLiveness truth, 
         emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, f.id, f.entry_block, -1, entry_orig, "plan program_points §{got} is smaller than true count §{want}"(got: plan.program_points, want: truth.program_points))
     }
 
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
 
     for from plan.live_ranges let lr {
         let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(lr.val)
@@ -551,7 +545,7 @@ fn check_plan_live_ranges(ir.Func f, reg_plan.RegPlan plan, TrueLiveness truth, 
             continue
         }
 
-        seen[lr.val] ← true
+        seen.add(lr.val)
         check_declared_range(f.id, lr, tlr, truth.program_points, "plan.live_ranges", mut errors)
     }
 
@@ -633,7 +627,7 @@ fn check_one_constraint(signed func_id, reg_plan.TargetRegBank bank, TrueLivenes
         return
     }
 
-    if c.pos ≺ 0 or c.pos ≽ truth.program_points or c.pos ≺ tlr.start_pos or c.pos ≻ tlr.end_pos {
+    if c.pos ∉ 0 … truth.program_points - 1 or c.pos ∉ tlr.start_pos … tlr.end_pos {
         emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint pos §{pos} out of true live range [§{lo}‥§{hi}] for v§{val}"(pos: c.pos, lo: tlr.start_pos, hi: tlr.end_pos, val: c.val))
     }
 
@@ -730,14 +724,14 @@ fn check_interference(signed func_id, reg_plan.RegPlan plan, TrueLiveness truth,
 
 fn index_spill_requests(signed func_id, reg_plan.RegPlan plan, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, mut list<RegVerifyError> errors) → map<signed, reg_plan.SpillRequest> {
     mut map<signed, reg_plan.SpillRequest> req_by_val ← empty
-    mut map<signed, bool> seen_slots ← empty
+    mut set<signed> seen_slots ← empty
 
     for from plan.spill_requests let req {
         if req.slot_index ≺ 0 or seen_slots.has(req.slot_index) {
             emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, -1, -1, req.origin, "invalid or duplicate spill slot index §{slot} for v§{val}"(slot: req.slot_index, val: req.val))
         }
         else {
-            seen_slots[req.slot_index] ← true
+            seen_slots.add(req.slot_index)
         }
 
         if req_by_val.has(req.val) {
