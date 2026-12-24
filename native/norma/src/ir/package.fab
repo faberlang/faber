@@ -67,13 +67,7 @@ class TestFocus {
 @ public
 fn modules(Package package) → list<ModuleHandle> ⇥ PackageError {
     let list<value> records ← array(package.metadata, "modules")
-    mut list<ModuleHandle> result ← []
-
-    for from records let record {
-        result.append(ModuleHandle { record = record })
-    }
-
-    return result
+    return records.map(fn (value record) capture → ModuleHandle ∴ ModuleHandle { record = record })
 }
 
 @ public
@@ -127,21 +121,17 @@ fn module_document(ModuleHandle module) → DocumentHandle ⇥ PackageError {
 
 @ public
 fn is_sha256_hex(string digest) → bool {
-    if digest.length() ≢ 64 then return false
+    # Norma sources carry no inline regex literals (regex-literal-census
+    # sweep), so the static pattern is built through the text conversion;
+    # a constant pattern cannot fail, and the catch path is unreachable.
+    do {
+        let regex sha256 ↤ "^[0-9a-f]{64}$"
 
-    let list<b8> bs ↤ digest
-
-    if bs.length() ≢ 64 then return false
-
-    for from bs let b {
-        let signed v ← (b ↦ u8) ↦ signed
-        let bool is_digit ← v ≽ 48 and v ≼ 57
-        let bool is_lower_hex ← v ≽ 97 and v ≼ 102
-
-        if ¬ is_digit and ¬ is_lower_hex then return false
+        return sha256.matches(digest)
     }
-
-    return true
+    catch err {
+        return false
+    }
 }
 
 @ public
@@ -315,27 +305,23 @@ fn nonnegative(value item, string key) → signed ⇥ PackageError {
 }
 
 fn decimal_id(string key) → bool {
-    let list<b8> bytes ↤ key
+    if key ≡ "" then return false
 
-    if bytes.length() ≡ 0 then return false
+    if key.length() ≻ 1 and key.starts_with("0") then return false
 
-    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ signed ≡ 48 then return false
+    if key.length() ≻ 10 then return false
 
-    if bytes.length() ≻ 10 then return false
+    # The decimal parse accepts a leading sign; the wire grammar does not.
+    if key.starts_with("+") or key.starts_with("-") then return false
 
-    mut signed number ← 0
+    do {
+        let signed number ↤ key
 
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 48 or b ≻ 57 then return false
-
-        number ← number * 10 + b - 48
-
-        if number ≻ 4294967295 then return false
+        return number ∈ 0 … 4294967295
     }
-
-    return true
+    catch err {
+        return false
+    }
 }
 
 fn validate_edges(value record, string name, map<string, bool> documents) → void ⇥ PackageError {
@@ -345,10 +331,9 @@ fn validate_edges(value record, string name, map<string, bool> documents) → vo
 
     let map<string, value> edges ← object(field(record, name))
 
-    for from edges.keys() let key {
+    for from edges at [key] let target {
         if ¬ decimal_id(key) then throw variant Invalid { reason = "invalid MIR owner ID" }
 
-        let value target ← edges[key]
         let string path ← text(target, "document")
 
         if ¬ documents.has(path) then throw variant MissingTarget { kind = "MIR document" }
@@ -600,11 +585,7 @@ fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ Pac
 fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
-    for from path ↦ list<b8> let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≡ 0 or b ≡ 92 or b ≡ 58 then return false
-    }
+    if path.contains("\u{0}") or path.contains("\\") or path.contains(":") then return false
 
     for from path.split("/") let part {
         if part ≡ "" or part ≡ "." or part ≡ ".." then return false

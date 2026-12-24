@@ -465,9 +465,10 @@ fn parse_sym_const(string name) → SymConst ∪ none {
 
 @ public
 fn sym_const_f64(SymConst sym) → f64 {
+    # π and 2 * π round to the same f64 values as the decimal spellings.
     match sym {
-        case Pi then return 3.141592653589793
-        case Tau then return 6.283185307179586
+        case Pi then return π
+        case Tau then return 2 * π
         case E then return 2.718281828459045
         case PosInf then return ∞
         case NegInf then return -∞
