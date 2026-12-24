@@ -2861,3 +2861,57 @@ fn one_partial_workgroup_float_folds_are_serial_and_broadcast() {
         );
     }
 }
+
+#[test]
+fn failed_later_stage_rolls_back_module() {
+    use crate::kir::MetalModule;
+    let target = metal();
+    let mut module = MetalModule::default();
+    let good = || {
+        let mut k = KernelBuilder::new("dup.name");
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        k.store(out.at(lit_u32(0)), lit_f32(1.0));
+        k.finish()
+    };
+    MetalPrinter
+        .print_into(&mut module, &program_of(good()), &target)
+        .unwrap();
+    let before_entries: Vec<_> = module.entries().map(str::to_owned).collect();
+    let before_text = module.text();
+    let before_count = module.kernel_count();
+    let mut bad = KernelBuilder::new("bad");
+    let input = bad.buffer("in", ScalarType::F32, Access::Read);
+    let out = bad.buffer("out", ScalarType::F32, Access::Write);
+    let value = bad.fold(
+        FoldOp::Max,
+        ScalarType::F32,
+        FoldScope::Subgroup,
+        FoldOrder::Target,
+        Size::lit(32),
+        |i| input.load(i),
+    );
+    bad.store(out.at(lit_u32(0)), value);
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Default);
+    p.stage(good(), Launch::linear(Size::lit(1), Size::lit(1)));
+    p.stage(bad.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+    let error = MetalPrinter
+        .print_into(&mut module, &p.build(), &target)
+        .unwrap_err();
+    assert!(
+        matches!(error, PrintError::NotImplemented { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        module.entries().collect::<Vec<_>>(),
+        before_entries
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(module.kernel_count(), before_count);
+    assert_eq!(module.text(), before_text);
+    let printed = MetalPrinter
+        .print_into(&mut module, &program_of(good()), &target)
+        .unwrap();
+    assert_eq!(printed.stages[0].entry, "kir_dup_name_2");
+}
