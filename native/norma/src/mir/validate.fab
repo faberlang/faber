@@ -121,19 +121,19 @@ fn arena_bounds(arena.ArenaDocument doc) → ArenaBounds {
 fn check_type_ref(ArenaBounds bounds, types.MirTypeRef ty, string ctx, mut list<ValidationError> errs) → void {
     if ¬ bounds.active then return
 
-    if ty.semantic ≺ 0 or ty.semantic ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← ctx, id ← ty.semantic, count ← bounds.type_count })
+    if ty.semantic ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← ctx, id ← ty.semantic, count ← bounds.type_count })
 
     if ty.layout ≢ null {
         let signed lay ← ty.layout
 
-        if lay ≺ 0 or lay ≽ bounds.layout_count then errs.append(variant ValidationError.InvalidLayoutRef { kind ← ctx, id ← lay, count ← bounds.layout_count })
+        if lay ∉ 0 … (bounds.layout_count - 1) then errs.append(variant ValidationError.InvalidLayoutRef { kind ← ctx, id ← lay, count ← bounds.layout_count })
     }
 }
 
 fn check_index_id(ArenaBounds bounds, signed id, string ctx, mut list<ValidationError> errs) → void {
     if ¬ bounds.active then return
 
-    if id ≺ 0 or id ≽ bounds.index_count then errs.append(variant ValidationError.InvalidIndexRef { kind ← ctx, id ← id, count ← bounds.index_count })
+    if id ∉ 0 … (bounds.index_count - 1) then errs.append(variant ValidationError.InvalidIndexRef { kind ← ctx, id ← id, count ← bounds.index_count })
 }
 
 fn check_symbol_id(ArenaBounds bounds, signed id, string ctx, mut list<ValidationError> errs) → void {
@@ -143,7 +143,7 @@ fn check_symbol_id(ArenaBounds bounds, signed id, string ctx, mut list<Validatio
 
     let signed count ← bounds.symbol_count
 
-    if id ≺ 0 or id ≽ count then errs.append(variant ValidationError.InvalidSymbolRef { kind ← ctx, id ← id, count ← count })
+    if id ∉ 0 … (count - 1) then errs.append(variant ValidationError.InvalidSymbolRef { kind ← ctx, id ← id, count ← count })
 }
 
 fn check_constant(signed func_id, ir.MirConstant c, set<signed> func_ids, ArenaBounds bounds, mut list<ValidationError> errs) → void {
@@ -505,7 +505,7 @@ fn check_graph_cycles(list<list<signed>> edges, string kind, mut list<Validation
             stack_next[top] ← next + 1
             let signed target ← edges[node][next]
 
-            if target ≺ 0 or target ≽ n then continue
+            if target ∉ 0 … (n - 1) then continue
 
             if state[target] ≡ 0 {
                 state[target] ← 1
@@ -528,7 +528,7 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
         type_edges.append(entry.type_refs)
 
         for from entry.type_refs let target {
-            if target ≺ 0 or target ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "type arena " + entry.tag, id ← target, count ← bounds.type_count })
+            if target ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "type arena " + entry.tag, id ← target, count ← bounds.type_count })
         }
 
         for from entry.index_refs let target {
@@ -567,21 +567,21 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
     check_graph_cycles(index_edges, "index", mut errs)
 
     for from doc.layouts.by_type let entry {
-        if entry.type_id ≺ 0 or entry.type_id ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout by_type", id ← entry.type_id, count ← bounds.type_count })
+        if entry.type_id ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout by_type", id ← entry.type_id, count ← bounds.type_count })
 
-        if entry.layout_id ≺ 0 or entry.layout_id ≽ bounds.layout_count then errs.append(variant ValidationError.InvalidLayoutRef { kind ← "layout by_type", id ← entry.layout_id, count ← bounds.layout_count })
+        if entry.layout_id ∉ 0 … (bounds.layout_count - 1) then errs.append(variant ValidationError.InvalidLayoutRef { kind ← "layout by_type", id ← entry.layout_id, count ← bounds.layout_count })
     }
 
     for from doc.layouts.kinds let entry {
         for from entry.type_refs let target {
-            if target ≺ 0 or target ≽ bounds.type_count then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout " + entry.tag, id ← target, count ← bounds.type_count })
+            if target ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout " + entry.tag, id ← target, count ← bounds.type_count })
         }
     }
 
     let signed dt_count ← doc.metadata.display_tokens.length()
 
     for from doc.metadata.display_by_function let fd {
-        if fd.tokens_id ≺ 0 or fd.tokens_id ≽ dt_count then errs.append(variant ValidationError.IncoherentMetadata { reason ← "display_by_function tokens id § out of range (count §)"(fd.tokens_id, dt_count) })
+        if fd.tokens_id ∉ 0 … (dt_count - 1) then errs.append(variant ValidationError.IncoherentMetadata { reason ← "display_by_function tokens id § out of range (count §)"(fd.tokens_id, dt_count) })
     }
 
     mut map<signed, signed> vp_map ← empty
