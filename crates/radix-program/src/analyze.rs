@@ -2787,6 +2787,11 @@ fn load_package_with_session(
 /// A seeding probe for test discovery, not a validation: read and split failures
 /// count as `false` so loading owns their diagnostics. This reads the whole file.
 fn path_has_test_section(path: &Path) -> bool {
+    #[cfg(test)]
+    crate::source_read_observer::record(
+        crate::source_read_observer::ReadKind::TestSectionProbe,
+        path,
+    );
     std::fs::read_to_string(path).is_ok_and(|raw| {
         radix_module::driver::split_frontmatter(&raw)
             .map(|split| split.test.is_some())

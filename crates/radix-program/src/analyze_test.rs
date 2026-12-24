@@ -1948,3 +1948,39 @@ main {
 
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn explicit_file_does_not_parse_unrelated_sibling() {
+    use crate::source_read_observer::{ReadKind, observe};
+    let dir = temp_root("source-read-isolation");
+    let entry = dir.join("main.fab");
+    let direct = dir.join("direct.fab");
+    let transitive = dir.join("transitive.fab");
+    let archived = dir.join("archived.fab");
+    fs::write(
+        &entry,
+        "import from \"./direct\" direct\nmain { print direct.value() }\n",
+    )
+    .unwrap();
+    fs::write(&direct, "import from \"./transitive\" transitive\n@ public\nfn value() → string { return transitive.value() }\n").unwrap();
+    fs::write(
+        &transitive,
+        "@ public\nfn value() → string { return \"ok\" }\n",
+    )
+    .unwrap();
+    fs::write(&archived, "fn broken(\n").unwrap();
+    let (result, reads) = observe(|| analyze_package(&Config::default(), &entry, &test_seams()));
+    let package = result.expect("explicit file and its imports parse");
+    assert_eq!(package.roots.len(), 1);
+    for path in [&entry, &direct, &transitive] {
+        assert!(
+            reads.contains(&(ReadKind::Body, path.to_path_buf())),
+            "{reads:?}"
+        );
+    }
+    assert!(
+        !reads.iter().any(|(_, path)| path == &archived),
+        "{reads:?}"
+    );
+    let _ = fs::remove_dir_all(dir);
+}

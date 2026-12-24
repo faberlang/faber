@@ -1320,6 +1320,11 @@ fn collect_dir_source_digests(
                     maximum: MAX_PACKAGE_SOURCE_FILES as u64,
                 });
             }
+            #[cfg(test)]
+            crate::source_read_observer::record(
+                crate::source_read_observer::ReadKind::Fingerprint,
+                &path,
+            );
             let bytes = fs::read(&path).map_err(|error| InputFingerprintError::Io {
                 path: normalize_display_path(&path),
                 detail: error.to_string(),

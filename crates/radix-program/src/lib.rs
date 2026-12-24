@@ -258,3 +258,6 @@ mod deprecated_io_rewrite_test;
 
 #[cfg(all(test, feature = "mir-clif"))]
 mod native_cli_dispatch_test;
+
+#[cfg(test)]
+mod source_read_observer;

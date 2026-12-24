@@ -337,6 +337,8 @@ pub fn load_package_source(
     locale_loader: LocaleLoader,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoadedPackageSource> {
+    #[cfg(test)]
+    crate::source_read_observer::record(crate::source_read_observer::ReadKind::Body, path);
     let raw_source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
