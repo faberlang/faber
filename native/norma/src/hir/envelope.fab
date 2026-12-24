@@ -237,7 +237,9 @@ fn decode_def(sexp.Tree tree, signed id, OwnerId owner) → DefId ⇥ HirError {
 
     let signed raw ← base + value
 
-    if raw ≡ 0 or raw ≽ limit then throw variant Malformed { reason = "definition offset outside band", node = id }
+    if raw ≡ 0 or raw ≽ limit {
+        throw variant Malformed { reason = "definition offset outside band", node = id }
+    }
 
     return DefId { owner = owner, raw = raw }
 }
@@ -320,7 +322,9 @@ fn parse_u32_atom(sexp.Tree tree, signed node, string reason) → signed ⇥ Hir
 }
 
 fn is_bare_symbol(sexp.Tree tree, signed id) → bool {
-    if id ≺ 0 or id ≽ tree.nodes.length() then return false
+    if id ≺ 0 or id ≽ tree.nodes.length() {
+        return false
+    }
 
     if tree.quoted_symbols.has(id) then return false
 
@@ -643,7 +647,9 @@ fn decode_requires(sexp.Tree tree, signed req_node) → list<string> ⇥ HirErro
 
         if ¬ valid_feature_tag(tag) then throw variant Malformed { reason = "invalid feature tag in requires list", node = item }
 
-        if has_prev and prev ≽ tag then throw variant Malformed { reason = "requires tags must be strictly sorted and deduplicated", node = item }
+        if has_prev and prev ≽ tag {
+            throw variant Malformed { reason = "requires tags must be strictly sorted and deduplicated", node = item }
+        }
 
         prev ← tag
         has_prev ← true
@@ -727,7 +733,9 @@ fn tagged(sexp.Tree tree, signed root, signed index, string tag, signed count) �
     let signed id ← wire.child(tree, root, index)
     wire.expect_tag(tree, id, tag)
 
-    if count ≽ 0 then wire.expect_arity(tree, id, count)
+    if count ≽ 0 {
+        wire.expect_arity(tree, id, count)
+    }
 }
 
 fn is_nil(sexp.Tree tree, signed id) → bool {
@@ -767,7 +775,9 @@ fn definitions(sexp.Tree tree, OwnerId owner, set<signed> skipped) → void ⇥ 
 
                     match head_node {
                         case Symbol let text {
-                            if text ≡ "def" then decode_def(tree, id, owner)
+                            if text ≡ "def" {
+                                decode_def(tree, id, owner)
+                            }
                         }
                         case _ {}
                     }
@@ -830,7 +840,9 @@ fn fixed_nodes(sexp.Tree tree, bool folded, set<signed> skipped) → void ⇥ wi
 }
 
 fn optional_text(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
-    if ¬ is_nil(tree, id) then wire.string_atom(tree, id)
+    if ¬ is_nil(tree, id) {
+        wire.string_atom(tree, id)
+    }
 }
 
 fn text_list(sexp.Tree tree, signed id, string tag) → void ⇥ wire.WireError {
@@ -856,7 +868,9 @@ fn cli_entries(sexp.Tree tree, signed parent, signed index, string tag, string e
         let signed ty ← wire.child(tree, item, 3)
         let string name ← wire.symbol(tree, ty)
 
-        if name ≢ "text" and name ≢ "int" and name ≢ "float" and name ≢ "bool" and name ≢ "bytes" and name ≢ "unknown" and name ≢ "text-list" and name ≢ "int-list" then throw variant Invalid { reason = "invalid CLI type", node = ty }
+        if name ≢ "text" and name ≢ "int" and name ≢ "float" and name ≢ "bool" and name ≢ "bytes" and name ≢ "unknown" and name ≢ "text-list" and name ≢ "int-list" {
+            throw variant Invalid { reason = "invalid CLI type", node = ty }
+        }
 
         if entry ≡ "option" {
             optional_text(tree, wire.child(tree, item, 4))
@@ -915,7 +929,9 @@ fn cli_program(sexp.Tree tree, signed cli) → void ⇥ wire.WireError {
     wire.string_atom(tree, wire.child(tree, cli, 2))
     let string mode ← wire.symbol(tree, wire.child(tree, cli, 3))
 
-    if mode ≢ "not-cli" and mode ≢ "single-command" and mode ≢ "subcommand" then throw variant Invalid { reason = "invalid CLI mode", node = cli }
+    if mode ≢ "not-cli" and mode ≢ "single-command" and mode ≢ "subcommand" {
+        throw variant Invalid { reason = "invalid CLI mode", node = cli }
+    }
 
     optional_text(tree, wire.child(tree, cli, 4))
     optional_text(tree, wire.child(tree, cli, 5))
@@ -934,7 +950,9 @@ fn cli_program(sexp.Tree tree, signed cli) → void ⇥ wire.WireError {
         text_list(tree, wire.child(tree, command, 1), "path")
         let signed path ← wire.child(tree, command, 2)
 
-        if ¬ is_nil(tree, path) then text_list(tree, path, "module-path")
+        if ¬ is_nil(tree, path) {
+            text_list(tree, path, "module-path")
+        }
 
         wire.string_atom(tree, wire.child(tree, command, 3))
         wire.string_atom(tree, wire.child(tree, command, 4))
@@ -997,7 +1015,9 @@ fn shape_rows(sexp.Tree tree, signed parent, signed index, string nested, string
 fn signed_or_unsigned(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let signed kind ← wire.hir_atom_kind(tree, id, 40)
 
-    if kind ≢ 1 and kind ≢ 2 then throw variant Invalid { reason = "expected integer atom", node = id }
+    if kind ≢ 1 and kind ≢ 2 {
+        throw variant Invalid { reason = "expected integer atom", node = id }
+    }
 }
 
 fn runtime_extent(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
@@ -1066,7 +1086,9 @@ fn validate_indices(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
             wire.integer(tree, wire.child(tree, item, 1), false)
             let signed max_id ← wire.child(tree, item, 2)
 
-            if ¬ is_nil(tree, max_id) then wire.integer(tree, max_id, false)
+            if ¬ is_nil(tree, max_id) {
+                wire.integer(tree, max_id, false)
+            }
 
             cli_bool(tree, wire.child(tree, item, 3))
         }
@@ -1123,7 +1145,9 @@ fn validate_composite_type(sexp.Tree tree, signed item, string tag) → void ⇥
         wire.integer(tree, wire.child(tree, item, 3), false)
         let signed err_ty ← wire.child(tree, item, 4)
 
-        if ¬ is_nil(tree, err_ty) then wire.integer(tree, err_ty, false)
+        if ¬ is_nil(tree, err_ty) {
+            wire.integer(tree, err_ty, false)
+        }
 
         for range 5 ‥ 11 let j {
             cli_bool(tree, wire.child(tree, item, j))
@@ -1275,19 +1299,25 @@ fn validate_types(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
             wire.integer(tree, wire.child(tree, item, 2), false)
             let signed max_id ← wire.child(tree, item, 3)
 
-            if ¬ is_nil(tree, max_id) then wire.integer(tree, max_id, false)
+            if ¬ is_nil(tree, max_id) {
+                wire.integer(tree, max_id, false)
+            }
         }
         elif tag ≡ "heap" {
             wire.expect_arity(tree, item, 4)
             wire.integer(tree, wire.child(tree, item, 1), false)
             let signed cap_id ← wire.child(tree, item, 2)
 
-            if ¬ is_nil(tree, cap_id) then wire.integer(tree, cap_id, false)
+            if ¬ is_nil(tree, cap_id) {
+                wire.integer(tree, cap_id, false)
+            }
 
             let signed dnode ← wire.child(tree, item, 3)
             let string dir ← wire.symbol(tree, dnode)
 
-            if dir ≢ "asc" and dir ≢ "desc" then throw variant Invalid { reason = "invalid heap direction", node = dnode }
+            if dir ≢ "asc" and dir ≢ "desc" {
+                throw variant Invalid { reason = "invalid heap direction", node = dnode }
+            }
         }
         elif tag ≡ "symbolic-float" {
             wire.expect_arity(tree, item, 4)
@@ -1330,6 +1360,34 @@ fn optional_def(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     }
 }
 
+fn generic_binding_helper(sexp.Tree tree, signed binding) → void ⇥ wire.WireError {
+    let signed witness ← wire.child(tree, binding, 3)
+    let string tag ← wire.symbol(tree, wire.child(tree, witness, 0))
+    wire.expect_arity(tree, witness, 2)
+
+    if tag ≡ "type" or tag ≡ "size" {
+        wire.integer(tree, wire.child(tree, witness, 1), false)
+    }
+    elif tag ≡ "policy" {
+        let signed policy ← wire.child(tree, witness, 1)
+        let string policy_tag ← wire.symbol(tree, wire.child(tree, policy, 0))
+        wire.expect_arity(tree, policy, 2)
+
+        if policy_tag ≡ "policy" or policy_tag ≡ "param" {
+            wire.string_atom(tree, wire.child(tree, policy, 1))
+        }
+        elif policy_tag ≡ "infer" {
+            wire.integer(tree, wire.child(tree, policy, 1), false)
+        }
+        else {
+            throw variant Invalid { reason = "invalid generic policy", node = policy }
+        }
+    }
+    else {
+        throw variant Invalid { reason = "invalid generic witness", node = witness }
+    }
+}
+
 fn generic_calls(sexp.Tree tree, signed root, bool folded, signed off) → void ⇥ wire.WireError {
     let signed calls ← wire.child(tree, root, 5 + off)
 
@@ -1338,7 +1396,9 @@ fn generic_calls(sexp.Tree tree, signed root, bool folded, signed off) → void 
         tagged_span(tree, call_node, 1, folded)
         let signed call_id ← wire.child(tree, call_node, 2)
 
-        if ¬ is_nil(tree, call_id) then wire.integer(tree, call_id, false)
+        if ¬ is_nil(tree, call_id) {
+            wire.integer(tree, call_id, false)
+        }
 
         optional_def(tree, wire.child(tree, call_node, 3))
         tagged(tree, call_node, 4, "bindings", -1)
@@ -1351,33 +1411,43 @@ fn generic_calls(sexp.Tree tree, signed root, bool folded, signed off) → void 
             let signed source_node ← wire.child(tree, binding, 2)
             let string source ← wire.symbol(tree, source_node)
 
-            if source ≢ "explicit" and source ≢ "inferred" and source ≢ "defaulted" then throw variant Invalid { reason = "invalid generic binding source", node = source_node }
-
-            let signed witness ← wire.child(tree, binding, 3)
-            let string tag ← wire.symbol(tree, wire.child(tree, witness, 0))
-            wire.expect_arity(tree, witness, 2)
-
-            if tag ≡ "type" or tag ≡ "size" {
-                wire.integer(tree, wire.child(tree, witness, 1), false)
+            if source ≢ "explicit" and source ≢ "inferred" and source ≢ "defaulted" {
+                throw variant Invalid { reason = "invalid generic binding source", node = source_node }
             }
-            elif tag ≡ "policy" {
-                let signed policy ← wire.child(tree, witness, 1)
-                let string policy_tag ← wire.symbol(tree, wire.child(tree, policy, 0))
-                wire.expect_arity(tree, policy, 2)
 
-                if policy_tag ≡ "policy" or policy_tag ≡ "param" {
-                    wire.string_atom(tree, wire.child(tree, policy, 1))
-                }
-                elif policy_tag ≡ "infer" {
-                    wire.integer(tree, wire.child(tree, policy, 1), false)
-                }
-                else {
-                    throw variant Invalid { reason = "invalid generic policy", node = policy }
-                }
+            generic_binding_helper(tree, binding)
+        }
+    }
+}
+
+fn lane_backward_helper(sexp.Tree tree, signed backward_node) → void ⇥ wire.WireError {
+    if ¬ is_nil(tree, backward_node) {
+        wire.expect_tag(tree, backward_node, "backward")
+        wire.expect_arity(tree, backward_node, 5)
+        wire.string_atom(tree, wire.child(tree, backward_node, 1))
+        let signed companion ← wire.child(tree, backward_node, 2)
+        wire.expect_tag(tree, companion, "def")
+        wire.expect_arity(tree, companion, 3)
+        let signed selected ← wire.child(tree, backward_node, 3)
+
+        if ¬ is_nil(tree, selected) {
+            text_list(tree, selected, "symbols")
+        }
+
+        let signed saved ← wire.child(tree, backward_node, 4)
+
+        if ¬ is_nil(tree, saved) {
+            wire.expect_tag(tree, saved, "forward-saved")
+            wire.expect_arity(tree, saved, 5)
+            wire.string_atom(tree, wire.child(tree, saved, 1))
+
+            for range 2 ‥ 4 let j {
+                let signed saved_def ← wire.child(tree, saved, j)
+                wire.expect_tag(tree, saved_def, "def")
+                wire.expect_arity(tree, saved_def, 3)
             }
-            else {
-                throw variant Invalid { reason = "invalid generic witness", node = witness }
-            }
+
+            optional_text(tree, wire.child(tree, saved, 4))
         }
     }
 }
@@ -1393,37 +1463,38 @@ fn lane_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.WireErro
         let signed mode_node ← wire.child(tree, row, 2)
         let string mode ← wire.symbol(tree, mode_node)
 
-        if mode ≢ "air" and mode ≢ "mir" and mode ≢ "hir-direct" then throw variant Invalid { reason = "invalid lane", node = mode_node }
+        if mode ≢ "air" and mode ≢ "mir" and mode ≢ "hir-direct" {
+            throw variant Invalid { reason = "invalid lane", node = mode_node }
+        }
 
         let signed backward_node ← wire.child(tree, row, 3)
 
-        if ¬ is_nil(tree, backward_node) {
-            wire.expect_tag(tree, backward_node, "backward")
-            wire.expect_arity(tree, backward_node, 5)
-            wire.string_atom(tree, wire.child(tree, backward_node, 1))
-            let signed companion ← wire.child(tree, backward_node, 2)
-            wire.expect_tag(tree, companion, "def")
-            wire.expect_arity(tree, companion, 3)
-            let signed selected ← wire.child(tree, backward_node, 3)
+        lane_backward_helper(tree, backward_node)
+    }
+}
 
-            if ¬ is_nil(tree, selected) then text_list(tree, selected, "symbols")
+fn discipline_key_helper(sexp.Tree tree, signed key) → void ⇥ wire.WireError {
+    let string kind ← wire.symbol(tree, wire.child(tree, key, 0))
 
-            let signed saved ← wire.child(tree, backward_node, 4)
-
-            if ¬ is_nil(tree, saved) {
-                wire.expect_tag(tree, saved, "forward-saved")
-                wire.expect_arity(tree, saved, 5)
-                wire.string_atom(tree, wire.child(tree, saved, 1))
-
-                for range 2 ‥ 4 let j {
-                    let signed saved_def ← wire.child(tree, saved, j)
-                    wire.expect_tag(tree, saved_def, "def")
-                    wire.expect_arity(tree, saved_def, 3)
-                }
-
-                optional_text(tree, wire.child(tree, saved, 4))
-            }
+    if kind ≡ "closure" {
+        wire.expect_arity(tree, key, 2)
+        wire.integer(tree, wire.child(tree, key, 1), false)
+    }
+    elif kind ≡ "function" or kind ≡ "method" or kind ≡ "interface-method" {
+        if kind ≡ "function" {
+            wire.expect_arity(tree, key, 2)
         }
+        else {
+            wire.expect_arity(tree, key, 3)
+            wire.string_atom(tree, wire.child(tree, key, 2))
+        }
+
+        let signed def ← wire.child(tree, key, 1)
+        wire.expect_tag(tree, def, "def")
+        wire.expect_arity(tree, def, 3)
+    }
+    else {
+        throw variant Invalid { reason = "invalid discipline key", node = key }
     }
 }
 
@@ -1433,28 +1504,7 @@ fn discipline_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.Wi
     for range 1 ‥ wire.arity(tree, table) let i {
         let signed row ← wire.child(tree, table, i)
         let signed key ← wire.child(tree, row, 1)
-        let string kind ← wire.symbol(tree, wire.child(tree, key, 0))
-
-        if kind ≡ "closure" {
-            wire.expect_arity(tree, key, 2)
-            wire.integer(tree, wire.child(tree, key, 1), false)
-        }
-        elif kind ≡ "function" or kind ≡ "method" or kind ≡ "interface-method" {
-            if kind ≡ "function" {
-                wire.expect_arity(tree, key, 2)
-            }
-            else {
-                wire.expect_arity(tree, key, 3)
-                wire.string_atom(tree, wire.child(tree, key, 2))
-            }
-
-            let signed def ← wire.child(tree, key, 1)
-            wire.expect_tag(tree, def, "def")
-            wire.expect_arity(tree, def, 3)
-        }
-        else {
-            throw variant Invalid { reason = "invalid discipline key", node = key }
-        }
+        discipline_key_helper(tree, key)
 
         for range 2 ‥ 6 let j {
             cli_bool(tree, wire.child(tree, row, j))
@@ -1505,7 +1555,9 @@ fn resolved_uses(sexp.Tree tree, signed root, signed off) → void ⇥ wire.Wire
         let signed kind_node ← wire.child(tree, row, 2)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ≢ "path" and kind ≢ "call" and kind ≢ "method-call" and kind ≢ "type-ref" and kind ≢ "import-binding" then throw variant Invalid { reason = "invalid resolved use kind", node = kind_node }
+        if kind ≢ "path" and kind ≢ "call" and kind ≢ "method-call" and kind ≢ "type-ref" and kind ≢ "import-binding" {
+            throw variant Invalid { reason = "invalid resolved use kind", node = kind_node }
+        }
 
         optional_def(tree, wire.child(tree, row, 3))
         optional_def(tree, wire.child(tree, row, 4))
@@ -1555,7 +1607,9 @@ fn fact_node(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
         let signed mode_node ← wire.child(tree, row, 2)
         let string mode ← wire.symbol(tree, mode_node)
 
-        if mode ≢ "read" and mode ≢ "mutate" and mode ≢ "consume" then throw variant Invalid { reason = "invalid capture mode", node = mode_node }
+        if mode ≢ "read" and mode ≢ "mutate" and mode ≢ "consume" {
+            throw variant Invalid { reason = "invalid capture mode", node = mode_node }
+        }
     }
 
     let signed parameters ← wire.child(tree, id, 8)
@@ -1568,12 +1622,16 @@ fn fact_node(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
         let signed mode_node ← wire.child(tree, row, 2)
         let string mode ← wire.symbol(tree, mode_node)
 
-        if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" then throw variant Invalid { reason = "invalid parameter mode", node = mode_node }
+        if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" {
+            throw variant Invalid { reason = "invalid parameter mode", node = mode_node }
+        }
     }
 
     let signed err_type ← wire.child(tree, id, 9)
 
-    if ¬ is_nil(tree, err_type) then wire.integer(tree, err_type, false)
+    if ¬ is_nil(tree, err_type) {
+        wire.integer(tree, err_type, false)
+    }
 }
 
 fn fact_table(sexp.Tree tree, signed facts) → void ⇥ wire.WireError {
@@ -1589,7 +1647,65 @@ fn fact_table(sexp.Tree tree, signed facts) → void ⇥ wire.WireError {
 
     let signed entry ← wire.child(tree, facts, 2)
 
-    if ¬ is_nil(tree, entry) then fact_node(tree, entry)
+    if ¬ is_nil(tree, entry) {
+        fact_node(tree, entry)
+    }
+}
+
+fn trivia_semantic_helper(sexp.Tree tree, signed owner) → void ⇥ wire.WireError {
+    let signed semantic ← wire.child(tree, owner, 3)
+
+    if ¬ is_nil(tree, semantic) {
+        let string tag ← wire.symbol(tree, wire.child(tree, semantic, 0))
+
+        if tag ≡ "hir" {
+            wire.expect_arity(tree, semantic, 2)
+            wire.integer(tree, wire.child(tree, semantic, 1), false)
+        }
+        elif tag ≡ "def" {
+            wire.expect_arity(tree, semantic, 3)
+        }
+        else {
+            throw variant Invalid { reason = "invalid owner reference", node = semantic }
+        }
+    }
+}
+
+fn trivia_owner_helper(sexp.Tree tree, signed owner) → void ⇥ wire.WireError {
+    let signed kind ← wire.child(tree, owner, 2)
+    let sexp.SexpNode kind_node ← wire.node(tree, kind)
+
+    match kind_node {
+        case Symbol let name {
+            if name ≢ "item" and name ≢ "statement" and name ≢ "member" and name ≢ "entry" and name ≢ "block-end" and name ≢ "program-end" and name ≢ "region" and name ≢ "continuation" {
+                throw variant Invalid { reason = "invalid trivia owner", node = kind }
+            }
+        }
+        case _ {
+            wire.expect_tag(tree, kind, "union-shared-field")
+            wire.expect_arity(tree, kind, 2)
+            wire.integer(tree, wire.child(tree, kind, 1), false)
+        }
+    }
+
+    trivia_semantic_helper(tree, owner)
+}
+
+fn trivia_item_helper(sexp.Tree tree, signed row, bool folded) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, row, 0))
+
+    if tag ≡ "comment" {
+        wire.expect_arity(tree, row, 3)
+        wire.string_atom(tree, wire.child(tree, row, 1))
+        tagged_span(tree, row, 2, folded)
+    }
+    elif tag ≡ "newline" {
+        wire.expect_arity(tree, row, 2)
+        tagged_span(tree, row, 1, folded)
+    }
+    else {
+        throw variant Invalid { reason = "invalid trivia", node = row }
+    }
 }
 
 fn trivia_rows(sexp.Tree tree, signed trivia, bool folded) → void ⇥ wire.WireError {
@@ -1598,36 +1714,7 @@ fn trivia_rows(sexp.Tree tree, signed trivia, bool folded) → void ⇥ wire.Wir
     for range 1 ‥ wire.arity(tree, owners) let i {
         let signed owner ← wire.child(tree, owners, i)
         wire.integer(tree, wire.child(tree, owner, 1), false)
-        let signed kind ← wire.child(tree, owner, 2)
-        let sexp.SexpNode kind_node ← wire.node(tree, kind)
-
-        match kind_node {
-            case Symbol let name {
-                if name ≢ "item" and name ≢ "statement" and name ≢ "member" and name ≢ "entry" and name ≢ "block-end" and name ≢ "program-end" and name ≢ "region" and name ≢ "continuation" then throw variant Invalid { reason = "invalid trivia owner", node = kind }
-            }
-            case _ {
-                wire.expect_tag(tree, kind, "union-shared-field")
-                wire.expect_arity(tree, kind, 2)
-                wire.integer(tree, wire.child(tree, kind, 1), false)
-            }
-        }
-
-        let signed semantic ← wire.child(tree, owner, 3)
-
-        if ¬ is_nil(tree, semantic) {
-            let string tag ← wire.symbol(tree, wire.child(tree, semantic, 0))
-
-            if tag ≡ "hir" {
-                wire.expect_arity(tree, semantic, 2)
-                wire.integer(tree, wire.child(tree, semantic, 1), false)
-            }
-            elif tag ≡ "def" {
-                wire.expect_arity(tree, semantic, 3)
-            }
-            else {
-                throw variant Invalid { reason = "invalid owner reference", node = semantic }
-            }
-        }
+        trivia_owner_helper(tree, owner)
     }
 
     let signed program_end ← wire.child(tree, trivia, 4)
@@ -1651,20 +1738,7 @@ fn trivia_rows(sexp.Tree tree, signed trivia, bool folded) → void ⇥ wire.Wir
 
         for range 1 ‥ wire.arity(tree, leading) let j {
             let signed row ← wire.child(tree, leading, j)
-            let string tag ← wire.symbol(tree, wire.child(tree, row, 0))
-
-            if tag ≡ "comment" {
-                wire.expect_arity(tree, row, 3)
-                wire.string_atom(tree, wire.child(tree, row, 1))
-                tagged_span(tree, row, 2, folded)
-            }
-            elif tag ≡ "newline" {
-                wire.expect_arity(tree, row, 2)
-                tagged_span(tree, row, 1, folded)
-            }
-            else {
-                throw variant Invalid { reason = "invalid trivia", node = row }
-            }
+            trivia_item_helper(tree, row, folded)
         }
     }
 }
@@ -1677,7 +1751,9 @@ fn presentation_marks(sexp.Tree tree, signed exprs) → void ⇥ wire.WireError 
         let signed kind_node ← wire.child(tree, mark, 1)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ≢ "guard-if" and kind ≢ "switch-expr" and kind ≢ "glyph" and kind ≢ "coalesce-each" and kind ≢ "fourth-root" and kind ≢ "numeric-twin" and kind ≢ "empty-dense" and kind ≢ "inferred-ctor" and kind ≢ "field-conv-assign" and kind ≢ "field-equals" and kind ≢ "closure-then" and kind ≢ "parenthesized-call" and kind ≢ "match-default" then throw variant Invalid { reason = "invalid expression mark", node = kind_node }
+        if kind ≢ "guard-if" and kind ≢ "switch-expr" and kind ≢ "glyph" and kind ≢ "coalesce-each" and kind ≢ "fourth-root" and kind ≢ "numeric-twin" and kind ≢ "empty-dense" and kind ≢ "inferred-ctor" and kind ≢ "field-conv-assign" and kind ≢ "field-equals" and kind ≢ "closure-then" and kind ≢ "parenthesized-call" and kind ≢ "match-default" {
+            throw variant Invalid { reason = "invalid expression mark", node = kind_node }
+        }
 
         wire.integer(tree, wire.child(tree, mark, 2), false)
     }
@@ -1704,7 +1780,9 @@ fn presentation_loops(sexp.Tree tree, signed loops) → void ⇥ wire.WireError 
         let signed method_node ← wire.child(tree, row, 3)
         let string method ← wire.symbol(tree, method_node)
 
-        if method ≢ "sum" and method ≢ "mean" and method ≢ "max" and method ≢ "min" and method ≢ "argmax" and method ≢ "argmin" then throw variant Invalid { reason = "invalid axis method", node = method_node }
+        if method ≢ "sum" and method ≢ "mean" and method ≢ "max" and method ≢ "min" and method ≢ "argmax" and method ≢ "argmin" {
+            throw variant Invalid { reason = "invalid axis method", node = method_node }
+        }
     }
 
     let signed scans ← wire.child(tree, loops, 3)
@@ -1738,13 +1816,17 @@ fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.Wire
         wire.integer(tree, wire.child(tree, row, 1), false)
         let signed ty ← wire.child(tree, row, 2)
 
-        if ¬ is_nil(tree, ty) then wire.integer(tree, ty, false)
+        if ¬ is_nil(tree, ty) {
+            wire.integer(tree, ty, false)
+        }
 
         cli_bool(tree, wire.child(tree, row, 3))
         let signed mode_node ← wire.child(tree, row, 4)
         let string mode ← wire.symbol(tree, mode_node)
 
-        if mode ≢ "sync" and mode ≢ "morphology" and mode ≢ "assignment" and mode ≢ "arrow" then throw variant Invalid { reason = "invalid discard await form", node = mode_node }
+        if mode ≢ "sync" and mode ≢ "morphology" and mode ≢ "assignment" and mode ≢ "arrow" {
+            throw variant Invalid { reason = "invalid discard await form", node = mode_node }
+        }
     }
 
     let signed destructures ← wire.child(tree, bindings, 2)
@@ -1796,7 +1878,9 @@ fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.Wire
         let signed kind_node ← wire.child(tree, row, 2)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ≢ "errors" and kind ≢ "options" and kind ≢ "exit" then throw variant Invalid { reason = "invalid function modifier", node = kind_node }
+        if kind ≢ "errors" and kind ≢ "options" and kind ≢ "exit" {
+            throw variant Invalid { reason = "invalid function modifier", node = kind_node }
+        }
     }
 }
 
@@ -1911,7 +1995,9 @@ fn module_rows(sexp.Tree tree, signed module, bool folded) → void ⇥ wire.Wir
         let signed kind ← wire.child(tree, item, 4)
         let string tag ← wire.symbol(tree, wire.child(tree, kind, 0))
 
-        if tag ≢ "function" and tag ≢ "struct" and tag ≢ "enum" and tag ≢ "interface" and tag ≢ "type-alias" and tag ≢ "schema" and tag ≢ "constant" and tag ≢ "import" then throw variant Invalid { reason = "invalid item kind", node = kind }
+        if tag ≢ "function" and tag ≢ "struct" and tag ≢ "enum" and tag ≢ "interface" and tag ≢ "type-alias" and tag ≢ "schema" and tag ≢ "constant" and tag ≢ "import" {
+            throw variant Invalid { reason = "invalid item kind", node = kind }
+        }
 
         tagged_span(tree, item, 5, folded)
     }
@@ -1929,7 +2015,9 @@ fn deprecation_value(sexp.Tree tree, signed value) → void ⇥ wire.WireError {
 fn deprecation_rows(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
     let signed module ← wire.child(tree, wire.child(tree, table, 1), 1)
 
-    if ¬ is_nil(tree, module) then deprecation_value(tree, module)
+    if ¬ is_nil(tree, module) {
+        deprecation_value(tree, module)
+    }
 
     let signed policies ← wire.child(tree, table, 2)
 
@@ -1937,7 +2025,9 @@ fn deprecation_rows(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
         let signed row ← wire.child(tree, policies, i)
         let string level ← wire.symbol(tree, wire.child(tree, row, 1))
 
-        if level ≢ "allow" and level ≢ "warn" and level ≢ "deny" then throw variant Invalid { reason = "invalid diagnostic level", node = row }
+        if level ≢ "allow" and level ≢ "warn" and level ≢ "deny" {
+            throw variant Invalid { reason = "invalid diagnostic level", node = row }
+        }
 
         text_list(tree, wire.child(tree, row, 2), "targets")
     }
@@ -2389,7 +2479,9 @@ fn presentation_decls(sexp.Tree tree, signed decls, signed presentation, bool fo
 fn nominal_kind(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let string kind ← wire.symbol(tree, id)
 
-    if kind ≢ "struct" and kind ≢ "enum" and kind ≢ "interface" then throw variant Invalid { reason = "invalid nominal kind", node = id }
+    if kind ≢ "struct" and kind ≢ "enum" and kind ≢ "interface" {
+        throw variant Invalid { reason = "invalid nominal kind", node = id }
+    }
 }
 
 fn resolver_rows(sexp.Tree tree, signed resolver, bool folded) → void ⇥ wire.WireError {
@@ -2460,7 +2552,9 @@ fn library_identity(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let signed prov ← wire.child(tree, id, 1)
     let string ptag ← wire.symbol(tree, wire.child(tree, prov, 0))
 
-    if ptag ≢ "builtin" and ptag ≢ "package" then throw variant Invalid { reason = "invalid library provider", node = prov }
+    if ptag ≢ "builtin" and ptag ≢ "package" {
+        throw variant Invalid { reason = "invalid library provider", node = prov }
+    }
 
     wire.expect_arity(tree, prov, 2)
     wire.string_atom(tree, wire.child(tree, prov, 1))
@@ -2501,7 +2595,9 @@ fn library_rows(sexp.Tree tree, signed libraries, bool canonical) → void ⇥ w
         let signed knode ← wire.child(tree, row, 5)
         let string kind ← wire.symbol(tree, knode)
 
-        if kind ≢ "interface" and kind ≢ "function" and kind ≢ "type-alias" and kind ≢ "struct" and kind ≢ "enum" and kind ≢ "const" then throw variant Invalid { reason = "invalid library item kind", node = knode }
+        if kind ≢ "interface" and kind ≢ "function" and kind ≢ "type-alias" and kind ≢ "struct" and kind ≢ "enum" and kind ≢ "const" {
+            throw variant Invalid { reason = "invalid library item kind", node = knode }
+        }
 
         cli_bool(tree, wire.child(tree, row, 6))
         cli_bool(tree, wire.child(tree, row, 7))
@@ -2539,7 +2635,9 @@ fn gpu_builtin_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.W
         let signed nnode ← wire.child(tree, row, 2)
         let string name ← wire.symbol(tree, nnode)
 
-        if name ≢ "global-invocation-x" and name ≢ "global-invocation-y" and name ≢ "global-invocation-z" and name ≢ "global-invocation-id" and name ≢ "workgroup-id-x" and name ≢ "workgroup-id-y" and name ≢ "workgroup-id-z" and name ≢ "workgroup-id" and name ≢ "local-invocation-id-x" and name ≢ "local-invocation-id-y" and name ≢ "local-invocation-id-z" and name ≢ "local-invocation-id" and name ≢ "workgroup-size-x" and name ≢ "workgroup-size-y" and name ≢ "workgroup-size-z" then throw variant Invalid { reason = "invalid gpu builtin", node = nnode }
+        if name ≢ "global-invocation-x" and name ≢ "global-invocation-y" and name ≢ "global-invocation-z" and name ≢ "global-invocation-id" and name ≢ "workgroup-id-x" and name ≢ "workgroup-id-y" and name ≢ "workgroup-id-z" and name ≢ "workgroup-id" and name ≢ "local-invocation-id-x" and name ≢ "local-invocation-id-y" and name ≢ "local-invocation-id-z" and name ≢ "local-invocation-id" and name ≢ "workgroup-size-x" and name ≢ "workgroup-size-y" and name ≢ "workgroup-size-z" {
+            throw variant Invalid { reason = "invalid gpu builtin", node = nnode }
+        }
     }
 }
 
@@ -2551,7 +2649,9 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
     wire.expect_tag(tree, table, "type-table")
     let signed count ← wire.arity(tree, table)
 
-    if count ≺ 7 or count ≻ 11 then throw variant Invalid { reason = "invalid type-table arity", node = table }
+    if count ≺ 7 or count ≻ 11 {
+        throw variant Invalid { reason = "invalid type-table arity", node = table }
+    }
 
     tagged(tree, table, 1, "next-index-var", 2)
     tagged(tree, table, 2, "unspecified-shape", 2)
@@ -2564,7 +2664,9 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
     wire.integer(tree, wire.child(tree, wire.child(tree, table, 1), 1), false)
     let signed unspecified ← wire.child(tree, wire.child(tree, table, 2), 1)
 
-    if ¬ is_nil(tree, unspecified) then wire.integer(tree, unspecified, false)
+    if ¬ is_nil(tree, unspecified) {
+        wire.integer(tree, unspecified, false)
+    }
 
     wire.integer(tree, wire.child(tree, wire.child(tree, table, 3), 1), false)
     let signed page ← wire.child(tree, wire.child(tree, table, 4), 1)
@@ -2583,14 +2685,18 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
             wire.expect_arity(tree, extra, 2)
             let signed width ← wire.child(tree, extra, 1)
 
-            if ¬ is_nil(tree, width) then numeric_width_shape(tree, width)
+            if ¬ is_nil(tree, width) {
+                numeric_width_shape(tree, width)
+            }
         }
         elif tag ≡ "authored-wide-int" {
             rank ← 2
             wire.expect_arity(tree, extra, 2)
             let signed width ← wire.child(tree, extra, 1)
 
-            if ¬ is_nil(tree, width) then numeric_width_shape(tree, width)
+            if ¬ is_nil(tree, width) {
+                numeric_width_shape(tree, width)
+            }
         }
         elif tag ≡ "assoc-size-values" {
             rank ← 3
@@ -2708,7 +2814,9 @@ fn kernel_eligibility_rows(sexp.Tree tree, signed root, bool folded, signed off)
         let signed snode ← wire.child(tree, row, 2)
         let string status ← wire.symbol(tree, snode)
 
-        if status ≢ "proven" and status ≢ "conditional" and status ≢ "rejected" and status ≢ "unproven" then throw variant Invalid { reason = "invalid eligibility status", node = snode }
+        if status ≢ "proven" and status ≢ "conditional" and status ≢ "rejected" and status ≢ "unproven" {
+            throw variant Invalid { reason = "invalid eligibility status", node = snode }
+        }
 
         tagged(tree, row, 3, "reasons", -1)
         let signed reasons ← wire.child(tree, row, 3)
@@ -2776,14 +2884,18 @@ fn bits_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
 
     match node {
         case Symbol let text {
-            if text ≢ "b8" and text ≢ "b16" and text ≢ "b32" and text ≢ "b64" then throw variant Invalid { reason = "invalid bits width", node = id }
+            if text ≢ "b8" and text ≢ "b16" and text ≢ "b32" and text ≢ "b64" {
+                throw variant Invalid { reason = "invalid bits width", node = id }
+            }
         }
         case List let ?, ? {
             wire.expect_tag(tree, id, "bits-width")
             wire.expect_arity(tree, id, 2)
             let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
 
-            if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Invalid { reason = "non-canonical bits width", node = id }
+            if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+                throw variant Invalid { reason = "non-canonical bits width", node = id }
+            }
         }
         case _ then throw variant Invalid { reason = "invalid bits width", node = id }
     }
@@ -2794,7 +2906,9 @@ fn numeric_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
 
     match node {
         case Symbol let text {
-            if text ≢ "i8" and text ≢ "i16" and text ≢ "i32" and text ≢ "i64" and text ≢ "u8" and text ≢ "u16" and text ≢ "u32" and text ≢ "u64" and text ≢ "f16" and text ≢ "bf16" and text ≢ "f32" and text ≢ "f64" and text ≢ "d64" and text ≢ "inf" then throw variant Invalid { reason = "invalid numeric width", node = id }
+            if text ≢ "i8" and text ≢ "i16" and text ≢ "i32" and text ≢ "i64" and text ≢ "u8" and text ≢ "u16" and text ≢ "u32" and text ≢ "u64" and text ≢ "f16" and text ≢ "bf16" and text ≢ "f32" and text ≢ "f64" and text ≢ "d64" and text ≢ "inf" {
+                throw variant Invalid { reason = "invalid numeric width", node = id }
+            }
         }
         case List let ?, ? {
             if wire.arity(tree, id) ≺ 2 then throw variant Invalid { reason = "invalid numeric width", node = id }
@@ -2805,13 +2919,17 @@ fn numeric_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
                 wire.expect_arity(tree, id, 2)
                 let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
 
-                if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Invalid { reason = "non-canonical signed width", node = id }
+                if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+                    throw variant Invalid { reason = "non-canonical signed width", node = id }
+                }
             }
             elif tag ≡ "unsigned-bits" {
                 wire.expect_arity(tree, id, 2)
                 let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 65535)
 
-                if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Invalid { reason = "non-canonical unsigned width", node = id }
+                if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+                    throw variant Invalid { reason = "non-canonical unsigned width", node = id }
+                }
             }
             elif tag ≡ "float-bits" {
                 wire.expect_arity(tree, id, 4)
@@ -2820,18 +2938,26 @@ fn numeric_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
                 let signed mant ← parse_small_uint(tree, wire.child(tree, id, 3), 255)
                 mut signed sign_bits ← 0
 
-                if signed then sign_bits ← 1
+                if signed {
+                    sign_bits ← 1
+                }
 
-                if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 then throw variant Invalid { reason = "invalid float width", node = id }
+                if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 {
+                    throw variant Invalid { reason = "invalid float width", node = id }
+                }
 
-                if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) then throw variant Invalid { reason = "non-canonical float width", node = id }
+                if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) {
+                    throw variant Invalid { reason = "non-canonical float width", node = id }
+                }
             }
             elif tag ≡ "decimal-bits" {
                 wire.expect_arity(tree, id, 3)
                 let signed bits ← parse_small_uint(tree, wire.child(tree, id, 1), 255)
                 let signed scale ← parse_small_uint(tree, wire.child(tree, id, 2), 255)
 
-                if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) then throw variant Invalid { reason = "invalid decimal width", node = id }
+                if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) {
+                    throw variant Invalid { reason = "invalid decimal width", node = id }
+                }
 
                 let signed ten ← 10
                 let signed unit ← ten.power(scale) ⊥ 0
@@ -2896,13 +3022,17 @@ fn kernel_body_rows(sexp.Tree tree, signed node, signed offset, bool folded) →
         let signed pnode ← wire.child(tree, w, 2)
         let string prim ← wire.symbol(tree, pnode)
 
-        if prim ≢ "integer" and prim ≢ "float" then throw variant Invalid { reason = "invalid kernel primitive", node = pnode }
+        if prim ≢ "integer" and prim ≢ "float" {
+            throw variant Invalid { reason = "invalid kernel primitive", node = pnode }
+        }
 
         numeric_width_shape(tree, wire.child(tree, w, 3))
         let signed pol_node ← wire.child(tree, w, 4)
         let string pol ← wire.symbol(tree, pol_node)
 
-        if pol ≢ "exact" and pol ≢ "wrapping" and pol ≢ "saturating" and pol ≢ "saturating-ranged" and pol ≢ "policy-float" then throw variant Invalid { reason = "invalid kernel numeric policy", node = pol_node }
+        if pol ≢ "exact" and pol ≢ "wrapping" and pol ≢ "saturating" and pol ≢ "saturating-ranged" and pol ≢ "policy-float" {
+            throw variant Invalid { reason = "invalid kernel numeric policy", node = pol_node }
+        }
     }
 
     tagged(tree, node, offset + 2, "extents", -1)
@@ -2981,7 +3111,9 @@ fn kernel_report_rows(sexp.Tree tree, signed rep, bool folded) → void ⇥ wire
     let signed tnode ← wire.child(tree, rep, 1)
     let string target ← wire.symbol(tree, tnode)
 
-    if target ≢ "mir-amd" and target ≢ "mir-metal" then throw variant Invalid { reason = "invalid kernel target", node = tnode }
+    if target ≢ "mir-amd" and target ≢ "mir-metal" {
+        throw variant Invalid { reason = "invalid kernel target", node = tnode }
+    }
 
     cli_bool(tree, wire.child(tree, rep, 2))
     cli_bool(tree, wire.child(tree, rep, 3))
@@ -2992,7 +3124,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
     let signed root ← tree.root
     mut signed off ← 0
 
-    if canonical then off ← 1
+    if canonical {
+        off ← 1
+    }
 
     mut signed cli ← 0
     mut signed constructor ← 0
@@ -3001,7 +3135,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
         if canonical {
             let signed root_arity ← wire.arity(tree, root)
 
-            if root_arity ≢ 32 and root_arity ≢ 33 then throw variant Invalid { reason = "unexpected canonical hir section count", node = root }
+            if root_arity ≢ 32 and root_arity ≢ 33 {
+                throw variant Invalid { reason = "unexpected canonical hir section count", node = root }
+            }
         }
         else {
             wire.expect_arity(tree, root, 31)
@@ -3150,7 +3286,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
             if ¬ is_nil(tree, breakable) {
                 let string kind ← wire.symbol(tree, breakable)
 
-                if kind ≢ "do" and kind ≢ "all" and kind ≢ "batch" and kind ≢ "device" and kind ≢ "eligible" then throw variant Invalid { reason = "invalid breakable kind", node = breakable }
+                if kind ≢ "do" and kind ≢ "all" and kind ≢ "batch" and kind ≢ "device" and kind ≢ "eligible" {
+                    throw variant Invalid { reason = "invalid breakable kind", node = breakable }
+                }
             }
 
             let signed block_end ← wire.child(tree, entry, 6)
@@ -3189,7 +3327,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
                 wire.expect_arity(tree, entry_form, 2)
                 let signed anchor ← wire.child(tree, entry_form, 1)
 
-                if ¬ is_nil(tree, anchor) then wire.integer(tree, anchor, false)
+                if ¬ is_nil(tree, anchor) {
+                    wire.integer(tree, anchor, false)
+                }
             }
         }
 
@@ -3202,7 +3342,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
             tagged_span(tree, region, 2, folded)
             let signed anchor ← wire.child(tree, region, 3)
 
-            if ¬ is_nil(tree, anchor) then wire.integer(tree, anchor, false)
+            if ¬ is_nil(tree, anchor) {
+                wire.integer(tree, anchor, false)
+            }
 
             text_list(tree, wire.child(tree, region, 4), "doc")
         }
@@ -3360,7 +3502,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
             cli_bool(tree, wire.child(tree, fact, 4))
         }
 
-        if ¬ is_nil(tree, cli) then cli_program(tree, cli)
+        if ¬ is_nil(tree, cli) {
+            cli_program(tree, cli)
+        }
     }
     catch err {
         match err {
@@ -3368,7 +3512,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
         }
     }
 
-    if ¬ is_nil(tree, constructor) then decode_def(tree, constructor, owner)
+    if ¬ is_nil(tree, constructor) {
+        decode_def(tree, constructor, owner)
+    }
 }
 
 # Zero-copy CLIF byte-view HIR S-expression parser with optional span-folding.
@@ -3441,7 +3587,9 @@ fn fp_skip_space(mut FoldParser p, list<b8> bs) → void {
 fn fp_starts_span_head(list<b8> bs, signed pos, signed end) → bool {
     if pos + 4 ≻ end then return false
 
-    if fp_byte(bs, pos) ≢ 115 or fp_byte(bs, pos + 1) ≢ 112 or fp_byte(bs, pos + 2) ≢ 97 or fp_byte(bs, pos + 3) ≢ 110 then return false
+    if fp_byte(bs, pos) ≢ 115 or fp_byte(bs, pos + 1) ≢ 112 or fp_byte(bs, pos + 2) ≢ 97 or fp_byte(bs, pos + 3) ≢ 110 {
+        return false
+    }
 
     if pos + 4 ≡ end then return true
 
@@ -3455,7 +3603,9 @@ fn fp_validate_span_uint(mut FoldParser p, list<b8> bs) → void ⇥ HirError {
     for ∞ while p.pos ≺ p.end {
         let signed c ← fp_byte(bs, p.pos)
 
-        if c ≺ 48 or c ≻ 57 then break
+        if c ≺ 48 or c ≻ 57 {
+            break
+        }
 
         p.pos ↑
     }
@@ -3464,7 +3614,9 @@ fn fp_validate_span_uint(mut FoldParser p, list<b8> bs) → void ⇥ HirError {
 
     if p.pos - start ≻ p.max_atom_bytes then throw variant LimitExceeded { reason = "atom limit exceeded" }
 
-    if p.pos ≺ p.end and ¬ fp_is_delim(fp_byte(bs, p.pos)) then throw variant Malformed { reason = "invalid span bound", node = start }
+    if p.pos ≺ p.end and ¬ fp_is_delim(fp_byte(bs, p.pos)) {
+        throw variant Malformed { reason = "invalid span bound", node = start }
+    }
 }
 
 fn fp_fold_span(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
@@ -3473,7 +3625,9 @@ fn fp_fold_span(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
     fp_validate_span_uint(mut p, bs)
     fp_skip_space(mut p, bs)
 
-    if p.pos ≽ p.end or fp_byte(bs, p.pos) ≢ 41 then throw variant Malformed { reason = "invalid span arity", node = p.pos }
+    if p.pos ≽ p.end or fp_byte(bs, p.pos) ≢ 41 {
+        throw variant Malformed { reason = "invalid span arity", node = p.pos }
+    }
 
     p.pos ↑
 
@@ -3529,7 +3683,9 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
             return id
         }
 
-        if c ≺ 32 or c ≡ 127 then throw variant Malformed { reason = "control character in quoted atom", node = p.pos }
+        if c ≺ 32 or c ≡ 127 {
+            throw variant Malformed { reason = "control character in quoted atom", node = p.pos }
+        }
 
         if c ≢ 92 {
             if p.pos - start ≽ p.max_atom_bytes then throw variant LimitExceeded { reason = "atom limit exceeded" }
@@ -3566,7 +3722,9 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
                 let signed hb ← fp_byte(bs, p.pos)
                 let signed lb ← fp_byte(bs, p.pos + 1)
 
-                if ¬ fp_is_hex(hb) or ¬ fp_is_hex(lb) then throw variant Malformed { reason = "invalid hex escape", node = -1 }
+                if ¬ fp_is_hex(hb) or ¬ fp_is_hex(lb) {
+                    throw variant Malformed { reason = "invalid hex escape", node = -1 }
+                }
 
                 mut u32 parsed_hex ← 0
 
@@ -3596,7 +3754,7 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
             do {
                 ch ↤ scalar via code
                 let string wide ← ch
-                encoded ← wide ↦ list<b8>
+                encoded ↤ wide
             }
             catch err {
                 throw variant Malformed { reason = "invalid escape", node = p.pos }
@@ -3622,7 +3780,9 @@ fn fp_parse_symbol(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
 
     if p.pos ≡ start then throw variant Malformed { reason = "expected a form", node = start }
 
-    if p.pos - start ≽ 3 and fp_byte(bs, start) ≡ 43 and fp_byte(bs, start + 1) ≡ 43 and fp_byte(bs, start + 2) ≡ 43 then throw variant Malformed { reason = "symbol starts with section marker", node = start }
+    if p.pos - start ≽ 3 and fp_byte(bs, start) ≡ 43 and fp_byte(bs, start + 1) ≡ 43 and fp_byte(bs, start + 2) ≡ 43 {
+        throw variant Malformed { reason = "symbol starts with section marker", node = start }
+    }
 
     fp_clear_buf(mut p.tok_buf)
     fp_append_range(mut p.tok_buf, bs, start, p.pos)
@@ -3655,7 +3815,9 @@ fn fp_parse_form(mut FoldParser p, list<b8> bs, signed depth) → signed ⇥ Hir
         p.pos ↑
         fp_skip_space(mut p, bs)
 
-        if p.fold_spans and depth ≻ 1 and fp_starts_span_head(bs, p.pos, p.end) then return fp_fold_span(mut p, bs)
+        if p.fold_spans and depth ≻ 1 and fp_starts_span_head(bs, p.pos, p.end) {
+            return fp_fold_span(mut p, bs)
+        }
 
         let signed base ← p.scratch_len
 
@@ -3714,7 +3876,9 @@ fn fp_parse_form(mut FoldParser p, list<b8> bs, signed depth) → signed ⇥ Hir
 }
 
 fn fp_parse_range(list<b8> bs, signed start, signed end, Limits limits, bool fold_spans) → sexp.Tree ⇥ HirError {
-    if limits.wire.bytes ≺ 0 or limits.wire.nodes ≺ 0 or limits.wire.children ≺ 0 or limits.wire.atom_bytes ≺ 0 or limits.wire.depth ≺ 0 then throw variant LimitExceeded { reason = "negative resource limit" }
+    if limits.wire.bytes ≺ 0 or limits.wire.nodes ≺ 0 or limits.wire.children ≺ 0 or limits.wire.atom_bytes ≺ 0 or limits.wire.depth ≺ 0 {
+        throw variant LimitExceeded { reason = "negative resource limit" }
+    }
 
     if limits.wire.depth ≻ sexp.max_depth() then throw variant LimitExceeded { reason = "depth limit exceeds reader maximum" }
 
@@ -3730,7 +3894,7 @@ fn fp_parse_range(list<b8> bs, signed start, signed end, Limits limits, bool fol
 }
 
 fn eq_literal(list<b8> bs, signed start, signed end, string lit) → bool {
-    let list<b8> lb ← lit ↦ list<b8>
+    let list<b8> lb ↤ lit
 
     if end - start ≢ lb.length() then return false
 
@@ -3753,7 +3917,9 @@ fn validate_tree(sexp.Tree tree, OwnerId owner, Limits limits, bool folded) → 
         throw variant Malformed { reason = "invalid HIR atom", node = tree.root }
     }
 
-    if canonical then collect_canonical_meta(tree, mut skipped)
+    if canonical {
+        collect_canonical_meta(tree, mut skipped)
+    }
 
     do {
         fixed_nodes(tree, folded, skipped)
@@ -3778,7 +3944,9 @@ fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOption
         end ← selection.end
     }
     catch err {
-        if err ≡ "input limit exceeded" or err ≡ "section limit exceeded" then throw variant LimitExceeded { reason = err }
+        if err ≡ "input limit exceeded" or err ≡ "section limit exceeded" {
+            throw variant LimitExceeded { reason = err }
+        }
 
         throw variant Malformed { reason = err, node = -1 }
     }
@@ -3796,7 +3964,9 @@ fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOption
     catch err {
         match err {
             case Syntax let line, column, offset, reason {
-                if reason ≡ "byte limit exceeded" or reason ≡ "node limit exceeded" or reason ≡ "child limit exceeded" or reason ≡ "atom limit exceeded" or reason ≡ "depth limit exceeded" or reason ≡ "negative resource limit" or reason ≡ "depth limit exceeds reader maximum" then throw variant LimitExceeded { reason = reason }
+                if reason ≡ "byte limit exceeded" or reason ≡ "node limit exceeded" or reason ≡ "child limit exceeded" or reason ≡ "atom limit exceeded" or reason ≡ "depth limit exceeded" or reason ≡ "negative resource limit" or reason ≡ "depth limit exceeds reader maximum" {
+                    throw variant LimitExceeded { reason = reason }
+                }
 
                 throw variant Malformed { reason = reason, node = offset }
             }
@@ -3816,10 +3986,12 @@ fn decode_folded(list<b8> bytes, OwnerId owner, Limits limits) → Envelope ⇥ 
 # `(span <u64> <u64>)` subtrees into a shared `(span)` node.
 @ public
 fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope ⇥ HirError {
-    let list<b8> bs ← source ↦ list<b8>
+    let list<b8> bs ↤ source
     let signed n ← bs.length()
 
-    if limits.wire.bytes ≺ 0 or limits.sections ≺ 0 then throw variant LimitExceeded { reason = "negative resource limit" }
+    if limits.wire.bytes ≺ 0 or limits.sections ≺ 0 {
+        throw variant LimitExceeded { reason = "negative resource limit" }
+    }
 
     if n ≻ limits.wire.bytes then throw variant LimitExceeded { reason = "input limit exceeded" }
 
@@ -3844,9 +4016,13 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
 
         mut signed line_end ← pos
 
-        if pos ≺ n then pos ↑
+        if pos ≺ n {
+            pos ↑
+        }
 
-        if line_end ≻ line_start and fp_byte(bs, line_end - 1) ≡ 13 then line_end ↓
+        if line_end ≻ line_start and fp_byte(bs, line_end - 1) ≡ 13 {
+            line_end ↓
+        }
 
         if line_end - line_start ≽ 3 and fp_byte(bs, line_start) ≡ 43 and fp_byte(bs, line_start + 1) ≡ 43 and fp_byte(bs, line_start + 2) ≡ 43 {
             sections ↑
@@ -3855,7 +4031,9 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
 
             mut signed section_end ← line_start
 
-            if sections ≻ 1 and prev_empty and prev_start ≽ section_start then section_end ← prev_start
+            if sections ≻ 1 and prev_empty and prev_start ≽ section_start {
+                section_end ← prev_start
+            }
 
             if active {
                 end ← section_end
@@ -3865,7 +4043,9 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
             section_start ← pos
 
             if eq_literal(bs, line_start, line_end, "+++ toml") {
-                if sections ≢ 1 then fallback ← true
+                if sections ≢ 1 {
+                    fallback ← true
+                }
             }
             elif line_end - line_start ≽ 13 and eq_literal(bs, line_start, line_start + 13, "+++ sexp hir ") {
                 if selected then throw variant Malformed { reason = "duplicate IR section", node = line_start }
@@ -3892,14 +4072,14 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
         prev_start ← line_start
     }
 
-    if fallback {
-        return decode_folded(bs, owner, limits)
-    }
+    if fallback then return decode_folded(bs, owner, limits)
 
     if sections ≻ 0 {
         if ¬ selected then throw variant Malformed { reason = "missing IR section", node = -1 }
 
-        if active then end ← n
+        if active {
+            end ← n
+        }
     }
 
     let sexp.Tree tree ← fp_parse_range(bs, start, end, limits, true)
