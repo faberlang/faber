@@ -846,6 +846,76 @@ fn lowers_and_runs_mutable_shared_cell_capture_across_calls() {
         }],
     };
 
+    for n in [64, 128] {
+        let mut wide_env = env.clone();
+        let mut wide_main = main_fn.clone();
+        let MirStatementKind::Construct { aggregate, .. } =
+            &mut wide_main.blocks[0].statements[1].kind
+        else {
+            unreachable!()
+        };
+        let MirAggregateFields::Named(fields) = &mut aggregate.fields else {
+            unreachable!()
+        };
+        for i in 1..n {
+            let name = interner.intern(&format!("wide{i}"));
+            let shared = i % 2 == 0;
+            let local_id = if shared { 1 } else { 0 };
+            wide_env.captures.push(MirClosureCapture {
+                source: DefId(1000 + i as u32),
+                name,
+                ty: int,
+                source_place: MirPlace::local(MirLocalId(local_id)),
+                mode: if shared {
+                    MirCaptureMode::Shared
+                } else {
+                    MirCaptureMode::Value
+                },
+            });
+            fields.push(MirNamedOperand {
+                name,
+                value: MirOperand::Place(MirPlace::local(MirLocalId(local_id))),
+            });
+        }
+        let ctx = MirValidationContext::new(&types);
+        let layout =
+            super::compute_env_layout(&wide_env, &ctx, &Default::default(), "test").unwrap();
+        assert_eq!(layout.size, (n * 8) as u32);
+        assert_eq!(
+            layout
+                .fields
+                .iter()
+                .map(|field| field.offset)
+                .collect::<Vec<_>>(),
+            (0..n).map(|i| (i * 8) as u32).collect::<Vec<_>>()
+        );
+        let run_wide = |main| {
+            run_main(
+                &types,
+                &interner,
+                vec![wide_env.clone()],
+                HashMap::new(),
+                HashMap::new(),
+                vec![inc_body.clone(), main],
+                1,
+                &[Scalar::Ptr(0), Scalar::I64(1)],
+            )
+        };
+        let (ordered, ordered_outcome) = run_wide(wide_main.clone());
+        let MirStatementKind::Construct { aggregate, .. } =
+            &mut wide_main.blocks[0].statements[1].kind
+        else {
+            unreachable!()
+        };
+        let MirAggregateFields::Named(fields) = &mut aggregate.fields else {
+            unreachable!()
+        };
+        fields.reverse();
+        let (reordered, reordered_outcome) = run_wide(wide_main);
+        assert_eq!(ordered_outcome, reordered_outcome);
+        assert_eq!(format!("{ordered:?}"), format!("{reordered:?}"));
+    }
+
     // start=1 -> a=4, b=8, *count=18, c=23 -> 4+8+23 = 35
     let (_, outcome) = run_main(
         &types,
@@ -2284,4 +2354,41 @@ fn closure_try_call_with_mut_ref_writes_back_on_error() {
     );
     // x = 13 + 20 = 33, e = 9, return 33 + 9 = 42.
     assert_eq!(outcome, Outcome::Returned(vec![Scalar::I64(42)]));
+}
+
+#[test]
+fn capture_field_index_first_wins_and_bounds_work() {
+    for n in [64, 128] {
+        let mut interner = Interner::new();
+        let names: Vec<_> = (0..n)
+            .map(|i| interner.intern(&format!("field{i}")))
+            .collect();
+        let mut supplied: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| MirNamedOperand {
+                name,
+                value: MirOperand::Constant(MirConstant::Int(i as i64)),
+            })
+            .collect();
+        supplied.push(MirNamedOperand {
+            name: names[0],
+            value: MirOperand::Constant(MirConstant::Int(-1)),
+        });
+        let index = super::CaptureFields::new(&supplied);
+        for (i, &name) in names.iter().enumerate() {
+            assert_eq!(
+                index.get(name, "test").unwrap().value,
+                MirOperand::Constant(MirConstant::Int(i as i64))
+            );
+        }
+        assert!(matches!(
+            index.get(interner.intern("missing"), "test"),
+            Err(crate::LowerError::Unsupported {
+                feature: "closure-capture-missing",
+                ..
+            })
+        ));
+        assert!(index.work.get() <= supplied.len() + names.len() + 1);
+    }
 }
