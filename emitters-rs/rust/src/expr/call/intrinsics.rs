@@ -1260,9 +1260,9 @@ fn generate_range_method(
     match entry.id() {
         Some(IntrinsicId::Contains) => {
             emitter.generate_narrowed_use(receiver)?;
-            emitter.writer.write(".continet(&");
+            emitter.writer.write(".continet(&(");
             emitter.expr_as_type(&args[0].expr, bound_ty)?;
-            emitter.writer.write(")");
+            emitter.writer.write("))");
             Ok(true)
         }
         Some(IntrinsicId::Intersect) => {
@@ -2154,9 +2154,9 @@ fn generate_list_method(
             }
             MirCollectionOp::Contains => {
                 emitter.generate_narrowed_use(receiver)?;
-                emitter.writer.write(".contains(&");
+                emitter.writer.write(".contains(&(");
                 write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
-                emitter.writer.write(")");
+                emitter.writer.write("))");
             }
             MirCollectionOp::Index => {
                 emitter.generate_narrowed_use(receiver)?;
@@ -4646,8 +4646,9 @@ pub(super) fn write_set_operand_borrow(
     emitter: &mut ExprEmitter<'_, '_>,
     operand: &HirExpression,
 ) -> Result<(), CodegenError> {
-    emitter.writer.write("&");
+    emitter.writer.write("&(");
     emitter.generate_narrowed_use(operand)?;
+    emitter.writer.write(")");
     Ok(())
 }
 
@@ -4682,9 +4683,9 @@ fn generate_copia_method(
         }
         MirCollectionOp::Contains => {
             emitter.generate_narrowed_use(receiver)?;
-            emitter.writer.write(".contains(&");
+            emitter.writer.write(".contains(&(");
             write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
-            emitter.writer.write(")");
+            emitter.writer.write("))");
         }
         MirCollectionOp::Delete => {
             emitter.generate_narrowed_use_mut(receiver)?;
