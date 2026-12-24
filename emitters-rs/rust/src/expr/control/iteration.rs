@@ -545,21 +545,18 @@ struct ListLengthBodySafety<'a, 'cg> {
     safe: bool,
 }
 
+fn place_root(codegen: &crate::module::RustCodegen<'_>, place: &HirExpression) -> Option<DefId> {
+    match &place.kind {
+        HirExpressionKind::Path(def_id) => Some(codegen.alias_bind_root(*def_id)),
+        HirExpressionKind::Field(object, _)
+        | HirExpressionKind::Index(object, _)
+        | HirExpressionKind::Deref(object)
+        | HirExpressionKind::NonNull(object, _) => place_root(codegen, object),
+        _ => None,
+    }
+}
 impl ListLengthBodySafety<'_, '_> {
     fn writes_list(&self, place: &HirExpression) -> bool {
-        fn place_root(
-            codegen: &crate::module::RustCodegen<'_>,
-            place: &HirExpression,
-        ) -> Option<DefId> {
-            match &place.kind {
-                HirExpressionKind::Path(def_id) => Some(codegen.alias_bind_root(*def_id)),
-                HirExpressionKind::Field(object, _)
-                | HirExpressionKind::Index(object, _)
-                | HirExpressionKind::Deref(object)
-                | HirExpressionKind::NonNull(object, _) => place_root(codegen, object),
-                _ => None,
-            }
-        }
         place_root(self.codegen, place) == Some(self.list_root)
     }
 }
@@ -3099,6 +3096,34 @@ fn generate_borrowed_array_for_expr_with_emitter(
         }
         _ => false,
     };
+    // Non-path places normally borrow their source. Snapshot them when the
+    // body could invalidate that borrow (including through an unknown call).
+    let snapshot_place = matches!(
+        iter.kind,
+        HirExpressionKind::Field(..) | HirExpressionKind::Deref(..)
+    ) && {
+        let root = place_root(emitter.codegen, iter);
+        if let Some(list_root) = root {
+            let mut safety = ListLengthBodySafety {
+                codegen: emitter.codegen,
+                list_root,
+                safe: true,
+            };
+            radix_hir::visit::HirVisitor::visit_block(&mut safety, block);
+            if let Some(catch) = catch {
+                radix_hir::visit::HirVisitor::visit_block(&mut safety, &catch.body);
+            }
+            !safety.safe
+                || !loop_binder_is_read_only_and_non_escaping(
+                    emitter.codegen,
+                    emitter.types,
+                    binding,
+                    block,
+                )
+        } else {
+            true
+        }
+    };
     let borrow_mut_item = mutable_binder
         && emitter
             .codegen
@@ -3196,7 +3221,16 @@ fn generate_borrowed_array_for_expr_with_emitter(
                     } else {
                         emitter.writer.write("&(");
                     }
-                    emitter.generate_narrowed_use(iter)?;
+                    if snapshot_place && matches!(iter.kind, HirExpressionKind::Deref(..)) {
+                        emitter.writer.write("(");
+                        emitter.generate_narrowed_use(iter)?;
+                        emitter.writer.write(").clone()");
+                    } else {
+                        emitter.generate_narrowed_use(iter)?;
+                        if snapshot_place {
+                            emitter.writer.write(".clone()");
+                        }
+                    }
                     emitter.writer.write(")");
                 }
             }
