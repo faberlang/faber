@@ -263,25 +263,28 @@ fn suffix(string s, signed start) → string {
 # Why: Find the LF byte before a line whose full content is the delimiter.
 # Edge: A delimiter at document end is accepted as the closing fence.
 @ private
-fn delimiter_end(list<b8> document, list<b8> delimiter, signed search_from) → signed {
+fn delimiter_end(string document, string delimiter) → signed {
+    let string needle ← "\n" + delimiter
     let signed doc_len ← document.length()
-    let signed delim_len ← delimiter.length()
-    mut signed pos ← search_from
+    let signed needle_len ← needle.length()
+    mut signed from ← delimiter.length()
 
-    for ∞ while pos ≺ doc_len {
-        if document[pos] ≡ 10 {
-            let signed line_start ← pos + 1
+    for ∞ while from ≺ doc_len {
+        let signed ∪ none found ← document.find(needle, from)
 
-            if line_start + delim_len ≼ doc_len and bytes_match_at(document, line_start, delimiter) {
-                let signed line_end ← line_start + delim_len
+        if found ⊨ none then return -1
 
-                if line_end ≡ doc_len then return pos
+        let signed pos ← found ⁇ 0
+        let signed end ← pos + needle_len
 
-                if document[line_end] ≡ 10 then return pos
-            }
+        if end ≡ doc_len or (document.slice(end, end + 1) ⊥ "") ≡ "\n" {
+            let string prefix ← document.slice(0, pos) ⊥ ""
+            let list<b8> bytes ↤ prefix
+
+            return bytes.length()
         }
 
-        pos ↑
+        from ← pos + 1
     }
 
     return -1
@@ -297,8 +300,8 @@ fn delimiter_end(list<b8> document, list<b8> delimiter, signed search_from) → 
 # exit channel instead of returning partial data.
 @ public
 fn split_frontmatter(string document, string delimiter) → list<string> ⇥ string {
-    let list<b8> doc ↤ document
-    let list<b8> delim ↤ delimiter
+    let list<b8> doc ↤ document + ""
+    let list<b8> delim ↤ delimiter + ""
     let signed doc_len ← doc.length()
     let signed delim_len ← delim.length()
 
@@ -316,7 +319,7 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
         meta_start ↑
     }
 
-    let signed close_line ← delimiter_end(doc, delim, delim_len)
+    let signed close_line ← delimiter_end(document, delimiter)
 
     if close_line ≺ 0 then throw "missing closing delimiter"
 
@@ -485,5 +488,24 @@ fn try_decode(list<b8> data) → string ∪ none {
     }
     catch err {
         return null
+    }
+}
+
++++ faber test
+
+describe "frontmatter boundaries" {
+    test "unicode and partial closing fences" {
+        let list<string> parts ← split_frontmatter("界界\nλ\n界界extra\n界界\n雪", "界界") ⊥ []
+        assert (parts.get(0) ⁇ "missing") ≡ "λ\n界界extra"
+        assert (parts.get(1) ⁇ "missing") ≡ "雪"
+        let list<string> eof ← split_frontmatter("界界\n雪\n界界", "界界") ⊥ []
+        assert (eof.get(0) ⁇ "missing") ≡ "雪"
+        assert (eof.get(1) ⁇ "missing") ≡ ""
+    }
+
+    test "carriage returns are not line feeds" {
+        let list<string> parts ← split_frontmatter("+++\r\nmeta\r\n+++\r\nmore\n+++\nbody\r\n", "+++") ⊥ []
+        assert (parts.get(0) ⁇ "missing") ≡ "\r\nmeta\r\n+++\r\nmore"
+        assert (parts.get(1) ⁇ "missing") ≡ "body\r\n"
     }
 }
