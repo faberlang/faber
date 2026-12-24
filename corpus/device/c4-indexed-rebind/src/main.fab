@@ -27,14 +27,17 @@ main args args {
     # By default check every result. The final-only control isolates readback costs.
     let list<f32> expected_a ← [2.0, -4.0, 6.0, 10.0]
     let list<f32> expected_b ← [14.0, 18.0, -22.0, 26.0]
+
     for exclusive count let step {
         let signed index ← step % 2
         double_cells(banks[index], mut output)
+
         if observe ≡ "each" or step + 1 ≡ count {
             for exclusive 4 let i {
                 let f32 expected ← when index ≡ 0 then expected_a[i] else expected_b[i]
                 assert output[[i]] ≡ expected
             }
+
             console.out ⇇ "§\n"(output[[0]])
         }
     }
