@@ -205,11 +205,10 @@ fn decimal_integer(list<b8> bytes, string text, signed id, bool signed) → stri
 
     mut signed start ← 0
     mut bool negative ← false
-    let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 {
+    if text.starts_with("+") or text.starts_with("-") {
         start ← 1
-        negative ← first ≡ 45
+        negative ← text.starts_with("-")
     }
 
     if start ≡ n then throw variant Invalid { reason = "expected integer", node = id }
@@ -223,7 +222,7 @@ fn decimal_integer(list<b8> bytes, string text, signed id, bool signed) → stri
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then throw variant Invalid { reason = "expected integer", node = id }
+        if c ∉ 48 … 57 then throw variant Invalid { reason = "expected integer", node = id }
     }
 
     let string magnitude ↤ bytes[significant ‥ n] ⊥ ""
@@ -274,22 +273,21 @@ fn hir_atom_kind(ref sexp.Tree tree, signed id, signed max_chars) → signed ⇥
     for range 0 ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≼ 32 or c ≡ 127 or c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 124 then throw variant Invalid { reason = "invalid bare atom", node = id }
+        if c ≼ 32 or c ≡ 127 or c ∈ [40, 41, 34, 59, 124] then throw variant Invalid { reason = "invalid bare atom", node = id }
     }
 
     if hir_float_shape(bytes, text) then return 6
 
     mut signed start ← 0
-    let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 then start ← 1
+    if text.starts_with("+") or text.starts_with("-") then start ← 1
 
     if start ≡ n then return 0
 
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then return 0
+        if c ∉ 48 … 57 then return 0
     }
 
     if start ≡ 1 {
@@ -333,7 +331,7 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
         for range 10 ‥ n let i {
             let signed digit ↤ bytes[i] ↦ u8
 
-            if ¬ ((digit ≽ 48 and digit ≼ 57) or (digit ≽ 65 and digit ≼ 70) or (digit ≽ 97 and digit ≼ 102)) then return false
+            if digit ∉ 48 … 57 and digit ∉ 65 … 70 and digit ∉ 97 … 102 then return false
 
             if digit ≢ 48 then fraction ← true
         }
@@ -343,14 +341,14 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
 
     mut signed pos ← 0
 
-    if n ≻ 0 and ((bytes[0] ↦ u8) ↦ signed ≡ 43 or (bytes[0] ↦ u8) ↦ signed ≡ 45) then pos ← 1
+    if text.starts_with("+") or text.starts_with("-") then pos ← 1
 
     let signed whole ← pos
 
     for ∞ while pos ≺ n {
         let signed digit ↤ bytes[pos] ↦ u8
 
-        if digit ≺ 48 or digit ≻ 57 then break
+        if digit ∉ 48 … 57 then break
 
         pos ↑
     }
@@ -367,7 +365,7 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
         for ∞ while pos ≺ n {
             let signed digit ↤ bytes[pos] ↦ u8
 
-            if digit ≺ 48 or digit ≻ 57 then break
+            if digit ∉ 48 … 57 then break
 
             pos ↑
         }
@@ -384,7 +382,7 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
         for ∞ while pos ≺ n {
             let signed digit ↤ bytes[pos] ↦ u8
 
-            if digit ≺ 48 or digit ≻ 57 then break
+            if digit ∉ 48 … 57 then break
 
             pos ↑
         }
@@ -409,16 +407,15 @@ fn decimal_string(ref sexp.Tree tree, signed id, signed max_chars) → string �
     if n ≡ 0 then throw variant Invalid { reason = "expected decimal", node = id }
 
     mut signed start ← 0
-    let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 then start ← 1
+    if text.starts_with("+") or text.starts_with("-") then start ← 1
 
     if start ≡ n then throw variant Invalid { reason = "expected decimal", node = id }
 
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then throw variant Invalid { reason = "expected decimal", node = id }
+        if c ∉ 48 … 57 then throw variant Invalid { reason = "expected decimal", node = id }
     }
 
     return text
@@ -428,9 +425,8 @@ fn decimal_string(ref sexp.Tree tree, signed id, signed max_chars) → string �
 fn signed_decimal_string(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← decimal_string(tree, id, 40)
     let list<b8> bytes ↤ text
-    let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 then return decimal_integer(bytes, text, id, true)
+    if text.starts_with("+") or text.starts_with("-") then return decimal_integer(bytes, text, id, true)
 
     # Prefixing only affects the temporary check; the original is returned.
     let string signed_text ← "+" + text
@@ -454,7 +450,7 @@ fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ W
     let signed n ← bytes.length()
     mut signed pos ← 0
 
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 45 then pos ↑
+    if text.starts_with("-") then pos ↑
 
     if pos ≡ n then throw variant Invalid { reason = "expected JSON number", node = id }
 
@@ -469,7 +465,7 @@ fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ W
         for ∞ while pos ≺ n {
             let signed digit ↤ bytes[pos] ↦ u8
 
-            if digit ≺ 48 or digit ≻ 57 then break
+            if digit ∉ 48 … 57 then break
 
             pos ↑
         }
@@ -485,7 +481,7 @@ fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ W
         for ∞ while pos ≺ n {
             let signed digit ↤ bytes[pos] ↦ u8
 
-            if digit ≺ 48 or digit ≻ 57 then break
+            if digit ∉ 48 … 57 then break
 
             pos ↑
         }
@@ -503,7 +499,7 @@ fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ W
         for ∞ while pos ≺ n {
             let signed digit ↤ bytes[pos] ↦ u8
 
-            if digit ≺ 48 or digit ≻ 57 then break
+            if digit ∉ 48 … 57 then break
 
             pos ↑
         }
@@ -520,9 +516,8 @@ fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ W
 @ public
 fn unsigned_bits(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← integer(tree, id, false)
-    let list<b8> bytes ↤ text
 
-    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ signed ≡ 48 then throw variant Invalid { reason = "invalid JSON integer", node = id }
+    if text.length() ≻ 1 and text.starts_with("0") then throw variant Invalid { reason = "invalid JSON integer", node = id }
 
     return text
 }

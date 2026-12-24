@@ -64,20 +64,16 @@ class ValidatedAir {
 }
 
 fn clone_set(set<signed> src) → set<signed> {
-    mut set<signed> out ← empty
-
-    for from src let item {
-        out.add(item)
-    }
-
-    return out
+    # Union with the empty set copies: set algebra builds a new set, and the
+    # result is independent of src.
+    return src.union(empty)
 }
 
 fn clone_map(map<signed, signed> src) → map<signed, signed> {
     mut map<signed, signed> out ← empty
 
-    for from src.keys() let key {
-        out[key] ← src[key]
+    for from src at [k] let v {
+        out[k] ← v
     }
 
     return out
@@ -142,30 +138,18 @@ fn block_contains_binding(ir.AirFunction func, signed block_id, signed target) �
     return false
 }
 
-fn find_function_by_id(list<ir.AirFunction> funcs, signed id) → signed {
-    for exclusive funcs.length() let i {
-        if funcs[i].id ≡ id then return i
-    }
-
-    return -1
+# The finders return the matched function, or none when no row matches; the
+# "missing" contract the old -1 sentinels carried lives at the call sites.
+fn find_function_by_id(list<ir.AirFunction> funcs, signed id) → ir.AirFunction ∪ none {
+    return funcs.find(fn (ir.AirFunction f) capture ∴ f.id ≡ id)
 }
 
 fn count_functions_by_source(list<ir.AirFunction> funcs, signed source) → signed {
-    mut signed count ← 0
-
-    for from funcs let f {
-        if f.source ≡ source then count ↑
-    }
-
-    return count
+    return funcs.filter(fn (ir.AirFunction f) capture ∴ f.source ≡ source).length()
 }
 
-fn find_function_by_source(list<ir.AirFunction> funcs, signed source) → signed {
-    for exclusive funcs.length() let i {
-        if funcs[i].source ≡ source then return i
-    }
-
-    return -1
+fn find_function_by_source(list<ir.AirFunction> funcs, signed source) → ir.AirFunction ∪ none {
+    return funcs.find(fn (ir.AirFunction f) capture ∴ f.source ≡ source)
 }
 
 fn check_visible(signed func_id, signed val, set<signed> visible, mut list<ValidationError> errs) → void {
@@ -272,10 +256,13 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, signed expr_id,
                 errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "ambiguous call target (def §)"(callee) })
             }
             else {
-                let signed idx ← find_function_by_source(doc.functions, callee)
-                let signed param_count ← doc.functions[idx].params.length()
+                let ir.AirFunction ∪ none callee_fn ← find_function_by_source(doc.functions, callee)
 
-                if param_count ≢ args.length() then errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "call (def §) has § args, function has § params"(callee, args.length(), param_count) })
+                if callee_fn ≢ null {
+                    let signed param_count ← callee_fn.params.length()
+
+                    if param_count ≢ args.length() then errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "call (def §) has § args, function has § params"(callee, args.length(), param_count) })
+                }
             }
 
             for from args let v {
@@ -306,9 +293,9 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, signed expr_id,
                             errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "ambiguous scan combine (def §)"(combine) })
                         }
                         else {
-                            let signed idx ← find_function_by_source(doc.functions, combine)
+                            let ir.AirFunction ∪ none combine_fn ← find_function_by_source(doc.functions, combine)
 
-                            if doc.functions[idx].params.length() ≢ 2 then errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "scan combine (def §) must have 2 parameters"(combine) })
+                            if combine_fn ≢ null and combine_fn.params.length() ≢ 2 then errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "scan combine (def §) must have 2 parameters"(combine) })
                         }
                     }
                 }
@@ -376,17 +363,15 @@ fn validate_origins(ir.AirDocument doc, mut list<ValidationError> errs) → void
         }
     }
 
-    for exclusive len let i {
-        let types.OriginEntry entry ← doc.origins[i]
-
+    for from doc.origins at [i] let entry {
         match entry.role {
             case Vjp let primal_fn, primal_bind {
-                let signed p_idx ← find_function_by_id(doc.functions, primal_fn)
+                let ir.AirFunction ∪ none primal ← find_function_by_id(doc.functions, primal_fn)
 
-                if p_idx ≺ 0 {
+                if primal ≡ null {
                     errs.append(variant ValidationError.InvalidOrigin { reason ← "vjp origin o§ references missing primal f§"(i, primal_fn) })
                 }
-                elif ¬ block_contains_binding(doc.functions[p_idx], doc.functions[p_idx].body, primal_bind) {
+                elif ¬ block_contains_binding(primal, primal.body, primal_bind) {
                     errs.append(variant ValidationError.InvalidOrigin { reason ← "vjp origin o§ references missing primal binding v§ in f§"(i, primal_bind, primal_fn) })
                 }
             }
@@ -436,24 +421,24 @@ fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → v
             continue
         }
 
-        let signed p_idx ← find_function_by_id(doc.functions, link.primal)
-        let signed b_idx ← find_function_by_id(doc.functions, link.backward)
+        let ir.AirFunction ∪ none primal_fn ← find_function_by_id(doc.functions, link.primal)
+        let ir.AirFunction ∪ none backward_fn ← find_function_by_id(doc.functions, link.backward)
 
-        if p_idx ≺ 0 or b_idx ≺ 0 {
+        if primal_fn ≡ null or backward_fn ≡ null {
             errs.append(variant ValidationError.InvalidCompanion { reason ← "companion references missing function f§/f§"(link.primal, link.backward) })
             continue
         }
 
-        let ir.AirFunction primal ← doc.functions[p_idx]
-        let ir.AirFunction backward ← doc.functions[b_idx]
+        let ir.AirFunction primal ← primal_fn
+        let ir.AirFunction backward ← backward_fn
         let signed ∪ none ret_vjp ← returned_binding_vjp_primal(backward)
 
         if ret_vjp ≢ null and ret_vjp ≢ link.primal then errs.append(variant ValidationError.InvalidCompanion { reason ← "companion primal f§ result vjp names f§"(link.primal, ret_vjp) })
 
         mut map<signed, signed> param_pos ← empty
 
-        for exclusive primal.params.length() let pos {
-            param_pos[primal.params[pos].value] ← pos
+        for from primal.params at [pos] let param {
+            param_pos[param.value] ← pos
         }
 
         mut set<signed> seen_wrt ← empty
@@ -498,9 +483,7 @@ fn check_type_id(signed type_count, signed id, string what, mut list<ValidationE
 fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     let signed count ← doc.types.length()
 
-    for exclusive count let i {
-        let types.AirType entry ← doc.types[i]
-
+    for from doc.types at [i] let entry {
         match entry {
             case Tensor let elem, ? {
                 match elem {
@@ -635,8 +618,8 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_
 fn validate(ir.AirDocument doc) → list<ValidationError> {
     mut list<ValidationError> errs ← []
 
-    for exclusive doc.functions.length() let i {
-        if doc.functions[i].id ≢ i then errs.append(variant ValidationError.InvalidFunctionHandle { index ← i, found ← doc.functions[i].id })
+    for from doc.functions at [i] let func {
+        if func.id ≢ i then errs.append(variant ValidationError.InvalidFunctionHandle { index ← i, found ← func.id })
     }
 
     for from doc.functions let func {
