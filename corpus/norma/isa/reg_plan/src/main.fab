@@ -1,0 +1,517 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/reg_plan register banks, liveness, baseline vs
+# optimized allocation, loop backedge extension, and stack-profile refusals.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_bparam(signed val, ir.ScalarTy ty, signed f, signed b) → ir.BlockParam {
+    return ir.BlockParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_inst(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_bank(profile.TargetProfile p) → reg_plan.TargetRegBank {
+    do {
+        return reg_plan.reg_bank_for_profile(p)
+    }
+    catch err {
+        panic "expected bank for §: §"(p.id, reg_plan.format_error(err))
+    }
+}
+
+fn must_plan(ir.Func f, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(must_verify(f), p, prof_rev, mode)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn must_plan_constrained(ir.Func f, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode, list<reg_plan.FixedConstraint> cs) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs_with_constraints(must_verify(f), p, prof_rev, mode, cs)
+    }
+    catch errs {
+        panic "expected constrained reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn assigned_reg(reg_plan.RegPlan plan, signed val) → reg_plan.PhysReg ∪ none {
+    let reg_plan.RegAssignment ∪ none a ← reg_plan.assignment_for_val(plan, val)
+
+    if a ⊨ none then return null
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let r then return r
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return null
+    }
+}
+
+fn is_spilled(reg_plan.RegPlan plan, signed val) → bool {
+    return reg_plan.spill_for_val(plan, val) ⊭ none
+}
+
+fn reg_id_in(list<reg_plan.PhysReg> regs, signed id) → bool {
+    for from regs let r {
+        if r.id ≡ id then return true
+    }
+
+    return false
+}
+
+fn assert_banks_disjoint(reg_plan.TargetRegBank bank) → void {
+    for from bank.allocatable_gprs let g {
+        assert ¬ reg_plan.is_reserved_reg(bank, g)
+        assert ¬ reg_id_in(bank.scratch_regs, g.id)
+    }
+
+    for from bank.reserved_regs let r {
+        assert r.reserved
+        assert reg_plan.is_reserved_reg(bank, r)
+    }
+}
+
+fn assert_no_overlapping_reg_conflicts(reg_plan.RegPlan plan, reg_plan.TargetRegBank bank) → void {
+    for exclusive plan.assignments.length() let i {
+        let reg_plan.RegAssignment ai ← plan.assignments[i]
+        let reg_plan.PhysReg ∪ none ri ← assigned_reg(plan, ai.val)
+
+        if ri ⊨ none then continue
+
+        assert ¬ reg_plan.is_reserved_reg(bank, ri)
+
+        for range i + 1 ‥ plan.assignments.length() let j {
+            let reg_plan.RegAssignment aj ← plan.assignments[j]
+            let reg_plan.PhysReg ∪ none rj ← assigned_reg(plan, aj.val)
+
+            if rj ⊨ none then continue
+
+            if reg_plan.live_ranges_overlap(ai.range, aj.range) {
+                assert ri.id ≢ rj.id
+            }
+        }
+    }
+}
+
+# Low-pressure scalar function: (a + b) * (a - b) -> 2 params + 3 insts = 5 vals.
+fn make_low_pressure_func() → ir.Func {
+    let ir.Origin o0 ← ir.origin(1, 0, 0, 0)
+    let ir.Origin o1 ← ir.origin(1, 0, 1, 0)
+    let ir.Origin o2 ← ir.origin(1, 0, 2, 0)
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, 1, 0), mk_param(1, ir.ScalarTy.I64, 1, 0)]
+    let list<ir.Inst> insts ← [mk_inst(0, 2, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, o0), mk_inst(1, 3, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 0, rhs ← 1 }, o1), mk_inst(2, 4, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Mul, lhs ← 2, rhs ← 3 }, o2)]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [4] }, term_origin ← ir.origin(1, 0, -1, 0) }
+    return ir.Func { id ← 1, name ← "low_pressure", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+# Sequential chain of short-lived values: only 2-3 live simultaneously,
+# so Optimized reuses registers (0 spills) while Baseline exhausts the bank.
+fn make_disjoint_chain_func(signed steps) → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, 2, 0)]
+    mut list<ir.Inst> insts ← empty
+    mut signed prev ← 0
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+
+    for exclusive steps {
+        let signed cval ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, cval, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, ir.origin(2, 0, next_inst, 0)))
+        next_inst ↑
+        let signed sval ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, sval, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← prev, rhs ← cval }, ir.origin(2, 0, next_inst, 0)))
+        next_inst ↑
+        prev ← sval
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [prev] }, term_origin ← ir.origin(2, 0, -1, 0) }
+    return ir.Func { id ← 2, name ← "disjoint_chain", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+# High-pressure fixture: 12 simultaneously live i64 values summed at the end.
+fn make_high_pressure_func() → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, 3, 0)]
+    mut list<ir.Inst> insts ← empty
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+    mut list<signed> live_vals ← empty
+
+    for exclusive 12 let k {
+        let signed v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, v, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k + 1 } }, ir.origin(3, 0, next_inst, 0)))
+        next_inst ↑
+        live_vals.append(v)
+    }
+
+    mut signed acc ← 0
+
+    for from live_vals let lv {
+        let signed out_v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, out_v, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← lv }, ir.origin(3, 0, next_inst, 0)))
+        next_inst ↑
+        acc ← out_v
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [acc] }, term_origin ← ir.origin(3, 0, -1, 0) }
+    return ir.Func { id ← 3, name ← "high_pressure", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+# Diamond CFG: bb0 branches on v0 > 0 to bb1 (v0 + v1) or bb2 (v0 - v1), joins at bb3(v5).
+fn make_diamond_func() → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, 4, 0), mk_param(1, ir.ScalarTy.I64, 4, 0)]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(0, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, ir.origin(4, 0, 0, 0)), mk_inst(1, 3, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 0, rhs ← 2 }, ir.origin(4, 0, 1, 0))], term ← variant ir.Term.Branch { cond ← 3, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← ir.origin(4, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(2, 4, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, ir.origin(4, 1, 0, 0))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← ir.origin(4, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(3, 5, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 0, rhs ← 1 }, ir.origin(4, 2, 0, 0))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [5] } }, term_origin ← ir.origin(4, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bparam(6, ir.ScalarTy.I64, 4, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [6] }, term_origin ← ir.origin(4, 3, -1, 0) }
+    return ir.Func { id ← 4, name ← "diamond", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+# swap_loop: bb1 carries (a=v4, b=v5, i=v6) across backedge bb1 -> bb1(b, a, i+1)
+# while loop-invariant limit v3 (defined in bb0) stays live across the entire loop.
+fn make_swap_loop_func() → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, 5, 0), mk_param(1, ir.ScalarTy.I64, 5, 0), mk_param(2, ir.ScalarTy.I64, 5, 0)]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, ir.origin(5, 0, 0, 0)), mk_inst(1, 7, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, ir.origin(5, 0, 1, 0))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 3] } }, term_origin ← ir.origin(5, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bparam(4, ir.ScalarTy.I64, 5, 1), mk_bparam(5, ir.ScalarTy.I64, 5, 1), mk_bparam(6, ir.ScalarTy.I64, 5, 1)], insts ← [mk_inst(2, 8, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 6, rhs ← 2 }, ir.origin(5, 1, 0, 0))], term ← variant ir.Term.Branch { cond ← 8, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← empty } }, term_origin ← ir.origin(5, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(3, 9, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 7 }, ir.origin(5, 2, 0, 0))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [5, 4, 9] } }, term_origin ← ir.origin(5, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [4] }, term_origin ← ir.origin(5, 3, -1, 0) }
+    return ir.Func { id ← 5, name ← "swap_loop", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn check_labels_and_banks() → void {
+    assert reg_plan.reg_class_name(reg_plan.RegClass.Gpr) ≡ "gpr"
+    assert reg_plan.reg_class_name(reg_plan.RegClass.Fp) ≡ "fp"
+    assert reg_plan.reg_class_name(reg_plan.RegClass.Vec) ≡ "vec"
+    assert reg_plan.alloc_mode_name(reg_plan.AllocMode.Baseline) ≡ "baseline"
+    assert reg_plan.alloc_mode_name(reg_plan.AllocMode.Optimized) ≡ "optimized"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.StackProfileForbidden) ≡ "stack-profile-forbidden"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.InvalidProfile) ≡ "invalid-profile"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.UnverifiedGraph) ≡ "unverified-graph"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.StaleRevision) ≡ "stale-revision"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.UnsupportedTarget) ≡ "unsupported-target"
+    assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.InvalidConstraint) ≡ "invalid-constraint"
+    let reg_plan.TargetRegBank darwin ← must_bank(profile.aarch64_apple_darwin())
+    let reg_plan.TargetRegBank linux_arm ← must_bank(profile.aarch64_unknown_linux_gnu())
+    let reg_plan.TargetRegBank sysv ← must_bank(profile.x86_64_unknown_linux_gnu())
+    let reg_plan.TargetRegBank win64 ← must_bank(profile.x86_64_pc_windows_msvc())
+    assert darwin.allocatable_gprs.length() ≡ 10
+    assert linux_arm.allocatable_gprs.length() ≡ 10
+    assert reg_id_in(darwin.reserved_regs, 18)
+    assert reg_id_in(darwin.reserved_regs, 29)
+    assert reg_id_in(darwin.reserved_regs, 30)
+    assert reg_id_in(darwin.reserved_regs, 31)
+    assert ¬ reg_id_in(linux_arm.reserved_regs, 18)
+    assert reg_id_in(linux_arm.scratch_regs, 18)
+    assert sysv.allocatable_gprs.length() ≡ 5
+    assert win64.allocatable_gprs.length() ≡ 7
+    assert reg_id_in(sysv.reserved_regs, 4)
+    assert reg_id_in(sysv.reserved_regs, 5)
+    assert reg_id_in(win64.callee_saved_regs, 6)
+    assert reg_id_in(win64.callee_saved_regs, 7)
+    assert_banks_disjoint(darwin)
+    assert_banks_disjoint(linux_arm)
+    assert_banks_disjoint(sysv)
+    assert_banks_disjoint(win64)
+}
+
+fn check_low_and_disjoint_pressure(profile.TargetProfile p) → void {
+    let reg_plan.TargetRegBank bank ← must_bank(p)
+    let ir.Func low ← make_low_pressure_func()
+    let reg_plan.RegPlan low_base ← must_plan(low, p, 1, reg_plan.AllocMode.Baseline)
+    let reg_plan.RegPlan low_opt ← must_plan(low, p, 1, reg_plan.AllocMode.Optimized)
+    assert low_base.spill_requests.is_empty()
+    assert low_opt.spill_requests.is_empty()
+    assert ¬ low_opt.callee_saved_used.is_empty()
+    assert_no_overlapping_reg_conflicts(low_base, bank)
+    assert_no_overlapping_reg_conflicts(low_opt, bank)
+    let ir.Func chain ← make_disjoint_chain_func(8)
+    let reg_plan.RegPlan ch_base ← must_plan(chain, p, 1, reg_plan.AllocMode.Baseline)
+    let reg_plan.RegPlan ch_opt ← must_plan(chain, p, 1, reg_plan.AllocMode.Optimized)
+    assert ch_opt.spill_requests.is_empty()
+    assert ch_opt.spill_requests.length() ≺ ch_base.spill_requests.length()
+    assert_no_overlapping_reg_conflicts(ch_base, bank)
+    assert_no_overlapping_reg_conflicts(ch_opt, bank)
+}
+
+fn check_high_pressure_and_determinism(profile.TargetProfile p) → void {
+    let reg_plan.TargetRegBank bank ← must_bank(p)
+    let ir.Func hp ← make_high_pressure_func()
+    let signed orig_rev ← hp.revision
+    let reg_plan.RegPlan run1 ← must_plan(hp, p, 7, reg_plan.AllocMode.Optimized)
+    let reg_plan.RegPlan run2 ← must_plan(hp, p, 7, reg_plan.AllocMode.Optimized)
+    let reg_plan.RegPlan base_run ← must_plan(hp, p, 7, reg_plan.AllocMode.Baseline)
+    assert hp.revision ≡ orig_rev
+    assert ¬ run1.spill_requests.is_empty()
+    assert ¬ base_run.spill_requests.is_empty()
+    assert run1.spill_requests ≡ run2.spill_requests
+    assert run1.assignments ≡ run2.assignments
+    assert run1.callee_saved_used ≡ run2.callee_saved_used
+    assert_no_overlapping_reg_conflicts(run1, bank)
+    assert_no_overlapping_reg_conflicts(base_run, bank)
+    let reg_plan.SpillRequest first_spill ← run1.spill_requests[0]
+    assert first_spill.slot_index ≡ 0
+    assert first_spill.byte_size ≡ 8
+    assert first_spill.align_bytes ≡ 8
+    assert is_spilled(run1, first_spill.val)
+    let ir.Func bumped ← ir.bump_func_revision(hp)
+    assert reg_plan.is_reg_plan_current(run1, hp, p, 7)
+    assert ¬ reg_plan.is_reg_plan_current(run1, bumped, p, 7)
+    assert ¬ reg_plan.is_reg_plan_current(run1, hp, p, 8)
+    assert ¬ reg_plan.is_reg_plan_current(run1, hp, profile.x86_64_pc_windows_msvc(), 7)
+}
+
+fn check_diamond_and_swap_loop(profile.TargetProfile p) → void {
+    let reg_plan.TargetRegBank bank ← must_bank(p)
+    let ir.Func diamond ← make_diamond_func()
+    let reg_plan.RegPlan d_plan ← must_plan(diamond, p, 1, reg_plan.AllocMode.Optimized)
+    assert d_plan.spill_requests.is_empty()
+    assert_no_overlapping_reg_conflicts(d_plan, bank)
+    let ir.Func loop_f ← make_swap_loop_func()
+    let reg_plan.RegPlan l_plan ← must_plan(loop_f, p, 1, reg_plan.AllocMode.Optimized)
+
+    if bank.allocatable_gprs.length() ≽ 6 {
+        assert l_plan.spill_requests.is_empty()
+    }
+
+    assert_no_overlapping_reg_conflicts(l_plan, bank)
+    let reg_plan.RegAssignment ∪ none a_limit ← reg_plan.assignment_for_val(l_plan, 2)
+    let reg_plan.RegAssignment ∪ none a_step ← reg_plan.assignment_for_val(l_plan, 7)
+    let reg_plan.RegAssignment ∪ none a_x ← reg_plan.assignment_for_val(l_plan, 4)
+    let reg_plan.RegAssignment ∪ none a_y ← reg_plan.assignment_for_val(l_plan, 5)
+    assert a_limit ⊭ none and a_step ⊭ none and a_x ⊭ none and a_y ⊭ none
+    assert reg_plan.live_ranges_overlap(a_limit.range, a_x.range)
+    assert reg_plan.live_ranges_overlap(a_step.range, a_x.range)
+    assert reg_plan.live_ranges_overlap(a_x.range, a_y.range)
+    let reg_plan.PhysReg ∪ none rx ← assigned_reg(l_plan, 4)
+    let reg_plan.PhysReg ∪ none ry ← assigned_reg(l_plan, 5)
+    let reg_plan.PhysReg ∪ none rlim ← assigned_reg(l_plan, 2)
+
+    if rx ⊭ none and ry ⊭ none {
+        assert rx.id ≢ ry.id
+    }
+
+    if rx ⊭ none and rlim ⊭ none {
+        assert rx.id ≢ rlim.id
+    }
+
+    if ry ⊭ none and rlim ⊭ none {
+        assert ry.id ≢ rlim.id
+    }
+}
+
+fn check_constraints() → void {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let ir.Func low ← make_low_pressure_func()
+    let reg_plan.PhysReg x0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "x0", callee_saved ← false, reserved ← false }
+    let reg_plan.FixedConstraint ok_c ← reg_plan.FixedConstraint { val ← 0, pos ← 0, reg ← x0, origin ← ir.origin(1, 0, -1, 0) }
+    let reg_plan.RegPlan plan ← must_plan_constrained(low, darwin, 1, reg_plan.AllocMode.Optimized, [ok_c])
+    let reg_plan.PhysReg ∪ none r0 ← assigned_reg(plan, 0)
+    assert r0 ⊭ none and r0.id ≡ 0
+    let reg_plan.PhysReg x18 ← reg_plan.PhysReg { id ← 18, reg_class ← reg_plan.RegClass.Gpr, name ← "x18", callee_saved ← false, reserved ← false }
+    let reg_plan.FixedConstraint bad_res ← reg_plan.FixedConstraint { val ← 0, pos ← 0, reg ← x18, origin ← ir.origin(1, 0, 0, 3) }
+    assert_plan_fails(must_verify(low), darwin, 1, reg_plan.AllocMode.Optimized, [bad_res], reg_plan.RegPlanErrorKind.InvalidConstraint, "1:0:0+3")
+    let reg_plan.PhysReg fp0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Fp, name ← "d0", callee_saved ← false, reserved ← false }
+    let reg_plan.FixedConstraint bad_cls ← reg_plan.FixedConstraint { val ← 0, pos ← 0, reg ← fp0, origin ← ir.origin(1, 0, 0, 4) }
+    assert_plan_fails(must_verify(low), darwin, 1, reg_plan.AllocMode.Optimized, [bad_cls], reg_plan.RegPlanErrorKind.InvalidConstraint, "1:0:0+4")
+    let reg_plan.FixedConstraint overlap_c1 ← reg_plan.FixedConstraint { val ← 0, pos ← 0, reg ← x0, origin ← ir.origin(1, 0, 0, 5) }
+    let reg_plan.FixedConstraint overlap_c2 ← reg_plan.FixedConstraint { val ← 1, pos ← 0, reg ← x0, origin ← ir.origin(1, 0, 0, 6) }
+    assert_plan_fails(must_verify(low), darwin, 1, reg_plan.AllocMode.Optimized, [overlap_c1, overlap_c2], reg_plan.RegPlanErrorKind.InvalidConstraint, "1:0:0+6")
+    let ir.Func chain ← make_disjoint_chain_func(3)
+    let reg_plan.FixedConstraint disj1 ← reg_plan.FixedConstraint { val ← 1, pos ← 1, reg ← x0, origin ← ir.origin(2, 0, 0, 0) }
+    let reg_plan.FixedConstraint disj2 ← reg_plan.FixedConstraint { val ← 5, pos ← 5, reg ← x0, origin ← ir.origin(2, 0, 4, 0) }
+    let reg_plan.RegPlan base_disj ← must_plan_constrained(chain, darwin, 1, reg_plan.AllocMode.Baseline, [disj1, disj2])
+    let reg_plan.PhysReg ∪ none d1 ← assigned_reg(base_disj, 1)
+    let reg_plan.PhysReg ∪ none d2 ← assigned_reg(base_disj, 5)
+    assert d1 ⊭ none and d1.id ≡ 0 and d2 ⊭ none and d2.id ≡ 0
+    let reg_plan.FixedConstraint bad_pos ← reg_plan.FixedConstraint { val ← 1, pos ← 6, reg ← x0, origin ← ir.origin(2, 0, 0, 7) }
+    assert_plan_fails(must_verify(chain), darwin, 1, reg_plan.AllocMode.Optimized, [bad_pos], reg_plan.RegPlanErrorKind.InvalidConstraint, "2:0:0+7")
+}
+
+fn assert_plan_fails(validate.VerifiedFunc vf, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode, list<reg_plan.FixedConstraint> cs, reg_plan.RegPlanErrorKind expected, string origin_sub) → void {
+    do {
+        let reg_plan.RegPlan ? ← reg_plan.plan_func_regs_with_constraints(vf, p, prof_rev, mode, cs)
+        panic "expected refusal §"(reg_plan.error_kind_name(expected))
+    }
+    catch errs {
+        mut bool matched ← false
+
+        for from errs let e {
+            let string msg ← reg_plan.format_error(e)
+
+            if e.kind ≡ expected and msg.contains("[§]"(reg_plan.error_kind_name(expected))) and msg.contains(origin_sub) {
+                matched ← true
+            }
+        }
+
+        assert matched
+    }
+}
+
+fn check_refusals() → void {
+    let ir.Func low ← make_low_pressure_func()
+    let validate.VerifiedFunc vf ← must_verify(low)
+    let profile.TargetProfile wasm ← profile.wasm32()
+
+    do {
+        let reg_plan.TargetRegBank ? ← reg_plan.reg_bank_for_profile(wasm)
+        panic "expected StackProfileForbidden from reg_bank_for_profile"
+    }
+    catch err {
+        assert err.kind ≡ reg_plan.RegPlanErrorKind.StackProfileForbidden
+        assert reg_plan.format_error(err).contains("[stack-profile-forbidden]")
+    }
+
+    assert_plan_fails(vf, wasm, 1, reg_plan.AllocMode.Baseline, empty, reg_plan.RegPlanErrorKind.StackProfileForbidden, "1:0:-1+0")
+    let profile.TargetProfile bad_stack ← profile.TargetProfile { stack_align ← 3 } from wasm
+    assert_plan_fails(vf, bad_stack, 1, reg_plan.AllocMode.Optimized, empty, reg_plan.RegPlanErrorKind.StackProfileForbidden, "1:0:-1+0")
+    let profile.TargetProfile bad_reg ← profile.TargetProfile { stack_align ← 3 } from profile.aarch64_apple_darwin()
+    assert_plan_fails(vf, bad_reg, 1, reg_plan.AllocMode.Optimized, empty, reg_plan.RegPlanErrorKind.InvalidProfile, "1:0:-1+0")
+    let validate.VerifiedFunc stale ← validate.VerifiedFunc { verified_revision ← 99 } from vf
+    assert_plan_fails(stale, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized, empty, reg_plan.RegPlanErrorKind.StaleRevision, "1:0:-1+0")
+    let ir.Block bad_bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [mk_inst(0, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Copy { src ← 77 }, ir.origin(9, 0, 2, 1))], term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(9, 0, -1, 0) }
+    let ir.Func bad_f ← ir.Func { id ← 9, name ← "bad", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bad_bb] }
+    let validate.VerifiedFunc forged ← validate.VerifiedFunc { func ← bad_f, verified_revision ← 1 }
+    assert_plan_fails(forged, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Optimized, empty, reg_plan.RegPlanErrorKind.UnverifiedGraph, "9:0:2+1")
+}
+
+main {
+    check_labels_and_banks()
+    check_low_and_disjoint_pressure(profile.aarch64_apple_darwin())
+    check_low_and_disjoint_pressure(profile.x86_64_unknown_linux_gnu())
+    check_high_pressure_and_determinism(profile.aarch64_apple_darwin())
+    check_high_pressure_and_determinism(profile.x86_64_unknown_linux_gnu())
+    check_diamond_and_swap_loop(profile.aarch64_apple_darwin())
+    check_diamond_and_swap_loop(profile.x86_64_unknown_linux_gnu())
+    check_constraints()
+    check_refusals()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+
+describe "norma:isa/reg_plan" {
+    test "darwin reserves x18 while linux keeps it scratch" {
+        do {
+            let reg_plan.TargetRegBank darwin ← reg_plan.reg_bank_for_profile(profile.aarch64_apple_darwin())
+            let reg_plan.TargetRegBank linux ← reg_plan.reg_bank_for_profile(profile.aarch64_unknown_linux_gnu())
+            let reg_plan.PhysReg x18 ← reg_plan.PhysReg { id ← 18, reg_class ← reg_plan.RegClass.Gpr, name ← "x18", callee_saved ← false, reserved ← true }
+            assert reg_plan.is_reserved_reg(darwin, x18)
+            assert ¬ reg_plan.is_reserved_reg(linux, x18)
+        }
+        catch err {
+            panic reg_plan.format_error(err)
+        }
+    }
+
+    test "optimized reuses registers across disjoint live ranges" {
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← ir.origin(10, 0, -1, 0) }
+        mut list<ir.Inst> insts ← empty
+        mut signed prev ← 0
+        mut signed v ← 1
+        mut signed iid ← 0
+
+        for exclusive 8 {
+            let signed c ← v
+            v ↑
+            insts.append(ir.Inst { id ← iid, result ← c, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 3 } }, origin ← ir.origin(10, 0, iid, 0) })
+            iid ↑
+            let signed s ← v
+            v ↑
+            insts.append(ir.Inst { id ← iid, result ← s, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← prev, rhs ← c }, origin ← ir.origin(10, 0, iid, 0) })
+            iid ↑
+            prev ← s
+        }
+
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [prev] }, term_origin ← ir.origin(10, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 10, name ← "reuse", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan base ← reg_plan.plan_func_regs(vf, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Baseline)
+            let reg_plan.RegPlan opt ← reg_plan.plan_func_regs(vf, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Optimized)
+            assert opt.spill_requests.is_empty()
+            assert base.spill_requests.length() ≻ opt.spill_requests.length()
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "wasm32 stack profile is forbidden at boundary" {
+        do {
+            let reg_plan.TargetRegBank ? ← reg_plan.reg_bank_for_profile(profile.wasm32())
+            assert false
+        }
+        catch err {
+            assert err.kind ≡ reg_plan.RegPlanErrorKind.StackProfileForbidden
+        }
+    }
+
+    test "high pressure emits deterministic spills on both native targets" {
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← ir.origin(11, 0, -1, 0) }
+        mut list<ir.Inst> insts ← empty
+        mut signed v ← 1
+        mut signed iid ← 0
+        mut list<signed> vals ← empty
+
+        for exclusive 12 let k {
+            let signed lv ← v
+            v ↑
+            insts.append(ir.Inst { id ← iid, result ← lv, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k } }, origin ← ir.origin(11, 0, iid, 0) })
+            iid ↑
+            vals.append(lv)
+        }
+
+        mut signed acc ← 0
+
+        for from vals let lv {
+            let signed nxt ← v
+            v ↑
+            insts.append(ir.Inst { id ← iid, result ← nxt, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← lv }, origin ← ir.origin(11, 0, iid, 0) })
+            iid ↑
+            acc ← nxt
+        }
+
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [acc] }, term_origin ← ir.origin(11, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 11, name ← "pressure", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan arm ← reg_plan.plan_func_regs(vf, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
+            let reg_plan.RegPlan x86 ← reg_plan.plan_func_regs(vf, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Optimized)
+            assert ¬ arm.spill_requests.is_empty()
+            assert x86.spill_requests.length() ≻ arm.spill_requests.length()
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout

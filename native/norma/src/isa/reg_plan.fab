@@ -1,0 +1,885 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/reg\_plan} constructs deterministic, revision-bound physical
+register allocation plans (\texttt{RegPlan}) for verified scalar virtual ISA
+functions (\texttt{validate.VerifiedFunc}) targeting native register-machine
+profiles (\texttt{aarch64\_apple\_darwin}, \texttt{aarch64\_unknown\_linux\_gnu},
+\texttt{x86\_64\_unknown\_linux\_gnu}, \texttt{x86\_64\_pc\_windows\_msvc}). It
+adapts Faber's baseline non-reusing allocation and optimized linear-scan
+allocation conventions without mutating the input \texttt{ir.Func}.
+
+\subsection*{Physical Register Banks and ABI Alignment}
+\begin{itemize}
+  \item \textbf{AArch64 (\texttt{DarwinAapcs64} / \texttt{LinuxAapcs64}):}
+        allocatable GPRs are callee-saved \texttt{x19}--\texttt{x28} (10
+        registers). Reserved registers are \texttt{x29} (\texttt{fp}),
+        \texttt{x30} (\texttt{lr}), and \texttt{sp}, plus platform register
+        \texttt{x18} on Darwin. Scratch registers match
+        \texttt{emitters/isa/src/aarch64.fab} (\texttt{x9}--\texttt{x17}, and
+        \texttt{x18} on Linux).
+  \item \textbf{x86\_64 (\texttt{SysVAmd64} / \texttt{Win64}):} reserved
+        registers are \texttt{rsp} and \texttt{rbp}; scratch registers match
+        \texttt{emitters/isa/src/x86\_64.fab} (\texttt{rax}, \texttt{r10},
+        \texttt{r11}, \texttt{r8}, \texttt{r9}). SysV exposes 5 callee-saved
+        allocatable GPRs (\texttt{rbx}, \texttt{r12}--\texttt{r15}); Win64 adds
+        callee-saved \texttt{rdi} and \texttt{rsi} (7 GPRs).
+  \item \textbf{Disjoint pools:} \texttt{allocatable\_gprs},
+        \texttt{reserved\_regs}, and \texttt{scratch\_regs} are pairwise
+        disjoint on every supported target bank.
+\end{itemize}
+
+\subsection*{Liveness, Allocation Modes, and Fail-Closed Boundaries}
+\begin{itemize}
+  \item \textbf{Stack profiles forbidden:} \texttt{reg\_bank\_for\_profile},
+        \texttt{plan\_func\_regs}, and \texttt{plan\_func\_regs\_with\_constraints}
+        immediately reject any \texttt{ExecModel.Stack} profile (including
+        \texttt{profile.wasm32()}) with
+        \texttt{RegPlanErrorKind.StackProfileForbidden}.
+  \item \textbf{Verification and revision binding:} planners validate the
+        profile via \texttt{profile.validate\_profile}, check proof freshness
+        against \texttt{validate.is\_func\_proof\_current}, re-verify the graph
+        via \texttt{validate.verify\_func}, and record
+        \texttt{graph\_revision} and \texttt{profile\_revision} on
+        \texttt{RegPlan} (checked via \texttt{is\_reg\_plan\_current}).
+  \item \textbf{Program-point numbering and backedge liveness:} reachable
+        blocks are numbered linearly in \texttt{ir.rpo\_block\_ids} order. A
+        backward \texttt{live\_in}/\texttt{live\_out} dataflow fixed point
+        extends every \texttt{LiveRange} across all blocks where the value is
+        live, including loop backedges.
+  \item \textbf{Baseline vs.\ Optimized:} \texttt{AllocMode.Baseline} assigns
+        a fresh GPR per value without reusing expired intervals, spilling once
+        allocatable GPRs are exhausted. \texttt{AllocMode.Optimized} runs
+        deterministic linear scan over ranges sorted by
+        \texttt{(start\_pos, end\_pos, val)}, reusing registers across strictly
+        disjoint intervals (\texttt{end\_pos < next.start\_pos}) while avoiding
+        conflicts with overlapping \texttt{FixedConstraint} entries.
+  \item \textbf{Downstream contract:} \texttt{RegPlan} exposes
+        \texttt{assignments}, \texttt{spill\_requests},
+        \texttt{callee\_saved\_used}, \texttt{reserved\_regs},
+        \texttt{live\_ranges}, \texttt{fixed\_constraints}, and lookup helpers
+        for independent verification, frame layout, and call ABI lowering.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar GPR slice only:} handles \texttt{ir.ScalarTy} values
+        mapped to \texttt{RegClass.Gpr}. \texttt{RegClass.Fp} and
+        \texttt{RegClass.Vec} are defined for forward compatibility, but float,
+        SIMD, and \texttt{i128} register banks and pairing rules live outside
+        this slice.
+  \item \textbf{Callee-saved allocatable pool:} \texttt{allocatable\_gprs}
+        deliberately contains callee-saved GPRs so values survive calls without
+        caller-saved split/reload insertion. ABI argument/return registers
+        (such as \texttt{x0}--\texttt{x7} or \texttt{rdi}/\texttt{rsi}/\texttt{rdx}/\texttt{rcx}/\texttt{r8}/\texttt{r9}/\texttt{rax})
+        remain usable via explicit \texttt{FixedConstraint} entries.
+  \item \textbf{No live-range splitting or coalescing:} spilled values receive
+        deterministic spill slots sized to \texttt{ir.scalar\_ty\_bytes(ty)}
+        without rematerialization or copy coalescing; frame alignment and stack
+        offsets are assigned by the downstream frame layout planner.
+\end{itemize}
+
++++ faber
+# Deterministic typed register allocation plan for verified scalar virtual ISA.
+#
+# Public import: import from "norma:isa/reg_plan"
+# Depends on: norma:isa/{ir,profile,validate}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+
+@ public
+enum RegClass {
+    Gpr,
+    Fp,
+    Vec
+}
+
+@ public
+class PhysReg {
+    let signed id
+    let RegClass reg_class
+    let string name
+    let bool callee_saved
+    let bool reserved
+}
+
+@ public
+class TargetRegBank {
+    let string target_id
+    let profile.Arch arch
+    let profile.Abi abi
+    let list<PhysReg> allocatable_gprs
+    let list<PhysReg> reserved_regs
+    let list<PhysReg> callee_saved_regs
+    let list<PhysReg> scratch_regs
+}
+
+@ public
+enum AllocMode {
+    Baseline,
+    Optimized
+}
+
+@ public
+class LiveRange {
+    let signed val
+    let ir.ScalarTy ty
+    let RegClass reg_class
+    let signed start_pos
+    let signed end_pos
+    let signed def_block
+    let ir.Origin origin
+}
+
+@ public
+class FixedConstraint {
+    let signed val
+    let signed pos
+    let PhysReg reg
+    let ir.Origin origin
+}
+
+@ public
+union ValueLocation {
+    Reg {
+        PhysReg reg
+    },
+    Spill {
+        signed slot_index
+        signed byte_size
+        signed align_bytes
+    }
+}
+
+@ public
+class RegAssignment {
+    let signed val
+    let ir.ScalarTy ty
+    let RegClass reg_class
+    let ValueLocation location
+    let LiveRange range
+    let ir.Origin origin
+}
+
+@ public
+class SpillRequest {
+    let signed slot_index
+    let signed val
+    let ir.ScalarTy ty
+    let signed byte_size
+    let signed align_bytes
+    let ir.Origin origin
+}
+
+@ public
+class RegPlan {
+    let signed func_id
+    let string func_name
+    let signed graph_revision
+    let string target_id
+    let signed profile_revision
+    let AllocMode alloc_mode
+    let list<PhysReg> reserved_regs
+    let list<LiveRange> live_ranges
+    let list<FixedConstraint> fixed_constraints
+    let list<RegAssignment> assignments
+    let list<SpillRequest> spill_requests
+    let list<PhysReg> callee_saved_used
+    let signed program_points
+}
+
+@ public
+enum RegPlanErrorKind {
+    StackProfileForbidden,
+    InvalidProfile,
+    UnverifiedGraph,
+    StaleRevision,
+    UnsupportedTarget,
+    InvalidConstraint
+}
+
+@ public
+class RegPlanError {
+    let RegPlanErrorKind kind
+    let signed func_id
+    let signed block_id
+    let signed inst_id
+    let ir.Origin origin
+    let string message
+}
+
+class BlockTimeline {
+    let list<signed> rpo
+    let map<signed, signed> ord_idx
+    let list<signed> blk_start
+    let list<signed> blk_end
+    let list<map<signed, bool>> blk_use
+    let list<map<signed, bool>> blk_def
+    let list<LiveRange> raw_ranges
+    let signed program_points
+}
+
+class ActiveReg {
+    let signed val
+    let signed end_pos
+    let PhysReg reg
+}
+
+class AllocState {
+    mut list<ActiveReg> active
+    mut list<PhysReg> free_gprs
+    mut list<RegAssignment> assignments
+    mut list<SpillRequest> spills
+    mut map<signed, bool> used_cs_ids
+    mut signed next_spill_slot
+}
+
+@ public
+fn reg_class_name(RegClass rc) → string {
+    match rc {
+        case RegClass.Gpr then return "gpr"
+        case RegClass.Fp then return "fp"
+        case RegClass.Vec then return "vec"
+    }
+}
+
+@ public
+fn alloc_mode_name(AllocMode mode) → string {
+    match mode {
+        case AllocMode.Baseline then return "baseline"
+        case AllocMode.Optimized then return "optimized"
+    }
+}
+
+@ public
+fn error_kind_name(RegPlanErrorKind kind) → string {
+    match kind {
+        case RegPlanErrorKind.StackProfileForbidden then return "stack-profile-forbidden"
+        case RegPlanErrorKind.InvalidProfile then return "invalid-profile"
+        case RegPlanErrorKind.UnverifiedGraph then return "unverified-graph"
+        case RegPlanErrorKind.StaleRevision then return "stale-revision"
+        case RegPlanErrorKind.UnsupportedTarget then return "unsupported-target"
+        case RegPlanErrorKind.InvalidConstraint then return "invalid-constraint"
+    }
+}
+
+@ public
+fn format_error(RegPlanError err) → string {
+    return "reg plan error [§{kind}] fn§{func} bb§{block} inst§{inst} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, block: err.block_id, inst: err.inst_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn make_error(RegPlanErrorKind kind, signed func_id, signed block_id, signed inst_id, ir.Origin orig, string message) → RegPlanError {
+    return RegPlanError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message }
+}
+
+fn single_error(RegPlanError err) → list<RegPlanError> {
+    return [err]
+}
+
+fn gpr(signed id, string name, bool callee_saved, bool reserved) → PhysReg {
+    return PhysReg { id ← id, reg_class ← RegClass.Gpr, name ← name, callee_saved ← callee_saved, reserved ← reserved }
+}
+
+fn aarch64_bank(profile.TargetProfile p) → TargetRegBank {
+    let list<PhysReg> callee_saved ← [gpr(19, "x19", true, false), gpr(20, "x20", true, false), gpr(21, "x21", true, false), gpr(22, "x22", true, false), gpr(23, "x23", true, false), gpr(24, "x24", true, false), gpr(25, "x25", true, false), gpr(26, "x26", true, false), gpr(27, "x27", true, false), gpr(28, "x28", true, false)]
+    mut list<PhysReg> reserved ← [gpr(29, "x29", true, true), gpr(30, "x30", false, true), gpr(31, "sp", false, true)]
+    mut list<PhysReg> scratch ← [gpr(9, "x9", false, false), gpr(10, "x10", false, false), gpr(11, "x11", false, false), gpr(12, "x12", false, false), gpr(13, "x13", false, false), gpr(14, "x14", false, false), gpr(15, "x15", false, false), gpr(16, "x16", false, false), gpr(17, "x17", false, false)]
+
+    if p.abi ≡ profile.Abi.DarwinAapcs64 {
+        reserved.append(gpr(18, "x18", false, true))
+    }
+    else {
+        scratch.append(gpr(18, "x18", false, false))
+    }
+
+    let list<PhysReg> alloc_gprs ← copy callee_saved
+    return TargetRegBank { target_id ← p.id, arch ← p.arch, abi ← p.abi, allocatable_gprs ← alloc_gprs, reserved_regs ← reserved, callee_saved_regs ← callee_saved, scratch_regs ← scratch }
+}
+
+fn x86_64_bank(profile.TargetProfile p) → TargetRegBank {
+    mut list<PhysReg> callee_saved ← [gpr(3, "rbx", true, false)]
+
+    if p.abi ≡ profile.Abi.Win64 {
+        callee_saved.append(gpr(7, "rdi", true, false))
+        callee_saved.append(gpr(6, "rsi", true, false))
+    }
+
+    callee_saved.extend([gpr(12, "r12", true, false), gpr(13, "r13", true, false), gpr(14, "r14", true, false), gpr(15, "r15", true, false)])
+    let list<PhysReg> reserved ← [gpr(4, "rsp", false, true), gpr(5, "rbp", true, true)]
+    let list<PhysReg> scratch ← [gpr(0, "rax", false, false), gpr(10, "r10", false, false), gpr(11, "r11", false, false), gpr(8, "r8", false, false), gpr(9, "r9", false, false)]
+    let list<PhysReg> alloc_gprs ← copy callee_saved
+    return TargetRegBank { target_id ← p.id, arch ← p.arch, abi ← p.abi, allocatable_gprs ← alloc_gprs, reserved_regs ← reserved, callee_saved_regs ← callee_saved, scratch_regs ← scratch }
+}
+
+@ public
+fn reg_bank_for_profile(profile.TargetProfile p) → TargetRegBank ⇥ RegPlanError {
+    let ir.Origin orig ← ir.origin(-1, -1, -1, 0)
+    reject profile.is_stack(p) throw make_error(RegPlanErrorKind.StackProfileForbidden, -1, -1, -1, orig, "stack profile `§` is forbidden in register planning"(p.id))
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw make_error(RegPlanErrorKind.InvalidProfile, -1, -1, -1, orig, profile.format_profile_error(perrs[0]))
+
+    match p.arch {
+        case profile.Arch.AArch64 then return aarch64_bank(p)
+        case profile.Arch.X86_64 then return x86_64_bank(p)
+        case profile.Arch.Wasm32 then throw make_error(RegPlanErrorKind.StackProfileForbidden, -1, -1, -1, orig, "wasm32 target `§` is forbidden in register planning"(p.id))
+    }
+}
+
+@ public
+fn is_reserved_reg(TargetRegBank bank, PhysReg reg) → bool {
+    for from bank.reserved_regs let r {
+        if r.reg_class ≡ reg.reg_class and r.id ≡ reg.id {
+            return true
+        }
+    }
+
+    return false
+}
+
+@ public
+fn live_ranges_overlap(LiveRange a, LiveRange b) → bool {
+    return a.start_pos ≼ b.end_pos and b.start_pos ≼ a.end_pos
+}
+
+fn validate_plan_inputs(validate.VerifiedFunc vf, profile.TargetProfile p) → void ⇥ list<RegPlanError> {
+    let ir.Func f ← vf.func
+    let ir.Origin entry_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+    reject profile.is_stack(p) throw single_error(make_error(RegPlanErrorKind.StackProfileForbidden, f.id, f.entry_block, -1, entry_orig, "stack profile `§` is forbidden in register planning"(p.id)))
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    if ¬ perrs.is_empty() {
+        mut list<RegPlanError> out ← empty
+
+        for from perrs let pe {
+            out.append(make_error(RegPlanErrorKind.InvalidProfile, f.id, f.entry_block, -1, entry_orig, profile.format_profile_error(pe)))
+        }
+
+        throw out
+    }
+
+    require profile.is_register(p) throw single_error(make_error(RegPlanErrorKind.UnsupportedTarget, f.id, f.entry_block, -1, entry_orig, "target `§` does not use a register execution model"(p.id)))
+    require validate.is_func_proof_current(vf, f) throw single_error(make_error(RegPlanErrorKind.StaleRevision, f.id, f.entry_block, -1, entry_orig, "verified proof revision §{got} does not match function revision §{want}"(got: vf.verified_revision, want: f.revision)))
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+
+    if ¬ verrs.is_empty() {
+        mut list<RegPlanError> out ← empty
+
+        for from verrs let ve {
+            out.append(make_error(RegPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
+        }
+
+        throw out
+    }
+}
+
+fn record_def(signed val, ir.ScalarTy ty, signed def_block, ir.Origin orig, signed pos, mut map<signed, signed> idx_by_val, mut list<LiveRange> ranges) → void {
+    let signed ∪ none existing ← idx_by_val.get(val)
+
+    if existing ⊨ none {
+        idx_by_val[val] ← ranges.length()
+        ranges.append(LiveRange { val ← val, ty ← ty, reg_class ← RegClass.Gpr, start_pos ← pos, end_pos ← pos, def_block ← def_block, origin ← orig })
+        return
+    }
+
+    let LiveRange prev ← copy ranges[existing]
+    ranges[existing] ← LiveRange { start_pos ← prev.start_pos ⊓ pos, end_pos ← prev.end_pos ⊔ pos } from prev
+}
+
+fn record_use(signed val, signed pos, map<signed, signed> idx_by_val, mut list<LiveRange> ranges, map<signed, bool> def_set, mut map<signed, bool> use_set) → void {
+    let signed ∪ none existing ← idx_by_val.get(val)
+
+    if existing ⊭ none {
+        let LiveRange prev ← copy ranges[existing]
+        ranges[existing] ← LiveRange { start_pos ← prev.start_pos ⊓ pos, end_pos ← prev.end_pos ⊔ pos } from prev
+    }
+
+    if ¬ def_set.has(val) {
+        use_set[val] ← true
+    }
+}
+
+fn scan_block_timeline(ir.Block b, signed start_pos, mut map<signed, signed> idx_by_val, mut list<LiveRange> ranges, mut map<signed, bool> def_set, mut map<signed, bool> use_set) → signed {
+    mut signed pos ← start_pos
+
+    for from b.params let bp {
+        record_def(bp.val, bp.ty, b.id, bp.origin, pos, mut idx_by_val, mut ranges)
+        def_set[bp.val] ← true
+    }
+
+    pos ↑
+
+    for from b.insts let inst {
+        for from ir.inst_used_vals(inst) let u {
+            record_use(u, pos, idx_by_val, mut ranges, def_set, mut use_set)
+        }
+
+        record_def(inst.result, inst.ty, b.id, inst.origin, pos, mut idx_by_val, mut ranges)
+        def_set[inst.result] ← true
+        pos ↑
+    }
+
+    for from ir.term_used_vals(b.term) let u {
+        record_use(u, pos, idx_by_val, mut ranges, def_set, mut use_set)
+    }
+
+    return pos
+}
+
+fn build_block_timeline(ir.Func f) → BlockTimeline {
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    mut map<signed, signed> ord_idx ← empty
+    mut list<signed> blk_start ← empty
+    mut list<signed> blk_end ← empty
+    mut list<map<signed, bool>> blk_use ← empty
+    mut list<map<signed, bool>> blk_def ← empty
+    mut map<signed, signed> idx_by_val ← empty
+    mut list<LiveRange> ranges ← empty
+    mut signed pos ← 0
+
+    for from f.params let p {
+        record_def(p.val, p.ty, f.entry_block, p.origin, pos, mut idx_by_val, mut ranges)
+    }
+
+    for from rpo at [oi] let bid {
+        ord_idx[bid] ← oi
+        blk_start.append(pos)
+        mut map<signed, bool> d_set ← empty
+        mut map<signed, bool> u_set ← empty
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            pos ← scan_block_timeline(b, pos, mut idx_by_val, mut ranges, mut d_set, mut u_set)
+        }
+
+        blk_end.append(pos)
+        blk_def.append(d_set)
+        blk_use.append(u_set)
+        pos ↑
+    }
+
+    return BlockTimeline { rpo ← rpo, ord_idx ← ord_idx, blk_start ← blk_start, blk_end ← blk_end, blk_use ← blk_use, blk_def ← blk_def, raw_ranges ← ranges, program_points ← pos }
+}
+
+fn propagate_block_liveness(list<signed> succs, map<signed, bool> d_set, list<map<signed, bool>> live_in, mut map<signed, bool> in_s, mut map<signed, bool> out_s) → bool {
+    mut bool changed ← false
+
+    for from succs let si {
+        for from live_in[si].keys() let v {
+            if ¬ out_s.has(v) {
+                out_s[v] ← true
+                changed ← true
+            }
+
+            if ¬ d_set.has(v) and ¬ in_s.has(v) {
+                in_s[v] ← true
+                changed ← true
+            }
+        }
+    }
+
+    return changed
+}
+
+fn extend_val_point(signed val, signed pt, map<signed, signed> idx_by_val, mut list<LiveRange> ranges) → void {
+    let signed ∪ none idx ← idx_by_val.get(val)
+
+    if idx ⊨ none then return
+
+    let LiveRange prev ← copy ranges[idx]
+    ranges[idx] ← LiveRange { start_pos ← prev.start_pos ⊓ pt, end_pos ← prev.end_pos ⊔ pt } from prev
+}
+
+fn build_succ_indices(ir.Func f, BlockTimeline tl) → list<list<signed>> {
+    mut list<list<signed>> succs ← empty
+
+    for from tl.rpo let bid {
+        mut list<signed> out ← empty
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            for from ir.term_edges(b.term) let e {
+                let signed ∪ none si ← tl.ord_idx.get(e.target)
+
+                if si ⊭ none {
+                    out.append(si)
+                }
+            }
+        }
+
+        succs.append(out)
+    }
+
+    return succs
+}
+
+fn init_live_in(BlockTimeline tl) → list<map<signed, bool>> {
+    mut list<map<signed, bool>> live_in ← empty
+
+    for from tl.blk_use let u_set {
+        mut map<signed, bool> init_in ← empty
+
+        for from u_set.keys() let v {
+            init_in[v] ← true
+        }
+
+        live_in.append(init_in)
+    }
+
+    return live_in
+}
+
+fn init_live_out(signed nblocks) → list<map<signed, bool>> {
+    mut list<map<signed, bool>> live_out ← empty
+
+    for exclusive nblocks {
+        live_out.append(empty)
+    }
+
+    return live_out
+}
+
+fn extend_ranges_from_liveness(BlockTimeline tl, list<map<signed, bool>> live_in, list<map<signed, bool>> live_out) → list<LiveRange> {
+    mut list<LiveRange> ranges ← copy tl.raw_ranges
+    mut map<signed, signed> idx_by_val ← empty
+
+    for from ranges at [i] let lr {
+        idx_by_val[lr.val] ← i
+    }
+
+    for exclusive tl.rpo.length() let oi {
+        for from live_in[oi].keys() let v {
+            extend_val_point(v, tl.blk_start[oi], idx_by_val, mut ranges)
+        }
+
+        for from live_out[oi].keys() let v {
+            extend_val_point(v, tl.blk_end[oi], idx_by_val, mut ranges)
+        }
+    }
+
+    return ranges
+}
+
+fn compute_live_ranges(ir.Func f, BlockTimeline tl) → list<LiveRange> {
+    let signed nblocks ← tl.rpo.length()
+    let list<list<signed>> blk_succs ← build_succ_indices(f, tl)
+    mut list<map<signed, bool>> live_in ← init_live_in(tl)
+    mut list<map<signed, bool>> live_out ← init_live_out(nblocks)
+
+    for ∞ {
+        mut bool changed ← false
+
+        for reverse 0 ‥ nblocks let oi {
+            mut map<signed, bool> in_s ← live_in[oi]
+            mut map<signed, bool> out_s ← live_out[oi]
+
+            if propagate_block_liveness(blk_succs[oi], tl.blk_def[oi], live_in, mut in_s, mut out_s) {
+                live_in[oi] ← in_s
+                live_out[oi] ← out_s
+                changed ← true
+            }
+        }
+
+        if ¬ changed then break
+    }
+
+    let list<LiveRange> ranges ← extend_ranges_from_liveness(tl, live_in, live_out)
+    return sort via asc from ranges let lr {
+        return tuple<signed, signed, signed> [lr.start_pos, lr.end_pos, lr.val]
+    }
+}
+
+fn phys_reg_id_valid(TargetRegBank bank, PhysReg reg) → bool {
+    if reg.reg_class ≢ RegClass.Gpr or reg.id ≺ 0 {
+        return false
+    }
+
+    match bank.arch {
+        case profile.Arch.AArch64 then return reg.id ≼ 30
+        case profile.Arch.X86_64 then return reg.id ≼ 15
+        case profile.Arch.Wasm32 then return false
+    }
+}
+
+fn validate_one_constraint(signed func_id, TargetRegBank bank, signed program_points, map<signed, LiveRange> range_by_val, FixedConstraint c) → RegPlanError ∪ none {
+    let LiveRange ∪ none lr ← range_by_val.get(c.val)
+
+    if lr ⊨ none then return make_error(RegPlanErrorKind.InvalidConstraint, func_id, -1, -1, c.origin, "constraint references unknown or unreachable value v§"(c.val))
+
+    if c.pos ≺ 0 or c.pos ≽ program_points or c.pos ≺ lr.start_pos or c.pos ≻ lr.end_pos {
+        return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, c.origin, "constraint pos §{pos} out of live range [§{lo}‥§{hi}] for v§{val}"(pos: c.pos, lo: lr.start_pos, hi: lr.end_pos, val: c.val))
+    }
+
+    if c.reg.reg_class ≢ lr.reg_class then return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, c.origin, "constraint reg class §{got} does not match value class §{want}"(got: reg_class_name(c.reg.reg_class), want: reg_class_name(lr.reg_class)))
+
+    if is_reserved_reg(bank, c.reg) or c.reg.reserved {
+        return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, c.origin, "constraint cannot target reserved register `§`"(c.reg.name))
+    }
+
+    if ¬ phys_reg_id_valid(bank, c.reg) then return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, c.origin, "constraint register `§{name}` (id §{id}) invalid for target §{tid}"(name: c.reg.name, id: c.reg.id, tid: bank.target_id))
+
+    return null
+}
+
+fn check_constraint_pair(signed func_id, map<signed, LiveRange> range_by_val, FixedConstraint a, FixedConstraint b) → RegPlanError ∪ none {
+    if a.val ≡ b.val {
+        if a.reg.id ≢ b.reg.id then return make_error(RegPlanErrorKind.InvalidConstraint, func_id, -1, -1, b.origin, "conflicting fixed constraints for v§{val}: `§{r1}` vs `§{r2}`"(val: b.val, r1: a.reg.name, r2: b.reg.name))
+
+        return null
+    }
+
+    if a.reg.id ≢ b.reg.id then return null
+
+    let LiveRange ∪ none la ← range_by_val.get(a.val)
+    let LiveRange ∪ none lb ← range_by_val.get(b.val)
+
+    if la ⊭ none and lb ⊭ none and live_ranges_overlap(la, lb) {
+        return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lb.def_block, -1, b.origin, "overlapping fixed constraints for v§{v1} and v§{v2} both require `§{reg}`"(v1: a.val, v2: b.val, reg: b.reg.name))
+    }
+
+    return null
+}
+
+fn validate_constraints(signed func_id, TargetRegBank bank, signed program_points, list<LiveRange> ranges, list<FixedConstraint> constraints) → map<signed, FixedConstraint> ⇥ list<RegPlanError> {
+    mut map<signed, LiveRange> range_by_val ← empty
+
+    for from ranges let lr {
+        range_by_val[lr.val] ← lr
+    }
+
+    mut list<RegPlanError> errors ← empty
+    mut map<signed, FixedConstraint> by_val ← empty
+
+    for from constraints let c {
+        let RegPlanError ∪ none err ← validate_one_constraint(func_id, bank, program_points, range_by_val, c)
+
+        if err ⊭ none {
+            errors.append(err)
+            continue
+        }
+
+        by_val[c.val] ← c
+    }
+
+    for exclusive constraints.length() let i {
+        for range i + 1 ‥ constraints.length() let j {
+            let RegPlanError ∪ none err ← check_constraint_pair(func_id, range_by_val, constraints[i], constraints[j])
+
+            if err ⊭ none {
+                errors.append(err)
+            }
+        }
+    }
+
+    require errors.is_empty() throw errors
+    return by_val
+}
+
+fn is_callee_saved_in_bank(TargetRegBank bank, PhysReg reg) → bool {
+    for from bank.callee_saved_regs let cs {
+        if cs.reg_class ≡ reg.reg_class and cs.id ≡ reg.id {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn is_in_allocatable_gprs(TargetRegBank bank, PhysReg reg) → bool {
+    for from bank.allocatable_gprs let g {
+        if g.reg_class ≡ reg.reg_class and g.id ≡ reg.id {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn canonical_free_pool(TargetRegBank bank, list<PhysReg> free_gprs) → list<PhysReg> {
+    mut list<PhysReg> out ← empty
+
+    for from bank.allocatable_gprs let g {
+        for from free_gprs let f {
+            if f.id ≡ g.id and f.reg_class ≡ g.reg_class {
+                out.append(g)
+                break
+            }
+        }
+    }
+
+    return out
+}
+
+fn expire_finished(TargetRegBank bank, AllocMode mode, signed cur_start, mut AllocState state) → void {
+    mut list<ActiveReg> keep ← empty
+    mut list<PhysReg> returned ← copy state.free_gprs
+
+    for from state.active let act {
+        if act.end_pos ≺ cur_start {
+            if mode ≡ AllocMode.Optimized and is_in_allocatable_gprs(bank, act.reg) {
+                returned.append(act.reg)
+            }
+        }
+        else {
+            keep.append(act)
+        }
+    }
+
+    state.active ← keep
+    state.free_gprs ← canonical_free_pool(bank, returned)
+}
+
+fn active_uses_reg(list<ActiveReg> active, signed reg_id) → bool {
+    for from active let act {
+        if act.reg.id ≡ reg_id then return true
+    }
+
+    return false
+}
+
+fn reg_blocked_by_fixed(LiveRange lr, signed reg_id, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val) → bool {
+    for from all_ranges let other {
+        if other.val ≡ lr.val then continue
+
+        let FixedConstraint ∪ none fc ← fixed_by_val.get(other.val)
+
+        if fc ⊭ none and fc.reg.id ≡ reg_id and live_ranges_overlap(lr, other) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn remove_free_reg(list<PhysReg> free_gprs, signed reg_id) → list<PhysReg> {
+    return free_gprs.filter(fn (PhysReg r) capture ∴ r.id ≢ reg_id)
+}
+
+fn record_reg_assignment(TargetRegBank bank, LiveRange lr, PhysReg reg, mut AllocState state) → void {
+    if is_callee_saved_in_bank(bank, reg) {
+        state.used_cs_ids[reg.id] ← true
+    }
+
+    state.free_gprs ← remove_free_reg(state.free_gprs, reg.id)
+    state.active.append(ActiveReg { val ← lr.val, end_pos ← lr.end_pos, reg ← reg })
+    state.assignments.append(RegAssignment { val ← lr.val, ty ← lr.ty, reg_class ← lr.reg_class, location ← variant ValueLocation.Reg { reg ← reg }, range ← lr, origin ← lr.origin })
+}
+
+fn record_spill_assignment(LiveRange lr, mut AllocState state) → void {
+    let signed slot ← state.next_spill_slot
+    state.next_spill_slot ↑
+    let signed bytes ← ir.scalar_ty_bytes(lr.ty)
+    let _ loc ← variant ValueLocation.Spill { slot_index ← slot, byte_size ← bytes, align_bytes ← bytes }
+    state.spills.append(SpillRequest { slot_index ← slot, val ← lr.val, ty ← lr.ty, byte_size ← bytes, align_bytes ← bytes, origin ← lr.origin })
+    state.assignments.append(RegAssignment { val ← lr.val, ty ← lr.ty, reg_class ← lr.reg_class, location ← loc, range ← lr, origin ← lr.origin })
+}
+
+fn pick_free_reg(LiveRange lr, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val, AllocState state) → PhysReg ∪ none {
+    for from state.free_gprs let cand {
+        if ¬ reg_blocked_by_fixed(lr, cand.id, all_ranges, fixed_by_val) then return cand
+    }
+
+    return null
+}
+
+fn assign_one_range(signed func_id, TargetRegBank bank, AllocMode mode, LiveRange lr, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val, mut AllocState state) → void ⇥ RegPlanError {
+    expire_finished(bank, mode, lr.start_pos, mut state)
+
+    let FixedConstraint ∪ none fc ← fixed_by_val.get(lr.val)
+
+    if fc ⊭ none {
+        reject active_uses_reg(state.active, fc.reg.id) throw make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, fc.origin, "fixed register `§{reg}` already active when assigning v§{val}"(reg: fc.reg.name, val: lr.val))
+        record_reg_assignment(bank, lr, fc.reg, mut state)
+        return
+    }
+
+    let PhysReg ∪ none chosen ← pick_free_reg(lr, all_ranges, fixed_by_val, state)
+
+    if chosen ⊭ none {
+        record_reg_assignment(bank, lr, chosen, mut state)
+    }
+    else {
+        record_spill_assignment(lr, mut state)
+    }
+}
+
+fn collect_callee_saved_used(TargetRegBank bank, map<signed, bool> used_cs_ids) → list<PhysReg> {
+    mut list<PhysReg> out ← empty
+
+    for from bank.callee_saved_regs let cs {
+        if used_cs_ids.has(cs.id) {
+            out.append(cs)
+        }
+    }
+
+    return out
+}
+
+fn bank_for_planning(signed func_id, profile.TargetProfile p) → TargetRegBank ⇥ list<RegPlanError> {
+    do {
+        return reg_bank_for_profile(p)
+    }
+    catch err {
+        throw single_error(RegPlanError { func_id ← func_id } from err)
+    }
+}
+
+@ public
+fn plan_func_regs_with_constraints(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, AllocMode mode, list<FixedConstraint> constraints) → RegPlan ⇥ list<RegPlanError> {
+    validate_plan_inputs(vf, p)
+    let ir.Func f ← vf.func
+    let TargetRegBank bank ← bank_for_planning(f.id, p)
+    let BlockTimeline tl ← build_block_timeline(f)
+    let list<LiveRange> ranges ← compute_live_ranges(f, tl)
+    let map<signed, FixedConstraint> fixed_by_val ← validate_constraints(f.id, bank, tl.program_points, ranges, constraints)
+    let list<PhysReg> init_free ← copy bank.allocatable_gprs
+    mut AllocState state ← AllocState { active ← empty, free_gprs ← init_free, assignments ← empty, spills ← empty, used_cs_ids ← empty, next_spill_slot ← 0 }
+
+    for from ranges let lr {
+        do {
+            assign_one_range(f.id, bank, mode, lr, ranges, fixed_by_val, mut state)
+        }
+        catch err {
+            throw single_error(err)
+        }
+    }
+
+    let list<PhysReg> cs_used ← collect_callee_saved_used(bank, state.used_cs_ids)
+    let list<PhysReg> res_copy ← copy bank.reserved_regs
+    let list<FixedConstraint> fc_copy ← copy constraints
+    return RegPlan { func_id ← f.id, func_name ← f.name, graph_revision ← f.revision, target_id ← p.id, profile_revision ← profile_revision, alloc_mode ← mode, reserved_regs ← res_copy, live_ranges ← ranges, fixed_constraints ← fc_copy, assignments ← state.assignments, spill_requests ← state.spills, callee_saved_used ← cs_used, program_points ← tl.program_points }
+}
+
+@ public
+fn plan_func_regs(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, AllocMode mode) → RegPlan ⇥ list<RegPlanError> {
+    return plan_func_regs_with_constraints(vf, p, profile_revision, mode, empty)
+}
+
+@ public
+fn is_reg_plan_current(RegPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision) → bool {
+    if plan.func_id ≢ current.id or plan.graph_revision ≢ current.revision {
+        return false
+    }
+
+    return plan.target_id ≡ p.id and plan.profile_revision ≡ profile_revision
+}
+
+@ public
+fn assignment_for_val(RegPlan plan, signed val) → RegAssignment ∪ none {
+    for from plan.assignments let a {
+        if a.val ≡ val then return a
+    }
+
+    return null
+}
+
+@ public
+fn spill_for_val(RegPlan plan, signed val) → SpillRequest ∪ none {
+    for from plan.spill_requests let s {
+        if s.val ≡ val then return s
+    }
+
+    return null
+}
