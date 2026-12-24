@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "../../emitters-gen/norma_fingerprint.rs"]
+mod norma_fingerprint;
 #[path = "../../emitters-gen/validate_generated.rs"]
 mod validate_generated;
 
@@ -31,12 +33,16 @@ fn main() {
     let generated = if source_path.is_file() {
         let raw = fs::read_to_string(&source_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", source_path.display()));
+        let digest = norma_fingerprint::inputs(&manifest_dir.join("../.."), true);
+        let raw = norma_fingerprint::verify(&raw, &digest).unwrap_or_else(|reason| {
+            panic!("stale Norma artifact {} ({reason}). Rebuild faber-stage1 and run scripta/generate-fab-emitters", source_path.display())
+        });
         assert!(
-            validate_generated::valid_norma_library(&raw),
+            validate_generated::valid_norma_library(raw),
             "invalid generated Norma source {}; expected an exported module, no entry main and no external Norma reexports; regenerate with the current faber-stage1",
             source_path.display()
         );
-        prepare_library(&raw, &source_path)
+        prepare_library(raw, &source_path)
     } else if explicit_dir.is_some() {
         panic!(
             "missing Stage-1 generated Norma source {}; run `./scripta/generate-fab-emitters` first",

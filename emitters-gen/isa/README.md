@@ -18,8 +18,7 @@ mkdir -p target/generated-native target/generated-emitters
 cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
 STAGE1="$PWD/target/debug/faber-stage1"
 GENERATED="$PWD/target/generated-emitters"
-env -u FABER_STAGE1_EXTERNAL_NORMA "$STAGE1" emit -t rust --library --library-home "$PWD/native" --no-ir-cache -o "$GENERATED/norma.rs" native/norma
-FABER_STAGE1_EXTERNAL_NORMA=1 "$STAGE1" emit -t rust --library --library-home "$PWD/native" --no-ir-cache -o "$GENERATED/isa.rs" emitters/isa
+./scripta/generate-fab-emitters --faber "$STAGE1" --out "$GENERATED" isa
 FABER_GENERATED_EMITTERS_DIR="$GENERATED" cargo build --locked -p faber-bundle --bin faber-all --no-default-features --features emit-isa,prebuilt-clif-runtime
 ```
 

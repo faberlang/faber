@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import subprocess
 import sys
@@ -59,8 +60,16 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
     if not pkg_dir.is_dir():
         return target, False, f"missing package directory: {pkg_dir}"
     emit_env = os.environ.copy()
+    fingerprint = None
     if target == "norma":
         emit_env.pop("FABER_STAGE1_EXTERNAL_NORMA", None)
+        probe = subprocess.run(
+            [str(faber), "--print-norma-fingerprint", str(ROOT)],
+            capture_output=True, text=True, encoding="utf-8", env=emit_env, check=False,
+        )
+        fingerprint = probe.stdout.strip()
+        if probe.returncode or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint):
+            return target, False, "rebuild faber-stage1 for this checkout: " + probe.stderr.strip()
     else:
         emit_env["FABER_STAGE1_EXTERNAL_NORMA"] = "1"
     t0 = time.monotonic()
@@ -97,9 +106,12 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
             "generated source does not reference faber_gen_norma; "
             "rebuild faber-stage1 with external Norma support and regenerate"
         )
-    unchanged = dest.is_file() and dest.read_text(encoding="utf-8") == content
+    if fingerprint is not None:
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        content = f"// faber-norma-v1 {fingerprint} {digest}\n{content}"
+    unchanged = dest.is_file() and dest.read_bytes() == content.encode("utf-8")
     if not unchanged:
-        dest.write_text(content, encoding="utf-8")
+        dest.write_bytes(content.encode("utf-8"))
     state = "unchanged" if unchanged else "wrote"
     return target, True, f"{state} {len(content)} bytes ({len(content.splitlines())} lines) in {dt:.1f}s"
 

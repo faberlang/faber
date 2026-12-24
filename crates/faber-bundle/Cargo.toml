@@ -17,6 +17,7 @@ name = "faber-all"
 path = "src/all.rs"
 
 [dependencies]
+handroll = { path = "../handroll", optional = true }
 faber = { path = "../faber", default-features = false, features = ["full-targets"] }
 faber-emitter-api = { path = "../faber-emitter-api" }
 faber-emit-amd = { path = "../../emitters-rs/amd", optional = true }
@@ -47,7 +48,7 @@ emit-isa = ["dep:faber-gen-isa"]
 
 emit-metal = ["dep:faber-emit-metal"]
 emit-python = ["dep:faber-emit-python"]
-emit-rust = ["dep:faber-emit-rust"]
+emit-rust = ["dep:faber-emit-rust", "dep:handroll"]
 emit-swift = ["dep:faber-emit-swift"]
 emit-ts = ["dep:faber-emit-ts"]
 emit-fortran = ["dep:faber-gen-fortran"]
