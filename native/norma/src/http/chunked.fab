@@ -62,19 +62,7 @@ fn decode(list<b8> data) → list<b8> ⇥ string {
 }
 
 fn hex_string(signed n) → string {
-    if n ≡ 0 then return "0"
-
-    let string digits ← "0123456789abcdef"
-    mut string acc ← ""
-    mut signed v ← n
-
-    for ∞ while v ≻ 0 {
-        let signed d ← v % 16
-        acc ← digits[d ‥ d + 1] + acc
-        v ← v / 16
-    }
-
-    return acc
+    return n ¶ "x"
 }
 
 fn byte_at(list<b8> data, signed i) → signed {
@@ -104,26 +92,24 @@ fn parse_size_line(list<b8> data, signed start, signed end) → signed ⇥ strin
     if start ≽ end then throw "norma:http/chunked.decode: invalid size line"
 
     mut signed i ← start
-    mut signed extent ← 0
-    mut signed digits ← 0
 
     for ∞ while i ≺ end {
-        let signed d ← hex_digit(byte_at(data, i))
+        if hex_digit(byte_at(data, i)) ≺ 0 then break
 
-        if d ≺ 0 then break
-
-        digits ↑
-
-        if digits ≻ 8 then throw "norma:http/chunked.decode: invalid size line"
-
-        extent ← extent * 16 + d
         i ↑
     }
 
+    let signed digits ← i - start
+
     if digits ≡ 0 then throw "norma:http/chunked.decode: invalid size line"
+
+    if digits ≻ 8 then throw "norma:http/chunked.decode: invalid size line"
 
     if i ≺ end then parse_extensions(data, i, end)
 
+    # The run is 1..=8 verified hex digits, so both conversions always hold.
+    let string run ↤ data[start ‥ i] ⊥ ""
+    let signed extent ↤ run via hex ⊥ 0
     return extent
 }
 
@@ -221,43 +207,7 @@ fn skip_bws(list<b8> data, signed start, signed end) → signed {
 }
 
 fn is_tchar(signed n) → bool {
-    if n ≽ 48 and n ≼ 57 then return true
-
-    if n ≽ 65 and n ≼ 90 then return true
-
-    if n ≽ 97 and n ≼ 122 then return true
-
-    if n ≡ 33 then return true
-
-    if n ≡ 35 then return true
-
-    if n ≡ 36 then return true
-
-    if n ≡ 37 then return true
-
-    if n ≡ 38 then return true
-
-    if n ≡ 39 then return true
-
-    if n ≡ 42 then return true
-
-    if n ≡ 43 then return true
-
-    if n ≡ 45 then return true
-
-    if n ≡ 46 then return true
-
-    if n ≡ 94 then return true
-
-    if n ≡ 95 then return true
-
-    if n ≡ 96 then return true
-
-    if n ≡ 124 then return true
-
-    if n ≡ 126 then return true
-
-    return false
+    return n ∈ 48 … 57 or n ∈ 65 … 90 or n ∈ 97 … 122 or n ∈ [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]
 }
 
 fn skip_trailers(list<b8> data, signed start) → signed ⇥ string {
@@ -291,13 +241,7 @@ fn skip_trailers(list<b8> data, signed start) → signed ⇥ string {
 }
 
 fn bytes_eq(list<b8> a, list<b8> b) → bool {
-    if a.length() ≢ b.length() then return false
-
-    for exclusive a.length() let i {
-        if a.get(i) ⁇ 0 ∷ b8 ≢ b.get(i) ⁇ 1 ∷ b8 then return false
-    }
-
-    return true
+    return a ≡ b
 }
 
 fn must_decode(list<b8> data) → list<b8> {

@@ -205,14 +205,9 @@ fn request_target(Url url) → string {
 @ public
 fn headers_from_map(map<string, string> pairs) → headers.Headers {
     mut headers.Headers out ← headers.empty()
-    let list<string> names ← pairs.keys()
 
-    for from names let name {
-        let string ∪ none value ← pairs.get(name)
-
-        if value ⊭ none {
-            if out.append(name, value ↦ string) {}
-        }
+    for from pairs at [name] let value {
+        if out.append(name, value) {}
     }
 
     return out
@@ -487,15 +482,8 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
         panic "norma:http/client.receive: malformed http:read response: §"(err)
     }
 
-    mut list<b8> data ← []
-
-    for from stream.pending let byte {
-        data.append(byte)
-    }
-
-    for from bytes let byte {
-        data.append(byte)
-    }
+    mut list<b8> data ← copy stream.pending
+    data.extend(bytes)
 
     mut signed i ← 0
     mut signed complete ← 0
@@ -539,14 +527,7 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
 
     if done and complete ≺ n then throw variant Io { path ← "http:read truncated UTF-8" }
 
-    mut list<b8> pending ← []
-    mut signed tail ← complete
-
-    for ∞ until tail ≽ n {
-        pending.append(data[tail])
-        tail ↑
-    }
-
+    let list<b8> pending ↤ data.slice(complete, n) ⊥ empty
     stream.pending ← pending
     mut string text ← ""
 
@@ -636,19 +617,11 @@ fn find_scheme_sep(list<b8> bytes) → signed {
 }
 
 fn is_scheme_bytes(list<b8> scheme) → bool {
-    let signed n ← scheme.length()
-
-    if n ≡ 0 then return false
+    if scheme.length() ≡ 0 then return false
 
     if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
 
-    for from scheme let raw {
-        let signed b ↤ raw ↦ u8
-
-        if ¬ is_alpha_byte(b) and ¬ is_digit_byte(b) and b ≢ 43 and b ≢ 45 and b ≢ 46 then return false
-    }
-
-    return true
+    return scheme.all(fn (b8 b) ∴ is_alpha_byte((b ↦ u8) ↦ signed) or is_digit_byte((b ↦ u8) ↦ signed) or (b ↦ u8) ↦ signed ∈ [43, 45, 46])
 }
 
 fn authority_end(list<b8> rest) → signed {
@@ -798,21 +771,11 @@ fn is_default_port(string scheme, signed port) → bool {
 fn is_host_bytes(list<b8> host) → bool {
     if host.length() ≡ 0 then return false
 
-    for from host let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≡ 32 or b ≡ 47 or b ≡ 63 or b ≡ 35 or b ≡ 64 or b ≡ 91 or b ≡ 93 then return false
-    }
-
-    return true
+    return host.all(fn (b8 b) ∴ ¬ ((b ↦ u8) ↦ signed ∈ [32, 47, 63, 35, 64, 91, 93]))
 }
 
 fn host_literal(string host) → string {
-    let list<b8> bytes ↤ host
-
-    for from bytes let raw {
-        if (raw ↦ u8) ↦ signed ≡ 58 then return "[§]"(host)
-    }
+    if host.contains(":") then return "[§]"(host)
 
     return host
 }
@@ -885,23 +848,15 @@ fn ascii_lower_range(list<b8> bytes, signed start, signed end) → string {
 }
 
 fn is_alpha_byte(signed b) → bool {
-    return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
+    return b ∈ 65 … 90 or b ∈ 97 … 122
 }
 
 fn is_digit_byte(signed b) → bool {
-    return b ≽ 48 and b ≼ 57
+    return b ∈ 48 … 57
 }
 
 fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
-    mut signed i ← start
-
-    for ∞ while i ≺ end {
-        if ¬ is_digit_byte(byte_at(bytes, i)) then return false
-
-        i ↑
-    }
-
-    return true
+    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) ∴ is_digit_byte((b ↦ u8) ↦ signed))
 }
 
 +++ faber test

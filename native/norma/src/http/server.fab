@@ -270,7 +270,7 @@ fn finish_stream(Stream stream, bool keep_alive) → void ⇥ fault.IoFault {
 }
 
 fn is_http10(string version) → bool {
-    return version ≡ "HTTP/1.0" or version ≡ "1.0"
+    return version ∈ ["HTTP/1.0", "1.0"]
 }
 
 fn has_connection_token(headers.Headers headers, string want) → bool {
