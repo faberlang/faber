@@ -44,3 +44,114 @@ fn typed_handled_regex_refuses_but_recovery_and_text_channel_work() {
     let mut emitter = ExprEmitter::new(&codegen, &types, &mut writer, policy);
     assert!(generate_regex_conversion_expr(&mut emitter, &source, None).is_ok());
 }
+
+#[test]
+fn handled_text_bool_routes_failure() {
+    use radix_hir::{HirBlock, HirCatch, HirConversionTarget};
+    use radix_types::DefId;
+    let types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let boolean = types.primitive(Primitive::Bool);
+    let mut interner = Interner::new();
+    let err = interner.intern("err");
+    let module = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let span = Span::new(0, 0);
+    let mut emitted = Vec::new();
+    for word in ["true", "false", "malformed"] {
+        let symbol = interner.intern(word);
+        let expression = |id, kind, ty| HirExpression {
+            id: HirId(id),
+            kind,
+            ty: Some(ty),
+            span,
+        };
+        let conversion = expression(
+            1,
+            HirExpressionKind::Conversion {
+                source: Box::new(expression(
+                    2,
+                    HirExpressionKind::Literal(HirLiteral::String(symbol)),
+                    text,
+                )),
+                target: HirConversionTarget::Type(boolean),
+                params: vec![],
+                recovery: None,
+                route: None,
+                implicit: None,
+            },
+            boolean,
+        );
+        let handled = expression(
+            3,
+            HirExpressionKind::Handled {
+                body: HirBlock::simple(vec![], Some(Box::new(conversion.clone())), span),
+                catch: Box::new(HirCatch {
+                    binding_def_id: DefId(100),
+                    binding_name: err,
+                    binding_ty: Some(text),
+                    body: HirBlock::simple(
+                        vec![],
+                        Some(Box::new(expression(
+                            4,
+                            HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                            boolean,
+                        ))),
+                        span,
+                    ),
+                    span,
+                }),
+            },
+            boolean,
+        );
+        let mut codegen = RustCodegen::new_with_types(&module, &interner, &types);
+        let mut tokens = codegen.display_tokens().clone();
+        tokens.true_ = "true".into();
+        tokens.false_ = "false".into();
+        codegen.set_display_tokens(tokens);
+        let mut writer = CodeWriter::new();
+        crate::expr::generate_expr(&codegen, &handled, &types, &mut writer, false, false, false)
+            .unwrap();
+        let result = writer.finish();
+        assert!(
+            result.contains("break 'fac_result Err(fac_err)"),
+            "{result}"
+        );
+        assert!(!result.contains("trap::"), "{result}");
+        emitted.push(result);
+        let mut writer = CodeWriter::new();
+        crate::expr::generate_expr(
+            &codegen,
+            &conversion,
+            &types,
+            &mut writer,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(writer.finish().contains("trap::"));
+    }
+    let dir = std::env::temp_dir().join(format!("faber-bool-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let runtime = crate::embedded_runtime::runtime_crate_dir(&dir).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), format!("[package]\nname = \"bool-probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nfaber = {{ path = {:?} }}\n", runtime)).unwrap();
+    std::fs::write(dir.join("src/main.rs"), format!("fn main() {{ assert_eq!((|| -> bool {{ {} }})(), true); assert_eq!((|| -> bool {{ {} }})(), false); assert_eq!((|| -> bool {{ {} }})(), true); }}", emitted[0], emitted[1], emitted[2])).unwrap();
+    let output = std::process::Command::new("cargo")
+        .args(["run", "--offline", "--quiet"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

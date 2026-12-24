@@ -701,25 +701,43 @@ pub(super) fn generate_text_bool_expr(
     source: &HirExpression,
     recovery: Option<&HirExpression>,
 ) -> Result<(), CodegenError> {
+    super::super::conversion_outcome::refuse_unsupported_handled_parse(emitter, recovery)?;
     let (true_word, false_word) = {
         let tokens = emitter.codegen.display_tokens();
         (tokens.true_.clone(), tokens.false_.clone())
     };
+    let handled = recovery.is_none() && emitter.policy.handled_result_label.is_some();
+    if handled {
+        begin_handled_conversion_match(emitter, recovery);
+    }
     emitter.writer.write("{ let s: &str = &(");
     emitter.expr(source)?;
     emitter.writer.write("); match s { ");
     write_rust_string_literal(&true_word, emitter.writer);
-    emitter.writer.write(" => true, ");
+    emitter.writer.write(if handled {
+        " => Ok::<bool, &str>(true), "
+    } else {
+        " => true, "
+    });
     write_rust_string_literal(&false_word, emitter.writer);
-    emitter.writer.write(" => false, _ => ");
+    emitter.writer.write(if handled {
+        " => Ok::<bool, &str>(false), _ => "
+    } else {
+        " => false, _ => "
+    });
     if let Some(fb) = recovery {
         write_recovery_value_as(emitter, fb, None)?;
+    } else if handled {
+        emitter.writer.write("Err(\"invalid boolean\")");
     } else {
         emitter
             .writer
             .write(&crate::expr::trap_form::raise_conversion("text", "bool"));
     }
     emitter.writer.write(" } }");
+    if handled {
+        write_parse_conversion_outcome(emitter, None, "", ".unwrap()", None, "bool")?;
+    }
     Ok(())
 }
 
