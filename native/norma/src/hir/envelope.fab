@@ -1091,6 +1091,77 @@ fn validate_indices(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
     }
 }
 
+fn validate_type_record(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    mut set<string> seen ← empty
+
+    for range 1 ‥ wire.arity(tree, item) let j {
+        let signed field ← wire.child(tree, item, j)
+        wire.expect_tag(tree, field, "field")
+        wire.expect_arity(tree, field, 3)
+        let string name ← wire.string_atom(tree, wire.child(tree, field, 1))
+
+        if seen.has(name) then throw variant Invalid { reason = "duplicate record field", node = field }
+
+        seen.add(name)
+        wire.integer(tree, wire.child(tree, field, 2), false)
+    }
+}
+
+fn validate_type_func(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, item, 11)
+    tagged(tree, item, 2, "params", -1)
+    wire.integer(tree, wire.child(tree, item, 3), false)
+    let signed err_ty ← wire.child(tree, item, 4)
+
+    if ¬ is_nil(tree, err_ty) {
+        wire.integer(tree, err_ty, false)
+    }
+
+    for range 5 ‥ 11 let j {
+        cli_bool(tree, wire.child(tree, item, j))
+    }
+}
+
+fn validate_applied_arg(sexp.Tree tree, signed item, signed j) → void ⇥ wire.WireError {
+    let signed arg ← wire.child(tree, item, j)
+    let string atag ← wire.symbol(tree, wire.child(tree, arg, 0))
+    wire.expect_arity(tree, arg, 2)
+
+    if atag ≡ "type" or atag ≡ "size" {
+        wire.integer(tree, wire.child(tree, arg, 1), false)
+    }
+    elif atag ≡ "policy" {
+        let signed pol ← wire.child(tree, arg, 1)
+        let string ptag ← wire.symbol(tree, wire.child(tree, pol, 0))
+        wire.expect_arity(tree, pol, 2)
+
+        if ptag ≡ "policy" or ptag ≡ "param" {
+            wire.string_atom(tree, wire.child(tree, pol, 1))
+        }
+        elif ptag ≡ "infer" {
+            wire.integer(tree, wire.child(tree, pol, 1), false)
+        }
+        else {
+            throw variant Invalid { reason = "invalid applied policy arg", node = pol }
+        }
+    }
+    else {
+        throw variant Invalid { reason = "invalid applied arg", node = arg }
+    }
+}
+
+fn validate_type_applied(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    let signed n ← wire.arity(tree, item)
+
+    if n ≺ 2 then throw variant Invalid { reason = "applied type requires base", node = item }
+
+    wire.integer(tree, wire.child(tree, item, 1), false)
+
+    for range 2 ‥ n let j {
+        validate_applied_arg(tree, item, j)
+    }
+}
+
 fn validate_composite_type(sexp.Tree tree, signed item, string tag) → void ⇥ wire.WireError {
     if tag ≡ "tuple" or tag ≡ "union" or tag ≡ "intersection" {
         for range 1 ‥ wire.arity(tree, item) let j {
@@ -1103,67 +1174,22 @@ fn validate_composite_type(sexp.Tree tree, signed item, string tag) → void ⇥
         wire.integer(tree, wire.child(tree, item, 2), false)
     }
     elif tag ≡ "record" {
-        mut set<string> seen ← empty
-
-        for range 1 ‥ wire.arity(tree, item) let j {
-            let signed field ← wire.child(tree, item, j)
-            wire.expect_tag(tree, field, "field")
-            wire.expect_arity(tree, field, 3)
-            let string name ← wire.string_atom(tree, wire.child(tree, field, 1))
-
-            if seen.has(name) then throw variant Invalid { reason = "duplicate record field", node = field }
-
-            seen.add(name)
-            wire.integer(tree, wire.child(tree, field, 2), false)
-        }
+        validate_type_record(tree, item)
     }
     elif tag ≡ "func" {
-        wire.expect_arity(tree, item, 11)
-        tagged(tree, item, 2, "params", -1)
-        wire.integer(tree, wire.child(tree, item, 3), false)
-        let signed err_ty ← wire.child(tree, item, 4)
-
-        if ¬ is_nil(tree, err_ty) then wire.integer(tree, err_ty, false)
-
-        for range 5 ‥ 11 let j {
-            cli_bool(tree, wire.child(tree, item, j))
-        }
+        validate_type_func(tree, item)
     }
     elif tag ≡ "applied" {
-        let signed n ← wire.arity(tree, item)
-
-        if n ≺ 2 then throw variant Invalid { reason = "applied type requires base", node = item }
-
-        wire.integer(tree, wire.child(tree, item, 1), false)
-
-        for range 2 ‥ n let j {
-            let signed arg ← wire.child(tree, item, j)
-            let string atag ← wire.symbol(tree, wire.child(tree, arg, 0))
-            wire.expect_arity(tree, arg, 2)
-
-            if atag ≡ "type" or atag ≡ "size" {
-                wire.integer(tree, wire.child(tree, arg, 1), false)
-            }
-            elif atag ≡ "policy" {
-                let signed pol ← wire.child(tree, arg, 1)
-                let string ptag ← wire.symbol(tree, wire.child(tree, pol, 0))
-                wire.expect_arity(tree, pol, 2)
-
-                if ptag ≡ "policy" or ptag ≡ "param" {
-                    wire.string_atom(tree, wire.child(tree, pol, 1))
-                }
-                elif ptag ≡ "infer" {
-                    wire.integer(tree, wire.child(tree, pol, 1), false)
-                }
-                else {
-                    throw variant Invalid { reason = "invalid applied policy arg", node = pol }
-                }
-            }
-            else {
-                throw variant Invalid { reason = "invalid applied arg", node = arg }
-            }
-        }
+        validate_type_applied(tree, item)
     }
+}
+
+fn primitive_identity(string name) → bool {
+    return name ∈ ["ascii", "string", "int", "float", "bool", "none", "void", "never", "unknown"] or primitive_identity_rest(name)
+}
+
+fn primitive_identity_rest(string name) → bool {
+    return name ∈ ["bytes", "regex", "match", "json", "value", "instant", "signed", "unsigned", "decimal"]
 }
 
 # Keep these wire identities aligned with the Rust HIR leaf codecs.
@@ -1172,28 +1198,359 @@ fn type_identity(sexp.Tree tree, signed node, string kind) → void ⇥ wire.Wir
     mut bool valid ← false
 
     if kind ≡ "primitive" {
-        valid ← name ≡ "ascii" or name ≡ "string" or name ≡ "int" or name ≡ "float" or name ≡ "bool" or name ≡ "none" or name ≡ "void" or name ≡ "never" or name ≡ "unknown" or name ≡ "bytes" or name ≡ "regex" or name ≡ "match" or name ≡ "json" or name ≡ "value" or name ≡ "instant" or name ≡ "signed" or name ≡ "unsigned" or name ≡ "decimal"
+        valid ← primitive_identity(name)
     }
     elif kind ≡ "tensor-edge-policy" {
-        valid ← name ≡ "clamp" or name ≡ "reflect" or name ≡ "wrap"
+        valid ← name ∈ ["clamp", "reflect", "wrap"]
     }
     elif kind ≡ "sized-instant" {
-        valid ← name ≡ "millis" or name ≡ "micros" or name ≡ "nanos"
+        valid ← name ∈ ["millis", "micros", "nanos"]
     }
     elif kind ≡ "ref" {
-        valid ← name ≡ "immutable" or name ≡ "mutable" or name ≡ "own" or name ≡ "copy"
+        valid ← name ∈ ["immutable", "mutable", "own", "copy"]
     }
     elif kind ≡ "marker-hole" {
-        valid ← name ≡ "wrapping" or name ≡ "saturating" or name ≡ "instant"
+        valid ← name ∈ ["wrapping", "saturating", "instant"]
     }
     elif kind ≡ "int-policy" {
-        valid ← name ≡ "trapping" or name ≡ "wrapping" or name ≡ "saturating"
+        valid ← name ∈ ["trapping", "wrapping", "saturating"]
     }
     elif kind ≡ "float-policy" {
-        valid ← name ≡ "trapping" or name ≡ "saturating"
+        valid ← name ∈ ["trapping", "saturating"]
     }
 
     if ¬ valid then throw variant Invalid { reason = "invalid type identity", node = node }
+}
+
+fn validate_type_arm_0(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "primitive" {
+        wire.expect_arity(tree, item, 2)
+        type_identity(tree, wire.child(tree, item, 1), "primitive")
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_1(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "rational" or tag ≡ "error" {
+        wire.expect_arity(tree, item, 1)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_2_tags_0(string tag) → bool {
+    return tag ≡ "array" or tag ≡ "queue" or tag ≡ "stack" or tag ≡ "set" or tag ≡ "promise" or tag ≡ "cursor" or tag ≡ "atomic" or tag ≡ "option"
+}
+
+fn validate_type_arm_2_tags_1(string tag) → bool {
+    return tag ≡ "complex" or tag ≡ "bounded-string" or tag ≡ "bounded-ascii" or tag ≡ "bounded-bytes" or tag ≡ "pages" or tag ≡ "symbolic-signed" or tag ≡ "symbolic-unsigned" or tag ≡ "symbolic-bits"
+}
+
+fn validate_type_arm_2(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_2_tags_0(tag) or validate_type_arm_2_tags_1(tag) {
+        wire.expect_arity(tree, item, 2)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_3_tags_0(string tag) → bool {
+    return tag ≡ "bounded-array" or tag ≡ "bounded-queue" or tag ≡ "bounded-stack" or tag ≡ "map" or tag ≡ "ledger" or tag ≡ "tensor" or tag ≡ "vector" or tag ≡ "matrix"
+}
+
+fn validate_type_arm_3_tags_1(string tag) → bool {
+    return tag ≡ "sparse" or tag ≡ "range" or tag ≡ "promise-failable" or tag ≡ "async-cursor" or tag ≡ "symbolic-decimal"
+}
+
+fn validate_type_arm_3(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_3_tags_0(tag) or validate_type_arm_3_tags_1(tag) {
+        wire.expect_arity(tree, item, 3)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_4(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "struct" or tag ≡ "enum" or tag ≡ "interface" {
+        wire.expect_arity(tree, item, 2)
+        def_shape(tree, wire.child(tree, item, 1))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_5(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "record" or tag ≡ "alias" or tag ≡ "func" or tag ≡ "applied" or tag ≡ "union" or tag ≡ "intersection" or tag ≡ "tuple" {
+        validate_composite_type(tree, item, tag)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_6(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "param" {
+        wire.expect_arity(tree, item, 2)
+        wire.string_atom(tree, wire.child(tree, item, 1))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_7(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "infer" or tag ≡ "infer-union" {
+        wire.expect_arity(tree, item, 2)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_8(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "tensor-edge-policy" or tag ≡ "sized-instant" {
+        wire.expect_arity(tree, item, 2)
+        type_identity(tree, wire.child(tree, item, 1), tag)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_9(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "bits" {
+        wire.expect_arity(tree, item, 2)
+        bits_width_shape(tree, wire.child(tree, item, 1))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_10(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "modular-word" or tag ≡ "saturating-word" {
+        wire.expect_arity(tree, item, 2)
+        numeric_width_shape(tree, wire.child(tree, item, 1))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_11(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "ref" {
+        wire.expect_arity(tree, item, 3)
+        type_identity(tree, wire.child(tree, item, 1), tag)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_12(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "sized-numeric" or tag ≡ "policy-float" {
+        wire.expect_arity(tree, item, 3)
+
+        if tag ≡ "sized-numeric" {
+            type_identity(tree, wire.child(tree, item, 1), "primitive")
+        }
+        else {
+            type_identity(tree, wire.child(tree, item, 1), "float-policy")
+        }
+
+        numeric_width_shape(tree, wire.child(tree, item, 2))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_13(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "marker-hole" {
+        wire.expect_arity(tree, item, 3)
+        type_identity(tree, wire.child(tree, item, 1), tag)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_14(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "ranged-array" {
+        wire.expect_arity(tree, item, 4)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+        let signed max_id ← wire.child(tree, item, 3)
+
+        if ¬ is_nil(tree, max_id) {
+            wire.integer(tree, max_id, false)
+        }
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_15(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "heap" {
+        wire.expect_arity(tree, item, 4)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        let signed cap_id ← wire.child(tree, item, 2)
+
+        if ¬ is_nil(tree, cap_id) {
+            wire.integer(tree, cap_id, false)
+        }
+
+        let signed dnode ← wire.child(tree, item, 3)
+        let string dir ← wire.symbol(tree, dnode)
+
+        if dir ≢ "asc" and dir ≢ "desc" {
+            throw variant Invalid { reason = "invalid heap direction", node = dnode }
+        }
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_16(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "symbolic-float" {
+        wire.expect_arity(tree, item, 4)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+        wire.integer(tree, wire.child(tree, item, 3), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_17(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "ranged-int" {
+        wire.expect_arity(tree, item, 5)
+        type_identity(tree, wire.child(tree, item, 1), "int-policy")
+        numeric_width_shape(tree, wire.child(tree, item, 2))
+        signed_or_unsigned(tree, wire.child(tree, item, 3))
+        signed_or_unsigned(tree, wire.child(tree, item, 4))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_18(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "witness-ranged-int" {
+        wire.expect_arity(tree, item, 5)
+        type_identity(tree, wire.child(tree, item, 1), "int-policy")
+        numeric_width_shape(tree, wire.child(tree, item, 2))
+        wire.integer(tree, wire.child(tree, item, 3), false)
+        wire.integer(tree, wire.child(tree, item, 4), false)
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_arm_19(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if tag ≡ "ranged-float" {
+        wire.expect_arity(tree, item, 6)
+        type_identity(tree, wire.child(tree, item, 1), "float-policy")
+        numeric_width_shape(tree, wire.child(tree, item, 2))
+        wire.float_bits(tree, wire.child(tree, item, 3))
+        wire.float_bits(tree, wire.child(tree, item, 4))
+        cli_bool(tree, wire.child(tree, item, 5))
+
+        return true
+    }
+
+    return false
+}
+
+fn validate_type_group_0(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_0(tree, item, tag) then return true
+
+    if validate_type_arm_1(tree, item, tag) then return true
+
+    if validate_type_arm_2(tree, item, tag) then return true
+
+    if validate_type_arm_3(tree, item, tag) then return true
+
+    if validate_type_arm_4(tree, item, tag) then return true
+
+    return false
+}
+
+fn validate_type_group_1(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_5(tree, item, tag) then return true
+
+    if validate_type_arm_6(tree, item, tag) then return true
+
+    if validate_type_arm_7(tree, item, tag) then return true
+
+    if validate_type_arm_8(tree, item, tag) then return true
+
+    if validate_type_arm_9(tree, item, tag) then return true
+
+    return false
+}
+
+fn validate_type_group_2(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_10(tree, item, tag) then return true
+
+    if validate_type_arm_11(tree, item, tag) then return true
+
+    if validate_type_arm_12(tree, item, tag) then return true
+
+    if validate_type_arm_13(tree, item, tag) then return true
+
+    if validate_type_arm_14(tree, item, tag) then return true
+
+    return false
+}
+
+fn validate_type_group_3(sexp.Tree tree, signed item, string tag) → bool ⇥ wire.WireError {
+    if validate_type_arm_15(tree, item, tag) then return true
+
+    if validate_type_arm_16(tree, item, tag) then return true
+
+    if validate_type_arm_17(tree, item, tag) then return true
+
+    if validate_type_arm_18(tree, item, tag) then return true
+
+    if validate_type_arm_19(tree, item, tag) then return true
+
+    return false
 }
 
 fn validate_types(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
@@ -1204,120 +1561,7 @@ fn validate_types(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
         let signed item ← wire.child(tree, items, i)
         let string tag ← wire.symbol(tree, wire.child(tree, item, 0))
 
-        if tag ≡ "primitive" {
-            wire.expect_arity(tree, item, 2)
-            type_identity(tree, wire.child(tree, item, 1), "primitive")
-        }
-        elif tag ≡ "rational" or tag ≡ "error" {
-            wire.expect_arity(tree, item, 1)
-        }
-        elif tag ≡ "array" or tag ≡ "queue" or tag ≡ "stack" or tag ≡ "set" or tag ≡ "promise" or tag ≡ "cursor" or tag ≡ "atomic" or tag ≡ "option" or tag ≡ "complex" or tag ≡ "bounded-string" or tag ≡ "bounded-ascii" or tag ≡ "bounded-bytes" or tag ≡ "pages" or tag ≡ "symbolic-signed" or tag ≡ "symbolic-unsigned" or tag ≡ "symbolic-bits" {
-            wire.expect_arity(tree, item, 2)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-        }
-        elif tag ≡ "bounded-array" or tag ≡ "bounded-queue" or tag ≡ "bounded-stack" or tag ≡ "map" or tag ≡ "ledger" or tag ≡ "tensor" or tag ≡ "vector" or tag ≡ "matrix" or tag ≡ "sparse" or tag ≡ "range" or tag ≡ "promise-failable" or tag ≡ "async-cursor" or tag ≡ "symbolic-decimal" {
-            wire.expect_arity(tree, item, 3)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-        }
-        elif tag ≡ "struct" or tag ≡ "enum" or tag ≡ "interface" {
-            wire.expect_arity(tree, item, 2)
-            def_shape(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "record" or tag ≡ "alias" or tag ≡ "func" or tag ≡ "applied" or tag ≡ "union" or tag ≡ "intersection" or tag ≡ "tuple" {
-            validate_composite_type(tree, item, tag)
-        }
-        elif tag ≡ "param" {
-            wire.expect_arity(tree, item, 2)
-            wire.string_atom(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "infer" or tag ≡ "infer-union" {
-            wire.expect_arity(tree, item, 2)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-        }
-        elif tag ≡ "tensor-edge-policy" or tag ≡ "sized-instant" {
-            wire.expect_arity(tree, item, 2)
-            type_identity(tree, wire.child(tree, item, 1), tag)
-        }
-        elif tag ≡ "bits" {
-            wire.expect_arity(tree, item, 2)
-            bits_width_shape(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "modular-word" or tag ≡ "saturating-word" {
-            wire.expect_arity(tree, item, 2)
-            numeric_width_shape(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "ref" {
-            wire.expect_arity(tree, item, 3)
-            type_identity(tree, wire.child(tree, item, 1), tag)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-        }
-        elif tag ≡ "sized-numeric" or tag ≡ "policy-float" {
-            wire.expect_arity(tree, item, 3)
-
-            if tag ≡ "sized-numeric" {
-                type_identity(tree, wire.child(tree, item, 1), "primitive")
-            }
-            else {
-                type_identity(tree, wire.child(tree, item, 1), "float-policy")
-            }
-
-            numeric_width_shape(tree, wire.child(tree, item, 2))
-        }
-        elif tag ≡ "marker-hole" {
-            wire.expect_arity(tree, item, 3)
-            type_identity(tree, wire.child(tree, item, 1), tag)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-        }
-        elif tag ≡ "ranged-array" {
-            wire.expect_arity(tree, item, 4)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-            let signed max_id ← wire.child(tree, item, 3)
-
-            if ¬ is_nil(tree, max_id) then wire.integer(tree, max_id, false)
-        }
-        elif tag ≡ "heap" {
-            wire.expect_arity(tree, item, 4)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            let signed cap_id ← wire.child(tree, item, 2)
-
-            if ¬ is_nil(tree, cap_id) then wire.integer(tree, cap_id, false)
-
-            let signed dnode ← wire.child(tree, item, 3)
-            let string dir ← wire.symbol(tree, dnode)
-
-            if dir ≢ "asc" and dir ≢ "desc" then throw variant Invalid { reason = "invalid heap direction", node = dnode }
-        }
-        elif tag ≡ "symbolic-float" {
-            wire.expect_arity(tree, item, 4)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-            wire.integer(tree, wire.child(tree, item, 3), false)
-        }
-        elif tag ≡ "ranged-int" {
-            wire.expect_arity(tree, item, 5)
-            type_identity(tree, wire.child(tree, item, 1), "int-policy")
-            numeric_width_shape(tree, wire.child(tree, item, 2))
-            signed_or_unsigned(tree, wire.child(tree, item, 3))
-            signed_or_unsigned(tree, wire.child(tree, item, 4))
-        }
-        elif tag ≡ "witness-ranged-int" {
-            wire.expect_arity(tree, item, 5)
-            type_identity(tree, wire.child(tree, item, 1), "int-policy")
-            numeric_width_shape(tree, wire.child(tree, item, 2))
-            wire.integer(tree, wire.child(tree, item, 3), false)
-            wire.integer(tree, wire.child(tree, item, 4), false)
-        }
-        elif tag ≡ "ranged-float" {
-            wire.expect_arity(tree, item, 6)
-            type_identity(tree, wire.child(tree, item, 1), "float-policy")
-            numeric_width_shape(tree, wire.child(tree, item, 2))
-            wire.float_bits(tree, wire.child(tree, item, 3))
-            wire.float_bits(tree, wire.child(tree, item, 4))
-            cli_bool(tree, wire.child(tree, item, 5))
-        }
-        else {
+        if ¬ (validate_type_group_0(tree, item, tag) or validate_type_group_1(tree, item, tag) or validate_type_group_2(tree, item, tag) or validate_type_group_3(tree, item, tag)) {
             throw variant Invalid { reason = "invalid type tag", node = item }
         }
     }
