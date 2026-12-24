@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+summary = "Reuse two indexed source tensors and one output across first and warm device launches."
+
++++ faber
+import from "norma:console"
+
+@ public
+kernel double_cells<size N>(tensor<f32, [N]> source, mut tensor<f32, [N]> output) → void {
+    for from source at [i] thread lane let value {
+        output[[i]] ← value * 2.0
+    }
+}
+
+main args args {
+    # A prefix of zero measures host setup. The first pair touches both banks,
+    # then the same invocation serves four more requests in A, B, A, B order.
+    let signed count ← args.get(0) ⁇ "6" ↦ signed ⊥ -1
+    assert count ≽ 0 and count ≼ 6
+    let string observe ← args.get(1) ⁇ "each"
+    assert observe ∈ ["each", "final"]
+    let tensor<f32, [4]> a ↤ [1.0, -2.0, 3.0, 5.0]
+    let tensor<f32, [4]> b ↤ [7.0, 9.0, -11.0, 13.0]
+    let list<tensor<f32, [4]>> banks ← [a, b]
+    mut tensor<f32, [4]> output ← tf32[4] {}
+
+    # By default check every result. The final-only control isolates readback costs.
+    let list<f32> expected_a ← [2.0, -4.0, 6.0, 10.0]
+    let list<f32> expected_b ← [14.0, 18.0, -22.0, 26.0]
+
+    for exclusive count let step {
+        let signed index ← step % 2
+        double_cells(banks[index], mut output)
+
+        if observe ≡ "each" or step + 1 ≡ count {
+            for exclusive 4 let i {
+                let f32 expected ← when index ≡ 0 then expected_a[i] else expected_b[i]
+                assert output[[i]] ≡ expected
+            }
+
+            console.out ⇇ "§\n"(output[[0]])
+        }
+    }
+}
+
++++ text stdout
+2.0
+14.0
+2.0
+14.0
+2.0
+14.0

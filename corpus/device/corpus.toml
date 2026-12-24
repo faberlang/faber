@@ -37,6 +37,7 @@ cases = [
     "c4-grouped-reduce",
     "c4-grouped-reduce-invalid",
     "c4-index-fault",
+    "c4-indexed-rebind",
     "c4-inferentia-decode",
     "c4-kernel-get-set",
     "c4-kernel-throw",
