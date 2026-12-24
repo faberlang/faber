@@ -92,6 +92,13 @@ main {
         assert lir.codec_error_name(err) ≡ "limit-exceeded"
     }
 
+    # Decoder rejects malformed optional block and function items before validation.
+    assert codec_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (hint cold extra) (ret)))))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (params)))))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (bad 8))) (block bb0 (ret)))))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "a" "b") (block bb0 (ret)))))») ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (bad) (const (i32 +0))) (ret)))))») ≡ "malformed"
+
     # 6. All 22 named ValidationErrors.
     let string ht ← "#true"
     let string fn_ok ← «(fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))»

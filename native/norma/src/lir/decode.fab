@@ -815,10 +815,48 @@ fn parse_val_pair(ref sexp.Tree tree, signed id, string ctx) → ir.ValBinding �
     return ir.ValBinding { val ← parse_prefixed_id(tree, w_child(tree, id, 0, ctx), "v"), ty ← parse_ty_node(tree, w_child(tree, id, 1, ctx)) }
 }
 
+fn is_tagged_item(ref sexp.Tree tree, signed id, string ctx) → bool ⇥ types.CodecError {
+    return sexp.is_list(tree, id) and w_arity(tree, id, ctx) ≻ 0 and try_sym(tree, w_child(tree, id, 0, ctx)) ≡ ctx
+}
+
+fn parse_inst(ref sexp.Tree tree, signed inode) → ir.Inst ⇥ types.CodecError {
+    if w_arity(tree, inode, "inst") ≢ 3 or try_sym(tree, w_child(tree, inode, 0, "inst")) ≢ "inst" {
+        throw malformed("malformed inst")
+    }
+
+    let signed res_node ← w_child(tree, inode, 1, "res")
+    let signed rn ← w_arity(tree, res_node, "res")
+
+    if rn ≺ 1 or try_sym(tree, w_child(tree, res_node, 0, "res")) ≢ "res" {
+        throw malformed("malformed inst res")
+    }
+
+    mut list<ir.ValBinding> results ← []
+
+    for range 1 ‥ rn let r {
+        results.append(parse_val_pair(tree, w_child(tree, res_node, r, "res pair"), "res pair"))
+    }
+
+    return ir.Inst { results ← results, op ← parse_op(tree, w_child(tree, inode, 2, "op")) }
+}
+
+fn parse_block_hint(ref sexp.Tree tree, signed cand) → ir.BlockHint ⇥ types.CodecError {
+    if w_arity(tree, cand, "hint") ≢ 2 then throw malformed("malformed block hint")
+
+    let string hname ← expect_sym(tree, w_child(tree, cand, 1, "hint"), "hint")
+    let ir.BlockHint ∪ none h ← ir.parse_block_hint(hname)
+
+    if h ≡ null then throw malformed("unknown block hint `§`"(hname))
+
+    return h
+}
+
 fn parse_block(ref sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "block")
 
-    if n ≺ 3 or try_sym(tree, w_child(tree, id, 0, "block")) ≢ "block" then throw malformed("malformed block")
+    if n ≺ 3 or try_sym(tree, w_child(tree, id, 0, "block")) ≢ "block" {
+        throw malformed("malformed block")
+    }
 
     let signed bid ← parse_prefixed_id(tree, w_child(tree, id, 1, "block id"), "bb")
     mut ir.BlockHint hint ← ir.BlockHint.Normal
@@ -829,15 +867,8 @@ fn parse_block(ref sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError 
     if idx ≺ n {
         let signed cand ← w_child(tree, id, idx, "block item")
 
-        if sexp.is_list(tree, cand) and w_arity(tree, cand, "hint") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "hint")) ≡ "hint" {
-            if w_arity(tree, cand, "hint") ≢ 2 then throw malformed("malformed block hint")
-
-            let string hname ← expect_sym(tree, w_child(tree, cand, 1, "hint"), "hint")
-            let ir.BlockHint ∪ none h ← ir.parse_block_hint(hname)
-
-            if h ≡ null then throw malformed("unknown block hint `§`"(hname))
-
-            hint ← h
+        if is_tagged_item(tree, cand, "hint") {
+            hint ← parse_block_hint(tree, cand)
             idx ↑
         }
     }
@@ -845,7 +876,7 @@ fn parse_block(ref sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError 
     if idx ≺ n {
         let signed cand ← w_child(tree, id, idx, "block item")
 
-        if sexp.is_list(tree, cand) and w_arity(tree, cand, "params") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "params")) ≡ "params" {
+        if is_tagged_item(tree, cand, "params") {
             let signed pn ← w_arity(tree, cand, "params")
 
             for range 1 ‥ pn let i {
@@ -859,32 +890,53 @@ fn parse_block(ref sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError 
     if idx ≽ n then throw malformed("block missing terminator")
 
     for range idx ‥ n - 1 let i {
-        let signed inode ← w_child(tree, id, i, "inst")
-
-        if w_arity(tree, inode, "inst") ≢ 3 or try_sym(tree, w_child(tree, inode, 0, "inst")) ≢ "inst" then throw malformed("malformed inst")
-
-        let signed res_node ← w_child(tree, inode, 1, "res")
-        let signed rn ← w_arity(tree, res_node, "res")
-
-        if rn ≺ 1 or try_sym(tree, w_child(tree, res_node, 0, "res")) ≢ "res" then throw malformed("malformed inst res")
-
-        mut list<ir.ValBinding> results ← []
-
-        for range 1 ‥ rn let r {
-            results.append(parse_val_pair(tree, w_child(tree, res_node, r, "res pair"), "res pair"))
-        }
-
-        insts.append(ir.Inst { results ← results, op ← parse_op(tree, w_child(tree, inode, 2, "op")) })
+        insts.append(parse_inst(tree, w_child(tree, id, i, "inst")))
     }
 
     let ir.Term term ← parse_term(tree, w_child(tree, id, n - 1, "term"))
     return ir.Block { id ← bid, hint ← hint, params ← params, insts ← insts, term ← term }
 }
 
+fn parse_slot(ref sexp.Tree tree, signed sl) → program.StackSlot ⇥ types.CodecError {
+    if w_arity(tree, sl, "slot") ≢ 5 or try_sym(tree, w_child(tree, sl, 0, "slot")) ≢ "slot" {
+        throw malformed("malformed slot")
+    }
+
+    let signed sid ← parse_prefixed_id(tree, w_child(tree, sl, 1, "slot id"), "s")
+    let string kname ← expect_sym(tree, w_child(tree, sl, 2, "slot kind"), "slot kind")
+    let program.SlotKind ∪ none kind ← program.parse_slot_kind(kname)
+
+    if kind ≡ null then throw malformed("unknown slot kind `§`"(kname))
+
+    let signed sz_node ← w_child(tree, sl, 3, "slot size")
+    let signed al_node ← w_child(tree, sl, 4, "slot align")
+
+    if w_arity(tree, sz_node, "slot size") ≢ 2 or try_sym(tree, w_child(tree, sz_node, 0, "size")) ≢ "size" or w_arity(tree, al_node, "slot align") ≢ 2 or try_sym(tree, w_child(tree, al_node, 0, "align")) ≢ "align" {
+        throw malformed("malformed slot attrs")
+    }
+
+    let signed sz ← expect_u32(tree, w_child(tree, sz_node, 1, "slot size"), "slot size")
+    let signed al ← expect_u32(tree, w_child(tree, al_node, 1, "slot align"), "slot align")
+    return program.StackSlot { id ← sid, size ← sz, align ← al, kind ← kind }
+}
+
+fn parse_slots(ref sexp.Tree tree, signed cand) → list<program.StackSlot> ⇥ types.CodecError {
+    mut list<program.StackSlot> slots ← []
+    let signed sn ← w_arity(tree, cand, "slots")
+
+    for range 1 ‥ sn let i {
+        slots.append(parse_slot(tree, w_child(tree, cand, i, "slot")))
+    }
+
+    return slots
+}
+
 fn parse_function(ref sexp.Tree tree, signed id) → program.Function ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "fn")
 
-    if n ≺ 4 or try_sym(tree, w_child(tree, id, 0, "fn")) ≢ "fn" then throw malformed("malformed fn")
+    if n ≺ 4 or try_sym(tree, w_child(tree, id, 0, "fn")) ≢ "fn" {
+        throw malformed("malformed fn")
+    }
 
     let signed fid ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn id"), "fn")
     let string fname ← expect_str(tree, w_child(tree, id, 2, "fn name"), "fn name")
@@ -896,7 +948,7 @@ fn parse_function(ref sexp.Tree tree, signed id) → program.Function ⇥ types.
     if idx ≺ n {
         let signed cand ← w_child(tree, id, idx, "fn item")
 
-        if sexp.is_list(tree, cand) and w_arity(tree, cand, "section") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "section")) ≡ "section" {
+        if is_tagged_item(tree, cand, "section") {
             if w_arity(tree, cand, "section") ≢ 2 then throw malformed("malformed fn section")
 
             section ← expect_str(tree, w_child(tree, cand, 1, "fn section"), "fn section")
@@ -907,29 +959,8 @@ fn parse_function(ref sexp.Tree tree, signed id) → program.Function ⇥ types.
     if idx ≺ n {
         let signed cand ← w_child(tree, id, idx, "fn item")
 
-        if sexp.is_list(tree, cand) and w_arity(tree, cand, "slots") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "slots")) ≡ "slots" {
-            let signed sn ← w_arity(tree, cand, "slots")
-
-            for range 1 ‥ sn let i {
-                let signed sl ← w_child(tree, cand, i, "slot")
-
-                if w_arity(tree, sl, "slot") ≢ 5 or try_sym(tree, w_child(tree, sl, 0, "slot")) ≢ "slot" then throw malformed("malformed slot")
-
-                let signed sid ← parse_prefixed_id(tree, w_child(tree, sl, 1, "slot id"), "s")
-                let string kname ← expect_sym(tree, w_child(tree, sl, 2, "slot kind"), "slot kind")
-                let program.SlotKind ∪ none kind ← program.parse_slot_kind(kname)
-
-                if kind ≡ null then throw malformed("unknown slot kind `§`"(kname))
-
-                let signed sz_node ← w_child(tree, sl, 3, "slot size")
-                let signed al_node ← w_child(tree, sl, 4, "slot align")
-
-                if w_arity(tree, sz_node, "slot size") ≢ 2 or try_sym(tree, w_child(tree, sz_node, 0, "size")) ≢ "size" or w_arity(tree, al_node, "slot align") ≢ 2 or try_sym(tree, w_child(tree, al_node, 0, "align")) ≢ "align" then throw malformed("malformed slot attrs")
-
-                let signed sz ← expect_u32(tree, w_child(tree, sz_node, 1, "slot size"), "slot size")
-                let signed al ← expect_u32(tree, w_child(tree, al_node, 1, "slot align"), "slot align")
-                slots.append(program.StackSlot { id ← sid, size ← sz, align ← al, kind ← kind })
-            }
+        if is_tagged_item(tree, cand, "slots") {
+            slots ← parse_slots(tree, cand)
 
             idx ↑
         }
