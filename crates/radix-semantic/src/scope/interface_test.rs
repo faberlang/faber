@@ -945,3 +945,94 @@ fn assoc_size_import_availability_and_conflicts() {
         }
     }
 }
+
+#[test]
+fn library_identity_twins_resolve_signatures_without_cross_module_binding() {
+    for reverse in [false, true] {
+        let mut resolver = Resolver::new();
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let provider = InterfaceLibraryIdentity {
+            provider: "norma".into(),
+            package: None,
+            module_path: vec!["lir".into(), "ir".into()],
+        };
+        let package = InterfaceLibraryIdentity {
+            provider: "package".into(),
+            package: Some("norma".into()),
+            module_path: provider.module_path.clone(),
+        };
+        let (installed, referenced) = if reverse {
+            (&provider, &package)
+        } else {
+            (&package, &provider)
+        };
+        let mut lir = FileInterface::new();
+        lir.identity = Some(installed.clone());
+        let struct_export = || FileExport {
+            name: "Inst".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                is_json: false,
+                implements: Vec::new(),
+                name: "Inst".into(),
+                params: Vec::new(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                annotation_contract: None,
+            }),
+        };
+        lir.insert(struct_export());
+        let mut isa = FileInterface::new();
+        let mut isa_id = package.clone();
+        isa_id.module_path[0] = "isa".into();
+        isa.identity = Some(isa_id.clone());
+        isa.insert(struct_export());
+        let mut helpers = FileInterface::new();
+        helpers.identity = Some(module_identity("helpers"));
+        helpers.insert(FileExport {
+            name: "validate".into(),
+            kind: FileExportKind::Function(plain_callable(nominal_snapshot(
+                InterfaceNominalKind::Struct,
+                "Inst",
+                Some(referenced.clone()),
+            ))),
+        });
+        let mut missing = referenced.clone();
+        missing.module_path[0] = "other".into();
+        helpers.insert(FileExport {
+            name: "missing".into(),
+            kind: FileExportKind::Function(plain_callable(nominal_snapshot(
+                InterfaceNominalKind::Struct,
+                "Inst",
+                Some(missing),
+            ))),
+        });
+        let skipped = resolver
+            .set_file_interfaces_from_snapshots(
+                &BTreeMap::from([
+                    ("lir".into(), lir),
+                    ("isa".into(), isa),
+                    ("helpers".into(), helpers),
+                ]),
+                &mut interner,
+                &mut types,
+            )
+            .unwrap();
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        let name = interner.intern("Inst");
+        let lir_ty = resolver
+            .imported_nominal_type_by_identity(InterfaceNominalKind::Struct, Some(installed), name)
+            .unwrap();
+        let isa_ty = resolver
+            .imported_nominal_type_by_identity(InterfaceNominalKind::Struct, Some(&isa_id), name)
+            .unwrap();
+        assert_ne!(lir_ty, isa_ty);
+        let ns = interner.intern("helpers");
+        let validate = interner.intern("validate");
+        assert_eq!(
+            resolver.namespace_file_function(ns, validate).unwrap().ret,
+            lir_ty
+        );
+        assert!(resolver.canonical_identity_known(referenced));
+    }
+}

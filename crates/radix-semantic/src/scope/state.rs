@@ -670,6 +670,20 @@ pub(super) struct ImportedNominalIndex {
     foreign_defs: FxHashSet<DefId>,
 }
 
+// Only the two library provisioning spellings are interchangeable.
+fn twin_identity(identity: &InterfaceLibraryIdentity) -> Option<InterfaceLibraryIdentity> {
+    let (provider, package) = match (identity.provider.as_str(), identity.package.as_deref()) {
+        ("package", Some(package)) => (package.to_owned(), None),
+        (provider, None) => ("package".to_owned(), Some(provider.to_owned())),
+        _ => return None,
+    };
+    Some(InterfaceLibraryIdentity {
+        provider,
+        package,
+        module_path: identity.module_path.clone(),
+    })
+}
+
 impl ImportedNominalIndex {
     #[cfg(test)]
     pub(super) fn note_foreign_def(&mut self, def_id: DefId) {
@@ -756,11 +770,19 @@ impl ImportedNominalIndex {
         identity: Option<&InterfaceLibraryIdentity>,
         name: LexSymbol,
     ) -> Option<CanonicalImportedNominal> {
+        let key = ImportedNominalKey {
+            kind,
+            identity: identity.cloned(),
+            name,
+        };
         self.canonical
-            .get(&ImportedNominalKey {
-                kind,
-                identity: identity.cloned(),
-                name,
+            .get(&key)
+            .or_else(|| {
+                let twin = twin_identity(identity?)?;
+                self.canonical.get(&ImportedNominalKey {
+                    identity: Some(twin),
+                    ..key
+                })
             })
             .copied()
     }
@@ -772,18 +794,24 @@ impl ImportedNominalIndex {
         name: &str,
         interner: &radix_lexer::Interner,
     ) -> Option<DefId> {
-        self.canonical.iter().find_map(|(key, entry)| {
-            (key.kind == kind
-                && key.identity.as_ref() == identity
-                && interner.resolve(key.name) == name)
-                .then_some(entry.def_id)
-        })
+        let find = |identity: Option<&InterfaceLibraryIdentity>| {
+            self.canonical.iter().find_map(|(key, entry)| {
+                (key.kind == kind
+                    && key.identity.as_ref() == identity
+                    && interner.resolve(key.name) == name)
+                    .then_some(entry.def_id)
+            })
+        };
+        find(identity).or_else(|| find(Some(&twin_identity(identity?)?)))
     }
 
     pub(super) fn canonical_identity_known(&self, identity: &InterfaceLibraryIdentity) -> bool {
-        self.canonical
-            .keys()
-            .any(|key| key.identity.as_ref() == Some(identity))
+        let known = |identity: &InterfaceLibraryIdentity| {
+            self.canonical
+                .keys()
+                .any(|key| key.identity.as_ref() == Some(identity))
+        };
+        known(identity) || twin_identity(identity).is_some_and(|twin| known(&twin))
     }
 
     #[cfg(any(feature = "hir-fhir", test))]
