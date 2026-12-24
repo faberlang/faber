@@ -77,7 +77,7 @@ fn scan_byte(signed b, signed max_depth, mut ScanState st) → void ⇥ TargetEr
 fn scan(string text, signed max_bytes, signed max_depth) → void ⇥ TargetError {
     let list<b8> bytes ↤ text
     reject max_bytes ≺ 0 or bytes.length() ≻ max_bytes throw variant LimitExceeded { reason ← "target byte limit exceeded" }
-    reject max_depth ≺ 0 or max_depth ≻ 128 throw variant LimitExceeded { reason ← "target depth limit exceeded" }
+    reject max_depth ∉ 0 … 128 throw variant LimitExceeded { reason ← "target depth limit exceeded" }
     mut _ st ← ScanState { depth ← 0, quoted ← false, escaped ← false }
 
     for from bytes let raw {
@@ -121,7 +121,7 @@ fn text(value v) → string ⇥ TargetError {
 fn integer(value v, inf max) → inf ⇥ TargetError {
     require v ⊨ inf throw variant Malformed { reason ← "expected target integer" }
     let inf n ↤ v ⊥ 0
-    reject n ≺ 0 or n ≻ max throw variant Malformed { reason ← "target integer out of range" }
+    reject n ∉ 0 … max throw variant Malformed { reason ← "target integer out of range" }
     return n
 }
 
@@ -134,12 +134,8 @@ fn u64_max() → inf {
 
 fn tag(value v, list<string> allowed) → string ⇥ TargetError {
     let string s ← text(v)
-
-    for from allowed let candidate {
-        if s ≡ candidate then return s
-    }
-
-    throw variant UnsupportedConstruct { reason ← "unknown target tag" }
+    require allowed.contains(s) throw variant UnsupportedConstruct { reason ← "unknown target tag" }
+    return s
 }
 
 fn array(value v) → list<value> ⇥ TargetError {
@@ -237,11 +233,7 @@ class RoutinesAndFill {
 
 @ public
 fn has_feature(Target target, string feature) → bool {
-    for from target.features let item {
-        if item ≡ feature then return true
-    }
-
-    return false
+    return target.features.contains(feature)
 }
 
 fn to_u32_int(inf n) → signed {
@@ -255,7 +247,7 @@ fn scalar(value v) → string ⇥ TargetError {
 fn validate_launch_limits(map<string, value> f) → LaunchLimits ⇥ TargetError {
     let inf subgroup ← integer(f.get("subgroup_width"), 4294967295)
     let inf workgroup ← integer(f.get("max_workgroup"), 4294967295)
-    reject subgroup ≡ 0 or subgroup ≻ workgroup throw variant Malformed { reason ← "invalid launch limits" }
+    reject subgroup ∉ 1 … workgroup throw variant Malformed { reason ← "invalid launch limits" }
     let list<value> grid ← array(f.get("max_grid"))
     require grid.length() ≡ 3 throw variant Malformed { reason ← "invalid grid" }
     mut list<inf> max_grid ← empty
@@ -300,13 +292,7 @@ fn validate_memory_and_vectors(map<string, value> f) → MemoryAndVectors ⇥ Ta
 }
 
 fn is_int_fragment_elem(string elem) → bool {
-    switch elem {
-        case "i8" then return true
-        case "u8" then return true
-        case "i4" then return true
-        case "u4" then return true
-        default then return false
-    }
+    return ["i8", "u8", "i4", "u4"].contains(elem)
 }
 
 fn float_fragment_bits(string elem) → inf ⇥ TargetError {

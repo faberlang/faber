@@ -115,11 +115,6 @@ fn binding_constants(signed slot, ConstantsBlock block) → Binding {
     return Binding { slot ← slot, kind ← "Constants", name ← block.name, access ← "", align ← "", align_bytes ← 0, type_node ← -1, constants ← block }
 }
 
-fn hex_nibble(signed v) → string {
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    return digits[v]
-}
-
 fn escape_byte(signed b) → string {
     switch b {
         case 34 then return «\"»
@@ -129,7 +124,7 @@ fn escape_byte(signed b) → string {
         case 10 then return "\\n"
         case 13 then return "\\r"
         case 9 then return "\\t"
-        default then return "\\u00§{hi}§{lo}"(hi: hex_nibble(b / 16), lo: hex_nibble(b % 16))
+        default then return "\\u00§"(b ¶ "02x")
     }
 }
 
@@ -142,21 +137,21 @@ fn json_string(string s) → string {
         let signed b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
-            if i ≻ start then parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            if i ≻ start {
+                parts.append(bytes[start ‥ i] ↦ string ⊥ "")
+            }
 
             parts.append(escape_byte(b))
             start ← i + 1
         }
     }
 
-    if start ≺ bytes.length() then parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    if start ≺ bytes.length() {
+        parts.append(bytes[start ‥ bytes.length()] ↦ string ⊥ "")
+    }
 
     parts.append(«"»)
     return parts.join("")
-}
-
-fn json_bool(bool b) → string {
-    return when b then "true" else "false"
 }
 
 fn json_array(list<string> items) → string {
@@ -342,7 +337,9 @@ fn encode_span(sexp.Tree tree, program.Span sp) → string ⇥ target.TargetErro
 fn encode_align(string align, signed align_bytes) → string ⇥ target.TargetError {
     if align ≡ "Element" then return «"Element"»
 
-    if align ≡ "Bytes" and align_bytes ≽ 0 then return «{"Bytes":§}»(align_bytes)
+    if align ≡ "Bytes" and align_bytes ≽ 0 {
+        return «{"Bytes":§}»(align_bytes)
+    }
 
     throw variant InvalidReference { reason ← "invalid binding alignment" }
 }
@@ -434,7 +431,7 @@ fn encode_json(program.Program prog, list<StageSpec> stage_specs) → string ⇥
             wide.append(json_string(w))
         }
 
-        stages.append(«{"entry":§{entry},"launch":§{launch},"bindings":§{bindings},"span":§{span},"wide_buffers":§{wide},"no_buffer_reads":§{nbr}}»(entry: json_string(spec.entry), launch: launch, bindings: json_array(bindings), span: span, wide: json_array(wide), nbr: json_bool(spec.no_buffer_reads)))
+        stages.append(«{"entry":§{entry},"launch":§{launch},"bindings":§{bindings},"span":§{span},"wide_buffers":§{wide},"no_buffer_reads":§{nbr}}»(entry: json_string(spec.entry), launch: launch, bindings: json_array(bindings), span: span, wide: json_array(wide), nbr: spec.no_buffer_reads))
     }
 
     let string extent_map ← encode_extent_map(prog.extents)

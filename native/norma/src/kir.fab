@@ -221,16 +221,7 @@ fn envelope(sexp.Tree tree, signed id, KirLimits limits) → Envelope ⇥ target
 }
 
 fn is_syntax_limit(string reason) → bool {
-    switch reason {
-        case "byte limit exceeded" then return true
-        case "node limit exceeded" then return true
-        case "child limit exceeded" then return true
-        case "atom limit exceeded" then return true
-        case "depth limit exceeded" then return true
-        case "negative resource limit" then return true
-        case "depth limit exceeds reader maximum" then return true
-        default then return false
-    }
+    return ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"].contains(reason)
 }
 
 fn select_kir_slice(list<b8> bytes, KirLimits limits) → document.Selection ⇥ target.TargetError {

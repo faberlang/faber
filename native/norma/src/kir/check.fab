@@ -25,9 +25,13 @@ class StagePlaces {
 }
 
 fn same_type_header(program.TypeInfo a, program.TypeInfo b) → bool {
-    if a.kind ≢ b.kind or a.scalar ≢ b.scalar or a.width ≢ b.width then return false
+    if a.kind ≢ b.kind or a.scalar ≢ b.scalar or a.width ≢ b.width {
+        return false
+    }
 
-    if a.name ≢ b.name or a.size ≢ b.size or a.align ≢ b.align then return false
+    if a.name ≢ b.name or a.size ≢ b.size or a.align ≢ b.align {
+        return false
+    }
 
     return a.fields.length() ≡ b.fields.length()
 }
@@ -46,7 +50,9 @@ fn same_type(sexp.Tree tree, signed left, signed right) → bool ⇥ target.Targ
     if af.length() ≢ bf.length() then return false
 
     for from af with bf let fa with fb {
-        if fa.name ≢ fb.name or fa.offset ≢ fb.offset then return false
+        if fa.name ≢ fb.name or fa.offset ≢ fb.offset {
+            return false
+        }
 
         if ¬ same_type(tree, fa.type_node, fb.type_node) then return false
     }
@@ -59,7 +65,9 @@ fn same_element(sexp.Tree tree, signed left, signed right) → bool ⇥ target.T
     let program.ElementType a ← program.decode_element(tree, left)
     let program.ElementType b ← program.decode_element(tree, right)
 
-    if a.kind ≢ b.kind or a.bits ≢ b.bits or a.block ≢ b.block then return false
+    if a.kind ≢ b.kind or a.bits ≢ b.bits or a.block ≢ b.block {
+        return false
+    }
 
     if a.kind ≡ "Value" then return same_type(tree, a.type_node, b.type_node)
 
@@ -67,20 +75,11 @@ fn same_element(sexp.Tree tree, signed left, signed right) → bool ⇥ target.T
 }
 
 fn contains_var(list<signed> vars, signed id) → bool {
-    for from vars let var {
-        if var ≡ id then return true
-    }
-
-    return false
+    return vars.contains(id)
 }
 
 fn copy_ints(list<signed> source) → list<signed> {
-    mut list<signed> out ← empty
-
-    for from source let item {
-        out.append(item)
-    }
-
+    let list<signed> out ← copy source
     return out
 }
 
@@ -156,7 +155,9 @@ fn check_atomic_stmt(body.Body decoded, body.Node stmt, mut list<signed> vars, S
 
     let body.AtomicMeta atomic ← decoded.atomics[stmt.meta]
 
-    if atomic.has_result then bind_var(mut vars, atomic.result)
+    if atomic.has_result {
+        bind_var(mut vars, atomic.result)
+    }
 }
 
 fn check_assign_stmt(body.Body decoded, body.Node stmt, list<signed> vars, list<signed> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
@@ -210,9 +211,13 @@ fn check_block(body.Body decoded, signed id, list<signed> inherited, list<signed
 }
 
 fn param_header_matches(program.Param a, program.Param b) → bool {
-    if a.kind ≢ b.kind or a.name ≢ b.name or a.buffer ≢ b.buffer then return false
+    if a.kind ≢ b.kind or a.name ≢ b.name or a.buffer ≢ b.buffer {
+        return false
+    }
 
-    if a.axis ≢ b.axis or a.access ≢ b.access then return false
+    if a.axis ≢ b.axis or a.access ≢ b.access {
+        return false
+    }
 
     return a.align ≡ b.align and a.align_bytes ≡ b.align_bytes
 }
@@ -292,26 +297,7 @@ fn check_kernel_stage(sexp.Tree tree, program.Stage stage, map<string, bool> scr
 # Matches `radix_kir::record::stage_has_no_buffer_reads`.
 @ public
 fn stage_has_no_buffer_reads(body.Body decoded) → bool {
-    for from decoded.nodes let node {
-        if node.role ≡ "stmt" {
-            switch node.kind {
-                case "Atomic" then return false
-                case "FragLoad" then return false
-                case "Fold" then return false
-                case "Scan" then return false
-                default {}
-            }
-        }
-        elif node.role ≡ "expr" {
-            switch node.kind {
-                case "Load" then return false
-                case "PackedLoad" then return false
-                default {}
-            }
-        }
-    }
-
-    return true
+    return ¬ decoded.nodes.any(fn (body.Node n) capture ∴ (n.role ≡ "stmt" and ["Atomic", "FragLoad", "Fold", "Scan"].contains(n.kind)) or (n.role ≡ "expr" and ["Load", "PackedLoad"].contains(n.kind)))
 }
 
 @ public
