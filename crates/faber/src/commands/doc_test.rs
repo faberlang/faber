@@ -552,3 +552,73 @@ fn norma_index_uses_resolved_module_when_specifier_is_a_local_file() {
         Some("Resolved documentation.")
     );
 }
+
+#[test]
+fn documents_embedded_norma_and_faber_latex_explain_in_text_and_json() {
+    let config = embedded_home_config();
+    for specifier in [
+        "norma:isa",
+        "faber:isa",
+        "norma:isa/call_abi",
+        "faber:isa/call_abi",
+    ] {
+        let files = doc_files_with_config(std::path::Path::new(specifier), &config)
+            .unwrap_or_else(|errs| panic!("document {specifier}: {errs:?}"));
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, specifier);
+        let latex = files[0]
+            .explain_latex
+            .as_deref()
+            .unwrap_or_else(|| panic!("expected explain_latex for {specifier}"));
+        assert!(
+            latex.contains("\\subsection*{Overview}"),
+            "{specifier}: {latex}"
+        );
+
+        let text = render_text(&files);
+        assert!(text.contains(&format!("== {specifier} ==")), "{text}");
+        assert!(text.contains("Overview"), "{text}");
+
+        let json = render_json(&files).expect("render json");
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        assert_eq!(parsed["files"][0]["path"], specifier);
+        assert_eq!(parsed["files"][0]["explain_latex"], latex);
+    }
+}
+
+#[test]
+fn standalone_file_latex_explain_surfaces_in_doc_text_and_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("sample.fab");
+    std::fs::write(
+        &path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n",
+            "+++ latex explain\n",
+            "\\subsection*{Overview}\n",
+            "\\texttt{sample} adds one to a \\texttt{signed} value.\n\n",
+            "+++ faber\n",
+            "@ public\n",
+            "fn inc(signed x) → signed {\n",
+            "    return x + 1\n",
+            "}\n",
+        ),
+    )
+    .expect("write");
+    let files = super::document_input(&path).expect("doc");
+    assert_eq!(files.len(), 1);
+    let text = render_text(&files);
+    assert!(text.contains("Overview"), "{text}");
+    assert!(
+        text.contains("sample adds one to a signed value."),
+        "{text}"
+    );
+    let json = render_json(&files).expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+    assert!(
+        parsed["files"][0]["explain_latex"]
+            .as_str()
+            .is_some_and(|s| s.contains("\\texttt{sample}")),
+        "{json}"
+    );
+}

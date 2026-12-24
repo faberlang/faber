@@ -647,3 +647,62 @@ fn english_explain_strips_leading_dot_trailing_parens_and_folds_case() {
         assert_eq!(term, expected_term, "query {query}");
     }
 }
+
+#[test]
+fn norma_and_faber_module_explain_surfaces_embedded_latex_explain() {
+    let registry = Registry::load_for_locale(Some("en")).expect("en registry");
+    for (query, expected_module, expected_binding, expected_member) in [
+        ("norma:isa", "norma:isa", "isa", None),
+        ("faber:isa", "faber:isa", "isa", None),
+        ("norma:isa/call_abi", "norma:isa/call_abi", "call_abi", None),
+        ("faber:isa/call_abi", "faber:isa/call_abi", "call_abi", None),
+        (
+            "norma:isa/call_abi.assign_call_layout()",
+            "norma:isa/call_abi",
+            "call_abi",
+            Some("assign_call_layout"),
+        ),
+        (
+            "faber:isa/call_abi.assign_call_layout()",
+            "faber:isa/call_abi",
+            "call_abi",
+            Some("assign_call_layout"),
+        ),
+    ] {
+        let lookup = registry
+            .lookup(query)
+            .unwrap_or_else(|| panic!("expected lookup for {query}"));
+        let plain = render_plain(&lookup);
+        assert!(
+            plain.contains(&format!(
+                "import from \"{expected_module}\" let {expected_binding}"
+            )),
+            "{query}: {plain}"
+        );
+        assert!(plain.contains("Overview"), "{query}: {plain}");
+        assert!(
+            plain.contains(&format!("faber doc {expected_module}")),
+            "{query}: {plain}"
+        );
+        let json = render_json(&lookup).expect("json renders");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        assert_eq!(value["resolved_via"], "norma_module");
+        assert_eq!(value["module"], expected_module);
+        assert_eq!(value["member"].as_str(), expected_member);
+        assert_eq!(value["doc_command"], format!("faber doc {expected_module}"));
+        let explain_latex = value["explain_latex"]
+            .as_str()
+            .unwrap_or_else(|| panic!("expected explain_latex for {query}: {json}"));
+        assert!(
+            explain_latex.contains("\\subsection*{Overview}"),
+            "{query}: {explain_latex}"
+        );
+    }
+
+    // Modules without a `+++ latex explain` section omit `explain_latex` in JSON.
+    let console = registry.lookup("faber:console").expect("faber:console");
+    let json = render_json(&console).expect("json renders");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+    assert_eq!(value["module"], "faber:console");
+    assert!(value.get("explain_latex").is_none(), "{json}");
+}
