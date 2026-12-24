@@ -31,31 +31,6 @@ fn as_b8(signed value) → b8 {
 }
 
 @ private
-fn hex_byte_lower(signed digit) → b8 {
-    if digit ≺ 10 then return as_b8(48 + digit)
-
-    return as_b8(87 + digit)
-}
-
-@ private
-fn hex_byte_upper(signed digit) → b8 {
-    if digit ≺ 10 then return as_b8(48 + digit)
-
-    return as_b8(55 + digit)
-}
-
-@ private
-fn hex_byte_value(signed b) → signed {
-    if b ≽ 48 and b ≼ 57 then return b - 48
-
-    if b ≽ 97 and b ≼ 102 then return b - 87
-
-    if b ≽ 65 and b ≼ 70 then return b - 55
-
-    return -1
-}
-
-@ private
 fn sextet_byte(signed bits) → b8 {
     if bits ≺ 26 then return as_b8(65 + bits)
 
@@ -70,11 +45,17 @@ fn sextet_byte(signed bits) → b8 {
 
 @ private
 fn base64_byte_value(signed b) → signed {
-    if b ≽ 65 and b ≼ 90 then return b - 65
+    if b ≽ 65 and b ≼ 90 {
+        return b - 65
+    }
 
-    if b ≽ 97 and b ≼ 122 then return b - 71
+    if b ≽ 97 and b ≼ 122 {
+        return b - 71
+    }
 
-    if b ≽ 48 and b ≼ 57 then return b + 4
+    if b ≽ 48 and b ≼ 57 {
+        return b + 4
+    }
 
     if b ≡ 43 then return 62
 
@@ -181,7 +162,9 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
     let signed remainder ← sextets.length() % 4
 
-    if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) then throw "norma:encoding.decode_base64: invalid padding"
+    if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) {
+        throw "norma:encoding.decode_base64: invalid padding"
+    }
 
     mut list<b8> out ← []
     let signed n ← sextets.length()
@@ -194,9 +177,13 @@ fn decode_base64(string data) → list<b8> ⇥ string {
         mut signed s2 ← 0
         mut signed s3 ← 0
 
-        if j2 ≺ n then s2 ← sextets[j2]
+        if j2 ≺ n {
+            s2 ← sextets[j2]
+        }
 
-        if j3 ≺ n then s3 ← sextets[j3]
+        if j3 ≺ n {
+            s3 ← sextets[j3]
+        }
 
         let signed o0 ← s0 * 4
         let signed o1 ← s1 / 16
@@ -235,34 +222,32 @@ fn try_decode_base64(string data) → list<b8> ∪ none {
 # Encode bytes to lowercase hex string
 @ public
 fn hex(list<b8> data) → string {
-    mut list<b8> out ← []
-
-    for from data let raw {
-        let signed b ↤ raw ↦ u8
-        out.append(hex_byte_lower(b / 16))
-        out.append(hex_byte_lower(b % 16))
-    }
-
-    return out ↦ string ⊥ ""
+    return data.map(fn (b8 raw) capture → string ∴ raw ↦ u8 ¶ "02x").join("")
 }
 
 # Decode hex string to bytes (throws on invalid input)
 @ public
 fn decode_hex(string data) → list<b8> ⇥ string {
-    let list<b8> bytes ↤ data
-    let signed blen ← bytes.length()
+    let signed blen ← data.length()
 
     if blen % 2 ≢ 0 then throw "norma:encoding.decode_hex: odd digit count"
 
     mut list<b8> out ← []
+    mut signed hi ← -1
 
-    for exclusive blen step 2 let i {
-        let signed hi ← hex_byte_value(byte_at(bytes, i))
-        let signed lo ← hex_byte_value(byte_at(bytes, i + 1))
+    for from data let ch {
+        let string digit ← "§"(ch)
+        let u32 v ← digit ↦ u32 via hex ⊥ 256
 
-        if hi ≺ 0 or lo ≺ 0 then throw "norma:encoding.decode_hex: invalid hex digit"
+        if v ≽ 256 then throw "norma:encoding.decode_hex: invalid hex digit"
 
-        out.append(as_b8(hi * 16 + lo))
+        if hi ≺ 0 {
+            hi ← v ↦ signed
+        }
+        else {
+            out.append(as_b8(hi * 16 + (v ↦ signed)))
+            hi ← -1
+        }
     }
 
     return out
@@ -284,11 +269,17 @@ fn try_decode_hex(string data) → list<b8> ∪ none {
 # =========================================================================
 @ private
 fn is_unreserved_byte(signed b) → bool {
-    if b ≽ 65 and b ≼ 90 then return true
+    if b ≽ 65 and b ≼ 90 {
+        return true
+    }
 
-    if b ≽ 97 and b ≼ 122 then return true
+    if b ≽ 97 and b ≼ 122 {
+        return true
+    }
 
-    if b ≽ 48 and b ≼ 57 then return true
+    if b ≽ 48 and b ≼ 57 {
+        return true
+    }
 
     return b ≡ 45 or b ≡ 46 or b ≡ 95 or b ≡ 126
 }
@@ -311,8 +302,8 @@ fn encode_form(string data, bool plus_space) → string {
         }
         else {
             out.append(pct)
-            out.append(hex_byte_upper(b / 16))
-            out.append(hex_byte_upper(b % 16))
+            let list<b8> hex_bytes ↤ raw ↦ u8 ¶ "02X"
+            out.extend(hex_bytes)
         }
     }
 
@@ -327,35 +318,59 @@ fn url(string data) → string {
 
 @ private
 fn decode_percent(string data, bool plus_space) → string ⇥ string {
-    let list<b8> bytes ↤ data
-    let signed blen ← bytes.length()
+    let signed blen ← data.length()
     mut list<b8> out ← []
     let b8 space ← as_b8(32)
-    mut signed i ← 0
+    mut signed pending ← 0
+    mut signed hi ← 0
+    mut signed pos ← 0
+    mut signed run_start ← 0
 
-    for ∞ while i ≺ blen {
-        let signed b ← byte_at(bytes, i)
+    for from data let ch {
+        if pending ≡ 0 {
+            let u32 cp ↤ ch ↦ u32 via code
 
-        if plus_space and b ≡ 43 {
-            out.append(space)
-            i ↑
+            if plus_space and cp ≡ 43 {
+                let list<b8> run ↤ data.slice(run_start, pos)
+                out.extend(run)
+                out.append(space)
+                run_start ← pos + 1
+            }
+            elif cp ≡ 37 {
+                if blen - pos ≺ 3 then throw "norma:encoding.decode_url: truncated escape"
+
+                let list<b8> run ↤ data.slice(run_start, pos)
+                out.extend(run)
+                pending ← 2
+            }
         }
-        elif b ≡ 37 {
-            if i + 3 ≻ blen then throw "norma:encoding.decode_url: truncated escape"
+        elif pending ≡ 2 {
+            let string digit ← "§"(ch)
+            let u32 v ← digit ↦ u32 via hex ⊥ 256
 
-            let signed hi ← hex_byte_value(byte_at(bytes, i + 1))
-            let signed lo ← hex_byte_value(byte_at(bytes, i + 2))
+            if v ≽ 256 then throw "norma:encoding.decode_url: invalid escape"
 
-            if hi ≺ 0 or lo ≺ 0 then throw "norma:encoding.decode_url: invalid escape"
-
-            out.append(as_b8(hi * 16 + lo))
-            i ← i + 3
+            hi ← v ↦ signed
+            pending ← 1
         }
         else {
-            out.append(bytes[i])
-            i ↑
+            let string digit ← "§"(ch)
+            let u32 v ← digit ↦ u32 via hex ⊥ 256
+
+            if v ≽ 256 then throw "norma:encoding.decode_url: invalid escape"
+
+            out.append(as_b8(hi * 16 + (v ↦ signed)))
+            run_start ← pos + 1
+            pending ← 0
         }
+
+        pos ↑
     }
+
+    if pending ≢ 0 then throw "norma:encoding.decode_url: truncated escape"
+
+    let list<b8> run ↤ data.slice(run_start, blen)
+    out.extend(run)
 
     return out ↦ string
 }
