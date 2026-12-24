@@ -1080,7 +1080,7 @@ fn write_held_shaped_iter(
     thread_lane: bool,
 ) -> Result<(), CodegenError> {
     emitter.writer.write(if thread_lane { "(" } else { "&(" });
-    emitter.expr_unwrapped(iter)?;
+    emitter.generate_narrowed_use(iter)?;
     emitter
         .writer
         .write(if thread_lane { ").clone(); " } else { "); " });
@@ -1138,7 +1138,7 @@ fn emit_list_apud_walk(
     emitter.writer.write(", ");
     emitter.writer.write(&item);
     emitter.writer.write(") in (&(");
-    emitter.expr_unwrapped(iter)?;
+    emitter.generate_narrowed_use(iter)?;
     emitter.writer.write(")).iter().enumerate() { let ");
     emitter.writer.write(emitter.codegen.resolve_def(*index));
     emitter.writer.write(" = ");
@@ -1893,7 +1893,7 @@ fn generate_for_iter_source_with_emitter(
             Some(Type::Primitive(kind @ (Primitive::String | Primitive::Ascii))) => {
                 let ascii = matches!(kind, Primitive::Ascii);
                 emitter.writer.write("(");
-                emitter.expr(iter)?;
+                emitter.generate_narrowed_use(iter)?;
                 emitter.writer.write(if ascii {
                     ").as_bytes().iter().map(|b| char::from(*b)).collect::<Vec<char>>()"
                 } else {
@@ -1910,7 +1910,7 @@ fn generate_for_iter_source_with_emitter(
         }
     }
 
-    emitter.expr(iter)
+    emitter.generate_narrowed_use(iter)
 }
 
 /// The `ex` walk over an ordo's members: one by-value array of the unit
@@ -1970,7 +1970,7 @@ fn generate_array_index_for_expr_with_emitter(
     emitter.writer.write("for ");
     emitter.writer.write(emitter.codegen.resolve_def(binding));
     emitter.writer.write(" in 0..((");
-    emitter.expr_unwrapped(iter)?;
+    emitter.generate_narrowed_use(iter)?;
     emitter.writer.write(").len() as i64) ");
     generate_braced_loop_body_with_cape(emitter, block, catch, loop_label)
 }
@@ -2049,7 +2049,7 @@ pub(in crate::expr) fn generate_lockstep_for_expr_with_emitter(
             .collect();
         for (source, (name, _)) in sources.iter().zip(&held) {
             inner_emitter.writer.write(&format!("let {name} = ("));
-            if let Err(err) = inner_emitter.expr_unwrapped(source) {
+            if let Err(err) = inner_emitter.generate_narrowed_use(source) {
                 block_result = Err(err);
                 return;
             }
@@ -2208,7 +2208,7 @@ fn generate_mixed_lockstep(
             let held = emitter.codegen.temp_name('v', seed);
             let len = emitter.codegen.temp_name('w', seed);
             emitter.writer.write(&format!("let {held} = ("));
-            emitter.expr_unwrapped(source)?;
+            emitter.generate_narrowed_use(source)?;
             emitter.writer.writeln(&format!(
                 ").clone(); let {len} = faber::Magnus::from_u128({held}.len() as u128);"
             ));
@@ -2793,7 +2793,7 @@ fn generate_scalar_buffer_for_expr_with_emitter(
     emitter.writer.write("for ");
     emitter.writer.write(emitter.codegen.resolve_def(binding));
     emitter.writer.write(" in (");
-    emitter.expr_unwrapped(iter)?;
+    emitter.generate_narrowed_use(iter)?;
     emitter.writer.write(")");
     emitter.writer.write(adapter);
     emitter.writer.write(" ");
@@ -3142,7 +3142,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
     emitter.writer.write(" in ");
     if indexed_alias {
         emitter.writer.write("(");
-        emitter.expr_unwrapped(iter)?;
+        emitter.generate_narrowed_use(iter)?;
         emitter.writer.write(").clone()");
     } else {
         match walk {
@@ -3169,8 +3169,10 @@ fn generate_borrowed_array_for_expr_with_emitter(
                         elements,
                         Some(emitter.types.primitive(Primitive::String)),
                     )?;
+                } else if borrow_mut_item {
+                    emitter.generate_narrowed_use_mut(iter)?;
                 } else {
-                    emitter.expr_unwrapped(iter)?;
+                    emitter.generate_narrowed_use(iter)?;
                 }
                 emitter.writer.write(").");
                 emitter.writer.write(if borrow_mut_item {
@@ -3182,7 +3184,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
             ArrayWalk::Slice => {
                 if borrow_mut_item {
                     emitter.writer.write("(");
-                    emitter.expr_unwrapped(iter)?;
+                    emitter.generate_narrowed_use_mut(iter)?;
                     emitter.writer.write(").iter_mut()");
                 } else if let Some(def_id) = inferred_slice_parameter_id(emitter, iter) {
                     // The parameter binding is already `&[T]`; its dereferenced
@@ -3194,13 +3196,13 @@ fn generate_borrowed_array_for_expr_with_emitter(
                     } else {
                         emitter.writer.write("&(");
                     }
-                    emitter.expr_unwrapped(iter)?;
+                    emitter.generate_narrowed_use(iter)?;
                     emitter.writer.write(")");
                 }
             }
             ArrayWalk::Owned => {
                 emitter.writer.write("(");
-                emitter.expr_unwrapped(iter)?;
+                emitter.generate_narrowed_use(iter)?;
                 emitter.writer.write(")");
             }
         }
