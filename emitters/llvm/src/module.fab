@@ -30,10 +30,11 @@ ingress or CLI wiring.
 # Minimal LIR-to-LLVM 18+ textual IR (.ll) module emitter (Phase 0 scaffold).
 import from "norma:emitter/protocol"
 import from "norma:lir/decode" let lir_decode
-import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let lir_validate
+import from "./cfg"
+import from "./symbols"
 import from "./target"
 
 @ public
@@ -43,12 +44,6 @@ class EmitError {
     let string shape
     let string message
     let signed exit_code
-}
-
-class EmitCtx {
-    mut map<signed, string> val_repr = empty
-    mut map<signed, types.Ty> val_ty = empty
-    mut list<string> lines = empty
 }
 
 const list<string> RESERVED_ENTRY_SYMBOLS = ["main", "__faber_program_entry_v1", "__faber_entry_body"]
@@ -200,114 +195,6 @@ fn is_reserved_entry_symbol(string name) → bool {
     return RESERVED_ENTRY_SYMBOLS.contains(name) or name.starts_with("__faber_rt_v1_") or name.starts_with("__faber_clif_v1_")
 }
 
-fn bind_val(mut EmitCtx ctx, signed id, string repr, types.Ty ty) → void {
-    ctx.val_repr[id] ← repr
-    ctx.val_ty[id] ← ty
-}
-
-fn lookup_repr(EmitCtx ctx, signed id) → string ⇥ EmitError {
-    let string ∪ none found ← ctx.val_repr.get(id)
-
-    if found ≢ null then return found
-
-    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing lowered SSA value v§"(id), protocol.EXIT_DATA_ERROR)
-}
-
-fn lookup_ty(EmitCtx ctx, signed id) → types.Ty ⇥ EmitError {
-    let types.Ty ∪ none found ← ctx.val_ty.get(id)
-
-    if found ≢ null then return found
-
-    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing type for SSA value v§"(id), protocol.EXIT_DATA_ERROR)
-}
-
-fn emit_const_repr(ir.Constant c) → string ⇥ EmitError {
-    match c {
-        case ir.Constant.I8 let v then return "§"(v)
-        case ir.Constant.I16 let v then return "§"(v)
-        case ir.Constant.I32 let v then return "§"(v)
-        case ir.Constant.I64 let v then return "§"(v)
-        case ir.Constant.NullPtr then return "null"
-        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "constant variant is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-    }
-}
-
-fn emit_mem_ptr(mut EmitCtx ctx, signed inst_idx, signed addr_val, signed offset) → string ⇥ EmitError {
-    let string base ← lookup_repr(ctx, addr_val)
-
-    if offset ≡ 0 then return base
-
-    let string ptr_name ← "%__gep_§"(inst_idx)
-    ctx.lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, base, offset))
-    return ptr_name
-}
-
-fn emit_inst(mut EmitCtx ctx, ir.Inst inst, signed inst_idx) → void ⇥ EmitError {
-    match inst.op {
-        case Const let value {
-            let ir.ValBinding res ← inst.results[0]
-            let string repr ← emit_const_repr(value)
-            bind_val(mut ctx, res.val, repr, res.ty)
-        }
-        case StackAddr let slot {
-            let ir.ValBinding res ← inst.results[0]
-            bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
-        }
-        case IntBin let op, lhs, rhs {
-            match op {
-                case ir.IntBinOp.Add {
-                    let ir.ValBinding res ← inst.results[0]
-                    let string l ← lookup_repr(ctx, lhs)
-                    let string r ← lookup_repr(ctx, rhs)
-                    let string name ← "%v§"(res.val)
-                    ctx.lines.append("  § = add § §, §"(name, llvm_ty(res.ty), l, r))
-                    bind_val(mut ctx, res.val, name, res.ty)
-                }
-                case _ then throw make_error("not_yet", "llvm_unsupported_op", "int." + ir.int_bin_name(op), "integer op `§` is not yet implemented in Phase 0 scaffold"(ir.int_bin_name(op)), protocol.EXIT_UNSUPPORTED)
-            }
-        }
-        case ir.Op.Load let addr, offset, ty, flags {
-            let ir.ValBinding res ← inst.results[0]
-            let string ptr_repr ← emit_mem_ptr(mut ctx, inst_idx, addr, offset)
-            let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            let string name ← "%v§"(res.val)
-            ctx.lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
-            bind_val(mut ctx, res.val, name, ty)
-        }
-        case ir.Op.Store let addr, offset, val, flags {
-            let string ptr_repr ← emit_mem_ptr(mut ctx, inst_idx, addr, offset)
-            let string val_repr ← lookup_repr(ctx, val)
-            let types.Ty vty ← lookup_ty(ctx, val)
-            let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            ctx.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
-        }
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-    }
-}
-
-fn emit_term(mut EmitCtx ctx, ir.Term term, types.Sig sig) → void ⇥ EmitError {
-    match term {
-        case Return let vals {
-            if vals.length() ≡ 0 {
-                ctx.lines.append("  ret void")
-                return
-            }
-
-            if vals.length() ≡ 1 {
-                let string repr ← lookup_repr(ctx, vals[0])
-                ctx.lines.append("  ret § §"(llvm_ty(sig.rets[0]), repr))
-                return
-            }
-
-            throw make_error("not_yet", "llvm_unsupported_term", "ret-multi", "multi-value return is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-        }
-        case Unreachable then ctx.lines.append("  unreachable")
-        case _ then throw make_error("not_yet", "llvm_unsupported_term", "term", "terminator is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-    }
-}
-
 fn format_param_list(list<types.Ty> params, list<string> names) → string {
     mut list<string> out ← empty
 
@@ -324,35 +211,12 @@ fn emit_function(program.Function func) → string ⇥ EmitError {
         throw make_error("capability", "llvm_unsupported_section", sec, "section placement `§` is not yet implemented in Phase 0 scaffold"(sec), protocol.EXIT_UNSUPPORTED)
     }
 
-    if func.sig.rets.length() ≻ 1 then throw make_error("not_yet", "llvm_unsupported_op", "multi-return", "multi-return functions are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-
-    if func.blocks.length() ≢ 1 then throw make_error("not_yet", "llvm_unsupported_cfg", "multi-block", "multi-block CFGs are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-
-    let ir.Block bb ← func.blocks[0]
-    let string ret_ty ← when func.sig.rets.length() ≡ 0 then "void" else llvm_ty(func.sig.rets[0])
-    mut EmitCtx ctx ← EmitCtx {}
-    mut list<string> param_names ← empty
-
-    for from bb.params let p {
-        let string name ← "%v§"(p.val)
-        param_names.append(name)
-        bind_val(mut ctx, p.val, name, p.ty)
+    do {
+        return cfg.emit_function(func)
     }
-
-    ctx.lines.append("define internal § § @__faber_fn_§(§) {"(llvm_cc(func.sig.cc), ret_ty, func.id, format_param_list(func.sig.params, param_names)))
-    ctx.lines.append("bb§:"(bb.id))
-
-    for from func.slots let s {
-        ctx.lines.append("  %slot_s§ = alloca [§ x i8], align §"(s.id, s.size, s.align))
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
     }
-
-    for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, bb.insts[idx], idx)
-    }
-
-    emit_term(mut ctx, bb.term, func.sig)
-    ctx.lines.append("}")
-    return ctx.lines.join("\n")
 }
 
 fn emit_entry_wrapper(program.Program prog, program.Entry entry) → string ⇥ EmitError {
@@ -383,11 +247,11 @@ fn emit_entry_wrapper(program.Program prog, program.Entry entry) → string ⇥ 
     lines.append("entry:")
 
     if func.sig.rets.length() ≡ 0 {
-        lines.append("  call § void @__faber_fn_§(§)"(cc, func.id, call_args))
+        lines.append("  call § void §(§)"(cc, symbols.fn_symbol(func.id), call_args))
         lines.append("  ret void")
     }
     else {
-        lines.append("  %res = call § § @__faber_fn_§(§)"(cc, ret_ty, func.id, call_args))
+        lines.append("  %res = call § § §(§)"(cc, ret_ty, symbols.fn_symbol(func.id), call_args))
         lines.append("  ret § %res"(ret_ty))
     }
 
@@ -423,6 +287,20 @@ fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ Emit
     }
 
     sections.append(header.join("\n"))
+
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+
+    for from prog.functions let func {
+        if cfg.function_needs_trap(func) {
+            symbols.note_trap_helper(mut decls)
+        }
+    }
+
+    let list<string> declare_lines ← symbols.emit_declares(decls)
+
+    if declare_lines.length() ≻ 0 {
+        sections.append(declare_lines.join("\n"))
+    }
 
     for from prog.functions let func {
         sections.append(emit_function(func))
@@ -482,7 +360,7 @@ describe "minimal LLVM 18+ module emission" {
         assert ll.contains(«; ModuleID = "faber_lir"»)
         assert ll.contains(«target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"»)
         assert ll.contains(«target triple = "aarch64-apple-darwin"»)
-        assert ll.contains("define internal fastcc i32 @__faber_fn_0(ptr %v0, i32 %v1, i32 %v3)")
+        assert ll.contains("define internal fastcc i32 @__faber_fn_0(ptr %arg0, i32 %arg1, i32 %arg2)")
         assert ll.contains("%slot_s0 = alloca [4 x i8], align 4")
         assert ll.contains("%v9 = add i32 %v6, %v8")
         assert ll.contains(«define fastcc i32 @"add32"(ptr %arg0, i32 %arg1, i32 %arg2)»)
