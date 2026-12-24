@@ -1,0 +1,770 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/wasm\_calls} defines and independently verifies wasm32
+direct, runtime-import, and indirect call plans, multi-result lowering
+conventions, closure environment passing, function-table identities, and
+dynamic \texttt{call\_indirect} trap expectations against typed ISA call
+plans (\texttt{norma:isa/calls}) and verified wasm32 stack plans
+(\texttt{norma:isa/stack\_validate}). It reuses
+\texttt{stack\_plan.WasmValTy}, \texttt{stack\_plan.lower\_scalar\_ty},
+\texttt{profile.validate\_profile}, \texttt{profile.is\_stack},
+\texttt{calls.is\_call\_plan\_proof\_current},
+\texttt{stack\_validate.is\_verified\_func\_plan\_current}, and
+\texttt{ir.format\_origin}.
+
+\subsection*{Lowering and Verification Rules}
+\begin{itemize}
+  \item \textbf{Signature lowering:} \texttt{lower\_call\_sig\_to\_wasm}
+        deterministically lowers \texttt{calls.CallSig} parameter and result
+        lists to \texttt{stack\_plan.WasmValTy}, validates and inserts an
+        optional \texttt{ClosureEnvSpec} at \texttt{param\_index}, and applies
+        \texttt{MultiResultMode} (\texttt{SingleOrVoid},
+        \texttt{DirectMultiValue} requiring \texttt{Feature.MultiReturn} and
+        result counts within \texttt{max\_fast\_returns} and calling-convention
+        limits, or \texttt{OutParamPointer} appending a linear-memory
+        \texttt{i32} out-pointer parameter and returning an empty result list).
+  \item \textbf{Closure environment rules:} opaque handles
+        (\texttt{is\_opaque\_handle = true}) must use \texttt{I64}; linear
+        memory environment pointers (\texttt{is\_opaque\_handle = false}) must
+        use \texttt{I32}; \texttt{param\_index} must be in bounds of the
+        logical call parameter list.
+  \item \textbf{Function table identity and trap expectations:} every
+        \texttt{WasmFuncTable} must have a unique non-negative ID, valid
+        \texttt{min\_size}/\texttt{max\_size} bounds, unique in-bounds
+        \texttt{slot\_index} entries pointing to existing \texttt{ir.Func}
+        targets, and matching \texttt{WasmFuncType} signatures (allowing
+        \texttt{OutParamPointer} lowering only when a call site on that
+        table and type index requests it). Every \texttt{CallKind.Indirect}
+        site must preserve all three dynamic \texttt{call\_indirect} trap
+        expectations (\texttt{trap\_on\_oob\_index},
+        \texttt{trap\_on\_null\_elem}, \texttt{trap\_on\_sig\_mismatch} all
+        \texttt{true}).
+  \item \textbf{Fail-closed proof boundary:}
+        \texttt{verify\_wasm\_call\_plan\_proof} returns a
+        \texttt{VerifiedWasmCallPlan} only when \texttt{verify\_wasm\_call\_plan}
+        produces zero errors, checking profile validity, stack execution model,
+        revision/target freshness across \texttt{calls},
+        \texttt{stack\_validate}, and \texttt{WasmCallPlan}, complete call-site
+        coverage, parameter/result typing and order, closure environments, and
+        multi-result conventions. Every \texttt{WasmCallError} retains and
+        formats its originating \texttt{ir.Origin}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar integer value types only:} lowers \texttt{i8},
+        \texttt{i16}, \texttt{i32}, and \texttt{i64} via
+        \texttt{stack\_plan.lower\_scalar\_ty}; floats, SIMD128, and
+        \texttt{funcref}/\texttt{externref} table element representations are
+        outside this slice.
+  \item \textbf{Control-plane verification, not bytecode emission:} this
+        module validates \texttt{WasmCallPlan} metadata against
+        \texttt{calls.VerifiedCallPlan} and
+        \texttt{stack\_validate.VerifiedFuncStackPlan} before encoding.
+        \texttt{stack\_plan.StackOp} does not yet embed \texttt{call} or
+        \texttt{call\_indirect} stack instructions, so operand-stack
+        simulation of call opcodes is handled when call ops enter
+        \texttt{stack\_plan}.
+  \item \textbf{Flat out-struct pointer convention:} \texttt{OutParamPointer}
+        models only the appended \texttt{i32} pointer parameter and empty
+        result list; field offsets, alignment, and linear-memory store/load
+        lowering of the out-struct live in memory-layout and encoder modules.
+\end{itemize}
+
++++ faber
+# Wasm32 call-plan lowering, multi-result and closure-env checks, function-table
+# identities, and dynamic call_indirect trap-expectation verification.
+#
+# Public import: import from "norma:isa/wasm_calls"
+# Depends on: norma:lir/types, norma:isa/{calls,ir,profile,stack_plan,stack_validate}
+import from "norma:lir/types"
+import from "norma:isa/calls"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+
+@ public
+enum MultiResultMode {
+    SingleOrVoid,
+    DirectMultiValue,
+    OutParamPointer
+}
+
+@ public
+class ClosureEnvSpec {
+    let stack_plan.WasmValTy env_ty
+    let signed param_index
+    let bool is_opaque_handle
+}
+
+@ public
+class WasmFuncType {
+    let signed type_index
+    let list<stack_plan.WasmValTy> param_tys
+    let list<stack_plan.WasmValTy> result_tys
+}
+
+@ public
+class WasmTableEntry {
+    let signed slot_index
+    let signed func_id
+    let signed type_index
+    let ir.Origin origin
+}
+
+@ public
+class WasmFuncTable {
+    let signed table_id
+    let string name
+    let signed min_size
+    let signed ∪ none max_size
+    let list<WasmTableEntry> entries
+}
+
+@ public
+class IndirectTrapExpectation {
+    let bool trap_on_oob_index
+    let bool trap_on_null_elem
+    let bool trap_on_sig_mismatch
+}
+
+@ public
+class WasmCallSite {
+    let signed id
+    let signed isa_call_site_id
+    let calls.CallKind kind
+    let signed type_index
+    let signed ∪ none table_id
+    let signed ∪ none callee_func_id
+    let ClosureEnvSpec ∪ none closure_env
+    let MultiResultMode multi_result_mode
+    let list<stack_plan.WasmValTy> param_tys
+    let list<stack_plan.WasmValTy> result_tys
+    let IndirectTrapExpectation ∪ none trap_expectation
+    let ir.Origin origin
+}
+
+@ public
+class WasmCallPlan {
+    let signed func_id
+    let signed func_revision
+    let string target_id
+    let signed profile_revision
+    let list<WasmFuncType> func_types
+    let list<WasmFuncTable> tables
+    let list<WasmCallSite> sites
+}
+
+@ public
+class VerifiedWasmCallPlan {
+    let WasmCallPlan plan
+    let signed verified_func_id
+    let signed verified_func_revision
+    let string verified_target_id
+    let signed verified_profile_revision
+}
+
+@ public
+enum WasmCallErrorKind {
+    NonStackProfile,
+    InvalidProfile,
+    StaleRevision,
+    UnknownTypeIndex,
+    UnknownTable,
+    DuplicateId,
+    TableIdentityMismatch,
+    SignatureMismatch,
+    ResultOrderMismatch,
+    ClosureEnvMismatch,
+    MultiResultViolation,
+    TrapExpectationViolation,
+    UnsupportedType
+}
+
+@ public
+class WasmCallError {
+    let WasmCallErrorKind kind
+    let signed func_id
+    let signed site_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+fn multi_result_mode_name(MultiResultMode mode) → string {
+    match mode {
+        case MultiResultMode.SingleOrVoid then return "single-or-void"
+        case MultiResultMode.DirectMultiValue then return "direct-multi-value"
+        case MultiResultMode.OutParamPointer then return "out-param-pointer"
+    }
+}
+
+@ public
+fn error_kind_name(WasmCallErrorKind kind) → string {
+    match kind {
+        case WasmCallErrorKind.NonStackProfile then return "non-stack-profile"
+        case WasmCallErrorKind.InvalidProfile then return "invalid-profile"
+        case WasmCallErrorKind.StaleRevision then return "stale-revision"
+        case WasmCallErrorKind.UnknownTypeIndex then return "unknown-type-index"
+        case WasmCallErrorKind.UnknownTable then return "unknown-table"
+        case WasmCallErrorKind.DuplicateId then return "duplicate-id"
+        case WasmCallErrorKind.TableIdentityMismatch then return "table-identity-mismatch"
+        case WasmCallErrorKind.SignatureMismatch then return "signature-mismatch"
+        case WasmCallErrorKind.ResultOrderMismatch then return "result-order-mismatch"
+        case WasmCallErrorKind.ClosureEnvMismatch then return "closure-env-mismatch"
+        case WasmCallErrorKind.MultiResultViolation then return "multi-result-violation"
+        case WasmCallErrorKind.TrapExpectationViolation then return "trap-expectation-violation"
+        case WasmCallErrorKind.UnsupportedType then return "unsupported-type"
+    }
+}
+
+@ public
+fn format_error(WasmCallError err) → string {
+    return "wasm call error [§{kind}] fn§{func} site§{site} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, site: err.site_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+@ public
+fn strict_indirect_trap_expectation() → IndirectTrapExpectation {
+    return IndirectTrapExpectation { trap_on_oob_index ← true, trap_on_null_elem ← true, trap_on_sig_mismatch ← true }
+}
+
+fn make_error(WasmCallErrorKind kind, signed func_id, signed site_id, ir.Origin orig, string message) → WasmCallError {
+    return WasmCallError { kind ← kind, func_id ← func_id, site_id ← site_id, origin ← orig, message ← message }
+}
+
+fn emit(mut list<WasmCallError> errors, WasmCallErrorKind kind, signed func_id, signed site_id, ir.Origin orig, string message) → void {
+    errors.append(make_error(kind, func_id, site_id, orig, message))
+}
+
+fn ty_sig(list<stack_plan.WasmValTy> tys) → string {
+    return tys.map(stack_plan.wasm_val_ty_name).join(",")
+}
+
+fn count_val_ty(list<stack_plan.WasmValTy> tys, stack_plan.WasmValTy target) → signed {
+    mut signed count ← 0
+
+    for from tys let ty {
+        if ty ≡ target {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+fn is_reordered_tys(list<stack_plan.WasmValTy> a, list<stack_plan.WasmValTy> b) → bool {
+    if a.length() ≢ b.length() or a ≡ b {
+        return false
+    }
+
+    let bool same_i32 ← count_val_ty(a, stack_plan.WasmValTy.I32) ≡ count_val_ty(b, stack_plan.WasmValTy.I32)
+    let bool same_i64 ← count_val_ty(a, stack_plan.WasmValTy.I64) ≡ count_val_ty(b, stack_plan.WasmValTy.I64)
+    return same_i32 and same_i64
+}
+
+fn expected_env_ty(ClosureEnvSpec env) → stack_plan.WasmValTy {
+    if env.is_opaque_handle then return stack_plan.WasmValTy.I64
+
+    return stack_plan.WasmValTy.I32
+}
+
+fn lower_scalar_list(list<ir.ScalarTy> tys, profile.TargetProfile p, ir.Origin orig) → list<stack_plan.WasmValTy> ⇥ WasmCallError {
+    mut list<stack_plan.WasmValTy> out ← empty
+
+    for from tys let ty {
+        do {
+            out.append(stack_plan.lower_scalar_ty(ty, p, orig))
+        }
+        catch err {
+            throw make_error(WasmCallErrorKind.UnsupportedType, orig.lir_func, orig.lir_inst, orig, stack_plan.format_error(err))
+        }
+    }
+
+    return out
+}
+
+fn validate_stack_profile_single(profile.TargetProfile p, ir.Origin orig) → void ⇥ WasmCallError {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw make_error(WasmCallErrorKind.InvalidProfile, orig.lir_func, orig.lir_inst, orig, profile.format_profile_error(perrs[0]))
+    require profile.is_stack(p) throw make_error(WasmCallErrorKind.NonStackProfile, orig.lir_func, orig.lir_inst, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model)))
+}
+
+fn validate_closure_env_single(ClosureEnvSpec env, signed base_param_count, ir.Origin orig) → void ⇥ WasmCallError {
+    let stack_plan.WasmValTy want_ty ← expected_env_ty(env)
+    require env.env_ty ≡ want_ty throw make_error(WasmCallErrorKind.ClosureEnvMismatch, orig.lir_func, orig.lir_inst, orig, "closure env type §{got} does not match expected §{want} (opaque=§{opaque})"(got: stack_plan.wasm_val_ty_name(env.env_ty), want: stack_plan.wasm_val_ty_name(want_ty), opaque: env.is_opaque_handle))
+    require env.param_index ≽ 0 and env.param_index ≼ base_param_count throw make_error(WasmCallErrorKind.ClosureEnvMismatch, orig.lir_func, orig.lir_inst, orig, "closure env param_index §{idx} out of bounds for §{count} param(s)"(idx: env.param_index, count: base_param_count))
+}
+
+fn validate_multi_result_single(calls.CallSig sig, profile.TargetProfile p, MultiResultMode mode, ir.Origin orig) → void ⇥ WasmCallError {
+    let signed ret_count ← sig.rets.length()
+
+    match mode {
+        case MultiResultMode.SingleOrVoid {
+            require ret_count ≼ 1 throw make_error(WasmCallErrorKind.MultiResultViolation, orig.lir_func, orig.lir_inst, orig, "single-or-void mode admits at most 1 result, got §"(ret_count))
+        }
+        case MultiResultMode.DirectMultiValue {
+            require profile.supports(p, profile.Feature.MultiReturn) throw make_error(WasmCallErrorKind.MultiResultViolation, orig.lir_func, orig.lir_inst, orig, "target `§` lacks multi-return support for direct-multi-value"(p.id))
+            require ret_count ≼ p.max_fast_returns throw make_error(WasmCallErrorKind.MultiResultViolation, orig.lir_func, orig.lir_inst, orig, "direct-multi-value result count §{got} exceeds target max_fast_returns §{max}"(got: ret_count, max: p.max_fast_returns))
+            let signed cc_max ← types.cc_max_returns(sig.cc)
+            require ret_count ≼ cc_max throw make_error(WasmCallErrorKind.MultiResultViolation, orig.lir_func, orig.lir_inst, orig, "direct-multi-value result count §{got} exceeds §{cc} limit §{max}"(got: ret_count, cc: types.cc_name(sig.cc), max: cc_max))
+        }
+        case MultiResultMode.OutParamPointer {}
+    }
+}
+
+fn insert_val_ty(list<stack_plan.WasmValTy> tys, signed index, stack_plan.WasmValTy extra) → list<stack_plan.WasmValTy> {
+    mut list<stack_plan.WasmValTy> out ← empty
+
+    for from tys at [i] let ty {
+        if i ≡ index {
+            out.append(extra)
+        }
+
+        out.append(ty)
+    }
+
+    if index ≡ tys.length() {
+        out.append(extra)
+    }
+
+    return out
+}
+
+@ public
+fn lower_call_sig_to_wasm(calls.CallSig sig, profile.TargetProfile p, MultiResultMode mode, ClosureEnvSpec ∪ none closure_env, ir.Origin orig) → WasmFuncType ⇥ WasmCallError {
+    validate_stack_profile_single(p, orig)
+    validate_multi_result_single(sig, p, mode, orig)
+    mut list<stack_plan.WasmValTy> param_tys ← lower_scalar_list(sig.params, p, orig)
+    mut list<stack_plan.WasmValTy> result_tys ← lower_scalar_list(sig.rets, p, orig)
+
+    if closure_env ⊭ none {
+        validate_closure_env_single(closure_env, param_tys.length(), orig)
+        param_tys ← insert_val_ty(param_tys, closure_env.param_index, closure_env.env_ty)
+    }
+
+    if mode ≡ MultiResultMode.OutParamPointer {
+        param_tys.append(stack_plan.WasmValTy.I32)
+        result_tys ← empty
+    }
+
+    return WasmFuncType { type_index ← 0, param_tys ← param_tys, result_tys ← result_tys }
+}
+
+fn check_profile_and_revisions(WasmCallPlan plan, calls.VerifiedCallPlan call_proof, stack_validate.VerifiedFuncStackPlan stack_proof, ir.Func f, profile.TargetProfile p, signed profile_revision, mut list<WasmCallError> errors) → void {
+    let ir.Origin orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        emit(mut errors, WasmCallErrorKind.InvalidProfile, f.id, -1, orig, profile.format_profile_error(pe))
+    }
+
+    if ¬ profile.is_stack(p) {
+        emit(mut errors, WasmCallErrorKind.NonStackProfile, f.id, -1, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model)))
+    }
+
+    if ¬ calls.is_call_plan_proof_current(call_proof, f) {
+        emit(mut errors, WasmCallErrorKind.StaleRevision, f.id, -1, orig, "verified call plan (fn§{cf} rev=§{cr}) is stale for fn§{ff} rev=§{fr}"(cf: call_proof.verified_func_id, cr: call_proof.verified_revision, ff: f.id, fr: f.revision))
+    }
+
+    if ¬ stack_validate.is_verified_func_plan_current(stack_proof, f, p, profile_revision) {
+        emit(mut errors, WasmCallErrorKind.StaleRevision, f.id, -1, orig, "verified stack plan (graph_rev=§{sg} prof_rev=§{sp} target=`§{st}`) is stale for (rev=§{fr} prof_rev=§{pr} target=`§{pt}`)"(sg: stack_proof.verified_graph_revision, sp: stack_proof.verified_profile_revision, st: stack_proof.verified_target_id, fr: f.revision, pr: profile_revision, pt: p.id))
+    }
+
+    if plan.func_id ≢ f.id or plan.func_revision ≢ f.revision or plan.target_id ≢ p.id or plan.profile_revision ≢ profile_revision {
+        emit(mut errors, WasmCallErrorKind.StaleRevision, f.id, -1, orig, "wasm call plan (fn§{pf} rev=§{pr} prof_rev=§{ppr} target=`§{pt}`) does not match (fn§{ff} rev=§{fr} prof_rev=§{fpr} target=`§{ft}`)"(pf: plan.func_id, pr: plan.func_revision, ppr: plan.profile_revision, pt: plan.target_id, ff: f.id, fr: f.revision, fpr: profile_revision, ft: p.id))
+    }
+}
+
+fn index_func_types(signed func_id, ir.Origin fallback, list<WasmFuncType> func_types, mut list<WasmCallError> errors) → map<signed, WasmFuncType> {
+    mut map<signed, WasmFuncType> out ← empty
+
+    for from func_types let ft {
+        if ft.type_index ≺ 0 {
+            emit(mut errors, WasmCallErrorKind.UnknownTypeIndex, func_id, ft.type_index, fallback, "negative Wasm function type index §"(ft.type_index))
+        }
+        elif out.has(ft.type_index) {
+            emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, ft.type_index, fallback, "duplicate Wasm function type index §"(ft.type_index))
+        }
+        else {
+            out[ft.type_index] ← ft
+        }
+    }
+
+    return out
+}
+
+fn lower_func_as_wasm_type(ir.Func target, profile.TargetProfile p, MultiResultMode mode) → WasmFuncType ∪ none {
+    let list<ir.ScalarTy> params ← target.params.map(fn (ir.FuncParam fp) capture ∴ fp.ty)
+    let calls.CallSig sig ← calls.CallSig { params ← params, rets ← target.rets, cc ← types.CallConv.FaberFast }
+    let ir.Origin orig ← ir.origin(target.id, target.entry_block, -1, 0)
+
+    do {
+        return lower_call_sig_to_wasm(sig, p, mode, null, orig)
+    }
+    catch err {
+        return null
+    }
+}
+
+fn site_requests_out_param(list<WasmCallSite> sites, signed table_id, signed type_index) → bool {
+    for from sites let s {
+        if s.table_id ⊭ none and s.table_id ≡ table_id and s.type_index ≡ type_index and s.multi_result_mode ≡ MultiResultMode.OutParamPointer {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn table_entry_matches_func(ir.Func target, WasmFuncType ft, profile.TargetProfile p, signed table_id, list<WasmCallSite> sites) → bool {
+    let MultiResultMode direct_mode ← when target.rets.length() ≻ 1 then MultiResultMode.DirectMultiValue else MultiResultMode.SingleOrVoid
+    let WasmFuncType ∪ none direct_ft ← lower_func_as_wasm_type(target, p, direct_mode)
+
+    if direct_ft ⊭ none and direct_ft.param_tys ≡ ft.param_tys and direct_ft.result_tys ≡ ft.result_tys {
+        return true
+    }
+
+    if site_requests_out_param(sites, table_id, ft.type_index) {
+        let WasmFuncType ∪ none out_ft ← lower_func_as_wasm_type(target, p, MultiResultMode.OutParamPointer)
+
+        if out_ft ⊭ none and out_ft.param_tys ≡ ft.param_tys and out_ft.result_tys ≡ ft.result_tys {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn check_table_bounds(signed func_id, WasmFuncTable table, ir.Origin fallback, mut list<WasmCallError> errors) → void {
+    if table.min_size ≺ 0 {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, fallback, "table `§{name}` has negative min_size §{min}"(name: table.name, min: table.min_size))
+    }
+
+    let signed ∪ none max_sz ← table.max_size
+
+    if max_sz ⊭ none and max_sz ≺ table.min_size {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, fallback, "table `§{name}` max_size §{max} is below min_size §{min}"(name: table.name, max: max_sz, min: table.min_size))
+    }
+}
+
+fn check_single_table_entry(signed func_id, WasmFuncTable table, WasmTableEntry entry, map<signed, WasmFuncType> type_map, ir.Module m, profile.TargetProfile p, list<WasmCallSite> sites, mut map<signed, bool> seen_slots, mut list<WasmCallError> errors) → void {
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ table.min_size {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} out of bounds for min_size §{min}"(name: table.name, slot: entry.slot_index, min: table.min_size))
+    }
+    elif seen_slots.has(entry.slot_index) {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` has duplicate entry at slot §{slot}"(name: table.name, slot: entry.slot_index))
+    }
+    else {
+        seen_slots[entry.slot_index] ← true
+    }
+
+    let ir.Func ∪ none target ← ir.find_func(m, entry.func_id)
+
+    if target ⊨ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} references missing func fn§{fid}"(name: table.name, slot: entry.slot_index, fid: entry.func_id))
+    }
+
+    let WasmFuncType ∪ none ft ← type_map.get(entry.type_index)
+
+    if ft ⊨ none {
+        emit(mut errors, WasmCallErrorKind.UnknownTypeIndex, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} references unknown type_index §{tidx}"(name: table.name, slot: entry.slot_index, tidx: entry.type_index))
+        return
+    }
+
+    if target ⊭ none and ¬ table_entry_matches_func(target, ft, p, table.table_id, sites) {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} func `§{fname}` does not match type_index §{tidx} ((§{gp})->(§{gr}))"(name: table.name, slot: entry.slot_index, fname: target.name, tidx: entry.type_index, gp: ty_sig(ft.param_tys), gr: ty_sig(ft.result_tys)))
+    }
+}
+
+fn index_and_check_tables(signed func_id, ir.Origin fallback, list<WasmFuncTable> tables, map<signed, WasmFuncType> type_map, ir.Module m, profile.TargetProfile p, list<WasmCallSite> sites, mut list<WasmCallError> errors) → map<signed, WasmFuncTable> {
+    mut map<signed, WasmFuncTable> out ← empty
+
+    for from tables let table {
+        if table.table_id ≺ 0 {
+            emit(mut errors, WasmCallErrorKind.UnknownTable, func_id, table.table_id, fallback, "negative Wasm table_id §"(table.table_id))
+        }
+        elif out.has(table.table_id) {
+            emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, table.table_id, fallback, "duplicate Wasm table_id §"(table.table_id))
+        }
+        else {
+            out[table.table_id] ← table
+        }
+
+        check_table_bounds(func_id, table, fallback, mut errors)
+        mut map<signed, bool> seen_slots ← empty
+
+        for from table.entries let entry {
+            check_single_table_entry(func_id, table, entry, type_map, m, p, sites, mut seen_slots, mut errors)
+        }
+    }
+
+    return out
+}
+
+fn find_isa_site(list<calls.CallSite> sites, signed site_id) → calls.CallSite ∪ none {
+    for from sites let s {
+        if s.id ≡ site_id then return s
+    }
+
+    return null
+}
+
+fn table_has_type_index(WasmFuncTable table, signed type_index) → bool {
+    for from table.entries let entry {
+        if entry.type_index ≡ type_index then return true
+    }
+
+    return false
+}
+
+fn check_closure_env_params(signed func_id, WasmCallSite site, list<stack_plan.WasmValTy> base_params, mut list<WasmCallError> errors) → bool {
+    let ClosureEnvSpec ∪ none env ← site.closure_env
+
+    if env ⊨ none then return true
+
+    do {
+        validate_closure_env_single(env, base_params.length(), site.origin)
+    }
+    catch err {
+        emit(mut errors, err.kind, func_id, site.id, site.origin, err.message)
+        return false
+    }
+
+    if site.param_tys ≡ base_params {
+        emit(mut errors, WasmCallErrorKind.ClosureEnvMismatch, func_id, site.id, site.origin, "call site declares closure_env at param_index § but omits it from param_tys"(env.param_index))
+        return false
+    }
+
+    if site.param_tys.length() ≡ base_params.length() + 1 or (site.multi_result_mode ≡ MultiResultMode.OutParamPointer and site.param_tys.length() ≡ base_params.length() + 2) {
+        if env.param_index ≺ site.param_tys.length() and site.param_tys[env.param_index] ≢ env.env_ty {
+            emit(mut errors, WasmCallErrorKind.ClosureEnvMismatch, func_id, site.id, site.origin, "closure env slot §{idx} has type §{got}, expected §{want}"(idx: env.param_index, got: stack_plan.wasm_val_ty_name(site.param_tys[env.param_index]), want: stack_plan.wasm_val_ty_name(env.env_ty)))
+            return false
+        }
+    }
+
+    return true
+}
+
+fn check_site_multi_result(signed func_id, WasmCallSite site, calls.CallSig isa_sig, profile.TargetProfile p, mut list<WasmCallError> errors) → bool {
+    do {
+        validate_multi_result_single(isa_sig, p, site.multi_result_mode, site.origin)
+        return true
+    }
+    catch err {
+        emit(mut errors, err.kind, func_id, site.id, site.origin, err.message)
+        return false
+    }
+}
+
+fn compare_result_lists(signed func_id, WasmCallSite site, list<stack_plan.WasmValTy> got, list<stack_plan.WasmValTy> want, string label, mut list<WasmCallError> errors) → void {
+    if got ≡ want then return
+
+    if site.multi_result_mode ≡ MultiResultMode.OutParamPointer and want.is_empty() and ¬ got.is_empty() {
+        emit(mut errors, WasmCallErrorKind.MultiResultViolation, func_id, site.id, site.origin, "out-param-pointer site must have empty Wasm result_tys, got (§)"(ty_sig(got)))
+        return
+    }
+
+    if is_reordered_tys(got, want) {
+        emit(mut errors, WasmCallErrorKind.ResultOrderMismatch, func_id, site.id, site.origin, "§{label} result order mismatch: got (§{got}), expected (§{want})"(label: label, got: ty_sig(got), want: ty_sig(want)))
+        return
+    }
+
+    emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "§{label} result mismatch: got (§{got}), expected (§{want})"(label: label, got: ty_sig(got), want: ty_sig(want)))
+}
+
+fn check_site_against_lowered(signed func_id, WasmCallSite site, calls.CallSig isa_sig, profile.TargetProfile p, mut list<WasmCallError> errors) → void {
+    let bool mr_ok ← check_site_multi_result(func_id, site, isa_sig, p, mut errors)
+    mut list<stack_plan.WasmValTy> base_params ← empty
+
+    do {
+        base_params ← lower_scalar_list(isa_sig.params, p, site.origin)
+    }
+    catch err {
+        emit(mut errors, err.kind, func_id, site.id, site.origin, err.message)
+        return
+    }
+
+    let bool env_ok ← check_closure_env_params(func_id, site, base_params, mut errors)
+
+    if ¬ mr_ok or ¬ env_ok {
+        return
+    }
+
+    do {
+        let WasmFuncType expected ← lower_call_sig_to_wasm(isa_sig, p, site.multi_result_mode, site.closure_env, site.origin)
+
+        if site.param_tys ≢ expected.param_tys {
+            emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "param types (§{got}) do not match lowered signature (§{want})"(got: ty_sig(site.param_tys), want: ty_sig(expected.param_tys)))
+        }
+
+        compare_result_lists(func_id, site, site.result_tys, expected.result_tys, "lowered", mut errors)
+    }
+    catch err {
+        emit(mut errors, err.kind, func_id, site.id, site.origin, err.message)
+    }
+}
+
+fn check_site_against_func_type(signed func_id, WasmCallSite site, map<signed, WasmFuncType> type_map, mut list<WasmCallError> errors) → void {
+    let WasmFuncType ∪ none ft ← type_map.get(site.type_index)
+
+    if ft ⊨ none {
+        emit(mut errors, WasmCallErrorKind.UnknownTypeIndex, func_id, site.id, site.origin, "call site references unknown type_index §"(site.type_index))
+        return
+    }
+
+    if site.param_tys ≢ ft.param_tys {
+        emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "site param types (§{got}) do not match type_index §{tidx} (§{want})"(got: ty_sig(site.param_tys), tidx: site.type_index, want: ty_sig(ft.param_tys)))
+    }
+
+    compare_result_lists(func_id, site, site.result_tys, ft.result_tys, "type_index §"(site.type_index), mut errors)
+}
+
+fn check_trap_expectation(signed func_id, WasmCallSite site, mut list<WasmCallError> errors) → void {
+    let IndirectTrapExpectation ∪ none te ← site.trap_expectation
+
+    if te ⊨ none {
+        emit(mut errors, WasmCallErrorKind.TrapExpectationViolation, func_id, site.id, site.origin, "indirect call site is missing mandatory call_indirect trap expectations")
+        return
+    }
+
+    if ¬ te.trap_on_oob_index or ¬ te.trap_on_null_elem or ¬ te.trap_on_sig_mismatch {
+        emit(mut errors, WasmCallErrorKind.TrapExpectationViolation, func_id, site.id, site.origin, "indirect call must preserve traps (oob=§{oob}, null=§{nul}, sig=§{sig})"(oob: te.trap_on_oob_index, nul: te.trap_on_null_elem, sig: te.trap_on_sig_mismatch))
+    }
+}
+
+fn check_direct_site(signed func_id, WasmCallSite site, calls.CallSite isa_site, ir.Module m, mut list<WasmCallError> errors) → void {
+    if site.table_id ⊭ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "direct call site cannot specify table_id §"(site.table_id))
+    }
+
+    if site.callee_func_id ⊨ none or site.callee_func_id ≢ isa_site.target_id {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "direct call callee_func_id does not match ISA target fn§"(isa_site.target_id))
+        return
+    }
+
+    if ir.find_func(m, site.callee_func_id) ⊨ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "direct call targets missing function fn§"(site.callee_func_id))
+    }
+}
+
+fn check_indirect_site(signed func_id, WasmCallSite site, map<signed, WasmFuncTable> table_map, mut list<WasmCallError> errors) → void {
+    if site.callee_func_id ⊭ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "indirect call site must not hard-code callee_func_id §"(site.callee_func_id))
+    }
+
+    check_trap_expectation(func_id, site, mut errors)
+    let signed ∪ none tid ← site.table_id
+
+    if tid ⊨ none {
+        emit(mut errors, WasmCallErrorKind.UnknownTable, func_id, site.id, site.origin, "indirect call site is missing table_id")
+        return
+    }
+
+    let WasmFuncTable ∪ none table ← table_map.get(tid)
+
+    if table ⊨ none {
+        emit(mut errors, WasmCallErrorKind.UnknownTable, func_id, site.id, site.origin, "indirect call references unknown table_id §"(tid))
+        return
+    }
+
+    if ¬ table_has_type_index(table, site.type_index) {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "table `§{name}` has no entry with type_index §{tidx}"(name: table.name, tidx: site.type_index))
+    }
+}
+
+fn check_import_site(signed func_id, WasmCallSite site, mut list<WasmCallError> errors) → void {
+    if site.table_id ⊭ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "runtime-import call site cannot specify table_id §"(site.table_id))
+    }
+
+    if site.callee_func_id ⊭ none {
+        emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, site.id, site.origin, "runtime-import call site cannot specify callee_func_id §"(site.callee_func_id))
+    }
+}
+
+fn check_single_site(signed func_id, WasmCallSite site, calls.CallPlan call_plan, map<signed, WasmFuncType> type_map, map<signed, WasmFuncTable> table_map, ir.Module m, profile.TargetProfile p, mut list<WasmCallError> errors) → void {
+    check_site_against_func_type(func_id, site, type_map, mut errors)
+    let calls.CallSite ∪ none isa_site ← find_isa_site(call_plan.sites, site.isa_call_site_id)
+
+    if isa_site ⊨ none {
+        emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "no matching ISA call site § in verified CallPlan"(site.isa_call_site_id))
+        return
+    }
+
+    if site.kind ≢ isa_site.kind {
+        emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "call kind mismatch with ISA call site §"(isa_site.id))
+    }
+
+    let calls.CallSig ∪ none isa_sig ← isa_site.sig
+
+    if isa_sig ⊨ none {
+        emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, site.id, site.origin, "ISA call site § is missing explicit CallSig"(isa_site.id))
+        return
+    }
+
+    check_site_against_lowered(func_id, site, isa_sig, p, mut errors)
+
+    match site.kind {
+        case calls.CallKind.Direct then check_direct_site(func_id, site, isa_site, m, mut errors)
+        case calls.CallKind.Indirect then check_indirect_site(func_id, site, table_map, mut errors)
+        case calls.CallKind.RuntimeImport then check_import_site(func_id, site, mut errors)
+    }
+}
+
+fn check_site_ids_and_coverage(signed func_id, list<WasmCallSite> wasm_sites, calls.CallPlan call_plan, mut list<WasmCallError> errors) → void {
+    mut map<signed, bool> seen_ids ← empty
+    mut map<signed, bool> seen_isa ← empty
+
+    for from wasm_sites let site {
+        if seen_ids.has(site.id) {
+            emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate Wasm call site id §"(site.id))
+        }
+        else {
+            seen_ids[site.id] ← true
+        }
+
+        if seen_isa.has(site.isa_call_site_id) {
+            emit(mut errors, WasmCallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate mapping for ISA call site §"(site.isa_call_site_id))
+        }
+        else {
+            seen_isa[site.isa_call_site_id] ← true
+        }
+    }
+
+    for from call_plan.sites let isa_site {
+        if ¬ seen_isa.has(isa_site.id) {
+            emit(mut errors, WasmCallErrorKind.SignatureMismatch, func_id, isa_site.id, isa_site.origin, "ISA call site § is missing a lowered WasmCallSite"(isa_site.id))
+        }
+    }
+}
+
+@ public
+fn verify_wasm_call_plan(WasmCallPlan plan, calls.VerifiedCallPlan call_proof, stack_validate.VerifiedFuncStackPlan stack_proof, ir.Module m, ir.Func f, profile.TargetProfile p, signed profile_revision) → list<WasmCallError> {
+    mut list<WasmCallError> errors ← empty
+    let ir.Origin fallback ← ir.origin(f.id, f.entry_block, -1, 0)
+    check_profile_and_revisions(plan, call_proof, stack_proof, f, p, profile_revision, mut errors)
+    let map<signed, WasmFuncType> type_map ← index_func_types(f.id, fallback, plan.func_types, mut errors)
+    let map<signed, WasmFuncTable> table_map ← index_and_check_tables(f.id, fallback, plan.tables, type_map, m, p, plan.sites, mut errors)
+    check_site_ids_and_coverage(f.id, plan.sites, call_proof.plan, mut errors)
+
+    for from plan.sites let site {
+        check_single_site(f.id, site, call_proof.plan, type_map, table_map, m, p, mut errors)
+    }
+
+    return errors
+}
+
+@ public
+fn verify_wasm_call_plan_proof(WasmCallPlan plan, calls.VerifiedCallPlan call_proof, stack_validate.VerifiedFuncStackPlan stack_proof, ir.Module m, ir.Func f, profile.TargetProfile p, signed profile_revision) → VerifiedWasmCallPlan ⇥ list<WasmCallError> {
+    let list<WasmCallError> errors ← verify_wasm_call_plan(plan, call_proof, stack_proof, m, f, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedWasmCallPlan { plan ← plan, verified_func_id ← f.id, verified_func_revision ← f.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
+}
+
+@ public
+fn is_verified_wasm_call_plan_current(VerifiedWasmCallPlan proof, ir.Func current, profile.TargetProfile p, signed profile_revision) → bool {
+    return proof.verified_func_id ≡ current.id and proof.verified_func_revision ≡ current.revision and proof.verified_target_id ≡ p.id and proof.verified_profile_revision ≡ profile_revision
+}
