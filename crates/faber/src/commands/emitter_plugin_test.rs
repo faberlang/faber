@@ -2089,6 +2089,100 @@ fn lir_fixture_plugin_proves_analyze_lower_validate_encode_pipe() {
     );
 }
 
+#[cfg(feature = "lir")]
+#[test]
+fn wasm32_document_preparation_matches_sealed_lir_for_file_and_stdin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scalar.fab");
+    let source = "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn add32(wrapping<i32> a, wrapping<i32> b) → wrapping<i32> { return a + b }\n";
+    std::fs::write(&path, source).unwrap();
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
+    for (input, stdin) in [
+        (path.to_str().unwrap(), None),
+        ("-", Some(source.as_bytes())),
+    ] {
+        for canonical in [false, true] {
+            let request = TierInput {
+                input,
+                stdin,
+                standalone_air: false,
+                emit_library: false,
+                host_float_widen: false,
+                hir_canonical: false,
+                lir_canonical: canonical,
+                mir_arena: false,
+                kir_profile: None,
+                locale: Some("en"),
+            };
+            let sealed = super::super::emit_lir::prepare_sealed_lir_program(
+                input,
+                stdin,
+                Some(&home),
+                Some("en"),
+                canonical,
+                true,
+            )
+            .unwrap();
+            let document =
+                prepare_external_tier("wasm32", Tier::Lir, &request, Some(&home)).unwrap();
+            let expected = if canonical {
+                radix_lir::sexp::format_section_canonical(&sealed)
+            } else {
+                radix_lir::sexp::format_section(&sealed)
+            };
+            assert_eq!(document, expected);
+            radix_lir::validate(&sealed).expect("wasm32 LIR validates");
+        }
+    }
+    assert!(
+        super::super::emit_lir::prepare_sealed_lir_program(
+            "-",
+            None,
+            Some(&home),
+            None,
+            false,
+            true,
+        )
+        .is_err()
+    );
+    assert!(
+        super::super::emit_lir::prepare_sealed_lir_program(
+            "-",
+            Some(&[0xff]),
+            Some(&home),
+            None,
+            false,
+            true,
+        )
+        .is_err()
+    );
+}
+
+#[cfg(feature = "lir")]
+#[test]
+fn wasm32_document_preparation_links_package_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("faber.toml"), "[package]\nname = \"wasm32-linked\"\nedition = \"balbus\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n").unwrap();
+    std::fs::write(dir.path().join("main.fab"), "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"./kit\"\n@ public\nfn entry(i32 a) → i32 { return kit.value(a) }\n").unwrap();
+    std::fs::write(
+        dir.path().join("kit.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn value(i32 a) → i32 { return a }\n",
+    )
+    .unwrap();
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
+    let program = super::super::emit_lir::prepare_sealed_lir_program(
+        dir.path().to_str().unwrap(),
+        None,
+        Some(&home),
+        Some("en"),
+        true,
+        true,
+    )
+    .unwrap();
+    radix_lir::validate(&program).expect("linked wasm32 LIR validates");
+    assert!(program.functions.len() >= 2);
+}
+
 #[cfg(all(unix, feature = "lir"))]
 #[test]
 fn wasm32_lir_and_kir_use_one_document_without_hir_fallback() {
@@ -2677,4 +2771,90 @@ fn transitional_mir_multi_version_negotiates_highest_mutual_schema() {
         "should negotiate schema 4 (arena) over schema 2"
     );
     assert!(received.contains("+++ sexp mir"));
+}
+
+#[cfg(feature = "lir")]
+#[test]
+fn wasm32_linked_sermo_preserves_uncalled_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("faber.toml"), "[package]\nname = \"events\"\nedition = \"balbus\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[routes]\ndemo = \"@example/events\"\n").unwrap();
+    std::fs::write(
+        dir.path().join("main.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "./kit"
+answer 'demo:echo' (string payload) → string { return payload }
+main {}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("kit.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+answer 'demo:hello' (string payload) → string { return "Hello " + payload }
+"#,
+    )
+    .unwrap();
+    let p = super::super::emit_lir::prepare_sealed_lir_program(
+        dir.path().to_str().unwrap(),
+        None,
+        None,
+        Some("en"),
+        true,
+        true,
+    )
+    .unwrap();
+    radix_lir::validate(&p).unwrap();
+    for key in ["main", "__faber_answer"] {
+        assert!(p.entries.iter().any(|e| e.name == key), "{key}");
+    }
+    for name in [
+        "demo:hello",
+        "@example/events:hello",
+        "demo:echo",
+        "@example/events:echo",
+    ] {
+        assert!(p.data.iter().any(|d| d.bytes == name.as_bytes()), "{name}");
+    }
+}
+
+#[cfg(feature = "lir")]
+#[test]
+fn wasm32_sermo_stdin_retains_locale_and_rejects_export_collision() {
+    let prepare = |source: &str| {
+        super::super::emit_lir::prepare_sealed_lir_program(
+            "-",
+            Some(source.as_bytes()),
+            None,
+            None,
+            true,
+            true,
+        )
+    };
+    let latin = r#"+++ toml
+locale = "la"
+[routes]
+demo = "@example/events"
++++ faber
+@ ad 'demo:echo'
+functio echo(textus nomen) → textus { redde nomen }
+incipit {}
+"#;
+    let p = prepare(latin).unwrap();
+    assert!(p.data.iter().any(|d| d.bytes == b"verum"));
+    assert!(p.entries.iter().any(|e| e.name == "__faber_answer"));
+    let collision = r#"+++ toml
+locale = "en"
+[routes]
+demo = "@example/events"
++++ faber
+@ public
+fn __faber_answer() → void {}
+answer 'demo:echo' (string payload) → string { return payload }
+"#;
+    let err = prepare(collision).unwrap_err();
+    assert!(err.contains("wasm32-answer-symbol-conflict"), "{err}");
 }

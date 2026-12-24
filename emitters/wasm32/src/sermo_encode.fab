@@ -1,0 +1,129 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:isa/sermo" let plan_ir
+import from "./binary"
+
+fn value_type(plan_ir.Width width) → signed {
+    match width {
+        case Width.I32 then return binary.VAL_I32
+        case Width.I64 then return binary.VAL_I64
+        case F64 then return binary.VAL_F64
+    }
+}
+
+fn widths(list<plan_ir.Width> items) → list<signed> {
+    return items.map(fn (plan_ir.Width item) capture ∴ value_type(item))
+}
+
+fn signature(plan_ir.Signature sig) → binary.FuncType {
+    return binary.FuncType { params ← widths(sig.params), results ← widths(sig.results) }
+}
+
+fn write_step(mut binary.ByteBuf out, plan_ir.Step step) → void ⇥ binary.BinaryError {
+    match step {
+        case Get let index then binary.write_local_get(mut out, index)
+        case Set let index then binary.write_local_set(mut out, index)
+        case ConstI32 let value then binary.write_i32_const(mut out, value)
+        case ConstI64 let value then binary.write_i64_const(mut out, value)
+        case Invoke let index then binary.write_call(mut out, index)
+        case If {
+            binary.write_byte(mut out, binary.OP_IF)
+            binary.write_byte(mut out, binary.BLOCK_VOID)
+        }
+        case Loop {
+            binary.write_byte(mut out, binary.OP_LOOP)
+            binary.write_byte(mut out, binary.BLOCK_VOID)
+        }
+        case Else then binary.write_byte(mut out, binary.OP_ELSE)
+        case End then binary.write_byte(mut out, binary.OP_END)
+        case Finish then binary.write_byte(mut out, binary.OP_RETURN)
+        case Abort then binary.write_byte(mut out, binary.OP_UNREACHABLE)
+        case EqualI32 then binary.write_byte(mut out, binary.OP_I32_EQ)
+        case NotEqualI32 then binary.write_byte(mut out, binary.OP_I32_NE)
+        case Wrap then binary.write_byte(mut out, binary.OP_I32_WRAP_I64)
+        case Extend then binary.write_byte(mut out, binary.OP_I64_EXTEND_I32_U)
+        case Br let depth then binary.write_br(mut out, depth)
+    }
+}
+
+@ public
+fn encode(plan_ir.VerifiedPlan plan) → list<b8> ⇥ binary.BinaryError {
+    mut list<binary.FuncType> types ← empty
+    mut list<binary.ImportDef> imports ← empty
+    mut list<signed> function_types ← empty
+    mut list<binary.CodeBody> codes ← empty
+    mut list<binary.ExportDef> exports ← empty
+
+    for from plan.imports let binding {
+        let signed index ← types.length()
+        types.append(signature(binding.sig))
+        imports.append(binary.ImportDef { module_name ← "faber_rt_v1", field_name ← binding.name, desc ← variant Func { type_index ← index } })
+    }
+
+    for from plan.functions let body {
+        function_types.append(types.length())
+        types.append(signature(body.sig))
+        mut binary.ByteBuf bytes ← binary.new_buf()
+        # The section writer appends the final function End itself.
+
+        for exclusive body.steps.length() - 1 let i {
+            write_step(mut bytes, body.steps[i])
+        }
+
+        codes.append(binary.CodeBody { local_tys ← widths(body.locals), body ← bytes.bytes })
+    }
+
+    for from plan.exports let item {
+        exports.append(binary.ExportDef { name ← item.name, kind ← binary.KIND_FUNC, index ← item.index })
+    }
+
+    exports.append(binary.ExportDef { name ← "memory", kind ← binary.KIND_MEM, index ← 0 })
+    let signed pages ← when plan.data.is_empty() then 1 else (plan.data.length() - 1) / 65536 + 1
+    require pages ≼ 65536 throw binary.BinaryError { kind ← "memory-limit", message ← "data exceeds wasm32 linear memory" }
+    let binary.WasmLimits limits ← binary.WasmLimits { min ← pages, max ← null }
+    mut list<binary.DataSegment> data ← empty
+
+    if ¬ plan.data.is_empty() {
+        mut binary.ByteBuf offset ← binary.new_buf()
+        binary.write_i32_const(mut offset, 0)
+        data.append(binary.DataSegment { memory_index ← 0, offset_expr ← offset.bytes, data ← plan.data })
+    }
+
+    let binary.WasmModule module ← binary.WasmModule { types ← types, imports ← imports, func_type_indices ← function_types, memories ← [binary.MemoryDef { limits ← limits }], exports ← exports, codes ← codes, data_segments ← data } from binary.empty_module()
+    return binary.assemble_module(module)
+}
+
++++ faber test
+import from "./sermo_encode" let encoder
+import from "./binary"
+import from "norma:isa/sermo" let plan_ir
+
+fn expect_bytes(list<b8> actual, list<signed> expected) → void {
+    assert actual.length() ≡ expected.length()
+    for from actual with expected let a with e {
+        assert a ≡ binary.byte_of(e)
+    }
+}
+
+describe "sermo wasm encoding" {
+    test "exports one-page memory for an empty plan" {
+        do {
+            let plan_ir.VerifiedPlan plan ← plan_ir.VerifiedPlan { imports ← empty, functions ← empty, exports ← empty, data ← empty }
+            let list<b8> bytes ← encoder.encode(plan)
+            expect_bytes(bytes, [0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 0, 1, 7, 10, 1, 6, 109, 101, 109, 111, 114, 121, 2, 0])
+        }
+        catch err { assert false }
+    }
+    test "keeps exactly one terminal end and initializes data" {
+        do {
+            let plan_ir.Signature sig ← plan_ir.Signature { params ← empty, results ← empty }
+            let plan_ir.Body body ← plan_ir.Body { sig ← sig, locals ← empty, steps ← [variant End] }
+            let plan_ir.VerifiedPlan plan ← plan_ir.VerifiedPlan { imports ← empty, functions ← [body], exports ← [plan_ir.Export { name ← "run", index ← 0 }], data ← [binary.byte_of(42)] }
+            let list<b8> bytes ← encoder.encode(plan)
+            expect_bytes(bytes, [0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 16, 2, 3, 114, 117, 110, 0, 0, 6, 109, 101, 109, 111, 114, 121, 2, 0, 10, 4, 1, 2, 0, 11, 11, 7, 1, 0, 65, 0, 11, 1, 42])
+        }
+        catch err { assert false }
+    }
+}

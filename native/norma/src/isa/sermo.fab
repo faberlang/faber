@@ -1,0 +1,77 @@
++++ toml
+locale = "en"
+
++++ faber
+# Stack ISA for the existing Wasm Sermo host boundary. Absolute call indices
+# include the host imports. Text handles and addresses occupy i32 lanes.
+@ public
+enum Width {
+    I32,
+    I64,
+    F64
+}
+
+@ public
+class Signature {
+    let list<Width> params
+    let list<Width> results
+}
+
+@ public
+class Binding {
+    let string name
+    let Signature sig
+}
+
+@ public
+union Step {
+    Get {
+        signed index
+    },
+    Set {
+        signed index
+    },
+    ConstI32 {
+        signed value
+    },
+    ConstI64 {
+        signed value
+    },
+    Invoke {
+        signed index
+    },
+    If,
+    Else,
+    End,
+    Finish,
+    Abort,
+    EqualI32,
+    NotEqualI32,
+    Wrap,
+    Extend,
+    Loop,
+    Br {
+        signed depth
+    }
+}
+
+@ public
+class Body {
+    let Signature sig
+    let list<Width> locals
+    let list<Step> steps
+}
+
+@ public
+class Export {
+    let string name
+    let signed index
+}
+
+@ public
+class VerifiedPlan {
+    let list<Binding> imports
+    let list<Body> functions
+    let list<Export> exports
+    let list<b8> data
+}

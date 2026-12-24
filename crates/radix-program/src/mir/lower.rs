@@ -153,6 +153,7 @@ pub(super) struct RemappedValidation {
     method_defs: HashSet<DefId>,
     /// Linked `@ ad` route spellings to remapped handler definitions.
     ad_routes: HashMap<String, DefId>,
+    wasm_route_aliases: HashMap<String, String>,
 }
 
 impl RemappedValidation {
@@ -290,6 +291,8 @@ impl RemappedValidation {
         for (route, def) in &other.ad_routes {
             self.ad_routes.entry(route.clone()).or_insert(*def);
         }
+        self.wasm_route_aliases
+            .extend(other.wasm_route_aliases.clone());
     }
 
     /// Install the supplement into a context already using the destination arenas.
@@ -381,6 +384,9 @@ impl RemappedValidation {
         for (route, def) in &self.ad_routes {
             context.ad_routes.entry(route.clone()).or_insert(*def);
         }
+        context
+            .wasm_route_aliases
+            .extend(self.wasm_route_aliases.clone());
     }
 }
 
@@ -1006,6 +1012,8 @@ fn collect_remapped_validation(
         let dest = remap_function_def(*def).map_err(|def| (def, "ad_routes"))?;
         out.ad_routes.entry(route.clone()).or_insert(dest);
     }
+    out.wasm_route_aliases
+        .extend(source.wasm_route_aliases.clone());
     Ok(out)
 }
 

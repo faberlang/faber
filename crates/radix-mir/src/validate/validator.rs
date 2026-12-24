@@ -139,6 +139,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
         scalar_value_domains,
         closure_environments,
         ad_routes,
+        wasm_route_aliases,
     } = context;
     assert_send(layouts);
     assert_send(interner);
@@ -174,6 +175,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
     assert_send(scalar_value_domains);
     assert_send(closure_environments);
     assert_send(ad_routes);
+    assert_send(wasm_route_aliases);
 }
 
 impl DetachedMir {

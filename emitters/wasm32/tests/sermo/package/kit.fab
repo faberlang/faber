@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+answer 'demo:hello' (string payload) → string {
+    return "Hello " + payload
+}
+
+answer 'demo:number' (signed n) → signed {
+    return n
+}
+
+answer 'demo:floating' (f64 n) → f64 {
+    return n
+}
+
+answer 'demo:yes' () → bool {
+    return true
+}
+
+answer 'demo:notify' (string payload) → void {
+    let string ? ← payload
+}

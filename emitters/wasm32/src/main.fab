@@ -52,7 +52,7 @@ class EmitArgs {
 }
 
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "wasm32",↵  "description": "Pure-Faber wasm32 emitter plugin over norma:isa and +++ sexp lir",↵  "output_extension": "wasm",↵  "supports_package": false,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "int-64-v1",↵        "int-div-v1",↵        "multi-return-v1"↵      ]↵    }↵  ]↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "wasm32",↵  "description": "Pure-Faber wasm32 emitter plugin over norma:isa and +++ sexp lir",↵  "output_extension": "wasm",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": true,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "float-64-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "multi-return-v1"↵      ]↵    }↵  ]↵}»
 }
 
 fn read_all_stdin() → string {
@@ -201,8 +201,8 @@ main {
     let string input_doc ← read_input(opts.input_path)
 
     do {
-        let pipeline.CompileResult res ← pipeline.compile_lir_sexp(input_doc, opts.enable_select_opt)
-        write_output(opts.output_path, res.wasm_bytes)
+        let list<b8> bytes ← pipeline.compile_bytes(input_doc, opts.enable_select_opt)
+        write_output(opts.output_path, bytes)
     }
     catch err {
         write_refusal("unsupported", "wasm32_§"(err.stage), err.stage, pipeline.format_pipeline_error(err))

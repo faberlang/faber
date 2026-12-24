@@ -355,6 +355,21 @@ pub fn emit_portable_lir_program_with_diagnostics(
     Ok(PortableLirProgramOutput { program, diagnostics: analyzed.diagnostics })
 }
 
+/// Analyze source and lower a fresh wasm32 LIR program without reusing portable LIR cache data.
+///
+/// # Errors
+/// Returns diagnostics or lowering and validation errors as for portable LIR emission.
+pub fn emit_wasm32_lir_program_with_diagnostics(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    _canonical: bool,
+) -> Result<PortableLirProgramOutput, PortableLirError> {
+    let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
+    let program = lower_analyzed_lir(&analyzed, true).map_err(PortableLirError::Messages)?;
+    Ok(PortableLirProgramOutput { program, diagnostics: analyzed.diagnostics })
+}
+
 /// Splice or append a stamped `+++ sexp lir sha256:<hex>` section into `source`.
 ///
 /// A fresh, valid `+++ sexp lir sha256:<hex>` section is left byte-identical
@@ -537,6 +552,27 @@ pub fn lower_validated_mir_to_lir_program_with_options(
     Ok(program)
 }
 
+/// Lower validated MIR using the wasm32-specific entry and metadata handling.
+///
+/// # Errors
+/// Returns human-readable errors if lowering or LIR validation fails.
+pub fn lower_wasm32_lir_program_with_options(
+    validated: &crate::mir::ValidatedMir<'_>,
+    cli_help: Option<&str>,
+    prune_unreachable: bool,
+) -> Result<radix_lir::Program, Vec<String>> {
+    let options = radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help, prune_unreachable };
+    let program = radix_lir_lower::lower_wasm32_program_with_options(validated, options)
+        .map_err(|error| vec![format!("error: {error}")])?;
+    if let Err(errors) = radix_lir::validate(&program) {
+        return Err(errors
+            .iter()
+            .map(|error| format!("error: {error}"))
+            .collect());
+    }
+    Ok(program)
+}
+
 /// Lower a validated MIR program (such as a Norma-linked package MIR image) to a
 /// standalone schema-1 `+++ sexp lir` document.
 ///
@@ -586,6 +622,10 @@ pub fn lower_validated_mir_to_lir_document_with_options(
 }
 
 fn lower_and_validate_lir(analyzed: &AnalyzedForLir) -> Result<radix_lir::Program, Vec<String>> {
+    lower_analyzed_lir(analyzed, false)
+}
+
+fn lower_analyzed_lir(analyzed: &AnalyzedForLir, wasm32: bool) -> Result<radix_lir::Program, Vec<String>> {
     let options = crate::mir::MirLoweringOptions {
         infer_kernel_helpers: analyzed.infer_kernel_helpers,
         ..crate::mir::MirLoweringOptions::default()
@@ -599,7 +639,11 @@ fn lower_and_validate_lir(analyzed: &AnalyzedForLir) -> Result<radix_lir::Progra
                 .collect());
         }
     };
-    lower_validated_mir_to_lir_program_with_options(&lowered.validated, None, true)
+    if wasm32 {
+        lower_wasm32_lir_program_with_options(&lowered.validated, None, true)
+    } else {
+        lower_validated_mir_to_lir_program_with_options(&lowered.validated, None, true)
+    }
 }
 
 fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<String, Vec<String>> {

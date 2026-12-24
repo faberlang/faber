@@ -44,6 +44,8 @@ import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/lower"
 import from "norma:isa/profile"
+import from "norma:isa/sermo" let plan_ir
+import from "norma:isa/sermo_lower"
 import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
@@ -52,6 +54,7 @@ import from "norma:lir/program"
 import from "norma:lir/validate" let validator
 import from "./encode"
 import from "./lir_scalar"
+import from "./sermo_encode"
 
 @ public
 class PipelineError {
@@ -227,13 +230,45 @@ fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile
 
 @ public
 fn compile_lir_sexp(string document_or_sexp, bool enable_select_opt) → CompileResult ⇥ PipelineError {
-    let string lir_sexp ← extract_lir_sexp(document_or_sexp)
+    return compile_scalar(decode_lir(extract_lir_sexp(document_or_sexp)), enable_select_opt)
+}
+
+fn compile_scalar(program.Program raw_prog, bool enable_select_opt) → CompileResult ⇥ PipelineError {
     let profile.TargetProfile p ← profile.wasm32()
-    let program.Program raw_prog ← decode_lir(lir_sexp)
     let program.Program promoted ← lir_scalar.promote_program(raw_prog)
     let validator.ValidatedLir valid_lir ← validate_lir(promoted)
     let lower.LoweredModule lowered ← lower_lir(valid_lir, p)
     return compile_verified_isa_module(lowered.verified, p, 1, enable_select_opt)
+}
+
+@ public
+fn compile_bytes(string document, bool enable_select_opt) → list<b8> ⇥ PipelineError {
+    let program.Program prog ← decode_lir(extract_lir_sexp(document))
+    let bool serves ← prog.entries.any(fn (program.Entry e) capture ∴ e.name ≡ "__faber_answer")
+    let bool calls ← prog.imports.any(fn (program.Import item) capture ∴ item.name.starts_with("__faber_rt_v1_sermo_open"))
+
+    if ¬ serves and ¬ calls {
+        return compile_scalar(prog, enable_select_opt).wasm_bytes
+    }
+
+    let validator.ValidatedLir valid ← validate_lir(prog)
+    let plan_ir.VerifiedPlan plan ← lower_sermo(valid)
+
+    do {
+        return sermo_encode.encode(plan)
+    }
+    catch err {
+        throw pipe_err("encode", err.message)
+    }
+}
+
+fn lower_sermo(validator.ValidatedLir valid) → plan_ir.VerifiedPlan ⇥ PipelineError {
+    do {
+        return sermo_lower.lower(valid)
+    }
+    catch detail {
+        throw pipe_err("sermo", detail)
+    }
 }
 
 +++ faber test

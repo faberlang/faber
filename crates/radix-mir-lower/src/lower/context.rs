@@ -411,6 +411,7 @@ impl<'a> LoweringContextCollector<'a> {
                 scalar_value_domains: FxHashMap::default(),
                 closure_environments: FxHashMap::default(),
                 ad_routes: FxHashMap::default(),
+                wasm_route_aliases: FxHashMap::default(),
             },
         }
     }
@@ -728,12 +729,17 @@ impl<'a> LoweringContextCollector<'a> {
         if item.is_external_route(self.interner) {
             return;
         }
-        if let Some(route) = item
-            .annotations
-            .iter()
-            .find_map(|annotation| annotation.ad_route(self.interner))
-        {
+        if let Some((route, authored)) = item.annotations.iter().find_map(|annotation| {
+            Some((
+                annotation.ad_route(self.interner)?,
+                annotation.authored_ad_route(self.interner)?,
+            ))
+        }) {
             self.served_ad_routes.insert(route);
+            self.validation.wasm_route_aliases.insert(
+                self.interner.resolve(route).to_owned(),
+                self.interner.resolve(authored).to_owned(),
+            );
             self.validation
                 .ad_routes
                 .insert(self.interner.resolve(route).to_owned(), item.def_id);

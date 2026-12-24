@@ -1910,6 +1910,16 @@ fn entry_prologue_emits_display_tokens_and_cli_help() {
     )
     .expect("lower with entry prologue");
     validate(&lir).expect("validated prologue LIR");
+    let wasm = crate::lower_wasm32_program_with_options(
+        &mir,
+        crate::LowerOptions {
+            config: LowerConfig::canonical(),
+            cli_help: Some("Usage: demo [OPTIONS]"),
+            prune_unreachable: true,
+        },
+    )
+    .expect("wasm32 preserves the entry prologue");
+    assert_eq!(wasm, lir, "without answers no dispatcher is needed");
 
     let import_names: Vec<&str> = lir.imports.iter().map(|imp| imp.name.as_str()).collect();
     assert!(

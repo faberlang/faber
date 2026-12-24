@@ -1,0 +1,550 @@
++++ toml
+locale = "en"
+
++++ faber
+# Lower validated LIR at the Wasm Sermo boundary. Pointer-width text handles
+# use the existing host registry. Stack slots are private, non-escaping locals.
+import from "norma:lir/ir"
+import from "norma:lir/types"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+import from "./sermo" let plan_ir
+import from "./sermo_validate" let verifier
+
+class Link {
+    mut list<plan_ir.Binding> imports = empty
+    mut map<string, signed> bindings = empty
+    mut map<signed, signed> functions = empty
+    mut map<signed, string> names = empty
+    mut map<signed, signed> offsets = empty
+    mut map<signed, signed> texts = empty
+    mut list<b8> data = empty
+}
+
+class Frame {
+    mut list<plan_ir.Step> steps = empty
+    mut list<plan_ir.Width> locals = empty
+    mut map<signed, signed> values = empty
+    mut map<signed, plan_ir.Width> widths = empty
+    mut map<signed, signed> addresses = empty
+    mut map<signed, signed> slots = empty
+    mut signed params = 0
+    mut signed pc = 0
+    mut map<signed, signed> channels = empty
+    mut map<signed, signed> slot_channels = empty
+    mut map<signed, signed> openers = empty
+    mut map<signed, signed> replies = empty
+    mut set<signed> local_routes = empty
+    mut set<signed> materialized = empty
+    mut set<signed> discarded = empty
+}
+
+fn width(types.Ty ty) → plan_ir.Width ⇥ string {
+    match ty {
+        case types.Ty.Ptr then return plan_ir.Width.I32
+        case types.Ty.I32 then return plan_ir.Width.I32
+        case types.Ty.I8 then return plan_ir.Width.I32
+        case types.Ty.I64 then return plan_ir.Width.I64
+        case types.Ty.F64 then return plan_ir.Width.F64
+        case _ then throw "unsupported Sermo value type"
+    }
+}
+
+fn widths(list<types.Ty> tys) → list<plan_ir.Width> ⇥ string {
+    mut list<plan_ir.Width> out ← empty
+
+    for from tys let ty {
+        out.append(width(ty))
+    }
+
+    return out
+}
+
+fn bind(mut Link link, string name, list<plan_ir.Width> params, list<plan_ir.Width> results) → void {
+    if link.bindings.has(name) then return
+
+    link.bindings[name] ← link.imports.length()
+    link.imports.append(plan_ir.Binding { name ← "__faber_rt_v1_" + name, sig ← plan_ir.Signature { params ← params, results ← results } })
+}
+
+fn add_import(mut Link link, program.Import item) → void ⇥ string {
+    let string prefix ← "__faber_rt_v1_"
+    require item.name.starts_with(prefix) throw "unexpected host import §"(item.name)
+    let string name ← item.name.slice(prefix.length(), item.name.length()) ⊥ ""
+    let plan_ir.Width w ← plan_ir.Width.I32
+    link.names[item.id] ← name
+
+    if name ∈ ["sermo_open", "sermo_open_handler", "sermo_set_opener", "sermo_set_handler_reply", "sermo_failed", "sermo_fault_message", "sermo_release_storage", "valor_text"] {
+        return
+    }
+
+    if name ≡ "sermo_materialize_text" {
+        bind(mut link, "route_call_text", [w, w, plan_ir.Width.I64], [w])
+        return
+    }
+
+    if name ≡ "sermo_materialize_valor" {
+        bind(mut link, "route_call_void", [w, w, plan_ir.Width.I64], [])
+        return
+    }
+
+    bind_runtime(mut link, name)
+}
+
+fn bind_runtime(mut Link link, string name) → void ⇥ string {
+    let plan_ir.Width w ← plan_ir.Width.I32
+
+    switch name {
+        case "text_from_mem" then bind(mut link, name, [w, w], [w])
+        case "text_eq" then bind(mut link, name, [w, w], [w])
+        case "text_concat" then bind(mut link, name, [w, w], [w])
+        case "set_display_tokens" then bind(mut link, name, [w, w, w, w], [])
+        case "print_text" then bind(mut link, name, [w], [])
+        case "print_i64" then bind(mut link, name, [plan_ir.Width.I64], [])
+        case "print_bool" then bind(mut link, name, [w], [])
+        case "trap" then bind(mut link, name, [w, w], [])
+        case "text_parse_integer" then bind(mut link, name, [w], [plan_ir.Width.I64])
+        case "text_parse_float" then bind(mut link, name, [w], [plan_ir.Width.F64])
+        case "text_from_i64" then bind(mut link, name, [plan_ir.Width.I64], [w])
+        case "text_from_f64" then bind(mut link, name, [plan_ir.Width.F64], [w])
+        case "text_from_bool" then bind(mut link, name, [w], [w])
+        default then throw "unsupported Sermo host import §"(name)
+    }
+}
+
+fn add_data(mut Link link, program.DataObject obj) → void ⇥ string {
+    require obj.readonly and obj.section ⊨ none throw "unsupported mutable or sectioned Sermo data"
+    let signed pos ← link.data.length()
+    require pos + obj.bytes.length() ≼ 2147483647 throw "Sermo data exceeds signed host offsets"
+    link.offsets[obj.id] ← pos
+
+    if obj.name.starts_with("__faber_str_") {
+        require obj.bytes.length() ≽ 8 throw "truncated text literal"
+        let signed len ← obj.bytes.length() - 8
+
+        for exclusive 8 let i {
+            require (obj.bytes[i] ↦ signed) ≡ ((len ⇒ (8 * i)) ∧ 255) throw "incorrect text length"
+        }
+
+        link.texts[obj.id] ← len
+        link.offsets[obj.id] ← pos + 8
+    }
+
+    link.data.extend(obj.bytes)
+}
+
+fn alloc(mut Frame fr, plan_ir.Width ty) → signed {
+    let signed i ← fr.params + fr.locals.length()
+    fr.locals.append(ty)
+    return i
+}
+
+fn get(mut Frame fr, signed id) → void ⇥ string {
+    reject fr.discarded.has(id) throw "dynamic reply requires a typed host binding"
+    require fr.values.has(id) throw "missing SSA value or escaping stack address"
+    fr.steps.append(variant plan_ir.Step.Get { index ← fr.values[id] })
+}
+
+fn push_i32(mut Frame fr, signed x) → void {
+    fr.steps.append(variant plan_ir.Step.ConstI32 { value ← x })
+}
+
+# Synchronous text conversations are scoped to one activation. A host
+# exception propagates out of the existing route_call_text import.
+fn materialize(mut Frame fr, Link link, signed origin, bool discard) → void ⇥ string {
+    reject fr.materialized.has(origin) throw "repeated materialization requires a channel runtime"
+
+    if fr.local_routes.has(origin) {
+        require fr.replies.has(origin) throw "missing handler reply"
+        let signed reply ← fr.replies[origin]
+        get(mut fr, reply)
+    }
+    else {
+        get(mut fr, origin)
+
+        if fr.openers.has(origin) {
+            push_i32(mut fr, 4)
+            let signed opener ← fr.openers[origin]
+            get(mut fr, opener)
+            fr.steps.append(variant plan_ir.Step.Extend)
+        }
+        else {
+            push_i32(mut fr, 0)
+            fr.steps.append(variant plan_ir.Step.ConstI64 { value ← 0 })
+        }
+
+        let string target ← when discard then "route_call_void" else "route_call_text"
+        fr.steps.append(variant plan_ir.Step.Invoke { index ← link.bindings[target] })
+
+        if discard then push_i32(mut fr, 0)
+    }
+
+    fr.materialized.add(origin)
+}
+
+fn channel_op(mut Frame fr, Link link, string name, list<signed> args, signed dest) → void ⇥ string {
+    require args.length() ≽ 2 throw "missing Sermo operand"
+
+    if name ∈ ["sermo_open", "sermo_open_handler"] {
+        require dest ≽ 0 throw "missing channel result"
+        get(mut fr, args[1])
+        fr.channels[dest] ← dest
+
+        if name ≡ "sermo_open_handler" then fr.local_routes.add(dest)
+
+        return
+    }
+
+    require fr.channels.has(args[1]) throw "unresolved Sermo channel origin"
+    let signed origin ← fr.channels[args[1]]
+
+    switch name {
+        case "sermo_set_opener" {
+            require args.length() ≡ 3 throw "invalid opener"
+            fr.openers[origin] ← args[2]
+        }
+        case "sermo_set_handler_reply" {
+            require args.length() ≡ 3 throw "invalid reply"
+            fr.replies[origin] ← args[2]
+        }
+        case "sermo_materialize_text" then materialize(mut fr, link, origin, false)
+        case "sermo_materialize_valor" {
+            fr.discarded.add(dest)
+            materialize(mut fr, link, origin, true)
+        }
+        case "sermo_release_storage" then return
+        case "sermo_fault_message" {
+            require fr.materialized.has(origin) throw "fault outside synchronous call"
+            push_i32(mut fr, 0)
+        }
+        case "sermo_failed" {
+            # Only successful synchronous replies reach this point. Failable
+            # local handlers and streaming operations have no binding here.
+            require fr.materialized.has(origin) throw "status before synchronous materialization"
+            push_i32(mut fr, 0)
+        }
+        default then throw "unsupported channel operation"
+    }
+}
+
+fn host(mut Frame fr, Link link, signed id, list<signed> args, signed dest) → void ⇥ string {
+    require link.names.has(id) throw "unknown Sermo import"
+    let string name ← link.names[id]
+
+    if name.starts_with("sermo_") then return channel_op(mut fr, link, name, args, dest)
+
+    if name ≡ "valor_text" {
+        require args.length() ≡ 2 throw "bad text box"
+        get(mut fr, args[1])
+        return
+    }
+
+    if name ≡ "set_display_tokens" {
+        require args.length() ≡ 9 throw "bad display-token ABI"
+
+        for exclusive 4 let i {
+            get(mut fr, args[1 + 2 * i])
+            get(mut fr, args[2 + 2 * i])
+            fr.steps.append(variant plan_ir.Step.Wrap)
+            fr.steps.append(variant plan_ir.Step.Invoke { index ← link.bindings["text_from_mem"] })
+        }
+    }
+    else {
+        let signed count ← link.imports[link.bindings[name]].sig.params.length()
+        let signed start ← args.length() - count
+        require start ∈ [0, 1] throw "bad host arity"
+
+        for range start ‥ args.length() let i {
+            get(mut fr, args[i])
+        }
+    }
+
+    fr.steps.append(variant plan_ir.Step.Invoke { index ← link.bindings[name] })
+}
+
+fn literal(mut Frame fr, ir.Constant c) → void ⇥ string {
+    match c {
+        case ir.Constant.I32 let v then push_i32(mut fr, v)
+        case ir.Constant.I8 let v then push_i32(mut fr, v)
+        case ir.Constant.I64 let v then fr.steps.append(variant plan_ir.Step.ConstI64 { value ← v })
+        case ir.Constant.NullPtr then push_i32(mut fr, 0)
+        case _ then throw "unsupported Sermo literal"
+    }
+}
+
+fn convert(mut Frame fr, ir.ConvertOp op, signed src, types.Ty dst) → void ⇥ string {
+    get(mut fr, src)
+    let plan_ir.Width from_ty ← fr.widths[src]
+    let plan_ir.Width to_ty ← width(dst)
+
+    match op {
+        case ir.ConvertOp.Bitcast { }
+        case ir.ConvertOp.ZExt { }
+        case ir.ConvertOp.Trunc { }
+        case _ then throw "unsupported Sermo cast"
+    }
+
+    if from_ty ≢ to_ty {
+        if to_ty ≡ plan_ir.Width.I64 then fr.steps.append(variant plan_ir.Step.Extend)
+        else { fr.steps.append(variant plan_ir.Step.Wrap) }
+    }
+}
+
+fn stack_slot(mut Frame fr, signed addr, signed offset, plan_ir.Width ty) → signed ⇥ string {
+    require offset ≡ 0 and fr.addresses.has(addr) throw "expected direct Sermo slot access"
+    let signed slot ← fr.addresses[addr]
+
+    if ¬ fr.slots.has(slot) {
+        let signed index ← alloc(mut fr, ty)
+        fr.slots[slot] ← index
+    }
+
+    return fr.slots[slot]
+}
+
+fn emit_op(mut Frame fr, Link link, ir.Op op) → void ⇥ string {
+    match op {
+        case ir.Op.Const let c then literal(mut fr, c)
+        case ir.Op.DataAddr let id {
+            require link.offsets.has(id) throw "missing data"
+            push_i32(mut fr, link.offsets[id])
+
+            if link.texts.has(id) {
+                push_i32(mut fr, link.texts[id])
+                fr.steps.append(variant plan_ir.Step.Invoke { index ← link.bindings["text_from_mem"] })
+            }
+        }
+        case ir.Op.Call let id, args {
+            require link.functions.has(id) throw "missing handler"
+
+            for from args let v {
+                get(mut fr, v)
+            }
+
+            fr.steps.append(variant plan_ir.Step.Invoke { index ← link.functions[id] })
+        }
+        case ir.Op.Convert let how, src, dst then convert(mut fr, how, src, dst)
+        case _ then emit_local_op(mut fr, op)
+    }
+}
+
+fn emit_local_op(mut Frame fr, ir.Op op) → void ⇥ string {
+    match op {
+        case ir.Op.Load let addr, offset, ty, ? {
+            let signed index ← stack_slot(mut fr, addr, offset, width(ty))
+            fr.steps.append(variant plan_ir.Step.Get { index ← index })
+        }
+        case ir.Op.Store let addr, offset, v, ? {
+            get(mut fr, v)
+            let plan_ir.Width ty ← fr.widths[v]
+            let signed index ← stack_slot(mut fr, addr, offset, ty)
+            fr.steps.append(variant plan_ir.Step.Set { index ← index })
+        }
+        case ir.Op.Cmp let how, lhs, rhs {
+            get(mut fr, lhs)
+            get(mut fr, rhs)
+            require how ∈ [ir.CmpOp.Eq, ir.CmpOp.Ne] throw "unsupported Sermo comparison"
+
+            if how ≡ ir.CmpOp.Eq then fr.steps.append(variant plan_ir.Step.EqualI32)
+            else { fr.steps.append(variant plan_ir.Step.NotEqualI32) }
+        }
+        case _ then throw "unsupported instruction in Sermo function"
+    }
+}
+
+fn emit_inst(mut Frame fr, Link link, ir.Inst inst) → void ⇥ string {
+    let signed dest ← when inst.results.is_empty() then -1 else inst.results[0].val
+
+    match inst.op {
+        case ir.Op.StackAddr let slot {
+            fr.addresses[inst.results[0].val] ← slot
+            return
+        }
+        case ir.Op.CallImport let id, args then host(mut fr, link, id, args, dest)
+        case _ {
+            emit_local_alias(mut fr, inst.op, dest)
+            emit_op(mut fr, link, inst.op)
+        }
+    }
+
+    for from inst.results.invert() let result {
+        fr.steps.append(variant plan_ir.Step.Set { index ← fr.values[result.val] })
+    }
+}
+
+fn emit_local_alias(mut Frame fr, ir.Op op, signed dest) → void ⇥ string {
+    match op {
+        case ir.Op.Store let addr, ?, v, ? {
+            require fr.addresses.has(addr) throw "unsupported indirect store"
+            let signed slot ← fr.addresses[addr]
+            reject fr.slot_channels.has(slot) throw "ambiguous channel reassignment"
+
+            if fr.channels.has(v) then fr.slot_channels[slot] ← fr.channels[v]
+        }
+        case ir.Op.Load let addr, ?, ?, ? {
+            require fr.addresses.has(addr) throw "unsupported indirect load"
+            let signed slot ← fr.addresses[addr]
+
+            if fr.slot_channels.has(slot) then fr.channels[dest] ← fr.slot_channels[slot]
+        }
+        case _ { }
+    }
+}
+
+fn jump(mut Frame fr, signed target, list<signed> args) → void ⇥ string {
+    require args.is_empty() throw "Sermo edge arguments unsupported"
+    push_i32(mut fr, target)
+    fr.steps.append(variant plan_ir.Step.Set { index ← fr.pc })
+}
+
+fn terminate(mut Frame fr, ir.Term term, bool forward_chain) → void ⇥ string {
+    match term {
+        case ir.Term.Jump let target, args {
+            jump(mut fr, target, args)
+            fr.steps.append(variant plan_ir.Step.Br { depth ← 1 })
+        }
+        case ir.Term.Branch let cond, yes, ys, no, ns {
+            get(mut fr, cond)
+            fr.steps.append(variant plan_ir.Step.If)
+            jump(mut fr, yes, ys)
+            fr.steps.append(variant plan_ir.Step.Else)
+            jump(mut fr, no, ns)
+            fr.steps.append(variant plan_ir.Step.End)
+            # In the dispatcher both arms are later in the instruction stream.
+            # A miss can continue without rechecking every earlier route.
+
+            if ¬ forward_chain then fr.steps.append(variant plan_ir.Step.Br { depth ← 1 })
+        }
+        case ir.Term.Return let vals {
+            for from vals let v {
+                get(mut fr, v)
+            }
+
+            fr.steps.append(variant plan_ir.Step.Finish)
+        }
+        case ir.Term.Trap let ?, ? then fr.steps.append(variant plan_ir.Step.Abort)
+        case ir.Term.Unreachable then fr.steps.append(variant plan_ir.Step.Abort)
+        case _ then throw "unsupported Sermo terminator"
+    }
+}
+
+fn is_forward_chain(program.Function f) → bool {
+    if f.name ≢ "__faber_answer" then return false
+
+    for from f.blocks at [i] let block {
+        if block.id ≢ i then return false
+
+        match block.term {
+            case ir.Term.Branch let ?, yes, ?, no, ? {
+                if yes ≼ i or no ≼ i then return false
+            }
+            case ir.Term.Return let ? { }
+            case _ then return false
+        }
+    }
+
+    return true
+}
+
+fn assign_values(mut Frame fr, program.Function f) → void ⇥ string {
+    fr.params ← f.sig.params.length()
+
+    for from f.blocks[0].params at [i] let param {
+        fr.values[param.val] ← i
+        fr.widths[param.val] ← width(param.ty)
+    }
+
+    fr.pc ← alloc(mut fr, plan_ir.Width.I32)
+
+    for from f.blocks let b {
+        require b.id ≡ 0 or b.params.is_empty() throw "Sermo block parameters unsupported"
+
+        for from b.insts let inst {
+            for from inst.results let result {
+                let plan_ir.Width ty ← width(result.ty)
+                let signed index ← alloc(mut fr, ty)
+                fr.widths[result.val] ← ty
+                fr.values[result.val] ← index
+            }
+        }
+    }
+}
+
+fn lower_body(Link link, program.Function f) → plan_ir.Body ⇥ string {
+    mut Frame fr ← Frame {}
+    assign_values(mut fr, f)
+    let bool forward_chain ← is_forward_chain(f)
+    fr.steps.append(variant plan_ir.Step.Loop)
+
+    for from f.blocks let block {
+        fr.steps.append(variant plan_ir.Step.Get { index ← fr.pc })
+        push_i32(mut fr, block.id)
+        fr.steps.append(variant plan_ir.Step.EqualI32)
+        fr.steps.append(variant plan_ir.Step.If)
+
+        for from block.insts let inst {
+            emit_inst(mut fr, link, inst)
+        }
+
+        terminate(mut fr, block.term, forward_chain)
+        fr.steps.append(variant plan_ir.Step.End)
+    }
+
+    fr.steps.append(variant plan_ir.Step.Abort)
+    fr.steps.append(variant plan_ir.Step.End)
+    fr.steps.append(variant plan_ir.Step.Abort)
+    fr.steps.append(variant plan_ir.Step.End)
+    let plan_ir.Signature sig ← plan_ir.Signature { params ← widths(f.sig.params), results ← widths(f.sig.rets) }
+    return plan_ir.Body { sig ← sig, locals ← fr.locals, steps ← fr.steps }
+}
+
+fn link_entries(Link link, program.Program p, mut list<plan_ir.Body> bodies) → list<plan_ir.Export> ⇥ string {
+    mut list<plan_ir.Export> exports ← empty
+
+    for from p.entries let entry {
+        let signed idx ← link.functions[entry.func]
+
+        if entry.kind ≡ program.EntryKind.Main {
+            let signed wrapper ← link.imports.length() + bodies.length()
+            let list<plan_ir.Step> steps ← [variant plan_ir.Step.ConstI32 { value ← 0 }, variant plan_ir.Step.Invoke { index ← idx }, variant plan_ir.Step.Finish, variant plan_ir.Step.End]
+            bodies.append(plan_ir.Body { sig ← plan_ir.Signature { params ← [], results ← [] }, locals ← [], steps ← steps })
+            exports.append(plan_ir.Export { name ← "main", index ← wrapper })
+            exports.append(plan_ir.Export { name ← "incipit", index ← wrapper })
+        }
+        elif entry.kind ≡ program.EntryKind.Export {
+            exports.append(plan_ir.Export { name ← entry.name, index ← idx })
+        }
+    }
+
+    return exports
+}
+
+@ public
+fn lower(validator.ValidatedLir valid) → plan_ir.VerifiedPlan ⇥ string {
+    let program.Program p ← valid.program
+    mut Link link ← Link {}
+    bind(mut link, "text_from_mem", [plan_ir.Width.I32, plan_ir.Width.I32], [plan_ir.Width.I32])
+
+    for from p.imports let item {
+        add_import(mut link, item)
+    }
+
+    for from p.data let obj {
+        add_data(mut link, obj)
+    }
+
+    for from p.functions at [i] let f {
+        link.functions[f.id] ← link.imports.length() + i
+    }
+
+    mut list<plan_ir.Body> bodies ← empty
+
+    for from p.functions let f {
+        bodies.append(lower_body(link, f))
+    }
+
+    let list<plan_ir.Export> exports ← link_entries(link, p, mut bodies)
+    let plan_ir.VerifiedPlan plan ← plan_ir.VerifiedPlan { imports ← link.imports, functions ← bodies, exports ← exports, data ← link.data }
+    verifier.check(plan)
+    return plan
+}

@@ -1,0 +1,240 @@
++++ toml
+locale = "en"
+
++++ faber
+# Independent validation of the restricted Sermo stack program before encoding.
+import from "./sermo" let plan_ir
+
+class Frame {
+    let bool is_loop
+    let signed base
+    mut bool seen_else
+}
+
+class State {
+    let plan_ir.VerifiedPlan plan
+    let plan_ir.Body body
+    mut list<plan_ir.Width> stack = empty
+    mut list<Frame> frames = empty
+    mut bool terminated = false
+    mut bool finished = false
+}
+
+fn base_height(State st) → signed {
+    if st.frames.length() ≡ 0 then return 0
+
+    return st.frames[st.frames.length() - 1].base
+}
+
+fn clear_frame(mut State st) → void {
+    let signed base ← base_height(st)
+
+    for ∞ while st.stack.length() ≻ base { let _ ? ← st.stack.remove_last() }
+}
+
+fn pop(mut State st, plan_ir.Width want) → void ⇥ string {
+    require st.stack.length() ≻ base_height(st) throw "operand stack underflow"
+    let plan_ir.Width got ← st.stack.remove_last() coalesce want
+    require got ≡ want throw "operand stack type mismatch"
+}
+
+fn local_type(plan_ir.Body body, signed index) → plan_ir.Width ⇥ string {
+    require index ≽ 0 throw "negative local index"
+
+    if index ≺ body.sig.params.length() then return body.sig.params[index]
+
+    let signed i ← index - body.sig.params.length()
+    require i ≺ body.locals.length() throw "local index out of bounds"
+    return body.locals[i]
+}
+
+fn call_sig(plan_ir.VerifiedPlan plan, signed index) → plan_ir.Signature ⇥ string {
+    require index ≽ 0 throw "negative call index"
+
+    if index ≺ plan.imports.length() then return plan.imports[index].sig
+
+    let signed i ← index - plan.imports.length()
+    require i ≺ plan.functions.length() throw "call index out of bounds"
+    return plan.functions[i].sig
+}
+
+fn check_call(mut State st, signed index) → void ⇥ string {
+    let plan_ir.Signature sig ← call_sig(st.plan, index)
+
+    for reverse 0 ‥ sig.params.length() let i {
+        pop(mut st, sig.params[i])
+    }
+
+    for from sig.results let ty { st.stack.append(ty) }
+}
+
+fn check_return(mut State st) → void ⇥ string {
+    require st.stack.length() ≡ st.body.sig.results.length() throw "return stack height mismatch"
+
+    for from st.body.sig.results at [i] let ty {
+        require st.stack[i] ≡ ty throw "return stack type mismatch"
+    }
+
+    clear_frame(mut st)
+    st.terminated ← true
+}
+
+fn open_frame(mut State st, bool is_loop) → void ⇥ string {
+    if ¬ is_loop then pop(mut st, plan_ir.Width.I32)
+
+    st.frames.append(Frame { is_loop ← is_loop, base ← st.stack.length(), seen_else ← false })
+}
+
+fn check_else(mut State st) → void ⇥ string {
+    require st.frames.length() ≻ 0 throw "else without if"
+    let signed i ← st.frames.length() - 1
+    require ¬ st.frames[i].is_loop and ¬ st.frames[i].seen_else throw "invalid else"
+    require st.stack.length() ≡ st.frames[i].base throw "if stack height mismatch"
+    st.frames[i].seen_else ← true
+    st.terminated ← false
+}
+
+fn check_end(mut State st) → void ⇥ string {
+    if st.frames.length() ≡ 0 {
+        require st.terminated throw "function falls through"
+        require st.stack.length() ≡ 0 throw "function end stack mismatch"
+        st.finished ← true
+        return
+    }
+
+    let Frame frame ← st.frames[st.frames.length() - 1]
+    let _ ? ← st.frames.remove_last()
+    require st.stack.length() ≡ frame.base throw "control stack height mismatch"
+    st.terminated ← false
+}
+
+fn check_br(mut State st, signed depth) → void ⇥ string {
+    require depth ≽ 0 and depth ≺ st.frames.length() throw "branch depth out of bounds"
+    require st.frames[st.frames.length() - 1 - depth].is_loop throw "branch target is not loop"
+    require st.stack.length() ≡ 0 throw "branch stack is not empty"
+    st.terminated ← true
+}
+
+fn numeric(mut State st, plan_ir.Step step) → void ⇥ string {
+    match step {
+        case EqualI32 {
+            pop(mut st, plan_ir.Width.I32)
+            pop(mut st, plan_ir.Width.I32)
+            st.stack.append(plan_ir.Width.I32)
+        }
+        case NotEqualI32 {
+            pop(mut st, plan_ir.Width.I32)
+            pop(mut st, plan_ir.Width.I32)
+            st.stack.append(plan_ir.Width.I32)
+        }
+        case Wrap {
+            pop(mut st, plan_ir.Width.I64)
+            st.stack.append(plan_ir.Width.I32)
+        }
+        case Extend {
+            pop(mut st, plan_ir.Width.I32)
+            st.stack.append(plan_ir.Width.I64)
+        }
+        case _ then throw "invalid numeric instruction"
+    }
+}
+
+fn instruction(mut State st, plan_ir.Step step) → void ⇥ string {
+    require ¬ st.finished throw "instruction after function end"
+
+    if st.terminated {
+        match step {
+            case Else { }
+            case End { }
+            case _ then throw "instruction after terminating instruction"
+        }
+    }
+
+    match step {
+        case Get let index { st.stack.append(local_type(st.body, index)) }
+        case Set let index {
+            let plan_ir.Width ty ← local_type(st.body, index)
+            pop(mut st, ty)
+        }
+        case ConstI32 let ? { st.stack.append(plan_ir.Width.I32) }
+        case ConstI64 let ? { st.stack.append(plan_ir.Width.I64) }
+        case Invoke let index { check_call(mut st, index) }
+        case If { open_frame(mut st, false) }
+        case Loop { open_frame(mut st, true) }
+        case Else { check_else(mut st) }
+        case End { check_end(mut st) }
+        case Finish { check_return(mut st) }
+        case Abort {
+            clear_frame(mut st)
+            st.terminated ← true
+        }
+        case Br let depth { check_br(mut st, depth) }
+        case EqualI32 { numeric(mut st, step) }
+        case NotEqualI32 { numeric(mut st, step) }
+        case Wrap { numeric(mut st, step) }
+        case Extend { numeric(mut st, step) }
+    }
+}
+
+fn check_body(plan_ir.VerifiedPlan plan, plan_ir.Body body) → void ⇥ string {
+    mut State st ← State { plan ← plan, body ← body }
+
+    for from body.steps let step { instruction(mut st, step) }
+
+    require st.finished throw "missing final end"
+}
+
+@ public
+fn check(plan_ir.VerifiedPlan plan) → void ⇥ string {
+    mut set<string> names ← empty
+
+    for from plan.exports let item {
+        require item.name ≢ "memory" throw "memory export conflict"
+        require item.name ∉ names throw "duplicate export name"
+        require item.index ≽ 0 and item.index ≺ plan.imports.length() + plan.functions.length() throw "export index out of bounds"
+        names.add(item.name)
+    }
+
+    for from plan.functions let body { check_body(plan, body) }
+}
+
++++ faber test
+import from "./sermo" let plan_ir
+
+fn sample(list<plan_ir.Step> steps) → plan_ir.VerifiedPlan {
+    let plan_ir.Signature sig ← plan_ir.Signature { params ← empty, results ← empty }
+    let plan_ir.Body body ← plan_ir.Body { sig ← sig, locals ← empty, steps ← steps }
+    return plan_ir.VerifiedPlan { imports ← empty, functions ← [body], exports ← empty, data ← empty }
+}
+
+fn rejects(plan_ir.VerifiedPlan p) → bool {
+    do {
+        check(p)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+describe "sermo plan validation" {
+    test "valid return and malformed indices" {
+        let plan_ir.Step ret ← variant Finish { }
+        let plan_ir.Step end ← variant End { }
+        let plan_ir.Step get ← variant Get { index ← 0 }
+        let plan_ir.Step call ← variant Invoke { index ← 1 }
+        assert ¬ rejects(sample([ret, end]))
+        assert rejects(sample([get, ret, end]))
+        assert rejects(sample([call, ret, end]))
+    }
+
+    test "rejects fallthrough, bad stacks and branches" {
+        let plan_ir.Step end ← variant End { }
+        let plan_ir.Step ret ← variant Finish { }
+        let plan_ir.Step one ← variant ConstI32 { value ← 1 }
+        let plan_ir.Step br ← variant Br { depth ← 0 }
+        assert rejects(sample([end]))
+        assert rejects(sample([one, ret, end]))
+        assert rejects(sample([br, end]))
+    }
+}

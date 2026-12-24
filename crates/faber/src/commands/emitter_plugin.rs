@@ -408,6 +408,33 @@ pub(crate) struct TierInput<'a> {
 /// Production uses this binary's builtin emit route; tests inject canned documents.
 pub(crate) type PrepareTier<'a> = dyn Fn(Tier, &TierInput<'_>) -> Result<String, Failure> + 'a;
 
+fn prepare_external_tier(
+    target: &str,
+    tier: Tier,
+    request: &TierInput<'_>,
+    library_home: Option<&Path>,
+) -> Result<String, Failure> {
+    #[cfg(feature = "lir")]
+    if canonical_external_target(target) == "wasm32" && tier == Tier::Lir {
+        let program = super::emit_lir::prepare_sealed_lir_program(
+            request.input,
+            request.stdin,
+            library_home,
+            request.locale,
+            request.lir_canonical,
+            true,
+        )?;
+        return Ok(if request.lir_canonical {
+            radix_lir::sexp::format_section_canonical(&program)
+        } else {
+            radix_lir::sexp::format_section(&program)
+        });
+    }
+    #[cfg(not(feature = "lir"))]
+    let _ = target;
+    spawn_prepare(tier, request, library_home)
+}
+
 /// Prepare one tier through this binary's builtin emit route.
 fn spawn_prepare(
     tier: Tier,
@@ -606,7 +633,7 @@ pub(crate) fn emit(
             },
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home),
+        &|tier, request| prepare_external_tier(target, tier, request, library_home),
     )
 }
 
@@ -693,7 +720,7 @@ fn emit_with_tests(
             destination,
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home),
+        &|tier, request| prepare_external_tier(target, tier, request, library_home),
     )
 }
 
@@ -2400,6 +2427,7 @@ fn emit_with_artifact(
                     library_home,
                     locale,
                     lir_canonical,
+                    target == "wasm32",
                 )?;
                 if lir_canonical && let Some(negotiated) = lir_negotiated {
                     let reqs = radix_lir::capability::required_feature_tags(&program)
@@ -3405,7 +3433,7 @@ fn external_build_with_options(
             destination: OutputDestination::BundleDir,
         },
         Tier::preparation_available,
-        &|tier, request| spawn_prepare(tier, request, library_home),
+        &|tier, request| prepare_external_tier(target, tier, request, library_home),
         runnable,
     )?;
     if !browser {

@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+# A linked handler and its dispatcher must agree on the call index and stack.
+import from "norma:lir"
+import from "norma:isa/sermo" let plan_ir
+import from "norma:isa/sermo_lower"
+import from "norma:isa/sermo_validate" let verifier
+
+main {
+    let string source ← «(lir (schema 1) (name "answer")↵(entries (entry export "__faber_answer" fn1))↵(functions↵(fn fn0 "echo" (sig (cc fast) (params i32) (rets i32))↵(block bb0 (params (v0 i32)) (ret v0)))↵(fn fn1 "__faber_answer" (sig (cc c) (params i32 i32) (rets i32))↵(block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn0 v1)) (ret v2)))))»
+
+    do {
+        let plan_ir.VerifiedPlan plan ← sermo_lower.lower(lir.validate_proof(lir.decode(source)))
+        verifier.check(plan)
+        assert plan.functions.length() ≡ 2
+        assert plan.exports.length() ≡ 1
+        assert plan.exports[0].name ≡ "__faber_answer"
+        assert plan.exports[0].index ≡ plan.imports.length() + 1
+    }
+    catch err {
+        assert false
+    }
+}
+
++++ text stdout
