@@ -363,6 +363,54 @@ fn validate_store(types.Tables tables, signed node) → void ⇥ envelope.HirErr
     if ¬ nil(tree, inferred_text) then string_atom(tree, inferred_text)
 }
 
+fn validate_signed_bits(sexp.Tree tree, signed node, string wtag) → void ⇥ envelope.HirError {
+    shape(tree, node, wtag, 2)
+    let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
+
+    if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+        throw variant Malformed { reason = "non-canonical signed width", node = node }
+    }
+}
+
+fn validate_unsigned_bits(sexp.Tree tree, signed node, string wtag) → void ⇥ envelope.HirError {
+    shape(tree, node, wtag, 2)
+    let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
+
+    if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 {
+        throw variant Malformed { reason = "non-canonical unsigned width", node = node }
+    }
+}
+
+fn validate_float_bits(sexp.Tree tree, signed node, string wtag) → void ⇥ envelope.HirError {
+    shape(tree, node, wtag, 4)
+    let bool signed ← expect_short_bool(tree, child(tree, node, 1))
+    let signed exp ← parse_small_uint(tree, child(tree, node, 2), 255)
+    let signed mant ← parse_small_uint(tree, child(tree, node, 3), 255)
+    mut signed sign_bits ← 0
+
+    if signed {
+        sign_bits ← 1
+    }
+
+    if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 {
+        throw variant Malformed { reason = "invalid float width", node = node }
+    }
+
+    if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) {
+        throw variant Malformed { reason = "non-canonical float width", node = node }
+    }
+}
+
+fn validate_decimal_bits(sexp.Tree tree, signed node, string wtag) → void ⇥ envelope.HirError {
+    shape(tree, node, wtag, 3)
+    let signed bits ← parse_small_uint(tree, child(tree, node, 1), 255)
+    let signed scale ← parse_small_uint(tree, child(tree, node, 2), 255)
+
+    if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) {
+        throw variant Malformed { reason = "invalid decimal width", node = node }
+    }
+}
+
 fn validate_numeric_width(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let sexp.SexpNode current ← tree.nodes[node]
 
@@ -376,44 +424,22 @@ fn validate_numeric_width(sexp.Tree tree, signed node) → void ⇥ envelope.Hir
             let string wtag ← tag(tree, child(tree, node, 0))
 
             if wtag ≡ "signed-bits" {
-                shape(tree, node, wtag, 2)
-                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
-
-                if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Malformed { reason = "non-canonical signed width", node = node }
+                validate_signed_bits(tree, node, wtag)
             }
             elif wtag ≡ "unsigned-bits" {
-                shape(tree, node, wtag, 2)
-                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
-
-                if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Malformed { reason = "non-canonical unsigned width", node = node }
+                validate_unsigned_bits(tree, node, wtag)
             }
             elif wtag ≡ "float-bits" {
-                shape(tree, node, wtag, 4)
-                let bool signed ← expect_short_bool(tree, child(tree, node, 1))
-                let signed exp ← parse_small_uint(tree, child(tree, node, 2), 255)
-                let signed mant ← parse_small_uint(tree, child(tree, node, 3), 255)
-                mut signed sign_bits ← 0
-
-                if signed then sign_bits ← 1
-
-                if exp ≺ 1 or exp ≻ 11 or mant ≻ 52 or (mant ≽ 1 and exp ≺ 2) or sign_bits + exp + mant ≻ 64 then throw variant Malformed { reason = "invalid float width", node = node }
-
-                if signed and ((exp ≡ 5 and mant ≡ 10) or (exp ≡ 8 and mant ≡ 7) or (exp ≡ 8 and mant ≡ 23) or (exp ≡ 11 and mant ≡ 52)) then throw variant Malformed { reason = "non-canonical float width", node = node }
+                validate_float_bits(tree, node, wtag)
             }
             elif wtag ≡ "decimal-bits" {
-                shape(tree, node, wtag, 3)
-                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 255)
-                let signed scale ← parse_small_uint(tree, child(tree, node, 2), 255)
-
-                if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) then throw variant Malformed { reason = "invalid decimal width", node = node }
+                validate_decimal_bits(tree, node, wtag)
             }
             else {
                 throw variant Malformed { reason = "invalid numeric width tag", node = node }
             }
         }
-        case _ {
-            throw variant Malformed { reason = "invalid numeric width", node = node }
-        }
+        case _ then throw variant Malformed { reason = "invalid numeric width", node = node }
     }
 }
 
@@ -461,6 +487,32 @@ fn validate_json_value(types.Tables tables, signed node, signed depth) → void 
     }
 }
 
+fn decode_float_literal(types.Tables tables, signed literal, string detail) → LiteralInfo ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    mut signed expected ← 2
+
+    if detail ≡ "float-text" {
+        expected ← 3
+    }
+    elif detail ≡ "math-atom" {
+        expected ← 4
+    }
+
+    shape(tree, literal, detail, expected)
+    let string value ← validate_f64_bits(tree, child(tree, literal, 1))
+    mut signed spelling ← -1
+
+    if detail ≢ "float" {
+        spelling ← symbol_index(tables, child(tree, literal, 2))
+    }
+
+    if detail ≡ "math-atom" {
+        shape(tree, child(tree, literal, 3), "pi", 1)
+    }
+
+    return LiteralInfo { kind = detail, value = value, spelling = spelling }
+}
+
 fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string detail ← tag(tree, child(tree, literal, 0))
@@ -483,20 +535,8 @@ fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ 
     elif detail ∈ ["infinity", "nan", "nil"] {
         shape(tree, literal, detail, 1)
     }
-    elif detail ≡ "float" {
-        shape(tree, literal, detail, 2)
-        literal_value ← validate_f64_bits(tree, child(tree, literal, 1))
-    }
-    elif detail ≡ "float-text" {
-        shape(tree, literal, detail, 3)
-        literal_value ← validate_f64_bits(tree, child(tree, literal, 1))
-        literal_spelling ← symbol_index(tables, child(tree, literal, 2))
-    }
-    elif detail ≡ "math-atom" {
-        shape(tree, literal, detail, 4)
-        literal_value ← validate_f64_bits(tree, child(tree, literal, 1))
-        literal_spelling ← symbol_index(tables, child(tree, literal, 2))
-        shape(tree, child(tree, literal, 3), "pi", 1)
+    elif detail ∈ ["float", "float-text", "math-atom"] {
+        return decode_float_literal(tables, literal, detail)
     }
     elif detail ∈ ["string", "ascii", "bytes"] {
         shape(tree, literal, detail, 2)
@@ -515,7 +555,9 @@ fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ 
         literal_value ← string_atom(tree, pat_node)
         let signed flags_node ← child(tree, literal, 2)
 
-        if ¬ nil(tree, flags_node) then literal_spelling ← symbol_index(tables, flags_node)
+        if ¬ nil(tree, flags_node) {
+            literal_spelling ← symbol_index(tables, flags_node)
+        }
     }
     elif detail ≡ "bool" {
         shape(tree, literal, detail, 2)
