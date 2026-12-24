@@ -75,13 +75,14 @@ impl Tabula {
 
     /// Fields in display order, with any unrecorded field appended in key order.
     pub fn ordered_iter(&self) -> impl Iterator<Item = (&String, &Valor)> {
+        let recorded: HashSet<&str> = self.order.iter().map(String::as_str).collect();
         self.order
             .iter()
             .filter_map(|name| self.fields.get_key_value(name))
             .chain(
                 self.fields
                     .iter()
-                    .filter(|(name, _)| !self.order.contains(name)),
+                    .filter(move |(name, _)| !recorded.contains(name.as_str())),
             )
     }
 }

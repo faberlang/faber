@@ -106,6 +106,10 @@ mod lane_launch_test;
 mod display_test;
 
 #[cfg(test)]
+#[path = "valor_test.rs"]
+mod valor_test;
+
+#[cfg(test)]
 #[path = "textus_test.rs"]
 mod textus_test;
 
