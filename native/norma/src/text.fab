@@ -360,9 +360,17 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
 # normalization, not byte encoding.
 @ public
 fn collapse_spaces(string s) → string {
-    let regex spaces ← regex / +/
+    # Norma sources carry no inline regex literals (regex-literal-census
+    # sweep), so the static pattern is built through the text conversion;
+    # a constant pattern cannot fail, and the catch path is unreachable.
+    do {
+        let regex spaces ↤ " +"
 
-    return spaces.replace(s, " ")
+        return spaces.replace(s, " ")
+    }
+    catch err {
+        return s
+    }
 }
 
 # Name: to_ascii (Latin locale: angustata) from angustare, "to narrow."
