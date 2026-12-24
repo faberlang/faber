@@ -2055,3 +2055,103 @@ functio countdown() → vacuum {
     walk_program(&mut values, hir);
     assert_eq!(values.0, vec![4, 2, 0]);
 }
+
+#[test]
+fn accumulator_free_splices_skip_suffix_visits() {
+    for n in [8, 16] {
+        let loops = "itera ab 0‥2 sit i { sit signatus x ← i }\n".repeat(n);
+        let body: String = (0..n)
+            .map(|i| format!("sit signatus value{i} ← 1 + 2\n"))
+            .collect();
+        let source = format!(
+            "@ radix lane \"air\"\nfunctio probe() → signatus {{\n{loops}{body}redde 1\n}}"
+        );
+        super::air_unroll::ACC_REMAP_VISITS.with(|count| count.set(0));
+        let result = analyze(&source);
+        assert_no_typecheck_error(&result.diagnostics);
+        let hir = result.hir.as_ref().expect("HIR");
+        assert!(
+            !has_itera(hir),
+            "loops must actually unroll: {:?}",
+            result.diagnostics
+        );
+        super::air_unroll::ACC_REMAP_VISITS.with(|count| assert_eq!(count.get(), 0));
+    }
+}
+
+#[test]
+fn mixed_splices_remap_only_later_accumulator_reads() {
+    let source = r#"
+functio probe() → f32 {
+    varia f32 total ← 0.0
+    sit f32 before ← total
+    itera ab 0‥2 sit i { sit signatus x ← i }
+    itera ab 0‥2 sit i { total ← total + 1.0 }
+    redde total
+}
+"#;
+    super::air_unroll::ACC_REMAP_VISITS.with(|count| count.set(0));
+    let lex = crate::test_support::lex_latin(source);
+    let mut parse = radix_parser::parse(lex);
+    let program = parse.program.expect("parse");
+    let mut result = crate::analyze(
+        &program,
+        &PassConfig::for_target(Target::MirWasm),
+        &mut parse.interner,
+    );
+    assert_no_typecheck_error(&result.diagnostics);
+    let mut hir = result.hir.take().expect("HIR");
+    let mut lanes = RadixLaneMetadata::default();
+    for item in &mut hir.items {
+        if let HirItemKind::Function(function) = &mut item.kind {
+            let body = function.body.as_mut().expect("body");
+            let return_stmt = body.statements.pop().expect("return");
+            let HirStatementKind::Return(Some(value)) = return_stmt.kind else {
+                panic!("return expression")
+            };
+            body.expr = Some(Box::new(value));
+            lanes.insert(item.def_id, RadixLane::Air);
+        }
+    }
+    super::air_unroll::unroll(
+        &mut hir,
+        &mut result.presentation,
+        &lanes,
+        &mut parse.interner,
+        &result.types,
+    )
+    .expect("unroll");
+    let hir = &hir;
+    assert!(
+        !has_itera(hir),
+        "loops must unroll: {:?}",
+        result.diagnostics
+    );
+    let body = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) => f.body.as_ref(),
+            _ => None,
+        })
+        .expect("body");
+    let locals: Vec<_> = body
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => Some(local),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(&locals[1].init, Some(HirExpression { kind: HirExpressionKind::Path(def), .. }) if *def == locals[0].def_id)
+    );
+    let last = locals.last().expect("generated accumulator");
+    assert_ne!(last.def_id, locals[0].def_id);
+    assert!(
+        matches!(body.expr.as_deref(), Some(HirExpression { kind: HirExpressionKind::Path(def), .. }) if *def == last.def_id),
+        "tail must read final accumulator: {:?}",
+        body.expr
+    );
+    super::air_unroll::ACC_REMAP_VISITS.with(|count| assert!(count.get() > 0));
+}
