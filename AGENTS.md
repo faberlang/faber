@@ -12,6 +12,29 @@ Before writing or reviewing **any Faber code**, including scripts, examples and 
 - **Keep explicit loops when they preserve behavior or reduce work.** A single loop can preserve tie-breaking, track related state or avoid extra passes and allocations. Check those tradeoffs before chaining collection operations. Measure performance claims on representative inputs.
 - **Review the diff for hand-rolled equivalents.** Replace unnecessary reimplementations in changed code. For refactors, verify ordering, boundary cases, diagnostics and error behavior with focused tests. Compare exact bytes when changing encoders or wire formats.
 
+## Fast verification for Faber changes
+
+Use the installed `faber` for Faber-only changes, including emitters, Norma, scripts and tests. **Do not rebuild the compiler** to check or debug Faber source. Leave full compiler builds and corpus sweeps to post-merge verification and Danger Zone or Edge release jobs.
+
+**Format every changed Faber file in common mode and enforce the complexity budget.** From the repository root, run these commands for each file (set `file` to its path).
+
+```sh
+faber format --common --write "$file"
+faber check --library-home native --deny W0046 "$file"
+```
+
+Review the formatting diff. Use `faber format --common --check <file>` to verify formatting without writing. Plain `check` can succeed with a complexity warning. If W0046 comes from an unchanged dependency, compare with the base revision and report it separately. Keep the budget intact.
+
+A passing check is sufficient for routine source validation. For behavior changes, run focused `faber test` cases. For compilation failures, read the diagnostic first, then use `faber check --lower` or a supported target check such as `faber check -t clif` on the smallest reproducer. If you need an executable, build just that file with `faber build -t clif` or the relevant target. Use `--library-home native` when resolving in-tree libraries.
+
+## Inspect generated code for performance
+
+For performance-sensitive changes, emit the affected file or a small representative caller before and after the change. Start with `faber emit -t rust <file>` for readable source, `faber emit -t lir <file>` to inspect lowering, or `faber emit -t isa <file>` for a supported native object. Disassemble binary output. Build or check only the relevant output when needed.
+
+Look for simple arithmetic expanding into repeated overflow or bounds checks, unnecessary conversions, allocations, copies, temporary collections and runtime calls inside hot loops. Try an equivalent idiomatic Faber expression that makes range or size facts visible. For example, bind a repeated arithmetic expression to a named intermediate and check whether the compiler can reuse a proven bound. Preserve overflow, trap and error behavior.
+
+Re-emit with the same target and options to confirm what changed. Verify boundary cases with focused tests. Measure representative inputs before claiming a speedup, since later optimization can remove work visible in generated source.
+
 ## Scripts & Faber-Native Tests
 
 - **Prefer Faber over Python and ad-hoc JavaScript/Node:** Python and ad-hoc JavaScript/Node scripts are deprecated for new scripts, tooling, and test harnesses whenever Faber can do the job (write JS only where target runtime code genuinely must execute in a browser/JS host).
