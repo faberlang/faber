@@ -44,9 +44,8 @@ or \texttt{Refuse}, and target encoders must gate emission on
         \texttt{RuntimeRequired} so callers explicitly bind helpers instead of
         silently synthesizing trap semantics.
   \item \textbf{Revision freshness:} \texttt{is\_legalized\_current} checks
-        \texttt{target\_id} and \texttt{source\_revision}; changing a profile's
-        feature list while keeping the same \texttt{id} is not tracked beyond
-        the target ID string.
+        function identity and source revision alongside target ID, execution
+        model, select support, and the feature list.
 \end{itemize}
 
 +++ faber
@@ -103,6 +102,7 @@ class LegalizeError {
 class LegalizedFunc {
     let ir.Func func
     let string target_id
+    let string profile_signature = ""
     let signed source_revision
     let list<OpRecord> decisions
     let list<RuntimeRequirement> requirements
@@ -345,12 +345,23 @@ fn finalize_func(ir.Func f, list<ir.Block> new_blocks, bool expanded, mut list<L
     return out_func
 }
 
+# Preserve feature order and duplicates, including for invalid profiles.
+fn profile_signature(profile.TargetProfile p) → string {
+    mut string signature ← "§/§/"(profile.exec_model_name(p.exec_model), p.has_select)
+
+    for from p.features let feature {
+        signature ← "§§/"(signature, profile.feature_name(feature))
+    }
+
+    return signature
+}
+
 @ public
 fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → LegalizedFunc {
     let ir.Func f ← vf.func
     let list<profile.ProfileError> perrs ← profile.validate_profile(p)
 
-    if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
+    if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, profile_signature ← profile_signature(p), source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
 
     mut LegalizeState st ← init_state(f)
     let map<signed, ir.ScalarTy> types ← value_types(f)
@@ -364,7 +375,7 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     }
 
     let ir.Func out_func ← finalize_func(f, new_blocks, st.expanded, mut st.refusals)
-    return LegalizedFunc { func ← out_func, target_id ← p.id, source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
+    return LegalizedFunc { func ← out_func, target_id ← p.id, profile_signature ← profile_signature(p), source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
 }
 
 fn find_inst_block_id(ir.Func f, signed inst_id) → signed {
@@ -392,7 +403,7 @@ fn check_encoding_ready(LegalizedFunc lf) → list<LegalizeError> {
 
 @ public
 fn is_legalized_current(LegalizedFunc lf, profile.TargetProfile p, ir.Func source) → bool {
-    return lf.target_id ≡ p.id and lf.source_revision ≡ source.revision
+    return lf.target_id ≡ p.id and lf.profile_signature ≡ profile_signature(p) and lf.func.id ≡ source.id and lf.func.name ≡ source.name and lf.source_revision ≡ source.revision
 }
 
 @ public
