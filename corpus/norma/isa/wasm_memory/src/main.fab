@@ -286,6 +286,27 @@ describe "isa wasm32 memory plan" {
             let stack_validate.VerifiedFuncStackPlan vfsp ← stack_validate.verify_func_stack_plan_proof(sp, f, wasm, 1)
             let wasm_memory.VerifiedWasmMemoryPlan proof ← wasm_memory.verify_wasm_memory_plan_proof(ok, vfsp, f, wasm, 1)
             assert wasm_memory.is_verified_wasm_memory_plan_current(proof, vfsp, f, wasm, 1)
+            let wasm_memory.WasmMemAccess last ← ok.accesses[0]
+            let wasm_memory.WasmMemoryPlan negative ← wasm_memory.WasmMemoryPlan { accesses ← [wasm_memory.WasmMemAccess { offset_bytes ← -1 } from last] } from ok
+            assert wasm_memory.verify_wasm_memory_plan(negative, vfsp, f, wasm, 1).is_empty()
+            let wasm_memory.WasmMemoryConfig no_guard ← wasm_memory.WasmMemoryConfig { null_guard_bytes ← 0 } from cfg
+            let wasm_memory.WasmMemoryPlan wrapped ← wasm_memory.WasmMemoryPlan { config ← no_guard, accesses ← [wasm_memory.WasmMemAccess { offset_bytes ← 1 } from last] } from ok
+            assert wasm_memory.verify_wasm_memory_plan(wrapped, vfsp, f, wasm, 1).is_empty()
+            let wasm_memory.WasmMemoryPlan guard_wrap ← wasm_memory.WasmMemoryPlan { accesses ← [wasm_memory.WasmMemAccess { offset_bytes ← 1 } from last] } from ok
+            assert ¬ wasm_memory.verify_wasm_memory_plan(guard_wrap, vfsp, f, wasm, 1).is_empty()
+            let wasm_memory.WasmMemoryPlan wide_offset ← wasm_memory.WasmMemoryPlan { accesses ← [wasm_memory.WasmMemAccess { offset_bytes ← 2147483648 } from last] } from ok
+            assert ¬ wasm_memory.verify_wasm_memory_plan(wide_offset, vfsp, f, wasm, 1).is_empty()
+            let wasm_memory.WasmMemoryPlan cross_end ← wasm_memory.WasmMemoryPlan { accesses ← [wasm_memory.WasmMemAccess { offset_bytes ← -1, width_bytes ← 4 } from last] } from ok
+            assert ¬ wasm_memory.verify_wasm_memory_plan(cross_end, vfsp, f, wasm, 1).is_empty()
+            let map<signed, wasm_memory.WasmMemAccess> accesses ← wasm_memory.index_verified_accesses(proof)
+            let wasm_memory.MemoryOpPlan op ← wasm_memory.MemoryOpPlan { access_id ← 0, origin ← orig, kind ← wasm_memory.MemoryOpKind.Load, ty ← ir.ScalarTy.I8, address_val ← 0, value_val ← 1, offset_bytes ← 0, align_bytes ← 1 }
+            assert wasm_memory.verify_memory_op_plan(accesses, op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { kind ← wasm_memory.MemoryOpKind.Store } from op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { ty ← ir.ScalarTy.I32 } from op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { origin ← ir.origin(2, 0, 1, 0) } from op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { access_id ← 1 } from op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { address_val ← -1 } from op).is_empty()
+            assert ¬ wasm_memory.verify_memory_op_plan(accesses, wasm_memory.MemoryOpPlan { offset_bytes ← -1 } from op).is_empty()
             assert ¬ wasm_memory.verify_wasm_memory_plan(ok, vfsp, f, profile.aarch64_apple_darwin(), 1).is_empty()
         }
         catch err {
