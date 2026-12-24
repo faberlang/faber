@@ -1096,9 +1096,24 @@ pub fn build_file_import_namespaces(
         let HirItemKind::Import(import) = &item.kind else {
             continue;
         };
-        // EOT-2W: selective bindings are value locals, not namespace
-        // bindings; the prelude emits their imported-value `use` form.
+        // Selective provider imports can introduce nominal definitions and
+        // variants through the interface, even though their bindings are not
+        // namespaces. Register the same importer-local type facts as local imports.
         if import.selective {
+            if import
+                .items
+                .iter()
+                .any(|item| selective_item_names_type(resolver, import.path, item.name))
+            {
+                collect_imported_struct_fields(resolver, import.path, &mut struct_fields);
+                collect_current_module_type_paths(
+                    entry_interner,
+                    resolver,
+                    import.path,
+                    &mut type_paths,
+                    &mut enum_variants,
+                );
+            }
             continue;
         }
         for import_item in &import.items {
@@ -1867,3 +1882,7 @@ fn remap_index_id(
 #[cfg(test)]
 #[path = "import_params_test.rs"]
 mod import_params_tests;
+
+#[cfg(test)]
+#[path = "selective_provider_test.rs"]
+mod selective_provider_test;
