@@ -322,13 +322,14 @@ fn norma_process_capture_documents_its_result_fields() {
     );
 }
 
-/// Use the binary's embedded runtime `native/` as an explicit home so these tests do
-/// not race the process-wide library-home setting used by other module tests.
+/// Select the virtual home explicitly so tests do not probe the process-wide home.
 fn embedded_home_config() -> radix::module::driver::Config {
-    let home = faber_cli::package::embedded_runtime_root()
-        .expect("embedded runtime root")
-        .join("native");
-    radix::module::driver::Config::default().with_library_home(home)
+    faber_cli::library::install_stdlib_bundle();
+    let home = std::path::Path::new(radix::module::driver::EMBEDDED_NORMA_ROOT)
+        .ancestors()
+        .nth(2)
+        .expect("provider parent");
+    radix::module::driver::Config::default().with_library_home(home.to_path_buf())
 }
 
 fn doc_files_with_config(
