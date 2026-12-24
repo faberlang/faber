@@ -919,7 +919,7 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
     }
 }
 
-fn validate_function(program.Function func, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) → void {
+fn validate_header(program.Function func, mut list<ValidationError> errors) → void {
     let signed ret_limit ← types.cc_max_returns(func.sig.cc)
 
     if func.sig.rets.length() ≻ ret_limit {
@@ -931,9 +931,9 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
     if sec ≢ null and ¬ is_valid_section_name(sec) {
         errors.append(variant InvalidSection { owner ← "fn§"(func.id), section ← sec })
     }
+}
 
-    mut map<signed, bool> slots ← empty
-
+fn validate_slots(program.Function func, mut map<signed, bool> slots, mut list<ValidationError> errors) → void {
     for from func.slots let s {
         if slots.has(s.id) {
             errors.append(variant DuplicateSlot { func ← func.name, slot ← s.id })
@@ -945,12 +945,9 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
             errors.append(variant InvalidSlotAlign { func ← func.name, slot ← s.id, align ← s.align })
         }
     }
+}
 
-    if func.blocks.length() ≡ 0 {
-        errors.append(variant EmptyFunction { func ← func.name })
-        return
-    }
-
+fn validate_entry(program.Function func, mut list<ValidationError> errors) → void {
     let ir.Block first ← func.blocks[0]
 
     if first.id ≢ 0 {
@@ -966,8 +963,18 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
     if entry_param_tys ≢ func.sig.params {
         errors.append(variant EntryParamsMismatch { func ← func.name })
     }
+}
 
-    mut map<signed, list<types.Ty>> block_params ← empty
+fn record_definition(program.Function func, ir.ValBinding binding, mut map<signed, bool> all_val_defs, mut list<ir.ValBinding> defs, mut list<ValidationError> errors) → void {
+    if all_val_defs.has(binding.val) {
+        errors.append(variant DuplicateValueDef { func ← func.name, val ← binding.val })
+    }
+
+    all_val_defs[binding.val] ← true
+    defs.append(binding)
+}
+
+fn collect_block_defs(program.Function func, mut map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
     mut map<signed, bool> all_val_defs ← empty
     mut map<signed, list<ir.ValBinding>> block_defs ← empty
 
@@ -982,30 +989,151 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
         for from block.params let p {
             ptys.append(p.ty)
 
-            if all_val_defs.has(p.val) {
-                errors.append(variant DuplicateValueDef { func ← func.name, val ← p.val })
-            }
-
-            all_val_defs[p.val] ← true
-            defs.append(p)
+            record_definition(func, p, mut all_val_defs, mut defs, mut errors)
         }
 
         block_params[block.id] ← ptys
 
         for from block.insts let inst {
             for from inst.results let r {
-                if all_val_defs.has(r.val) {
-                    errors.append(variant DuplicateValueDef { func ← func.name, val ← r.val })
-                }
-
-                all_val_defs[r.val] ← true
-                defs.append(r)
+                record_definition(func, r, mut all_val_defs, mut defs, mut errors)
             }
         }
 
         block_defs[block.id] ← defs
     }
+}
 
+fn restore_available(signed mark, mut list<UndoEntry> undo_log, mut map<signed, types.Ty> available) → void {
+    for ∞ while undo_log.length() ≻ mark {
+        let UndoEntry entry ← copy undo_log[undo_log.length() - 1]
+        let _ ? ← undo_log.remove_last()
+
+        if entry.had_prev {
+            available[entry.val] ← entry.prev_ty
+        }
+        else {
+            available.delete(entry.val)
+        }
+    }
+}
+
+fn record_available(ir.ValBinding binding, mut list<UndoEntry> undo_log, mut map<signed, types.Ty> available) → void {
+    let types.Ty ∪ none prev ← available.get(binding.val)
+
+    if prev ≢ null {
+        undo_log.append(UndoEntry { val ← binding.val, had_prev ← true, prev_ty ← prev })
+    }
+    else {
+        undo_log.append(UndoEntry { val ← binding.val, had_prev ← false, prev_ty ← binding.ty })
+    }
+
+    available[binding.val] ← binding.ty
+}
+
+fn validate_reachable_block(program.Function func, signed bid, map<signed, signed> first_block_idx, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, map<signed, list<types.Ty>> block_params, mut map<signed, types.Ty> available, mut list<UndoEntry> undo_log, mut list<ValidationError> errors) → void {
+    let signed ∪ none bidx ← first_block_idx.get(bid)
+
+    if bidx ≢ null {
+        let ir.Block block ← func.blocks[bidx]
+
+        for from block.params let p {
+            record_available(p, mut undo_log, mut available)
+        }
+
+        for from block.insts let inst {
+            validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
+
+            for from inst.results let r {
+                record_available(r, mut undo_log, mut available)
+            }
+        }
+
+        validate_term(func, block.id, block.term, available, block_params, mut errors)
+    }
+}
+
+fn validate_reachable(program.Function func, DomTree dom_tree, map<signed, signed> first_block_idx, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    mut map<signed, types.Ty> available ← empty
+    mut list<signed> work_bid ← [0]
+    mut list<bool> work_enter ← [true]
+    mut list<UndoEntry> undo_log ← []
+    mut list<signed> frame_marks ← []
+
+    for ∞ while work_bid.length() ≻ 0 {
+        let signed top ← work_bid.length() - 1
+        let signed bid ← work_bid[top]
+        let bool entering ← work_enter[top]
+        let _ ? ← work_bid.remove_last()
+        let _ ? ← work_enter.remove_last()
+
+        if ¬ entering {
+            let signed mark ← frame_marks[frame_marks.length() - 1]
+            let _ ? ← frame_marks.remove_last()
+
+            restore_available(mark, mut undo_log, mut available)
+
+            continue
+        }
+
+        frame_marks.append(undo_log.length())
+        work_bid.append(bid)
+        work_enter.append(false)
+
+        validate_reachable_block(func, bid, first_block_idx, slots, funcs, imports, datas, block_params, mut available, mut undo_log, mut errors)
+
+        let list<signed> kids ← get_int_list(dom_tree.children, bid)
+
+        for reverse 0 … kids.length() - 1 let ki {
+            work_bid.append(kids[ki])
+            work_enter.append(true)
+        }
+    }
+}
+
+fn validate_unreachable_block(program.Function func, ir.Block block, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    mut map<signed, types.Ty> available ← empty
+
+    for from block.params let p {
+        available[p.val] ← p.ty
+    }
+
+    for from block.insts let inst {
+        validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
+
+        for from inst.results let r {
+            available[r.val] ← r.ty
+        }
+    }
+
+    validate_term(func, block.id, block.term, available, block_params, mut errors)
+}
+
+fn validate_remaining(program.Function func, DomTree dom_tree, map<signed, signed> first_block_idx, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    # Validate unreachable blocks and any duplicate-ID occurrences with an empty available map.
+    for range 0 ‥ func.blocks.length() let bi {
+        let ir.Block block ← func.blocks[bi]
+        let signed ∪ none first_idx ← first_block_idx.get(block.id)
+
+        if ¬ dom_tree.reachable.has(block.id) or first_idx ≡ null or first_idx ≢ bi {
+            validate_unreachable_block(func, block, slots, funcs, imports, datas, block_params, mut errors)
+        }
+    }
+}
+
+fn validate_function(program.Function func, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) → void {
+    validate_header(func, mut errors)
+    mut map<signed, bool> slots ← empty
+    validate_slots(func, mut slots, mut errors)
+
+    if func.blocks.length() ≡ 0 {
+        errors.append(variant EmptyFunction { func ← func.name })
+        return
+    }
+
+    validate_entry(func, mut errors)
+    mut map<signed, list<types.Ty>> block_params ← empty
+    collect_block_defs(func, mut block_params, mut errors)
     let DomTree dom_tree ← compute_dom_tree(func)
     mut map<signed, signed> first_block_idx ← empty
 
@@ -1016,119 +1144,13 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
     }
 
     if dom_tree.reachable.has(0) {
-        mut map<signed, types.Ty> available ← empty
-        mut list<signed> work_bid ← [0]
-        mut list<bool> work_enter ← [true]
-        mut list<UndoEntry> undo_log ← []
-        mut list<signed> frame_marks ← []
-
-        for ∞ while work_bid.length() ≻ 0 {
-            let signed top ← work_bid.length() - 1
-            let signed bid ← work_bid[top]
-            let bool entering ← work_enter[top]
-            let _ ? ← work_bid.remove_last()
-            let _ ? ← work_enter.remove_last()
-
-            if ¬ entering {
-                let signed mark ← frame_marks[frame_marks.length() - 1]
-                let _ ? ← frame_marks.remove_last()
-
-                for ∞ while undo_log.length() ≻ mark {
-                    let UndoEntry entry ← copy undo_log[undo_log.length() - 1]
-                    let _ ? ← undo_log.remove_last()
-
-                    if entry.had_prev {
-                        available[entry.val] ← entry.prev_ty
-                    }
-                    else {
-                        available.delete(entry.val)
-                    }
-                }
-
-                continue
-            }
-
-            frame_marks.append(undo_log.length())
-            work_bid.append(bid)
-            work_enter.append(false)
-
-            let signed ∪ none bidx ← first_block_idx.get(bid)
-
-            if bidx ≢ null {
-                let ir.Block block ← func.blocks[bidx]
-
-                for from block.params let p {
-                    let types.Ty ∪ none prev ← available.get(p.val)
-
-                    if prev ≢ null {
-                        undo_log.append(UndoEntry { val ← p.val, had_prev ← true, prev_ty ← prev })
-                    }
-                    else {
-                        undo_log.append(UndoEntry { val ← p.val, had_prev ← false, prev_ty ← p.ty })
-                    }
-
-                    available[p.val] ← p.ty
-                }
-
-                for from block.insts let inst {
-                    validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
-
-                    for from inst.results let r {
-                        let types.Ty ∪ none prev ← available.get(r.val)
-
-                        if prev ≢ null {
-                            undo_log.append(UndoEntry { val ← r.val, had_prev ← true, prev_ty ← prev })
-                        }
-                        else {
-                            undo_log.append(UndoEntry { val ← r.val, had_prev ← false, prev_ty ← r.ty })
-                        }
-
-                        available[r.val] ← r.ty
-                    }
-                }
-
-                validate_term(func, block.id, block.term, available, block_params, mut errors)
-            }
-
-            let list<signed> kids ← get_int_list(dom_tree.children, bid)
-
-            for reverse 0 … kids.length() - 1 let ki {
-                work_bid.append(kids[ki])
-                work_enter.append(true)
-            }
-        }
+        validate_reachable(func, dom_tree, first_block_idx, slots, funcs, imports, datas, block_params, mut errors)
     }
 
-    # Validate unreachable blocks and any duplicate-ID occurrences with an empty available map.
-    for range 0 ‥ func.blocks.length() let bi {
-        let ir.Block block ← func.blocks[bi]
-        let signed ∪ none first_idx ← first_block_idx.get(block.id)
-
-        if ¬ dom_tree.reachable.has(block.id) or first_idx ≡ null or first_idx ≢ bi {
-            mut map<signed, types.Ty> available ← empty
-
-            for from block.params let p {
-                available[p.val] ← p.ty
-            }
-
-            for from block.insts let inst {
-                validate_inst(func, block.id, inst, available, slots, funcs, imports, datas, mut errors)
-
-                for from inst.results let r {
-                    available[r.val] ← r.ty
-                }
-            }
-
-            validate_term(func, block.id, block.term, available, block_params, mut errors)
-        }
-    }
+    validate_remaining(func, dom_tree, first_block_idx, slots, funcs, imports, datas, block_params, mut errors)
 }
 
-@ public
-fn validate(program.Program prog) → list<ValidationError> {
-    mut list<ValidationError> errors ← []
-    mut map<signed, program.Function> funcs ← empty
-
+fn index_functions(program.Program prog, mut map<signed, program.Function> funcs, mut list<ValidationError> errors) → void {
     for from prog.functions let f {
         if funcs.has(f.id) {
             errors.append(variant DuplicateFunction { id ← f.id })
@@ -1136,8 +1158,9 @@ fn validate(program.Program prog) → list<ValidationError> {
 
         funcs[f.id] ← f
     }
+}
 
-    mut map<signed, program.Import> imports ← empty
+fn index_imports(program.Program prog, mut map<signed, program.Import> imports, mut list<ValidationError> errors) → void {
     mut map<string, types.Sig> import_sigs ← empty
 
     for from prog.imports let imp {
@@ -1162,9 +1185,9 @@ fn validate(program.Program prog) → list<ValidationError> {
             errors.append(variant TooManyReturns { func ← imp.name, cc ← imp.sig.cc, count ← imp.sig.rets.length(), limit ← 1 })
         }
     }
+}
 
-    mut map<signed, bool> datas ← empty
-
+fn index_data(program.Program prog, mut map<signed, bool> datas, mut list<ValidationError> errors) → void {
     for from prog.data let d {
         if datas.has(d.id) {
             errors.append(variant DuplicateData { id ← d.id })
@@ -1178,12 +1201,26 @@ fn validate(program.Program prog) → list<ValidationError> {
 
         datas[d.id] ← true
     }
+}
 
+fn validate_entries(program.Program prog, map<signed, program.Function> funcs, mut list<ValidationError> errors) → void {
     for from prog.entries let e {
         if ¬ funcs.has(e.func) {
             errors.append(variant UnknownEntryFunction { entry ← e.name, func ← e.func })
         }
     }
+}
+
+@ public
+fn validate(program.Program prog) → list<ValidationError> {
+    mut list<ValidationError> errors ← []
+    mut map<signed, program.Function> funcs ← empty
+    index_functions(prog, mut funcs, mut errors)
+    mut map<signed, program.Import> imports ← empty
+    index_imports(prog, mut imports, mut errors)
+    mut map<signed, bool> datas ← empty
+    index_data(prog, mut datas, mut errors)
+    validate_entries(prog, funcs, mut errors)
 
     for from prog.functions let f {
         validate_function(f, funcs, imports, datas, mut errors)
