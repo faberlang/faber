@@ -165,6 +165,7 @@ pub(super) struct StructFieldInfo<'a> {
     pub(super) name: Symbol,
     pub(super) ty: TypeId,
     pub(super) sponte: bool,
+    pub(super) default_uncarried: bool,
     /// Mutable object state retained across shallow carrier clones.
     pub(super) shared: bool,
     pub(super) type_params: Vec<Symbol>,
@@ -3661,6 +3662,9 @@ impl<'a> RustCodegen<'a> {
                             name: field.name,
                             ty: field.ty,
                             sponte: field.optional,
+                            default_uncarried: !field.required
+                                && !field.optional
+                                && field.init.is_none(),
                             shared: false,
                             type_params: field.type_params,
                             init: field.init.map(Cow::Owned),
@@ -4500,6 +4504,7 @@ impl<'a> RustCodegen<'a> {
                             name: field.name,
                             ty: field.ty,
                             sponte: field.sponte,
+                            default_uncarried: false,
                             shared: windowed_structs.contains(&item.def_id)
                                 && field.modifier == Some(radix_syntax::FieldModifier::Mut),
                             type_params: strukt
@@ -4523,6 +4528,7 @@ impl<'a> RustCodegen<'a> {
                             name: field.name,
                             ty: field.ty,
                             sponte: false,
+                            default_uncarried: false,
                             shared: false,
                             type_params: enum_item
                                 .type_params
@@ -4913,7 +4919,7 @@ impl<'a> RustCodegen<'a> {
 
     pub(super) fn sorted_struct_omittable_fields(&self, def_id: DefId) -> Vec<StructFieldInfo<'a>> {
         let mut fields = self.struct_instance_fields(def_id);
-        fields.retain(|field| field.sponte || field.init.is_some());
+        fields.retain(|field| field.sponte || field.init.is_some() || field.default_uncarried);
         fields.sort_by(|a, b| self.resolve_symbol(a.name).cmp(self.resolve_symbol(b.name)));
         fields
     }

@@ -464,6 +464,12 @@ pub(super) fn write_omitted_struct_fields(
         if provided.contains(&field.name) {
             continue;
         }
+        if field.default_uncarried {
+            return Err(CodegenError::not_yet(
+                "an imported record field default is unavailable; provide the field explicitly",
+                vec![],
+            ));
+        }
         emitter
             .writer
             .write(&emitter.codegen.rust_field_ident(field.name));

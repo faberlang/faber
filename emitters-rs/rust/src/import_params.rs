@@ -128,6 +128,7 @@ pub struct ImportedStructFieldInfo {
     pub name: radix_lexer::Symbol,
     pub ty: TypeId,
     pub optional: bool,
+    pub required: bool,
     /// Generic parameter names in declaration order, including size parameters.
     pub type_params: Vec<radix_lexer::Symbol>,
     /// Producer-side compile-time initializer, when the field has one.

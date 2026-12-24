@@ -488,6 +488,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                             name: field.name,
                             ty: field.ty,
                             optional: field.optional,
+                            required: field.required,
                             type_params: type_params.clone(),
                             init: field.init.clone(),
                         })
@@ -542,6 +543,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                             name: field.name,
                             ty: field.ty,
                             optional: false,
+                            required: true,
                             type_params: Vec::new(),
                             init: None,
                         })
@@ -558,6 +560,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                                     name: field.name,
                                     ty: field.ty,
                                     optional: field.optional,
+                                    required: field.required,
                                     type_params: Vec::new(),
                                     init: None,
                                 })
