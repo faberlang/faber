@@ -437,7 +437,7 @@ fn check_table_bounds(signed func_id, WasmFuncTable table, ir.Origin fallback, m
 }
 
 fn check_single_table_entry(signed func_id, WasmFuncTable table, WasmTableEntry entry, map<signed, WasmFuncType> type_map, ir.Module m, profile.TargetProfile p, list<WasmCallSite> sites, mut set<signed> seen_slots, mut list<WasmCallError> errors) → void {
-    if entry.slot_index ∉ 0 … table.min_size - 1 {
+    if entry.slot_index ≺ 0 or entry.slot_index ≽ table.min_size {
         emit(mut errors, WasmCallErrorKind.TableIdentityMismatch, func_id, table.table_id, entry.origin, "table `§{name}` slot §{slot} out of bounds for min_size §{min}"(name: table.name, slot: entry.slot_index, min: table.min_size))
     }
     elif seen_slots.has(entry.slot_index) {
