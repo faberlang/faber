@@ -1,0 +1,779 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/frame} builds and independently verifies concrete native stack
+frame layouts (\texttt{FramePlan}) for register-machine virtual ISA functions
+(\texttt{aarch64} and \texttt{x86\_64}). It consumes a current
+\texttt{norma:isa/reg\_plan} register allocation, an optional
+\texttt{norma:isa/storage} plan, outgoing stack argument bytes, and a target
+profile, returning a revision-bound \texttt{VerifiedFramePlan} proof wrapper on
+success.
+
+\subsection*{Frame Layout and ABI Rules}
+\begin{itemize}
+  \item \textbf{Stack profiles forbidden:} \texttt{ExecModel.Stack} targets
+        (such as \texttt{wasm32}) are immediately rejected with
+        \texttt{FrameErrorKind.StackProfileForbidden}.
+  \item \textbf{Regions:} frames occupy half-open byte range
+        \texttt{[0, total\_frame\_bytes)} ordered as:
+        \texttt{OutgoingArgs} (at offset 0 when \texttt{outgoing\_args\_bytes > 0}),
+        \texttt{LocalStorage} (sorted deterministically by
+        \texttt{storage\_slot\_id}), \texttt{Spill} (sorted deterministically by
+        live interval, slot index, and SSA value), \texttt{CalleeSaved}
+        (16-byte register pairs on AArch64; 8-byte pushes on x86\_64), and
+        \texttt{FrameRecord} (16-byte \texttt{fp}/\texttt{lr} pair on AArch64;
+        8-byte \texttt{rbp} on x86\_64). \texttt{total\_frame\_bytes} is rounded
+        up to \texttt{p.stack\_align} (16 bytes on all supported native ABIs),
+        supporting large frames such as 8\,KiB, 128\,KiB, and 1\,MiB.
+  \item \textbf{Lifetimes and legal reuse:} all intervals are half-open
+        \texttt{[live\_start, live\_end)}, converting closed
+        \texttt{reg\_plan.LiveRange} spans \texttt{[s, e]} to \texttt{[s, e + 1)}.
+        Address-taken \texttt{LocalStorage} slots are pinned to the full
+        function lifetime \texttt{[0, program\_points)} (clamped to at least 1)
+        and may never overlap any other slot. Non-address-taken \texttt{Spill}
+        slots may legally share bytes when their live intervals are strictly
+        disjoint and the existing slot satisfies size and alignment requirements.
+  \item \textbf{Red-zone bounds:} \texttt{build\_frame\_plan} allocates stack
+        space explicitly (\texttt{red\_zone\_used\_bytes = 0}).
+        \texttt{verify\_frame\_plan} enforces
+        \texttt{0 <= red\_zone\_used\_bytes <= p.red\_zone\_bytes} and requires
+        \texttt{red\_zone\_used\_bytes = 0} whenever
+        \texttt{outgoing\_args\_bytes > 0}.
+\end{itemize}
+
+\subsection*{Independent Verification and Proofs}
+\texttt{verify\_frame\_plan} independently validates target profile axes,
+function/profile/register-plan revisions, optional \texttt{storage.StoragePlan}
+validity, power-of-two alignments (via \texttt{profile.is\_power\_of\_two}),
+slot ID uniqueness, overflow-safe in-frame bounds, alignment of every slot and
+\texttt{total\_frame\_bytes}, non-overlap of structural regions and live
+intervals, address-taken pinning, spill width/alignment coverage, storage slot
+coverage, and red-zone limits. Every diagnostic retains
+\texttt{ir.format\_origin}. \texttt{verify\_frame\_plan\_proof} fails closed on
+any error and returns \texttt{VerifiedFramePlan}, checked later via
+\texttt{is\_verified\_frame\_plan\_current}.
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Integer scalar spills only:} spill sizing and alignment follow
+        \texttt{reg\_plan.SpillRequest} for scalar GPRs; floating-point, SIMD,
+        and 128-bit spill buckets live outside this slice.
+  \item \textbf{Conservative local storage lifetimes:} all
+        \texttt{LocalStorage} slots are currently assigned the full function
+        lifetime; non-address-taken local slot coloring is left to future work.
+  \item \textbf{No prologue/epilogue encoding:} this module verifies logical
+        frame offsets and byte totals; instruction emission remains in target
+        code generators.
+\end{itemize}
+
++++ faber
+# Native frame layout builder and independent verifier for virtual ISA functions.
+#
+# Public import: import from "norma:isa/frame"
+# Depends on: norma:isa/{ir,profile,reg_plan,storage}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+
+@ public
+enum FrameSlotKind {
+    FrameRecord,
+    CalleeSaved,
+    LocalStorage,
+    Spill,
+    OutgoingArgs
+}
+
+@ public
+class FrameSlot {
+    let signed id
+    let FrameSlotKind kind
+    let signed offset_bytes
+    let signed size_bytes
+    let signed align_bytes
+    let signed live_start
+    let signed live_end
+    let bool address_taken
+    let signed ssa_val
+    let signed storage_slot_id
+    let ir.Origin origin
+}
+
+@ public
+class FramePlan {
+    let signed func_id
+    let signed func_revision
+    let string target_id
+    let signed profile_revision
+    let signed stack_align
+    let signed saved_regs_bytes
+    let signed locals_bytes
+    let signed spills_bytes
+    let signed outgoing_args_bytes
+    let signed total_frame_bytes
+    let signed red_zone_used_bytes
+    let bool uses_frame_pointer
+    let list<FrameSlot> slots
+}
+
+@ public
+enum FrameErrorKind {
+    StackProfileForbidden,
+    InvalidProfile,
+    StaleRevision,
+    InvalidAlignment,
+    UnalignedFrame,
+    UnalignedSlot,
+    OutOfFrameSlot,
+    OverlappingLiveSlots,
+    AddressTakenOverlap,
+    InvalidSpillWidth,
+    MissingSpillSlot,
+    MissingStorageSlot,
+    RedZoneViolation,
+    DuplicateSlotId,
+    StoragePlanError
+}
+
+@ public
+class FrameError {
+    let FrameErrorKind kind
+    let signed func_id
+    let signed slot_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class VerifiedFramePlan {
+    let FramePlan plan
+    let signed verified_func_revision
+    let string verified_target_id
+    let signed verified_profile_revision
+}
+
+class SpillInterval {
+    let signed live_start
+    let signed live_end
+}
+
+class SpillBucket {
+    let signed offset_bytes
+    let signed size_bytes
+    let signed align_bytes
+    mut list<SpillInterval> uses
+}
+
+class PlacedSpill {
+    let reg_plan.SpillRequest req
+    let signed live_start
+    let signed live_end
+}
+
+class FrameCursor {
+    mut signed offset
+    mut signed next_id
+    mut list<FrameSlot> slots
+}
+
+@ public
+fn frame_slot_kind_name(FrameSlotKind kind) → string {
+    match kind {
+        case FrameSlotKind.FrameRecord then return "frame-record"
+        case FrameSlotKind.CalleeSaved then return "callee-saved"
+        case FrameSlotKind.LocalStorage then return "local-storage"
+        case FrameSlotKind.Spill then return "spill"
+        case FrameSlotKind.OutgoingArgs then return "outgoing-args"
+    }
+}
+
+@ public
+fn frame_error_kind_name(FrameErrorKind kind) → string {
+    match kind {
+        case FrameErrorKind.StackProfileForbidden then return "stack-profile-forbidden"
+        case FrameErrorKind.InvalidProfile then return "invalid-profile"
+        case FrameErrorKind.StaleRevision then return "stale-revision"
+        case FrameErrorKind.InvalidAlignment then return "invalid-alignment"
+        case FrameErrorKind.UnalignedFrame then return "unaligned-frame"
+        case FrameErrorKind.UnalignedSlot then return "unaligned-slot"
+        case FrameErrorKind.OutOfFrameSlot then return "out-of-frame-slot"
+        case FrameErrorKind.OverlappingLiveSlots then return "overlapping-live-slots"
+        case FrameErrorKind.AddressTakenOverlap then return "address-taken-overlap"
+        case FrameErrorKind.InvalidSpillWidth then return "invalid-spill-width"
+        case FrameErrorKind.MissingSpillSlot then return "missing-spill-slot"
+        case FrameErrorKind.MissingStorageSlot then return "missing-storage-slot"
+        case FrameErrorKind.RedZoneViolation then return "red-zone-violation"
+        case FrameErrorKind.DuplicateSlotId then return "duplicate-slot-id"
+        case FrameErrorKind.StoragePlanError then return "storage-plan-error"
+    }
+}
+
+@ public
+fn format_frame_error(FrameError err) → string {
+    return "frame error [§{kind}] fn§{func} slot§{slot} origin(§{orig}): §{msg}"(kind: frame_error_kind_name(err.kind), func: err.func_id, slot: err.slot_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn emit(mut list<FrameError> errors, FrameErrorKind kind, signed func_id, signed slot_id, ir.Origin orig, string message) → void {
+    errors.append(FrameError { kind ← kind, func_id ← func_id, slot_id ← slot_id, origin ← orig, message ← message })
+}
+
+fn align_up(signed value, signed align) → signed {
+    if align ≼ 1 then return value
+
+    let signed rem ← value % align
+
+    if rem ≡ 0 then return value
+
+    return value + (align - rem)
+}
+
+fn func_lifetime_end(reg_plan.RegPlan rp) → signed {
+    return rp.program_points ⊔ 1
+}
+
+fn entry_origin(ir.Func func) → ir.Origin {
+    return ir.origin(func.id, func.entry_block, -1, 0)
+}
+
+fn is_fixed_region_kind(FrameSlotKind kind) → bool {
+    return kind ∈ [FrameSlotKind.FrameRecord, FrameSlotKind.CalleeSaved, FrameSlotKind.OutgoingArgs]
+}
+
+fn is_aarch64(profile.TargetProfile p) → bool {
+    return p.arch ≡ profile.Arch.AArch64
+}
+
+fn frame_record_bytes(profile.TargetProfile p) → signed {
+    if is_aarch64(p) then return 16
+
+    return 8
+}
+
+fn frame_record_align(profile.TargetProfile p) → signed {
+    if is_aarch64(p) then return 16
+
+    return 8
+}
+
+fn callee_saved_bytes(profile.TargetProfile p, signed count) → signed {
+    if count ≼ 0 then return 0
+
+    if is_aarch64(p) then return (count + 1) / 2 * 16
+
+    return count * 8
+}
+
+fn callee_saved_align(profile.TargetProfile p) → signed {
+    if is_aarch64(p) then return 16
+
+    return 8
+}
+
+fn byte_ranges_overlap(FrameSlot a, FrameSlot b) → bool {
+    if a.size_bytes ≼ 0 or b.size_bytes ≼ 0 {
+        return false
+    }
+
+    if a.offset_bytes ≼ b.offset_bytes then return b.offset_bytes - a.offset_bytes ≺ a.size_bytes
+
+    return a.offset_bytes - b.offset_bytes ≺ b.size_bytes
+}
+
+fn intervals_overlap(signed a_start, signed a_end, signed b_start, signed b_end) → bool {
+    return a_start ≺ b_end and b_start ≺ a_end
+}
+
+fn slot_fits_frame(FrameSlot slot, signed total_frame_bytes) → bool {
+    if slot.offset_bytes ≺ 0 or slot.size_bytes ≼ 0 or total_frame_bytes ≺ 0 {
+        return false
+    }
+
+    if slot.offset_bytes ≻ total_frame_bytes then return false
+
+    return slot.size_bytes ≼ total_frame_bytes - slot.offset_bytes
+}
+
+fn build_range_map(reg_plan.RegPlan rp) → map<signed, reg_plan.LiveRange> {
+    mut map<signed, reg_plan.LiveRange> out ← empty
+
+    for from rp.live_ranges let lr {
+        out[lr.val] ← lr
+    }
+
+    return out
+}
+
+fn spill_interval_for(reg_plan.SpillRequest req, map<signed, reg_plan.LiveRange> range_by_val, signed lifetime_end) → SpillInterval {
+    let reg_plan.LiveRange ∪ none lr ← range_by_val.get(req.val)
+
+    if lr ⊨ none then return SpillInterval { live_start ← 0, live_end ← lifetime_end }
+
+    let signed start ← lr.start_pos ⊔ 0
+    let signed end_excl ← lr.end_pos + 1 ⊔ (start + 1)
+    return SpillInterval { live_start ← start, live_end ← end_excl }
+}
+
+fn bucket_can_reuse(SpillBucket bucket, PlacedSpill item) → bool {
+    let reg_plan.SpillRequest req ← item.req
+
+    if bucket.size_bytes ≺ req.byte_size or bucket.align_bytes ≺ req.align_bytes {
+        return false
+    }
+
+    if req.align_bytes ≻ 0 and bucket.offset_bytes % req.align_bytes ≢ 0 {
+        return false
+    }
+
+    for from bucket.uses let used {
+        if intervals_overlap(used.live_start, used.live_end, item.live_start, item.live_end) then return false
+    }
+
+    return true
+}
+
+fn pick_reusable_bucket(list<SpillBucket> buckets, PlacedSpill item) → signed ∪ none {
+    mut signed ∪ none best_idx ← null
+    mut signed best_size ← 0
+
+    for from buckets at [i] let bucket {
+        if bucket_can_reuse(bucket, item) {
+            if best_idx ⊨ none or bucket.size_bytes ≺ best_size {
+                best_idx ← i
+                best_size ← bucket.size_bytes
+            }
+        }
+    }
+
+    return best_idx
+}
+
+fn check_profile_and_reg_plan(ir.Func func, reg_plan.RegPlan rp, profile.TargetProfile p, signed profile_revision, mut list<FrameError> errors) → bool {
+    let ir.Origin orig ← entry_origin(func)
+
+    if profile.is_stack(p) or p.arch ≡ profile.Arch.Wasm32 {
+        emit(mut errors, FrameErrorKind.StackProfileForbidden, func.id, -1, orig, "stack profile `§` is forbidden in native frame planning"(p.id))
+        return false
+    }
+
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    for from perrs let pe {
+        emit(mut errors, FrameErrorKind.InvalidProfile, func.id, -1, orig, profile.format_profile_error(pe))
+    }
+
+    if ¬ profile.is_register(p) {
+        emit(mut errors, FrameErrorKind.InvalidProfile, func.id, -1, orig, "target `§` does not use a register execution model"(p.id))
+    }
+
+    if ¬ reg_plan.is_reg_plan_current(rp, func, p, profile_revision) {
+        emit(mut errors, FrameErrorKind.StaleRevision, func.id, -1, orig, "register plan for fn§{rf} rev §{rr} target `§{rt}` rev §{rp} does not match fn§{f} rev §{r} target `§{t}` rev §{pr}"(rf: rp.func_id, rr: rp.graph_revision, rt: rp.target_id, rp: rp.profile_revision, f: func.id, r: func.revision, t: p.id, pr: profile_revision))
+    }
+
+    return perrs.is_empty() and profile.is_register(p)
+}
+
+fn check_optional_storage(ir.Func func, storage.StoragePlan ∪ none sp, profile.TargetProfile p, mut list<FrameError> errors) → void {
+    if sp ⊨ none then return
+
+    for from storage.verify_storage_plan(sp, func, p) let se {
+        emit(mut errors, FrameErrorKind.StoragePlanError, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
+    }
+}
+
+fn check_builder_spills(ir.Func func, reg_plan.RegPlan rp, mut list<FrameError> errors) → void {
+    for from rp.spill_requests let req {
+        if req.byte_size ≼ 0 {
+            emit(mut errors, FrameErrorKind.InvalidSpillWidth, func.id, req.slot_index, req.origin, "spill request for v§{val} must have positive byte size, got §{sz}"(val: req.val, sz: req.byte_size))
+        }
+
+        if ¬ profile.is_power_of_two(req.align_bytes) {
+            emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, req.slot_index, req.origin, "spill request for v§{val} must have power-of-two alignment, got §{al}"(val: req.val, al: req.align_bytes))
+        }
+    }
+}
+
+fn append_slot(mut FrameCursor cur, FrameSlotKind kind, signed size_bytes, signed align_bytes, signed live_start, signed live_end, bool address_taken, signed ssa_val, signed storage_slot_id, ir.Origin orig) → void {
+    let signed off ← align_up(cur.offset, align_bytes)
+    cur.slots.append(FrameSlot { id ← cur.next_id, kind ← kind, offset_bytes ← off, size_bytes ← size_bytes, align_bytes ← align_bytes, live_start ← live_start, live_end ← live_end, address_taken ← address_taken, ssa_val ← ssa_val, storage_slot_id ← storage_slot_id, origin ← orig })
+    cur.offset ← off + size_bytes
+    cur.next_id ↑
+}
+
+fn place_outgoing_args(mut FrameCursor cur, signed outgoing_args_bytes, signed stack_align, signed lifetime_end, ir.Origin orig) → signed {
+    if outgoing_args_bytes ≼ 0 then return 0
+
+    append_slot(mut cur, FrameSlotKind.OutgoingArgs, outgoing_args_bytes, stack_align, 0, lifetime_end, false, -1, -1, orig)
+    return outgoing_args_bytes
+}
+
+fn place_local_storage(mut FrameCursor cur, storage.StoragePlan ∪ none sp, signed lifetime_end) → signed {
+    if sp ⊨ none or sp.slots.is_empty() {
+        return 0
+    }
+
+    let list<storage.StackSlotDecl> sorted_slots ← sort via asc from sp.slots let s {
+        return tuple<signed, signed> [s.id, s.size_bytes]
+    }
+
+    let signed start_off ← align_up(cur.offset, sorted_slots[0].align_bytes)
+
+    for from sorted_slots let s {
+        append_slot(mut cur, FrameSlotKind.LocalStorage, s.size_bytes, s.align_bytes, 0, lifetime_end, s.address_taken, -1, s.id, s.origin)
+    }
+
+    return cur.offset - start_off
+}
+
+fn place_spills(mut FrameCursor cur, reg_plan.RegPlan rp, signed lifetime_end) → signed {
+    if rp.spill_requests.is_empty() then return 0
+
+    let map<signed, reg_plan.LiveRange> range_by_val ← build_range_map(rp)
+    mut list<PlacedSpill> items ← empty
+
+    for from rp.spill_requests let req {
+        let SpillInterval iv ← spill_interval_for(req, range_by_val, lifetime_end)
+        items.append(PlacedSpill { req ← req, live_start ← iv.live_start, live_end ← iv.live_end })
+    }
+
+    let list<PlacedSpill> sorted_items ← sort via asc from items let it {
+        return tuple<signed, signed, signed, signed> [it.live_start, it.live_end, it.req.slot_index, it.req.val]
+    }
+
+    let signed start_off ← align_up(cur.offset, sorted_items[0].req.align_bytes)
+    mut list<SpillBucket> buckets ← empty
+
+    for from sorted_items let it {
+        let signed ∪ none reuse_idx ← pick_reusable_bucket(buckets, it)
+        let reg_plan.SpillRequest req ← it.req
+
+        if reuse_idx ⊭ none {
+            let signed off ← buckets[reuse_idx].offset_bytes
+            buckets[reuse_idx].uses.append(SpillInterval { live_start ← it.live_start, live_end ← it.live_end })
+            cur.slots.append(FrameSlot { id ← cur.next_id, kind ← FrameSlotKind.Spill, offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, live_start ← it.live_start, live_end ← it.live_end, address_taken ← false, ssa_val ← req.val, storage_slot_id ← -1, origin ← req.origin })
+            cur.next_id ↑
+        }
+        else {
+            let signed off ← align_up(cur.offset, req.align_bytes)
+            buckets.append(SpillBucket { offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, uses ← [SpillInterval { live_start ← it.live_start, live_end ← it.live_end }] })
+            cur.slots.append(FrameSlot { id ← cur.next_id, kind ← FrameSlotKind.Spill, offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, live_start ← it.live_start, live_end ← it.live_end, address_taken ← false, ssa_val ← req.val, storage_slot_id ← -1, origin ← req.origin })
+            cur.offset ← off + req.byte_size
+            cur.next_id ↑
+        }
+    }
+
+    return cur.offset - start_off
+}
+
+fn place_saved_regs(mut FrameCursor cur, profile.TargetProfile p, signed callee_count, signed lifetime_end, ir.Origin orig) → signed {
+    let signed cs_bytes ← callee_saved_bytes(p, callee_count)
+    let signed fr_bytes ← frame_record_bytes(p)
+    let signed first_align ← when cs_bytes ≻ 0 then callee_saved_align(p) else frame_record_align(p)
+    let signed start_off ← align_up(cur.offset, first_align)
+
+    if cs_bytes ≻ 0 {
+        append_slot(mut cur, FrameSlotKind.CalleeSaved, cs_bytes, callee_saved_align(p), 0, lifetime_end, false, -1, -1, orig)
+    }
+
+    append_slot(mut cur, FrameSlotKind.FrameRecord, fr_bytes, frame_record_align(p), 0, lifetime_end, false, -1, -1, orig)
+    return cur.offset - start_off
+}
+
+@ public
+fn build_frame_plan(ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, signed outgoing_args_bytes, profile.TargetProfile p, signed profile_revision) → FramePlan ⇥ list<FrameError> {
+    mut list<FrameError> errors ← empty
+    let ir.Origin orig ← entry_origin(func)
+    let bool profile_ok ← check_profile_and_reg_plan(func, rp, p, profile_revision, mut errors)
+
+    if ¬ profile_ok and (profile.is_stack(p) or p.arch ≡ profile.Arch.Wasm32) {
+        throw errors
+    }
+
+    if profile_ok {
+        check_optional_storage(func, sp, p, mut errors)
+    }
+
+    check_builder_spills(func, rp, mut errors)
+
+    if outgoing_args_bytes ≺ 0 {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func.id, -1, orig, "outgoing_args_bytes cannot be negative, got §"(outgoing_args_bytes))
+    }
+
+    require errors.is_empty() throw errors
+
+    let signed lifetime_end ← func_lifetime_end(rp)
+    mut FrameCursor cur ← FrameCursor { offset ← 0, next_id ← 0, slots ← empty }
+    let signed out_bytes ← place_outgoing_args(mut cur, outgoing_args_bytes, p.stack_align, lifetime_end, orig)
+    let signed loc_bytes ← place_local_storage(mut cur, sp, lifetime_end)
+    let signed spill_bytes ← place_spills(mut cur, rp, lifetime_end)
+    let signed saved_bytes ← place_saved_regs(mut cur, p, rp.callee_saved_used.length(), lifetime_end, orig)
+    let signed total_bytes ← align_up(cur.offset, p.stack_align)
+    return FramePlan { func_id ← func.id, func_revision ← func.revision, target_id ← p.id, profile_revision ← profile_revision, stack_align ← p.stack_align, saved_regs_bytes ← saved_bytes, locals_bytes ← loc_bytes, spills_bytes ← spill_bytes, outgoing_args_bytes ← out_bytes, total_frame_bytes ← total_bytes, red_zone_used_bytes ← 0, uses_frame_pointer ← true, slots ← cur.slots }
+}
+
+fn check_plan_header(FramePlan plan, ir.Func func, profile.TargetProfile p, signed profile_revision, mut list<FrameError> errors) → void {
+    let ir.Origin orig ← entry_origin(func)
+
+    if plan.func_id ≢ func.id or plan.func_revision ≢ func.revision or plan.target_id ≢ p.id or plan.profile_revision ≢ profile_revision {
+        emit(mut errors, FrameErrorKind.StaleRevision, func.id, -1, orig, "frame plan for fn§{pf} rev §{pr} target `§{pt}` rev §{pv} does not match fn§{f} rev §{r} target `§{t}` rev §{v}"(pf: plan.func_id, pr: plan.func_revision, pt: plan.target_id, pv: plan.profile_revision, f: func.id, r: func.revision, t: p.id, v: profile_revision))
+    }
+
+    if ¬ profile.is_power_of_two(plan.stack_align) or plan.stack_align ≢ p.stack_align {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, -1, orig, "frame stack_align §{got} does not match valid target alignment §{want}"(got: plan.stack_align, want: p.stack_align))
+    }
+
+    if plan.total_frame_bytes ≺ 0 {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func.id, -1, orig, "total_frame_bytes cannot be negative, got §"(plan.total_frame_bytes))
+    }
+    elif profile.is_power_of_two(p.stack_align) and plan.total_frame_bytes % p.stack_align ≢ 0 {
+        emit(mut errors, FrameErrorKind.UnalignedFrame, func.id, -1, orig, "total_frame_bytes §{got} is not aligned to §{al} bytes"(got: plan.total_frame_bytes, al: p.stack_align))
+    }
+}
+
+fn check_red_zone(FramePlan plan, ir.Func func, profile.TargetProfile p, mut list<FrameError> errors) → void {
+    let ir.Origin orig ← entry_origin(func)
+
+    if plan.outgoing_args_bytes ≺ 0 {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func.id, -1, orig, "outgoing_args_bytes cannot be negative, got §"(plan.outgoing_args_bytes))
+    }
+
+    if plan.red_zone_used_bytes ≺ 0 or plan.red_zone_used_bytes ≻ p.red_zone_bytes {
+        emit(mut errors, FrameErrorKind.RedZoneViolation, func.id, -1, orig, "red_zone_used_bytes §{used} exceeds target red zone limit §{lim}"(used: plan.red_zone_used_bytes, lim: p.red_zone_bytes))
+    }
+    elif plan.outgoing_args_bytes ≻ 0 and plan.red_zone_used_bytes ≻ 0 {
+        emit(mut errors, FrameErrorKind.RedZoneViolation, func.id, -1, orig, "red zone cannot be used (§{used} bytes) when outgoing_args_bytes is §{out}"(used: plan.red_zone_used_bytes, out: plan.outgoing_args_bytes))
+    }
+}
+
+fn check_one_slot_basics(signed func_id, signed total_frame_bytes, signed lifetime_end, FrameSlot slot, mut map<signed, bool> seen_ids, mut list<FrameError> errors) → void {
+    if slot.id ≺ 0 or seen_ids.has(slot.id) {
+        emit(mut errors, FrameErrorKind.DuplicateSlotId, func_id, slot.id, slot.origin, "invalid or duplicate frame slot id §"(slot.id))
+    }
+    else {
+        seen_ids[slot.id] ← true
+    }
+
+    if ¬ profile.is_power_of_two(slot.align_bytes) {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "frame slot §{id} alignment must be a positive power of two, got §{al}"(id: slot.id, al: slot.align_bytes))
+    }
+    elif slot.offset_bytes ≽ 0 and slot.offset_bytes % slot.align_bytes ≢ 0 {
+        emit(mut errors, FrameErrorKind.UnalignedSlot, func_id, slot.id, slot.origin, "frame slot §{id} offset §{off} is not aligned to §{al} bytes"(id: slot.id, off: slot.offset_bytes, al: slot.align_bytes))
+    }
+
+    if ¬ slot_fits_frame(slot, total_frame_bytes) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, slot.id, slot.origin, "frame slot §{id} [§{off}, +§{sz}) falls outside frame [0, §{tot})"(id: slot.id, off: slot.offset_bytes, sz: slot.size_bytes, tot: total_frame_bytes))
+    }
+
+    if slot.live_start ≺ 0 or slot.live_end ≼ slot.live_start {
+        emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, slot.id, slot.origin, "frame slot §{id} has invalid live interval [§{s}, §{e})"(id: slot.id, s: slot.live_start, e: slot.live_end))
+    }
+    elif slot.address_taken and (slot.live_start ≻ 0 or slot.live_end ≺ lifetime_end) {
+        emit(mut errors, FrameErrorKind.AddressTakenOverlap, func_id, slot.id, slot.origin, "address-taken slot §{id} must cover full lifetime [0, §{lim}), got [§{s}, §{e})"(id: slot.id, lim: lifetime_end, s: slot.live_start, e: slot.live_end))
+    }
+}
+
+fn check_slot_pair_overlap(signed func_id, FrameSlot a, FrameSlot b, mut list<FrameError> errors) → void {
+    if ¬ byte_ranges_overlap(a, b) then return
+
+    if a.address_taken or b.address_taken {
+        emit(mut errors, FrameErrorKind.AddressTakenOverlap, func_id, b.id, b.origin, "slot §{b_id} overlaps address-taken slot §{a_id}"(b_id: b.id, a_id: a.id))
+        return
+    }
+
+    if is_fixed_region_kind(a.kind) or is_fixed_region_kind(b.kind) {
+        emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, b.id, b.origin, "slot §{b_id} (§{bk}) overlaps fixed region slot §{a_id} (§{ak})"(b_id: b.id, bk: frame_slot_kind_name(b.kind), a_id: a.id, ak: frame_slot_kind_name(a.kind)))
+        return
+    }
+
+    if intervals_overlap(a.live_start, a.live_end, b.live_start, b.live_end) {
+        emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, b.id, b.origin, "slot §{b_id} live [§{bs}, §{be}) overlaps slot §{a_id} live [§{as}, §{ae})"(b_id: b.id, bs: b.live_start, be: b.live_end, a_id: a.id, as: a.live_start, ae: a.live_end))
+    }
+}
+
+fn check_all_overlaps(signed func_id, list<FrameSlot> slots, mut list<FrameError> errors) → void {
+    for exclusive slots.length() let i {
+        for range i + 1 ‥ slots.length() let j {
+            check_slot_pair_overlap(func_id, slots[i], slots[j], mut errors)
+        }
+    }
+}
+
+fn check_one_spill_coverage(signed func_id, reg_plan.SpillRequest req, map<signed, FrameSlot> by_val, map<signed, reg_plan.LiveRange> range_by_val, signed lifetime_end, mut list<FrameError> errors) → void {
+    if req.byte_size ≼ 0 {
+        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, req.slot_index, req.origin, "spill request for v§{val} must have positive byte size, got §{sz}"(val: req.val, sz: req.byte_size))
+    }
+
+    if ¬ profile.is_power_of_two(req.align_bytes) {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, req.slot_index, req.origin, "spill request for v§{val} must have power-of-two alignment, got §{al}"(val: req.val, al: req.align_bytes))
+    }
+
+    let FrameSlot ∪ none slot ← by_val.get(req.val)
+
+    if slot ⊨ none {
+        emit(mut errors, FrameErrorKind.MissingSpillSlot, func_id, req.slot_index, req.origin, "missing frame spill slot for v§"(req.val))
+        return
+    }
+
+    if slot.size_bytes ≺ req.byte_size {
+        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, slot.id, slot.origin, "spill slot §{id} size §{got} is smaller than required §{want} for v§{val}"(id: slot.id, got: slot.size_bytes, want: req.byte_size, val: req.val))
+    }
+
+    if slot.align_bytes ≺ req.align_bytes {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "spill slot §{id} alignment §{got} is smaller than required §{want} for v§{val}"(id: slot.id, got: slot.align_bytes, want: req.align_bytes, val: req.val))
+    }
+
+    let SpillInterval need ← spill_interval_for(req, range_by_val, lifetime_end)
+
+    if slot.live_start ≻ need.live_start or slot.live_end ≺ need.live_end {
+        emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, slot.id, slot.origin, "spill slot §{id} live [§{gs}, §{ge}) does not cover required [§{ns}, §{ne}) for v§{val}"(id: slot.id, gs: slot.live_start, ge: slot.live_end, ns: need.live_start, ne: need.live_end, val: req.val))
+    }
+}
+
+fn check_spill_coverage(signed func_id, FramePlan plan, reg_plan.RegPlan rp, signed lifetime_end, mut list<FrameError> errors) → void {
+    mut map<signed, FrameSlot> by_val ← empty
+
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.Spill {
+            by_val[slot.ssa_val] ← slot
+        }
+    }
+
+    let map<signed, reg_plan.LiveRange> range_by_val ← build_range_map(rp)
+
+    for from rp.spill_requests let req {
+        check_one_spill_coverage(func_id, req, by_val, range_by_val, lifetime_end, mut errors)
+    }
+}
+
+fn check_one_storage_coverage(signed func_id, storage.StackSlotDecl decl, map<signed, FrameSlot> by_storage_id, signed lifetime_end, mut list<FrameError> errors) → void {
+    let FrameSlot ∪ none slot ← by_storage_id.get(decl.id)
+
+    if slot ⊨ none {
+        emit(mut errors, FrameErrorKind.MissingStorageSlot, func_id, decl.id, decl.origin, "missing frame slot for storage slot §"(decl.id))
+        return
+    }
+
+    if slot.size_bytes ≺ decl.size_bytes {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, slot.id, slot.origin, "local storage frame slot §{id} size §{got} is smaller than declared §{want}"(id: slot.id, got: slot.size_bytes, want: decl.size_bytes))
+    }
+
+    if slot.align_bytes ≺ decl.align_bytes {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "local storage frame slot §{id} alignment §{got} is smaller than declared §{want}"(id: slot.id, got: slot.align_bytes, want: decl.align_bytes))
+    }
+
+    if slot.address_taken ≢ decl.address_taken {
+        emit(mut errors, FrameErrorKind.AddressTakenOverlap, func_id, slot.id, slot.origin, "local storage slot §{id} address_taken flag does not match declaration for storage slot §{sid}"(id: slot.id, sid: decl.id))
+    }
+    elif decl.address_taken and (slot.live_start ≻ 0 or slot.live_end ≺ lifetime_end) {
+        emit(mut errors, FrameErrorKind.AddressTakenOverlap, func_id, slot.id, slot.origin, "address-taken storage slot §{sid} does not cover full lifetime [0, §{lim})"(sid: decl.id, lim: lifetime_end))
+    }
+}
+
+fn check_storage_coverage(signed func_id, FramePlan plan, storage.StoragePlan ∪ none sp, signed lifetime_end, mut list<FrameError> errors) → void {
+    if sp ⊨ none then return
+
+    mut map<signed, FrameSlot> by_storage_id ← empty
+
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.LocalStorage {
+            by_storage_id[slot.storage_slot_id] ← slot
+        }
+    }
+
+    for from sp.slots let decl {
+        check_one_storage_coverage(func_id, decl, by_storage_id, lifetime_end, mut errors)
+    }
+}
+
+fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp, profile.TargetProfile p, ir.Origin orig, mut list<FrameError> errors) → void {
+    mut signed out_cov ← 0
+    mut signed cs_cov ← 0
+
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.OutgoingArgs {
+            out_cov ← out_cov + slot.size_bytes
+        }
+        elif slot.kind ≡ FrameSlotKind.CalleeSaved {
+            cs_cov ← cs_cov + slot.size_bytes
+        }
+    }
+
+    if plan.outgoing_args_bytes ≻ 0 and out_cov ≺ plan.outgoing_args_bytes {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "outgoing args region covers §{got} bytes, expected at least §{want}"(got: out_cov, want: plan.outgoing_args_bytes))
+    }
+
+    let signed need_cs ← callee_saved_bytes(p, rp.callee_saved_used.length())
+
+    if need_cs ≻ 0 and cs_cov ≺ need_cs {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "callee-saved region covers §{got} bytes, expected at least §{want}"(got: cs_cov, want: need_cs))
+    }
+}
+
+@ public
+fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → list<FrameError> {
+    mut list<FrameError> errors ← empty
+    let bool profile_ok ← check_profile_and_reg_plan(func, rp, p, profile_revision, mut errors)
+
+    if ¬ profile_ok and (profile.is_stack(p) or p.arch ≡ profile.Arch.Wasm32) {
+        return errors
+    }
+
+    if profile_ok {
+        check_optional_storage(func, sp, p, mut errors)
+    }
+
+    check_plan_header(plan, func, p, profile_revision, mut errors)
+    check_red_zone(plan, func, p, mut errors)
+    check_structural_regions(func.id, plan, rp, p, entry_origin(func), mut errors)
+    let signed lifetime_end ← func_lifetime_end(rp)
+    mut map<signed, bool> seen_ids ← empty
+
+    for from plan.slots let slot {
+        check_one_slot_basics(func.id, plan.total_frame_bytes, lifetime_end, slot, mut seen_ids, mut errors)
+    }
+
+    check_all_overlaps(func.id, plan.slots, mut errors)
+    check_spill_coverage(func.id, plan, rp, lifetime_end, mut errors)
+    check_storage_coverage(func.id, plan, sp, lifetime_end, mut errors)
+    return errors
+}
+
+@ public
+fn verify_frame_plan_proof(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → VerifiedFramePlan ⇥ list<FrameError> {
+    let list<FrameError> errors ← verify_frame_plan(plan, func, rp, sp, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedFramePlan { plan ← plan, verified_func_revision ← func.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
+}
+
+@ public
+fn is_verified_frame_plan_current(VerifiedFramePlan vf, ir.Func func, profile.TargetProfile p, signed profile_revision) → bool {
+    if vf.plan.func_id ≢ func.id or vf.verified_func_revision ≢ func.revision {
+        return false
+    }
+
+    return vf.verified_target_id ≡ p.id and vf.verified_profile_revision ≡ profile_revision
+}
+
+@ public
+fn slot_for_storage(FramePlan plan, signed storage_slot_id) → FrameSlot ∪ none {
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.LocalStorage and slot.storage_slot_id ≡ storage_slot_id {
+            return slot
+        }
+    }
+
+    return null
+}
+
+@ public
+fn slot_for_spill_val(FramePlan plan, signed ssa_val) → FrameSlot ∪ none {
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.Spill and slot.ssa_val ≡ ssa_val {
+            return slot
+        }
+    }
+
+    return null
+}
