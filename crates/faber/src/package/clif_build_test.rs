@@ -1392,3 +1392,39 @@ fn linker_identity_digest_distinguishes_explicit_linker_overrides() {
     let digest_b = linker_identity_digest(&triple, Some(&linker_b)).expect("digest b");
     assert_ne!(digest_a, digest_b);
 }
+
+#[path = "../../build_support/clif_std_policy.rs"]
+mod clif_std_policy;
+
+#[test]
+fn norma_archive_requires_a_supported_native_build() {
+    use clif_std_policy::table_for_target;
+    let host = "aarch64-apple-darwin";
+    let other = "x86_64-unknown-linux-gnu";
+    let disabled = table_for_target(false, host, host, || panic!("disabled build"));
+    let cross = table_for_target(true, host, other, || panic!("cross build"));
+    let unsupported = table_for_target(true, "other", "other", || panic!("unsupported host"));
+    let empty = table_for_target(true, host, host, || None);
+    assert_eq!(cross, disabled);
+    assert_eq!(unsupported, disabled);
+    assert_eq!(empty, disabled);
+    assert!(empty.contains("= None;"));
+    assert!(empty.contains("{ Vec::new() }"));
+    assert!(empty.contains("{ &[] }"));
+    assert!(!empty.contains("include_bytes!"));
+    assert_eq!(
+        table_for_target(true, host, host, || Some("native".into())),
+        "native"
+    );
+}
+
+#[test]
+fn norma_archive_skips_invalid_exports_without_reserving_symbols() {
+    use clif_std_policy::validate_exports;
+    let registered = std::collections::HashSet::from(["taken".to_owned()]);
+    let binding = |id, name: &str| (id, name.to_owned());
+    assert!(validate_exports::<u32>(&[], &registered).is_err());
+    assert!(validate_exports(&[binding(0, "new"), binding(1, "new")], &registered).is_err());
+    assert!(validate_exports(&[binding(0, "new"), binding(1, "taken")], &registered).is_err());
+    assert!(validate_exports(&[binding(0, "new")], &registered).is_ok());
+}
