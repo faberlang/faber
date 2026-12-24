@@ -1628,7 +1628,14 @@ fn decode_expression_reduction(types.Tables tables, sexp.Tree tree, signed paylo
 
     append_optional_expr(tree, child(tree, payload, 11), mut children)
     expect_bool(tree, child(tree, payload, 12))
-    let signed prelude ← child(tree, payload, 13)
+    decode_expression_reduction_prelude(tables, tree, child(tree, payload, 13), mut children, mut blocks)
+
+    let signed raw_binding ← child(tree, payload, 14)
+
+    if ¬ nil(tree, raw_binding) then validate_binding(tables, raw_binding)
+}
+
+fn decode_expression_reduction_prelude(types.Tables tables, sexp.Tree tree, signed prelude, mut list<signed> children, mut list<signed> blocks) → void ⇥ envelope.HirError {
     shape(tree, prelude, "prelude", -1)
 
     for range 1 ‥ arity(tree, prelude) let i {
@@ -1644,10 +1651,6 @@ fn decode_expression_reduction(types.Tables tables, sexp.Tree tree, signed paylo
             blocks.append(nb)
         }
     }
-
-    let signed raw_binding ← child(tree, payload, 14)
-
-    if ¬ nil(tree, raw_binding) then validate_binding(tables, raw_binding)
 }
 
 fn decode_expression_carried_reduction(types.Tables tables, sexp.Tree tree, signed payload, string kind, mut list<signed> children) → void ⇥ envelope.HirError {
