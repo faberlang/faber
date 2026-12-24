@@ -29,6 +29,8 @@ mod host_execution_project;
 mod requirements;
 mod scatter;
 mod validate;
+#[cfg(test)]
+pub(crate) use validate::PRODUCER_INDEX_OPERATIONS;
 mod wire;
 
 pub use admit::admit_device_section_with_compat;

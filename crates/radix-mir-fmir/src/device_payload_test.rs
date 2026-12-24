@@ -2761,6 +2761,44 @@ fn decode_rejects_second_generation_producer_on_wire() {
 }
 
 #[test]
+fn producer_index_preserves_order_and_scales() {
+    use crate::schema::PRODUCER_INDEX_OPERATIONS;
+
+    let result = wire_admission_error(|program| {
+        let mut a = program.kernels[0].resources[0].clone();
+        a.access = WireResourceAccess::Write;
+        a.generation = 1;
+        let b = program.kernels[0].resources[1].clone();
+        program.kernels[0].resources = vec![a.clone(), b.clone(), b, a];
+    });
+    assert!(
+        matches!(result, Err(FmirImageError::WireProgramInvalid { detail })
+        if detail == "semantic value 1 generation 1 has a second producer (kernels 0/0, slots 0/3); a later write is a new generation")
+    );
+
+    // All writes have the same semantic value but distinct generations. The
+    // old nested scan visited N*N pairs; the index performs N lookups.
+    assert!(wire_admission_error(|_| {}).is_ok());
+    for (n, old_comparisons) in [(32, 1024), (64, 4096)] {
+        PRODUCER_INDEX_OPERATIONS.with(|count| count.set(0));
+        let result = wire_admission_error(|program| {
+            let output = program.kernels[0].resources[1].clone();
+            program.kernels[0].resources.truncate(1);
+            for generation in 1..=n {
+                let mut producer = output.clone();
+                producer.generation = generation;
+                program.kernels[0].resources.push(producer);
+            }
+        });
+        assert!(
+            !matches!(result, Err(FmirImageError::WireProgramInvalid { detail }) if detail.contains("second producer"))
+        );
+        PRODUCER_INDEX_OPERATIONS.with(|count| assert_eq!(count.get(), n as usize));
+        assert_eq!(n * n, old_comparisons);
+    }
+}
+
+#[test]
 fn decode_rejects_zero_generation_on_wire() {
     // F2: write generations start at 1; only a read may consume initial
     // generation 0.

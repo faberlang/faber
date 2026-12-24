@@ -15,7 +15,7 @@
 //! detail names the broken rule; this module performs no I/O and mutates
 //! nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::SHA256_IDENTITY_PREFIX;
 use super::device::FmirSessionSection;
@@ -774,6 +774,11 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PRODUCER_INDEX_OPERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Each (semantic value, generation) pair has at most one producer: two
 /// distinct write/read-write slots may not claim the same pair. A second
 /// producer would make a read's data flow ambiguous, so a later write must
@@ -781,44 +786,43 @@ fn validate_wire_generations(wire: &WireDeviceProgram) -> Result<(), crate::erro
 fn validate_wire_producer_uniqueness(
     wire: &WireDeviceProgram,
 ) -> Result<(), crate::error::FmirImageError> {
-    // Two distinct write/read-write slots may not claim the same
-    // (value, generation).
-    let producers: Vec<(u32, u32, usize, usize)> = wire
-        .kernels
-        .iter()
-        .enumerate()
-        .flat_map(|(kernel_index, kernel)| {
-            kernel
-                .resources
-                .iter()
-                .enumerate()
-                .filter_map(move |(slot_index, resource)| {
-                    if matches!(
-                        resource.access,
-                        WireResourceAccess::Write | WireResourceAccess::ReadWrite
-                    ) {
-                        Some((
-                            resource.buffer.semantic_value,
-                            resource.generation,
-                            kernel_index,
-                            slot_index,
-                        ))
-                    } else {
-                        None
+    // Keep the first occurrence of each pair and the smallest conflicting
+    // first position. The first duplicate encountered need not be the pair
+    // selected by the original lexicographic scan (e.g. A, B, B, A).
+    let mut first = BTreeMap::new();
+    let mut conflict = None;
+    for (kernel, unit) in wire.kernels.iter().enumerate() {
+        for (slot, resource) in unit.resources.iter().enumerate() {
+            if !matches!(
+                resource.access,
+                WireResourceAccess::Write | WireResourceAccess::ReadWrite
+            ) {
+                continue;
+            }
+            #[cfg(test)]
+            PRODUCER_INDEX_OPERATIONS.with(|count| count.set(count.get() + 1));
+            let key = (resource.buffer.semantic_value, resource.generation);
+            let position = (kernel, slot);
+            match first.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(position);
+                }
+                std::collections::btree_map::Entry::Occupied(entry) => {
+                    let initial = *entry.get();
+                    if conflict
+                        .as_ref()
+                        .is_none_or(|(prior, _, _)| initial < *prior)
+                    {
+                        conflict = Some((initial, position, key));
                     }
-                })
-        })
-        .collect();
-    for (index, (value, generation, kernel, slot)) in producers.iter().enumerate() {
-        for (other_index, (other_value, other_generation, other_kernel, other_slot)) in
-            producers.iter().enumerate()
-        {
-            if index < other_index && value == other_value && generation == other_generation {
-                return Err(wire_invalid(format!(
-                    "semantic value {value} generation {generation} has a second producer (kernels {kernel}/{other_kernel}, slots {slot}/{other_slot}); a later write is a new generation"
-                )));
+                }
             }
         }
+    }
+    if let Some(((kernel, slot), (other_kernel, other_slot), (value, generation))) = conflict {
+        return Err(wire_invalid(format!(
+            "semantic value {value} generation {generation} has a second producer (kernels {kernel}/{other_kernel}, slots {slot}/{other_slot}); a later write is a new generation"
+        )));
     }
     Ok(())
 }
