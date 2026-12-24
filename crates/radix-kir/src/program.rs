@@ -391,7 +391,7 @@ fn unit_alignment() -> u64 {
 }
 
 /// The memory an owned write lands in.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum WriteTarget {
     /// A buffer parameter of the stage's kernel.
     Buffer(String),
