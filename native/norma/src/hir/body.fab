@@ -220,15 +220,14 @@ fn unsigned(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
         }
     }
 
-    # wire.integer already guarantees digits-only text; the conversion faults
-    # exactly when the value exceeds u32, which the old accumulate guard caught.
-    do {
-        let u32 parsed ↤ raw
-        return parsed
-    }
-    catch err {
-        throw variant Malformed { reason = "integer out of range", node = node }
-    }
+    # wire.integer already guarantees digits-only text, so the sentinel is
+    # exact: the conversion faults beyond i64, and the explicit u32 bound
+    # is what the old accumulate guard checked digit by digit.
+    let signed value ↤ raw ⊥ -1
+
+    if value ≺ 0 or value ≻ 4294967295 then throw variant Malformed { reason = "integer out of range", node = node }
+
+    return value
 }
 
 fn unsigned_u64(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
