@@ -1,0 +1,1087 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/replay} is a strictly test-only replay reader for the
+internal \texttt{isa-dump v1} text format produced by \texttt{norma:isa/dump}.
+It decodes target profiles, scalar virtual ISA functions, modules, and
+legalized function snapshots back into in-memory \texttt{norma:isa/*} records
+and runs independent validation (\texttt{profile.validate\_profile},
+\texttt{validate.verify\_func}, and \texttt{validate.verify\_module}) before
+returning any decoded value.
+
+\subsection*{Test-Only Scope Boundary}
+\begin{itemize}
+  \item This module is \textbf{not} part of normal compiler transport, wire
+        formats, or production compilation pipelines. It exists solely for
+        standalone fixture replay, round-trip verification, and negative
+        mutation tests independent of LIR lowering.
+  \item It is off the critical path for compiler lowering, target encoding, and
+        backend emission; downstream passes consume live \texttt{norma:isa/*}
+        graphs and verified proof wrappers rather than replaying dump text.
+\end{itemize}
+
+\subsection*{Decoding and Validation Pipeline}
+\begin{itemize}
+  \item \textbf{Version gating:} \texttt{replay\_module} and
+        \texttt{replay\_legalized\_func} require an exact leading
+        \texttt{isa-dump v1} line matching \texttt{dump.DUMP\_VERSION}; missing
+        headers, other versions, and extra header tokens fail with
+        \texttt{ReplayErrorKind.UnsupportedVersion} or
+        \texttt{ReplayErrorKind.TrailingInput}.
+  \item \textbf{String unescaping reuse:} quoted names, profile IDs, rules,
+        symbols, error kinds, and messages are sliced as raw UTF-8 byte windows
+        and decoded with \texttt{norma:json.parse}, matching
+        \texttt{norma:isa/dump}'s \texttt{norma:json.stringify} escaping with
+        zero custom string unescaping.
+  \item \textbf{Strict line grammar:} indentation, delimiters, single-space
+        separators, strict signed decimal integers, exact collection counts
+        (\texttt{funcs}, \texttt{exports}, \texttt{decisions},
+        \texttt{requirements}, \texttt{refusals}), and end-of-line/end-of-input
+        bounds are enforced strictly; trailing tokens, garbage lines, and
+        unknown tags fail closed with structured \texttt{ReplayError} values.
+  \item \textbf{Independent verification:} \texttt{replay\_profile} calls
+        \texttt{profile.validate\_profile}; \texttt{replay\_func} calls
+        \texttt{validate.verify\_func}; \texttt{replay\_module} calls
+        \texttt{validate.verify\_module}; and \texttt{replay\_legalized\_func}
+        checks both \texttt{profile.validate\_profile} and
+        \texttt{validate.verify\_func} plus \texttt{target\_id} agreement with
+        the embedded profile.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar slice only:} mirrors \texttt{norma:isa/dump} and
+        supports \texttt{profile}, \texttt{ir.Func}, \texttt{ir.Module}, and
+        \texttt{legalize.LegalizedFunc} only. Storage, call, copy, register,
+        and stack plans are not part of \texttt{isa-dump v1}.
+  \item \textbf{No \texttt{Term.Switch} variant:} \texttt{norma:isa/ir} models
+        \texttt{Jump}, \texttt{Branch}, \texttt{Return}, and \texttt{Trap};
+        multi-way switches appear as chained \texttt{Branch} trees in dumped
+        fixtures.
+  \item \textbf{Exact line endings:} expects Unix LF (\texttt{\textbackslash n})
+        separators with no trailing newline, matching
+        \texttt{lines.join("\textbackslash n")} in \texttt{norma:isa/dump}.
+  \item \textbf{No constant payload range check:} inherits
+        \texttt{norma:isa/validate}'s behavior of verifying that
+        \texttt{ScalarConst} width matches \texttt{Inst.ty} without checking
+        whether the signed integer payload fits that bit width.
+\end{itemize}
+
++++ faber
+# Test-only replay reader for isa-dump v1 text snapshots.
+# Strictly off compiler transport and production pipelines.
+#
+# Public import: import from "norma:isa/replay"
+# Depends on: norma:json, norma:isa/{dump,ir,legalize,profile,validate}, norma:lir/types
+import from "norma:json"
+import from "norma:isa/dump"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+@ public
+enum ReplayErrorKind {
+    UnsupportedVersion,
+    InvalidSyntax,
+    UnknownTag,
+    InvalidWidth,
+    InvalidReference,
+    ConstraintViolation,
+    TrailingInput
+}
+
+@ public
+class ReplayError {
+    let ReplayErrorKind kind
+    let signed line
+    let string message
+}
+
+@ public
+class ReplayedLegalized {
+    let profile.TargetProfile profile
+    let legalize.LegalizedFunc legalized
+}
+
+class LineCursor {
+    let signed line_no
+    let list<b8> bytes
+    mut signed pos = 0
+}
+
+class DocCursor {
+    let list<string> lines
+    mut signed idx = 0
+}
+
+class ParsedParam {
+    let signed val
+    let ir.ScalarTy ty
+    let ir.Origin origin
+}
+
+class LegalizeHeader {
+    let string target_id
+    let signed source_revision
+}
+
+class ModuleHeader {
+    let string name
+    let signed revision
+    let signed func_count
+    let signed export_count
+}
+
+@ public
+fn replay_error_kind_name(ReplayErrorKind kind) → string {
+    match kind {
+        case ReplayErrorKind.UnsupportedVersion then return "unsupported-version"
+        case ReplayErrorKind.InvalidSyntax then return "invalid-syntax"
+        case ReplayErrorKind.UnknownTag then return "unknown-tag"
+        case ReplayErrorKind.InvalidWidth then return "invalid-width"
+        case ReplayErrorKind.InvalidReference then return "invalid-reference"
+        case ReplayErrorKind.ConstraintViolation then return "constraint-violation"
+        case ReplayErrorKind.TrailingInput then return "trailing-input"
+    }
+}
+
+@ public
+fn format_replay_error(ReplayError err) → string {
+    return "replay error [§{kind}] line §{line}: §{msg}"(kind: replay_error_kind_name(err.kind), line: err.line, msg: err.message)
+}
+
+fn rerr(ReplayErrorKind kind, signed line, string message) → ReplayError {
+    return ReplayError { kind ← kind, line ← line, message ← message }
+}
+
+fn byte_val(list<b8> data, signed idx) → signed {
+    return (data[idx] ↦ u8) ↦ signed
+}
+
+fn make_line(string text, signed line_no) → LineCursor {
+    let list<b8> raw ↤ text
+    return LineCursor { line_no ← line_no, bytes ← raw, pos ← 0 }
+}
+
+fn doc_done(DocCursor doc) → bool {
+    return doc.idx ≽ doc.lines.length()
+}
+
+fn doc_peek(DocCursor doc) → string ∪ none {
+    if doc_done(doc) then return null
+
+    return doc.lines[doc.idx]
+}
+
+fn doc_next(mut DocCursor doc, string expected) → LineCursor ⇥ ReplayError {
+    if doc_done(doc) then throw rerr(ReplayErrorKind.InvalidSyntax, doc.idx + 1, "unexpected end of input; expected §"(expected))
+
+    let signed line_no ← doc.idx + 1
+    let string line ← doc.lines[doc.idx]
+    doc.idx ↑
+    return make_line(line, line_no)
+}
+
+fn doc_expect_eof(DocCursor doc) → void ⇥ ReplayError {
+    require doc_done(doc) throw rerr(ReplayErrorKind.TrailingInput, doc.idx + 1, "unexpected trailing line `§`"(doc.lines[doc.idx]))
+}
+
+fn line_slice(LineCursor c, signed start, signed end) → string ⇥ ReplayError {
+    do {
+        return c.bytes[start ‥ end] ↦ string
+    }
+    catch err {
+        throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "invalid UTF-8 sequence: §"(err))
+    }
+}
+
+fn line_done(LineCursor c) → bool {
+    return c.pos ≽ c.bytes.length()
+}
+
+fn line_expect_eof(LineCursor c) → void ⇥ ReplayError {
+    if ¬ line_done(c) {
+        let string tail ← line_slice(c, c.pos, c.bytes.length())
+        throw rerr(ReplayErrorKind.TrailingInput, c.line_no, "unexpected trailing input `§`"(tail))
+    }
+}
+
+fn starts_lit(LineCursor c, string lit) → bool {
+    let list<b8> pat ↤ lit
+    let signed plen ← pat.length()
+
+    if c.pos + plen ≻ c.bytes.length() then return false
+
+    for exclusive plen let i {
+        if c.bytes[c.pos + i] ≢ pat[i] then return false
+    }
+
+    return true
+}
+
+fn expect_lit(mut LineCursor c, string lit) → void ⇥ ReplayError {
+    let list<b8> pat ↤ lit
+    require starts_lit(c, lit) throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "expected `§`"(lit))
+    c.pos ← c.pos + pat.length()
+}
+
+fn read_until_stops(mut LineCursor c, list<signed> stops) → string ⇥ ReplayError {
+    let signed start ← c.pos
+
+    for ∞ while c.pos ≺ c.bytes.length() {
+        if byte_val(c.bytes, c.pos) ∈ stops then break
+
+        c.pos ↑
+    }
+
+    return line_slice(c, start, c.pos)
+}
+
+fn is_ascii_digit(signed b) → bool {
+    return b ≽ 48 and b ≼ 57
+}
+
+fn parse_strict_signed(string token, signed line_no) → signed ⇥ ReplayError {
+    let list<b8> raw ↤ token
+    reject raw.is_empty() throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected integer, got empty token")
+    mut signed i ← 0
+
+    if byte_val(raw, 0) ≡ 45 {
+        reject raw.length() ≡ 1 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected integer, got `-`")
+        i ← 1
+    }
+
+    reject raw.length() - i ≻ 1 and byte_val(raw, i) ≡ 48 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "leading zero in integer `§`"(token))
+    reject i ≡ 1 and raw.length() ≡ 2 and byte_val(raw, 1) ≡ 48 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "negative zero is not canonical `§`"(token))
+
+    for range i ‥ raw.length() let k {
+        require is_ascii_digit(byte_val(raw, k)) throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "invalid integer `§`"(token))
+    }
+
+    do {
+        return token ↦ signed
+    }
+    catch err {
+        throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "integer out of range `§`"(token))
+    }
+}
+
+fn read_signed(mut LineCursor c, list<signed> stops) → signed ⇥ ReplayError {
+    let string tok ← read_until_stops(mut c, stops)
+    return parse_strict_signed(tok, c.line_no)
+}
+
+fn read_prefixed_id(mut LineCursor c, string prefix, list<signed> stops) → signed ⇥ ReplayError {
+    expect_lit(mut c, prefix)
+    return read_signed(mut c, stops)
+}
+
+fn scan_json_string_end(LineCursor c, signed start) → signed ⇥ ReplayError {
+    mut signed i ← start + 1
+
+    for ∞ while i ≺ c.bytes.length() {
+        let signed b ← byte_val(c.bytes, i)
+
+        if b ≡ 92 {
+            reject i + 1 ≽ c.bytes.length() throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "unterminated escape in quoted string")
+            i ← i + 2
+        }
+        elif b ≡ 34 {
+            return i + 1
+        }
+        else {
+            i ↑
+        }
+    }
+
+    throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "unterminated quoted string")
+}
+
+fn read_json_string(mut LineCursor c) → string ⇥ ReplayError {
+    require c.pos ≺ c.bytes.length() and byte_val(c.bytes, c.pos) ≡ 34 throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "expected quoted string")
+    let signed start ← c.pos
+    let signed end ← scan_json_string_end(c, start)
+    let string raw ← line_slice(c, start, end)
+    c.pos ← end
+
+    do {
+        let json doc ← json.parse(raw)
+        let value node ↤ doc
+        let string decoded ↤ node
+        return decoded
+    }
+    catch err {
+        throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "invalid quoted string: §"(err))
+    }
+}
+
+fn check_dump_header(mut DocCursor doc) → void ⇥ ReplayError {
+    let LineCursor c ← doc_next(mut doc, "isa-dump header")
+    let string expected ← "isa-dump v§"(dump.DUMP_VERSION)
+    let string actual ← line_slice(c, 0, c.bytes.length())
+
+    if actual ≡ expected then return
+
+    if actual.starts_with("isa-dump v") {
+        let string rest ← actual.slice(10, actual.length())
+        let bool has_trailing ← rest.contains(" ")
+
+        if has_trailing then throw rerr(ReplayErrorKind.TrailingInput, c.line_no, "unexpected trailing input on header `§`"(actual))
+
+        throw rerr(ReplayErrorKind.UnsupportedVersion, c.line_no, "unsupported dump version `§`, expected `§`"(actual, expected))
+    }
+
+    throw rerr(ReplayErrorKind.UnsupportedVersion, c.line_no, "missing or invalid dump header `§`, expected `§`"(actual, expected))
+}
+
+fn parse_arch(string name, signed line_no) → profile.Arch ⇥ ReplayError {
+    switch name {
+        case "aarch64" then return profile.Arch.AArch64
+        case "x86_64" then return profile.Arch.X86_64
+        case "wasm32" then return profile.Arch.Wasm32
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown arch `§`"(name))
+    }
+}
+
+fn parse_exec_model(string name, signed line_no) → profile.ExecModel ⇥ ReplayError {
+    switch name {
+        case "register" then return profile.ExecModel.Register
+        case "stack" then return profile.ExecModel.Stack
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown exec model `§`"(name))
+    }
+}
+
+fn parse_abi(string name, signed line_no) → profile.Abi ⇥ ReplayError {
+    switch name {
+        case "darwin-aapcs64" then return profile.Abi.DarwinAapcs64
+        case "linux-aapcs64" then return profile.Abi.LinuxAapcs64
+        case "sysv-amd64" then return profile.Abi.SysVAmd64
+        case "win64" then return profile.Abi.Win64
+        case "wasm32-mvp" then return profile.Abi.Wasm32Mvp
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown ABI `§`"(name))
+    }
+}
+
+fn parse_container(string name, signed line_no) → profile.Container ⇥ ReplayError {
+    switch name {
+        case "mach-o" then return profile.Container.MachO
+        case "elf" then return profile.Container.Elf
+        case "coff" then return profile.Container.Coff
+        case "wasm" then return profile.Container.Wasm
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown container `§`"(name))
+    }
+}
+
+fn parse_host_env(string name, signed line_no) → profile.HostEnv ⇥ ReplayError {
+    switch name {
+        case "darwin" then return profile.HostEnv.Darwin
+        case "linux" then return profile.HostEnv.Linux
+        case "windows" then return profile.HostEnv.Windows
+        case "freestanding" then return profile.HostEnv.Freestanding
+        case "wasi" then return profile.HostEnv.Wasi
+        case "browser" then return profile.HostEnv.Browser
+        case "worker" then return profile.HostEnv.Worker
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown host env `§`"(name))
+    }
+}
+
+fn parse_endian(string name, signed line_no) → profile.Endian ⇥ ReplayError {
+    switch name {
+        case "little" then return profile.Endian.Little
+        case "big" then return profile.Endian.Big
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown endian `§`"(name))
+    }
+}
+
+fn parse_bool_word(string word, signed line_no) → bool ⇥ ReplayError {
+    switch word {
+        case "true" then return true
+        case "false" then return false
+        default then throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected boolean, got `§`"(word))
+    }
+}
+
+fn read_feature_list(mut LineCursor c) → list<profile.Feature> ⇥ ReplayError {
+    expect_lit(mut c, "[")
+    mut list<profile.Feature> out ← empty
+
+    if starts_lit(c, "]") {
+        expect_lit(mut c, "]")
+        return out
+    }
+
+    for ∞ {
+        let string tag ← read_until_stops(mut c, [32, 93])
+        let profile.Feature ∪ none feat ← profile.parse_feature_tag(tag)
+
+        if feat ⊨ none then throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown feature tag `§`"(tag))
+
+        out.append(feat)
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
+}
+
+fn map_profile_error_kind(profile.ProfileError err) → ReplayErrorKind {
+    match err {
+        case profile.ArchPtrBytesMismatch let ?, ? then return ReplayErrorKind.InvalidWidth
+        case profile.UnknownFeatureTag let ? then return ReplayErrorKind.UnknownTag
+        case _ then return ReplayErrorKind.ConstraintViolation
+    }
+}
+
+fn validate_replayed_profile(profile.TargetProfile p, signed line_no) → void ⇥ ReplayError {
+    let list<profile.ProfileError> errs ← profile.validate_profile(p)
+
+    if ¬ errs.is_empty() {
+        let profile.ProfileError first ← errs[0]
+        throw rerr(map_profile_error_kind(first), line_no, profile.format_profile_error(first))
+    }
+}
+
+fn parse_profile_line(mut LineCursor c) → profile.TargetProfile ⇥ ReplayError {
+    let signed line_no ← c.line_no
+    expect_lit(mut c, "profile ")
+    let string id ← read_json_string(mut c)
+    expect_lit(mut c, " arch=")
+    let profile.Arch arch ← parse_arch(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " exec=")
+    let profile.ExecModel exec_model ← parse_exec_model(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " abi=")
+    let profile.Abi abi ← parse_abi(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " container=")
+    let profile.Container container ← parse_container(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " host=")
+    let profile.HostEnv host_env ← parse_host_env(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " ptr_bytes=")
+    let signed ptr_bytes ← read_signed(mut c, [32])
+    expect_lit(mut c, " endian=")
+    let profile.Endian endian ← parse_endian(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " stack_align=")
+    let signed stack_align ← read_signed(mut c, [32])
+    expect_lit(mut c, " red_zone_bytes=")
+    let signed red_zone_bytes ← read_signed(mut c, [32])
+    expect_lit(mut c, " simd_bytes=")
+    let signed simd_bytes ← read_signed(mut c, [32])
+    expect_lit(mut c, " max_fast_returns=")
+    let signed max_fast_returns ← read_signed(mut c, [32])
+    expect_lit(mut c, " has_select=")
+    let bool has_select ← parse_bool_word(read_until_stops(mut c, [32]), line_no)
+    expect_lit(mut c, " features=")
+    let list<profile.Feature> features ← read_feature_list(mut c)
+    line_expect_eof(c)
+    let _ p ← profile.TargetProfile { id ← id, arch ← arch, exec_model ← exec_model, abi ← abi, container ← container, host_env ← host_env, ptr_bytes ← ptr_bytes, endian ← endian, stack_align ← stack_align, red_zone_bytes ← red_zone_bytes, simd_bytes ← simd_bytes, max_fast_returns ← max_fast_returns, has_select ← has_select, features ← features }
+    validate_replayed_profile(p, line_no)
+    return p
+}
+
+fn parse_scalar_ty_strict(string name, signed line_no) → ir.ScalarTy ⇥ ReplayError {
+    let ir.ScalarTy ∪ none ty ← ir.parse_scalar_ty(name)
+
+    if ty ⊨ none then throw rerr(ReplayErrorKind.InvalidWidth, line_no, "unknown scalar type `§`"(name))
+
+    return ty
+}
+
+fn parse_hint(string name, signed line_no) → ir.BlockHint ⇥ ReplayError {
+    switch name {
+        case "normal" then return ir.BlockHint.Normal
+        case "cold" then return ir.BlockHint.Cold
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown block hint `§`"(name))
+    }
+}
+
+fn parse_int_bin_op(string name, signed line_no) → ir.IntBinOp ⇥ ReplayError {
+    switch name {
+        case "add" then return ir.IntBinOp.Add
+        case "sub" then return ir.IntBinOp.Sub
+        case "mul" then return ir.IntBinOp.Mul
+        case "sdiv_floor" then return ir.IntBinOp.SDivFloor
+        case "srem_floor" then return ir.IntBinOp.SRemFloor
+        case "udiv" then return ir.IntBinOp.UDiv
+        case "urem" then return ir.IntBinOp.URem
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown intbin op `§`"(name))
+    }
+}
+
+fn parse_bit_op(string name, signed line_no) → ir.BitOp ⇥ ReplayError {
+    switch name {
+        case "and" then return ir.BitOp.And
+        case "or" then return ir.BitOp.Or
+        case "xor" then return ir.BitOp.Xor
+        case "shl" then return ir.BitOp.Shl
+        case "lshr" then return ir.BitOp.LShr
+        case "ashr" then return ir.BitOp.AShr
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown bitbin op `§`"(name))
+    }
+}
+
+fn parse_cmp_op(string name, signed line_no) → ir.CmpOp ⇥ ReplayError {
+    switch name {
+        case "eq" then return ir.CmpOp.Eq
+        case "ne" then return ir.CmpOp.Ne
+        case "slt" then return ir.CmpOp.SLt
+        case "sle" then return ir.CmpOp.SLe
+        case "sgt" then return ir.CmpOp.SGt
+        case "sge" then return ir.CmpOp.SGe
+        case "ult" then return ir.CmpOp.ULt
+        case "ule" then return ir.CmpOp.ULe
+        case "ugt" then return ir.CmpOp.UGt
+        case "uge" then return ir.CmpOp.UGe
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown cmp op `§`"(name))
+    }
+}
+
+fn parse_convert_op(string name, signed line_no) → ir.ConvertOp ⇥ ReplayError {
+    switch name {
+        case "sext" then return ir.ConvertOp.SExt
+        case "zext" then return ir.ConvertOp.ZExt
+        case "trunc" then return ir.ConvertOp.Trunc
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown convert op `§`"(name))
+    }
+}
+
+fn read_origin(mut LineCursor c, list<signed> stops) → ir.Origin ⇥ ReplayError {
+    let signed f ← read_signed(mut c, [58])
+    expect_lit(mut c, ":")
+    let signed b ← read_signed(mut c, [58])
+    expect_lit(mut c, ":")
+    let signed i ← read_signed(mut c, [43])
+    expect_lit(mut c, "+")
+    let signed step ← read_signed(mut c, stops)
+    return ir.origin(f, b, i, step)
+}
+
+fn read_val_list(mut LineCursor c, string open, string close, signed close_byte) → list<signed> ⇥ ReplayError {
+    expect_lit(mut c, open)
+    mut list<signed> out ← empty
+
+    if starts_lit(c, close) {
+        expect_lit(mut c, close)
+        return out
+    }
+
+    for ∞ {
+        out.append(read_prefixed_id(mut c, "v", [32, close_byte]))
+
+        if starts_lit(c, close) {
+            expect_lit(mut c, close)
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
+}
+
+fn read_param_list(mut LineCursor c) → list<ParsedParam> ⇥ ReplayError {
+    expect_lit(mut c, "[")
+    mut list<ParsedParam> out ← empty
+
+    if starts_lit(c, "]") {
+        expect_lit(mut c, "]")
+        return out
+    }
+
+    for ∞ {
+        let signed val ← read_prefixed_id(mut c, "v", [58])
+        expect_lit(mut c, ":")
+        let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, [64]), c.line_no)
+        expect_lit(mut c, "@")
+        let ir.Origin orig ← read_origin(mut c, [32, 93])
+        out.append(ParsedParam { val ← val, ty ← ty, origin ← orig })
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
+}
+
+fn read_rets_list(mut LineCursor c) → list<ir.ScalarTy> ⇥ ReplayError {
+    expect_lit(mut c, "[")
+    mut list<ir.ScalarTy> out ← empty
+
+    if starts_lit(c, "]") {
+        expect_lit(mut c, "]")
+        return out
+    }
+
+    for ∞ {
+        out.append(parse_scalar_ty_strict(read_until_stops(mut c, [32, 93]), c.line_no))
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
+}
+
+fn make_const(ir.ScalarTy ty, signed value) → ir.ScalarConst {
+    match ty {
+        case ir.ScalarTy.I8 then return variant ir.ScalarConst.I8 { value ← value }
+        case ir.ScalarTy.I16 then return variant ir.ScalarConst.I16 { value ← value }
+        case ir.ScalarTy.I32 then return variant ir.ScalarConst.I32 { value ← value }
+        case ir.ScalarTy.I64 then return variant ir.ScalarConst.I64 { value ← value }
+    }
+}
+
+fn read_const_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "const ")
+    let string wname ← read_until_stops(mut c, [58, 32])
+    let ir.ScalarTy ty ← parse_scalar_ty_strict(wname, c.line_no)
+    expect_lit(mut c, ":")
+    let signed value ← read_signed(mut c, [32])
+    return variant ir.ScalarOp.Const { value ← make_const(ty, value) }
+}
+
+fn read_intbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "intbin.")
+    let ir.IntBinOp op ← parse_int_bin_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.IntBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_bitbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "bitbin.")
+    let ir.BitOp op ← parse_bit_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.BitBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_cmp_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "cmp.")
+    let ir.CmpOp op ← parse_cmp_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.Cmp { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_select_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "select ")
+    let signed cond ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed tv ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed fv ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.Select { cond ← cond, then_val ← tv, else_val ← fv }
+}
+
+fn read_copy_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "copy ")
+    let signed src ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.Copy { src ← src }
+}
+
+fn read_convert_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "convert.")
+    let ir.ConvertOp op ← parse_convert_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed src ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " -> ")
+    let ir.ScalarTy dst_ty ← parse_scalar_ty_strict(read_until_stops(mut c, [32]), c.line_no)
+    return variant ir.ScalarOp.Convert { op ← op, src ← src, dst_ty ← dst_ty }
+}
+
+fn read_scalar_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    if starts_lit(c, "const ") then return read_const_op(mut c)
+
+    if starts_lit(c, "intbin.") then return read_intbin_op(mut c)
+
+    if starts_lit(c, "bitbin.") then return read_bitbin_op(mut c)
+
+    if starts_lit(c, "cmp.") then return read_cmp_op(mut c)
+
+    if starts_lit(c, "select ") then return read_select_op(mut c)
+
+    if starts_lit(c, "copy ") then return read_copy_op(mut c)
+
+    if starts_lit(c, "convert.") then return read_convert_op(mut c)
+
+    let string tag ← read_until_stops(mut c, [32])
+    throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown op tag `§`"(tag))
+}
+
+fn read_edge(mut LineCursor c) → ir.Edge ⇥ ReplayError {
+    let signed id ← read_prefixed_id(mut c, "e", [45])
+    expect_lit(mut c, "->")
+    let signed target ← read_prefixed_id(mut c, "bb", [40])
+    let list<signed> args ← read_val_list(mut c, "(", ")", 41)
+    return ir.Edge { id ← id, target ← target, args ← args }
+}
+
+fn read_term_body(mut LineCursor c) → ir.Term ⇥ ReplayError {
+    if starts_lit(c, "jump ") {
+        expect_lit(mut c, "jump ")
+        return variant ir.Term.Jump { edge ← read_edge(mut c) }
+    }
+
+    if starts_lit(c, "branch ") {
+        expect_lit(mut c, "branch ")
+        let signed cond ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " then ")
+        let ir.Edge then_edge ← read_edge(mut c)
+        expect_lit(mut c, " else ")
+        let ir.Edge else_edge ← read_edge(mut c)
+        return variant ir.Term.Branch { cond ← cond, then_edge ← then_edge, else_edge ← else_edge }
+    }
+
+    if starts_lit(c, "return ") {
+        expect_lit(mut c, "return ")
+        return variant ir.Term.Return { values ← read_val_list(mut c, "[", "]", 93) }
+    }
+
+    if starts_lit(c, "trap ") {
+        expect_lit(mut c, "trap ")
+        let string kname ← read_until_stops(mut c, [32])
+        let types.TrapKind ∪ none kind ← types.parse_trap(kname)
+
+        if kind ⊨ none then throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown trap kind `§`"(kname))
+
+        expect_lit(mut c, " code=")
+        let signed code ← read_signed(mut c, [32])
+        return variant ir.Term.Trap { kind ← kind, code ← code }
+    }
+
+    let string tag ← read_until_stops(mut c, [32])
+    throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown terminator tag `§`"(tag))
+}
+
+fn parse_inst_line(mut LineCursor c) → ir.Inst ⇥ ReplayError {
+    expect_lit(mut c, "    ")
+    let signed id ← read_prefixed_id(mut c, "i", [32])
+    expect_lit(mut c, " ")
+    let signed res ← read_prefixed_id(mut c, "v", [58])
+    expect_lit(mut c, ":")
+    let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " = ")
+    let ir.ScalarOp op ← read_scalar_op(mut c)
+    expect_lit(mut c, " @")
+    let ir.Origin orig ← read_origin(mut c, [32])
+    line_expect_eof(c)
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn parse_block(mut DocCursor doc) → ir.Block ⇥ ReplayError {
+    mut LineCursor c ← doc_next(mut doc, "block line")
+    expect_lit(mut c, "  block ")
+    let signed bid ← read_prefixed_id(mut c, "bb", [32])
+    expect_lit(mut c, " hint=")
+    let ir.BlockHint hint ← parse_hint(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " params=")
+    let list<ParsedParam> raw_params ← read_param_list(mut c)
+    line_expect_eof(c)
+    let list<ir.BlockParam> params ← raw_params.map(fn (ParsedParam p) capture ∴ ir.BlockParam { val ← p.val, ty ← p.ty, origin ← p.origin })
+    mut list<ir.Inst> insts ← empty
+
+    for ∞ {
+        let string ∪ none peek ← doc_peek(doc)
+
+        if peek ⊨ none then throw rerr(ReplayErrorKind.InvalidSyntax, doc.idx + 1, "block bb§ missing terminator"(bid))
+
+        if peek.starts_with("    i") {
+            mut LineCursor ic ← doc_next(mut doc, "inst line")
+            insts.append(parse_inst_line(mut ic))
+        }
+        elif peek.starts_with("    term ") {
+            mut LineCursor tc ← doc_next(mut doc, "term line")
+            expect_lit(mut tc, "    term ")
+            let ir.Term term ← read_term_body(mut tc)
+            expect_lit(mut tc, " @")
+            let ir.Origin orig ← read_origin(mut tc, [32])
+            line_expect_eof(tc)
+            return ir.Block { id ← bid, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← orig }
+        }
+        else {
+            throw rerr(ReplayErrorKind.UnknownTag, doc.idx + 1, "unexpected line inside block bb§{id}: `§{line}`"(id: bid, line: peek))
+        }
+    }
+}
+
+fn parse_func_unchecked(mut DocCursor doc) → ir.Func ⇥ ReplayError {
+    mut LineCursor c ← doc_next(mut doc, "func header")
+    expect_lit(mut c, "func ")
+    let signed fid ← read_prefixed_id(mut c, "fn", [32])
+    expect_lit(mut c, " ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " rev=")
+    let signed rev ← read_signed(mut c, [32])
+    expect_lit(mut c, " entry=")
+    let signed entry ← read_prefixed_id(mut c, "bb", [32])
+    expect_lit(mut c, " params=")
+    let list<ParsedParam> raw_params ← read_param_list(mut c)
+    expect_lit(mut c, " rets=")
+    let list<ir.ScalarTy> rets ← read_rets_list(mut c)
+    line_expect_eof(c)
+    let list<ir.FuncParam> params ← raw_params.map(fn (ParsedParam p) capture ∴ ir.FuncParam { val ← p.val, ty ← p.ty, origin ← p.origin })
+    mut list<ir.Block> blocks ← empty
+
+    for ∞ {
+        let string ∪ none peek ← doc_peek(doc)
+
+        if peek ⊨ none or ¬ peek.starts_with("  block ") {
+            break
+        }
+
+        blocks.append(parse_block(mut doc))
+    }
+
+    return ir.Func { id ← fid, name ← name, revision ← rev, params ← params, rets ← rets, entry_block ← entry, blocks ← blocks }
+}
+
+fn classify_verify_error(validate.VerifyError err) → ReplayErrorKind {
+    if err.kind ≡ validate.VerifyErrorKind.InvalidStructure {
+        if err.message.contains("references missing function") or err.message.starts_with("missing entry block") {
+            return ReplayErrorKind.InvalidReference
+        }
+    }
+
+    match err.kind {
+        case validate.VerifyErrorKind.UndefinedValue then return ReplayErrorKind.InvalidReference
+        case validate.VerifyErrorKind.MissingTarget then return ReplayErrorKind.InvalidReference
+        case validate.VerifyErrorKind.InvalidConvert then return ReplayErrorKind.InvalidWidth
+        case validate.VerifyErrorKind.TypeMismatch then return ReplayErrorKind.InvalidWidth
+        case validate.VerifyErrorKind.DominanceViolation then return ReplayErrorKind.ConstraintViolation
+        case validate.VerifyErrorKind.EdgeArityMismatch then return ReplayErrorKind.ConstraintViolation
+        case validate.VerifyErrorKind.ReturnArityMismatch then return ReplayErrorKind.ConstraintViolation
+        case validate.VerifyErrorKind.InvalidStructure then return ReplayErrorKind.ConstraintViolation
+    }
+}
+
+fn check_verify_errors(list<validate.VerifyError> errs, signed line_no) → void ⇥ ReplayError {
+    if ¬ errs.is_empty() {
+        let validate.VerifyError first ← errs[0]
+        throw rerr(classify_verify_error(first), line_no, validate.format_error(first))
+    }
+}
+
+fn parse_module_header(mut LineCursor c) → ModuleHeader ⇥ ReplayError {
+    expect_lit(mut c, "module ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " rev=")
+    let signed rev ← read_signed(mut c, [32])
+    expect_lit(mut c, " funcs=")
+    let signed func_count ← read_signed(mut c, [32])
+    expect_lit(mut c, " exports=")
+    let signed export_count ← read_signed(mut c, [32])
+    line_expect_eof(c)
+    reject func_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module func count cannot be negative: §"(func_count))
+    reject export_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module export count cannot be negative: §"(export_count))
+    return ModuleHeader { name ← name, revision ← rev, func_count ← func_count, export_count ← export_count }
+}
+
+fn parse_export_line(mut LineCursor c) → ir.ExportEntry ⇥ ReplayError {
+    expect_lit(mut c, "export ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " -> ")
+    let signed func_id ← read_prefixed_id(mut c, "fn", [32])
+    line_expect_eof(c)
+    return ir.ExportEntry { name ← name, func_id ← func_id }
+}
+
+fn parse_legalize_header(mut LineCursor c) → LegalizeHeader ⇥ ReplayError {
+    expect_lit(mut c, "legalized target=")
+    let string target_id ← read_json_string(mut c)
+    expect_lit(mut c, " source_revision=")
+    let signed source_revision ← read_signed(mut c, [32])
+    line_expect_eof(c)
+    return LegalizeHeader { target_id ← target_id, source_revision ← source_revision }
+}
+
+fn read_section_count(mut DocCursor doc, string label) → signed ⇥ ReplayError {
+    mut LineCursor c ← doc_next(mut doc, "§ section header"(label))
+    expect_lit(mut c, "§ "(label))
+    let signed count ← read_signed(mut c, [32])
+    line_expect_eof(c)
+    reject count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "§ count cannot be negative: §"(label, count))
+    return count
+}
+
+fn parse_missing_feature(string name, signed line_no) → profile.Feature ∪ none ⇥ ReplayError {
+    if name ≡ "none" then return null
+
+    let profile.Feature ∪ none feat ← profile.parse_feature_tag(name)
+
+    if feat ⊨ none then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown missing feature tag `§`"(name))
+
+    return feat
+}
+
+fn read_decision_body(mut LineCursor c) → legalize.Decision ⇥ ReplayError {
+    if starts_lit(c, "direct") {
+        expect_lit(mut c, "direct")
+        return variant legalize.Decision.Direct
+    }
+
+    if starts_lit(c, "expand rule=") {
+        expect_lit(mut c, "expand rule=")
+        let string rule ← read_json_string(mut c)
+        return variant legalize.Decision.Expand { rule ← rule }
+    }
+
+    if starts_lit(c, "runtime-required symbol=") {
+        expect_lit(mut c, "runtime-required symbol=")
+        let string symbol ← read_json_string(mut c)
+        expect_lit(mut c, " reason=")
+        let string reason ← read_json_string(mut c)
+        return variant legalize.Decision.RuntimeRequired { symbol ← symbol, reason ← reason }
+    }
+
+    if starts_lit(c, "refuse reason=") {
+        expect_lit(mut c, "refuse reason=")
+        let string reason ← read_json_string(mut c)
+        expect_lit(mut c, " missing=")
+        let profile.Feature ∪ none missing ← parse_missing_feature(read_until_stops(mut c, [32]), c.line_no)
+        return variant legalize.Decision.Refuse { reason ← reason, missing_feature ← missing }
+    }
+
+    let string tag ← read_until_stops(mut c, [32])
+    throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown decision tag `§`"(tag))
+}
+
+fn parse_decisions(mut DocCursor doc) → list<legalize.OpRecord> ⇥ ReplayError {
+    let signed count ← read_section_count(mut doc, "decisions")
+    mut list<legalize.OpRecord> out ← empty
+
+    for exclusive count {
+        mut LineCursor c ← doc_next(mut doc, "decision entry")
+        expect_lit(mut c, "  ")
+        let signed inst_id ← read_prefixed_id(mut c, "i", [32])
+        expect_lit(mut c, " @")
+        let ir.Origin orig ← read_origin(mut c, [32])
+        expect_lit(mut c, " ")
+        let legalize.Decision dec ← read_decision_body(mut c)
+        line_expect_eof(c)
+        out.append(legalize.OpRecord { inst_id ← inst_id, origin ← orig, decision ← dec })
+    }
+
+    return out
+}
+
+fn parse_requirements(mut DocCursor doc) → list<legalize.RuntimeRequirement> ⇥ ReplayError {
+    let signed count ← read_section_count(mut doc, "requirements")
+    mut list<legalize.RuntimeRequirement> out ← empty
+
+    for exclusive count {
+        mut LineCursor c ← doc_next(mut doc, "requirement entry")
+        expect_lit(mut c, "  ")
+        let signed inst_id ← read_prefixed_id(mut c, "i", [32])
+        expect_lit(mut c, " @")
+        let ir.Origin orig ← read_origin(mut c, [32])
+        expect_lit(mut c, " symbol=")
+        let string symbol ← read_json_string(mut c)
+        expect_lit(mut c, " reason=")
+        let string reason ← read_json_string(mut c)
+        line_expect_eof(c)
+        out.append(legalize.RuntimeRequirement { inst_id ← inst_id, origin ← orig, symbol ← symbol, reason ← reason })
+    }
+
+    return out
+}
+
+fn parse_refusals(mut DocCursor doc) → list<legalize.LegalizeError> ⇥ ReplayError {
+    let signed count ← read_section_count(mut doc, "refusals")
+    mut list<legalize.LegalizeError> out ← empty
+
+    for exclusive count {
+        mut LineCursor c ← doc_next(mut doc, "refusal entry")
+        expect_lit(mut c, "  ")
+        let signed inst_id ← read_prefixed_id(mut c, "i", [32])
+        expect_lit(mut c, " ")
+        let signed func_id ← read_prefixed_id(mut c, "fn", [32])
+        expect_lit(mut c, " ")
+        let signed block_id ← read_prefixed_id(mut c, "bb", [32])
+        expect_lit(mut c, " @")
+        let ir.Origin orig ← read_origin(mut c, [32])
+        expect_lit(mut c, " kind=")
+        let string kind ← read_json_string(mut c)
+        expect_lit(mut c, " message=")
+        let string message ← read_json_string(mut c)
+        line_expect_eof(c)
+        out.append(legalize.LegalizeError { func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, kind ← kind, message ← message })
+    }
+
+    return out
+}
+
+@ public
+fn replay_profile(string text) → profile.TargetProfile ⇥ ReplayError {
+    mut DocCursor doc ← DocCursor { lines ← text.split("\n"), idx ← 0 }
+    mut LineCursor c ← doc_next(mut doc, "profile line")
+    let profile.TargetProfile p ← parse_profile_line(mut c)
+    doc_expect_eof(doc)
+    return p
+}
+
+@ public
+fn replay_func(string text) → ir.Func ⇥ ReplayError {
+    mut DocCursor doc ← DocCursor { lines ← text.split("\n"), idx ← 0 }
+    let ir.Func f ← parse_func_unchecked(mut doc)
+    doc_expect_eof(doc)
+    check_verify_errors(validate.verify_func(f), 1)
+    return f
+}
+
+@ public
+fn replay_module(string text) → ir.Module ⇥ ReplayError {
+    mut DocCursor doc ← DocCursor { lines ← text.split("\n"), idx ← 0 }
+    check_dump_header(mut doc)
+    mut LineCursor hline ← doc_next(mut doc, "module header")
+    let ModuleHeader mh ← parse_module_header(mut hline)
+    mut list<ir.Func> funcs ← empty
+
+    for exclusive mh.func_count {
+        funcs.append(parse_func_unchecked(mut doc))
+    }
+
+    mut list<ir.ExportEntry> exports ← empty
+
+    for exclusive mh.export_count {
+        mut LineCursor ec ← doc_next(mut doc, "export line")
+        exports.append(parse_export_line(mut ec))
+    }
+
+    doc_expect_eof(doc)
+    let _ m ← ir.Module { name ← mh.name, revision ← mh.revision, functions ← funcs, exports ← exports }
+    check_verify_errors(validate.verify_module(m), 2)
+    return m
+}
+
+@ public
+fn replay_legalized_func(string text) → ReplayedLegalized ⇥ ReplayError {
+    mut DocCursor doc ← DocCursor { lines ← text.split("\n"), idx ← 0 }
+    check_dump_header(mut doc)
+    mut LineCursor pc ← doc_next(mut doc, "profile line")
+    let profile.TargetProfile p ← parse_profile_line(mut pc)
+    mut LineCursor lc ← doc_next(mut doc, "legalized header")
+    let LegalizeHeader lh ← parse_legalize_header(mut lc)
+    require lh.target_id ≡ p.id throw rerr(ReplayErrorKind.ConstraintViolation, lc.line_no, "legalized target `§{got}` does not match profile `§{want}`"(got: lh.target_id, want: p.id))
+    let ir.Func f ← parse_func_unchecked(mut doc)
+    let list<legalize.OpRecord> decisions ← parse_decisions(mut doc)
+    let list<legalize.RuntimeRequirement> requirements ← parse_requirements(mut doc)
+    let list<legalize.LegalizeError> refusals ← parse_refusals(mut doc)
+    doc_expect_eof(doc)
+    check_verify_errors(validate.verify_func(f), 4)
+    let _ lf ← legalize.LegalizedFunc { func ← f, target_id ← lh.target_id, source_revision ← lh.source_revision, decisions ← decisions, requirements ← requirements, refusals ← refusals }
+    return ReplayedLegalized { profile ← p, legalized ← lf }
+}
