@@ -1,0 +1,306 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/main.fab} is the external plugin CLI entry point
+for \texttt{faber-emit-llvm}. It exposes the protocol-v1
+\texttt{capabilities} handshake and the \texttt{emit} verb over canonical
+\texttt{+++ sexp lir} documents, delegating decoding, validation, and minimal
+LLVM 18+ \texttt{.ll} emission to \texttt{./module}.
+
+\subsection*{CLI Surface and Failure Behavior}
+\begin{itemize}
+  \item \texttt{capabilities}: prints protocol-v1 JSON advertising
+        \texttt{target = "llvm"}, \texttt{output\_extension = "ll"},
+        \texttt{supports\_package = true}, \texttt{supports\_build = false},
+        \texttt{supports\_run = false}, and \texttt{input\_tiers} for LIR
+        schema 1 and canonical format 1.
+  \item \texttt{emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [path|-]}:
+        reads a LIR document from \texttt{path} or stdin and writes textual
+        \texttt{.ll} IR to \texttt{output} or stdout. Non-\texttt{ll}
+        \texttt{--emit} modes fail closed with
+        \texttt{llvm\_unsupported\_emit\_mode}.
+  \item Unknown flags, missing values, and invalid options emit structured
+        protocol-v1 JSON refusals on stderr and exit with
+        \texttt{protocol.EXIT\_USAGE} (64).
+\end{itemize}
+
++++ faber
+# External emitter plugin targeting textual LLVM 18+ IR (.ll) over +++ sexp lir.
+import from "norma:console"
+import from "norma:emitter/cli"
+import from "norma:emitter/protocol"
+import from "norma:process"
+import from "./module"
+
+@ public
+class EmitArgs {
+    mut string input_path = ""
+    mut string output_path = ""
+    mut string arch = ""
+    mut string opt_level = "none"
+    mut string emit_mode = "ll"
+}
+
+@ public
+fn capabilities_json() → string {
+    return «{↵  "protocol_version": 1,↵  "target": "llvm",↵  "description": "Pure-Faber LLVM 18+ textual IR (.ll) emitter plugin over +++ sexp lir",↵  "output_extension": "ll",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": []↵    }↵  ]↵}»
+}
+
+fn usage_text() → string {
+    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [path|-]>"
+}
+
+fn write_usage_refusal(string message) → void {
+    protocol.write_refusal(protocol.target_refusal("llvm", "usage", "llvm_invalid_option", "cli", message))
+}
+
+fn validate_opt_level(string val) → string ⇥ string {
+    if val ∈ ["none", "basic", "O2", "O3"] then return val
+
+    throw "`--opt` expects `none`, `basic`, `O2`, or `O3`, got `§`"(val)
+}
+
+fn validate_emit_mode(string val) → string ⇥ string {
+    if val ∈ ["ll", "bc", "o", "asm"] then return val
+
+    throw "`--emit` expects `ll`, `bc`, `o`, or `asm`, got `§`"(val)
+}
+
+fn require_arg_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() then throw "`§` requires a value"(flag)
+
+    return args[idx + 1]
+}
+
+fn require_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val.is_empty() then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_one_emit_arg(list<string> args, signed idx, mut EmitArgs out) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ∈ ["-o", "--output"] {
+        out.output_path ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--output=") {
+        out.output_path ← require_suffix(arg, 9, "--output")
+        return idx + 1
+    }
+
+    if arg ≡ "--arch" {
+        out.arch ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--arch=") {
+        out.arch ← require_suffix(arg, 7, "--arch")
+        return idx + 1
+    }
+
+    if arg ≡ "--opt" {
+        out.opt_level ← validate_opt_level(require_arg_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--opt=") {
+        out.opt_level ← validate_opt_level(require_suffix(arg, 6, "--opt"))
+        return idx + 1
+    }
+
+    if arg ≡ "--emit" {
+        out.emit_mode ← validate_emit_mode(require_arg_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--emit=") {
+        out.emit_mode ← validate_emit_mode(require_suffix(arg, 7, "--emit"))
+        return idx + 1
+    }
+
+    if arg.starts_with("-") and arg ≢ "-" {
+        throw "unknown flag: §"(arg)
+    }
+
+    if out.input_path.length() ≻ 0 then throw "unexpected positional argument: §"(arg)
+
+    out.input_path ← arg
+    return idx + 1
+}
+
+@ public
+fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
+    mut EmitArgs out ← EmitArgs {}
+    mut bool positional_only ← false
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if positional_only {
+            if out.input_path.length() ≻ 0 then throw "unexpected positional argument: §"(arg)
+
+            out.input_path ← arg
+            i ↑
+        }
+        elif arg ≡ "--" {
+            positional_only ← true
+            i ↑
+        }
+        else {
+            i ← parse_one_emit_arg(args, i, mut out)
+        }
+    }
+
+    return out
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.is_empty() {
+        console.warn_line(usage_text())
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["capabilities", "--capabilities"] {
+        if args.length() ≻ 1 {
+            write_usage_refusal("unexpected argument after capabilities: §"(args[1]))
+            process.exit_process(protocol.EXIT_USAGE)
+        }
+
+        do {
+            console.write_line(capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if cmd ≢ "emit" {
+        write_usage_refusal("unknown command: §"(cmd))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    mut EmitArgs opts ← EmitArgs {}
+
+    do {
+        opts ← parse_emit_args(args)
+    }
+    catch msg {
+        write_usage_refusal(msg)
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    if opts.emit_mode ≢ "ll" {
+        protocol.write_refusal(protocol.target_refusal("llvm", "capability", "llvm_unsupported_emit_mode", opts.emit_mode, "emit mode `§` is not yet implemented; only `ll` is supported in Phase 0"(opts.emit_mode)))
+        process.exit_process(protocol.EXIT_UNSUPPORTED)
+    }
+
+    mut string input_doc ← ""
+
+    do {
+        input_doc ← cli.read_input(opts.input_path)
+    }
+    catch msg {
+        protocol.write_refusal(protocol.target_refusal("llvm", "io", "llvm_io_error", "io", msg))
+        process.exit_process(protocol.EXIT_NO_INPUT)
+    }
+
+    mut string ll ← ""
+
+    do {
+        ll ← module.emit_document(input_doc, opts.arch)
+    }
+    catch err {
+        protocol.write_refusal(module.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+
+    do {
+        cli.write_output(opts.output_path, ll)
+    }
+    catch msg {
+        protocol.write_refusal(protocol.target_refusal("llvm", "io", "llvm_io_error", "io", msg))
+        process.exit_process(protocol.EXIT_CANT_CREATE)
+    }
+
+    process.exit_process(protocol.EXIT_OK)
+}
+
++++ faber test
+import from "./main" let cli_main
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ ? ← cli_main.parse_emit_args(args)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "LLVM plugin capabilities" {
+    test "advertises protocol-v1 textual .ll LIR capabilities" {
+        let string json ← cli_main.capabilities_json()
+        assert json.contains(«"protocol_version": 1»)
+        assert json.contains(«"target": "llvm"»)
+        assert json.contains(«"output_extension": "ll"»)
+        assert json.contains(«"supports_package": true»)
+        assert json.contains(«"supports_rational": false»)
+        assert json.contains(«"supports_build": false»)
+        assert json.contains(«"supports_run": false»)
+        assert json.contains(«"tier": "lir"»)
+        assert json.contains(«"schema_version": 1»)
+        assert json.contains(«"formats": [1]»)
+    }
+}
+
+describe "LLVM plugin CLI argument parsing" {
+    test "parses defaults and all supported emit flags" {
+        let cli_main.EmitArgs defaults ← cli_main.parse_emit_args(["emit"]) ⊥ cli_main.EmitArgs {}
+        assert defaults.input_path ≡ ""
+        assert defaults.output_path ≡ ""
+        assert defaults.arch ≡ ""
+        assert defaults.opt_level ≡ "none"
+        assert defaults.emit_mode ≡ "ll"
+
+        let cli_main.EmitArgs parsed ← cli_main.parse_emit_args(["emit", "-o", "out.ll", "--arch", "aarch64-apple-darwin", "--opt", "O2", "--emit", "ll", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert parsed.output_path ≡ "out.ll"
+        assert parsed.arch ≡ "aarch64-apple-darwin"
+        assert parsed.opt_level ≡ "O2"
+        assert parsed.emit_mode ≡ "ll"
+        assert parsed.input_path ≡ "in.lir"
+
+        let cli_main.EmitArgs eq_parsed ← cli_main.parse_emit_args(["emit", "--output=a.ll", "--arch=x86_64-unknown-linux-gnu", "--opt=O3", "--emit=o", "-"]) ⊥ cli_main.EmitArgs {}
+        assert eq_parsed.output_path ≡ "a.ll"
+        assert eq_parsed.arch ≡ "x86_64-unknown-linux-gnu"
+        assert eq_parsed.opt_level ≡ "O3"
+        assert eq_parsed.emit_mode ≡ "o"
+        assert eq_parsed.input_path ≡ "-"
+    }
+
+    test "refuses unknown flags, invalid values, and extra positionals" {
+        assert parse_err(["emit", "--bogus"]) ≢ ""
+        assert parse_err(["emit", "-o"]) ≢ ""
+        assert parse_err(["emit", "--arch"]) ≢ ""
+        assert parse_err(["emit", "--opt", "O9"]) ≢ ""
+        assert parse_err(["emit", "--emit", "exe"]) ≢ ""
+        assert parse_err(["emit", "--output="]) ≢ ""
+        assert parse_err(["emit", "a.lir", "b.lir"]) ≢ ""
+    }
+}

@@ -17,4 +17,5 @@ members = [
     "python",
     "metal",
     "cuda",
+    "llvm",
 ]
