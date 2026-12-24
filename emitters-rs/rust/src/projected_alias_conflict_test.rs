@@ -1386,3 +1386,6 @@ fn transitive_callee_mutation_of_projected_field_still_refuses() {
         "expected rust_projected_alias_conflict_unsupported_not_yet, got: {err:?}"
     );
 }
+
+#[path = "list_cell_index_test.rs"]
+mod list_cell_index_test;
