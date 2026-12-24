@@ -1907,7 +1907,7 @@ main {
     assert outcome(fixture.replace("(primitive string)", "(ranged-float wrapping f32 (f64-bits 0) (f64-bits 1) " + "#true)"), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", «(record (field "a" 0) (field "a" 1))»), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(applied)"), budget) ≡ "malformed"
-    assert outcome(fixture.replace("(primitive string)", «(applied 0 (policy (bad "P")))»), budget) ≡ "malformed"
+    assert outcome(fixture.replace("(primitive string)", «(applied 0 (policy (bogus "P")))»), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(applied 0 (bad 1))"), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(unknown-type)"), budget) ≡ "malformed"
     assert outcome(fixture.replace("(primitive string)", "(heap 1 0 sideways)"), budget) ≡ "malformed"
