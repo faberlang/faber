@@ -200,7 +200,7 @@ fn parse_ty(string name) → Ty ∪ none {
 
 @ public
 fn ty_eq(Ty a, Ty b) → bool {
-    return ty_name(a) ≡ ty_name(b)
+    return a ≡ b
 }
 
 @ public

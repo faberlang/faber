@@ -171,42 +171,13 @@ fn format_error(ValidationError err) → string {
 }
 
 fn is_power_of_two(signed n) → bool {
-    if n ≼ 0 then return false
-
-    mut signed x ← n
-
-    for ∞ while x ≻ 1 {
-        if x % 2 ≢ 0 then return false
-
-        x ← x / 2
-    }
-
-    return true
+    return n ≻ 0 and ((n ∧ (n - 1)) ≡ 0)
 }
 
 # Authored linker-section names must be non-empty printable non-whitespace ASCII (0x21..=0x7E).
 fn is_valid_section_name(string name) → bool {
-    let list<b8> bytes ↤ name
-
-    if bytes.length() ≡ 0 then return false
-
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 33 or b ≻ 126 then return false
-    }
-
-    return true
-}
-
-fn ty_lists_eq(list<types.Ty> a, list<types.Ty> b) → bool {
-    if a.length() ≢ b.length() then return false
-
-    for exclusive a.length() let i {
-        if ¬ types.ty_eq(a[i], b[i]) then return false
-    }
-
-    return true
+    let regex printable ← _ /^[!-~]+$/
+    return printable.matches(name)
 }
 
 fn term_successors(ir.Term term) → list<signed> {
@@ -230,27 +201,18 @@ fn term_successors(ir.Term term) → list<signed> {
 }
 
 fn get_int_list(map<signed, list<signed>> m, signed key) → list<signed> {
-    let list<signed> ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return []
+    let list<signed> no_list ← []
+    return m.get(key) ⁇ no_list
 }
 
 fn get_bool_map(map<signed, map<signed, bool>> m, signed key) → map<signed, bool> {
-    let map<signed, bool> ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return empty
+    let map<signed, bool> no_map ← empty
+    return m.get(key) ⁇ no_map
 }
 
 fn get_binding_list(map<signed, list<ir.ValBinding>> m, signed key) → list<ir.ValBinding> {
-    let list<ir.ValBinding> ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return []
+    let list<ir.ValBinding> no_binds ← []
+    return m.get(key) ⁇ no_binds
 }
 
 class DomTree {
@@ -265,11 +227,7 @@ class UndoEntry {
 }
 
 fn get_int_or(map<signed, signed> m, signed key, signed fallback) → signed {
-    let signed ∪ none found ← m.get(key)
-
-    if found ≢ null then return found
-
-    return fallback
+    return m.get(key) ⁇ fallback
 }
 
 fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
@@ -372,13 +330,11 @@ fn compute_dom_tree(program.Function func) → DomTree {
 
     mut list<signed> rpo ← []
     mut map<signed, signed> rpo_pos ← empty
-    mut signed pi ← postorder.length() - 1
 
-    for ∞ while pi ≽ 0 {
+    for reverse 0 … postorder.length() - 1 let pi {
         let signed bid ← postorder[pi]
         rpo_pos[bid] ← rpo.length()
         rpo.append(bid)
-        pi ↓
     }
 
     mut map<signed, signed> idom ← empty
@@ -450,7 +406,7 @@ fn lookup_val(string fname, signed bid, signed v, map<signed, types.Ty> availabl
 }
 
 fn check_single_res(string fname, signed bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) {
-    if inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, expected) {
+    if inst.results.length() ≢ 1 or inst.results[0].ty ≢ expected {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "expected single result of type §"(types.ty_name(expected)) })
     }
 }
@@ -485,7 +441,7 @@ fn check_call_sig(string fname, signed bid, ir.Inst inst, types.Sig sig, list<si
         for exclusive arg_tys.length() let i {
             let types.Ty ∪ none got ← arg_tys[i]
 
-            if got ≡ null or ¬ types.ty_eq(got, sig.params[i]) {
+            if got ≡ null or got ≢ sig.params[i] {
                 sig_match ← false
                 break
             }
@@ -498,7 +454,7 @@ fn check_call_sig(string fname, signed bid, ir.Inst inst, types.Sig sig, list<si
         ret_tys.append(r.ty)
     }
 
-    if ¬ sig_match or ¬ ty_lists_eq(ret_tys, sig.rets) {
+    if ¬ sig_match or ret_tys ≢ sig.rets {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← label })
     }
 }
@@ -530,8 +486,8 @@ fn check_convert(string fname, signed bid, ir.Inst inst, ir.ConvertOp cop, signe
         case UIntToFloat then ok ← types.ty_is_int(st) and types.ty_is_float(dst)
         case FloatToSInt let ? then ok ← types.ty_is_float(st) and types.ty_is_int(dst)
         case FloatToUInt let ? then ok ← types.ty_is_float(st) and types.ty_is_int(dst)
-        case FloatPromote then ok ← types.ty_eq(st, variant types.Ty.F32) and types.ty_eq(dst, variant types.Ty.F64)
-        case FloatDemote then ok ← types.ty_eq(st, variant types.Ty.F64) and types.ty_eq(dst, variant types.Ty.F32)
+        case FloatPromote then ok ← st ≡ variant types.Ty.F32 and dst ≡ variant types.Ty.F64
+        case FloatDemote then ok ← st ≡ variant types.Ty.F64 and dst ≡ variant types.Ty.F32
         case Bitcast {
             let string sn ← types.ty_name(st)
             let string dn ← types.ty_name(dst)
@@ -550,7 +506,7 @@ fn check_convert(string fname, signed bid, ir.Inst inst, ir.ConvertOp cop, signe
 fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val, signed ∪ none expected, map<signed, types.Ty> available, mut list<ValidationError> errors) {
     let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
-    if at ≢ null and ¬ types.ty_eq(at, variant types.Ty.Ptr) {
+    if at ≢ null and at ≢ variant types.Ty.Ptr {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic addr must be ptr, got §"(types.ty_name(at)) })
     }
 
@@ -594,10 +550,10 @@ fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed 
                 let types.Ty ∪ none et ← lookup_val(fname, bid, expected, available, mut errors)
 
                 if vt ≢ null and et ≢ null {
-                    if ¬ types.ty_is_int(vt) or ¬ types.ty_eq(vt, et) {
+                    if ¬ types.ty_is_int(vt) or vt ≢ et {
                         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg val/expected must be the same int type, got (§, §)"(types.ty_name(vt), types.ty_name(et)) })
                     }
-                    elif inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, vt) {
+                    elif inst.results.length() ≢ 1 or inst.results[0].ty ≢ vt {
                         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg must produce one result of type §"(types.ty_name(vt)) })
                     }
                 }
@@ -629,7 +585,7 @@ fn check_atomic_rmw(string fname, signed bid, ir.Inst inst, string name, signed 
         if ¬ types.ty_is_int(vt) {
             errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ val must be int, got §"(name, types.ty_name(vt)) })
         }
-        elif inst.results.length() ≢ 1 or ¬ types.ty_eq(inst.results[0].ty, vt) {
+        elif inst.results.length() ≢ 1 or inst.results[0].ty ≢ vt {
             errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ must produce one result of type §"(name, types.ty_name(vt)) })
         }
     }
@@ -645,7 +601,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                if lt ≢ rt or ¬ types.ty_is_int(lt) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
                 }
                 else {
@@ -658,7 +614,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                if lt ≢ rt or ¬ types.ty_is_int(lt) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
                 }
                 else {
@@ -671,7 +627,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                if lt ≢ rt or ¬ types.ty_is_int(lt) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "integer binary op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
                 }
                 else {
@@ -684,10 +640,10 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_int(lt) {
+                if lt ≢ rt or ¬ types.ty_is_int(lt) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "overflow op requires matching int operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
                 }
-                elif inst.results.length() ≢ 2 or ¬ types.ty_eq(inst.results[0].ty, lt) or ¬ types.ty_eq(inst.results[1].ty, variant types.Ty.I8) {
+                elif inst.results.length() ≢ 2 or inst.results[0].ty ≢ lt or inst.results[1].ty ≢ variant types.Ty.I8 {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "overflow op must produce (§, i8)"(types.ty_name(lt)) })
                 }
             }
@@ -697,7 +653,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                if ¬ types.ty_eq(lt, rt) or ¬ types.ty_is_float(lt) {
+                if lt ≢ rt or ¬ types.ty_is_float(lt) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "float binary op requires matching float operands, got § and §"(types.ty_name(lt), types.ty_name(rt)) })
                 }
                 else {
@@ -711,7 +667,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none tc ← lookup_val(fname, bid, c, available, mut errors)
 
             if ta ≢ null and tb ≢ null and tc ≢ null {
-                if ¬ types.ty_eq(ta, tb) or ¬ types.ty_eq(tb, tc) or ¬ types.ty_is_float(ta) {
+                if ta ≢ tb or tb ≢ tc or ¬ types.ty_is_float(ta) {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "fma requires matching float operands, got §, §, §"(types.ty_name(ta), types.ty_name(tb), types.ty_name(tc)) })
                 }
                 else {
@@ -736,7 +692,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                let bool ok ← types.ty_eq(lt, rt) and (when ir.cmp_is_float(cop) then types.ty_is_float(lt) else (types.ty_is_int(lt) or types.ty_eq(lt, variant Ptr)))
+                let bool ok ← lt ≡ rt and (when ir.cmp_is_float(cop) then types.ty_is_float(lt) else (types.ty_is_int(lt) or lt ≡ variant Ptr))
 
                 if ok {
                     check_single_res(fname, bid, inst, variant types.Ty.I8, mut errors)
@@ -752,7 +708,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none ft ← lookup_val(fname, bid, when_false, available, mut errors)
 
             if ct ≢ null and tt ≢ null and ft ≢ null {
-                if ¬ types.ty_eq(ct, variant types.Ty.I8) or ¬ types.ty_eq(tt, ft) {
+                if ct ≢ variant types.Ty.I8 or tt ≢ ft {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "select requires i8 cond and matching branches, got §, §, §"(types.ty_name(ct), types.ty_name(tt), types.ty_name(ft)) })
                 }
                 else {
@@ -781,7 +737,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none ot ← lookup_val(fname, bid, offset, available, mut errors)
 
             if bt ≢ null and ot ≢ null {
-                if ¬ types.ty_eq(bt, variant types.Ty.Ptr) or ¬ types.ty_eq(ot, variant types.Ty.I64) {
+                if bt ≢ variant types.Ty.Ptr or ot ≢ variant types.Ty.I64 {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "ptr.add requires (ptr, i64), got (§, §)"(types.ty_name(bt), types.ty_name(ot)) })
                 }
                 else {
@@ -794,7 +750,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             check_mem_align(fname, bid, flags, mut errors)
             let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
-            if at ≢ null and ¬ types.ty_eq(at, variant Ptr) {
+            if at ≢ null and at ≢ variant Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "load addr must be ptr, got §"(types.ty_name(at)) })
             }
 
@@ -804,7 +760,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             check_mem_align(fname, bid, flags, mut errors)
             let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
-            if at ≢ null and ¬ types.ty_eq(at, variant Ptr) {
+            if at ≢ null and at ≢ variant Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "store addr must be ptr, got §"(types.ty_name(at)) })
             }
 
@@ -816,7 +772,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none st ← lookup_val(fname, bid, src, available, mut errors)
             let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
 
-            if dt ≢ null and st ≢ null and lt ≢ null and (¬ types.ty_eq(dt, variant Ptr) or ¬ types.ty_eq(st, variant Ptr) or ¬ types.ty_is_int(lt)) {
+            if dt ≢ null and st ≢ null and lt ≢ null and (dt ≢ variant Ptr or st ≢ variant Ptr or ¬ types.ty_is_int(lt)) {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memcpy requires (ptr, ptr, int), got (§, §, §)"(types.ty_name(dt), types.ty_name(st), types.ty_name(lt)) })
             }
 
@@ -826,7 +782,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
             let types.Ty ∪ none dt ← lookup_val(fname, bid, dst, available, mut errors)
             let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
 
-            if dt ≢ null and lt ≢ null and (¬ types.ty_eq(dt, variant Ptr) or ¬ types.ty_is_int(lt)) {
+            if dt ≢ null and lt ≢ null and (dt ≢ variant Ptr or ¬ types.ty_is_int(lt)) {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memzero requires (ptr, int), got (§, §)"(types.ty_name(dt), types.ty_name(lt)) })
             }
 
@@ -855,7 +811,7 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
         case CallIndirect let callee, sig, args {
             let types.Ty ∪ none ct ← lookup_val(fname, bid, callee, available, mut errors)
 
-            if ct ≢ null and ¬ types.ty_eq(ct, variant Ptr) {
+            if ct ≢ null and ct ≢ variant Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "indirect callee must be ptr, got §"(types.ty_name(ct)) })
             }
 
@@ -891,7 +847,7 @@ fn check_edge(string fname, signed from_bb, signed target, list<signed> args, ma
         if got ≡ null {
             errors.append(variant UndefinedValue { func ← fname, block ← from_bb, val ← arg })
         }
-        elif ¬ types.ty_eq(got, expected[i]) {
+        elif got ≢ expected[i] {
             errors.append(variant BlockArgMismatch { func ← fname, from_bb ← from_bb, target ← target })
         }
     }
@@ -908,7 +864,7 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
             if ct ≡ null {
                 errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← cond })
             }
-            elif ¬ types.ty_eq(ct, variant types.Ty.I8) {
+            elif ct ≢ variant types.Ty.I8 {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "branch condition must be i8, got §"(types.ty_name(ct)) })
             }
 
@@ -944,7 +900,7 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
                 if got ≡ null {
                     errors.append(variant UndefinedValue { func ← fname, block ← bid, val ← v })
                 }
-                elif ¬ types.ty_eq(got, func.sig.rets[i]) {
+                elif got ≢ func.sig.rets[i] {
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "return value v§ has type §, expected §"(v, types.ty_name(got), types.ty_name(func.sig.rets[i])) })
                 }
             }
@@ -998,7 +954,7 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
         entry_param_tys.append(p.ty)
     }
 
-    if ¬ ty_lists_eq(entry_param_tys, func.sig.params) {
+    if entry_param_tys ≢ func.sig.params {
         errors.append(variant EntryParamsMismatch { func ← func.name })
     }
 
@@ -1126,12 +1082,10 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
             }
 
             let list<signed> kids ← get_int_list(dom_tree.children, bid)
-            mut signed ki ← kids.length() - 1
 
-            for ∞ while ki ≽ 0 {
+            for reverse 0 … kids.length() - 1 let ki {
                 work_bid.append(kids[ki])
                 work_enter.append(true)
-                ki ↓
             }
         }
     }
@@ -1185,7 +1139,7 @@ fn validate(program.Program prog) → list<ValidationError> {
         let types.Sig ∪ none prev_sig ← import_sigs.get(imp.name)
 
         if prev_sig ≢ null {
-            if ¬ ty_lists_eq(prev_sig.params, imp.sig.params) or ¬ ty_lists_eq(prev_sig.rets, imp.sig.rets) or types.cc_name(prev_sig.cc) ≢ types.cc_name(imp.sig.cc) {
+            if prev_sig.params ≢ imp.sig.params or prev_sig.rets ≢ imp.sig.rets or types.cc_name(prev_sig.cc) ≢ types.cc_name(imp.sig.cc) {
                 errors.append(variant TypeMismatch { func ← imp.name, block ← 0, detail ← "conflicting signature for import `§`"(imp.name) })
             }
         }
