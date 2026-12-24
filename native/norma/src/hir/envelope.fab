@@ -2467,6 +2467,21 @@ fn library_identity(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     text_list(tree, wire.child(tree, id, 2), "path")
 }
 
+fn library_binding_details(sexp.Tree tree, signed row, bool canonical) → void ⇥ wire.WireError {
+    if ¬ canonical {
+        optional_text(tree, wire.child(tree, row, 4))
+        tagged(tree, row, 5, "methods", -1)
+        rows(tree, row, 5, "method", 3)
+        let signed methods ← wire.child(tree, row, 5)
+
+        for range 1 ‥ wire.arity(tree, methods) let j {
+            let signed m ← wire.child(tree, methods, j)
+            wire.string_atom(tree, wire.child(tree, m, 1))
+            wire.string_atom(tree, wire.child(tree, m, 2))
+        }
+    }
+}
+
 fn library_rows(sexp.Tree tree, signed libraries, bool canonical) → void ⇥ wire.WireError {
     let signed bindings ← wire.child(tree, libraries, 1)
 
@@ -2476,18 +2491,7 @@ fn library_rows(sexp.Tree tree, signed libraries, bool canonical) → void ⇥ w
         def_shape(tree, wire.child(tree, row, 2))
         library_identity(tree, wire.child(tree, row, 3))
 
-        if ¬ canonical {
-            optional_text(tree, wire.child(tree, row, 4))
-            tagged(tree, row, 5, "methods", -1)
-            rows(tree, row, 5, "method", 3)
-            let signed methods ← wire.child(tree, row, 5)
-
-            for range 1 ‥ wire.arity(tree, methods) let j {
-                let signed m ← wire.child(tree, methods, j)
-                wire.string_atom(tree, wire.child(tree, m, 1))
-                wire.string_atom(tree, wire.child(tree, m, 2))
-            }
-        }
+        library_binding_details(tree, row, canonical)
     }
 
     let signed items ← wire.child(tree, libraries, 2)
@@ -2501,7 +2505,9 @@ fn library_rows(sexp.Tree tree, signed libraries, bool canonical) → void ⇥ w
         let signed knode ← wire.child(tree, row, 5)
         let string kind ← wire.symbol(tree, knode)
 
-        if kind ≢ "interface" and kind ≢ "function" and kind ≢ "type-alias" and kind ≢ "struct" and kind ≢ "enum" and kind ≢ "const" then throw variant Invalid { reason = "invalid library item kind", node = knode }
+        if kind ≢ "interface" and kind ≢ "function" and kind ≢ "type-alias" and kind ≢ "struct" and kind ≢ "enum" and kind ≢ "const" {
+            throw variant Invalid { reason = "invalid library item kind", node = knode }
+        }
 
         cli_bool(tree, wire.child(tree, row, 6))
         cli_bool(tree, wire.child(tree, row, 7))
@@ -2539,8 +2545,88 @@ fn gpu_builtin_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.W
         let signed nnode ← wire.child(tree, row, 2)
         let string name ← wire.symbol(tree, nnode)
 
-        if name ≢ "global-invocation-x" and name ≢ "global-invocation-y" and name ≢ "global-invocation-z" and name ≢ "global-invocation-id" and name ≢ "workgroup-id-x" and name ≢ "workgroup-id-y" and name ≢ "workgroup-id-z" and name ≢ "workgroup-id" and name ≢ "local-invocation-id-x" and name ≢ "local-invocation-id-y" and name ≢ "local-invocation-id-z" and name ≢ "local-invocation-id" and name ≢ "workgroup-size-x" and name ≢ "workgroup-size-y" and name ≢ "workgroup-size-z" then throw variant Invalid { reason = "invalid gpu builtin", node = nnode }
+        if name ∉ ["global-invocation-x", "global-invocation-y", "global-invocation-z", "global-invocation-id", "workgroup-id-x", "workgroup-id-y", "workgroup-id-z", "workgroup-id", "local-invocation-id-x", "local-invocation-id-y", "local-invocation-id-z", "local-invocation-id", "workgroup-size-x", "workgroup-size-y", "workgroup-size-z"] then throw variant Invalid { reason = "invalid gpu builtin", node = nnode }
     }
+}
+
+fn validate_projections(sexp.Tree tree, signed table, signed i, signed extra) → void ⇥ wire.WireError {
+    rows(tree, table, i, "projection", 4)
+
+    for range 1 ‥ wire.arity(tree, extra) let j {
+        let signed proj ← wire.child(tree, extra, j)
+        def_shape(tree, wire.child(tree, proj, 1))
+        def_shape(tree, wire.child(tree, proj, 2))
+        wire.integer(tree, wire.child(tree, proj, 3), false)
+    }
+}
+
+fn validate_policy_words(sexp.Tree tree, signed site) → void ⇥ wire.WireError {
+    tagged(tree, site, 2, "words", -1)
+    rows(tree, site, 2, "word", 3)
+    let signed words ← wire.child(tree, site, 2)
+    mut set<string> seen_words ← empty
+
+    for range 1 ‥ wire.arity(tree, words) let k {
+        let signed pair ← wire.child(tree, words, k)
+        let string authored ← wire.string_atom(tree, wire.child(tree, pair, 1))
+        wire.string_atom(tree, wire.child(tree, pair, 2))
+
+        if seen_words.has(authored) then throw variant Invalid { reason = "duplicate policy word", node = pair }
+
+        seen_words.add(authored)
+    }
+}
+
+fn validate_policy_sites(sexp.Tree tree, signed table, signed i, signed extra) → void ⇥ wire.WireError {
+    rows(tree, table, i, "site", 3)
+    mut set<string> seen_sites ← empty
+
+    for range 1 ‥ wire.arity(tree, extra) let j {
+        let signed site ← wire.child(tree, extra, j)
+        let string site_id ← wire.integer(tree, wire.child(tree, site, 1), false)
+
+        if seen_sites.has(site_id) then throw variant Invalid { reason = "duplicate policy site", node = site }
+
+        seen_sites.add(site_id)
+        validate_policy_words(tree, site)
+    }
+}
+
+fn validate_provenance(sexp.Tree tree, signed table, signed i, signed extra) → signed ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, extra, 0))
+    mut signed rank ← 0
+
+    if tag ≡ "authored-over-128-int" {
+        rank ← 1
+        wire.expect_arity(tree, extra, 2)
+        let signed width ← wire.child(tree, extra, 1)
+
+        if ¬ is_nil(tree, width) {
+            numeric_width_shape(tree, width)
+        }
+    }
+    elif tag ≡ "authored-wide-int" {
+        rank ← 2
+        wire.expect_arity(tree, extra, 2)
+        let signed width ← wire.child(tree, extra, 1)
+
+        if ¬ is_nil(tree, width) {
+            numeric_width_shape(tree, width)
+        }
+    }
+    elif tag ≡ "assoc-size-values" {
+        rank ← 3
+        validate_projections(tree, table, i, extra)
+    }
+    elif tag ≡ "forwarded-policy-words" {
+        rank ← 4
+        validate_policy_sites(tree, table, i, extra)
+    }
+    else {
+        throw variant Invalid { reason = "unexpected type-table provenance", node = extra }
+    }
+
+    return rank
 }
 
 # Validate a type-table node (arity 7..=11), shared by root and provider units.
@@ -2551,7 +2637,9 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
     wire.expect_tag(tree, table, "type-table")
     let signed count ← wire.arity(tree, table)
 
-    if count ≺ 7 or count ≻ 11 then throw variant Invalid { reason = "invalid type-table arity", node = table }
+    if count ≺ 7 or count ≻ 11 {
+        throw variant Invalid { reason = "invalid type-table arity", node = table }
+    }
 
     tagged(tree, table, 1, "next-index-var", 2)
     tagged(tree, table, 2, "unspecified-shape", 2)
@@ -2564,7 +2652,9 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
     wire.integer(tree, wire.child(tree, wire.child(tree, table, 1), 1), false)
     let signed unspecified ← wire.child(tree, wire.child(tree, table, 2), 1)
 
-    if ¬ is_nil(tree, unspecified) then wire.integer(tree, unspecified, false)
+    if ¬ is_nil(tree, unspecified) {
+        wire.integer(tree, unspecified, false)
+    }
 
     wire.integer(tree, wire.child(tree, wire.child(tree, table, 3), 1), false)
     let signed page ← wire.child(tree, wire.child(tree, table, 4), 1)
@@ -2575,65 +2665,7 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
 
     for range 7 ‥ count let i {
         let signed extra ← wire.child(tree, table, i)
-        let string tag ← wire.symbol(tree, wire.child(tree, extra, 0))
-        mut signed rank ← 0
-
-        if tag ≡ "authored-over-128-int" {
-            rank ← 1
-            wire.expect_arity(tree, extra, 2)
-            let signed width ← wire.child(tree, extra, 1)
-
-            if ¬ is_nil(tree, width) then numeric_width_shape(tree, width)
-        }
-        elif tag ≡ "authored-wide-int" {
-            rank ← 2
-            wire.expect_arity(tree, extra, 2)
-            let signed width ← wire.child(tree, extra, 1)
-
-            if ¬ is_nil(tree, width) then numeric_width_shape(tree, width)
-        }
-        elif tag ≡ "assoc-size-values" {
-            rank ← 3
-            rows(tree, table, i, "projection", 4)
-
-            for range 1 ‥ wire.arity(tree, extra) let j {
-                let signed proj ← wire.child(tree, extra, j)
-                def_shape(tree, wire.child(tree, proj, 1))
-                def_shape(tree, wire.child(tree, proj, 2))
-                wire.integer(tree, wire.child(tree, proj, 3), false)
-            }
-        }
-        elif tag ≡ "forwarded-policy-words" {
-            rank ← 4
-            rows(tree, table, i, "site", 3)
-            mut set<string> seen_sites ← empty
-
-            for range 1 ‥ wire.arity(tree, extra) let j {
-                let signed site ← wire.child(tree, extra, j)
-                let string site_id ← wire.integer(tree, wire.child(tree, site, 1), false)
-
-                if seen_sites.has(site_id) then throw variant Invalid { reason = "duplicate policy site", node = site }
-
-                seen_sites.add(site_id)
-                tagged(tree, site, 2, "words", -1)
-                rows(tree, site, 2, "word", 3)
-                let signed words ← wire.child(tree, site, 2)
-                mut set<string> seen_words ← empty
-
-                for range 1 ‥ wire.arity(tree, words) let k {
-                    let signed pair ← wire.child(tree, words, k)
-                    let string authored ← wire.string_atom(tree, wire.child(tree, pair, 1))
-                    wire.string_atom(tree, wire.child(tree, pair, 2))
-
-                    if seen_words.has(authored) then throw variant Invalid { reason = "duplicate policy word", node = pair }
-
-                    seen_words.add(authored)
-                }
-            }
-        }
-        else {
-            throw variant Invalid { reason = "unexpected type-table provenance", node = extra }
-        }
+        let signed rank ← validate_provenance(tree, table, i, extra)
 
         if rank ≼ last_rank then throw variant Invalid { reason = "invalid type-table provenance order", node = extra }
 
@@ -3909,4 +3941,37 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
 @ public
 fn decode(list<b8> bytes, OwnerId owner, Limits limits) → Envelope ⇥ HirError {
     return decode_with_options(bytes, owner, limits, ParseOptions { fold_spans = false })
+}
+
++++ faber test
+import from "./envelope" let envelope
+import from "norma:sexp" let sexp
+
+fn hir_fixture() → string {
+    return "(\n  artifact\n  (header 169 8636301201451487047)\n  (source \"abc123\" \"test.faber\")\n  (interner \"Salve, Munde!\")\n  (\n    type-table\n    (next-index-var 0)\n    (unspecified-shape " + "#nil)\n    (authored-bits 0)\n    (authored-page-width " + "#f)\n    (indices)\n    (\n      types\n      (primitive string)\n      (primitive int)\n      (primitive float)\n      (primitive bool)\n      (primitive none)\n      (primitive void)\n      (primitive never)\n      (primitive unknown)\n      (primitive bytes)\n      (primitive regex)\n      (primitive match)\n      (primitive json)\n      (primitive value)\n      (primitive ascii)\n      (primitive instant)\n      (primitive signed)\n      (primitive unsigned)\n      (primitive decimal)\n    )\n  )\n  (resolved-generic-calls)\n  (\n    tensor-edge-policies\n    (calls)\n    (shifted-expressions)\n    (shifted-view-expressions)\n    (shifted-bindings)\n    (shifted-view-bindings)\n    (checked-call-contexts)\n    (function-requirements)\n    (provider-impls)\n    (ordering-comparisons)\n    (word-routes)\n  )\n  (\n    shape-obligations\n    (calls)\n    (call-size-bindings)\n    (functions)\n    (stores)\n    (function-size-bindings)\n    (proven-indexes)\n  )\n  (provenance)\n  (kernel-requirements)\n  (discard-exprs)\n  (\n    module\n    (items)\n    (\n      block\n      (\n        statements\n        (\n          statement\n          0\n          (span 0 0)\n          (\n            expr\n            (\n              expression\n              2\n              (span 0 0)\n              5\n              (\n                output\n                print\n                (\n                  arguments\n                  (\n                    expression\n                    1\n                    (span 0 0)\n                    0\n                    (literal (string \"Salve, Munde!\"))\n                  )\n                )\n              )\n            )\n          )\n        )\n      )\n      " + "#nil\n      (span 0 0)\n      (discipline " + "#false " + "#false " + "#false)\n      " + "#nil\n      " + "#nil\n    )\n    (annotations)\n    " + "#nil\n    " + "#false\n  )\n  (\n    presentation\n    (\n      trivia\n      (owners)\n      (attachments)\n      (block-ends)\n      (program-end 0 (span 0 0))\n      implicit\n      " + "#nil\n    )\n    (exprs (marks) (payloads))\n    (\n      loops\n      (conv-binders)\n      (axis-sugar)\n      (scan-conversions)\n      (range-coords)\n    )\n    (bindings (discards) (destructures) (modifiers))\n    (decls (dmarks) (ordered-enums) (variant-paths))\n    (authored-types)\n    (reduction-preludes)\n    (test-hooks)\n  )\n  " + "#nil\n  (\n    resolver\n    (namespace-exports)\n    (file-interfaces)\n    (symbols)\n    (imported-nominal-types)\n    (ambiguous-nominal-types)\n    (conversions)\n    (module-bindings)\n    (shader-roles)\n  )\n  (libraries (bindings) (items) (exports) (reexports))\n  (function-facts (entries) " + "#nil)\n  (resolved-uses)\n  (lanes)\n  (gpu-builtins)\n  (providers)\n  (\n    contract-roles\n    (ordering " + "#nil)\n    (ordering-bindings)\n    (closing " + "#nil)\n    (sinking " + "#nil)\n    (sinking-bindings)\n  )\n  (kernel-eligibility)\n  (display-tokens \"true\" \"false\" \"none\" \"tuple\")\n  " + "#nil\n  (deprecations (module " + "#nil) (policies) (definitions) (members))\n  (stamp 42)\n  (portable-policy \"\")\n  (callable-discipline)\n  (conversion-policy-verdicts)\n  (local-constant-facts)\n)\n"
+}
+
+
+fn result(string source) → string {
+    let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    do {
+        envelope.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { return reason }
+            case _ { return "other error" }
+        }
+    }
+}
+
+describe "envelope validator boundaries" {
+    test "type table and gpu builtin validation" {
+        let string fixture ← hir_fixture()
+        assert result(fixture) ≡ "ok"
+        assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) global-invocation-x))")) ≡ "ok"
+        assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) invalid))")) ≡ "invalid gpu builtin"
+        assert result(fixture.replace("(primitive decimal)\n    )\n  )", "(primitive decimal)\n    )\n    (authored-wide-int #nil)\n    (authored-over-128-int #nil)\n  )")) ≡ "invalid type-table provenance order"
+    }
 }
