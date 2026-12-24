@@ -216,6 +216,15 @@ fn test_all_literals_and_ops() → void ⇥ envelope.HirError {
 
     assert hir.decode_expression(unit.tables, blk.statements[0].expression).literal_value ≡ "99"
     assert hir.decode_expression(unit.tables, blk.statements[2].expression).literal_value ≡ "123456789012345678901234567890"
+    let body.Expression float_lit ← hir.decode_expression(unit.tables, blk.statements[5].expression)
+    assert float_lit.literal_value ≡ "4615063718147915776"
+    assert float_lit.literal_spelling.index ≡ -1
+    let body.Expression float_text ← hir.decode_expression(unit.tables, blk.statements[6].expression)
+    assert float_text.literal_value ≡ "4615063718147915776"
+    assert float_text.literal_spelling.index ≡ 2
+    let body.Expression math_atom ← hir.decode_expression(unit.tables, blk.statements[7].expression)
+    assert math_atom.literal_value ≡ "4614256656552045848"
+    assert math_atom.literal_spelling.index ≡ 3
     assert hir.decode_expression(unit.tables, blk.statements[7].expression).detail ≡ "math-atom"
     assert hir.decode_expression(unit.tables, blk.statements[11].expression).detail ≡ "json"
     assert hir.decode_expression(unit.tables, blk.statements[12].expression).detail ≡ "regex"
@@ -402,8 +411,50 @@ fn test_live_fixtures() → void ⇥ envelope.HirError {
     }
 }
 
+fn test_width_and_literal_boundaries() → void ⇥ envelope.HirError {
+    let list<string> widths ← ["(signed-bits 3)", "(unsigned-bits 3)", "(float-bits " + "#t 4 3)", "(decimal-bits 32 4)", "(signed-bits 8)", "(decimal-bits 65 0)", "(unknown-bits 3)", "(signed-bits 3 4)"]
+
+    for range 0 ‥ widths.length() let i {
+        let string scan ← "(scan (sum) inclusive " + int_expr(82, 1) + " (bindings (binding (def user 35) \"x\")) " + "#nil (group-domain (integer-range -5 +5) (integer-width " + widths[i] + ")) (ascending) ordered (binding (def user 36) \"x\") " + empty_block() + ")"
+        let string src ← wrap_artifact("\"x\"", stmt_node(1, "(expr " + expr_node(2, "1", scan) + ")"), "#nil")
+        let module.Unit unit ← load_unit(src, false)
+        let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+        mut bool rejected ← false
+
+        do {
+            hir.decode_expression(unit.tables, blk.statements[0].expression)
+        }
+        catch err {
+            match err {
+                case Malformed let ?, ? { rejected ← true }
+                case _ { throw err }
+            }
+        }
+
+        assert rejected ≡ (i ≽ 4)
+    }
+
+    let string bad ← wrap_artifact("\"pi\"", stmt_node(1, "(expr " + expr_node(2, "1", "(literal (math-atom (f64-bits 1) \"pi\" (bad)))") + ")"), "#nil")
+    let module.Unit unit ← load_unit(bad, false)
+    let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
+    mut bool rejected ← false
+
+    do {
+        hir.decode_expression(unit.tables, blk.statements[0].expression)
+    }
+    catch err {
+        match err {
+            case Malformed let ?, ? { rejected ← true }
+            case _ { throw err }
+        }
+    }
+
+    assert rejected
+}
+
 main {
     do {
+        test_width_and_literal_boundaries()
         test_all_statements()
         test_all_literals_and_ops()
         test_all_expressions_and_patterns()
