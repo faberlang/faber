@@ -2450,6 +2450,16 @@ impl TypeChecker<'_> {
         field_names: &[Symbol],
         field_types: &[TypeId],
     ) {
+        // Small payloads are cheaper to scan; wide payloads amortize this index
+        // across their arguments. Keep the first declaration, like `position`.
+        const INDEX_THRESHOLD: usize = 16;
+        let field_index = (field_names.len() >= INDEX_THRESHOLD).then(|| {
+            let mut index = FxHashMap::default();
+            for (position, &name) in field_names.iter().enumerate() {
+                index.entry(name).or_insert(position);
+            }
+            index
+        });
         let mut seen = FxHashSet::default();
         for arg in args {
             let Some(name) = arg.name else {
@@ -2464,7 +2474,11 @@ impl TypeChecker<'_> {
                     arg.span,
                 );
             }
-            let Some(index) = field_names.iter().position(|field| *field == name) else {
+            let index = match &field_index {
+                Some(index) => index.get(&name).copied(),
+                None => field_names.iter().position(|field| *field == name),
+            };
+            let Some(index) = index else {
                 self.check_expr(&mut arg.expr);
                 self.undefined_member(
                     radix_diagnostics::DiagnosticId::UnknownVariantField,
