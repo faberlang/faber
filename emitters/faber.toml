@@ -11,6 +11,7 @@ members = [
     "haskell",
     "wgsl",
     "wasm",
+    "wasm32",
     "stablehlo",
     "sexp",
     "python",
