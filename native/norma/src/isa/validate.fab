@@ -519,6 +519,54 @@ fn check_convert_op(signed func_id, signed block_id, ir.Inst inst, ir.ConvertOp 
     }
 }
 
+fn check_load_metadata(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, ir.ScalarTy ty, signed align_bytes, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none at ← all_vals.get(addr)
+
+    if at ⊭ none and at ≢ ir.ScalarTy.I32 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "load addr must be i32, got §"(ir.scalar_ty_name(at)))
+    }
+
+    if inst.ty ≢ ty {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "load result type §{got} does not match memory type §{want}"(got: ir.scalar_ty_name(inst.ty), want: ir.scalar_ty_name(ty)))
+    }
+
+    check_memory_geometry(func_id, block_id, inst, offset, ty, align_bytes, mut errors)
+}
+
+fn check_store_metadata(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, signed val, ir.ScalarTy ty, signed align_bytes, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none at ← all_vals.get(addr)
+    let ir.ScalarTy ∪ none vt ← all_vals.get(val)
+
+    if at ⊭ none and at ≢ ir.ScalarTy.I32 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store addr must be i32, got §"(ir.scalar_ty_name(at)))
+    }
+
+    if vt ⊭ none and vt ≢ ty {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store value type §{got} does not match memory type §{want}"(got: ir.scalar_ty_name(vt), want: ir.scalar_ty_name(ty)))
+    }
+
+    if inst.ty ≢ ty {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store result placeholder type §{got} does not match memory type §{want}"(got: ir.scalar_ty_name(inst.ty), want: ir.scalar_ty_name(ty)))
+    }
+
+    check_memory_geometry(func_id, block_id, inst, offset, ty, align_bytes, mut errors)
+}
+
+fn check_memory_geometry(signed func_id, signed block_id, ir.Inst inst, signed offset, ir.ScalarTy ty, signed align_bytes, mut list<VerifyError> errors) → void {
+    if offset ≺ -2147483648 or offset ≻ 2147483647 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "memory offset § does not fit signed i32"(offset))
+    }
+
+    if align_bytes ∉ [1, 2, 4, 8, 16] {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "memory alignment § is not a wasm32 power-of-two access alignment"(align_bytes))
+        return
+    }
+
+    if align_bytes ≻ ir.scalar_ty_bytes(ty) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "memory alignment § exceeds access width §"(align_bytes, ir.scalar_ty_bytes(ty)))
+    }
+}
+
 fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     match inst.op {
         case Const let c {
@@ -540,6 +588,15 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
             }
         }
         case Convert let cop, src, dst_ty then check_convert_op(func_id, block_id, inst, cop, src, dst_ty, available, all_vals, mut errors)
+        case Load let addr, offset, ty, align_bytes {
+            lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+            check_load_metadata(func_id, block_id, inst, addr, offset, ty, align_bytes, all_vals, mut errors)
+        }
+        case Store let addr, offset, val, ty, align_bytes {
+            lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+            lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+            check_store_metadata(func_id, block_id, inst, addr, offset, val, ty, align_bytes, all_vals, mut errors)
+        }
     }
 }
 
@@ -649,7 +706,7 @@ fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.Sca
 
 fn push_children(list<signed> kids, mut list<signed> work_bid, mut list<bool> work_enter) → void {
     work_bid.extend(kids.invert())
-    work_enter.extend(kids.map(fn (signed kid) ∴ true))
+    work_enter.extend(kids.map(fn (signed kid) capture ∴ true))
 }
 
 fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
@@ -674,7 +731,7 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
         let _ ? ← work_enter.remove_last()
 
         if ¬ entering {
-            let signed mark ← frame_marks.remove_last() ⁇ -1
+            let signed mark ← frame_marks.remove_last() ⁇ (-1)
             undo_to(mark, mut available, mut undo_log)
             continue
         }

@@ -141,6 +141,8 @@ fn uses_i64(ir.Inst inst) → bool {
 
     match inst.op {
         case ir.ScalarOp.Convert let ?, ?, dst_ty then return dst_ty ≡ ir.ScalarTy.I64
+        case ir.ScalarOp.Load let ?, ?, ty, ? then return ty ≡ ir.ScalarTy.I64
+        case ir.ScalarOp.Store let ?, ?, ?, ty, ? then return ty ≡ ir.ScalarTy.I64
         case _ then return false
     }
 }

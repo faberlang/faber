@@ -14,7 +14,8 @@ fail-closed proof boundary before emitting any bytes.
         rejects non-stack or invalid profiles, stale graph or profile revisions
         (via \texttt{stack\_validate.is\_module\_stack\_plan\_proof\_current}),
         and any plan failing \texttt{stack\_validate.verify\_module\_stack\_plan}
-        before writing bytes.
+        before writing bytes. Modules with memory ops require current verified
+        \texttt{norma:isa/wasm\_memory} plans and matching SSA bindings.
   \item \textbf{Floored signed division and remainder:} Faber and LIR
         \texttt{SDivFloor} and \texttt{SRemFloor} round toward $-\infty$
         ($-7 / 2 = -4$, $-7 \bmod 2 = 1$), whereas WebAssembly
@@ -38,10 +39,12 @@ fail-closed proof boundary before emitting any bytes.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Host-free scalar integer slice:} encodes \texttt{i8},
-        \texttt{i16}, \texttt{i32}, and \texttt{i64} scalar exports with zero
-        imports. Linear memory, calls, closures, floats, SIMD, and host runtime
-        imports attach in later slices (\texttt{\#1706}--\texttt{\#1709}).
+  \item \textbf{Scalar and linear-memory slice:} encodes \texttt{i8},
+        \texttt{i16}, \texttt{i32}, and \texttt{i64} scalar exports plus
+        verified \texttt{Load}/\texttt{Store} ops with explicit wrapping
+        address offsets and a one-page memory export. Calls, closures, static
+        data, shadow frames, floats, SIMD, and host runtime imports attach in
+        later slices (\texttt{\#1707}--\texttt{\#1709}).
   \item \textbf{Trap diagnostics:} \texttt{StackOp.Trap} lowers to WebAssembly
         \texttt{unreachable} without native trap-site metadata strings.
 \end{itemize}
@@ -52,7 +55,10 @@ import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
+import from "norma:isa/wasm_memory"
 import from "./binary"
+import from "./memory_encode"
+import from "./memory_lower"
 
 @ public
 class EncodeError {
@@ -69,10 +75,18 @@ class ScratchLocals {
     let signed tmp64_a
     let signed tmp64_b
     let signed tmp64_q
+    let signed store_tmp32
+    let signed store_tmp64
 }
 
 class TypePool {
     mut list<binary.FuncType> types = empty
+}
+
+class ModuleMemoryPlan {
+    mut bool uses_memory = false
+    mut signed min_pages = -1
+    mut signed max_pages = -1
 }
 
 @ public
@@ -172,20 +186,57 @@ fn inst_needs_tmp64(stack_plan.StackOp op) → bool {
     }
 }
 
-fn plan_scratch_locals(stack_plan.FuncStackPlan fp, mut list<signed> body_local_tys) → ScratchLocals {
-    mut bool need32 ← false
-    mut bool need64 ← false
+fn store_needs_scratch32(stack_plan.StackOp op) → bool {
+    match op {
+        case stack_plan.StackOp.Store let ?, offset, ty, ? then return offset ≢ 0 and ty ≢ ir.ScalarTy.I64
+        case _ then return false
+    }
+}
 
+fn store_needs_scratch64(stack_plan.StackOp op) → bool {
+    match op {
+        case stack_plan.StackOp.Store let ?, offset, ty, ? then return offset ≢ 0 and ty ≡ ir.ScalarTy.I64
+        case _ then return false
+    }
+}
+
+fn fp_needs_tmp32(stack_plan.FuncStackPlan fp) → bool {
     for from fp.insts let si {
-        if inst_needs_tmp32(si.op) {
-            need32 ← true
-        }
-
-        if inst_needs_tmp64(si.op) {
-            need64 ← true
-        }
+        if inst_needs_tmp32(si.op) then return true
     }
 
+    return false
+}
+
+fn fp_needs_tmp64(stack_plan.FuncStackPlan fp) → bool {
+    for from fp.insts let si {
+        if inst_needs_tmp64(si.op) then return true
+    }
+
+    return false
+}
+
+fn fp_needs_store32(stack_plan.FuncStackPlan fp) → bool {
+    for from fp.insts let si {
+        if store_needs_scratch32(si.op) then return true
+    }
+
+    return false
+}
+
+fn fp_needs_store64(stack_plan.FuncStackPlan fp) → bool {
+    for from fp.insts let si {
+        if store_needs_scratch64(si.op) then return true
+    }
+
+    return false
+}
+
+fn plan_scratch_locals(stack_plan.FuncStackPlan fp, mut list<signed> body_local_tys) → ScratchLocals {
+    let bool need32 ← fp_needs_tmp32(fp)
+    let bool need64 ← fp_needs_tmp64(fp)
+    let bool need_store32 ← fp_needs_store32(fp)
+    let bool need_store64 ← fp_needs_store64(fp)
     mut signed next_idx ← fp.locals.length()
     mut signed t32a ← -1
     mut signed t32b ← -1
@@ -207,10 +258,27 @@ fn plan_scratch_locals(stack_plan.FuncStackPlan fp, mut list<signed> body_local_
         t64a ← next_idx
         t64b ← next_idx + 1
         t64q ← next_idx + 2
+        next_idx ← next_idx + 3
         body_local_tys.extend([binary.VAL_I64, binary.VAL_I64, binary.VAL_I64])
     }
 
-    return ScratchLocals { tmp32_a ← t32a, tmp32_b ← t32b, tmp32_q ← t32q, tmp64_a ← t64a, tmp64_b ← t64b, tmp64_q ← t64q }
+    mut signed st32 ← -1
+
+    if need_store32 {
+        st32 ← next_idx
+        next_idx ↑
+        body_local_tys.append(binary.VAL_I32)
+    }
+
+    mut signed st64 ← -1
+
+    if need_store64 {
+        st64 ← next_idx
+        next_idx ↑
+        body_local_tys.append(binary.VAL_I64)
+    }
+
+    return ScratchLocals { tmp32_a ← t32a, tmp32_b ← t32b, tmp32_q ← t32q, tmp64_a ← t64a, tmp64_b ← t64b, tmp64_q ← t64q, store_tmp32 ← st32, store_tmp64 ← st64 }
 }
 
 # Emits branchless condition `(r != 0) & ((r ^ b) < 0)` as an `i32` flag on stack.
@@ -586,7 +654,30 @@ fn emit_control_op(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackOp
     }
 }
 
-fn emit_stack_inst(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackInst si, ScratchLocals sc) → void ⇥ binary.BinaryError {
+fn check_memory_stack_op(map<signed, wasm_memory.WasmMemAccess> accesses, stack_plan.StackInst si, signed access_id, signed offset, ir.ScalarTy ty, signed align_bytes, bool is_store) → void ⇥ binary.BinaryError {
+    let wasm_memory.WasmMemAccess ∪ none found ← accesses.get(access_id)
+
+    if found ⊨ none then throw binary.BinaryError { kind ← "memory-plan", message ← "memory operation references access § absent from the verified plan"(access_id) }
+
+    let wasm_memory.WasmMemAccess acc ← found
+    require acc.is_store ≡ is_store throw binary.BinaryError { kind ← "memory-plan", message ← "memory operation access § kind differs from verified plan"(access_id) }
+    require acc.offset_bytes ≡ offset and acc.width_bytes ≡ ir.scalar_ty_bytes(ty) and acc.align_bytes ≡ align_bytes throw binary.BinaryError { kind ← "memory-plan", message ← "memory operation access § metadata differs from verified plan"(access_id) }
+    require acc.origin.lir_func ≡ si.origin.lir_func and acc.origin.lir_block ≡ si.origin.lir_block and acc.origin.lir_inst ≡ si.origin.lir_inst and acc.origin.derived_step ≡ si.origin.derived_step throw binary.BinaryError { kind ← "memory-plan", message ← "memory operation access § origin differs from verified plan"(access_id) }
+}
+
+fn emit_memory_stack_op(mut binary.ByteBuf buf, stack_plan.StackInst si, ScratchLocals sc, map<signed, wasm_memory.WasmMemAccess> accesses, signed access_id, signed offset, ir.ScalarTy ty, signed align_bytes, bool is_store) → void ⇥ binary.BinaryError {
+    check_memory_stack_op(accesses, si, access_id, offset, ty, align_bytes, is_store)
+
+    if is_store {
+        let signed scratch ← when ty ≡ ir.ScalarTy.I64 then sc.store_tmp64 else sc.store_tmp32
+        memory_encode.write_store_instruction(mut buf, ty, offset, align_bytes, scratch)
+        return
+    }
+
+    memory_encode.write_load_instruction(mut buf, ty, offset, align_bytes)
+}
+
+fn emit_stack_inst(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackInst si, ScratchLocals sc, map<signed, wasm_memory.WasmMemAccess> accesses) → void ⇥ binary.BinaryError {
     if emit_control_op(mut buf, mut pool, si.op) then return
 
     match si.op {
@@ -602,11 +693,13 @@ fn emit_stack_inst(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackIn
         case stack_plan.StackOp.Cmp let cop, wt, sty then emit_cmp(mut buf, cop, wt, sty, sc)
         case stack_plan.StackOp.Select let ? then binary.write_byte(mut buf, binary.OP_SELECT)
         case stack_plan.StackOp.Convert let cop, st, dt, sw, dw then emit_convert(mut buf, cop, st, dt, sw, dw)
+        case stack_plan.StackOp.Load let access_id, offset, ty, align_bytes then emit_memory_stack_op(mut buf, si, sc, accesses, access_id, offset, ty, align_bytes, false)
+        case stack_plan.StackOp.Store let access_id, offset, ty, align_bytes then emit_memory_stack_op(mut buf, si, sc, accesses, access_id, offset, ty, align_bytes, true)
         case _ {}
     }
 }
 
-fn encode_func(stack_plan.FuncStackPlan fp, mut TypePool pool) → binary.CodeBody ⇥ EncodeError {
+fn encode_func(stack_plan.FuncStackPlan fp, mut TypePool pool, map<signed, wasm_memory.WasmMemAccess> accesses) → binary.CodeBody ⇥ EncodeError {
     mut list<signed> body_local_tys ← empty
 
     for range fp.param_tys.length() ‥ fp.locals.length() let i {
@@ -618,7 +711,7 @@ fn encode_func(stack_plan.FuncStackPlan fp, mut TypePool pool) → binary.CodeBo
 
     for from fp.insts let si {
         do {
-            emit_stack_inst(mut body, mut pool, si, sc)
+            emit_stack_inst(mut body, mut pool, si, sc, accesses)
         }
         catch err {
             throw enc_err("binary-encode", fp.func_id, si.origin, binary.format_binary_error(err))
@@ -626,6 +719,22 @@ fn encode_func(stack_plan.FuncStackPlan fp, mut TypePool pool) → binary.CodeBo
     }
 
     return binary.CodeBody { local_tys ← body_local_tys, body ← body.bytes }
+}
+
+fn op_is_memory(stack_plan.StackOp op) → bool {
+    match op {
+        case stack_plan.StackOp.Load let ?, ?, ?, ? then return true
+        case stack_plan.StackOp.Store let ?, ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn func_has_memory(stack_plan.FuncStackPlan fp) → bool {
+    for from fp.insts let si {
+        if op_is_memory(si.op) then return true
+    }
+
+    return false
 }
 
 fn check_verified_boundary(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → void ⇥ EncodeError {
@@ -638,26 +747,102 @@ fn check_verified_boundary(stack_validate.VerifiedModuleStackPlan proof, ir.Modu
     require verrs.is_empty() throw enc_err("invalid-plan", verrs[0].func_id, verrs[0].origin, stack_validate.format_error(verrs[0]))
 }
 
-@ public
-fn encode_verified_module(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → list<b8> ⇥ EncodeError {
-    check_verified_boundary(proof, m, p, profile_revision)
-    mut TypePool pool ← TypePool {}
-    mut list<signed> func_type_indices ← empty
-    mut list<binary.CodeBody> codes ← empty
+fn verify_memory_stack_proof(stack_plan.FuncStackPlan fp, ir.Func func, profile.TargetProfile p, signed profile_revision) → stack_validate.VerifiedFuncStackPlan ⇥ EncodeError {
+    let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
 
-    for from proof.plan.functions let fp {
-        let signed tidx ← intern_func_type(mut pool, map_val_codes(fp.param_tys), map_val_codes(fp.result_tys))
-        func_type_indices.append(tidx)
-        codes.append(encode_func(fp, mut pool))
+    do {
+        return stack_validate.verify_func_stack_plan_proof(fp, func, p, profile_revision)
+    }
+    catch errs {
+        throw enc_err("invalid-memory-plan", func.id, orig, stack_validate.format_error(errs[0]))
+    }
+}
+
+fn verify_memory_proof_for_func(wasm_memory.VerifiedWasmMemoryPlan mem_proof, stack_plan.FuncStackPlan fp, ir.Func func, profile.TargetProfile p, signed profile_revision) → void ⇥ EncodeError {
+    let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
+    let stack_validate.VerifiedFuncStackPlan vfsp ← verify_memory_stack_proof(fp, func, p, profile_revision)
+    require wasm_memory.is_verified_wasm_memory_plan_current(mem_proof, vfsp, func, p, profile_revision) throw enc_err("stale-memory-proof", func.id, orig, "verified memory plan is stale for function `§`"(func.name))
+    let list<wasm_memory.WasmMemError> mem_errs ← wasm_memory.verify_wasm_memory_plan(mem_proof.plan, vfsp, func, p, profile_revision)
+    require mem_errs.is_empty() throw enc_err("invalid-memory-plan", func.id, orig, wasm_memory.format_error(mem_errs[0]))
+
+    do {
+        let _ ? ← memory_lower.build_memory_ops(func, mem_proof, vfsp, p, profile_revision)
+    }
+    catch msg {
+        throw enc_err("invalid-memory-binding", func.id, orig, msg)
+    }
+}
+
+fn select_module_memory(stack_validate.VerifiedModuleStackPlan proof, list<wasm_memory.VerifiedWasmMemoryPlan> memory_proofs, ir.Module m, profile.TargetProfile p, signed profile_revision) → ModuleMemoryPlan ⇥ EncodeError {
+    mut ModuleMemoryPlan out ← ModuleMemoryPlan {}
+
+    for from proof.plan.functions at [i] let fp {
+        if ¬ func_has_memory(fp) then continue
+
+        out.uses_memory ← true
+        let ir.Origin orig ← ir.origin(fp.func_id, -1, -1, 0)
+        require i ≺ memory_proofs.length() throw enc_err("missing-memory-plan", fp.func_id, orig, "function `§` uses linear memory without a verified memory plan"(fp.func_name))
+        let wasm_memory.VerifiedWasmMemoryPlan mem_proof ← memory_proofs[i]
+        verify_memory_proof_for_func(mem_proof, fp, m.functions[i], p, profile_revision)
+        let signed init_pages ← mem_proof.plan.config.initial_pages
+        let signed max_pages ← mem_proof.plan.config.max_pages
+
+        if out.min_pages ≺ 0 {
+            out.min_pages ← init_pages
+            out.max_pages ← max_pages
+        }
+        else {
+            require out.min_pages ≡ init_pages and out.max_pages ≡ max_pages throw enc_err("memory-plan-config", fp.func_id, orig, "function memory plans disagree on page limits")
+        }
     }
 
+    return out
+}
+
+fn function_accesses(stack_plan.FuncStackPlan fp, list<wasm_memory.VerifiedWasmMemoryPlan> memory_proofs, signed index) → map<signed, wasm_memory.WasmMemAccess> {
+    if ¬ func_has_memory(fp) then return empty
+    let wasm_memory.VerifiedWasmMemoryPlan mem_proof ← memory_proofs[index]
+    return wasm_memory.index_verified_accesses(mem_proof)
+}
+
+fn build_exports(stack_validate.VerifiedModuleStackPlan proof, bool uses_memory) → list<binary.ExportDef> {
     mut list<binary.ExportDef> exports ← empty
 
     for from proof.plan.exports let ex {
         exports.append(binary.ExportDef { name ← ex.name, kind ← binary.KIND_FUNC, index ← ex.func_plan_index })
     }
 
-    let binary.WasmModule wm ← binary.WasmModule { types ← pool.types, func_type_indices ← func_type_indices, exports ← exports, codes ← codes } from binary.empty_module()
+    if uses_memory {
+        exports.append(binary.ExportDef { name ← "memory", kind ← binary.KIND_MEM, index ← 0 })
+    }
+
+    return exports
+}
+
+fn build_memories(ModuleMemoryPlan mem) → list<binary.MemoryDef> {
+    if ¬ mem.uses_memory then return empty
+
+    return [binary.MemoryDef { limits ← binary.WasmLimits { min ← mem.min_pages, max ← mem.max_pages } }]
+}
+
+@ public
+fn encode_verified_module_with_memory(stack_validate.VerifiedModuleStackPlan proof, list<wasm_memory.VerifiedWasmMemoryPlan> memory_proofs, ir.Module m, profile.TargetProfile p, signed profile_revision) → list<b8> ⇥ EncodeError {
+    check_verified_boundary(proof, m, p, profile_revision)
+    let ModuleMemoryPlan mem ← select_module_memory(proof, memory_proofs, m, p, profile_revision)
+    mut TypePool pool ← TypePool {}
+    mut list<signed> func_type_indices ← empty
+    mut list<binary.CodeBody> codes ← empty
+
+    for from proof.plan.functions at [i] let fp {
+        let signed tidx ← intern_func_type(mut pool, map_val_codes(fp.param_tys), map_val_codes(fp.result_tys))
+        func_type_indices.append(tidx)
+        let map<signed, wasm_memory.WasmMemAccess> accesses ← function_accesses(fp, memory_proofs, i)
+        codes.append(encode_func(fp, mut pool, accesses))
+    }
+
+    let list<binary.ExportDef> exports ← build_exports(proof, mem.uses_memory)
+    let list<binary.MemoryDef> memories ← build_memories(mem)
+    let binary.WasmModule wm ← binary.WasmModule { types ← pool.types, func_type_indices ← func_type_indices, memories ← memories, exports ← exports, codes ← codes } from binary.empty_module()
 
     do {
         return binary.assemble_module(wm)
@@ -665,4 +850,9 @@ fn encode_verified_module(stack_validate.VerifiedModuleStackPlan proof, ir.Modul
     catch err {
         throw enc_err("binary-assemble", -1, ir.origin(-1, -1, -1, 0), binary.format_binary_error(err))
     }
+}
+
+@ public
+fn encode_verified_module(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → list<b8> ⇥ EncodeError {
+    return encode_verified_module_with_memory(proof, empty, m, p, profile_revision)
 }

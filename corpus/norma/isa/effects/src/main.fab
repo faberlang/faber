@@ -237,38 +237,11 @@ fn pure_diamond_sexp() → string {
 }
 
 fn multi_diamond_sexp() → string {
-    return «(lir (schema 1) (name "multi") (entries (entry export "multi" fn0))
-  (functions (fn fn0 "multi" (sig (cc fast) (params i64 i64) (rets i64 i64))
-    (block bb0 (params (v0 i64) (v1 i64))
-      (inst (res (v2 i64)) (const (i64 +0)))
-      (inst (res (v3 i8)) (cmp sgt v0 v2))
-      (br v3 (bb1) (bb2)))
-    (block bb1
-      (inst (res (v4 i64)) (int add v0 v1))
-      (inst (res (v5 i64)) (int sub v0 v1))
-      (jmp (bb3 v4 v5)))
-    (block bb2
-      (inst (res (v6 i64)) (int sub v1 v0))
-      (inst (res (v7 i64)) (int add v1 v1))
-      (jmp (bb3 v6 v7)))
-    (block bb3 (params (v8 i64) (v9 i64)) (ret v8 v9)))))»
+    return «(lir (schema 1) (name "multi") (entries (entry export "multi" fn0))↵  (functions (fn fn0 "multi" (sig (cc fast) (params i64 i64) (rets i64 i64))↵    (block bb0 (params (v0 i64) (v1 i64))↵      (inst (res (v2 i64)) (const (i64 +0)))↵      (inst (res (v3 i8)) (cmp sgt v0 v2))↵      (br v3 (bb1) (bb2)))↵    (block bb1↵      (inst (res (v4 i64)) (int add v0 v1))↵      (inst (res (v5 i64)) (int sub v0 v1))↵      (jmp (bb3 v4 v5)))↵    (block bb2↵      (inst (res (v6 i64)) (int sub v1 v0))↵      (inst (res (v7 i64)) (int add v1 v1))↵      (jmp (bb3 v6 v7)))↵    (block bb3 (params (v8 i64) (v9 i64)) (ret v8 v9)))))»
 }
 
 fn chained_diamond_sexp() → string {
-    return «(lir (schema 1) (name "chain") (entries (entry export "chain" fn0))
-  (functions (fn fn0 "chain" (sig (cc fast) (params i64 i64) (rets i64))
-    (block bb0 (params (v0 i64) (v1 i64))
-      (inst (res (v2 i64)) (const (i64 +0)))
-      (inst (res (v3 i8)) (cmp sgt v0 v2))
-      (br v3 (bb1) (bb2)))
-    (block bb1 (jmp (bb3 v0)))
-    (block bb2 (jmp (bb3 v1)))
-    (block bb3 (params (v4 i64))
-      (inst (res (v5 i8)) (cmp sgt v4 v2))
-      (br v5 (bb4) (bb5)))
-    (block bb4 (inst (res (v6 i64)) (int add v4 v1)) (jmp (bb6 v6)))
-    (block bb5 (inst (res (v7 i64)) (int sub v4 v1)) (jmp (bb6 v7)))
-    (block bb6 (params (v8 i64)) (ret v8)))))»
+    return «(lir (schema 1) (name "chain") (entries (entry export "chain" fn0))↵  (functions (fn fn0 "chain" (sig (cc fast) (params i64 i64) (rets i64))↵    (block bb0 (params (v0 i64) (v1 i64))↵      (inst (res (v2 i64)) (const (i64 +0)))↵      (inst (res (v3 i8)) (cmp sgt v0 v2))↵      (br v3 (bb1) (bb2)))↵    (block bb1 (jmp (bb3 v0)))↵    (block bb2 (jmp (bb3 v1)))↵    (block bb3 (params (v4 i64))↵      (inst (res (v5 i8)) (cmp sgt v4 v2))↵      (br v5 (bb4) (bb5)))↵    (block bb4 (inst (res (v6 i64)) (int add v4 v1)) (jmp (bb6 v6)))↵    (block bb5 (inst (res (v7 i64)) (int sub v4 v1)) (jmp (bb6 v7)))↵    (block bb6 (params (v8 i64)) (ret v8)))))»
 }
 
 fn guarded_div_sexp() → string {
@@ -301,6 +274,7 @@ fn check_effect_summaries() → void {
     assert effects.trap_behavior_name(effects.TrapBehavior.NoTrap) ≡ "no-trap"
     assert effects.trap_behavior_name(effects.TrapBehavior.MayTrapDivZero) ≡ "may-trap-div-zero"
     assert effects.trap_behavior_name(effects.TrapBehavior.MayTrapOverflow) ≡ "may-trap-overflow"
+    assert effects.trap_behavior_name(effects.TrapBehavior.MayTrapMemory) ≡ "may-trap-memory"
     assert effects.trap_behavior_name(effects.TrapBehavior.AlwaysTraps) ≡ "always-traps"
     assert effects.select_decision_name(effects.SelectDecision.Converted) ≡ "converted"
     assert effects.select_decision_name(effects.SelectDecision.KeptTrappingArm) ≡ "kept-trapping-arm"
@@ -335,6 +309,18 @@ fn check_effect_summaries() → void {
     assert copy_eff.can_speculate
     let effects.EffectSummary conv_eff ← effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 })
     assert conv_eff.can_speculate
+    let effects.EffectSummary load_eff ← effects.op_effects(variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I32, align_bytes ← 4 })
+    assert ¬ load_eff.pure
+    assert load_eff.reads_memory
+    assert ¬ load_eff.writes_memory
+    assert load_eff.trap ≡ effects.TrapBehavior.MayTrapMemory
+    assert ¬ load_eff.can_speculate
+    let effects.EffectSummary store_eff ← effects.op_effects(variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, ty ← ir.ScalarTy.I32, align_bytes ← 4 })
+    assert ¬ store_eff.pure
+    assert ¬ store_eff.reads_memory
+    assert store_eff.writes_memory
+    assert store_eff.trap ≡ effects.TrapBehavior.MayTrapMemory
+    assert ¬ store_eff.can_speculate
     assert effects.term_traps(variant ir.Term.Trap { kind ← types.TrapKind.DivisionByZero, code ← 1 })
     assert ¬ effects.term_traps(variant ir.Term.Return { values ← [] })
 }
@@ -395,7 +381,8 @@ fn check_multi_and_chained_for(profile.TargetProfile p) → void {
                 if inst.result ≡ 8 {
                     assert then_val ≡ 4
                     assert else_val ≡ 6
-                } else {
+                }
+                else {
                     assert inst.result ≡ 9
                     assert then_val ≡ 5
                     assert else_val ≡ 7

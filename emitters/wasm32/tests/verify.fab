@@ -176,6 +176,35 @@ fn scalar_suite_lir() → string {
     return «(lir (schema 1) (name "scalar_suite")↵  (entries↵    (entry export "i64_add" fn0)↵    (entry export "i64_slt" fn1)↵    (entry export "i64_ult" fn2)↵    (entry export "i64_ashr" fn3)↵    (entry export "i64_lshr" fn4)↵    (entry export "sdiv64" fn5)↵    (entry export "srem64" fn6)↵    (entry export "sdiv32" fn7)↵    (entry export "srem32" fn8)↵    (entry export "add_i8" fn9)↵    (entry export "slt_i8" fn10)↵    (entry export "ult_i8" fn11)↵    (entry export "sext_i8_i64" fn12)↵    (entry export "zext_i8_i64" fn13)↵    (entry export "trunc_i64_i16" fn14)↵    (entry export "sext_i16_i32" fn15)↵    (entry export "pick" fn16)↵    (entry export "safe_div" fn17)↵    (entry export "swap_n" fn18)↵    (entry export "gcd" fn19)↵    (entry export "irred" fn20))↵  (functions↵    (fn fn0 "i64_add" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))↵    (fn fn1 "i64_slt" (sig (cc fast) (params i64 i64) (rets i8))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i8)) (cmp slt v0 v1))↵        (ret v2)))↵    (fn fn2 "i64_ult" (sig (cc fast) (params i64 i64) (rets i8))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i8)) (cmp ult v0 v1))↵        (ret v2)))↵    (fn fn3 "i64_ashr" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit ashr v0 v1))↵        (ret v2)))↵    (fn fn4 "i64_lshr" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit lshr v0 v1))↵        (ret v2)))↵    (fn fn5 "sdiv64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn6 "srem64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn7 "sdiv32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn8 "srem32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn9 "add_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (int add v0 v1))↵        (ret v2)))↵    (fn fn10 "slt_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (cmp slt v0 v1))↵        (ret v2)))↵    (fn fn11 "ult_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (cmp ult v0 v1))↵        (ret v2)))↵    (fn fn12 "sext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8))↵        (inst (res (v1 i64)) (convert sext v0 i64))↵        (ret v1)))↵    (fn fn13 "zext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8))↵        (inst (res (v1 i64)) (convert zext v0 i64))↵        (ret v1)))↵    (fn fn14 "trunc_i64_i16" (sig (cc fast) (params i64) (rets i16))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i16)) (convert trunc v0 i16))↵        (ret v1)))↵    (fn fn15 "sext_i16_i32" (sig (cc fast) (params i16) (rets i32))↵      (block bb0 (params (v0 i16))↵        (inst (res (v1 i32)) (convert sext v0 i32))↵        (ret v1)))↵    (fn fn16 "pick" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int add v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn17 "safe_div" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int sdiv.floor v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn18 "swap_n" (sig (cc fast) (params i64 i64 i32) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64) (v2 i32))↵        (jmp (bb1 v0 v1 v2)))↵      (block bb1 (params (v3 i64) (v4 i64) (v5 i32))↵        (inst (res (v6 i32)) (const (i32 +0)))↵        (inst (res (v7 i8)) (cmp sgt v5 v6))↵        (br v7 (bb2) (bb3)))↵      (block bb2↵        (inst (res (v8 i32)) (const (i32 +1)))↵        (inst (res (v9 i32)) (int sub v5 v8))↵        (jmp (bb1 v4 v3 v9)))↵      (block bb3↵        (ret v3)))↵    (fn fn19 "gcd" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (jmp (bb1 v0 v1)))↵      (block bb1 (params (v2 i64) (v3 i64))↵        (inst (res (v4 i64)) (const (i64 +0)))↵        (inst (res (v5 i8)) (cmp ne v3 v4))↵        (br v5 (bb2) (bb3)))↵      (block bb2↵        (inst (res (v6 i64)) (int srem.floor v2 v3))↵        (jmp (bb1 v3 v6)))↵      (block bb3↵        (ret v2)))↵    (fn fn20 "irred" (sig (cc fast) (params i8 i32 i32) (rets i32))↵      (block bb0 (params (v0 i8) (v1 i32) (v2 i32))↵        (br v0 (bb1 v1 v2) (bb2 v1 v2)))↵      (block bb1 (params (v5 i32) (v6 i32))↵        (inst (res (v10 i32)) (const (i32 +1)))↵        (inst (res (v11 i32)) (int sub v5 v10))↵        (inst (res (v12 i32)) (int add v6 v10))↵        (inst (res (v13 i32)) (const (i32 +0)))↵        (inst (res (v14 i8)) (cmp sgt v11 v13))↵        (br v14 (bb2 v11 v12) (bb3 v12)))↵      (block bb2 (params (v7 i32) (v8 i32))↵        (inst (res (v20 i32)) (const (i32 +1)))↵        (inst (res (v21 i32)) (int sub v7 v20))↵        (inst (res (v22 i32)) (const (i32 +10)))↵        (inst (res (v23 i32)) (int add v8 v22))↵        (inst (res (v24 i32)) (const (i32 +0)))↵        (inst (res (v25 i8)) (cmp sgt v21 v24))↵        (br v25 (bb1 v21 v23) (bb3 v23)))↵      (block bb3 (params (v30 i32))↵        (ret v30)))))»
 }
 
+fn memory_suite_lir() → string {
+    return «(lir (schema 1) (name "memory_suite")↵  (entries↵    (entry export "wrap_add" fn0)↵    (entry export "wrap_offset" fn1)↵    (entry export "wrap_signed" fn2)↵    (entry export "wrap_store" fn3)↵    (entry export "last_byte" fn4)↵    (entry export "cross_load16" fn5)↵    (entry export "nested_layout" fn6)↵    (entry export "bits_roundtrip" fn7)↵    (entry export "load64" fn8))↵  (functions↵    (fn fn0 "wrap_add" (sig (cc fast) (params ptr i32 ptr i64) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 i32) (v2 ptr) (v3 i64))↵        (inst (res) (store v0 +0 v1 natural))↵        (inst (res (v4 ptr)) (ptr.add v2 v3))↵        (inst (res (v5 i32)) (load i32 v4 +0 natural))↵        (ret v5)))↵    (fn fn1 "wrap_offset" (sig (cc fast) (params ptr ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i32))↵        (inst (res) (store v0 +0 v2 natural))↵        (inst (res (v3 i32)) (load i32 v1 +1 natural))↵        (ret v3)))↵    (fn fn2 "wrap_signed" (sig (cc fast) (params ptr ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i32))↵        (inst (res) (store v0 +0 v2 natural))↵        (inst (res (v3 i32)) (load i32 v1 -1 natural))↵        (ret v3)))↵    (fn fn3 "wrap_store" (sig (cc fast) (params ptr ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i32))↵        (inst (res) (store v0 +0 v2 natural))↵        (inst (res) (store v1 +1 v2 natural))↵        (inst (res (v3 i32)) (load i32 v0 +0 natural))↵        (ret v3)))↵    (fn fn4 "last_byte" (sig (cc fast) (params ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 i32))↵        (inst (res (v4 i8)) (convert trunc v1 i8))↵        (inst (res) (store v0 +0 v4 natural))↵        (inst (res (v2 i8)) (load i8 v0 +0 natural))↵        (inst (res (v3 i32)) (convert zext v2 i32))↵        (ret v3)))↵    (fn fn5 "cross_load16" (sig (cc fast) (params ptr) (rets i32))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i16)) (load i16 v0 +0 natural))↵        (inst (res (v2 i32)) (convert zext v1 i32))↵        (ret v2)))↵    (fn fn6 "nested_layout" (sig (cc fast) (params ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 i32))↵        (inst (res (v2 i64)) (const (i64 +128)))↵        (inst (res (v3 ptr)) (convert bitcast v2 ptr))↵        (inst (res) (store v0 +0 v3 natural))↵        (inst (res (v4 i64)) (const (i64 +144)))↵        (inst (res (v5 ptr)) (convert bitcast v4 ptr))↵        (inst (res) (store v0 +4 v5 natural))↵        (inst (res (v6 ptr)) (load ptr v0 +4 natural))↵        (inst (res) (store v6 +8 v1 natural))↵        (inst (res (v7 i32)) (load i32 v6 +8 natural))↵        (ret v7)))↵    (fn fn7 "bits_roundtrip" (sig (cc fast) (params ptr) (rets i64))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i64)) (convert bitcast v0 i64))↵        (inst (res (v2 ptr)) (convert bitcast v1 ptr))↵        (inst (res (v3 i64)) (convert bitcast v2 i64))↵        (ret v3)))↵    (fn fn8 "load64" (sig (cc fast) (params ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 i32))↵        (inst (res (v2 i64)) (const (i64 +4294967296)))↵        (inst (res (v3 i64)) (convert zext v1 i64))↵        (inst (res (v4 i64)) (int add v2 v3))↵        (inst (res) (store v0 +0 v4 natural))↵        (inst (res (v5 i64)) (load i64 v0 +0 natural))↵        (inst (res (v6 i32)) (convert trunc v5 i32))↵        (ret v6)))))»
+}
+
+fn check_memory_suite(string wasm_memory_path) → void {
+    let string wat ← validate_and_print_wat(wasm_memory_path, "memory_suite")
+
+    if ¬ wat.contains("memory") or ¬ wat.contains("i32.add") or ¬ wat.contains("i32.load") {
+        panic "expected memory_suite WAT to contain memory and explicit address addition"
+    }
+
+    # #1409 C1 address probe: explicit i32.add wraps where a Wasm memarg offset traps.
+    expect_invoke(wasm_memory_path, "wrap_add", ["0", "65", "-1", "1"], "65")
+    expect_invoke(wasm_memory_path, "wrap_offset", ["0", "-1", "65"], "65")
+    expect_invoke(wasm_memory_path, "wrap_signed", ["0", "1", "65"], "65")
+    expect_invoke(wasm_memory_path, "wrap_store", ["0", "-1", "65"], "65")
+    log_ok("C1 address wrap, signed offsets, and wrapping stores")
+
+    expect_invoke(wasm_memory_path, "last_byte", ["65535", "65"], "65")
+    expect_trap(wasm_memory_path, "cross_load16", ["65535"])
+    expect_trap(wasm_memory_path, "last_byte", ["65536", "65"])
+    log_ok("last valid byte succeeds and cross-boundary loads trap")
+
+    expect_invoke(wasm_memory_path, "nested_layout", ["0", "77"], "77")
+    expect_invoke(wasm_memory_path, "bits_roundtrip", ["-1"], "4294967295")
+    expect_invoke(wasm_memory_path, "load64", ["0", "123"], "123")
+    log_ok("nested layouts, pointer arrays, pointer bitcasts, and i64 accesses")
+}
+
 fn real_faber_source() → string {
     return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn add32(wrapping<i32> a, wrapping<i32> b) → wrapping<i32> {↵    return a + b↵}↵↵@ public↵fn choose64(bool cond, wrapping<i64> x, wrapping<i64> y) → wrapping<i64> {↵    if cond {↵        return x + 10↵    }↵↵    return y - 3↵}↵↵@ public↵fn sum_to(wrapping<i64> n) → wrapping<i64> {↵    mut wrapping<i64> acc ← 0↵    mut wrapping<i64> i ← 1↵↵    for ∞ while i ≼ n {↵        acc ← acc + i↵        i ← i + 1↵    }↵↵    return acc↵}↵»
 }
@@ -318,13 +347,16 @@ main {
     mut RunConfig cfg ← parse_verify_args(process.argv())
     cfg.work_dir ← make_work_dir()
     let string scalar_lir_path ← fs.join([cfg.work_dir, "scalar_suite.lir"])
+    let string memory_lir_path ← fs.join([cfg.work_dir, "memory_suite.lir"])
     let string real_fab_path ← fs.join([cfg.work_dir, "real_scalar.fab"])
     let string real_lir_path ← fs.join([cfg.work_dir, "real_scalar.lir"])
     let string refuse_lir_path ← fs.join([cfg.work_dir, "float_refuse.lir"])
     let string wasm_basic ← fs.join([cfg.work_dir, "scalar_basic.wasm"])
     let string wasm_none ← fs.join([cfg.work_dir, "scalar_none.wasm"])
+    let string wasm_memory_path ← fs.join([cfg.work_dir, "memory_suite.wasm"])
     let string wasm_real ← fs.join([cfg.work_dir, "real_scalar.wasm"])
     write_text(scalar_lir_path, scalar_suite_lir())
+    write_text(memory_lir_path, memory_suite_lir())
     write_text(real_fab_path, real_faber_source())
     write_text(refuse_lir_path, float_refusal_lir())
     let CmdResult emit_lir ← run_cmd([cfg.emit_faber_bin, "emit", "--target", "lir", real_fab_path])
@@ -334,14 +366,17 @@ main {
     # Fan out all 4 emitter invocations concurrently (1x cold-start wall clock instead of 11x).
     let process.Subprocess p_basic ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_basic, scalar_lir_path]))
     let process.Subprocess p_none ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "none", "-o", wasm_none, scalar_lir_path]))
+    let process.Subprocess p_memory ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_memory_path, memory_lir_path]))
     let process.Subprocess p_real ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_real, real_lir_path]))
     let CmdResult refuse_res ← run_cmd(emitter_cmd(cfg, ["emit", refuse_lir_path]))
     wait_ok(p_basic, "emit scalar_suite --opt basic")
     wait_ok(p_none, "emit scalar_suite --opt none")
+    wait_ok(p_memory, "emit memory_suite --opt basic")
     wait_ok(p_real, "emit real_faber --opt basic")
     check_scalar_suite(wasm_basic, wasm_none)
+    check_memory_suite(wasm_memory_path)
     check_real_faber(wasm_real)
     check_refusal_result(refuse_res)
     fs.remove_tree(cfg.work_dir) ⊥ pass
-    console.write_line("all 10 wasm32 end-to-end verification suites passed") ⊥ pass
+    console.write_line("all 11 wasm32 end-to-end verification suites passed") ⊥ pass
 }

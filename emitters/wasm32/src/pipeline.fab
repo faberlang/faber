@@ -16,25 +16,26 @@ verified virtual ISA modules to packed WebAssembly 1.0 binaries:
   \item \texttt{norma:isa/stack\_plan} (\texttt{plan\_module})
   \item \texttt{norma:isa/stack\_validate}
         (\texttt{verify\_module\_stack\_plan\_proof})
-  \item \texttt{./encode} (\texttt{encode\_verified\_module} $\to$
-        \texttt{list<b8>})
+  \item \texttt{./memory\_lower} (sampled \texttt{norma:isa/wasm\_memory} plan
+        construction and SSA operand binding per function)
+  \item \texttt{./encode} (\texttt{encode\_verified\_module\_with\_memory}
+        $\to$ \texttt{list<b8>})
 \end{enumerate}
 
 \subsection*{Invariants and Refusal Boundaries}
 Every stage fails closed with a structured \texttt{PipelineError} naming the
 failing stage (\texttt{extract}, \texttt{lower}, \texttt{validate},
 \texttt{effects}, \texttt{legalize}, \texttt{stack-plan},
-\texttt{stack-validate}, or \texttt{encode}) and preserving originating
-\texttt{ir.Origin} metadata. No bytes are written when any proof is invalid,
-stale, or rejected by legalization.
+\texttt{stack-validate}, \texttt{memory-plan}, or \texttt{encode}) and
+preserving originating \texttt{ir.Origin} metadata. No bytes are written when
+any proof is invalid, stale, or rejected by legalization.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Host-free scalar slice:} runtime-required helpers are not bound
-        (\texttt{provided\_helpers = empty}), so functions needing external
-        runtime imports fail closed at \texttt{legalize} or \texttt{lower}
-        until \texttt{\#1706}--\texttt{\#1709} wire linear memory and host
-        imports.
+  \item \textbf{Host-free slice:} 4-byte \texttt{Ptr} narrowing, bitcasts,
+        \texttt{PtrAdd}, loads, and stores lower for wasm32 linear memory.
+        Static data, stack slots, runtime helpers, and calls still fail closed
+        until \texttt{\#1707}--\texttt{\#1709} wire those contracts.
 \end{itemize}
 
 +++ faber
@@ -49,11 +50,13 @@ import from "norma:isa/sermo_lower"
 import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
+import from "norma:isa/wasm_memory"
 import from "norma:lir"
 import from "norma:lir/program"
 import from "norma:lir/validate" let validator
 import from "./encode"
 import from "./lir_scalar"
+import from "./memory_lower"
 import from "./sermo_encode"
 
 @ public
@@ -67,6 +70,7 @@ class CompileResult {
     let list<b8> wasm_bytes
     let ir.Module final_module
     let stack_validate.VerifiedModuleStackPlan verified_plan
+    let list<wasm_memory.VerifiedWasmMemoryPlan> memory_plans
     let list<effects.SelectTrace> select_traces
     let signed select_conversions
 }
@@ -203,6 +207,33 @@ fn verify_stack_mod(stack_plan.ModuleStackPlan plan, ir.Module m, profile.Target
     }
 }
 
+fn verify_stack_func_proof(stack_plan.FuncStackPlan fp, ir.Func func, profile.TargetProfile p, signed profile_revision) → stack_validate.VerifiedFuncStackPlan ⇥ PipelineError {
+    do {
+        return stack_validate.verify_func_stack_plan_proof(fp, func, p, profile_revision)
+    }
+    catch errs {
+        throw pipe_err("stack-validate", stack_validate.format_error(errs[0]))
+    }
+}
+
+fn build_memory_plans(ir.Module module, stack_validate.VerifiedModuleStackPlan vplan, profile.TargetProfile p, signed profile_revision) → list<wasm_memory.VerifiedWasmMemoryPlan> ⇥ PipelineError {
+    mut list<wasm_memory.VerifiedWasmMemoryPlan> plans ← empty
+
+    for from module.functions at [i] let func {
+        let stack_plan.FuncStackPlan fp ← vplan.plan.functions[i]
+        let stack_validate.VerifiedFuncStackPlan vfsp ← verify_stack_func_proof(fp, func, p, profile_revision)
+
+        do {
+            plans.append(memory_lower.build_func_memory_plan(func, vfsp, p, profile_revision, module.name))
+        }
+        catch msg {
+            throw pipe_err("memory-plan", msg)
+        }
+    }
+
+    return plans
+}
+
 @ public
 fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision, bool enable_select_opt) → CompileResult ⇥ PipelineError {
     require profile.is_stack(p) throw pipe_err("profile", "profile `§` is not a stack execution model"(p.id))
@@ -218,10 +249,11 @@ fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile
     let validate.VerifiedModule vm_final ← verify_isa_mod(updated_mod)
     let stack_plan.ModuleStackPlan plan ← plan_isa_mod(vm_final, p, profile_revision)
     let stack_validate.VerifiedModuleStackPlan vplan ← verify_stack_mod(plan, vm_final.module, p, profile_revision)
+    let list<wasm_memory.VerifiedWasmMemoryPlan> memory_plans ← build_memory_plans(vm_final.module, vplan, p, profile_revision)
 
     do {
-        let list<b8> wasm ← encode.encode_verified_module(vplan, vm_final.module, p, profile_revision)
-        return CompileResult { wasm_bytes ← wasm, final_module ← vm_final.module, verified_plan ← vplan, select_traces ← all_traces, select_conversions ← count_select_conversions(all_traces) }
+        let list<b8> wasm ← encode.encode_verified_module_with_memory(vplan, memory_plans, vm_final.module, p, profile_revision)
+        return CompileResult { wasm_bytes ← wasm, final_module ← vm_final.module, verified_plan ← vplan, memory_plans ← memory_plans, select_traces ← all_traces, select_conversions ← count_select_conversions(all_traces) }
     }
     catch err {
         throw pipe_err("encode", encode.format_encode_error(err))
@@ -278,6 +310,7 @@ import from "norma:isa/profile"
 import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
+import from "norma:isa/wasm_memory"
 import from "./binary"
 import from "./encode"
 import from "./pipeline"
@@ -404,6 +437,39 @@ describe "wasm32 norma:isa scalar pipeline" {
         }
         catch err {
             panic "unexpected slot-promotion failure: §"(pipeline.format_pipeline_error(err))
+        }
+    }
+
+    test "memory LIR lowers through verified memory plans and exports memory" {
+        let string sexp ← «(lir (schema 1) (name "mem")↵  (entries (entry export "store_load" fn0))↵  (functions↵    (fn fn0 "store_load" (sig (cc fast) (params ptr i32) (rets i32))↵      (block bb0 (params (v0 ptr) (v1 i32))↵        (inst (res) (store v0 +0 v1 natural))↵        (inst (res (v2 i32)) (load i32 v0 +0 natural))↵        (ret v2)))))»
+
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            assert has_wasm_magic(res.wasm_bytes)
+            assert res.memory_plans.length() ≡ 1
+            assert res.memory_plans[0].plan.accesses.length() ≡ 2
+            assert res.memory_plans[0].plan.config.initial_pages ≡ 1
+
+            do {
+                let _ ? ← encode.encode_verified_module_with_memory(res.verified_plan, empty, res.final_module, profile.wasm32(), 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "missing-memory-plan"
+            }
+
+            let wasm_memory.VerifiedWasmMemoryPlan stale ← wasm_memory.VerifiedWasmMemoryPlan { verified_graph_revision ← -1 } from res.memory_plans[0]
+
+            do {
+                let _ ? ← encode.encode_verified_module_with_memory(res.verified_plan, [stale], res.final_module, profile.wasm32(), 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "stale-memory-proof"
+            }
+        }
+        catch err {
+            panic "unexpected memory pipeline failure: §"(pipeline.format_pipeline_error(err))
         }
     }
 

@@ -38,12 +38,13 @@ back to LIR.
         enforces ID uniqueness and basic structural hygiene only. SSA dominance,
         operand/result typing, edge arity, and conversion width rules are
         verified by \texttt{norma:isa/validate}, not by the builders.
-  \item \textbf{Scalar integer slice only:} \texttt{ScalarOp} covers integer
-        constants, integer/bitwise binary ops, integer comparisons,
-        \texttt{Select}, \texttt{Copy}, and integer width conversions. Memory
-        accesses, calls, floats, 128-bit integers, SIMD, and atomics are modeled
-        in sibling \texttt{norma:isa/*} modules rather than overloaded onto
-        \texttt{ScalarOp}.
+  \item \textbf{Scalar and narrowed-memory slice:} \texttt{ScalarOp} covers
+        integer constants, integer/bitwise binary ops, integer comparisons,
+        \texttt{Select}, \texttt{Copy}, integer width conversions, and
+        \texttt{Load}/\texttt{Store} over \texttt{I32} addresses with canonical
+        signed offsets and alignments. Calls, floats, 128-bit integers, SIMD,
+        and atomics are modeled in sibling \texttt{norma:isa/*} modules rather
+        than overloaded onto \texttt{ScalarOp}.
   \item \textbf{Linear lookups:} \texttt{find\_func}, \texttt{find\_block},
         \texttt{find\_inst}, and \texttt{predecessor\_blocks} scan linearly;
         passes that perform repeated queries (such as \texttt{norma:isa/validate})
@@ -170,6 +171,19 @@ union ScalarOp {
         ConvertOp op
         signed src
         ScalarTy dst_ty
+    },
+    Load {
+        signed addr
+        signed offset
+        ScalarTy ty
+        signed align_bytes
+    },
+    Store {
+        signed addr
+        signed offset
+        signed val
+        ScalarTy ty
+        signed align_bytes
     }
 }
 
@@ -625,6 +639,8 @@ fn inst_used_vals(Inst inst) → list<signed> {
         case Select let cond, then_val, else_val then return [cond, then_val, else_val]
         case Copy let src then return [src]
         case Convert let ?, src, ? then return [src]
+        case Load let addr, ?, ?, ? then return [addr]
+        case Store let addr, ?, val, ?, ? then return [addr, val]
     }
 }
 

@@ -54,6 +54,32 @@ fn write_operation(mut binary.ByteBuf buf, wasm_memory.MemoryOpPlan op, signed s
     binary.write_memarg(mut buf, alignment_log2(op.align_bytes), 0)
 }
 
+# Stack has the address; emits the wrapping offset adjustment and load.
+@ public
+fn write_load_instruction(mut binary.ByteBuf buf, ir.ScalarTy ty, signed offset, signed align_bytes) → void ⇥ binary.BinaryError {
+    binary.write_wrapping_address_offset(mut buf, offset)
+    binary.write_byte(mut buf, opcode(wasm_memory.MemoryOpKind.Load, ty))
+    binary.write_memarg(mut buf, alignment_log2(align_bytes), 0)
+}
+
+# Stack has address then value; offset addition must not observe the value.
+@ public
+fn write_store_instruction(mut binary.ByteBuf buf, ir.ScalarTy ty, signed offset, signed align_bytes, signed scratch_local) → void ⇥ binary.BinaryError {
+    if offset ≢ 0 {
+        require scratch_local ≽ 0 throw binary.BinaryError { kind ← "scratch-local", message ← "store requires a width-matched scratch local" }
+        binary.write_local_set(mut buf, scratch_local)
+    }
+
+    binary.write_wrapping_address_offset(mut buf, offset)
+
+    if offset ≢ 0 {
+        binary.write_local_get(mut buf, scratch_local)
+    }
+
+    binary.write_byte(mut buf, opcode(wasm_memory.MemoryOpKind.Store, ty))
+    binary.write_memarg(mut buf, alignment_log2(align_bytes), 0)
+}
+
 # A proof is rechecked against the supplied function and stack proof before
 # use; operation correspondence does not establish LIR/SSA provenance.
 @ public
@@ -122,6 +148,12 @@ describe "verified wasm memory encoding" {
             let list<list<b8>> chunks ← memory_encode.encode_memory_ops(proof, stack_proof, func, target, 1, [op, sop], 3, 4)
             expect_bytes(chunks[0], [0x41, 1, 0x6A, 0x2D, 0, 0])
             expect_bytes(chunks[1], [0x21, 3, 0x41, 1, 0x6A, 0x20, 3, 0x3A, 0, 0])
+            mut binary.ByteBuf load_buf ← binary.new_buf()
+            memory_encode.write_load_instruction(mut load_buf, ir.ScalarTy.I32, -1, 4)
+            expect_bytes(load_buf.bytes, [0x41, 0x7F, 0x6A, 0x28, 2, 0])
+            mut binary.ByteBuf store_buf ← binary.new_buf()
+            memory_encode.write_store_instruction(mut store_buf, ir.ScalarTy.I32, 2, 4, 7)
+            expect_bytes(store_buf.bytes, [0x21, 7, 0x41, 2, 0x6A, 0x20, 7, 0x36, 2, 0])
 
             do {
                 let list<list<b8>> ? ← memory_encode.encode_memory_ops(proof, stack_proof, func, target, 1, [wasm_memory.MemoryOpPlan { ty ← ir.ScalarTy.I32 } from op], 3, 4)

@@ -31,9 +31,10 @@ compiling through \texttt{./pipeline} (\texttt{norma:isa/lower},
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Host-free scalar slice (\texttt{\#1929}):} modules requiring
-        linear memory, static data, runtime imports, floats, or calls fail
-        closed until \texttt{\#1706}--\texttt{\#1709} wire those contracts.
+  \item \textbf{Host-free slice:} pointer narrowing, bitcasts, \texttt{PtrAdd},
+        loads, and stores lower over verified wasm32 memory plans. Modules
+        requiring static data, stack slots, runtime imports, floats, or calls
+        fail closed until \texttt{\#1707}--\texttt{\#1709} wire those contracts.
 \end{itemize}
 
 +++ faber

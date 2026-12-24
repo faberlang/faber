@@ -257,6 +257,16 @@ fn op_convert(ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → ir.ScalarOp {
 }
 
 @ public
+fn op_load(signed addr, signed offset, ir.ScalarTy ty, signed align_bytes) → ir.ScalarOp {
+    return variant ir.ScalarOp.Load { addr ← addr, offset ← offset, ty ← ty, align_bytes ← align_bytes }
+}
+
+@ public
+fn op_store(signed addr, signed offset, signed val, ir.ScalarTy ty, signed align_bytes) → ir.ScalarOp {
+    return variant ir.ScalarOp.Store { addr ← addr, offset ← offset, val ← val, ty ← ty, align_bytes ← align_bytes }
+}
+
+@ public
 fn term_jump(ir.Edge e) → ir.Term {
     return variant ir.Term.Jump { edge ← e }
 }

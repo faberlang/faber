@@ -23,10 +23,14 @@ dropping back to untyped strings between stages.
         \texttt{Func.params} and leaves entry \texttt{Block.params} empty as
         required by \texttt{norma:isa/validate}.
   \item \textbf{Fail-closed slice boundary:} programs declaring static data,
-        stack slots, or imports, as well as non-scalar types (floats, pointers,
-        vectors, \texttt{i128}), multi-result/memory/call/float/overflow ops,
-        and \texttt{Switch}/\texttt{Unreachable} terminators are refused
-        deterministically via \texttt{LowerError} with no partial output.
+        stack slots, or imports, as well as non-scalar types (floats, vectors,
+        \texttt{i128}), calls, float/overflow ops, and
+        \texttt{Switch}/\texttt{Unreachable} terminators are refused
+        deterministically via \texttt{LowerError} with no partial output. On a
+        4-byte stack profile, \texttt{Ptr} narrows to \texttt{I32},
+        \texttt{Bitcast} lowers to \texttt{ZExt}/\texttt{Trunc},
+        \texttt{PtrAdd} to \texttt{i32.wrap_i64}+\texttt{i32.add}, and
+        \texttt{Load}/\texttt{Store} preserve canonical offsets and alignment.
   \item \textbf{Profile capability gate:} \texttt{lower\_for\_profile} computes
         required LIR feature tags via \texttt{norma:lir/encode.required\_feature\_tags},
         validates the \texttt{TargetProfile}, verifies all required tags are
@@ -36,13 +40,14 @@ dropping back to untyped strings between stages.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar integer slice only:} supports \texttt{i8}/\texttt{i16}/
-        \texttt{i32}/\texttt{i64} integer arithmetic, bitwise binary ops,
-        integer comparisons, \texttt{Select}, \texttt{SExt}/\texttt{ZExt}/
-        \texttt{Trunc}, and \texttt{Jump}/\texttt{Branch}/\texttt{Return}/
-        \texttt{Trap}. \texttt{BitNot}, floats, \texttt{i128}, memory, stack
-        slots, static data, calls, and \texttt{Switch} are intentionally
-        refused until their sibling ISA extension slices are wired in.
+  \item \textbf{Scalar integer and wasm32 memory slice:} supports
+        \texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64} integer arithmetic,
+        bitwise binary ops, integer comparisons, \texttt{Select},
+        \texttt{SExt}/\texttt{ZExt}/\texttt{Trunc}, wasm32 pointer narrowing
+        and memory ops, and \texttt{Jump}/\texttt{Branch}/\texttt{Return}/
+        \texttt{Trap}. \texttt{BitNot}, floats, \texttt{i128}, stack slots,
+        static data, calls, and \texttt{Switch} are intentionally refused until
+        their sibling ISA extension slices are wired in.
   \item \textbf{Union variant bridge:} \texttt{norma:isa/lower\_isa} wraps only
         the 14 overlapping \texttt{ScalarConst}/\texttt{ScalarOp}/\texttt{Term}
         tagged-union constructors to avoid \texttt{E0470}/\texttt{E0514} module
@@ -92,6 +97,7 @@ class LoweredModule {
 class LowerState {
     mut signed next_inst_id = 0
     mut signed next_edge_id = 0
+    mut signed next_val_id = 0
 }
 
 @ public
@@ -115,6 +121,12 @@ fn fresh_edge_id(mut LowerState st) → signed {
     return id
 }
 
+fn fresh_val_id(mut LowerState st) → signed {
+    let signed id ← st.next_val_id
+    st.next_val_id ↑
+    return id
+}
+
 fn map_block_hint(ir.BlockHint hint) → BlockHint {
     match hint {
         case ir.BlockHint.Normal then return lower_isa.hint_normal()
@@ -122,24 +134,41 @@ fn map_block_hint(ir.BlockHint hint) → BlockHint {
     }
 }
 
-fn map_scalar_ty(types.Ty ty, signed func_id, signed block_id, signed inst_idx) → ScalarTy ⇥ LowerError {
+fn map_scalar_ty(types.Ty ty, signed func_id, signed block_id, signed inst_idx, bool allow_ptr) → ScalarTy ⇥ LowerError {
     match ty {
         case types.Ty.I8 then return lower_isa.ty_i8()
         case types.Ty.I16 then return lower_isa.ty_i16()
         case types.Ty.I32 then return lower_isa.ty_i32()
         case types.Ty.I64 then return lower_isa.ty_i64()
+        case types.Ty.Ptr {
+            if allow_ptr then return lower_isa.ty_i32()
+
+            throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported type `ptr` without a 4-byte wasm32 pointer profile")
+        }
         case _ then throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported type `§` in scalar ISA slice"(types.ty_name(ty)))
     }
 }
 
-fn map_const(ir.Constant c, signed func_id, signed block_id, signed inst_idx) → ScalarConst ⇥ LowerError {
+fn map_const(ir.Constant c, signed func_id, signed block_id, signed inst_idx, bool allow_ptr) → ScalarConst ⇥ LowerError {
     match c {
         case ir.Constant.I8 let value then return lower_isa.const_i8(value)
         case ir.Constant.I16 let value then return lower_isa.const_i16(value)
         case ir.Constant.I32 let value then return lower_isa.const_i32(value)
         case ir.Constant.I64 let value then return lower_isa.const_i64(value)
+        case ir.Constant.NullPtr {
+            if allow_ptr then return lower_isa.const_i32(0)
+
+            throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported constant type `ptr` without a 4-byte wasm32 pointer profile")
+        }
         case _ then throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported constant type `§` in scalar ISA slice"(types.ty_name(ir.constant_ty(c))))
     }
+}
+
+fn align_bytes_for(types.MemFlags flags, types.Ty ty, bool allow_ptr) → signed {
+    let signed ptr_bytes ← when allow_ptr then 4 else 8
+    let signed width ← types.ty_byte_size(ty, ptr_bytes)
+    let signed eff ← types.align_effective_bytes(flags.align, ty, ptr_bytes)
+    return eff ⊓ width
 }
 
 fn map_int_bin(ir.IntBinOp op) → IntBinOp {
@@ -214,28 +243,98 @@ fn unsupported_op_name(ir.Op op) → string {
     }
 }
 
-fn lower_op(ir.Op op, signed func_id, signed block_id, signed inst_idx) → ScalarOp ⇥ LowerError {
+fn lower_bitcast(signed src, types.Ty dst, map<signed, types.Ty> val_types, signed func_id, signed block_id, signed inst_idx, bool allow_ptr) → ScalarOp ⇥ LowerError {
+    require allow_ptr throw fail("unsupported-op", func_id, block_id, inst_idx, "pointer bitcast requires a 4-byte wasm32 pointer profile")
+    require val_types.has(src) throw fail("invalid-lir", func_id, block_id, inst_idx, "bitcast source v§ has no type"(src))
+    let types.Ty st ← val_types[src]
+
+    match st {
+        case types.Ty.Ptr {
+            require dst ≡ variant types.Ty.I64 throw fail("unsupported-op", func_id, block_id, inst_idx, "only Ptr <-> I64 bitcasts are supported")
+            return lower_isa.op_convert(lower_isa.conv_zext(), src, lower_isa.ty_i64())
+        }
+        case types.Ty.I64 {
+            require dst ≡ variant types.Ty.Ptr throw fail("unsupported-op", func_id, block_id, inst_idx, "only Ptr <-> I64 bitcasts are supported")
+            return lower_isa.op_convert(lower_isa.conv_trunc(), src, lower_isa.ty_i32())
+        }
+        case _ then throw fail("unsupported-op", func_id, block_id, inst_idx, "only Ptr <-> I64 bitcasts are supported")
+    }
+}
+
+fn lower_convert(ir.ConvertOp cop, signed src, types.Ty dst, map<signed, types.Ty> val_types, signed func_id, signed block_id, signed inst_idx, bool allow_ptr) → ScalarOp ⇥ LowerError {
+    match cop {
+        case ir.ConvertOp.Bitcast then return lower_bitcast(src, dst, val_types, func_id, block_id, inst_idx, allow_ptr)
+        case _ {
+            let ConvertOp mapped ← map_convert_op(cop, func_id, block_id, inst_idx)
+            let ScalarTy dst_ty ← map_scalar_ty(dst, func_id, block_id, inst_idx, allow_ptr)
+            return lower_isa.op_convert(mapped, src, dst_ty)
+        }
+    }
+}
+
+fn lower_op(ir.Op op, map<signed, types.Ty> val_types, signed func_id, signed block_id, signed inst_idx, bool allow_ptr) → ScalarOp ⇥ LowerError {
     match op {
-        case ir.Op.Const let value then return lower_isa.op_const(map_const(value, func_id, block_id, inst_idx))
+        case ir.Op.Const let value then return lower_isa.op_const(map_const(value, func_id, block_id, inst_idx, allow_ptr))
         case ir.Op.IntBin let bop, lhs, rhs then return lower_isa.op_int_bin(map_int_bin(bop), lhs, rhs)
         case ir.Op.Bit let bop, lhs, rhs then return lower_isa.op_bit_bin(map_bit_op(bop), lhs, rhs)
         case ir.Op.Cmp let cop, lhs, rhs then return lower_isa.op_cmp(map_cmp_op(cop, func_id, block_id, inst_idx), lhs, rhs)
         case ir.Op.Select let cond, when_true, when_false then return lower_isa.op_select(cond, when_true, when_false)
-        case ir.Op.Convert let cop, src, dst {
-            let ConvertOp mapped ← map_convert_op(cop, func_id, block_id, inst_idx)
-            let ScalarTy dst_ty ← map_scalar_ty(dst, func_id, block_id, inst_idx)
-            return lower_isa.op_convert(mapped, src, dst_ty)
-        }
+        case ir.Op.Convert let cop, src, dst then return lower_convert(cop, src, dst, val_types, func_id, block_id, inst_idx, allow_ptr)
         case _ then throw fail("unsupported-op", func_id, block_id, inst_idx, "unsupported op `§` in scalar ISA slice"(unsupported_op_name(op)))
     }
 }
 
-fn lower_inst(ir.Inst inst, signed func_id, signed block_id, signed inst_idx, mut LowerState st) → Inst ⇥ LowerError {
-    let ScalarOp op ← lower_op(inst.op, func_id, block_id, inst_idx)
-    require inst.results.length() ≡ 1 throw fail("unsupported-op", func_id, block_id, inst_idx, "scalar ISA instructions must produce 1 result, got §"(inst.results.length()))
+fn lower_ptr_add(ir.Inst inst, signed base, signed offset, signed func_id, signed block_id, signed inst_idx, mut LowerState st) → list<Inst> ⇥ LowerError {
+    require inst.results.length() ≡ 1 throw fail("unsupported-op", func_id, block_id, inst_idx, "ptr.add must produce 1 result, got §"(inst.results.length()))
     let ir.ValBinding res ← inst.results[0]
-    let ScalarTy ty ← map_scalar_ty(res.ty, func_id, block_id, inst_idx)
-    return Inst { id ← fresh_inst_id(mut st), result ← res.val, ty ← ty, op ← op, origin ← origin(func_id, block_id, inst_idx, 0) }
+    let ScalarTy i32_ty ← lower_isa.ty_i32()
+    let signed tmp_val ← fresh_val_id(mut st)
+    let Origin base_origin ← origin(func_id, block_id, inst_idx, 0)
+    let Origin first_origin ← Origin { derived_step ← 1 } from base_origin
+    let Origin second_origin ← Origin { derived_step ← 2 } from base_origin
+    let ConvertOp trunc ← lower_isa.conv_trunc()
+    let IntBinOp add ← lower_isa.int_add()
+    let Inst narrow ← Inst { id ← fresh_inst_id(mut st), result ← tmp_val, ty ← i32_ty, op ← lower_isa.op_convert(trunc, offset, i32_ty), origin ← first_origin }
+    let Inst sum ← Inst { id ← fresh_inst_id(mut st), result ← res.val, ty ← i32_ty, op ← lower_isa.op_int_bin(add, base, tmp_val), origin ← second_origin }
+    return [narrow, sum]
+}
+
+fn lower_inst(ir.Inst inst, map<signed, types.Ty> val_types, signed func_id, signed block_id, signed inst_idx, mut LowerState st, bool allow_ptr) → list<Inst> ⇥ LowerError {
+    match inst.op {
+        case ir.Op.PtrAdd let base, offset {
+            require allow_ptr throw fail("unsupported-op", func_id, block_id, inst_idx, "ptr-add requires a 4-byte wasm32 pointer profile")
+            return lower_ptr_add(inst, base, offset, func_id, block_id, inst_idx, mut st)
+        }
+        case ir.Op.Load let addr, offset, ty, flags {
+            require allow_ptr throw fail("unsupported-op", func_id, block_id, inst_idx, "load requires a 4-byte wasm32 pointer profile")
+            require inst.results.length() ≡ 1 throw fail("unsupported-op", func_id, block_id, inst_idx, "load must produce 1 result, got §"(inst.results.length()))
+            let ir.ValBinding res ← inst.results[0]
+            let ScalarTy sty ← map_scalar_ty(ty, func_id, block_id, inst_idx, allow_ptr)
+            let signed align ← align_bytes_for(flags, ty, allow_ptr)
+            return [Inst { id ← fresh_inst_id(mut st), result ← res.val, ty ← sty, op ← lower_isa.op_load(addr, offset, sty, align), origin ← origin(func_id, block_id, inst_idx, 0) }]
+        }
+        case ir.Op.Store let addr, offset, val, flags {
+            require allow_ptr throw fail("unsupported-op", func_id, block_id, inst_idx, "store requires a 4-byte wasm32 pointer profile")
+            require inst.results.is_empty() throw fail("unsupported-op", func_id, block_id, inst_idx, "store produces no results, got §"(inst.results.length()))
+
+            if val_types.has(val) {
+                let types.Ty vt ← val_types[val]
+                let ScalarTy sty ← map_scalar_ty(vt, func_id, block_id, inst_idx, allow_ptr)
+                let signed align ← align_bytes_for(flags, vt, allow_ptr)
+                let signed dummy ← fresh_val_id(mut st)
+                return [Inst { id ← fresh_inst_id(mut st), result ← dummy, ty ← sty, op ← lower_isa.op_store(addr, offset, val, sty, align), origin ← origin(func_id, block_id, inst_idx, 0) }]
+            }
+
+            throw fail("invalid-lir", func_id, block_id, inst_idx, "store value v§ has no type"(val))
+        }
+        case _ {
+            let ScalarOp op ← lower_op(inst.op, val_types, func_id, block_id, inst_idx, allow_ptr)
+            require inst.results.length() ≡ 1 throw fail("unsupported-op", func_id, block_id, inst_idx, "scalar ISA instructions must produce 1 result, got §"(inst.results.length()))
+            let ir.ValBinding res ← inst.results[0]
+            let ScalarTy ty ← map_scalar_ty(res.ty, func_id, block_id, inst_idx, allow_ptr)
+            return [Inst { id ← fresh_inst_id(mut st), result ← res.val, ty ← ty, op ← op, origin ← origin(func_id, block_id, inst_idx, 0) }]
+        }
+    }
 }
 
 fn lower_term(ir.Term term, signed func_id, signed block_id, mut LowerState st) → Term ⇥ LowerError {
@@ -253,55 +352,91 @@ fn lower_term(ir.Term term, signed func_id, signed block_id, mut LowerState st) 
     }
 }
 
-fn lower_func_params(ir.Block entry_bb, signed func_id) → list<FuncParam> ⇥ LowerError {
+fn lower_func_params(ir.Block entry_bb, signed func_id, bool allow_ptr) → list<FuncParam> ⇥ LowerError {
     mut list<FuncParam> out ← empty
     let Origin orig ← origin(func_id, entry_bb.id, -1, 0)
 
     for from entry_bb.params let p {
-        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, entry_bb.id, -1)
+        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, entry_bb.id, -1, allow_ptr)
         out.append(FuncParam { val ← p.val, ty ← ty, origin ← orig })
     }
 
     return out
 }
 
-fn lower_block_params(ir.Block b, signed func_id) → list<BlockParam> ⇥ LowerError {
+fn lower_block_params(ir.Block b, signed func_id, bool allow_ptr) → list<BlockParam> ⇥ LowerError {
     mut list<BlockParam> out ← empty
     let Origin orig ← origin(func_id, b.id, -1, 0)
 
     for from b.params let p {
-        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, b.id, -1)
+        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, b.id, -1, allow_ptr)
         out.append(BlockParam { val ← p.val, ty ← ty, origin ← orig })
     }
 
     return out
 }
 
-fn lower_block(ir.Block b, signed func_id, bool is_entry, mut LowerState st) → Block ⇥ LowerError {
+fn lower_block(ir.Block b, map<signed, types.Ty> val_types, signed func_id, bool is_entry, mut LowerState st, bool allow_ptr) → Block ⇥ LowerError {
     mut list<BlockParam> params ← empty
 
     if ¬ is_entry {
-        params ← lower_block_params(b, func_id)
+        params ← lower_block_params(b, func_id, allow_ptr)
     }
 
     mut list<Inst> insts ← empty
 
     for from b.insts at [idx] let inst {
-        insts.append(lower_inst(inst, func_id, b.id, idx, mut st))
+        insts.extend(lower_inst(inst, val_types, func_id, b.id, idx, mut st, allow_ptr))
     }
 
     let Term term ← lower_term(b.term, func_id, b.id, mut st)
     return Block { id ← b.id, hint ← map_block_hint(b.hint), params ← params, insts ← insts, term ← term, term_origin ← origin(func_id, b.id, -1, 0) }
 }
 
-fn lower_func_rets(program.Function f) → list<ScalarTy> ⇥ LowerError {
+fn lower_func_rets(program.Function f, bool allow_ptr) → list<ScalarTy> ⇥ LowerError {
     mut list<ScalarTy> out ← empty
 
     for from f.sig.rets let rt {
-        out.append(map_scalar_ty(rt, f.id, -1, -1))
+        out.append(map_scalar_ty(rt, f.id, -1, -1, allow_ptr))
     }
 
     return out
+}
+
+fn collect_val_types(program.Function f) → map<signed, types.Ty> {
+    mut map<signed, types.Ty> out ← empty
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            for from inst.results let res {
+                out[res.val] ← res.ty
+            }
+        }
+    }
+
+    return out
+}
+
+fn max_val_id(program.Function f) → signed {
+    mut signed max_id ← -1
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            max_id ← max_id ⊔ bp.val
+        }
+
+        for from b.insts let inst {
+            for from inst.results let res {
+                max_id ← max_id ⊔ res.val
+            }
+        }
+    }
+
+    return max_id
 }
 
 fn check_func_supported(program.Function f) → void ⇥ LowerError {
@@ -309,16 +444,17 @@ fn check_func_supported(program.Function f) → void ⇥ LowerError {
     reject f.blocks.is_empty() throw fail("invalid-lir", f.id, -1, -1, "function `§` has no blocks"(f.name))
 }
 
-fn lower_func(program.Function f) → Func ⇥ LowerError {
+fn lower_func(program.Function f, bool allow_ptr) → Func ⇥ LowerError {
     check_func_supported(f)
-    let list<ScalarTy> rets ← lower_func_rets(f)
+    let list<ScalarTy> rets ← lower_func_rets(f, allow_ptr)
     let ir.Block entry_bb ← f.blocks[0]
-    let list<FuncParam> params ← lower_func_params(entry_bb, f.id)
-    mut _ st ← LowerState {}
+    let list<FuncParam> params ← lower_func_params(entry_bb, f.id, allow_ptr)
+    let map<signed, types.Ty> val_types ← collect_val_types(f)
+    mut _ st ← LowerState { next_val_id ← max_val_id(f) + 1 }
     mut list<Block> blocks ← empty
 
     for from f.blocks at [bi] let b {
-        blocks.append(lower_block(b, f.id, bi ≡ 0, mut st))
+        blocks.append(lower_block(b, val_types, f.id, bi ≡ 0, mut st, allow_ptr))
     }
 
     return Func { id ← f.id, name ← f.name, revision ← 1, params ← params, rets ← rets, entry_block ← entry_bb.id, blocks ← blocks }
@@ -343,18 +479,22 @@ fn verify_lowered_module(Module m) → validate.VerifiedModule ⇥ LowerError {
     }
 }
 
-@ public
-fn lower_validated(validator.ValidatedLir valid) → validate.VerifiedModule ⇥ LowerError {
+fn lower_validated_with_ptr(validator.ValidatedLir valid, bool allow_ptr) → validate.VerifiedModule ⇥ LowerError {
     let program.Program prog ← valid.program
     check_program_supported(prog)
     mut list<Func> funcs ← empty
 
     for from prog.functions let f {
-        funcs.append(lower_func(f))
+        funcs.append(lower_func(f, allow_ptr))
     }
 
     let _ m ← Module { name ← prog.name, revision ← 1, functions ← funcs, exports ← lower_exports(prog.entries) }
     return verify_lowered_module(m)
+}
+
+@ public
+fn lower_validated(validator.ValidatedLir valid) → validate.VerifiedModule ⇥ LowerError {
+    return lower_validated_with_ptr(valid, false)
 }
 
 fn check_profile_for_tags(profile.TargetProfile p, list<string> req_tags) → void ⇥ LowerError {
@@ -378,7 +518,8 @@ fn verify_func_for_legalize(Func f) → validate.VerifiedFunc ⇥ LowerError {
 fn lower_for_profile(validator.ValidatedLir valid, profile.TargetProfile p) → LoweredModule ⇥ LowerError {
     let list<string> req_tags ← encoder.required_feature_tags(valid.program)
     check_profile_for_tags(p, req_tags)
-    let validate.VerifiedModule vm ← lower_validated(valid)
+    let bool allow_ptr ← profile.is_stack(p) and p.ptr_bytes ≡ 4
+    let validate.VerifiedModule vm ← lower_validated_with_ptr(valid, allow_ptr)
     mut list<legalize.LegalizedFunc> legalized ← empty
 
     for from vm.module.functions let f {

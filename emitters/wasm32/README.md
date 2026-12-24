@@ -10,15 +10,22 @@ differential reference.
 
 1. `src/lir_scalar.fab` — Fail-closed local scalar stack-slot promotion (mem2reg)
    and unused leading arena-pointer elimination before `norma:lir/validate`.
-2. `norma:isa/lower` → `norma:isa/effects` (`if_convert_diamonds` → Wasm `select`)
-   → `norma:isa/legalize` (`check_encoding_ready`) → `norma:isa/validate`
-   → `norma:isa/stack_plan` (`loop + br_table` dispatcher & swap-safe edge copies)
-   → `norma:isa/stack_validate` (`VerifiedModuleStackPlan`).
-3. `src/encode.fab` — Fail-closed proof-checked Wasm 1.0 encoder (including
-   branchless floored signed division/remainder and narrow `i8`/`i16` semantics).
-4. `src/binary.fab` — Packed `list<b8>` WebAssembly 1.0 binary section, LEB128,
+2. `norma:isa/lower` (with 4-byte wasm32 `Ptr` narrowing, bitcasts, `PtrAdd`,
+   `Load`, and `Store`) → `norma:isa/effects` (`if_convert_diamonds` → Wasm
+   `select`) → `norma:isa/legalize` (`check_encoding_ready`) →
+   `norma:isa/validate` → `norma:isa/stack_plan` (`loop + br_table` dispatcher &
+   swap-safe edge copies) → `norma:isa/stack_validate`
+   (`VerifiedModuleStackPlan`).
+3. `src/memory_lower.fab` — Builds and verifies per-function sampled
+   `norma:isa/wasm_memory` plans, binding each `Load`/`Store` to its SSA
+   address and value operands.
+4. `src/encode.fab` — Fail-closed proof-checked Wasm 1.0 encoder (including
+   branchless floored signed division/remainder, narrow `i8`/`i16` semantics,
+   explicit wrapping address offsets, and a one-page memory export).
+5. `src/memory_encode.fab` — Verified memory opcode/memarg encoding helpers.
+6. `src/binary.fab` — Packed `list<b8>` WebAssembly 1.0 binary section, LEB128,
    grouped-local, global, memory-argument, `br_table`, and opcode encoder.
-5. `src/pipeline.fab` & `src/main.fab` — In-process pipeline and external plugin
+7. `src/pipeline.fab` & `src/main.fab` — In-process pipeline and external plugin
    CLI (`capabilities`, `emit [--opt <none|basic>] [-o <path>] [path|-]`).
 
 ## Verification

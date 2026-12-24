@@ -62,6 +62,7 @@ enum TrapBehavior {
     NoTrap,
     MayTrapDivZero,
     MayTrapOverflow,
+    MayTrapMemory,
     AlwaysTraps
 }
 
@@ -118,6 +119,7 @@ fn trap_behavior_name(TrapBehavior t) → string {
         case TrapBehavior.NoTrap then return "no-trap"
         case TrapBehavior.MayTrapDivZero then return "may-trap-div-zero"
         case TrapBehavior.MayTrapOverflow then return "may-trap-overflow"
+        case TrapBehavior.MayTrapMemory then return "may-trap-memory"
         case TrapBehavior.AlwaysTraps then return "always-traps"
     }
 }
@@ -140,6 +142,10 @@ fn div_trap_effect() → EffectSummary {
     return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapDivZero, can_speculate ← false }
 }
 
+fn memory_effect(bool writes) → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← ¬ writes, writes_memory ← writes, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false }
+}
+
 @ public
 fn op_effects(ir.ScalarOp op) → EffectSummary {
     match op {
@@ -148,6 +154,8 @@ fn op_effects(ir.ScalarOp op) → EffectSummary {
 
             return pure_effect()
         }
+        case ir.ScalarOp.Load let ?, ?, ?, ? then return memory_effect(false)
+        case ir.ScalarOp.Store let ?, ?, ?, ?, ? then return memory_effect(true)
         case _ then return pure_effect()
     }
 }
@@ -228,9 +236,7 @@ fn distinct_diamond_ids(signed entry_id, signed h, signed t, signed e, signed j)
         return false
     }
 
-    if j ∈ [h, t, e] {
-        return false
-    }
+    if j ∈ [h, t, e] then return false
 
     return entry_id ∉ [t, e, j]
 }

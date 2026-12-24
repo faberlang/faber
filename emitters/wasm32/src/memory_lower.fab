@@ -1,0 +1,192 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/memory\_lower.fab} connects lowered wasm32 linear
+memory instructions to the verified \texttt{norma:isa/wasm\_memory} plan model.
+It derives one sampled \texttt{WasmMemAccess} per lowered \texttt{Load}/\texttt{Store},
+verifies the resulting function plan against the stack proof, and binds each
+operation back to its real SSA address and value operands.
+
+\subsection*{Invariants and Scope}
+\begin{itemize}
+  \item \textbf{Canonical metadata:} access width and alignment come from the
+        scalar ISA type and the LIR alignment facts at 4-byte consumer width;
+        offsets remain the canonical signed i32 LIR offsets.
+  \item \textbf{Source operand binding:} every lowered memory operation must
+        name an \texttt{I32} address and the matching typed value or result;
+        the plan's access list and the function's memory instructions must
+        cover each other exactly.
+  \item \textbf{Conservative sampling:} constant \texttt{I32} addresses use
+        their literal value as the plan sample; dynamic addresses use zero so
+        runtime wasm bounds traps remain responsible for arbitrary pointers.
+\end{itemize}
+
++++ faber
+# Build and verify wasm32 sampled memory plans, and bind them to SSA ops.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_validate"
+import from "norma:isa/wasm_memory"
+
+@ public
+fn default_memory_config() → wasm_memory.WasmMemoryConfig {
+    return wasm_memory.WasmMemoryConfig { initial_pages ← 1, max_pages ← 1, null_guard_bytes ← 0, data_base ← 0, data_limit ← 0, shadow_stack_base ← 0, shadow_stack_size ← 0, stack_pointer_global ← 0 }
+}
+
+fn memory_const_i32(ir.ScalarOp op) → signed ∪ none {
+    match op {
+        case ir.ScalarOp.Const let c {
+            match c {
+                case ir.ScalarConst.I32 let v then return v
+                case _ then return null
+            }
+        }
+        case _ then return null
+    }
+}
+
+fn memory_static_addr(ir.Func func, signed val) → signed ∪ none {
+    for from func.blocks let b {
+        for from b.insts let inst {
+            if inst.result ≡ val then return memory_const_i32(inst.op)
+        }
+    }
+
+    return null
+}
+
+# Dynamic bases only need a representable sample whose wrapped offset is
+# aligned and inside the initial page; runtime bounds traps stay in Wasm.
+fn memory_dynamic_sample(signed offset, signed align_bytes, signed width) → signed {
+    let signed eff ← when offset ≻ 0 then (offset + align_bytes - 1) / align_bytes * align_bytes else 0
+    let signed sample ← (eff - offset) % wasm_memory.WASM32_MAX_BYTES
+    let signed wrapped ← when sample ≺ 0 then sample + wasm_memory.WASM32_MAX_BYTES else sample
+
+    if eff + width ≼ wasm_memory.WASM_PAGE_BYTES and wrapped ≺ wasm_memory.WASM_PAGE_BYTES {
+        return wrapped
+    }
+
+    return 0
+}
+
+fn memory_make_access(ir.Func func, ir.Inst inst, bool is_store, signed addr, signed offset, ir.ScalarTy ty, signed align_bytes) → wasm_memory.WasmMemAccess {
+    let signed width ← ir.scalar_ty_bytes(ty)
+    let signed ∪ none known ← memory_static_addr(func, addr)
+    let signed sample ← when known ⊨ none then memory_dynamic_sample(offset, align_bytes, width) else known
+    return wasm_memory.WasmMemAccess { id ← inst.id, storage_access_id ← null, addr_class ← wasm_memory.AddrClass.LinearAddr32, narrow_check ← wasm_memory.NarrowCheck.Direct32, sample_addr ← sample, offset_bytes ← offset, width_bytes ← width, align_bytes ← align_bytes, is_store ← is_store, origin ← inst.origin }
+}
+
+fn memory_collect_accesses(ir.Func func) → list<wasm_memory.WasmMemAccess> {
+    mut list<wasm_memory.WasmMemAccess> accesses ← empty
+
+    for from func.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Load let addr, offset, ty, align_bytes then accesses.append(memory_make_access(func, inst, false, addr, offset, ty, align_bytes))
+                case ir.ScalarOp.Store let addr, offset, ?, ty, align_bytes then accesses.append(memory_make_access(func, inst, true, addr, offset, ty, align_bytes))
+                case _ {}
+            }
+        }
+    }
+
+    return accesses
+}
+
+@ public
+fn build_func_memory_plan(ir.Func func, stack_validate.VerifiedFuncStackPlan stack_proof, profile.TargetProfile target, signed profile_revision, string module_name) → wasm_memory.VerifiedWasmMemoryPlan ⇥ string {
+    let wasm_memory.WasmMemoryPlan plan ← wasm_memory.WasmMemoryPlan { module_name ← module_name, graph_revision ← func.revision, profile_revision ← profile_revision, target_id ← target.id, config ← default_memory_config(), data_segments ← [], shadow_frames ← [], accesses ← memory_collect_accesses(func), storage_plan ← null }
+
+    do {
+        return wasm_memory.verify_wasm_memory_plan_proof(plan, stack_proof, func, target, profile_revision)
+    }
+    catch errs {
+        throw wasm_memory.format_error(errs[0])
+    }
+}
+
+fn memory_value_types(ir.Func func) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from func.params let fp {
+        out[fp.val] ← fp.ty
+    }
+
+    for from func.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            out[inst.result] ← inst.ty
+        }
+    }
+
+    return out
+}
+
+fn memory_check_operand_type(map<signed, ir.ScalarTy> type_map, signed val, ir.ScalarTy want, string role) → void ⇥ string {
+    if ¬ type_map.has(val) then throw "§ operand v§ has no definition"(role, val)
+
+    let ir.ScalarTy got ← type_map[val]
+
+    if got ≢ want then throw "§ operand v§ has type §, expected §"(role, val, ir.scalar_ty_name(got), ir.scalar_ty_name(want))
+}
+
+fn memory_verify_op(map<signed, wasm_memory.WasmMemAccess> accesses, wasm_memory.MemoryOpPlan op) → void ⇥ string {
+    let list<wasm_memory.WasmMemError> errs ← wasm_memory.verify_memory_op_plan(accesses, op)
+    require errs.is_empty() throw "memory operation does not match proof"
+}
+
+fn memory_record_op(mut list<wasm_memory.MemoryOpPlan> ops, mut set<signed> seen, map<signed, wasm_memory.WasmMemAccess> accesses, wasm_memory.MemoryOpPlan op) → void ⇥ string {
+    memory_verify_op(accesses, op)
+    require ¬ seen.has(op.access_id) throw "duplicate memory access id §"(op.access_id)
+    seen.add(op.access_id)
+    ops.append(op)
+}
+
+fn memory_load_op(ir.Inst inst, signed addr, signed offset, ir.ScalarTy ty, signed align_bytes, map<signed, ir.ScalarTy> types) → wasm_memory.MemoryOpPlan ⇥ string {
+    memory_check_operand_type(types, addr, ir.ScalarTy.I32, "load address")
+    memory_check_operand_type(types, inst.result, ty, "load result")
+    return wasm_memory.MemoryOpPlan { access_id ← inst.id, origin ← inst.origin, kind ← wasm_memory.MemoryOpKind.Load, ty ← ty, address_val ← addr, value_val ← inst.result, offset_bytes ← offset, align_bytes ← align_bytes }
+}
+
+fn memory_store_op(ir.Inst inst, signed addr, signed offset, signed val, ir.ScalarTy ty, signed align_bytes, map<signed, ir.ScalarTy> types) → wasm_memory.MemoryOpPlan ⇥ string {
+    memory_check_operand_type(types, addr, ir.ScalarTy.I32, "store address")
+    memory_check_operand_type(types, val, ty, "store value")
+    return wasm_memory.MemoryOpPlan { access_id ← inst.id, origin ← inst.origin, kind ← wasm_memory.MemoryOpKind.Store, ty ← ty, address_val ← addr, value_val ← val, offset_bytes ← offset, align_bytes ← align_bytes }
+}
+
+fn memory_collect_ops(ir.Func func, map<signed, wasm_memory.WasmMemAccess> accesses, map<signed, ir.ScalarTy> types, signed expected_accesses) → list<wasm_memory.MemoryOpPlan> ⇥ string {
+    mut list<wasm_memory.MemoryOpPlan> ops ← empty
+    mut set<signed> seen ← empty
+
+    for from func.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Load let addr, offset, ty, align_bytes {
+                    let wasm_memory.MemoryOpPlan op ← memory_load_op(inst, addr, offset, ty, align_bytes, types)
+                    memory_record_op(mut ops, mut seen, accesses, op)
+                }
+                case ir.ScalarOp.Store let addr, offset, val, ty, align_bytes {
+                    let wasm_memory.MemoryOpPlan op ← memory_store_op(inst, addr, offset, val, ty, align_bytes, types)
+                    memory_record_op(mut ops, mut seen, accesses, op)
+                }
+                case _ {}
+            }
+        }
+    }
+
+    require seen.length() ≡ expected_accesses throw "verified memory plan has accesses not present in function"
+    return ops
+}
+
+@ public
+fn build_memory_ops(ir.Func func, wasm_memory.VerifiedWasmMemoryPlan proof, stack_validate.VerifiedFuncStackPlan stack_proof, profile.TargetProfile target, signed profile_revision) → list<wasm_memory.MemoryOpPlan> ⇥ string {
+    require wasm_memory.is_verified_wasm_memory_plan_current(proof, stack_proof, func, target, profile_revision) throw "stale memory proof"
+    require wasm_memory.verify_wasm_memory_plan(proof.plan, stack_proof, func, target, profile_revision).is_empty() throw "invalid memory proof"
+    let map<signed, wasm_memory.WasmMemAccess> accesses ← wasm_memory.index_verified_accesses(proof)
+    let map<signed, ir.ScalarTy> types ← memory_value_types(func)
+    return memory_collect_ops(func, accesses, types, proof.plan.accesses.length())
+}

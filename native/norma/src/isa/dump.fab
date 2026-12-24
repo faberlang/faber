@@ -152,6 +152,8 @@ fn fmt_op(ir.ScalarOp op) → string {
         case ir.ScalarOp.Select let cond, then_val, else_val then return "select v§{cond} v§{tv} v§{fv}"(cond: cond, tv: then_val, fv: else_val)
         case ir.ScalarOp.Copy let src then return "copy v§"(src)
         case ir.ScalarOp.Convert let cop, src, dst_ty then return "convert.§{op} v§{src} -> §{dst}"(op: convert_op_name(cop), src: src, dst: ir.scalar_ty_name(dst_ty))
+        case ir.ScalarOp.Load let addr, offset, ty, align_bytes then return "load.§{ty} v§{addr} +§{offset} align§{align}"(ty: ir.scalar_ty_name(ty), addr: addr, offset: offset, align: align_bytes)
+        case ir.ScalarOp.Store let addr, offset, val, ty, align_bytes then return "store.§{ty} v§{addr} +§{offset} v§{val} align§{align}"(ty: ir.scalar_ty_name(ty), addr: addr, offset: offset, val: val, align: align_bytes)
     }
 }
 

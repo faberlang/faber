@@ -109,6 +109,8 @@ fn eval_single_inst(ir.Inst inst, mut map<signed, signed> env, map<signed, ir.Sc
         case ir.ScalarOp.Cmp let ?, ?, ? {}
         case ir.ScalarOp.Select let ?, ?, ? {}
         case ir.ScalarOp.Copy let ? {}
+        case ir.ScalarOp.Load let ?, ?, ?, ? {}
+        case ir.ScalarOp.Store let ?, ?, ?, ?, ? {}
     }
 }
 

@@ -54,12 +54,13 @@ allocation.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar integer slice only:} supports \texttt{i8}, \texttt{i16},
-        \texttt{i32} (lowered to \texttt{WasmValTy.I32} with
-        \texttt{source\_ty} preserved) and \texttt{i64} (lowered to
+  \item \textbf{Scalar and memory stack slice:} supports \texttt{i8},
+        \texttt{i16}, \texttt{i32} (lowered to \texttt{WasmValTy.I32} with
+        \texttt{source\_ty} preserved), \texttt{i64} (lowered to
         \texttt{WasmValTy.I64} when \texttt{Feature.Int64} is present; refused
-        with \texttt{UnsupportedType} otherwise). Floats, \texttt{i128},
-        pointers, SIMD, memory accesses, and calls are outside this slice.
+        with \texttt{UnsupportedType} otherwise), and \texttt{Load}/\texttt{Store}
+        over \texttt{I32} addresses on 4-byte stack profiles. Floats,
+        \texttt{i128}, SIMD, and calls are outside this slice.
   \item \textbf{Unreachable blocks:} dead blocks absent from
         \texttt{ir.rpo\_block\_ids} are still verified by
         \texttt{validate.verify\_func} but excluded from the dispatch table and
@@ -223,6 +224,18 @@ union StackOp {
         ir.ScalarTy dst_ty
         WasmValTy src_wasm_ty
         WasmValTy dst_wasm_ty
+    },
+    Load {
+        signed access_id
+        signed offset
+        ir.ScalarTy ty
+        signed align_bytes
+    },
+    Store {
+        signed access_id
+        signed offset
+        ir.ScalarTy ty
+        signed align_bytes
     },
     BlockEnter {
         signed region_id
@@ -467,7 +480,23 @@ fn check_inst_op_support(signed func_id, signed block_id, ir.Inst inst, profile.
             }
         }
         case ir.ScalarOp.Convert let ?, ?, dst_ty then check_ty_into(dst_ty, p, inst.origin, func_id, block_id, inst.id, mut errors)
+        case ir.ScalarOp.Load let ?, offset, ty, align_bytes then check_memory_op_support(func_id, block_id, inst, p, offset, ty, align_bytes, mut errors)
+        case ir.ScalarOp.Store let ?, offset, ?, ty, align_bytes then check_memory_op_support(func_id, block_id, inst, p, offset, ty, align_bytes, mut errors)
         case _ {}
+    }
+}
+
+fn check_memory_op_support(signed func_id, signed block_id, ir.Inst inst, profile.TargetProfile p, signed offset, ir.ScalarTy ty, signed align_bytes, mut list<StackPlanError> errors) → void {
+    if ¬ profile.is_stack(p) or p.ptr_bytes ≢ 4 {
+        errors.append(make_error(StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "linear-memory ops require a 4-byte stack profile, got `§`"(p.id)))
+    }
+
+    if offset ≺ -2147483648 or offset ≻ 2147483647 {
+        errors.append(make_error(StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "memory offset § does not fit signed i32"(offset)))
+    }
+
+    if align_bytes ∉ [1, 2, 4, 8, 16] or align_bytes ≻ ir.scalar_ty_bytes(ty) {
+        errors.append(make_error(StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "invalid memory alignment § for § access"(align_bytes, ir.scalar_ty_name(ty))))
     }
 }
 
@@ -625,6 +654,16 @@ fn emit_scalar_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst) → void 
             let LocalSlot ss ← emit_local_get(mut pb, inst.id, block_id, src, inst.origin)
             let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Convert { op ← op, src_ty ← ss.source_ty, dst_ty ← dst_ty, src_wasm_ty ← ss.wasm_ty, dst_wasm_ty ← dst.wasm_ty }, make_effect([ss.wasm_ty], [dst.wasm_ty], false), inst.origin)
             emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Load let addr, offset, ty, align_bytes {
+            let LocalSlot ? ← emit_local_get(mut pb, inst.id, block_id, addr, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Load { access_id ← inst.id, offset ← offset, ty ← ty, align_bytes ← align_bytes }, make_effect([WasmValTy.I32], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Store let addr, offset, val, ty, align_bytes {
+            let LocalSlot ? ← emit_local_get(mut pb, inst.id, block_id, addr, inst.origin)
+            let LocalSlot vs ← emit_local_get(mut pb, inst.id, block_id, val, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Store { access_id ← inst.id, offset ← offset, ty ← ty, align_bytes ← align_bytes }, make_effect([WasmValTy.I32, vs.wasm_ty], empty, false), inst.origin)
         }
     }
 }

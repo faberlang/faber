@@ -67,10 +67,11 @@ target byte emission occurs.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar integer wasm32 slice only:} checks \texttt{i32} and
-        \texttt{i64} operand types and \texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64}
-        source annotations; floats, SIMD128, linear memory, tables, and calls
-        are outside this slice.
+  \item \textbf{Scalar and memory wasm32 slice:} checks \texttt{i32} and
+        \texttt{i64} operand types, \texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64}
+        source annotations, and \texttt{Load}/\texttt{Store} operand and
+        metadata effects; floats, SIMD128, tables, and calls are outside this
+        slice.
   \item \textbf{Branch depth excludes implicit function return frame:}
         \texttt{Br} and \texttt{BrTable} depths index explicit
         \texttt{Block}/\texttt{Loop}/\texttt{If} regions only, matching
@@ -758,6 +759,36 @@ fn sim_br_table(mut SimState st, stack_plan.StackInst si, list<signed> labels, s
     mark_unreachable(mut st)
 }
 
+fn check_memory_stack_op(mut SimState st, stack_plan.StackInst si, signed offset, ir.ScalarTy ty, signed align_bytes, bool is_store) → stack_plan.WasmValTy {
+    let stack_plan.WasmValTy wt ← when ty ≡ ir.ScalarTy.I64 then stack_plan.WasmValTy.I64 else stack_plan.WasmValTy.I32
+    let string target_id ← st.profile.id
+
+    if ty ≡ ir.ScalarTy.I64 and ¬ profile.supports(st.profile, profile.Feature.Int64) {
+        inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "target `§` lacks int-64 support for memory access"(target_id))
+    }
+
+    if offset ≺ -2147483648 or offset ≻ 2147483647 {
+        inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "memory offset § does not fit signed i32"(offset))
+    }
+
+    if align_bytes ∉ [1, 2, 4, 8, 16] or align_bytes ≻ ir.scalar_ty_bytes(ty) {
+        inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "invalid memory alignment § for § access"(align_bytes, ir.scalar_ty_name(ty)))
+    }
+
+    if is_store {
+        check_effect(mut st, si, [stack_plan.WasmValTy.I32, wt], empty, false)
+        pop_expected(mut st, si, wt)
+        pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+    }
+    else {
+        check_effect(mut st, si, [stack_plan.WasmValTy.I32], [wt], false)
+        pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+        push_ty(mut st, wt)
+    }
+
+    return wt
+}
+
 fn sim_int_or_bit_bin(mut SimState st, stack_plan.StackInst si, stack_plan.WasmValTy wasm_ty, ir.ScalarTy source_ty) → void {
     check_source_matches_wasm(mut st, si, source_ty, wasm_ty, "binary op")
     check_effect(mut st, si, [wasm_ty, wasm_ty], [wasm_ty], false)
@@ -829,6 +860,12 @@ fn sim_inst_value(mut SimState st, stack_plan.StackInst si) → void {
             check_effect(mut st, si, [src_wasm_ty], [dst_wasm_ty], false)
             pop_expected(mut st, si, src_wasm_ty)
             push_ty(mut st, dst_wasm_ty)
+        }
+        case stack_plan.StackOp.Load let ?, offset, ty, align_bytes {
+            let stack_plan.WasmValTy ? ← check_memory_stack_op(mut st, si, offset, ty, align_bytes, false)
+        }
+        case stack_plan.StackOp.Store let ?, offset, ty, align_bytes {
+            let stack_plan.WasmValTy ? ← check_memory_stack_op(mut st, si, offset, ty, align_bytes, true)
         }
         case _ {}
     }
