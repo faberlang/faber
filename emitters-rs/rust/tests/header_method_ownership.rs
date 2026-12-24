@@ -4,11 +4,12 @@ use std::process::Command;
 
 #[test]
 fn imported_header_methods_preserve_owned_arguments() {
-    let faber = std::env::var_os("FABER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".faber/bin/faber")
-        });
+    let faber = std::env::var_os("FABER").map(PathBuf::from).or_else(|| {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".faber/bin/faber"))
+    });
+    let Some(faber) = faber.filter(|path| path.is_file()) else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("headers_probe.fab");
     std::fs::write(
