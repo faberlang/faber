@@ -134,14 +134,14 @@ class CheckedProgram {
 }
 
 fn tagged_object(sexp.Tree tree, signed id, signed n, signed max_atom) → void ⇥ wire.WireError {
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for range 1 ‥ n let i {
         let signed entry ← wire.child(tree, id, i)
         wire.expect_arity(tree, entry, 2)
         let string key ← wire.string_atom(tree, wire.child(tree, entry, 0))
         reject seen.has(key) throw variant Invalid { reason ← "duplicate object key", node ← entry }
-        seen.put(key, true)
+        seen.add(key)
         tagged(tree, wire.child(tree, entry, 1), max_atom)
     }
 }

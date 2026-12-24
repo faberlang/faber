@@ -67,13 +67,13 @@ fn size_node(sexp.Tree tree, signed id) → SizeExpr ⇥ wire.WireError {
 fn size(sexp.Tree tree, signed id) → SizeExpr ⇥ wire.WireError {
     let SizeExpr root ← size_node(tree, id)
     mut list<signed> pending ← [id]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
         let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
-        seen.put(current, true)
+        seen.add(current)
         let SizeExpr item ← size_node(tree, current)
 
         if item.left ≽ 0 {
@@ -146,7 +146,7 @@ fn extents(sexp.Tree tree, signed id) → list<ExtentBinding> ⇥ wire.WireError
     wire.expect_tag(tree, entries, "array")
     let signed count ← wire.arity(tree, entries)
     mut list<ExtentBinding> result ← empty
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for range 1 ‥ count let i {
         let signed entry ← wire.child(tree, entries, i)
@@ -160,7 +160,7 @@ fn extents(sexp.Tree tree, signed id) → list<ExtentBinding> ⇥ wire.WireError
         let string axis_digits ← wire.unsigned_bits(tree, wire.child(tree, wire.child(tree, logical, 2), 1))
         let string key ← "§{buf}:§{axis}"(buf: logical_buffer, axis: axis_digits)
         reject seen.has(key) throw variant Invalid { reason ← "duplicate logical extent", node ← entry }
-        seen.put(key, true)
+        seen.add(key)
         result.append(ExtentBinding { logical_buffer ← logical_buffer, logical_axis ← logical_axis, physical_buffer ← physical_buffer, physical_axis ← physical_axis })
     }
 
@@ -261,13 +261,13 @@ fn type_one(sexp.Tree tree, signed id) → TypeInfo ⇥ wire.WireError {
 fn type_info(sexp.Tree tree, signed id) → TypeInfo ⇥ wire.WireError {
     let TypeInfo root ← type_one(tree, id)
     mut list<signed> pending ← [id]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
         let signed node ← pending[index]
         reject seen.has(node) throw variant Invalid { reason ← "repeated type node", node ← node }
-        seen.put(node, true)
+        seen.add(node)
         let TypeInfo info ← type_one(tree, node)
 
         for from info.fields let member {
@@ -661,13 +661,13 @@ fn metadata_size_node(sexp.Tree tree, signed id) → MetadataSize ⇥ wire.WireE
 fn metadata_size(sexp.Tree tree, signed id) → MetadataSize ⇥ wire.WireError {
     let MetadataSize root ← metadata_size_node(tree, id)
     mut list<signed> pending ← [id]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
         let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
-        seen.put(current, true)
+        seen.add(current)
         let MetadataSize item ← metadata_size_node(tree, current)
 
         if item.left ≽ 0 {
@@ -848,13 +848,13 @@ fn predicate_one(sexp.Tree tree, signed id) → Predicate ⇥ wire.WireError {
 fn predicate(sexp.Tree tree, signed id) → Predicate ⇥ wire.WireError {
     let Predicate root ← predicate_one(tree, id)
     mut list<signed> pending ← [id]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
         let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated predicate node", node ← current }
-        seen.put(current, true)
+        seen.add(current)
         let Predicate item ← predicate_one(tree, current)
 
         for from item.children let child {

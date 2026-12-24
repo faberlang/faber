@@ -54,7 +54,7 @@ fn decode_const(sexp.Tree tree, signed p) → body.Node ⇥ wire.WireError {
             d.ty ← wu.choice(tree, wu.field(tree, cp, "ty", 2), ["F16", "Bf16", "F32", "F64"])
             d.text ← wu.bits(tree, wu.field(tree, cp, "value", 2))
         }
-        case "Bool" then d.text ← when wu.boolean_value(tree, cp) then "true" else "false"
+        case "Bool" then d.text ← "§"(wu.boolean_value(tree, cp))
         default then throw variant Invalid { reason ← "unknown constant", node ← p }
     }
 

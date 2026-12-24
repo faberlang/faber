@@ -18,10 +18,10 @@ import from "norma:kir/body"
 import from "norma:kir/body_decode"
 
 class StagePlaces {
-    let map<string, bool> buffers
-    let map<string, bool> shared_arrays
-    let map<string, bool> private_arrays
-    let map<string, bool> scratch
+    let set<string> buffers
+    let set<string> shared_arrays
+    let set<string> private_arrays
+    let set<string> scratch
 }
 
 fn same_type_header(program.TypeInfo a, program.TypeInfo b) → bool {
@@ -239,13 +239,13 @@ fn check_param_pair(sexp.Tree tree, program.Param a, program.Param b) → void �
     check_param_slots(a, b)
 }
 
-fn collect_param_buffers(list<program.Param> params) → map<string, bool> ⇥ target.TargetError {
-    mut map<string, bool> buffers ← empty
+fn collect_param_buffers(list<program.Param> params) → set<string> ⇥ target.TargetError {
+    mut set<string> buffers ← empty
 
     for from params let param {
         if param.kind ≡ "Buffer" {
             reject buffers.has(param.name) throw variant InvalidReference { reason ← "duplicate buffer" }
-            buffers.put(param.name, true)
+            buffers.add(param.name)
         }
     }
 
@@ -256,18 +256,18 @@ fn collect_param_buffers(list<program.Param> params) → map<string, bool> ⇥ t
     return buffers
 }
 
-fn array_name_set(list<program.ArrayMetadata> arrays) → map<string, bool> {
-    mut map<string, bool> names ← empty
+fn array_name_set(list<program.ArrayMetadata> arrays) → set<string> {
+    mut set<string> names ← empty
 
     for from arrays let arr {
-        names.put(arr.name, true)
+        names.add(arr.name)
     }
 
     return names
 }
 
 fn check_routine_stage(program.Stage stage) → void ⇥ target.TargetError {
-    let map<string, bool> buffers ← collect_param_buffers(stage.work.params)
+    let set<string> buffers ← collect_param_buffers(stage.work.params)
 
     if stage.work.routine_op.kind ≢ "Gemm" then return
 
@@ -277,7 +277,7 @@ fn check_routine_stage(program.Stage stage) → void ⇥ target.TargetError {
     require left_ok and right_ok and out_ok throw variant InvalidReference { reason ← "undefined routine buffer" }
 }
 
-fn check_kernel_stage(sexp.Tree tree, program.Stage stage, map<string, bool> scratch_names, body.Limits limits) → void ⇥ target.TargetError {
+fn check_kernel_stage(sexp.Tree tree, program.Stage stage, set<string> scratch_names, body.Limits limits) → void ⇥ target.TargetError {
     let list<program.Param> ps ← stage.work.params
     let list<program.Param> sig ← stage.work.signature
     require ps.length() ≡ sig.length() throw variant InvalidReference { reason ← "parameter signature mismatch" }
@@ -286,7 +286,7 @@ fn check_kernel_stage(sexp.Tree tree, program.Stage stage, map<string, bool> scr
         check_param_pair(tree, param, sig_param)
     }
 
-    let map<string, bool> buffers ← collect_param_buffers(ps)
+    let set<string> buffers ← collect_param_buffers(ps)
     let _ places ← StagePlaces { buffers ← buffers, shared_arrays ← array_name_set(stage.work.shared_arrays), private_arrays ← array_name_set(stage.work.private_arrays), scratch ← scratch_names }
     let body.Body decoded ← body_decode.decode(tree, stage.work.body, limits)
     let list<signed> no_vars ← empty
@@ -305,18 +305,18 @@ fn check_programs(list<program.Program> programs, body.Limits limits) → void �
     reject limits.nodes ≺ 1 or limits.depth ≺ 0 throw variant LimitExceeded { reason ← "invalid body limits" }
     reject programs.length() ≡ 0 throw variant Malformed { reason ← "empty KIR collection" }
     reject limits.depth ≻ 128 throw variant LimitExceeded { reason ← "check depth exceeds maximum" }
-    mut map<string, bool> names ← empty
+    mut set<string> names ← empty
 
     for from programs let prog {
-        mut map<string, bool> scratch_names ← empty
+        mut set<string> scratch_names ← empty
 
         for from prog.scratch let entry {
-            scratch_names.put(entry.name, true)
+            scratch_names.add(entry.name)
         }
 
         for from prog.stages let stage {
             reject names.has(stage.work.name) throw variant InvalidReference { reason ← "duplicate kernel entry" }
-            names.put(stage.work.name, true)
+            names.add(stage.work.name)
 
             if stage.work.kind ≡ "Routine" {
                 check_routine_stage(stage)

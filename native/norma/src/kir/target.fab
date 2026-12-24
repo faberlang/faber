@@ -374,13 +374,13 @@ fn validate_routines_and_fill(map<string, value> f) → RoutinesAndFill ⇥ Targ
 }
 
 fn validate_features(value raw_features) → list<string> ⇥ TargetError {
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
     mut list<string> features ← empty
 
     for from array(raw_features) let feature {
         let string name ← tag(feature, ["shared-memory", "workgroup-barrier", "subgroup-fold", "subgroup-broadcast", "subgroup-shuffle", "atomic-workgroup", "atomic-device", "tile-mma", "matmul2d", "dot", "int-dot", "float-from-bits", "float-to-bits", "mul-hi", "decimal128", "packed", "float64", "int64", "wide-integer-carrier", "wide-unsigned-carrier", "scan"])
         reject seen.has(name) throw variant Malformed { reason ← "duplicate feature" }
-        seen.put(name, true)
+        seen.add(name)
         features.append(name)
     }
 
