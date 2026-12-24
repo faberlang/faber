@@ -107,3 +107,71 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn explicit_copy_of_list_field_clones_once_and_is_independent() {
+    let faber = std::env::var_os("FABER")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".faber/bin/faber"))
+        })
+        .expect("FABER or HOME must identify the frontend");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("copy.fab");
+    std::fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
++++ faber
+class Collector {
+    mut list<string> received = []
+    fn check() → void {
+        mut list<string> out ← copy self.received
+        out.append("new")
+        assert out.length() ≡ self.received.length() + 1
+        out ← []
+        assert out.length() ≡ 0
+    }
+}
+main {
+    mut Collector empty ← Collector {}
+    empty.check()
+    assert empty.received.length() ≡ 0
+    mut Collector populated ← Collector {}
+    populated.received.append("original")
+    populated.check()
+    assert populated.received.length() ≡ 1
+    assert populated.received[0] ≡ "original"
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(faber)
+        .args(["emit", "--target", "hir"])
+        .arg(input)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hir = String::from_utf8(output.stdout).unwrap();
+    let code = emit_rust_document(&hir).unwrap().code;
+    assert!(!code.contains(".clone().clone()"), "{code}");
+    assert_eq!(code.matches("self.received.clone()").count(), 1, "{code}");
+    let binary = build_rust_document(&hir).expect("build emitted Rust");
+    let path = dir.path().join("copy");
+    std::fs::write(&path, binary.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let output = Command::new(path).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

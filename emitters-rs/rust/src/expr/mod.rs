@@ -4516,6 +4516,21 @@ pub(crate) fn try_write_nominal_union_value_clone(
     Ok(true)
 }
 
+/// Whether an owned field initializer emits its own duplicate at the use site.
+pub(crate) fn owned_field_read_clones(
+    emitter: &ExprEmitter<'_, '_>,
+    init: &HirExpression,
+) -> Result<bool, CodegenError> {
+    let HirExpressionKind::Field(object, field) = &init.kind else {
+        return Ok(false);
+    };
+    if access::field_is_shared(emitter, object, *field) {
+        return Ok(access::field_load_needs_clone(emitter, object, *field));
+    }
+    Ok(planned_clone_at(emitter.codegen, init.id)?
+        .unwrap_or_else(|| access::field_load_needs_clone(emitter, object, *field)))
+}
+
 /// Whether this use site appends `.clone()` (proven duplicate-then-own with
 /// non-trivial duplication). `Ok(None)` = unplanned (caller decides).
 pub(crate) fn planned_clone_at(
