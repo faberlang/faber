@@ -501,3 +501,165 @@ fn local_sync_def_is_not_failable_through_a_library_def_id_alias() {
         "a provider item sharing the def id must not make the local function failable"
     );
 }
+
+#[test]
+fn imported_mutating_methods_borrow_shared_field_for_each_call() {
+    use radix_codegen_shared::Codegen;
+    use radix_hir::{HirBlock, HirField, HirStatement, HirStatementKind, HirStruct};
+    use radix_syntax::FieldModifier;
+
+    let mut interner = Interner::new();
+    let holder_name = interner.intern("Holder");
+    let source = interner.intern("source");
+    let holder_param = interner.intern("holder");
+    let function = interner.intern("read_all");
+    let next = interner.intern("next");
+    let close = interner.intern("close");
+    let inspect = interner.intern("inspect");
+    let mut types = TypeTable::new();
+    let holder_ty = types.intern(Type::Struct(DefId(10)));
+    let reader_ty = types.intern(Type::Struct(DefId(11)));
+    let none = types.primitive(Primitive::None);
+    let optional_holder = types.intern(Type::Union(vec![holder_ty, none]));
+    let void = types.primitive(Primitive::Void);
+    let error = types.primitive(Primitive::String);
+    let span = Span::default();
+    let call = |id, method| HirStatement {
+        id: HirId(id),
+        span,
+        kind: HirStatementKind::Expr(HirExpression {
+            id: HirId(id + 1),
+            span,
+            ty: Some(void),
+            kind: HirExpressionKind::MethodCall(
+                Box::new(HirExpression {
+                    id: HirId(id + 2),
+                    span,
+                    ty: Some(reader_ty),
+                    kind: HirExpressionKind::Field(
+                        Box::new(HirExpression {
+                            id: HirId(id + 3),
+                            span,
+                            ty: Some(holder_ty),
+                            kind: HirExpressionKind::Path(DefId(20)),
+                        }),
+                        source,
+                    ),
+                }),
+                method,
+                vec![],
+                vec![],
+                None,
+            ),
+        }),
+    };
+    let hir = HirModule {
+        items: vec![
+            HirItem {
+                id: HirId(1),
+                def_id: DefId(10),
+                annotations: vec![],
+                span,
+                kind: HirItemKind::Struct(HirStruct {
+                    name: holder_name,
+                    type_params: vec![],
+                    fields: vec![HirField {
+                        def_id: DefId(12),
+                        name: source,
+                        ty: reader_ty,
+                        modifier: Some(FieldModifier::Mut),
+                        sponte: false,
+                        annotations: vec![],
+                        init: None,
+                        span,
+                    }],
+                    methods: vec![],
+                    implements: vec![],
+                }),
+            },
+            HirItem {
+                id: HirId(2),
+                def_id: DefId(21),
+                annotations: vec![],
+                span,
+                kind: HirItemKind::Function(Box::new(HirFunction {
+                    name: function,
+                    type_params: vec![],
+                    params: vec![
+                        HirParam {
+                            def_id: DefId(20),
+                            name: holder_param,
+                            ty: holder_ty,
+                            mode: HirParamMode::Owned,
+                            optional: false,
+                            sponte: false,
+                            default: None,
+                            span,
+                        },
+                        HirParam {
+                            def_id: DefId(22),
+                            name: interner.intern("maybe"),
+                            ty: optional_holder,
+                            mode: HirParamMode::Owned,
+                            optional: false,
+                            sponte: false,
+                            default: None,
+                            span,
+                        },
+                    ],
+                    cli_args: None,
+                    ret_ty: Some(void),
+                    err_ty: Some(error),
+                    body: Some(HirBlock::simple(
+                        vec![
+                            call(30, next),
+                            call(40, next),
+                            call(50, inspect),
+                            call(60, close),
+                        ],
+                        None,
+                        span,
+                    )),
+                    posture: Default::default(),
+                    is_async: false,
+                    is_generator: false,
+                    is_capturing: false,
+                    is_pure: false,
+                    is_readonly: false,
+                    is_static: false,
+                    is_arena: false,
+                    is_kernel: false,
+                    test: None,
+                    field_walk_template: false,
+                    field_walk_instance: false,
+                })),
+            },
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut info = namespace_info(DefId(99), None);
+    info.type_paths
+        .insert(DefId(11), "crate::fs::Reader".into());
+    for method in ["next", "close"] {
+        info.mut_self_method_defs.insert((DefId(11), method.into()));
+    }
+    info.failable_method_defs.insert((DefId(11), "next".into()));
+    info.method_err_types
+        .insert((DefId(11), "next".into()), error);
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    codegen.set_imported_namespace_info(info);
+    let output = codegen
+        .generate(&hir, &types, &interner)
+        .expect("emit calls")
+        .code;
+    assert_eq!(
+        output.matches(".source.borrow_mut()).next()?").count(),
+        2,
+        "{output}"
+    );
+    assert!(output.contains(".source.borrow_mut()).close()"), "{output}");
+    assert!(output.contains(".source.borrow().inspect()"), "{output}");
+}
