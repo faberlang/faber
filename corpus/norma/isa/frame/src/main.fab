@@ -309,12 +309,27 @@ fn check_spill_tamper_rejections(profile.TargetProfile p) → void {
 }
 
 fn check_storage_and_layout_rejections(profile.TargetProfile p) → void {
+    let ir.Func leaf ← make_simple_func(39)
+    let reg_plan.RegPlan leaf_rp ← must_reg_plan(leaf, p, 1, reg_plan.AllocMode.Optimized)
+    let frame.FramePlan leaf_good ← must_build_frame(leaf, leaf_rp, null, 0, p, 1)
+    assert leaf_rp.spill_requests.is_empty()
+    let string leaf_origin ← ir.format_origin(ir.origin(39, 0, -1, 0))
+    let frame.FramePlan no_record ← frame.FramePlan { slots ← empty, total_frame_bytes ← 0, saved_regs_bytes ← 0 } from leaf_good
+    assert_verify_fails(no_record, leaf, leaf_rp, null, p, 1, frame.FrameErrorKind.OutOfFrameSlot, leaf_origin)
+    let frame.FramePlan bad_saved ← frame.FramePlan { saved_regs_bytes ← leaf_good.saved_regs_bytes + 1 } from leaf_good
+    assert_verify_fails(bad_saved, leaf, leaf_rp, null, p, 1, frame.FrameErrorKind.OutOfFrameSlot, leaf_origin)
+
     let ir.Func hp ← make_high_pressure_func(40)
     let reg_plan.RegPlan rp ← must_reg_plan(hp, p, 1, reg_plan.AllocMode.Optimized)
     let ir.Origin slot_orig ← ir.origin(40, 0, 0, 9)
     let storage.StackSlotDecl s0 ← mk_storage_slot(0, 16, 16, true, slot_orig)
     let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 40, func_revision ← 1, slots ← [s0], symbols ← empty, accesses ← empty }
     let frame.FramePlan good ← must_build_frame(hp, rp, sp, 0, p, 1)
+    let string entry ← ir.format_origin(ir.origin(40, 0, -1, 0))
+    let frame.FramePlan bad_locals ← frame.FramePlan { locals_bytes ← good.locals_bytes + 1 } from good
+    assert_verify_fails(bad_locals, hp, rp, sp, p, 1, frame.FrameErrorKind.OutOfFrameSlot, entry)
+    let frame.FramePlan bad_spills ← frame.FramePlan { spills_bytes ← good.spills_bytes + 1 } from good
+    assert_verify_fails(bad_spills, hp, rp, sp, p, 1, frame.FrameErrorKind.OutOfFrameSlot, entry)
     mut signed local_idx ← -1
     mut signed spill_idx ← -1
 

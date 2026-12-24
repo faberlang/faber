@@ -687,9 +687,36 @@ fn check_storage_coverage(signed func_id, FramePlan plan, storage.StoragePlan �
     }
 }
 
+# Measure the occupied extent, including alignment gaps and shared spill buckets.
+fn region_span(FramePlan plan, FrameSlotKind kind, bool include_record) → signed {
+    mut bool found ← false
+    mut signed low ← 0
+    mut signed high ← 0
+
+    for from plan.slots let slot {
+        if slot.kind ≡ kind or (include_record and slot.kind ≡ FrameSlotKind.FrameRecord) {
+            let signed end ← slot.offset_bytes + slot.size_bytes
+
+            if ¬ found {
+                low ← slot.offset_bytes
+                high ← end
+                found ← true
+            }
+            else {
+                if slot.offset_bytes ≺ low then low ← slot.offset_bytes
+
+                if end ≻ high then high ← end
+            }
+        }
+    }
+
+    return high - low
+}
+
 fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp, profile.TargetProfile p, ir.Origin orig, mut list<FrameError> errors) → void {
     mut signed out_cov ← 0
     mut signed cs_cov ← 0
+    mut signed record_cov ← 0
 
     for from plan.slots let slot {
         if slot.kind ≡ FrameSlotKind.OutgoingArgs {
@@ -698,10 +725,31 @@ fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp,
         elif slot.kind ≡ FrameSlotKind.CalleeSaved {
             cs_cov ← cs_cov + slot.size_bytes
         }
+        elif slot.kind ≡ FrameSlotKind.FrameRecord {
+            record_cov ← record_cov + slot.size_bytes
+        }
     }
 
     if plan.outgoing_args_bytes ≻ 0 and out_cov ≺ plan.outgoing_args_bytes {
         emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "outgoing args region covers §{got} bytes, expected at least §{want}"(got: out_cov, want: plan.outgoing_args_bytes))
+    }
+
+    let signed need_record ← frame_record_bytes(p)
+
+    if record_cov ≺ need_record {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "frame record region covers §{got} bytes, expected at least §{want}"(got: record_cov, want: need_record))
+    }
+
+    if plan.saved_regs_bytes ≢ region_span(plan, FrameSlotKind.CalleeSaved, true) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "saved registers metadata disagrees with slot region")
+    }
+
+    if plan.locals_bytes ≢ region_span(plan, FrameSlotKind.LocalStorage, false) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "local storage metadata disagrees with slot region")
+    }
+
+    if plan.spills_bytes ≢ region_span(plan, FrameSlotKind.Spill, false) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "spill metadata disagrees with slot region")
     }
 
     let signed need_cs ← callee_saved_bytes(p, rp.callee_saved_used.length())
