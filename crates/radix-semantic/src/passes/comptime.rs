@@ -688,7 +688,7 @@ pub fn reached_functions(
     let mut reached = FxHashSet::default();
     let mut stack = vec![static_def];
     while let Some(next) = stack.pop() {
-        for (callee, _) in graph.facts(next).callees.clone() {
+        for &(callee, _) in &graph.facts(next).callees {
             if reached.insert(callee) {
                 stack.push(callee);
             }
@@ -804,7 +804,7 @@ pub fn imported_references(
     while let Some(next) = queue.pop_front() {
         let facts = graph.facts(next);
         references.extend(facts.imports.iter().copied());
-        for (callee, _) in facts.callees.clone() {
+        for &(callee, _) in &facts.callees {
             if seen.insert(callee) {
                 queue.push_back(callee);
             }
