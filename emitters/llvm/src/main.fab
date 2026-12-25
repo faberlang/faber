@@ -50,6 +50,8 @@ class EmitArgs {
     mut string emit_mode = "ll"
     mut string llvm_dir = ""
     mut string clang_path = ""
+    mut signed cgu_count = 1
+    mut string cgu_policy = "balanced"
     mut string token_true = "true"
     mut string token_false = "false"
     mut string token_none = "none"
@@ -68,7 +70,56 @@ fn capabilities_json() → string {
 }
 
 fn usage_text() → string {
-    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--asm] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
+    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--asm] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
+}
+
+fn validate_cgu_count(string raw) → signed ⇥ string {
+    mut signed parsed ← 0
+
+    do {
+        let signed n ↤ raw
+        parsed ← n
+    }
+    catch err {
+        let _ ? ← err
+        throw "`--cgu-count` expects an integer >= 1, got `§`"(raw)
+    }
+
+    if parsed ≺ 1 then throw "`--cgu-count` expects an integer >= 1, got `§`"(raw)
+
+    return parsed
+}
+
+fn validate_cgu_policy(string val) → string ⇥ string {
+    if val ∈ ["balanced", "modulo"] then return val
+
+    throw "`--cgu-policy` expects `balanced` or `modulo`, got `§`"(val)
+}
+
+fn parse_cgu_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--cgu-count" {
+        out.cgu_count ← validate_cgu_count(require_arg_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--cgu-count=") {
+        out.cgu_count ← validate_cgu_count(require_suffix(arg, 12, "--cgu-count"))
+        return idx + 1
+    }
+
+    if arg ≡ "--cgu-policy" {
+        out.cgu_policy ← validate_cgu_policy(require_arg_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--cgu-policy=") {
+        out.cgu_policy ← validate_cgu_policy(require_suffix(arg, 13, "--cgu-policy"))
+        return idx + 1
+    }
+
+    return null
 }
 
 fn write_usage_refusal(string message) → void {
@@ -233,6 +284,10 @@ fn parse_one_emit_arg(list<string> args, signed idx, mut ParseState state) → s
 
     if mode_next ≢ null then return mode_next
 
+    let signed ∪ none cgu_next ← parse_cgu_flag(args, idx, mut state.args)
+
+    if cgu_next ≢ null then return cgu_next
+
     let signed ∪ none tc_next ← parse_toolchain_flag(args, idx, mut state.args)
 
     if tc_next ≢ null then return tc_next
@@ -336,6 +391,11 @@ main {
     catch msg {
         protocol.write_refusal(protocol.target_refusal("llvm", "io", "llvm_io_error", "io", msg))
         process.exit_process(protocol.EXIT_NO_INPUT)
+    }
+
+    if opts.cgu_count ≻ 1 {
+        write_usage_refusal("`--cgu-count §` requires multi-CGU directory output (not supported on single-file stdout emit yet)"(opts.cgu_count))
+        process.exit_process(protocol.EXIT_USAGE)
     }
 
     mut string ll ← ""
@@ -444,6 +504,8 @@ describe "LLVM plugin CLI argument parsing" {
         assert defaults.emit_mode ≡ "ll"
         assert defaults.llvm_dir ≡ ""
         assert defaults.clang_path ≡ ""
+        assert defaults.cgu_count ≡ 1
+        assert defaults.cgu_policy ≡ "balanced"
         assert defaults.token_true ≡ "true"
         assert defaults.token_false ≡ "false"
         assert defaults.token_none ≡ "none"
@@ -481,6 +543,14 @@ describe "LLVM plugin CLI argument parsing" {
 
         let cli_main.EmitArgs asm_and_emit ← cli_main.parse_emit_args(["emit", "--emit=asm", "--asm", "in.lir"]) ⊥ cli_main.EmitArgs {}
         assert asm_and_emit.emit_mode ≡ "asm"
+
+        let cli_main.EmitArgs cgu_args ← cli_main.parse_emit_args(["emit", "--cgu-count", "4", "--cgu-policy", "modulo", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert cgu_args.cgu_count ≡ 4
+        assert cgu_args.cgu_policy ≡ "modulo"
+
+        let cli_main.EmitArgs cgu_eq ← cli_main.parse_emit_args(["emit", "--cgu-count=2", "--cgu-policy=balanced", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert cgu_eq.cgu_count ≡ 2
+        assert cgu_eq.cgu_policy ≡ "balanced"
     }
 
     test "refuses unknown flags, invalid values, conflicting --asm, and extra positionals" {
@@ -491,6 +561,12 @@ describe "LLVM plugin CLI argument parsing" {
         assert parse_err(["emit", "--emit", "exe"]) ≢ ""
         assert parse_err(["emit", "--asm", "--emit=o"]) ≢ ""
         assert parse_err(["emit", "--emit", "bc", "--asm"]) ≢ ""
+        assert parse_err(["emit", "--cgu-count"]) ≢ ""
+        assert parse_err(["emit", "--cgu-count=0"]) ≢ ""
+        assert parse_err(["emit", "--cgu-count=-1"]) ≢ ""
+        assert parse_err(["emit", "--cgu-count=abc"]) ≢ ""
+        assert parse_err(["emit", "--cgu-policy"]) ≢ ""
+        assert parse_err(["emit", "--cgu-policy=hash"]) ≢ ""
         assert parse_err(["emit", "--output="]) ≢ ""
         assert parse_err(["emit", "--llvm-dir"]) ≢ ""
         assert parse_err(["emit", "--llvm-dir="]) ≢ ""

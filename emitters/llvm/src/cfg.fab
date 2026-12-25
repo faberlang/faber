@@ -733,13 +733,14 @@ fn emit_memzero_inst(LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.Declar
     }
 }
 
-fn emit_call_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCursor cur, ir.Inst inst, signed func_id, list<signed> args) → void ⇥ CfgError {
+fn emit_call_inst(mut LowerCtx ctx, program.Program ∪ none prog, symbols.SymbolMap ∪ none sym_map, mut ops_int.IntCursor cur, ir.Inst inst, signed func_id, list<signed> args) → void ⇥ CfgError {
     let program.Function callee ← require_function(prog, func_id)
     let list<string> arg_reprs ← resolve_args(ctx, args)
     let list<string> res_names ← result_names_of(inst.results)
+    let string callee_sym ← symbols.fn_symbol_in(sym_map, callee.id)
 
     do {
-        ops_call.emit_call_direct(mut cur, callee, arg_reprs, res_names)
+        ops_call.emit_call_direct_with_symbol(mut cur, callee_sym, callee.sig, arg_reprs, res_names)
     }
     catch err {
         throw map_call_error(err)
@@ -819,7 +820,7 @@ fn emit_atomic_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, i
     bind_results(mut ctx, inst.results)
 }
 
-fn emit_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+fn emit_inst(mut LowerCtx ctx, program.Program ∪ none prog, symbols.SymbolMap ∪ none sym_map, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
     cur.inst_idx ← inst_idx
 
     match inst.op {
@@ -835,12 +836,14 @@ fn emit_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCur
         case DataAddr let data {
             let program.DataObject d ← require_data(prog, data)
             let ir.ValBinding res ← inst.results[0]
-            bind_val(mut ctx, res.val, ops_mem.data_addr_repr(d.id), res.ty)
+            let string dsym ← symbols.data_symbol_in(sym_map, d.id)
+            bind_val(mut ctx, res.val, dsym, res.ty)
         }
         case FuncAddr let func_id {
             let program.Function f ← require_function(prog, func_id)
             let ir.ValBinding res ← inst.results[0]
-            bind_val(mut ctx, res.val, ops_mem.func_addr_repr(f.id), res.ty)
+            let string fsym ← symbols.fn_symbol_in(sym_map, f.id)
+            bind_val(mut ctx, res.val, fsym, res.ty)
         }
         case IntBin let op, lhs, rhs then emit_int_bin(mut ctx, mut cur, inst, op, lhs, rhs)
         case IntBinOvf let op, lhs, rhs then emit_int_ovf_inst(mut ctx, mut cur, mut decls, inst, op, lhs, rhs)
@@ -858,7 +861,7 @@ fn emit_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCur
         case Fence let ordering then ops_mem.emit_fence(mut cur, ordering)
         case MemCopy let dst, src, len then emit_memcpy_inst(ctx, mut cur, mut decls, dst, src, len)
         case MemZero let dst, len then emit_memzero_inst(ctx, mut cur, mut decls, dst, len)
-        case Call let func_id, args then emit_call_inst(mut ctx, prog, mut cur, inst, func_id, args)
+        case Call let func_id, args then emit_call_inst(mut ctx, prog, sym_map, mut cur, inst, func_id, args)
         case CallImport let import_id, args then emit_call_import_inst(mut ctx, prog, mut cur, mut decls, inst, import_id, args)
         case CallIndirect let callee, sig, args then emit_call_indirect_inst(mut ctx, mut cur, inst, callee, sig, args)
         case Atomic let op, addr, val, expected, ordering then emit_atomic_inst(mut ctx, mut cur, inst, op, addr, val, expected, ordering)
@@ -945,7 +948,7 @@ fn bind_block_params(mut LowerCtx ctx, ir.Block bb, bool as_args) → void {
     }
 }
 
-fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reachable, bool looping_entry) → void ⇥ CfgError {
+fn prebind_reachable(mut LowerCtx ctx, program.Function func, symbols.SymbolMap ∪ none sym_map, set<signed> reachable, bool looping_entry) → void ⇥ CfgError {
     for range 0 ‥ func.blocks.length() let i {
         let ir.Block bb ← func.blocks[i]
 
@@ -966,11 +969,13 @@ fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reacha
                 }
                 case DataAddr let data {
                     let ir.ValBinding res ← inst.results[0]
-                    bind_val(mut ctx, res.val, ops_mem.data_addr_repr(data), res.ty)
+                    let string dsym ← symbols.data_symbol_in(sym_map, data)
+                    bind_val(mut ctx, res.val, dsym, res.ty)
                 }
                 case FuncAddr let func_id {
                     let ir.ValBinding res ← inst.results[0]
-                    bind_val(mut ctx, res.val, ops_mem.func_addr_repr(func_id), res.ty)
+                    let string fsym ← symbols.fn_symbol_in(sym_map, func_id)
+                    bind_val(mut ctx, res.val, fsym, res.ty)
                 }
                 case _ {
                     for from inst.results let res {
@@ -982,12 +987,12 @@ fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reacha
     }
 }
 
-fn lower_block_body(mut LowerCtx ctx, program.Program ∪ none prog, mut symbols.DeclareRegistry decls, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
+fn lower_block_body(mut LowerCtx ctx, program.Program ∪ none prog, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
     mut ops_int.IntCursor cur ← ops_int.new_cursor(bb.id, default_exit_label(bb.id), ctx.prof.next_meta)
     note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
 
     for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, prog, mut cur, mut decls, bb.insts[idx], idx)
+        emit_inst(mut ctx, prog, sym_map, mut cur, mut decls, bb.insts[idx], idx)
     }
 
     ctx.prof.next_meta ← cur.next_meta
@@ -1129,25 +1134,30 @@ fn emit_function(program.Function func) → string ⇥ CfgError {
 }
 
 @ public
-fn emit_function_in_program(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_with_options(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, bool is_cross_cgu, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
     let map<signed, string> none_splits ← empty
-    return emit_function_with_splits_impl(prog, func, profile, mut decls, none_splits, meta_start)
+    return emit_function_with_splits_impl(prog, func, profile, sym_map, is_cross_cgu, mut decls, none_splits, meta_start)
+}
+
+@ public
+fn emit_function_in_program(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
+    return emit_function_with_options(prog, func, profile, null, false, mut decls, meta_start)
 }
 
 @ public
 fn emit_function_from(program.Function func, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
     let map<signed, string> none_splits ← empty
-    return emit_function_with_splits_impl(null, func, null, mut decls, none_splits, meta_start)
+    return emit_function_with_splits_impl(null, func, null, null, false, mut decls, none_splits, meta_start)
 }
 
-fn lower_all_bodies(mut LowerCtx ctx, program.Program ∪ none prog, mut symbols.DeclareRegistry decls, program.Function func, set<signed> reachable, map<signed, string> splits) → map<signed, BlockBody> ⇥ CfgError {
+fn lower_all_bodies(mut LowerCtx ctx, program.Program ∪ none prog, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, program.Function func, set<signed> reachable, map<signed, string> splits) → map<signed, BlockBody> ⇥ CfgError {
     mut map<signed, BlockBody> bodies ← empty
 
     for from func.blocks let bb {
         if ¬ reachable.has(bb.id) then continue
 
         let string ∪ none split ← splits.get(bb.id)
-        bodies[bb.id] ← lower_block_body(mut ctx, prog, mut decls, func, bb, split)
+        bodies[bb.id] ← lower_block_body(mut ctx, prog, sym_map, mut decls, func, bb, split)
     }
 
     return bodies
@@ -1167,19 +1177,19 @@ fn emit_trampolines(mut list<string> lines, LowerCtx ctx) → void {
     }
 }
 
-fn emit_header(program.Function func, target.LlvmTarget ∪ none profile) → string ⇥ CfgError {
+fn emit_header(program.Function func, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, bool is_cross_cgu) → string ⇥ CfgError {
     do {
-        return ops_call.emit_fn_header_single_cgu(func, profile)
+        return ops_call.emit_fn_header_with_symbol(func, symbols.fn_symbol_in(sym_map, func.id), profile, is_cross_cgu, false)
     }
     catch err {
         throw map_call_error(err)
     }
 }
 
-fn assemble_function(LowerCtx ctx, program.Function func, target.LlvmTarget ∪ none profile, set<signed> reachable, map<signed, BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string ⇥ CfgError {
+fn assemble_function(LowerCtx ctx, program.Function func, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, bool is_cross_cgu, set<signed> reachable, map<signed, BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string ⇥ CfgError {
     mut list<string> lines ← empty
     let ir.Block entry ← func.blocks[0]
-    lines.append(emit_header(func, profile))
+    lines.append(emit_header(func, profile, sym_map, is_cross_cgu))
 
     if looping_entry {
         lines.append("__entry:")
@@ -1227,11 +1237,11 @@ fn assemble_function(LowerCtx ctx, program.Function func, target.LlvmTarget ∪ 
 @ public
 fn emit_function_with_splits(program.Function func, map<signed, string> splits) → string ⇥ CfgError {
     mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
-    let EmittedFunction emitted ← emit_function_with_splits_impl(null, func, null, mut decls, splits, 0)
+    let EmittedFunction emitted ← emit_function_with_splits_impl(null, func, null, null, false, mut decls, splits, 0)
     return emitted.text
 }
 
-fn emit_function_with_splits_impl(program.Program ∪ none prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_with_splits_impl(program.Program ∪ none prog, program.Function func, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, bool is_cross_cgu, mut symbols.DeclareRegistry decls, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
     if func.blocks.length() ≡ 0 then throw make_error("validation", "llvm_validation_failed", "empty-function", "function has no blocks", protocol.EXIT_DATA_ERROR)
 
     mut LowerCtx ctx ← LowerCtx { prof ← ops_checked.new_prof_state(meta_start) }
@@ -1239,15 +1249,15 @@ fn emit_function_with_splits_impl(program.Program ∪ none prog, program.Functio
     let set<signed> reachable ← compute_reachable(func)
     plan_duplicate_edges(mut ctx, func, reachable)
     let bool looping_entry ← entry_has_predecessor(func, reachable)
-    prebind_reachable(mut ctx, func, reachable, looping_entry)
-    let map<signed, BlockBody> bodies ← lower_all_bodies(mut ctx, prog, mut decls, func, reachable, splits)
+    prebind_reachable(mut ctx, func, sym_map, reachable, looping_entry)
+    let map<signed, BlockBody> bodies ← lower_all_bodies(mut ctx, prog, sym_map, mut decls, func, reachable, splits)
     let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, reachable, looping_entry)
 
     if ctx.needs_trap {
         symbols.note_trap_helper(mut decls)
     }
 
-    return EmittedFunction { text ← assemble_function(ctx, func, profile, reachable, bodies, incoming, looping_entry), next_meta ← ctx.prof.next_meta }
+    return EmittedFunction { text ← assemble_function(ctx, func, profile, sym_map, is_cross_cgu, reachable, bodies, incoming, looping_entry), next_meta ← ctx.prof.next_meta }
 }
 
 +++ faber test
