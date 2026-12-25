@@ -254,7 +254,7 @@ impl fmt::Display for LowerError {
 impl std::error::Error for LowerError {}
 
 /// Scalar classification derived from a semantic [`Type`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ScalarPolicy {
     TrappingSigned,
     TrappingUnsigned,
@@ -267,7 +267,7 @@ enum ScalarPolicy {
     Bits,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ScalarInfo {
     ty: Ty,
     policy: ScalarPolicy,

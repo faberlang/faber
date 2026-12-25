@@ -142,7 +142,7 @@ pub(crate) enum HandleKind {
 }
 
 /// Lowering-private representation classification for a MIR type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ValueRepr {
     /// Semantic `vacuum`: erased from signatures, slots, and SSA values.
     Void,
@@ -189,14 +189,14 @@ impl ValueRepr {
 /// Physical aggregates (`Struct`, `Enum`, `Option`, `Record`, `Tuple`, `BoundedArray`,
 /// `Union`) and `i128`/`u128` scalars live in arena-allocated slots pointed to by the
 /// 64-bit word (`VALUE_KIND_PTR`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct RuntimeArrayInfo {
     pub(crate) elem: Box<ValueRepr>,
     pub(crate) value_kind: u32,
 }
 
 /// Resolved inline byte layout for a physical aggregate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PhysicalLayout {
     pub(crate) size: u32,
     pub(crate) align: u32,
@@ -204,7 +204,7 @@ pub(crate) struct PhysicalLayout {
 }
 
 /// Named field inside a structural record or nominal struct layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FieldLayout {
     pub(crate) name: Symbol,
     pub(crate) offset: u32,
@@ -212,14 +212,14 @@ pub(crate) struct FieldLayout {
 }
 
 /// Positional member inside a tuple layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TupleMemberLayout {
     pub(crate) offset: u32,
     pub(crate) repr: ValueRepr,
 }
 
 /// One variant of a nominal tagged `enum` / `discretio` layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct VariantLayout {
     pub(crate) def: DefId,
     pub(crate) tag: i32,
@@ -229,7 +229,7 @@ pub(crate) struct VariantLayout {
 }
 
 /// One member of a general tagged `union` (`A ∪ B ...`) layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct UnionMemberLayout {
     /// Semantic type of this union member, or `None` when synthesized for `Primitive::None`.
     pub(crate) ty: Option<TypeId>,
@@ -238,7 +238,7 @@ pub(crate) struct UnionMemberLayout {
 }
 
 /// Structural shape of an inline physical aggregate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum AggregateLayoutKind {
     /// Structural record with fields ordered lexically by interned label.
     Record(Vec<FieldLayout>),
