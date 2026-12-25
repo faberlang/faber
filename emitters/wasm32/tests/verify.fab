@@ -8,12 +8,26 @@ locale = "en"
 verification harness for the greenfield \texttt{emitters/wasm32/} emitter
 (\texttt{\#1929}). To keep wall-clock time minimal, it batches all 8 canonical
 LIR scalar test suites into one multi-export module (\texttt{scalar\_suite.lir},
-20 exports) and fans out the \texttt{--opt basic}, \texttt{--opt none},
+21 exports) and fans out the \texttt{--opt basic}, \texttt{--opt none},
 real-Faber (\texttt{faber emit --target lir}), and fail-closed refusal emitter
 invocations concurrently via \texttt{norma:process.spawn}. Every emitted
 \texttt{.wasm} binary is validated with \texttt{wasm-tools validate}, inspected
 with \texttt{wasm-tools print}, and executed under \texttt{wasmtime} with zero
 host imports.
+
+\subsection*{Differential Checks}
+For \texttt{scalar\_suite.lir} (\texttt{\#2023}), the harness probes
+\texttt{radix-lir-oracle --version} (overridable via \texttt{--lir-oracle <path>}).
+When the provider is unavailable (spawn failure), the harness prints
+\texttt{skip lir-oracle differential: radix-lir-oracle unavailable} once and
+continues with the hand-pinned assertions. A broken provider (non-zero status or
+unexpected version line) fails immediately. When available, every scalar value
+and trap call compares \texttt{wasmtime} against \texttt{radix-lir-oracle}
+alongside the hand-pinned literal, reporting mismatches as
+\texttt{divergence lir-oracle vs wasm32: <export>(<args>): wasm32=<...>, lir-oracle=<...>}.
+Provider exit 2 mid-run always fails with stderr included. The legacy HIR Wasm
+leg is explicitly skipped every run because \texttt{scalar\_suite.lir} has no
+same-input Faber twin.
 
 \subsection*{Verified Suites}
 \begin{enumerate}
@@ -56,8 +70,15 @@ import from "norma:value"
 class RunConfig {
     mut string faber_bin = "faber"
     mut string emit_faber_bin = "faber"
+    mut string oracle_bin = "radix-lir-oracle"
     mut string library_home = "native"
     mut string work_dir = ""
+}
+
+class OracleContext {
+    let bool enabled
+    let string bin
+    let string lir_path
 }
 
 class CmdResult {
@@ -150,6 +171,124 @@ fn invoke_wasm(string wasm_path, string func_name, list<string> fn_args) → Cmd
     return run_cmd(argv)
 }
 
+fn probe_oracle(RunConfig cfg, string scalar_lir_path) → OracleContext {
+    let value ∪ none raw ← process.capture([cfg.oracle_bin, "--version"]) ⊥ null
+
+    if raw ≡ null {
+        console.write_line("skip lir-oracle differential: radix-lir-oracle unavailable") ⊥ pass
+        return OracleContext { enabled ← false, bin ← cfg.oracle_bin, lir_path ← scalar_lir_path }
+    }
+
+    let signed status ↤ (value.get(raw, "status")) ⊥ -1
+    let string out ↤ (value.get(raw, "stdout")) ⊥ ""
+    let string err ↤ (value.get(raw, "stderr")) ⊥ ""
+
+    if status ≢ 0 or out.trim() ≢ "radix-lir-oracle 1" {
+        panic "broken radix-lir-oracle `§` (exit §)\nstdout:\n§\nstderr:\n§"(cfg.oracle_bin, status, out, err)
+    }
+
+    return OracleContext { enabled ← true, bin ← cfg.oracle_bin, lir_path ← scalar_lir_path }
+}
+
+fn invoke_oracle(OracleContext oracle, string func_name, list<string> fn_args) → CmdResult {
+    mut list<string> argv ← [oracle.bin, oracle.lir_path, func_name]
+    argv.extend(fn_args)
+    return run_cmd(argv)
+}
+
+fn parse_oracle_returned(string raw_stdout, string func_name, list<string> fn_args) → string {
+    let string trimmed ← raw_stdout.trim()
+
+    if trimmed ≡ "returned" then return ""
+
+    if trimmed.starts_with("returned ") {
+        let string payload ← trimmed.slice(9, trimmed.length()) ⊥ ""
+        return payload
+    }
+
+    panic "malformed radix-lir-oracle output for §(§): `§`"(func_name, fn_args.join(", "), trimmed)
+}
+
+fn oracle_check_value(OracleContext oracle, string func_name, list<string> fn_args, string wasm_actual) → void {
+    if ¬ oracle.enabled then return
+
+    let CmdResult res ← invoke_oracle(oracle, func_name, fn_args)
+    let string arg_text ← fn_args.join(", ")
+
+    if res.status ≡ 0 {
+        let string oracle_val ← parse_oracle_returned(res.stdout, func_name, fn_args)
+
+        if wasm_actual ≢ oracle_val {
+            panic "divergence lir-oracle vs wasm32: §(§): wasm32=§, lir-oracle=§"(func_name, arg_text, wasm_actual, oracle_val)
+        }
+
+        return
+    }
+
+    if res.status ≡ 3 {
+        let string trap_text ← res.stdout.trim()
+        panic "divergence lir-oracle vs wasm32: §(§): wasm32=§, lir-oracle=§"(func_name, arg_text, wasm_actual, trap_text)
+    }
+
+    panic "radix-lir-oracle §(§) failed (exit §)\nstdout:\n§\nstderr:\n§"(func_name, arg_text, res.status, res.stdout, res.stderr)
+}
+
+fn oracle_check_trap(OracleContext oracle, string func_name, list<string> fn_args, bool wasm_trapped, string wasm_actual) → void {
+    let string arg_text ← fn_args.join(", ")
+
+    if ¬ oracle.enabled {
+        if ¬ wasm_trapped {
+            panic "wasmtime §(§): expected trap, but returned `§`"(func_name, arg_text, wasm_actual)
+        }
+
+        return
+    }
+
+    let CmdResult res ← invoke_oracle(oracle, func_name, fn_args)
+
+    if res.status ≡ 3 {
+        let string trap_text ← res.stdout.trim()
+
+        if ¬ trap_text.starts_with("trap ") {
+            panic "malformed radix-lir-oracle trap output for §(§): `§`"(func_name, arg_text, trap_text)
+        }
+
+        if ¬ wasm_trapped {
+            panic "divergence lir-oracle vs wasm32: §(§): wasm32=returned §, lir-oracle=§"(func_name, arg_text, wasm_actual, trap_text)
+        }
+
+        return
+    }
+
+    if res.status ≡ 0 {
+        let string oracle_text ← res.stdout.trim()
+
+        if wasm_trapped {
+            panic "divergence lir-oracle vs wasm32: §(§): wasm32=trap, lir-oracle=§"(func_name, arg_text, oracle_text)
+        }
+
+        panic "wasmtime §(§): expected trap, but returned `§` (lir-oracle: `§`)"(func_name, arg_text, wasm_actual, oracle_text)
+    }
+
+    panic "radix-lir-oracle §(§) failed (exit §)\nstdout:\n§\nstderr:\n§"(func_name, arg_text, res.status, res.stdout, res.stderr)
+}
+
+fn expect_scalar_invoke(OracleContext oracle, string wasm_path, string func_name, list<string> fn_args, string expected) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+    require_ok(res, "wasmtime §(§)"(func_name, fn_args.join(", ")))
+    let string actual ← res.stdout.trim()
+    oracle_check_value(oracle, func_name, fn_args, actual)
+
+    if actual ≢ expected {
+        panic "wasmtime §(§): expected `§`, got `§`"(func_name, fn_args.join(", "), expected, actual)
+    }
+}
+
+fn expect_scalar_trap(OracleContext oracle, string wasm_path, string func_name, list<string> fn_args) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+    oracle_check_trap(oracle, func_name, fn_args, res.status ≢ 0, res.stdout.trim())
+}
+
 fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, string expected) → void {
     let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
     require_ok(res, "wasmtime §(§)"(func_name, fn_args.join(", ")))
@@ -157,14 +296,6 @@ fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, strin
 
     if actual ≢ expected {
         panic "wasmtime §(§): expected `§`, got `§`"(func_name, fn_args.join(", "), expected, actual)
-    }
-}
-
-fn expect_trap(string wasm_path, string func_name, list<string> fn_args) → void {
-    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
-
-    if res.status ≡ 0 {
-        panic "wasmtime §(§): expected trap, but returned `§`"(func_name, fn_args.join(", "), res.stdout.trim())
     }
 }
 
@@ -184,7 +315,7 @@ fn float_refusal_lir() → string {
     return «(lir (schema 1) (name "float_refuse")↵  (entries (entry export "fadd" fn0))↵  (functions↵    (fn fn0 "fadd" (sig (cc fast) (params f64 f64) (rets f64))↵      (block bb0 (params (v0 f64) (v1 f64))↵        (inst (res (v2 f64)) (float add v0 v1))↵        (ret v2)))))»
 }
 
-fn check_scalar_suite(string wasm_basic, string wasm_none) → void {
+fn check_scalar_suite(string wasm_basic, string wasm_none, OracleContext oracle) → void {
     let string wat_basic ← validate_and_print_wat(wasm_basic, "scalar_suite basic")
     let string ? ← validate_and_print_wat(wasm_none, "scalar_suite none")
 
@@ -193,68 +324,68 @@ fn check_scalar_suite(string wasm_basic, string wasm_none) → void {
     }
 
     # 1. i64 high-bit arithmetic, comparisons, and shifts
-    expect_invoke(wasm_basic, "i64_add", ["-1", "1"], "0")
-    expect_invoke(wasm_basic, "i64_add", ["9223372036854775807", "1"], "-9223372036854775808")
-    expect_invoke(wasm_basic, "i64_slt", ["-1", "1"], "1")
-    expect_invoke(wasm_basic, "i64_ult", ["-1", "1"], "0")
-    expect_invoke(wasm_basic, "i64_ashr", ["-8", "1"], "-4")
-    expect_invoke(wasm_basic, "i64_lshr", ["-1", "63"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_add", ["-1", "1"], "0")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_add", ["9223372036854775807", "1"], "-9223372036854775808")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_slt", ["-1", "1"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_ult", ["-1", "1"], "0")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_ashr", ["-8", "1"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "i64_lshr", ["-1", "63"], "1")
     log_ok("i64 high-bit arithmetic, comparisons, and shifts")
 
     # 2. Floored sdiv.floor/srem.floor across all 4 quadrants + div-by-zero trap
-    expect_invoke(wasm_basic, "sdiv64", ["7", "2"], "3")
-    expect_invoke(wasm_basic, "srem64", ["7", "2"], "1")
-    expect_invoke(wasm_basic, "sdiv64", ["-7", "2"], "-4")
-    expect_invoke(wasm_basic, "srem64", ["-7", "2"], "1")
-    expect_invoke(wasm_basic, "sdiv64", ["7", "-2"], "-4")
-    expect_invoke(wasm_basic, "srem64", ["7", "-2"], "-1")
-    expect_invoke(wasm_basic, "sdiv64", ["-7", "-2"], "3")
-    expect_invoke(wasm_basic, "srem64", ["-7", "-2"], "-1")
-    expect_invoke(wasm_basic, "sdiv64", ["-8", "2"], "-4")
-    expect_invoke(wasm_basic, "srem64", ["-8", "2"], "0")
-    expect_invoke(wasm_basic, "sdiv32", ["-7", "2"], "-4")
-    expect_invoke(wasm_basic, "srem32", ["-7", "2"], "1")
-    expect_invoke(wasm_basic, "sdiv32", ["7", "-2"], "-4")
-    expect_invoke(wasm_basic, "srem32", ["7", "-2"], "-1")
-    expect_trap(wasm_basic, "sdiv64", ["10", "0"])
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv64", ["7", "2"], "3")
+    expect_scalar_invoke(oracle, wasm_basic, "srem64", ["7", "2"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv64", ["-7", "2"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "srem64", ["-7", "2"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv64", ["7", "-2"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "srem64", ["7", "-2"], "-1")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv64", ["-7", "-2"], "3")
+    expect_scalar_invoke(oracle, wasm_basic, "srem64", ["-7", "-2"], "-1")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv64", ["-8", "2"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "srem64", ["-8", "2"], "0")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv32", ["-7", "2"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "srem32", ["-7", "2"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "sdiv32", ["7", "-2"], "-4")
+    expect_scalar_invoke(oracle, wasm_basic, "srem32", ["7", "-2"], "-1")
+    expect_scalar_trap(oracle, wasm_basic, "sdiv64", ["10", "0"])
     log_ok("floored sdiv.floor/srem.floor across all 4 quadrants + div-by-zero trap")
 
     # 3. Narrow i8/i16 arithmetic, comparisons, and sext/zext/trunc conversions
-    expect_invoke(wasm_basic, "add_i8", ["200", "100"], "44")
-    expect_invoke(wasm_basic, "slt_i8", ["255", "1"], "1")
-    expect_invoke(wasm_basic, "ult_i8", ["255", "1"], "0")
-    expect_invoke(wasm_basic, "sext_i8_i64", ["255"], "-1")
-    expect_invoke(wasm_basic, "zext_i8_i64", ["255"], "255")
-    expect_invoke(wasm_basic, "trunc_i64_i16", ["65540"], "4")
-    expect_invoke(wasm_basic, "sext_i16_i32", ["65535"], "-1")
+    expect_scalar_invoke(oracle, wasm_basic, "add_i8", ["200", "100"], "44")
+    expect_scalar_invoke(oracle, wasm_basic, "slt_i8", ["255", "1"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "ult_i8", ["255", "1"], "0")
+    expect_scalar_invoke(oracle, wasm_basic, "sext_i8_i64", ["255"], "-1")
+    expect_scalar_invoke(oracle, wasm_basic, "zext_i8_i64", ["255"], "255")
+    expect_scalar_invoke(oracle, wasm_basic, "trunc_i64_i16", ["65540"], "4")
+    expect_scalar_invoke(oracle, wasm_basic, "sext_i16_i32", ["65535"], "-1")
     log_ok("narrow i8/i16 arithmetic, comparisons, and sext/zext/trunc conversions")
 
     # 4 & 5. Pure diamond (select) and trapping-arm diamond (--opt basic vs --opt none)
-    expect_invoke(wasm_basic, "pick", ["1", "5"], "105")
-    expect_invoke(wasm_basic, "pick", ["0", "5"], "42")
-    expect_invoke(wasm_none, "pick", ["1", "5"], "105")
-    expect_invoke(wasm_none, "pick", ["0", "5"], "42")
+    expect_scalar_invoke(oracle, wasm_basic, "pick", ["1", "5"], "105")
+    expect_scalar_invoke(oracle, wasm_basic, "pick", ["0", "5"], "42")
+    expect_scalar_invoke(oracle, wasm_none, "pick", ["1", "5"], "105")
+    expect_scalar_invoke(oracle, wasm_none, "pick", ["0", "5"], "42")
     log_ok("pure diamond folds to Wasm select under --opt basic and matches --opt none")
-    expect_invoke(wasm_basic, "safe_div", ["0", "0"], "42")
-    expect_invoke(wasm_basic, "safe_div", ["1", "4"], "25")
-    expect_trap(wasm_basic, "safe_div", ["1", "0"])
-    expect_invoke(wasm_none, "safe_div", ["0", "0"], "42")
-    expect_invoke(wasm_none, "safe_div", ["1", "4"], "25")
-    expect_trap(wasm_none, "safe_div", ["1", "0"])
+    expect_scalar_invoke(oracle, wasm_basic, "safe_div", ["0", "0"], "42")
+    expect_scalar_invoke(oracle, wasm_basic, "safe_div", ["1", "4"], "25")
+    expect_scalar_trap(oracle, wasm_basic, "safe_div", ["1", "0"])
+    expect_scalar_invoke(oracle, wasm_none, "safe_div", ["0", "0"], "42")
+    expect_scalar_invoke(oracle, wasm_none, "safe_div", ["1", "4"], "25")
+    expect_scalar_trap(oracle, wasm_none, "safe_div", ["1", "0"])
     log_ok("trapping-arm diamond preserves dead-arm non-execution across --opt basic and --opt none")
 
     # 6, 7 & 8. Swapped block args, GCD loop backedge, and irreducible multi-entry loop
-    expect_invoke(wasm_basic, "swap_n", ["11", "99", "0"], "11")
-    expect_invoke(wasm_basic, "swap_n", ["11", "99", "1"], "99")
-    expect_invoke(wasm_basic, "swap_n", ["11", "99", "2"], "11")
-    expect_invoke(wasm_basic, "swap_n", ["11", "99", "5"], "99")
+    expect_scalar_invoke(oracle, wasm_basic, "swap_n", ["11", "99", "0"], "11")
+    expect_scalar_invoke(oracle, wasm_basic, "swap_n", ["11", "99", "1"], "99")
+    expect_scalar_invoke(oracle, wasm_basic, "swap_n", ["11", "99", "2"], "11")
+    expect_scalar_invoke(oracle, wasm_basic, "swap_n", ["11", "99", "5"], "99")
     log_ok("cycle-safe swapped block arguments across loop backedge")
-    expect_invoke(wasm_basic, "gcd", ["48", "18"], "6")
-    expect_invoke(wasm_basic, "gcd", ["1071", "462"], "21")
-    expect_invoke(wasm_basic, "gcd", ["17", "13"], "1")
+    expect_scalar_invoke(oracle, wasm_basic, "gcd", ["48", "18"], "6")
+    expect_scalar_invoke(oracle, wasm_basic, "gcd", ["1071", "462"], "21")
+    expect_scalar_invoke(oracle, wasm_basic, "gcd", ["17", "13"], "1")
     log_ok("loop backedge Euclidean GCD with srem.floor")
-    expect_invoke(wasm_basic, "irred", ["1", "3", "0"], "12")
-    expect_invoke(wasm_basic, "irred", ["0", "3", "0"], "21")
+    expect_scalar_invoke(oracle, wasm_basic, "irred", ["1", "3", "0"], "12")
+    expect_scalar_invoke(oracle, wasm_basic, "irred", ["0", "3", "0"], "21")
     log_ok("irreducible multi-entry loop compiles through loop+br_table and executes both heads")
 }
 
@@ -298,6 +429,10 @@ fn parse_verify_args(list<string> args) → RunConfig {
             cfg.emit_faber_bin ← args[i + 1]
             i ← i + 2
         }
+        elif arg ≡ "--lir-oracle" and i + 1 ≺ args.length() {
+            cfg.oracle_bin ← args[i + 1]
+            i ← i + 2
+        }
         elif arg ≡ "--library-home" and i + 1 ≺ args.length() {
             cfg.library_home ← args[i + 1]
             i ← i + 2
@@ -327,6 +462,8 @@ main {
     write_text(scalar_lir_path, scalar_suite_lir())
     write_text(real_fab_path, real_faber_source())
     write_text(refuse_lir_path, float_refusal_lir())
+    let OracleContext oracle ← probe_oracle(cfg, scalar_lir_path)
+    console.write_line("skip legacy-hir-wasm differential: no same-input Faber twin for scalar_suite; deferred") ⊥ pass
     let CmdResult emit_lir ← run_cmd([cfg.emit_faber_bin, "emit", "--target", "lir", real_fab_path])
     require_ok(emit_lir, "faber emit --target lir")
     write_text(real_lir_path, emit_lir.stdout)
@@ -339,9 +476,15 @@ main {
     wait_ok(p_basic, "emit scalar_suite --opt basic")
     wait_ok(p_none, "emit scalar_suite --opt none")
     wait_ok(p_real, "emit real_faber --opt basic")
-    check_scalar_suite(wasm_basic, wasm_none)
+    check_scalar_suite(wasm_basic, wasm_none, oracle)
     check_real_faber(wasm_real)
     check_refusal_result(refuse_res)
     fs.remove_tree(cfg.work_dir) ⊥ pass
-    console.write_line("all 10 wasm32 end-to-end verification suites passed") ⊥ pass
+
+    if oracle.enabled {
+        console.write_line("all 10 wasm32 end-to-end verification suites passed (lir-oracle differential: passed)") ⊥ pass
+    }
+    else {
+        console.write_line("all 10 wasm32 end-to-end verification suites passed (lir-oracle differential: skipped - provider unavailable)") ⊥ pass
+    }
 }

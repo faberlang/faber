@@ -24,11 +24,22 @@ differential reference.
 ## Verification
 
 ```sh
+cargo build --locked -p radix-lir-oracle --bin radix-lir-oracle
 faber check --library-home native --lower emitters/wasm32
 faber test --library-home native emitters/wasm32/src/binary.fab
 faber test --library-home native emitters/wasm32/src/pipeline.fab
-faber run --library-home native emitters/wasm32/tests/verify.fab
+faber run --library-home native emitters/wasm32/tests/verify.fab -- --lir-oracle target/debug/radix-lir-oracle
 ```
+
+`verify.fab` probes `<oracle> --version` (default `radix-lir-oracle`, override
+with `--lir-oracle <path>`). If the provider binary cannot be spawned, the
+harness prints `skip lir-oracle differential: radix-lir-oracle unavailable` once
+and runs the hand-pinned checks; a broken provider (bad exit code or unexpected
+version line) fails immediately. When available, every scalar value and trap
+call in `scalar_suite.lir` is compared against `radix-lir-oracle` (exit 0
+`returned ...`, exit 3 `trap ...`; exit 2 fails immediately with stderr
+included). The legacy HIR Wasm comparison is printed as skipped on every run
+because `scalar_suite.lir` has no same-input Faber twin.
 
 ## Sermo host entries
 
