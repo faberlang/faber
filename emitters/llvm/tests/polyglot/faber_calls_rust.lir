@@ -1,0 +1,13 @@
+(lir (format 1) (requires (int-64-v1)) (name "polyglot_faber_calls_rust")
+  (imports
+    (import imp0 "rust_polyglot_mix" (sig (cc c) (params i64 i64) (rets i64))))
+  (entries
+    (entry export "faber_calls_rust_compute" fn0))
+  (functions
+    (fn fn0 "compute_with_rust" (sig (cc c) (params i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64))
+        (inst (res (v2 i64)) (call.import imp0 v0 v1))
+        (inst (res (v3 i64)) (const (i64 +13)))
+        (inst (res (v4 i64)) (int mul v2 v3))
+        (inst (res (v5 i64)) (bit xor v4 v1))
+        (ret v5)))))

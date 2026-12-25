@@ -56,6 +56,9 @@ class EmitArgs {
     mut string thinlto_cache_dir = ""
     mut string llvm_dir = ""
     mut string clang_path = ""
+    mut string target_cpu = ""
+    mut string target_features = ""
+    mut string tune_cpu = ""
     mut signed cgu_count = 1
     mut string cgu_policy = "balanced"
     mut string token_true = "true"
@@ -76,7 +79,7 @@ fn capabilities_json() → string {
 }
 
 fn usage_text() → string {
-    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--thinlto] [--thinlto-cache-dir <dir>] [--asm] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
+    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--target-cpu <cpu>] [--target-features <feats>] [--tune-cpu <cpu>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--thinlto] [--thinlto-cache-dir <dir>] [--asm] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
 }
 
 fn validate_cgu_count(string raw) → signed ⇥ string {
@@ -203,6 +206,36 @@ fn parse_toolchain_flag(list<string> args, signed idx, mut EmitArgs out) → sig
 
     if arg.starts_with("--clang=") {
         out.clang_path ← require_suffix(arg, 8, "--clang")
+        return idx + 1
+    }
+
+    if arg ≡ "--target-cpu" {
+        out.target_cpu ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--target-cpu=") {
+        out.target_cpu ← require_suffix(arg, 13, "--target-cpu")
+        return idx + 1
+    }
+
+    if arg ≡ "--target-features" {
+        out.target_features ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--target-features=") {
+        out.target_features ← require_suffix(arg, 18, "--target-features")
+        return idx + 1
+    }
+
+    if arg ≡ "--tune-cpu" {
+        out.tune_cpu ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--tune-cpu=") {
+        out.tune_cpu ← require_suffix(arg, 11, "--tune-cpu")
         return idx + 1
     }
 
@@ -499,7 +532,7 @@ fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) →
     }
 
     if opts.emit_mode ≡ "ll" {
-        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, opt_level ← opts.opt_level, thinlto ← false }
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, opt_level ← opts.opt_level, thinlto ← false, target_cpu ← opts.target_cpu, target_features ← opts.target_features, tune_cpu ← opts.tune_cpu }
         let cgu.CguPlan plan ← emit_cgus_or_exit(input_doc, opts.arch, tokens, cfg)
         ensure_out_dir_or_exit(opts.out_dir)
 
@@ -517,7 +550,7 @@ fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) →
 
     let target.LlvmTarget ∪ none profile ← resolve_target_or_exit(opts.arch)
     let toolchain.Toolchain tc ← discover_tc_or_exit(opts)
-    let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, producer_build_identity ← resolve_producer_identity(), llvm_major ← "§"(tc.llvm_major), opt_level ← opts.opt_level, thinlto ← opts.thinlto }
+    let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, producer_build_identity ← resolve_producer_identity(), llvm_major ← "§"(tc.llvm_major), opt_level ← opts.opt_level, thinlto ← opts.thinlto, target_cpu ← opts.target_cpu, target_features ← opts.target_features, tune_cpu ← opts.tune_cpu }
     let cgu.CguPlan plan ← emit_cgus_or_exit(input_doc, opts.arch, tokens, cfg)
     let compile.BcCacheConfig ∪ none stage_cfg ← env_bc_cache_config()
     let string direct_cache_dir ← when stage_cfg ≢ null then "" else opts.thinlto_cache_dir
@@ -608,6 +641,8 @@ main {
         protocol.write_refusal(module.to_refusal(err))
         process.exit_process(err.exit_code)
     }
+
+    ll ← symbols.attach_fn_attrs(ll, opts.target_cpu, opts.target_features, opts.tune_cpu)
 
     if opts.emit_mode ≡ "ll" {
         do {
@@ -704,6 +739,9 @@ describe "LLVM plugin CLI argument parsing" {
         assert defaults.emit_mode ≡ "ll"
         assert defaults.llvm_dir ≡ ""
         assert defaults.clang_path ≡ ""
+        assert defaults.target_cpu ≡ ""
+        assert defaults.target_features ≡ ""
+        assert defaults.tune_cpu ≡ ""
         assert defaults.cgu_count ≡ 1
         assert defaults.cgu_policy ≡ "balanced"
         assert defaults.token_true ≡ "true"
@@ -764,6 +802,16 @@ describe "LLVM plugin CLI argument parsing" {
         assert lto_eq.out_dir ≡ "out/dir"
         assert lto_eq.thinlto_cache_dir ≡ "out/cache"
         assert lto_eq.thinlto
+
+        let cli_main.EmitArgs cpu_args ← cli_main.parse_emit_args(["emit", "--target-cpu", "apple-m1", "--target-features", "+neon,+v8a", "--tune-cpu", "apple-m5", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert cpu_args.target_cpu ≡ "apple-m1"
+        assert cpu_args.target_features ≡ "+neon,+v8a"
+        assert cpu_args.tune_cpu ≡ "apple-m5"
+
+        let cli_main.EmitArgs cpu_eq ← cli_main.parse_emit_args(["emit", "--target-cpu=x86-64", "--target-features=+sse2,+cx8", "--tune-cpu=generic", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert cpu_eq.target_cpu ≡ "x86-64"
+        assert cpu_eq.target_features ≡ "+sse2,+cx8"
+        assert cpu_eq.tune_cpu ≡ "generic"
     }
 
     test "refuses unknown flags, invalid values, conflicting --asm, and extra positionals" {
@@ -792,6 +840,12 @@ describe "LLVM plugin CLI argument parsing" {
         assert parse_err(["emit", "--llvm-dir="]) ≢ ""
         assert parse_err(["emit", "--clang"]) ≢ ""
         assert parse_err(["emit", "--clang="]) ≢ ""
+        assert parse_err(["emit", "--target-cpu"]) ≢ ""
+        assert parse_err(["emit", "--target-cpu="]) ≢ ""
+        assert parse_err(["emit", "--target-features"]) ≢ ""
+        assert parse_err(["emit", "--target-features="]) ≢ ""
+        assert parse_err(["emit", "--tune-cpu"]) ≢ ""
+        assert parse_err(["emit", "--tune-cpu="]) ≢ ""
         assert parse_err(["emit", "--token-true"]) ≢ ""
         assert parse_err(["emit", "--token-false"]) ≢ ""
         assert parse_err(["emit", "--token-none"]) ≢ ""

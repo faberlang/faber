@@ -1,0 +1,795 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end Phase 4f verification for cross-language polyglot ThinLTO interop
+# (Faber <-> C, plus Faber <-> Rust when host rustc matches clang LLVM major).
+# Uses 3-step distributed ThinLTO without --thinlto-object-suffix-replace per
+# docs/design/llvm-incremental-thinlto.md §4.3-§4.4 and proves:
+# 1. Per-module .imports files name the foreign bitcode unit in every direction.
+# 2. Backend -Rpass=inline remarks confirm foreign callees were inlined into
+#    each caller unit, and llvm-objdump -dr shows zero callee relocs/calls.
+# 3. Runtime outputs on argv-supplied inputs (including i64::MAX + 1 wrapping,
+#    lt=1 proving zero nsw pollution in -O3 C, shift count 64 / -1 masking,
+#    floored signed division, and INT64_MIN / -1 trap) match non-LTO controls.
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+const string MAIN_FAB = "emitters/llvm/src/main.fab"
+const string POLYGLOT_DIR = "emitters/llvm/tests/polyglot"
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class PendingProc {
+    let string label
+    let process.Subprocess child
+}
+
+class TargetAttrs {
+    let string cpu
+    let string features
+    let string tune
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string line) → never {
+    cleanup_scratch(scratch)
+    console.warn_line(line) ⊥ pass
+    process.exit_process(1)
+}
+
+fn run_capture_opts(list<string> args, process.CaptureOptions opts) → RunResult {
+    do {
+        let value res ← process.capture_with(args, opts)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_capture(list<string> args) → RunResult {
+    return run_capture_opts(args, process.CaptureOptions {})
+}
+
+fn run_ok_cwd(string scratch, string cwd, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture_opts(args, process.CaptureOptions { cwd ← cwd })
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "FAILED § (status §):\n§§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    return run_ok_cwd(scratch, "", args, label)
+}
+
+fn spawn_step(string scratch, list<string> args, string label) → PendingProc {
+    do {
+        let process.Subprocess child ← process.spawn(args)
+        return PendingProc { label ← label, child ← child }
+    }
+    catch err {
+        fail_with(scratch, "FAILED spawning §: §"(label, err))
+    }
+}
+
+fn wait_all(string scratch, list<PendingProc> procs) → void {
+    mut list<string> errs ← empty
+
+    for from procs let p {
+        do {
+            let signed status ← process.wait(p.child)
+
+            if status ≢ 0 {
+                errs.append("§ (status §)"(p.label, status))
+            }
+        }
+        catch err {
+            errs.append("§ (wait err: §)"(p.label, err))
+        }
+    }
+
+    if errs.length() ≻ 0 {
+        fail_with(scratch, "FAILED parallel steps: §"(errs.join("; ")))
+    }
+}
+
+fn ensure_dir(string scratch, string dir) → void {
+    do {
+        fs.create_dir(dir)
+    }
+    catch err {
+        fail_with(scratch, "FAILED creating dir §: §"(dir, err))
+    }
+}
+
+fn detect_host_triple() → string {
+    let RunResult res ← run_capture(["uname", "-m"])
+    let string m ← res.stdout.trim()
+
+    if fs.exists("/proc/version") {
+        if m ∈ ["aarch64", "arm64"] then return "aarch64-unknown-linux-gnu"
+
+        return "x86_64-unknown-linux-gnu"
+    }
+
+    if m ∈ ["x86_64", "amd64"] then return "x86_64-apple-darwin"
+
+    return "aarch64-apple-darwin"
+}
+
+fn is_darwin(string triple) → bool {
+    return triple.contains("-apple-darwin")
+}
+
+fn darwin_arch(string triple) → string {
+    if triple.starts_with("x86_64") then return "x86_64"
+
+    return "arm64"
+}
+
+fn sym_name(string triple, string raw) → string {
+    if is_darwin(triple) then return "_§"(raw)
+
+    return raw
+}
+
+fn base_link_flags(string triple) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-dead_strip", "-framework", "Security", "-framework", "CoreFoundation"]
+
+    return ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+}
+
+fn flag_value(list<string> args, string flag) → string ∪ none {
+    let string prefix ← "§="(flag)
+
+    for range 0 ‥ args.length() let i {
+        if args[i] ≡ flag and i + 1 ≺ args.length() {
+            return args[i + 1]
+        }
+
+        if args[i].starts_with(prefix) then return args[i].slice(prefix.length(), args[i].length()) ⊥ ""
+    }
+
+    return null
+}
+
+fn discover_llvm_bin_dir(string scratch, list<string> args) → string {
+    let string ∪ none cli ← flag_value(args, "--llvm-dir")
+
+    if cli ≢ null and ¬ cli.trim().is_empty() {
+        return cli.trim()
+    }
+
+    let string ∪ none env_home ← process.read_env("LLVM_HOME")
+
+    if env_home ≢ null and ¬ env_home.trim().is_empty() {
+        return fs.join([env_home.trim(), "bin"])
+    }
+
+    if fs.is_regular("/opt/homebrew/opt/llvm/bin/clang") then return "/opt/homebrew/opt/llvm/bin"
+
+    let RunResult which_clang ← run_capture(["which", "clang"])
+
+    if which_clang.status ≡ 0 {
+        let string found ← which_clang.stdout.trim()
+
+        if ¬ found.is_empty() then return fs.parent(found)
+    }
+
+    fail_with(scratch, "could not locate upstream LLVM bin directory (pass --llvm-dir or set LLVM_HOME)")
+}
+
+fn find_lld_in_dir(string ∪ none dir, string sub, string name) → string ∪ none {
+    if dir ≡ null or dir.trim().is_empty() {
+        return null
+    }
+
+    let string cand ← when sub.is_empty() then fs.join([dir.trim(), name]) else fs.join([dir.trim(), sub, name])
+    return when fs.is_regular(cand) then cand else null
+}
+
+fn discover_lld_bin(string scratch, list<string> args, string llvm_bin, string triple) → string {
+    let string name ← when is_darwin(triple) then "ld64.lld" else "ld.lld"
+    let string ∪ none cli_hit ← find_lld_in_dir(flag_value(args, "--lld-dir"), "", name)
+
+    if cli_hit ≢ null then return cli_hit
+
+    let string ∪ none env_hit ← find_lld_in_dir(process.read_env("LLD_HOME"), "bin", name)
+
+    if env_hit ≢ null then return env_hit
+
+    for from [fs.join([llvm_bin, name]), fs.join(["/opt/homebrew/opt/lld/bin", name]), fs.join(["/opt/homebrew/bin", name])] let cand {
+        if fs.is_regular(cand) then return cand
+    }
+
+    let RunResult which_lld ← run_capture(["which", name])
+    let string found ← which_lld.stdout.trim()
+
+    if which_lld.status ≡ 0 and fs.is_regular(found) {
+        return found
+    }
+
+    fail_with(scratch, "could not locate § (pass --lld-dir or set LLD_HOME)"(name))
+}
+
+fn discover_llvm_tool(string scratch, string llvm_bin, string name) → string {
+    let string cand ← fs.join([llvm_bin, name])
+
+    if fs.is_regular(cand) then return cand
+
+    let RunResult which_tool ← run_capture(["which", name])
+    let string found ← which_tool.stdout.trim()
+
+    if which_tool.status ≡ 0 and fs.is_regular(found) {
+        return found
+    }
+
+    fail_with(scratch, "could not locate § in § or PATH"(name, llvm_bin))
+}
+
+fn discover_rustc_bin() → string ∪ none {
+    let RunResult which_rc ← run_capture(["which", "rustc"])
+    let string found ← which_rc.stdout.trim()
+
+    if which_rc.status ≡ 0 and fs.is_regular(found) {
+        return found
+    }
+
+    return null
+}
+
+fn parse_leading_major(string text) → string {
+    let string trimmed ← text.trim()
+    let list<b8> bytes ↤ trimmed
+    mut signed start ← -1
+    mut signed end ← bytes.length()
+
+    for exclusive bytes.length() let i {
+        let signed b ↤ bytes[i] ↦ u8
+        let bool is_digit ← b ≽ 48 and b ≼ 57
+
+        if start ≺ 0 {
+            if is_digit {
+                start ← i
+            }
+        }
+        elif ¬ is_digit {
+            end ← i
+            break
+        }
+    }
+
+    if start ≺ 0 then return ""
+
+    return trimmed.slice(start, end) ⊥ ""
+}
+
+fn clang_llvm_major(string scratch, string clang_bin) → string {
+    let RunResult ver ← run_ok(scratch, [clang_bin, "--version"], "clang --version")
+    let list<string> pieces ← ver.stdout.split("version ")
+
+    if pieces.length() ≺ 2 then return ""
+
+    return parse_leading_major(pieces[1])
+}
+
+fn rustc_llvm_major(string rustc_bin) → string {
+    let RunResult ver ← run_capture([rustc_bin, "-vV"])
+
+    if ver.status ≢ 0 then return ""
+
+    for from ver.stdout.split("\n") let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("LLVM version:") {
+            let string rest ← trimmed.slice(13, trimmed.length()) ⊥ ""
+            return parse_leading_major(rest)
+        }
+    }
+
+    return ""
+}
+
+fn extract_ir_attr(string attr_line, string key) → string {
+    let string marker ← «"§"="»(key)
+    let list<string> parts ← attr_line.split(marker)
+
+    if parts.length() ≺ 2 then return ""
+
+    let list<string> rest ← parts[1].split(«"»)
+
+    if rest.length() ≺ 1 then return ""
+
+    return rest[0]
+}
+
+fn probe_clang_target_attrs(string scratch, string clang_bin, string dis_bin, string triple) → TargetAttrs {
+    let string probe_c ← fs.join([scratch, "probe_attrs.c"])
+    let string probe_bc ← fs.join([scratch, "probe_attrs.bc"])
+
+    do {
+        fs.write_file(probe_c, "long long __faber_attr_probe(long long a) { return a + 1; }\n")
+    }
+    catch err {
+        fail_with(scratch, "FAILED writing probe_attrs.c: §"(err))
+    }
+
+    let _ ? ← run_ok(scratch, [clang_bin, "-O3", "-flto=thin", "-c", "--target=§"(triple), "-fno-ident", probe_c, "-o", probe_bc], "clang attr probe")
+    let RunResult dis ← run_ok(scratch, [dis_bin, probe_bc, "-o", "-"], "llvm-dis attr probe")
+
+    for from dis.stdout.split("\n") let line {
+        if line.starts_with("attributes #0 =") {
+            let string cpu ← extract_ir_attr(line, "target-cpu")
+            let string feats ← extract_ir_attr(line, "target-features")
+            let string tune ← extract_ir_attr(line, "tune-cpu")
+            return TargetAttrs { cpu ← cpu, features ← feats, tune ← tune }
+        }
+    }
+
+    return TargetAttrs { cpu ← "", features ← "", tune ← "" }
+}
+
+fn find_cached_archive(string cache_dir, string triple) → string ∪ none {
+    if ¬ fs.is_directory(cache_dir) then return null
+
+    let string prefix ← "libfaber_rt_clif-§-"(triple)
+
+    do {
+        let list<string> names ← sort via desc from fs.list_dir(cache_dir)
+
+        for from names let name {
+            if name.starts_with(prefix) and name.ends_with(".a") {
+                let string full ← fs.join([cache_dir, name])
+
+                if fs.is_regular(full) then return full
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+
+    return null
+}
+
+fn find_archive_in_env_dir(string env_name, list<string> subdirs, string triple) → string ∪ none {
+    let string ∪ none base ← process.read_env(env_name)
+
+    if base ≡ null or base.is_empty() {
+        return null
+    }
+
+    mut list<string> parts ← [base]
+    parts.extend(subdirs)
+    return find_cached_archive(fs.join(parts), triple)
+}
+
+fn resolve_runtime_archive(string triple, string scratch) → string ⇥ string {
+    let string ∪ none env_path ← process.read_env("LLVM_RT_ARCHIVE")
+
+    if env_path ≢ null and ¬ env_path.is_empty() {
+        if ¬ fs.is_regular(env_path) then throw "LLVM_RT_ARCHIVE not found: §"(env_path)
+
+        return fs.resolve(env_path)
+    }
+
+    for from ["target/debug/libfaber_host_clif.a", "target/release/libfaber_host_clif.a"] let cand {
+        if fs.is_regular(cand) then return fs.resolve(cand)
+    }
+
+    let string ∪ none xdg_hit ← find_archive_in_env_dir("XDG_CACHE_HOME", ["faber", "clif"], triple)
+
+    if xdg_hit ≢ null then return xdg_hit
+
+    let string ∪ none home_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if home_hit ≢ null then return home_hit
+
+    let string seed_fab ← fs.join([scratch, "seed.fab"])
+    let string seed_out ← fs.join([scratch, "seed_bin"])
+    fs.write_file(seed_fab, "main { }\n") ⊥ pass
+    let RunResult built ← run_capture(["faber", "build", "--library-home", "native", "-t", "clif", "-o", seed_out, seed_fab])
+
+    if built.status ≢ 0 then throw "failed to populate clif runtime cache:\n§§"(built.stdout, built.stderr)
+
+    let string ∪ none after_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if after_hit ≢ null then return after_hit
+
+    throw "no matching libfaber_rt_clif-*.a found for §"(triple)
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "FAILED reading §: §"(path, err))
+    }
+}
+
+fn faber_emit_bc_cmd(string triple, string llvm_bin, string out_bc, string lir_path, TargetAttrs attrs) → list<string> {
+    mut list<string> cmd ← ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=bc", "--thinlto", "--opt", "O3", "--arch", triple, "--llvm-dir", llvm_bin]
+
+    if ¬ attrs.cpu.is_empty() {
+        cmd.extend(["--target-cpu", attrs.cpu])
+    }
+
+    if ¬ attrs.features.is_empty() {
+        cmd.extend(["--target-features", attrs.features])
+    }
+
+    if ¬ attrs.tune.is_empty() {
+        cmd.extend(["--tune-cpu", attrs.tune])
+    }
+
+    cmd.extend(["-o", out_bc, lir_path])
+    return cmd
+}
+
+fn run_thinlink(string scratch, string work_dir, string lld_bin, string triple, string darwin_mode_flag, string darwin_mode_val, list<string> sorted_bc_files, string label) → void {
+    ensure_dir(scratch, fs.join([work_dir, "idx"]))
+    mut list<string> cmd ← [lld_bin]
+
+    if is_darwin(triple) {
+        cmd.extend(["-arch", darwin_arch(triple), "-platform_version", "macos", "14.0", "14.0"])
+
+        if ¬ darwin_mode_flag.is_empty() {
+            cmd.append(darwin_mode_flag)
+
+            if ¬ darwin_mode_val.is_empty() {
+                cmd.append(darwin_mode_val)
+            }
+        }
+
+        cmd.extend(["-undefined", "dynamic_lookup"])
+    }
+    else {
+        cmd.append("-r")
+    }
+
+    cmd.extend(["--thinlto-index-only=idx/thinlto.rsp", "--thinlto-emit-imports-files", "--thinlto-prefix-replace=bc/;idx/", "--threads=1", "--thinlto-jobs=1"])
+
+    for from sorted_bc_files let name {
+        cmd.append("bc/§"(name))
+    }
+
+    cmd.extend(["-o", "/dev/null"])
+    let _ ? ← run_ok_cwd(scratch, work_dir, cmd, "ThinLink §"(label))
+}
+
+fn assert_import_present(string scratch, string imports_path, string expected_peer, string label) → string {
+    let string raw ← read_text(scratch, imports_path)
+
+    for from raw.split("\n") let line {
+        if line.trim() ≡ expected_peer then return expected_peer
+    }
+
+    fail_with(scratch, "IMPORT PROOF FAILED ( § ): § did not list § (got:\n§)"(label, imports_path, expected_peer, raw))
+}
+
+fn compile_backend_with_remarks(string scratch, string clang_bin, string triple, string work_dir, string bc_name, string out_obj) → string {
+    let string idx_name ← "§.thinlto.bc"(bc_name)
+    let RunResult res ← run_capture_opts([clang_bin, "-x", "ir", "-O3", "-c", "bc/§"(bc_name), "-fthinlto-index=idx/§"(idx_name), "-Rpass=inline", "--target=§"(triple), "-Wno-override-module", "-fno-ident", "-o", out_obj], process.CaptureOptions { cwd ← work_dir })
+
+    if res.status ≢ 0 or res.stderr.contains("Error running ThinLTO backend") {
+        fail_with(scratch, "THINLTO BACKEND FAILED for § (status §):\n§§"(bc_name, res.status, res.stdout, res.stderr))
+    }
+
+    mut signed obj_bytes ← 0
+
+    do {
+        obj_bytes ← fs.byte_length(out_obj)
+    }
+    catch err {
+        fail_with(scratch, "MISSING backend object §: §"(out_obj, err))
+    }
+
+    if obj_bytes ≼ 0 {
+        fail_with(scratch, "EMPTY backend object for §"(bc_name))
+    }
+
+    return res.stderr
+}
+
+fn find_inline_remark(string scratch, string remarks, string callee, string caller_hint, string label) → string {
+    let string flat ← remarks.replace("\n", " ").replace("  ", " ")
+    let string needle ← "'§' inlined into"(callee)
+
+    if flat.contains(needle) and (caller_hint.is_empty() or flat.contains(caller_hint)) {
+        for from remarks.split("\n") let line {
+            if line.contains(needle) then return line.trim()
+        }
+
+        return needle
+    }
+
+    fail_with(scratch, "INLINE REMARK MISSING ( § ): expected § in stderr (caller=§):\n§"(label, needle, caller_hint, remarks))
+}
+
+fn is_call_reloc_line(string trimmed, string mangled) → bool {
+    let bool is_reloc ← trimmed.contains("RELOC_BRANCH26") or trimmed.contains("R_AARCH64_CALL26") or trimmed.contains("R_X86_64_PLT32") or trimmed.contains("R_X86_64_PC32")
+
+    if ¬ is_reloc then return false
+
+    return trimmed.ends_with(mangled) or trimmed.ends_with("§-4"(mangled))
+}
+
+fn is_direct_call_line(string trimmed, string target_tok) → bool {
+    if ¬ trimmed.contains(target_tok) then return false
+
+    return trimmed.contains("\tbl\t") or trimmed.contains("\tb\t") or trimmed.contains("\tcall\t") or trimmed.contains("\tcallq\t") or trimmed.contains("\tjmp\t") or trimmed.contains(" bl ") or trimmed.contains(" call ") or trimmed.contains(" callq ")
+}
+
+# Uses `llvm-objdump -dr` (not bare `-d`) because unlinked Mach-O objects hide
+# branch target symbols inside ARM64_RELOC_BRANCH26 relocation entries.
+fn assert_no_direct_call(string scratch, string objdump_bin, string obj_path, string triple, string raw_callee, string label) → void {
+    let RunResult dis ← run_ok(scratch, [objdump_bin, "-dr", obj_path], "llvm-objdump -dr §"(label))
+    let string mangled ← sym_name(triple, raw_callee)
+    let string target_tok ← "<§>"(mangled)
+
+    for from dis.stdout.split("\n") let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.is_empty() or trimmed.ends_with(":") {
+            continue
+        }
+
+        if is_call_reloc_line(trimmed, mangled) {
+            fail_with(scratch, "CALL RELOCATION REMAINED ( § ): § still references §:\n§"(label, fs.file_name(obj_path), mangled, trimmed))
+        }
+
+        if is_direct_call_line(trimmed, target_tok) {
+            fail_with(scratch, "DIRECT CALL REMAINED ( § ): § still calls §:\n§"(label, fs.file_name(obj_path), mangled, trimmed))
+        }
+    }
+}
+
+fn assert_parity(string scratch, string thin_bin, string ctrl_bin, list<string> run_args, string required_substr, string label) → void {
+    mut list<string> thin_cmd ← [thin_bin]
+    thin_cmd.extend(run_args)
+    mut list<string> ctrl_cmd ← [ctrl_bin]
+    ctrl_cmd.extend(run_args)
+    let RunResult tr ← run_capture(thin_cmd)
+    let RunResult cr ← run_capture(ctrl_cmd)
+
+    if tr.status ≢ 0 or cr.status ≢ 0 {
+        fail_with(scratch, "PARITY RUN FAILED ( § ): thin_status=§ ctrl_status=§\nthin_err=§\nctrl_err=§"(label, tr.status, cr.status, tr.stderr, cr.stderr))
+    }
+
+    if tr.stdout ≢ cr.stdout {
+        fail_with(scratch, "PARITY STDOUT MISMATCH ( § ):\nthin=§ctrl=§"(label, tr.stdout, cr.stdout))
+    }
+
+    if ¬ required_substr.is_empty() and ¬ tr.stdout.contains(required_substr) {
+        fail_with(scratch, "PARITY ASSERTION MISSING '§' ( § ): got §"(required_substr, label, tr.stdout))
+    }
+}
+
+fn assert_trap_parity(string scratch, string thin_bin, string ctrl_bin, list<string> run_args, string label) → void {
+    mut list<string> thin_cmd ← [thin_bin]
+    thin_cmd.extend(run_args)
+    mut list<string> ctrl_cmd ← [ctrl_bin]
+    ctrl_cmd.extend(run_args)
+    let RunResult tr ← run_capture(thin_cmd)
+    let RunResult cr ← run_capture(ctrl_cmd)
+
+    if tr.status ≡ 0 or cr.status ≡ 0 {
+        fail_with(scratch, "EXPECTED TRAP ( § ): thin_status=§ ctrl_status=§"(label, tr.status, cr.status))
+    }
+
+    if tr.status ≢ cr.status or tr.stderr ≢ cr.stderr {
+        fail_with(scratch, "TRAP PARITY MISMATCH ( § ): thin=(§, §) ctrl=(§, §)"(label, tr.status, tr.stderr, cr.status, cr.stderr))
+    }
+}
+
+main {
+    let signed t0 ← time.monotonic()
+    let list<string> args ← process.argv()
+    let string triple ← detect_host_triple()
+    let string scratch ← fs.create_temp_dir("", "faber-llvm-polyglot-")
+    let string llvm_bin ← discover_llvm_bin_dir(scratch, args)
+    let string clang_bin ← fs.join([llvm_bin, "clang"])
+    let string lld_bin ← discover_lld_bin(scratch, args, llvm_bin, triple)
+    let string objdump_bin ← discover_llvm_tool(scratch, llvm_bin, "llvm-objdump")
+    let string dis_bin ← discover_llvm_tool(scratch, llvm_bin, "llvm-dis")
+    let string clang_major ← clang_llvm_major(scratch, clang_bin)
+    let string ∪ none rustc_bin ← discover_rustc_bin()
+    let string rustc_major ← when rustc_bin ≢ null then rustc_llvm_major(rustc_bin) else ""
+    let bool run_rust ← rustc_bin ≢ null and ¬ clang_major.is_empty() and rustc_major ≡ clang_major
+    mut string archive ← ""
+
+    do {
+        archive ← resolve_runtime_archive(triple, scratch)
+    }
+    catch err {
+        fail_with(scratch, "runtime archive discovery failed: §"(err))
+    }
+
+    let TargetAttrs clang_attrs ← probe_clang_target_attrs(scratch, clang_bin, dis_bin, triple)
+    let TargetAttrs empty_attrs ← TargetAttrs { cpu ← "", features ← "", tune ← "" }
+
+    let string d1_dir ← fs.join([scratch, "d1"])
+    let string d1_bc ← fs.join([d1_dir, "bc"])
+    let string d2_dir ← fs.join([scratch, "d2"])
+    let string d2_bc ← fs.join([d2_dir, "bc"])
+    let string rs_dir ← fs.join([scratch, "rs"])
+    let string rs_bc ← fs.join([rs_dir, "bc"])
+    let string ctrl_dir ← fs.join([scratch, "ctrl"])
+    ensure_dir(scratch, d1_bc)
+    ensure_dir(scratch, d2_bc)
+    ensure_dir(scratch, ctrl_dir)
+
+    let string c_calls_faber_c ← fs.join([POLYGLOT_DIR, "c_calls_faber.c"])
+    let string c_helper_c ← fs.join([POLYGLOT_DIR, "c_helper.c"])
+    let string d2_driver_c ← fs.join([POLYGLOT_DIR, "d2_driver.c"])
+    let string rust_driver_c ← fs.join([POLYGLOT_DIR, "rust_driver.c"])
+    let string rust_helper_rs ← fs.join([POLYGLOT_DIR, "rust_helper.rs"])
+    let string faber_exports_lir ← fs.join([POLYGLOT_DIR, "faber_exports.lir"])
+    let string faber_calls_c_lir ← fs.join([POLYGLOT_DIR, "faber_calls_c.lir"])
+    let string faber_calls_rust_lir ← fs.join([POLYGLOT_DIR, "faber_calls_rust.lir"])
+
+    let string d1_c_bc ← fs.join([d1_bc, "c_calls_faber.bc"])
+    let string d1_f_bc ← fs.join([d1_bc, "faber_exports.bc"])
+    let string d2_c_bc ← fs.join([d2_bc, "c_helper.bc"])
+    let string d2_f_bc ← fs.join([d2_bc, "faber_calls_c.bc"])
+    let string ctrl_d1_c_o ← fs.join([ctrl_dir, "c_calls_faber.o"])
+    let string ctrl_d1_f_o ← fs.join([ctrl_dir, "faber_exports.o"])
+    let string ctrl_d2_c_o ← fs.join([ctrl_dir, "c_helper.o"])
+    let string ctrl_d2_f_o ← fs.join([ctrl_dir, "faber_calls_c.o"])
+    let string ctrl_d2_drv_o ← fs.join([ctrl_dir, "d2_driver.o"])
+
+    # Phase 1: compile ThinLTO bitcode units and non-LTO controls in parallel.
+    # For C <-> Faber, pass clang's probed target-cpu/target-features directly
+    # to emitters/llvm so LLVM's areInlineCompatible permits cross-language
+    # inlining. For Rust <-> Faber, use raw emitters/llvm defaults (matching
+    # rustc, which omits explicit target-features).
+    mut list<PendingProc> phase1 ← [spawn_step(scratch, [clang_bin, "-O3", "-flto=thin", "-c", "--target=§"(triple), "-fno-ident", c_calls_faber_c, "-o", d1_c_bc], "clang d1 thinlto bc"), spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, d1_f_bc, faber_exports_lir, clang_attrs), "faber_exports thinlto bc (clang attrs)"), spawn_step(scratch, [clang_bin, "-O3", "-c", "--target=§"(triple), "-fno-ident", c_calls_faber_c, "-o", ctrl_d1_c_o], "clang d1 control o"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "O3", "--arch", triple, "--llvm-dir", llvm_bin, "-o", ctrl_d1_f_o, faber_exports_lir], "faber_exports control o"), spawn_step(scratch, [clang_bin, "-O3", "-flto=thin", "-c", "--target=§"(triple), "-fno-ident", c_helper_c, "-o", d2_c_bc], "clang c_helper thinlto bc"), spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, d2_f_bc, faber_calls_c_lir, clang_attrs), "faber_calls_c thinlto bc (clang attrs)"), spawn_step(scratch, [clang_bin, "-O3", "-c", "--target=§"(triple), "-fno-ident", c_helper_c, "-o", ctrl_d2_c_o], "clang c_helper control o"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "O3", "--arch", triple, "--llvm-dir", llvm_bin, "-o", ctrl_d2_f_o, faber_calls_c_lir], "faber_calls_c control o"), spawn_step(scratch, [clang_bin, "-O3", "-c", "--target=§"(triple), "-fno-ident", d2_driver_c, "-o", ctrl_d2_drv_o], "clang d2_driver o")]
+
+    if run_rust and rustc_bin ≢ null {
+        ensure_dir(scratch, rs_bc)
+        phase1.append(spawn_step(scratch, [rustc_bin, "--crate-type=lib", "-C", "opt-level=3", "-C", "linker-plugin-lto", "-C", "embed-bitcode=yes", "-C", "panic=abort", "--emit=llvm-bc", rust_helper_rs, "-o", fs.join([rs_bc, "rust_helper.bc"])], "rustc rust_helper thinlto bc"))
+        phase1.append(spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, fs.join([rs_bc, "faber_exports_rust.bc"]), faber_exports_lir, empty_attrs), "faber_exports_rust thinlto bc"))
+        phase1.append(spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, fs.join([rs_bc, "faber_calls_rust.bc"]), faber_calls_rust_lir, empty_attrs), "faber_calls_rust thinlto bc"))
+        phase1.append(spawn_step(scratch, [rustc_bin, "--crate-type=staticlib", "-C", "opt-level=3", "-C", "panic=abort", "-C", "lto=off", rust_helper_rs, "-o", fs.join([ctrl_dir, "librust_helper.a"])], "rustc rust_helper control staticlib"))
+        phase1.append(spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "O3", "--arch", triple, "--llvm-dir", llvm_bin, "-o", fs.join([ctrl_dir, "faber_calls_rust.o"]), faber_calls_rust_lir], "faber_calls_rust control o"))
+        phase1.append(spawn_step(scratch, [clang_bin, "-O3", "-c", "--target=§"(triple), "-fno-ident", rust_driver_c, "-o", fs.join([ctrl_dir, "rust_driver.o"])], "clang rust_driver o"))
+    }
+
+    wait_all(scratch, phase1)
+
+    # Phase 2: Direction 1 (C calls Faber PlatformC exports).
+    run_thinlink(scratch, d1_dir, lld_bin, triple, "-e", sym_name(triple, "main"), ["c_calls_faber.bc", "faber_exports.bc"], "d1 c_calls_faber")
+    let string d1_imp ← assert_import_present(scratch, fs.join([d1_dir, "idx", "c_calls_faber.bc.imports"]), "bc/faber_exports.bc", "d1")
+    let string d1_c_o ← fs.join([d1_dir, "c_calls_faber.o"])
+    let string d1_f_o ← fs.join([d1_dir, "faber_exports.o"])
+    let string d1_remarks ← compile_backend_with_remarks(scratch, clang_bin, triple, d1_dir, "c_calls_faber.bc", d1_c_o)
+    let _ ? ← compile_backend_with_remarks(scratch, clang_bin, triple, d1_dir, "faber_exports.bc", d1_f_o)
+    let string r1_mix ← find_inline_remark(scratch, d1_remarks, "faber_mix_add", "'main'", "d1 faber_mix_add")
+    let string ? ← find_inline_remark(scratch, d1_remarks, "faber_wrap_add", "'main'", "d1 faber_wrap_add")
+    let string ? ← find_inline_remark(scratch, d1_remarks, "faber_wrap_arith", "'main'", "d1 faber_wrap_arith")
+    let string ? ← find_inline_remark(scratch, d1_remarks, "faber_wrap_shift", "'main'", "d1 faber_wrap_shift")
+    let string ? ← find_inline_remark(scratch, d1_remarks, "faber_sdiv_floor", "'main'", "d1 faber_sdiv_floor")
+
+    for from ["faber_mix_add", "faber_wrap_add", "faber_wrap_arith", "faber_wrap_shift", "faber_sdiv_floor"] let callee {
+        assert_no_direct_call(scratch, objdump_bin, d1_c_o, triple, callee, "d1 §"(callee))
+    }
+
+    let list<string> link_base ← base_link_flags(triple)
+    let string d1_thin_bin ← fs.join([scratch, "d1_thin_bin"])
+    let string d1_ctrl_bin ← fs.join([scratch, "d1_ctrl_bin"])
+    mut list<string> d1_thin_link ← [clang_bin, "--target=§"(triple), d1_c_o, d1_f_o, archive]
+    d1_thin_link.extend(link_base)
+    d1_thin_link.extend(["-o", d1_thin_bin])
+    mut list<string> d1_ctrl_link ← [clang_bin, "--target=§"(triple), ctrl_d1_c_o, ctrl_d1_f_o, archive]
+    d1_ctrl_link.extend(link_base)
+    d1_ctrl_link.extend(["-o", d1_ctrl_bin])
+    wait_all(scratch, [spawn_step(scratch, d1_thin_link, "link d1 thinlto"), spawn_step(scratch, d1_ctrl_link, "link d1 control")])
+
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["r", "17", "29", "5"], "lt=0", "d1 normal")
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["r", "9223372036854775807", "1", "64"], "wadd=-9223372036854775808", "d1 wrap i64 max+1")
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["r", "9223372036854775807", "1", "64"], "lt=1", "d1 no nsw pollution")
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["r", "9223372036854775807", "1", "64"], "wshift=0", "d1 wrap shift 64")
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["r", "-1", "7", "-1"], "wshift=-9223372036854775807", "d1 wrap shift -1")
+    assert_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["d", "-7", "2"], "sdiv=-4", "d1 sdiv floor")
+    assert_trap_parity(scratch, d1_thin_bin, d1_ctrl_bin, ["d", "-9223372036854775808", "-1"], "d1 sdiv min/-1 trap")
+    say("ok d1 c_calls_faber (cpu=§, import=§, 5/5 inlined, 0 callee relocs, remark=§)"(clang_attrs.cpu, d1_imp, r1_mix))
+
+    # Phase 3: Direction 2 (Faber calls C Import across ccc).
+    run_thinlink(scratch, d2_dir, lld_bin, triple, "-dylib", "", ["c_helper.bc", "faber_calls_c.bc"], "d2 faber_calls_c")
+    let string d2_imp ← assert_import_present(scratch, fs.join([d2_dir, "idx", "faber_calls_c.bc.imports"]), "bc/c_helper.bc", "d2")
+    let string d2_c_o ← fs.join([d2_dir, "c_helper.o"])
+    let string d2_f_o ← fs.join([d2_dir, "faber_calls_c.o"])
+    let _ ? ← compile_backend_with_remarks(scratch, clang_bin, triple, d2_dir, "c_helper.bc", d2_c_o)
+    let string d2_remarks ← compile_backend_with_remarks(scratch, clang_bin, triple, d2_dir, "faber_calls_c.bc", d2_f_o)
+    let string r2_step ← find_inline_remark(scratch, d2_remarks, "polyglot_c_step", "", "d2 polyglot_c_step")
+    assert_no_direct_call(scratch, objdump_bin, d2_f_o, triple, "polyglot_c_step", "d2 polyglot_c_step")
+
+    let string d2_thin_bin ← fs.join([scratch, "d2_thin_bin"])
+    let string d2_ctrl_bin ← fs.join([scratch, "d2_ctrl_bin"])
+    mut list<string> d2_thin_link ← [clang_bin, "--target=§"(triple), ctrl_d2_drv_o, d2_f_o, d2_c_o]
+    d2_thin_link.extend(link_base)
+    d2_thin_link.extend(["-o", d2_thin_bin])
+    mut list<string> d2_ctrl_link ← [clang_bin, "--target=§"(triple), ctrl_d2_drv_o, ctrl_d2_f_o, ctrl_d2_c_o]
+    d2_ctrl_link.extend(link_base)
+    d2_ctrl_link.extend(["-o", d2_ctrl_bin])
+    wait_all(scratch, [spawn_step(scratch, d2_thin_link, "link d2 thinlto"), spawn_step(scratch, d2_ctrl_link, "link d2 control")])
+
+    assert_parity(scratch, d2_thin_bin, d2_ctrl_bin, ["13", "7", "12"], "d2=", "d2 normal")
+    assert_parity(scratch, d2_thin_bin, d2_ctrl_bin, ["-5", "19", "25"], "d2=", "d2 negative")
+    say("ok d2 faber_calls_c (cpu=§, import=§, 0 callee relocs, remark=§)"(clang_attrs.cpu, d2_imp, r2_step))
+
+    # Phase 4: Optional Rust <-> Faber DAG (faber_calls_rust -> rust_helper -> faber_exports_rust).
+    if ¬ run_rust {
+        if rustc_bin ≡ null {
+            say("rust_thinlto: skipped (rustc not found on PATH)")
+        }
+        else {
+            say("rust_thinlto: skipped (rustc LLVM § != clang LLVM §; requires matched LLVM major per §)"(rustc_major, clang_major, "§4.4"))
+        }
+    }
+    else {
+        run_thinlink(scratch, rs_dir, lld_bin, triple, "-dylib", "", ["faber_calls_rust.bc", "faber_exports_rust.bc", "rust_helper.bc"], "rust polyglot")
+        let string rs_imp_rf ← assert_import_present(scratch, fs.join([rs_dir, "idx", "rust_helper.bc.imports"]), "bc/faber_exports_rust.bc", "rust_calls_faber")
+        let string rs_imp_fr ← assert_import_present(scratch, fs.join([rs_dir, "idx", "faber_calls_rust.bc.imports"]), "bc/rust_helper.bc", "faber_calls_rust")
+        let string rs_fr_o ← fs.join([rs_dir, "faber_calls_rust.o"])
+        let string rs_fe_o ← fs.join([rs_dir, "faber_exports_rust.o"])
+        let string rs_rh_o ← fs.join([rs_dir, "rust_helper.o"])
+        let string rs_fr_remarks ← compile_backend_with_remarks(scratch, clang_bin, triple, rs_dir, "faber_calls_rust.bc", rs_fr_o)
+        let string rs_rh_remarks ← compile_backend_with_remarks(scratch, clang_bin, triple, rs_dir, "rust_helper.bc", rs_rh_o)
+        let _ ? ← compile_backend_with_remarks(scratch, clang_bin, triple, rs_dir, "faber_exports_rust.bc", rs_fe_o)
+        let string rr_fr ← find_inline_remark(scratch, rs_fr_remarks, "rust_polyglot_mix", "", "faber_calls_rust")
+        let string rr_rf ← find_inline_remark(scratch, rs_rh_remarks, "faber_mix_add", "'rust_calls_faber'", "rust_calls_faber")
+        assert_no_direct_call(scratch, objdump_bin, rs_fr_o, triple, "rust_polyglot_mix", "faber_calls_rust")
+        assert_no_direct_call(scratch, objdump_bin, rs_rh_o, triple, "faber_mix_add", "rust_calls_faber")
+
+        let string rs_thin_bin ← fs.join([scratch, "rs_thin_bin"])
+        let string rs_ctrl_bin ← fs.join([scratch, "rs_ctrl_bin"])
+        let string rs_drv_o ← fs.join([ctrl_dir, "rust_driver.o"])
+        mut list<string> rs_thin_link ← [clang_bin, "--target=§"(triple), rs_drv_o, rs_fr_o, rs_rh_o, rs_fe_o, archive]
+        rs_thin_link.extend(link_base)
+        rs_thin_link.extend(["-o", rs_thin_bin])
+        mut list<string> rs_ctrl_link ← [clang_bin, "--target=§"(triple), rs_drv_o, fs.join([ctrl_dir, "faber_calls_rust.o"]), fs.join([ctrl_dir, "librust_helper.a"]), ctrl_d1_f_o, archive]
+        rs_ctrl_link.extend(link_base)
+        rs_ctrl_link.extend(["-o", rs_ctrl_bin])
+        wait_all(scratch, [spawn_step(scratch, rs_thin_link, "link rust thinlto"), spawn_step(scratch, rs_ctrl_link, "link rust control")])
+
+        assert_parity(scratch, rs_thin_bin, rs_ctrl_bin, ["23", "41"], "fr=", "rust normal")
+        assert_parity(scratch, rs_thin_bin, rs_ctrl_bin, ["9223372036854775807", "1"], "rf=", "rust wrap max+1")
+        say("ok rust_thinlto (rustc LLVM § == clang LLVM §, imports=[§, §], 0 callee relocs, remark_fr=§, remark_rf=§)"(rustc_major, clang_major, rs_imp_fr, rs_imp_rf, rr_fr, rr_rf))
+    }
+
+    cleanup_scratch(scratch)
+    let signed elapsed_ms ← (time.monotonic() - t0) / 1000000
+    console.write_line("verify_polyglot_thinlto: ok (§, lld=§, llvm_bin=§, clang_major=§, rustc_major=§, archive=§, elapsed=§ms)"(triple, fs.file_name(lld_bin), llvm_bin, clang_major, when rustc_major.is_empty() then "none" else rustc_major, fs.file_name(archive), elapsed_ms))
+}
