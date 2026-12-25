@@ -112,7 +112,7 @@ fn decode_fixture(string text) → program.Program {
 
 fn assert_branch(ir.Block block, signed condition, signed success, signed failure) → void {
     match block.term {
-        case Branch let cond, then_bb, then_args, else_bb, else_args {
+        case ir.Term.Branch let cond, then_bb, then_args, else_bb, else_args {
             assert cond ≡ condition
             assert then_bb ≡ success
             assert else_bb ≡ failure
@@ -173,7 +173,7 @@ describe "differential fixture builders" {
         assert main.blocks[0].id ≡ 0
         let ir.Term term ← main.blocks[0].term
         match term {
-            case Return let vals {
+            case ir.Term.Return let vals {
                 assert vals.length() ≡ 1
                 assert vals[0] ≡ 0
             }
@@ -222,7 +222,7 @@ describe "differential fixture builders" {
         assert main.blocks.length() ≡ 2
         let ir.Term term ← main.blocks[0].term
         match term {
-            case Return let vals {
+            case ir.Term.Return let vals {
                 assert vals.length() ≡ 1
                 assert vals[0] ≡ 0
             }
