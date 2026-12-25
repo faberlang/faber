@@ -8,10 +8,14 @@ projection boundary before sharing the x86-64 object lowering.
 In addition, the internal \texttt{compile\_verified\_isa\_*} entry points
 consume revision-bound \texttt{norma:isa/reg\_validate.VerifiedRegPlan} proofs
 and \texttt{norma:isa/copies.EdgeCopyPlan} edge-copy schedules prepared by
-\texttt{x86\_64\_isa}. They reuse \texttt{X86Emitter}, the Linux SysV AMD64
-calling convention, and the \texttt{elf.emit\_x86\_64\_object} writer, and fail
-closed (emitting no output) on stale revisions, mismatched profiles, unverified
-graphs, or invalid copy plans.
+\texttt{x86\_64\_isa}, and the \texttt{compile\_verified\_isa\_abi\_*} entry
+points consume verified \texttt{norma:isa/frame}, \texttt{norma:isa/call\_abi},
+\texttt{norma:isa/storage}, and \texttt{norma:isa/calls} plans prepared by
+\texttt{x86\_64\_isa\_abi}. They reuse \texttt{X86Emitter}, the Linux SysV
+AMD64 calling convention, and the \texttt{elf.emit\_x86\_64\_object} writer,
+and fail closed (emitting no output) on stale revisions, mismatched profiles,
+unverified graphs, misaligned frames, clobber violations, unresolved symbols,
+or invalid copy plans.
 
 +++ faber
 # Pure-Faber direct x86-64 SysV AMD64 encoder + scalar lowerer with `--opt=none` baseline
@@ -28,11 +32,16 @@ import from "./isa_lir" let lir
 
 import from "./opt"
 import from "./x86_64_isa"
+import from "./x86_64_isa_abi"
 import from "norma:lir/decode" let decoder
 import from "norma:lir/types"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
 import from "norma:isa/copies" let isa_copies
 
 const signed RAX = 0
@@ -5016,17 +5025,282 @@ fn compile_verified_isa_with_copies_asm(reg_validate.VerifiedRegPlan proof, ir.F
     return asm_x86.render(obj)
 }
 
+# --- Verified norma:isa frame/call_abi/storage/calls path (SysV AMD64 / ELF64) ---
+
+fn isa_abi_load_val(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed dst) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ dst then fe.mov_reg(true, dst, loc.reg_id)
+    }
+    else {
+        fe.load_mem(8, dst, RSP, loc.stack_off)
+    }
+}
+
+fn isa_abi_loc_in_reg(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    fe.load_mem(8, scratch, RSP, loc.stack_off)
+    return scratch
+}
+
+fn isa_abi_dest_reg_or(x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    return scratch
+}
+
+fn isa_abi_store_val(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ src then fe.mov_reg(true, loc.reg_id, src)
+    }
+    else {
+        fe.store_mem(8, RSP, loc.stack_off, src)
+    }
+}
+
+fn isa_abi_store_if_spilled(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, src)
+}
+
+fn isa_abi_emit_prologue(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void {
+    fe.push(RBP)
+    fe.mov_reg(true, RBP, RSP)
+
+    for from prep.saved_reg_ids let r {
+        fe.push(r)
+    }
+
+    fe.sub_rsp_imm(prep.body_alloc_bytes)
+}
+
+fn isa_abi_emit_epilogue(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void {
+    fe.add_rsp_imm(prep.body_alloc_bytes)
+
+    for reverse 0 ‥ prep.saved_reg_ids.length() let i {
+        fe.pop(prep.saved_reg_ids[i])
+    }
+
+    fe.pop(RBP)
+    fe.ret()
+}
+
+fn isa_abi_emit_entry_params(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void ⇥ string {
+    for from prep.func.params at [i] let p {
+        if ¬ prep.val_locs.has(p.val) then continue
+
+        let signed arg_reg ← sysv_arg_reg(i)
+        let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, p.val)
+        let signed dst ← when loc.in_reg then loc.reg_id else SCRATCH0
+
+        switch p.ty {
+            case ir.ScalarTy.I8 then fe.movzx_b(dst, arg_reg)
+            case ir.ScalarTy.I16 then fe.movzx_w(dst, arg_reg)
+            case ir.ScalarTy.I32 then fe.mov_reg(false, dst, arg_reg)
+            case ir.ScalarTy.I64 {
+                if dst ≢ arg_reg then fe.mov_reg(true, dst, arg_reg)
+            }
+        }
+
+        if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, dst)
+    }
+}
+
+fn isa_abi_emit_load_data_addr(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed dst_val, signed symbol_id) → void ⇥ string {
+    let signed dst ← isa_abi_dest_reg_or(prep, dst_val, SCRATCH0)
+    let string sym ← prep.data_layout.sym_by_id[symbol_id]
+    fe.lea_rip_symbol(base_off, dst, sym)
+    isa_abi_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_abi_emit_load_stack_addr(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed dst_val, signed slot_id) → void ⇥ string {
+    let signed dst ← isa_abi_dest_reg_or(prep, dst_val, SCRATCH0)
+    let frame.FrameSlot slot ← prep.storage_slots[slot_id]
+    fe.lea_mem(dst, RSP, slot.offset_bytes)
+    isa_abi_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_abi_emit_mem_rw(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, storage.MemAccess acc, signed val_id, signed base_reg, signed disp) → void ⇥ string {
+    if acc.kind ≡ storage.AccessKind.Load {
+        let signed dst ← isa_abi_dest_reg_or(prep, val_id, SCRATCH0)
+        fe.load_mem(acc.width_bytes, dst, base_reg, disp)
+        isa_abi_store_if_spilled(mut fe, prep, val_id, dst)
+    }
+    else {
+        let signed src ← isa_abi_loc_in_reg(mut fe, prep, val_id, SCRATCH0)
+        fe.store_mem(acc.width_bytes, base_reg, disp, src)
+    }
+}
+
+fn isa_abi_emit_mem_access(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed access_id, signed val_id) → void ⇥ string {
+    let storage.MemAccess acc ← prep.mem_accesses[access_id]
+
+    if acc.space ≡ storage.AddressSpace.Stack {
+        let frame.FrameSlot slot ← prep.storage_slots[acc.base_ref]
+        isa_abi_emit_mem_rw(mut fe, prep, acc, val_id, RSP, slot.offset_bytes + acc.offset_bytes)
+        return
+    }
+
+    let string sym ← prep.data_layout.sym_by_id[acc.base_ref]
+    fe.lea_rip_symbol(base_off, SCRATCH1, sym)
+    isa_abi_emit_mem_rw(mut fe, prep, acc, val_id, SCRATCH1, acc.offset_bytes)
+}
+
+fn isa_abi_emit_stack_args(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site) → void ⇥ string {
+    for exclusive cs.arg_vals.length() let i {
+        let call_abi.AbiLocation loc ← abi_site.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Stack let offset_bytes, ?, ? {
+                let signed src ← isa_abi_loc_in_reg(mut fe, prep, cs.arg_vals[i], SCRATCH1)
+                fe.store_mem(8, RSP, offset_bytes, src)
+            }
+            case _ {}
+        }
+    }
+}
+
+fn isa_abi_emit_gpr_args(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site, bool reserve_r11) → void ⇥ string {
+    let x86_64_isa_abi.ArgTransferPlan plan ← x86_64_isa_abi.plan_call_gpr_arg_transfers(prep, cs, abi_site, reserve_r11)
+
+    for from plan.steps let step {
+        isa_emit_move_with_scratch(mut fe, x86_64_isa_abi.abi_copy_loc_code(step.src), x86_64_isa_abi.abi_copy_loc_code(step.dst), plan.mem_scratch_reg)
+    }
+}
+
+fn isa_abi_emit_call_results(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site) → void ⇥ string {
+    if cs.result_vals.length() ≡ 2 {
+        let x86_64_isa_abi.IsaAbiLoc v0 ← x86_64_isa_abi.abi_val_loc(prep, cs.result_vals[0])
+
+        if v0.in_reg and v0.reg_id ≡ RDX {
+            fe.mov_reg(true, SCRATCH1, RDX)
+            isa_abi_store_val(mut fe, prep, cs.result_vals[0], RAX)
+            isa_abi_store_val(mut fe, prep, cs.result_vals[1], SCRATCH1)
+            return
+        }
+    }
+
+    for from cs.result_vals at [i] let rv {
+        let call_abi.AbiLocation loc ← abi_site.ret_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let reg then isa_abi_store_val(mut fe, prep, rv, reg.id)
+            case _ then throw "unsupported return location in verified x86-64 ABI call site §"(cs.id)
+        }
+    }
+}
+
+fn isa_abi_emit_call(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed call_site_id) → void ⇥ string {
+    let calls.CallSite cs ← prep.call_sites[call_site_id]
+    let call_abi.NativeCallSiteAbi abi_site ← prep.call_abis[call_site_id]
+    let bool is_indirect ← cs.kind ≡ calls.CallKind.Indirect
+
+    if is_indirect then isa_abi_load_val(mut fe, prep, cs.callee_val, R11)
+
+    isa_abi_emit_stack_args(mut fe, prep, cs, abi_site)
+    isa_abi_emit_gpr_args(mut fe, prep, cs, abi_site, is_indirect)
+    fe.xor_reg32(RAX, RAX)
+
+    if is_indirect {
+        fe.call_reg(R11)
+    }
+    else {
+        let x86_64_isa_abi.CallTargetSymbol target ← prep.call_targets[call_site_id]
+        fe.call_symbol(base_off, target.symbol)
+    }
+
+    isa_abi_emit_call_results(mut fe, prep, cs, abi_site)
+}
+
+fn isa_abi_emit_return(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, list<signed> values) → void ⇥ string {
+    if values.length() ≡ 2 {
+        let x86_64_isa_abi.IsaAbiLoc v1 ← x86_64_isa_abi.abi_val_loc(prep, values[1])
+
+        if v1.in_reg and v1.reg_id ≡ RAX {
+            fe.mov_reg(true, SCRATCH1, RAX)
+            isa_abi_load_val(mut fe, prep, values[0], RAX)
+            fe.mov_reg(true, RDX, SCRATCH1)
+            isa_abi_emit_epilogue(mut fe, prep)
+            return
+        }
+    }
+
+    for from values at [i] let val {
+        isa_abi_load_val(mut fe, prep, val, sysv_ret_reg(i))
+    }
+
+    isa_abi_emit_epilogue(mut fe, prep)
+}
+
+fn isa_abi_emit_op(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, x86_64_isa_abi.AbiOp op) → void ⇥ string {
+    match op {
+        case x86_64_isa_abi.AbiOp.LoadDataAddr let dst_val, symbol_id, ? then isa_abi_emit_load_data_addr(mut fe, prep, base_off, dst_val, symbol_id)
+        case x86_64_isa_abi.AbiOp.LoadStackAddr let dst_val, slot_id, ? then isa_abi_emit_load_stack_addr(mut fe, prep, dst_val, slot_id)
+        case x86_64_isa_abi.AbiOp.MemAccessOp let access_id, val_id, ? then isa_abi_emit_mem_access(mut fe, prep, base_off, access_id, val_id)
+        case x86_64_isa_abi.AbiOp.Call let call_site_id, ? then isa_abi_emit_call(mut fe, prep, base_off, call_site_id)
+        case x86_64_isa_abi.AbiOp.Return let values, ? then isa_abi_emit_return(mut fe, prep, values)
+    }
+}
+
+fn build_verified_isa_abi_elf_input(x86_64_isa_abi.PreparedAbiFunc prep) → elf.ElfInput ⇥ string {
+    mut X86Emitter fe ← new_x86_emitter()
+    isa_abi_emit_prologue(mut fe, prep)
+    isa_abi_emit_entry_params(mut fe, prep)
+
+    for from prep.ops let op {
+        isa_abi_emit_op(mut fe, prep, 0, op)
+    }
+
+    fe.patch_labels()
+    mut list<elf.DefinedSym> defined ← [elf.DefinedSym { name ← prep.elf_symbol, section ← elf.SectionKind.Text, offset ← 0, size ← fe.bytes.length(), global ← true }]
+    defined.extend(prep.data_layout.defined)
+    return elf.ElfInput { text_bytes ← fe.bytes, rodata ← prep.data_layout.rodata, rodata_align ← prep.data_layout.rodata_align, rw_data ← prep.data_layout.rw_data, rw_data_align ← prep.data_layout.rw_data_align, bss_size ← prep.data_layout.bss_size, bss_align ← prep.data_layout.bss_align, defined ← defined, text_relocs ← fe.relocs, data_relocs ← prep.data_layout.data_relocs }
+}
+
+@ public
+fn compile_verified_isa_abi_object(x86_64_isa_abi.AbiLoweringInput input) → elf.ElfInput ⇥ string {
+    let x86_64_isa_abi.PreparedAbiFunc prep ← x86_64_isa_abi.prepare_verified_abi_func(input)
+    return build_verified_isa_abi_elf_input(prep)
+}
+
+@ public
+fn compile_verified_isa_abi_to_elf(x86_64_isa_abi.AbiLoweringInput input) → list<signed> ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_abi_object(input)
+    return elf.emit_x86_64_object(obj)
+}
+
+@ public
+fn compile_verified_isa_abi_asm(x86_64_isa_abi.AbiLoweringInput input) → string ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_abi_object(input)
+    return asm_x86.render(obj)
+}
+
 +++ faber test
 import from "./x86_64" let x86
 import from "./x86_64_isa"
+import from "./x86_64_isa_abi" let isa_abi
 import from "./elf"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/validate"
 import from "norma:isa/effects"
 import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
 import from "norma:isa/copies" let isa_copies
+import from "norma:lir/types"
 
 fn isa_orig(signed i) → ir.Origin {
     return ir.origin(0, 0, i, 0)
@@ -5327,5 +5601,347 @@ describe "isa-x86_64 verified norma:isa scalar selection" {
             copy_failed ← true
         }
         assert copy_failed
+    }
+}
+
+fn rd_u16_le(list<signed> b, signed off) → signed {
+    return b[off] ∨ (b[off + 1] ⇐ 8)
+}
+
+fn rd_u32_le(list<signed> b, signed off) → signed {
+    return rd_u16_le(b, off) ∨ (rd_u16_le(b, off + 2) ⇐ 16)
+}
+
+fn rd_u64_le(list<signed> b, signed off) → signed {
+    let signed lo ← rd_u32_le(b, off)
+    let signed hi ← rd_u32_le(b, off + 4)
+    if hi ≽ 2147483648 ∴ ((hi - 4294967296) * 4294967296) + lo
+    return (hi * 4294967296) + lo
+}
+
+fn rd_cstr(list<signed> b, signed start) → string {
+    mut lb8 raw ← empty
+    mut signed i ← start
+    for ∞ while i ≺ b.length() and b[i] ≢ 0 {
+        let u8 u ↤ b[i] ∧ 0xFF ⊥ 0
+        raw.append(u ↦ b8)
+        i ↑
+    }
+    return raw ↦ string ⊥ ""
+}
+
+fn find_elf_section_off(list<signed> bytes, string target_name) → signed {
+    let signed shoff ← rd_u64_le(bytes, 40)
+    let signed shentsize ← rd_u16_le(bytes, 58)
+    let signed shnum ← rd_u16_le(bytes, 60)
+    let signed shstrndx ← rd_u16_le(bytes, 62)
+    let signed shstr_off ← rd_u64_le(bytes, shoff + shstrndx * shentsize + 24)
+    for exclusive shnum let i {
+        let signed sh ← shoff + i * shentsize
+        let signed name_off ← rd_u32_le(bytes, sh)
+        if rd_cstr(bytes, shstr_off + name_off) ≡ target_name ∴ sh
+    }
+    return -1
+}
+
+fn collect_elf_rela_summary(list<signed> bytes, string rela_name) → list<string> {
+    let signed rela_sh ← find_elf_section_off(bytes, rela_name)
+    let signed sym_sh ← find_elf_section_off(bytes, ".symtab")
+    let signed str_sh ← find_elf_section_off(bytes, ".strtab")
+    assert rela_sh ≽ 0 and sym_sh ≽ 0 and str_sh ≽ 0
+    let signed rela_off ← rd_u64_le(bytes, rela_sh + 24)
+    let signed rela_size ← rd_u64_le(bytes, rela_sh + 32)
+    let signed sym_off ← rd_u64_le(bytes, sym_sh + 24)
+    let signed str_off ← rd_u64_le(bytes, str_sh + 24)
+    mut list<string> out ← empty
+    mut signed pos ← 0
+    for ∞ while pos ≺ rela_size {
+        let signed ent ← rela_off + pos
+        let signed r_info ← rd_u64_le(bytes, ent + 8)
+        let signed r_addend ← rd_u64_le(bytes, ent + 16)
+        let signed sym_idx ← r_info ⇒ 32
+        let signed r_type ← r_info ∧ 0xFFFFFFFF
+        let signed st_name ← rd_u32_le(bytes, sym_off + sym_idx * 24)
+        let string sym ← rd_cstr(bytes, str_off + st_name)
+        out.append("§:§:§"(sym, r_type, r_addend))
+        pos ← pos + 24
+    }
+    return out
+}
+
+fn build_abi_test_module() → ir.Module {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [
+        ir.Inst { id ← 0, result ← 7, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) },
+        ir.Inst { id ← 1, result ← 8, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 3 }, origin ← isa_orig(1) },
+        ir.Inst { id ← 2, result ← 9, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 7, rhs ← 8 }, origin ← isa_orig(2) }
+    ], term ← variant ir.Term.Return { values ← [9] }, term_origin ← isa_orig(3) }
+    mut list<ir.FuncParam> ps ← empty
+    for exclusive 6 let i {
+        ps.append(ir.FuncParam { val ← i, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) })
+    }
+    let ir.Func f ← ir.Func { id ← 0, name ← "abi_full_demo", revision ← 1, params ← ps, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+    let ir.Block hb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) }], term ← variant ir.Term.Return { values ← [2] }, term_origin ← isa_orig(1) }
+    let ir.Func helper ← ir.Func { id ← 1, name ← "helper_add", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [hb0] }
+    return ir.Module { name ← "abi_elf_mod", revision ← 1, functions ← [f, helper], exports ← empty }
+}
+
+fn build_abi_full_input(bool baseline) → isa_abi.AbiLoweringInput {
+    let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+    let ir.Module m ← build_abi_test_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig sig7 ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+    let calls.CallSig sig2 ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+    let calls.RuntimeImportDecl imp ← calls.RuntimeImportDecl { symbol ← calls.SymbolIdentity { id ← 20, canonical_symbol ← "ext_sum7", display_name ← "ext_sum7" }, namespace ← "rt", sig ← sig7, needs_arena ← false, effects ← [calls.CallEffect.Pure], origin ← isa_orig(0) }
+    let calls.RuntimeBinding bind ← calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "ext_sum7", sig ← sig7, provides_arena ← false }
+    let calls.CallSite cs_ext ← calls.CallSite { id ← 1, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← 20, callee_val ← -1, sig ← sig7, arg_vals ← [0, 1, 2, 3, 4, 5, 7], arg_tys ← sig7.params, result_vals ← [8, 9], result_tys ← sig7.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(0) }
+    let calls.CallSite cs_dir ← calls.CallSite { id ← 2, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 1, callee_val ← -1, sig ← sig2, arg_vals ← [8, 9], arg_tys ← sig2.params, result_vals ← [7], result_tys ← sig2.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(1) }
+    let calls.CallSite cs_ind ← calls.CallSite { id ← 3, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← 0, sig ← sig2, arg_vals ← [7, 8], arg_tys ← sig2.params, result_vals ← [9], result_tys ← sig2.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(2) }
+    let calls.CallPlan cplan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [imp], sites ← [cs_ext, cs_dir, cs_ind] }
+    let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 16, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_ro ← storage.DataSymbolDecl { id ← 0, name ← ".Lfaber_ro_val", size_bytes ← 8, align_bytes ← 8, readonly ← true, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_rw ← storage.DataSymbolDecl { id ← 1, name ← "ptr_table", size_bytes ← 16, align_bytes ← 8, readonly ← false, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_bss ← storage.DataSymbolDecl { id ← 2, name ← "bss_slot", size_bytes ← 16, align_bytes ← 16, readonly ← false, origin ← isa_orig(0) }
+    let list<storage.MemAccess> accs ← [
+        storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(0) },
+        storage.MemAccess { id ← 1, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(1) },
+        storage.MemAccess { id ← 2, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 2, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(2) }
+    ]
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← f.id, func_revision ← f.revision, slots ← [s0], symbols ← [sym_ro, sym_rw, sym_bss], accesses ← accs }
+
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let reg_plan.AllocMode mode ← when baseline then reg_plan.AllocMode.Baseline else reg_plan.AllocMode.Optimized
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, linux, 1, mode)
+        let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, linux, 1)
+        let call_abi.CallSignatureLayout lay7 ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.FaberFast, linux, isa_orig(0))
+        let call_abi.CallSignatureLayout lay2 ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64], types.CallConv.PlatformC, linux, isa_orig(1))
+        let frame.FramePlan fp ← frame.build_frame_plan(f, rp, sp, lay7.outgoing_stack_aligned_bytes, linux, 1)
+        let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, sp, linux, 1)
+        let calls.VerifiedCallPlan vcp ← calls.verify_call_plan_proof(cplan, m, f, linux, [bind])
+        let list<reg_plan.PhysReg> clobbers ← call_abi.caller_saved_gprs_for_profile(linux)
+        let list<call_abi.NativeCallSiteAbi> abi_sites ← [
+            call_abi.NativeCallSiteAbi { call_site_id ← 1, call_pos ← 1, cc ← types.CallConv.FaberFast, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], arg_locs ← lay7.arg_locs, ret_locs ← lay7.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay7.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(0) },
+            call_abi.NativeCallSiteAbi { call_site_id ← 2, call_pos ← 2, cc ← types.CallConv.PlatformC, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← lay2.arg_locs, ret_locs ← lay2.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay2.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(1) },
+            call_abi.NativeCallSiteAbi { call_site_id ← 3, call_pos ← 3, cc ← types.CallConv.PlatformC, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← lay2.arg_locs, ret_locs ← lay2.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay2.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(2) }
+        ]
+        let call_abi.NativeCallAbiPlan aplan ← call_abi.NativeCallAbiPlan { func_id ← f.id, func_revision ← f.revision, target_id ← linux.id, profile_revision ← 1, saved_regs ← rp.callee_saved_used, sites ← abi_sites }
+        let call_abi.VerifiedNativeCallAbiPlan vap ← call_abi.verify_native_call_abi_plan_proof(aplan, vcp, vrp, vfp, f, linux, 1)
+        let list<isa_abi.DataObjectDef> data_objs ← [
+            isa_abi.DataObjectDef { symbol_id ← 0, sym_name ← ".Lfaber_ro_val", bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11], align_bytes ← 8, readonly ← true, global ← false, relocs ← empty },
+            isa_abi.DataObjectDef { symbol_id ← 1, sym_name ← "ptr_table", bytes ← empty, align_bytes ← 8, readonly ← false, global ← true, relocs ← [isa_abi.DataObjectReloc { offset ← 0, symbol ← ".Lfaber_ro_val", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }, isa_abi.DataObjectReloc { offset ← 8, symbol ← "abi_full_demo", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }] },
+            isa_abi.DataObjectDef { symbol_id ← 2, sym_name ← "bss_slot", bytes ← empty, align_bytes ← 16, readonly ← false, global ← true, relocs ← empty }
+        ]
+        let list<isa_abi.CallTargetSymbol> cts ← [
+            isa_abi.CallTargetSymbol { call_site_id ← 1, symbol ← "ext_sum7" },
+            isa_abi.CallTargetSymbol { call_site_id ← 2, symbol ← "helper_add" }
+        ]
+        let list<isa_abi.AbiOp> ops ← [
+            variant isa_abi.AbiOp.LoadStackAddr { dst_val ← 7, slot_id ← 0, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 0, val_id ← 0, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.LoadDataAddr { dst_val ← 8, symbol_id ← 1, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 1, val_id ← 7, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 2, val_id ← 7, origin ← isa_orig(2) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 1, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 2, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 3, origin ← isa_orig(2) },
+            variant isa_abi.AbiOp.Return { values ← [9], origin ← isa_orig(3) }
+        ]
+        return isa_abi.AbiLoweringInput { module ← m, func ← f, target ← linux, profile_revision ← 1, reg_proof ← vrp, storage_plan ← sp, frame_proof ← vfp, call_proof ← vcp, runtime_bindings ← [bind], call_abi_proof ← vap, data_objects ← data_objs, call_targets ← cts, ops ← ops }
+    }
+    catch err {
+        panic "failed to build ABI full test input"
+    }
+}
+
+describe "isa-x86_64 verified ABI calls frames and storage" {
+    test "emits verified SysV calls, spills, stack alignment, and ELF64 relocations" {
+        for from [false, true] let baseline {
+            let isa_abi.AbiLoweringInput input ← build_abi_full_input(baseline)
+
+            do {
+                let isa_abi.PreparedAbiFunc prep ← isa_abi.prepare_verified_abi_func(input)
+                if (prep.saved_reg_ids.length() * 8 + prep.body_alloc_bytes) % 16 ≢ 0 then panic "align: saved=§ alloc=§"(prep.saved_reg_ids.length(), prep.body_alloc_bytes)
+                if ¬ prep.storage_slots.has(0) then panic "missing storage_slots[0]"
+                if baseline {
+                    mut signed spilled_checked ← 0
+                    for from input.frame_proof.plan.slots let slot {
+                        if slot.kind ≡ frame.FrameSlotKind.Spill {
+                            let isa_abi.IsaAbiLoc spilled ← isa_abi.abi_val_loc(prep, slot.ssa_val)
+                            if spilled.in_reg then panic "expected spilled v§ in memory, got reg §"(slot.ssa_val, spilled.reg_id)
+                            if spilled.stack_off ≢ slot.offset_bytes then panic "spill off mismatch for v§: § vs §"(slot.ssa_val, spilled.stack_off, slot.offset_bytes)
+                            spilled_checked ↑
+                        }
+                    }
+                    if spilled_checked ≡ 0 then panic "expected at least one verified frame spill slot in baseline mode"
+                }
+
+                let elf.ElfInput obj ← x86.compile_verified_isa_abi_object(input)
+                let list<signed> elf_bytes ← x86.compile_verified_isa_abi_to_elf(input)
+                let string disasm ← x86.compile_verified_isa_abi_asm(input)
+                check_elf64_x86_64(elf_bytes)
+
+                # Inspect ELF64 sections independently.
+                let signed ro_sh ← find_elf_section_off(elf_bytes, ".rodata")
+                let signed data_sh ← find_elf_section_off(elf_bytes, ".data")
+                let signed bss_sh ← find_elf_section_off(elf_bytes, ".bss")
+                assert ro_sh ≽ 0 and data_sh ≽ 0 and bss_sh ≽ 0
+                assert rd_u64_le(elf_bytes, ro_sh + 8) ≡ 2
+                assert rd_u64_le(elf_bytes, data_sh + 8) ≡ 3
+                assert rd_u32_le(elf_bytes, bss_sh + 4) ≡ 8
+                assert rd_u64_le(elf_bytes, bss_sh + 32) ≡ 16
+
+                # Verify exact ELF64 relocations, types, and addends.
+                let list<string> text_relas ← collect_elf_rela_summary(elf_bytes, ".rela.text")
+                assert "ext_sum7:4:-4" ∈ text_relas
+                assert "helper_add:4:-4" ∈ text_relas
+                assert "ptr_table:2:-4" ∈ text_relas
+                assert ".Lfaber_ro_val:2:-4" ∈ text_relas
+                assert "bss_slot:2:-4" ∈ text_relas
+                let list<string> data_relas ← collect_elf_rela_summary(elf_bytes, ".rela.data")
+                assert ".Lfaber_ro_val:1:0" ∈ data_relas
+                assert "abi_full_demo:1:0" ∈ data_relas
+
+                # Check SysV AMD64 disassembly shape.
+                assert disasm.contains("push rbp")
+                assert disasm.contains("call ext_sum7")
+                assert disasm.contains("call helper_add")
+                assert disasm.contains("call r11")
+                assert disasm.contains("lea ") and disasm.contains("[rip + ptr_table]")
+                assert disasm.contains("[rsp") and disasm.contains("mov ")
+                assert obj.rodata.length() ≡ 8
+                assert obj.rw_data.length() ≡ 16
+                assert obj.bss_size ≡ 16
+            }
+            catch err {
+                panic "verified ABI emit failed (baseline=§): §"(baseline, err)
+            }
+        }
+    }
+
+    test "verified ABI path emits zero bytes on stale, misaligned, clobber, profile, and symbol errors" {
+        let isa_abi.AbiLoweringInput valid ← build_abi_full_input(false)
+
+        # 1. Stale graph revision.
+        let ir.Func bumped ← ir.bump_func_revision(valid.func)
+        mut bool stale_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { func ← bumped } from valid)
+        }
+        catch err {
+            stale_failed ← true
+        }
+        assert stale_failed
+
+        # 2. Misaligned frame plan.
+        let frame.FramePlan bad_fp ← frame.FramePlan { total_frame_bytes ← valid.frame_proof.plan.total_frame_bytes + 8 } from valid.frame_proof.plan
+        let frame.VerifiedFramePlan forged_vfp ← frame.VerifiedFramePlan { plan ← bad_fp } from valid.frame_proof
+        mut bool frame_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { frame_proof ← forged_vfp } from valid)
+        }
+        catch err {
+            frame_failed ← true
+        }
+        assert frame_failed
+
+        # 3. Clobber-violating call ABI plan.
+        let call_abi.NativeCallSiteAbi s0 ← valid.call_abi_proof.plan.sites[0]
+        let call_abi.NativeCallSiteAbi bad_s0 ← call_abi.NativeCallSiteAbi { clobbered_gprs ← empty } from s0
+        let call_abi.NativeCallAbiPlan bad_ap ← call_abi.NativeCallAbiPlan { sites ← [bad_s0, valid.call_abi_proof.plan.sites[1], valid.call_abi_proof.plan.sites[2]] } from valid.call_abi_proof.plan
+        let call_abi.VerifiedNativeCallAbiPlan forged_vap ← call_abi.VerifiedNativeCallAbiPlan { plan ← bad_ap } from valid.call_abi_proof
+        mut bool clobber_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { call_abi_proof ← forged_vap } from valid)
+        }
+        catch err {
+            clobber_failed ← true
+        }
+        assert clobber_failed
+
+        # 4. Win64 / AArch64 / Wasm32 wrong profiles.
+        for from [profile.x86_64_pc_windows_msvc(), profile.aarch64_unknown_linux_gnu(), profile.wasm32()] let bad_p {
+            mut bool prof_failed ← false
+            do {
+                let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { target ← bad_p } from valid)
+            }
+            catch err {
+                prof_failed ← true
+            }
+            assert prof_failed
+        }
+
+        # 5. Unresolved runtime binding and unresolved data symbol.
+        mut bool bind_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { runtime_bindings ← empty } from valid)
+        }
+        catch err {
+            bind_failed ← true
+        }
+        assert bind_failed
+
+        mut bool data_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { data_objects ← empty } from valid)
+        }
+        catch err {
+            data_failed ← true
+        }
+        assert data_failed
+
+        # 6. Readonly data store violation via forged storage plan.
+        let storage.StoragePlan ∪ none base_sp ← valid.storage_plan
+        assert base_sp ⊭ none
+        let storage.MemAccess bad_acc ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(0) }
+        let storage.StoragePlan bad_sp ← storage.StoragePlan { accesses ← [bad_acc] } from base_sp
+        mut bool ro_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { storage_plan ← bad_sp } from valid)
+        }
+        catch err {
+            ro_failed ← true
+        }
+        if ¬ ro_failed then panic "ro_failed false"
+
+        # 7. Missing call target mapping for runtime import.
+        mut bool target_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { call_targets ← empty } from valid)
+        }
+        catch err {
+            target_failed ← true
+        }
+        if ¬ target_failed then panic "target_failed false"
+
+        # 8. Live-across-call value assigned to caller-saved rax.
+        #    Pick a value whose live range strictly spans call_pos = 1.
+        mut signed victim_val ← -1
+        for from valid.reg_proof.plan.assignments let a {
+            if a.range.start_pos ≺ 1 and a.range.end_pos ≻ 1 {
+                victim_val ← a.val
+                break
+            }
+        }
+        assert victim_val ≽ 0
+        mut list<reg_plan.RegAssignment> bad_assigns ← empty
+        for from valid.reg_proof.plan.assignments let a {
+            if a.val ≡ victim_val {
+                let reg_plan.PhysReg rax ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "rax", callee_saved ← false, reserved ← false }
+                bad_assigns.append(reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← rax } } from a)
+            }
+            else {
+                bad_assigns.append(a)
+            }
+        }
+        let reg_plan.RegPlan bad_rp ← reg_plan.RegPlan { assignments ← bad_assigns } from valid.reg_proof.plan
+        let reg_validate.VerifiedRegPlan forged_vrp ← reg_validate.VerifiedRegPlan { plan ← bad_rp } from valid.reg_proof
+        mut bool live_clobber_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { reg_proof ← forged_vrp } from valid)
+        }
+        catch err {
+            live_clobber_failed ← true
+        }
+        if ¬ live_clobber_failed then panic "live_clobber_failed false (victim v§)"(victim_val)
     }
 }
