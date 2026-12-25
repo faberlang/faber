@@ -319,79 +319,82 @@ fn resolve_rt_archive(string scratch, string faber_bin, string triple) → strin
     fail_with(scratch, "no matching libfaber_rt_clif-*.a found for §"(triple))
 }
 
+class RawConfig {
+    mut string faber_override = ""
+    mut string llvm_override = ""
+    mut string plugin_override = ""
+    mut string out_json = ""
+    mut signed runs = 5
+    mut list<string> workloads = ["wasm_scale", "pkg_500", "m36", "m80"]
+}
+
+fn parse_workloads_csv(string raw) → list<string> {
+    mut list<string> picked ← empty
+
+    for from raw.split(",") let item {
+        let string t ← item.trim()
+
+        if ¬ t.is_empty() {
+            picked.append(t)
+        }
+    }
+
+    return picked
+}
+
+fn apply_config_flag(list<string> args, signed idx, mut RawConfig raw_cfg) → signed {
+    let string arg ← args[idx]
+
+    switch arg {
+        case "--faber" {
+            raw_cfg.faber_override ← parse_flag_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--llvm-dir" {
+            raw_cfg.llvm_override ← parse_flag_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--plugin" {
+            raw_cfg.plugin_override ← parse_flag_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--out-json" {
+            raw_cfg.out_json ← parse_flag_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--runs" {
+            let string raw ← parse_flag_value(args, idx, arg)
+            let signed parsed ↤ raw ⊥ 5
+            raw_cfg.runs ← parsed ⊔ 1
+            return idx + 2
+        }
+        case "--workloads" {
+            let list<string> picked ← parse_workloads_csv(parse_flag_value(args, idx, arg))
+
+            if ¬ picked.is_empty() {
+                raw_cfg.workloads ← picked
+            }
+
+            return idx + 2
+        }
+        default then return idx + 1
+    }
+}
+
 fn parse_config(string scratch, list<string> args) → BenchConfig {
-    mut string faber_override ← ""
-    mut string llvm_override ← ""
-    mut string plugin_override ← ""
-    mut string out_json ← ""
-    mut signed runs ← 5
-    mut list<string> workloads ← ["wasm_scale", "pkg_500", "m36", "m80"]
+    mut _ raw_cfg ← RawConfig {}
     mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
-        let string arg ← args[i]
-
-        if arg ≡ "--faber" {
-            faber_override ← parse_flag_value(args, i, arg)
-            i ← i + 2
-            continue
-        }
-
-        if arg ≡ "--llvm-dir" {
-            llvm_override ← parse_flag_value(args, i, arg)
-            i ← i + 2
-            continue
-        }
-
-        if arg ≡ "--plugin" {
-            plugin_override ← parse_flag_value(args, i, arg)
-            i ← i + 2
-            continue
-        }
-
-        if arg ≡ "--out-json" {
-            out_json ← parse_flag_value(args, i, arg)
-            i ← i + 2
-            continue
-        }
-
-        if arg ≡ "--runs" {
-            let string raw ← parse_flag_value(args, i, arg)
-            let signed parsed ↤ raw ⊥ 5
-            runs ← when parsed ≺ 1 then 1 else parsed
-            i ← i + 2
-            continue
-        }
-
-        if arg ≡ "--workloads" {
-            let string raw ← parse_flag_value(args, i, arg)
-            mut list<string> picked ← empty
-
-            for from raw.split(",") let item {
-                let string t ← item.trim()
-
-                if ¬ t.is_empty() {
-                    picked.append(t)
-                }
-            }
-
-            if ¬ picked.is_empty() {
-                workloads ← picked
-            }
-
-            i ← i + 2
-            continue
-        }
-
-        i ← i + 1
+        i ← apply_config_flag(args, i, mut raw_cfg)
     }
 
-    let string faber_bin ← when faber_override.is_empty() then discover_faber(scratch) else faber_override
-    let string llvm_bin ← discover_llvm_bin(scratch, llvm_override)
+    let string faber_bin ← when raw_cfg.faber_override.is_empty() then discover_faber(scratch) else raw_cfg.faber_override
+    let string llvm_bin ← discover_llvm_bin(scratch, raw_cfg.llvm_override)
     let string llvm_home ← fs.parent(llvm_bin)
     let string triple ← detect_host_triple()
     let string rt_archive ← resolve_rt_archive(scratch, faber_bin, triple)
-    return BenchConfig { faber_bin ← faber_bin, llvm_bin ← llvm_bin, llvm_home ← llvm_home, plugin_override ← plugin_override, rt_archive ← rt_archive, out_json ← out_json, runs ← runs, workloads ← workloads }
+    return BenchConfig { faber_bin ← faber_bin, llvm_bin ← llvm_bin, llvm_home ← llvm_home, plugin_override ← raw_cfg.plugin_override, rt_archive ← rt_archive, out_json ← raw_cfg.out_json, runs ← raw_cfg.runs, workloads ← raw_cfg.workloads }
 }
 
 fn median_f64(list<f64> values) → f64 {
@@ -608,35 +611,39 @@ fn count_fragment_files(string v2_root) → signed {
     return total
 }
 
-fn run_one_build(string scratch, BenchConfig cfg, string fake_home, string pkg_dir, string out_dir, string phase_path, string shim_log) → BuildSample {
-    fs.delete(shim_log) ⊥ pass
-    fs.delete(phase_path) ⊥ pass
+fn resolve_xdg_cache_dir() → string {
     let string ∪ none real_xdg ← process.read_env("XDG_CACHE_HOME")
-    let string ∪ none real_home ← process.read_env("HOME")
-    mut string xdg_val ← ""
 
     if real_xdg ≢ null and ¬ real_xdg.is_empty() {
-        xdg_val ← real_xdg
-    }
-    elif real_home ≢ null and ¬ real_home.is_empty() {
-        xdg_val ← fs.join([real_home, ".cache"])
+        return real_xdg
     }
 
-    mut map<string, string> env_map ← empty
-    env_map["HOME"] ← fake_home
+    let string ∪ none real_home ← process.read_env("HOME")
 
-    if ¬ xdg_val.is_empty() {
-        env_map["XDG_CACHE_HOME"] ← xdg_val
+    if real_home ≢ null and ¬ real_home.is_empty() {
+        return fs.join([real_home, ".cache"])
     }
 
-    env_map["LLVM_HOME"] ← cfg.llvm_home
-    env_map["LLVM_RT_ARCHIVE"] ← cfg.rt_archive
-    env_map["FABER_PHASE_COUNTS_PATH"] ← phase_path
-    env_map["FABER_BENCH_SHIM_LOG"] ← shim_log
-    let string shim_bin ← fs.join([fake_home, ".faber", "emitters", "faber-emit-llvm"])
-    let RunResult res ← run_ok(scratch, [shim_bin, "--bench-parent", cfg.faber_bin, "build", "--library-home", "native", "-t", "llvm", "-o", out_dir, pkg_dir], env_map, "faber build -t llvm §"(pkg_dir))
-    let list<signed> parent_ts ← parse_shim_tag(scratch, shim_log, "parent")
-    let list<signed> emit_ts ← parse_shim_tag(scratch, shim_log, "emit")
+    return ""
+}
+
+fn read_phase_counts(string scratch, string phase_path) → list<signed> {
+    if ¬ fs.is_regular(phase_path) then return [0, 0, 0]
+
+    let json ∪ none parsed ← json.try_parse(read_text(scratch, phase_path))
+
+    if parsed ≡ null then return [0, 0, 0]
+
+    let value root ↤ parsed
+    let value pf ← value.get(root, "preflight")
+    let value tr ← value.get(root, "transport")
+    let signed pf_mods ↤ (value.get(pf, "modules_analyzed")) ⊥ 0
+    let signed pf_skip ↤ (value.get(pf, "modules_skipped_frontend")) ⊥ 0
+    let signed prep_sub ↤ (value.get(tr, "prepare_subprocesses")) ⊥ 0
+    return [pf_mods, pf_skip, prep_sub]
+}
+
+fn compute_build_timings(list<signed> parent_ts, list<signed> emit_ts) → list<f64> {
     mut f64 e2e_ms ← 0.0
     mut f64 pre_ms ← 0.0
     mut f64 child_ms ← 0.0
@@ -652,24 +659,29 @@ fn run_one_build(string scratch, BenchConfig cfg, string fake_home, string pkg_d
         post_ms ← ns_to_ms(parent_ts[1] - emit_ts[1])
     }
 
-    mut signed pf_mods ← 0
-    mut signed pf_skip ← 0
-    mut signed prep_sub ← 0
+    return [e2e_ms, pre_ms, child_ms, post_ms]
+}
 
-    if fs.is_regular(phase_path) {
-        let json ∪ none parsed ← json.try_parse(read_text(scratch, phase_path))
+fn run_one_build(string scratch, BenchConfig cfg, string fake_home, string pkg_dir, string out_dir, string phase_path, string shim_log) → BuildSample {
+    fs.delete(shim_log) ⊥ pass
+    fs.delete(phase_path) ⊥ pass
+    let string xdg_val ← resolve_xdg_cache_dir()
+    mut map<string, string> env_map ← empty
+    env_map["HOME"] ← fake_home
 
-        if parsed ≢ null {
-            let value root ↤ parsed
-            let value pf ← value.get(root, "preflight")
-            let value tr ← value.get(root, "transport")
-            pf_mods ↤ (value.get(pf, "modules_analyzed")) ⊥ 0
-            pf_skip ↤ (value.get(pf, "modules_skipped_frontend")) ⊥ 0
-            prep_sub ↤ (value.get(tr, "prepare_subprocesses")) ⊥ 0
-        }
+    if ¬ xdg_val.is_empty() {
+        env_map["XDG_CACHE_HOME"] ← xdg_val
     }
 
-    return BuildSample { e2e_ms ← e2e_ms, pre_child_ms ← pre_ms, child_ms ← child_ms, post_child_ms ← post_ms, preflight_modules ← pf_mods, preflight_skipped ← pf_skip, prepare_subprocesses ← prep_sub, compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0, stdout ← res.stdout.trim() }
+    env_map["LLVM_HOME"] ← cfg.llvm_home
+    env_map["LLVM_RT_ARCHIVE"] ← cfg.rt_archive
+    env_map["FABER_PHASE_COUNTS_PATH"] ← phase_path
+    env_map["FABER_BENCH_SHIM_LOG"] ← shim_log
+    let string shim_bin ← fs.join([fake_home, ".faber", "emitters", "faber-emit-llvm"])
+    let RunResult res ← run_ok(scratch, [shim_bin, "--bench-parent", cfg.faber_bin, "build", "--library-home", "native", "-t", "llvm", "-o", out_dir, pkg_dir], env_map, "faber build -t llvm §"(pkg_dir))
+    let list<f64> timings ← compute_build_timings(parse_shim_tag(scratch, shim_log, "parent"), parse_shim_tag(scratch, shim_log, "emit"))
+    let list<signed> counts ← read_phase_counts(scratch, phase_path)
+    return BuildSample { e2e_ms ← timings[0], pre_child_ms ← timings[1], child_ms ← timings[2], post_child_ms ← timings[3], preflight_modules ← counts[0], preflight_skipped ← counts[1], prepare_subprocesses ← counts[2], compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0, stdout ← res.stdout.trim() }
 }
 
 fn run_decode_probe(string scratch, string probe_bin, string lir_path, signed runs) → DecodeMetrics {
@@ -746,33 +758,70 @@ fn read_manifest_counts(string scratch, string manifest_path) → list<signed> {
     return [cc, rc, cc_c, rc_c]
 }
 
-fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real_plugin, string probe_bin, string entry_o, string triple, WorkloadSpec spec) → WorkloadResult {
-    say("--- workload: § (modules=§, K=§) ---"(spec.name, spec.modules, spec.cgu_count))
-    let string pkg_dir ← fs.join([scratch, "pkg_§"(spec.name)])
-    let string out_dir ← fs.join([scratch, "out_§"(spec.name)])
-    let string phase_path ← fs.join([scratch, "phase_§.json"(spec.name)])
-    let string shim_log ← fs.join([scratch, "shim_§.log"(spec.name)])
-    mut signed loc ← 0
+class WarmBuildSummary {
+    let f64 e2e_ms
+    let f64 pre_child_ms
+    let f64 child_ms
+    let f64 post_child_ms
+    let signed preflight_modules
+    let signed preflight_skipped
+    let signed prepare_subprocesses
+    let signed next_bias
+}
 
-    if spec.multi_module {
-        loc ← write_multi_mod_pkg(scratch, pkg_dir, spec.name, spec.modules, spec.fns_per_mod, spec.cgu_count, 1717)
+class FrontendLirSummary {
+    let f64 check_cold_ms
+    let f64 check_ms
+    let f64 lir_emit_ms
+    let f64 lir_nocache_ms
+    let signed lir_hits
+    let signed lir_misses
+    let signed lir_bytes
+    let string lir_a
+    let string lir_b
+}
+
+class CguEmitSummary {
+    let f64 emit_ll_ms
+    let f64 clang_cgu_ms
+    let signed warm_compiled
+    let signed warm_reused
+    let string bc_a
+    let string bc_b
+}
+
+fn flip_bias(signed bias) → signed {
+    return when bias ≡ 1817 then 1717 else 1817
+}
+
+fn read_ir_cache_hits_misses(string scratch, string phase_path) → list<signed> {
+    if ¬ fs.is_regular(phase_path) then return [0, 0]
+
+    let json ∪ none lp ← json.try_parse(read_text(scratch, phase_path))
+
+    if lp ≡ null then return [0, 0]
+
+    let value lr ↤ lp
+    let value ic ← value.get(lr, "ir_cache")
+    let signed h ↤ (value.get(ic, "exact_hits")) ⊥ 0
+    let signed m ↤ (value.get(ic, "exact_misses")) ⊥ 0
+    return [h, m]
+}
+
+fn list_sorted_bc_files(string dir) → list<string> {
+    let list<string> names ← sort via asc from (fs.list_dir(dir) ⊥ empty)
+    mut list<string> out ← empty
+
+    for from names let name {
+        if name.ends_with(".bc") {
+            out.append(fs.join([dir, name]))
+        }
     }
-    else {
-        loc ← write_single_file_pkg(scratch, pkg_dir, spec.name, spec.fns_per_mod, spec.cgu_count, 1717)
-    }
 
-    let string entry_fab ← fs.join([pkg_dir, "src", "main.fab"])
-    let string v2_root ← fs.join([pkg_dir, "target", "faber", "ir", "v2"])
+    return out
+}
 
-    # 1. Cold real `faber build -t llvm` (warms HostLirCache, llvm-fragments, llvm-thinlto-cache)
-    let BuildSample cold ← run_one_build(scratch, cfg, fake_home, pkg_dir, out_dir, phase_path, shim_log)
-    let signed cold_frags ← count_fragment_files(v2_root)
-    let signed lto_entries ← count_files_in_dir(fs.join([v2_root, "llvm-thinlto-cache"]))
-    let string bin_path ← fs.join([out_dir, "pkg_§"(spec.name)])
-    let RunResult run_cold ← run_ok(scratch, [bin_path], empty_env(), "run cold §"(spec.name))
-    say("  cold e2e=§ms (pre=§ child=§ post=§), frags=§, lto_cache=§, out=§"(fmt_ms(cold.e2e_ms), fmt_ms(cold.pre_child_ms), fmt_ms(cold.child_ms), fmt_ms(cold.post_child_ms), cold_frags, lto_entries, run_cold.stdout.trim()))
-
-    # 2. Quiet median-of-N warm 1-body-edit real `faber build -t llvm`
+fn measure_warm_builds(string scratch, BenchConfig cfg, string fake_home, string pkg_dir, string out_dir, string phase_path, string shim_log, string bin_path, string cold_stdout, WorkloadSpec spec) → WarmBuildSummary {
     mut list<f64> e2e_s ← empty
     mut list<f64> pre_s ← empty
     mut list<f64> child_s ← empty
@@ -782,7 +831,7 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
     mut signed prep_sub ← 0
     mut signed next_bias ← 1817
 
-    for range 0 ‥ cfg.runs let i {
+    for exclusive cfg.runs let i {
         toggle_pkg_bias(scratch, pkg_dir, spec, next_bias)
         let BuildSample s ← run_one_build(scratch, cfg, fake_home, pkg_dir, out_dir, phase_path, shim_log)
         e2e_s.append(s.e2e_ms)
@@ -796,15 +845,18 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
         if i ≡ 0 {
             let RunResult run_warm ← run_ok(scratch, [bin_path], empty_env(), "run warm §"(spec.name))
 
-            if run_warm.stdout.trim() ≡ run_cold.stdout.trim() {
+            if run_warm.stdout.trim() ≡ cold_stdout {
                 fail_with(scratch, "warm edit did not change output on § (both §)"(spec.name, run_warm.stdout.trim()))
             }
         }
 
-        next_bias ← when next_bias ≡ 1817 then 1717 else 1817
+        next_bias ← flip_bias(next_bias)
     }
 
-    # 3. Direct stage isolation: (i) check, (i)+(ii)+(iii) emit -t lir --internal-lir-canonical
+    return WarmBuildSummary { e2e_ms ← median_f64(e2e_s), pre_child_ms ← median_f64(pre_s), child_ms ← median_f64(child_s), post_child_ms ← median_f64(post_s), preflight_modules ← pf_mods, preflight_skipped ← pf_skip, prepare_subprocesses ← prep_sub, next_bias ← next_bias }
+}
+
+fn measure_frontend_and_lir(string scratch, BenchConfig cfg, string pkg_dir, string entry_fab, WorkloadSpec spec, signed start_bias) → FrontendLirSummary {
     let signed ct0 ← time.monotonic()
     let _ ? ← run_ok(scratch, [cfg.faber_bin, "check", "--library-home", "native", "--no-ir-cache", entry_fab], empty_env(), "check cold §"(spec.name))
     let f64 check_cold_ms ← ns_to_ms(time.monotonic() - ct0)
@@ -813,49 +865,36 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
     mut list<f64> lir_nocache_s ← empty
     mut signed lir_hits ← 0
     mut signed lir_misses ← 0
+    mut signed next_bias ← start_bias
     let string lir_a ← fs.join([scratch, "§_a.lir"(spec.name)])
     let string lir_b ← fs.join([scratch, "§_b.lir"(spec.name)])
     let string lir_phase ← fs.join([scratch, "lir_phase_§.json"(spec.name)])
     mut map<string, string> lir_env ← empty
     lir_env["FABER_PHASE_COUNTS_PATH"] ← lir_phase
 
-    for range 0 ‥ cfg.runs let i {
+    for exclusive cfg.runs let i {
         toggle_pkg_bias(scratch, pkg_dir, spec, next_bias)
         let string dst_lir ← when i % 2 ≡ 0 then lir_a else lir_b
         let signed c0 ← time.monotonic()
         let _ ? ← run_ok(scratch, [cfg.faber_bin, "check", "--library-home", "native", entry_fab], empty_env(), "check warm §"(spec.name))
-        let f64 cms ← ns_to_ms(time.monotonic() - c0)
-        check_s.append(cms)
+        check_s.append(ns_to_ms(time.monotonic() - c0))
         let signed l0 ← time.monotonic()
         let _ ? ← run_ok(scratch, [cfg.faber_bin, "emit", "--library-home", "native", "-t", "lir", "--internal-lir-canonical", "-o", dst_lir, entry_fab], lir_env, "emit lir warm §"(spec.name))
-        let f64 lms ← ns_to_ms(time.monotonic() - l0)
-        lir_emit_s.append(lms)
-
-        if fs.is_regular(lir_phase) {
-            let json ∪ none lp ← json.try_parse(read_text(scratch, lir_phase))
-
-            if lp ≢ null {
-                let value lr ↤ lp
-                let value ic ← value.get(lr, "ir_cache")
-                let signed h ↤ (value.get(ic, "exact_hits")) ⊥ 0
-                let signed m ↤ (value.get(ic, "exact_misses")) ⊥ 0
-                lir_hits ← lir_hits + h
-                lir_misses ← lir_misses + m
-            }
-        }
-
+        lir_emit_s.append(ns_to_ms(time.monotonic() - l0))
+        let list<signed> hm ← read_ir_cache_hits_misses(scratch, lir_phase)
+        lir_hits ← lir_hits + hm[0]
+        lir_misses ← lir_misses + hm[1]
         let signed ln0 ← time.monotonic()
         let _ ? ← run_ok(scratch, [cfg.faber_bin, "emit", "--library-home", "native", "-t", "lir", "--internal-lir-canonical", "--no-ir-cache", "-o", fs.join([scratch, "§_nc.lir"(spec.name)]), entry_fab], empty_env(), "emit lir nocache §"(spec.name))
         lir_nocache_s.append(ns_to_ms(time.monotonic() - ln0))
-        next_bias ← when next_bias ≡ 1817 then 1717 else 1817
+        next_bias ← flip_bias(next_bias)
     }
 
     let signed lir_bytes ← fs.byte_length(lir_a) ⊥ 0
+    return FrontendLirSummary { check_cold_ms ← check_cold_ms, check_ms ← median_f64(check_s), lir_emit_ms ← median_f64(lir_emit_s), lir_nocache_ms ← median_f64(lir_nocache_s), lir_hits ← lir_hits, lir_misses ← lir_misses, lir_bytes ← lir_bytes, lir_a ← lir_a, lir_b ← lir_b }
+}
 
-    # 4. Stage (iv): native decode + validate probe on exact captured .lir
-    let DecodeMetrics dm ← run_decode_probe(scratch, probe_bin, lir_a, cfg.runs)
-
-    # 5. Stage (iv-b) + (v): CGU emit (.ll), warm 1-dirty-CGU + entry .bc emit, and manifest counts
+fn measure_cgu_emit(string scratch, BenchConfig cfg, string real_plugin, string triple, WorkloadSpec spec, string lir_a, string lir_b) → CguEmitSummary {
     let string ll_dir ← fs.join([scratch, "ll_§"(spec.name)])
     let string bc_cache ← fs.join([scratch, "bc_cache_§"(spec.name)])
     let string bc_a ← fs.join([scratch, "bc_a_§"(spec.name)])
@@ -864,13 +903,11 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
     mut list<f64> emit_bc_warm_s ← empty
     mut signed warm_cc ← 0
     mut signed warm_rc ← 0
-
-    # Seed bc_cache from lir_a (with explicit producer identity for fail-closed CGU keying)
     mut map<string, string> bc_env ← empty
     bc_env["FABER_LLVM_PRODUCER_ID"] ← "bench-per-module-lir-v1"
     let _ ? ← run_ok(scratch, [real_plugin, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--thinlto-cache-dir", bc_cache, "--cgu-count", "§"(spec.cgu_count), "--llvm-dir", cfg.llvm_bin, "--out-dir", bc_a, lir_a], bc_env, "seed bc_cache §"(spec.name))
 
-    for range 0 ‥ cfg.runs let i {
+    for exclusive cfg.runs let i {
         let string src_lir ← when i % 2 ≡ 0 then lir_b else lir_a
         let string dst_bc ← when i % 2 ≡ 0 then bc_b else bc_a
         let signed ll0 ← time.monotonic()
@@ -887,29 +924,18 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
         }
     }
 
-    # 6. Stage (vi): direct warm ThinLTO link using lld -cache_path_lto
+    let f64 emit_ll_med ← median_f64(emit_ll_s)
+    let f64 emit_bc_med ← median_f64(emit_bc_warm_s)
+    let f64 clang_med ← when emit_bc_med ≻ emit_ll_med then emit_bc_med - emit_ll_med else 0.0
+    return CguEmitSummary { emit_ll_ms ← emit_ll_med, clang_cgu_ms ← clang_med, warm_compiled ← warm_cc, warm_reused ← warm_rc, bc_a ← bc_a, bc_b ← bc_b }
+}
+
+fn measure_warm_thinlto_link(string scratch, BenchConfig cfg, string entry_o, string triple, WorkloadSpec spec, string bc_a, string bc_b) → f64 {
     let string lto_cache ← fs.join([scratch, "lto_direct_§"(spec.name)])
     let string link_out ← fs.join([scratch, "link_bin_§"(spec.name)])
     let string clang_bin ← fs.join([cfg.llvm_bin, "clang"])
-    mut list<string> bc_files_a ← empty
-    mut list<string> bc_files_b ← empty
-
-    let list<string> bc_names_a ← sort via asc from (fs.list_dir(bc_a) ⊥ empty)
-
-    for from bc_names_a let name {
-        if name.ends_with(".bc") {
-            bc_files_a.append(fs.join([bc_a, name]))
-        }
-    }
-
-    let list<string> bc_names_b ← sort via asc from (fs.list_dir(bc_b) ⊥ empty)
-
-    for from bc_names_b let name {
-        if name.ends_with(".bc") {
-            bc_files_b.append(fs.join([bc_b, name]))
-        }
-    }
-
+    let list<string> bc_files_a ← list_sorted_bc_files(bc_a)
+    let list<string> bc_files_b ← list_sorted_bc_files(bc_b)
     mut list<string> link_base ← [clang_bin, "--target=§"(triple), "-flto=thin"]
 
     if triple.contains("-apple-darwin") {
@@ -937,7 +963,7 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
     let _ ? ← run_ok(scratch, seed_link, empty_env(), "seed lto link §"(spec.name))
     mut list<f64> link_s ← empty
 
-    for range 0 ‥ cfg.runs let i {
+    for exclusive cfg.runs let i {
         mut list<string> cmd ← copy link_base
         cmd.extend(when i % 2 ≡ 0 then bc_files_b else bc_files_a)
         cmd.extend(link_tail)
@@ -946,10 +972,34 @@ fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real
         link_s.append(ns_to_ms(time.monotonic() - lk0))
     }
 
-    let f64 emit_ll_med ← median_f64(emit_ll_s)
-    let f64 emit_bc_med ← median_f64(emit_bc_warm_s)
-    let f64 clang_med ← when emit_bc_med ≻ emit_ll_med then emit_bc_med - emit_ll_med else 0.0
-    let WorkloadResult wr ← WorkloadResult { name ← spec.name, modules ← spec.modules, fn_count ← dm.fn_count, loc ← loc, cgu_count ← spec.cgu_count, lir_bytes ← lir_bytes, lir_compact_note ← 0, cold_e2e_ms ← cold.e2e_ms, e2e_ms ← median_f64(e2e_s), pre_child_ms ← median_f64(pre_s), child_ms ← median_f64(child_s), post_child_ms ← median_f64(post_s), check_ms ← median_f64(check_s), mir_ms ← 0.0, lir_emit_ms ← median_f64(lir_emit_s), lir_read_ms ← dm.read_ms, lir_extract_ms ← dm.extract_ms, lir_decode_ms ← dm.decode_ms, lir_validate_ms ← dm.validate_ms, emit_ll_ms ← emit_ll_med, clang_cgu_ms ← clang_med, link_ms ← median_f64(link_s), preflight_modules ← pf_mods, preflight_skipped ← pf_skip, prepare_subprocesses ← prep_sub, cold_fragments ← cold_frags, warm_fragments_reused ← warm_rc, warm_fragments_compiled ← warm_cc, lto_cache_entries ← lto_entries, check_cold_ms ← check_cold_ms, check_skipped_warm ← 0, lir_exact_hits ← lir_hits, lir_exact_misses ← lir_misses, lir_single_edit_miss_ms ← 0, lir_nocache_ms ← median_f64(lir_nocache_s) }
+    return median_f64(link_s)
+}
+
+fn bench_workload(string scratch, BenchConfig cfg, string fake_home, string real_plugin, string probe_bin, string entry_o, string triple, WorkloadSpec spec) → WorkloadResult {
+    say("--- workload: § (modules=§, K=§) ---"(spec.name, spec.modules, spec.cgu_count))
+    let string pkg_dir ← fs.join([scratch, "pkg_§"(spec.name)])
+    let string out_dir ← fs.join([scratch, "out_§"(spec.name)])
+    let string phase_path ← fs.join([scratch, "phase_§.json"(spec.name)])
+    let string shim_log ← fs.join([scratch, "shim_§.log"(spec.name)])
+    let signed loc ← when spec.multi_module then write_multi_mod_pkg(scratch, pkg_dir, spec.name, spec.modules, spec.fns_per_mod, spec.cgu_count, 1717) else write_single_file_pkg(scratch, pkg_dir, spec.name, spec.fns_per_mod, spec.cgu_count, 1717)
+    let string entry_fab ← fs.join([pkg_dir, "src", "main.fab"])
+    let string v2_root ← fs.join([pkg_dir, "target", "faber", "ir", "v2"])
+
+    # 1. Cold real `faber build -t llvm` (warms HostLirCache, llvm-fragments, llvm-thinlto-cache)
+    let BuildSample cold ← run_one_build(scratch, cfg, fake_home, pkg_dir, out_dir, phase_path, shim_log)
+    let signed cold_frags ← count_fragment_files(v2_root)
+    let signed lto_entries ← count_files_in_dir(fs.join([v2_root, "llvm-thinlto-cache"]))
+    let string bin_path ← fs.join([out_dir, "pkg_§"(spec.name)])
+    let RunResult run_cold ← run_ok(scratch, [bin_path], empty_env(), "run cold §"(spec.name))
+    say("  cold e2e=§ms (pre=§ child=§ post=§), frags=§, lto_cache=§, out=§"(fmt_ms(cold.e2e_ms), fmt_ms(cold.pre_child_ms), fmt_ms(cold.child_ms), fmt_ms(cold.post_child_ms), cold_frags, lto_entries, run_cold.stdout.trim()))
+
+    # 2–6. Warm builds, frontend/LIR stage isolation, native decode probe, CGU emit, and warm ThinLTO link
+    let WarmBuildSummary warm ← measure_warm_builds(scratch, cfg, fake_home, pkg_dir, out_dir, phase_path, shim_log, bin_path, run_cold.stdout.trim(), spec)
+    let FrontendLirSummary fl ← measure_frontend_and_lir(scratch, cfg, pkg_dir, entry_fab, spec, warm.next_bias)
+    let DecodeMetrics dm ← run_decode_probe(scratch, probe_bin, fl.lir_a, cfg.runs)
+    let CguEmitSummary cgu_m ← measure_cgu_emit(scratch, cfg, real_plugin, triple, spec, fl.lir_a, fl.lir_b)
+    let f64 link_ms ← measure_warm_thinlto_link(scratch, cfg, entry_o, triple, spec, cgu_m.bc_a, cgu_m.bc_b)
+    let WorkloadResult wr ← WorkloadResult { name ← spec.name, modules ← spec.modules, fn_count ← dm.fn_count, loc ← loc, cgu_count ← spec.cgu_count, lir_bytes ← fl.lir_bytes, lir_compact_note ← 0, cold_e2e_ms ← cold.e2e_ms, e2e_ms ← warm.e2e_ms, pre_child_ms ← warm.pre_child_ms, child_ms ← warm.child_ms, post_child_ms ← warm.post_child_ms, check_ms ← fl.check_ms, mir_ms ← 0.0, lir_emit_ms ← fl.lir_emit_ms, lir_read_ms ← dm.read_ms, lir_extract_ms ← dm.extract_ms, lir_decode_ms ← dm.decode_ms, lir_validate_ms ← dm.validate_ms, emit_ll_ms ← cgu_m.emit_ll_ms, clang_cgu_ms ← cgu_m.clang_cgu_ms, link_ms ← link_ms, preflight_modules ← warm.preflight_modules, preflight_skipped ← warm.preflight_skipped, prepare_subprocesses ← warm.prepare_subprocesses, cold_fragments ← cold_frags, warm_fragments_reused ← cgu_m.warm_reused, warm_fragments_compiled ← cgu_m.warm_compiled, lto_cache_entries ← lto_entries, check_cold_ms ← fl.check_cold_ms, check_skipped_warm ← 0, lir_exact_hits ← fl.lir_hits, lir_exact_misses ← fl.lir_misses, lir_single_edit_miss_ms ← 0, lir_nocache_ms ← fl.lir_nocache_ms }
     say("  warm med e2e=§ms (pre=§ child=§ post=§) | lir=§B check=§ emit_lir=§ nocache=§ | read=§ dec=§ val=§ ll=§ clang=§ link=§ | frags=§/§"(fmt_ms(wr.e2e_ms), fmt_ms(wr.pre_child_ms), fmt_ms(wr.child_ms), fmt_ms(wr.post_child_ms), wr.lir_bytes, fmt_ms(wr.check_ms), fmt_ms(wr.lir_emit_ms), fmt_ms(wr.lir_nocache_ms), fmt_ms(wr.lir_read_ms), fmt_ms(wr.lir_decode_ms), fmt_ms(wr.lir_validate_ms), fmt_ms(wr.emit_ll_ms), fmt_ms(wr.clang_cgu_ms), fmt_ms(wr.link_ms), wr.warm_fragments_reused, wr.warm_fragments_reused + wr.warm_fragments_compiled))
     return wr
 }
