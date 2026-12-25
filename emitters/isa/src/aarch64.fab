@@ -329,6 +329,8 @@ class ArmEmitter {
 
     fn cmp_reg(signed sf, signed rn, signed rm) → void then self.subs_reg(sf, XZR, rn, rm)
 
+    fn tst_imm_u8(signed rn) → void then self.emit(0x72001c1f ∨ ((rn ∧ 31) ⇐ 5))
+
     fn nop() → void then self.emit(0xd503201f)
 
     fn align_to(signed align_bytes) → void {
@@ -3324,9 +3326,9 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
                 let signed seq ← fe.words.length()
                 let string l_false ← "Lvsel_false_§"(seq)
                 let string l_done ← "Lvsel_done_§"(seq)
-                load_val(mut fe, plan, inst.a, SCRATCH0)
-                fe.uxtb(SCRATCH0, SCRATCH0)
-                fe.cbz_w32(SCRATCH0, l_false)
+                let signed r_c ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+                fe.tst_imm_u8(r_c)
+                fe.b_cond_label(COND_EQ, l_false)
                 fe.load_frame_q(VEC_SCRATCH0, plan.val_stack[inst.b])
                 fe.b_label(l_done)
                 fe.bind(l_false)
@@ -3337,11 +3339,10 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
             }
 
             let signed sf ← when lir.ty_is64(ty) then 1 else 0
-            load_val(mut fe, plan, inst.a, SCRATCH0)
+            let signed r_c ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
             let signed r_t ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
             let signed r_f ← val_in_reg(mut fe, plan, inst.c, SCRATCH2)
-            fe.uxtb(SCRATCH0, SCRATCH0)
-            fe.cmp_reg(0, SCRATCH0, XZR)
+            fe.tst_imm_u8(r_c)
             let signed dst ← dest_reg_or(plan, rv, SCRATCH3)
             fe.csel(sf, dst, r_t, r_f, COND_NE)
             store_if_spilled(mut fe, plan, rv, dst)
@@ -3690,21 +3691,21 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
             emit_cond_branch_with_fallthrough(mut fe, cond, then_bb, else_bb, next_bb)
         }
         elif blk.term_op ≡ "br" {
-            load_val(mut fe, plan, blk.term_cond, SCRATCH0)
-            fe.uxtb(SCRATCH0, SCRATCH0)
-
             if blk.term_a1.length() ≡ 0 and blk.term_a2.length() ≡ 0 {
+                let signed r_c ← val_in_reg(mut fe, plan, blk.term_cond, SCRATCH0)
                 let string then_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t1)
                 let string else_bb ← resolve_jump_target(func, block_idx, opt_basic, blk.term_t2)
+                fe.tst_imm_u8(r_c)
 
-                if opt_basic and then_bb ≡ next_bb and else_bb ≢ next_bb then fe.cbz_w32(SCRATCH0, "L_" + else_bb)
+                if opt_basic then emit_cond_branch_with_fallthrough(mut fe, COND_NE, then_bb, else_bb, next_bb)
                 else {
-                    fe.cbnz_w32(SCRATCH0, "L_" + then_bb)
-
-                    if ¬ opt_basic or else_bb ≢ next_bb then fe.b_label("L_" + else_bb)
+                    fe.b_cond_label(COND_NE, "L_" + then_bb)
+                    fe.b_label("L_" + else_bb)
                 }
             }
             else {
+                load_val(mut fe, plan, blk.term_cond, SCRATCH0)
+                fe.uxtb(SCRATCH0, SCRATCH0)
                 let string edge_lbl ← "Ledge_§"(edge_seq)
                 edge_seq ↑
                 fe.cbnz_w32(SCRATCH0, edge_lbl)
@@ -4648,6 +4649,71 @@ describe "direct integer converts and i128 offset addressing" {
                     assert asm.contains("[x12, #0]")
                     assert asm.contains("[x12, #8]")
                 }
+            }
+        }
+        catch err { panic err }
+    }
+}
+
+describe "direct tst w_cond #0xff on select and br" {
+    test "tst_imm_u8 encodes ANDS WZR, Wn, #0xff" {
+        mut arm.ArmEmitter e ← arm.new_arm_emitter()
+        e.tst_imm_u8(0)
+        e.tst_imm_u8(5)
+        e.tst_imm_u8(9)
+        e.tst_imm_u8(31)
+        let list<signed> expected ← [0x72001c1f, 0x72001cbf, 0x72001d3f, 0x72001fff]
+        assert e.words ≡ expected
+    }
+
+    test "register-allocated scalar select, wide128 select, and br emit direct tst" {
+        let string sel32 ← «(lir (schema 1) (name "s32") (entries (entry export "s32" fn0)) (functions (fn fn0 "s32" (sig (cc fast) (params i8 i32 i32) (rets i32)) (slots) (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (inst (res (v3 i32)) (select v0 v1 v2)) (ret v3)))))»
+        let string sel64 ← «(lir (schema 1) (name "s64") (entries (entry export "s64" fn0)) (functions (fn fn0 "s64" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (inst (res (v3 i64)) (select v0 v1 v2)) (ret v3)))))»
+        let string sel128 ← «(lir (schema 1) (name "s128") (entries (entry export "s128" fn0)) (functions (fn fn0 "s128" (sig (cc fast) (params i8 i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i8) (v1 i128) (v2 i128)) (inst (res (v3 i128)) (select v0 v1 v2)) (ret v3)))))»
+        let string br_plain ← «(lir (schema 1) (name "brp") (entries (entry export "brp" fn0)) (functions (fn fn0 "brp" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (br v0 (bb1) (bb2))) (block bb1 (params) (ret v1)) (block bb2 (params) (ret v2)))))»
+        let string br_edge ← «(lir (schema 1) (name "bre") (entries (entry export "bre" fn0)) (functions (fn fn0 "bre" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (br v0 (bb1 v1) (bb1 v2))) (block bb1 (params (v3 i64)) (ret v3)))))»
+
+        do {
+            for from [false, true] let basic {
+                for from [sel32, sel64] let input {
+                    let string asm ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ asm.contains(".long")
+                    assert ¬ asm.contains("ubfm")
+                    assert asm.contains("tst w")
+                    assert asm.contains("csel ")
+
+                    if basic {
+                        assert ¬ asm.contains("x9")
+                        assert ¬ asm.contains("w9")
+                    }
+                }
+
+                let string asm128 ← compile_lir_asm(sel128, basic, lir.default_display_tokens())
+                assert ¬ asm128.contains(".long")
+                assert ¬ asm128.contains("ubfm")
+                assert asm128.contains("tst w")
+                assert asm128.contains("b.eq ")
+
+                if basic {
+                    assert ¬ asm128.contains("x9")
+                    assert ¬ asm128.contains("w9")
+                }
+
+                let string asm_br ← compile_lir_asm(br_plain, basic, lir.default_display_tokens())
+                assert ¬ asm_br.contains(".long")
+                assert ¬ asm_br.contains("ubfm")
+                assert asm_br.contains("tst w")
+                assert asm_br.contains("b.eq ") or asm_br.contains("b.ne ")
+
+                if basic {
+                    assert ¬ asm_br.contains("x9")
+                    assert ¬ asm_br.contains("w9")
+                }
+
+                let string asm_edge ← compile_lir_asm(br_edge, basic, lir.default_display_tokens())
+                assert ¬ asm_edge.contains(".long")
+                assert asm_edge.contains("ubfm w9, w9, #0, #7")
+                assert asm_edge.contains("cbnz w9, ")
             }
         }
         catch err { panic err }
