@@ -3,12 +3,43 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use radix_mir_values::dense::{DenseKind, DenseStorage};
 use radix_mir_values::value::TensorValue;
 
 use super::*;
 
 fn tensor() -> Tensor {
     Rc::new(RefCell::new(TensorValue::empty()))
+}
+
+fn materialized_u8_tensor(bytes: usize) -> Tensor {
+    let value =
+        TensorValue::try_contiguous_typed(DenseStorage::U8(vec![0; bytes]), vec![bytes as i64])
+            .expect("u8 tensor");
+    Rc::new(RefCell::new(value))
+}
+
+fn deferred_f32_tensor(bytes: usize) -> Tensor {
+    assert_eq!(bytes % size_of::<f32>(), 0);
+    let len = bytes / size_of::<f32>();
+    let value = TensorValue::try_contiguous_typed(
+        DenseStorage::fresh_zeros(DenseKind::F32, len),
+        vec![len as i64],
+    )
+    .expect("deferred f32 tensor");
+    Rc::new(RefCell::new(value))
+}
+
+fn pin_small_survivors(registry: &mut TensorRegistry, count: usize) -> Vec<Tensor> {
+    let keep = (0..count).map(|_| tensor()).collect::<Vec<_>>();
+    for held in &keep {
+        let handle = registry.handle(held);
+        assert!(registry.pin(handle));
+    }
+    registry.collect([]);
+    assert_eq!(registry.survivors, count);
+    assert!(!registry.collection_due());
+    keep
 }
 
 #[test]
@@ -232,4 +263,165 @@ fn the_root_stack_refuses_a_frame_it_cannot_hold() {
     assert!(stack.enter(ROOT_WORDS + 1).is_none());
     assert!(stack.enter(ROOT_WORDS).is_some());
     assert!(stack.enter(1).is_none());
+}
+
+#[test]
+fn large_unrooted_tensors_trigger_collection_before_survivor_count() {
+    let mut registry = TensorRegistry::new();
+    let _pinned = pin_small_survivors(&mut registry, 200);
+    let half = (COLLECT_BYTES_FLOOR / 2) as usize;
+
+    let first = materialized_u8_tensor(half);
+    let first_handle = registry.handle(&first);
+    assert!(
+        !registry.collection_due(),
+        "128 MiB is still below the byte threshold"
+    );
+
+    let second = materialized_u8_tensor(half);
+    let second_handle = registry.handle(&second);
+    assert!(
+        registry.collection_due(),
+        "256 MiB triggers collection well before 200 registrations"
+    );
+
+    registry.collect([]);
+    assert!(
+        !registry.collection_due(),
+        "byte accumulator resets after collection"
+    );
+    assert!(registry.get(first_handle).is_none());
+    assert!(registry.get(second_handle).is_none());
+    assert_eq!(registry.stats().live, 200);
+    assert_eq!(registry.stats().freed, 2);
+}
+
+#[test]
+fn deferred_zero_tensors_count_toward_byte_threshold() {
+    let mut registry = TensorRegistry::new();
+    let _pinned = pin_small_survivors(&mut registry, 200);
+    let half = (COLLECT_BYTES_FLOOR / 2) as usize;
+
+    let first = deferred_f32_tensor(half);
+    assert_eq!(first.borrow().data.backing_bytes(), 0);
+    let first_handle = registry.handle(&first);
+    assert!(!registry.collection_due());
+
+    let second = deferred_f32_tensor(half);
+    assert_eq!(second.borrow().data.backing_bytes(), 0);
+    let second_handle = registry.handle(&second);
+    assert!(
+        registry.collection_due(),
+        "deferred-zero logical bytes must trigger collection"
+    );
+
+    registry.collect([]);
+    assert!(!registry.collection_due());
+    assert!(registry.get(first_handle).is_none());
+    assert!(registry.get(second_handle).is_none());
+    assert_eq!(registry.stats().live, 200);
+    assert_eq!(registry.stats().freed, 2);
+}
+
+#[test]
+fn small_tensors_below_byte_threshold_keep_handle_count_cadence() {
+    let mut registry = TensorRegistry::new();
+    let _pinned = pin_small_survivors(&mut registry, 200);
+    for _ in 0..199 {
+        registry.handle(&materialized_u8_tensor(1024));
+    }
+    assert!(
+        !registry.collection_due(),
+        "200 KiB across 199 handles stays below both thresholds"
+    );
+    registry.handle(&materialized_u8_tensor(1024));
+    assert!(
+        registry.collection_due(),
+        "200th handle still triggers handle-count collection"
+    );
+}
+
+#[test]
+fn live_large_tensors_do_not_thrash_after_collection() {
+    let mut registry = TensorRegistry::new();
+    let third = 100 * 1024 * 1024;
+    let keep = (0..3)
+        .map(|_| deferred_f32_tensor(third))
+        .collect::<Vec<_>>();
+
+    let h0 = registry.handle(&keep[0]);
+    assert!(registry.pin(h0));
+    assert!(!registry.collection_due());
+
+    let h1 = registry.handle(&keep[1]);
+    assert!(registry.pin(h1));
+    assert!(!registry.collection_due());
+
+    let h2 = registry.handle(&keep[2]);
+    assert!(registry.pin(h2));
+    assert!(
+        registry.collection_due(),
+        "300 MiB crosses the 256 MiB threshold"
+    );
+
+    registry.collect([]);
+    assert!(!registry.collection_due());
+    assert_eq!(registry.stats().live, 3);
+    assert_eq!(registry.stats().freed, 0);
+
+    let next = deferred_f32_tensor(third);
+    let h3 = registry.handle(&next);
+    assert!(registry.pin(h3));
+    assert!(
+        !registry.collection_due(),
+        "a single 100 MiB allocation after collection does not re-trigger"
+    );
+}
+
+#[test]
+fn shared_backing_views_are_counted_once_while_live() {
+    let mut registry = TensorRegistry::new();
+    let _pinned = pin_small_survivors(&mut registry, 200);
+    let full = COLLECT_BYTES_FLOOR as usize;
+    let base = deferred_f32_tensor(full);
+    let base_handle = registry.handle(&base);
+    assert!(registry.pin(base_handle));
+    assert!(registry.collection_due());
+    registry.collect([]);
+    assert!(!registry.collection_due());
+
+    let (data, shape) = {
+        let borrowed = base.borrow();
+        (Arc::clone(&borrowed.data), borrowed.shape.clone())
+    };
+    let views = (0..100)
+        .map(|_| {
+            Rc::new(RefCell::new(
+                TensorValue::try_contiguous_shared(Arc::clone(&data), shape.clone())
+                    .expect("shared view"),
+            ))
+        })
+        .collect::<Vec<_>>();
+    for view in &views {
+        registry.handle(view);
+    }
+    assert_eq!(
+        registry.registered_bytes_since_collection, 0,
+        "zero-copy views of a live backing must not repeatedly charge its byte footprint"
+    );
+    assert!(!registry.collection_due());
+}
+
+#[test]
+fn freeing_last_handle_releases_backing_tracking() {
+    let mut registry = TensorRegistry::new();
+    let full = COLLECT_BYTES_FLOOR as usize;
+    let base = deferred_f32_tensor(full);
+    let handle = registry.handle(&base);
+    let backing = Arc::as_ptr(&base.borrow().data) as usize;
+    assert_eq!(registry.backing_counts.get(&backing), Some(&1));
+
+    registry.collect([]);
+    assert!(registry.get(handle).is_none());
+    assert!(!registry.backing_counts.contains_key(&backing));
 }
