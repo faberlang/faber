@@ -11,10 +11,12 @@
 //!   `constant_cycle`;
 //! - evaluation order puts every static a body reads before it.
 
-use super::comptime::evaluation_order;
-use crate::SemanticError;
+use super::comptime::{evaluation_order, reached_functions};
 use crate::test_support::analyze_source_la;
+use crate::{DefId, SemanticError};
+use handroll::FxHashSet;
 use radix_diagnostics::DiagnosticId;
+use radix_hir::{HirItemKind, HirModule};
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -93,6 +95,68 @@ fn evaluation_order_follows_static_reads() {
         .map(|site| fixture.interner.resolve(site.name))
         .collect();
     assert_eq!(names, ["A", "B"]);
+}
+
+fn def_by_name(hir: &HirModule, interner: &radix_lexer::Interner, wanted: &str) -> DefId {
+    hir.items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) if interner.resolve(function.name) == wanted => {
+                Some(item.def_id)
+            }
+            HirItemKind::Constant(konst) if interner.resolve(konst.name) == wanted => {
+                Some(item.def_id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no item named {wanted}"))
+}
+
+#[test]
+fn reached_functions_follows_diamond_fanout_and_excludes_unused() {
+    let fixture = analyze_source_la(
+        "functio unused() → signatus { redde 9 }\n\
+         functio shared() → signatus { redde 1 }\n\
+         functio leaf_l() → signatus { redde 2 }\n\
+         functio leaf_r() → signatus { redde 3 }\n\
+         functio left() → signatus { redde shared() + leaf_l() }\n\
+         functio right() → signatus { redde shared() + leaf_r() }\n\
+         fixum signatus A = praefixum {\n    redde left() + right() + left()\n}\n",
+    );
+    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let def = |name| def_by_name(hir, &fixture.interner, name);
+    let reached = reached_functions(hir, &fixture.result.types, def("A"));
+    let expected: FxHashSet<DefId> = ["left", "right", "shared", "leaf_l", "leaf_r"]
+        .into_iter()
+        .map(def)
+        .collect();
+    assert_eq!(reached, expected);
+    assert!(!reached.contains(&def("A")));
+    assert!(!reached.contains(&def("unused")));
+}
+
+#[test]
+fn reached_functions_terminates_on_self_and_mutual_recursion() {
+    let fixture = analyze_source_la(
+        "functio self_rec(signatus n) → signatus {\n    si n ≻ 0 { redde self_rec(n - 1) }\n    redde 0\n}\n\
+         functio pong(signatus n) → signatus {\n    si n ≻ 0 { redde ping(n - 1) }\n    redde 0\n}\n\
+         functio ping(signatus n) → signatus {\n    si n ≻ 0 { redde pong(n - 1) + self_rec(n) }\n    redde 0\n}\n\
+         fixum signatus A = praefixum {\n    redde ping(3)\n}\n",
+    );
+    assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let def = |name| def_by_name(hir, &fixture.interner, name);
+    let expected: FxHashSet<DefId> = ["ping", "pong", "self_rec"].into_iter().map(def).collect();
+    assert_eq!(
+        reached_functions(hir, &fixture.result.types, def("A")),
+        expected
+    );
+    assert_eq!(
+        reached_functions(hir, &fixture.result.types, def("ping")),
+        expected
+    );
+    assert!(reached_functions(hir, &fixture.result.types, DefId(u32::MAX)).is_empty());
 }
 
 // ST2-2.1: import references.
@@ -327,5 +391,88 @@ mod imported {
             &mut Blind,
         );
         assert_eq!(found, ImportedCallee::Unavailable);
+    }
+
+    #[test]
+    fn imported_references_preserves_bfs_order_duplicates_and_diamond_dedup() {
+        let fixture = analyze(&format!(
+            "{IMPORT}\
+             functio shared() → signatus {{\n    redde ns.K\n}}\n\
+             functio left() → signatus {{\n    redde shared() + ns.g() + ns.g()\n}}\n\
+             functio right() → signatus {{\n    redde shared() + ns.f()\n}}\n\
+             fixum signatus A = praefixum {{\n    redde ns.K + left() + right() + ns.f()\n}}\n"
+        ));
+        let found: Vec<(ImportedReferenceKind, &str)> = references(&fixture, "A")
+            .into_iter()
+            .map(|r| (r.kind, fixture.interner.resolve(r.member)))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (ImportedReferenceKind::Value, "K"),
+                (ImportedReferenceKind::Call, "f"),
+                (ImportedReferenceKind::Call, "g"),
+                (ImportedReferenceKind::Call, "g"),
+                (ImportedReferenceKind::Call, "f"),
+                (ImportedReferenceKind::Value, "K"),
+            ]
+        );
+    }
+
+    #[test]
+    fn imported_references_terminates_on_recursive_cycle() {
+        let fixture = analyze(&format!(
+            "{IMPORT}\
+             functio pong(signatus n) → signatus {{\n    si n ≻ 0 {{ redde ping(n - 1) + ns.g() }}\n    redde ns.g()\n}}\n\
+             functio ping(signatus n) → signatus {{\n    si n ≻ 0 {{ redde pong(n - 1) + ping(n - 1) + ns.f() }}\n    redde ns.f()\n}}\n\
+             fixum signatus A = praefixum {{\n    redde ping(2) + ns.K\n}}\n"
+        ));
+        let found: Vec<(ImportedReferenceKind, &str)> = references(&fixture, "A")
+            .into_iter()
+            .map(|r| (r.kind, fixture.interner.resolve(r.member)))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (ImportedReferenceKind::Value, "K"),
+                (ImportedReferenceKind::Call, "f"),
+                (ImportedReferenceKind::Call, "f"),
+                (ImportedReferenceKind::Call, "g"),
+                (ImportedReferenceKind::Call, "g"),
+            ]
+        );
+    }
+
+    #[test]
+    fn function_effect_handles_diamond_memoization_and_cycles() {
+        let fixture = analyze(&format!(
+            "{IMPORT}\
+             functio pure_shared() → signatus {{\n    redde ns.f()\n}}\n\
+             functio left() → signatus {{\n    redde pure_shared() + pure_shared()\n}}\n\
+             functio pong(signatus n) → signatus {{\n    si n ≻ 0 {{ redde ping(n - 1) + ns.g() }}\n    redde ns.g()\n}}\n\
+             functio ping(signatus n) → signatus {{\n    si n ≻ 0 {{ redde pong(n - 1) + pure_shared() }}\n    redde pure_shared()\n}}\n\
+             functio root() → signatus {{\n    redde left() + ping(2)\n}}\n"
+        ));
+        let hir = fixture.result.hir.as_ref().expect("hir");
+        let root = def_named(&fixture, hir, "root");
+        let found = function_effect(
+            hir,
+            &fixture.result.types,
+            &fixture.interner,
+            root,
+            &mut Stub(&fixture.interner),
+        );
+        assert_eq!(
+            found,
+            ImportedCallee::Effect {
+                effect: "scribe",
+                chain: vec![
+                    "root".to_owned(),
+                    "ping".to_owned(),
+                    "pong".to_owned(),
+                    "ns.g".to_owned(),
+                ],
+            }
+        );
     }
 }
