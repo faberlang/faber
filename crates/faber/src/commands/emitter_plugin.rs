@@ -1566,6 +1566,111 @@ impl EmitArtifact {
     }
 }
 
+fn is_host_linked_for_target(caps: &Capabilities, target: &str) -> bool {
+    caps.is_host_linked_object_emitter()
+        || (target == "llvm"
+            && !caps.distinct_build_verb
+            && caps.input_tiers.iter().any(|req| req.tier == Tier::Lir))
+}
+
+fn frontmatter_locale_from_source(source: &str) -> Option<String> {
+    let split = radix::module::driver::split_frontmatter(source).ok()?;
+    let text = split.frontmatter_text?;
+    let parsed = radix::module::driver::parse_file_frontmatter(text).ok()?;
+    parsed
+        .locale()
+        .map(str::trim)
+        .filter(|locale| !locale.is_empty())
+        .map(str::to_owned)
+}
+
+fn resolve_llvm_display_tokens(
+    input: &str,
+    stdin: Option<&[u8]>,
+    cli_locale: Option<&str>,
+) -> radix::module::runtime_contract::display_tokens::DisplayTokens {
+    let path = Path::new(input);
+    let load_pack = |locale_id: Option<&str>| {
+        if input == "-" {
+            let id = locale_id.unwrap_or("en");
+            faber_cli::package::embedded_conversion_locale_pack(id).ok()
+        } else if let Some(id) = locale_id {
+            faber_cli::package::load_locale_pack_for_input(path, Some(id))
+                .ok()
+                .flatten()
+                .or_else(|| faber_cli::package::embedded_conversion_locale_pack(id).ok())
+        } else {
+            faber_cli::package::load_locale_pack_for_input(path, None)
+                .ok()
+                .flatten()
+                .or_else(|| faber_cli::package::embedded_conversion_locale_pack("en").ok())
+        }
+    };
+    let effective_pack = if let Some(explicit) = cli_locale
+        .map(str::trim)
+        .filter(|locale| !locale.is_empty())
+    {
+        load_pack(Some(explicit))
+    } else {
+        // Priority: manifest [locale] locale > source frontmatter > default "en".
+        let manifest_locale = if input != "-" {
+            faber_cli::package::discover_package(path)
+                .ok()
+                .and_then(|spec| {
+                    if !spec.manifest_backed {
+                        return None;
+                    }
+                    faber_cli::package::read_manifest(&spec.package_root.join("faber.toml"))
+                        .ok()
+                        .and_then(|manifest| {
+                            manifest
+                                .locale
+                                .locale
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|locale| !locale.is_empty())
+                                .map(str::to_owned)
+                        })
+                })
+        } else {
+            None
+        };
+        if let Some(id) = manifest_locale {
+            load_pack(Some(&id))
+        } else {
+            let fm_locale = if input == "-" {
+                stdin
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                    .and_then(frontmatter_locale_from_source)
+            } else if path.is_file() {
+                std::fs::read_to_string(path)
+                    .ok()
+                    .and_then(|source| frontmatter_locale_from_source(&source))
+            } else {
+                faber_cli::package::discover_package(path)
+                    .ok()
+                    .and_then(|spec| std::fs::read_to_string(&spec.entry).ok())
+                    .and_then(|source| frontmatter_locale_from_source(&source))
+            };
+            match fm_locale {
+                Some(id) => load_pack(Some(&id)),
+                None => load_pack(None),
+            }
+        }
+    };
+    effective_pack
+        .as_ref()
+        .map(radix::module::runtime_contract::display_tokens_from_pack)
+        .unwrap_or_else(
+            || radix::module::runtime_contract::display_tokens::DisplayTokens {
+                true_: "true".to_owned(),
+                false_: "false".to_owned(),
+                none: "none".to_owned(),
+                tuple: "tuple".to_owned(),
+            },
+        )
+}
+
 fn emit_with_artifact(
     request: EmitRequest<'_>,
     tier_available: fn(Tier) -> bool,
@@ -1595,12 +1700,30 @@ fn emit_with_artifact(
         destination,
     } = request;
     let target = canonical_external_target(target);
-    if asm && (target != "isa" || build_dir.is_some() || cache || with_tests) {
+    if asm && (!matches!(target, "isa" | "llvm") || build_dir.is_some() || cache || with_tests) {
         return Err(Failure::new(
             faber_cli::exit_status::USAGE,
-            "--asm requires ISA emission to stdout or a file",
+            "--asm requires ISA or LLVM emission to stdout or a file",
         ));
     }
+    let llvm_config = if target == "llvm" {
+        let cfg = faber_cli::package::resolve_llvm_target_config(Path::new(input));
+        if cfg.cgu_count.is_some_and(|n| n > 1) {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "error: : [not_yet] [target.llvm].cgu_count > 1 is reserved for Phase 4 multi-CGU ThinLTO [llvm_cgu_count_not_yet]",
+            ));
+        }
+        if cfg.thinlto == Some(true) {
+            return Err(Failure::new(
+                faber_cli::exit_status::UNAVAILABLE,
+                "error: : [not_yet] [target.llvm].thinlto = true is reserved for Phase 4 ThinLTO [llvm_thinlto_not_yet]",
+            ));
+        }
+        Some(cfg)
+    } else {
+        None
+    };
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     phase_counts::record_plugin_capability_probe();
@@ -1644,27 +1767,42 @@ fn emit_with_artifact(
             "--library is not supported for this target",
         ));
     }
+    let llvm_host_linked_build =
+        build_dir.is_some() && target == "llvm" && is_host_linked_for_target(&caps, target);
     let (extension, negotiated_tiers) = caps.check_dispatch_negotiated(
         dispatch_package,
-        build_dir.is_some(),
+        build_dir.is_some() && !llvm_host_linked_build,
         tier_available,
         HostTierSupport::current,
         program_requires,
     )?;
+    let extension = if llvm_host_linked_build {
+        Some(caps.build_extension().ok_or_else(|| {
+            Failure::new(
+                faber_cli::exit_status::CONFIG,
+                "plugin build requires a safe output_extension",
+            )
+        })?)
+    } else {
+        extension
+    };
     if runnable {
         caps.check_host_run(package, tier_available)?;
     }
-    let host_isa_triple = if build_dir.is_some() && caps.is_host_linked_object_emitter() {
+    let host_isa_triple = if build_dir.is_some() && is_host_linked_for_target(&caps, target) {
         #[cfg(feature = "mir-clif")]
         {
-            Some(
-                faber_cli::package::host_isa_target_triple().map_err(|diag| {
-                    Failure::new(
-                        faber_cli::exit_status::UNAVAILABLE,
-                        radix::module::diagnostics::render_plain(&diag),
-                    )
-                })?,
-            )
+            let triple_res = if target == "llvm" {
+                faber_cli::package::host_llvm_target_triple()
+            } else {
+                faber_cli::package::host_isa_target_triple()
+            };
+            Some(triple_res.map_err(|diag| {
+                Failure::new(
+                    faber_cli::exit_status::UNAVAILABLE,
+                    radix::module::diagnostics::render_plain(&diag),
+                )
+            })?)
         }
         #[cfg(not(feature = "mir-clif"))]
         {
@@ -2705,9 +2843,55 @@ fn emit_with_artifact(
         } else {
             let mut plugin_args: Vec<String> = vec![verb.to_owned()];
             if asm {
-                plugin_args.push("--asm".to_owned());
+                if target == "llvm" {
+                    plugin_args.push("--emit=asm".to_owned());
+                } else {
+                    plugin_args.push("--asm".to_owned());
+                }
             }
-            if let Some(triple) = &host_isa_triple {
+            if target == "llvm" {
+                let llvm_home_set = std::env::var_os("LLVM_HOME").is_some();
+                if let Some(triple) = &host_isa_triple {
+                    plugin_args.push("--emit=o".to_owned());
+                    plugin_args.push("--arch".to_owned());
+                    plugin_args.push(triple.clone());
+                    let opt = if release {
+                        "O2"
+                    } else {
+                        llvm_config
+                            .as_ref()
+                            .and_then(|cfg| cfg.opt.as_deref())
+                            .unwrap_or("none")
+                    };
+                    plugin_args.push("--opt".to_owned());
+                    plugin_args.push(opt.to_owned());
+                    let tokens = resolve_llvm_display_tokens(input, stdin, locale);
+                    plugin_args.push(format!("--token-true={}", tokens.true_));
+                    plugin_args.push(format!("--token-false={}", tokens.false_));
+                    plugin_args.push(format!("--token-none={}", tokens.none));
+                    plugin_args.push(format!("--token-tuple={}", tokens.tuple));
+                } else if let Some(cfg) = &llvm_config {
+                    if let Some(arch) = &cfg.arch {
+                        plugin_args.push("--arch".to_owned());
+                        plugin_args.push(arch.clone());
+                    }
+                    if let Some(opt) = &cfg.opt {
+                        plugin_args.push("--opt".to_owned());
+                        plugin_args.push(opt.clone());
+                    }
+                }
+                // LLVM_HOME (even empty "") takes precedence over manifest overrides (§4.2).
+                if !llvm_home_set && let Some(cfg) = &llvm_config {
+                    if let Some(llvm_dir) = &cfg.llvm_dir {
+                        plugin_args.push("--llvm-dir".to_owned());
+                        plugin_args.push(llvm_dir.clone());
+                    }
+                    if let Some(clang) = &cfg.clang {
+                        plugin_args.push("--clang".to_owned());
+                        plugin_args.push(clang.clone());
+                    }
+                }
+            } else if let Some(triple) = &host_isa_triple {
                 plugin_args.push("--arch".to_owned());
                 plugin_args.push(triple.clone());
                 plugin_args.push("--opt".to_owned());
@@ -2911,13 +3095,18 @@ fn emit_with_artifact(
                 #[cfg(not(feature = "lir"))]
                 document_has_main_entry(&document)
             };
+            let linker_override = if target == "llvm" {
+                super::experimental_bfab::llvm_linker(input)
+            } else {
+                super::experimental_bfab::isa_linker(input)
+            };
             let executable = faber_cli::package::link_isa_executable_with_entry_and_linker(
                 &stdout,
                 dir,
                 stem,
                 triple,
                 has_main_entry,
-                super::experimental_bfab::isa_linker(input).as_deref(),
+                linker_override.as_deref(),
             )
             .map_err(|diag| {
                 let status = faber_cli::exit_status::status_for_diagnostic(&diag);

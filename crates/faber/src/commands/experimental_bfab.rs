@@ -30,6 +30,11 @@ pub(super) fn isa_linker(input: &str) -> Option<PathBuf> {
     faber_cli::package::resolve_clif_linker(cli.as_deref(), Path::new(input))
 }
 
+pub(super) fn llvm_linker(input: &str) -> Option<PathBuf> {
+    let cli = ISA_LINKER_OVERRIDE.lock().ok().and_then(|g| g.clone());
+    faber_cli::package::resolve_llvm_linker(cli.as_deref(), Path::new(input))
+}
+
 #[cfg(test)]
 pub(super) struct Guard(bool);
 

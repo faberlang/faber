@@ -147,10 +147,11 @@ pub use browser_wasm::{WasmBrowserProductBuild, build_wasm_browser_product};
 #[doc(hidden)]
 pub use clif_build::{
     ClifBuildOutputSummary, ISA_ENTRY_TRAMPOLINE_C, ISA_NO_ENTRY_TRAMPOLINE_C, NativeLinkRequest,
-    host_executable_file_name, host_isa_target_triple, host_triple_and_runtime_digest,
-    isa_target_triple_for_host, link_isa_executable, link_isa_executable_with_entry,
-    link_isa_executable_with_entry_and_linker, link_native_object, linker_identity_digest,
-    take_last_clif_build_output_summary, take_last_host_mir_cache_hits, validate_object_for_triple,
+    host_executable_file_name, host_isa_target_triple, host_llvm_target_triple,
+    host_triple_and_runtime_digest, isa_target_triple_for_host, link_isa_executable,
+    link_isa_executable_with_entry, link_isa_executable_with_entry_and_linker, link_native_object,
+    linker_identity_digest, llvm_target_triple_for_host, take_last_clif_build_output_summary,
+    take_last_host_mir_cache_hits, validate_object_for_triple,
 };
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
@@ -217,13 +218,14 @@ pub use manifest::resolve_emitted_host_threads;
 pub(crate) use manifest::validate_manifest;
 /// Manifest data and product policy owned by `manifest`; the build-target helper is aliased here.
 pub use manifest::{
-    DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
-    ManifestProductShaders, ManifestProductWasm, ProvidersChoice, apply_manifest_check_budgets,
-    manifest_declared_build_target, manifest_declares_library,
+    DeviceChoice, FaberManifest, LlvmTargetConfig, ManifestProduct, ManifestProductEmit,
+    ManifestProductKind, ManifestProductShaders, ManifestProductWasm, ProvidersChoice,
+    apply_manifest_check_budgets, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, manifest_product_for_input,
     manifest_target_spelling, read_manifest, resolve_clif_linker, resolve_deterministic_kernels,
-    resolve_diagnostic_policy, resolve_format_style, resolve_format_width,
-    resolve_manifest_route_aliases, resolve_providers, resolve_safe_kernels,
+    resolve_diagnostic_policy, resolve_format_style, resolve_format_width, resolve_llvm_linker,
+    resolve_llvm_target_config, resolve_manifest_route_aliases, resolve_providers,
+    resolve_safe_kernels,
 };
 #[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.

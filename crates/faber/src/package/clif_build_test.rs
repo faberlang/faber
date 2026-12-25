@@ -1208,12 +1208,95 @@ fn validate_object_for_triple_accepts_matching_headers_and_rejects_mismatches() 
     assert!(diagnostic_has_arg(&err, "reason", "class_mismatch"));
 
     // Unsupported triple fails closed.
-    let err = validate_object_for_triple(&arm64_macho, "riscv64-unknown-linux-gnu").unwrap_err();
+    let err = validate_object_for_triple(&arm64_macho, "mips64-unknown-linux-gnu").unwrap_err();
     assert!(diagnostic_has_arg(
         &err,
         "issue",
         "isa_unsupported_host_triple"
     ));
+}
+
+fn minimal_coff_header(machine: u16, num_sections: u16, opt_header_size: u16) -> Vec<u8> {
+    let section_bytes = usize::from(num_sections) * 40;
+    let mut bytes = vec![0u8; 20 + usize::from(opt_header_size) + section_bytes];
+    bytes[0..2].copy_from_slice(&machine.to_le_bytes());
+    bytes[2..4].copy_from_slice(&num_sections.to_le_bytes());
+    bytes[16..18].copy_from_slice(&opt_header_size.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn llvm_target_triple_selection_intersects_host_triples_with_five_llvm_targets() {
+    assert_eq!(
+        llvm_target_triple_for_host("aarch64", "macos").expect("darwin arm64"),
+        "aarch64-apple-darwin"
+    );
+    assert_eq!(
+        llvm_target_triple_for_host("aarch64", "linux").expect("linux arm64"),
+        "aarch64-unknown-linux-gnu"
+    );
+    assert_eq!(
+        llvm_target_triple_for_host("x86_64", "linux").expect("linux x86_64"),
+        "x86_64-unknown-linux-gnu"
+    );
+    assert_eq!(
+        llvm_target_triple_for_host("x86_64", "windows").expect("win64 msvc"),
+        "x86_64-pc-windows-msvc"
+    );
+    for (arch, os) in [
+        ("x86_64", "macos"),
+        ("aarch64", "windows"),
+        ("riscv64", "linux"),
+    ] {
+        let diag = llvm_target_triple_for_host(arch, os).expect_err("unsupported host must fail");
+        assert!(diagnostic_has_arg(
+            &diag,
+            "issue",
+            "llvm_unsupported_host_triple"
+        ));
+    }
+}
+
+#[test]
+fn validate_object_for_triple_covers_linux_arm64_riscv64_and_windows_coff() {
+    let arm64_elf = minimal_elf64_header(2, 1, 1, 183);
+    let riscv64_elf = minimal_elf64_header(2, 1, 1, 243);
+    let x86_64_elf = minimal_elf64_header(2, 1, 1, 62);
+    let arm64_macho = minimal_macho_arm64_header(0x0100_000c, 1);
+    let win64_coff = minimal_coff_header(0x8664, 1, 0);
+
+    validate_object_for_triple(&arm64_elf, "aarch64-unknown-linux-gnu")
+        .expect("valid aarch64 ELF64");
+    validate_object_for_triple(&riscv64_elf, "riscv64-unknown-linux-gnu")
+        .expect("valid riscv64 ELF64");
+    validate_object_for_triple(&win64_coff, "x86_64-pc-windows-msvc").expect("valid AMD64 COFF");
+
+    let err = validate_object_for_triple(&x86_64_elf, "aarch64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "cpu_mismatch"));
+
+    let err = validate_object_for_triple(&arm64_elf, "riscv64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "cpu_mismatch"));
+
+    let err = validate_object_for_triple(&arm64_macho, "riscv64-unknown-linux-gnu").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "magic_mismatch"));
+
+    let err = validate_object_for_triple(&x86_64_elf, "x86_64-pc-windows-msvc").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "magic_mismatch"));
+
+    let err = validate_object_for_triple(&win64_coff[..10], "x86_64-pc-windows-msvc").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "truncated"));
+
+    let wrong_coff = minimal_coff_header(0xaa64, 1, 0);
+    let err = validate_object_for_triple(&wrong_coff, "x86_64-pc-windows-msvc").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "cpu_mismatch"));
+
+    let empty_coff = minimal_coff_header(0x8664, 0, 0);
+    let err = validate_object_for_triple(&empty_coff, "x86_64-pc-windows-msvc").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "empty_sections"));
+
+    let truncated_sections = &win64_coff[..24];
+    let err = validate_object_for_triple(truncated_sections, "x86_64-pc-windows-msvc").unwrap_err();
+    assert!(diagnostic_has_arg(&err, "reason", "truncated"));
 }
 
 #[test]

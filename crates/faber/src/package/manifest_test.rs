@@ -659,3 +659,101 @@ fn native_provider_values_are_validated() {
             .contains(&DiagnosticArg::new("key", "device.providers"))
     );
 }
+
+#[test]
+fn llvm_target_table_parses_and_validates_all_fields() {
+    let path = Path::new("faber.toml");
+    let manifest = manifest_with_target_tables(
+        "\n[target.llvm]\nopt = \"O2\"\nllvm_dir = \"/opt/llvm/bin\"\nclang = \"/opt/llvm/bin/clang\"\nlinker = \"/opt/llvm/bin/ld.lld\"\ncgu_count = 4\nthinlto = true\n",
+    );
+    validate_manifest(&manifest, path).expect("[target.llvm] validates");
+    let table = manifest.target.get("llvm").expect("llvm table");
+    assert_eq!(table.opt.as_deref(), Some("O2"));
+    assert_eq!(table.llvm_dir.as_deref(), Some("/opt/llvm/bin"));
+    assert_eq!(table.clang.as_deref(), Some("/opt/llvm/bin/clang"));
+    assert_eq!(table.linker.as_deref(), Some("/opt/llvm/bin/ld.lld"));
+    assert_eq!(table.cgu_count, Some(4));
+    assert_eq!(table.thinlto, Some(true));
+
+    for opt in ["none", "basic", "O2", "O3"] {
+        let m = manifest_with_target_tables(&format!("\n[target.llvm]\nopt = \"{opt}\"\n"));
+        validate_manifest(&m, path).expect("valid opt tier");
+    }
+
+    assert!(
+        toml::from_str::<FaberManifest>("[package]\nname = \"demo\"\n[target.llvm]\nbogus = 1\n")
+            .is_err(),
+        "unknown field under [target.llvm] must fail deny_unknown_fields"
+    );
+}
+
+#[test]
+fn llvm_target_table_rejects_invalid_values_and_other_targets() {
+    let path = Path::new("faber.toml");
+    let invalid_cases = [
+        ("[target.llvm]\nopt = \"O9\"\n", "invalid_target_opt"),
+        (
+            "[target.llvm]\nllvm_dir = \"  \"\n",
+            "invalid_target_llvm_dir",
+        ),
+        ("[target.llvm]\nclang = \"\"\n", "invalid_target_clang"),
+        ("[target.llvm]\ncgu_count = 0\n", "invalid_target_cgu_count"),
+        ("[target.rust]\nopt = \"O2\"\n", "invalid_target_opt"),
+        (
+            "[target.rust]\nllvm_dir = \"/opt/llvm/bin\"\n",
+            "invalid_target_llvm_dir",
+        ),
+        (
+            "[target.clif]\nclang = \"/opt/llvm/bin/clang\"\n",
+            "invalid_target_clang",
+        ),
+        ("[target.clif]\ncgu_count = 2\n", "invalid_target_cgu_count"),
+        ("[target.rust]\nthinlto = true\n", "invalid_target_thinlto"),
+        (
+            "[target.rust]\nlinker = \"/opt/ld.lld\"\n",
+            "invalid_target_linker",
+        ),
+    ];
+    for (snippet, expected_issue) in invalid_cases {
+        let manifest = manifest_with_target_tables(&format!("\n{snippet}"));
+        let err = validate_manifest(&manifest, path)
+            .expect_err(&format!("expected failure for: {snippet}"));
+        assert_package_issue(&err, expected_issue);
+    }
+}
+
+#[test]
+fn resolve_llvm_linker_enforces_cli_over_llvm_over_clif() {
+    let dir = TestTempDir(tempfile::tempdir().expect("tempdir"));
+    std::fs::create_dir_all(dir.join("src")).expect("src dir");
+    std::fs::write(dir.join("src/main.fab"), "main {}\n").expect("main.fab");
+    let manifest_path = dir.join("faber.toml");
+
+    // Only [target.clif].linker set: llvm falls through to it.
+    std::fs::write(
+        &manifest_path,
+        "[package]\nname = \"demo\"\n[paths]\nentry = \"main.fab\"\n[target.clif]\nlinker = \"/clif/ld\"\n",
+    )
+    .expect("write manifest");
+    assert_eq!(
+        resolve_llvm_linker(None, dir.0.path()),
+        Some(std::path::PathBuf::from("/clif/ld"))
+    );
+
+    // Both [target.llvm].linker and [target.clif].linker set: llvm wins.
+    std::fs::write(
+        &manifest_path,
+        "[package]\nname = \"demo\"\n[paths]\nentry = \"main.fab\"\n[target.clif]\nlinker = \"/clif/ld\"\n[target.llvm]\nlinker = \"/llvm/ld\"\n",
+    )
+    .expect("write manifest");
+    assert_eq!(
+        resolve_llvm_linker(None, dir.0.path()),
+        Some(std::path::PathBuf::from("/llvm/ld"))
+    );
+
+    // CLI --linker wins over both.
+    assert_eq!(
+        resolve_llvm_linker(Some(Path::new("/cli/ld")), dir.0.path()),
+        Some(std::path::PathBuf::from("/cli/ld"))
+    );
+}

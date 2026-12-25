@@ -2858,3 +2858,619 @@ answer 'demo:echo' (string payload) → string { return payload }
     let err = prepare(collision).unwrap_err();
     assert!(err.contains("wasm32-answer-symbol-conflict"), "{err}");
 }
+
+#[cfg(unix)]
+fn llvm_caps_descriptor() -> String {
+    schema_fixture(
+        r#"{"protocol_version":1,"target":"llvm","description":"mock llvm emitter","output_extension":"ll","supports_package":true,"supports_rational":false,"supports_build":false,"supports_run":false,"input_tiers":[{"tier":"lir","schema_version":LIR_SCHEMA_FIXTURE,"formats":[1]}]}"#,
+    )
+}
+
+#[cfg(unix)]
+fn install_arg_recording_mock_plugin(dir: &Path, name: &str, descriptor: &str, script: &str) {
+    std::fs::write(dir.join("caps.json"), descriptor).expect("write mock descriptor");
+    write_executable(dir, &format!("faber-emit-{name}"), script);
+}
+
+#[cfg(unix)]
+fn with_mock_env_and_llvm_home<R>(
+    dir: &Path,
+    received: &Path,
+    llvm_home: Option<&str>,
+    body: impl FnOnce() -> R,
+) -> R {
+    let guard = ENV_LOCK.lock().unwrap();
+    let previous_path = std::env::var_os("PATH");
+    let previous_home = std::env::var_os("HOME");
+    let previous_llvm_home = std::env::var_os("LLVM_HOME");
+    let dirs = [dir, Path::new("/usr/bin"), Path::new("/bin")];
+    unsafe { std::env::set_var("HOME", dir) };
+    unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
+    unsafe { std::env::set_var("MOCK_CAPS", dir.join("caps.json")) };
+    unsafe { std::env::set_var("MOCK_RECEIVED", received) };
+    unsafe { std::env::set_var("MOCK_ARGS", dir.join("args.txt")) };
+    unsafe { std::env::remove_var("MOCK_REFUSE") };
+    match llvm_home {
+        Some(value) => unsafe { std::env::set_var("LLVM_HOME", value) },
+        None => unsafe { std::env::remove_var("LLVM_HOME") },
+    }
+    let result = body();
+    match previous_path {
+        Some(value) => unsafe { std::env::set_var("PATH", value) },
+        None => unsafe { std::env::remove_var("PATH") },
+    }
+    match previous_home {
+        Some(value) => unsafe { std::env::set_var("HOME", value) },
+        None => unsafe { std::env::remove_var("HOME") },
+    }
+    match previous_llvm_home {
+        Some(value) => unsafe { std::env::set_var("LLVM_HOME", value) },
+        None => unsafe { std::env::remove_var("LLVM_HOME") },
+    }
+    unsafe { std::env::remove_var("MOCK_CAPS") };
+    unsafe { std::env::remove_var("MOCK_RECEIVED") };
+    unsafe { std::env::remove_var("MOCK_ARGS") };
+    drop(guard);
+    result
+}
+
+#[cfg(unix)]
+fn read_recorded_args(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("args.txt"))
+        .expect("recorded mock args")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+fn mock_arg_recorder_script(stdout_body: &str) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$1\" in\n  capabilities)\n    cat \"$MOCK_CAPS\"\n    ;;\n  emit)\n    printf '%s\\n' \"$@\" > \"$MOCK_ARGS\"\n    cat > \"$MOCK_RECEIVED\"\n    {stdout_body}\n    ;;\n  *)\n    echo \"unknown verb: $1\" >&2\n    exit 2\n    ;;\nesac\n"
+    )
+}
+
+#[cfg(unix)]
+fn canned_canonical_lir_prepare(tier: Tier, request: &TierInput<'_>) -> Result<String, Failure> {
+    assert_eq!(tier, Tier::Lir);
+    assert!(request.lir_canonical, "expected canonical format 1 request");
+    Ok("+++ toml\n[package]\nname = \"x\"\n\n+++ sexp lir\n(lir (format 1) (requires ()) (name \"x\"))\n".to_owned())
+}
+
+#[cfg(unix)]
+fn host_valid_object_bytes() -> (String, Vec<u8>) {
+    let triple = faber_cli::package::host_llvm_target_triple().expect("supported host triple");
+    let bytes = match triple.as_str() {
+        "aarch64-apple-darwin" => {
+            let mut b = vec![0u8; 32];
+            b[0..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
+            b[4..8].copy_from_slice(&0x0100_000c_u32.to_le_bytes());
+            b[12..16].copy_from_slice(&1_u32.to_le_bytes());
+            b
+        }
+        "x86_64-unknown-linux-gnu" => {
+            let mut b = vec![0u8; 64];
+            b[0..4].copy_from_slice(b"\x7fELF");
+            b[4] = 2;
+            b[5] = 1;
+            b[16..18].copy_from_slice(&1_u16.to_le_bytes());
+            b[18..20].copy_from_slice(&62_u16.to_le_bytes());
+            b
+        }
+        "aarch64-unknown-linux-gnu" => {
+            let mut b = vec![0u8; 64];
+            b[0..4].copy_from_slice(b"\x7fELF");
+            b[4] = 2;
+            b[5] = 1;
+            b[16..18].copy_from_slice(&1_u16.to_le_bytes());
+            b[18..20].copy_from_slice(&183_u16.to_le_bytes());
+            b
+        }
+        other => panic!("unexpected unix test host triple: {other}"),
+    };
+    (triple, bytes)
+}
+
+#[cfg(unix)]
+fn llvm_emit_request<'a>(
+    target: &'a str,
+    input: &'a str,
+    output: Option<&'a Path>,
+    build_dir: Option<&'a Path>,
+    asm: bool,
+    release: bool,
+    locale: Option<&'a str>,
+) -> EmitRequest<'a> {
+    EmitRequest {
+        target,
+        input,
+        stdin: None,
+        output,
+        build_dir,
+        cache: false,
+        package: false,
+        emit_library: false,
+        asm,
+        library_home: None,
+        rational: None,
+        preflight_package: None,
+        deferred_preflight: None,
+        cache_mode: None,
+        program_requires: &[],
+        with_tests: false,
+        locale,
+        release,
+        sealed_ir_eligible: false,
+        destination: if build_dir.is_some() {
+            OutputDestination::BundleDir
+        } else if output.is_some() {
+            OutputDestination::SingleFile
+        } else {
+            OutputDestination::Stdout
+        },
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_capabilities_negotiates_textual_ll_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.lir");
+    let output = dir.path().join("out.ll");
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "llvm",
+        &llvm_caps_descriptor(),
+        &mock_arg_recorder_script("printf '; llvm ir\\n'"),
+    );
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        emit_with_artifact(
+            llvm_emit_request("llvm", "input.fab", Some(&output), None, false, false, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        )
+        .expect("emit -t llvm succeeds");
+    });
+    let doc = std::fs::read_to_string(&received).unwrap();
+    assert!(doc.contains("(format 1)"), "{doc}");
+    assert!(doc.contains("(requires ())"), "{doc}");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "; llvm ir\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_emit_asm_forwards_emit_equals_asm() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.lir");
+    let output = dir.path().join("out.s");
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "llvm",
+        &llvm_caps_descriptor(),
+        &mock_arg_recorder_script("printf '.text\\n'"),
+    );
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        emit_with_artifact(
+            llvm_emit_request("llvm", "input.fab", Some(&output), None, true, false, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        )
+        .expect("emit -t llvm --asm succeeds");
+    });
+    let llvm_args = read_recorded_args(dir.path());
+    assert!(
+        llvm_args.contains(&"--emit=asm".to_owned()),
+        "{llvm_args:?}"
+    );
+    assert!(!llvm_args.contains(&"--asm".to_owned()), "{llvm_args:?}");
+
+    // Confirm isa still receives bare `--asm`.
+    let isa_caps = schema_fixture(
+        r#"{"protocol_version":1,"target":"isa","description":"mock isa","output_extension":"o","supports_package":true,"supports_rational":false,"supports_build":false,"supports_run":false,"input_tiers":[{"tier":"lir","schema_version":LIR_SCHEMA_FIXTURE,"formats":[1]}]}"#,
+    );
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "isa",
+        &isa_caps,
+        &mock_arg_recorder_script("printf '.text\\n'"),
+    );
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        emit_with_artifact(
+            llvm_emit_request("isa", "input.fab", Some(&output), None, true, false, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        )
+        .expect("emit -t isa --asm succeeds");
+    });
+    let isa_args = read_recorded_args(dir.path());
+    assert!(isa_args.contains(&"--asm".to_owned()), "{isa_args:?}");
+    assert!(!isa_args.contains(&"--emit=asm".to_owned()), "{isa_args:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_build_forwards_emit_o_arch_opt_and_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let received = dir.path().join("received.lir");
+    let (host_triple, obj_bytes) = host_valid_object_bytes();
+    let obj_path = dir.path().join("mock.o");
+    std::fs::write(&obj_path, &obj_bytes).unwrap();
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "llvm",
+        &llvm_caps_descriptor(),
+        &mock_arg_recorder_script(&format!("cat '{}'", obj_path.display())),
+    );
+    for (release, expected_opt) in [(false, "none"), (true, "O2")] {
+        with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+            let _ = emit_with_artifact(
+                llvm_emit_request(
+                    "llvm",
+                    "input.fab",
+                    None,
+                    Some(&out_dir),
+                    false,
+                    release,
+                    None,
+                ),
+                |tier| tier == Tier::Lir,
+                &canned_canonical_lir_prepare,
+                false,
+            );
+        });
+        let args = read_recorded_args(dir.path());
+        assert!(args.contains(&"--emit=o".to_owned()), "{args:?}");
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--arch" && w[1] == host_triple),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--opt" && w[1] == expected_opt),
+            "{args:?}"
+        );
+        assert!(args.contains(&"--token-true=true".to_owned()), "{args:?}");
+        assert!(args.contains(&"--token-false=false".to_owned()), "{args:?}");
+        assert!(args.contains(&"--token-none=none".to_owned()), "{args:?}");
+        assert!(args.contains(&"--token-tuple=tuple".to_owned()), "{args:?}");
+        assert!(
+            !out_dir.join("input.ll").exists(),
+            "build must not append .ll to executable output"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_build_non_english_locale_forwards_localized_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let input_path = dir.path().join("prog.fab");
+    std::fs::write(
+        &input_path,
+        "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {}\n",
+    )
+    .unwrap();
+    let received = dir.path().join("received.lir");
+    let (_, obj_bytes) = host_valid_object_bytes();
+    let obj_path = dir.path().join("mock.o");
+    std::fs::write(&obj_path, &obj_bytes).unwrap();
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "llvm",
+        &llvm_caps_descriptor(),
+        &mock_arg_recorder_script(&format!("cat '{}'", obj_path.display())),
+    );
+    let input_str = input_path.to_str().unwrap();
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        let _ = emit_with_artifact(
+            llvm_emit_request("llvm", input_str, None, Some(&out_dir), false, false, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        );
+    });
+    let args = read_recorded_args(dir.path());
+    assert!(args.contains(&"--token-true=verum".to_owned()), "{args:?}");
+    assert!(
+        args.contains(&"--token-false=falsum".to_owned()),
+        "{args:?}"
+    );
+    assert!(args.contains(&"--token-none=nihil".to_owned()), "{args:?}");
+    assert!(
+        args.contains(&"--token-tuple=iuncta".to_owned()),
+        "{args:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_build_target_manifest_forwards_opt_and_respects_llvm_home_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg_dir = dir.path().join("pkg");
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(pkg_dir.join("src")).unwrap();
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(pkg_dir.join("src/main.fab"), "main {}\n").unwrap();
+    std::fs::write(
+        pkg_dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\n[paths]\nentry = \"main.fab\"\n[target.llvm]\nopt = \"O3\"\nllvm_dir = \"/custom/llvm/bin\"\nclang = \"/custom/clang\"\n",
+    )
+    .unwrap();
+    let input_path = pkg_dir.join("src/main.fab");
+    let input_str = input_path.to_str().unwrap();
+    let received = dir.path().join("received.lir");
+    let (_, obj_bytes) = host_valid_object_bytes();
+    let obj_path = dir.path().join("mock.o");
+    std::fs::write(&obj_path, &obj_bytes).unwrap();
+    install_arg_recording_mock_plugin(
+        dir.path(),
+        "llvm",
+        &llvm_caps_descriptor(),
+        &mock_arg_recorder_script(&format!("cat '{}'", obj_path.display())),
+    );
+
+    // LLVM_HOME unset: forward manifest opt, llvm_dir, and clang.
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        let _ = emit_with_artifact(
+            llvm_emit_request("llvm", input_str, None, Some(&out_dir), false, false, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        );
+    });
+    let args = read_recorded_args(dir.path());
+    assert!(
+        args.windows(2).any(|w| w[0] == "--opt" && w[1] == "O3"),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--llvm-dir" && w[1] == "/custom/llvm/bin"),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--clang" && w[1] == "/custom/clang"),
+        "{args:?}"
+    );
+
+    // LLVM_HOME set (including empty ""): suppress manifest llvm_dir and clang.
+    for llvm_home in ["/env/llvm", ""] {
+        with_mock_env_and_llvm_home(dir.path(), &received, Some(llvm_home), || {
+            let _ = emit_with_artifact(
+                llvm_emit_request("llvm", input_str, None, Some(&out_dir), false, false, None),
+                |tier| tier == Tier::Lir,
+                &canned_canonical_lir_prepare,
+                false,
+            );
+        });
+        let args = read_recorded_args(dir.path());
+        assert!(
+            args.windows(2).any(|w| w[0] == "--opt" && w[1] == "O3"),
+            "{args:?}"
+        );
+        assert!(!args.contains(&"--llvm-dir".to_owned()), "{args:?}");
+        assert!(!args.contains(&"--clang".to_owned()), "{args:?}");
+    }
+
+    // --release overrides manifest opt = "O3" to "O2".
+    with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+        let _ = emit_with_artifact(
+            llvm_emit_request("llvm", input_str, None, Some(&out_dir), false, true, None),
+            |tier| tier == Tier::Lir,
+            &canned_canonical_lir_prepare,
+            false,
+        );
+    });
+    let args = read_recorded_args(dir.path());
+    assert!(
+        args.windows(2).any(|w| w[0] == "--opt" && w[1] == "O2"),
+        "{args:?}"
+    );
+}
+
+#[cfg(all(unix, feature = "mir-clif", feature = "lir"))]
+#[test]
+fn llvm_build_missing_entry_uses_no_entry_trampoline() {
+    let no_entry_source =
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn helper() → i32 { return 7 }\n";
+    let with_entry_source = "+++ toml\nlocale = \"en\"\n+++ faber\nmain {}\n";
+    let no_entry_prog = super::super::emit_lir::prepare_sealed_lir_program(
+        "-",
+        Some(no_entry_source.as_bytes()),
+        None,
+        None,
+        false,
+        true,
+    )
+    .expect("prepare entryless lir");
+    let with_entry_prog = super::super::emit_lir::prepare_sealed_lir_program(
+        "-",
+        Some(with_entry_source.as_bytes()),
+        None,
+        None,
+        false,
+        true,
+    )
+    .expect("prepare entry lir");
+    let no_entry_doc = format!(
+        "+++ toml\n[package]\nname = \"x\"\n\n+++ sexp lir\n{}\n",
+        radix_lir::sexp::encode_canonical(&no_entry_prog).to_string_compact()
+    );
+    let with_entry_doc = format!(
+        "+++ toml\n[package]\nname = \"x\"\n\n+++ sexp lir\n{}\n",
+        radix_lir::sexp::encode_canonical(&with_entry_prog).to_string_compact()
+    );
+    assert!(!document_has_main_entry(&no_entry_doc));
+    assert!(document_has_main_entry(&with_entry_doc));
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_missing_plugin_fails_closed_without_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let guard = ENV_LOCK.lock().unwrap();
+    let previous_path = std::env::var_os("PATH");
+    let previous_home = std::env::var_os("HOME");
+    unsafe { std::env::set_var("HOME", dir.path()) };
+    unsafe { std::env::set_var("PATH", "") };
+    let emit_err = emit_with_artifact(
+        llvm_emit_request("llvm", "input.fab", None, None, false, false, None),
+        |tier| tier == Tier::Lir,
+        &canned_canonical_lir_prepare,
+        false,
+    )
+    .err()
+    .expect("missing plugin must fail emit");
+    let build_err = emit_with_artifact(
+        llvm_emit_request(
+            "llvm",
+            "input.fab",
+            None,
+            Some(&out_dir),
+            false,
+            false,
+            None,
+        ),
+        |tier| tier == Tier::Lir,
+        &canned_canonical_lir_prepare,
+        false,
+    )
+    .err()
+    .expect("missing plugin must fail build");
+    match previous_path {
+        Some(value) => unsafe { std::env::set_var("PATH", value) },
+        None => unsafe { std::env::remove_var("PATH") },
+    }
+    match previous_home {
+        Some(value) => unsafe { std::env::set_var("HOME", value) },
+        None => unsafe { std::env::remove_var("HOME") },
+    }
+    drop(guard);
+    assert_eq!(emit_err.status, faber_cli::exit_status::UNAVAILABLE);
+    assert!(emit_err.contains("faber-emit-llvm"), "{emit_err}");
+    assert_eq!(build_err.status, faber_cli::exit_status::UNAVAILABLE);
+    assert!(build_err.contains("faber-emit-llvm"), "{build_err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_refusal_json_propagates_exit_code_and_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let received = dir.path().join("received.lir");
+    let output = dir.path().join("out.s");
+    for (exit_code, category, issue_name, expected_status) in [
+        (
+            69,
+            "target",
+            "llvm_toolchain_missing",
+            faber_cli::exit_status::UNAVAILABLE,
+        ),
+        (
+            2,
+            "not_yet",
+            "llvm_unsupported",
+            faber_cli::exit_status::DATA_ERROR,
+        ),
+        (
+            2,
+            "target",
+            "llvm_narrow_ptr_unsupported",
+            faber_cli::exit_status::SOFTWARE,
+        ),
+    ] {
+        let json = format!(
+            r#"{{"kind":"target_refusal","category":"{category}","target":"llvm","issue":"{issue_name}","shape":"llvm","message":"refused: {issue_name}"}}"#
+        );
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n  capabilities)\n    cat \"$MOCK_CAPS\"\n    ;;\n  emit)\n    cat > \"$MOCK_RECEIVED\"\n    printf '%s\\n' '{json}' >&2\n    exit {exit_code}\n    ;;\nesac\n"
+        );
+        install_arg_recording_mock_plugin(dir.path(), "llvm", &llvm_caps_descriptor(), &script);
+        let err = with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+            emit_with_artifact(
+                llvm_emit_request("llvm", "input.fab", Some(&output), None, true, false, None),
+                |tier| tier == Tier::Lir,
+                &canned_canonical_lir_prepare,
+                false,
+            )
+            .err()
+            .expect("plugin refusal must fail closed")
+        });
+        assert_eq!(err.status, expected_status, "{issue_name}: {err:?}");
+        assert!(!output.exists(), "refused emit must not write output file");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn llvm_build_rejects_corrupt_or_wrong_arch_object_before_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let received = dir.path().join("received.lir");
+    let (host_triple, _) = host_valid_object_bytes();
+    let wrong_obj = if host_triple == "aarch64-apple-darwin" {
+        let mut b = vec![0u8; 64];
+        b[0..4].copy_from_slice(b"\x7fELF");
+        b[4] = 2;
+        b[5] = 1;
+        b[16..18].copy_from_slice(&1_u16.to_le_bytes());
+        b[18..20].copy_from_slice(&62_u16.to_le_bytes());
+        b
+    } else {
+        let mut b = vec![0u8; 32];
+        b[0..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
+        b[4..8].copy_from_slice(&0x0100_000c_u32.to_le_bytes());
+        b[12..16].copy_from_slice(&1_u32.to_le_bytes());
+        b
+    };
+    let wrong_path = dir.path().join("wrong.o");
+    std::fs::write(&wrong_path, &wrong_obj).unwrap();
+    for (label, body) in [
+        ("corrupt", "printf 'not-an-object'".to_owned()),
+        ("wrong-arch", format!("cat '{}'", wrong_path.display())),
+    ] {
+        install_arg_recording_mock_plugin(
+            dir.path(),
+            "llvm",
+            &llvm_caps_descriptor(),
+            &mock_arg_recorder_script(&body),
+        );
+        let err = with_mock_env_and_llvm_home(dir.path(), &received, None, || {
+            emit_with_artifact(
+                llvm_emit_request(
+                    "llvm",
+                    "input.fab",
+                    None,
+                    Some(&out_dir),
+                    false,
+                    false,
+                    None,
+                ),
+                |tier| tier == Tier::Lir,
+                &canned_canonical_lir_prepare,
+                false,
+            )
+            .err()
+            .expect(&format!("{label} object must fail before linking"))
+        });
+        assert!(
+            err.message.contains("isa_object_arch_mismatch") || err.message.contains("expected "),
+            "{label}: {err:?}"
+        );
+        assert!(
+            !out_dir.join("input.o").exists(),
+            "{label}: object must not be written before validation passes"
+        );
+    }
+}
