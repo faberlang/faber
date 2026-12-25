@@ -2,10 +2,14 @@
 locale = "en"
 
 +++ latex explain
-Signed wide remainder takes a native-width path only when both loaded
-operands are exact sign extensions of their low 64 bits. The zero check
-precedes this guard. The native remainder is adjusted to the divisor's sign;
-otherwise the existing wide division loop handles the original operands.
+Signed wide division and remainder take a native-width path only when both
+loaded operands are exact sign extensions of their low 64 bits (and, for
+\texttt{sdiv.floor}, the pair is not \texttt{(INT64\_MIN, -1)}, since
+\texttt{i128} \texttt{sdiv.floor(-2\^{}63, -1)} is $+2^{63}$ rather than
+wrapping to \texttt{INT64\_MIN}). The zero check precedes this guard. The
+native quotient or remainder is adjusted for flooring when the remainder is
+nonzero and the operand signs differ; otherwise the existing wide division
+loop handles the original operands.
 Document and typed LIR inputs pass the common header, validation, and ISA
 projection boundary before sharing the AArch64 object lowering. An internal
 \texttt{norma:isa} entry path (\texttt{aarch64\_isa}) also consumes verified
@@ -1718,7 +1722,7 @@ fn emit_i128_neg(mut ArmEmitter fe, signed r_lo, signed r_hi) → void {
     fe.sbc_reg(r_hi, XZR, r_hi)
 }
 
-fn emit_guarded_i128_srem(mut ArmEmitter fe, string fallback, string store) → void {
+fn emit_guarded_i128_sdiv_rem(mut ArmEmitter fe, bool is_rem, string fallback, string store) → void {
     # x9:x10 and x11:x12 hold the original dividend and divisor.
     fe.asr_imm64(16, SCRATCH0, 63)
     fe.cmp_reg(1, SCRATCH1, 16)
@@ -1726,15 +1730,40 @@ fn emit_guarded_i128_srem(mut ArmEmitter fe, string fallback, string store) → 
     fe.asr_imm64(16, SCRATCH2, 63)
     fe.cmp_reg(1, SCRATCH3, 16)
     fe.b_cond_label(COND_NE, fallback)
+
+    # In i128, sdiv.floor(-2^63, -1) is +2^63 rather than wrapping to i64::MIN,
+    # so fall back to the 128-bit loop for that exact operand pair.
+    if ¬ is_rem {
+        let string l_native_ok ← store + "_native_ok"
+        fe.add_imm(16, SCRATCH2, 1)
+        fe.cbnz(1, 16, l_native_ok)
+        fe.mov_imm64(16, lir.SIGN_BIT_I64)
+        fe.cmp_reg(1, SCRATCH0, 16)
+        fe.b_cond_label(COND_EQ, fallback)
+        fe.bind(l_native_ok)
+    }
+
+    let string l_done ← store + "_native_done"
     fe.sdiv(1, 16, SCRATCH0, SCRATCH2)
     fe.msub(1, 17, 16, SCRATCH2, SCRATCH0)
-    fe.cbz(1, 17, store + "_native_done")
-    fe.eor_reg(1, 16, SCRATCH0, SCRATCH2)
-    fe.cmp_reg(1, 16, XZR)
-    fe.b_cond_label(COND_GE, store + "_native_done")
-    fe.add_reg(1, 17, 17, SCRATCH2)
-    fe.bind(store + "_native_done")
-    fe.mov_x64(SCRATCH0, 17)
+    fe.cbz(1, 17, l_done)
+
+    if is_rem {
+        fe.eor_reg(1, 16, SCRATCH0, SCRATCH2)
+        fe.cmp_reg(1, 16, XZR)
+        fe.b_cond_label(COND_GE, l_done)
+        fe.add_reg(1, 17, 17, SCRATCH2)
+    }
+    else {
+        # x17 holds the remainder (dead after cbz above); preserve x16 (quotient).
+        fe.eor_reg(1, 17, SCRATCH0, SCRATCH2)
+        fe.cmp_reg(1, 17, XZR)
+        fe.b_cond_label(COND_GE, l_done)
+        fe.sub_imm(16, 16, 1)
+    }
+
+    fe.bind(l_done)
+    fe.mov_x64(SCRATCH0, when is_rem then 17 else 16)
     fe.asr_imm64(SCRATCH1, SCRATCH0, 63)
     fe.b_label(store)
 }
@@ -1771,9 +1800,9 @@ fn lower_i128_div_rem(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
     fe.bind(l_nz)
 
-    if inst.subop ≡ "srem.floor" {
-        let string l_wide ← "Li128rem_wide_§"(seq)
-        emit_guarded_i128_srem(mut fe, l_wide, l_store)
+    if is_signed {
+        let string l_wide ← "Li128div_wide_§"(seq)
+        emit_guarded_i128_sdiv_rem(mut fe, is_rem, l_wide, l_store)
         fe.bind(l_wide)
     }
 
@@ -4172,8 +4201,25 @@ fn contains_bytes(list<signed> haystack, list<signed> needle) → bool {
     return false
 }
 
-describe "guarded wide signed remainder" {
-    test "emits guarded native division and retains the wide loop" {
+fn arm_count_substr(string haystack, string needle) → signed {
+    mut signed count ← 0
+    mut signed pos ← 0
+
+    for ∞ while pos + needle.length() ≼ haystack.length() {
+        let string win ← haystack.slice(pos, pos + needle.length()) ⊥ ""
+
+        if win ≡ needle {
+            count ↑
+            pos ← pos + needle.length()
+        }
+        else then pos ↑
+    }
+
+    return count
+}
+
+describe "guarded wide signed division and remainder" {
+    test "srem.floor emits guarded native division and retains the wide loop" {
         let string input ← «(lir (schema 1) (name "remainder") (entries (entry export "remainder" fn0)) (functions (fn fn0 "remainder" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int srem.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
         do {
             let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
@@ -4184,6 +4230,49 @@ describe "guarded wide signed remainder" {
             assert contains_bytes(obj, [0x30, 0x0d, 0xcb, 0x9a, 0x11, 0xa6, 0x0b, 0x9b])
             assert contains_bytes(obj, [0x2a, 0xfd, 0x7f, 0x93])
             assert contains_bytes(obj, [0x29, 0x01, 0x09, 0xab, 0x4a, 0x01, 0x0a, 0xba])
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert asm.contains("sdiv x16, x9, x11")
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 1
+        }
+        catch err { panic err }
+    }
+
+    test "sdiv.floor emits guarded native division with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "quotient") (entries (entry export "quotient" fn0)) (functions (fn fn0 "quotient" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int sdiv.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+        do {
+            let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
+            # Sign-extension guards: asr x16, x9, #63 and asr x16, x11, #63.
+            assert contains_bytes(obj, [0x30, 0xfd, 0x7f, 0x93])
+            assert contains_bytes(obj, [0x70, 0xfd, 0x7f, 0x93])
+            # Critical i64::MIN / -1 guard: add x16, x11, #1; cbnz; movz x16, #0x8000, lsl #48.
+            assert contains_bytes(obj, [0x70, 0x05, 0x00, 0x91])
+            assert contains_bytes(obj, [0x10, 0x00, 0xf0, 0xd2])
+            # Native division: sdiv x16, x9, x11; msub x17, x16, x11, x9.
+            assert contains_bytes(obj, [0x30, 0x0d, 0xcb, 0x9a, 0x11, 0xa6, 0x0b, 0x9b])
+            # Flooring fixup preserves quotient x16: eor x17, x9, x11 and sub x16, x16, #1.
+            assert contains_bytes(obj, [0x31, 0x01, 0x0b, 0xca])
+            assert contains_bytes(obj, [0x10, 0x06, 0x00, 0xd1])
+            # Result sign extension: asr x10, x9, #63.
+            assert contains_bytes(obj, [0x2a, 0xfd, 0x7f, 0x93])
+            # 128-bit fallback loop remains intact for >64-bit operands and i64::MIN / -1.
+            assert contains_bytes(obj, [0x29, 0x01, 0x09, 0xab, 0x4a, 0x01, 0x0a, 0xba])
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert asm.contains("sdiv x16, x9, x11")
+            # Div-by-zero and i128::MIN / -1 store-overflow traps remain intact.
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 2
+        }
+        catch err { panic err }
+    }
+
+    test "wide i128 sdiv.floor and srem.floor keep trap and fallback semantics" {
+        let string input ← «(lir (schema 1) (name "wide_div") (entries (entry export "sdiv128" fn0) (entry export "srem128" fn1)) (functions (fn fn0 "sdiv128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int sdiv.floor v0 v1)) (ret v2))) (fn fn1 "srem128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int srem.floor v0 v1)) (ret v2)))))»
+        do {
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert arm_count_substr(asm, "sdiv x16, x9, x11") ≡ 2
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 3
         }
         catch err { panic err }
     }

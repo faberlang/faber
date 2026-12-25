@@ -2,6 +2,16 @@
 locale = "en"
 
 +++ latex explain
+Signed wide division and remainder take a native-width \texttt{cqo} +
+\texttt{idiv} path only when both loaded operands are exact sign extensions of
+their low 64 bits and the pair is not \texttt{(INT64\_MIN, -1)} (since
+\texttt{idiv} faults with \texttt{\#DE} on that overflow pair, whereas
+\texttt{i128} \texttt{sdiv.floor} yields $+2^{63}$ and \texttt{srem.floor}
+yields $0$). The zero check precedes this guard. The native quotient or
+remainder is adjusted for flooring when the remainder is nonzero and the
+operand signs differ; otherwise the existing wide division loop handles the
+original operands.
+
 Document and typed LIR inputs pass the common header, validation, and ISA
 projection boundary before sharing the x86-64 object lowering.
 
@@ -1940,6 +1950,58 @@ fn emit_u64_to_f64_xmm(mut X86Emitter fe, signed src_gpr, signed dst_xmm, signed
     fe.bind(l_done)
 }
 
+fn emit_guarded_i128_sdiv_rem(mut X86Emitter fe, bool is_rem, string fallback, string store) → void {
+    # RAX:RDX and RSI:RDI hold the original dividend and divisor; R10 is free scratch.
+    let signed q_lo ← RAX
+    let signed q_hi ← RDX
+    let signed d_lo ← RSI
+    let signed d_hi ← RDI
+    let signed t0 ← R10
+
+    fe.mov_reg(true, t0, q_lo)
+    fe.sar_imm(true, t0, 63)
+    fe.cmp_reg(true, q_hi, t0)
+    fe.jcc_label(COND_NE, fallback)
+    fe.mov_reg(true, t0, d_lo)
+    fe.sar_imm(true, t0, 63)
+    fe.cmp_reg(true, d_hi, t0)
+    fe.jcc_label(COND_NE, fallback)
+
+    # Native idiv raises #DE on i64::MIN / -1 for both quotient and remainder;
+    # fall back to the 128-bit loop so sdiv yields +2^63 and srem yields 0.
+    let string l_native_ok ← store + "_native_ok"
+    fe.mov_reg(true, t0, d_lo)
+    fe.add_imm(true, t0, 1)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_NE, l_native_ok)
+    fe.mov_imm64(t0, lir.SIGN_BIT_I64)
+    fe.cmp_reg(true, q_lo, t0)
+    fe.jcc_label(COND_E, fallback)
+    fe.bind(l_native_ok)
+
+    # Preserve (a ^ b) sign bit before cqo/idiv overwrite RDX and RAX.
+    fe.mov_reg(true, t0, q_lo)
+    fe.xor_reg(true, t0, d_lo)
+    fe.cqo()
+    fe.idiv_reg(true, d_lo)
+
+    let string l_done ← store + "_native_done"
+    fe.test_reg(true, RDX, RDX)
+    fe.jcc_label(COND_E, l_done)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_GE, l_done)
+
+    if is_rem then fe.add_reg(true, RDX, d_lo)
+    else then fe.sub_imm(true, RAX, 1)
+
+    fe.bind(l_done)
+
+    if is_rem then fe.mov_reg(true, q_lo, RDX)
+
+    fe.cqo()
+    fe.jmp_label(store)
+}
+
 fn lower_i128_div_rem(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
     let string rv ← inst.res_names[0]
     let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
@@ -1973,6 +2035,12 @@ fn lower_i128_div_rem(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     fe.jcc_label(COND_NE, l_nz)
     emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
     fe.bind(l_nz)
+
+    if is_signed {
+        let string l_wide ← ".Li128div_wide_§"(seq)
+        emit_guarded_i128_sdiv_rem(mut fe, is_rem, l_wide, l_store)
+        fe.bind(l_wide)
+    }
 
     if is_signed {
         fe.mov_reg(true, t0, d_lo)
@@ -5977,5 +6045,117 @@ describe "isa-x86_64 verified ABI calls frames and storage" {
 
         if ¬ narrow_rejected then panic "expected narrow 4-byte spill slot to fail closed"
         if ¬ err_msg.contains("narrower than the x86-64 8-byte spill access") then panic "unexpected error: §"(err_msg)
+    }
+}
+
+import from "./isa_lir" let lir
+
+fn x86_contains_bytes(list<signed> haystack, list<signed> needle) → bool {
+    if haystack.length() ≺ needle.length() then return false
+
+    for inclusive haystack.length() - needle.length() let start {
+        mut bool equal ← true
+
+        for exclusive needle.length() let i {
+            if haystack[start + i] ≢ needle[i] then equal ← false
+        }
+
+        if equal then return true
+    }
+
+    return false
+}
+
+fn x86_count_substr(string haystack, string needle) → signed {
+    mut signed count ← 0
+    mut signed pos ← 0
+
+    for ∞ while pos + needle.length() ≼ haystack.length() {
+        let string win ← haystack.slice(pos, pos + needle.length()) ⊥ ""
+
+        if win ≡ needle {
+            count ↑
+            pos ← pos + needle.length()
+        }
+        else then pos ↑
+    }
+
+    return count
+}
+
+describe "guarded wide signed division and remainder" {
+    test "sdiv.floor emits guarded cqo+idiv fast path with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "quotient") (entries (entry export "quotient" fn0)) (functions (fn fn0 "quotient" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int sdiv.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert disasm.contains("cqo")
+            assert disasm.contains("idiv rsi")
+            # Sign-extension guards for both dividend (rdx) and divisor (rdi).
+            assert x86_count_substr(disasm, "sar r10, 63") ≡ 2
+            assert disasm.contains("cmp rdx, r10")
+            assert disasm.contains("cmp rdi, r10")
+            # Critical i64::MIN / -1 guard redirects to the 128-bit fallback loop.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0xba, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80])
+            assert disasm.contains("cmp rax, r10")
+            # xor r10, rsi (a ^ b) precedes cqo; idiv rsi; flooring fixup decrements rax.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0x31, 0xf2, 0x48, 0x99, 0x48, 0xf7, 0xfe])
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x83, 0xe8, 0x01])
+            # Div-by-zero and i128::MIN / -1 store-overflow traps remain intact.
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 2
+            # 128-bit fallback loop remains intact for >64-bit operands and i64::MIN / -1.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xc0, 0x48, 0x11, 0xd2, 0x4d, 0x11, 0xc0, 0x4d, 0x11, 0xc9])
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "srem.floor emits guarded cqo+idiv fast path with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "remainder") (entries (entry export "remainder" fn0)) (functions (fn fn0 "remainder" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int srem.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert disasm.contains("cqo")
+            assert disasm.contains("idiv rsi")
+            assert x86_count_substr(disasm, "sar r10, 63") ≡ 2
+            assert disasm.contains("cmp rdx, r10")
+            assert disasm.contains("cmp rdi, r10")
+            # Critical i64::MIN / -1 guard prevents #DE on idiv for remainder too.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0xba, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80])
+            assert disasm.contains("cmp rax, r10")
+            assert x86_contains_bytes(elf_bytes, [0x49, 0x31, 0xf2, 0x48, 0x99, 0x48, 0xf7, 0xfe])
+            # Flooring fixup adds divisor (rsi) to remainder (rdx), then moves rdx to rax.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xf2, 0x48, 0x89, 0xd0, 0x48, 0x99])
+            # Div-by-zero trap only (i128::MIN % -1 yields 0, does not trap).
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 1
+            # 128-bit fallback loop remains intact.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xc0, 0x48, 0x11, 0xd2, 0x4d, 0x11, 0xc0, 0x4d, 0x11, 0xc9])
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "wide i128 sdiv.floor and srem.floor keep trap and fallback semantics" {
+        let string input ← «(lir (schema 1) (name "wide_div") (entries (entry export "sdiv128" fn0) (entry export "srem128" fn1)) (functions (fn fn0 "sdiv128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int sdiv.floor v0 v1)) (ret v2))) (fn fn1 "srem128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int srem.floor v0 v1)) (ret v2)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert x86_count_substr(disasm, "idiv rsi") ≡ 2
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 3
+        }
+        catch err {
+            panic err
+        }
     }
 }
