@@ -1898,21 +1898,94 @@ fn patch_fixup_range(mut encode.CodeBuf buf, signed start_idx) → void ⇥ stri
     }
 }
 
+const string ENTRY_TRAP_MSG = "main exit code outside 0..255"
+
+class EntryStackLayout {
+    let signed off_true
+    let signed off_false
+    let signed off_none
+    let signed off_tuple
+    let signed off_trap
+    let signed len_true
+    let signed len_false
+    let signed len_none
+    let signed len_tuple
+    let signed len_trap
+    let signed frame_size
+}
+
+fn plan_entry_stack_layout(list<string> tokens, bool need_trap) → EntryStackLayout {
+    let list<b8> b0 ↤ tokens[0]
+    let list<b8> b1 ↤ tokens[1]
+    let list<b8> b2 ↤ tokens[2]
+    let list<b8> b3 ↤ tokens[3]
+    let list<b8> b_trap ↤ ENTRY_TRAP_MSG
+    mut signed cursor ← 32
+    let signed off0 ← cursor
+    cursor ← cursor + align_up(b0.length(), 4)
+    let signed off1 ← cursor
+    cursor ← cursor + align_up(b1.length(), 4)
+    let signed off2 ← cursor
+    cursor ← cursor + align_up(b2.length(), 4)
+    let signed off3 ← cursor
+    cursor ← cursor + align_up(b3.length(), 4)
+    let signed off_trap ← cursor
+
+    if need_trap {
+        cursor ← cursor + align_up(b_trap.length(), 4)
+    }
+
+    return EntryStackLayout { off_true ← off0, off_false ← off1, off_none ← off2, off_tuple ← off3, off_trap ← off_trap, len_true ← b0.length(), len_false ← b1.length(), len_none ← b2.length(), len_tuple ← b3.length(), len_trap ← b_trap.length(), frame_size ← align_up(cursor, 16) }
+}
+
+fn load_entry_token_ptr(mut encode.CodeBuf buf, signed dst_reg, signed rsp_off, signed byte_len) → void {
+    if byte_len ≼ 0 {
+        buf.xor_reg32(dst_reg, dst_reg)
+        return
+    }
+
+    buf.lea_mem(dst_reg, encode.RSP, rsp_off)
+}
+
+fn emit_install_display_tokens(mut encode.CodeBuf buf, list<string> tokens, EntryStackLayout lay, signed base_byte_off) → void {
+    emit_stack_utf8_bytes(mut buf, lay.off_true, tokens[0])
+    emit_stack_utf8_bytes(mut buf, lay.off_false, tokens[1])
+    emit_stack_utf8_bytes(mut buf, lay.off_none, tokens[2])
+    emit_stack_utf8_bytes(mut buf, lay.off_tuple, tokens[3])
+    buf.mov_reg(true, SYSV_RDI, encode.RBX)
+    load_entry_token_ptr(mut buf, SYSV_RSI, lay.off_true, lay.len_true)
+    buf.mov_imm64(SYSV_RDX, lay.len_true)
+    load_entry_token_ptr(mut buf, SYSV_RCX, lay.off_false, lay.len_false)
+    buf.mov_imm64(SYSV_R8, lay.len_false)
+    load_entry_token_ptr(mut buf, SYSV_R9, lay.off_none, lay.len_none)
+    buf.mov_imm64(encode.SCRATCH1, lay.len_none)
+    buf.store_mem(8, encode.RSP, 0, encode.SCRATCH1)
+    load_entry_token_ptr(mut buf, encode.SCRATCH1, lay.off_tuple, lay.len_tuple)
+    buf.store_mem(8, encode.RSP, 8, encode.SCRATCH1)
+    buf.mov_imm64(encode.SCRATCH1, lay.len_tuple)
+    buf.store_mem(8, encode.RSP, 16, encode.SCRATCH1)
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.call_symbol(base_byte_off, "__faber_clif_v1_set_display_tokens")
+}
+
+fn emit_entry_trap_block(mut encode.CodeBuf buf, string trap_lbl, EntryStackLayout lay, signed base_byte_off) → void {
+    buf.bind(trap_lbl)
+    emit_stack_utf8_bytes(mut buf, lay.off_trap, ENTRY_TRAP_MSG)
+    buf.mov_reg(true, SYSV_RDI, encode.RBX)
+    buf.lea_mem(SYSV_RSI, encode.RSP, lay.off_trap)
+    buf.mov_imm64(SYSV_RDX, lay.len_trap)
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.call_symbol(base_byte_off, "__faber_clif_v1_trap")
+    buf.ud2()
+}
+
 @ public
 fn emit_entry_adapter_with_tokens(mut encode.CodeBuf buf, ir.Func func, string target_symbol, list<string> tokens, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
     validate_x86_64_sysv(p)
     require tokens.length() ≡ 4 throw "entry adapter requires exactly 4 display tokens, got §"(tokens.length())
     require ¬ target_symbol.is_empty() throw "entry target symbol cannot be empty"
     let EntrySig sig ← validate_entry_signature(func)
-    let list<b8> b0 ↤ tokens[0]
-    let list<b8> b1 ↤ tokens[1]
-    let list<b8> b2 ↤ tokens[2]
-    let list<b8> b3 ↤ tokens[3]
-    let signed off0 ← 32
-    let signed off1 ← off0 + b0.length()
-    let signed off2 ← off1 + b1.length()
-    let signed off3 ← off2 + b2.length()
-    let signed frame_size ← align_up(off3 + b3.length(), 16)
+    let EntryStackLayout lay ← plan_entry_stack_layout(tokens, sig.ret_kind ≢ 0)
     let signed start_off ← buf.offset()
     let signed fixup_start ← buf.fixups.length()
     let string trap_lbl ← ".L_entry_trap_§_§"(func.id, start_off)
@@ -1922,28 +1995,9 @@ fn emit_entry_adapter_with_tokens(mut encode.CodeBuf buf, ir.Func func, string t
     buf.mov_reg(true, encode.RBP, encode.RSP)
     buf.push(encode.RBX)
     buf.push(encode.R12)
-    sub_rsp_checked(mut buf, frame_size)
-
-    if sig.takes_arena {
-        buf.mov_reg(true, encode.RBX, SYSV_RDI)
-    }
-
-    emit_stack_utf8_bytes(mut buf, off0, tokens[0])
-    emit_stack_utf8_bytes(mut buf, off1, tokens[1])
-    emit_stack_utf8_bytes(mut buf, off2, tokens[2])
-    emit_stack_utf8_bytes(mut buf, off3, tokens[3])
-    buf.lea_mem(SYSV_RDI, encode.RSP, off0)
-    buf.mov_imm64(SYSV_RSI, b0.length())
-    buf.lea_mem(SYSV_RDX, encode.RSP, off1)
-    buf.mov_imm64(SYSV_RCX, b1.length())
-    buf.lea_mem(SYSV_R8, encode.RSP, off2)
-    buf.mov_imm64(SYSV_R9, b2.length())
-    buf.lea_mem(encode.RAX, encode.RSP, off3)
-    buf.store_mem(8, encode.RSP, 0, encode.RAX)
-    buf.mov_imm64(encode.RAX, b3.length())
-    buf.store_mem(8, encode.RSP, 8, encode.RAX)
-    buf.xor_reg32(encode.RAX, encode.RAX)
-    buf.call_symbol(base_byte_off, "__faber_clif_v1_set_display_tokens")
+    sub_rsp_checked(mut buf, lay.frame_size)
+    buf.mov_reg(true, encode.RBX, SYSV_RDI)
+    emit_install_display_tokens(mut buf, tokens, lay, base_byte_off)
 
     if sig.takes_arena {
         buf.mov_reg(true, SYSV_RDI, encode.RBX)
@@ -1963,15 +2017,13 @@ fn emit_entry_adapter_with_tokens(mut encode.CodeBuf buf, ir.Func func, string t
 
         buf.cmp_imm(true, encode.RAX, 255)
         buf.jcc_label(encode.COND_A, trap_lbl)
+        buf.mov_reg(false, encode.RAX, encode.RAX)
         buf.jmp_label(done_lbl)
+        emit_entry_trap_block(mut buf, trap_lbl, lay, base_byte_off)
     }
 
-    buf.bind(trap_lbl)
-    buf.xor_reg32(encode.RAX, encode.RAX)
-    buf.call_symbol(base_byte_off, "__faber_clif_v1_trap")
-    buf.ud2()
     buf.bind(done_lbl)
-    add_rsp_checked(mut buf, frame_size)
+    add_rsp_checked(mut buf, lay.frame_size)
     buf.pop(encode.R12)
     buf.pop(encode.RBX)
     buf.pop(encode.RBP)
@@ -2448,11 +2500,21 @@ describe "x86_64 select_abi addressing, memops, data layout, and entry adapters"
 
         let string text ← disasm_text(buf)
         assert text.contains("mov rbx, rdi")
-        assert text.contains("call __faber_clif_v1_set_display_tokens")
         assert text.contains("mov rdi, rbx")
+        assert text.contains("lea rsi, [rsp + 32]")
+        assert text.contains("mov edx, 5")
+        assert text.contains("lea rcx, [rsp + 40]")
+        assert text.contains("mov r8d, 6")
+        assert text.contains("lea r9, [rsp + 48]")
+        assert text.contains("mov [rsp], r10")
+        assert text.contains("mov [rsp + 8], r10")
+        assert text.contains("mov [rsp + 16], r10")
+        assert text.contains("call __faber_clif_v1_set_display_tokens")
         assert text.contains("call __faber_entry_body")
         assert text.contains("movsxd rax, eax")
         assert text.contains("cmp rax, 255")
+        assert text.contains("lea rsi, [rsp + 60]")
+        assert text.contains("mov edx, 29")
         assert text.contains("call __faber_clif_v1_trap")
         assert text.contains("ud2")
         assert buf.relocs.length() ≡ 3
