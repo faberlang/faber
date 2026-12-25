@@ -2066,3 +2066,459 @@ fn float_to_trapping_ranged_int_without_recovery_routes_to_error_channel() {
     );
     assert!(host.boxed_texts.is_empty());
 }
+
+#[test]
+fn float_to_trapping_int_avoids_math_f64_and_matches_exact_rounding_boundaries() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let f64_ty = MirType::semantic(types.primitive(Primitive::Float));
+    let f32_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)));
+    let i8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8)));
+    let u8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8)));
+    let i32_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32)));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let u64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let u128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+    let s2_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(2),
+    )));
+    let s55_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(55),
+    )));
+    let u53_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(53),
+    )));
+    let val_ty = MirType::semantic(types.primitive(Primitive::Value));
+
+    let trunc = interner.intern("trunc");
+    let floor = interner.intern("floor");
+    let ceil = interner.intern("ceil");
+    let half_even = interner.intern("half_even");
+
+    let build_recovery = |src_ty: MirType, dst_ty: MirType, mode_sym: radix_lexer::Symbol| {
+        let prog = MirProgram {
+            functions: vec![mk_simple_fn(
+                vec![
+                    MirParam {
+                        local: MirLocalId(0),
+                        name: None,
+                        ty: src_ty,
+                        mode: MirParamMode::Owned,
+                        span: span(),
+                    },
+                    MirParam {
+                        local: MirLocalId(2),
+                        name: None,
+                        ty: dst_ty,
+                        mode: MirParamMode::Owned,
+                        span: span(),
+                    },
+                ],
+                vec![
+                    MirLocal {
+                        id: MirLocalId(0),
+                        name: None,
+                        ty: src_ty,
+                        mutable: false,
+                        span: span(),
+                    },
+                    MirLocal {
+                        id: MirLocalId(1),
+                        name: None,
+                        ty: dst_ty,
+                        mutable: true,
+                        span: span(),
+                    },
+                    MirLocal {
+                        id: MirLocalId(2),
+                        name: None,
+                        ty: dst_ty,
+                        mutable: false,
+                        span: span(),
+                    },
+                ],
+                vec![],
+                vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![mk_convert_stmt(
+                        MirPlace::local(MirLocalId(1)),
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        src_ty,
+                        dst_ty,
+                        vec![mode_sym],
+                        Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+                        None,
+                    )],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(1),
+                        )))),
+                        span: span(),
+                    },
+                    span: span(),
+                }],
+                dst_ty,
+                None,
+            )],
+        };
+        let lir = lower_and_decode(&types, &interner, prog, vec![], vec![], vec![]);
+        assert!(
+            !lir.imports.iter().any(|imp| imp.name == SYMBOL_MATH_F64),
+            "float-to-int lowering must not import {SYMBOL_MATH_F64}: {:?}",
+            lir.imports
+        );
+        lir
+    };
+
+    let run_f64 = |checked: &radix_lir::validate::ValidatedLir<'_>, x: f64, fb: Scalar| -> Scalar {
+        let mut host = ConvHost::default();
+        match run(
+            checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F64(x), fb],
+            &mut host,
+        )
+        .unwrap()
+        {
+            Outcome::Returned(vals) => vals[0],
+            other => panic!("unexpected outcome for {x}: {other:?}"),
+        }
+    };
+
+    // Error-channel (no recovery) path must also omit math_f64.
+    let err_prog = with_try_call_caller(
+        mk_simple_fn(
+            vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: f64_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            }],
+            vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: f64_ty,
+                    mutable: false,
+                    span: span(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: i32_ty,
+                    mutable: true,
+                    span: span(),
+                },
+            ],
+            vec![],
+            vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![mk_convert_stmt(
+                    MirPlace::local(MirLocalId(1)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    f64_ty,
+                    i32_ty,
+                    vec![half_even],
+                    None,
+                    None,
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: span(),
+                },
+                span: span(),
+            }],
+            i32_ty,
+            Some(val_ty),
+        ),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        i32_ty,
+        val_ty,
+        i64_ty,
+        MirConstant::Int(0),
+        MirConstant::Int(100),
+    );
+    let err_lir = lower_and_decode(&types, &interner, err_prog, vec![], vec![], vec![]);
+    assert!(
+        !err_lir
+            .imports
+            .iter()
+            .any(|imp| imp.name == SYMBOL_MATH_F64),
+        "error-channel float-to-int lowering must not import {SYMBOL_MATH_F64}"
+    );
+    let err_checked = validate(&err_lir).unwrap();
+    let mut host = ConvHost::default();
+    assert_eq!(
+        run(
+            &err_checked,
+            FuncId(1),
+            &[Scalar::Ptr(0), Scalar::F64(2147483647.5)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(100)])
+    );
+
+    // i32 exact boundaries for all 4 rounding modes.
+    let fb32 = Scalar::I32(99);
+    for (mode_sym, cases) in [
+        (
+            half_even,
+            vec![
+                (-2147483648.5_f64, Scalar::I32(i32::MIN)),
+                ((-2147483648.5_f64).next_down(), fb32),
+                ((2147483647.5_f64).next_down(), Scalar::I32(i32::MAX)),
+                (2147483647.5_f64, fb32),
+                (-0.0, Scalar::I32(0)),
+                (f64::NAN, fb32),
+                (f64::INFINITY, fb32),
+                (f64::NEG_INFINITY, fb32),
+            ],
+        ),
+        (
+            floor,
+            vec![
+                (-2147483648.0_f64, Scalar::I32(i32::MIN)),
+                ((-2147483648.0_f64).next_down(), fb32),
+                ((2147483648.0_f64).next_down(), Scalar::I32(i32::MAX)),
+                (2147483648.0_f64, fb32),
+            ],
+        ),
+        (
+            ceil,
+            vec![
+                ((-2147483649.0_f64).next_up(), Scalar::I32(i32::MIN)),
+                (-2147483649.0_f64, fb32),
+                (2147483647.0_f64, Scalar::I32(i32::MAX)),
+                ((2147483647.0_f64).next_up(), fb32),
+            ],
+        ),
+        (
+            trunc,
+            vec![
+                ((-2147483649.0_f64).next_up(), Scalar::I32(i32::MIN)),
+                (-2147483649.0_f64, fb32),
+                ((2147483648.0_f64).next_down(), Scalar::I32(i32::MAX)),
+                (2147483648.0_f64, fb32),
+            ],
+        ),
+    ] {
+        let lir = build_recovery(f64_ty, i32_ty, mode_sym);
+        let checked = validate(&lir).unwrap();
+        for (x, expected) in cases {
+            assert_eq!(run_f64(&checked, x, fb32), expected, "i32 input={x}");
+        }
+    }
+
+    // f32 -> i32 via half_even also avoids math_f64.
+    let f32_lir = build_recovery(f32_ty, i32_ty, half_even);
+    let f32_checked = validate(&f32_lir).unwrap();
+    let mut host = ConvHost::default();
+    assert_eq!(
+        run(
+            &f32_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F32(2.5), fb32],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I32(2)])
+    );
+    assert_eq!(
+        run(
+            &f32_checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::F32(3.5), fb32],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I32(4)])
+    );
+
+    let check_f64_cases =
+        |dst_ty: MirType, mode_sym: radix_lexer::Symbol, fb: Scalar, cases: &[(f64, Scalar)]| {
+            let lir = build_recovery(f64_ty, dst_ty, mode_sym);
+            let checked = validate(&lir).unwrap();
+            for &(x, expected) in cases {
+                assert_eq!(run_f64(&checked, x, fb), expected, "input={x}");
+            }
+        };
+
+    // i8 boundaries.
+    let fb8 = Scalar::I8(77);
+    check_f64_cases(
+        i8_ty,
+        half_even,
+        fb8,
+        &[
+            (-128.5, Scalar::I8(i8::MIN)),
+            ((-128.5_f64).next_down(), fb8),
+            ((127.5_f64).next_down(), Scalar::I8(i8::MAX)),
+            (127.5, fb8),
+        ],
+    );
+
+    // u8 boundaries (note: -0.5 rounds to -0.0 which is in range as 0).
+    let fbu8 = Scalar::I8(77);
+    check_f64_cases(
+        u8_ty,
+        half_even,
+        fbu8,
+        &[
+            (-0.5, Scalar::I8(0)),
+            ((-0.5_f64).next_down(), fbu8),
+            ((255.5_f64).next_down(), Scalar::I8(-1)),
+            (255.5, fbu8),
+            (-0.0, Scalar::I8(0)),
+        ],
+    );
+    check_f64_cases(
+        u8_ty,
+        trunc,
+        fbu8,
+        &[
+            (-0.999999, Scalar::I8(0)),
+            (-1.0, fbu8),
+            (255.999999, Scalar::I8(-1)),
+            (256.0, fbu8),
+        ],
+    );
+    check_f64_cases(
+        u8_ty,
+        floor,
+        fbu8,
+        &[(0.0, Scalar::I8(0)), ((-0.0_f64).next_down(), fbu8)],
+    );
+    check_f64_cases(
+        u8_ty,
+        ceil,
+        fbu8,
+        &[
+            (-0.999999, Scalar::I8(0)),
+            (-1.0, fbu8),
+            (255.0, Scalar::I8(-1)),
+            ((255.0_f64).next_up(), fbu8),
+        ],
+    );
+
+    // Odd-lo / even-hi HalfEven parity branches and signed[2] [-2, 1].
+    assert_eq!(
+        super::lower_bound_for_int(-1, radix_lir::RoundingMode::HalfEven),
+        (CmpOp::FGt, -1.5)
+    );
+    assert_eq!(
+        super::upper_bound_for_int(0, radix_lir::RoundingMode::HalfEven),
+        (CmpOp::FLe, 0.5)
+    );
+    check_f64_cases(
+        s2_ty,
+        half_even,
+        Scalar::I8(0),
+        &[
+            (-2.5, Scalar::I8(-2)),
+            ((-2.5_f64).next_down(), Scalar::I8(0)),
+            ((1.5_f64).next_down(), Scalar::I8(1)),
+            (1.5, Scalar::I8(0)),
+        ],
+    );
+
+    // i64 boundaries (-2^63 inclusive, 2^63 exclusive).
+    let fb64 = Scalar::I64(55);
+    let min_i64 = i64::MIN as f64;
+    let max_i64_excl = 9_223_372_036_854_775_808.0_f64;
+    check_f64_cases(
+        i64_ty,
+        half_even,
+        fb64,
+        &[
+            (min_i64, Scalar::I64(i64::MIN)),
+            (min_i64.next_down(), fb64),
+            (
+                max_i64_excl.next_down(),
+                Scalar::I64(max_i64_excl.next_down() as i64),
+            ),
+            (max_i64_excl, fb64),
+        ],
+    );
+
+    // u64 boundaries (exact lo=0 pre-image, 2^64 exclusive).
+    let max_u64_excl = 18_446_744_073_709_551_616.0_f64;
+    check_f64_cases(
+        u64_ty,
+        half_even,
+        fb64,
+        &[
+            (-0.5, Scalar::I64(0)),
+            ((-0.5_f64).next_down(), fb64),
+            (max_u64_excl, fb64),
+            (
+                max_u64_excl.next_down(),
+                Scalar::I64((max_u64_excl.next_down() as u64).cast_signed()),
+            ),
+        ],
+    );
+    check_f64_cases(
+        u64_ty,
+        trunc,
+        fb64,
+        &[(-0.999999, Scalar::I64(0)), (-1.0, fb64)],
+    );
+
+    // u128 boundaries (exact lo=0 pre-image, 2^128 exclusive).
+    let fb128 = Scalar::I128(55);
+    let max_u128_excl = 340_282_366_920_938_463_463_374_607_431_768_211_456.0_f64;
+    check_f64_cases(
+        u128_ty,
+        half_even,
+        fb128,
+        &[
+            (-0.5, Scalar::I128(0)),
+            ((-0.5_f64).next_down(), fb128),
+            (max_u128_excl, fb128),
+            (
+                max_u128_excl.next_down(),
+                Scalar::I128((max_u128_excl.next_down() as u128).cast_signed()),
+            ),
+        ],
+    );
+
+    // Non-exact widths > 52: signed[55] and unsigned[53].
+    let max_s55_excl = 18_014_398_509_481_984.0_f64; // 2^54 (ulp below is 2.0)
+    check_f64_cases(
+        s55_ty,
+        half_even,
+        fb64,
+        &[
+            (max_s55_excl, fb64),
+            (
+                max_s55_excl.next_down(),
+                Scalar::I64(max_s55_excl.next_down() as i64),
+            ),
+        ],
+    );
+    check_f64_cases(
+        u53_ty,
+        half_even,
+        fb64,
+        &[
+            (-0.5, Scalar::I64(0)),
+            ((-0.5_f64).next_down(), fb64),
+            (9_007_199_254_740_992.0, fb64),
+            (9_007_199_254_740_991.0, Scalar::I64(9_007_199_254_740_991)),
+        ],
+    );
+}

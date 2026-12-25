@@ -1,0 +1,632 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/ops\_call.fab} lowers LIR \texttt{Import}
+declarations, \texttt{Function} definition headers, \texttt{StackSlot}
+\texttt{alloca}s (\texttt{Local} and \texttt{OutParam}), and direct,
+imported, and indirect call instructions (\texttt{Call},
+\texttt{CallImport}, \texttt{CallIndirect}) to LLVM 18+ IR. It follows
+\texttt{docs/design/llvm-lir-contract.md} §3.12, §3.21--§3.23, §5.1,
+§5.3, and §6, plus \texttt{docs/design/llvm-incremental-thinlto.md}
+§1.4--§1.5.
+
+\subsection*{Key invariants}
+Every function and import symbol is routed through \texttt{symbols.fab}
+and every linkage/visibility prefix comes from
+\texttt{symbols.fn\_linkage} and \texttt{symbols.fn\_visibility} without
+duplicating visibility tokens. Authored \texttt{Function.section} values
+are validated through \texttt{target.validate\_section\_name} (or
+printable non-whitespace ASCII \texttt{0x21..0x7E} when target-neutral)
+and fail closed with \texttt{llvm\_unsupported\_section}; layout sections
+such as \texttt{.text.hot} or \texttt{.text.unlikely} are never
+invented. Return arity (\texttt{0..=1} for \texttt{PlatformC},
+\texttt{0..=2} for \texttt{FaberFast}), argument count, and result count
+are validated before mutating the cursor or declare registry. Two-value
+\texttt{FaberFast} returns unpack \texttt{\{ T0, T1 \}} via
+\texttt{extractvalue}.
+
++++ faber
+# Import declarations, function headers, stack slots, and calls for LLVM 18+.
+import from "norma:emitter/protocol"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "./ops_int"
+import from "./ops_mem"
+import from "./symbols"
+import from "./target"
+
+@ public
+class CallError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → CallError {
+    return CallError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn to_refusal(CallError err) → protocol.Refusal {
+    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
+}
+
+@ public
+fn llvm_cc(types.CallConv cc) → string {
+    match cc {
+        case FaberFast then return "fastcc"
+        case PlatformC then return "ccc"
+    }
+}
+
+@ public
+fn ret_ty_of(types.Sig sig) → string ⇥ CallError {
+    let signed count ← sig.rets.length()
+    let signed max_rets ← types.cc_max_returns(sig.cc)
+
+    if count ≻ max_rets then throw make_error("validation", "llvm_validation_failed", "call-ret-arity", "calling convention `§` allows at most § return(s), got §"(types.cc_name(sig.cc), max_rets, count), protocol.EXIT_DATA_ERROR)
+
+    if count ≡ 0 then return "void"
+
+    if count ≡ 1 then return ops_mem.llvm_ty(sig.rets[0])
+
+    return "{ §, § }"(ops_mem.llvm_ty(sig.rets[0]), ops_mem.llvm_ty(sig.rets[1]))
+}
+
+@ public
+fn format_param_types(list<types.Ty> params) → string {
+    mut list<string> parts ← empty
+
+    for from params let ty {
+        parts.append(ops_mem.llvm_ty(ty))
+    }
+
+    return parts.join(", ")
+}
+
+@ public
+fn format_named_params(list<types.Ty> params) → string {
+    mut list<string> parts ← empty
+
+    for range 0 ‥ params.length() let i {
+        parts.append("§ %arg§"(ops_mem.llvm_ty(params[i]), i))
+    }
+
+    return parts.join(", ")
+}
+
+@ public
+fn format_typed_args(list<types.Ty> params, list<string> arg_reprs) → string ⇥ CallError {
+    if params.length() ≢ arg_reprs.length() then throw make_error("validation", "llvm_validation_failed", "call-arg-arity", "expected § call argument(s), got §"(params.length(), arg_reprs.length()), protocol.EXIT_DATA_ERROR)
+
+    mut list<string> parts ← empty
+
+    for range 0 ‥ params.length() let i {
+        parts.append("§ §"(ops_mem.llvm_ty(params[i]), arg_reprs[i]))
+    }
+
+    return parts.join(", ")
+}
+
+fn fresh_call_tmp(mut ops_int.IntCursor cur) → string {
+    let signed n ← cur.tmp
+    cur.tmp ← n + 1
+    return "%__call_bb§_§"(cur.bb_id, n)
+}
+
+fn is_printable_section_ascii(string s) → bool {
+    if s.is_empty() then return false
+
+    let list<b8> bytes ↤ s
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≺ 33 or b ≻ 126 {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn validate_fn_section(target.LlvmTarget ∪ none profile, string section) → string ⇥ CallError {
+    if profile ≢ null {
+        do {
+            return target.validate_section_name(profile, section)
+        }
+        catch err {
+            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+        }
+    }
+
+    if ¬ is_printable_section_ascii(section) then throw make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
+
+    return section
+}
+
+fn has_token(string text, string token) → bool {
+    if token.is_empty() or text.is_empty() {
+        return false
+    }
+
+    for from text.split(" ") let part {
+        if part ≡ token then return true
+    }
+
+    return false
+}
+
+fn fn_linkage_prefix(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string {
+    let string linkage ← symbols.fn_linkage(profile, is_cross_cgu, is_exported)
+    let string vis ← symbols.fn_visibility(profile, is_cross_cgu, is_exported)
+    mut list<string> parts ← empty
+
+    if ¬ linkage.is_empty() {
+        parts.append(linkage)
+    }
+
+    if ¬ vis.is_empty() and ¬ has_token(linkage, vis) {
+        parts.append(vis)
+    }
+
+    if parts.is_empty() then return ""
+
+    return parts.join(" ") + " "
+}
+
+@ public
+fn import_declare_line(program.Import imp) → string ⇥ CallError {
+    let string ret_ty ← ret_ty_of(imp.sig)
+    let string cc ← llvm_cc(imp.sig.cc)
+    let string sym ← symbols.import_symbol(imp.name)
+    let string params ← format_param_types(imp.sig.params)
+    let string attrs ← when symbols.is_noreturn_trap_symbol(imp.name) then " noreturn cold" else ""
+    return "declare § § §(§)§"(cc, ret_ty, sym, params, attrs)
+}
+
+@ public
+fn note_import_declare(mut symbols.DeclareRegistry decls, program.Import imp) → void ⇥ CallError {
+    let string line ← import_declare_line(imp)
+    symbols.note_declare(mut decls, symbols.import_symbol(imp.name), line)
+}
+
+@ public
+fn emit_import_declares(list<program.Import> imports) → list<string> ⇥ CallError {
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+
+    for from imports let imp {
+        note_import_declare(mut decls, imp)
+    }
+
+    return symbols.emit_declares(decls)
+}
+
+@ public
+fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
+    let string ret_ty ← ret_ty_of(func.sig)
+    mut string section_clause ← ""
+
+    if func.section ≢ null {
+        let string validated ← validate_fn_section(profile, func.section)
+        section_clause ← « section "§"»(symbols.llvm_escape_string(validated))
+    }
+
+    let string prefix ← fn_linkage_prefix(profile, is_cross_cgu, is_exported)
+    let string cc ← llvm_cc(func.sig.cc)
+    let string sym ← symbols.fn_symbol(func.id)
+    let string params ← format_named_params(func.sig.params)
+    return "define §§ § §(§)§ {"(prefix, cc, ret_ty, sym, params, section_clause)
+}
+
+@ public
+fn emit_fn_header_single_cgu(program.Function func, target.LlvmTarget ∪ none profile) → string ⇥ CallError {
+    return emit_fn_header(func, profile, false, false)
+}
+
+@ public
+fn emit_stack_slots(list<program.StackSlot> slots) → list<string> {
+    mut list<string> lines ← empty
+
+    for from slots let s {
+        lines.append("  %slot_s§ = alloca [§ x i8], align §"(s.id, s.size, s.align))
+    }
+
+    return lines
+}
+
+fn emit_call_core(mut ops_int.IntCursor cur, types.Sig sig, string callee_repr, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    let string ret_ty ← ret_ty_of(sig)
+    let string typed_args ← format_typed_args(sig.params, arg_reprs)
+
+    if result_names.length() ≢ sig.rets.length() then throw make_error("validation", "llvm_validation_failed", "call-result-arity", "expected § call result(s), got §"(sig.rets.length(), result_names.length()), protocol.EXIT_DATA_ERROR)
+
+    let string cc ← llvm_cc(sig.cc)
+
+    if result_names.length() ≡ 0 {
+        cur.lines.append("  call § void §(§)"(cc, callee_repr, typed_args))
+        return
+    }
+
+    if result_names.length() ≡ 1 {
+        cur.lines.append("  § = call § § §(§)"(result_names[0], cc, ret_ty, callee_repr, typed_args))
+        return
+    }
+
+    let string pair ← fresh_call_tmp(mut cur)
+    cur.lines.append("  § = call § § §(§)"(pair, cc, ret_ty, callee_repr, typed_args))
+    cur.lines.append("  § = extractvalue § §, 0"(result_names[0], ret_ty, pair))
+    cur.lines.append("  § = extractvalue § §, 1"(result_names[1], ret_ty, pair))
+}
+
+@ public
+fn emit_call_direct_sig(mut ops_int.IntCursor cur, signed func_id, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    emit_call_core(mut cur, sig, symbols.fn_symbol(func_id), arg_reprs, result_names)
+}
+
+@ public
+fn emit_call_direct(mut ops_int.IntCursor cur, program.Function callee, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    emit_call_direct_sig(mut cur, callee.id, callee.sig, arg_reprs, result_names)
+}
+
+@ public
+fn emit_call_import(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, program.Import imp, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    let string decl_line ← import_declare_line(imp)
+    let string sym ← symbols.import_symbol(imp.name)
+    emit_call_core(mut cur, imp.sig, sym, arg_reprs, result_names)
+    symbols.note_declare(mut decls, sym, decl_line)
+}
+
+@ public
+fn emit_call_indirect(mut ops_int.IntCursor cur, string callee_ptr, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    emit_call_core(mut cur, sig, callee_ptr, arg_reprs, result_names)
+}
+
++++ faber test
+import from "./ops_call" let oc
+import from "./ops_int" let oi
+import from "./symbols" let sym
+import from "./target" let tgt
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+
+fn make_sig(types.CallConv cc, list<types.Ty> params, list<types.Ty> rets) → types.Sig {
+    return types.Sig { params ← params, rets ← rets, cc ← cc }
+}
+
+fn make_fn(signed id, string name, types.Sig sig, string ∪ none section, list<program.StackSlot> slots) → program.Function {
+    let list<ir.Block> blocks ← empty
+    return program.Function { id ← id, name ← name, sig ← sig, section ← section, slots ← slots, blocks ← blocks }
+}
+
+fn make_import(signed id, string name, types.Sig sig) → program.Import {
+    return program.Import { id ← id, name ← name, sig ← sig }
+}
+
+fn expect_header_err(program.Function func, tgt.LlvmTarget ∪ none profile) → string {
+    do {
+        let _ ? ← oc.emit_fn_header_single_cgu(func, profile)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn expect_header_exit(program.Function func, tgt.LlvmTarget ∪ none profile) → signed {
+    do {
+        let _ ? ← oc.emit_fn_header_single_cgu(func, profile)
+        return 0
+    }
+    catch err {
+        return err.exit_code
+    }
+}
+
+describe "import declarations" {
+    test "deduplicates, sorts by LLVM symbol, escapes names, and supports PlatformC and FaberFast" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let list<program.Import> imports ← [make_import(0, "zeta_fn", make_sig(types.CallConv.PlatformC, [ptr, i32], [])), make_import(1, "alpha_fn", make_sig(types.CallConv.PlatformC, [i64], [i64])), make_import(2, "zeta_fn", make_sig(types.CallConv.PlatformC, [ptr, i32], [])), make_import(3, «a"b», make_sig(types.CallConv.FaberFast, [i32], [i32, i64]))]
+        let list<string> lines ← oc.emit_import_declares(imports) ⊥ []
+        assert lines.length() ≡ 3
+        assert lines[0] ≡ «declare fastcc { i32, i64 } @"a\22b"(i32)»
+        assert lines[1] ≡ «declare ccc i64 @"alpha_fn"(i64)»
+        assert lines[2] ≡ «declare ccc void @"zeta_fn"(ptr, i32)»
+    }
+
+    test "fails closed on invalid import return arity" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i32 ← variant types.Ty.I32
+        let program.Import bad_c ← make_import(0, "bad_c", make_sig(types.CallConv.PlatformC, [], [i64, i32]))
+        let program.Import bad_fast ← make_import(1, "bad_fast", make_sig(types.CallConv.FaberFast, [], [i64, i32, i32]))
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        mut string c_issue ← ""
+        mut signed c_exit ← 0
+
+        do {
+            oc.note_import_declare(mut decls, bad_c)
+        }
+        catch err {
+            c_issue ← err.issue
+            c_exit ← err.exit_code
+        }
+
+        assert c_issue ≡ "llvm_validation_failed"
+        assert c_exit ≡ protocol.EXIT_DATA_ERROR
+        assert sym.emit_declares(decls).is_empty()
+
+        mut string f_issue ← ""
+
+        do {
+            oc.note_import_declare(mut decls, bad_fast)
+        }
+        catch err {
+            f_issue ← err.issue
+        }
+
+        assert f_issue ≡ "llvm_validation_failed"
+        assert sym.emit_declares(decls).is_empty()
+    }
+
+    test "annotates known noreturn runtime trap imports with noreturn cold" {
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i8 ← variant types.Ty.I8
+        let types.Ty f64 ← variant types.Ty.F64
+        let list<program.Import> trap_imports ← [make_import(0, "__faber_rt_v1_trap", make_sig(types.CallConv.PlatformC, [ptr, ptr, i32], [])), make_import(1, "__faber_rt_v1_trap_kind_site", make_sig(types.CallConv.PlatformC, [ptr, i32, i32], [])), make_import(2, "__faber_rt_v1_trap_conversion_status", make_sig(types.CallConv.PlatformC, [ptr, i32], [])), make_import(3, "__faber_rt_v1_trap_store", make_sig(types.CallConv.PlatformC, [ptr, i64, ptr, i64, i8], [])), make_import(4, "__faber_rt_v1_trap_store_wide", make_sig(types.CallConv.PlatformC, [ptr, i64, i64, ptr, i64, i8], [])), make_import(5, "__faber_rt_v1_trap_float_store", make_sig(types.CallConv.PlatformC, [ptr, f64, ptr, i64], [])), make_import(6, "__faber_clif_v1_trap", make_sig(types.CallConv.PlatformC, [ptr, ptr, i64], []))]
+
+        for from trap_imports let imp {
+            let string line ← oc.import_declare_line(imp) ⊥ ""
+            assert line.ends_with(" noreturn cold")
+        }
+
+        let program.Import concat_imp ← make_import(7, "__faber_rt_v1_text_concat", make_sig(types.CallConv.PlatformC, [ptr, ptr, ptr], [ptr]))
+        let program.Import printf_imp ← make_import(8, "printf", make_sig(types.CallConv.PlatformC, [ptr], [i32]))
+        let program.Import msg_imp ← make_import(9, "__faber_rt_v1_float_store_message", make_sig(types.CallConv.PlatformC, [ptr, f64, ptr, i64, i8], [ptr]))
+
+        for from [concat_imp, printf_imp, msg_imp] let imp {
+            let string line ← oc.import_declare_line(imp) ⊥ ""
+            assert ¬ line.contains("noreturn")
+            assert ¬ line.contains("cold")
+        }
+    }
+
+    test "deduplicates trap_helper_declare and note_import_declare for trap_kind_site" {
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty i32 ← variant types.Ty.I32
+        let program.Import trap_imp ← make_import(0, "__faber_rt_v1_trap_kind_site", make_sig(types.CallConv.PlatformC, [ptr, i32, i32], []))
+        mut sym.DeclareRegistry helper_first ← sym.DeclareRegistry {}
+        sym.note_trap_helper(mut helper_first)
+
+        do {
+            oc.note_import_declare(mut helper_first, trap_imp)
+        }
+        catch err {
+            panic "note_import_declare failed"
+        }
+
+        let list<string> lines1 ← sym.emit_declares(helper_first)
+        assert lines1.length() ≡ 1
+        assert lines1[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn cold"
+
+        mut sym.DeclareRegistry import_first ← sym.DeclareRegistry {}
+
+        do {
+            oc.note_import_declare(mut import_first, trap_imp)
+        }
+        catch err {
+            panic "note_import_declare failed"
+        }
+
+        sym.note_trap_helper(mut import_first)
+        let list<string> lines2 ← sym.emit_declares(import_first)
+        assert lines2.length() ≡ 1
+        assert lines2[0] ≡ «declare ccc void @"__faber_rt_v1_trap_kind_site"(ptr, i32, i32) noreturn cold»
+    }
+}
+
+describe "function headers and stack slots" {
+    test "emits FaberFast and PlatformC headers across 0, 1, and 2 returns and linkage modes" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let list<program.StackSlot> no_slots ← empty
+        let program.Function f0 ← make_fn(0, "void_c", make_sig(types.CallConv.PlatformC, [ptr], []), null, no_slots)
+        let program.Function f1 ← make_fn(1, "one_fast", make_sig(types.CallConv.FaberFast, [i64, i32], [i64]), null, no_slots)
+        let program.Function f2 ← make_fn(2, "pair_fast", make_sig(types.CallConv.FaberFast, [i64], [i64, i32]), null, no_slots)
+        let tgt.LlvmTarget mac ← tgt.aarch64_apple_darwin()
+        let tgt.LlvmTarget linux ← tgt.x86_64_unknown_linux_gnu()
+        let tgt.LlvmTarget coff ← tgt.x86_64_pc_windows_msvc()
+        assert (oc.emit_fn_header_single_cgu(f0, null) ⊥ "") ≡ "define internal ccc void @__faber_fn_0(ptr %arg0) {"
+        assert (oc.emit_fn_header_single_cgu(f1, linux) ⊥ "") ≡ "define internal fastcc i64 @__faber_fn_1(i64 %arg0, i32 %arg1) {"
+        assert (oc.emit_fn_header_single_cgu(f2, mac) ⊥ "") ≡ "define internal fastcc { i64, i32 } @__faber_fn_2(i64 %arg0) {"
+        assert (oc.emit_fn_header(f1, linux, true, false) ⊥ "") ≡ "define dso_local hidden fastcc i64 @__faber_fn_1(i64 %arg0, i32 %arg1) {"
+        assert (oc.emit_fn_header(f1, mac, true, false) ⊥ "") ≡ "define dso_local hidden fastcc i64 @__faber_fn_1(i64 %arg0, i32 %arg1) {"
+        assert (oc.emit_fn_header(f1, coff, true, false) ⊥ "") ≡ "define dso_local fastcc i64 @__faber_fn_1(i64 %arg0, i32 %arg1) {"
+        assert (oc.emit_fn_header(f0, linux, true, true) ⊥ "") ≡ "define ccc void @__faber_fn_0(ptr %arg0) {"
+        assert (oc.emit_fn_header(f0, null, true, false) ⊥ "") ≡ "define dso_local ccc void @__faber_fn_0(ptr %arg0) {"
+    }
+
+    test "validates authored Function.section for Mach-O, ELF, COFF, and target-neutral profiles" {
+        let list<program.StackSlot> no_slots ← empty
+        let types.Sig s ← make_sig(types.CallConv.FaberFast, [], [])
+        let tgt.LlvmTarget mac ← tgt.aarch64_apple_darwin()
+        let tgt.LlvmTarget elf ← tgt.x86_64_unknown_linux_gnu()
+        let tgt.LlvmTarget coff ← tgt.x86_64_pc_windows_msvc()
+        assert (oc.emit_fn_header_single_cgu(make_fn(3, "s", s, "__TEXT,__custom", no_slots), mac) ⊥ "") ≡ «define internal fastcc void @__faber_fn_3() section "__TEXT,__custom" {»
+        assert (oc.emit_fn_header_single_cgu(make_fn(4, "s", s, ".text.custom", no_slots), elf) ⊥ "") ≡ «define internal fastcc void @__faber_fn_4() section ".text.custom" {»
+        assert (oc.emit_fn_header_single_cgu(make_fn(5, "s", s, ".text$custom", no_slots), coff) ⊥ "") ≡ «define internal fastcc void @__faber_fn_5() section ".text$custom" {»
+        assert (oc.emit_fn_header_single_cgu(make_fn(6, "s", s, ".text.any", no_slots), null) ⊥ "") ≡ «define internal fastcc void @__faber_fn_6() section ".text.any" {»
+        let string escaped ← oc.emit_fn_header_single_cgu(make_fn(7, "s", s, «.sec"a\b», no_slots), null) ⊥ ""
+        assert escaped.contains(«section ".sec\22a\5Cb"»)
+        assert ¬ escaped.contains(".text.hot")
+        assert ¬ escaped.contains(".text.unlikely")
+        assert expect_header_err(make_fn(8, "s", s, ".text.bad", no_slots), mac) ≡ "llvm_unsupported_section"
+        assert expect_header_exit(make_fn(8, "s", s, ".text.bad", no_slots), mac) ≡ protocol.EXIT_UNSUPPORTED
+        assert expect_header_err(make_fn(9, "s", s, "__TEXT,__text", no_slots), elf) ≡ "llvm_unsupported_section"
+        assert expect_header_err(make_fn(10, "s", s, "__TEXT,__text", no_slots), coff) ≡ "llvm_unsupported_section"
+        assert expect_header_err(make_fn(11, "s", s, "bad space", no_slots), null) ≡ "llvm_unsupported_section"
+        assert expect_header_exit(make_fn(11, "s", s, "bad space", no_slots), null) ≡ protocol.EXIT_UNSUPPORTED
+        assert expect_header_err(make_fn(12, "s", s, "", no_slots), null) ≡ "llvm_unsupported_section"
+    }
+
+    test "emits Local and OutParam stack slots as entry-block allocas" {
+        let list<program.StackSlot> slots ← [program.StackSlot { id ← 0, size ← 16, align ← 8, kind ← program.SlotKind.OutParam }, program.StackSlot { id ← 1, size ← 4, align ← 4, kind ← program.SlotKind.Local }, program.StackSlot { id ← 2, size ← 1048576, align ← 16, kind ← program.SlotKind.Local }]
+        let list<string> lines ← oc.emit_stack_slots(slots)
+        assert lines.length() ≡ 3
+        assert lines[0] ≡ "  %slot_s0 = alloca [16 x i8], align 8"
+        assert lines[1] ≡ "  %slot_s1 = alloca [4 x i8], align 4"
+        assert lines[2] ≡ "  %slot_s2 = alloca [1048576 x i8], align 16"
+    }
+}
+
+describe "direct, imported, and indirect calls" {
+    test "emits Call with 0, 1, and 2 results including v128 and i128" {
+        let types.Ty i128 ← variant types.Ty.I128
+        let types.Ty v4f32 ← variant types.Ty.V128 { lane ← types.LaneTy.F32 }
+        let types.Ty i32 ← variant types.Ty.I32
+        let list<program.StackSlot> no_slots ← empty
+        let program.Function c0 ← make_fn(0, "c0", make_sig(types.CallConv.PlatformC, [i32], []), null, no_slots)
+        let program.Function c1 ← make_fn(1, "c1", make_sig(types.CallConv.FaberFast, [i128], [i128]), null, no_slots)
+        let program.Function c2 ← make_fn(2, "c2", make_sig(types.CallConv.FaberFast, [v4f32, i32], [v4f32, i32]), null, no_slots)
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+
+        do {
+            oc.emit_call_direct(mut cur, c0, ["%a"], [])
+            oc.emit_call_direct(mut cur, c1, ["%x"], ["%v1"])
+            oc.emit_call_direct(mut cur, c2, ["%vec", "%tag"], ["%v2", "%v3"])
+        }
+        catch err {
+            panic "direct call emit failed"
+        }
+
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("  call ccc void @__faber_fn_0(i32 %a)")
+        assert ll.contains("  %v1 = call fastcc i128 @__faber_fn_1(i128 %x)")
+        assert ll.contains("  %__call_bb0_0 = call fastcc { <4 x float>, i32 } @__faber_fn_2(<4 x float> %vec, i32 %tag)")
+        assert ll.contains("  %v2 = extractvalue { <4 x float>, i32 } %__call_bb0_0, 0")
+        assert ll.contains("  %v3 = extractvalue { <4 x float>, i32 } %__call_bb0_0, 1")
+    }
+
+    test "emits CallImport and registers deduplicated sorted declarations" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i128 ← variant types.Ty.I128
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let program.Import imp_void ← make_import(0, "rt_notify", make_sig(types.CallConv.PlatformC, [ptr], []))
+        let program.Import imp_sum ← make_import(1, "c_mixed_sum", make_sig(types.CallConv.PlatformC, [i64, i128], [i64]))
+        mut oi.IntCursor cur ← oi.new_cursor(1, "%bb1", 0)
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+
+        do {
+            oc.emit_call_import(mut cur, mut decls, imp_void, ["%p"], [])
+            oc.emit_call_import(mut cur, mut decls, imp_sum, ["%a", "%b"], ["%v5"])
+            oc.emit_call_import(mut cur, mut decls, imp_sum, ["%a", "%b"], ["%v6"])
+        }
+        catch err {
+            panic "import call emit failed"
+        }
+
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains(«  call ccc void @"rt_notify"(ptr %p)»)
+        assert ll.contains(«  %v5 = call ccc i64 @"c_mixed_sum"(i64 %a, i128 %b)»)
+        assert ll.contains(«  %v6 = call ccc i64 @"c_mixed_sum"(i64 %a, i128 %b)»)
+        let list<string> decl_lines ← sym.emit_declares(decls)
+        assert decl_lines.length() ≡ 2
+        assert decl_lines[0] ≡ «declare ccc i64 @"c_mixed_sum"(i64, i128)»
+        assert decl_lines[1] ≡ «declare ccc void @"rt_notify"(ptr)»
+    }
+
+    test "emits CallIndirect with explicit fastcc and ccc signatures" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty v4f32 ← variant types.Ty.V128 { lane ← types.LaneTy.F32 }
+        let types.Sig c_sig ← make_sig(types.CallConv.PlatformC, [i64], [i64])
+        let types.Sig c_void ← make_sig(types.CallConv.PlatformC, [i32], [])
+        let types.Sig fast_pair ← make_sig(types.CallConv.FaberFast, [v4f32, i32], [v4f32, i32])
+        mut oi.IntCursor cur ← oi.new_cursor(2, "%bb2", 0)
+
+        do {
+            oc.emit_call_indirect(mut cur, "%fp0", c_void, ["%n"], [])
+            oc.emit_call_indirect(mut cur, "%fp1", c_sig, ["%x"], ["%v1"])
+            oc.emit_call_indirect(mut cur, "%fp2", fast_pair, ["%vec", "%tag"], ["%v2", "%v3"])
+        }
+        catch err {
+            panic "indirect call emit failed"
+        }
+
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("  call ccc void %fp0(i32 %n)")
+        assert ll.contains("  %v1 = call ccc i64 %fp1(i64 %x)")
+        assert ll.contains("  %__call_bb2_0 = call fastcc { <4 x float>, i32 } %fp2(<4 x float> %vec, i32 %tag)")
+        assert ll.contains("  %v2 = extractvalue { <4 x float>, i32 } %__call_bb2_0, 0")
+        assert ll.contains("  %v3 = extractvalue { <4 x float>, i32 } %__call_bb2_0, 1")
+    }
+
+    test "fails closed on PlatformC 2-return, arg count mismatch, and result count mismatch" {
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Sig bad_c ← make_sig(types.CallConv.PlatformC, [i64], [i64, i32])
+        let types.Sig ok_fast ← make_sig(types.CallConv.FaberFast, [i64, i32], [i64])
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        mut string issue1 ← ""
+        mut signed exit1 ← 0
+
+        do {
+            oc.emit_call_indirect(mut cur, "%fp", bad_c, ["%a"], ["%r0", "%r1"])
+        }
+        catch err {
+            issue1 ← err.issue
+            exit1 ← err.exit_code
+        }
+
+        assert issue1 ≡ "llvm_validation_failed"
+        assert exit1 ≡ protocol.EXIT_DATA_ERROR
+        assert cur.lines.is_empty()
+
+        mut string issue2 ← ""
+
+        do {
+            oc.emit_call_direct_sig(mut cur, 0, ok_fast, ["%only_one"], ["%r0"])
+        }
+        catch err {
+            issue2 ← err.issue
+        }
+
+        assert issue2 ≡ "llvm_validation_failed"
+        assert cur.lines.is_empty()
+
+        mut string issue3 ← ""
+
+        do {
+            oc.emit_call_import(mut cur, mut decls, make_import(0, "imp", ok_fast), ["%a", "%b"], [])
+        }
+        catch err {
+            issue3 ← err.issue
+        }
+
+        assert issue3 ≡ "llvm_validation_failed"
+        assert cur.lines.is_empty()
+        assert sym.emit_declares(decls).is_empty()
+
+        mut string issue4 ← ""
+
+        do {
+            let _ ? ← oc.emit_fn_header_single_cgu(make_fn(0, "bad", bad_c, null, []), null)
+        }
+        catch err {
+            issue4 ← err.issue
+        }
+
+        assert issue4 ≡ "llvm_validation_failed"
+    }
+}

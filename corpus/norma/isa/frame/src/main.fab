@@ -161,6 +161,62 @@ fn make_disjoint_chain_func(signed id, signed steps) → ir.Func {
     return ir.Func { id ← id, name ← "disjoint_chain", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
 }
 
+# CFG edge-transfer fixture where two spilled sources die at bb0's terminator
+# and swap into two spilled block parameters in bb1.
+fn make_edge_swap_func(signed id) → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, id, 0)]
+    mut list<ir.Inst> bb0_insts ← empty
+    mut signed acc ← 0
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+
+    for exclusive 12 let k {
+        let signed cval ← next_val
+        next_val ↑
+        bb0_insts.append(mk_inst(next_inst, cval, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k + 1 } }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        let signed sval ← next_val
+        next_val ↑
+        bb0_insts.append(mk_inst(next_inst, sval, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← cval }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        acc ← sval
+    }
+
+    let signed src_a ← acc
+    let signed offset_v ← next_val
+    next_val ↑
+    bb0_insts.append(mk_inst(next_inst, offset_v, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, ir.origin(id, 0, next_inst, 0)))
+    next_inst ↑
+    let signed src_b ← next_val
+    next_val ↑
+    bb0_insts.append(mk_inst(next_inst, src_b, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← src_a, rhs ← offset_v }, ir.origin(id, 0, next_inst, 0)))
+    next_inst ↑
+    let signed dst_a ← next_val
+    next_val ↑
+    let signed dst_b ← next_val
+    next_val ↑
+    let signed diff_v ← next_val
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← bb0_insts, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [src_b, src_a] } }, term_origin ← ir.origin(id, 0, -1, 0) }
+    let list<ir.BlockParam> b1_params ← [ir.BlockParam { val ← dst_a, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 1, -1, 0) }, ir.BlockParam { val ← dst_b, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 1, -1, 1) }]
+    let list<ir.Inst> b1_insts ← [mk_inst(next_inst, diff_v, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← dst_a, rhs ← dst_b }, ir.origin(id, 1, next_inst, 0))]
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← b1_params, insts ← b1_insts, term ← variant ir.Term.Return { values ← [diff_v] }, term_origin ← ir.origin(id, 1, -1, 0) }
+    return ir.Func { id ← id, name ← "edge_swap", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1] }
+}
+
+fn slots_byte_disjoint(frame.FrameSlot a, frame.FrameSlot b) → bool {
+    return a.offset_bytes + a.size_bytes ≼ b.offset_bytes or b.offset_bytes + b.size_bytes ≼ a.offset_bytes
+}
+
+fn slot_index_for_spill_val(frame.FramePlan fp, signed ssa_val) → signed {
+    for from fp.slots at [i] let s {
+        if s.kind ≡ frame.FrameSlotKind.Spill and s.ssa_val ≡ ssa_val {
+            return i
+        }
+    }
+
+    return -1
+}
+
 fn check_labels() → void {
     assert frame.frame_slot_kind_name(frame.FrameSlotKind.FrameRecord) ≡ "frame-record"
     assert frame.frame_slot_kind_name(frame.FrameSlotKind.CalleeSaved) ≡ "callee-saved"
@@ -419,6 +475,47 @@ fn check_stack_and_profile_refusals() → void {
     assert_verify_fails(bad_la_rz, f, rp_la, null, linux_arm, 1, frame.FrameErrorKind.RedZoneViolation, "50:0:-1+0")
 }
 
+fn check_edge_transfer_non_aliasing(profile.TargetProfile p) → void {
+    let ir.Func f ← make_edge_swap_func(60)
+    let reg_plan.RegPlan rp ← must_reg_plan(f, p, 1, reg_plan.AllocMode.Baseline)
+    let frame.FramePlan fp ← must_build_frame(f, rp, null, 0, p, 1)
+    let frame.VerifiedFramePlan ? ← must_verify_frame(fp, f, rp, null, p, 1)
+
+    let signed src_a ← 24
+    let signed src_b ← 26
+    let signed dst_a ← 27
+    let signed dst_b ← 28
+    let signed idx_sa ← slot_index_for_spill_val(fp, src_a)
+    let signed idx_sb ← slot_index_for_spill_val(fp, src_b)
+    let signed idx_da ← slot_index_for_spill_val(fp, dst_a)
+    let signed idx_db ← slot_index_for_spill_val(fp, dst_b)
+    assert idx_sa ≽ 0 and idx_sb ≽ 0 and idx_da ≽ 0 and idx_db ≽ 0
+
+    let frame.FrameSlot sa ← fp.slots[idx_sa]
+    let frame.FrameSlot sb ← fp.slots[idx_sb]
+    let frame.FrameSlot da ← fp.slots[idx_da]
+    let frame.FrameSlot db ← fp.slots[idx_db]
+    assert sa.live_end ≼ da.live_start and sb.live_end ≼ db.live_start
+
+    let list<frame.FrameSlot> peers ← [sa, sb, da, db]
+
+    for exclusive peers.length() let i {
+        for range i + 1 ‥ peers.length() let j {
+            assert slots_byte_disjoint(peers[i], peers[j])
+        }
+    }
+
+    # Forged alias: dst_a shares src_a's offset across the edge (disjoint intervals).
+    let frame.FrameSlot alias_same ← frame.FrameSlot { offset_bytes ← sa.offset_bytes } from da
+    let frame.FramePlan bad_same ← frame.FramePlan { slots ← replace_slot_at(fp.slots, idx_da, alias_same) } from fp
+    assert_verify_fails(bad_same, f, rp, null, p, 1, frame.FrameErrorKind.OverlappingLiveSlots, ir.format_origin(da.origin))
+
+    # Forged cross-alias: dst_a shares src_b's offset across the swapped edge.
+    let frame.FrameSlot alias_cross ← frame.FrameSlot { offset_bytes ← sb.offset_bytes } from da
+    let frame.FramePlan bad_cross ← frame.FramePlan { slots ← replace_slot_at(fp.slots, idx_da, alias_cross) } from fp
+    assert_verify_fails(bad_cross, f, rp, null, p, 1, frame.FrameErrorKind.OverlappingLiveSlots, ir.format_origin(da.origin))
+}
+
 main {
     let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
     let profile.TargetProfile linux_x86 ← profile.x86_64_unknown_linux_gnu()
@@ -429,6 +526,8 @@ main {
     check_large_frames_for_target(linux_x86, 15, 32)
     check_high_pressure_and_reuse(darwin)
     check_high_pressure_and_reuse(linux_x86)
+    check_edge_transfer_non_aliasing(darwin)
+    check_edge_transfer_non_aliasing(linux_x86)
     check_spill_tamper_rejections(darwin)
     check_spill_tamper_rejections(linux_x86)
     check_storage_and_layout_rejections(darwin)
@@ -450,6 +549,24 @@ fn make_test_func(signed id) → ir.Func {
     let list<ir.Inst> insts ← [ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, origin ← o0 }]
     let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(id, 0, -1, 0) }
     return ir.Func { id ← id, name ← "tf", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_reg_plan(ir.Func f, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(must_verify(f), p, prof_rev, mode)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
 }
 
 describe "norma:isa/frame" {
@@ -502,10 +619,9 @@ describe "norma:isa/frame" {
 
     test "wasm32 stack profile is forbidden for frame planning" {
         let ir.Func f ← make_test_func(200)
+        let reg_plan.RegPlan rp ← must_reg_plan(f, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
 
         do {
-            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
-            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
             let frame.FramePlan ? ← frame.build_frame_plan(f, rp, null, 0, profile.wasm32(), 1)
             assert false
         }
@@ -526,6 +642,84 @@ describe "norma:isa/frame" {
             let list<frame.FrameError> errs ← frame.verify_frame_plan(bad, f, rp, null, p, 1)
             assert errs.length() ≡ 1
             assert errs[0].kind ≡ frame.FrameErrorKind.RedZoneViolation
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "cfg edge transfer spills never reuse overlapping physical offsets" {
+        let signed id ← 210
+        let list<ir.FuncParam> params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 0, -1, 0) }]
+        mut list<ir.Inst> bb0_insts ← empty
+        mut signed acc ← 0
+        mut signed next_val ← 1
+        mut signed next_inst ← 0
+
+        for exclusive 12 let k {
+            let signed cval ← next_val
+            next_val ↑
+            bb0_insts.append(ir.Inst { id ← next_inst, result ← cval, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k + 1 } }, origin ← ir.origin(id, 0, next_inst, 0) })
+            next_inst ↑
+            let signed sval ← next_val
+            next_val ↑
+            bb0_insts.append(ir.Inst { id ← next_inst, result ← sval, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← cval }, origin ← ir.origin(id, 0, next_inst, 0) })
+            next_inst ↑
+            acc ← sval
+        }
+
+        let signed src_a ← acc
+        let signed offset_v ← next_val
+        next_val ↑
+        bb0_insts.append(ir.Inst { id ← next_inst, result ← offset_v, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, origin ← ir.origin(id, 0, next_inst, 0) })
+        next_inst ↑
+        let signed src_b ← next_val
+        next_val ↑
+        bb0_insts.append(ir.Inst { id ← next_inst, result ← src_b, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← src_a, rhs ← offset_v }, origin ← ir.origin(id, 0, next_inst, 0) })
+        next_inst ↑
+        let signed dst_a ← next_val
+        next_val ↑
+        let signed dst_b ← next_val
+        next_val ↑
+        let signed diff_v ← next_val
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← bb0_insts, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [src_b, src_a] } }, term_origin ← ir.origin(id, 0, -1, 0) }
+        let list<ir.BlockParam> b1_params ← [ir.BlockParam { val ← dst_a, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 1, -1, 0) }, ir.BlockParam { val ← dst_b, ty ← ir.ScalarTy.I64, origin ← ir.origin(id, 1, -1, 1) }]
+        let list<ir.Inst> b1_insts ← [ir.Inst { id ← next_inst, result ← diff_v, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← dst_a, rhs ← dst_b }, origin ← ir.origin(id, 1, next_inst, 0) }]
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← b1_params, insts ← b1_insts, term ← variant ir.Term.Return { values ← [diff_v] }, term_origin ← ir.origin(id, 1, -1, 0) }
+        let ir.Func f ← ir.Func { id ← id, name ← "edge_swap_test", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1] }
+        let profile.TargetProfile p ← profile.aarch64_apple_darwin()
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 1, reg_plan.AllocMode.Baseline)
+            let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+            assert frame.verify_frame_plan(fp, f, rp, null, p, 1).is_empty()
+            let frame.FrameSlot ∪ none sa ← frame.slot_for_spill_val(fp, src_a)
+            let frame.FrameSlot ∪ none sb ← frame.slot_for_spill_val(fp, src_b)
+            let frame.FrameSlot ∪ none da ← frame.slot_for_spill_val(fp, dst_a)
+            let frame.FrameSlot ∪ none db ← frame.slot_for_spill_val(fp, dst_b)
+            assert sa ⊭ none and sb ⊭ none and da ⊭ none and db ⊭ none
+            assert sa.live_end ≼ da.live_start and sb.live_end ≼ db.live_start
+            let list<frame.FrameSlot> peers ← [sa, sb, da, db]
+
+            for exclusive peers.length() let i {
+                for range i + 1 ‥ peers.length() let j {
+                    assert peers[i].offset_bytes + peers[i].size_bytes ≼ peers[j].offset_bytes or peers[j].offset_bytes + peers[j].size_bytes ≼ peers[i].offset_bytes
+                }
+            }
+
+            # Reject a forged FramePlan aliasing dst_a onto src_a across the edge.
+            mut list<frame.FrameSlot> forged_slots ← copy fp.slots
+
+            for from forged_slots at [i] let s {
+                if s.kind ≡ frame.FrameSlotKind.Spill and s.ssa_val ≡ dst_a {
+                    forged_slots[i] ← frame.FrameSlot { offset_bytes ← sa.offset_bytes } from s
+                }
+            }
+
+            let frame.FramePlan forged ← frame.FramePlan { slots ← forged_slots } from fp
+            let list<frame.FrameError> errs ← frame.verify_frame_plan(forged, f, rp, null, p, 1)
+            assert errs.any(fn (frame.FrameError e) capture ∴ e.kind ≡ frame.FrameErrorKind.OverlappingLiveSlots)
         }
         catch err {
             assert false

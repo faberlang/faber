@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use crate::index::{DocumentIndex, SymbolKind, TokenSemanticKind};
-use crate::source::{LineIndex, TextSpan};
+use crate::source::{LineIndex, TextSpan, Utf16Cursor};
 use radix_module::diagnostics::Edition;
 use radix_module::driver::{Config, default_code_pack, peel_raw_source};
 use radix_module::lexer::{
@@ -210,9 +210,10 @@ pub fn encode_lsp_semantic_tokens(
     let mut prev_line = 0u32;
     let mut prev_start = 0u32;
 
+    let mut cursor = Utf16Cursor::new(line_index);
     for token in tokens {
-        let start = line_index.utf16_position_at_byte(token.span.start);
-        let end = line_index.utf16_position_at_byte(token.span.end);
+        let start = cursor.position(token.span.start);
+        let end = cursor.position(token.span.end);
         if start.line != end.line || end.character <= start.character {
             continue;
         }

@@ -2,8 +2,37 @@
 locale = "en"
 
 +++ latex explain
+Constant small \texttt{memcpy} and \texttt{memzero} operations (length in
+\texttt{0..=64}, zero-extended from the operand's integer width) emit
+straight-line unrolled 8-, 4-, 2-, and 1-byte \texttt{mov} loads/stores
+instead of \texttt{rep movsb}/\texttt{rep stosb} (\texttt{len == 0} emits
+nothing). Larger constant and dynamic lengths retain \texttt{rep movsb} and
+\texttt{rep stosb}.
+
+Signed wide division and remainder take a native-width \texttt{cqo} +
+\texttt{idiv} path only when both loaded operands are exact sign extensions of
+their low 64 bits and the pair is not \texttt{(INT64\_MIN, -1)} (since
+\texttt{idiv} faults with \texttt{\#DE} on that overflow pair, whereas
+\texttt{i128} \texttt{sdiv.floor} yields $+2^{63}$ and \texttt{srem.floor}
+yields $0$). The zero check precedes this guard. The native quotient or
+remainder is adjusted for flooring when the remainder is nonzero and the
+operand signs differ; otherwise the existing wide division loop handles the
+original operands.
+
 Document and typed LIR inputs pass the common header, validation, and ISA
 projection boundary before sharing the x86-64 object lowering.
+
+In addition, the internal \texttt{compile\_verified\_isa\_*} entry points
+consume revision-bound \texttt{norma:isa/reg\_validate.VerifiedRegPlan} proofs
+and \texttt{norma:isa/copies.EdgeCopyPlan} edge-copy schedules prepared by
+\texttt{x86\_64\_isa}, and the \texttt{compile\_verified\_isa\_abi\_*} entry
+points consume verified \texttt{norma:isa/frame}, \texttt{norma:isa/call\_abi},
+\texttt{norma:isa/storage}, and \texttt{norma:isa/calls} plans prepared by
+\texttt{x86\_64\_isa\_abi}. They reuse \texttt{X86Emitter}, the Linux SysV
+AMD64 calling convention, and the \texttt{elf.emit\_x86\_64\_object} writer,
+and fail closed (emitting no output) on stale revisions, mismatched profiles,
+unverified graphs, misaligned frames, clobber violations, unresolved symbols,
+or invalid copy plans.
 
 +++ faber
 # Pure-Faber direct x86-64 SysV AMD64 encoder + scalar lowerer with `--opt=none` baseline
@@ -19,7 +48,18 @@ import from "./asm_x86"
 import from "./isa_lir" let lir
 
 import from "./opt"
+import from "./x86_64_isa"
+import from "./x86_64_isa_abi"
 import from "norma:lir/decode" let decoder
+import from "norma:lir/types"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:isa/copies" let isa_copies
 
 const signed RAX = 0
 const signed RCX = 1
@@ -1135,6 +1175,36 @@ fn compute_foldable_imm_consts(lir.LirFunc f) → map<string, signed> {
     return out
 }
 
+fn compute_const_ints(lir.LirFunc f) → map<string, signed> {
+    mut map<string, signed> out ← {}
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ "const" and inst.res_names.length() ≡ 1 and (inst.subop ≡ "i8" or inst.subop ≡ "i16" or inst.subop ≡ "i32" or inst.subop ≡ "i64") {
+                out[inst.res_names[0]] ← inst.imm
+            }
+        }
+    }
+
+    return out
+}
+
+fn const_mem_len(map<string, signed> const_ints, string val_name, string ty) → signed {
+    if ¬ (val_name ∈ const_ints) then return -1
+
+    mut signed n ← const_ints[val_name]
+
+    switch ty {
+        case "i8" then n ← n ∧ 0xFF
+        case "i16" then n ← n ∧ 0xFFFF
+        case "i32" then n ← n ∧ 0xFFFFFFFF
+    }
+
+    if n ≽ 0 and n ≼ 64 then return n
+
+    return -1
+}
+
 fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
     let map<string, string> val_types ← lir.collect_val_types(f)
     mut map<string, signed> uc ← {}
@@ -1917,6 +1987,58 @@ fn emit_u64_to_f64_xmm(mut X86Emitter fe, signed src_gpr, signed dst_xmm, signed
     fe.bind(l_done)
 }
 
+fn emit_guarded_i128_sdiv_rem(mut X86Emitter fe, bool is_rem, string fallback, string store) → void {
+    # RAX:RDX and RSI:RDI hold the original dividend and divisor; R10 is free scratch.
+    let signed q_lo ← RAX
+    let signed q_hi ← RDX
+    let signed d_lo ← RSI
+    let signed d_hi ← RDI
+    let signed t0 ← R10
+
+    fe.mov_reg(true, t0, q_lo)
+    fe.sar_imm(true, t0, 63)
+    fe.cmp_reg(true, q_hi, t0)
+    fe.jcc_label(COND_NE, fallback)
+    fe.mov_reg(true, t0, d_lo)
+    fe.sar_imm(true, t0, 63)
+    fe.cmp_reg(true, d_hi, t0)
+    fe.jcc_label(COND_NE, fallback)
+
+    # Native idiv raises #DE on i64::MIN / -1 for both quotient and remainder;
+    # fall back to the 128-bit loop so sdiv yields +2^63 and srem yields 0.
+    let string l_native_ok ← store + "_native_ok"
+    fe.mov_reg(true, t0, d_lo)
+    fe.add_imm(true, t0, 1)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_NE, l_native_ok)
+    fe.mov_imm64(t0, lir.SIGN_BIT_I64)
+    fe.cmp_reg(true, q_lo, t0)
+    fe.jcc_label(COND_E, fallback)
+    fe.bind(l_native_ok)
+
+    # Preserve (a ^ b) sign bit before cqo/idiv overwrite RDX and RAX.
+    fe.mov_reg(true, t0, q_lo)
+    fe.xor_reg(true, t0, d_lo)
+    fe.cqo()
+    fe.idiv_reg(true, d_lo)
+
+    let string l_done ← store + "_native_done"
+    fe.test_reg(true, RDX, RDX)
+    fe.jcc_label(COND_E, l_done)
+    fe.test_reg(true, t0, t0)
+    fe.jcc_label(COND_GE, l_done)
+
+    if is_rem then fe.add_reg(true, RDX, d_lo)
+    else then fe.sub_imm(true, RAX, 1)
+
+    fe.bind(l_done)
+
+    if is_rem then fe.mov_reg(true, q_lo, RDX)
+
+    fe.cqo()
+    fe.jmp_label(store)
+}
+
 fn lower_i128_div_rem(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
     let string rv ← inst.res_names[0]
     let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
@@ -1950,6 +2072,12 @@ fn lower_i128_div_rem(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     fe.jcc_label(COND_NE, l_nz)
     emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
     fe.bind(l_nz)
+
+    if is_signed {
+        let string l_wide ← ".Li128div_wide_§"(seq)
+        emit_guarded_i128_sdiv_rem(mut fe, is_rem, l_wide, l_store)
+        fe.bind(l_wide)
+    }
 
     if is_signed {
         fe.mov_reg(true, t0, d_lo)
@@ -2865,7 +2993,7 @@ fn lower_int_sat(mut X86Emitter fe, string subop, string ty) → void ⇥ string
     throw "unsupported int.sat op in x86-64: " + subop + " (" + ty + ")"
 }
 
-fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -3002,6 +3130,41 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
             if inst.ty ≡ "seq-cst" then fe.mfence()
         }
         case "memcpy" {
+            let signed n ← const_mem_len(const_ints, inst.c, plan.val_types[inst.c])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, RDI)
+                load_val(mut fe, plan, inst.b, RSI)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.load_mem(8, RAX, RSI, off)
+                    fe.store_mem(8, RDI, off, RAX)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.load_mem(4, RAX, RSI, off)
+                    fe.store_mem(4, RDI, off, RAX)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.load_mem(2, RAX, RSI, off)
+                    fe.store_mem(2, RDI, off, RAX)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n {
+                    fe.load_mem(1, RAX, RSI, off)
+                    fe.store_mem(1, RDI, off, RAX)
+                }
+
+                return
+            }
+
             load_val(mut fe, plan, inst.a, RDI)
             load_val(mut fe, plan, inst.b, RSI)
             load_val(mut fe, plan, inst.c, RCX)
@@ -3009,6 +3172,35 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
             fe.rep_movsb()
         }
         case "memzero" {
+            let signed n ← const_mem_len(const_ints, inst.b, plan.val_types[inst.b])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, RDI)
+                fe.xor_reg32(RAX, RAX)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.store_mem(8, RDI, off, RAX)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.store_mem(4, RDI, off, RAX)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.store_mem(2, RDI, off, RAX)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n then fe.store_mem(1, RDI, off, RAX)
+
+                return
+            }
+
             load_val(mut fe, plan, inst.a, RDI)
             load_val(mut fe, plan, inst.b, RCX)
             zero_ext_to_64(mut fe, plan.val_types[inst.b], RCX)
@@ -3527,6 +3719,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
     if opt_basic then opt.optimize_function_lir(mut func)
 
     let list<signed> block_order ← lir.order_blocks(func)
+    let map<string, signed> const_ints ← compute_const_ints(func)
     let map<string, signed> imm_consts ← when opt_basic then compute_foldable_imm_consts(func) else {}
     mut map<string, bool> elided ← {}
 
@@ -3816,7 +4009,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[i], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
+            lower_inst(mut fe, plan, imm_consts, const_ints, blk.insts[i], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
             i ↑
         }
 
@@ -4420,8 +4613,943 @@ fn new_x86_emitter() → X86Emitter {
     return X86Emitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
 }
 
+# --- Verified norma:isa scalar selection path (SysV AMD64 / ELF64) ---
+
+fn isa_load_val(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed val, signed dst) → void ⇥ string {
+    let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ dst then fe.mov_reg(true, dst, loc.reg_id)
+    }
+    else {
+        fe.load_mem(8, dst, RSP, loc.stack_off)
+    }
+}
+
+fn isa_loc_in_reg(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    fe.load_mem(8, scratch, RSP, loc.stack_off)
+    return scratch
+}
+
+fn isa_dest_reg_or(x86_64_isa.PreparedIsaFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    return scratch
+}
+
+fn isa_store_val(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ src then fe.mov_reg(true, loc.reg_id, src)
+    }
+    else {
+        fe.store_mem(8, RSP, loc.stack_off, src)
+    }
+}
+
+fn isa_store_if_spilled(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, val)
+
+    if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, src)
+}
+
+fn isa_cmp_code(ir.CmpOp op) → signed {
+    match op {
+        case ir.CmpOp.Eq then return COND_E
+        case ir.CmpOp.Ne then return COND_NE
+        case ir.CmpOp.SLt then return COND_L
+        case ir.CmpOp.SLe then return COND_LE
+        case ir.CmpOp.SGt then return COND_G
+        case ir.CmpOp.SGe then return COND_GE
+        case ir.CmpOp.ULt then return COND_B
+        case ir.CmpOp.ULe then return COND_BE
+        case ir.CmpOp.UGt then return COND_A
+        case ir.CmpOp.UGe then return COND_AE
+    }
+}
+
+fn isa_cmp_is_signed(ir.CmpOp op) → bool {
+    return op ∈ [ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe]
+}
+
+fn isa_const_bits(ir.ScalarConst c) → signed {
+    match c {
+        case ir.ScalarConst.I8 let value then return value ∧ 0xFF
+        case ir.ScalarConst.I16 let value then return value ∧ 0xFFFF
+        case ir.ScalarConst.I32 let value then return value ∧ 0xFFFFFFFF
+        case ir.ScalarConst.I64 let value then return value
+    }
+}
+
+fn isa_emit_const(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarConst c) → void ⇥ string {
+    let signed dst ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+    fe.mov_imm64(dst, isa_const_bits(c))
+    isa_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_emit_copy(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, signed src_val) → void ⇥ string {
+    let signed dst ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+    isa_load_val(mut fe, prep, src_val, dst)
+    isa_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_emit_int_simple(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    let signed r_rhs ← isa_loc_in_reg(mut fe, prep, rhs, SCRATCH1)
+    let signed pref ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+    let signed r_dst ← when pref ≢ r_rhs then pref else SCRATCH0
+    isa_load_val(mut fe, prep, lhs, r_dst)
+
+    match op {
+        case ir.IntBinOp.Add then fe.add_reg(is64, r_dst, r_rhs)
+        case ir.IntBinOp.Sub then fe.sub_reg(is64, r_dst, r_rhs)
+        case _ then fe.imul_reg(is64, r_dst, r_rhs)
+    }
+
+    mask_narrow(mut fe, ty_name, r_dst)
+    isa_store_val(mut fe, prep, dst_val, r_dst)
+}
+
+fn isa_emit_div_pair(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed lhs, signed rhs, ir.ScalarTy ty, bool is_signed) → void ⇥ string {
+    let x86_64_isa.IsaValLoc rhs_loc ← x86_64_isa.val_loc(prep, rhs)
+
+    if rhs_loc.in_reg and rhs_loc.reg_id ≡ SCRATCH0 {
+        fe.mov_reg(true, SCRATCH1, SCRATCH0)
+        isa_load_val(mut fe, prep, lhs, SCRATCH0)
+    }
+    else {
+        isa_load_val(mut fe, prep, lhs, SCRATCH0)
+        isa_load_val(mut fe, prep, rhs, SCRATCH1)
+    }
+
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+
+    if is_signed {
+        sign_ext_narrow(mut fe, ty_name, SCRATCH0)
+        sign_ext_narrow(mut fe, ty_name, SCRATCH1)
+    }
+    else {
+        zero_ext_narrow(mut fe, ty_name, SCRATCH0)
+        zero_ext_narrow(mut fe, ty_name, SCRATCH1)
+    }
+}
+
+fn isa_emit_udiv_urem(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base_off, signed dst_val, ir.ScalarTy ty, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    isa_emit_div_pair(mut fe, prep, lhs, rhs, ty, false)
+    let string l_ok ← ".Ludiv_ok_§"(fe.bytes.length())
+    fe.test_reg(is64, SCRATCH1, SCRATCH1)
+    fe.jcc_label(COND_NE, l_ok)
+    emit_trap_call(mut fe, base_off, "div-by-zero", 0)
+    fe.bind(l_ok)
+    fe.xor_reg32(RDX, RDX)
+    fe.div_reg(is64, SCRATCH1)
+
+    if op ≡ ir.IntBinOp.URem then fe.mov_reg(is64, SCRATCH0, RDX)
+
+    mask_narrow(mut fe, ty_name, SCRATCH0)
+    isa_store_val(mut fe, prep, dst_val, SCRATCH0)
+}
+
+fn isa_int_min_val(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return -128
+        case ir.ScalarTy.I16 then return -32768
+        case ir.ScalarTy.I32 then return -2147483648
+        case ir.ScalarTy.I64 then return lir.SIGN_BIT_I64
+    }
+}
+
+fn isa_emit_sdiv_adjust(mut X86Emitter fe, bool is64, bool is_div) → void {
+    fe.mov_reg(true, SCRATCH2, SCRATCH0)
+
+    if is64 then fe.cqo()
+    else then fe.cdq()
+
+    fe.idiv_reg(is64, SCRATCH1)
+    fe.xor_reg(is64, SCRATCH2, SCRATCH1)
+    fe.test_reg(is64, SCRATCH2, SCRATCH2)
+    fe.setcc(COND_L, SCRATCH3)
+    fe.movzx_b(SCRATCH3, SCRATCH3)
+    fe.test_reg(is64, RDX, RDX)
+    fe.setcc(COND_NE, SCRATCH4)
+    fe.movzx_b(SCRATCH4, SCRATCH4)
+    fe.and_reg(false, SCRATCH3, SCRATCH4)
+
+    if is_div {
+        fe.mov_reg(is64, SCRATCH4, RAX)
+        fe.add_imm(is64, SCRATCH4, -1)
+        fe.test_reg(false, SCRATCH3, SCRATCH3)
+        fe.cmovcc(is64, COND_NE, RAX, SCRATCH4)
+    }
+    else {
+        fe.mov_reg(is64, SCRATCH4, RDX)
+        fe.add_reg(is64, SCRATCH4, SCRATCH1)
+        fe.test_reg(false, SCRATCH3, SCRATCH3)
+        fe.cmovcc(is64, COND_NE, RDX, SCRATCH4)
+        fe.mov_reg(is64, RAX, RDX)
+    }
+}
+
+fn isa_emit_sdiv_srem_floor(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base_off, signed dst_val, ir.ScalarTy ty, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let bool is_div ← op ≡ ir.IntBinOp.SDivFloor
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    isa_emit_div_pair(mut fe, prep, lhs, rhs, ty, true)
+    let signed seq ← fe.bytes.length()
+    let string l_nz ← ".Lsdiv_nz_§"(seq)
+    let string l_norm ← ".Lsdiv_norm_§"(seq)
+    let string l_done ← ".Lsdiv_done_§"(seq)
+    fe.test_reg(is64, SCRATCH1, SCRATCH1)
+    fe.jcc_label(COND_NE, l_nz)
+    emit_trap_call(mut fe, base_off, "div-by-zero", 0)
+    fe.bind(l_nz)
+    fe.mov_imm64(SCRATCH3, -1)
+    fe.cmp_reg(is64, SCRATCH1, SCRATCH3)
+    fe.jcc_label(COND_NE, l_norm)
+    fe.mov_imm64(SCRATCH3, isa_int_min_val(ty))
+    fe.cmp_reg(is64, SCRATCH0, SCRATCH3)
+    fe.jcc_label(COND_NE, l_norm)
+
+    if is_div then emit_trap_call(mut fe, base_off, "store-overflow", 0)
+    else {
+        fe.xor_reg32(SCRATCH0, SCRATCH0)
+        fe.jmp_label(l_done)
+    }
+
+    fe.bind(l_norm)
+    isa_emit_sdiv_adjust(mut fe, is64, is_div)
+    fe.bind(l_done)
+    mask_narrow(mut fe, ty_name, SCRATCH0)
+    isa_store_val(mut fe, prep, dst_val, SCRATCH0)
+}
+
+fn isa_emit_int_bin(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base_off, signed dst_val, ir.ScalarTy ty, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    match op {
+        case ir.IntBinOp.Add then isa_emit_int_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.Sub then isa_emit_int_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.Mul then isa_emit_int_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.UDiv then isa_emit_udiv_urem(mut fe, prep, base_off, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.URem then isa_emit_udiv_urem(mut fe, prep, base_off, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.SDivFloor then isa_emit_sdiv_srem_floor(mut fe, prep, base_off, dst_val, ty, op, lhs, rhs)
+        case ir.IntBinOp.SRemFloor then isa_emit_sdiv_srem_floor(mut fe, prep, base_off, dst_val, ty, op, lhs, rhs)
+    }
+}
+
+fn isa_emit_bit_simple(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    let signed r_rhs ← isa_loc_in_reg(mut fe, prep, rhs, SCRATCH1)
+    let signed pref ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+    let signed r_dst ← when pref ≢ r_rhs then pref else SCRATCH0
+    isa_load_val(mut fe, prep, lhs, r_dst)
+
+    match op {
+        case ir.BitOp.And then fe.and_reg(is64, r_dst, r_rhs)
+        case ir.BitOp.Or then fe.or_reg(is64, r_dst, r_rhs)
+        case _ then fe.xor_reg(is64, r_dst, r_rhs)
+    }
+
+    mask_narrow(mut fe, ty_name, r_dst)
+    isa_store_val(mut fe, prep, dst_val, r_dst)
+}
+
+fn isa_emit_shift(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    let x86_64_isa.IsaValLoc rhs_loc ← x86_64_isa.val_loc(prep, rhs)
+
+    if rhs_loc.in_reg and rhs_loc.reg_id ≡ SCRATCH0 {
+        fe.mov_reg(true, RCX, SCRATCH0)
+        isa_load_val(mut fe, prep, lhs, SCRATCH0)
+    }
+    else {
+        isa_load_val(mut fe, prep, lhs, SCRATCH0)
+        isa_load_val(mut fe, prep, rhs, RCX)
+    }
+
+    if op ≡ ir.BitOp.AShr then sign_ext_narrow(mut fe, ty_name, SCRATCH0)
+    elif op ≡ ir.BitOp.LShr then zero_ext_narrow(mut fe, ty_name, SCRATCH0)
+
+    mask_narrow_shift(mut fe, ty_name, RCX)
+
+    match op {
+        case ir.BitOp.Shl then fe.shl_cl(is64, SCRATCH0)
+        case ir.BitOp.LShr then fe.shr_cl(is64, SCRATCH0)
+        case _ then fe.sar_cl(is64, SCRATCH0)
+    }
+
+    mask_narrow(mut fe, ty_name, SCRATCH0)
+    isa_store_val(mut fe, prep, dst_val, SCRATCH0)
+}
+
+fn isa_emit_bit_bin(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    match op {
+        case ir.BitOp.And then isa_emit_bit_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case ir.BitOp.Or then isa_emit_bit_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case ir.BitOp.Xor then isa_emit_bit_simple(mut fe, prep, dst_val, ty, op, lhs, rhs)
+        case _ then isa_emit_shift(mut fe, prep, dst_val, ty, op, lhs, rhs)
+    }
+}
+
+fn isa_emit_cmp(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.CmpOp op, signed lhs, signed rhs) → void ⇥ string {
+    let x86_64_isa.IsaValLoc lhs_loc ← x86_64_isa.val_loc(prep, lhs)
+    let ir.ScalarTy op_ty ← lhs_loc.ty
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(op_ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(op_ty)
+    let bool narrow ← op_ty ∈ [ir.ScalarTy.I8, ir.ScalarTy.I16]
+    let bool is_signed ← isa_cmp_is_signed(op)
+    mut signed r_lhs ← SCRATCH0
+    mut signed r_rhs ← SCRATCH1
+
+    if narrow {
+        isa_load_val(mut fe, prep, lhs, SCRATCH0)
+        isa_load_val(mut fe, prep, rhs, SCRATCH1)
+
+        if is_signed {
+            sign_ext_narrow(mut fe, ty_name, SCRATCH0)
+            sign_ext_narrow(mut fe, ty_name, SCRATCH1)
+        }
+        else {
+            zero_ext_narrow(mut fe, ty_name, SCRATCH0)
+            zero_ext_narrow(mut fe, ty_name, SCRATCH1)
+        }
+    }
+    else {
+        r_lhs ← isa_loc_in_reg(mut fe, prep, lhs, SCRATCH0)
+        r_rhs ← isa_loc_in_reg(mut fe, prep, rhs, SCRATCH1)
+    }
+
+    fe.cmp_reg(is64, r_lhs, r_rhs)
+    let signed r_dst ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+    fe.setcc(isa_cmp_code(op), r_dst)
+    fe.movzx_b(r_dst, r_dst)
+    isa_store_if_spilled(mut fe, prep, dst_val, r_dst)
+}
+
+fn isa_emit_select(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, signed cond, signed then_val, signed else_val) → void ⇥ string {
+    let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
+    let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
+    isa_load_val(mut fe, prep, cond, SCRATCH0)
+    fe.movzx_b(SCRATCH0, SCRATCH0)
+    fe.test_reg32(SCRATCH0, SCRATCH0)
+    isa_load_val(mut fe, prep, then_val, SCRATCH2)
+    let signed pref ← isa_dest_reg_or(prep, dst_val, SCRATCH1)
+    let signed r_dst ← when pref ≢ SCRATCH2 then pref else SCRATCH1
+    isa_load_val(mut fe, prep, else_val, r_dst)
+    fe.cmovcc(is64, COND_NE, r_dst, SCRATCH2)
+    mask_narrow(mut fe, ty_name, r_dst)
+    isa_store_val(mut fe, prep, dst_val, r_dst)
+}
+
+fn isa_emit_convert(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+    let x86_64_isa.IsaValLoc src_loc ← x86_64_isa.val_loc(prep, src)
+    let signed r_src ← isa_loc_in_reg(mut fe, prep, src, SCRATCH0)
+    let signed r_dst ← isa_dest_reg_or(prep, dst_val, SCRATCH0)
+
+    match op {
+        case ir.ConvertOp.SExt {
+            switch src_loc.ty {
+                case ir.ScalarTy.I8 then fe.movsx_b(r_dst, r_src)
+                case ir.ScalarTy.I16 then fe.movsx_w(r_dst, r_src)
+                case ir.ScalarTy.I32 then fe.movsxd(r_dst, r_src)
+                case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+            }
+
+            mask_narrow(mut fe, x86_64_isa.scalar_ty_name_str(dst_ty), r_dst)
+        }
+        case ir.ConvertOp.ZExt {
+            switch src_loc.ty {
+                case ir.ScalarTy.I8 then fe.movzx_b(r_dst, r_src)
+                case ir.ScalarTy.I16 then fe.movzx_w(r_dst, r_src)
+                case ir.ScalarTy.I32 then fe.mov_reg(false, r_dst, r_src)
+                case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+            }
+        }
+        case ir.ConvertOp.Trunc {
+            switch dst_ty {
+                case ir.ScalarTy.I8 then fe.movzx_b(r_dst, r_src)
+                case ir.ScalarTy.I16 then fe.movzx_w(r_dst, r_src)
+                case ir.ScalarTy.I32 then fe.mov_reg(false, r_dst, r_src)
+                case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+            }
+        }
+    }
+
+    isa_store_if_spilled(mut fe, prep, dst_val, r_dst)
+}
+
+fn isa_emit_inst(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base_off, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.Const let value then isa_emit_const(mut fe, prep, inst.result, value)
+        case ir.ScalarOp.Copy let src then isa_emit_copy(mut fe, prep, inst.result, src)
+        case ir.ScalarOp.IntBin let op, lhs, rhs then isa_emit_int_bin(mut fe, prep, base_off, inst.result, inst.ty, op, lhs, rhs)
+        case ir.ScalarOp.BitBin let op, lhs, rhs then isa_emit_bit_bin(mut fe, prep, inst.result, inst.ty, op, lhs, rhs)
+        case ir.ScalarOp.Cmp let op, lhs, rhs then isa_emit_cmp(mut fe, prep, inst.result, op, lhs, rhs)
+        case ir.ScalarOp.Select let cond, then_val, else_val then isa_emit_select(mut fe, prep, inst.result, inst.ty, cond, then_val, else_val)
+        case ir.ScalarOp.Convert let op, src, dst_ty then isa_emit_convert(mut fe, prep, inst.result, op, src, dst_ty)
+        case ir.ScalarOp.Memory let ?, ?, ?, ? then throw "wasm32 linear memory is unsupported on x86_64"
+    }
+}
+
+fn isa_emit_move_with_scratch(mut X86Emitter fe, signed src, signed dst, signed mem_scratch) → void {
+    if src ≡ dst then return
+
+    if src ≺ 1024 and dst ≺ 1024 then fe.mov_reg(true, dst, src)
+    elif src ≺ 1024 and dst ≽ 1024 then fe.store_mem(8, RSP, dst - 1024, src)
+    elif src ≽ 1024 and dst ≺ 1024 then fe.load_mem(8, dst, RSP, src - 1024)
+    else {
+        fe.load_mem(8, mem_scratch, RSP, src - 1024)
+        fe.store_mem(8, RSP, dst - 1024, mem_scratch)
+    }
+}
+
+fn isa_emit_edge_copies(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed edge_id) → void {
+    let x86_64_isa.IsaEdgeBinding ∪ none binding ← prep.edge_copies.get(edge_id)
+
+    if binding ⊨ none then return
+
+    for from binding.plan.steps let step {
+        isa_emit_move_with_scratch(mut fe, x86_64_isa.copy_loc_code(step.src), x86_64_isa.copy_loc_code(step.dst), binding.mem_scratch_reg)
+    }
+}
+
+fn isa_emit_prologue(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep) → void {
+    fe.push(RBP)
+    fe.mov_reg(true, RBP, RSP)
+
+    for from prep.callee_saved_ids let r {
+        fe.push(r)
+    }
+
+    fe.sub_rsp_imm(prep.frame_size)
+}
+
+fn isa_emit_epilogue(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep) → void {
+    fe.add_rsp_imm(prep.frame_size)
+
+    for reverse 0 ‥ prep.callee_saved_ids.length() let i {
+        fe.pop(prep.callee_saved_ids[i])
+    }
+
+    fe.pop(RBP)
+    fe.ret()
+}
+
+fn isa_emit_entry_params(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep) → void ⇥ string {
+    for from prep.func.params at [i] let p {
+        let signed arg_reg ← sysv_arg_reg(i)
+        let x86_64_isa.IsaValLoc loc ← x86_64_isa.val_loc(prep, p.val)
+        let signed dst ← when loc.in_reg then loc.reg_id else SCRATCH0
+
+        switch p.ty {
+            case ir.ScalarTy.I8 then fe.movzx_b(dst, arg_reg)
+            case ir.ScalarTy.I16 then fe.movzx_w(dst, arg_reg)
+            case ir.ScalarTy.I32 then fe.mov_reg(false, dst, arg_reg)
+            case ir.ScalarTy.I64 {
+                if dst ≢ arg_reg then fe.mov_reg(true, dst, arg_reg)
+            }
+        }
+
+        if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, dst)
+    }
+}
+
+fn isa_emit_return(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, list<signed> values) → void ⇥ string {
+    if values.length() ≡ 2 {
+        let x86_64_isa.IsaValLoc v1 ← x86_64_isa.val_loc(prep, values[1])
+
+        if v1.in_reg and v1.reg_id ≡ RAX {
+            fe.mov_reg(true, SCRATCH1, RAX)
+            isa_load_val(mut fe, prep, values[0], RAX)
+            fe.mov_reg(true, RDX, SCRATCH1)
+            isa_emit_epilogue(mut fe, prep)
+            return
+        }
+    }
+
+    for from values at [i] let val {
+        isa_load_val(mut fe, prep, val, sysv_ret_reg(i))
+    }
+
+    isa_emit_epilogue(mut fe, prep)
+}
+
+fn isa_emit_branch(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed cond, ir.Edge te, ir.Edge ee, signed next_bid) → void ⇥ string {
+    isa_load_val(mut fe, prep, cond, SCRATCH0)
+    fe.movzx_b(SCRATCH0, SCRATCH0)
+    fe.test_reg32(SCRATCH0, SCRATCH0)
+    let string then_lbl ← ".L_bb_§"(te.target)
+    let string else_lbl ← ".L_bb_§"(ee.target)
+
+    if ¬ x86_64_isa.edge_has_copies(prep, te.id) and ¬ x86_64_isa.edge_has_copies(prep, ee.id) {
+        if te.target ≡ next_bid and ee.target ≢ next_bid {
+            fe.jcc_label(COND_E, else_lbl)
+        }
+        else {
+            fe.jcc_label(COND_NE, then_lbl)
+
+            if ee.target ≢ next_bid then fe.jmp_label(else_lbl)
+        }
+
+        return
+    }
+
+    let string then_stub ← ".L_edge_§"(te.id)
+    fe.jcc_label(COND_NE, then_stub)
+    isa_emit_edge_copies(mut fe, prep, ee.id)
+    fe.jmp_label(else_lbl)
+    fe.bind(then_stub)
+    isa_emit_edge_copies(mut fe, prep, te.id)
+    fe.jmp_label(then_lbl)
+}
+
+fn isa_emit_term(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base_off, ir.Term term, signed next_bid) → void ⇥ string {
+    match term {
+        case ir.Term.Jump let edge {
+            isa_emit_edge_copies(mut fe, prep, edge.id)
+
+            if edge.target ≢ next_bid then fe.jmp_label(".L_bb_§"(edge.target))
+        }
+        case ir.Term.Branch let cond, te, ee then isa_emit_branch(mut fe, prep, cond, te, ee, next_bid)
+        case ir.Term.Return let values then isa_emit_return(mut fe, prep, values)
+        case ir.Term.Trap let kind, code then emit_trap_call(mut fe, base_off, types.trap_name(kind), code)
+    }
+}
+
+fn lower_verified_isa_func(x86_64_isa.PreparedIsaFunc prep, signed base_off, mut list<signed> all_bytes, mut list<elf.TextReloc> all_relocs) → signed ⇥ string {
+    mut X86Emitter fe ← new_x86_emitter()
+    isa_emit_prologue(mut fe, prep)
+    isa_emit_entry_params(mut fe, prep)
+
+    for from prep.block_order at [oi] let bid {
+        let ir.Block ∪ none b ← ir.find_block(prep.func, bid)
+        require b ⊭ none throw "missing block bb§ in verified ISA function §"(bid, prep.func.name)
+        fe.bind(".L_bb_§"(bid))
+
+        for from b.insts let inst {
+            isa_emit_inst(mut fe, prep, base_off, inst)
+        }
+
+        let signed next_bid ← when oi + 1 ≺ prep.block_order.length() then prep.block_order[oi + 1] else -1
+        isa_emit_term(mut fe, prep, base_off, b.term, next_bid)
+    }
+
+    fe.patch_labels()
+    let signed fn_len ← fe.bytes.length()
+    all_bytes.extend(fe.bytes)
+    all_relocs.extend(fe.relocs)
+    return fn_len
+}
+
+fn build_verified_isa_elf_input(x86_64_isa.PreparedIsaFunc prep) → elf.ElfInput ⇥ string {
+    mut list<signed> all_bytes ← empty
+    mut list<elf.TextReloc> all_relocs ← empty
+    let signed fn_len ← lower_verified_isa_func(prep, 0, mut all_bytes, mut all_relocs)
+    let string sym ← lir.sanitize_symbol(prep.func.name)
+    let list<elf.DefinedSym> defined ← [elf.DefinedSym { name ← sym, section ← elf.SectionKind.Text, offset ← 0, size ← fn_len, global ← true }]
+    return elf.ElfInput { text_bytes ← all_bytes, rodata ← empty, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← defined, text_relocs ← all_relocs, data_relocs ← empty }
+}
+
+@ public
+fn compile_verified_isa_object(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision) → elf.ElfInput ⇥ string {
+    let x86_64_isa.PreparedIsaFunc prep ← x86_64_isa.prepare_verified_func(proof, func, p, profile_revision)
+    return build_verified_isa_elf_input(prep)
+}
+
+@ public
+fn compile_verified_isa_with_copies_object(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision, list<isa_copies.EdgeCopyPlan> edge_plans) → elf.ElfInput ⇥ string {
+    let x86_64_isa.PreparedIsaFunc prep ← x86_64_isa.prepare_verified_func_with_copies(proof, func, p, profile_revision, edge_plans)
+    return build_verified_isa_elf_input(prep)
+}
+
+@ public
+fn compile_verified_isa_to_elf(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision) → list<signed> ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_object(proof, func, p, profile_revision)
+    return elf.emit_x86_64_object(obj)
+}
+
+@ public
+fn compile_verified_isa_with_copies_to_elf(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision, list<isa_copies.EdgeCopyPlan> edge_plans) → list<signed> ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_with_copies_object(proof, func, p, profile_revision, edge_plans)
+    return elf.emit_x86_64_object(obj)
+}
+
+@ public
+fn compile_verified_isa_asm(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision) → string ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_object(proof, func, p, profile_revision)
+    return asm_x86.render(obj)
+}
+
+@ public
+fn compile_verified_isa_with_copies_asm(reg_validate.VerifiedRegPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision, list<isa_copies.EdgeCopyPlan> edge_plans) → string ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_with_copies_object(proof, func, p, profile_revision, edge_plans)
+    return asm_x86.render(obj)
+}
+
+# --- Verified norma:isa frame/call_abi/storage/calls path (SysV AMD64 / ELF64) ---
+
+fn isa_abi_load_val(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed dst) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ dst then fe.mov_reg(true, dst, loc.reg_id)
+    }
+    else {
+        fe.load_mem(8, dst, RSP, loc.stack_off)
+    }
+}
+
+fn isa_abi_loc_in_reg(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    fe.load_mem(8, scratch, RSP, loc.stack_off)
+    return scratch
+}
+
+fn isa_abi_dest_reg_or(x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed scratch) → signed ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg then return loc.reg_id
+
+    return scratch
+}
+
+fn isa_abi_store_val(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ src then fe.mov_reg(true, loc.reg_id, src)
+    }
+    else {
+        fe.store_mem(8, RSP, loc.stack_off, src)
+    }
+}
+
+fn isa_abi_store_if_spilled(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed val, signed src) → void ⇥ string {
+    let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, val)
+
+    if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, src)
+}
+
+fn isa_abi_emit_prologue(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void {
+    fe.push(RBP)
+    fe.mov_reg(true, RBP, RSP)
+
+    for from prep.saved_reg_ids let r {
+        fe.push(r)
+    }
+
+    fe.sub_rsp_imm(prep.body_alloc_bytes)
+}
+
+fn isa_abi_emit_epilogue(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void {
+    fe.add_rsp_imm(prep.body_alloc_bytes)
+
+    for reverse 0 ‥ prep.saved_reg_ids.length() let i {
+        fe.pop(prep.saved_reg_ids[i])
+    }
+
+    fe.pop(RBP)
+    fe.ret()
+}
+
+fn isa_abi_emit_entry_params(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep) → void ⇥ string {
+    for from prep.func.params at [i] let p {
+        if ¬ prep.val_locs.has(p.val) then continue
+
+        let signed arg_reg ← sysv_arg_reg(i)
+        let x86_64_isa_abi.IsaAbiLoc loc ← x86_64_isa_abi.abi_val_loc(prep, p.val)
+        let signed dst ← when loc.in_reg then loc.reg_id else SCRATCH0
+
+        switch p.ty {
+            case ir.ScalarTy.I8 then fe.movzx_b(dst, arg_reg)
+            case ir.ScalarTy.I16 then fe.movzx_w(dst, arg_reg)
+            case ir.ScalarTy.I32 then fe.mov_reg(false, dst, arg_reg)
+            case ir.ScalarTy.I64 {
+                if dst ≢ arg_reg then fe.mov_reg(true, dst, arg_reg)
+            }
+        }
+
+        if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, dst)
+    }
+}
+
+fn isa_abi_emit_load_data_addr(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed dst_val, signed symbol_id) → void ⇥ string {
+    let signed dst ← isa_abi_dest_reg_or(prep, dst_val, SCRATCH0)
+    let string sym ← prep.data_layout.sym_by_id[symbol_id]
+    fe.lea_rip_symbol(base_off, dst, sym)
+    isa_abi_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_abi_emit_load_stack_addr(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed dst_val, signed slot_id) → void ⇥ string {
+    let signed dst ← isa_abi_dest_reg_or(prep, dst_val, SCRATCH0)
+    let frame.FrameSlot slot ← prep.storage_slots[slot_id]
+    fe.lea_mem(dst, RSP, slot.offset_bytes)
+    isa_abi_store_if_spilled(mut fe, prep, dst_val, dst)
+}
+
+fn isa_abi_emit_mem_rw(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, storage.MemAccess acc, signed val_id, signed base_reg, signed disp) → void ⇥ string {
+    if acc.kind ≡ storage.AccessKind.Load {
+        let signed dst ← isa_abi_dest_reg_or(prep, val_id, SCRATCH0)
+        fe.load_mem(acc.width_bytes, dst, base_reg, disp)
+        isa_abi_store_if_spilled(mut fe, prep, val_id, dst)
+    }
+    else {
+        let signed src ← isa_abi_loc_in_reg(mut fe, prep, val_id, SCRATCH0)
+        fe.store_mem(acc.width_bytes, base_reg, disp, src)
+    }
+}
+
+fn isa_abi_emit_mem_access(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed access_id, signed val_id) → void ⇥ string {
+    let storage.MemAccess acc ← prep.mem_accesses[access_id]
+
+    if acc.space ≡ storage.AddressSpace.Stack {
+        let frame.FrameSlot slot ← prep.storage_slots[acc.base_ref]
+        isa_abi_emit_mem_rw(mut fe, prep, acc, val_id, RSP, slot.offset_bytes + acc.offset_bytes)
+        return
+    }
+
+    let string sym ← prep.data_layout.sym_by_id[acc.base_ref]
+    fe.lea_rip_symbol(base_off, SCRATCH1, sym)
+    isa_abi_emit_mem_rw(mut fe, prep, acc, val_id, SCRATCH1, acc.offset_bytes)
+}
+
+fn isa_abi_emit_stack_args(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site) → void ⇥ string {
+    for exclusive cs.arg_vals.length() let i {
+        let call_abi.AbiLocation loc ← abi_site.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Stack let offset_bytes, ?, ? {
+                let signed src ← isa_abi_loc_in_reg(mut fe, prep, cs.arg_vals[i], SCRATCH1)
+                fe.store_mem(8, RSP, offset_bytes, src)
+            }
+            case _ {}
+        }
+    }
+}
+
+fn isa_abi_emit_gpr_args(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site, bool reserve_r11) → void ⇥ string {
+    let x86_64_isa_abi.ArgTransferPlan plan ← x86_64_isa_abi.plan_call_gpr_arg_transfers(prep, cs, abi_site, reserve_r11)
+
+    for from plan.steps let step {
+        isa_emit_move_with_scratch(mut fe, x86_64_isa_abi.abi_copy_loc_code(step.src), x86_64_isa_abi.abi_copy_loc_code(step.dst), plan.mem_scratch_reg)
+    }
+}
+
+fn isa_abi_emit_call_results(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site) → void ⇥ string {
+    if cs.result_vals.length() ≡ 2 {
+        let x86_64_isa_abi.IsaAbiLoc v0 ← x86_64_isa_abi.abi_val_loc(prep, cs.result_vals[0])
+
+        if v0.in_reg and v0.reg_id ≡ RDX {
+            fe.mov_reg(true, SCRATCH1, RDX)
+            isa_abi_store_val(mut fe, prep, cs.result_vals[0], RAX)
+            isa_abi_store_val(mut fe, prep, cs.result_vals[1], SCRATCH1)
+            return
+        }
+    }
+
+    for from cs.result_vals at [i] let rv {
+        let call_abi.AbiLocation loc ← abi_site.ret_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let reg then isa_abi_store_val(mut fe, prep, rv, reg.id)
+            case _ then throw "unsupported return location in verified x86-64 ABI call site §"(cs.id)
+        }
+    }
+}
+
+fn isa_abi_emit_call(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, signed call_site_id) → void ⇥ string {
+    let calls.CallSite cs ← prep.call_sites[call_site_id]
+    let call_abi.NativeCallSiteAbi abi_site ← prep.call_abis[call_site_id]
+    let bool is_indirect ← cs.kind ≡ calls.CallKind.Indirect
+
+    if is_indirect then isa_abi_load_val(mut fe, prep, cs.callee_val, R11)
+
+    isa_abi_emit_stack_args(mut fe, prep, cs, abi_site)
+    isa_abi_emit_gpr_args(mut fe, prep, cs, abi_site, is_indirect)
+    fe.xor_reg32(RAX, RAX)
+
+    if is_indirect {
+        fe.call_reg(R11)
+    }
+    else {
+        let x86_64_isa_abi.CallTargetSymbol target ← prep.call_targets[call_site_id]
+        fe.call_symbol(base_off, target.symbol)
+    }
+
+    isa_abi_emit_call_results(mut fe, prep, cs, abi_site)
+}
+
+fn isa_abi_emit_return(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, list<signed> values) → void ⇥ string {
+    if values.length() ≡ 2 {
+        let x86_64_isa_abi.IsaAbiLoc v1 ← x86_64_isa_abi.abi_val_loc(prep, values[1])
+
+        if v1.in_reg and v1.reg_id ≡ RAX {
+            fe.mov_reg(true, SCRATCH1, RAX)
+            isa_abi_load_val(mut fe, prep, values[0], RAX)
+            fe.mov_reg(true, RDX, SCRATCH1)
+            isa_abi_emit_epilogue(mut fe, prep)
+            return
+        }
+    }
+
+    for from values at [i] let val {
+        isa_abi_load_val(mut fe, prep, val, sysv_ret_reg(i))
+    }
+
+    isa_abi_emit_epilogue(mut fe, prep)
+}
+
+fn isa_abi_emit_op(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc prep, signed base_off, x86_64_isa_abi.AbiOp op) → void ⇥ string {
+    match op {
+        case x86_64_isa_abi.AbiOp.LoadDataAddr let dst_val, symbol_id, ? then isa_abi_emit_load_data_addr(mut fe, prep, base_off, dst_val, symbol_id)
+        case x86_64_isa_abi.AbiOp.LoadStackAddr let dst_val, slot_id, ? then isa_abi_emit_load_stack_addr(mut fe, prep, dst_val, slot_id)
+        case x86_64_isa_abi.AbiOp.MemAccessOp let access_id, val_id, ? then isa_abi_emit_mem_access(mut fe, prep, base_off, access_id, val_id)
+        case x86_64_isa_abi.AbiOp.Call let call_site_id, ? then isa_abi_emit_call(mut fe, prep, base_off, call_site_id)
+        case x86_64_isa_abi.AbiOp.Return let values, ? then isa_abi_emit_return(mut fe, prep, values)
+    }
+}
+
+fn build_verified_isa_abi_elf_input(x86_64_isa_abi.PreparedAbiFunc prep) → elf.ElfInput ⇥ string {
+    mut X86Emitter fe ← new_x86_emitter()
+    isa_abi_emit_prologue(mut fe, prep)
+    isa_abi_emit_entry_params(mut fe, prep)
+
+    for from prep.ops let op {
+        isa_abi_emit_op(mut fe, prep, 0, op)
+    }
+
+    fe.patch_labels()
+    mut list<elf.DefinedSym> defined ← [elf.DefinedSym { name ← prep.elf_symbol, section ← elf.SectionKind.Text, offset ← 0, size ← fe.bytes.length(), global ← true }]
+    defined.extend(prep.data_layout.defined)
+    return elf.ElfInput { text_bytes ← fe.bytes, rodata ← prep.data_layout.rodata, rodata_align ← prep.data_layout.rodata_align, rw_data ← prep.data_layout.rw_data, rw_data_align ← prep.data_layout.rw_data_align, bss_size ← prep.data_layout.bss_size, bss_align ← prep.data_layout.bss_align, defined ← defined, text_relocs ← fe.relocs, data_relocs ← prep.data_layout.data_relocs }
+}
+
+@ public
+fn compile_verified_isa_abi_object(x86_64_isa_abi.AbiLoweringInput input) → elf.ElfInput ⇥ string {
+    let x86_64_isa_abi.PreparedAbiFunc prep ← x86_64_isa_abi.prepare_verified_abi_func(input)
+    return build_verified_isa_abi_elf_input(prep)
+}
+
+@ public
+fn compile_verified_isa_abi_to_elf(x86_64_isa_abi.AbiLoweringInput input) → list<signed> ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_abi_object(input)
+    return elf.emit_x86_64_object(obj)
+}
+
+@ public
+fn compile_verified_isa_abi_asm(x86_64_isa_abi.AbiLoweringInput input) → string ⇥ string {
+    let elf.ElfInput obj ← compile_verified_isa_abi_object(input)
+    return asm_x86.render(obj)
+}
+
 +++ faber test
 import from "./x86_64" let x86
+import from "./x86_64_isa"
+import from "./x86_64_isa_abi" let isa_abi
+import from "./elf"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/effects"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:isa/copies" let isa_copies
+import from "norma:lir/types"
+
+fn isa_orig(signed i) → ir.Origin {
+    return ir.origin(0, 0, i, 0)
+}
+
+fn check_elf64_x86_64(list<signed> bytes) → void {
+    assert bytes.length() ≻ 64
+    assert bytes[0] ≡ 0x7F and bytes[1] ≡ 0x45 and bytes[2] ≡ 0x4C and bytes[3] ≡ 0x46
+    assert bytes[4] ≡ 2
+    assert bytes[5] ≡ 1
+    assert bytes[16] ≡ 1 and bytes[17] ≡ 0
+    assert bytes[18] ≡ 62 and bytes[19] ≡ 0
+}
+
+fn build_pure_diamond() → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) }], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← isa_orig(1) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 1, result ← 3, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, origin ← isa_orig(2) }, ir.Inst { id ← 2, result ← 4, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 3 }, origin ← isa_orig(3) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← isa_orig(4) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 3, result ← 5, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 5 } }, origin ← isa_orig(5) }, ir.Inst { id ← 4, result ← 6, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 1, rhs ← 5 }, origin ← isa_orig(6) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [6] } }, term_origin ← isa_orig(7) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 7, ty ← ir.ScalarTy.I32, origin ← isa_orig(8) }], insts ← empty, term ← variant ir.Term.Return { values ← [7] }, term_origin ← isa_orig(9) }
+    return ir.Func { id ← 0, name ← "choose_two_sided", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn build_trapping_diamond() → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, origin ← isa_orig(0) }, ir.Inst { id ← 1, result ← 3, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Ne, lhs ← 1, rhs ← 2 }, origin ← isa_orig(1) }], term ← variant ir.Term.Branch { cond ← 3, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← isa_orig(2) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 2, result ← 4, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, origin ← isa_orig(3) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← isa_orig(4) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 3, result ← 5, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 99 } }, origin ← isa_orig(5) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [5] } }, term_origin ← isa_orig(6) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I32, origin ← isa_orig(7) }], insts ← empty, term ← variant ir.Term.Return { values ← [6] }, term_origin ← isa_orig(8) }
+    return ir.Func { id ← 1, name ← "safe_div_guarded", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn build_cyclic_loop() → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, origin ← isa_orig(0) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2] } }, term_origin ← isa_orig(1) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← isa_orig(2) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I64, origin ← isa_orig(3) }, ir.BlockParam { val ← 5, ty ← ir.ScalarTy.I64, origin ← isa_orig(4) }], insts ← [ir.Inst { id ← 1, result ← 6, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 10 } }, origin ← isa_orig(5) }, ir.Inst { id ← 2, result ← 7, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 5, rhs ← 6 }, origin ← isa_orig(6) }], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← isa_orig(7) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 3, result ← 8, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← isa_orig(8) }, ir.Inst { id ← 4, result ← 9, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 5, rhs ← 8 }, origin ← isa_orig(9) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [4, 3, 9] } }, term_origin ← isa_orig(10) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 10, ty ← ir.ScalarTy.I64, origin ← isa_orig(11) }], insts ← empty, term ← variant ir.Term.Return { values ← [10] }, term_origin ← isa_orig(12) }
+    return ir.Func { id ← 2, name ← "swap_loop", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn build_branch_else_fallthrough_with_copy() → ir.Func {
+    # RPO order is [bb0, bb1, bb2]. In bb1, te.target = bb1 (backedge with copy, already
+    # visited) and ee.target = bb2 == next_bid, so the else path must jump over bb1's
+    # then-edge copy stub instead of falling straight through into it.
+    let ir.Block l0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0] } }, term_origin ← isa_orig(0) }
+    let ir.Block l1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 2, ty ← ir.ScalarTy.I64, origin ← isa_orig(1) }], insts ← [ir.Inst { id ← 0, result ← 3, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← isa_orig(2) }, ir.Inst { id ← 1, result ← 4, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 2, rhs ← 3 }, origin ← isa_orig(3) }, ir.Inst { id ← 2, result ← 5, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, origin ← isa_orig(4) }, ir.Inst { id ← 3, result ← 6, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 4, rhs ← 5 }, origin ← isa_orig(5) }], term ← variant ir.Term.Branch { cond ← 6, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [4] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← empty } }, term_origin ← isa_orig(6) }
+    let ir.Block l2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [1] }, term_origin ← isa_orig(7) }
+    return ir.Func { id ← 4, name ← "branch_else_next_with_copy", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [l0, l1, l2] }
+}
+
+fn build_scalar_ops_mix() → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [
+        ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 }, origin ← isa_orig(0) },
+        ir.Inst { id ← 1, result ← 3, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 1, dst_ty ← ir.ScalarTy.I64 }, origin ← isa_orig(1) },
+        ir.Inst { id ← 2, result ← 4, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 2, rhs ← 3 }, origin ← isa_orig(2) },
+        ir.Inst { id ← 3, result ← 5, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 2 } }, origin ← isa_orig(3) },
+        ir.Inst { id ← 4, result ← 6, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.AShr, lhs ← 4, rhs ← 5 }, origin ← isa_orig(4) },
+        ir.Inst { id ← 5, result ← 7, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 6, rhs ← 5 }, origin ← isa_orig(5) },
+        ir.Inst { id ← 6, result ← 8, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Copy { src ← 7 }, origin ← isa_orig(6) },
+        ir.Inst { id ← 7, result ← 9, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Trunc, src ← 8, dst_ty ← ir.ScalarTy.I32 }, origin ← isa_orig(7) }
+    ], term ← variant ir.Term.Return { values ← [9] }, term_origin ← isa_orig(8) }
+    return ir.Func { id ← 3, name ← "scalar_ops_mix", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I16, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+}
+
+fn isa_run_pipeline(ir.Func f, profile.TargetProfile p, bool opt_on) → tuple<ir.Func, reg_validate.VerifiedRegPlan, elf.ElfInput, list<signed>, string> {
+    do {
+        let validate.VerifiedFunc vf0 ← validate.verify_func_proof(f)
+        let effects.SelectResult sr ← effects.if_convert_diamonds(vf0, p, opt_on)
+        let reg_plan.AllocMode mode ← when opt_on then reg_plan.AllocMode.Optimized else reg_plan.AllocMode.Baseline
+        let reg_plan.RegPlan plan ← reg_plan.plan_func_regs(sr.verified, p, 1, mode)
+        let reg_validate.VerifiedRegPlan proof ← reg_validate.verify_reg_plan_proof(plan, sr.verified.func, p, 1)
+        let elf.ElfInput obj ← x86.compile_verified_isa_object(proof, sr.verified.func, p, 1)
+        let list<signed> elf_bytes ← x86.compile_verified_isa_to_elf(proof, sr.verified.func, p, 1)
+        let string disasm ← x86.compile_verified_isa_asm(proof, sr.verified.func, p, 1)
+        return [sr.verified.func, proof, obj, elf_bytes, disasm]
+    }
+    catch err {
+        panic "verified x86-64 pipeline failed"
+    }
+}
 
 describe "isa-x86_64 encoder regressions" {
     test "encodes_prologue_epilogue_and_rsp_sib" {
@@ -4465,5 +5593,764 @@ describe "isa-x86_64 encoder regressions" {
         let list<signed> expected ← [0x8d, 0x34, 0x10, 0x47, 0x8d, 0x14, 0x2c, 0x43, 0x8d, 0x44, 0x2d, 0x00, 0x41, 0x8d, 0x80, 0xc0, 0xbd, 0xf0, 0xff]
         assert e.bytes ≡ expected
         assert e.fixups.length() ≡ 0
+    }
+}
+
+fn prepare_or_panic_test(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed rev) → x86_64_isa.PreparedIsaFunc {
+    do {
+        return x86_64_isa.prepare_verified_func(proof, f, p, rev)
+    }
+    catch err {
+        panic "prepare failed: §"(err)
+    }
+}
+
+describe "isa-x86_64 verified norma:isa scalar selection" {
+    test "pure diamond compares baseline branches vs optimized cmovne ELF64" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func diamond ← build_pure_diamond()
+        let _ base_res ← isa_run_pipeline(diamond, linux, false)
+        let _ opt_res ← isa_run_pipeline(diamond, linux, true)
+        check_elf64_x86_64(base_res[3])
+        check_elf64_x86_64(opt_res[3])
+        assert base_res[0].blocks.length() ≡ 4
+        assert opt_res[0].blocks.length() ≡ 1
+        assert opt_res[0].revision ≻ base_res[0].revision
+        assert base_res[4].contains("jne ") or base_res[4].contains("je ")
+        assert ¬ base_res[4].contains("cmovne ")
+        assert opt_res[4].contains("cmovne ")
+        assert ¬ opt_res[4].contains("jne ") and ¬ opt_res[4].contains("je ")
+        assert opt_res[2].text_bytes.length() ≺ base_res[2].text_bytes.length()
+    }
+
+    test "trapping diamond preserves guarded division and trap relocation" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func guarded ← build_trapping_diamond()
+        let _ base_res ← isa_run_pipeline(guarded, linux, false)
+        let _ opt_res ← isa_run_pipeline(guarded, linux, true)
+        check_elf64_x86_64(base_res[3])
+        check_elf64_x86_64(opt_res[3])
+        assert opt_res[0].blocks.length() ≡ 4
+        assert opt_res[4].contains("div ")
+        assert opt_res[4].contains("__faber_rt_v1_trap_kind_site")
+        assert opt_res[4].contains("ud2")
+        assert opt_res[4].contains("jne ") or opt_res[4].contains("je ")
+        assert ¬ opt_res[4].contains("cmovne ")
+        assert opt_res[2].text_relocs.any(fn (elf.TextReloc r) capture ∴ r.symbol ≡ "__faber_rt_v1_trap_kind_site")
+    }
+
+    test "cyclic swap loop emits verified edge copies and shrinks with register reuse" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func loop_fn ← build_cyclic_loop()
+        let _ base_res ← isa_run_pipeline(loop_fn, linux, false)
+        let _ opt_res ← isa_run_pipeline(loop_fn, linux, true)
+        check_elf64_x86_64(base_res[3])
+        check_elf64_x86_64(opt_res[3])
+        assert base_res[1].plan.spill_requests.length() ≻ opt_res[1].plan.spill_requests.length()
+        assert opt_res[4].contains("mov r11, ")
+        assert opt_res[4].contains("jmp ")
+        assert opt_res[2].text_bytes.length() ≺ base_res[2].text_bytes.length()
+        assert opt_res[2].text_bytes ≢ base_res[2].text_bytes
+    }
+
+    test "decodes mixed scalar conversions shifts and floored signed division" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func mixed ← build_scalar_ops_mix()
+        let _ opt_res ← isa_run_pipeline(mixed, linux, true)
+        check_elf64_x86_64(opt_res[3])
+        assert opt_res[4].contains("movsx ")
+        assert opt_res[4].contains("movzx ")
+        assert opt_res[4].contains("sar ")
+        assert opt_res[4].contains("idiv ")
+        assert opt_res[4].contains("__faber_rt_v1_trap_kind_site")
+    }
+
+    test "branch else path jumps over then edge copy stub when else is next block" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func f ← build_branch_else_fallthrough_with_copy()
+        let _ opt_res ← isa_run_pipeline(f, linux, true)
+        check_elf64_x86_64(opt_res[3])
+        let string disasm ← opt_res[4]
+        let list<string> lines ← disasm.split("\n")
+        # Find the `jne .L_x86_...` for the branch and verify there is an unconditional
+        # `jmp` to the else block BEFORE the `then_stub` label (never falling through).
+        mut signed jne_idx ← -1
+        for from lines at [i] let line {
+            if line.contains("jne ") {
+                jne_idx ← i
+                break
+            }
+        }
+        assert jne_idx ≽ 0
+        mut string then_stub_lbl ← ""
+        let list<string> jne_parts ← lines[jne_idx].trim().split(" ")
+        then_stub_lbl ← jne_parts[jne_parts.length() - 1] + ":"
+        mut signed jmp_idx ← -1
+        mut signed stub_idx ← -1
+        for range jne_idx + 1 ‥ lines.length() let i {
+            if jmp_idx ≺ 0 and lines[i].contains("jmp ") then jmp_idx ← i
+            if stub_idx ≺ 0 and lines[i].trim() ≡ then_stub_lbl then stub_idx ← i
+        }
+        assert jmp_idx ≻ jne_idx
+        assert stub_idx ≻ jmp_idx
+    }
+
+    test "fails closed on stale revision wrong profile tampered reg or copy plan" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Func loop_fn ← build_cyclic_loop()
+        let _ opt_res ← isa_run_pipeline(loop_fn, linux, true)
+        let reg_validate.VerifiedRegPlan proof ← opt_res[1]
+
+        # 1. Stale graph revision produces no output.
+        let ir.Func bumped ← ir.bump_func_revision(loop_fn)
+        mut bool stale_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_to_elf(proof, bumped, linux, 1)
+        }
+        catch err {
+            stale_failed ← true
+        }
+        assert stale_failed
+
+        # 2. Wrong profile revision produces no output.
+        mut bool prof_rev_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_to_elf(proof, loop_fn, linux, 2)
+        }
+        catch err {
+            prof_rev_failed ← true
+        }
+        assert prof_rev_failed
+
+        # 3. Wrong target profiles produce no output.
+        for from [profile.x86_64_pc_windows_msvc(), profile.aarch64_unknown_linux_gnu(), profile.wasm32()] let bad_p {
+            mut bool target_failed ← false
+            do {
+                let _ ? ← x86.compile_verified_isa_to_elf(proof, loop_fn, bad_p, 1)
+            }
+            catch err {
+                target_failed ← true
+            }
+            assert target_failed
+        }
+
+        # 4. Tampered VerifiedRegPlan (reserved rsp assigned to v0) produces no output.
+        mut list<reg_plan.RegAssignment> bad_assigns ← empty
+        for from proof.plan.assignments let a {
+            if a.val ≡ 0 {
+                let reg_plan.PhysReg rsp ← reg_plan.PhysReg { id ← 4, reg_class ← reg_plan.RegClass.Gpr, name ← "rsp", callee_saved ← false, reserved ← true }
+                bad_assigns.append(reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← rsp } } from a)
+            }
+            else {
+                bad_assigns.append(a)
+            }
+        }
+        let reg_plan.RegPlan bad_reg_plan ← reg_plan.RegPlan { assignments ← bad_assigns } from proof.plan
+        let reg_validate.VerifiedRegPlan forged_proof ← reg_validate.VerifiedRegPlan { plan ← bad_reg_plan } from proof
+        mut bool forged_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_to_elf(forged_proof, loop_fn, linux, 1)
+        }
+        catch err {
+            forged_failed ← true
+        }
+        assert forged_failed
+
+        # 5. Tampered edge copy plan produces no output.
+        let x86_64_isa.PreparedIsaFunc prep ← prepare_or_panic_test(proof, loop_fn, linux, 1)
+        mut list<isa_copies.EdgeCopyPlan> bad_edges ← empty
+        for from prep.edge_copies.keys() let eid {
+            let isa_copies.EdgeCopyPlan ep ← prep.edge_copies[eid].plan
+            if eid ≡ 3 then bad_edges.append(isa_copies.EdgeCopyPlan { steps ← empty } from ep)
+            else then bad_edges.append(ep)
+        }
+        mut bool copy_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_with_copies_to_elf(proof, loop_fn, linux, 1, bad_edges)
+        }
+        catch err {
+            copy_failed ← true
+        }
+        assert copy_failed
+    }
+}
+
+fn rd_u16_le(list<signed> b, signed off) → signed {
+    return b[off] ∨ (b[off + 1] ⇐ 8)
+}
+
+fn rd_u32_le(list<signed> b, signed off) → signed {
+    return rd_u16_le(b, off) ∨ (rd_u16_le(b, off + 2) ⇐ 16)
+}
+
+fn rd_u64_le(list<signed> b, signed off) → signed {
+    let signed lo ← rd_u32_le(b, off)
+    let signed hi ← rd_u32_le(b, off + 4)
+    if hi ≽ 2147483648 ∴ ((hi - 4294967296) * 4294967296) + lo
+    return (hi * 4294967296) + lo
+}
+
+fn rd_cstr(list<signed> b, signed start) → string {
+    mut lb8 raw ← empty
+    mut signed i ← start
+    for ∞ while i ≺ b.length() and b[i] ≢ 0 {
+        let u8 u ↤ b[i] ∧ 0xFF ⊥ 0
+        raw.append(u ↦ b8)
+        i ↑
+    }
+    return raw ↦ string ⊥ ""
+}
+
+fn find_elf_section_off(list<signed> bytes, string target_name) → signed {
+    let signed shoff ← rd_u64_le(bytes, 40)
+    let signed shentsize ← rd_u16_le(bytes, 58)
+    let signed shnum ← rd_u16_le(bytes, 60)
+    let signed shstrndx ← rd_u16_le(bytes, 62)
+    let signed shstr_off ← rd_u64_le(bytes, shoff + shstrndx * shentsize + 24)
+    for exclusive shnum let i {
+        let signed sh ← shoff + i * shentsize
+        let signed name_off ← rd_u32_le(bytes, sh)
+        if rd_cstr(bytes, shstr_off + name_off) ≡ target_name ∴ sh
+    }
+    return -1
+}
+
+fn collect_elf_rela_summary(list<signed> bytes, string rela_name) → list<string> {
+    let signed rela_sh ← find_elf_section_off(bytes, rela_name)
+    let signed sym_sh ← find_elf_section_off(bytes, ".symtab")
+    let signed str_sh ← find_elf_section_off(bytes, ".strtab")
+    assert rela_sh ≽ 0 and sym_sh ≽ 0 and str_sh ≽ 0
+    let signed rela_off ← rd_u64_le(bytes, rela_sh + 24)
+    let signed rela_size ← rd_u64_le(bytes, rela_sh + 32)
+    let signed sym_off ← rd_u64_le(bytes, sym_sh + 24)
+    let signed str_off ← rd_u64_le(bytes, str_sh + 24)
+    mut list<string> out ← empty
+    mut signed pos ← 0
+    for ∞ while pos ≺ rela_size {
+        let signed ent ← rela_off + pos
+        let signed r_info ← rd_u64_le(bytes, ent + 8)
+        let signed r_addend ← rd_u64_le(bytes, ent + 16)
+        let signed sym_idx ← r_info ⇒ 32
+        let signed r_type ← r_info ∧ 0xFFFFFFFF
+        let signed st_name ← rd_u32_le(bytes, sym_off + sym_idx * 24)
+        let string sym ← rd_cstr(bytes, str_off + st_name)
+        out.append("§:§:§"(sym, r_type, r_addend))
+        pos ← pos + 24
+    }
+    return out
+}
+
+fn build_abi_test_module() → ir.Module {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [
+        ir.Inst { id ← 0, result ← 7, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) },
+        ir.Inst { id ← 1, result ← 8, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 3 }, origin ← isa_orig(1) },
+        ir.Inst { id ← 2, result ← 9, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 7, rhs ← 8 }, origin ← isa_orig(2) }
+    ], term ← variant ir.Term.Return { values ← [9] }, term_origin ← isa_orig(3) }
+    mut list<ir.FuncParam> ps ← empty
+    for exclusive 6 let i {
+        ps.append(ir.FuncParam { val ← i, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) })
+    }
+    let ir.Func f ← ir.Func { id ← 0, name ← "abi_full_demo", revision ← 1, params ← ps, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+    let ir.Block hb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) }], term ← variant ir.Term.Return { values ← [2] }, term_origin ← isa_orig(1) }
+    let ir.Func helper ← ir.Func { id ← 1, name ← "helper_add", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← isa_orig(0) }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [hb0] }
+    return ir.Module { name ← "abi_elf_mod", revision ← 1, functions ← [f, helper], exports ← empty }
+}
+
+fn build_abi_full_input(bool baseline) → isa_abi.AbiLoweringInput {
+    let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+    let ir.Module m ← build_abi_test_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig sig7 ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+    let calls.CallSig sig2 ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+    let calls.RuntimeImportDecl imp ← calls.RuntimeImportDecl { symbol ← calls.SymbolIdentity { id ← 20, canonical_symbol ← "ext_sum7", display_name ← "ext_sum7" }, namespace ← "rt", sig ← sig7, needs_arena ← false, effects ← [calls.CallEffect.Pure], origin ← isa_orig(0) }
+    let calls.RuntimeBinding bind ← calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "ext_sum7", sig ← sig7, provides_arena ← false }
+    let calls.CallSite cs_ext ← calls.CallSite { id ← 1, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← 20, callee_val ← -1, sig ← sig7, arg_vals ← [0, 1, 2, 3, 4, 5, 7], arg_tys ← sig7.params, result_vals ← [8, 9], result_tys ← sig7.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(0) }
+    let calls.CallSite cs_dir ← calls.CallSite { id ← 2, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 1, callee_val ← -1, sig ← sig2, arg_vals ← [8, 9], arg_tys ← sig2.params, result_vals ← [7], result_tys ← sig2.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(1) }
+    let calls.CallSite cs_ind ← calls.CallSite { id ← 3, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← 0, sig ← sig2, arg_vals ← [7, 8], arg_tys ← sig2.params, result_vals ← [9], result_tys ← sig2.rets, effects ← [calls.CallEffect.Pure], origin ← isa_orig(2) }
+    let calls.CallPlan cplan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [imp], sites ← [cs_ext, cs_dir, cs_ind] }
+    let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 16, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_ro ← storage.DataSymbolDecl { id ← 0, name ← ".Lfaber_ro_val", size_bytes ← 8, align_bytes ← 8, readonly ← true, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_rw ← storage.DataSymbolDecl { id ← 1, name ← "ptr_table", size_bytes ← 16, align_bytes ← 8, readonly ← false, origin ← isa_orig(0) }
+    let storage.DataSymbolDecl sym_bss ← storage.DataSymbolDecl { id ← 2, name ← "bss_slot", size_bytes ← 16, align_bytes ← 16, readonly ← false, origin ← isa_orig(0) }
+    let list<storage.MemAccess> accs ← [
+        storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(0) },
+        storage.MemAccess { id ← 1, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(1) },
+        storage.MemAccess { id ← 2, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 2, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(2) }
+    ]
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← f.id, func_revision ← f.revision, slots ← [s0], symbols ← [sym_ro, sym_rw, sym_bss], accesses ← accs }
+
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let reg_plan.AllocMode mode ← when baseline then reg_plan.AllocMode.Baseline else reg_plan.AllocMode.Optimized
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, linux, 1, mode)
+        let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, linux, 1)
+        let call_abi.CallSignatureLayout lay7 ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.FaberFast, linux, isa_orig(0))
+        let call_abi.CallSignatureLayout lay2 ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64], types.CallConv.PlatformC, linux, isa_orig(1))
+        let frame.FramePlan fp ← frame.build_frame_plan(f, rp, sp, lay7.outgoing_stack_aligned_bytes, linux, 1)
+        let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, sp, linux, 1)
+        let calls.VerifiedCallPlan vcp ← calls.verify_call_plan_proof(cplan, m, f, linux, [bind])
+        let list<reg_plan.PhysReg> clobbers ← call_abi.caller_saved_gprs_for_profile(linux)
+        let list<call_abi.NativeCallSiteAbi> abi_sites ← [
+            call_abi.NativeCallSiteAbi { call_site_id ← 1, call_pos ← 1, cc ← types.CallConv.FaberFast, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], arg_locs ← lay7.arg_locs, ret_locs ← lay7.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay7.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(0) },
+            call_abi.NativeCallSiteAbi { call_site_id ← 2, call_pos ← 2, cc ← types.CallConv.PlatformC, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← lay2.arg_locs, ret_locs ← lay2.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay2.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(1) },
+            call_abi.NativeCallSiteAbi { call_site_id ← 3, call_pos ← 3, cc ← types.CallConv.PlatformC, arg_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← lay2.arg_locs, ret_locs ← lay2.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← lay2.outgoing_stack_aligned_bytes, call_stack_align ← linux.stack_align, origin ← isa_orig(2) }
+        ]
+        let call_abi.NativeCallAbiPlan aplan ← call_abi.NativeCallAbiPlan { func_id ← f.id, func_revision ← f.revision, target_id ← linux.id, profile_revision ← 1, saved_regs ← rp.callee_saved_used, sites ← abi_sites }
+        let call_abi.VerifiedNativeCallAbiPlan vap ← call_abi.verify_native_call_abi_plan_proof(aplan, vcp, vrp, vfp, f, linux, 1)
+        let list<isa_abi.DataObjectDef> data_objs ← [
+            isa_abi.DataObjectDef { symbol_id ← 0, sym_name ← ".Lfaber_ro_val", bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11], align_bytes ← 8, readonly ← true, global ← false, relocs ← empty },
+            isa_abi.DataObjectDef { symbol_id ← 1, sym_name ← "ptr_table", bytes ← empty, align_bytes ← 8, readonly ← false, global ← true, relocs ← [isa_abi.DataObjectReloc { offset ← 0, symbol ← ".Lfaber_ro_val", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }, isa_abi.DataObjectReloc { offset ← 8, symbol ← "abi_full_demo", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }] },
+            isa_abi.DataObjectDef { symbol_id ← 2, sym_name ← "bss_slot", bytes ← empty, align_bytes ← 16, readonly ← false, global ← true, relocs ← empty }
+        ]
+        let list<isa_abi.CallTargetSymbol> cts ← [
+            isa_abi.CallTargetSymbol { call_site_id ← 1, symbol ← "ext_sum7" },
+            isa_abi.CallTargetSymbol { call_site_id ← 2, symbol ← "helper_add" }
+        ]
+        let list<isa_abi.AbiOp> ops ← [
+            variant isa_abi.AbiOp.LoadStackAddr { dst_val ← 7, slot_id ← 0, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 0, val_id ← 0, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.LoadDataAddr { dst_val ← 8, symbol_id ← 1, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 1, val_id ← 7, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.MemAccessOp { access_id ← 2, val_id ← 7, origin ← isa_orig(2) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 1, origin ← isa_orig(0) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 2, origin ← isa_orig(1) },
+            variant isa_abi.AbiOp.Call { call_site_id ← 3, origin ← isa_orig(2) },
+            variant isa_abi.AbiOp.Return { values ← [9], origin ← isa_orig(3) }
+        ]
+        return isa_abi.AbiLoweringInput { module ← m, func ← f, target ← linux, profile_revision ← 1, reg_proof ← vrp, storage_plan ← sp, frame_proof ← vfp, call_proof ← vcp, runtime_bindings ← [bind], call_abi_proof ← vap, data_objects ← data_objs, call_targets ← cts, ops ← ops }
+    }
+    catch err {
+        panic "failed to build ABI full test input"
+    }
+}
+
+describe "isa-x86_64 verified ABI calls frames and storage" {
+    test "emits verified SysV calls, spills, stack alignment, and ELF64 relocations" {
+        for from [false, true] let baseline {
+            let isa_abi.AbiLoweringInput input ← build_abi_full_input(baseline)
+
+            do {
+                let isa_abi.PreparedAbiFunc prep ← isa_abi.prepare_verified_abi_func(input)
+                if (prep.saved_reg_ids.length() * 8 + prep.body_alloc_bytes) % 16 ≢ 0 then panic "align: saved=§ alloc=§"(prep.saved_reg_ids.length(), prep.body_alloc_bytes)
+                if ¬ prep.storage_slots.has(0) then panic "missing storage_slots[0]"
+                if baseline {
+                    mut signed spilled_checked ← 0
+                    for from input.frame_proof.plan.slots let slot {
+                        if slot.kind ≡ frame.FrameSlotKind.Spill {
+                            let isa_abi.IsaAbiLoc spilled ← isa_abi.abi_val_loc(prep, slot.ssa_val)
+                            if spilled.in_reg then panic "expected spilled v§ in memory, got reg §"(slot.ssa_val, spilled.reg_id)
+                            if spilled.stack_off ≢ slot.offset_bytes then panic "spill off mismatch for v§: § vs §"(slot.ssa_val, spilled.stack_off, slot.offset_bytes)
+                            spilled_checked ↑
+                        }
+                    }
+                    if spilled_checked ≡ 0 then panic "expected at least one verified frame spill slot in baseline mode"
+                }
+
+                let elf.ElfInput obj ← x86.compile_verified_isa_abi_object(input)
+                let list<signed> elf_bytes ← x86.compile_verified_isa_abi_to_elf(input)
+                let string disasm ← x86.compile_verified_isa_abi_asm(input)
+                check_elf64_x86_64(elf_bytes)
+
+                # Inspect ELF64 sections independently.
+                let signed ro_sh ← find_elf_section_off(elf_bytes, ".rodata")
+                let signed data_sh ← find_elf_section_off(elf_bytes, ".data")
+                let signed bss_sh ← find_elf_section_off(elf_bytes, ".bss")
+                assert ro_sh ≽ 0 and data_sh ≽ 0 and bss_sh ≽ 0
+                assert rd_u64_le(elf_bytes, ro_sh + 8) ≡ 2
+                assert rd_u64_le(elf_bytes, data_sh + 8) ≡ 3
+                assert rd_u32_le(elf_bytes, bss_sh + 4) ≡ 8
+                assert rd_u64_le(elf_bytes, bss_sh + 32) ≡ 16
+
+                # Verify exact ELF64 relocations, types, and addends.
+                let list<string> text_relas ← collect_elf_rela_summary(elf_bytes, ".rela.text")
+                assert "ext_sum7:4:-4" ∈ text_relas
+                assert "helper_add:4:-4" ∈ text_relas
+                assert "ptr_table:2:-4" ∈ text_relas
+                assert ".Lfaber_ro_val:2:-4" ∈ text_relas
+                assert "bss_slot:2:-4" ∈ text_relas
+                let list<string> data_relas ← collect_elf_rela_summary(elf_bytes, ".rela.data")
+                assert ".Lfaber_ro_val:1:0" ∈ data_relas
+                assert "abi_full_demo:1:0" ∈ data_relas
+
+                # Check SysV AMD64 disassembly shape.
+                assert disasm.contains("push rbp")
+                assert disasm.contains("call ext_sum7")
+                assert disasm.contains("call helper_add")
+                assert disasm.contains("call r11")
+                assert disasm.contains("lea ") and disasm.contains("[rip + ptr_table]")
+                assert disasm.contains("[rsp") and disasm.contains("mov ")
+                assert obj.rodata.length() ≡ 8
+                assert obj.rw_data.length() ≡ 16
+                assert obj.bss_size ≡ 16
+            }
+            catch err {
+                panic "verified ABI emit failed (baseline=§): §"(baseline, err)
+            }
+        }
+    }
+
+    test "verified ABI path emits zero bytes on stale, misaligned, clobber, profile, and symbol errors" {
+        let isa_abi.AbiLoweringInput valid ← build_abi_full_input(false)
+
+        # 1. Stale graph revision.
+        let ir.Func bumped ← ir.bump_func_revision(valid.func)
+        mut bool stale_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { func ← bumped } from valid)
+        }
+        catch err {
+            stale_failed ← true
+        }
+        assert stale_failed
+
+        # 2. Misaligned frame plan.
+        let frame.FramePlan bad_fp ← frame.FramePlan { total_frame_bytes ← valid.frame_proof.plan.total_frame_bytes + 8 } from valid.frame_proof.plan
+        let frame.VerifiedFramePlan forged_vfp ← frame.VerifiedFramePlan { plan ← bad_fp } from valid.frame_proof
+        mut bool frame_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { frame_proof ← forged_vfp } from valid)
+        }
+        catch err {
+            frame_failed ← true
+        }
+        assert frame_failed
+
+        # 3. Clobber-violating call ABI plan.
+        let call_abi.NativeCallSiteAbi s0 ← valid.call_abi_proof.plan.sites[0]
+        let call_abi.NativeCallSiteAbi bad_s0 ← call_abi.NativeCallSiteAbi { clobbered_gprs ← empty } from s0
+        let call_abi.NativeCallAbiPlan bad_ap ← call_abi.NativeCallAbiPlan { sites ← [bad_s0, valid.call_abi_proof.plan.sites[1], valid.call_abi_proof.plan.sites[2]] } from valid.call_abi_proof.plan
+        let call_abi.VerifiedNativeCallAbiPlan forged_vap ← call_abi.VerifiedNativeCallAbiPlan { plan ← bad_ap } from valid.call_abi_proof
+        mut bool clobber_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { call_abi_proof ← forged_vap } from valid)
+        }
+        catch err {
+            clobber_failed ← true
+        }
+        assert clobber_failed
+
+        # 4. Win64 / AArch64 / Wasm32 wrong profiles.
+        for from [profile.x86_64_pc_windows_msvc(), profile.aarch64_unknown_linux_gnu(), profile.wasm32()] let bad_p {
+            mut bool prof_failed ← false
+            do {
+                let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { target ← bad_p } from valid)
+            }
+            catch err {
+                prof_failed ← true
+            }
+            assert prof_failed
+        }
+
+        # 5. Unresolved runtime binding and unresolved data symbol.
+        mut bool bind_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { runtime_bindings ← empty } from valid)
+        }
+        catch err {
+            bind_failed ← true
+        }
+        assert bind_failed
+
+        mut bool data_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { data_objects ← empty } from valid)
+        }
+        catch err {
+            data_failed ← true
+        }
+        assert data_failed
+
+        # 6. Readonly data store violation via forged storage plan.
+        let storage.StoragePlan ∪ none base_sp ← valid.storage_plan
+        assert base_sp ⊭ none
+        let storage.MemAccess bad_acc ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← isa_orig(0) }
+        let storage.StoragePlan bad_sp ← storage.StoragePlan { accesses ← [bad_acc] } from base_sp
+        mut bool ro_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { storage_plan ← bad_sp } from valid)
+        }
+        catch err {
+            ro_failed ← true
+        }
+        if ¬ ro_failed then panic "ro_failed false"
+
+        # 7. Missing call target mapping for runtime import.
+        mut bool target_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { call_targets ← empty } from valid)
+        }
+        catch err {
+            target_failed ← true
+        }
+        if ¬ target_failed then panic "target_failed false"
+
+        # 8. Live-across-call value assigned to caller-saved rax.
+        #    Pick a value whose live range strictly spans call_pos = 1.
+        mut signed victim_val ← -1
+        for from valid.reg_proof.plan.assignments let a {
+            if a.range.start_pos ≺ 1 and a.range.end_pos ≻ 1 {
+                victim_val ← a.val
+                break
+            }
+        }
+        assert victim_val ≽ 0
+        mut list<reg_plan.RegAssignment> bad_assigns ← empty
+        for from valid.reg_proof.plan.assignments let a {
+            if a.val ≡ victim_val {
+                let reg_plan.PhysReg rax ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "rax", callee_saved ← false, reserved ← false }
+                bad_assigns.append(reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← rax } } from a)
+            }
+            else {
+                bad_assigns.append(a)
+            }
+        }
+        let reg_plan.RegPlan bad_rp ← reg_plan.RegPlan { assignments ← bad_assigns } from valid.reg_proof.plan
+        let reg_validate.VerifiedRegPlan forged_vrp ← reg_validate.VerifiedRegPlan { plan ← bad_rp } from valid.reg_proof
+        mut bool live_clobber_failed ← false
+        do {
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(isa_abi.AbiLoweringInput { reg_proof ← forged_vrp } from valid)
+        }
+        catch err {
+            live_clobber_failed ← true
+        }
+        if ¬ live_clobber_failed then panic "live_clobber_failed false (victim v§)"(victim_val)
+    }
+
+    test "verified ABI path rejects narrow (<8-byte) frame spill slots before emitting ELF bytes" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 6, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) }], term ← variant ir.Term.Return { values ← [6] }, term_origin ← isa_orig(1) }
+        mut list<ir.FuncParam> ps ← empty
+        for exclusive 6 let i {
+            ps.append(ir.FuncParam { val ← i, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) })
+        }
+        let ir.Func f ← ir.Func { id ← 0, name ← "narrow_spill_demo", revision ← 1, params ← ps, rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+        let ir.Module m ← ir.Module { name ← "narrow_spill_mod", revision ← 1, functions ← [f], exports ← empty }
+        let calls.CallPlan cplan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← empty, sites ← empty }
+        mut bool narrow_rejected ← false
+        mut string err_msg ← ""
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, linux, 1, reg_plan.AllocMode.Baseline)
+            let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, linux, 1)
+            let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, linux, 1)
+            let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, null, linux, 1)
+            let calls.VerifiedCallPlan vcp ← calls.verify_call_plan_proof(cplan, m, f, linux, empty)
+            let call_abi.NativeCallAbiPlan aplan ← call_abi.NativeCallAbiPlan { func_id ← f.id, func_revision ← f.revision, target_id ← linux.id, profile_revision ← 1, saved_regs ← rp.callee_saved_used, sites ← empty }
+            let call_abi.VerifiedNativeCallAbiPlan vap ← call_abi.verify_native_call_abi_plan_proof(aplan, vcp, vrp, vfp, f, linux, 1)
+            let isa_abi.AbiLoweringInput input ← isa_abi.AbiLoweringInput { module ← m, func ← f, target ← linux, profile_revision ← 1, reg_proof ← vrp, storage_plan ← null, frame_proof ← vfp, call_proof ← vcp, runtime_bindings ← empty, call_abi_proof ← vap, data_objects ← empty, call_targets ← empty, ops ← [variant isa_abi.AbiOp.Return { values ← [6], origin ← isa_orig(1) }] }
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(input)
+        }
+        catch err {
+            narrow_rejected ← true
+            err_msg ← "§"(err)
+        }
+
+        if ¬ narrow_rejected then panic "expected narrow 4-byte spill slot to fail closed"
+        if ¬ err_msg.contains("narrower than the x86-64 8-byte spill access") then panic "unexpected error: §"(err_msg)
+    }
+}
+
+import from "./isa_lir" let lir
+
+fn x86_contains_bytes(list<signed> haystack, list<signed> needle) → bool {
+    if haystack.length() ≺ needle.length() then return false
+
+    for inclusive haystack.length() - needle.length() let start {
+        mut bool equal ← true
+
+        for exclusive needle.length() let i {
+            if haystack[start + i] ≢ needle[i] then equal ← false
+        }
+
+        if equal then return true
+    }
+
+    return false
+}
+
+fn x86_count_substr(string haystack, string needle) → signed {
+    mut signed count ← 0
+    mut signed pos ← 0
+
+    for ∞ while pos + needle.length() ≼ haystack.length() {
+        let string win ← haystack.slice(pos, pos + needle.length()) ⊥ ""
+
+        if win ≡ needle {
+            count ↑
+            pos ← pos + needle.length()
+        }
+        else then pos ↑
+    }
+
+    return count
+}
+
+describe "guarded wide signed division and remainder" {
+    test "sdiv.floor emits guarded cqo+idiv fast path with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "quotient") (entries (entry export "quotient" fn0)) (functions (fn fn0 "quotient" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int sdiv.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert disasm.contains("cqo")
+            assert disasm.contains("idiv rsi")
+            # Sign-extension guards for both dividend (rdx) and divisor (rdi).
+            assert x86_count_substr(disasm, "sar r10, 63") ≡ 2
+            assert disasm.contains("cmp rdx, r10")
+            assert disasm.contains("cmp rdi, r10")
+            # Critical i64::MIN / -1 guard redirects to the 128-bit fallback loop.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0xba, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80])
+            assert disasm.contains("cmp rax, r10")
+            # xor r10, rsi (a ^ b) precedes cqo; idiv rsi; flooring fixup decrements rax.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0x31, 0xf2, 0x48, 0x99, 0x48, 0xf7, 0xfe])
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x83, 0xe8, 0x01])
+            # Div-by-zero and i128::MIN / -1 store-overflow traps remain intact.
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 2
+            # 128-bit fallback loop remains intact for >64-bit operands and i64::MIN / -1.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xc0, 0x48, 0x11, 0xd2, 0x4d, 0x11, 0xc0, 0x4d, 0x11, 0xc9])
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "srem.floor emits guarded cqo+idiv fast path with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "remainder") (entries (entry export "remainder" fn0)) (functions (fn fn0 "remainder" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int srem.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert disasm.contains("cqo")
+            assert disasm.contains("idiv rsi")
+            assert x86_count_substr(disasm, "sar r10, 63") ≡ 2
+            assert disasm.contains("cmp rdx, r10")
+            assert disasm.contains("cmp rdi, r10")
+            # Critical i64::MIN / -1 guard prevents #DE on idiv for remainder too.
+            assert x86_contains_bytes(elf_bytes, [0x49, 0xba, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80])
+            assert disasm.contains("cmp rax, r10")
+            assert x86_contains_bytes(elf_bytes, [0x49, 0x31, 0xf2, 0x48, 0x99, 0x48, 0xf7, 0xfe])
+            # Flooring fixup adds divisor (rsi) to remainder (rdx), then moves rdx to rax.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xf2, 0x48, 0x89, 0xd0, 0x48, 0x99])
+            # Div-by-zero trap only (i128::MIN % -1 yields 0, does not trap).
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 1
+            # 128-bit fallback loop remains intact.
+            assert x86_contains_bytes(elf_bytes, [0x48, 0x01, 0xc0, 0x48, 0x11, 0xd2, 0x4d, 0x11, 0xc0, 0x4d, 0x11, 0xc9])
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "wide i128 sdiv.floor and srem.floor keep trap and fallback semantics" {
+        let string input ← «(lir (schema 1) (name "wide_div") (entries (entry export "sdiv128" fn0) (entry export "srem128" fn1)) (functions (fn fn0 "sdiv128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int sdiv.floor v0 v1)) (ret v2))) (fn fn1 "srem128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int srem.floor v0 v1)) (ret v2)))))»
+
+        do {
+            let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, false)
+            check_elf64_x86_64(elf_bytes)
+            let string disasm ← x86.compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ disasm.contains(".byte")
+            assert x86_count_substr(disasm, "idiv rsi") ≡ 2
+            assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 3
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "constant small memzero and memcpy lowering" {
+    test "unrolls memzero across sizes 0..=64 and keeps rep stosb for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mz") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 §))) (inst (res) (memzero v0 v1)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, basic)
+                    check_elf64_x86_64(elf_bytes)
+                    let string disasm ← x86.compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ disasm.contains(".byte")
+
+                    if n ≼ 64 {
+                        assert ¬ disasm.contains("rep stosb")
+                        assert ¬ disasm.contains("j")
+                    }
+                    else {
+                        assert disasm.contains("rep stosb")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ disasm.contains("[rdi")
+                    }
+                    elif n ≡ 16 {
+                        assert x86_count_substr(disasm, "[rdi") ≡ 2
+                    }
+                }
+            }
+            catch err {
+                panic err
+            }
+        }
+    }
+
+    test "unrolls memcpy across sizes 0..=64 and keeps rep movsb for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mc") (entries (entry export "mc" fn0)) (functions (fn fn0 "mc" (sig (cc fast) (params ptr ptr) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i64)) (const (i64 §))) (inst (res) (memcpy v0 v1 v2)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, basic)
+                    check_elf64_x86_64(elf_bytes)
+                    let string disasm ← x86.compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ disasm.contains(".byte")
+
+                    if n ≼ 64 {
+                        assert ¬ disasm.contains("rep movsb")
+                        assert ¬ disasm.contains("j")
+                    }
+                    else {
+                        assert disasm.contains("rep movsb")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ disasm.contains("[rsi")
+                        assert ¬ disasm.contains("[rdi")
+                    }
+                    elif n ≡ 16 {
+                        assert x86_count_substr(disasm, "[rsi") ≡ 2
+                        assert x86_count_substr(disasm, "[rdi") ≡ 2
+                    }
+                }
+            }
+            catch err {
+                panic err
+            }
+        }
+    }
+
+    test "respects narrow integer width and falls back for negative constants" {
+        let string neg64 ← «(lir (schema 1) (name "mz_neg64") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string neg32 ← «(lir (schema 1) (name "mz_neg32") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (const (i32 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string u8_16 ← «(lir (schema 1) (name "mz_u8") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i8)) (const (i8 16))) (inst (res) (memzero v0 v1)) (ret)))))»
+
+        do {
+            let string a_neg64 ← x86.compile_lir_asm(neg64, true, lir.default_display_tokens())
+            let string a_neg32 ← x86.compile_lir_asm(neg32, true, lir.default_display_tokens())
+            let string a_u8_16 ← x86.compile_lir_asm(u8_16, true, lir.default_display_tokens())
+            assert ¬ a_neg64.contains(".byte") and a_neg64.contains("rep stosb")
+            assert ¬ a_neg32.contains(".byte") and a_neg32.contains("rep stosb")
+            assert ¬ a_u8_16.contains(".byte") and ¬ a_u8_16.contains("rep stosb") and x86_count_substr(a_u8_16, "[rdi") ≡ 2
+        }
+        catch err {
+            panic err
+        }
     }
 }

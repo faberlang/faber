@@ -619,58 +619,53 @@ impl FnLowerer<'_> {
         rhs_info: ScalarInfo,
         insts: &mut Vec<Inst>,
     ) -> Result<ValId, LowerError> {
-        let (signed, unsigned, s_info, u_info, signed_on_left) = if lhs_info.is_signed_int() {
-            (lhs, rhs, lhs_info, rhs_info, true)
+        // Normalize to `signed ? unsigned` before emitting so swapped operands never duplicate IR.
+        let signed_on_left = lhs_info.is_signed_int();
+        let (signed, unsigned, s_info, u_info) = if signed_on_left {
+            (lhs, rhs, lhs_info, rhs_info)
         } else {
-            (rhs, lhs, rhs_info, lhs_info, false)
+            (rhs, lhs, rhs_info, lhs_info)
+        };
+        let (neg_is_true, pos_cmp) = match (op, signed_on_left) {
+            (MirBinOp::Eq, _) => (false, CmpOp::Eq),
+            (MirBinOp::NotEq, _) => (true, CmpOp::Ne),
+            (MirBinOp::Lt, true) | (MirBinOp::Gt, false) => (true, CmpOp::ULt),
+            (MirBinOp::Gt, true) | (MirBinOp::Lt, false) => (false, CmpOp::UGt),
+            (MirBinOp::LtEq, true) | (MirBinOp::GtEq, false) => (true, CmpOp::ULe),
+            (MirBinOp::GtEq, true) | (MirBinOp::LtEq, false) => (false, CmpOp::UGe),
+            _ => return Err(refuse("cmp-op", &self.name)),
         };
         let wide_bits = s_info.bit_width.max(u_info.bit_width);
         let Some(ty) = carrier_ty(wide_bits) else {
             return self.wide_cmp_scalars(op, lhs, lhs_info, rhs, rhs_info, insts);
         };
+        // Fold the negative guard when the signed operand is a block-local constant.
+        let signed_const = insts
+            .iter()
+            .rev()
+            .find(|i| i.results.first().is_some_and(|(id, _)| *id == signed))
+            .and_then(|i| match i.op {
+                Op::Const(Constant::I8(n)) => Some(i128::from(n)),
+                Op::Const(Constant::I16(n)) => Some(i128::from(n)),
+                Op::Const(Constant::I32(n)) => Some(i128::from(n)),
+                Op::Const(Constant::I64(n)) => Some(i128::from(n)),
+                Op::Const(Constant::I128(n)) => Some(n),
+                _ => None,
+            });
+        let neg_val = i8::from(neg_is_true);
+        if signed_const.is_some_and(|n| n < 0) {
+            return Ok(self.emit_const(insts, Constant::I8(neg_val)));
+        }
         let s_w = self.fit_extend(insts, signed, s_info, ty);
         let u_w = self.fit_extend(insts, unsigned, u_info, ty);
+        let pos_val = self.emit_cmp(insts, pos_cmp, s_w, u_w);
+        if signed_const.is_some() {
+            return Ok(pos_val);
+        }
         let zero_s = self.emit_const(insts, zero_constant(s_info.ty));
         let neg = self.emit_cmp(insts, CmpOp::SLt, signed, zero_s);
-        let one = self.emit_const(insts, Constant::I8(1));
-        let zero_b = self.emit_const(insts, Constant::I8(0));
-        let pos_eq = self.emit_cmp(insts, CmpOp::Eq, s_w, u_w);
-        let pos_ne = self.emit_cmp(insts, CmpOp::Ne, s_w, u_w);
-        let pos_lt = self.emit_cmp(insts, CmpOp::ULt, s_w, u_w);
-        let pos_gt = self.emit_cmp(insts, CmpOp::UGt, s_w, u_w);
-        let pos_le = self.emit_cmp(insts, CmpOp::ULe, s_w, u_w);
-        let pos_ge = self.emit_cmp(insts, CmpOp::UGe, s_w, u_w);
-        // Predicates are expressed as signed ? unsigned.
-        let (neg_val, pos_val) = match op {
-            MirBinOp::Eq => (zero_b, pos_eq),
-            MirBinOp::NotEq => (one, pos_ne),
-            MirBinOp::Lt => (one, pos_lt),
-            MirBinOp::Gt => (zero_b, pos_gt),
-            MirBinOp::LtEq => (one, pos_le),
-            MirBinOp::GtEq => (zero_b, pos_ge),
-            _ => return Err(refuse("cmp-op", &self.name)),
-        };
-        let mut as_signed_left = self.emit_select(insts, Ty::I8, neg, neg_val, pos_val);
-        if !signed_on_left {
-            // Unsigned ? signed is the swapped predicate.
-            as_signed_left = match op {
-                MirBinOp::Eq | MirBinOp::NotEq => as_signed_left,
-                MirBinOp::Lt => {
-                    self.cmp_mixed_sign(MirBinOp::Gt, rhs, lhs, rhs_info, lhs_info, insts)?
-                }
-                MirBinOp::Gt => {
-                    self.cmp_mixed_sign(MirBinOp::Lt, rhs, lhs, rhs_info, lhs_info, insts)?
-                }
-                MirBinOp::LtEq => {
-                    self.cmp_mixed_sign(MirBinOp::GtEq, rhs, lhs, rhs_info, lhs_info, insts)?
-                }
-                MirBinOp::GtEq => {
-                    self.cmp_mixed_sign(MirBinOp::LtEq, rhs, lhs, rhs_info, lhs_info, insts)?
-                }
-                _ => return Err(refuse("cmp-op", &self.name)),
-            };
-        }
-        Ok(as_signed_left)
+        let neg_c = self.emit_const(insts, Constant::I8(neg_val));
+        Ok(self.emit_select(insts, Ty::I8, neg, neg_c, pos_val))
     }
 
     pub(super) fn lower_switch(
@@ -1997,3 +1992,7 @@ fn ranged_float_clamp_upper(width: NumericWidth, hi_bits: u64, hi_inclusive: boo
     }
     hi.next_down()
 }
+
+#[cfg(test)]
+#[path = "emit_test.rs"]
+mod emit_test;

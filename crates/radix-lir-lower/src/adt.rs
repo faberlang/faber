@@ -120,14 +120,25 @@ impl FnLowerer<'_> {
 
         let direct_enum = dst_layout == enum_layout;
         let needs_staging = !direct_enum || fields_use_base(&aggregate.fields, &dst_base);
-        let target_addr = if needs_staging && enum_layout.size > 0 {
-            let slot = self.alloc_layout_slot(enum_layout.size, enum_layout.align);
-            self.emit_stack_addr(&mut cursor.insts, slot)
+        let target_slot = if needs_staging && enum_layout.size > 0 {
+            Some(self.alloc_layout_slot(enum_layout.size, enum_layout.align))
         } else {
-            dst_addr
+            None
+        };
+        let target_addr = match target_slot {
+            Some(slot) => self.emit_stack_addr(&mut cursor.insts, slot),
+            None => dst_addr,
         };
 
-        self.emit_mem_zero(&mut cursor.insts, target_addr, enum_layout.size);
+        match enum_variant_gap_zero_stores(&enum_layout, &variant, &aggregate.fields) {
+            Some(gaps) => {
+                for (offset, zero) in gaps {
+                    let zero_val = self.emit_const(&mut cursor.insts, zero);
+                    self.emit_store_at(&mut cursor.insts, target_addr, offset, zero_val);
+                }
+            }
+            None => self.emit_mem_zero(&mut cursor.insts, target_addr, enum_layout.size),
+        }
         self.store_i32_tag(&mut cursor.insts, target_addr, variant.tag);
 
         match &aggregate.fields {
@@ -279,12 +290,15 @@ impl FnLowerer<'_> {
         let built = LoweredValue::Physical {
             addr: target_addr,
             layout: enum_layout,
-            base_place: None,
+            base_place: match target_slot {
+                Some(slot) => crate::aggregate::PhysicalOrigin::FreshSlot(slot),
+                None => crate::aggregate::PhysicalOrigin::Place(dst_base.clone()),
+            },
         };
         match &dst_layout.kind {
             AggregateLayoutKind::Option { .. } => self.write_option_into_addr(
                 dst_addr,
-                Some(dst_base),
+                crate::aggregate::PhysicalOrigin::Place(dst_base),
                 &dst_layout,
                 built,
                 cursor,
@@ -292,7 +306,7 @@ impl FnLowerer<'_> {
             ),
             AggregateLayoutKind::Union { .. } => self.write_union_into_addr(
                 dst_addr,
-                Some(dst_base),
+                crate::aggregate::PhysicalOrigin::Place(dst_base),
                 &dst_layout,
                 built,
                 cursor,
@@ -677,7 +691,7 @@ impl FnLowerer<'_> {
     pub(crate) fn write_union_into_addr(
         &mut self,
         dst_addr: ValId,
-        dst_base: Option<MirPlaceBase>,
+        dst_base: crate::aggregate::PhysicalOrigin,
         layout: &PhysicalLayout,
         value: LoweredValue,
         cursor: &mut BlockCursor,
@@ -704,9 +718,9 @@ impl FnLowerer<'_> {
             self.copy_physical(
                 &mut cursor.insts,
                 dst_addr,
-                dst_base,
+                &dst_base,
                 *src_addr,
-                src_base.clone(),
+                src_base,
                 layout,
             );
             return Ok(());
@@ -727,7 +741,7 @@ impl FnLowerer<'_> {
             let src_payload_offset = *src_payload_offset;
             let src_members = src_members.clone();
             let src_layout = src_layout.clone();
-            let needs_staging = dst_base.is_some() && dst_base == *src_base;
+            let needs_staging = !dst_base.is_disjoint_from(src_base);
             let safe_src = if needs_staging {
                 self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout)
             } else {
@@ -804,7 +818,7 @@ impl FnLowerer<'_> {
                 self.store_i32_tag(&mut arm_cursor.insts, dst_addr, target_m.tag);
                 let payload_val = self.read_option_payload(
                     safe_src,
-                    None,
+                    crate::aggregate::PhysicalOrigin::Unknown,
                     &sm.repr,
                     src_payload_offset,
                     &mut arm_cursor,
@@ -851,7 +865,7 @@ impl FnLowerer<'_> {
             let target_m = self.find_union_member(&members, opt_payload)?.clone();
             let opt_payload = (**opt_payload).clone();
             let opt_payload_offset = *opt_payload_offset;
-            let needs_staging = dst_base.is_some() && dst_base == *src_base;
+            let needs_staging = !dst_base.is_disjoint_from(src_base);
             let safe_src = if needs_staging {
                 self.snapshot_physical(&mut cursor.insts, *src_addr, src_layout)
             } else {
@@ -893,7 +907,7 @@ impl FnLowerer<'_> {
             self.store_i32_tag(&mut some_cursor.insts, dst_addr, target_m.tag);
             let payload_val = self.read_option_payload(
                 safe_src,
-                None,
+                crate::aggregate::PhysicalOrigin::Unknown,
                 &opt_payload,
                 opt_payload_offset,
                 &mut some_cursor,
@@ -944,12 +958,13 @@ impl FnLowerer<'_> {
                 addr: src_addr,
                 layout: src_layout,
                 base_place: src_base,
-            } if dst_base.is_some() && dst_base == src_base => {
-                let snap = self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout);
+            } if !dst_base.is_disjoint_from(&src_base) => {
+                let (snap, origin) =
+                    self.snapshot_physical_val(&mut cursor.insts, src_addr, &src_layout);
                 LoweredValue::Physical {
                     addr: snap,
                     layout: src_layout,
-                    base_place: None,
+                    base_place: origin,
                 }
             }
             other => other,
@@ -971,7 +986,7 @@ impl FnLowerer<'_> {
     pub(crate) fn extract_union_member(
         &mut self,
         src_addr: ValId,
-        src_base: Option<MirPlaceBase>,
+        src_base: crate::aggregate::PhysicalOrigin,
         src_layout: &PhysicalLayout,
         dst_repr: &ValueRepr,
         cursor: &mut BlockCursor,
@@ -1834,6 +1849,114 @@ enum TargetAtom {
     Primitive(Primitive),
     StructDef(DefId),
 }
+
+const MAX_ENUM_GAP_ZERO_STORES: usize = 2;
+
+/// Compute up to `MAX_ENUM_GAP_ZERO_STORES` aligned zero stores for bytes of
+/// `[0, enum_layout.size)` not covered by the `i32` tag at `[0, 4)` or `variant`'s
+/// initialized fields. Returns `None` when full `memzero` is required.
+fn enum_variant_gap_zero_stores(
+    enum_layout: &PhysicalLayout,
+    variant: &VariantLayout,
+    fields: &MirAggregateFields,
+) -> Option<Vec<(u32, Constant)>> {
+    if enum_layout.size < 4 || !enum_layout.align.is_power_of_two() {
+        return None;
+    }
+    let mut covered: Vec<(u32, u32)> = Vec::with_capacity(variant.fields.len() + 1);
+    covered.push((0, 4));
+    match fields {
+        MirAggregateFields::Named(named) => {
+            if named.len() != variant.fields.len() {
+                return None;
+            }
+            let mut seen = std::collections::HashSet::with_capacity(named.len());
+            for item in named {
+                if !seen.insert(item.name) {
+                    return None;
+                }
+                let field = variant.fields.iter().find(|f| f.name == item.name)?;
+                push_covered_field(&mut covered, field)?;
+            }
+        }
+        MirAggregateFields::Ordered(items) => {
+            if items.len() != variant.fields.len() {
+                return None;
+            }
+            for (item, field) in items.iter().zip(&variant.fields) {
+                if !matches!(item, MirAggregateItem::Operand(_)) {
+                    return None;
+                }
+                push_covered_field(&mut covered, field)?;
+            }
+        }
+        MirAggregateFields::Keyed(_) => return None,
+    }
+    covered.sort_unstable();
+    let mut stores = Vec::with_capacity(MAX_ENUM_GAP_ZERO_STORES);
+    let mut cursor: u32 = 0;
+    for (start, end) in covered {
+        if start < cursor || end > enum_layout.size {
+            return None;
+        }
+        if start > cursor
+            && !push_aligned_zero_stores(&mut stores, cursor, start, enum_layout.align)
+        {
+            return None;
+        }
+        cursor = end;
+    }
+    if cursor < enum_layout.size
+        && !push_aligned_zero_stores(&mut stores, cursor, enum_layout.size, enum_layout.align)
+    {
+        return None;
+    }
+    Some(stores)
+}
+
+fn push_covered_field(
+    covered: &mut Vec<(u32, u32)>,
+    field: &crate::layout::FieldLayout,
+) -> Option<()> {
+    if !crate::deep_copy::repr_fully_covers_bytes(&field.repr) {
+        return None;
+    }
+    let end = field.offset.checked_add(field.repr.storage_size())?;
+    if end > field.offset {
+        covered.push((field.offset, end));
+    }
+    Some(())
+}
+
+fn push_aligned_zero_stores(
+    stores: &mut Vec<(u32, Constant)>,
+    mut offset: u32,
+    end: u32,
+    slot_align: u32,
+) -> bool {
+    while offset < end {
+        if stores.len() >= MAX_ENUM_GAP_ZERO_STORES {
+            return false;
+        }
+        let rem = end - offset;
+        let (width, val) = if slot_align >= 8 && rem >= 8 && offset % 8 == 0 {
+            (8, Constant::I64(0))
+        } else if slot_align >= 4 && rem >= 4 && offset % 4 == 0 {
+            (4, Constant::I32(0))
+        } else if slot_align >= 2 && rem >= 2 && offset % 2 == 0 {
+            (2, Constant::I16(0))
+        } else {
+            (1, Constant::I8(0))
+        };
+        stores.push((offset, val));
+        offset += width;
+    }
+    true
+}
+
+#[cfg(test)]
+#[path = "enum_memzero_test.rs"]
+mod enum_memzero_test;
 
 #[cfg(test)]
 #[path = "adt_test.rs"]

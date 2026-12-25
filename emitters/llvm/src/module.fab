@@ -19,20 +19,25 @@ protocol-v1 refusal taxonomy in \texttt{docs/design/llvm-lir-contract.md}.
 No partial \texttt{.ll} output is returned when any check fails.
 
 \subsection*{Modularity}
-Target header selection (\texttt{resolve\_target\_header}), type/calling
-convention formatting (\texttt{llvm\_ty}, \texttt{llvm\_cc}), and instruction
-lowering (\texttt{emit\_inst}, \texttt{emit\_term}) are separated so target
-ABI profiles and full CFG/operation lowering can replace or extend them
-without rewriting ingress or CLI wiring.
+Target header selection is delegated to \texttt{./target}
+(\texttt{resolve\_target} and \texttt{format\_target\_header}), while
+type/calling convention formatting (\texttt{llvm\_ty}, \texttt{llvm\_cc})
+and instruction lowering (\texttt{emit\_inst}, \texttt{emit\_term}) are
+separated so full CFG/operation lowering can extend them without rewriting
+ingress or CLI wiring.
 
 +++ faber
 # Minimal LIR-to-LLVM 18+ textual IR (.ll) module emitter (Phase 0 scaffold).
 import from "norma:emitter/protocol"
 import from "norma:lir/decode" let lir_decode
-import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let lir_validate
+import from "./cfg"
+import from "./entry"
+import from "./ops_mem"
+import from "./symbols"
+import from "./target"
 
 @ public
 class EmitError {
@@ -43,19 +48,7 @@ class EmitError {
     let signed exit_code
 }
 
-@ public
-class TargetHeader {
-    let string triple
-    let string datalayout
-}
-
-class EmitCtx {
-    mut map<signed, string> val_repr = empty
-    mut map<signed, types.Ty> val_ty = empty
-    mut list<string> lines = empty
-}
-
-const list<string> RESERVED_ENTRY_SYMBOLS = ["main", "__faber_program_entry_v1", "__faber_entry_body"]
+const list<string> SUPPORTED_FEATURES = ["atomics-v1", "float-32-v1", "float-64-v1", "fma-v1", "func-addr-v1", "i128-arith-v1", "int-64-v1", "int-div-v1", "mul-ovf-64-v1", "multi-return-v1", "saturating-arith-v1", "simd-128-v1"]
 
 fn make_error(string category, string issue, string shape, string message, signed exit_code) → EmitError {
     return EmitError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
@@ -64,19 +57,6 @@ fn make_error(string category, string issue, string shape, string message, signe
 @ public
 fn to_refusal(EmitError err) → protocol.Refusal {
     return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-@ public
-fn resolve_target_header(string arch) → TargetHeader ⇥ EmitError {
-    switch arch {
-        case "" then return TargetHeader { triple ← "", datalayout ← "" }
-        case "aarch64-apple-darwin" then return TargetHeader { triple ← "aarch64-apple-darwin", datalayout ← "e-m:o-i64:64-i128:128-n32:64-S128-Fn32" }
-        case "aarch64-unknown-linux-gnu" then return TargetHeader { triple ← "aarch64-unknown-linux-gnu", datalayout ← "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32" }
-        case "x86_64-unknown-linux-gnu" then return TargetHeader { triple ← "x86_64-unknown-linux-gnu", datalayout ← "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128" }
-        case "x86_64-pc-windows-msvc" then return TargetHeader { triple ← "x86_64-pc-windows-msvc", datalayout ← "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128" }
-        case "wasm32" then throw make_error("capability", "llvm_narrow_ptr_unsupported", "wasm32", "LLVM lowering requires 8-byte pointers; target profile wasm32 uses 4-byte pointers", protocol.EXIT_UNSUPPORTED)
-        default then throw make_error("capability", "llvm_unknown_target", arch, "unknown target profile `§`"(arch), protocol.EXIT_UNSUPPORTED)
-    }
 }
 
 @ public
@@ -137,16 +117,27 @@ fn map_codec_error(types.CodecError err) → EmitError {
 }
 
 @ public
+fn check_requires(list<string> requires) → void ⇥ EmitError {
+    for from requires let feat {
+        if ¬ SUPPORTED_FEATURES.contains(feat) then throw make_error("capability", "llvm_missing_feature", feat, "required LIR feature `§` is not supported by LLVM schema-1 lowering"(feat), protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+@ public
 fn decode_and_validate(string lir_sexp) → lir_validate.ValidatedLir ⇥ EmitError {
     mut program.Program prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty }
+    mut list<string> requires ← empty
 
     do {
         let lir_decode.DecodedLir decoded ← lir_decode.decode_with_header(lir_sexp)
+        requires ← decoded.header.requires
         prog ← decoded.prog
     }
     catch err {
         throw map_codec_error(err)
     }
+
+    check_requires(requires)
 
     do {
         return lir_validate.validate_proof(prog)
@@ -213,213 +204,61 @@ fn llvm_escape_string(string s) → string {
     return parts.join("")
 }
 
-fn is_reserved_entry_symbol(string name) → bool {
-    return RESERVED_ENTRY_SYMBOLS.contains(name) or name.starts_with("__faber_rt_v1_") or name.starts_with("__faber_clif_v1_")
-}
-
-fn bind_val(mut EmitCtx ctx, signed id, string repr, types.Ty ty) → void {
-    ctx.val_repr[id] ← repr
-    ctx.val_ty[id] ← ty
-}
-
-fn lookup_repr(EmitCtx ctx, signed id) → string ⇥ EmitError {
-    let string ∪ none found ← ctx.val_repr.get(id)
-
-    if found ≢ null then return found
-
-    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing lowered SSA value v§"(id), protocol.EXIT_DATA_ERROR)
-}
-
-fn lookup_ty(EmitCtx ctx, signed id) → types.Ty ⇥ EmitError {
-    let types.Ty ∪ none found ← ctx.val_ty.get(id)
-
-    if found ≢ null then return found
-
-    throw make_error("lowering", "llvm_validation_failed", "undefined-value", "missing type for SSA value v§"(id), protocol.EXIT_DATA_ERROR)
-}
-
-fn emit_const_repr(ir.Constant c) → string ⇥ EmitError {
-    match c {
-        case ir.Constant.I8 let v then return "§"(v)
-        case ir.Constant.I16 let v then return "§"(v)
-        case ir.Constant.I32 let v then return "§"(v)
-        case ir.Constant.I64 let v then return "§"(v)
-        case ir.Constant.NullPtr then return "null"
-        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "constant variant is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
+fn emit_function(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, signed meta_start) → cfg.EmittedFunction ⇥ EmitError {
+    do {
+        return cfg.emit_function_in_program(prog, func, profile, mut decls, meta_start)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
     }
 }
 
-fn emit_mem_ptr(mut EmitCtx ctx, signed inst_idx, signed addr_val, signed offset) → string ⇥ EmitError {
-    let string base ← lookup_repr(ctx, addr_val)
-
-    if offset ≡ 0 then return base
-
-    let string ptr_name ← "%__gep_§"(inst_idx)
-    ctx.lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, base, offset))
-    return ptr_name
-}
-
-fn emit_inst(mut EmitCtx ctx, ir.Inst inst, signed inst_idx) → void ⇥ EmitError {
-    match inst.op {
-        case Const let value {
-            let ir.ValBinding res ← inst.results[0]
-            let string repr ← emit_const_repr(value)
-            bind_val(mut ctx, res.val, repr, res.ty)
-        }
-        case StackAddr let slot {
-            let ir.ValBinding res ← inst.results[0]
-            bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
-        }
-        case IntBin let op, lhs, rhs {
-            match op {
-                case ir.IntBinOp.Add {
-                    let ir.ValBinding res ← inst.results[0]
-                    let string l ← lookup_repr(ctx, lhs)
-                    let string r ← lookup_repr(ctx, rhs)
-                    let string name ← "%v§"(res.val)
-                    ctx.lines.append("  § = add § §, §"(name, llvm_ty(res.ty), l, r))
-                    bind_val(mut ctx, res.val, name, res.ty)
-                }
-                case _ then throw make_error("not_yet", "llvm_unsupported_op", "int." + ir.int_bin_name(op), "integer op `§` is not yet implemented in Phase 0 scaffold"(ir.int_bin_name(op)), protocol.EXIT_UNSUPPORTED)
-            }
-        }
-        case ir.Op.Load let addr, offset, ty, flags {
-            let ir.ValBinding res ← inst.results[0]
-            let string ptr_repr ← emit_mem_ptr(mut ctx, inst_idx, addr, offset)
-            let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            let string name ← "%v§"(res.val)
-            ctx.lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
-            bind_val(mut ctx, res.val, name, ty)
-        }
-        case ir.Op.Store let addr, offset, val, flags {
-            let string ptr_repr ← emit_mem_ptr(mut ctx, inst_idx, addr, offset)
-            let string val_repr ← lookup_repr(ctx, val)
-            let types.Ty vty ← lookup_ty(ctx, val)
-            let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            ctx.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
-        }
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-    }
-}
-
-fn emit_term(mut EmitCtx ctx, ir.Term term, types.Sig sig) → void ⇥ EmitError {
-    match term {
-        case Return let vals {
-            if vals.length() ≡ 0 {
-                ctx.lines.append("  ret void")
-                return
-            }
-
-            if vals.length() ≡ 1 {
-                let string repr ← lookup_repr(ctx, vals[0])
-                ctx.lines.append("  ret § §"(llvm_ty(sig.rets[0]), repr))
-                return
-            }
-
-            throw make_error("not_yet", "llvm_unsupported_term", "ret-multi", "multi-value return is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-        }
-        case Unreachable then ctx.lines.append("  unreachable")
-        case _ then throw make_error("not_yet", "llvm_unsupported_term", "term", "terminator is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-    }
-}
-
-fn format_param_list(list<types.Ty> params, list<string> names) → string {
-    mut list<string> out ← empty
-
-    for range 0 ‥ params.length() let i {
-        out.append("§ §"(llvm_ty(params[i]), names[i]))
-    }
-
-    return out.join(", ")
-}
-
-fn emit_function(program.Function func) → string ⇥ EmitError {
-    if func.section ≢ null {
-        let string sec ← func.section
-        throw make_error("capability", "llvm_unsupported_section", sec, "section placement `§` is not yet implemented in Phase 0 scaffold"(sec), protocol.EXIT_UNSUPPORTED)
-    }
-
-    if func.sig.rets.length() ≻ 1 then throw make_error("not_yet", "llvm_unsupported_op", "multi-return", "multi-return functions are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-
-    if func.blocks.length() ≢ 1 then throw make_error("not_yet", "llvm_unsupported_cfg", "multi-block", "multi-block CFGs are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-
-    let ir.Block bb ← func.blocks[0]
-    let string ret_ty ← when func.sig.rets.length() ≡ 0 then "void" else llvm_ty(func.sig.rets[0])
-    mut EmitCtx ctx ← EmitCtx {}
-    mut list<string> param_names ← empty
-
-    for from bb.params let p {
-        let string name ← "%v§"(p.val)
-        param_names.append(name)
-        bind_val(mut ctx, p.val, name, p.ty)
-    }
-
-    ctx.lines.append("define internal § § @__faber_fn_§(§) {"(llvm_cc(func.sig.cc), ret_ty, func.id, format_param_list(func.sig.params, param_names)))
-    ctx.lines.append("bb§:"(bb.id))
-
-    for from func.slots let s {
-        ctx.lines.append("  %slot_s§ = alloca [§ x i8], align §"(s.id, s.size, s.align))
-    }
-
-    for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, bb.insts[idx], idx)
-    }
-
-    emit_term(mut ctx, bb.term, func.sig)
-    ctx.lines.append("}")
-    return ctx.lines.join("\n")
-}
-
-fn emit_entry_wrapper(program.Program prog, program.Entry entry) → string ⇥ EmitError {
-    match entry.kind {
-        case Main then throw make_error("not_yet", "llvm_unsupported_entry", "main", "Main entry trampoline is not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
-        case _ {}
-    }
-
-    if is_reserved_entry_symbol(entry.name) then throw make_error("lowering", "llvm_reserved_entry_symbol", entry.name, "entry symbol `§` collides with a reserved runtime/entry symbol"(entry.name), protocol.EXIT_DATA_ERROR)
-
-    let program.Function ∪ none found ← program.find_function(prog, entry.func)
-
-    if found ≡ null then throw make_error("validation", "llvm_validation_failed", "unknown-entry-function", "entry `§` references unknown function fn§"(entry.name, entry.func), protocol.EXIT_DATA_ERROR)
-
-    let program.Function func ← found
-    let string cc ← llvm_cc(func.sig.cc)
-    let string ret_ty ← when func.sig.rets.length() ≡ 0 then "void" else llvm_ty(func.sig.rets[0])
-    mut list<string> param_names ← empty
-
-    for range 0 ‥ func.sig.params.length() let i {
-        param_names.append("%arg§"(i))
-    }
-
-    let string sig_params ← format_param_list(func.sig.params, param_names)
-    let string call_args ← format_param_list(func.sig.params, param_names)
+fn emit_data_globals(program.Program prog, target.LlvmTarget ∪ none profile) → list<string> ⇥ EmitError {
     mut list<string> lines ← empty
-    lines.append(«define § § @"§"(§) {»(cc, ret_ty, llvm_escape_string(entry.name), sig_params))
-    lines.append("entry:")
 
-    if func.sig.rets.length() ≡ 0 {
-        lines.append("  call § void @__faber_fn_§(§)"(cc, func.id, call_args))
-        lines.append("  ret void")
-    }
-    else {
-        lines.append("  %res = call § § @__faber_fn_§(§)"(cc, ret_ty, func.id, call_args))
-        lines.append("  ret § %res"(ret_ty))
+    for from prog.data let d {
+        do {
+            lines.append(ops_mem.emit_data_object(d, profile))
+        }
+        catch err {
+            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+        }
     }
 
-    lines.append("}")
-    return lines.join("\n")
+    return lines
 }
 
 @ public
-fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ EmitError {
-    let TargetHeader target ← resolve_target_header(arch)
+fn emit_module_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens) → string ⇥ EmitError {
+    mut target.LlvmTarget ∪ none resolved ← null
+
+    do {
+        resolved ← target.resolve_target(arch)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
+
     let program.Program prog ← valid.program
+    let list<string> data_globals ← emit_data_globals(prog, resolved)
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+    mut list<string> fn_texts ← empty
+    mut signed next_meta ← 0
 
-    if prog.data.length() ≻ 0 then throw make_error("not_yet", "llvm_unsupported_data", "data", "static data objects are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
+    for from prog.functions let func {
+        let cfg.EmittedFunction emitted ← emit_function(prog, func, resolved, mut decls, next_meta)
+        fn_texts.append(emitted.text)
+        next_meta ← emitted.next_meta
+    }
 
-    if prog.imports.length() ≻ 0 then throw make_error("not_yet", "llvm_unsupported_import", "import", "external imports are not yet implemented in Phase 0 scaffold", protocol.EXIT_UNSUPPORTED)
+    mut entry.EmittedEntries entries_out ← entry.EmittedEntries { globals ← empty, texts ← empty, next_meta ← next_meta }
+
+    do {
+        entries_out ← entry.emit_entries(prog, resolved, tokens, mut decls, next_meta)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
 
     let string mod_name ← llvm_escape_string(prog.name)
     mut list<string> sections ← empty
@@ -427,32 +266,45 @@ fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ Emit
     header.append(«; ModuleID = "§"»(mod_name))
     header.append(«source_filename = "§"»(mod_name))
 
-    if target.datalayout.length() ≻ 0 {
-        header.append(«target datalayout = "§"»(target.datalayout))
-    }
-
-    if target.triple.length() ≻ 0 {
-        header.append(«target triple = "§"»(target.triple))
+    if resolved ≢ null {
+        header.append(target.format_target_header(resolved))
     }
 
     sections.append(header.join("\n"))
+    let list<string> declare_lines ← symbols.emit_declares(decls)
 
-    for from prog.functions let func {
-        sections.append(emit_function(func))
+    if declare_lines.length() ≻ 0 {
+        sections.append(declare_lines.join("\n"))
     }
 
-    for from prog.entries let entry {
-        sections.append(emit_entry_wrapper(prog, entry))
+    mut list<string> all_globals ← empty
+    all_globals.extend(data_globals)
+    all_globals.extend(entries_out.globals)
+
+    if all_globals.length() ≻ 0 {
+        sections.append(all_globals.join("\n"))
     }
 
+    sections.extend(fn_texts)
+    sections.extend(entries_out.texts)
     return sections.join("\n\n") + "\n"
 }
 
 @ public
-fn emit_document(string document, string arch) → string ⇥ EmitError {
+fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ EmitError {
+    return emit_module_with_tokens(valid, arch, entry.default_display_tokens())
+}
+
+@ public
+fn emit_document_with_tokens(string document, string arch, entry.DisplayTokens tokens) → string ⇥ EmitError {
     let string lir_sexp ← extract_lir_section(document)
     let lir_validate.ValidatedLir valid ← decode_and_validate(lir_sexp)
-    return emit_module(valid, arch)
+    return emit_module_with_tokens(valid, arch, tokens)
+}
+
+@ public
+fn emit_document(string document, string arch) → string ⇥ EmitError {
+    return emit_document_with_tokens(document, arch, entry.default_display_tokens())
 }
 
 +++ faber test
@@ -493,9 +345,9 @@ describe "minimal LLVM 18+ module emission" {
     test "emits opaque-pointer .ll with no nsw/nuw for add32 slice" {
         let string ll ← mod.emit_document(add32_lir(), "aarch64-apple-darwin") ⊥ ""
         assert ll.contains(«; ModuleID = "faber_lir"»)
-        assert ll.contains(«target datalayout = "»)
+        assert ll.contains(«target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"»)
         assert ll.contains(«target triple = "aarch64-apple-darwin"»)
-        assert ll.contains("define internal fastcc i32 @__faber_fn_0(ptr %v0, i32 %v1, i32 %v3)")
+        assert ll.contains("define internal fastcc i32 @__faber_fn_0(ptr %arg0, i32 %arg1, i32 %arg2)")
         assert ll.contains("%slot_s0 = alloca [4 x i8], align 4")
         assert ll.contains("%v9 = add i32 %v6, %v8")
         assert ll.contains(«define fastcc i32 @"add32"(ptr %arg0, i32 %arg1, i32 %arg2)»)
@@ -504,12 +356,30 @@ describe "minimal LLVM 18+ module emission" {
         assert ¬ ll.contains("i32*")
     }
 
+    test "normalizes aliases and emits riscv64 target header" {
+        let string mac_ll ← mod.emit_document(add32_lir(), "arm64-apple-darwin") ⊥ ""
+        assert mac_ll.contains(«target triple = "aarch64-apple-darwin"»)
+        let string rv_ll ← mod.emit_document(add32_lir(), "riscv64-linux-gnu") ⊥ ""
+        assert rv_ll.contains(«target datalayout = "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"»)
+        assert rv_ll.contains(«target triple = "riscv64-unknown-linux-gnu"»)
+    }
+
     test "omits target triple and datalayout when arch is empty" {
         let string ll ← mod.emit_document(add32_lir(), "") ⊥ ""
         assert ll.contains(«source_filename = "faber_lir"»)
         assert ¬ ll.contains("target triple")
         assert ¬ ll.contains("target datalayout")
         assert ll.contains("define ")
+    }
+
+    test "allocates unique !prof metadata ids across functions" {
+        let string two_fn ← «(lir (schema 1) (name "two") (functions (fn fn0 "a" (sig (cc fast) (params i8) (rets)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret)) (block bb2 (hint cold) (ret))) (fn fn1 "b" (sig (cc fast) (params i8) (rets)) (block bb0 (params (v0 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret)) (block bb2 (hint cold) (ret)))))»
+        let string ll ← mod.emit_document(two_fn, "") ⊥ ""
+        assert ll.contains("!prof !0")
+        assert ll.contains("!prof !1")
+        assert ll.contains("!0 = !{!\"branch_weights\", i32 2000, i32 1}")
+        assert ll.contains("!1 = !{!\"branch_weights\", i32 2000, i32 1}")
+        assert ¬ ll.contains("!1 = !{!\"branch_weights\", i32 2000, i32 1}\n!1")
     }
 }
 
@@ -526,12 +396,42 @@ describe "fail-closed refusals" {
         assert expect_error("(lir (schema 1) (name \"x\") (functions (fn fn0 \"f\" (sig (cc fast) (params) (rets)))))", "") ≡ "llvm_validation_failed"
     }
 
-    test "refuses unimplemented ops and reserved entry symbols" {
-        let string sub_lir ← «(lir (schema 1) (name "sub") (functions (fn fn0 "f" (sig (cc fast) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int sub v0 v1)) (ret v2)))))»
-        assert expect_error(sub_lir, "") ≡ "llvm_unsupported_op"
+    test "emits wired Phase 1 scalar float, ovf, sat, and 2-value entry wrappers" {
+        let string scalar_lir ← «(lir (format 1) (requires (float-32-v1 float-64-v1 fma-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1)) (name "s") (entries (entry export "pair_fn" fn1)) (functions (fn fn0 "f" (sig (cc fast) (params f32 f32 f32) (rets f32)) (block bb0 (params (v0 f32) (v1 f32) (v2 f32)) (inst (res (v3 f32)) (float fadd v0 v1)) (inst (res (v4 f32)) (fma v0 v1 v3)) (ret v4))) (fn fn1 "p" (sig (cc fast) (params i128 i128) (rets i128 i8)) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128) (v3 i8)) (int.ovf sadd.ovf v0 v1)) (ret v2 v3)))))»
+        let string ll ← mod.emit_document(scalar_lir, "aarch64-apple-darwin") ⊥ ""
+        assert ll.contains("declare float @llvm.fma.f32(float, float, float)")
+        assert ll.contains("declare { i128, i1 } @llvm.sadd.with.overflow.i128(i128, i128)")
+        assert ll.contains("%v3 = fadd float %arg0, %arg1")
+        assert ll.contains("call float @llvm.fma.f32")
+        assert ll.contains(«define fastcc { i128, i8 } @"pair_fn"(i128 %arg0, i128 %arg1)»)
+        assert ll.contains("%res = call fastcc { i128, i8 } @__faber_fn_1(i128 %arg0, i128 %arg1)")
+        assert ll.contains("ret { i128, i8 } %res")
+    }
+
+    test "wires Phase 2 data, imports, memory, atomics, v128, calls, sections, and Main entry" {
+        let string full_lir ← «(lir (format 1) (requires (atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1)) (name "p2")↵  (data (obj data0 "buf" (align 16) (readonly #false) (bytes 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))↵  (imports (import imp0 "ext_sink" (sig (cc c) (params ptr) (rets))))↵  (entries (entry main "main" fn0))↵  (functions↵    (fn fn0 "main_body" (sig (cc fast) (params ptr) (rets i32)) (section ".text.main")↵      (slots (slot s0 out-param (size 16) (align 16)))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 ptr)) (func.addr fn1))↵        (inst (res (v3 i64)) (const (i64 +8)))↵        (inst (res (v4 ptr)) (ptr.add v1 v3))↵        (inst (res) (fence acq-rel))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res) (memcpy v5 v1 v3))↵        (inst (res) (memzero v5 v3))↵        (inst (res (v6 i32)) (const (i32 +1)))↵        (inst (res (v7 i32)) (atomic add seq-cst v1 v6 #nil))↵        (inst (res (v8 v128.f32)) (load v128.f32 v1 +0 natural))↵        (inst (res (v9 i8)) (const (i8 +1)))↵        (inst (res (v10 v128.f32)) (select v9 v8 v8))↵        (inst (res) (store v5 +0 v10 natural))↵        (inst (res) (call.import imp0 v0))↵        (inst (res (v11 i32)) (call.indirect (sig (cc fast) (params i32) (rets i32)) v2 v7))↵        (inst (res (v12 i32)) (call fn1 v11))↵        (ret v12)))↵    (fn fn1 "helper" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32)) (ret v0)))))»
+        let string ll ← mod.emit_document(full_lir, "x86_64-unknown-linux-gnu") ⊥ ""
+        assert ll.contains("declare ccc void @__faber_clif_v1_trap(ptr, ptr, i64) noreturn cold")
+        assert ll.contains("declare ccc void @__faber_rt_v1_set_display_tokens(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)")
+        assert ll.contains(«declare ccc void @"ext_sink"(ptr)»)
+        assert ll.contains("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)")
+        assert ll.contains("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)")
+        assert ll.contains("@__faber_data_0 = private global [16 x i8] zeroinitializer, align 16")
+        assert ll.contains("@__faber_entry_tok_true = private constant")
+        assert ll.contains("@__faber_entry_trap_exit_code = private constant")
+        assert ll.contains(«define internal fastcc i32 @__faber_fn_0(ptr %arg0) section ".text.main" {»)
+        assert ll.contains("getelementptr i8, ptr @__faber_data_0, i64 8")
+        assert ll.contains("fence acq_rel")
+        assert ll.contains("atomicrmw add ptr @__faber_data_0, i32 1 seq_cst, align 4")
+        assert ll.contains("load <4 x float>, ptr @__faber_data_0, align 16")
+        assert ll.contains("select i1")
+        assert ll.contains("store <4 x float>")
+        assert ll.contains(«call ccc void @"ext_sink"(ptr %arg0)»)
+        assert ll.contains("call fastcc i32 @__faber_fn_1(i32 %v7)")
+        assert ll.contains("define hidden ccc i32 @__faber_program_entry_v1(ptr %arena)")
         let string reserved_lir ← «(lir (schema 1) (name "res") (entries (entry export "main" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
         assert expect_error(reserved_lir, "") ≡ "llvm_reserved_entry_symbol"
-        let string main_lir ← «(lir (schema 1) (name "m") (entries (entry main "main" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
-        assert expect_error(main_lir, "") ≡ "llvm_unsupported_entry"
+        let string bad_main_lir ← «(lir (schema 1) (name "m") (entries (entry main "main" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets)) (block bb0 (params (v0 i32)) (ret)))))»
+        assert expect_error(bad_main_lir, "") ≡ "llvm_unsupported_entry_sig"
     }
 }

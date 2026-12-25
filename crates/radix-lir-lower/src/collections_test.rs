@@ -3576,3 +3576,469 @@ fn list_value_get_option_flattens_valor_nihil_to_none() {
         "valor_nihil must flatten to Option::None"
     );
 }
+
+#[test]
+fn inline_host_rt_array_length_and_index_canonical_vs_native() {
+    use radix_abi::{SYMBOL_ARRAY_GET, SYMBOL_ARRAY_LENGTH, VALUE_KIND_I64};
+    use radix_lir::semantics::Scalar;
+    use radix_lir::{
+        Block, BlockHint, BlockId, CallConv, FuncId, Function, Import, ImportId, Inst, Op, Sig,
+        Term, TrapKind, Ty, ValId,
+    };
+    use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+    use radix_mir::{MirParam, MirParamMode, MirProjection};
+    use radix_runtime_contract::clif_shapes::{
+        FaberClifListCell, FaberClifListHeader, FaberRtV1ArrayHeader,
+    };
+
+    fn make_arr_len_mir() -> (TypeTable, MirFunction) {
+        let mut types = TypeTable::new();
+        let i64_ty = types.intern(Type::Primitive(Primitive::Int));
+        let arr_ty = types.intern(Type::Array(i64_ty));
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: MirType::semantic(arr_ty),
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            }],
+            locals: vec![
+                local(0, MirType::semantic(arr_ty), false),
+                local(1, MirType::semantic(i64_ty), true),
+            ],
+            temps: vec![],
+            return_ty: MirType::semantic(i64_ty),
+            error_ty: None,
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: MirType::semantic(i64_ty),
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            is_async: false,
+            is_arena: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        };
+        (types, func)
+    }
+
+    fn make_arr_get_mir() -> (TypeTable, MirFunction) {
+        let mut types = TypeTable::new();
+        let i64_ty = types.intern(Type::Primitive(Primitive::Int));
+        let arr_ty = types.intern(Type::Array(i64_ty));
+        let indexed_place = MirPlace {
+            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+            projections: vec![MirProjection::Index(MirOperand::Place(MirPlace::local(
+                MirLocalId(1),
+            )))],
+        };
+        let func = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: MirType::semantic(arr_ty),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: MirType::semantic(i64_ty),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                },
+            ],
+            locals: vec![
+                local(0, MirType::semantic(arr_ty), false),
+                local(1, MirType::semantic(i64_ty), false),
+                local(2, MirType::semantic(i64_ty), true),
+            ],
+            temps: vec![],
+            return_ty: MirType::semantic(i64_ty),
+            error_ty: None,
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(2)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: radix_mir::MirValueKind::Operand(MirOperand::Place(indexed_place)),
+                        ty: MirType::semantic(i64_ty),
+                        span: Span::default(),
+                    },
+                })],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(2),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            is_async: false,
+            is_arena: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        };
+        (types, func)
+    }
+
+    struct ArrayHost {
+        items: Vec<i64>,
+    }
+
+    impl RuntimeHost for ArrayHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            _args: &[Scalar],
+            memory: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                "__test_alloc_array" => {
+                    let cell_size = std::mem::size_of::<FaberClifListCell>();
+                    let items_bytes = self.items.len() * cell_size;
+                    let items_ptr = if items_bytes == 0 {
+                        0u64
+                    } else {
+                        let ptr = memory.alloc_bytes(items_bytes, 8);
+                        for (i, &val) in self.items.iter().enumerate() {
+                            let base = ptr + (i * cell_size) as u64;
+                            memory
+                                .write(
+                                    base + std::mem::offset_of!(FaberClifListCell, tag) as u64,
+                                    &(VALUE_KIND_I64 as i32).to_le_bytes(),
+                                )
+                                .expect("write cell tag");
+                            memory
+                                .write(
+                                    base + std::mem::offset_of!(FaberClifListCell, _pad) as u64,
+                                    &0i32.to_le_bytes(),
+                                )
+                                .expect("write cell pad");
+                            memory
+                                .write(
+                                    base + std::mem::offset_of!(FaberClifListCell, bits) as u64,
+                                    &val.to_le_bytes(),
+                                )
+                                .expect("write cell bits");
+                        }
+                        ptr
+                    };
+
+                    let list_ptr =
+                        memory.alloc_bytes(std::mem::size_of::<FaberClifListHeader>(), 8);
+                    memory
+                        .write(
+                            list_ptr + std::mem::offset_of!(FaberClifListHeader, items) as u64,
+                            &items_ptr.to_le_bytes(),
+                        )
+                        .expect("write list items");
+                    let len_u64 = self.items.len() as u64;
+                    memory
+                        .write(
+                            list_ptr + std::mem::offset_of!(FaberClifListHeader, len) as u64,
+                            &len_u64.to_le_bytes(),
+                        )
+                        .expect("write list len");
+                    memory
+                        .write(
+                            list_ptr + std::mem::offset_of!(FaberClifListHeader, capacity) as u64,
+                            &len_u64.to_le_bytes(),
+                        )
+                        .expect("write list cap");
+
+                    let arr_ptr =
+                        memory.alloc_bytes(std::mem::size_of::<FaberRtV1ArrayHeader>(), 8);
+                    memory
+                        .write(
+                            arr_ptr + std::mem::offset_of!(FaberRtV1ArrayHeader, elem_tag) as u64,
+                            &(VALUE_KIND_I64 as i32).to_le_bytes(),
+                        )
+                        .expect("write arr elem_tag");
+                    memory
+                        .write(
+                            arr_ptr + std::mem::offset_of!(FaberRtV1ArrayHeader, _pad) as u64,
+                            &0i32.to_le_bytes(),
+                        )
+                        .expect("write arr pad");
+                    memory
+                        .write(
+                            arr_ptr + std::mem::offset_of!(FaberRtV1ArrayHeader, list) as u64,
+                            &list_ptr.to_le_bytes(),
+                        )
+                        .expect("write arr list");
+                    Ok(Some(Scalar::Ptr(arr_ptr)))
+                }
+                _ => Err(TrapKind::ProgramLogic),
+            }
+        }
+    }
+
+    // 1. Canonical mode keeps both opaque imports.
+    {
+        let (types, func) = make_arr_len_mir();
+        let ctx = MirValidationContext::new(&types);
+        let mir = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("mir");
+        let lir = lower_program_with_config(&mir, LowerConfig::canonical()).expect("lower");
+        validate(&lir).expect("validate canonical arr_len");
+        assert!(lir.imports.iter().any(|i| i.name == SYMBOL_ARRAY_LENGTH));
+    }
+    {
+        let (types, func) = make_arr_get_mir();
+        let ctx = MirValidationContext::new(&types);
+        let mir = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("mir");
+        let lir = lower_program_with_config(&mir, LowerConfig::canonical()).expect("lower");
+        validate(&lir).expect("validate canonical arr_get");
+        assert!(lir.imports.iter().any(|i| i.name == SYMBOL_ARRAY_LENGTH));
+        assert!(lir.imports.iter().any(|i| i.name == SYMBOL_ARRAY_GET));
+    }
+
+    // 2. Native host mode eliminates array_length & array_get imports and executes via OracleMemory.
+    {
+        let (types, func) = make_arr_len_mir();
+        let ctx = MirValidationContext::new(&types);
+        let mir = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("mir");
+        let mut lir = lower_program_with_config(&mir, LowerConfig::native_host()).expect("lower");
+        assert!(lir.imports.iter().all(|i| i.name != SYMBOL_ARRAY_LENGTH));
+        assert!(lir.imports.iter().all(|i| i.name != SYMBOL_ARRAY_GET));
+        validate(&lir).expect("validate native arr_len");
+
+        let alloc_imp = ImportId(u32::try_from(lir.imports.len()).expect("imp id"));
+        lir.imports.push(Import {
+            id: alloc_imp,
+            name: "__test_alloc_array".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![Ty::Ptr],
+                cc: CallConv::PlatformC,
+            },
+        });
+        let driver_id = FuncId(u32::try_from(lir.functions.len()).expect("func id"));
+        lir.functions.push(Function {
+            id: driver_id,
+            name: "__test_len_driver".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::CallImport {
+                            import: alloc_imp,
+                            args: vec![],
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I64)],
+                        op: Op::Call {
+                            func: FuncId(0),
+                            args: vec![ValId(0), ValId(0)],
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(1)],
+                },
+            }],
+        });
+        let checked = validate(&lir).expect("validate native arr_len driver");
+        assert_eq!(
+            run(
+                &checked,
+                driver_id,
+                &[],
+                &mut ArrayHost {
+                    items: vec![10, 20, 30]
+                }
+            )
+            .unwrap(),
+            Outcome::Returned(vec![Scalar::I64(3)])
+        );
+        assert_eq!(
+            run(&checked, driver_id, &[], &mut ArrayHost { items: vec![] }).unwrap(),
+            Outcome::Returned(vec![Scalar::I64(0)])
+        );
+    }
+
+    {
+        let (types, func) = make_arr_get_mir();
+        let ctx = MirValidationContext::new(&types);
+        let mir = ValidatedMir::new(
+            MirProgram {
+                functions: vec![func],
+            },
+            ctx,
+        )
+        .expect("mir");
+        let mut lir = lower_program_with_config(&mir, LowerConfig::native_host()).expect("lower");
+        assert!(lir.imports.iter().all(|i| i.name != SYMBOL_ARRAY_LENGTH));
+        assert!(lir.imports.iter().all(|i| i.name != SYMBOL_ARRAY_GET));
+        validate(&lir).expect("validate native arr_get");
+        assert!(lir.functions[0].blocks.iter().any(|b| {
+            b.insts.iter().any(|i| {
+                matches!(
+                    i.op,
+                    Op::Cmp {
+                        op: radix_lir::CmpOp::UGe,
+                        ..
+                    }
+                )
+            })
+        }));
+
+        let alloc_imp = ImportId(u32::try_from(lir.imports.len()).expect("imp id"));
+        lir.imports.push(Import {
+            id: alloc_imp,
+            name: "__test_alloc_array".to_owned(),
+            sig: Sig {
+                params: vec![],
+                rets: vec![Ty::Ptr],
+                cc: CallConv::PlatformC,
+            },
+        });
+        let driver_id = FuncId(u32::try_from(lir.functions.len()).expect("func id"));
+        lir.functions.push(Function {
+            id: driver_id,
+            name: "__test_get_driver".to_owned(),
+            sig: Sig {
+                params: vec![Ty::I64],
+                rets: vec![Ty::I64],
+                cc: CallConv::FaberFast,
+            },
+            section: None,
+            slots: vec![],
+            blocks: vec![Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I64)],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(1), Ty::Ptr)],
+                        op: Op::CallImport {
+                            import: alloc_imp,
+                            args: vec![],
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(2), Ty::I64)],
+                        op: Op::Call {
+                            func: FuncId(0),
+                            args: vec![ValId(1), ValId(1), ValId(0)],
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(2)],
+                },
+            }],
+        });
+        let checked = validate(&lir).expect("validate native arr_get driver");
+        for (idx, expected) in [(0, 10), (1, 20), (2, 30)] {
+            assert_eq!(
+                run(
+                    &checked,
+                    driver_id,
+                    &[Scalar::I64(idx)],
+                    &mut ArrayHost {
+                        items: vec![10, 20, 30]
+                    }
+                )
+                .unwrap(),
+                Outcome::Returned(vec![Scalar::I64(expected)])
+            );
+        }
+        assert!(matches!(
+            run(
+                &checked,
+                driver_id,
+                &[Scalar::I64(-1)],
+                &mut ArrayHost {
+                    items: vec![10, 20, 30]
+                }
+            )
+            .unwrap(),
+            Outcome::Trapped {
+                kind: TrapKind::IndexOutOfBounds,
+                ..
+            }
+        ));
+        assert!(matches!(
+            run(
+                &checked,
+                driver_id,
+                &[Scalar::I64(3)],
+                &mut ArrayHost {
+                    items: vec![10, 20, 30]
+                }
+            )
+            .unwrap(),
+            Outcome::Trapped {
+                kind: TrapKind::IndexOutOfBounds,
+                ..
+            }
+        ));
+        assert!(matches!(
+            run(
+                &checked,
+                driver_id,
+                &[Scalar::I64(0)],
+                &mut ArrayHost { items: vec![] }
+            )
+            .unwrap(),
+            Outcome::Trapped {
+                kind: TrapKind::IndexOutOfBounds,
+                ..
+            }
+        ));
+    }
+}

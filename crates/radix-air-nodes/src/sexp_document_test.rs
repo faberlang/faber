@@ -2167,3 +2167,57 @@ fn sexp_document_rejects_match_arms_with_the_wrong_pattern_count() {
         AirPattern::Alias(_, _, inner) if matches!(inner.as_ref(), AirPattern::Variant(_, fields) if fields == &[AirPattern::Wildcard])
     ));
 }
+
+#[test]
+fn numeric_scopes_restore_and_scale_with_bindings() {
+    use super::FxHashMap;
+    use super::{NUMERIC_SCOPE_WRITES, validate_numeric_block};
+
+    let mut interner = Interner::new();
+    let doc = post_transform_fixture(&mut interner);
+    let original = &doc.program.functions[0].body.bindings;
+    let machine = original.iter().find(|b| b.value == AirValueId(2)).unwrap();
+    let exact = original.iter().find(|b| b.value == AirValueId(13)).unwrap();
+    let mat = original.iter().find(|b| b.value == AirValueId(10)).unwrap();
+    let mut shadow = machine.clone();
+    shadow.value = exact.value;
+    let nested = AirBlock::new(vec![shadow], None, span(0, 0));
+    let mut outer = machine.clone();
+    outer.value = AirValueId(10000);
+    outer.expr = AirExpr::Block(Box::new(nested));
+    let block = AirBlock::new(vec![exact.clone(), outer, mat.clone()], None, span(0, 0));
+    let mut visible = FxHashMap::default();
+    validate_numeric_block(&block, &doc.types, &mut visible).unwrap();
+    assert!(visible.is_empty());
+    let mut invalid = block.clone();
+    if let AirExpr::Materialize { value, .. } = &mut invalid.bindings[2].expr {
+        *value = AirValueId(99999);
+    }
+    visible.insert(exact.value, TypeId(0));
+    assert!(validate_numeric_block(&invalid, &doc.types, &mut visible).is_err());
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[&exact.value], TypeId(0));
+
+    let measure = |n: u32| {
+        let mut wide = doc.clone();
+        let bindings = &mut wide.program.functions[0].body.bindings;
+        for i in 0..n {
+            let mut b = machine.clone();
+            b.value = AirValueId(1000 + i);
+            bindings.push(b);
+        }
+        for i in 0..n {
+            let mut b = machine.clone();
+            b.value = AirValueId(20000 + i);
+            b.expr = AirExpr::Block(Box::new(AirBlock::new(vec![], None, span(0, 0))));
+            bindings.push(b);
+        }
+        wide = document_from_program(wide.program, wide.types, wide.companions).unwrap();
+        NUMERIC_SCOPE_WRITES.with(|count| count.set(0));
+        validate_document(&wide).unwrap();
+        NUMERIC_SCOPE_WRITES.with(std::cell::Cell::get)
+    };
+    let baseline = measure(0);
+    assert_eq!(measure(128) - baseline, 256);
+    assert_eq!(measure(256) - baseline, 512);
+}

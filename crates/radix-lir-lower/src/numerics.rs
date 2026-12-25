@@ -1829,8 +1829,7 @@ impl FnLowerer<'_> {
                     // `layout.rs` currently lowers `list<inf>` elements with `VALUE_KIND_PTR`
                     // (`TAG_INT` in `rt_v1`), so `__faber_rt_v1_inf_list_sum` would interpret the
                     // pointer words as integers. Sum element pointers directly as `inf` handles.
-                    let len_imp = self.imports.array_length();
-                    let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[arr], Ty::I64);
+                    let len = self.emit_array_length(&mut cursor.insts, arr);
                     let zero_i64 = self.emit_const(&mut cursor.insts, Constant::I64(0));
                     let inf_int_imp = self.imports.inf_int();
                     let init_acc = self.call_rt_import_val(
@@ -1888,9 +1887,7 @@ impl FnLowerer<'_> {
                             else_args: vec![],
                         },
                     });
-                    let get_imp = self.imports.array_get();
-                    let elem_raw =
-                        self.call_rt_import_val(&mut cursor.insts, get_imp, &[arr, idx], Ty::I64);
+                    let elem_raw = self.emit_array_get(&mut cursor.insts, arr, idx);
                     let elem_ptr =
                         self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, elem_raw, Ty::Ptr);
                     let add_code = self.emit_const(&mut cursor.insts, Constant::I32(0));

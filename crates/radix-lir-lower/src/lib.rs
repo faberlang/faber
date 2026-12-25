@@ -53,13 +53,31 @@ pub struct LowerConfig {
     /// When `true`, prepend an explicit `arena: Ptr` parameter to every lowered function
     /// and runtime import.
     pub thread_arena: bool,
+    /// When `true`, inline native 64-bit host `#[repr(C)]` runtime accesses (such as
+    /// `Arena.call_depth` loads/stores) instead of calling `__faber_rt_v1_*` imports.
+    /// Keep `false` for `wasm32` and opaque-handle oracle contexts.
+    pub inline_host_rt: bool,
 }
 
 impl LowerConfig {
-    /// Canonical native lowering configuration with explicit arena threading enabled.
+    /// Canonical lowering configuration with explicit arena threading and opaque-handle
+    /// runtime calls (safe for `wasm32` and oracle tests).
     #[must_use]
     pub const fn canonical() -> Self {
-        Self { thread_arena: true }
+        Self {
+            thread_arena: true,
+            inline_host_rt: false,
+        }
+    }
+
+    /// Native 64-bit host lowering configuration with explicit arena threading and inline
+    /// `#[repr(C)]` host runtime accesses.
+    #[must_use]
+    pub const fn native_host() -> Self {
+        Self {
+            thread_arena: true,
+            inline_host_rt: true,
+        }
     }
 }
 
@@ -236,7 +254,7 @@ impl fmt::Display for LowerError {
 impl std::error::Error for LowerError {}
 
 /// Scalar classification derived from a semantic [`Type`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ScalarPolicy {
     TrappingSigned,
     TrappingUnsigned,
@@ -249,7 +267,7 @@ enum ScalarPolicy {
     Bits,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ScalarInfo {
     ty: Ty,
     policy: ScalarPolicy,
@@ -979,6 +997,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) err_out: bool,
     pub(crate) is_generator: bool,
     pub(crate) thread_arena: bool,
+    pub(crate) inline_host_rt: bool,
     pub(crate) channel_handles: &'a HashSet<TypeId>,
     pub(crate) handler_targets: &'a HashMap<String, MirFunctionId>,
     pub(crate) handler_routes: &'a HashSet<String>,
@@ -1163,13 +1182,44 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout: layout.clone(),
-                        base_place: None,
+                        base_place: aggregate::PhysicalOrigin::FreshSlot(wb.cell_slot),
                     }
                 }
             };
             self.write_resolved_place(wb.dest.clone(), final_val, cursor, completed)?;
         }
         Ok(())
+    }
+
+    /// Return `destination`'s slot when a direct non-fallible call can safely write its
+    /// physical return value straight into it without an intermediate `OutParam` copy.
+    fn direct_ret_out_slot(
+        &self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        writebacks: &[MutRefWriteback],
+        ret_layout: &layout::PhysicalLayout,
+    ) -> Option<SlotId> {
+        let dest = destination?;
+        if !dest.projections.is_empty() || ret_layout.size == 0 {
+            return None;
+        }
+        let LocalStorage::Physical { slot, layout } = self.base_storage(&dest.base).ok()? else {
+            return None;
+        };
+        if layout != ret_layout
+            || args
+                .iter()
+                .any(|a| aggregate::operand_uses_base(a, &dest.base))
+        {
+            return None;
+        }
+        if writebacks.iter().any(
+            |wb| matches!(&wb.dest, ResolvedPlace::Physical { base, .. } if base == &dest.base),
+        ) {
+            return None;
+        }
+        Some(*slot)
     }
 
     fn resolve_block(&self, id: MirBlockId) -> Result<BlockId, LowerError> {
@@ -2240,6 +2290,25 @@ impl FnLowerer<'_> {
         } else {
             Some(dst_info)
         };
+        let rhs_const =
+            if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && !lhs_info.ty.is_float() {
+                div_mod::const_int_operand(rhs_op)
+            } else {
+                None
+            };
+        if let Some(res) = self.try_lower_pow2_div_mod(
+            base_op,
+            lhs,
+            lhs_info,
+            rhs_op,
+            rhs_const,
+            rhs_expected,
+            dst_info,
+            cursor,
+            completed_blocks,
+        ) {
+            return Ok(res);
+        }
         let (rhs, rhs_info) =
             self.lower_scalar_operand(rhs_op, cursor, completed_blocks, rhs_expected)?;
 
@@ -2305,6 +2374,7 @@ impl FnLowerer<'_> {
                 dst_info.policy,
                 ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
             );
+        let (orig_lhs_info, orig_rhs_info) = (lhs_info, rhs_info);
         let (lhs, rhs, lhs_info) = if matches!(base_op, MirBinOp::Shl | MirBinOp::Shr) {
             (lhs, rhs, lhs_info)
         } else {
@@ -2316,51 +2386,21 @@ impl FnLowerer<'_> {
 
         match base_op {
             MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul => match lhs_info.policy {
-                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                    let unsigned = lhs_info.is_unsigned();
-                    let ovf_op = match (base_op, unsigned) {
-                        (MirBinOp::Add, false) => IntOvfOp::SAddOvf,
-                        (MirBinOp::Sub, false) => IntOvfOp::SSubOvf,
-                        (MirBinOp::Mul, false) => IntOvfOp::SMulOvf,
-                        (MirBinOp::Add, true) => IntOvfOp::UAddOvf,
-                        (MirBinOp::Sub, true) => IntOvfOp::USubOvf,
-                        _ => IntOvfOp::UMulOvf,
-                    };
-                    let (res, ovf) = if matches!(ovf_op, IntOvfOp::SMulOvf | IntOvfOp::UMulOvf) {
-                        self.emit_mul_ovf(&mut cursor.insts, lhs_info.ty, lhs, rhs, unsigned)?
-                    } else {
-                        let res = self.alloc_val();
-                        let ovf = self.alloc_val();
-                        cursor.insts.push(Inst {
-                            results: vec![(res, lhs_info.ty), (ovf, Ty::I8)],
-                            op: Op::IntBinOvf {
-                                op: ovf_op,
-                                lhs,
-                                rhs,
-                            },
-                        });
-                        (res, ovf)
-                    };
-                    self.emit_fused_arith_store_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        ovf,
+                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => self
+                    .lower_trapping_add_sub_mul(
                         base_op,
+                        lhs_op,
+                        rhs_op,
                         lhs,
+                        orig_lhs_info,
                         rhs,
-                        lhs_info,
-                        store_trap,
-                    );
-                    let res = self.finish_scalar_to_dst_with_store(
-                        cursor,
-                        completed_blocks,
-                        res,
+                        orig_rhs_info,
                         lhs_info,
                         dst_info,
-                        store_trap.map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store),
-                    );
-                    Ok((res, dst_info))
-                }
+                        store_trap,
+                        cursor,
+                        completed_blocks,
+                    ),
                 ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
                     if base_op == MirBinOp::Mul {
                         let out = self.emit_sat_mul(&mut cursor.insts, lhs, rhs, lhs_info)?;
@@ -2460,160 +2500,17 @@ impl FnLowerer<'_> {
                     Ok((out, dst_info))
                 }
             },
-            MirBinOp::Div | MirBinOp::Mod => {
-                // Guard against division by zero with a cold trap block.
-                let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
-                let is_zero = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(is_zero, Ty::I8)],
-                    op: Op::Cmp {
-                        op: CmpOp::Eq,
-                        lhs: rhs,
-                        rhs: zero,
-                    },
-                });
-                if is_modular_div {
-                    self.emit_message_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        is_zero,
-                        radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
-                        radix_abi::TRAP_KIND_PROGRAM_LOGIC,
-                        TrapKind::DivisionByZero,
-                    );
-                } else {
-                    self.emit_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        is_zero,
-                        TrapKind::DivisionByZero,
-                    );
-                }
-
-                let iop = match (base_op, lhs_info.is_unsigned()) {
-                    (MirBinOp::Div, false) => IntBinOp::SDivFloor,
-                    (MirBinOp::Mod, false) => IntBinOp::SRemFloor,
-                    (MirBinOp::Div, true) => IntBinOp::UDiv,
-                    _ => IntBinOp::URem,
-                };
-                if matches!(
-                    dst_info.policy,
-                    ScalarPolicy::WrappingSigned | ScalarPolicy::SaturatingSigned
-                ) {
-                    // Guard signed `MIN / -1` (and `MIN % -1`) so wrapping yields `MIN` / `0`
-                    // and saturating yields `MAX` / `0` instead of trapping in `SDivFloor`.
-                    let min_val =
-                        self.emit_const(&mut cursor.insts, signed_min_constant(lhs_info.ty));
-                    let neg_one =
-                        self.emit_const(&mut cursor.insts, signed_neg_one_constant(lhs_info.ty));
-                    let is_min = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_min, Ty::I8)],
-                        op: Op::Cmp {
-                            op: CmpOp::Eq,
-                            lhs,
-                            rhs: min_val,
-                        },
-                    });
-                    let is_neg_one = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_neg_one, Ty::I8)],
-                        op: Op::Cmp {
-                            op: CmpOp::Eq,
-                            lhs: rhs,
-                            rhs: neg_one,
-                        },
-                    });
-                    let is_overflow = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_overflow, Ty::I8)],
-                        op: Op::Bit {
-                            op: BitOp::And,
-                            lhs: is_min,
-                            rhs: is_neg_one,
-                        },
-                    });
-
-                    let ovf_bb = self.alloc_block();
-                    let normal_bb = self.alloc_block();
-                    let join_bb = self.alloc_block();
-
-                    let mut ovf_insts = Vec::new();
-                    let ovf_const = if base_op == MirBinOp::Mod {
-                        zero_constant(lhs_info.ty)
-                    } else if dst_info.policy == ScalarPolicy::WrappingSigned {
-                        signed_min_constant(lhs_info.ty)
-                    } else {
-                        signed_max_constant(lhs_info.ty)
-                    };
-                    let ovf_res = self.emit_const(&mut ovf_insts, ovf_const);
-                    self.extra_blocks.push(Block {
-                        id: ovf_bb,
-                        hint: BlockHint::Cold,
-                        params: vec![],
-                        insts: ovf_insts,
-                        term: Term::Jump {
-                            target: join_bb,
-                            args: vec![ovf_res],
-                        },
-                    });
-
-                    let norm_res = self.alloc_val();
-                    self.extra_blocks.push(Block {
-                        id: normal_bb,
-                        hint: BlockHint::Normal,
-                        params: vec![],
-                        insts: vec![Inst {
-                            results: vec![(norm_res, lhs_info.ty)],
-                            op: Op::IntBin { op: iop, lhs, rhs },
-                        }],
-                        term: Term::Jump {
-                            target: join_bb,
-                            args: vec![norm_res],
-                        },
-                    });
-
-                    completed_blocks.push(Block {
-                        id: cursor.cur_bb_id,
-                        hint: BlockHint::Normal,
-                        params: std::mem::take(&mut cursor.cur_bb_params),
-                        insts: std::mem::take(&mut cursor.insts),
-                        term: Term::Branch {
-                            cond: is_overflow,
-                            then_bb: ovf_bb,
-                            then_args: vec![],
-                            else_bb: normal_bb,
-                            else_args: vec![],
-                        },
-                    });
-
-                    let joined = self.alloc_val();
-                    cursor.cur_bb_id = join_bb;
-                    cursor.cur_bb_params = vec![(joined, lhs_info.ty)];
-                    let joined = self.finish_scalar_to_dst(
-                        cursor,
-                        completed_blocks,
-                        joined,
-                        lhs_info,
-                        dst_info,
-                    );
-                    Ok((joined, dst_info))
-                } else {
-                    let out = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(out, lhs_info.ty)],
-                        op: Op::IntBin { op: iop, lhs, rhs },
-                    });
-                    let out = self.finish_scalar_to_dst(
-                        cursor,
-                        completed_blocks,
-                        out,
-                        lhs_info,
-                        dst_info,
-                    );
-                    Ok((out, dst_info))
-                }
-            }
+            MirBinOp::Div | MirBinOp::Mod => self.lower_int_div_mod(
+                base_op,
+                lhs,
+                rhs,
+                lhs_info,
+                dst_info,
+                rhs_const,
+                is_modular_div,
+                cursor,
+                completed_blocks,
+            ),
             MirBinOp::And | MirBinOp::BitAnd => {
                 let out = self.alloc_val();
                 cursor.insts.push(Inst {
@@ -3125,6 +3022,7 @@ fn lower_function(
         err_out: sig_info.err_out,
         is_generator: func.is_generator,
         thread_arena: config.thread_arena,
+        inline_host_rt: config.inline_host_rt,
         channel_handles,
         handler_targets,
         handler_routes,
@@ -3360,7 +3258,7 @@ fn lower_function(
             if prologue_bb.is_none() {
                 bind_entry_params(&mut lowerer, func, sig_info, config, &mut cursor);
             }
-            lowerer.emit_lifecycle_prologue(func, &mut cursor)?;
+            lowerer.emit_lifecycle_prologue(func, &mut cursor, &mut completed_blocks)?;
         }
 
         let mut stmt_idx = 0;
@@ -3403,14 +3301,14 @@ fn lower_function(
                             LoweredValue::Physical {
                                 addr,
                                 layout,
-                                base_place: Some(_),
+                                base_place: aggregate::PhysicalOrigin::Place(_),
                             } => {
-                                let snap =
-                                    lowerer.snapshot_physical(&mut cursor.insts, *addr, layout);
+                                let (snap, origin) =
+                                    lowerer.snapshot_physical_val(&mut cursor.insts, *addr, layout);
                                 LoweredValue::Physical {
                                     addr: snap,
                                     layout: layout.clone(),
-                                    base_place: None,
+                                    base_place: origin,
                                 }
                             }
                             _ => lowered.clone(),
@@ -3507,10 +3405,21 @@ fn lower_function(
                     )?;
                     let out_slot = match &callee_sig.ret_repr {
                         ValueRepr::Physical(layout) => {
-                            let slot = lowerer.alloc_out_layout_slot(layout.size, layout.align);
-                            let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
-                            lir_args.push(addr);
-                            Some((slot, layout.clone()))
+                            if let Some(slot) = lowerer.direct_ret_out_slot(
+                                destination.as_ref(),
+                                args,
+                                &writebacks,
+                                layout,
+                            ) {
+                                let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                                lir_args.push(addr);
+                                None
+                            } else {
+                                let slot = lowerer.alloc_out_layout_slot(layout.size, layout.align);
+                                let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                                lir_args.push(addr);
+                                Some((slot, layout.clone()))
+                            }
                         }
                         _ => None,
                     };
@@ -3595,7 +3504,7 @@ fn lower_function(
                                     LoweredValue::Physical {
                                         addr: src_addr,
                                         layout,
-                                        base_place: None,
+                                        base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                                     },
                                     &mut cursor,
                                     &mut completed_blocks,
@@ -3746,7 +3655,7 @@ fn lower_function(
                                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
                                     lowerer.write_option_into_addr(
                                         out_ptr,
-                                        None,
+                                        aggregate::PhysicalOrigin::OutParam,
                                         layout,
                                         raw,
                                         &mut cursor,
@@ -3755,7 +3664,7 @@ fn lower_function(
                                 } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
                                     lowerer.write_union_into_addr(
                                         out_ptr,
-                                        None,
+                                        aggregate::PhysicalOrigin::OutParam,
                                         layout,
                                         raw,
                                         &mut cursor,
@@ -4069,7 +3978,7 @@ fn lower_function(
                                 LoweredValue::Physical {
                                     addr: src_addr,
                                     layout,
-                                    base_place: None,
+                                    base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                                 },
                                 &mut ok_cursor,
                                 &mut completed_blocks,
@@ -4132,7 +4041,7 @@ fn lower_function(
                         LoweredValue::Physical {
                             addr,
                             layout: layout.clone(),
-                            base_place: None,
+                            base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                         }
                     }
                     ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never => {
@@ -4463,6 +4372,7 @@ pub(crate) fn lower_call_args(
 mod ad_routes;
 mod adt;
 mod aggregate;
+mod arith_ovf;
 mod array_lifts;
 mod bounded_ops;
 mod closures;
@@ -4470,6 +4380,7 @@ mod collections;
 mod containers;
 mod conversion_errors;
 mod deep_copy;
+mod div_mod;
 mod emit;
 mod extra_converts;
 mod extra_types;

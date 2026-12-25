@@ -114,13 +114,8 @@ impl<'a> FnLowerer<'a> {
                 ..
             } if crate::wide::wide_spec(&layout).is_some() => {
                 let narrowed = self.narrow_wide_index_to_i64(waddr, cursor, completed);
-                let import = self.imports.array_length();
-                let live_len =
-                    self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, narrowed, zero);
-                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, narrowed, live_len);
-                let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                let live_len = self.emit_array_length(&mut cursor.insts, handle);
+                let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, narrowed, live_len);
                 self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
                 narrowed
             }
@@ -176,8 +171,7 @@ impl<'a> FnLowerer<'a> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> ValId {
-        let import = self.imports.array_length();
-        let live_len = self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
+        let live_len = self.emit_array_length(&mut cursor.insts, handle);
         let (oob, idx_i64) = if idx_info.ty == Ty::I128 {
             // Match CLIF `operand.rs`: reject wide indices outside signed `i64` carrier first
             // with `integer index out of range` before checking live array length.
@@ -200,21 +194,11 @@ impl<'a> FnLowerer<'a> {
                 TrapKind::ProgramLogic,
             );
             let idx_i64 = self.emit_convert(&mut cursor.insts, ConvertOp::Trunc, idx_val, Ty::I64);
-            let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-            let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
-            let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
-            let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+            let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len);
             (oob, idx_i64)
         } else {
             let idx_i64 = self.fit_extend(&mut cursor.insts, idx_val, idx_info, Ty::I64);
-            let oob = if idx_info.is_signed_int() {
-                let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, idx_i64, zero);
-                let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, idx_i64, live_len);
-                self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi)
-            } else {
-                self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len)
-            };
+            let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, idx_i64, live_len);
             (oob, idx_i64)
         };
         self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
@@ -377,13 +361,8 @@ impl<'a> FnLowerer<'a> {
                     ..
                 } if crate::wide::wide_spec(&layout).is_some() => {
                     let narrowed = self.narrow_wide_index_to_i64(waddr, cursor, completed);
-                    let import = self.imports.array_length();
-                    let live_len =
-                        self.call_rt_import_val(&mut cursor.insts, import, &[handle], Ty::I64);
-                    let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
-                    let neg = self.emit_cmp(&mut cursor.insts, CmpOp::SLt, narrowed, zero);
-                    let hi = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, narrowed, live_len);
-                    let oob = self.emit_bit(&mut cursor.insts, BitOp::Or, Ty::I8, neg, hi);
+                    let live_len = self.emit_array_length(&mut cursor.insts, handle);
+                    let oob = self.emit_cmp(&mut cursor.insts, CmpOp::UGe, narrowed, live_len);
                     self.emit_trap_branch(cursor, completed, oob, TrapKind::IndexOutOfBounds);
                     narrowed
                 }

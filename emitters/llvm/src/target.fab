@@ -1,0 +1,671 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/target.fab} defines immutable, validated LLVM 18+
+target profiles (\texttt{LlvmTarget}) for the five supported 64-bit targets:
+\texttt{aarch64-apple-darwin}, \texttt{aarch64-unknown-linux-gnu},
+\texttt{riscv64-unknown-linux-gnu}, \texttt{x86\_64-pc-windows-msvc}, and
+\texttt{x86\_64-unknown-linux-gnu}.
+
+\subsection*{Data Layout and ABI Conventions}
+Each profile carries its canonical \texttt{target triple}, exact LLVM 18+
+\texttt{target datalayout} string (matching upstream Clang/LLVM output,
+including the explicit address-space entries
+\texttt{p270:32:32-p271:32:32-p272:64:64} on AArch64 and x86-64 and
+\texttt{p:64:64} on RV64), 8-byte pointer width and alignment, stack alignment,
+red-zone size, ABI/data-model names, object-format family
+(\texttt{MachO}, \texttt{Elf}, \texttt{Coff}), symbol prefix, and default
+section names. LLVM IR symbols remain unprefixed; \texttt{mangled\_symbol\_name}
+models the backend/linker spelling only.
+
+\subsection*{Visibility and Section Rules}
+Cross-CGU non-exported visibility follows
+\texttt{docs/design/llvm-incremental-thinlto.md}: \texttt{hidden} on Mach-O
+and ELF, and default (non-\texttt{dllexport}) on COFF. Section validation
+enforces printable non-whitespace ASCII across all formats, Mach-O
+\texttt{segment,section} pairs with 1--16 byte components, and rejects
+Mach-O comma syntax on ELF and COFF.
+
+\subsection*{Normalization and Fail-Closed Refusals}
+\texttt{resolve\_target} normalizes host aliases and valid versioned Darwin,
+macOS, and MSVC suffixes (such as \texttt{arm64-apple-darwin},
+\texttt{arm64-apple-macosx27.2.0}, \texttt{x86\_64-linux-gnu}, and
+\texttt{x86\_64-pc-windows-msvc19.33.0}). Empty input returns \texttt{null}
+for target-neutral previews. Narrow-pointer targets such as \texttt{wasm32}
+fail closed with \texttt{llvm\_narrow\_ptr\_unsupported}, and unknown or
+malformed triples fail closed with \texttt{llvm\_unknown\_target}.
+
++++ faber
+# Immutable, validated LLVM 18+ target triple, datalayout, and ABI profiles.
+import from "norma:emitter/protocol"
+
+@ public
+enum ObjFormat {
+    MachO,
+    Elf,
+    Coff
+}
+
+@ public
+class TargetError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+class LlvmTarget {
+    let string triple
+    let string datalayout
+    let signed ptr_bytes
+    let signed ptr_align
+    let signed stack_align
+    let signed red_zone_bytes
+    let string abi
+    let string data_model
+    let ObjFormat obj_format
+    let string symbol_prefix
+    let string default_code_section
+    let string default_rodata_section
+    let string default_data_section
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → TargetError {
+    return TargetError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn to_refusal(TargetError err) → protocol.Refusal {
+    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
+}
+
+@ public
+fn aarch64_apple_darwin() → LlvmTarget {
+    return LlvmTarget { triple ← "aarch64-apple-darwin", datalayout ← "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32", ptr_bytes ← 8, ptr_align ← 8, stack_align ← 16, red_zone_bytes ← 128, abi ← "aapcs64", data_model ← "LP64", obj_format ← MachO, symbol_prefix ← "_", default_code_section ← "__TEXT,__text", default_rodata_section ← "__TEXT,__const", default_data_section ← "__DATA,__data" }
+}
+
+@ public
+fn aarch64_unknown_linux_gnu() → LlvmTarget {
+    return LlvmTarget { triple ← "aarch64-unknown-linux-gnu", datalayout ← "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32", ptr_bytes ← 8, ptr_align ← 8, stack_align ← 16, red_zone_bytes ← 0, abi ← "aapcs64", data_model ← "LP64", obj_format ← Elf, symbol_prefix ← "", default_code_section ← ".text", default_rodata_section ← ".rodata", default_data_section ← ".data" }
+}
+
+@ public
+fn riscv64_unknown_linux_gnu() → LlvmTarget {
+    return LlvmTarget { triple ← "riscv64-unknown-linux-gnu", datalayout ← "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128", ptr_bytes ← 8, ptr_align ← 8, stack_align ← 16, red_zone_bytes ← 0, abi ← "lp64d", data_model ← "LP64", obj_format ← Elf, symbol_prefix ← "", default_code_section ← ".text", default_rodata_section ← ".rodata", default_data_section ← ".data" }
+}
+
+@ public
+fn x86_64_pc_windows_msvc() → LlvmTarget {
+    return LlvmTarget { triple ← "x86_64-pc-windows-msvc", datalayout ← "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", ptr_bytes ← 8, ptr_align ← 8, stack_align ← 16, red_zone_bytes ← 0, abi ← "win64", data_model ← "LLP64", obj_format ← Coff, symbol_prefix ← "", default_code_section ← ".text", default_rodata_section ← ".rdata", default_data_section ← ".data" }
+}
+
+@ public
+fn x86_64_unknown_linux_gnu() → LlvmTarget {
+    return LlvmTarget { triple ← "x86_64-unknown-linux-gnu", datalayout ← "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", ptr_bytes ← 8, ptr_align ← 8, stack_align ← 16, red_zone_bytes ← 128, abi ← "sysv64", data_model ← "LP64", obj_format ← Elf, symbol_prefix ← "", default_code_section ← ".text", default_rodata_section ← ".rodata", default_data_section ← ".data" }
+}
+
+@ public
+fn builtin_targets() → list<LlvmTarget> {
+    return [aarch64_apple_darwin(), aarch64_unknown_linux_gnu(), riscv64_unknown_linux_gnu(), x86_64_pc_windows_msvc(), x86_64_unknown_linux_gnu()]
+}
+
+@ public
+fn obj_format_name(ObjFormat fmt) → string {
+    match fmt {
+        case MachO then return "mach-o"
+        case Elf then return "elf"
+        case Coff then return "coff"
+    }
+}
+
+fn expected_mangling_tag(ObjFormat fmt) → string {
+    match fmt {
+        case MachO then return "m:o"
+        case Elf then return "m:e"
+        case Coff then return "m:w"
+    }
+}
+
+fn expected_symbol_prefix(ObjFormat fmt) → string {
+    match fmt {
+        case MachO then return "_"
+        case Elf then return ""
+        case Coff then return ""
+    }
+}
+
+@ public
+fn mangled_symbol_name(LlvmTarget target, string ir_symbol) → string {
+    return target.symbol_prefix + ir_symbol
+}
+
+@ public
+fn cross_cgu_visibility(LlvmTarget target) → string {
+    match target.obj_format {
+        case MachO then return "hidden"
+        case Elf then return "hidden"
+        case Coff then return ""
+    }
+}
+
+@ public
+fn entry_main_visibility(LlvmTarget target) → string {
+    match target.obj_format {
+        case MachO then return "hidden"
+        case Elf then return "hidden"
+        case Coff then return ""
+    }
+}
+
+@ public
+fn cross_cgu_linkage(LlvmTarget target, bool is_exported) → string {
+    if is_exported then return ""
+
+    let string vis ← cross_cgu_visibility(target)
+
+    if vis.is_empty() then return "dso_local"
+
+    return "dso_local " + vis
+}
+
+@ public
+fn format_target_header(LlvmTarget target) → string {
+    return «target datalayout = "§"↵target triple = "§"»(target.datalayout, target.triple)
+}
+
+@ public
+fn validate_profile(LlvmTarget target) → void ⇥ TargetError {
+    if target.triple.trim().is_empty() then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile has an empty triple", protocol.EXIT_UNSUPPORTED)
+
+    if target.ptr_bytes ≢ 8 {
+        if target.ptr_bytes ≺ 8 then throw make_error("capability", "llvm_narrow_ptr_unsupported", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
+
+        throw make_error("capability", "llvm_unknown_target", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
+    }
+
+    if target.ptr_align ≢ 8 then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § must have 8-byte pointer alignment, got §"(target.triple, target.ptr_align), protocol.EXIT_UNSUPPORTED)
+
+    if target.stack_align ≼ 0 or target.stack_align % 8 ≢ 0 {
+        throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § has invalid stack alignment §"(target.triple, target.stack_align), protocol.EXIT_UNSUPPORTED)
+    }
+
+    if target.red_zone_bytes ≺ 0 then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § has negative red zone size §"(target.triple, target.red_zone_bytes), protocol.EXIT_UNSUPPORTED)
+
+    if ¬ target.datalayout.starts_with("e-") then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § must use little-endian datalayout"(target.triple), protocol.EXIT_UNSUPPORTED)
+
+    let string mangle_tag ← expected_mangling_tag(target.obj_format)
+
+    if ¬ target.datalayout.contains("-§-"(mangle_tag)) and ¬ target.datalayout.ends_with("-" + mangle_tag) {
+        throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § datalayout is missing mangling tag `§`"(target.triple, mangle_tag), protocol.EXIT_UNSUPPORTED)
+    }
+
+    let string prefix ← expected_symbol_prefix(target.obj_format)
+
+    if target.symbol_prefix ≢ prefix then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § symbol prefix does not match object format §"(target.triple, obj_format_name(target.obj_format)), protocol.EXIT_UNSUPPORTED)
+}
+
+fn is_printable_section_ascii(string s) → bool {
+    if s.is_empty() then return false
+
+    let list<b8> bytes ↤ s
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≺ 33 or b ≻ 126 {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public
+fn validate_section_name(LlvmTarget target, string section) → string ⇥ TargetError {
+    if ¬ is_printable_section_ascii(section) then throw make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
+
+    match target.obj_format {
+        case MachO {
+            let list<string> parts ← section.split(",")
+
+            if parts.length() ≢ 2 then throw make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` must have `segment,section` form"(section), protocol.EXIT_UNSUPPORTED)
+
+            let string seg ← parts[0]
+            let string sect ← parts[1]
+
+            if seg.is_empty() or seg.length() ≻ 16 or sect.is_empty() or sect.length() ≻ 16 {
+                throw make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` components must be 1..16 ASCII bytes"(section), protocol.EXIT_UNSUPPORTED)
+            }
+
+            return section
+        }
+        case Elf {
+            if section.contains(",") then throw make_error("capability", "llvm_unsupported_section", section, "ELF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
+
+            return section
+        }
+        case Coff {
+            if section.contains(",") then throw make_error("capability", "llvm_unsupported_section", section, "COFF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
+
+            return section
+        }
+    }
+}
+
+fn ascii_lower(string text) → string {
+    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+    let list<b8> bytes ↤ text
+    mut list<string> parts ← empty
+
+    for from bytes at [i] let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≽ 65 and b ≼ 90 {
+            parts.append(lowers[b - 65])
+        }
+        else {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
+        }
+    }
+
+    return parts.join("")
+}
+
+fn is_version_suffix(string suffix) → bool {
+    if suffix.is_empty() then return false
+
+    let list<b8> bytes ↤ suffix
+    mut bool prev_dot ← true
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≽ 48 and b ≼ 57 {
+            prev_dot ← false
+        }
+        elif b ≡ 46 {
+            if prev_dot then return false
+
+            prev_dot ← true
+        }
+        else {
+            return false
+        }
+    }
+
+    return ¬ prev_dot
+}
+
+fn has_versioned_prefix(string lower, string prefix) → bool {
+    if ¬ lower.starts_with(prefix) then return false
+
+    let string suffix ← lower.slice(prefix.length(), lower.length()) ⊥ ""
+    return is_version_suffix(suffix)
+}
+
+fn has_any_versioned_prefix(string lower, list<string> prefixes) → bool {
+    for from prefixes let prefix {
+        if has_versioned_prefix(lower, prefix) then return true
+    }
+
+    return false
+}
+
+@ public
+fn normalize_triple(string raw) → string {
+    let string lower ← ascii_lower(raw.trim())
+
+    if lower ∈ ["aarch64-apple-darwin", "arm64-apple-darwin"] or has_any_versioned_prefix(lower, ["aarch64-apple-darwin", "arm64-apple-darwin", "aarch64-apple-macosx", "arm64-apple-macosx"]) {
+        return "aarch64-apple-darwin"
+    }
+
+    if lower ∈ ["aarch64-unknown-linux-gnu", "aarch64-linux-gnu", "arm64-unknown-linux-gnu", "arm64-linux-gnu"] then return "aarch64-unknown-linux-gnu"
+
+    if lower ∈ ["x86_64-unknown-linux-gnu", "x86_64-linux-gnu", "amd64-unknown-linux-gnu", "amd64-linux-gnu"] then return "x86_64-unknown-linux-gnu"
+
+    if lower ∈ ["x86_64-pc-windows-msvc", "x86_64-windows-msvc", "amd64-pc-windows-msvc", "amd64-windows-msvc"] or has_any_versioned_prefix(lower, ["x86_64-pc-windows-msvc", "x86_64-windows-msvc", "amd64-pc-windows-msvc", "amd64-windows-msvc"]) {
+        return "x86_64-pc-windows-msvc"
+    }
+
+    if lower ∈ ["riscv64-unknown-linux-gnu", "riscv64-linux-gnu"] then return "riscv64-unknown-linux-gnu"
+
+    return lower
+}
+
+@ public
+fn is_narrow_ptr_triple(string normalized) → bool {
+    if normalized ∈ ["wasm32", "i386", "i686", "arm", "armv7", "armv7a", "riscv32", "aarch64_32", "arm64_32"] then return true
+
+    for from ["wasm32-", "wasm32_", "i386-", "i686-", "x86-", "arm-", "armv7-", "armv7a-", "riscv32-", "aarch64_32-", "arm64_32-"] let prefix {
+        if normalized.starts_with(prefix) then return true
+    }
+
+    return false
+}
+
+@ public
+fn resolve_target(string arch) → LlvmTarget ∪ none ⇥ TargetError {
+    let string trimmed ← arch.trim()
+
+    if trimmed.is_empty() then return null
+
+    let string normalized ← normalize_triple(trimmed)
+    mut LlvmTarget ∪ none found ← null
+
+    switch normalized {
+        case "aarch64-apple-darwin" then found ← aarch64_apple_darwin()
+        case "aarch64-unknown-linux-gnu" then found ← aarch64_unknown_linux_gnu()
+        case "riscv64-unknown-linux-gnu" then found ← riscv64_unknown_linux_gnu()
+        case "x86_64-pc-windows-msvc" then found ← x86_64_pc_windows_msvc()
+        case "x86_64-unknown-linux-gnu" then found ← x86_64_unknown_linux_gnu()
+        default then found ← null
+    }
+
+    if found ≢ null {
+        validate_profile(found)
+        return found
+    }
+
+    if is_narrow_ptr_triple(normalized) then throw make_error("capability", "llvm_narrow_ptr_unsupported", trimmed, "LLVM lowering requires 8-byte pointers; target profile § uses 4-byte pointers"(trimmed), protocol.EXIT_UNSUPPORTED)
+
+    throw make_error("capability", "llvm_unknown_target", trimmed, "unknown target profile `§`"(trimmed), protocol.EXIT_UNSUPPORTED)
+}
+
++++ faber test
+import from "norma:emitter/protocol"
+import from "./target" let tgt
+
+fn expect_resolve_issue(string arch) → string {
+    do {
+        let _ ? ← tgt.resolve_target(arch)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn expect_resolve_exit(string arch) → signed {
+    do {
+        let _ ? ← tgt.resolve_target(arch)
+        return 0
+    }
+    catch err {
+        return err.exit_code
+    }
+}
+
+fn expect_resolve_shape(string arch) → string {
+    do {
+        let _ ? ← tgt.resolve_target(arch)
+        return ""
+    }
+    catch err {
+        return err.shape
+    }
+}
+
+fn expect_validate_issue(tgt.LlvmTarget profile) → string {
+    do {
+        tgt.validate_profile(profile)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn expect_section_issue(tgt.LlvmTarget profile, string section) → string {
+    do {
+        let _ ? ← tgt.validate_section_name(profile, section)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+describe "built-in LLVM target profiles" {
+    test "exposes all five validated 64-bit profiles in canonical order" {
+        let list<tgt.LlvmTarget> profiles ← tgt.builtin_targets()
+        assert profiles.length() ≡ 5
+        assert profiles[0].triple ≡ "aarch64-apple-darwin"
+        assert profiles[1].triple ≡ "aarch64-unknown-linux-gnu"
+        assert profiles[2].triple ≡ "riscv64-unknown-linux-gnu"
+        assert profiles[3].triple ≡ "x86_64-pc-windows-msvc"
+        assert profiles[4].triple ≡ "x86_64-unknown-linux-gnu"
+
+        for from profiles let p {
+            assert p.ptr_bytes ≡ 8
+            assert p.ptr_align ≡ 8
+            assert p.stack_align ≡ 16
+            assert p.datalayout.starts_with("e-")
+            assert expect_validate_issue(p) ≡ ""
+        }
+    }
+
+    test "matches exact LLVM datalayout, ABI, and data-model values" {
+        let tgt.LlvmTarget mac ← tgt.aarch64_apple_darwin()
+        assert mac.datalayout ≡ "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+        assert mac.abi ≡ "aapcs64"
+        assert mac.data_model ≡ "LP64"
+        assert mac.red_zone_bytes ≡ 128
+
+        let tgt.LlvmTarget arm_linux ← tgt.aarch64_unknown_linux_gnu()
+        assert arm_linux.datalayout ≡ "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"
+        assert arm_linux.abi ≡ "aapcs64"
+        assert arm_linux.data_model ≡ "LP64"
+        assert arm_linux.red_zone_bytes ≡ 0
+
+        let tgt.LlvmTarget x64_linux ← tgt.x86_64_unknown_linux_gnu()
+        assert x64_linux.datalayout ≡ "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+        assert x64_linux.abi ≡ "sysv64"
+        assert x64_linux.data_model ≡ "LP64"
+        assert x64_linux.red_zone_bytes ≡ 128
+
+        let tgt.LlvmTarget win ← tgt.x86_64_pc_windows_msvc()
+        assert win.datalayout ≡ "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+        assert win.abi ≡ "win64"
+        assert win.data_model ≡ "LLP64"
+        assert win.red_zone_bytes ≡ 0
+
+        let tgt.LlvmTarget rv64 ← tgt.riscv64_unknown_linux_gnu()
+        assert rv64.datalayout ≡ "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"
+        assert rv64.abi ≡ "lp64d"
+        assert rv64.data_model ≡ "LP64"
+        assert rv64.red_zone_bytes ≡ 0
+    }
+
+    test "formats valid LLVM module target headers" {
+        for from tgt.builtin_targets() let p {
+            let string hdr ← tgt.format_target_header(p)
+            assert hdr ≡ «target datalayout = "§"↵target triple = "§"»(p.datalayout, p.triple)
+        }
+    }
+}
+
+describe "triple normalization and lookup" {
+    test "returns null for empty or whitespace arch" {
+        let tgt.LlvmTarget ∪ none empty_res ← tgt.resolve_target("") ⊥ tgt.aarch64_apple_darwin()
+        assert empty_res ≡ null
+        let tgt.LlvmTarget ∪ none ws_res ← tgt.resolve_target("   ") ⊥ tgt.aarch64_apple_darwin()
+        assert ws_res ≡ null
+    }
+
+    test "normalizes host aliases and valid versioned Darwin/macOS/MSVC suffixes" {
+        assert tgt.normalize_triple("arm64-apple-darwin") ≡ "aarch64-apple-darwin"
+        assert tgt.normalize_triple("arm64-apple-darwin24.6.0") ≡ "aarch64-apple-darwin"
+        assert tgt.normalize_triple("aarch64-apple-darwin23.0") ≡ "aarch64-apple-darwin"
+        assert tgt.normalize_triple("arm64-apple-macosx27.2.0") ≡ "aarch64-apple-darwin"
+        assert tgt.normalize_triple("AARCH64-APPLE-MACOSX15.0.0") ≡ "aarch64-apple-darwin"
+        assert tgt.normalize_triple("aarch64-linux-gnu") ≡ "aarch64-unknown-linux-gnu"
+        assert tgt.normalize_triple("arm64-unknown-linux-gnu") ≡ "aarch64-unknown-linux-gnu"
+        assert tgt.normalize_triple("arm64-linux-gnu") ≡ "aarch64-unknown-linux-gnu"
+        assert tgt.normalize_triple("x86_64-linux-gnu") ≡ "x86_64-unknown-linux-gnu"
+        assert tgt.normalize_triple("amd64-unknown-linux-gnu") ≡ "x86_64-unknown-linux-gnu"
+        assert tgt.normalize_triple("amd64-linux-gnu") ≡ "x86_64-unknown-linux-gnu"
+        assert tgt.normalize_triple("x86_64-windows-msvc") ≡ "x86_64-pc-windows-msvc"
+        assert tgt.normalize_triple("x86_64-pc-windows-msvc19.33.0") ≡ "x86_64-pc-windows-msvc"
+        assert tgt.normalize_triple("amd64-pc-windows-msvc19.40") ≡ "x86_64-pc-windows-msvc"
+        assert tgt.normalize_triple("riscv64-linux-gnu") ≡ "riscv64-unknown-linux-gnu"
+
+        let tgt.LlvmTarget ∪ none resolved ← tgt.resolve_target("  arm64-apple-darwin24.6.0  ") ⊥ null
+        assert resolved ≢ null
+        assert resolved!triple ≡ "aarch64-apple-darwin"
+    }
+
+    test "does not accept malformed version suffixes" {
+        assert expect_resolve_issue("aarch64-apple-darwin-bogus") ≡ "llvm_unknown_target"
+        assert expect_resolve_issue("arm64-apple-darwin.") ≡ "llvm_unknown_target"
+        assert expect_resolve_issue("arm64-apple-macosx14..0") ≡ "llvm_unknown_target"
+        assert expect_resolve_issue("x86_64-pc-windows-msvc-beta") ≡ "llvm_unknown_target"
+    }
+}
+
+describe "object-format, symbol, visibility, and section conventions" {
+    test "reports Mach-O, ELF, and COFF naming and ThinLTO visibility conventions" {
+        let tgt.LlvmTarget mac ← tgt.aarch64_apple_darwin()
+        assert tgt.obj_format_name(mac.obj_format) ≡ "mach-o"
+        assert mac.symbol_prefix ≡ "_"
+        assert tgt.mangled_symbol_name(mac, "__faber_fn_0") ≡ "___faber_fn_0"
+        assert tgt.cross_cgu_visibility(mac) ≡ "hidden"
+        assert tgt.entry_main_visibility(mac) ≡ "hidden"
+        assert tgt.cross_cgu_linkage(mac, false) ≡ "dso_local hidden"
+        assert tgt.cross_cgu_linkage(mac, true) ≡ ""
+        assert mac.default_code_section ≡ "__TEXT,__text"
+        assert mac.default_rodata_section ≡ "__TEXT,__const"
+        assert mac.default_data_section ≡ "__DATA,__data"
+
+        let tgt.LlvmTarget linux ← tgt.x86_64_unknown_linux_gnu()
+        assert tgt.obj_format_name(linux.obj_format) ≡ "elf"
+        assert linux.symbol_prefix ≡ ""
+        assert tgt.mangled_symbol_name(linux, "__faber_fn_0") ≡ "__faber_fn_0"
+        assert tgt.cross_cgu_visibility(linux) ≡ "hidden"
+        assert tgt.entry_main_visibility(linux) ≡ "hidden"
+        assert tgt.cross_cgu_linkage(linux, false) ≡ "dso_local hidden"
+        assert tgt.cross_cgu_linkage(linux, true) ≡ ""
+        assert linux.default_code_section ≡ ".text"
+        assert linux.default_rodata_section ≡ ".rodata"
+        assert linux.default_data_section ≡ ".data"
+
+        let tgt.LlvmTarget win ← tgt.x86_64_pc_windows_msvc()
+        assert tgt.obj_format_name(win.obj_format) ≡ "coff"
+        assert win.symbol_prefix ≡ ""
+        assert tgt.mangled_symbol_name(win, "__faber_fn_0") ≡ "__faber_fn_0"
+        assert tgt.cross_cgu_visibility(win) ≡ ""
+        assert tgt.entry_main_visibility(win) ≡ ""
+        assert tgt.cross_cgu_linkage(win, false) ≡ "dso_local"
+        assert tgt.cross_cgu_linkage(win, true) ≡ ""
+        assert win.default_code_section ≡ ".text"
+        assert win.default_rodata_section ≡ ".rdata"
+        assert win.default_data_section ≡ ".data"
+    }
+
+    test "validates section names per object format" {
+        let tgt.LlvmTarget mac ← tgt.aarch64_apple_darwin()
+        let tgt.LlvmTarget elf ← tgt.riscv64_unknown_linux_gnu()
+        let tgt.LlvmTarget coff ← tgt.x86_64_pc_windows_msvc()
+
+        assert expect_section_issue(mac, "__TEXT,__const") ≡ ""
+        assert expect_section_issue(mac, ".rodata") ≡ "llvm_unsupported_section"
+        assert expect_section_issue(mac, "__TEXT,__name_longer_than_16") ≡ "llvm_unsupported_section"
+        assert expect_section_issue(mac, "__TEXT,__a,b") ≡ "llvm_unsupported_section"
+        assert expect_section_issue(mac, "__TEXT, bad") ≡ "llvm_unsupported_section"
+
+        assert expect_section_issue(elf, ".rodata.faber") ≡ ""
+        assert expect_section_issue(elf, "__TEXT,__const") ≡ "llvm_unsupported_section"
+        assert expect_section_issue(elf, "") ≡ "llvm_unsupported_section"
+
+        assert expect_section_issue(coff, ".rdata$faber") ≡ ""
+        assert expect_section_issue(coff, "__TEXT,__const") ≡ "llvm_unsupported_section"
+        assert expect_section_issue(coff, "bad space") ≡ "llvm_unsupported_section"
+    }
+}
+
+describe "fail-closed target refusals and profile validation" {
+    test "refuses wasm32 and other narrow-pointer targets" {
+        for from ["wasm32", "wasm32-unknown-unknown", "wasm32-wasip1", "i686-unknown-linux-gnu", "riscv32-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"] let arch {
+            assert expect_resolve_issue(arch) ≡ "llvm_narrow_ptr_unsupported"
+            assert expect_resolve_exit(arch) ≡ protocol.EXIT_UNSUPPORTED
+            assert expect_resolve_shape(arch) ≡ arch
+        }
+    }
+
+    test "refuses unknown triples and converts errors to protocol-v1 refusals" {
+        for from ["riscv64-unknown-elf", "clif-host", "mips64-unknown-linux-gnuabi64", "unknown-arch"] let arch {
+            assert expect_resolve_issue(arch) ≡ "llvm_unknown_target"
+            assert expect_resolve_exit(arch) ≡ protocol.EXIT_UNSUPPORTED
+            assert expect_resolve_shape(arch) ≡ arch
+        }
+
+        do {
+            let _ ? ← tgt.resolve_target("wasm32")
+            assert false
+        }
+        catch err {
+            let protocol.Refusal r ← tgt.to_refusal(err)
+            assert r.kind ≡ "target_refusal"
+            assert r.category ≡ "capability"
+            assert r.code ≡ "llvm_narrow_ptr_unsupported"
+            assert r.target ≡ "llvm"
+            assert r.item ≡ "wasm32"
+        }
+    }
+
+    test "rejects malformed LlvmTarget profiles" {
+        let tgt.LlvmTarget narrow ← tgt.LlvmTarget {
+            triple ← "wasm32-unknown-unknown",
+            datalayout ← "e-m:e-p:32:32-i64:64-n32:64-S128",
+            ptr_bytes ← 4,
+            ptr_align ← 4,
+            stack_align ← 16,
+            red_zone_bytes ← 0,
+            abi ← "wasm32",
+            data_model ← "ILP32",
+            obj_format ← tgt.ObjFormat.Elf,
+            symbol_prefix ← "",
+            default_code_section ← ".text",
+            default_rodata_section ← ".rodata",
+            default_data_section ← ".data"
+        }
+        assert expect_validate_issue(narrow) ≡ "llvm_narrow_ptr_unsupported"
+
+        let tgt.LlvmTarget bad_mangle ← tgt.LlvmTarget {
+            triple ← "x86_64-unknown-linux-gnu",
+            datalayout ← "e-m:o-i64:64-S128",
+            ptr_bytes ← 8,
+            ptr_align ← 8,
+            stack_align ← 16,
+            red_zone_bytes ← 0,
+            abi ← "sysv64",
+            data_model ← "LP64",
+            obj_format ← tgt.ObjFormat.Elf,
+            symbol_prefix ← "",
+            default_code_section ← ".text",
+            default_rodata_section ← ".rodata",
+            default_data_section ← ".data"
+        }
+        assert expect_validate_issue(bad_mangle) ≡ "llvm_unknown_target"
+
+        let tgt.LlvmTarget bad_prefix ← tgt.LlvmTarget {
+            triple ← "aarch64-apple-darwin",
+            datalayout ← "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32",
+            ptr_bytes ← 8,
+            ptr_align ← 8,
+            stack_align ← 16,
+            red_zone_bytes ← 128,
+            abi ← "aapcs64",
+            data_model ← "LP64",
+            obj_format ← tgt.ObjFormat.MachO,
+            symbol_prefix ← "",
+            default_code_section ← "__TEXT,__text",
+            default_rodata_section ← "__TEXT,__const",
+            default_data_section ← "__DATA,__data"
+        }
+        assert expect_validate_issue(bad_prefix) ≡ "llvm_unknown_target"
+    }
+}

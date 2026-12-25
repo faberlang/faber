@@ -1,0 +1,403 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Cross-target object, relocation, symbol-visibility, and disassembly
+# verification for long-tail LLVM targets (riscv64-unknown-linux-gnu and
+# x86_64-pc-windows-msvc). Batches scalar, memory, custom-section, V128,
+# i32/i64/i128 atomics, PlatformC ABI, Main, and Export fixtures into one
+# multi-function LIR module and spawns emitter subprocesses in parallel.
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+const string MAIN_FAB = "emitters/llvm/src/main.fab"
+const string RV64_TRIPLE = "riscv64-unknown-linux-gnu"
+const string WIN64_TRIPLE = "x86_64-pc-windows-msvc"
+const string RV64_DATALAYOUT = "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"
+const string WIN64_DATALAYOUT = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+const list<string> REQUIRED_TOOLS = ["clang", "llvm-as", "opt", "llvm-readobj", "llvm-objdump"]
+const list<string> EXPORT_SYMBOLS = ["export_scalar", "export_mem", "export_v128", "export_atomics_32_64", "export_atomics_i128", "export_abi_c_i128", "export_abi_c_v128", "export_abi_c_narrow", "export_i128_arith", "export_c_i128_callee", "export_c_v128_callee"]
+const list<string> ATOMIC_I128_LIBCALLS = ["__atomic_load_16", "__atomic_store_16", "__atomic_fetch_add_16", "__atomic_exchange_16", "__atomic_compare_exchange_16"]
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class PendingProc {
+    let string label
+    let process.Subprocess child
+}
+
+class ToolSet {
+    let string bin_dir
+    let string clang
+    let string llvm_as
+    let string opt
+    let string readobj
+    let string objdump
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn fail_with(string scratch, string line) → never {
+    cleanup_scratch(scratch)
+    console.warn_line("FAIL: §"(line)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn run_capture(list<string> args) → RunResult {
+    do {
+        let value res ← process.capture(args)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "§ (status §):\n§§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn spawn_step(string scratch, list<string> args, string label) → PendingProc {
+    do {
+        let process.Subprocess child ← process.spawn(args)
+        return PendingProc { label ← label, child ← child }
+    }
+    catch err {
+        fail_with(scratch, "failed to spawn §: §"(label, err))
+    }
+}
+
+fn wait_all(string scratch, list<PendingProc> procs) → void {
+    mut signed failed ← 0
+
+    for from procs let p {
+        do {
+            let signed status ← process.wait(p.child)
+
+            if status ≢ 0 {
+                console.warn_line("FAILED § (status §)"(p.label, status)) ⊥ pass
+                failed ← failed + 1
+            }
+        }
+        catch err {
+            console.warn_line("FAILED waiting for §: §"(p.label, err)) ⊥ pass
+            failed ← failed + 1
+        }
+    }
+
+    if failed ≻ 0 {
+        cleanup_scratch(scratch)
+        process.exit_process(1)
+    }
+}
+
+fn write_text(string scratch, string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail_with(scratch, "writing §: §"(path, err))
+    }
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "reading §: §"(path, err))
+    }
+}
+
+fn has_all_tools(string dir) → bool {
+    if dir.is_empty() or ¬ fs.is_directory(dir) then return false
+
+    for from REQUIRED_TOOLS let name {
+        let string exe ← fs.join([dir, name])
+
+        if ¬ fs.is_regular(exe) and ¬ fs.is_regular(exe + ".exe") {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn tool_path(string dir, string name) → string {
+    let string plain ← fs.join([dir, name])
+
+    if fs.is_regular(plain) then return plain
+
+    let string win ← plain + ".exe"
+
+    if fs.is_regular(win) then return win
+
+    return name
+}
+
+fn parse_llvm_dir_arg(list<string> args) → string ⇥ string {
+    if args.is_empty() then return ""
+
+    let string arg ← args[0]
+
+    if arg ≡ "--llvm-dir" {
+        if args.length() ≺ 2 or args[1].is_empty() then throw "--llvm-dir requires a non-empty directory argument"
+
+        return args[1]
+    }
+
+    if arg.starts_with("--llvm-dir=") {
+        let string val ← arg.slice(11, arg.length()) ⊥ ""
+
+        if val.is_empty() then throw "--llvm-dir requires a non-empty directory argument"
+
+        return val
+    }
+
+    if arg.starts_with("-") then throw "unknown flag: §"(arg)
+
+    return arg
+}
+
+fn find_clang_parent_on_path() → string {
+    let string ∪ none path_var ← process.read_env("PATH")
+
+    if path_var ≡ null or path_var.is_empty() {
+        return ""
+    }
+
+    let string sep ← when path_var.contains(";") then ";" else ":"
+
+    for from path_var.split(sep) let dir {
+        if has_all_tools(dir) then return dir
+    }
+
+    return ""
+}
+
+fn discover_llvm_tools(list<string> args) → ToolSet ⇥ string {
+    let string explicit ← parse_llvm_dir_arg(args)
+    mut list<string> candidates ← empty
+
+    if ¬ explicit.is_empty() {
+        candidates.append(explicit)
+    }
+    else {
+        let string ∪ none home ← process.read_env("LLVM_HOME")
+
+        if home ≢ null and ¬ home.trim().is_empty() {
+            candidates.append(fs.join([home.trim(), "bin"]))
+        }
+
+        candidates.append("/opt/homebrew/opt/llvm/bin")
+        candidates.append("/usr/local/opt/llvm/bin")
+        let string from_path ← find_clang_parent_on_path()
+
+        if ¬ from_path.is_empty() {
+            candidates.append(from_path)
+        }
+    }
+
+    for from candidates let dir {
+        if has_all_tools(dir) {
+            return ToolSet { bin_dir ← dir, clang ← tool_path(dir, "clang"), llvm_as ← tool_path(dir, "llvm-as"), opt ← tool_path(dir, "opt"), readobj ← tool_path(dir, "llvm-readobj"), objdump ← tool_path(dir, "llvm-objdump") }
+        }
+    }
+
+    throw "no complete LLVM 18+ bin dir found (need clang, llvm-as, opt, llvm-readobj, llvm-objdump); pass --llvm-dir <dir> or set LLVM_HOME"
+}
+
+fn assert_contains(string scratch, string haystack, string needle, string label) → void {
+    if ¬ haystack.contains(needle) {
+        fail_with(scratch, "§: expected to contain `§`"(label, needle))
+    }
+}
+
+fn assert_not_contains(string scratch, string haystack, string needle, string label) → void {
+    if haystack.contains(needle) {
+        fail_with(scratch, "§: expected NOT to contain `§`"(label, needle))
+    }
+}
+
+fn longtail_fixture_lir() → string {
+    return «(lir (format 1)↵  (requires (atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1))↵  (name "longtail_verify")↵  (data↵    (obj data0 "ro_bytes" (align 16) (readonly #true) (bytes 65 66 67 68 0 0 0 0 1 2 3 4 5 6 7 8))↵    (obj data1 "mut_zeros" (align 16) (readonly #false) (bytes 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))↵    (obj data2 "ro_custom" (align 8) (readonly #true) (section ".rodata.faber") (bytes 1 2 3 4 5 6 7 8)))↵  (imports↵    (import imp0 "ext_c_i128" (sig (cc c) (params i128 i128) (rets i128)))↵    (import imp1 "ext_c_v128_f32" (sig (cc c) (params v128.f32 v128.f32) (rets v128.f32)))↵    (import imp2 "ext_c_v128_i32" (sig (cc c) (params v128.i32) (rets v128.i32)))↵    (import imp3 "ext_c_i8_i16_i32" (sig (cc c) (params i8 i16 i32) (rets i64)))↵    (import imp4 "ext_c_sink" (sig (cc c) (params ptr i64) (rets))))↵  (entries↵    (entry main "main" fn0)↵    (entry export "export_scalar" fn1)↵    (entry export "export_mem" fn2)↵    (entry export "export_v128" fn3)↵    (entry export "export_atomics_32_64" fn4)↵    (entry export "export_atomics_i128" fn5)↵    (entry export "export_abi_c_i128" fn6)↵    (entry export "export_abi_c_v128" fn7)↵    (entry export "export_abi_c_narrow" fn8)↵    (entry export "export_i128_arith" fn9)↵    (entry export "export_c_i128_callee" fn10)↵    (entry export "export_c_v128_callee" fn11))↵  (functions↵    (fn fn0 "main_body" (sig (cc fast) (params ptr) (rets i32))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 i64)) (const (i64 +16)))↵        (inst (res) (call.import imp4 v1 v2))↵        (inst (res (v3 i32)) (const (i32 +0)))↵        (ret v3)))↵    (fn fn1 "scalar_ops" (sig (cc fast) (params i32 i32 i64 i64 f32 f64 f64) (rets i64 i8))↵      (block bb0 (params (v0 i32) (v1 i32) (v2 i64) (v3 i64) (v4 f32) (v5 f64) (v6 f64))↵        (inst (res (v7 i32)) (int sdiv.floor v0 v1))↵        (inst (res (v8 i32)) (int srem.floor v0 v1))↵        (inst (res (v9 i32)) (int udiv v0 v1))↵        (inst (res (v10 i32)) (int add v7 v8))↵        (inst (res (v11 i32)) (int add v10 v9))↵        (inst (res (v12 i64)) (convert sext v11 i64))↵        (inst (res (v13 i64)) (bit shl v2 v3))↵        (inst (res (v14 i64)) (bit ashr v13 v3))↵        (inst (res (v15 i64) (v16 i8)) (int.ovf sadd.ovf v14 v12))↵        (inst (res (v17 i64)) (int.sat usub.sat v15 v3))↵        (inst (res (v18 f64)) (convert fpromote v4 f64))↵        (inst (res (v19 f64)) (fma v18 v5 v6))↵        (inst (res (v20 i64)) (convert (fptosi half-even) v19 i64))↵        (inst (res (v21 i64)) (int add v17 v20))↵        (ret v21 v16)))↵    (fn fn2 "mem_ops" (sig (cc fast) (params ptr i64) (rets i64))↵      (slots↵        (slot s0 local (size 64) (align 16))↵        (slot s1 out-param (size 16) (align 16)))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res (v3 ptr)) (data.addr data0))↵        (inst (res (v4 ptr)) (data.addr data1))↵        (inst (res (v5 ptr)) (data.addr data2))↵        (inst (res (v6 i64)) (const (i64 +16)))↵        (inst (res) (memcpy v2 v3 v6))↵        (inst (res) (memzero v4 v6))↵        (inst (res (v7 ptr)) (ptr.add v2 v1))↵        (inst (res (v8 i64)) (load i64 v7 +0 unaligned))↵        (inst (res (v9 i64)) (load i64 v5 +0 natural))↵        (inst (res (v10 ptr)) (stack.addr s1))↵        (inst (res) (store v10 +0 v8 natural))↵        (inst (res (v11 i64)) (load i64 v10 +0 (volatile natural)))↵        (inst (res (v12 i64)) (int add v11 v9))↵        (inst (res) (store v0 +0 v12 unaligned))↵        (ret v12)))↵    (fn fn3 "v128_ops" (sig (cc fast) (params ptr ptr i8 v128.f32) (rets v128.f32))↵      (slots (slot s0 local (size 32) (align 16)))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i8) (v3 v128.f32))↵        (inst (res (v4 v128.f32)) (load v128.f32 v0 +0 natural))↵        (inst (res (v5 v128.i32)) (load v128.i32 v0 +16 unaligned))↵        (inst (res (v6 ptr)) (stack.addr s0))↵        (inst (res) (store v6 +0 v5 natural))↵        (inst (res (v7 v128.f32)) (select v2 v4 v3))↵        (inst (res) (store v1 +0 v7 unaligned))↵        (ret v7)))↵    (fn fn4 "atomics_32_64" (sig (cc fast) (params ptr ptr i32 i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i32) (v3 i64))↵        (inst (res) (fence acq-rel))↵        (inst (res (v4 i32)) (atomic load acquire v0 #nil #nil))↵        (inst (res) (atomic store release v0 v2 #nil))↵        (inst (res (v5 i32)) (atomic add acq-rel v0 v2 #nil))↵        (inst (res (v6 i32)) (atomic xchg seq-cst v0 v5 #nil))↵        (inst (res (v7 i32)) (atomic cmpxchg acq-rel v0 v2 v6))↵        (inst (res (v8 i64)) (atomic load seq-cst v1 #nil #nil))↵        (inst (res) (atomic store release v1 v3 #nil))↵        (inst (res (v9 i64)) (atomic add seq-cst v1 v3 #nil))↵        (inst (res (v10 i64)) (atomic xchg acq-rel v1 v9 #nil))↵        (inst (res (v11 i64)) (atomic cmpxchg seq-cst v1 v3 v10))↵        (inst (res (v12 i64)) (convert zext v7 i64))↵        (inst (res (v13 i64)) (int add v12 v11))↵        (inst (res (v14 i64)) (int add v13 v8))↵        (ret v14)))↵    (fn fn5 "atomics_i128" (sig (cc fast) (params ptr i128 i128) (rets i128))↵      (block bb0 (params (v0 ptr) (v1 i128) (v2 i128))↵        (inst (res (v3 i128)) (atomic load seq-cst v0 #nil #nil))↵        (inst (res) (atomic store seq-cst v0 v1 #nil))↵        (inst (res (v4 i128)) (atomic add seq-cst v0 v1 #nil))↵        (inst (res (v5 i128)) (atomic xchg seq-cst v0 v4 #nil))↵        (inst (res (v6 i128)) (atomic cmpxchg seq-cst v0 v2 v5))↵        (inst (res (v7 i128)) (int add v3 v6))↵        (ret v7)))↵    (fn fn6 "abi_c_i128" (sig (cc fast) (params i128 i128) (rets i128))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (call.import imp0 v0 v1))↵        (ret v2)))↵    (fn fn7 "abi_c_v128" (sig (cc fast) (params v128.f32 v128.f32 v128.i32) (rets v128.f32))↵      (block bb0 (params (v0 v128.f32) (v1 v128.f32) (v2 v128.i32))↵        (inst (res (v3 v128.f32)) (call.import imp1 v0 v1))↵        (inst (res (v4 v128.i32)) (call.import imp2 v2))↵        (inst (res (v5 ptr)) (data.addr data1))↵        (inst (res) (store v5 +0 v4 natural))↵        (ret v3)))↵    (fn fn8 "abi_c_narrow" (sig (cc fast) (params i8 i16 i32) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i16) (v2 i32))↵        (inst (res (v3 i64)) (call.import imp3 v0 v1 v2))↵        (ret v3)))↵    (fn fn9 "i128_arith" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (int sdiv.floor v0 v1))↵        (inst (res (v3 i128) (v4 i8)) (int.ovf smul.ovf v2 v1))↵        (inst (res (v5 i128)) (int.sat sadd.sat v3 v0))↵        (ret v5 v4)))↵    (fn fn10 "c_i128_callee" (sig (cc c) (params i128 i128) (rets i128))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (int add v0 v1))↵        (ret v2)))↵    (fn fn11 "c_v128_callee" (sig (cc c) (params v128.f32 v128.f32) (rets v128.f32))↵      (block bb0 (params (v0 v128.f32) (v1 v128.f32))↵        (inst (res (v2 i8)) (const (i8 +1)))↵        (inst (res (v3 v128.f32)) (select v2 v0 v1))↵        (ret v3)))))»
+}
+
+fn verify_common_ll(string scratch, string ll, string triple, string datalayout) → void {
+    assert_contains(scratch, ll, «target datalayout = "§"»(datalayout), "§ ll datalayout"(triple))
+    assert_contains(scratch, ll, «target triple = "§"»(triple), "§ ll triple"(triple))
+    assert_not_contains(scratch, ll, " nsw ", "§ ll no nsw"(triple))
+    assert_not_contains(scratch, ll, " nuw ", "§ ll no nuw"(triple))
+    assert_not_contains(scratch, ll, "inbounds", "§ ll no inbounds"(triple))
+    assert_not_contains(scratch, ll, "i32*", "§ ll opaque ptr i32*"(triple))
+    assert_not_contains(scratch, ll, "i8*", "§ ll opaque ptr i8*"(triple))
+    assert_contains(scratch, ll, "load atomic i128", "§ ll i128 atomic load"(triple))
+    assert_contains(scratch, ll, "cmpxchg ptr", "§ ll cmpxchg"(triple))
+}
+
+fn verify_rv64_objects(string scratch, ToolSet tools, string rv_ll_path, string rv_o0, string rv_o3) → void {
+    let string rv_ll ← read_text(scratch, rv_ll_path)
+    verify_common_ll(scratch, rv_ll, RV64_TRIPLE, RV64_DATALAYOUT)
+    assert_contains(scratch, rv_ll, "define hidden ccc i32 @__faber_program_entry_v1(ptr %arena)", "rv64 hidden entry")
+
+    run_ok(scratch, [tools.llvm_as, rv_ll_path, "-o", fs.join([scratch, "rv64.bc"])], "llvm-as rv64")
+    run_ok(scratch, [tools.opt, "-passes=verify", "-disable-output", rv_ll_path], "opt verify rv64")
+
+    let RunResult ro_o0 ← run_ok(scratch, [tools.readobj, "-h", "-S", "-s", "-r", rv_o0], "readobj rv64 O0")
+    let RunResult ro_o3 ← run_ok(scratch, [tools.readobj, "-h", "-S", "-s", "-r", rv_o3], "readobj rv64 O3")
+    let RunResult od_o3 ← run_ok(scratch, [tools.objdump, "-d", "-r", rv_o3], "objdump rv64 O3")
+
+    assert_contains(scratch, ro_o0.stdout, "Format: elf64-littleriscv", "rv64 O0 format")
+    assert_contains(scratch, ro_o0.stdout, "Machine: EM_RISCV (0xF3)", "rv64 O0 machine")
+    assert_contains(scratch, ro_o0.stdout, "EF_RISCV_FLOAT_ABI_DOUBLE (0x4)", "rv64 O0 lp64d flag")
+    assert_contains(scratch, ro_o0.stdout, "Name: .rodata.faber", "rv64 O0 custom section")
+    assert_contains(scratch, ro_o0.stdout, "SHT_RISCV_ATTRIBUTES", "rv64 O0 riscv attrs")
+
+    assert_contains(scratch, ro_o3.stdout, "Format: elf64-littleriscv", "rv64 O3 format")
+    assert_contains(scratch, ro_o3.stdout, "Machine: EM_RISCV (0xF3)", "rv64 O3 machine")
+    assert_contains(scratch, ro_o3.stdout, "STV_HIDDEN (0x2)", "rv64 O3 STV_HIDDEN")
+    assert_contains(scratch, ro_o3.stdout, "R_RISCV_PCREL_HI20", "rv64 O3 PCREL_HI20")
+    assert_contains(scratch, ro_o3.stdout, "R_RISCV_PCREL_LO12_I", "rv64 O3 PCREL_LO12_I")
+    assert_contains(scratch, ro_o3.stdout, "R_RISCV_CALL_PLT", "rv64 O3 CALL_PLT")
+
+    for from EXPORT_SYMBOLS let sym {
+        assert_contains(scratch, ro_o3.stdout, "Name: §"(sym), "rv64 export §"(sym))
+    }
+
+    for from ATOMIC_I128_LIBCALLS let lc {
+        assert_contains(scratch, ro_o3.stdout, lc, "rv64 i128 atomic libcall §"(lc))
+    }
+
+    assert_contains(scratch, ro_o3.stdout, "__divti3", "rv64 i128 sdiv libcall")
+    assert_contains(scratch, od_o3.stdout, "amoadd.w.aqrl", "rv64 O3 amoadd.w")
+    assert_contains(scratch, od_o3.stdout, "amoadd.d.aqrl", "rv64 O3 amoadd.d")
+    assert_contains(scratch, od_o3.stdout, "amoswap.w.aqrl", "rv64 O3 amoswap.w")
+    assert_contains(scratch, od_o3.stdout, "amoswap.d.aqrl", "rv64 O3 amoswap.d")
+    assert_contains(scratch, od_o3.stdout, "lr.w.aq", "rv64 O3 lr.w")
+    assert_contains(scratch, od_o3.stdout, "lr.d.aqrl", "rv64 O3 lr.d")
+    assert_contains(scratch, od_o3.stdout, "fmadd.d", "rv64 O3 fmadd.d")
+    assert_contains(scratch, od_o3.stdout, "fcvt.l.d", "rv64 O3 inline roundeven")
+    assert_contains(scratch, od_o3.stdout, "flw", "rv64 O3 scalarized v128 load")
+    assert_contains(scratch, od_o3.stdout, "fsw", "rv64 O3 scalarized v128 store")
+    say("ok § (ELF64 EM_RISCV LP64D, STV_HIDDEN, .rodata.faber, RV64A, i128 libatomic)"(RV64_TRIPLE))
+}
+
+fn verify_win64_objects(string scratch, ToolSet tools, string win_ll_path, string win_o0, string win_o3, string win_cx16, string win_sse41) → void {
+    let string win_ll ← read_text(scratch, win_ll_path)
+    verify_common_ll(scratch, win_ll, WIN64_TRIPLE, WIN64_DATALAYOUT)
+    assert_contains(scratch, win_ll, "define ccc i32 @__faber_program_entry_v1(ptr %arena)", "win64 entry no hidden")
+    assert_not_contains(scratch, win_ll, " hidden ", "win64 ll omits hidden visibility")
+
+    run_ok(scratch, [tools.llvm_as, win_ll_path, "-o", fs.join([scratch, "win64.bc"])], "llvm-as win64")
+    run_ok(scratch, [tools.opt, "-passes=verify", "-disable-output", win_ll_path], "opt verify win64")
+
+    let RunResult ro_o0 ← run_ok(scratch, [tools.readobj, "-h", "-S", "-s", "-r", win_o0], "readobj win64 O0")
+    let RunResult ro_o3 ← run_ok(scratch, [tools.readobj, "-h", "-S", "-s", "-r", win_o3], "readobj win64 O3")
+    let RunResult od_o3 ← run_ok(scratch, [tools.objdump, "-d", "-r", win_o3], "objdump win64 O3")
+    let RunResult od_cx16 ← run_ok(scratch, [tools.objdump, "-d", "-r", win_cx16], "objdump win64 cx16")
+    let RunResult od_sse41 ← run_ok(scratch, [tools.objdump, "-d", "-r", win_sse41], "objdump win64 sse4.1")
+
+    assert_contains(scratch, ro_o0.stdout, "Format: COFF-x86-64", "win64 O0 format")
+    assert_contains(scratch, ro_o0.stdout, "Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)", "win64 O0 machine")
+    assert_contains(scratch, ro_o0.stdout, "Name: .rodata.faber", "win64 O0 custom section")
+    assert_contains(scratch, ro_o0.stdout, "Name: .rdata", "win64 O0 .rdata section")
+
+    assert_contains(scratch, ro_o3.stdout, "Format: COFF-x86-64", "win64 O3 format")
+    assert_contains(scratch, ro_o3.stdout, "Machine: IMAGE_FILE_MACHINE_AMD64 (0x8664)", "win64 O3 machine")
+    assert_contains(scratch, ro_o3.stdout, "Name: .pdata", "win64 O3 .pdata")
+    assert_contains(scratch, ro_o3.stdout, "Name: .xdata", "win64 O3 .xdata")
+    assert_contains(scratch, ro_o3.stdout, "Name: _fltused", "win64 O3 _fltused")
+    assert_contains(scratch, ro_o3.stdout, "IMAGE_REL_AMD64_REL32", "win64 O3 REL32")
+    assert_contains(scratch, ro_o3.stdout, "IMAGE_REL_AMD64_ADDR32NB", "win64 O3 ADDR32NB")
+
+    for from EXPORT_SYMBOLS let sym {
+        assert_contains(scratch, ro_o3.stdout, "Name: §"(sym), "win64 export §"(sym))
+    }
+
+    for from ATOMIC_I128_LIBCALLS let lc {
+        assert_contains(scratch, ro_o3.stdout, lc, "win64 baseline i128 atomic libcall §"(lc))
+        assert_not_contains(scratch, od_cx16.stdout, lc, "win64 +cx16 removes §"(lc))
+    }
+
+    assert_contains(scratch, ro_o3.stdout, "__divti3", "win64 i128 sdiv libcall")
+    assert_contains(scratch, ro_o3.stdout, "Name: fma", "win64 baseline fma libm call")
+    assert_contains(scratch, ro_o3.stdout, "Name: roundeven", "win64 baseline roundeven libm call")
+    assert_contains(scratch, od_o3.stdout, "xaddl", "win64 O3 lock xaddl")
+    assert_contains(scratch, od_o3.stdout, "xaddq", "win64 O3 lock xaddq")
+    assert_contains(scratch, od_o3.stdout, "cmpxchgl", "win64 O3 cmpxchgl")
+    assert_contains(scratch, od_o3.stdout, "cmpxchgq", "win64 O3 cmpxchgq")
+    assert_contains(scratch, od_o3.stdout, "movaps\t(%rcx), %xmm0", "win64 O3 v128 indirect param")
+    assert_contains(scratch, od_cx16.stdout, "cmpxchg16b", "win64 +cx16 emits cmpxchg16b")
+    assert_contains(scratch, od_sse41.stdout, "roundsd", "win64 +sse4.1 emits roundsd")
+    assert_not_contains(scratch, od_sse41.stdout, "roundeven", "win64 +sse4.1 removes roundeven call")
+    say("ok § (COFF AMD64 LLP64, no hidden, .rdata/.pdata/.xdata, +cx16 cmpxchg16b, +sse4.1 roundsd)"(WIN64_TRIPLE))
+}
+
+main {
+    let signed t0 ← time.monotonic()
+    let list<string> args ← process.argv()
+    mut ToolSet tools ← ToolSet { bin_dir ← "", clang ← "", llvm_as ← "", opt ← "", readobj ← "", objdump ← "" }
+
+    do {
+        tools ← discover_llvm_tools(args)
+    }
+    catch err {
+        console.warn_line("ERROR: §"(err)) ⊥ pass
+        process.exit_process(1)
+    }
+
+    let string scratch ← fs.create_temp_dir("", "faber-llvm-longtail-")
+    let string lir_path ← fs.join([scratch, "longtail.lir"])
+    let string rv_ll ← fs.join([scratch, "rv64.ll"])
+    let string rv_o0 ← fs.join([scratch, "rv64.none.o"])
+    let string rv_o3 ← fs.join([scratch, "rv64.O3.o"])
+    let string win_ll ← fs.join([scratch, "win64.ll"])
+    let string win_o0 ← fs.join([scratch, "win64.none.obj"])
+    let string win_o3 ← fs.join([scratch, "win64.O3.obj"])
+    let string win_cx16 ← fs.join([scratch, "win64.cx16.obj"])
+    let string win_sse41 ← fs.join([scratch, "win64.sse41.obj"])
+    write_text(scratch, lir_path, longtail_fixture_lir())
+
+    # Fan out all 6 emitter invocations in parallel to minimize wall-clock time.
+    wait_all(scratch, [spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", RV64_TRIPLE, "-o", rv_ll, lir_path], "emit ll rv64"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "none", "--arch", RV64_TRIPLE, "--llvm-dir", tools.bin_dir, "-o", rv_o0, lir_path], "emit o none rv64"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "O3", "--arch", RV64_TRIPLE, "--llvm-dir", tools.bin_dir, "-o", rv_o3, lir_path], "emit o O3 rv64"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", WIN64_TRIPLE, "-o", win_ll, lir_path], "emit ll win64"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "none", "--arch", WIN64_TRIPLE, "--llvm-dir", tools.bin_dir, "-o", win_o0, lir_path], "emit o none win64"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--emit=o", "--opt", "O3", "--arch", WIN64_TRIPLE, "--llvm-dir", tools.bin_dir, "-o", win_o3, lir_path], "emit o O3 win64")])
+
+    # Probe Win64 feature flags (+cx16 for cmpxchg16b, +sse4.1 for roundsd) in parallel.
+    wait_all(scratch, [spawn_step(scratch, [tools.clang, "--target=§"(WIN64_TRIPLE), "-mcx16", "-x", "ir", "-O3", "-Wno-override-module", "-c", win_ll, "-o", win_cx16], "clang win64 -mcx16"), spawn_step(scratch, [tools.clang, "--target=§"(WIN64_TRIPLE), "-msse4.1", "-x", "ir", "-O3", "-Wno-override-module", "-c", win_ll, "-o", win_sse41], "clang win64 -msse4.1")])
+
+    verify_rv64_objects(scratch, tools, rv_ll, rv_o0, rv_o3)
+    verify_win64_objects(scratch, tools, win_ll, win_o0, win_o3, win_cx16, win_sse41)
+    cleanup_scratch(scratch)
+    let signed elapsed_ms ← (time.monotonic() - t0) / 1000000
+    say("verify_longtail: ok (§, §, elapsed=§ms)"(RV64_TRIPLE, WIN64_TRIPLE, elapsed_ms))
+}

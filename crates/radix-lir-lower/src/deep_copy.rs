@@ -7,7 +7,7 @@
 //! `map_put` back an `src_ptr_i64 -> dst_ptr_i64` memo table stored through an 8-byte
 //! `memo_slot: Ptr` so resized map handles stay visible across recursive calls.
 
-use crate::aggregate::LoweredValue;
+use crate::aggregate::{LoweredValue, PhysicalOrigin};
 use crate::layout::{
     AggregateLayoutKind, DataTable, HandleKind, ImportTable, PhysicalLayout, RuntimeArrayInfo,
     ValueRepr, classify_enum_unboxed, classify_enum_unboxed_applied, classify_repr_with_channels,
@@ -387,6 +387,95 @@ fn collection_needs_graph(
     }
 }
 
+/// Return `true` when `entries` cover `[0, total_size)` with no gaps or overlapping writes.
+fn entries_cover_layout<'a>(
+    total_size: u32,
+    entries: impl IntoIterator<Item = (u32, &'a ValueRepr)>,
+) -> bool {
+    if total_size == 0 {
+        return false;
+    }
+    let mut ranges = Vec::new();
+    for (offset, repr) in entries {
+        if !repr_fully_covers_bytes(repr) {
+            return false;
+        }
+        let Some(end) = offset.checked_add(repr.storage_size()) else {
+            return false;
+        };
+        if end > offset {
+            ranges.push((offset, end));
+        }
+    }
+    ranges.sort_unstable();
+    let mut covered_until: u32 = 0;
+    for (start, end) in ranges {
+        if start != covered_until || end > total_size {
+            return false;
+        }
+        covered_until = end;
+    }
+    covered_until == total_size
+}
+
+pub(crate) fn repr_fully_covers_bytes(repr: &ValueRepr) -> bool {
+    match repr {
+        ValueRepr::Void
+        | ValueRepr::Nil
+        | ValueRepr::Never
+        | ValueRepr::Scalar(_)
+        | ValueRepr::Handle(_)
+        | ValueRepr::RuntimeArray(_) => true,
+        ValueRepr::Physical(layout) => physical_fully_covers_bytes(layout),
+    }
+}
+
+fn physical_fully_covers_bytes(layout: &PhysicalLayout) -> bool {
+    if layout.size == 0 {
+        return true;
+    }
+    match &layout.kind {
+        // WHY: `WideLimbsHeader` is packed (u16 + u8 + u8 + u32 = 8 B, zero padding)
+        // followed immediately by `ceil(bits / 64)` contiguous `u64` limbs.
+        AggregateLayoutKind::WideLimbs { bits, .. } => {
+            *bits > 0 && layout.size == 8 + u32::from(*bits).div_ceil(64) * 8
+        }
+        AggregateLayoutKind::Record(fields) | AggregateLayoutKind::Struct { fields, .. } => {
+            entries_cover_layout(layout.size, fields.iter().map(|f| (f.offset, &f.repr)))
+        }
+        AggregateLayoutKind::Tuple(members) => {
+            entries_cover_layout(layout.size, members.iter().map(|m| (m.offset, &m.repr)))
+        }
+        // EDGE: Options, enums, unions, and bounded arrays may carry alignment padding
+        // or inactive payload/element bytes, so keep the zero-fill.
+        AggregateLayoutKind::BoundedArray { .. }
+        | AggregateLayoutKind::Option { .. }
+        | AggregateLayoutKind::Enum { .. }
+        | AggregateLayoutKind::Union { .. } => false,
+    }
+}
+
+/// Return `true` when `layout.size > 0` and `named` initializes every byte of
+/// `[0, layout.size)` without duplicates, gaps, overlaps, or inner padding.
+fn named_fields_cover_layout(
+    layout: &PhysicalLayout,
+    fields: &[crate::layout::FieldLayout],
+    named: &[radix_mir::MirNamedOperand],
+) -> bool {
+    let mut seen = HashSet::with_capacity(named.len());
+    let mut entries = Vec::with_capacity(named.len());
+    for item in named {
+        if !seen.insert(item.name) {
+            return false;
+        }
+        let Some(field) = fields.iter().find(|f| f.name == item.name) else {
+            return false;
+        };
+        entries.push((field.offset, &field.repr));
+    }
+    entries_cover_layout(layout.size, entries)
+}
+
 impl FnLowerer<'_> {
     /// Allocate and initialize an arena-boxed nominal `struct` (`HandleKind::BoxedStruct`).
     pub(crate) fn lower_boxed_struct_construct(
@@ -410,9 +499,27 @@ impl FnLowerer<'_> {
         let AggregateLayoutKind::Struct { fields, .. } = &layout.kind else {
             return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
         };
+        if layout.size == 0 && fields.is_empty() && named.is_empty() {
+            // Zero-field boxed structs carry no mutable storage; share a static
+            // non-null sentinel instead of allocating a 1-byte arena slot.
+            let zst_id = self.data.intern_raw_bytes(&[0]);
+            let box_ptr = self.emit_data_addr(&mut cursor.insts, zst_id);
+            let dest = self.resolve_place_typed(destination, cursor, completed)?;
+            return self.write_resolved_place(
+                dest,
+                LoweredValue::Handle {
+                    ptr: box_ptr,
+                    kind: HandleKind::BoxedStruct(def),
+                },
+                cursor,
+                completed,
+            );
+        }
         let box_size = layout.size.max(1);
         let box_ptr = self.emit_arena_alloc(&mut cursor.insts, box_size, layout.align.max(1));
-        self.emit_mem_zero(&mut cursor.insts, box_ptr, box_size);
+        if !named_fields_cover_layout(&layout, fields, named) {
+            self.emit_mem_zero(&mut cursor.insts, box_ptr, box_size);
+        }
         for item in named {
             let Some(field) = fields.iter().find(|f| f.name == item.name) else {
                 return Err(refuse("aggregate-construct-unknown-field", &self.name));
@@ -540,11 +647,14 @@ impl FnLowerer<'_> {
     ) -> Result<LoweredValue, LowerError> {
         Ok(match val {
             LoweredValue::Void | LoweredValue::Nil | LoweredValue::Scalar(_, _) => val,
-            LoweredValue::Physical { addr, layout, .. } => LoweredValue::Physical {
-                addr: self.snapshot_physical(insts, addr, &layout),
-                layout,
-                base_place: None,
-            },
+            LoweredValue::Physical { addr, layout, .. } => {
+                let (addr, base_place) = self.snapshot_physical_val(insts, addr, &layout);
+                LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                }
+            }
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Text,
@@ -1246,12 +1356,12 @@ impl FnLowerer<'_> {
                 ValueRepr::Physical(layout),
                 LoweredValue::Physical { addr, .. },
             ) => {
-                let dst = self.snapshot_physical(&mut cursor.insts, addr, layout);
+                let (dst, base_place) = self.snapshot_physical_val(&mut cursor.insts, addr, layout);
                 self.emit_graph_physical(op, dst, opt_ty, layout, memo_slot, cursor, completed)?;
                 Ok(LoweredValue::Physical {
                     addr: dst,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place,
                 })
             }
             (
@@ -1277,7 +1387,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr: dst,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: PhysicalOrigin::Unknown,
                 })
             }
             (_, _, other) => Ok(other),
@@ -1335,8 +1445,7 @@ impl FnLowerer<'_> {
                 }
                 let dst = this.emit_array_new(&mut c.insts, info.value_kind);
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[handle], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, handle);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let raw = t.emit_array_get(&mut bc.insts, handle, idx);
@@ -1431,8 +1540,7 @@ impl FnLowerer<'_> {
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
                 let keys_imp = this.imports.map_keys();
                 let keys = this.call_rt_import_val(&mut c.insts, keys_imp, &[handle], Ty::Ptr);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[keys], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, keys);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let k_raw = t.emit_array_get(&mut bc.insts, keys, idx);
@@ -1534,8 +1642,7 @@ impl FnLowerer<'_> {
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
                 let keys_imp = this.imports.map_keys();
                 let keys = this.call_rt_import_val(&mut c.insts, keys_imp, &[handle], Ty::Ptr);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[keys], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, keys);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let raw = t.emit_array_get(&mut bc.insts, keys, idx);
@@ -1896,6 +2003,7 @@ pub(crate) fn build_deep_copy_helper(
         err_out: false,
         is_generator: false,
         thread_arena: with_arena,
+        inline_host_rt: config.inline_host_rt,
         channel_handles,
         handler_targets,
         handler_routes,

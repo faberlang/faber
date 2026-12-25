@@ -978,3 +978,26 @@ fn cardinality_uses_full_span_and_stride() {
     assert_eq!(narrow.longitudo(), 100);
     assert_eq!(narrow.ad_lista().len(), 100);
 }
+
+#[test]
+fn magnus_interval_above_i128() {
+    use crate::Magnus;
+    let base: Magnus = "340282366920938463463374607431768211456".parse().unwrap();
+    let n = |v| &base + &Magnus::from_i64(v);
+    let range = Intervallum::inclusive_per(n(0), n(6), Magnus::from_i64(2));
+    assert!(range.continet(&n(0)) && range.continet(&n(6)));
+    assert!(!range.continet(&n(-1)) && !range.continet(&n(7)) && !range.continet(&n(3)));
+    assert_eq!(range.longitudo(), 4);
+    assert_eq!(range.ad_lista(), vec![n(0), n(2), n(4), n(6)]);
+    let desc = Intervallum::exclusive(n(6), n(0));
+    assert_eq!(desc.longitudo(), 6);
+    assert!(!desc.continet(&n(0)));
+    let target = Intervallum::exclusive(n(1), n(5));
+    let clamped = range.coercere_intervallum(&target);
+    assert_eq!(clamped.kind, IntervallumKind::Exclusive);
+    assert_eq!(clamped.finis, n(5));
+    assert_eq!(target.coercere(n(7)), n(4));
+    assert!(format!("{range}").contains(" per 2"));
+    let huge = Intervallum::inclusive(Magnus::from_i64(0), base);
+    assert_eq!(huge.longitudo(), i64::MAX);
+}

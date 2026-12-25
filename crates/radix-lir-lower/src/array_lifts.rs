@@ -126,6 +126,7 @@ enum LiftDest {
         elem_repr: ValueRepr,
     },
     BoundedArray {
+        slot: radix_lir::SlotId,
         addr: ValId,
         layout: PhysicalLayout,
         elem_repr: ValueRepr,
@@ -219,9 +220,7 @@ impl FnLowerer<'_> {
                     if !is_supported_elem_repr(&elem_repr) {
                         return Err(refuse("runtime-call-collection", &self.name));
                     }
-                    let len_imp = self.imports.array_length();
-                    let len =
-                        self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                    let len = self.emit_array_length(&mut cursor.insts, handle);
                     (
                         LiftOperandSource::RuntimeArray { handle, elem_repr },
                         Some(len),
@@ -309,6 +308,7 @@ impl FnLowerer<'_> {
                 let addr = self.emit_stack_addr(&mut cursor.insts, slot);
                 self.store_i64(&mut cursor.insts, addr, len_val);
                 LiftDest::BoundedArray {
+                    slot,
                     addr,
                     layout,
                     elem_repr: dst_elem_repr,
@@ -333,13 +333,7 @@ impl FnLowerer<'_> {
                 for src in &sources {
                     let elem = match src {
                         LiftOperandSource::RuntimeArray { handle, elem_repr } => {
-                            let get_imp = this.imports.array_get();
-                            let raw = this.call_rt_import_val(
-                                &mut bc.insts,
-                                get_imp,
-                                &[*handle, idx],
-                                Ty::I64,
-                            );
+                            let raw = this.emit_array_get(&mut bc.insts, *handle, idx);
                             let val = this.decode_array_elem_value(&mut bc.insts, raw, elem_repr);
                             this.lowered_to_lift_elem(val)?
                         }
@@ -410,10 +404,12 @@ impl FnLowerer<'_> {
 
         let out_val = match dst {
             LiftDest::RuntimeArray { handle, .. } => LoweredValue::RuntimeArray { handle },
-            LiftDest::BoundedArray { addr, layout, .. } => LoweredValue::Physical {
+            LiftDest::BoundedArray {
+                slot, addr, layout, ..
+            } => LoweredValue::Physical {
                 addr,
                 layout,
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
             },
         };
         let resolved = self.resolve_place_typed(dst_place, cursor, completed)?;

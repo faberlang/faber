@@ -624,9 +624,11 @@ mod imp {
         let features: Vec<String> = ir_cache_driver::compiled_features().into_iter().collect();
         extra_switches.insert("compiled_features".to_owned(), features.join(","));
 
+        let profile = radix::services::PortableLirProfile::clif_host();
         HostLirLoweringSettings {
-            // Share the canonical lowering configuration across linked, portable, and cached routes.
-            thread_arena: radix::services::PortableLirProfile::clif_host().thread_arena,
+            // Share the native host lowering configuration across linked, portable, and cached routes.
+            thread_arena: profile.thread_arena,
+            inline_host_rt: profile.inline_host_rt,
             infer_kernel_helpers: config.device_mode.infers_local_kernel_helpers(),
             extra_switches,
         }

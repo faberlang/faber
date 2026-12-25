@@ -1,0 +1,466 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/ops\_checked.fab} lowers scalar integer
+\texttt{IntBinOvf} and \texttt{IntBinSat} operations and advisory
+\texttt{BlockHint::Cold} branch-weight metadata to LLVM 18+ IR. It follows
+\texttt{docs/design/llvm-lir-contract.md} §3.3, §3.4, §4.1, and §7.5,
+matching \texttt{crates/radix-lir/src/semantics.rs}.
+
+\subsection*{Intrinsics and declarations}
+Overflow-checked operations call
+\texttt{@llvm.\{s,u\}\{add,sub,mul\}.with.overflow.<T>}, extract the
+wrapped result (field 0) and overflow bit (field 1), and zero-extend
+\texttt{i1} to \texttt{i8}. Saturating operations call
+\texttt{@llvm.\{s,u\}\{add,sub\}.sat.<T>}. All required intrinsic
+declarations are recorded in \texttt{symbols.DeclareRegistry} for
+deduplicated, sorted emission. Non-integer types fail closed with
+\texttt{CheckedError}.
+
+\subsection*{Advisory branch weights}
+\texttt{branch\_prof} and \texttt{switch\_prof} attach
+\texttt{!prof !N} \texttt{branch\_weights} metadata only when target hints
+mix \texttt{Normal} (weight \texttt{2000}) and \texttt{Cold} (weight
+\texttt{1}); uniform targets omit \texttt{!prof}. No
+\texttt{.text.hot} or \texttt{.text.unlikely} sections are emitted.
+\texttt{ProfState.next\_meta} threads module-wide metadata IDs cleanly
+across functions.
+
++++ faber
+# Overflow-checked and saturating integer ops plus cold branch weights for LLVM 18+.
+import from "norma:lir/ir"
+import from "norma:lir/types"
+import from "./ops_int"
+import from "./symbols"
+
+@ public
+const signed WEIGHT_NORMAL = 2000
+
+@ public
+const signed WEIGHT_COLD = 1
+
+@ public
+class CheckedError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+class ProfState {
+    mut signed next_meta = 0
+    mut list<string> metadata = empty
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → CheckedError {
+    return CheckedError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+fn fresh_tmp(mut ops_int.IntCursor cur, string tag) → string {
+    let signed n ← cur.tmp
+    cur.tmp ← n + 1
+    return "%__§_bb§_§"(tag, cur.bb_id, n)
+}
+
+@ public
+fn int_ty(types.Ty ty) → string ⇥ CheckedError {
+    do {
+        return ops_int.int_ty(ty)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
+}
+
+fn ovf_stem(ir.IntOvfOp op) → string {
+    match op {
+        case ir.IntOvfOp.SAddOvf then return "sadd"
+        case ir.IntOvfOp.SSubOvf then return "ssub"
+        case ir.IntOvfOp.SMulOvf then return "smul"
+        case ir.IntOvfOp.UAddOvf then return "uadd"
+        case ir.IntOvfOp.USubOvf then return "usub"
+        case ir.IntOvfOp.UMulOvf then return "umul"
+    }
+}
+
+fn sat_stem(ir.IntSatOp op) → string {
+    match op {
+        case ir.IntSatOp.SAddSat then return "sadd"
+        case ir.IntSatOp.SSubSat then return "ssub"
+        case ir.IntSatOp.UAddSat then return "uadd"
+        case ir.IntSatOp.USubSat then return "usub"
+    }
+}
+
+@ public
+fn ovf_intrinsic_symbol(ir.IntOvfOp op, types.Ty ty) → string ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    return "@llvm.§.with.overflow.§"(ovf_stem(op), t)
+}
+
+@ public
+fn ovf_intrinsic_declare(ir.IntOvfOp op, types.Ty ty) → string ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
+    return "declare { §, i1 } §(§, §)"(t, sym, t, t)
+}
+
+@ public
+fn note_ovf_declare(mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty ty) → void ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
+    symbols.note_declare(mut decls, sym, "declare { §, i1 } §(§, §)"(t, sym, t, t))
+}
+
+@ public
+fn sat_intrinsic_symbol(ir.IntSatOp op, types.Ty ty) → string ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    return "@llvm.§.sat.§"(sat_stem(op), t)
+}
+
+@ public
+fn sat_intrinsic_declare(ir.IntSatOp op, types.Ty ty) → string ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
+    return "declare § §(§, §)"(t, sym, t, t)
+}
+
+@ public
+fn note_sat_declare(mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty ty) → void ⇥ CheckedError {
+    let string t ← int_ty(ty)
+    let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
+    symbols.note_declare(mut decls, sym, "declare § §(§, §)"(t, sym, t, t))
+}
+
+@ public
+fn emit_int_ovf(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntOvfOp op, types.Ty vty, string lhs, string rhs, string val_dest, string ovf_dest) → void ⇥ CheckedError {
+    let string t ← int_ty(vty)
+    let string sym ← "@llvm.§.with.overflow.§"(ovf_stem(op), t)
+    symbols.note_declare(mut decls, sym, "declare { §, i1 } §(§, §)"(t, sym, t, t))
+    let string pair ← fresh_tmp(mut cur, "ovfp")
+    let string ovf1 ← fresh_tmp(mut cur, "ovfb")
+    cur.lines.append("  § = call { §, i1 } §(§ §, § §)"(pair, t, sym, t, lhs, t, rhs))
+    cur.lines.append("  § = extractvalue { §, i1 } §, 0"(val_dest, t, pair))
+    cur.lines.append("  § = extractvalue { §, i1 } §, 1"(ovf1, t, pair))
+    cur.lines.append("  § = zext i1 § to i8"(ovf_dest, ovf1))
+}
+
+@ public
+fn emit_int_sat(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.IntSatOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ CheckedError {
+    let string t ← int_ty(vty)
+    let string sym ← "@llvm.§.sat.§"(sat_stem(op), t)
+    symbols.note_declare(mut decls, sym, "declare § §(§, §)"(t, sym, t, t))
+    cur.lines.append("  § = call § §(§ §, § §)"(dest, t, sym, t, lhs, t, rhs))
+}
+
+@ public
+fn new_prof_state(signed next_meta) → ProfState {
+    return ProfState { next_meta ← next_meta, metadata ← empty }
+}
+
+@ public
+fn hint_weight(ir.BlockHint hint) → signed {
+    match hint {
+        case ir.BlockHint.Cold then return WEIGHT_COLD
+        case ir.BlockHint.Normal then return WEIGHT_NORMAL
+    }
+}
+
+@ public
+fn branch_prof(mut ProfState state, ir.BlockHint then_hint, ir.BlockHint else_hint) → string {
+    if then_hint ≡ else_hint then return ""
+
+    let signed id ← state.next_meta
+    state.next_meta ← id + 1
+    let signed tw ← hint_weight(then_hint)
+    let signed ew ← hint_weight(else_hint)
+    state.metadata.append(«!§ = !{!"branch_weights", i32 §, i32 §}»(id, tw, ew))
+    return ", !prof !§"(id)
+}
+
+@ public
+fn switch_prof(mut ProfState state, ir.BlockHint default_hint, list<ir.BlockHint> case_hints) → string {
+    mut bool any_cold ← default_hint ≡ ir.BlockHint.Cold
+    mut bool any_normal ← default_hint ≡ ir.BlockHint.Normal
+
+    for from case_hints let h {
+        if h ≡ ir.BlockHint.Cold {
+            any_cold ← true
+        }
+        else {
+            any_normal ← true
+        }
+    }
+
+    if ¬ any_cold or ¬ any_normal {
+        return ""
+    }
+
+    let signed id ← state.next_meta
+    state.next_meta ← id + 1
+    mut list<string> weights ← empty
+    weights.append("i32 §"(hint_weight(default_hint)))
+
+    for from case_hints let h {
+        weights.append("i32 §"(hint_weight(h)))
+    }
+
+    state.metadata.append(«!§ = !{!"branch_weights", §}»(id, weights.join(", ")))
+    return ", !prof !§"(id)
+}
+
++++ faber test
+import from "./ops_checked" let oc
+import from "./ops_int" let oi
+import from "./symbols" let sym
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/types"
+
+fn int_tys() → list<types.Ty> {
+    return [variant types.Ty.I8, variant types.Ty.I16, variant types.Ty.I32, variant types.Ty.I64, variant types.Ty.I128]
+}
+
+fn all_ovf_ops() → list<ir.IntOvfOp> {
+    return [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.SSubOvf, ir.IntOvfOp.SMulOvf, ir.IntOvfOp.UAddOvf, ir.IntOvfOp.USubOvf, ir.IntOvfOp.UMulOvf]
+}
+
+fn all_sat_ops() → list<ir.IntSatOp> {
+    return [ir.IntSatOp.SAddSat, ir.IntSatOp.SSubSat, ir.IntSatOp.UAddSat, ir.IntSatOp.USubSat]
+}
+
+fn expect_ovf_err(types.Ty ty) → string {
+    mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+    mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+
+    do {
+        oc.emit_int_ovf(mut cur, mut decls, ir.IntOvfOp.SAddOvf, ty, "%l", "%r", "%v", "%o")
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn expect_sat_err(types.Ty ty) → string {
+    mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+    mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+
+    do {
+        oc.emit_int_sat(mut cur, mut decls, ir.IntSatOp.UAddSat, ty, "%l", "%r", "%v")
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn expect_sym_err(types.Ty ty) → string {
+    do {
+        let _ ? ← oc.ovf_intrinsic_symbol(ir.IntOvfOp.UMulOvf, ty)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+describe "IntBinOvf emission across all integer widths" {
+    test "emits all 6 IntOvfOp intrinsics across i8..i128 with deduplicated declares" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        let list<string> stems ← ["sadd", "ssub", "smul", "uadd", "usub", "umul"]
+        let list<string> ty_names ← ["i8", "i16", "i32", "i64", "i128"]
+        let list<ir.IntOvfOp> ops ← all_ovf_ops()
+        let list<types.Ty> tys ← int_tys()
+        mut signed seq ← 0
+
+        for from ops at [oi_idx] let op {
+            for from tys at [ti] let ty {
+                let string val_d ← "%v§"(seq)
+                let string ovf_d ← "%o§"(seq)
+                seq ↑
+
+                do {
+                    oc.emit_int_ovf(mut cur, mut decls, op, ty, "%l", "%r", val_d, ovf_d)
+                    oc.emit_int_ovf(mut cur, mut decls, op, ty, "%l", "%r", val_d + "b", ovf_d + "b")
+                }
+                catch err {
+                    panic "ovf emit failed"
+                }
+
+                let string expected_sym ← "@llvm.§.with.overflow.§"(stems[oi_idx], ty_names[ti])
+                let string expected_decl ← "declare { §, i1 } §(§, §)"(ty_names[ti], expected_sym, ty_names[ti], ty_names[ti])
+                assert (oc.ovf_intrinsic_symbol(op, ty) ⊥ "") ≡ expected_sym
+                assert (oc.ovf_intrinsic_declare(op, ty) ⊥ "") ≡ expected_decl
+            }
+        }
+
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("call { i8, i1 } @llvm.sadd.with.overflow.i8(i8 %l, i8 %r)")
+        assert ll.contains("call { i128, i1 } @llvm.umul.with.overflow.i128(i128 %l, i128 %r)")
+        assert ll.contains("extractvalue { i8, i1 } %__ovfp_bb0_0, 0")
+        assert ll.contains("extractvalue { i8, i1 } %__ovfp_bb0_0, 1")
+        assert ll.contains("zext i1 %__ovfb_bb0_1 to i8")
+        assert ll.contains("extractvalue { i128, i1 }")
+        assert ¬ ll.contains("nsw")
+        assert ¬ ll.contains("nuw")
+        assert ¬ ll.contains("exact")
+        let list<string> decl_lines ← sym.emit_declares(decls)
+        assert decl_lines.length() ≡ 30
+        assert decl_lines[0] ≡ "declare { i128, i1 } @llvm.sadd.with.overflow.i128(i128, i128)"
+        assert decl_lines[decl_lines.length() - 1] ≡ "declare { i8, i1 } @llvm.usub.with.overflow.i8(i8, i8)"
+    }
+
+    test "allocates unique SSA temporaries across blocks and instructions" {
+        mut oi.IntCursor c0 ← oi.new_cursor(0, "%bb0", 0)
+        mut oi.IntCursor c1 ← oi.new_cursor(3, "%bb3", 0)
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+
+        do {
+            oc.emit_int_ovf(mut c0, mut decls, ir.IntOvfOp.SAddOvf, variant types.Ty.I32, "%a", "%b", "%v0", "%o0")
+            oc.emit_int_ovf(mut c0, mut decls, ir.IntOvfOp.SSubOvf, variant types.Ty.I32, "%a", "%b", "%v1", "%o1")
+            oc.emit_int_ovf(mut c1, mut decls, ir.IntOvfOp.SMulOvf, variant types.Ty.I64, "%a", "%b", "%v2", "%o2")
+        }
+        catch err {
+            panic "ovf multi-block emit failed"
+        }
+
+        let string s0 ← c0.lines.join("\n")
+        let string s1 ← c1.lines.join("\n")
+        assert s0.contains("%__ovfp_bb0_0")
+        assert s0.contains("%__ovfb_bb0_1")
+        assert s0.contains("%__ovfp_bb0_2")
+        assert s0.contains("%__ovfb_bb0_3")
+        assert s1.contains("%__ovfp_bb3_0")
+        assert s1.contains("%__ovfb_bb3_1")
+        assert ¬ s1.contains("_bb0_")
+    }
+}
+
+describe "IntBinSat emission across all integer widths" {
+    test "emits all 4 IntSatOp intrinsics across i8..i128 with deduplicated declares" {
+        mut oi.IntCursor cur ← oi.new_cursor(1, "%bb1", 0)
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        let list<string> stems ← ["sadd", "ssub", "uadd", "usub"]
+        let list<string> ty_names ← ["i8", "i16", "i32", "i64", "i128"]
+        let list<ir.IntSatOp> ops ← all_sat_ops()
+        let list<types.Ty> tys ← int_tys()
+        mut signed seq ← 0
+
+        for from ops at [si] let op {
+            for from tys at [ti] let ty {
+                let string dest ← "%s§"(seq)
+                seq ↑
+
+                do {
+                    oc.emit_int_sat(mut cur, mut decls, op, ty, "%l", "%r", dest)
+                    oc.emit_int_sat(mut cur, mut decls, op, ty, "%l", "%r", dest + "b")
+                }
+                catch err {
+                    panic "sat emit failed"
+                }
+
+                let string expected_sym ← "@llvm.§.sat.§"(stems[si], ty_names[ti])
+                let string expected_decl ← "declare § §(§, §)"(ty_names[ti], expected_sym, ty_names[ti], ty_names[ti])
+                assert (oc.sat_intrinsic_symbol(op, ty) ⊥ "") ≡ expected_sym
+                assert (oc.sat_intrinsic_declare(op, ty) ⊥ "") ≡ expected_decl
+            }
+        }
+
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("call i8 @llvm.sadd.sat.i8(i8 %l, i8 %r)")
+        assert ll.contains("call i128 @llvm.usub.sat.i128(i128 %l, i128 %r)")
+        assert ¬ ll.contains("nsw")
+        assert ¬ ll.contains("nuw")
+        assert ¬ ll.contains("exact")
+        let list<string> decl_lines ← sym.emit_declares(decls)
+        assert decl_lines.length() ≡ 20
+        assert decl_lines[0] ≡ "declare i128 @llvm.sadd.sat.i128(i128, i128)"
+        assert decl_lines[decl_lines.length() - 1] ≡ "declare i8 @llvm.usub.sat.i8(i8, i8)"
+    }
+}
+
+describe "BlockHint advisory branch weights" {
+    test "emits branch !prof only when hints differ and preserves weight order" {
+        mut oc.ProfState st ← oc.new_prof_state(0)
+        assert oc.hint_weight(ir.BlockHint.Normal) ≡ 2000
+        assert oc.hint_weight(ir.BlockHint.Cold) ≡ 1
+        assert oc.branch_prof(mut st, ir.BlockHint.Normal, ir.BlockHint.Normal) ≡ ""
+        assert oc.branch_prof(mut st, ir.BlockHint.Cold, ir.BlockHint.Cold) ≡ ""
+        assert st.next_meta ≡ 0
+        assert st.metadata.length() ≡ 0
+        let string p0 ← oc.branch_prof(mut st, ir.BlockHint.Normal, ir.BlockHint.Cold)
+        let string p1 ← oc.branch_prof(mut st, ir.BlockHint.Cold, ir.BlockHint.Normal)
+        assert p0 ≡ ", !prof !0"
+        assert p1 ≡ ", !prof !1"
+        assert st.next_meta ≡ 2
+        assert st.metadata[0] ≡ «!0 = !{!"branch_weights", i32 2000, i32 1}»
+        assert st.metadata[1] ≡ «!1 = !{!"branch_weights", i32 1, i32 2000}»
+        let string meta ← st.metadata.join("\n")
+        assert ¬ meta.contains(".text.hot")
+        assert ¬ meta.contains(".text.unlikely")
+    }
+
+    test "emits switch !prof with default weight first when hints mix" {
+        mut oc.ProfState st ← oc.new_prof_state(4)
+        let list<ir.BlockHint> all_normal ← [ir.BlockHint.Normal, ir.BlockHint.Normal]
+        let list<ir.BlockHint> all_cold ← [ir.BlockHint.Cold, ir.BlockHint.Cold]
+        let list<ir.BlockHint> empty_cases ← empty
+        assert oc.switch_prof(mut st, ir.BlockHint.Normal, all_normal) ≡ ""
+        assert oc.switch_prof(mut st, ir.BlockHint.Cold, all_cold) ≡ ""
+        assert oc.switch_prof(mut st, ir.BlockHint.Normal, empty_cases) ≡ ""
+        assert oc.switch_prof(mut st, ir.BlockHint.Cold, empty_cases) ≡ ""
+        assert st.next_meta ≡ 4
+        assert st.metadata.length() ≡ 0
+        let list<ir.BlockHint> mixed1 ← [ir.BlockHint.Cold, ir.BlockHint.Normal, ir.BlockHint.Cold]
+        let list<ir.BlockHint> mixed2 ← [ir.BlockHint.Normal, ir.BlockHint.Normal]
+        let string p0 ← oc.switch_prof(mut st, ir.BlockHint.Normal, mixed1)
+        let string p1 ← oc.switch_prof(mut st, ir.BlockHint.Cold, mixed2)
+        assert p0 ≡ ", !prof !4"
+        assert p1 ≡ ", !prof !5"
+        assert st.next_meta ≡ 6
+        assert st.metadata[0] ≡ «!4 = !{!"branch_weights", i32 2000, i32 1, i32 2000, i32 1}»
+        assert st.metadata[1] ≡ «!5 = !{!"branch_weights", i32 1, i32 2000, i32 2000}»
+        let string meta ← st.metadata.join("\n")
+        assert ¬ meta.contains(".text.hot")
+        assert ¬ meta.contains(".text.unlikely")
+    }
+
+    test "threads next_meta cleanly across functions" {
+        mut oc.ProfState fn0 ← oc.new_prof_state(0)
+        assert oc.branch_prof(mut fn0, ir.BlockHint.Normal, ir.BlockHint.Cold) ≡ ", !prof !0"
+        mut oc.ProfState fn1 ← oc.new_prof_state(fn0.next_meta)
+        assert oc.switch_prof(mut fn1, ir.BlockHint.Cold, [ir.BlockHint.Normal]) ≡ ", !prof !1"
+        assert fn1.next_meta ≡ 2
+    }
+}
+
+describe "fail-closed type validation" {
+    test "rejects non-integer Ty values with CheckedError" {
+        let list<types.Ty> bad_tys ← [variant types.Ty.F32, variant types.Ty.F64, variant types.Ty.Ptr, variant types.Ty.V128 { lane ← types.LaneTy.I32 }]
+
+        for from bad_tys let bad {
+            assert expect_ovf_err(bad) ≡ "llvm_validation_failed"
+            assert expect_sat_err(bad) ≡ "llvm_validation_failed"
+            assert expect_sym_err(bad) ≡ "llvm_validation_failed"
+        }
+
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        mut signed exit_code ← 0
+
+        do {
+            oc.note_ovf_declare(mut decls, ir.IntOvfOp.SAddOvf, variant types.Ty.F32)
+        }
+        catch err {
+            exit_code ← err.exit_code
+        }
+
+        assert exit_code ≡ protocol.EXIT_DATA_ERROR
+        assert sym.emit_declares(decls).length() ≡ 0
+    }
+}

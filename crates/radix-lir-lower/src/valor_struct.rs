@@ -436,8 +436,7 @@ impl FnLowerer<'_> {
         let fb = self.emit_array_new(&mut cur.insts, VALUE_KIND_VALOR);
         let get_imp = self.imports.value_get_array_or();
         let src_arr = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr);
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[src_arr], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src_arr);
         let [head, body, fail_bb] = self.ab();
         if min_len > 0 || max_len.is_some() {
             let mut oob = if min_len > 0 {
@@ -534,6 +533,21 @@ impl FnLowerer<'_> {
         // Fast path for `map<K, value>`: just normalize `TAG_OPT` entries.
         if matches!(v_repr, ValueRepr::Handle(HandleKind::Value)) {
             let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+            let reusable_rec = conv
+                .recovery
+                .as_ref()
+                .filter(|_| conv.recovery_block.is_none())
+                .filter(|op| {
+                    matches!(
+                        op,
+                        MirOperand::Place(_) | MirOperand::Temp(_) | MirOperand::Value(_)
+                    )
+                })
+                .filter(|op| {
+                    self.operand_type_id(op).is_some_and(|op_ty| {
+                        peel_aliases(self.mir_ctx, op_ty) == peel_aliases(self.mir_ctx, dst_ty)
+                    })
+                });
             self.xconv_branch(
                 bad,
                 dest,
@@ -542,15 +556,28 @@ impl FnLowerer<'_> {
                 xf(LABEL_VALUE, LABEL_MAP),
                 cur,
                 comp,
-                |this, c, _| {
-                    let kk_v = this.emit_const(&mut c.insts, Constant::I32(kk));
-                    let vk_v = this.emit_const(&mut c.insts, Constant::I32(vk));
-                    let new_imp = if is_ledger {
-                        this.imports.ledger_new()
+                |this, c, comp| {
+                    // `valor_get_map_or` inspects `fb.val_tag == TAG_OPT` to normalize raw
+                    // open-data maps, so never pass null. Reuse an already-materialized
+                    // recovery handle of matching map type instead of allocating a duplicate.
+                    let fb = if let Some(rec_op) = reusable_rec
+                        && let LoweredValue::Handle {
+                            ptr: fb_ptr,
+                            kind: fb_kind,
+                        } = this.lower_typed_operand(rec_op, c, comp, Some(dst_r))?
+                        && fb_kind == kind
+                    {
+                        fb_ptr
                     } else {
-                        this.imports.map_new()
+                        let kk_v = this.emit_const(&mut c.insts, Constant::I32(kk));
+                        let vk_v = this.emit_const(&mut c.insts, Constant::I32(vk));
+                        let new_imp = if is_ledger {
+                            this.imports.ledger_new()
+                        } else {
+                            this.imports.map_new()
+                        };
+                        this.call_rt_import_val(&mut c.insts, new_imp, &[kk_v, vk_v], Ty::Ptr)
                     };
-                    let fb = this.call_rt_import_val(&mut c.insts, new_imp, &[kk_v, vk_v], Ty::Ptr);
                     let get_imp = this.imports.value_get_map_or();
                     let mp = this.call_rt_import_val(&mut c.insts, get_imp, &[vp, fb], Ty::Ptr);
                     Ok(LoweredValue::Handle { ptr: mp, kind })
@@ -600,6 +627,16 @@ impl FnLowerer<'_> {
         comp: &mut Vec<Block>,
     ) -> Result<(ValId, ValId), LowerError> {
         let not_map = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+        let out_slot = self.slot_addr(&mut cur.insts, 8, 8);
+        let null_out = self.emit_const(&mut cur.insts, Constant::NullPtr);
+        self.st_ptr(&mut cur.insts, out_slot, null_out);
+        let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
+        self.st_u8(&mut cur.insts, fail_slot, 0, not_map);
+
+        let [ok_bb, done_bb] = self.ab();
+        let saved = cur.block_vals.clone();
+        seal_br(cur, comp, not_map, done_bb, ok_bb, ok_bb, saved.clone());
+
         let new_imp = if is_ledger {
             self.imports.ledger_new()
         } else {
@@ -608,28 +645,22 @@ impl FnLowerer<'_> {
         let kk_v = self.emit_const(&mut cur.insts, Constant::I32(kk));
         let vk_v = self.emit_const(&mut cur.insts, Constant::I32(vk));
         let out_mp = self.call_rt_import_val(&mut cur.insts, new_imp, &[kk_v, vk_v], Ty::Ptr);
-        let out_slot = self.slot_addr(&mut cur.insts, 8, 8);
         self.st_ptr(&mut cur.insts, out_slot, out_mp);
-        let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
-        self.st_u8(&mut cur.insts, fail_slot, 0, not_map);
 
-        let [ok_bb, done_bb] = self.ab();
-        let saved = cur.block_vals.clone();
-        seal_br(cur, comp, not_map, done_bb, ok_bb, ok_bb, saved.clone());
-
-        let vkv = self.emit_const(
-            &mut cur.insts,
-            Constant::I32(i32::try_from(VALUE_KIND_VALOR).unwrap_or(0)),
-        );
-        let fb = self.call_rt_import_val(&mut cur.insts, new_imp, &[kk_v, vkv], Ty::Ptr);
+        let valor_vk = i32::try_from(VALUE_KIND_VALOR).unwrap_or(0);
+        let fb = if vk == valor_vk {
+            out_mp
+        } else {
+            let vkv = self.emit_const(&mut cur.insts, Constant::I32(valor_vk));
+            self.call_rt_import_val(&mut cur.insts, new_imp, &[kk_v, vkv], Ty::Ptr)
+        };
         let get_imp = self.imports.value_get_map_or();
         let src_mp = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr);
         let keys_imp = self.imports.map_keys();
         let vals_imp = self.imports.map_values();
         let keys = self.call_rt_import_val(&mut cur.insts, keys_imp, &[src_mp], Ty::Ptr);
         let vals = self.call_rt_import_val(&mut cur.insts, vals_imp, &[src_mp], Ty::Ptr);
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[vals], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, vals);
         let idx = self.i64_slot(&mut cur.insts, 0);
         let [head, body, fail_bb] = self.ab();
         seal_jmp(cur, comp, head, head, saved.clone());
@@ -743,7 +774,7 @@ impl FnLowerer<'_> {
                     Ok(LoweredValue::Physical {
                         addr: ptr,
                         layout,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     })
                 }
             },
@@ -1240,8 +1271,7 @@ impl FnLowerer<'_> {
                 let [ok_bb, done_bb, head, body] = self.ab();
                 let saved = cur.block_vals.clone();
                 seal_br(cur, comp, arr_bad, done_bb, ok_bb, ok_bb, saved.clone());
-                let len_imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[arr_h], Ty::I64);
+                let len = self.emit_array_length(&mut cur.insts, arr_h);
                 let idx = self.i64_slot(&mut cur.insts, 0);
                 seal_jmp(cur, comp, head, head, saved.clone());
                 let i = self.load_i64(&mut cur.insts, idx);
@@ -1376,7 +1406,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout: l.clone(),
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     },
                     bad,
                 )))
@@ -1392,7 +1422,8 @@ impl FnLowerer<'_> {
                     ..
                 },
             ) => {
-                let slot = self.slot_addr(&mut cur.insts, l.size.max(1), l.align.max(1));
+                let (slot, slot_origin) =
+                    self.slot_addr_origin(&mut cur.insts, l.size.max(1), l.align.max(1));
                 self.emit_mem_zero(&mut cur.insts, slot, l.size.max(1));
                 let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
                 self.st_u8(&mut cur.insts, fail_slot, 0, z8);
@@ -1426,7 +1457,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: slot,
                         layout: l.clone(),
-                        base_place: None,
+                        base_place: slot_origin,
                     },
                     self.ld_u8(&mut cur.insts, fail_slot, 0),
                 )))

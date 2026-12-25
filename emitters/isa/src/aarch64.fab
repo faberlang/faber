@@ -2,12 +2,30 @@
 locale = "en"
 
 +++ latex explain
-Signed wide remainder takes a native-width path only when both loaded
-operands are exact sign extensions of their low 64 bits. The zero check
-precedes this guard. The native remainder is adjusted to the divisor's sign;
-otherwise the existing wide division loop handles the original operands.
+Constant small \texttt{memcpy} and \texttt{memzero} operations (length in
+\texttt{0..=64}, zero-extended from the operand's integer width) emit
+straight-line unrolled 8-, 4-, 2-, and 1-byte loads/stores with zero branches
+(\texttt{len == 0} emits nothing). Larger constant and dynamic lengths copy or
+zero 8 bytes per loop iteration while at least 8 bytes remain, then finish the
+trailing \texttt{< 8} bytes byte-by-byte.
+
+Signed wide division and remainder take a native-width path only when both
+loaded operands are exact sign extensions of their low 64 bits (and, for
+\texttt{sdiv.floor}, the pair is not \texttt{(INT64\_MIN, -1)}, since
+\texttt{i128} \texttt{sdiv.floor(-2\^{}63, -1)} is $+2^{63}$ rather than
+wrapping to \texttt{INT64\_MIN}). The zero check precedes this guard. The
+native quotient or remainder is adjusted for flooring when the remainder is
+nonzero and the operand signs differ; otherwise the existing wide division
+loop handles the original operands.
 Document and typed LIR inputs pass the common header, validation, and ISA
-projection boundary before sharing the AArch64 object lowering.
+projection boundary before sharing the AArch64 object lowering. An internal
+\texttt{norma:isa} entry path (\texttt{aarch64\_isa}) also consumes verified
+scalar register plans and parallel edge-copy plans directly before emitting
+through the shared Mach-O writer. A companion verified ABI path
+(\texttt{aarch64\_isa\_abi}) routes calls, stack frames, spills, local storage,
+and data-symbol references through verified \texttt{norma:isa/storage},
+\texttt{norma:isa/calls}, \texttt{norma:isa/frame}, and
+\texttt{norma:isa/call\_abi} plans.
 
 +++ faber
 # Pure-Faber direct 32-bit AArch64 Mach-O encoder + scalar lowerer with `--opt=none` baseline
@@ -21,8 +39,16 @@ import from "./isa_lir" let lir
 import from "./macho"
 import from "./asm_arm"
 
+import from "./aarch64_isa"
+import from "./aarch64_isa_abi"
 import from "./opt"
 import from "norma:lir/decode" let decoder
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+import from "norma:isa/calls"
 
 const signed SP = 31
 const signed XZR = 31
@@ -899,6 +925,36 @@ fn compute_foldable_imm_consts(lir.LirFunc f) → map<string, Imm12> {
     return out
 }
 
+fn compute_const_ints(lir.LirFunc f) → map<string, signed> {
+    mut map<string, signed> out ← {}
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ "const" and inst.res_names.length() ≡ 1 and (inst.subop ≡ "i8" or inst.subop ≡ "i16" or inst.subop ≡ "i32" or inst.subop ≡ "i64") {
+                out[inst.res_names[0]] ← inst.imm
+            }
+        }
+    }
+
+    return out
+}
+
+fn const_mem_len(map<string, signed> const_ints, string val_name, string ty) → signed {
+    if ¬ (val_name ∈ const_ints) then return -1
+
+    mut signed n ← const_ints[val_name]
+
+    switch ty {
+        case "i8" then n ← n ∧ 0xFF
+        case "i16" then n ← n ∧ 0xFFFF
+        case "i32" then n ← n ∧ 0xFFFFFFFF
+    }
+
+    if n ≽ 0 and n ≼ 64 then return n
+
+    return -1
+}
+
 fn is_supported_ovf_subop(string s) → bool ∴ s ≡ "sadd.ovf" or s ≡ "ssub.ovf" or s ≡ "uadd.ovf" or s ≡ "usub.ovf"
 
 fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
@@ -1703,7 +1759,7 @@ fn emit_i128_neg(mut ArmEmitter fe, signed r_lo, signed r_hi) → void {
     fe.sbc_reg(r_hi, XZR, r_hi)
 }
 
-fn emit_guarded_i128_srem(mut ArmEmitter fe, string fallback, string store) → void {
+fn emit_guarded_i128_sdiv_rem(mut ArmEmitter fe, bool is_rem, string fallback, string store) → void {
     # x9:x10 and x11:x12 hold the original dividend and divisor.
     fe.asr_imm64(16, SCRATCH0, 63)
     fe.cmp_reg(1, SCRATCH1, 16)
@@ -1711,15 +1767,40 @@ fn emit_guarded_i128_srem(mut ArmEmitter fe, string fallback, string store) → 
     fe.asr_imm64(16, SCRATCH2, 63)
     fe.cmp_reg(1, SCRATCH3, 16)
     fe.b_cond_label(COND_NE, fallback)
+
+    # In i128, sdiv.floor(-2^63, -1) is +2^63 rather than wrapping to i64::MIN,
+    # so fall back to the 128-bit loop for that exact operand pair.
+    if ¬ is_rem {
+        let string l_native_ok ← store + "_native_ok"
+        fe.add_imm(16, SCRATCH2, 1)
+        fe.cbnz(1, 16, l_native_ok)
+        fe.mov_imm64(16, lir.SIGN_BIT_I64)
+        fe.cmp_reg(1, SCRATCH0, 16)
+        fe.b_cond_label(COND_EQ, fallback)
+        fe.bind(l_native_ok)
+    }
+
+    let string l_done ← store + "_native_done"
     fe.sdiv(1, 16, SCRATCH0, SCRATCH2)
     fe.msub(1, 17, 16, SCRATCH2, SCRATCH0)
-    fe.cbz(1, 17, store + "_native_done")
-    fe.eor_reg(1, 16, SCRATCH0, SCRATCH2)
-    fe.cmp_reg(1, 16, XZR)
-    fe.b_cond_label(COND_GE, store + "_native_done")
-    fe.add_reg(1, 17, 17, SCRATCH2)
-    fe.bind(store + "_native_done")
-    fe.mov_x64(SCRATCH0, 17)
+    fe.cbz(1, 17, l_done)
+
+    if is_rem {
+        fe.eor_reg(1, 16, SCRATCH0, SCRATCH2)
+        fe.cmp_reg(1, 16, XZR)
+        fe.b_cond_label(COND_GE, l_done)
+        fe.add_reg(1, 17, 17, SCRATCH2)
+    }
+    else {
+        # x17 holds the remainder (dead after cbz above); preserve x16 (quotient).
+        fe.eor_reg(1, 17, SCRATCH0, SCRATCH2)
+        fe.cmp_reg(1, 17, XZR)
+        fe.b_cond_label(COND_GE, l_done)
+        fe.sub_imm(16, 16, 1)
+    }
+
+    fe.bind(l_done)
+    fe.mov_x64(SCRATCH0, when is_rem then 17 else 16)
     fe.asr_imm64(SCRATCH1, SCRATCH0, 63)
     fe.b_label(store)
 }
@@ -1756,9 +1837,9 @@ fn lower_i128_div_rem(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
     fe.bind(l_nz)
 
-    if inst.subop ≡ "srem.floor" {
-        let string l_wide ← "Li128rem_wide_§"(seq)
-        emit_guarded_i128_srem(mut fe, l_wide, l_store)
+    if is_signed {
+        let string l_wide ← "Li128div_wide_§"(seq)
+        emit_guarded_i128_sdiv_rem(mut fe, is_rem, l_wide, l_store)
         fe.bind(l_wide)
     }
 
@@ -2512,7 +2593,7 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -2656,33 +2737,120 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
             elif inst.ty ≡ "release" or inst.ty ≡ "acq-rel" or inst.ty ≡ "seq-cst" then fe.dmb_ish()
         }
         case "memcpy" {
+            let signed n ← const_mem_len(const_ints, inst.c, plan.val_types[inst.c])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, SCRATCH0)
+                load_val(mut fe, plan, inst.b, SCRATCH1)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.ldr_uoff(8, SCRATCH2, SCRATCH1, off)
+                    fe.str_uoff(8, SCRATCH2, SCRATCH0, off)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.ldr_uoff(4, SCRATCH2, SCRATCH1, off)
+                    fe.str_uoff(4, SCRATCH2, SCRATCH0, off)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.ldr_uoff(2, SCRATCH2, SCRATCH1, off)
+                    fe.str_uoff(2, SCRATCH2, SCRATCH0, off)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n {
+                    fe.ldr_uoff(1, SCRATCH2, SCRATCH1, off)
+                    fe.str_uoff(1, SCRATCH2, SCRATCH0, off)
+                }
+
+                return
+            }
+
             let signed seq ← fe.words.length()
-            let string l_loop ← "Lmemcpy_loop_§"(seq)
+            let string l_loop8 ← "Lmemcpy_loop8_§"(seq)
+            let string l_tail ← "Lmemcpy_tail_§"(seq)
+            let string l_loop1 ← "Lmemcpy_loop1_§"(seq)
             let string l_done ← "Lmemcpy_done_§"(seq)
             load_val(mut fe, plan, inst.a, SCRATCH0)
             load_val(mut fe, plan, inst.b, SCRATCH1)
             load_val(mut fe, plan, inst.c, SCRATCH2)
             zero_ext_to_64(mut fe, plan.val_types[inst.c], SCRATCH2)
+            fe.cmp_imm(1, SCRATCH2, 8, false)
+            fe.b_cond_label(COND_CC, l_tail)
+            fe.bind(l_loop8)
+            fe.ldr_uoff(8, SCRATCH3, SCRATCH1, 0)
+            fe.str_uoff(8, SCRATCH3, SCRATCH0, 0)
+            fe.add_imm(SCRATCH1, SCRATCH1, 8)
+            fe.add_imm(SCRATCH0, SCRATCH0, 8)
+            fe.sub_imm_w(1, SCRATCH2, SCRATCH2, 8, false)
+            fe.cmp_imm(1, SCRATCH2, 8, false)
+            fe.b_cond_label(COND_CS, l_loop8)
+            fe.bind(l_tail)
             fe.cbz(1, SCRATCH2, l_done)
-            fe.bind(l_loop)
+            fe.bind(l_loop1)
             fe.ldrb_post1(SCRATCH3, SCRATCH1)
             fe.strb_post1(SCRATCH3, SCRATCH0)
             fe.subs_imm_w(1, SCRATCH2, SCRATCH2, 1, false)
-            fe.b_cond_label(COND_NE, l_loop)
+            fe.b_cond_label(COND_NE, l_loop1)
             fe.bind(l_done)
         }
         case "memzero" {
+            let signed n ← const_mem_len(const_ints, inst.b, plan.val_types[inst.b])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, SCRATCH0)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.str_uoff(8, XZR, SCRATCH0, off)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.str_uoff(4, XZR, SCRATCH0, off)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.str_uoff(2, XZR, SCRATCH0, off)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n then fe.str_uoff(1, XZR, SCRATCH0, off)
+
+                return
+            }
+
             let signed seq ← fe.words.length()
-            let string l_loop ← "Lmemzero_loop_§"(seq)
+            let string l_loop8 ← "Lmemzero_loop8_§"(seq)
+            let string l_tail ← "Lmemzero_tail_§"(seq)
+            let string l_loop1 ← "Lmemzero_loop1_§"(seq)
             let string l_done ← "Lmemzero_done_§"(seq)
             load_val(mut fe, plan, inst.a, SCRATCH0)
             load_val(mut fe, plan, inst.b, SCRATCH1)
             zero_ext_to_64(mut fe, plan.val_types[inst.b], SCRATCH1)
+            fe.cmp_imm(1, SCRATCH1, 8, false)
+            fe.b_cond_label(COND_CC, l_tail)
+            fe.bind(l_loop8)
+            fe.str_uoff(8, XZR, SCRATCH0, 0)
+            fe.add_imm(SCRATCH0, SCRATCH0, 8)
+            fe.sub_imm_w(1, SCRATCH1, SCRATCH1, 8, false)
+            fe.cmp_imm(1, SCRATCH1, 8, false)
+            fe.b_cond_label(COND_CS, l_loop8)
+            fe.bind(l_tail)
             fe.cbz(1, SCRATCH1, l_done)
-            fe.bind(l_loop)
+            fe.bind(l_loop1)
             fe.strb_post1(XZR, SCRATCH0)
             fe.subs_imm_w(1, SCRATCH1, SCRATCH1, 1, false)
-            fe.b_cond_label(COND_NE, l_loop)
+            fe.b_cond_label(COND_NE, l_loop1)
             fe.bind(l_done)
         }
         case "int" {
@@ -3184,6 +3352,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
     }
 
     let list<signed> block_order ← lir.order_blocks(func)
+    let map<string, signed> const_ints ← compute_const_ints(func)
     mut map<string, Imm12> imm_consts ← {}
     mut map<string, bool> elided_vals ← {}
 
@@ -3436,7 +3605,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[ii], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
+            lower_inst(mut fe, plan, imm_consts, const_ints, blk.insts[ii], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
             ii ↑
         }
 
@@ -4057,6 +4226,57 @@ fn lower_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayT
 fn compile_lir_sexp_to_macho(string payload, bool opt_basic) → list<signed> ⇥ string ∴ compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, lir.default_display_tokens())
 
 @ public
+fn prepare_isa_func(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, bool enable_if_convert) → aarch64_isa.PreparedAArch64Plan ⇥ string {
+    return aarch64_isa.prepare_func(vf, p, profile_revision, alloc_mode, enable_if_convert)
+}
+
+@ public
+fn compile_isa_prepared_to_macho(aarch64_isa.PreparedAArch64Plan prepared) → list<signed> ⇥ string {
+    return aarch64_isa.emit_prepared_macho(prepared)
+}
+
+@ public
+fn compile_isa_prepared_asm(aarch64_isa.PreparedAArch64Plan prepared) → string ⇥ string {
+    return aarch64_isa.emit_prepared_asm(prepared)
+}
+
+@ public
+fn compile_isa_module_to_macho(list<aarch64_isa.PreparedAArch64Plan> plans) → list<signed> ⇥ string {
+    return aarch64_isa.emit_prepared_module_macho(plans)
+}
+
+@ public
+fn compile_isa_module_asm(list<aarch64_isa.PreparedAArch64Plan> plans) → string ⇥ string {
+    return aarch64_isa.emit_prepared_module_asm(plans)
+}
+
+@ public
+fn compile_isa_func_to_macho(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, bool enable_if_convert) → list<signed> ⇥ string {
+    let aarch64_isa.PreparedAArch64Plan prepared ← aarch64_isa.prepare_func(vf, p, profile_revision, alloc_mode, enable_if_convert)
+    return aarch64_isa.emit_prepared_macho(prepared)
+}
+
+@ public
+fn prepare_isa_abi_func(validate.VerifiedFunc vf, ir.Module ir_mod, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, storage.StoragePlan sp, calls.CallPlan cp, list<calls.RuntimeBinding> bindings, list<aarch64_isa_abi.CallLoweringSpec> call_specs, list<aarch64_isa_abi.MemLoweringSpec> mem_specs, list<aarch64_isa_abi.AddrLoweringSpec> addr_specs) → aarch64_isa_abi.PreparedAArch64AbiFunc ⇥ string {
+    return aarch64_isa_abi.prepare_abi_func(vf, ir_mod, p, profile_revision, alloc_mode, sp, cp, bindings, call_specs, mem_specs, addr_specs)
+}
+
+@ public
+fn compile_isa_abi_module_to_macho(aarch64_isa_abi.AbiModuleInput mod_in) → list<signed> ⇥ string {
+    return aarch64_isa_abi.emit_abi_module_macho(mod_in)
+}
+
+@ public
+fn compile_isa_abi_module_asm(aarch64_isa_abi.AbiModuleInput mod_in) → string ⇥ string {
+    return aarch64_isa_abi.emit_abi_module_asm(mod_in)
+}
+
+@ public
+fn compile_isa_abi_func_to_macho(aarch64_isa_abi.PreparedAArch64AbiFunc prepared) → list<signed> ⇥ string {
+    return aarch64_isa_abi.emit_abi_func_macho(prepared)
+}
+
+@ public
 fn new_arm_emitter() → ArmEmitter {
     return ArmEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
 }
@@ -4106,8 +4326,25 @@ fn contains_bytes(list<signed> haystack, list<signed> needle) → bool {
     return false
 }
 
-describe "guarded wide signed remainder" {
-    test "emits guarded native division and retains the wide loop" {
+fn arm_count_substr(string haystack, string needle) → signed {
+    mut signed count ← 0
+    mut signed pos ← 0
+
+    for ∞ while pos + needle.length() ≼ haystack.length() {
+        let string win ← haystack.slice(pos, pos + needle.length()) ⊥ ""
+
+        if win ≡ needle {
+            count ↑
+            pos ← pos + needle.length()
+        }
+        else then pos ↑
+    }
+
+    return count
+}
+
+describe "guarded wide signed division and remainder" {
+    test "srem.floor emits guarded native division and retains the wide loop" {
         let string input ← «(lir (schema 1) (name "remainder") (entries (entry export "remainder" fn0)) (functions (fn fn0 "remainder" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int srem.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
         do {
             let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
@@ -4118,6 +4355,49 @@ describe "guarded wide signed remainder" {
             assert contains_bytes(obj, [0x30, 0x0d, 0xcb, 0x9a, 0x11, 0xa6, 0x0b, 0x9b])
             assert contains_bytes(obj, [0x2a, 0xfd, 0x7f, 0x93])
             assert contains_bytes(obj, [0x29, 0x01, 0x09, 0xab, 0x4a, 0x01, 0x0a, 0xba])
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert asm.contains("sdiv x16, x9, x11")
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 1
+        }
+        catch err { panic err }
+    }
+
+    test "sdiv.floor emits guarded native division with i64::MIN/-1 guard and wide loop" {
+        let string input ← «(lir (schema 1) (name "quotient") (entries (entry export "quotient" fn0)) (functions (fn fn0 "quotient" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int sdiv.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+        do {
+            let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
+            # Sign-extension guards: asr x16, x9, #63 and asr x16, x11, #63.
+            assert contains_bytes(obj, [0x30, 0xfd, 0x7f, 0x93])
+            assert contains_bytes(obj, [0x70, 0xfd, 0x7f, 0x93])
+            # Critical i64::MIN / -1 guard: add x16, x11, #1; cbnz; movz x16, #0x8000, lsl #48.
+            assert contains_bytes(obj, [0x70, 0x05, 0x00, 0x91])
+            assert contains_bytes(obj, [0x10, 0x00, 0xf0, 0xd2])
+            # Native division: sdiv x16, x9, x11; msub x17, x16, x11, x9.
+            assert contains_bytes(obj, [0x30, 0x0d, 0xcb, 0x9a, 0x11, 0xa6, 0x0b, 0x9b])
+            # Flooring fixup preserves quotient x16: eor x17, x9, x11 and sub x16, x16, #1.
+            assert contains_bytes(obj, [0x31, 0x01, 0x0b, 0xca])
+            assert contains_bytes(obj, [0x10, 0x06, 0x00, 0xd1])
+            # Result sign extension: asr x10, x9, #63.
+            assert contains_bytes(obj, [0x2a, 0xfd, 0x7f, 0x93])
+            # 128-bit fallback loop remains intact for >64-bit operands and i64::MIN / -1.
+            assert contains_bytes(obj, [0x29, 0x01, 0x09, 0xab, 0x4a, 0x01, 0x0a, 0xba])
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert asm.contains("sdiv x16, x9, x11")
+            # Div-by-zero and i128::MIN / -1 store-overflow traps remain intact.
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 2
+        }
+        catch err { panic err }
+    }
+
+    test "wide i128 sdiv.floor and srem.floor keep trap and fallback semantics" {
+        let string input ← «(lir (schema 1) (name "wide_div") (entries (entry export "sdiv128" fn0) (entry export "srem128" fn1)) (functions (fn fn0 "sdiv128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int sdiv.floor v0 v1)) (ret v2))) (fn fn1 "srem128" (sig (cc fast) (params i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (int srem.floor v0 v1)) (ret v2)))))»
+        do {
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert ¬ asm.contains(".long")
+            assert arm_count_substr(asm, "sdiv x16, x9, x11") ≡ 2
+            assert arm_count_substr(asm, "__faber_rt_v1_trap_kind_site") ≡ 3
         }
         catch err { panic err }
     }
@@ -4151,6 +4431,107 @@ test "assembly fixture instruction coverage" {
                 assert ¬ listing.contains(".long")
                 if name ≡ "func-addr-globals" then assert listing.contains(".zerofill __DATA,__bss,Lfaber_data2,16,3")
             }
+        }
+        catch err { panic err }
+    }
+}
+
+describe "constant small memzero and memcpy lowering" {
+    test "unrolls memzero across sizes 0..=64 and uses word loop for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mz") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 §))) (inst (res) (memzero v0 v1)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let string asm ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ asm.contains(".long")
+
+                    if n ≼ 64 {
+                        assert ¬ asm.contains("b.ne")
+                        assert ¬ asm.contains("b.cs")
+                        assert ¬ asm.contains("b.cc")
+                        assert ¬ asm.contains("cbz")
+                        assert ¬ asm.contains("strb wzr, [x9], #1")
+                    }
+                    else {
+                        assert asm.contains("str xzr, [x9, #0]")
+                        assert asm.contains("b.cs")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ asm.contains("str xzr,")
+                        assert ¬ asm.contains("str wzr,")
+                        assert ¬ asm.contains("strb ")
+                        assert ¬ asm.contains("strh ")
+                    }
+                    elif n ≡ 16 {
+                        assert arm_count_substr(asm, "str xzr, [x9, #") ≡ 2
+                        assert ¬ asm.contains("strb ")
+                        assert ¬ asm.contains("strh ")
+                    }
+                }
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "unrolls memcpy across sizes 0..=64 and uses word loop for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mc") (entries (entry export "mc" fn0)) (functions (fn fn0 "mc" (sig (cc fast) (params ptr ptr) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i64)) (const (i64 §))) (inst (res) (memcpy v0 v1 v2)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let string asm ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ asm.contains(".long")
+
+                    if n ≼ 64 {
+                        assert ¬ asm.contains("b.ne")
+                        assert ¬ asm.contains("b.cs")
+                        assert ¬ asm.contains("b.cc")
+                        assert ¬ asm.contains("cbz")
+                        assert ¬ asm.contains("ldrb w12, [x10], #1")
+                        assert ¬ asm.contains("strb w12, [x9], #1")
+                    }
+                    else {
+                        assert asm.contains("ldr x12, [x10, #0]")
+                        assert asm.contains("str x12, [x9, #0]")
+                        assert asm.contains("b.cs")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ asm.contains("[x9, #")
+                        assert ¬ asm.contains("[x10, #")
+                        assert ¬ asm.contains("ldrb ")
+                        assert ¬ asm.contains("strb ")
+                        assert ¬ asm.contains("ldrh ")
+                        assert ¬ asm.contains("strh ")
+                    }
+                    elif n ≡ 16 {
+                        assert arm_count_substr(asm, "ldr x11, [x10, #") ≡ 2
+                        assert arm_count_substr(asm, "str x11, [x9, #") ≡ 2
+                    }
+                }
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "respects narrow integer width and falls back for negative constants" {
+        let string neg64 ← «(lir (schema 1) (name "mz_neg64") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string neg32 ← «(lir (schema 1) (name "mz_neg32") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (const (i32 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string u8_16 ← «(lir (schema 1) (name "mz_u8") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i8)) (const (i8 16))) (inst (res) (memzero v0 v1)) (ret)))))»
+
+        do {
+            let string a_neg64 ← compile_lir_asm(neg64, true, lir.default_display_tokens())
+            let string a_neg32 ← compile_lir_asm(neg32, true, lir.default_display_tokens())
+            let string a_u8_16 ← compile_lir_asm(u8_16, true, lir.default_display_tokens())
+            assert ¬ a_neg64.contains(".long") and a_neg64.contains("b.cs")
+            assert ¬ a_neg32.contains(".long") and a_neg32.contains("b.cs")
+            assert ¬ a_u8_16.contains(".long") and ¬ a_u8_16.contains("b.cs") and arm_count_substr(a_u8_16, "str xzr, [x9, #") ≡ 2
         }
         catch err { panic err }
     }

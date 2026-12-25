@@ -136,8 +136,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<(ValId, ValId), LowerError> {
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, handle);
         let buf = self.copy_list_to_bytes(handle, len, cur, comp)?;
         let data = self.emit_ptr_offset(&mut cur.insts, buf, 8);
         let (idx, _, fail_addr) = self.decode_state(&mut cur.insts);
@@ -224,8 +223,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> (ValId, ValId) {
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, handle);
         let c3 = self.emit_const(&mut cur.insts, Constant::I64(3));
         let max_b = self.i64_bin(&mut cur.insts, IntBinOp::Mul, len, c3);
         let total = self.i64_add(&mut cur.insts, max_b, 8);
@@ -278,8 +276,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> (ValId, ValId) {
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, handle);
         let c4 = self.emit_const(&mut cur.insts, Constant::I64(4));
         let max_b = self.i64_bin(&mut cur.insts, IntBinOp::Mul, len, c4);
         let total = self.i64_add(&mut cur.insts, max_b, 8);

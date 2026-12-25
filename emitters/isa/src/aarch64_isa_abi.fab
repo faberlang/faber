@@ -1,0 +1,2372 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{aarch64\_isa\_abi} routes AArch64 Darwin Mach-O calls, stack frames,
+callee-saved saves/restores, spill slots, local storage, and data-symbol
+references through verified \texttt{norma:isa} plans:
+\texttt{norma:isa/storage}, \texttt{norma:isa/calls},
+\texttt{norma:isa/frame}, and \texttt{norma:isa/call\_abi}, alongside
+\texttt{norma:isa/validate}, \texttt{norma:isa/reg\_plan},
+\texttt{norma:isa/reg\_validate}, and \texttt{norma:isa/copies}. Relocation
+and Mach-O emission remain in the existing \texttt{macho} and \texttt{asm\_arm}
+owners, and the reference \texttt{aarch64.fab} LIR path and scalar
+\texttt{aarch64\_isa.fab} path stay intact.
+
+\subsection*{Fail-Closed Verification Boundary}
+Before emitting a single Mach-O byte, \texttt{verify\_prepared\_abi\_func} and
+\texttt{verify\_abi\_module} independently verify:
+\begin{itemize}
+  \item \textbf{Target profile:} valid register-machine
+        \texttt{aarch64-apple-darwin} Mach-O profile (\texttt{DarwinAapcs64},
+        \texttt{HostEnv.Darwin}); stack, Linux, ELF, and x86-64 profiles are
+        refused.
+  \item \textbf{IR and register allocation:} current
+        \texttt{validate.VerifiedFunc}, re-verified \texttt{validate.verify\_func},
+        current \texttt{reg\_validate.VerifiedRegPlan}, and re-verified
+        \texttt{reg\_validate.verify\_reg\_plan}.
+  \item \textbf{Storage and data symbols:} re-runs
+        \texttt{storage.verify\_storage\_plan}; rejects readonly stores,
+        \texttt{OpaqueHandle} dereferences, out-of-range or misaligned accesses,
+        unknown slots/symbols, and any data symbol not resolved by a backing
+        \texttt{DataSectionObject} or explicit \texttt{ExternDataSymbol}.
+  \item \textbf{Frame layout:} checks
+        \texttt{frame.is\_verified\_frame\_plan\_current}, re-runs
+        \texttt{frame.verify\_frame\_plan}, enforces 16-byte SP alignment on
+        \texttt{total\_frame\_bytes}, and confirms every
+        \texttt{SpillRequest}, \texttt{StackSlotDecl}, and
+        \texttt{FrameRecord} resolves to a concrete slot in the verified
+        \texttt{FramePlan}.
+  \item \textbf{Calls and call ABI:} checks
+        \texttt{calls.is\_call\_plan\_proof\_current}, re-runs
+        \texttt{calls.verify\_call\_plan}, checks
+        \texttt{call\_abi.is\_verified\_call\_abi\_proof\_current}, re-runs
+        \texttt{call\_abi.verify\_native\_call\_abi\_plan} (verifying
+        argument/return locations, caller-saved clobbers, live-across-call
+        preservation, saved registers, and call stack alignment), verifies
+        every call site maps to an instruction at its exact
+        \texttt{call\_pos}, and rejects unresolved direct call targets or
+        runtime bindings.
+  \item \textbf{Data pointer relocations:} validates target symbol resolution,
+        8-byte alignment, bounds, and writable non-BSS section ownership for
+        every \texttt{DataPtrReloc}.
+  \item \textbf{Parallel edge copies:} re-runs
+        \texttt{copies.verify\_edge\_copy\_plan} on every CFG edge carrying
+        block arguments.
+\end{itemize}
+
+\subsection*{Code Selection and Relocations}
+\begin{itemize}
+  \item \textbf{Frame prologue/epilogue:} allocates the verified
+        \texttt{total\_frame\_bytes} with a single 16-byte-aligned SP decrement
+        and saves/restores \texttt{x29}/\texttt{x30} and callee-saved GPRs
+        strictly at their verified \texttt{FrameSlot} offsets (supporting large
+        frames beyond scaled immediate range via scratch registers).
+  \item \textbf{Spills and stack storage:} derives every spill load/store and
+        \texttt{AddressSpace.Stack} address strictly from
+        \texttt{frame.slot\_for\_spill\_val} and
+        \texttt{frame.slot\_for\_storage}.
+  \item \textbf{Calls:} emits Darwin AAPCS64 register arguments
+        (\texttt{x0}--\texttt{x7}) and outgoing stack arguments
+        (\texttt{[sp, \#out\_off + off]}), \texttt{BL} with
+        \texttt{ARM64\_RELOC\_BRANCH26} for direct and foreign runtime-import
+        calls, \texttt{BLR} for indirect calls, and returns from
+        \texttt{x0}/\texttt{x1}.
+  \item \textbf{Data references:} emits \texttt{ADRP}+\texttt{ADD} pairs with
+        \texttt{ARM64\_RELOC\_PAGE21}/\texttt{ARM64\_RELOC\_PAGEOFF12} for
+        \texttt{AddressSpace.Data} loads, stores, and addresses, plus 64-bit
+        \texttt{ARM64\_RELOC\_UNSIGNED} data pointer relocations through
+        \texttt{macho.DataReloc}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Scalar integer GPR ABI slice (\texttt{i8}, \texttt{i16}, \texttt{i32},
+        \texttt{i64}) matching \texttt{norma:isa/ir}; floating-point/V128 call
+        arguments, hidden out-pointer returns, and multi-return indirect calls
+        fail closed until those \texttt{norma:isa} slices land.
+\end{itemize}
+
++++ faber
+# Verified norma:isa call, frame, and storage AArch64 Darwin Mach-O lowering.
+#
+# Public import: import from "./aarch64_isa_abi"
+# Depends on: ./macho, ./asm_arm, norma:isa/{ir,profile,validate,reg_plan,reg_validate,copies,storage,calls,frame,call_abi}
+import from "./macho"
+import from "./asm_arm"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/copies"
+import from "norma:isa/storage"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/call_abi"
+import from "norma:lir/types"
+
+const signed SP = 31
+const signed FP = 29
+const signed LR = 30
+const signed XZR = 31
+
+const signed SCRATCH0 = 9
+const signed SCRATCH1 = 10
+const signed COPY_SCRATCH = 11
+const signed SCRATCH3 = 12
+const signed SCRATCH4 = 13
+const signed ADDR_SCRATCH0 = 14
+const signed ADDR_SCRATCH1 = 15
+
+const signed COND_EQ = 0
+const signed COND_NE = 1
+const signed COND_CS = 2
+const signed COND_CC = 3
+const signed COND_HI = 8
+const signed COND_LS = 9
+const signed COND_GE = 10
+const signed COND_LT = 11
+const signed COND_GT = 12
+const signed COND_LE = 13
+
+const signed TRAP_DIV_ZERO = 1
+const signed TRAP_OVERFLOW = 2
+
+@ public
+class DataSectionObject {
+    let signed symbol_id
+    let string macho_name
+    let bool global
+    let bool readonly
+    let bool zerofill
+    let list<signed> bytes
+    let signed align_bytes
+}
+
+@ public
+class ExternDataSymbol {
+    let signed symbol_id
+    let string macho_name
+}
+
+@ public
+class DataPtrReloc {
+    let signed data_symbol_id
+    let signed offset_bytes
+    let string target_symbol
+}
+
+@ public
+class CallLoweringSpec {
+    let signed call_site_id
+    let signed inst_id
+}
+
+@ public
+class MemLoweringSpec {
+    let signed access_id
+    let signed inst_id
+    let signed val_id
+}
+
+@ public
+class AddrLoweringSpec {
+    let signed inst_id
+    let storage.AddressSpace space
+    let signed ref_id
+    let signed offset_bytes
+}
+
+@ public
+class PreparedAArch64AbiFunc {
+    let validate.VerifiedFunc verified_func
+    let ir.Module ir_module
+    let profile.TargetProfile target_profile
+    let signed profile_revision
+    let reg_validate.VerifiedRegPlan verified_reg_plan
+    let storage.StoragePlan storage_plan
+    let frame.VerifiedFramePlan verified_frame_plan
+    let calls.VerifiedCallPlan verified_call_plan
+    let call_abi.VerifiedNativeCallAbiPlan verified_call_abi_plan
+    let list<calls.RuntimeBinding> runtime_bindings
+    let list<copies.EdgeCopyPlan> edge_copy_plans
+    let list<CallLoweringSpec> call_specs
+    let list<MemLoweringSpec> mem_specs
+    let list<AddrLoweringSpec> addr_specs
+}
+
+@ public
+class AbiModuleInput {
+    let list<PreparedAArch64AbiFunc> funcs
+    let list<DataSectionObject> data_objects
+    let list<ExternDataSymbol> extern_data
+    let list<DataPtrReloc> data_relocs
+}
+
+class Fixup {
+    let signed word_idx
+    let signed kind
+    let signed rt
+    let string label
+}
+
+class ResolvedDataLayout {
+    let list<signed> const_data
+    let signed const_align
+    let list<signed> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
+    let map<signed, string> sym_name_by_id
+    let map<string, signed> rw_offset_by_sym_id
+    let set<string> all_data_syms
+    let list<macho.DefinedSym> defined
+    let list<macho.DataReloc> data_relocs
+}
+
+class CodeBuf {
+    mut list<signed> words
+    mut map<string, signed> labels
+    mut list<Fixup> fixups
+    mut list<macho.TextReloc> relocs
+
+    fn bind(string label) → void {
+        self.labels[label] ← self.words.length()
+    }
+
+    fn emit(signed w) → void {
+        self.words.append(w ∧ 0xFFFFFFFF)
+    }
+
+    fn mov_x64(signed rd, signed rm) → void {
+        self.emit(0xaa0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    }
+
+    fn mov_w32(signed rd, signed rm) → void {
+        self.emit(0x2a0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    }
+
+    fn movz(signed rd, signed imm16, signed hw) → void {
+        self.emit(0xd2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn movk(signed rd, signed imm16, signed hw) → void {
+        self.emit(0xf2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn mov_imm64(signed rd, signed value) → void {
+        mut bool emitted ← false
+
+        for range 0 ‥ 4 let hw {
+            let signed bits ← (value ⇒ (hw * 16)) ∧ 0xFFFF
+
+            if bits ≢ 0 {
+                if ¬ emitted {
+                    self.movz(rd, bits, hw)
+                    emitted ← true
+                }
+                else {
+                    self.movk(rd, bits, hw)
+                }
+            }
+        }
+
+        if ¬ emitted then self.movz(rd, 0, 0)
+    }
+
+    fn add_imm(signed rd, signed rn, signed imm12) → void {
+        self.emit(0x91000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_imm(signed rd, signed rn, signed imm12) → void {
+        self.emit(0xd1000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn add_offset(signed rd, signed rn, signed offset, signed scratch) → void {
+        if offset ≡ 0 {
+            if rd ≢ rn then self.mov_x64(rd, rn)
+
+            return
+        }
+
+        if offset ≻ 0 and offset ≺ 4096 {
+            self.add_imm(rd, rn, offset)
+            return
+        }
+
+        self.mov_imm64(scratch, offset)
+        self.emit(0x8b206000 ∨ ((scratch ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_sp(signed bytes) → void {
+        if bytes ≡ 0 then return
+
+        if bytes ≻ 0 and bytes ≺ 4096 {
+            self.sub_imm(SP, SP, bytes)
+            return
+        }
+
+        self.mov_imm64(ADDR_SCRATCH0, bytes)
+        self.emit(0xcb206000 ∨ ((ADDR_SCRATCH0 ∧ 31) ⇐ 16) ∨ (SP ⇐ 5) ∨ SP)
+    }
+
+    fn add_sp(signed bytes) → void {
+        if bytes ≡ 0 then return
+
+        self.add_offset(SP, SP, bytes, ADDR_SCRATCH0)
+    }
+
+    fn stp_pair_off(signed r1, signed r2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0xa9000000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xa9000000 ∨ ((r2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn ldp_pair_off(signed r1, signed r2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0xa9400000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xa9400000 ∨ ((r2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn ldr_scaled(signed width, signed rd, signed rn, signed off) → void {
+        let signed imm12 ← (off / width) ∧ 0xFFF
+        mut signed base ← 0xf9400000
+
+        if width ≡ 1 then base ← 0x39400000
+        elif width ≡ 2 then base ← 0x79400000
+        elif width ≡ 4 then base ← 0xb9400000
+
+        self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn str_scaled(signed width, signed rt, signed rn, signed off) → void {
+        let signed imm12 ← (off / width) ∧ 0xFFF
+        mut signed base ← 0xf9000000
+
+        if width ≡ 1 then base ← 0x39000000
+        elif width ≡ 2 then base ← 0x79000000
+        elif width ≡ 4 then base ← 0xb9000000
+
+        self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn load_sized(signed width, signed rd, signed base_reg, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * width and off % width ≡ 0 {
+            self.ldr_scaled(width, rd, base_reg, off)
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, base_reg, off, ADDR_SCRATCH0)
+        self.ldr_scaled(width, rd, ADDR_SCRATCH1, 0)
+    }
+
+    fn store_sized(signed width, signed rt, signed base_reg, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * width and off % width ≡ 0 {
+            self.str_scaled(width, rt, base_reg, off)
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, base_reg, off, ADDR_SCRATCH0)
+        self.str_scaled(width, rt, ADDR_SCRATCH1, 0)
+    }
+
+    fn bl_symbol(signed base_byte_off, string symbol) → void {
+        let signed reloc_off ← base_byte_off + self.words.length() * 4
+        self.emit(0x94000000)
+        self.relocs.append(macho.TextReloc { offset ← reloc_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Branch26 })
+    }
+
+    fn blr(signed rn) → void {
+        self.emit(0xd63f0000 ∨ ((rn ∧ 31) ⇐ 5))
+    }
+
+    fn adrp_add_symbol(signed base_byte_off, signed rd, string symbol) → void {
+        let signed adrp_off ← base_byte_off + self.words.length() * 4
+        self.emit(0x90000000 ∨ (rd ∧ 31))
+        self.relocs.append(macho.TextReloc { offset ← adrp_off, symbol ← symbol, kind ← macho.Arm64RelocKind.Page21 })
+        let signed add_off ← base_byte_off + self.words.length() * 4
+        self.emit(0x91000000 ∨ ((rd ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+        self.relocs.append(macho.TextReloc { offset ← add_off, symbol ← symbol, kind ← macho.Arm64RelocKind.PageOff12 })
+    }
+
+    fn add_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x0b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x4b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_imm_w(signed sf, signed rd, signed rn, signed imm12) → void {
+        self.emit(0x51000000 ∨ (sf ⇐ 31) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn cmp_reg(signed sf, signed rn, signed rm) → void {
+        self.emit(0x6b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ XZR)
+    }
+
+    fn mul_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1b007c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sdiv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac00c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn udiv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac00800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn msub(signed sf, signed rd, signed rn, signed rm, signed ra) → void {
+        self.emit(0x1b008000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn and_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x0a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn orr_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x2a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn eor_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x4a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn lslv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn lsrv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02400 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn asrv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn csel(signed sf, signed rd, signed rn, signed rm, signed cond) → void {
+        self.emit(0x1a800000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((cond ∧ 0xF) ⇐ 12) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn cset(signed rd, signed cond) → void {
+        let signed inv ← cond ⊻ 1
+        self.emit(0x1a9f07e0 ∨ ((inv ∧ 0xF) ⇐ 12) ∨ (rd ∧ 31))
+    }
+
+    fn uxtb(signed rd, signed rn) → void {
+        self.emit(0x53001c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn uxth(signed rd, signed rn) → void {
+        self.emit(0x53003c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxtb(signed rd, signed rn) → void {
+        self.emit(0x93401c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxth(signed rd, signed rn) → void {
+        self.emit(0x93403c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxtw(signed rd, signed rn) → void {
+        self.emit(0x93407c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn b_label(string label) → void {
+        self.fixups.append(Fixup { word_idx ← self.words.length(), kind ← 0, rt ← 0, label ← label })
+        self.emit(0x14000000)
+    }
+
+    fn cbnz(signed sf, signed rt, string label) → void {
+        let signed kind ← when sf ≡ 0 then 1 else 4
+        let signed base ← when sf ≡ 0 then 0x35000000 else 0xb5000000
+        self.fixups.append(Fixup { word_idx ← self.words.length(), kind ← kind, rt ← rt, label ← label })
+        self.emit(base ∨ (rt ∧ 31))
+    }
+
+    fn b_cond_label(signed cond, string label) → void {
+        self.fixups.append(Fixup { word_idx ← self.words.length(), kind ← 2, rt ← cond, label ← label })
+        self.emit(0x54000000 ∨ (cond ∧ 0xF))
+    }
+
+    fn ret() → void {
+        self.emit(0xd65f03c0)
+    }
+
+    fn brk(signed imm16) → void {
+        self.emit(0xd4200000 ∨ ((imm16 ∧ 0xFFFF) ⇐ 5))
+    }
+
+    fn patch_labels() → void ⇥ string {
+        for from self.fixups let fx {
+            let signed ∪ none target ← self.labels.get(fx.label)
+
+            if target ⊨ none then throw "aarch64-isa-abi [internal]: unresolved branch label " + fx.label
+
+            let signed delta ← target - fx.word_idx
+
+            if fx.kind ≡ 0 {
+                self.words[fx.word_idx] ← 0x14000000 ∨ (delta ∧ 0x03FFFFFF)
+            }
+            elif fx.kind ≡ 1 {
+                self.words[fx.word_idx] ← 0x35000000 ∨ ((delta ∧ 0x7FFFF) ⇐ 5) ∨ (fx.rt ∧ 31)
+            }
+            elif fx.kind ≡ 4 {
+                self.words[fx.word_idx] ← 0xb5000000 ∨ ((delta ∧ 0x7FFFF) ⇐ 5) ∨ (fx.rt ∧ 31)
+            }
+            else {
+                self.words[fx.word_idx] ← 0x54000000 ∨ ((delta ∧ 0x7FFFF) ⇐ 5) ∨ (fx.rt ∧ 0xF)
+            }
+        }
+    }
+}
+
+fn new_code_buf() → CodeBuf {
+    return CodeBuf { words ← empty, labels ← empty, fixups ← empty, relocs ← empty }
+}
+
+fn align_up(signed v, signed align) → signed {
+    if align ≼ 1 then return v
+
+    let signed rem ← v % align
+    return when rem ≡ 0 then v else v + (align - rem)
+}
+
+fn append_padded_bytes(mut list<signed> buf, list<signed> src, signed align) → signed {
+    let signed padded ← align_up(buf.length(), align)
+
+    for ∞ while buf.length() ≺ padded {
+        buf.append(0)
+    }
+
+    let signed offset ← buf.length()
+
+    for from src let b {
+        buf.append(b ∧ 0xFF)
+    }
+
+    return offset
+}
+
+fn sf_for_ty(ir.ScalarTy ty) → signed {
+    return when ty ≡ ir.ScalarTy.I64 then 1 else 0
+}
+
+fn mask_narrow(mut CodeBuf cb, ir.ScalarTy ty, signed rd) → void {
+    match ty {
+        case ir.ScalarTy.I8 then cb.uxtb(rd, rd)
+        case ir.ScalarTy.I16 then cb.uxth(rd, rd)
+        case _ {}
+    }
+}
+
+fn zero_ext_narrow(mut CodeBuf cb, ir.ScalarTy ty, signed rd) → void {
+    match ty {
+        case ir.ScalarTy.I8 then cb.uxtb(rd, rd)
+        case ir.ScalarTy.I16 then cb.uxth(rd, rd)
+        case _ {}
+    }
+}
+
+fn sign_ext_narrow(mut CodeBuf cb, ir.ScalarTy ty, signed rd) → void {
+    match ty {
+        case ir.ScalarTy.I8 then cb.sxtb(rd, rd)
+        case ir.ScalarTy.I16 then cb.sxth(rd, rd)
+        case _ {}
+    }
+}
+
+fn min_signed_for_ty(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return -128
+        case ir.ScalarTy.I16 then return -32768
+        case ir.ScalarTy.I32 then return -2147483648
+        case ir.ScalarTy.I64 then return -9223372036854775807 - 1
+    }
+}
+
+fn cmp_cond_code(ir.CmpOp op) → signed {
+    match op {
+        case ir.CmpOp.Eq then return COND_EQ
+        case ir.CmpOp.Ne then return COND_NE
+        case ir.CmpOp.SLt then return COND_LT
+        case ir.CmpOp.SLe then return COND_LE
+        case ir.CmpOp.SGt then return COND_GT
+        case ir.CmpOp.SGe then return COND_GE
+        case ir.CmpOp.ULt then return COND_CC
+        case ir.CmpOp.ULe then return COND_LS
+        case ir.CmpOp.UGt then return COND_HI
+        case ir.CmpOp.UGe then return COND_CS
+    }
+}
+
+fn cmp_is_signed(ir.CmpOp op) → bool {
+    return op ∈ [ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe]
+}
+
+fn macho_sym(string name) → string {
+    if name.starts_with("_") then return name
+
+    return "_" + name
+}
+
+fn require_darwin_arm64_profile(profile.TargetProfile p) → void ⇥ string {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw "aarch64-isa-abi [invalid-profile]: " + profile.format_profile_error(perrs[0])
+    require profile.is_register(p) throw "aarch64-isa-abi [unsupported-profile]: expected register model, got " + profile.exec_model_name(p.exec_model)
+    require p.arch ≡ profile.Arch.AArch64 and p.abi ≡ profile.Abi.DarwinAapcs64 and p.container ≡ profile.Container.MachO and p.host_env ≡ profile.HostEnv.Darwin throw "aarch64-isa-abi [wrong-target]: expected aarch64-apple-darwin Mach-O profile, got " + p.id
+}
+
+fn build_assignment_map(reg_plan.RegPlan rp) → map<signed, reg_plan.RegAssignment> {
+    mut map<signed, reg_plan.RegAssignment> out ← empty
+
+    for from rp.assignments let a {
+        out[a.val] ← a
+    }
+
+    return out
+}
+
+fn build_inst_pos_map(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> out ← empty
+    mut signed pos ← 0
+
+    for from ir.rpo_block_ids(f) let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+        pos ↑
+
+        if b ⊭ none {
+            for from b.insts let inst {
+                out[inst.id] ← pos
+                pos ↑
+            }
+        }
+
+        pos ↑
+    }
+
+    return out
+}
+
+fn find_inst_in_func(ir.Func f, signed inst_id) → ir.Inst ∪ none {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            if inst.id ≡ inst_id then return inst
+        }
+    }
+
+    return null
+}
+
+fn find_frame_slot_by_kind(frame.FramePlan fp, frame.FrameSlotKind kind) → frame.FrameSlot ∪ none {
+    return fp.slots.find(fn (frame.FrameSlot s) capture ∴ s.kind ≡ kind)
+}
+
+fn value_location_to_copy_loc(reg_plan.ValueLocation loc, ir.ScalarTy ty) → copies.Location {
+    match loc {
+        case reg_plan.ValueLocation.Reg let reg then return copies.Location { kind ← copies.LocationKind.Register, index ← reg.id, ty ← ty }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? then return copies.Location { kind ← copies.LocationKind.StackSlot, index ← slot_index, ty ← ty }
+    }
+}
+
+fn expected_edge_transfers(ir.Func f, map<signed, reg_plan.RegAssignment> assigns, ir.Block src_blk, ir.Edge edge) → list<copies.ParallelCopy> ⇥ string {
+    let ir.Block ∪ none dst_blk ← ir.find_block(f, edge.target)
+    require dst_blk ⊭ none throw "aarch64-isa-abi [missing-target]: edge § targets missing block bb§"(edge.id, edge.target)
+    let list<signed> args ← edge.args
+    let list<ir.BlockParam> params ← dst_blk.params
+    require args.length() ≡ params.length() throw "aarch64-isa-abi [edge-arity]: edge § arity mismatch"(edge.id)
+    mut list<copies.ParallelCopy> out ← empty
+
+    for exclusive args.length() let i {
+        let reg_plan.RegAssignment ∪ none src_a ← assigns.get(args[i])
+        let reg_plan.RegAssignment ∪ none dst_a ← assigns.get(params[i].val)
+        require src_a ⊭ none and dst_a ⊭ none throw "aarch64-isa-abi [missing-assignment]: missing assignment on edge §"(edge.id)
+        let copies.Location src_loc ← value_location_to_copy_loc(src_a.location, src_a.ty)
+        let copies.Location dst_loc ← value_location_to_copy_loc(dst_a.location, dst_a.ty)
+        out.append(copies.ParallelCopy { src ← src_loc, dst ← dst_loc, origin ← src_blk.term_origin })
+    }
+
+    return out
+}
+
+fn pick_edge_scratch(list<copies.ParallelCopy> transfers) → copies.Location ∪ none {
+    mut list<copies.ParallelCopy> active ← empty
+
+    for from transfers let t {
+        if ¬ copies.loc_eq(t.src, t.dst) then active.append(t)
+    }
+
+    if active.length() ≺ 2 then return null
+
+    return copies.Location { kind ← copies.LocationKind.Register, index ← COPY_SCRATCH, ty ← active[0].src.ty }
+}
+
+@ public
+fn plan_edge_copies(ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p) → list<copies.EdgeCopyPlan> ⇥ string {
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(rp)
+    mut list<copies.EdgeCopyPlan> plans ← empty
+
+    for from f.blocks let blk {
+        for from ir.term_edges(blk.term) let edge {
+            if edge.args.is_empty() then continue
+
+            let list<copies.ParallelCopy> transfers ← expected_edge_transfers(f, assigns, blk, edge)
+            let copies.Location ∪ none scratch ← pick_edge_scratch(transfers)
+
+            do {
+                plans.append(copies.plan_edge_copies(edge.id, edge.target, transfers, scratch, p))
+            }
+            catch cerrs {
+                throw "aarch64-isa-abi [edge-copy-plan]: " + copies.format_copy_error(cerrs[0])
+            }
+        }
+    }
+
+    return plans
+}
+
+fn verify_one_edge_plan(ir.Func f, reg_plan.TargetRegBank bank, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, map<signed, copies.EdgeCopyPlan> by_edge, ir.Block blk, ir.Edge edge) → void ⇥ string {
+    let copies.EdgeCopyPlan ∪ none ep ← by_edge.get(edge.id)
+    require ep ⊭ none throw "aarch64-isa-abi [missing-edge-plan]: missing copy plan for edge §"(edge.id)
+    require ep.target_block ≡ edge.target throw "aarch64-isa-abi [stale-edge-plan]: edge § targets bb§, plan targets bb§"(edge.id, edge.target, ep.target_block)
+    let copies.Location ∪ none sc ← ep.scratch
+
+    if sc ⊭ none {
+        require sc.kind ≡ copies.LocationKind.Register and bank.scratch_regs.any(fn (reg_plan.PhysReg r) capture ∴ r.id ≡ sc.index) throw "aarch64-isa-abi [invalid-copy-scratch]: scratch register not in target scratch bank"
+    }
+
+    let list<copies.ParallelCopy> transfers ← expected_edge_transfers(f, assigns, blk, edge)
+    let list<copies.CopyError> cerrs ← copies.verify_edge_copy_plan(ep, edge.id, edge.target, transfers, p)
+    require cerrs.is_empty() throw "aarch64-isa-abi [invalid-edge-plan]: " + copies.format_copy_error(cerrs[0])
+}
+
+fn verify_edge_plans(ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p, list<copies.EdgeCopyPlan> edge_plans) → void ⇥ string {
+    let reg_plan.TargetRegBank bank ← reg_plan.reg_bank_for_profile(p) ⊥ reg_plan.TargetRegBank { target_id ← "", arch ← p.arch, abi ← p.abi, allocatable_gprs ← empty, reserved_regs ← empty, callee_saved_regs ← empty, scratch_regs ← empty }
+    require bank.target_id.length() ≻ 0 throw "aarch64-isa-abi [invalid-bank]: could not build register bank for " + p.id
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(rp)
+    mut map<signed, copies.EdgeCopyPlan> by_edge ← empty
+
+    for from edge_plans let ep {
+        reject by_edge.has(ep.edge_id) throw "aarch64-isa-abi [duplicate-edge-plan]: duplicate copy plan for edge §"(ep.edge_id)
+        by_edge[ep.edge_id] ← ep
+    }
+
+    mut signed matched ← 0
+
+    for from f.blocks let blk {
+        for from ir.term_edges(blk.term) let edge {
+            if edge.args.is_empty() then continue
+
+            verify_one_edge_plan(f, bank, p, assigns, by_edge, blk, edge)
+            matched ↑
+        }
+    }
+
+    require matched ≡ edge_plans.length() throw "aarch64-isa-abi [stale-edge-plan]: unexpected extra edge copy plan(s)"
+}
+
+fn verify_frame_ready(PreparedAArch64AbiFunc prep) → void ⇥ string {
+    let ir.Func f ← prep.verified_func.func
+    let reg_plan.RegPlan rp ← prep.verified_reg_plan.plan
+    let profile.TargetProfile p ← prep.target_profile
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    require frame.is_verified_frame_plan_current(prep.verified_frame_plan, f, p, prep.profile_revision) throw "aarch64-isa-abi [stale-frame-plan]: frame plan proof does not match live function or profile"
+    let list<frame.FrameError> ferrs ← frame.verify_frame_plan(fp, f, rp, prep.storage_plan, p, prep.profile_revision)
+    require ferrs.is_empty() throw "aarch64-isa-abi [invalid-frame-plan]: " + frame.format_frame_error(ferrs[0])
+    require fp.stack_align ≡ 16 and fp.total_frame_bytes % 16 ≡ 0 throw "aarch64-isa-abi [misaligned-frame]: frame size § is not 16-byte aligned"(fp.total_frame_bytes)
+    require find_frame_slot_by_kind(fp, frame.FrameSlotKind.FrameRecord) ⊭ none throw "aarch64-isa-abi [invalid-frame-plan]: missing FrameRecord slot"
+
+    for from rp.spill_requests let req {
+        let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, req.val)
+        require slot ⊭ none throw "aarch64-isa-abi [missing-spill-slot]: missing frame slot for spilled v§"(req.val)
+        let signed access_bytes ← ir.scalar_ty_bytes(req.ty)
+        require slot.size_bytes ≽ access_bytes throw "aarch64-isa-abi [spill-slot-too-small]: spill slot for v§ has § bytes, smaller than access width §"(req.val, slot.size_bytes, access_bytes)
+    }
+
+    for from prep.storage_plan.slots let slot {
+        require frame.slot_for_storage(fp, slot.id) ⊭ none throw "aarch64-isa-abi [missing-storage-slot]: missing frame slot for storage slot §"(slot.id)
+    }
+}
+
+fn verify_supported_abi_locs(signed site_id, list<call_abi.AbiLocation> locs, bool is_arg) → void ⇥ string {
+    let string label ← when is_arg then "arg" else "return"
+
+    for from locs let loc {
+        match loc {
+            case call_abi.AbiLocation.Gpr let ? {}
+            case call_abi.AbiLocation.Stack let ?, byte_size, ? {
+                require is_arg throw "aarch64-isa-abi [unsupported-abi]: stack return not supported for call site §"(site_id)
+                require byte_size ∈ [1, 2, 4, 8] throw "aarch64-isa-abi [unsupported-abi]: unsupported stack § width § for call site §"(label, byte_size, site_id)
+            }
+            case call_abi.AbiLocation.Fp let ?, ? then throw "aarch64-isa-abi [unsupported-abi]: FP/vector § not supported in GPR slice for call site §"(label, site_id)
+            case call_abi.AbiLocation.HiddenOutPtr let ? then throw "aarch64-isa-abi [unsupported-abi]: hidden out-pointer § not supported in GPR slice for call site §"(label, site_id)
+        }
+    }
+}
+
+fn verify_call_vals_live(calls.CallSite cs, signed call_pos, map<signed, reg_plan.RegAssignment> assigns) → void ⇥ string {
+    if cs.kind ≡ calls.CallKind.Indirect {
+        let reg_plan.RegAssignment ∪ none ca ← assigns.get(cs.callee_val)
+        require ca ⊭ none throw "aarch64-isa-abi [missing-assignment]: indirect call callee v§ unassigned"(cs.callee_val)
+        require ca.range.start_pos ≼ call_pos and ca.range.end_pos ≽ call_pos throw "aarch64-isa-abi [stale-liveness]: indirect call callee v§ is not live at call_pos §"(cs.callee_val, call_pos)
+    }
+
+    for from cs.arg_vals let av {
+        let reg_plan.RegAssignment ∪ none aa ← assigns.get(av)
+        require aa ⊭ none throw "aarch64-isa-abi [missing-assignment]: call arg v§ unassigned"(av)
+        require aa.range.start_pos ≼ call_pos and aa.range.end_pos ≽ call_pos throw "aarch64-isa-abi [stale-liveness]: call arg v§ is not live at call_pos §"(av, call_pos)
+    }
+
+    for from cs.result_vals let rv {
+        require assigns.has(rv) throw "aarch64-isa-abi [missing-assignment]: call result v§ unassigned"(rv)
+    }
+}
+
+fn verify_one_call_spec(CallLoweringSpec spec, map<signed, calls.CallSite> call_by_site, map<signed, call_abi.NativeCallSiteAbi> abi_by_site, map<signed, signed> inst_pos, map<signed, reg_plan.RegAssignment> assigns, mut set<signed> seen_sites, mut set<signed> used_inst_ids) → void ⇥ string {
+    reject seen_sites.has(spec.call_site_id) throw "aarch64-isa-abi [duplicate-call-spec]: duplicate call spec for site §"(spec.call_site_id)
+    seen_sites.add(spec.call_site_id)
+    reject used_inst_ids.has(spec.inst_id) throw "aarch64-isa-abi [duplicate-inst-spec]: inst § bound to multiple ABI specs"(spec.inst_id)
+    used_inst_ids.add(spec.inst_id)
+    let calls.CallSite ∪ none cs ← call_by_site.get(spec.call_site_id)
+    let call_abi.NativeCallSiteAbi ∪ none sabi ← abi_by_site.get(spec.call_site_id)
+    require cs ⊭ none and sabi ⊭ none throw "aarch64-isa-abi [unknown-call-site]: call spec references unknown site §"(spec.call_site_id)
+    let signed ∪ none pos ← inst_pos.get(spec.inst_id)
+    require pos ⊭ none throw "aarch64-isa-abi [unknown-inst]: call site § references unknown inst §"(spec.call_site_id, spec.inst_id)
+    require pos ≡ sabi.call_pos throw "aarch64-isa-abi [call-pos-mismatch]: call site § inst § is at pos §, expected call_pos §"(spec.call_site_id, spec.inst_id, pos, sabi.call_pos)
+    require cs.arg_vals.length() ≡ sabi.arg_locs.length() throw "aarch64-isa-abi [call-arity]: call site § arg count mismatch"(spec.call_site_id)
+    require cs.result_vals.length() ≡ sabi.ret_locs.length() throw "aarch64-isa-abi [call-arity]: call site § result count mismatch"(spec.call_site_id)
+    verify_supported_abi_locs(spec.call_site_id, sabi.arg_locs, true)
+    verify_supported_abi_locs(spec.call_site_id, sabi.ret_locs, false)
+    verify_call_vals_live(cs, pos, assigns)
+}
+
+fn verify_call_specs(PreparedAArch64AbiFunc prep, mut set<signed> used_inst_ids) → void ⇥ string {
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(prep.verified_reg_plan.plan)
+    let map<signed, signed> inst_pos ← build_inst_pos_map(prep.verified_func.func)
+    mut map<signed, call_abi.NativeCallSiteAbi> abi_by_site ← empty
+
+    for from prep.verified_call_abi_plan.plan.sites let s {
+        abi_by_site[s.call_site_id] ← s
+    }
+
+    mut map<signed, calls.CallSite> call_by_site ← empty
+
+    for from prep.verified_call_plan.plan.sites let cs {
+        call_by_site[cs.id] ← cs
+    }
+
+    mut set<signed> seen_sites ← empty
+
+    for from prep.call_specs let spec {
+        verify_one_call_spec(spec, call_by_site, abi_by_site, inst_pos, assigns, mut seen_sites, mut used_inst_ids)
+    }
+
+    require seen_sites.length() ≡ prep.verified_call_plan.plan.sites.length() throw "aarch64-isa-abi [missing-call-spec]: every verified call site must have a CallLoweringSpec"
+}
+
+fn verify_one_mem_spec(ir.Func f, MemLoweringSpec spec, map<signed, storage.MemAccess> acc_by_id, map<signed, reg_plan.RegAssignment> assigns, mut set<signed> seen_acc, mut set<signed> used_inst_ids) → void ⇥ string {
+    reject seen_acc.has(spec.access_id) throw "aarch64-isa-abi [duplicate-mem-spec]: duplicate mem spec for access §"(spec.access_id)
+    seen_acc.add(spec.access_id)
+    reject used_inst_ids.has(spec.inst_id) throw "aarch64-isa-abi [duplicate-inst-spec]: inst § bound to multiple ABI specs"(spec.inst_id)
+    used_inst_ids.add(spec.inst_id)
+    let storage.MemAccess ∪ none acc ← acc_by_id.get(spec.access_id)
+    require acc ⊭ none throw "aarch64-isa-abi [unknown-access]: mem spec references unknown access §"(spec.access_id)
+    let ir.Inst ∪ none inst ← find_inst_in_func(f, spec.inst_id)
+    require inst ⊭ none throw "aarch64-isa-abi [unknown-inst]: mem access § references unknown inst §"(spec.access_id, spec.inst_id)
+    require acc.width_bytes ∈ [1, 2, 4, 8] throw "aarch64-isa-abi [unsupported-width]: access § width § not supported"(acc.id, acc.width_bytes)
+    require assigns.has(spec.val_id) throw "aarch64-isa-abi [missing-assignment]: mem access value v§ unassigned"(spec.val_id)
+
+    if acc.kind ≡ storage.AccessKind.Load {
+        require spec.val_id ≡ inst.result throw "aarch64-isa-abi [mem-result-mismatch]: load access § must target inst § result v§"(acc.id, inst.id, inst.result)
+    }
+    else {
+        require spec.val_id ≢ inst.result throw "aarch64-isa-abi [mem-store-self]: store access § cannot store inst §'s own result v§"(acc.id, inst.id, inst.result)
+        require spec.val_id ∈ ir.inst_used_vals(inst) throw "aarch64-isa-abi [stale-liveness]: store access § placeholder inst § must reference v§ to keep it live"(acc.id, inst.id, spec.val_id)
+    }
+
+    if acc.space ≡ storage.AddressSpace.LinearMemory {
+        require assigns.has(acc.base_ref) throw "aarch64-isa-abi [missing-assignment]: linear-memory base v§ unassigned"(acc.base_ref)
+    }
+    elif acc.space ≡ storage.AddressSpace.OpaqueHandle {
+        throw "aarch64-isa-abi [opaque-handle]: opaque handle dereference forbidden for access §"(acc.id)
+    }
+}
+
+fn verify_mem_specs(PreparedAArch64AbiFunc prep, mut set<signed> used_inst_ids) → void ⇥ string {
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(prep.verified_reg_plan.plan)
+    mut map<signed, storage.MemAccess> acc_by_id ← empty
+
+    for from prep.storage_plan.accesses let a {
+        acc_by_id[a.id] ← a
+    }
+
+    mut set<signed> seen_acc ← empty
+
+    for from prep.mem_specs let spec {
+        verify_one_mem_spec(prep.verified_func.func, spec, acc_by_id, assigns, mut seen_acc, mut used_inst_ids)
+    }
+}
+
+fn verify_addr_ref(AddrLoweringSpec spec, map<signed, storage.StackSlotDecl> slot_by_id, map<signed, storage.DataSymbolDecl> sym_by_id) → void ⇥ string {
+    match spec.space {
+        case storage.AddressSpace.Stack {
+            let storage.StackSlotDecl ∪ none decl ← slot_by_id.get(spec.ref_id)
+            require decl ⊭ none throw "aarch64-isa-abi [unknown-slot]: addr spec references unknown stack slot §"(spec.ref_id)
+            require spec.offset_bytes ≼ decl.size_bytes throw "aarch64-isa-abi [range-overflow]: stack addr offset § exceeds slot size §"(spec.offset_bytes, decl.size_bytes)
+        }
+        case storage.AddressSpace.Data {
+            let storage.DataSymbolDecl ∪ none sym ← sym_by_id.get(spec.ref_id)
+            require sym ⊭ none throw "aarch64-isa-abi [unknown-symbol]: addr spec references unknown data symbol §"(spec.ref_id)
+            require spec.offset_bytes ≼ sym.size_bytes throw "aarch64-isa-abi [range-overflow]: data addr offset § exceeds symbol size §"(spec.offset_bytes, sym.size_bytes)
+        }
+        case _ then throw "aarch64-isa-abi [unsupported-space]: addr spec only supports Stack and Data spaces"
+    }
+}
+
+fn verify_addr_specs(PreparedAArch64AbiFunc prep, mut set<signed> used_inst_ids) → void ⇥ string {
+    let ir.Func f ← prep.verified_func.func
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(prep.verified_reg_plan.plan)
+    mut map<signed, storage.StackSlotDecl> slot_by_id ← empty
+
+    for from prep.storage_plan.slots let s {
+        slot_by_id[s.id] ← s
+    }
+
+    mut map<signed, storage.DataSymbolDecl> sym_by_id ← empty
+
+    for from prep.storage_plan.symbols let sym {
+        sym_by_id[sym.id] ← sym
+    }
+
+    for from prep.addr_specs let spec {
+        reject used_inst_ids.has(spec.inst_id) throw "aarch64-isa-abi [duplicate-inst-spec]: inst § bound to multiple ABI specs"(spec.inst_id)
+        used_inst_ids.add(spec.inst_id)
+        let ir.Inst ∪ none inst ← find_inst_in_func(f, spec.inst_id)
+        require inst ⊭ none throw "aarch64-isa-abi [unknown-inst]: addr spec references unknown inst §"(spec.inst_id)
+        require inst.ty ≡ ir.ScalarTy.I64 throw "aarch64-isa-abi [addr-width]: addr spec inst § must have i64 result type"(spec.inst_id)
+        require assigns.has(inst.result) throw "aarch64-isa-abi [missing-assignment]: addr spec result v§ unassigned"(inst.result)
+        require spec.offset_bytes ≽ 0 throw "aarch64-isa-abi [negative-offset]: addr spec offset cannot be negative"
+        verify_addr_ref(spec, slot_by_id, sym_by_id)
+    }
+}
+
+@ public
+fn verify_prepared_abi_func(PreparedAArch64AbiFunc prep) → void ⇥ string {
+    let ir.Func f ← prep.verified_func.func
+    let profile.TargetProfile p ← prep.target_profile
+    require_darwin_arm64_profile(p)
+    require validate.is_func_proof_current(prep.verified_func, f) throw "aarch64-isa-abi [stale-ir]: function proof revision does not match function"
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+    require verrs.is_empty() throw "aarch64-isa-abi [invalid-ir]: " + validate.format_error(verrs[0])
+    require reg_validate.is_verified_reg_plan_current(prep.verified_reg_plan, f, p, prep.profile_revision) throw "aarch64-isa-abi [stale-reg-plan]: register plan proof does not match live function or profile"
+    let list<reg_validate.RegVerifyError> rerrs ← reg_validate.verify_reg_plan(prep.verified_reg_plan.plan, f, p, prep.profile_revision)
+    require rerrs.is_empty() throw "aarch64-isa-abi [invalid-reg-plan]: " + reg_validate.format_error(rerrs[0])
+    let list<storage.StorageError> serrs ← storage.verify_storage_plan(prep.storage_plan, f, p)
+    require serrs.is_empty() throw "aarch64-isa-abi [invalid-storage-plan]: " + storage.format_storage_error(serrs[0])
+    verify_frame_ready(prep)
+    require calls.is_call_plan_proof_current(prep.verified_call_plan, f) throw "aarch64-isa-abi [stale-call-plan]: call plan proof does not match live function"
+    let list<calls.CallError> cerrs ← calls.verify_call_plan(prep.verified_call_plan.plan, prep.ir_module, f, p, prep.runtime_bindings)
+    require cerrs.is_empty() throw "aarch64-isa-abi [invalid-call-plan]: " + calls.format_call_error(cerrs[0])
+    require call_abi.is_verified_call_abi_proof_current(prep.verified_call_abi_plan, f, p, prep.profile_revision) throw "aarch64-isa-abi [stale-call-abi]: call ABI proof does not match live function or profile"
+    let list<call_abi.CallAbiError> aerrs ← call_abi.verify_native_call_abi_plan(prep.verified_call_abi_plan.plan, prep.verified_call_plan, prep.verified_reg_plan, prep.verified_frame_plan, f, p, prep.profile_revision)
+    require aerrs.is_empty() throw "aarch64-isa-abi [invalid-call-abi]: " + call_abi.format_call_abi_error(aerrs[0])
+    mut set<signed> used_inst_ids ← empty
+    verify_call_specs(prep, mut used_inst_ids)
+    verify_mem_specs(prep, mut used_inst_ids)
+    verify_addr_specs(prep, mut used_inst_ids)
+    verify_edge_plans(f, prep.verified_reg_plan.plan, p, prep.edge_copy_plans)
+}
+
+class DataBuildBuf {
+    mut list<signed> const_data
+    mut signed const_align
+    mut list<signed> rw_data
+    mut signed rw_data_align
+    mut signed bss_size
+    mut signed bss_align
+    mut map<signed, string> sym_name_by_id
+    mut map<string, signed> rw_offset_by_sym_id
+    mut set<string> all_data_syms
+    mut list<macho.DefinedSym> defined
+    mut map<signed, DataSectionObject> obj_by_id
+}
+
+fn check_data_obj_against_decl(DataSectionObject obj, storage.DataSymbolDecl ∪ none decl) → void ⇥ string {
+    if decl ⊨ none then return
+
+    require obj.readonly ≡ decl.readonly throw "aarch64-isa-abi [data-mismatch]: readonly mismatch for data symbol §"(obj.macho_name)
+    require obj.align_bytes ≽ decl.align_bytes throw "aarch64-isa-abi [data-mismatch]: alignment too small for data symbol §"(obj.macho_name)
+
+    if obj.zerofill {
+        require ¬ obj.readonly throw "aarch64-isa-abi [invalid-data]: readonly symbol § cannot be zerofill"(obj.macho_name)
+        require obj.bytes.is_empty() throw "aarch64-isa-abi [invalid-data]: zerofill symbol § must have empty bytes"(obj.macho_name)
+        return
+    }
+
+    require obj.bytes.length() ≡ decl.size_bytes throw "aarch64-isa-abi [data-mismatch]: byte length § != declared size § for §"(obj.bytes.length(), decl.size_bytes, obj.macho_name)
+}
+
+fn place_data_object(mut DataBuildBuf buf, DataSectionObject obj, storage.DataSymbolDecl ∪ none decl) → void ⇥ string {
+    if obj.readonly {
+        buf.const_align ← buf.const_align ⊔ obj.align_bytes
+        let signed off ← append_padded_bytes(mut buf.const_data, obj.bytes, obj.align_bytes)
+        buf.defined.append(macho.DefinedSym { name ← obj.macho_name, section ← macho.SectionKind.Const, offset ← off, global ← obj.global })
+        return
+    }
+
+    if obj.zerofill {
+        buf.bss_align ← buf.bss_align ⊔ obj.align_bytes
+        let signed sz ← when decl ⊭ none then decl.size_bytes else 0
+        require sz ≻ 0 throw "aarch64-isa-abi [invalid-data]: zerofill symbol § requires declared positive size"(obj.macho_name)
+        let signed off ← align_up(buf.bss_size, obj.align_bytes)
+        buf.bss_size ← off + sz
+        buf.defined.append(macho.DefinedSym { name ← obj.macho_name, section ← macho.SectionKind.Bss, offset ← off, global ← obj.global })
+        return
+    }
+
+    buf.rw_data_align ← buf.rw_data_align ⊔ obj.align_bytes
+    let signed off ← append_padded_bytes(mut buf.rw_data, obj.bytes, obj.align_bytes)
+    buf.rw_offset_by_sym_id["§"(obj.symbol_id)] ← off
+    buf.defined.append(macho.DefinedSym { name ← obj.macho_name, section ← macho.SectionKind.Data, offset ← off, global ← obj.global })
+}
+
+fn build_data_relocs(list<DataPtrReloc> relocs, DataBuildBuf buf, set<string> used_syms) → list<macho.DataReloc> ⇥ string {
+    mut list<macho.DataReloc> out ← empty
+
+    for from relocs let dr {
+        let DataSectionObject ∪ none src ← buf.obj_by_id.get(dr.data_symbol_id)
+        require src ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: DataPtrReloc references unknown data symbol id §"(dr.data_symbol_id)
+        require ¬ src.readonly and ¬ src.zerofill throw "aarch64-isa-abi [invalid-data-reloc]: DataPtrReloc source § must be writable non-BSS __data"(src.macho_name)
+        require dr.offset_bytes ≽ 0 and dr.offset_bytes % 8 ≡ 0 and dr.offset_bytes + 8 ≼ src.bytes.length() throw "aarch64-isa-abi [invalid-data-reloc]: DataPtrReloc offset § out of bounds or unaligned for §"(dr.offset_bytes, src.macho_name)
+        require used_syms.has(dr.target_symbol) or buf.all_data_syms.has(dr.target_symbol) throw "aarch64-isa-abi [unresolved-symbol]: DataPtrReloc target symbol § is unresolved"(dr.target_symbol)
+        let signed base_off ← buf.rw_offset_by_sym_id.get("§"(dr.data_symbol_id)) ⁇ 0
+        out.append(macho.DataReloc { offset ← base_off + dr.offset_bytes, symbol ← dr.target_symbol })
+    }
+
+    return out
+}
+
+fn validate_data_objects(AbiModuleInput mod_in, map<signed, storage.DataSymbolDecl> decl_by_id, mut set<string> used_syms) → ResolvedDataLayout ⇥ string {
+    mut DataBuildBuf buf ← DataBuildBuf { const_data ← empty, const_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, sym_name_by_id ← empty, rw_offset_by_sym_id ← empty, all_data_syms ← empty, defined ← empty, obj_by_id ← empty }
+
+    for from mod_in.data_objects let obj {
+        reject obj.macho_name.is_empty() throw "aarch64-isa-abi [invalid-data]: empty data object symbol name"
+        reject used_syms.has(obj.macho_name) throw "aarch64-isa-abi [duplicate-symbol]: duplicate symbol " + obj.macho_name
+        reject buf.obj_by_id.has(obj.symbol_id) throw "aarch64-isa-abi [duplicate-data]: duplicate data object for symbol id §"(obj.symbol_id)
+        require profile.is_power_of_two(obj.align_bytes) throw "aarch64-isa-abi [invalid-data]: data object § alignment must be power of two"(obj.macho_name)
+        let storage.DataSymbolDecl ∪ none decl ← decl_by_id.get(obj.symbol_id)
+        check_data_obj_against_decl(obj, decl)
+        used_syms.add(obj.macho_name)
+        buf.all_data_syms.add(obj.macho_name)
+        buf.sym_name_by_id[obj.symbol_id] ← obj.macho_name
+        buf.obj_by_id[obj.symbol_id] ← obj
+        place_data_object(mut buf, obj, decl)
+    }
+
+    for from mod_in.extern_data let ext {
+        reject ext.macho_name.is_empty() throw "aarch64-isa-abi [invalid-data]: empty extern data symbol name"
+        reject buf.sym_name_by_id.has(ext.symbol_id) throw "aarch64-isa-abi [duplicate-data]: symbol id § both defined and extern"(ext.symbol_id)
+        buf.sym_name_by_id[ext.symbol_id] ← ext.macho_name
+        buf.all_data_syms.add(ext.macho_name)
+    }
+
+    for from decl_by_id.keys() let sym_id {
+        require buf.sym_name_by_id.has(sym_id) throw "aarch64-isa-abi [unresolved-symbol]: data symbol id § has no backing DataSectionObject or ExternDataSymbol"(sym_id)
+    }
+
+    let list<macho.DataReloc> data_relocs ← build_data_relocs(mod_in.data_relocs, buf, used_syms)
+    return ResolvedDataLayout { const_data ← buf.const_data, const_align ← buf.const_align, rw_data ← buf.rw_data, rw_data_align ← buf.rw_data_align, bss_size ← buf.bss_size, bss_align ← buf.bss_align, sym_name_by_id ← buf.sym_name_by_id, rw_offset_by_sym_id ← buf.rw_offset_by_sym_id, all_data_syms ← buf.all_data_syms, defined ← buf.defined, data_relocs ← data_relocs }
+}
+
+fn collect_func_data_decls(list<storage.DataSymbolDecl> syms, mut map<signed, storage.DataSymbolDecl> decl_by_id) → void ⇥ string {
+    for from syms let d {
+        let storage.DataSymbolDecl ∪ none prev ← decl_by_id.get(d.id)
+
+        if prev ⊭ none {
+            require prev.name ≡ d.name and prev.size_bytes ≡ d.size_bytes and prev.align_bytes ≡ d.align_bytes and prev.readonly ≡ d.readonly throw "aarch64-isa-abi [data-mismatch]: conflicting declarations for data symbol id §"(d.id)
+        }
+        else {
+            decl_by_id[d.id] ← d
+        }
+    }
+}
+
+fn verify_direct_call_targets(PreparedAArch64AbiFunc prep, set<string> text_syms) → void ⇥ string {
+    for from prep.verified_call_plan.plan.sites let cs {
+        if cs.kind ≢ calls.CallKind.Direct then continue
+
+        let ir.Func ∪ none target ← ir.find_func(prep.ir_module, cs.target_id)
+        require target ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: direct call target fn§ not in ir_module"(cs.target_id)
+        let string tsym ← macho_sym(target.name)
+        require text_syms.has(tsym) throw "aarch64-isa-abi [unresolved-symbol]: direct call target symbol § is not defined in module"(tsym)
+    }
+}
+
+fn validate_module_symbols(AbiModuleInput mod_in) → ResolvedDataLayout ⇥ string {
+    mut set<string> text_syms ← empty
+    mut set<string> used_syms ← empty
+    mut map<signed, storage.DataSymbolDecl> decl_by_id ← empty
+
+    for from mod_in.funcs let prep {
+        verify_prepared_abi_func(prep)
+        let string sym ← macho_sym(prep.verified_func.func.name)
+        reject text_syms.has(sym) throw "aarch64-isa-abi [duplicate-symbol]: duplicate function symbol " + sym
+        text_syms.add(sym)
+        used_syms.add(sym)
+        collect_func_data_decls(prep.storage_plan.symbols, mut decl_by_id)
+    }
+
+    for from mod_in.funcs let prep {
+        verify_direct_call_targets(prep, text_syms)
+    }
+
+    return validate_data_objects(mod_in, decl_by_id, mut used_syms)
+}
+
+fn spill_offset_for(frame.FramePlan fp, signed val, signed access_bytes) → signed ⇥ string {
+    require access_bytes ∈ [1, 2, 4, 8] throw "aarch64-isa-abi [invalid-spill-width]: unsupported spill access width § for v§"(access_bytes, val)
+    let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, val)
+    require slot ⊭ none throw "aarch64-isa-abi [missing-spill-slot]: missing verified frame spill slot for v§"(val)
+    require slot.size_bytes ≽ access_bytes throw "aarch64-isa-abi [spill-slot-too-small]: spill slot for v§ has § bytes, smaller than access width §"(val, slot.size_bytes, access_bytes)
+    return slot.offset_bytes
+}
+
+fn storage_offset_for(frame.FramePlan fp, signed slot_id) → signed ⇥ string {
+    let frame.FrameSlot ∪ none slot ← frame.slot_for_storage(fp, slot_id)
+    require slot ⊭ none throw "aarch64-isa-abi [missing-storage-slot]: missing verified frame storage slot §"(slot_id)
+    return slot.offset_bytes
+}
+
+fn load_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, signed val, signed dst) → void ⇥ string {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+    require a ⊭ none throw "aarch64-isa-abi [internal]: missing assignment for v§"(val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ dst then cb.mov_x64(dst, reg.id)
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.load_sized(width, dst, SP, off)
+        }
+    }
+}
+
+fn val_in_reg(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, signed val, signed scratch) → signed ⇥ string {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+    require a ⊭ none throw "aarch64-isa-abi [internal]: missing assignment for v§"(val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.load_sized(width, scratch, SP, off)
+            return scratch
+        }
+    }
+}
+
+fn dest_reg_or(map<signed, reg_plan.RegAssignment> assigns, signed val, signed scratch) → signed {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+
+    if a ⊨ none then return scratch
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return scratch
+    }
+}
+
+fn store_if_spilled(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, signed val, signed src) → void ⇥ string {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+
+    if a ⊨ none then return
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let ? {}
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.store_sized(width, src, SP, off)
+        }
+    }
+}
+
+fn store_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, signed val, signed src) → void ⇥ string {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+    require a ⊭ none throw "aarch64-isa-abi [internal]: missing assignment for v§"(val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ src then cb.mov_x64(reg.id, src)
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.store_sized(width, src, SP, off)
+        }
+    }
+}
+
+fn copy_loc_frame_off(frame.FramePlan fp, reg_plan.RegPlan rp, signed slot_index, signed access_bytes) → signed ⇥ string {
+    for from rp.spill_requests let req {
+        if req.slot_index ≡ slot_index then return spill_offset_for(fp, req.val, access_bytes)
+    }
+
+    throw "aarch64-isa-abi [missing-spill-slot]: no spill request for slot_index §"(slot_index)
+}
+
+fn emit_copy_step(mut CodeBuf cb, frame.FramePlan fp, reg_plan.RegPlan rp, copies.CopyStep step) → void ⇥ string {
+    if copies.loc_slot_eq(step.src, step.dst) then return
+
+    match step.src.kind {
+        case copies.LocationKind.Register {
+            match step.dst.kind {
+                case copies.LocationKind.Register then cb.mov_x64(step.dst.index, step.src.index)
+                case copies.LocationKind.StackSlot {
+                    let signed dst_bytes ← ir.scalar_ty_bytes(step.dst.ty)
+                    let signed off ← copy_loc_frame_off(fp, rp, step.dst.index, dst_bytes)
+                    cb.store_sized(dst_bytes, step.src.index, SP, off)
+                }
+                case copies.LocationKind.WasmLocal then throw "aarch64-isa-abi [internal]: unexpected WasmLocal destination"
+            }
+        }
+        case copies.LocationKind.StackSlot {
+            let signed src_bytes ← ir.scalar_ty_bytes(step.src.ty)
+            let signed src_off ← copy_loc_frame_off(fp, rp, step.src.index, src_bytes)
+
+            match step.dst.kind {
+                case copies.LocationKind.Register then cb.load_sized(src_bytes, step.dst.index, SP, src_off)
+                case copies.LocationKind.StackSlot {
+                    let signed dst_bytes ← ir.scalar_ty_bytes(step.dst.ty)
+                    let signed dst_off ← copy_loc_frame_off(fp, rp, step.dst.index, dst_bytes)
+                    cb.load_sized(src_bytes, SCRATCH0, SP, src_off)
+                    cb.store_sized(dst_bytes, SCRATCH0, SP, dst_off)
+                }
+                case copies.LocationKind.WasmLocal then throw "aarch64-isa-abi [internal]: unexpected WasmLocal destination"
+            }
+        }
+        case copies.LocationKind.WasmLocal then throw "aarch64-isa-abi [internal]: unexpected WasmLocal source"
+    }
+}
+
+fn emit_edge_copies(mut CodeBuf cb, frame.FramePlan fp, reg_plan.RegPlan rp, map<signed, copies.EdgeCopyPlan> edge_map, ir.Edge edge) → void ⇥ string {
+    if edge.args.is_empty() then return
+
+    let copies.EdgeCopyPlan ∪ none ep ← edge_map.get(edge.id)
+    require ep ⊭ none throw "aarch64-isa-abi [internal]: missing edge copy plan for edge §"(edge.id)
+
+    for from ep.steps let step {
+        emit_copy_step(mut cb, fp, rp, step)
+    }
+}
+
+fn emit_prologue(mut CodeBuf cb, PreparedAArch64AbiFunc prep, map<signed, reg_plan.RegAssignment> assigns) → void ⇥ string {
+    let ir.Func f ← prep.verified_func.func
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    let list<reg_plan.PhysReg> saved ← prep.verified_call_abi_plan.plan.saved_regs
+    let frame.FrameSlot ∪ none fr_slot ← find_frame_slot_by_kind(fp, frame.FrameSlotKind.FrameRecord)
+    require fr_slot ⊭ none throw "aarch64-isa-abi [internal]: missing FrameRecord slot"
+    cb.sub_sp(fp.total_frame_bytes)
+    cb.stp_pair_off(FP, LR, fr_slot.offset_bytes)
+    cb.add_offset(FP, SP, fr_slot.offset_bytes, ADDR_SCRATCH0)
+
+    if ¬ saved.is_empty() {
+        let frame.FrameSlot ∪ none cs_slot ← find_frame_slot_by_kind(fp, frame.FrameSlotKind.CalleeSaved)
+        require cs_slot ⊭ none throw "aarch64-isa-abi [internal]: missing CalleeSaved slot"
+        mut signed ci ← 0
+
+        for ∞ while ci ≺ saved.length() {
+            let signed r1 ← saved[ci].id
+            let signed r2 ← when ci + 1 ≺ saved.length() then saved[ci + 1].id else XZR
+            cb.stp_pair_off(r1, r2, cs_slot.offset_bytes + ci * 8)
+            ci ← ci + 2
+        }
+    }
+
+    for from f.params at [i] let param {
+        if i ≺ 8 {
+            store_val(mut cb, assigns, fp, param.val, i)
+        }
+        else {
+            let signed caller_off ← fp.total_frame_bytes + (i - 8) * 8
+            cb.load_sized(8, SCRATCH0, SP, caller_off)
+            store_val(mut cb, assigns, fp, param.val, SCRATCH0)
+        }
+    }
+}
+
+fn emit_epilogue(mut CodeBuf cb, PreparedAArch64AbiFunc prep) → void ⇥ string {
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    let list<reg_plan.PhysReg> saved ← prep.verified_call_abi_plan.plan.saved_regs
+    let frame.FrameSlot ∪ none fr_slot ← find_frame_slot_by_kind(fp, frame.FrameSlotKind.FrameRecord)
+    require fr_slot ⊭ none throw "aarch64-isa-abi [internal]: missing FrameRecord slot"
+
+    if ¬ saved.is_empty() {
+        let frame.FrameSlot ∪ none cs_slot ← find_frame_slot_by_kind(fp, frame.FrameSlotKind.CalleeSaved)
+        require cs_slot ⊭ none throw "aarch64-isa-abi [internal]: missing CalleeSaved slot"
+        let signed pairs ← (saved.length() + 1) / 2
+
+        for reverse 0 ‥ pairs let pi {
+            let signed r1 ← saved[pi * 2].id
+            let signed r2 ← when pi * 2 + 1 ≺ saved.length() then saved[pi * 2 + 1].id else XZR
+            cb.ldp_pair_off(r1, r2, cs_slot.offset_bytes + pi * 16)
+        }
+    }
+
+    cb.ldp_pair_off(FP, LR, fr_slot.offset_bytes)
+    cb.add_sp(fp.total_frame_bytes)
+    cb.ret()
+}
+
+fn emit_call_arg_setup(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, calls.CallSite cs, call_abi.NativeCallSiteAbi sabi) → void ⇥ string {
+    let frame.FrameSlot ∪ none out_slot ← find_frame_slot_by_kind(fp, frame.FrameSlotKind.OutgoingArgs)
+    let signed out_base ← when out_slot ⊭ none then out_slot.offset_bytes else 0
+
+    for range 0 ‥ cs.arg_vals.length() let i {
+        let signed arg_val ← cs.arg_vals[i]
+        let call_abi.AbiLocation loc ← sabi.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Stack let offset_bytes, byte_size, ? {
+                load_val(mut cb, assigns, fp, arg_val, SCRATCH0)
+                cb.store_sized(byte_size, SCRATCH0, SP, out_base + offset_bytes)
+            }
+            case _ {}
+        }
+    }
+
+    for range 0 ‥ cs.arg_vals.length() let i {
+        let signed arg_val ← cs.arg_vals[i]
+        let call_abi.AbiLocation loc ← sabi.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let reg then load_val(mut cb, assigns, fp, arg_val, reg.id)
+            case _ {}
+        }
+    }
+}
+
+fn emit_call_site(mut CodeBuf cb, PreparedAArch64AbiFunc prep, map<signed, reg_plan.RegAssignment> assigns, signed base_byte_off, calls.CallSite cs, call_abi.NativeCallSiteAbi sabi) → void ⇥ string {
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    emit_call_arg_setup(mut cb, assigns, fp, cs, sabi)
+
+    match cs.kind {
+        case calls.CallKind.Direct {
+            let ir.Func ∪ none target ← ir.find_func(prep.ir_module, cs.target_id)
+            require target ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: missing direct target fn§"(cs.target_id)
+            cb.bl_symbol(base_byte_off, macho_sym(target.name))
+        }
+        case calls.CallKind.RuntimeImport {
+            let calls.RuntimeImportDecl ∪ none decl ← prep.verified_call_plan.plan.imports.find(fn (calls.RuntimeImportDecl d) capture ∴ d.symbol.id ≡ cs.target_id)
+            require decl ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: missing runtime import §"(cs.target_id)
+            cb.bl_symbol(base_byte_off, macho_sym(decl.symbol.canonical_symbol))
+        }
+        case calls.CallKind.Indirect {
+            let signed callee_reg ← val_in_reg(mut cb, assigns, fp, cs.callee_val, COPY_SCRATCH)
+            cb.blr(callee_reg)
+        }
+    }
+
+    for range 0 ‥ cs.result_vals.length() let i {
+        let signed rv ← cs.result_vals[i]
+        let call_abi.AbiLocation loc ← sabi.ret_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let reg then store_val(mut cb, assigns, fp, rv, reg.id)
+            case _ then throw "aarch64-isa-abi [unsupported-abi]: non-GPR return location"
+        }
+    }
+}
+
+fn emit_mem_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, map<signed, string> sym_names, signed base_byte_off, storage.MemAccess acc, signed val_id) → void ⇥ string {
+    mut signed base_reg ← ADDR_SCRATCH0
+    mut signed eff_off ← acc.offset_bytes
+
+    match acc.space {
+        case storage.AddressSpace.Stack {
+            let signed slot_off ← storage_offset_for(fp, acc.base_ref)
+            base_reg ← SP
+            eff_off ← slot_off + acc.offset_bytes
+        }
+        case storage.AddressSpace.Data {
+            let string ∪ none sym ← sym_names.get(acc.base_ref)
+            require sym ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: data symbol id § missing"(acc.base_ref)
+            cb.adrp_add_symbol(base_byte_off, ADDR_SCRATCH0, sym)
+            base_reg ← ADDR_SCRATCH0
+        }
+        case storage.AddressSpace.LinearMemory {
+            base_reg ← val_in_reg(mut cb, assigns, fp, acc.base_ref, ADDR_SCRATCH0)
+        }
+        case storage.AddressSpace.OpaqueHandle then throw "aarch64-isa-abi [opaque-handle]: cannot dereference opaque handle"
+    }
+
+    if acc.kind ≡ storage.AccessKind.Load {
+        let signed dst ← dest_reg_or(assigns, val_id, SCRATCH0)
+        cb.load_sized(acc.width_bytes, dst, base_reg, eff_off)
+        store_if_spilled(mut cb, assigns, fp, val_id, dst)
+        return
+    }
+
+    let signed src ← val_in_reg(mut cb, assigns, fp, val_id, SCRATCH0)
+    cb.store_sized(acc.width_bytes, src, base_reg, eff_off)
+}
+
+fn emit_addr_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, map<signed, string> sym_names, signed base_byte_off, AddrLoweringSpec spec, signed dst_val) → void ⇥ string {
+    let signed dst ← dest_reg_or(assigns, dst_val, SCRATCH0)
+
+    match spec.space {
+        case storage.AddressSpace.Stack {
+            let signed slot_off ← storage_offset_for(fp, spec.ref_id)
+            cb.add_offset(dst, SP, slot_off + spec.offset_bytes, ADDR_SCRATCH0)
+        }
+        case storage.AddressSpace.Data {
+            let string ∪ none sym ← sym_names.get(spec.ref_id)
+            require sym ⊭ none throw "aarch64-isa-abi [unresolved-symbol]: data symbol id § missing"(spec.ref_id)
+            cb.adrp_add_symbol(base_byte_off, dst, sym)
+
+            if spec.offset_bytes ≻ 0 {
+                cb.add_offset(dst, dst, spec.offset_bytes, ADDR_SCRATCH0)
+            }
+        }
+        case _ then throw "aarch64-isa-abi [unsupported-space]: unsupported addr space"
+    }
+
+    store_if_spilled(mut cb, assigns, fp, dst_val, dst)
+}
+
+fn emit_int_cmp(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.CmpOp op, signed lhs, signed rhs) → signed ⇥ string {
+    let reg_plan.RegAssignment ∪ none la ← assigns.get(lhs)
+    require la ⊭ none throw "aarch64-isa-abi [internal]: missing assignment for cmp lhs v§"(lhs)
+    let ir.ScalarTy ty ← la.ty
+    let signed sf ← sf_for_ty(ty)
+
+    if ty ∈ [ir.ScalarTy.I8, ir.ScalarTy.I16] {
+        load_val(mut cb, assigns, fp, lhs, SCRATCH0)
+        load_val(mut cb, assigns, fp, rhs, SCRATCH1)
+
+        if cmp_is_signed(op) {
+            sign_ext_narrow(mut cb, ty, SCRATCH0)
+            sign_ext_narrow(mut cb, ty, SCRATCH1)
+        }
+        else {
+            zero_ext_narrow(mut cb, ty, SCRATCH0)
+            zero_ext_narrow(mut cb, ty, SCRATCH1)
+        }
+
+        cb.cmp_reg(sf, SCRATCH0, SCRATCH1)
+    }
+    else {
+        let signed r_lhs ← val_in_reg(mut cb, assigns, fp, lhs, SCRATCH0)
+        let signed r_rhs ← val_in_reg(mut cb, assigns, fp, rhs, SCRATCH1)
+        cb.cmp_reg(sf, r_lhs, r_rhs)
+    }
+
+    return cmp_cond_code(op)
+}
+
+fn emit_div_mod(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let ir.ScalarTy ty ← inst.ty
+    let signed sf ← sf_for_ty(ty)
+    let bool is_unsigned ← op ∈ [ir.IntBinOp.UDiv, ir.IntBinOp.URem]
+    load_val(mut cb, assigns, fp, lhs, SCRATCH0)
+    load_val(mut cb, assigns, fp, rhs, SCRATCH1)
+
+    if is_unsigned {
+        zero_ext_narrow(mut cb, ty, SCRATCH0)
+        zero_ext_narrow(mut cb, ty, SCRATCH1)
+    }
+    else {
+        sign_ext_narrow(mut cb, ty, SCRATCH0)
+        sign_ext_narrow(mut cb, ty, SCRATCH1)
+    }
+
+    let string l_nz ← "Ldiv_nz_§"(cb.words.length())
+    cb.cbnz(sf, SCRATCH1, l_nz)
+    cb.brk(TRAP_DIV_ZERO)
+    cb.bind(l_nz)
+
+    if is_unsigned {
+        let signed dst ← dest_reg_or(assigns, inst.result, COPY_SCRATCH)
+
+        if op ≡ ir.IntBinOp.UDiv {
+            cb.udiv(sf, dst, SCRATCH0, SCRATCH1)
+        }
+        else {
+            cb.udiv(sf, SCRATCH3, SCRATCH0, SCRATCH1)
+            cb.msub(sf, dst, SCRATCH3, SCRATCH1, SCRATCH0)
+        }
+
+        mask_narrow(mut cb, ty, dst)
+        store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+        return
+    }
+
+    if op ≡ ir.IntBinOp.SDivFloor {
+        let string l_norm ← "Lsdiv_norm_§"(cb.words.length())
+        cb.mov_imm64(SCRATCH3, -1)
+        cb.cmp_reg(sf, SCRATCH1, SCRATCH3)
+        cb.b_cond_label(COND_NE, l_norm)
+        cb.mov_imm64(SCRATCH3, min_signed_for_ty(ty))
+        cb.cmp_reg(sf, SCRATCH0, SCRATCH3)
+        cb.b_cond_label(COND_NE, l_norm)
+        cb.brk(TRAP_OVERFLOW)
+        cb.bind(l_norm)
+    }
+
+    cb.sdiv(sf, COPY_SCRATCH, SCRATCH0, SCRATCH1)
+    cb.msub(sf, SCRATCH3, COPY_SCRATCH, SCRATCH1, SCRATCH0)
+    cb.eor_reg(sf, SCRATCH4, SCRATCH0, SCRATCH1)
+    cb.cmp_reg(sf, SCRATCH4, XZR)
+    cb.cset(SCRATCH4, COND_LT)
+    cb.cmp_reg(sf, SCRATCH3, XZR)
+    cb.cset(ADDR_SCRATCH0, COND_NE)
+    cb.and_reg(0, SCRATCH4, SCRATCH4, ADDR_SCRATCH0)
+    cb.cmp_reg(0, SCRATCH4, XZR)
+
+    if op ≡ ir.IntBinOp.SDivFloor {
+        cb.sub_imm_w(sf, ADDR_SCRATCH1, COPY_SCRATCH, 1)
+        cb.csel(sf, COPY_SCRATCH, ADDR_SCRATCH1, COPY_SCRATCH, COND_NE)
+    }
+    else {
+        cb.add_reg(sf, ADDR_SCRATCH1, SCRATCH3, SCRATCH1)
+        cb.csel(sf, COPY_SCRATCH, ADDR_SCRATCH1, SCRATCH3, COND_NE)
+    }
+
+    mask_narrow(mut cb, ty, COPY_SCRATCH)
+    store_val(mut cb, assigns, fp, inst.result, COPY_SCRATCH)
+}
+
+fn emit_int_bin(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    if ir.int_bin_is_div(op) {
+        emit_div_mod(mut cb, assigns, fp, inst, op, lhs, rhs)
+        return
+    }
+
+    let signed sf ← sf_for_ty(inst.ty)
+    let signed r_lhs ← val_in_reg(mut cb, assigns, fp, lhs, SCRATCH0)
+    let signed r_rhs ← val_in_reg(mut cb, assigns, fp, rhs, SCRATCH1)
+    let signed dst ← dest_reg_or(assigns, inst.result, COPY_SCRATCH)
+
+    match op {
+        case ir.IntBinOp.Add then cb.add_reg(sf, dst, r_lhs, r_rhs)
+        case ir.IntBinOp.Sub then cb.sub_reg(sf, dst, r_lhs, r_rhs)
+        case ir.IntBinOp.Mul then cb.mul_reg(sf, dst, r_lhs, r_rhs)
+        case _ then throw "aarch64-isa-abi [internal]: unexpected int bin op"
+    }
+
+    mask_narrow(mut cb, inst.ty, dst)
+    store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+}
+
+fn emit_bit_bin(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.Inst inst, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(inst.ty)
+    let signed r_lhs ← val_in_reg(mut cb, assigns, fp, lhs, SCRATCH0)
+    let signed r_rhs ← val_in_reg(mut cb, assigns, fp, rhs, SCRATCH1)
+    let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH0)
+
+    match op {
+        case ir.BitOp.And then cb.and_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Or then cb.orr_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Xor then cb.eor_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Shl then cb.lslv(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.LShr then cb.lsrv(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.AShr then cb.asrv(sf, dst, r_lhs, r_rhs)
+    }
+
+    mask_narrow(mut cb, inst.ty, dst)
+    store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+}
+
+fn emit_convert_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+    let reg_plan.RegAssignment ∪ none sa ← assigns.get(src)
+    require sa ⊭ none throw "aarch64-isa-abi [internal]: missing convert src v§"(src)
+    let signed r_src ← val_in_reg(mut cb, assigns, fp, src, SCRATCH0)
+    let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH0)
+
+    match op {
+        case ir.ConvertOp.SExt {
+            match sa.ty {
+                case ir.ScalarTy.I8 then cb.sxtb(dst, r_src)
+                case ir.ScalarTy.I16 then cb.sxth(dst, r_src)
+                case ir.ScalarTy.I32 then cb.sxtw(dst, r_src)
+                case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+            }
+
+            mask_narrow(mut cb, dst_ty, dst)
+
+            if dst_ty ≡ ir.ScalarTy.I32 then cb.mov_w32(dst, dst)
+        }
+        case ir.ConvertOp.ZExt {
+            match sa.ty {
+                case ir.ScalarTy.I8 then cb.uxtb(dst, r_src)
+                case ir.ScalarTy.I16 then cb.uxth(dst, r_src)
+                case ir.ScalarTy.I32 then cb.mov_w32(dst, r_src)
+                case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+            }
+        }
+        case ir.ConvertOp.Trunc {
+            match dst_ty {
+                case ir.ScalarTy.I8 then cb.uxtb(dst, r_src)
+                case ir.ScalarTy.I16 then cb.uxth(dst, r_src)
+                case ir.ScalarTy.I32 then cb.mov_w32(dst, r_src)
+                case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+            }
+        }
+    }
+
+    store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+}
+
+fn scalar_const_bits(ir.ScalarConst c) → signed {
+    match c {
+        case ir.ScalarConst.I8 let x then return x ∧ 0xFF
+        case ir.ScalarConst.I16 let x then return x ∧ 0xFFFF
+        case ir.ScalarConst.I32 let x then return x ∧ 0xFFFFFFFF
+        case ir.ScalarConst.I64 let x then return x
+    }
+}
+
+fn emit_scalar_inst(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.FramePlan fp, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.Const let c {
+            let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH0)
+            cb.mov_imm64(dst, scalar_const_bits(c))
+            store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+        }
+        case ir.ScalarOp.IntBin let op, lhs, rhs then emit_int_bin(mut cb, assigns, fp, inst, op, lhs, rhs)
+        case ir.ScalarOp.BitBin let op, lhs, rhs then emit_bit_bin(mut cb, assigns, fp, inst, op, lhs, rhs)
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let signed cond ← emit_int_cmp(mut cb, assigns, fp, op, lhs, rhs)
+            let signed dst ← dest_reg_or(assigns, inst.result, COPY_SCRATCH)
+            cb.cset(dst, cond)
+            store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+        }
+        case ir.ScalarOp.Select let cond, then_val, else_val {
+            let signed sf ← sf_for_ty(inst.ty)
+            load_val(mut cb, assigns, fp, cond, SCRATCH0)
+            let signed r_t ← val_in_reg(mut cb, assigns, fp, then_val, SCRATCH1)
+            let signed r_f ← val_in_reg(mut cb, assigns, fp, else_val, COPY_SCRATCH)
+            cb.uxtb(SCRATCH0, SCRATCH0)
+            cb.cmp_reg(0, SCRATCH0, XZR)
+            let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH3)
+            cb.csel(sf, dst, r_t, r_f, COND_NE)
+            store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+        }
+        case ir.ScalarOp.Copy let src {
+            let signed r_src ← val_in_reg(mut cb, assigns, fp, src, SCRATCH0)
+            let signed dst ← dest_reg_or(assigns, inst.result, SCRATCH0)
+
+            if dst ≢ r_src then cb.mov_x64(dst, r_src)
+
+            store_if_spilled(mut cb, assigns, fp, inst.result, dst)
+        }
+        case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_op(mut cb, assigns, fp, inst, op, src, dst_ty)
+        case ir.ScalarOp.Memory let ?, ?, ?, ? then throw "wasm32 linear memory is unsupported on aarch64"
+    }
+}
+
+fn emit_block_term(mut CodeBuf cb, PreparedAArch64AbiFunc prep, map<signed, reg_plan.RegAssignment> assigns, map<signed, copies.EdgeCopyPlan> edge_map, ir.Block blk, mut signed edge_seq) → void ⇥ string {
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    let reg_plan.RegPlan rp ← prep.verified_reg_plan.plan
+
+    match blk.term {
+        case ir.Term.Jump let edge {
+            emit_edge_copies(mut cb, fp, rp, edge_map, edge)
+            cb.b_label("L_bb§"(edge.target))
+        }
+        case ir.Term.Branch let cond, then_edge, else_edge {
+            load_val(mut cb, assigns, fp, cond, SCRATCH0)
+            cb.uxtb(SCRATCH0, SCRATCH0)
+            let string edge_lbl ← "L_edge_§"(edge_seq)
+            edge_seq ↑
+            cb.cbnz(0, SCRATCH0, edge_lbl)
+            emit_edge_copies(mut cb, fp, rp, edge_map, else_edge)
+            cb.b_label("L_bb§"(else_edge.target))
+            cb.bind(edge_lbl)
+            emit_edge_copies(mut cb, fp, rp, edge_map, then_edge)
+            cb.b_label("L_bb§"(then_edge.target))
+        }
+        case ir.Term.Return let values {
+            for from values at [i] let rv {
+                load_val(mut cb, assigns, fp, rv, i)
+            }
+
+            emit_epilogue(mut cb, prep)
+        }
+        case ir.Term.Trap let ?, code then cb.brk(code)
+    }
+}
+
+class LoweringMaps {
+    let map<signed, copies.EdgeCopyPlan> edge_map
+    let map<signed, CallLoweringSpec> call_spec_by_inst
+    let map<signed, calls.CallSite> call_by_id
+    let map<signed, call_abi.NativeCallSiteAbi> abi_by_id
+    let map<signed, MemLoweringSpec> mem_spec_by_inst
+    let map<signed, storage.MemAccess> acc_by_id
+    let map<signed, AddrLoweringSpec> addr_spec_by_inst
+}
+
+fn build_lowering_maps(PreparedAArch64AbiFunc prep) → LoweringMaps {
+    mut map<signed, copies.EdgeCopyPlan> edge_map ← empty
+
+    for from prep.edge_copy_plans let ep {
+        edge_map[ep.edge_id] ← ep
+    }
+
+    mut map<signed, CallLoweringSpec> call_spec_by_inst ← empty
+
+    for from prep.call_specs let s {
+        call_spec_by_inst[s.inst_id] ← s
+    }
+
+    mut map<signed, calls.CallSite> call_by_id ← empty
+
+    for from prep.verified_call_plan.plan.sites let cs {
+        call_by_id[cs.id] ← cs
+    }
+
+    mut map<signed, call_abi.NativeCallSiteAbi> abi_by_id ← empty
+
+    for from prep.verified_call_abi_plan.plan.sites let sa {
+        abi_by_id[sa.call_site_id] ← sa
+    }
+
+    mut map<signed, MemLoweringSpec> mem_spec_by_inst ← empty
+
+    for from prep.mem_specs let m {
+        mem_spec_by_inst[m.inst_id] ← m
+    }
+
+    mut map<signed, storage.MemAccess> acc_by_id ← empty
+
+    for from prep.storage_plan.accesses let a {
+        acc_by_id[a.id] ← a
+    }
+
+    mut map<signed, AddrLoweringSpec> addr_spec_by_inst ← empty
+
+    for from prep.addr_specs let ad {
+        addr_spec_by_inst[ad.inst_id] ← ad
+    }
+
+    return LoweringMaps { edge_map ← edge_map, call_spec_by_inst ← call_spec_by_inst, call_by_id ← call_by_id, abi_by_id ← abi_by_id, mem_spec_by_inst ← mem_spec_by_inst, acc_by_id ← acc_by_id, addr_spec_by_inst ← addr_spec_by_inst }
+}
+
+fn emit_abi_inst(mut CodeBuf cb, PreparedAArch64AbiFunc prep, LoweringMaps maps, map<signed, reg_plan.RegAssignment> assigns, map<signed, string> sym_names, signed base_byte_off, ir.Inst inst) → void ⇥ string {
+    let frame.FramePlan fp ← prep.verified_frame_plan.plan
+    let CallLoweringSpec ∪ none cspec ← maps.call_spec_by_inst.get(inst.id)
+
+    if cspec ⊭ none {
+        emit_call_site(mut cb, prep, assigns, base_byte_off, maps.call_by_id[cspec.call_site_id], maps.abi_by_id[cspec.call_site_id])
+        return
+    }
+
+    let MemLoweringSpec ∪ none mspec ← maps.mem_spec_by_inst.get(inst.id)
+
+    if mspec ⊭ none {
+        emit_mem_op(mut cb, assigns, fp, sym_names, base_byte_off, maps.acc_by_id[mspec.access_id], mspec.val_id)
+        return
+    }
+
+    let AddrLoweringSpec ∪ none aspec ← maps.addr_spec_by_inst.get(inst.id)
+
+    if aspec ⊭ none {
+        emit_addr_op(mut cb, assigns, fp, sym_names, base_byte_off, aspec, inst.result)
+        return
+    }
+
+    emit_scalar_inst(mut cb, assigns, fp, inst)
+}
+
+fn lower_verified_abi_func(PreparedAArch64AbiFunc prep, map<signed, string> sym_names, mut list<signed> all_words, mut list<macho.TextReloc> all_relocs) → void ⇥ string {
+    let ir.Func f ← prep.verified_func.func
+    let map<signed, reg_plan.RegAssignment> assigns ← build_assignment_map(prep.verified_reg_plan.plan)
+    let LoweringMaps maps ← build_lowering_maps(prep)
+    let signed base_byte_off ← all_words.length() * 4
+    mut CodeBuf cb ← new_code_buf()
+    emit_prologue(mut cb, prep, assigns)
+    mut signed edge_seq ← 0
+
+    for from ir.rpo_block_ids(f) let bid {
+        let ir.Block ∪ none blk ← ir.find_block(f, bid)
+        require blk ⊭ none throw "aarch64-isa-abi [internal]: missing RPO block bb§"(bid)
+        cb.bind("L_bb§"(blk.id))
+
+        for from blk.insts let inst {
+            emit_abi_inst(mut cb, prep, maps, assigns, sym_names, base_byte_off, inst)
+        }
+
+        emit_block_term(mut cb, prep, assigns, maps.edge_map, blk, mut edge_seq)
+    }
+
+    cb.patch_labels()
+    all_words.extend(cb.words)
+    all_relocs.extend(cb.relocs)
+}
+
+@ public
+fn lower_abi_module_to_macho_input(AbiModuleInput mod_in) → macho.MachOInput ⇥ string {
+    let ResolvedDataLayout dlayout ← validate_module_symbols(mod_in)
+    mut list<signed> all_words ← empty
+    mut list<macho.TextReloc> all_relocs ← empty
+    mut list<macho.DefinedSym> defined ← empty
+
+    for from mod_in.funcs let prep {
+        let signed base_off ← all_words.length() * 4
+        let string sym ← macho_sym(prep.verified_func.func.name)
+        lower_verified_abi_func(prep, dlayout.sym_name_by_id, mut all_words, mut all_relocs)
+        defined.append(macho.DefinedSym { name ← sym, section ← macho.SectionKind.Text, offset ← base_off, global ← true })
+    }
+
+    defined.extend(dlayout.defined)
+    return macho.MachOInput { text_words ← all_words, const_data ← dlayout.const_data, const_align ← dlayout.const_align, rw_data ← dlayout.rw_data, rw_data_align ← dlayout.rw_data_align, bss_size ← dlayout.bss_size, bss_align ← dlayout.bss_align, defined ← defined, text_relocs ← all_relocs, data_relocs ← dlayout.data_relocs }
+}
+
+@ public
+fn emit_abi_module_macho(AbiModuleInput mod_in) → list<signed> ⇥ string {
+    let macho.MachOInput obj ← lower_abi_module_to_macho_input(mod_in)
+    return macho.emit_arm64_object(obj)
+}
+
+@ public
+fn emit_abi_module_asm(AbiModuleInput mod_in) → string ⇥ string {
+    let macho.MachOInput obj ← lower_abi_module_to_macho_input(mod_in)
+    return asm_arm.render(obj)
+}
+
+@ public
+fn emit_abi_func_macho(PreparedAArch64AbiFunc prep) → list<signed> ⇥ string {
+    return emit_abi_module_macho(AbiModuleInput { funcs ← [prep], data_objects ← empty, extern_data ← empty, data_relocs ← empty })
+}
+
+@ public
+fn emit_abi_func_asm(PreparedAArch64AbiFunc prep) → string ⇥ string {
+    return emit_abi_module_asm(AbiModuleInput { funcs ← [prep], data_objects ← empty, extern_data ← empty, data_relocs ← empty })
+}
+
+fn assign_layout_checked(list<call_abi.AbiArgTy> arg_tys, list<call_abi.AbiArgTy> ret_tys, types.CallConv cc, profile.TargetProfile p, ir.Origin orig) → call_abi.CallSignatureLayout ⇥ string {
+    do {
+        return call_abi.assign_call_layout(arg_tys, ret_tys, cc, p, orig)
+    }
+    catch err {
+        throw "aarch64-isa-abi [call-abi]: " + call_abi.format_call_abi_error(err)
+    }
+}
+
+fn plan_regs_checked(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode) → reg_plan.RegPlan ⇥ string {
+    do {
+        return reg_plan.plan_func_regs(vf, p, profile_revision, alloc_mode)
+    }
+    catch rerrs {
+        throw "aarch64-isa-abi [reg-plan]: " + reg_plan.format_error(rerrs[0])
+    }
+}
+
+fn verify_reg_proof_checked(reg_plan.RegPlan rp, ir.Func f, profile.TargetProfile p, signed profile_revision) → reg_validate.VerifiedRegPlan ⇥ string {
+    do {
+        return reg_validate.verify_reg_plan_proof(rp, f, p, profile_revision)
+    }
+    catch verrs {
+        throw "aarch64-isa-abi [reg-verify]: " + reg_validate.format_error(verrs[0])
+    }
+}
+
+fn verify_call_proof_checked(calls.CallPlan cp, ir.Module ir_mod, ir.Func f, profile.TargetProfile p, list<calls.RuntimeBinding> bindings) → calls.VerifiedCallPlan ⇥ string {
+    do {
+        return calls.verify_call_plan_proof(cp, ir_mod, f, p, bindings)
+    }
+    catch cerrs {
+        throw "aarch64-isa-abi [invalid-call-plan]: " + calls.format_call_error(cerrs[0])
+    }
+}
+
+fn build_frame_checked(ir.Func f, reg_plan.RegPlan rp, storage.StoragePlan sp, signed out_bytes, profile.TargetProfile p, signed profile_revision) → frame.FramePlan ⇥ string {
+    do {
+        return frame.build_frame_plan(f, rp, sp, out_bytes, p, profile_revision)
+    }
+    catch ferrs {
+        throw "aarch64-isa-abi [frame-plan]: " + frame.format_frame_error(ferrs[0])
+    }
+}
+
+fn verify_frame_proof_checked(frame.FramePlan fp, ir.Func f, reg_plan.RegPlan rp, storage.StoragePlan sp, profile.TargetProfile p, signed profile_revision) → frame.VerifiedFramePlan ⇥ string {
+    do {
+        return frame.verify_frame_plan_proof(fp, f, rp, sp, p, profile_revision)
+    }
+    catch ferrs {
+        throw "aarch64-isa-abi [invalid-frame-plan]: " + frame.format_frame_error(ferrs[0])
+    }
+}
+
+fn verify_call_abi_proof_checked(call_abi.NativeCallAbiPlan abi_plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, ir.Func f, profile.TargetProfile p, signed profile_revision) → call_abi.VerifiedNativeCallAbiPlan ⇥ string {
+    do {
+        return call_abi.verify_native_call_abi_plan_proof(abi_plan, vcalls, vrp, vfp, f, p, profile_revision)
+    }
+    catch aerrs {
+        throw "aarch64-isa-abi [invalid-call-abi]: " + call_abi.format_call_abi_error(aerrs[0])
+    }
+}
+
+fn build_call_abi_sites(calls.CallPlan cp, list<CallLoweringSpec> call_specs, map<signed, signed> inst_pos, profile.TargetProfile p) → tuple<list<call_abi.NativeCallSiteAbi>, signed> ⇥ string {
+    let list<reg_plan.PhysReg> clobbers ← call_abi.caller_saved_gprs_for_profile(p) ⊥ empty
+    require ¬ clobbers.is_empty() throw "aarch64-isa-abi [invalid-profile]: could not compute caller-saved clobbers for " + p.id
+    mut map<signed, signed> inst_by_site ← empty
+
+    for from call_specs let s {
+        inst_by_site[s.call_site_id] ← s.inst_id
+    }
+
+    mut list<call_abi.NativeCallSiteAbi> out ← empty
+    mut signed max_out_bytes ← 0
+
+    for from cp.sites let cs {
+        let calls.CallSig ∪ none sig ← cs.sig
+        require sig ⊭ none throw "aarch64-isa-abi [missing-signature]: call site § missing signature"(cs.id)
+        let signed ∪ none inst_id ← inst_by_site.get(cs.id)
+        require inst_id ⊭ none throw "aarch64-isa-abi [missing-call-spec]: call site § missing CallLoweringSpec"(cs.id)
+        let signed ∪ none pos ← inst_pos.get(inst_id)
+        require pos ⊭ none throw "aarch64-isa-abi [unknown-inst]: inst § not found for call site §"(inst_id, cs.id)
+        let list<call_abi.AbiArgTy> arg_tys ← sig.params.map(fn (ir.ScalarTy ty) capture ∴ call_abi.abi_arg_ty_from_scalar(ty))
+        let list<call_abi.AbiArgTy> ret_tys ← sig.rets.map(fn (ir.ScalarTy ty) capture ∴ call_abi.abi_arg_ty_from_scalar(ty))
+        let call_abi.CallSignatureLayout layout ← assign_layout_checked(arg_tys, ret_tys, sig.cc, p, cs.origin)
+        max_out_bytes ← max_out_bytes ⊔ layout.outgoing_stack_aligned_bytes
+        out.append(call_abi.NativeCallSiteAbi { call_site_id ← cs.id, call_pos ← pos, cc ← sig.cc, arg_types ← arg_tys, ret_types ← ret_tys, arg_locs ← layout.arg_locs, ret_locs ← layout.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← layout.outgoing_stack_aligned_bytes, call_stack_align ← p.stack_align, origin ← cs.origin })
+    }
+
+    return tuple<list<call_abi.NativeCallSiteAbi>, signed> [out, max_out_bytes]
+}
+
+@ public
+fn prepare_abi_func(validate.VerifiedFunc vf, ir.Module ir_mod, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, storage.StoragePlan sp, calls.CallPlan cp, list<calls.RuntimeBinding> bindings, list<CallLoweringSpec> call_specs, list<MemLoweringSpec> mem_specs, list<AddrLoweringSpec> addr_specs) → PreparedAArch64AbiFunc ⇥ string {
+    require_darwin_arm64_profile(p)
+    let ir.Func f ← vf.func
+    require validate.is_func_proof_current(vf, f) throw "aarch64-isa-abi [stale-ir]: input VerifiedFunc is stale"
+    let reg_plan.RegPlan rp ← plan_regs_checked(vf, p, profile_revision, alloc_mode)
+    let reg_validate.VerifiedRegPlan vrp ← verify_reg_proof_checked(rp, f, p, profile_revision)
+    let list<storage.StorageError> serrs ← storage.verify_storage_plan(sp, f, p)
+    require serrs.is_empty() throw "aarch64-isa-abi [invalid-storage-plan]: " + storage.format_storage_error(serrs[0])
+    let calls.VerifiedCallPlan vcalls ← verify_call_proof_checked(cp, ir_mod, f, p, bindings)
+    let map<signed, signed> inst_pos ← build_inst_pos_map(f)
+    let [abi_sites, out_bytes] ← build_call_abi_sites(cp, call_specs, inst_pos, p)
+    let frame.FramePlan fp ← build_frame_checked(f, rp, sp, out_bytes, p, profile_revision)
+    let frame.VerifiedFramePlan vfp ← verify_frame_proof_checked(fp, f, rp, sp, p, profile_revision)
+    let call_abi.NativeCallAbiPlan abi_plan ← call_abi.NativeCallAbiPlan { func_id ← f.id, func_revision ← f.revision, target_id ← p.id, profile_revision ← profile_revision, saved_regs ← rp.callee_saved_used, sites ← abi_sites }
+    let call_abi.VerifiedNativeCallAbiPlan vabi ← verify_call_abi_proof_checked(abi_plan, vcalls, vrp, vfp, f, p, profile_revision)
+    let list<copies.EdgeCopyPlan> edge_plans ← plan_edge_copies(f, rp, p)
+    let PreparedAArch64AbiFunc prep ← PreparedAArch64AbiFunc { verified_func ← vf, ir_module ← ir_mod, target_profile ← p, profile_revision ← profile_revision, verified_reg_plan ← vrp, storage_plan ← sp, verified_frame_plan ← vfp, verified_call_plan ← vcalls, verified_call_abi_plan ← vabi, runtime_bindings ← bindings, edge_copy_plans ← edge_plans, call_specs ← call_specs, mem_specs ← mem_specs, addr_specs ← addr_specs }
+    verify_prepared_abi_func(prep)
+    return prep
+}
+
++++ faber test
+import from "./aarch64_isa_abi" let abi
+import from "./macho"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/call_abi"
+import from "norma:lir/types"
+
+fn orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.origin(f, b, i, 0)
+}
+
+fn c64(signed id, signed res, signed val, signed f, signed b, signed i) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← val } }, origin ← orig(f, b, i) }
+}
+
+fn add64(signed id, signed res, signed lhs, signed rhs, signed f, signed b, signed i) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← lhs, rhs ← rhs }, origin ← orig(f, b, i) }
+}
+
+fn copy64(signed id, signed res, signed src, signed f, signed b, signed i) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Copy { src ← src }, origin ← orig(f, b, i) }
+}
+
+fn verify_ok(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic validate.format_error(errs[0])
+    }
+}
+
+fn module_ok(string name, list<ir.Func> funcs) → ir.Module {
+    do {
+        return ir.build_module(name, 1, funcs, empty)
+    }
+    catch err {
+        panic "build_module failed: §"(ir.format_build_error(err))
+    }
+}
+
+fn emit_mod_err(abi.AbiModuleInput mod_in) → string {
+    do {
+        let list<signed> ? ← abi.emit_abi_module_macho(mod_in)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn require_err(abi.AbiModuleInput mod_in, string expected, string label) → void {
+    let string got ← emit_mod_err(mod_in)
+
+    if ¬ got.contains(expected) {
+        panic "case §: expected error containing `§`, got `§`"(label, expected, got)
+    }
+}
+
+fn build_spill_and_foreign_case(bool force_baseline) → abi.PreparedAArch64AbiFunc {
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig(1, 0, 0) }
+    # Define 11 values live across the foreign call at inst 12 (pos 13) so both
+    # callee-saved GPRs and verified frame spill slots survive caller-saved clobbers.
+    # inst 11 stores p0 to s0 (8 KiB, 16-byte aligned); inst 12 calls ext_sum9_clobber
+    # with 9 i64 args (9th arg spills to outgoing stack slot); inst 13 reloads s0.
+    let list<ir.Inst> insts ← [
+        c64(0, 1, 1, 1, 0, 0),
+        c64(1, 2, 2, 1, 0, 1),
+        c64(2, 3, 3, 1, 0, 2),
+        c64(3, 4, 4, 1, 0, 3),
+        c64(4, 5, 5, 1, 0, 4),
+        c64(5, 6, 6, 1, 0, 5),
+        c64(6, 7, 7, 1, 0, 6),
+        c64(7, 8, 8, 1, 0, 7),
+        c64(8, 9, 9, 1, 0, 8),
+        c64(9, 10, 10, 1, 0, 9),
+        c64(10, 11, 11, 1, 0, 10),
+        copy64(11, 12, 0, 1, 0, 11),
+        c64(12, 13, 0, 1, 0, 12),
+        c64(13, 14, 0, 1, 0, 13),
+        add64(14, 15, 13, 14, 1, 0, 14),
+        add64(15, 16, 15, 1, 1, 0, 15),
+        add64(16, 17, 16, 2, 1, 0, 16),
+        add64(17, 18, 17, 3, 1, 0, 17),
+        add64(18, 19, 18, 4, 1, 0, 18),
+        add64(19, 20, 19, 5, 1, 0, 19),
+        add64(20, 21, 20, 6, 1, 0, 20),
+        add64(21, 22, 21, 7, 1, 0, 21),
+        add64(22, 23, 22, 8, 1, 0, 22),
+        add64(23, 24, 23, 9, 1, 0, 23),
+        add64(24, 25, 24, 10, 1, 0, 24),
+        add64(25, 26, 25, 11, 1, 0, 25)
+    ]
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [26] }, term_origin ← orig(1, 0, 26) }
+    let ir.Func f ← ir.Func { id ← 1, name ← "spill_call_8k", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+    let validate.VerifiedFunc vf ← verify_ok(f)
+    let ir.Module ir_mod ← module_ok("spill_call_mod", [f])
+    let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 8192, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig(1, 0, 0) }
+    let storage.MemAccess st0 ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(1, 0, 11) }
+    let storage.MemAccess ld0 ← storage.MemAccess { id ← 1, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(1, 0, 13) }
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 1, func_revision ← 1, slots ← [s0], symbols ← empty, accesses ← [st0, ld0] }
+    let list<ir.ScalarTy> nine_i64 ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64]
+    let calls.CallSig fsig ← calls.CallSig { params ← nine_i64, rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+    let calls.SymbolIdentity sym_id ← calls.SymbolIdentity { id ← 0, canonical_symbol ← "ext_sum9_clobber", display_name ← "ext_sum9_clobber" }
+    let calls.RuntimeImportDecl imp ← calls.RuntimeImportDecl { symbol ← sym_id, namespace ← "test", sig ← fsig, needs_arena ← false, effects ← [calls.CallEffect.HostEffect], origin ← orig(1, 0, 12) }
+    let calls.RuntimeBinding bind ← calls.RuntimeBinding { namespace ← "test", canonical_symbol ← "ext_sum9_clobber", sig ← fsig, provides_arena ← false }
+    let calls.CallSite site ← calls.CallSite { id ← 0, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← 0, callee_val ← -1, sig ← fsig, arg_vals ← [1, 2, 3, 4, 5, 6, 7, 8, 9], arg_tys ← nine_i64, result_vals ← [13], result_tys ← [ir.ScalarTy.I64], effects ← [calls.CallEffect.HostEffect], origin ← orig(1, 0, 12) }
+    let calls.CallPlan cp ← calls.CallPlan { func_id ← 1, func_revision ← 1, imports ← [imp], sites ← [site] }
+    let list<abi.CallLoweringSpec> cspecs ← [abi.CallLoweringSpec { call_site_id ← 0, inst_id ← 12 }]
+    let list<abi.MemLoweringSpec> mspecs ← [abi.MemLoweringSpec { access_id ← 0, inst_id ← 11, val_id ← 0 }, abi.MemLoweringSpec { access_id ← 1, inst_id ← 13, val_id ← 14 }]
+    let reg_plan.AllocMode mode ← when force_baseline then reg_plan.AllocMode.Baseline else reg_plan.AllocMode.Optimized
+
+    do {
+        return abi.prepare_abi_func(vf, ir_mod, profile.aarch64_apple_darwin(), 1, mode, sp, cp, [bind], cspecs, mspecs, empty)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn build_data_and_direct_call_module() → abi.AbiModuleInput {
+    let ir.Block rbb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c64(0, 0, 77, 0, 0, 0)], term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig(0, 0, 1) }
+    let ir.Func ret77_fn ← ir.Func { id ← 0, name ← "ret77", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [rbb] }
+    let list<ir.Inst> ainsts ← [c64(0, 0, 0, 2, 0, 0), c64(1, 1, 0, 2, 0, 1), c64(2, 2, 0, 2, 0, 2), c64(3, 3, 77, 2, 0, 3), copy64(4, 4, 3, 2, 0, 4), c64(5, 5, 0, 2, 0, 5), add64(6, 6, 0, 1, 2, 0, 6), add64(7, 7, 6, 2, 2, 0, 7), add64(8, 8, 7, 5, 2, 0, 8)]
+    let ir.Block abb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← ainsts, term ← variant ir.Term.Return { values ← [8] }, term_origin ← orig(2, 0, 9) }
+    let ir.Func acc_fn ← ir.Func { id ← 2, name ← "data_and_call", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [abb] }
+    let validate.VerifiedFunc vf_ret ← verify_ok(ret77_fn)
+    let validate.VerifiedFunc vf_acc ← verify_ok(acc_fn)
+    let ir.Module ir_mod ← module_ok("data_reloc_mod", [ret77_fn, acc_fn])
+
+    let storage.DataSymbolDecl ro_decl ← storage.DataSymbolDecl { id ← 0, name ← "ro_val", size_bytes ← 8, align_bytes ← 16, readonly ← true, origin ← orig(2, 0, 0) }
+    let storage.DataSymbolDecl rw_decl ← storage.DataSymbolDecl { id ← 1, name ← "rw_val", size_bytes ← 8, align_bytes ← 8, readonly ← false, origin ← orig(2, 0, 1) }
+    let storage.DataSymbolDecl bss_decl ← storage.DataSymbolDecl { id ← 2, name ← "bss_slot", size_bytes ← 16, align_bytes ← 16, readonly ← false, origin ← orig(2, 0, 2) }
+    let storage.MemAccess ld_ro ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(2, 0, 0) }
+    let storage.MemAccess ld_rw ← storage.MemAccess { id ← 1, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 1, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(2, 0, 1) }
+    let storage.MemAccess st_bss ← storage.MemAccess { id ← 2, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 2, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(2, 0, 3) }
+    let storage.MemAccess ld_bss ← storage.MemAccess { id ← 3, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 2, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(2, 0, 4) }
+    let storage.StoragePlan empty_sp ← storage.StoragePlan { func_id ← 0, func_revision ← 1, slots ← empty, symbols ← empty, accesses ← empty }
+    let storage.StoragePlan acc_sp ← storage.StoragePlan { func_id ← 2, func_revision ← 1, slots ← empty, symbols ← [ro_decl, rw_decl, bss_decl], accesses ← [ld_ro, ld_rw, st_bss, ld_bss] }
+    let calls.CallPlan empty_cp ← calls.CallPlan { func_id ← 0, func_revision ← 1, imports ← empty, sites ← empty }
+    let calls.CallSig dsig ← calls.CallSig { params ← empty, rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+    let calls.CallSite dsite ← calls.CallSite { id ← 0, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 0, callee_val ← -1, sig ← dsig, arg_vals ← empty, arg_tys ← empty, result_vals ← [2], result_tys ← [ir.ScalarTy.I64], effects ← [calls.CallEffect.Pure], origin ← orig(2, 0, 2) }
+    let calls.CallPlan acc_cp ← calls.CallPlan { func_id ← 2, func_revision ← 1, imports ← empty, sites ← [dsite] }
+    let list<abi.MemLoweringSpec> mspecs ← [abi.MemLoweringSpec { access_id ← 0, inst_id ← 0, val_id ← 0 }, abi.MemLoweringSpec { access_id ← 1, inst_id ← 1, val_id ← 1 }, abi.MemLoweringSpec { access_id ← 2, inst_id ← 4, val_id ← 3 }, abi.MemLoweringSpec { access_id ← 3, inst_id ← 5, val_id ← 5 }]
+
+    let abi.DataSectionObject ro_obj ← abi.DataSectionObject { symbol_id ← 0, macho_name ← "Lfaber_ro_val", global ← false, readonly ← true, zerofill ← false, bytes ← [0x0a, 0, 0, 0, 0, 0, 0, 0], align_bytes ← 16 }
+    let abi.DataSectionObject rw_obj ← abi.DataSectionObject { symbol_id ← 1, macho_name ← "_rw_val", global ← true, readonly ← false, zerofill ← false, bytes ← [0x14, 0, 0, 0, 0, 0, 0, 0], align_bytes ← 8 }
+    let abi.DataSectionObject bss_obj ← abi.DataSectionObject { symbol_id ← 2, macho_name ← "_bss_slot", global ← true, readonly ← false, zerofill ← true, bytes ← empty, align_bytes ← 16 }
+    let abi.DataSectionObject ptr_tbl ← abi.DataSectionObject { symbol_id ← 3, macho_name ← "_ptr_table", global ← true, readonly ← false, zerofill ← false, bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], align_bytes ← 16 }
+    let list<abi.DataPtrReloc> drelocs ← [abi.DataPtrReloc { data_symbol_id ← 3, offset_bytes ← 0, target_symbol ← "Lfaber_ro_val" }, abi.DataPtrReloc { data_symbol_id ← 3, offset_bytes ← 8, target_symbol ← "_ret77" }]
+
+    do {
+        let abi.PreparedAArch64AbiFunc p_ret ← abi.prepare_abi_func(vf_ret, ir_mod, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized, empty_sp, empty_cp, empty, empty, empty, empty)
+        let abi.PreparedAArch64AbiFunc p_acc ← abi.prepare_abi_func(vf_acc, ir_mod, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized, acc_sp, acc_cp, empty, [abi.CallLoweringSpec { call_site_id ← 0, inst_id ← 2 }], mspecs, empty)
+        return abi.AbiModuleInput { funcs ← [p_ret, p_acc], data_objects ← [ro_obj, rw_obj, bss_obj, ptr_tbl], extern_data ← empty, data_relocs ← drelocs }
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn build_narrow_spills_case() → abi.PreparedAArch64AbiFunc {
+    let list<ir.FuncParam> params ← [
+        ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← orig(3, 0, 0) },
+        ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I16, origin ← orig(3, 0, 1) },
+        ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← orig(3, 0, 2) },
+        ir.FuncParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← orig(3, 0, 3) }
+    ]
+    let ir.Inst c_i8 ← ir.Inst { id ← 0, result ← 4, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0xA5 } }, origin ← orig(3, 0, 4) }
+    let ir.Inst c_i16 ← ir.Inst { id ← 1, result ← 5, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I16 { value ← 0x1234 } }, origin ← orig(3, 0, 5) }
+    let ir.Inst c_i32 ← ir.Inst { id ← 2, result ← 6, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0x13579BDF } }, origin ← orig(3, 0, 6) }
+    let ir.Inst c_i64 ← c64(3, 7, 0x0102030405060708, 3, 0, 7)
+    let ir.Inst k_i8 ← ir.Inst { id ← 4, result ← 8, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0xFF } }, origin ← orig(3, 0, 8) }
+    let ir.Inst k_i16 ← ir.Inst { id ← 5, result ← 9, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I16 { value ← 0xBEEF } }, origin ← orig(3, 0, 9) }
+    let ir.Inst k_i32 ← ir.Inst { id ← 6, result ← 10, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0xDEADBEEF } }, origin ← orig(3, 0, 10) }
+    # Pass all narrow and wide spilled values across a CFG edge so emit_copy_step also uses typed widths.
+    let list<ir.BlockParam> bb1_params ← [
+        ir.BlockParam { val ← 11, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 0) },
+        ir.BlockParam { val ← 12, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 1) },
+        ir.BlockParam { val ← 13, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 2) },
+        ir.BlockParam { val ← 14, ty ← ir.ScalarTy.I64, origin ← orig(3, 1, 3) },
+        ir.BlockParam { val ← 15, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 4) },
+        ir.BlockParam { val ← 16, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 5) },
+        ir.BlockParam { val ← 17, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 6) },
+        ir.BlockParam { val ← 18, ty ← ir.ScalarTy.I64, origin ← orig(3, 1, 7) },
+        ir.BlockParam { val ← 19, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 8) },
+        ir.BlockParam { val ← 20, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 9) },
+        ir.BlockParam { val ← 21, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 10) }
+    ]
+    let ir.Edge e01 ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c_i8, c_i16, c_i32, c_i64, k_i8, k_i16, k_i32], term ← variant ir.Term.Jump { edge ← e01 }, term_origin ← orig(3, 0, 11) }
+    # Re-materialize every spilled value via arithmetic/XOR folding into an i64 checksum
+    # so any clobber between adjacent 1/2/4/8-byte spill slots changes the return value.
+    let list<ir.Inst> bb1_insts ← [
+        ir.Inst { id ← 7, result ← 22, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 11, rhs ← 15 }, origin ← orig(3, 1, 11) },
+        ir.Inst { id ← 8, result ← 23, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 22, rhs ← 19 }, origin ← orig(3, 1, 12) },
+        ir.Inst { id ← 9, result ← 24, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 12, rhs ← 16 }, origin ← orig(3, 1, 13) },
+        ir.Inst { id ← 10, result ← 25, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 24, rhs ← 20 }, origin ← orig(3, 1, 14) },
+        ir.Inst { id ← 11, result ← 26, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 13, rhs ← 17 }, origin ← orig(3, 1, 15) },
+        ir.Inst { id ← 12, result ← 27, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 26, rhs ← 21 }, origin ← orig(3, 1, 16) },
+        ir.Inst { id ← 13, result ← 28, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 14, rhs ← 18 }, origin ← orig(3, 1, 17) },
+        ir.Inst { id ← 14, result ← 29, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 23, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 18) },
+        ir.Inst { id ← 15, result ← 30, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 25, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 19) },
+        ir.Inst { id ← 16, result ← 31, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 27, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 20) },
+        c64(17, 32, 8, 3, 1, 21),
+        c64(18, 33, 24, 3, 1, 22),
+        ir.Inst { id ← 19, result ← 34, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Shl, lhs ← 30, rhs ← 32 }, origin ← orig(3, 1, 23) },
+        ir.Inst { id ← 20, result ← 35, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Shl, lhs ← 31, rhs ← 33 }, origin ← orig(3, 1, 24) },
+        ir.Inst { id ← 21, result ← 36, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Or, lhs ← 29, rhs ← 34 }, origin ← orig(3, 1, 25) },
+        ir.Inst { id ← 22, result ← 37, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Or, lhs ← 36, rhs ← 35 }, origin ← orig(3, 1, 26) },
+        ir.Inst { id ← 23, result ← 38, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 37, rhs ← 28 }, origin ← orig(3, 1, 27) },
+        ir.Inst { id ← 24, result ← 39, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 10, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 28) },
+        ir.Inst { id ← 25, result ← 40, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 38, rhs ← 39 }, origin ← orig(3, 1, 29) }
+    ]
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← bb1_params, insts ← bb1_insts, term ← variant ir.Term.Return { values ← [40] }, term_origin ← orig(3, 1, 30) }
+    let ir.Func f ← ir.Func { id ← 3, name ← "narrow_spills_mix", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1] }
+    let validate.VerifiedFunc vf ← verify_ok(f)
+    let ir.Module ir_mod ← module_ok("narrow_spills_mod", [f])
+    let storage.StoragePlan empty_sp ← storage.StoragePlan { func_id ← 3, func_revision ← 1, slots ← empty, symbols ← empty, accesses ← empty }
+    let calls.CallPlan empty_cp ← calls.CallPlan { func_id ← 3, func_revision ← 1, imports ← empty, sites ← empty }
+
+    do {
+        return abi.prepare_abi_func(vf, ir_mod, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Baseline, empty_sp, empty_cp, empty, empty, empty, empty)
+    }
+    catch err {
+        panic err
+    }
+}
+
+describe "aarch64_isa_abi verified calls, frames, and storage" {
+    test "spills, 8KiB frame, callee-saved preservation, and 9-arg foreign call emit valid Mach-O" {
+        let abi.PreparedAArch64AbiFunc prep ← build_spill_and_foreign_case(false)
+        let frame.FramePlan fp ← prep.verified_frame_plan.plan
+        assert fp.stack_align ≡ 16
+        assert fp.total_frame_bytes % 16 ≡ 0
+        assert fp.total_frame_bytes ≽ 8192
+        assert fp.outgoing_args_bytes ≽ 16
+        assert prep.verified_reg_plan.plan.spill_requests.length() ≻ 0
+        assert prep.verified_reg_plan.plan.callee_saved_used.length() ≻ 0
+
+        do {
+            let list<signed> obj ← abi.emit_abi_func_macho(prep)
+            let string asm ← abi.emit_abi_func_asm(prep)
+            assert obj[0] ≡ 0xcf and obj[1] ≡ 0xfa and obj[2] ≡ 0xed and obj[3] ≡ 0xfe
+            assert asm.contains("bl _ext_sum9_clobber")
+            assert asm.contains("sub sp, sp,")
+            assert asm.contains("add sp, sp,")
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "data references emit PAGE21/PAGEOFF12, direct call emits BRANCH26, and ptr table emits data relocs" {
+        let abi.AbiModuleInput mod_in ← build_data_and_direct_call_module()
+
+        do {
+            let macho.MachOInput m ← abi.lower_abi_module_to_macho_input(mod_in)
+            let list<signed> obj ← abi.emit_abi_module_macho(mod_in)
+            let string asm ← abi.emit_abi_module_asm(mod_in)
+            assert obj[0] ≡ 0xcf and obj[1] ≡ 0xfa and obj[2] ≡ 0xed and obj[3] ≡ 0xfe
+            assert m.data_relocs.length() ≡ 2
+            assert m.bss_size ≡ 16
+            assert asm.contains("bl _ret77")
+            assert asm.contains("Lfaber_ro_val@PAGE")
+            assert asm.contains("Lfaber_ro_val@PAGEOFF")
+            assert asm.contains("_rw_val@PAGE")
+            assert asm.contains("_bss_slot@PAGE")
+            assert asm.contains("_ptr_table:")
+        }
+        catch err {
+            panic err
+        }
+    }
+
+    test "fails closed with zero bytes on stale, misaligned-frame, clobber-violating, and unresolved-symbol plans" {
+        let abi.PreparedAArch64AbiFunc good ← build_spill_and_foreign_case(false)
+        let abi.AbiModuleInput good_mod ← abi.AbiModuleInput { funcs ← [good], data_objects ← empty, extern_data ← empty, data_relocs ← empty }
+
+        # 1. Stale function proof revision
+        let ir.Func bumped ← ir.bump_func_revision(good.verified_func.func)
+        let validate.VerifiedFunc stale_vf ← validate.VerifiedFunc { func ← bumped, verified_revision ← good.verified_func.verified_revision }
+        let abi.PreparedAArch64AbiFunc stale_p ← abi.PreparedAArch64AbiFunc { verified_func ← stale_vf } from good
+        require_err(abi.AbiModuleInput { funcs ← [stale_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "stale-ir", "stale-ir")
+
+        # 2. Wrong targets (wasm32 stack profile and Linux ELF)
+        let abi.PreparedAArch64AbiFunc wasm_p ← abi.PreparedAArch64AbiFunc { target_profile ← profile.wasm32() } from good
+        require_err(abi.AbiModuleInput { funcs ← [wasm_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "unsupported-profile", "wasm32")
+        let abi.PreparedAArch64AbiFunc linux_p ← abi.PreparedAArch64AbiFunc { target_profile ← profile.aarch64_unknown_linux_gnu() } from good
+        require_err(abi.AbiModuleInput { funcs ← [linux_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "wrong-target", "linux")
+
+        # 3. Misaligned FramePlan (not 16-byte aligned)
+        let frame.FramePlan bad_fp ← frame.FramePlan { total_frame_bytes ← good.verified_frame_plan.plan.total_frame_bytes + 8 } from good.verified_frame_plan.plan
+        let frame.VerifiedFramePlan bad_vfp ← frame.VerifiedFramePlan { plan ← bad_fp } from good.verified_frame_plan
+        let abi.PreparedAArch64AbiFunc bad_frame_p ← abi.PreparedAArch64AbiFunc { verified_frame_plan ← bad_vfp } from good
+        require_err(abi.AbiModuleInput { funcs ← [bad_frame_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "invalid-frame-plan", "misaligned-frame")
+
+        # 4. Clobber-violating NativeCallAbiPlan (missing caller-saved clobber)
+        mut list<call_abi.NativeCallSiteAbi> bad_sites ← copy good.verified_call_abi_plan.plan.sites
+        bad_sites[0] ← call_abi.NativeCallSiteAbi { clobbered_gprs ← empty } from bad_sites[0]
+        let call_abi.NativeCallAbiPlan bad_abi ← call_abi.NativeCallAbiPlan { sites ← bad_sites } from good.verified_call_abi_plan.plan
+        let call_abi.VerifiedNativeCallAbiPlan bad_vabi ← call_abi.VerifiedNativeCallAbiPlan { plan ← bad_abi } from good.verified_call_abi_plan
+        let abi.PreparedAArch64AbiFunc clobber_p ← abi.PreparedAArch64AbiFunc { verified_call_abi_plan ← bad_vabi } from good
+        require_err(abi.AbiModuleInput { funcs ← [clobber_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "invalid-call-abi", "clobber-missing")
+
+        # 5. Live-across-call value illegally assigned to caller-saved x0
+        mut list<reg_plan.RegAssignment> bad_assigns ← copy good.verified_reg_plan.plan.assignments
+        let reg_plan.PhysReg x0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "x0", callee_saved ← false, reserved ← false }
+        bad_assigns[1] ← reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← x0 } } from bad_assigns[1]
+        let reg_plan.RegPlan bad_rp ← reg_plan.RegPlan { assignments ← bad_assigns } from good.verified_reg_plan.plan
+        let reg_validate.VerifiedRegPlan bad_vrp ← reg_validate.VerifiedRegPlan { plan ← bad_rp } from good.verified_reg_plan
+        let abi.PreparedAArch64AbiFunc live_clobber_p ← abi.PreparedAArch64AbiFunc { verified_reg_plan ← bad_vrp } from good
+        require_err(abi.AbiModuleInput { funcs ← [live_clobber_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "live-across-call-clobbered", "live-in-x0")
+
+        # 6. Unresolved runtime binding
+        let abi.PreparedAArch64AbiFunc no_bind_p ← abi.PreparedAArch64AbiFunc { runtime_bindings ← empty } from good
+        require_err(abi.AbiModuleInput { funcs ← [no_bind_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "invalid-call-plan", "missing-runtime-binding")
+
+        # 7. Call position mismatch
+        let abi.PreparedAArch64AbiFunc bad_pos_p ← abi.PreparedAArch64AbiFunc { call_specs ← [abi.CallLoweringSpec { call_site_id ← 0, inst_id ← 0 }] } from good
+        require_err(abi.AbiModuleInput { funcs ← [bad_pos_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "call-pos-mismatch", "bad-call-pos")
+
+        # 8. Unresolved direct call target and unresolved data symbol / data ptr reloc
+        let abi.AbiModuleInput dmod ← build_data_and_direct_call_module()
+        require_err(abi.AbiModuleInput { funcs ← [dmod.funcs[1]], data_objects ← dmod.data_objects, extern_data ← empty, data_relocs ← dmod.data_relocs }, "unresolved-symbol", "missing-direct-target")
+        require_err(abi.AbiModuleInput { funcs ← dmod.funcs, data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "unresolved-symbol", "missing-data-object")
+        require_err(abi.AbiModuleInput { funcs ← dmod.funcs, data_objects ← dmod.data_objects, extern_data ← empty, data_relocs ← [abi.DataPtrReloc { data_symbol_id ← 3, offset_bytes ← 0, target_symbol ← "_does_not_exist" }] }, "unresolved-symbol", "missing-reloc-target")
+
+        # 9. Readonly store rejected by storage verifier
+        let abi.AbiModuleInput dmod2 ← build_data_and_direct_call_module()
+        let storage.MemAccess bad_ro_store ← storage.MemAccess { id ← 9, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(2, 0, 0) }
+        mut list<storage.MemAccess> bad_accs ← copy dmod2.funcs[1].storage_plan.accesses
+        bad_accs.append(bad_ro_store)
+        let storage.StoragePlan bad_sp ← storage.StoragePlan { accesses ← bad_accs } from dmod2.funcs[1].storage_plan
+        let abi.PreparedAArch64AbiFunc ro_p ← abi.PreparedAArch64AbiFunc { storage_plan ← bad_sp } from dmod2.funcs[1]
+        require_err(abi.AbiModuleInput { funcs ← [dmod2.funcs[0], ro_p], data_objects ← dmod2.data_objects, extern_data ← empty, data_relocs ← dmod2.data_relocs }, "invalid-storage-plan", "readonly-store")
+
+        # Sanity: original unmodified plan still succeeds
+        assert emit_mod_err(good_mod) ≡ ""
+    }
+
+    test "narrow spills emit typed strb/ldrb/strh/ldrh/str w/ldr w/str x/ldr x and reject undersized forged slots" {
+        let abi.PreparedAArch64AbiFunc prep ← build_narrow_spills_case()
+        let list<reg_plan.SpillRequest> reqs ← prep.verified_reg_plan.plan.spill_requests
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I8)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I16)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I32)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I64)
+
+        do {
+            let list<signed> obj ← abi.emit_abi_func_macho(prep)
+            let string asm ← abi.emit_abi_func_asm(prep)
+            assert obj[0] ≡ 0xcf and obj[1] ≡ 0xfa and obj[2] ≡ 0xed and obj[3] ≡ 0xfe
+            assert asm.contains("strb w")
+            assert asm.contains("ldrb w")
+            assert asm.contains("strh w")
+            assert asm.contains("ldrh w")
+            assert asm.contains("str w")
+            assert asm.contains("ldr w")
+            assert asm.contains("str x")
+            assert asm.contains("ldr x")
+        }
+        catch err {
+            panic err
+        }
+
+        # Forge a spill slot smaller than its scalar width and confirm fail-closed rejection (zero bytes).
+        mut list<frame.FrameSlot> bad_slots ← copy prep.verified_frame_plan.plan.slots
+        mut bool shrunk ← false
+
+        for range 0 ‥ bad_slots.length() let idx {
+            let frame.FrameSlot s ← bad_slots[idx]
+
+            if s.kind ≡ frame.FrameSlotKind.Spill and s.size_bytes ≻ 1 {
+                bad_slots[idx] ← frame.FrameSlot { size_bytes ← s.size_bytes - 1 } from s
+                shrunk ← true
+                break
+            }
+        }
+
+        assert shrunk
+        let frame.FramePlan bad_fp ← frame.FramePlan { slots ← bad_slots } from prep.verified_frame_plan.plan
+        let frame.VerifiedFramePlan bad_vfp ← frame.VerifiedFramePlan { plan ← bad_fp } from prep.verified_frame_plan
+        let abi.PreparedAArch64AbiFunc bad_p ← abi.PreparedAArch64AbiFunc { verified_frame_plan ← bad_vfp } from prep
+        require_err(abi.AbiModuleInput { funcs ← [bad_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "invalid-frame-plan", "undersized-spill-slot")
+    }
+}

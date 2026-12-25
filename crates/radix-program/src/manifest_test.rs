@@ -346,12 +346,23 @@ fn target_tables_reject_unknown_key_naming_it_and_the_accepted_spellings() {
 #[test]
 fn target_tables_accept_target_spellings() {
     let manifest = manifest_with_target_tables(
-        "\n[target.wgsl-text]\nbindings = \"w.toml\"\n\n[target.rust]\n\n[target.ts]\n",
+        "\n[target.wgsl-text]\nbindings = \"w.toml\"\n\n[target.rust]\n\n[target.ts]\n\n[target.llvm]\nopt = \"O2\"\nllvm_dir = \"/opt/llvm/bin\"\nclang = \"/opt/llvm/bin/clang\"\ncgu_count = 4\nthinlto = true\n",
     );
     validate_target_tables(&manifest.target, Path::new("faber.toml"))
         .expect("target spellings validate");
     let empty = manifest_with_target_tables("");
     validate_target_tables(&empty.target, Path::new("faber.toml")).expect("no tables validate");
+}
+
+#[test]
+fn target_tables_accept_llvm_without_adding_builtin_target() {
+    assert_eq!(Target::from_spelling("llvm"), None);
+    let manifest = manifest_with_target_tables("\n[target.wgsl]\nbindings = \"b.toml\"\n");
+    let err = validate_target_tables(&manifest.target, Path::new("faber.toml"))
+        .expect_err("unknown table must still fail");
+    let accepted: Vec<&str> = accepted_arg(&err).split(", ").collect();
+    assert!(accepted.contains(&"llvm"));
+    assert!(accepted.contains(&"wasm"));
 }
 
 #[test]

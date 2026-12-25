@@ -774,8 +774,7 @@ impl FnLowerer<'_> {
         };
         let bound = i64::try_from(*raw_cap)
             .map_err(|_| refuse("bounded-queue-stack-capacity-overflow", &self.name))?;
-        let len_imp = self.imports.array_length();
-        let live = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let live = self.emit_array_length(&mut cursor.insts, handle);
         let limit = self.emit_const(&mut cursor.insts, Constant::I64(bound));
         let full = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, live, limit);
         self.emit_message_trap_branch(
@@ -1166,7 +1165,7 @@ impl FnLowerer<'_> {
             LoweredValue::Physical {
                 addr: dst_addr,
                 layout: opt_layout.clone(),
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
             },
             cursor,
             completed,
@@ -1584,8 +1583,13 @@ impl FnLowerer<'_> {
                 insts: vec![],
                 block_vals: saved_vals.clone(),
             };
-            let payload =
-                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let payload = self.read_option_payload(
+                addr,
+                crate::aggregate::PhysicalOrigin::Unknown,
+                &m.repr,
+                payload_offset,
+                &mut hit_cursor,
+            )?;
             let text_ptr = match (kind, payload) {
                 (0, LoweredValue::Handle { ptr, .. }) => ptr,
                 (1, LoweredValue::Handle { ptr, .. }) => {

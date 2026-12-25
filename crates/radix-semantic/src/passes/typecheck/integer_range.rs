@@ -382,6 +382,21 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// Whether host integer expressions preserve exact mathematical intervals
+    /// across chained operators instead of re-reading each subexpression's
+    /// power-of-two container width.
+    pub(super) fn exact_host_intervals(&self) -> bool {
+        !self.body.posture.is_device_function()
+            && matches!(
+                self.config.target.int_width_admission(),
+                IntWidthAdmission::All
+                    | IntWidthAdmission::UpTo128AndInferredWide
+                    | IntWidthAdmission::NativeAndWide
+                    | IntWidthAdmission::NativeAndInferredWide
+                    | IntWidthAdmission::NativeAndExactInferred128
+            )
+    }
+
     pub(super) fn exact_host_integers(&self) -> bool {
         !self.body.posture.is_device_function()
             && self.config.target.int_width_admission()
@@ -433,35 +448,86 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn record_exact_host_expr(&mut self, expr: &HirExpression, ty: TypeId) {
-        if !self.exact_host_integers() || self.plain_int_width(ty).is_none() {
+        if !self.exact_host_intervals() {
             return;
         }
+        let Some(declared_width) = self.plain_int_width(ty) else {
+            return;
+        };
         let range = match &expr.kind {
             HirExpressionKind::Binary(op, l, r) => self
                 .exact_host_operand(l)
                 .zip(self.exact_host_operand(r))
-                .and_then(|(l, r)| Self::scalar_binary_range(*op, &l, &r)),
+                .and_then(|(l, r)| match op {
+                    HirBinOp::BitAnd => Some(l.bit_and(&r)),
+                    HirBinOp::BitOr | HirBinOp::BitXor => Some(l.hull(&r)),
+                    HirBinOp::Shr => Some(l),
+                    _ => Self::scalar_binary_range(*op, &l, &r),
+                }),
             HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, operand) => {
                 self.exact_host_operand(operand).map(|r| r.neg())
             }
-            HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if args.is_empty()
-                    && self.interner.is_some_and(|i| {
-                        radix_intrinsics::IntrinsicId::from_canonical_key(i.resolve(*name))
-                            == Some(radix_intrinsics::IntrinsicId::Abs)
-                    }) =>
-            {
-                self.exact_host_operand(receiver).map(|r| r.abs())
+            HirExpressionKind::Unary(radix_hir::HirUnOp::BitNot, operand) => {
+                self.exact_host_operand(operand).map(|r| r.bit_not())
+            }
+            HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
+                self.exact_host_method_range(receiver, *name, args)
             }
             _ => None,
         };
+        // Avoid recording a narrower exact interval when a trapping ranged cell
+        // pinned the expression type to its wider declared width (`i + 1` over
+        // `trapping<i64, 0..E>` stays `i64` rather than shrinking downstream).
+        // On `NativeAndInferredWide` targets, `width_type` collapses wide
+        // inferred results back to `I64`, so `declared_bits <= range_bits`
+        // remains true there while still blocking ranged-cell shrinkage.
         if let Some(range) = range {
-            self.store_state.exact_host_exprs.insert(expr.id, range);
+            let preserves_declared = match (
+                declared_width.int_bit_width(),
+                range.smallest_width().int_bit_width(),
+            ) {
+                (Some(declared_bits), Some(range_bits)) => declared_bits <= range_bits,
+                (_, None) => true,
+                (None, Some(_)) => false,
+            };
+            if preserves_declared {
+                self.store_state.exact_host_exprs.insert(expr.id, range);
+            }
+        }
+    }
+
+    fn exact_host_method_range(
+        &mut self,
+        receiver: &HirExpression,
+        name: Symbol,
+        args: &[radix_hir::HirCallArg],
+    ) -> Option<ExactRange> {
+        let id = radix_intrinsics::IntrinsicId::from_canonical_key(self.interner?.resolve(name))?;
+        let carrier = self.value_carrier_type(receiver.ty?);
+        self.plain_int_width(carrier)?;
+        let base = self.exact_host_operand(receiver)?;
+        match id {
+            radix_intrinsics::IntrinsicId::Abs if args.is_empty() => Some(base.abs()),
+            radix_intrinsics::IntrinsicId::Power if args.len() == 1 => {
+                match const_int_value(&args[0].expr) {
+                    Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
+                        base.pow_const(exponent)
+                    }
+                    _ => Some(base.pow_unbounded()),
+                }
+            }
+            radix_intrinsics::IntrinsicId::ShiftedLeft if args.len() == 1 => {
+                base.shl(&Self::method_arg_range(&base, args))
+            }
+            radix_intrinsics::IntrinsicId::Divided if args.len() == 1 => {
+                Some(base.floor_div(&Self::method_arg_range(&base, args)))
+            }
+            _ => None,
         }
     }
 
     pub(super) fn record_exact_host_local(&mut self, def: DefId, init: &HirExpression, ty: TypeId) {
-        if self.exact_host_integers()
+        if self.exact_host_intervals()
             && self
                 .plain_int_width(ty)
                 .is_some_and(NumericWidth::is_wide_int)
@@ -1018,7 +1084,7 @@ impl TypeChecker<'_> {
             );
         }
         let operand = |expr, classified| {
-            if self.exact_host_integers() {
+            if self.exact_host_intervals() {
                 self.exact_host_operand(expr)
                     .or_else(|| Self::operand_range(classified))
             } else {
@@ -1138,7 +1204,7 @@ impl TypeChecker<'_> {
         else {
             return result;
         };
-        let base = if self.exact_host_integers() {
+        let base = if self.exact_host_intervals() {
             self.exact_host_operand(receiver).unwrap_or(base)
         } else {
             base
@@ -1473,7 +1539,15 @@ impl TypeChecker<'_> {
                 span,
             );
         }
-        let (a, b) = (Self::operand_range(&l)?, Self::operand_range(&r)?);
+        let operand = |expr, classified| {
+            if self.exact_host_intervals() {
+                self.exact_host_operand(expr)
+                    .or_else(|| Self::operand_range(classified))
+            } else {
+                Self::operand_range(classified)
+            }
+        };
+        let (a, b) = (operand(lhs, &l)?, operand(rhs, &r)?);
         let result = match op {
             HirBinOp::BitAnd => a.bit_and(&b),
             HirBinOp::BitOr | HirBinOp::BitXor => a.hull(&b),
@@ -1535,7 +1609,7 @@ impl TypeChecker<'_> {
                 radix_hir::HirUnOp::Not => None,
             };
         }
-        let a = if self.exact_host_integers() {
+        let a = if self.exact_host_intervals() {
             self.exact_host_operand(operand)
                 .or_else(|| ExactRange::from_width(width))?
         } else {

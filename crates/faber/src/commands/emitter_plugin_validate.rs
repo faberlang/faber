@@ -50,7 +50,7 @@ pub(super) fn validate_emit_args(target: &str, args: &crate::cli::EmitArgs) {
         refuse("`--no-package` is not supported for an external emit target");
     }
     if args.source.locale.is_some()
-        && !matches!(canonical_external_target(target), "isa" | "wasm32")
+        && !matches!(canonical_external_target(target), "isa" | "wasm32" | "llvm")
     {
         refuse("`--locale` is not supported for an external emit target");
     }
@@ -105,12 +105,17 @@ pub(super) fn validate_build_args<'a>(args: &'a crate::cli::BuildArgs) -> &'a st
         .target
         .as_deref()
         .is_some_and(|name| canonical_external_target(name) == "isa");
+    let is_llvm_build = args
+        .target
+        .as_deref()
+        .is_some_and(|name| canonical_external_target(name) == "llvm");
     let is_lir_wasm_build = args
         .target
         .as_deref()
         .is_some_and(|name| canonical_external_target(name) == "wasm32");
-    if (!is_isa_build && (args.release || args.linker.is_some()))
-        || (!is_isa_build && !is_lir_wasm_build && args.source.locale.is_some())
+    let is_native_lir_build = is_isa_build || is_llvm_build;
+    if (!is_native_lir_build && (args.release || args.linker.is_some()))
+        || (!is_native_lir_build && !is_lir_wasm_build && args.source.locale.is_some())
         || args.format
         || args.linter
     {

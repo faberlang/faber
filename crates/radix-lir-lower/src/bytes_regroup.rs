@@ -364,8 +364,7 @@ impl FnLowerer<'_> {
             }
             SeqKind::Array { .. } => {
                 let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-                let imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cur.insts, imp, &[handle], Ty::I64);
+                let len = self.emit_array_length(&mut cur.insts, handle);
                 Ok((handle, len))
             }
             SeqKind::Bounded { .. } => {
@@ -623,7 +622,7 @@ impl FnLowerer<'_> {
             SeqKind::Bounded { layout, .. } => LoweredValue::Physical {
                 addr: dst_state,
                 layout: layout.clone(),
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::Unknown,
             },
         }
     }
@@ -1246,7 +1245,7 @@ impl FnLowerer<'_> {
             let tag = self.ld_u8(&mut cur.insts, opt_addr, 0);
             let z8 = self.emit_const(&mut cur.insts, Constant::I8(0));
             let is_some = self.emit_cmp(&mut cur.insts, CmpOp::Ne, tag, z8);
-            let out = self.slot_addr(&mut cur.insts, dl.size, dl.align);
+            let (out, origin) = self.slot_addr_origin(&mut cur.insts, dl.size, dl.align);
             let [some_bb, none_bb, done_bb] = self.ab();
             let saved = cur.block_vals.clone();
             seal_br(cur, comp, is_some, some_bb, none_bb, none_bb, saved.clone());
@@ -1254,7 +1253,7 @@ impl FnLowerer<'_> {
             let none_lv = LoweredValue::Physical {
                 addr: out,
                 layout: dl.clone(),
-                base_place: None,
+                base_place: origin.clone(),
             };
             self.write_opt_dest(dest, none_lv, cur, comp)?;
             seal_jmp(cur, comp, done_bb, some_bb, saved.clone());
@@ -1278,7 +1277,7 @@ impl FnLowerer<'_> {
                     Ok(LoweredValue::Physical {
                         addr: out,
                         layout: dlc,
-                        base_place: None,
+                        base_place: origin,
                     })
                 },
             )?;
@@ -1555,8 +1554,7 @@ impl FnLowerer<'_> {
             return Ok(false);
         };
         let src_h = self.expect_array_handle(arg, src_r, cur, comp)?;
-        let li = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, li, &[src_h], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src_h);
         let mut bad = self.emit_const(&mut cur.insts, Constant::I8(0));
         let has_bounds = dmin > 0 || dmax.is_some();
         if dmin > 0 {

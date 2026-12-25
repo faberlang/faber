@@ -26,6 +26,7 @@ use faber_emitter_api::{
 
 #[cfg(faber_generated_isa)]
 mod bridge;
+mod constant;
 #[cfg(faber_generated_isa)]
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 

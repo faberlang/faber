@@ -29,6 +29,7 @@ Any other envelope version, legacy `(target ...)` field, malformed syntax, or va
 - **Minimum version:** **LLVM 18+**. Emitted IR uses **opaque pointers (`ptr`) exclusively**. Legacy typed-pointer syntax (`i8*`, `i64*`, `%T*`, `getelementptr inbounds %T, %T*`, `bitcast ... to i8*`) is **forbidden**.
 - **Default `emit` output:** Textual LLVM IR (`.ll`, `output_extension: "ll"` in the plugin capability descriptor). Emitting `.ll` requires **zero host LLVM toolchain**, so `faber emit -t llvm` and public emitter checks run in any environment.
 - **Compiled artifacts:** Object (`.o` / `.obj`), bitcode (`.bc`), and assembly (`.s`) emission are explicit flags / Phase 3 build routes invoking external LLVM tools (`llc`, `opt`, or `clang`). They never become implicit dependencies of `emit`.
+- **CLI routing & manifest contract:** Opt-in `faber emit -t llvm`, `faber emit -t llvm --asm`, `faber build -t llvm`, `[target.llvm]` schema/precedence, and fail-closed refusal handling are specified in [`llvm-cli-integration.md`](llvm-cli-integration.md).
 - **Zero runtime fork:** External `faber-rt-v1` imports and entry adapters (`__faber_program_entry_v1`) link directly against the existing `libfaber_rt_clif.a` / `faber_rt_clif.lib` archive via `crates/faber/src/package/clif_build.rs` (`ISA_ENTRY_TRAMPOLINE_C` / `ISA_NO_ENTRY_TRAMPOLINE_C`).
 
 ### 1.3 Module header and target profile
@@ -48,6 +49,7 @@ Target profiles in `crates/radix-lir/src/target.rs`:
 | --- | --- | --- | --- | --- |
 | `aarch64-apple-darwin` | 8 | Little | 16 | Yes (LP64 / AAPCS64) |
 | `aarch64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / AAPCS64) |
+| `riscv64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / LP64D) |
 | `x86_64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / SysV AMD64) |
 | `x86_64-pc-windows-msvc` | 8 | Little | 16 | Yes (LLP64 / Win64 COFF) |
 | `clif-host` | 8 | Little | 16 | Resolves to host 64-bit triple or refuses |
@@ -83,6 +85,11 @@ Every `Ty` variant from `crates/radix-lir/src/types.rs` maps bijectively to one 
 | `Ty::V128(LaneTy::F64)` | `v128.f64` | 16 bytes | `<2 x double>` | `simd-128` |
 
 LIR carries no aggregate value types in SSA; structs, unions, and optionals are lowered to scalars and `StackSlot`s before entering LIR. LLVM aggregate types `{ T0, T1 }` appear **only** as internal ABI carriers for `IntBinOvf` results, `cmpxchg` results, and 2-value `CallConv::FaberFast` returns.
+
+**`V128` schema-1 operation surface** (`crates/radix-lir/src/validate.rs`, `crates/radix-lir/src/semantics.rs`, `native/norma/src/lir/validate.fab`):
+
+- **Admitted operations:** `Op::Load` (natural `align 16`, `Unaligned` → `1`, `Bytes(n)` → `n`, optional `volatile`), `Op::Store` (same alignment and `volatile` rules), and `Op::Select` (scalar `i8` condition lowered as `icmp ne i8 %cond, 0` + whole-vector `select i1 %c, <vec> %when_true, <vec> %when_false`, **not** a per-lane mask select). `V128` values also pass through block params / `phi`, `Call`/`CallImport`/`CallIndirect`, `Return` (including 2-value `{ <vec>, <vec> }` under `FaberFast`), and 16-byte aligned `StackSlot`s.
+- **Not admitted in schema 1:** `Op::Const` (no `Constant::V128` variant), `Op::IntBin`, `Op::IntBinOvf`, `Op::IntBinSat`, `Op::Bit`, `Op::BitNot`, `Op::FloatBin`, `Op::Fma`, `Op::Cmp`, `Op::Atomic`, and `Op::Convert` (including `ConvertOp::Bitcast`: neither `v128.<lane1> <-> v128.<lane2>` nor `v128 <-> i128` is permitted; `Bitcast` admits only `f32<->i32`, `f64<->i64`, and `ptr<->i64`). `Scalar::V128` in `semantics.rs` carries raw 16-byte payloads for oracle byte conversion only.
 
 ### 2.2 All 8 `Constant` variants
 
@@ -451,7 +458,9 @@ Indirect call through `ptr %callee` using the explicit call-site `sig` (never in
 
 ### 3.24 `Atomic { op, addr, val, expected, ordering }`
 
-Gated by `Feature::Atomics`. Operands are validated integer scalars (`validate.rs:1017-1160`). LLVM alignment is always natural `<T.canonical_byte_size()>` (LLVM requires atomic accesses to be naturally aligned).
+Gated by `Feature::Atomics`. Operands are validated **integer scalars only** (`i8`, `i16`, `i32`, `i64`, `i128`; `validate.rs:1017-1160`, `validate.fab`). `Ty::Ptr`, `Ty::F32`, `Ty::F64`, and `Ty::V128` are **not** admitted by LIR schema 1 validation and fail closed (`llvm_validation_failed`, exit `65`). LLVM alignment is always natural `<T.canonical_byte_size()>` (`i8=1, i16=2, i32=4, i64=8, i128=16`), as LLVM requires atomic accesses to be naturally aligned.
+
+Wire/IR operand order note: `(atomic cmpxchg <ord> <addr> <val> <expected>)` places the desired new value (`val`) **before** the comparison value (`expected`), whereas LLVM IR `cmpxchg ptr %addr, <T> %expected, <T> %val <succ> <fail>, align <sz>` takes `expected` **before** `val`.
 
 `Ordering` mapping for atomics:
 
@@ -471,7 +480,7 @@ Gated by `Feature::Atomics`. Operands are validated integer scalars (`validate.r
 | `Exchange` | `%r = atomicrmw xchg ptr %addr, <T> %val <ord>, align <sz>` | All 5 orderings legal |
 | `CompareExchange` | `%p = cmpxchg ptr %addr, <T> %expected, <T> %val <succ> <fail>, align <sz>` then `%r = extractvalue { <T>, i1 } %p, 0` | All 5 orderings map cleanly via the table above; **never** expose element 1 (LIR returns previous value only) |
 
-Note: `i128` atomics emit standard LLVM `i128` atomic instructions; on targets lacking lock-free 128-bit hardware support, Phase 3 linking requires target libatomic support or an explicit target-profile refusal.
+Note on `i128` atomics: unlike `emitters/isa` (which fails closed on `i128` atomics), `emitters/llvm` emits standard LLVM `i128` atomic instructions (`align 16`), which pass LLVM 18+/23 verification. On targets lacking lock-free 128-bit hardware atomics (e.g. baseline `x86_64` without `cmpxchg16b` or `riscv64` without `zacas`), Phase 3 linking requires target `libatomic` support or an explicit target-profile refusal.
 
 ## 4. Control flow and `phi` lowering
 
@@ -523,6 +532,25 @@ Therefore, before emitting `phi` nodes for a function, execute this deterministi
 | --- | --- | --- | --- | --- |
 | `FaberFast` | `fast` | `fastcc` | 2 (`{ T0, T1 }`) | Internal LIR functions and Faber-facing entries (`Main`, `Test`, `Export`) |
 | `PlatformC` | `c` | `ccc` | 1 | External `faber-rt-v1` / C ABI imports, C-ABI export shims, and `CallIndirect` targeting C |
+
+#### Verified target-specific `PlatformC` ABI notes (Clang 23.1.5 probe)
+
+Schema-1 LIR `types.Sig` is sign-agnostic (`i8`, `i16`, `i32`, `i64`, `i128` carry no signedness). Probing `clang -target <triple> -O2/-O3` across the five supported 64-bit targets yields the following C-ABI expectations for `ccc` declarations, definitions, and indirect calls:
+
+| Target triple | `i8` / `i16` (`u8` / `u16`) extension | `i32` extension | `i128` across `PlatformC` | `v128` (`v4f32`) across `PlatformC` |
+| --- | --- | --- | --- | --- |
+| `aarch64-apple-darwin` (Apple AAPCS64) | Caller extends to 32 bits (`signext` / `zeroext`); `-O3` callee trusts upper bits (`mov w0, w0` / `sxtw x0, w0`) | None | Direct `i128` | Direct `<4 x float>` |
+| `aarch64-unknown-linux-gnu` (Linux AAPCS64) | Callee extends (`and #0xff` / `sxtb` / `#0xffff` / `sxth`); raw `i8`/`i16` matches | None | Direct `i128` | Direct `<4 x float>` |
+| `x86_64-unknown-linux-gnu` (SysV AMD64) | Caller extends to 32 bits (`signext` / `zeroext`); `-O3` callee trusts upper bits (`movl %edi, %eax` / `movslq %edi, %rax`) | None | Direct `i128` | Direct `<4 x float>` |
+| `x86_64-pc-windows-msvc` (Win64 MSVC) | Callee extends (`movzbl` / `movsbq` / `movzwl` / `movswq`); raw `i8`/`i16` matches | None | Indirect by-ref `ptr readonly align 16` params; `<2 x i64>` return | Direct `<4 x float>` |
+| `riscv64-unknown-linux-gnu` (RV64 LP64D) | Caller extends to 64 bits (`signext` / `zeroext`); `-O3` callee relies on caller | Caller sign-extends to 64 bits (`signext`) | Direct `i128` | Coerced to `i128` without RVV vector ABI |
+
+Audit against live runtime and ABI fixtures:
+
+- **`runtime/clif/src/rt_v1.rs`:** All `i8` parameters and returns are boolean `0`/`1` flags (e.g. `unsigned_slot`, `narrow`, `value`, `-> i8`), where zero-extended raw `i8` agrees with both `signext` and `zeroext`. No `extern "C"` entrypoint takes or returns `i16`, `u16`, `i128`, `u128` (wide trap helpers split `i128` into `(low: i64, high: i64)`), or `v128`.
+- **`emitters/isa/tests/foreign/abi_*.c`:** `c_mixed_sum` / `c_mixed_checksum` pass `uint8_t`/`uint16_t` with non-negative values (`0x3C`, `0x5A`, `0x7E`, `0x1234`, `0x2B4D`, `0x3456`). Passing negative `int8_t`/`int16_t` via raw `ccc i8`/`i16` without `signext` miscompiles under optimization on caller-extended ABIs (empirically verified on `aarch64-apple-darwin` Clang 23.1.5: `call ccc i64 @c_check_i8(i8 -1)` returns `-1` at `-O0` and `255` at `-O3`).
+- **Schema-1 lowering rule & follow-ups:** Because `types.Sig` carries no signedness, `emitters/llvm` emits raw LLVM types (`i8`, `i16`, `i32`, `i128`, `<N x T>`) on `ccc` imports, definitions, and indirect calls. Arbitrary C interop involving negative `int8_t`/`int16_t` (or `int32_t` on RV64), Win64 MSVC `i128` by-ref lowering, or RV64 non-RVV `v128` coercion requires sign/ABI metadata in a future schema revision or target-specific C-shim adapters in Phase 3.
+- **Indirect calls:** `CallIndirect` uses its explicit call-site `sig.cc` (`fastcc` vs `ccc`). Two-value `{ T0, T1 }` returns are restricted to `FaberFast` and unpacked via `extractvalue`; attempting `> 1` return under `PlatformC` fails closed.
 
 ### 5.2 `DataObject`
 
@@ -602,13 +630,16 @@ No partial `.ll` (or `.o`/`.bc`/`.s`) output is published on any refusal. Exit s
 | `capability` | `llvm_narrow_ptr_unsupported` | `2` (`EXIT_UNSUPPORTED`) | 4-byte pointer target profile (`wasm32`) |
 | `capability` | `llvm_missing_feature` | `2` (`EXIT_UNSUPPORTED`) | Program requires a `Feature` absent from the selected target profile |
 | `capability` | `llvm_unsupported_section` | `2` (`EXIT_UNSUPPORTED`) | Authored `section` placement incompatible with target object format |
+| `capability` | `llvm_unsupported_emit_mode` | `2` (`EXIT_UNSUPPORTED`) | Non-`ll` `--emit` mode requested before compiled artifact emission is implemented |
 | `lowering` | `llvm_unsupported_atomic_ordering` | `65` (`EXIT_DATA_ERROR`) | Illegal LLVM ordering (`release`/`acq_rel` on `AtomicOp::Load`, `acquire`/`acq_rel` on `AtomicOp::Store`) |
 | `lowering` | `llvm_duplicate_switch_case` | `65` (`EXIT_DATA_ERROR`) | Duplicate `SwitchCase.value` inside one `Term::Switch` |
 | `lowering` | `llvm_unsupported_mem_len_ty` | `65` (`EXIT_DATA_ERROR`) | `MemCopy`/`MemZero` length wider than `i64` (`i128`) |
 | `lowering` | `llvm_unsupported_entry_sig` | `65` (`EXIT_DATA_ERROR`) | `EntryKind::Main` signature outside `([] | [ptr]) -> ([] | [i32] | [i64])` |
 | `lowering` | `llvm_reserved_entry_symbol` | `65` (`EXIT_DATA_ERROR`) | `Export`/`Test` name collides with reserved runtime/entry symbol |
-| `toolchain` | `llvm_toolchain_unavailable` | `69` (`EXIT_UNAVAILABLE`) | Explicit `.o`/`.bc`/`.s` or `build` requested without required LLVM tool on `PATH` |
-| `toolchain` | `llvm_toolchain_failed` | `70` (`EXIT_SOFTWARE`) | `opt`, `llc`, or system linker exited nonzero |
+| `toolchain` | `llvm_toolchain_missing` | `69` (`EXIT_UNAVAILABLE`) | Required LLVM tool (`clang`, `llvm-as`, `opt`, or `lld`) not found at explicit override, `LLVM_HOME`, or `PATH` |
+| `toolchain` | `llvm_toolchain_version_unsupported` | `69` (`EXIT_UNAVAILABLE`) | Discovered `clang` major version below 18 or Apple Xcode Clang/LLVM banner |
+| `toolchain` | `llvm_toolchain_version_mismatch` | `69` (`EXIT_UNAVAILABLE`) | Companion tool (`llvm-as`, `opt`, or `lld`) major version does not match `clang` |
+| `toolchain` | `llvm_toolchain_probe_failed` | `70` (`EXIT_SOFTWARE`) | Executing `--version` failed, exited nonzero, or produced an unparseable banner |
 | `usage` | `llvm_invalid_option` | `64` (`EXIT_USAGE`) | Unknown CLI flag or missing argument |
 
 ## 7. Complete cross-check summary table
@@ -697,3 +728,37 @@ No partial `.ll` (or `.o`/`.bc`/`.s`) output is published on any refusal. Exit s
 | `StackSlot` (`Local` / `OutParam`) | Hoisted entry-block `alloca [<sz> x i8], align <al>` | `program.rs`, §3.12 |
 | `Import` | `declare ccc <ret> @"<name>"(...)` | `program.rs`, `validate.rs` |
 | `Entry` (`Main` / `Export` / `Test`) | `@__faber_program_entry_v1` (`ccc`) / external `"<name>"` | `clif_build.rs`, `rt_v1.rs`, §5.4 |
+
+## 8. Long-tail target verification (`riscv64` & `x86_64-pc-windows-msvc`)
+
+Cross-target emission, `llvm-as` + `opt -passes=verify`, `-O0`/`-O3` object compilation, ELF64/COFF header/section/symbol/relocation inspection (`llvm-readobj -h -S -s -r`), and disassembly (`llvm-objdump -d -r`) were verified empirically with upstream **LLVM/Clang 23.1.5**. Re-run with:
+
+```sh
+fsh --library-home native emitters/llvm/tests/verify_longtail.fab [--llvm-dir <llvm-bin-dir>]
+```
+
+Both target profiles in `emitters/llvm/src/target.fab` match Clang 23.1.5 `target datalayout` strings byte-for-byte. No host-execution runner (`qemu-riscv64`, RISC-V cross-sysroot, or Windows MSVC host) was present on the verification host (Apple Silicon macOS), so execution remains gated on target runtime archives and linkers as documented below.
+
+### 8.1 `riscv64-unknown-linux-gnu` (LP64D ELF64)
+
+- **Object & ABI identity:** `elf64-littleriscv`, `EM_RISCV (0xF3)`, `EF_RISCV_FLOAT_ABI_DOUBLE (0x4)`, `EF_RISCV_RVC (0x1)`, `SHT_RISCV_ATTRIBUTES (0x70000003)` baseline ISA `rv64gc` (`zaamo`/`zalrsc`, no `v`, no `zacas`).
+- **Visibility, sections, & relocations:** `__faber_program_entry_v1` emits `STV_HIDDEN (0x2)`; exported wrappers emit `STB_GLOBAL` with default visibility; custom `.rodata.faber` emits as its own `SHT_PROGBITS` + `SHF_ALLOC` section. Code relocations use `R_RISCV_PCREL_HI20`, `R_RISCV_PCREL_LO12_I`, `R_RISCV_CALL_PLT`, `R_RISCV_RELAX`, `R_RISCV_RVC_BRANCH`, and `R_RISCV_BRANCH`.
+- **Atomics & `i128`:** `i32`/`i64` atomics and fences lower natively to RV64A (`amoadd.{w,d}.aqrl`, `amoswap.{w,d}.aqrl`, `lr.{w,d}.aq[rl]`/`sc.{w,d}.rl`, `fence.tso`, `fence r, rw`, `fence rw, w`, `fence rw, rw`). **All five `i128` atomic ops** emit libatomic libcalls (`__atomic_load_16`, `__atomic_store_16`, `__atomic_fetch_add_16`, `__atomic_exchange_16`, `__atomic_compare_exchange_16`) on LLVM 23.1.5 — both on baseline `rv64gc` and with `-march=rv64gc_zacas` / `llc -mattr=+a,+zacas`. `sdiv i128` emits `__divti3` (`libgcc` / `compiler-rt`).
+- **Float & `V128` codegen:** `llvm.fma.f64` lowers natively to `fmadd.d`; `llvm.roundeven.f64` lowers inline via `fclass.d` + `fabs.d` + `flt.d` + `fcvt.l.d ..., rne` + `fcvt.d.l ..., rne` + `fsgnj.d` (no `libm` call). Without RVV, `V128` (`<4 x float>`, `<4 x i32>`) scalarizes to 4× `flw`/`fsw` and byte-wise `sb` for unaligned integer vector stores.
+- **`PlatformC` `v128` ABI gap:** Clang's C frontend coerces `v4f32` to `i128` in integer registers `a0:a1`/`a2:a3` (even under `-march=rv64gcv` with LP64D), whereas raw `emitters/llvm` `ccc <4 x float>` passes in float registers `fa0..fa3` with an indirect `sret` pointer in `a0`. C interop taking/returning `v128` on RV64 requires a C shim or ABI metadata in a future schema revision.
+- **Link & run prerequisites:** `riscv64-unknown-linux-gnu` is **not** currently in the Faber release/CI matrix (`build-faber-edge.yml`, `release-faber.yml`). End-to-end execution requires a cross-built `libfaber_rt_clif-riscv64-unknown-linux-gnu-<digest>.a`, a RISC-V glibc sysroot + cross-linker, `-latomic` (when `i128` atomics are used), `libgcc`/`compiler-rt` (`__divti3`), and native hardware or `qemu-riscv64`.
+
+### 8.2 `x86_64-pc-windows-msvc` (LLP64 Win64 COFF)
+
+- **Object & ABI identity:** `COFF-x86-64`, `IMAGE_FILE_MACHINE_AMD64 (0x8664)`, automatic `.pdata` and `.xdata` Win64 SEH unwind sections (`IMAGE_REL_AMD64_ADDR32NB`), `IMAGE_REL_AMD64_REL32` code relocations, and `_fltused` undefined external for floating-point code (supplied by `msvcrt.lib` / `ucrt.lib`). Clang 23.1.5 defaults the triple to `x86_64-pc-windows-msvc19.33.0`; `compile.fab` already passes `-Wno-override-module`.
+- **Visibility & sections:** `emitters/llvm` omits ELF/Mach-O `hidden` visibility completely (`define ccc i32 @__faber_program_entry_v1(ptr %arena)`), emitting `StorageClass: External (0x2)` on entry and export symbols. Custom sections longer than 8 bytes (`.rdata$faber`, `.rodata.faber`, `.long_custom_name`) are valid COFF read-only sections encoded via string-table `/<offset>` headers (`IMAGE_SCN_MEM_READ`); `$`-suffixed names (`.rdata$*`) follow MSVC linker merge conventions into `.rdata`.
+- **Atomics, `i128` division, & baseline CPU feature gaps:**
+  - `i32`/`i64` atomics lower natively to `lock xadd{l,q}`, `xchg{l,q}`, and `lock cmpxchg{l,q}`.
+  - On **baseline** `x86_64-pc-windows-msvc` (no `+cx16`, no `+sse4.1`), **all five `i128` atomic ops** emit libatomic libcalls (`__atomic_*_16`), `sdiv i128` emits `__divti3`, `llvm.fma.f64` calls `fma` (UCRT), and `llvm.roundeven.f64` calls C23 `roundeven`.
+  - Enabling **`-mcx16`** lowers all five `i128` atomics inline to **`cmpxchg16b`** with zero `__atomic_*_16` libcalls.
+  - Enabling **`-msse4.1`** lowers `llvm.roundeven.f64` inline to **`roundsd $0x8, %xmm0, %xmm0`** with zero `roundeven` libm call.
+  - `__divti3` (and baseline `__atomic_*_16` without `-mcx16`) are **not** supplied by standard MSVC system libraries (`WINDOWS_MSVC_LINK_LIBS` in `crates/faber/src/package/clif_build.rs`).
+- **`PlatformC` `i128` & `v128` ABI details:**
+  - For `i128`, Clang's C frontend lowers `ccc` `__int128` **parameters** to indirect `ptr readonly align 16` and **return** to `<2 x i64>`, whereas raw `emitters/llvm` `ccc i128(i128, i128)` lowers to register pairs `%rcx:%rdx`, `%r8:%r9` and returns `%rax:%rdx` (**ABI-incompatible** with C `__int128`).
+  - For `v128` (`<4 x float>`), raw `ccc <4 x float>` matches Clang's C IR signature and lowers parameters to indirect 16-byte-aligned pointers (`movaps (%rcx), %xmm0`) and returns in `%xmm0`.
+- **Link & run prerequisites:** `x86_64-pc-windows-msvc` **is** in the Faber release/CI matrix. `crates/faber/src/package/clif_build.rs` defines the cross-archive naming `faber_rt_clif-x86_64-pc-windows-msvc-<digest>.lib`, `link.exe`/`lld-link.exe` flags (`/NOLOGO /OPT:REF /SUBSYSTEM:CONSOLE /STACK:16777216`), and the 15 `WINDOWS_MSVC_LINK_LIBS` (`msvcrt.lib` .. `ws2_32.lib`). Linking full LLVM output on Windows additionally requires a compiled `ISA_ENTRY_TRAMPOLINE_C` `.obj`, `-mcx16`/`-msse4.1` (or `x86-64-v2`) to avoid `__atomic_*_16`/`roundeven`, and compiler-rt builtins (or a shim) for `__divti3`.

@@ -4,7 +4,7 @@ use super::{
     FaberClifLeafFault, FaberClifListCell, FaberClifListHeader, FaberClifMatrixHeader,
     FaberClifPackedByteListHeader, FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader,
     FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue,
-    FaberClifTextHandle,
+    FaberClifTextHandle, FaberRtV1ArrayHeader,
 };
 
 #[test]
@@ -67,6 +67,11 @@ fn clif_list_shapes_have_expected_64_bit_layout() {
     assert_eq!(offset_of!(FaberClifListHeader, wide_storage), 24);
     assert_eq!(offset_of!(FaberClifListHeader, wide_len), 32);
     assert_eq!(offset_of!(FaberClifListHeader, wide_capacity), 40);
+    assert_eq!(size_of::<FaberRtV1ArrayHeader>(), 16);
+    assert_eq!(align_of::<FaberRtV1ArrayHeader>(), 8);
+    assert_eq!(offset_of!(FaberRtV1ArrayHeader, elem_tag), 0);
+    assert_eq!(offset_of!(FaberRtV1ArrayHeader, _pad), 4);
+    assert_eq!(offset_of!(FaberRtV1ArrayHeader, list), 8);
     assert_eq!(size_of::<FaberClifPackedByteListHeader>(), 24);
     assert_eq!(align_of::<FaberClifPackedByteListHeader>(), 8);
     assert_eq!(offset_of!(FaberClifPackedByteListHeader, items), 0);

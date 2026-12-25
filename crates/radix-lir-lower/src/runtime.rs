@@ -473,24 +473,36 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("non-scalar-value-op", &self.name));
         }
-        let text_hint = ValueRepr::Handle(HandleKind::Text);
-        let lhs = self.lower_typed_operand(lhs_op, cursor, completed, Some(&text_hint))?;
-        let rhs = self.lower_typed_operand(rhs_op, cursor, completed, Some(&text_hint))?;
-        let (
-            LoweredValue::Handle {
-                ptr: lp,
-                kind: HandleKind::Text,
-            },
-            LoweredValue::Handle {
-                ptr: rp,
-                kind: HandleKind::Text,
-            },
-        ) = (lhs, rhs)
-        else {
-            return Err(refuse("non-scalar-value-op", &self.name));
+        let ptr = if let (
+            MirOperand::Constant(MirConstant::String(lsym)),
+            MirOperand::Constant(MirConstant::String(rsym)),
+            Some(interner),
+        ) = (lhs_op, rhs_op, self.interner)
+        {
+            let mut folded = decode_textus_literal(interner.resolve(*lsym));
+            folded.push_str(&decode_textus_literal(interner.resolve(*rsym)));
+            let id = self.data.intern_text(&folded);
+            self.emit_data_addr(&mut cursor.insts, id)
+        } else {
+            let text_hint = ValueRepr::Handle(HandleKind::Text);
+            let lhs = self.lower_typed_operand(lhs_op, cursor, completed, Some(&text_hint))?;
+            let rhs = self.lower_typed_operand(rhs_op, cursor, completed, Some(&text_hint))?;
+            let (
+                LoweredValue::Handle {
+                    ptr: lp,
+                    kind: HandleKind::Text,
+                },
+                LoweredValue::Handle {
+                    ptr: rp,
+                    kind: HandleKind::Text,
+                },
+            ) = (lhs, rhs)
+            else {
+                return Err(refuse("non-scalar-value-op", &self.name));
+            };
+            let import = self.imports.text_concat();
+            self.call_rt_import_val(&mut cursor.insts, import, &[lp, rp], Ty::Ptr)
         };
-        let import = self.imports.text_concat();
-        let ptr = self.call_rt_import_val(&mut cursor.insts, import, &[lp, rp], Ty::Ptr);
         if matches!(dst_repr, ValueRepr::Handle(HandleKind::Value)) {
             let boxed = self.box_to_value(
                 LoweredValue::Handle {
@@ -649,10 +661,13 @@ impl FnLowerer<'_> {
         if let LoweredValue::Physical { base_place, .. } = &mut val {
             match arg {
                 MirOperand::Place(p) if p.projections.is_empty() => {
-                    *base_place = Some(p.base.clone())
+                    *base_place = crate::aggregate::PhysicalOrigin::Place(p.base.clone())
                 }
-                MirOperand::Place(_) => *base_place = None,
-                MirOperand::Temp(t) => *base_place = Some(radix_mir::MirPlaceBase::Temp(*t)),
+                MirOperand::Place(_) => *base_place = crate::aggregate::PhysicalOrigin::Unknown,
+                MirOperand::Temp(t) => {
+                    *base_place =
+                        crate::aggregate::PhysicalOrigin::Place(radix_mir::MirPlaceBase::Temp(*t))
+                }
                 _ => {}
             }
         }
@@ -911,7 +926,7 @@ impl FnLowerer<'_> {
                 addr,
                 &layout,
                 opt_ty,
-                base_place.as_ref(),
+                base_place.as_place(),
                 ctx,
                 cursor,
                 completed,
@@ -952,8 +967,7 @@ impl FnLowerer<'_> {
         ) else {
             return Err(refuse("runtime-call-format", &self.name));
         };
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, handle);
         let open_id = self.data.intern_text("[");
         let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
         let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1000,8 +1014,7 @@ impl FnLowerer<'_> {
         cursor.cur_bb_params = vec![];
         cursor.insts = vec![];
         let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
-        let get_imp = self.imports.array_get();
-        let raw = self.call_rt_import_val(&mut cursor.insts, get_imp, &[handle, i_param], Ty::I64);
+        let raw = self.emit_array_get(&mut cursor.insts, handle, i_param);
         let elem_val = self.decode_array_elem_value(&mut cursor.insts, raw, &info.elem);
         let elem_dyn = ctx.dynamic || elem_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
         let elem_ctx = DisplayCtx {
@@ -1682,7 +1695,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn display_name_for_repr(&self, repr: &ValueRepr, fallback: &str) -> String {
+    pub(crate) fn display_name_for_repr(&self, repr: &ValueRepr, fallback: &str) -> String {
         match repr {
             ValueRepr::Physical(PhysicalLayout {
                 kind:
@@ -1703,7 +1716,7 @@ impl FnLowerer<'_> {
         }
     }
 
-    fn render_tagged_names(
+    pub(crate) fn render_tagged_names(
         &mut self,
         addr: ValId,
         entries: Vec<(i32, String)>,
@@ -1716,43 +1729,66 @@ impl FnLowerer<'_> {
             return self.emit_data_addr(&mut cursor.insts, fallback_id);
         }
         let tag_val = self.emit_load_at(&mut cursor.insts, addr, 0, Ty::I32);
+        let entry_pos = completed.len();
+        let entry_bb = cursor.cur_bb_id;
+        let entry_params = std::mem::take(&mut cursor.cur_bb_params);
+        let entry_insts = std::mem::take(&mut cursor.insts);
         let merge_bb = self.alloc_block();
         let merge_msg = self.alloc_val();
+        let mut cases = Vec::with_capacity(entries.len());
+        let mut seen_tags = HashSet::with_capacity(entries.len());
         for (tag, label) in entries {
+            if !seen_tags.insert(tag) {
+                continue;
+            }
+            let arm_bb = self.alloc_block();
+            cases.push(radix_lir::SwitchCase {
+                value: i64::from(tag),
+                target: arm_bb,
+                args: vec![],
+            });
             let label_id = self.data.intern_text(&label);
-            let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(tag));
-            let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
-            let hit_bb = self.alloc_block();
-            let next_bb = self.alloc_block();
-            Self::branch_to(cursor, completed, matches, hit_bb, next_bb);
-            let hit_ptr = self.emit_data_addr(&mut cursor.insts, label_id);
-            let hit_insts = std::mem::take(&mut cursor.insts);
+            let mut arm_insts = Vec::with_capacity(1);
+            let hit_ptr = self.emit_data_addr(&mut arm_insts, label_id);
             completed.push(Block {
-                id: cursor.cur_bb_id,
+                id: arm_bb,
                 hint: BlockHint::Cold,
                 params: vec![],
-                insts: hit_insts,
+                insts: arm_insts,
                 term: Term::Jump {
                     target: merge_bb,
                     args: vec![hit_ptr],
                 },
             });
-            cursor.cur_bb_id = next_bb;
-            cursor.cur_bb_params = vec![];
         }
-        let fb_ptr = self.emit_data_addr(&mut cursor.insts, fallback_id);
-        let tail_insts = std::mem::take(&mut cursor.insts);
-        let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+        let default_bb = self.alloc_block();
+        let mut default_insts = Vec::with_capacity(1);
+        let fb_ptr = self.emit_data_addr(&mut default_insts, fallback_id);
         completed.push(Block {
-            id: cursor.cur_bb_id,
+            id: default_bb,
             hint: BlockHint::Cold,
-            params: tail_params,
-            insts: tail_insts,
+            params: vec![],
+            insts: default_insts,
             term: Term::Jump {
                 target: merge_bb,
                 args: vec![fb_ptr],
             },
         });
+        completed.insert(
+            entry_pos,
+            Block {
+                id: entry_bb,
+                hint: BlockHint::Normal,
+                params: entry_params,
+                insts: entry_insts,
+                term: Term::Switch {
+                    val: tag_val,
+                    cases,
+                    default_bb,
+                    default_args: vec![],
+                },
+            },
+        );
         cursor.cur_bb_id = merge_bb;
         cursor.cur_bb_params = vec![(merge_msg, Ty::Ptr)];
         cursor.insts = vec![];
@@ -1781,48 +1817,40 @@ impl FnLowerer<'_> {
         addr: ValId,
         layout: &PhysicalLayout,
         cursor: &mut BlockCursor,
-        completed: &mut Vec<Block>,
+        _completed: &mut Vec<Block>,
     ) -> Result<ValId, LowerError> {
         match &layout.kind {
-            AggregateLayoutKind::Union { members, .. } => {
-                let entries = members
-                    .iter()
-                    .map(|m| (m.tag, self.display_name_for_repr(&m.repr, "fault")))
-                    .collect();
-                Ok(self.render_tagged_names(addr, entries, "fault", cursor, completed))
-            }
-            AggregateLayoutKind::Enum { def, variants, .. } => {
-                if self.is_io_fault_with_payload(layout) {
-                    return self
-                        .render_io_fault_enum_panic_text(addr, *def, variants, cursor, completed);
+            AggregateLayoutKind::Union { .. } | AggregateLayoutKind::Enum { .. } => {
+                // Outline multi-variant panic formatting into a cached per-layout helper
+                // `(arena?, ptr) -> ptr` so every uncaught fallible call emits one `Op::Call`.
+                let helper_id = if let Some(&id) = self.aux.panic_helper_map.get(layout) {
+                    id
+                } else {
+                    let id = radix_lir::FuncId(self.aux.next_func_id);
+                    self.aux.next_func_id += 1;
+                    self.aux.panic_helper_map.insert(layout.clone(), id);
+                    self.aux.pending_panic_helpers.push(
+                        crate::structural_eq_helper::PendingPanicFormatHelper {
+                            id,
+                            layout: layout.clone(),
+                        },
+                    );
+                    id
+                };
+                let mut args = Vec::with_capacity(2);
+                if let Some(arena) = self.arena_val {
+                    args.push(arena);
                 }
-                let fallback = self
-                    .mir_ctx
-                    .display_names
-                    .get(def)
-                    .map_or("enum", String::as_str);
-                let entries = variants
-                    .iter()
-                    .map(|v| {
-                        let name = self
-                            .mir_ctx
-                            .display_names
-                            .get(&v.def)
-                            .cloned()
-                            .unwrap_or_else(|| fallback.to_owned());
-                        let label = if let Some((family, variant)) = name.split_once('.')
-                            && family == "IoFault"
-                            && let Some(code) =
-                                radix_runtime_contract::fault_codes::fault_code(family, variant)
-                        {
-                            format!("{code} {name}")
-                        } else {
-                            name
-                        };
-                        (v.tag, label)
-                    })
-                    .collect();
-                Ok(self.render_tagged_names(addr, entries, fallback, cursor, completed))
+                args.push(addr);
+                let out = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(out, Ty::Ptr)],
+                    op: Op::Call {
+                        func: helper_id,
+                        args,
+                    },
+                });
+                Ok(out)
             }
             AggregateLayoutKind::Struct { def, .. } => {
                 let name = self
@@ -1855,14 +1883,23 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-format", &self.name));
         };
         let decoded = decode_textus_literal(interner.resolve(template));
+        enum ArgPiece {
+            Lit(String),
+            Val(ValId),
+        }
         let mut rendered = Vec::with_capacity(args.len());
         for arg in args {
-            rendered.push(self.render_operand_to_text(arg, cursor, completed)?);
+            rendered.push(match arg {
+                MirOperand::Constant(MirConstant::String(sym)) => {
+                    ArgPiece::Lit(decode_textus_literal(interner.resolve(*sym)))
+                }
+                _ => ArgPiece::Val(self.render_operand_to_text(arg, cursor, completed)?),
+            });
         }
 
         enum Part {
             Literal(String),
-            Arg(usize),
+            Arg(ValId),
         }
         let mut parts = Vec::new();
         let mut lit = String::new();
@@ -1886,14 +1923,18 @@ impl FnLowerer<'_> {
             } else {
                 idx_str.parse::<usize>().unwrap_or(usize::MAX)
             };
-            if arg_idx < rendered.len() {
-                if !lit.is_empty() {
-                    parts.push(Part::Literal(std::mem::take(&mut lit)));
+            match rendered.get(arg_idx) {
+                Some(ArgPiece::Lit(s)) => lit.push_str(s),
+                Some(ArgPiece::Val(v)) => {
+                    if !lit.is_empty() {
+                        parts.push(Part::Literal(std::mem::take(&mut lit)));
+                    }
+                    parts.push(Part::Arg(*v));
                 }
-                parts.push(Part::Arg(arg_idx));
-            } else {
-                lit.push('§');
-                lit.push_str(&idx_str);
+                None => {
+                    lit.push('§');
+                    lit.push_str(&idx_str);
+                }
             }
         }
         if !lit.is_empty() {
@@ -1907,7 +1948,7 @@ impl FnLowerer<'_> {
                     let id = self.data.intern_text(&s);
                     self.emit_data_addr(&mut cursor.insts, id)
                 }
-                Part::Arg(i) => rendered[i],
+                Part::Arg(v) => v,
             };
             acc = Some(match acc {
                 None => piece,
@@ -2471,6 +2512,9 @@ impl FnLowerer<'_> {
     }
 }
 
+#[cfg(test)]
+#[path = "string_fold_test.rs"]
+mod string_fold_test;
 #[cfg(test)]
 #[path = "runtime_test.rs"]
 mod tests;

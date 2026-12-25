@@ -1,0 +1,701 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/ops\_int.fab} lowers scalar integer
+\texttt{Const}, \texttt{IntBin}, \texttt{Bit}, \texttt{BitNot}, and
+\texttt{Select} to LLVM 18+ IR. It follows
+\texttt{docs/design/llvm-lir-contract.md} §2.2, §3.1, §3.2, §3.7, §3.8,
+and §3.10, matching \texttt{crates/radix-lir/src/semantics.rs}.
+
+\subsection*{Guards and flooring}
+Unsigned and signed division trap on a zero divisor. LLVM \texttt{sdiv}
+and \texttt{srem} truncate toward zero, so signed lowering applies the
+contract flooring fixup. \texttt{SDivFloor(MIN, -1)} traps with
+\texttt{StoreOverflow}; \texttt{SRemFloor(MIN, -1)} yields \texttt{0}.
+Each guard opens a continuation block and records that label so later
+\texttt{phi} predecessors stay valid. Shifts mask the count with
+\texttt{W-1}. No \texttt{nsw}, \texttt{nuw}, or \texttt{exact} flags.
+
++++ faber
+# Scalar integer Const, IntBin, Bit, BitNot, and Select lowering for LLVM 18+.
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/types"
+import from "./symbols"
+
+@ public
+class IntError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+class SplitBlock {
+    let string label
+    let list<string> lines
+}
+
+@ public
+class IntCursor {
+    mut string label
+    mut list<string> lines
+    mut list<string> head_lines
+    mut bool left_head
+    mut list<SplitBlock> extras
+    mut signed next_meta
+    mut list<string> metadata
+    mut bool needs_trap
+    mut signed tmp
+    let signed bb_id
+    mut signed inst_idx
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → IntError {
+    return IntError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn new_cursor(signed bb_id, string label, signed next_meta) → IntCursor {
+    return IntCursor { label ← label, lines ← empty, head_lines ← empty, left_head ← false, extras ← empty, next_meta ← next_meta, metadata ← empty, needs_trap ← false, tmp ← 0, bb_id ← bb_id, inst_idx ← 0 }
+}
+
+fn fresh(mut IntCursor cur, string tag) → string {
+    let signed n ← cur.tmp
+    cur.tmp ← n + 1
+    return "%__§_bb§_§"(tag, cur.bb_id, n)
+}
+
+fn fresh_label(mut IntCursor cur, string tag) → string {
+    return fresh(mut cur, tag)
+}
+
+fn begin_block(mut IntCursor cur, string next) → void {
+    if ¬ cur.left_head {
+        cur.head_lines ← cur.lines
+        cur.left_head ← true
+    }
+    else {
+        cur.extras.append(SplitBlock { label ← cur.label, lines ← cur.lines })
+    }
+
+    cur.label ← next
+    cur.lines ← empty
+}
+
+fn cold_then_prof(mut IntCursor cur) → string {
+    let signed id ← cur.next_meta
+    cur.next_meta ← id + 1
+    cur.metadata.append(«!§ = !{!"branch_weights", i32 1, i32 2000}»(id))
+    return ", !prof !§"(id)
+}
+
+fn emit_trap(mut IntCursor cur, signed code) → void {
+    cur.needs_trap ← true
+    cur.lines.append("  call ccc void §(ptr null, i32 §, i32 0) noreturn"(symbols.trap_helper_symbol(), code))
+    cur.lines.append("  unreachable")
+}
+
+@ public
+fn int_ty(types.Ty ty) → string ⇥ IntError {
+    match ty {
+        case types.Ty.I8 then return "i8"
+        case types.Ty.I16 then return "i16"
+        case types.Ty.I32 then return "i32"
+        case types.Ty.I64 then return "i64"
+        case types.Ty.I128 then return "i128"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn shift_width(types.Ty ty) → signed ⇥ IntError {
+    match ty {
+        case types.Ty.I8 then return 8
+        case types.Ty.I16 then return 16
+        case types.Ty.I32 then return 32
+        case types.Ty.I64 then return 64
+        case types.Ty.I128 then return 128
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn fold_shift_imm(string rhs, signed width) → string ∪ none {
+    let ref list<b8> bytes ← rhs.bytes()
+
+    if bytes.is_empty() then return null
+
+    mut signed start ← 0
+    mut bool negative ← false
+    let signed first ↤ bytes[0] ↦ u8
+
+    if first ≡ 45 {
+        negative ← true
+        start ← 1
+    }
+    elif first ≡ 43 {
+        start ← 1
+    }
+
+    if start ≽ bytes.length() then return null
+
+    mut signed acc ← 0
+
+    for range start ‥ bytes.length() let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 then return null
+
+        acc ← (acc * 10 + (b - 48)) % width
+    }
+
+    if negative and acc ≢ 0 {
+        acc ← width - acc
+    }
+
+    return "§"(acc)
+}
+
+fn min_literal(types.Ty ty) → string ⇥ IntError {
+    match ty {
+        case types.Ty.I8 then return "-128"
+        case types.Ty.I16 then return "-32768"
+        case types.Ty.I32 then return "-2147483648"
+        case types.Ty.I64 then return "-9223372036854775808"
+        case types.Ty.I128 then return "-170141183460469231731687303715884105728"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+@ public
+fn const_repr(ir.Constant c) → string ⇥ IntError {
+    match c {
+        case ir.Constant.I8 let v then return "§"(v)
+        case ir.Constant.I16 let v then return "§"(v)
+        case ir.Constant.I32 let v then return "§"(v)
+        case ir.Constant.I64 let v then return "§"(v)
+        case ir.Constant.I128 let v {
+            if v.starts_with("+") then return v.slice(1, v.length()) ⊥ v
+
+            return v
+        }
+        case ir.Constant.NullPtr then return "null"
+        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "floating constant is not yet implemented in Phase 1b integer lowering", protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+@ public
+fn is_guarded_div(ir.IntBinOp op) → bool {
+    match op {
+        case ir.IntBinOp.UDiv then return true
+        case ir.IntBinOp.URem then return true
+        case ir.IntBinOp.SDivFloor then return true
+        case ir.IntBinOp.SRemFloor then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn emit_add_sub_mul(mut IntCursor cur, ir.IntBinOp op, string ty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    match op {
+        case ir.IntBinOp.Add then cur.lines.append("  § = add § §, §"(dest, ty, lhs, rhs))
+        case ir.IntBinOp.Sub then cur.lines.append("  § = sub § §, §"(dest, ty, lhs, rhs))
+        case ir.IntBinOp.Mul then cur.lines.append("  § = mul § §, §"(dest, ty, lhs, rhs))
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-op", "expected wrapping add/sub/mul", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn guard_div0(mut IntCursor cur, string ty, string rhs) → void {
+    let string z ← fresh(mut cur, "z")
+    let string trap_lbl ← fresh_label(mut cur, "dz")
+    let string ok_lbl ← fresh_label(mut cur, "nz")
+    cur.lines.append("  § = icmp eq § §, 0"(z, ty, rhs))
+    cur.lines.append("  br i1 §, label §, label §§"(z, trap_lbl, ok_lbl, cold_then_prof(mut cur)))
+    begin_block(mut cur, trap_lbl)
+    emit_trap(mut cur, 4)
+    begin_block(mut cur, ok_lbl)
+}
+
+fn guard_sdiv_min(mut IntCursor cur, string ty, string lhs, string rhs, types.Ty vty) → void ⇥ IntError {
+    let string is_min ← fresh(mut cur, "min")
+    let string is_m1 ← fresh(mut cur, "m1")
+    let string ovf ← fresh(mut cur, "ov")
+    let string trap_lbl ← fresh_label(mut cur, "ovt")
+    let string ok_lbl ← fresh_label(mut cur, "ok")
+    cur.lines.append("  § = icmp eq § §, §"(is_min, ty, lhs, min_literal(vty)))
+    cur.lines.append("  § = icmp eq § §, -1"(is_m1, ty, rhs))
+    cur.lines.append("  § = and i1 §, §"(ovf, is_min, is_m1))
+    cur.lines.append("  br i1 §, label §, label §§"(ovf, trap_lbl, ok_lbl, cold_then_prof(mut cur)))
+    begin_block(mut cur, trap_lbl)
+    emit_trap(mut cur, 3)
+    begin_block(mut cur, ok_lbl)
+}
+
+fn emit_floor_fix_pred(mut IntCursor cur, string ty, string rem, string rhs) → string {
+    let string rnz ← fresh(mut cur, "rnz")
+    let string rneg ← fresh(mut cur, "rneg")
+    let string bneg ← fresh(mut cur, "bneg")
+    let string diff ← fresh(mut cur, "diff")
+    let string fix ← fresh(mut cur, "fix")
+    cur.lines.append("  § = icmp ne § §, 0"(rnz, ty, rem))
+    cur.lines.append("  § = icmp slt § §, 0"(rneg, ty, rem))
+    cur.lines.append("  § = icmp slt § §, 0"(bneg, ty, rhs))
+    cur.lines.append("  § = xor i1 §, §"(diff, rneg, bneg))
+    cur.lines.append("  § = and i1 §, §"(fix, rnz, diff))
+    return fix
+}
+
+fn emit_sdiv_floor_arith(mut IntCursor cur, string ty, string lhs, string rhs, string dest) → void {
+    let string q ← fresh(mut cur, "q")
+    let string rem ← fresh(mut cur, "rem")
+    cur.lines.append("  § = sdiv § §, §"(q, ty, lhs, rhs))
+    cur.lines.append("  § = srem § §, §"(rem, ty, lhs, rhs))
+    let string fix ← emit_floor_fix_pred(mut cur, ty, rem, rhs)
+    let string qdec ← fresh(mut cur, "qdec")
+    cur.lines.append("  § = sub § §, 1"(qdec, ty, q))
+    cur.lines.append("  § = select i1 §, § §, § §"(dest, fix, ty, qdec, ty, q))
+}
+
+fn emit_srem_floor_arith(mut IntCursor cur, string ty, string lhs, string rhs, string dest) → void {
+    let string rem ← fresh(mut cur, "rem")
+    cur.lines.append("  § = srem § §, §"(rem, ty, lhs, rhs))
+    let string fix ← emit_floor_fix_pred(mut cur, ty, rem, rhs)
+    let string radd ← fresh(mut cur, "radd")
+    cur.lines.append("  § = add § §, §"(radd, ty, rem, rhs))
+    cur.lines.append("  § = select i1 §, § §, § §"(dest, fix, ty, radd, ty, rem))
+}
+
+fn emit_srem_min_join(mut IntCursor cur, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    let string ty ← int_ty(vty)
+    let string is_min ← fresh(mut cur, "min")
+    let string is_m1 ← fresh(mut cur, "m1")
+    let string ovf ← fresh(mut cur, "ov")
+    let string zero_lbl ← fresh_label(mut cur, "rz")
+    let string ok_lbl ← fresh_label(mut cur, "rok")
+    let string join_lbl ← fresh_label(mut cur, "rj")
+    cur.lines.append("  § = icmp eq § §, §"(is_min, ty, lhs, min_literal(vty)))
+    cur.lines.append("  § = icmp eq § §, -1"(is_m1, ty, rhs))
+    cur.lines.append("  § = and i1 §, §"(ovf, is_min, is_m1))
+    cur.lines.append("  br i1 §, label §, label §"(ovf, zero_lbl, ok_lbl))
+    begin_block(mut cur, zero_lbl)
+    cur.lines.append("  br label §"(join_lbl))
+    begin_block(mut cur, ok_lbl)
+    let string arith ← fresh(mut cur, "sr")
+    emit_srem_floor_arith(mut cur, ty, lhs, rhs, arith)
+    cur.lines.append("  br label §"(join_lbl))
+    begin_block(mut cur, join_lbl)
+    cur.lines.append("  § = phi § [ 0, § ], [ §, § ]"(dest, ty, zero_lbl, arith, ok_lbl))
+}
+
+@ public
+fn emit_guarded_div(mut IntCursor cur, ir.IntBinOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    let string ty ← int_ty(vty)
+    guard_div0(mut cur, ty, rhs)
+
+    match op {
+        case ir.IntBinOp.UDiv then cur.lines.append("  § = udiv § §, §"(dest, ty, lhs, rhs))
+        case ir.IntBinOp.URem then cur.lines.append("  § = urem § §, §"(dest, ty, lhs, rhs))
+        case ir.IntBinOp.SDivFloor {
+            guard_sdiv_min(mut cur, ty, lhs, rhs, vty)
+            emit_sdiv_floor_arith(mut cur, ty, lhs, rhs, dest)
+        }
+        case ir.IntBinOp.SRemFloor then emit_srem_min_join(mut cur, vty, lhs, rhs, dest)
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-op", "expected guarded division", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn emit_shift(mut IntCursor cur, string mnemonic, types.Ty vty, string ty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    let signed width ← shift_width(vty)
+    let string ∪ none folded ← fold_shift_imm(rhs, width)
+
+    if folded ≢ null {
+        cur.lines.append("  § = § § §, §"(dest, mnemonic, ty, lhs, folded))
+        return
+    }
+
+    let string masked ← fresh(mut cur, "shm")
+    cur.lines.append("  § = and § §, §"(masked, ty, rhs, width - 1))
+    cur.lines.append("  § = § § §, §"(dest, mnemonic, ty, lhs, masked))
+}
+
+@ public
+fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    let string ty ← int_ty(vty)
+
+    match op {
+        case ir.BitOp.And then cur.lines.append("  § = and § §, §"(dest, ty, lhs, rhs))
+        case ir.BitOp.Or then cur.lines.append("  § = or § §, §"(dest, ty, lhs, rhs))
+        case ir.BitOp.Xor then cur.lines.append("  § = xor § §, §"(dest, ty, lhs, rhs))
+        case ir.BitOp.Shl then emit_shift(mut cur, "shl", vty, ty, lhs, rhs, dest)
+        case ir.BitOp.LShr then emit_shift(mut cur, "lshr", vty, ty, lhs, rhs, dest)
+        case ir.BitOp.AShr then emit_shift(mut cur, "ashr", vty, ty, lhs, rhs, dest)
+    }
+}
+
+@ public
+fn emit_bitnot(mut IntCursor cur, types.Ty vty, string val, string dest) → void ⇥ IntError {
+    let string ty ← int_ty(vty)
+    cur.lines.append("  § = xor § §, -1"(dest, ty, val))
+}
+
+@ public
+fn emit_select(mut IntCursor cur, types.Ty vty, string cond, string when_true, string when_false, string dest) → void ⇥ IntError {
+    let string c ← fresh(mut cur, "sel")
+    cur.lines.append("  § = icmp ne i8 §, 0"(c, cond))
+    cur.lines.append("  § = select i1 §, § §, § §"(dest, c, llvm_sel_ty(vty), when_true, llvm_sel_ty(vty), when_false))
+}
+
+fn llvm_sel_ty(types.Ty ty) → string ⇥ IntError {
+    match ty {
+        case types.Ty.I8 then return "i8"
+        case types.Ty.I16 then return "i16"
+        case types.Ty.I32 then return "i32"
+        case types.Ty.I64 then return "i64"
+        case types.Ty.I128 then return "i128"
+        case types.Ty.F32 then return "float"
+        case types.Ty.F64 then return "double"
+        case types.Ty.Ptr then return "ptr"
+        case _ then throw make_error("not_yet", "llvm_unsupported_op", "select", "vector Select is not yet implemented in Phase 1b integer lowering", protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+@ public
+fn finish_cursor(IntCursor cur) → list<SplitBlock> {
+    mut list<SplitBlock> out ← empty
+
+    if ¬ cur.left_head then return out
+
+    for from cur.extras let b {
+        out.append(b)
+    }
+
+    out.append(SplitBlock { label ← cur.label, lines ← cur.lines })
+    return out
+}
+
+@ public
+fn body_lines(IntCursor cur) → list<string> {
+    if cur.left_head then return cur.head_lines
+
+    return cur.lines
+}
+
++++ faber test
+import from "./ops_int" let oi
+import from "norma:lir/ir"
+import from "norma:lir/types"
+import from "norma:lir/decode" let lir_decode
+import from "norma:lir/program"
+import from "norma:lir/validate" let lir_validate
+import from "./cfg" let cfg
+
+fn must_repr(ir.Constant c) → string {
+    return oi.const_repr(c) ⊥ ""
+}
+
+fn must_ty(types.Ty ty) → string {
+    return oi.int_ty(ty) ⊥ ""
+}
+
+describe "integer constants and helpers" {
+    test "prints signed integer and null pointer constants" {
+        assert must_repr(variant ir.Constant.I8 { value ← -128 }) ≡ "-128"
+        assert must_repr(variant ir.Constant.I16 { value ← 32767 }) ≡ "32767"
+        assert must_repr(variant ir.Constant.I32 { value ← -1 }) ≡ "-1"
+        assert must_repr(variant ir.Constant.I64 { value ← 0 }) ≡ "0"
+        assert must_repr(variant ir.Constant.I128 { value ← "-170141183460469231731687303715884105728" }) ≡ "-170141183460469231731687303715884105728"
+        assert must_repr(variant ir.Constant.I128 { value ← "+64" }) ≡ "64"
+        assert must_repr(variant ir.Constant.NullPtr) ≡ "null"
+    }
+
+    test "names wrapping integer types and guarded division ops" {
+        assert must_ty(variant types.Ty.I8) ≡ "i8"
+        assert must_ty(variant types.Ty.I128) ≡ "i128"
+        assert oi.is_guarded_div(variant ir.IntBinOp.SDivFloor)
+        assert oi.is_guarded_div(variant ir.IntBinOp.URem)
+        assert ¬ oi.is_guarded_div(variant ir.IntBinOp.Add)
+    }
+}
+
+describe "plain integer instruction emission" {
+    test "emits wrapping add/sub/mul without nsw or nuw" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_add_sub_mul(mut cur, variant ir.IntBinOp.Add, "i32", "%a", "%b", "%v2")
+            oi.emit_add_sub_mul(mut cur, variant ir.IntBinOp.Sub, "i8", "%a", "%b", "%v3")
+            oi.emit_add_sub_mul(mut cur, variant ir.IntBinOp.Mul, "i128", "%a", "%b", "%v4")
+        }
+        catch err {
+            panic "arith emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v2 = add i32 %a, %b")
+        assert ll.contains("%v3 = sub i8 %a, %b")
+        assert ll.contains("%v4 = mul i128 %a, %b")
+        assert ¬ ll.contains("nsw")
+        assert ¬ ll.contains("nuw")
+    }
+
+    test "masks shift counts and lowers BitNot and Select" {
+        mut oi.IntCursor cur ← oi.new_cursor(1, "%bb1", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "%b", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I16, "%a", "%b", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%a", "%b", "%v3")
+            oi.emit_bitnot(mut cur, variant types.Ty.I32, "%a", "%v4")
+            oi.emit_select(mut cur, variant types.Ty.I64, "%c", "%t", "%f", "%v5")
+        }
+        catch err {
+            panic "bit emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("and i8 %b, 7")
+        assert ll.contains("shl i8 %a,")
+        assert ll.contains("and i16 %b, 15")
+        assert ll.contains("lshr i16 %a,")
+        assert ll.contains("and i128 %b, 127")
+        assert ll.contains("ashr i128 %a,")
+        assert ll.contains("%v4 = xor i32 %a, -1")
+        assert ll.contains("icmp ne i8 %c, 0")
+        assert ll.contains("select i1")
+        assert ll.contains("i64 %t, i64 %f")
+    }
+
+    test "folds in-range constant shift counts without masking ops" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "0", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "7", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I32, "%a", "1", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I64, "%a", "63", "%v3")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%v", "64", "%v4")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%v", "127", "%v5")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I128, "%v", "+64", "%v6")
+        }
+        catch err {
+            panic "const shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v0 = shl i8 %a, 0")
+        assert ll.contains("%v1 = shl i8 %a, 7")
+        assert ll.contains("%v2 = lshr i32 %a, 1")
+        assert ll.contains("%v3 = ashr i64 %a, 63")
+        assert ll.contains("%v4 = lshr i128 %v, 64")
+        assert ll.contains("%v5 = ashr i128 %v, 127")
+        assert ll.contains("%v6 = shl i128 %v, 64")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and ")
+    }
+
+    test "folds out-of-range positive and negative constant shift counts mod width" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "8", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "65", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%a", "128", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%a", "170141183460469231731687303715884105727", "%v3")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "-1", "%v4")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "-1", "%v5")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%a", "-1", "%v6")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-64", "%v7")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "-65", "%v8")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I64, "%a", "-0", "%v9")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-9223372036854775808", "%v10")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%a", "-170141183460469231731687303715884105728", "%v11")
+        }
+        catch err {
+            panic "wrap shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v0 = shl i8 %a, 0")
+        assert ll.contains("%v1 = lshr i64 %a, 1")
+        assert ll.contains("%v2 = ashr i128 %a, 0")
+        assert ll.contains("%v3 = lshr i128 %a, 127")
+        assert ll.contains("%v4 = shl i8 %a, 7")
+        assert ll.contains("%v5 = lshr i64 %a, 63")
+        assert ll.contains("%v6 = ashr i128 %a, 127")
+        assert ll.contains("%v7 = shl i64 %a, 0")
+        assert ll.contains("%v8 = lshr i64 %a, 63")
+        assert ll.contains("%v9 = ashr i64 %a, 0")
+        assert ll.contains("%v10 = shl i64 %a, 0")
+        assert ll.contains("%v11 = lshr i128 %a, 0")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and ")
+    }
+
+    test "falls back to runtime mask for non-decimal shift operands" {
+        mut oi.IntCursor cur ← oi.new_cursor(3, "%bb3", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I32, "%a", "5a", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I8, "%a", " 5", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I128, "%a", "poison", "%v3")
+        }
+        catch err {
+            panic "fallback shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("and i64 -, 63")
+        assert ll.contains("and i32 5a, 31")
+        assert ll.contains("and i8  5, 7")
+        assert ll.contains("and i128 poison, 127")
+    }
+}
+
+describe "guarded division splits" {
+    test "guards unsigned division and records a continuation label" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_guarded_div(mut cur, variant ir.IntBinOp.UDiv, variant types.Ty.I32, "%l", "%r", "%v2")
+        }
+        catch err {
+            panic "udiv emit failed"
+        }
+        assert cur.needs_trap
+        assert cur.left_head
+        assert cur.label ≢ "%bb0"
+        let string head ← oi.body_lines(cur).join("\n")
+        assert head.contains("icmp eq i32 %r, 0")
+        assert head.contains("!prof")
+        assert cur.metadata[0].contains("i32 1, i32 2000")
+        let string rest ← oi.finish_cursor(cur)[oi.finish_cursor(cur).length() - 1].lines.join("\n")
+        assert rest.contains("%v2 = udiv i32 %l, %r")
+        assert ¬ rest.contains("exact")
+    }
+
+    test "emits flooring sdiv/srem fixup after MIN/-1 guards" {
+        mut oi.IntCursor cur ← oi.new_cursor(2, "%bb2", 3)
+        do {
+            oi.emit_guarded_div(mut cur, variant ir.IntBinOp.SDivFloor, variant types.Ty.I8, "%l", "%r", "%v9")
+        }
+        catch err {
+            panic "sdiv emit failed"
+        }
+        mut list<string> all ← oi.body_lines(cur)
+
+        for from oi.finish_cursor(cur) let b {
+            all.extend(b.lines)
+        }
+
+        let string ll ← all.join("\n")
+        assert ll.contains("icmp eq i8 %l, -128")
+        assert ll.contains("i32 3")
+        assert ll.contains("sdiv i8 %l, %r")
+        assert ll.contains("srem i8 %l, %r")
+        assert ll.contains("xor i1")
+        assert ll.contains("select i1")
+        assert ¬ ll.contains("nsw")
+    }
+
+    test "SRemFloor MIN/-1 joins to zero without a store-overflow trap" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_guarded_div(mut cur, variant ir.IntBinOp.SRemFloor, variant types.Ty.I32, "%l", "%r", "%v2")
+        }
+        catch err {
+            panic "srem emit failed"
+        }
+        mut list<string> all ← oi.body_lines(cur)
+
+        for from oi.finish_cursor(cur) let b {
+            all.extend(b.lines)
+        }
+
+        let string ll ← all.join("\n")
+        assert ll.contains("phi i32 [ 0,")
+        assert ll.contains("srem i32 %l, %r")
+        assert ¬ ll.contains("i32 3, i32 0")
+    }
+}
+
+fn decode_fn(string lir) → program.Function {
+    do {
+        let lir_decode.DecodedLir decoded ← lir_decode.decode_with_header(lir)
+        let lir_validate.ValidatedLir valid ← lir_validate.validate_proof(decoded.prog)
+        return valid.program.functions[0]
+    }
+    catch err {
+        panic "decode failed"
+    }
+}
+
+fn emit_fn(string lir) → string {
+    return cfg.emit_function(decode_fn(lir)) ⊥ ""
+}
+
+fn wrap_fn(string name, string params, string rets, string body) → string {
+    return «(lir (schema 1) (name "§") (functions (fn fn0 "§" (sig (cc fast) (params §) (rets §)) §)))»(name, name, params, rets, body)
+}
+
+describe "CFG-integrated integer lowering" {
+    test "emits wrapping arithmetic, bitwise ops, BitNot, and Select across widths" {
+        let string ll ← emit_fn(wrap_fn("w", "i8 i16 i32 i64 i128 i8", "i128", "(block bb0 (params (v0 i8) (v1 i16) (v2 i32) (v3 i64) (v4 i128) (v5 i8)) (inst (res (v6 i8)) (int add v0 v0)) (inst (res (v7 i16)) (int sub v1 v1)) (inst (res (v8 i32)) (int mul v2 v2)) (inst (res (v9 i64)) (bit and v3 v3)) (inst (res (v10 i128)) (bit xor v4 v4)) (inst (res (v11 i32)) (bitnot v2)) (inst (res (v12 i32)) (select v5 v2 v8)) (inst (res (v13 i128)) (const (i128 -170141183460469231731687303715884105728))) (ret v13))"))
+        assert ll.contains("add i8")
+        assert ll.contains("sub i16")
+        assert ll.contains("mul i32")
+        assert ll.contains("and i64")
+        assert ll.contains("xor i128")
+        assert ll.contains("xor i32")
+        assert ll.contains("-1")
+        assert ll.contains("icmp ne i8")
+        assert ll.contains("select i1")
+        assert ll.contains("ret i128 -170141183460469231731687303715884105728")
+        assert ¬ ll.contains("nsw")
+        assert ¬ ll.contains("nuw")
+    }
+
+    test "masks oversized shift counts for every integer width" {
+        let string ll8 ← emit_fn(wrap_fn("s8", "i8 i8", "i8", "(block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (bit shl v0 v1)) (ret v2))"))
+        let string ll16 ← emit_fn(wrap_fn("s16", "i16 i16", "i16", "(block bb0 (params (v0 i16) (v1 i16)) (inst (res (v2 i16)) (bit lshr v0 v1)) (ret v2))"))
+        let string ll32 ← emit_fn(wrap_fn("s32", "i32 i32", "i32", "(block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit ashr v0 v1)) (ret v2))"))
+        let string ll64 ← emit_fn(wrap_fn("s64", "i64 i64", "i64", "(block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit shl v0 v1)) (ret v2))"))
+        let string ll128 ← emit_fn(wrap_fn("s128", "i128 i128", "i128", "(block bb0 (params (v0 i128) (v1 i128)) (inst (res (v2 i128)) (bit lshr v0 v1)) (ret v2))"))
+        assert ll8.contains("and i8 %arg1, 7")
+        assert ll16.contains("and i16 %arg1, 15")
+        assert ll32.contains("and i32 %arg1, 31")
+        assert ll64.contains("and i64 %arg1, 63")
+        assert ll128.contains("and i128 %arg1, 127")
+    }
+
+    test "folds constant i128 shift count without emitting an and instruction" {
+        let string ll ← emit_fn(wrap_fn("s128c", "i128", "i128", "(block bb0 (params (v0 i128)) (inst (res (v1 i128)) (const (i128 64))) (inst (res (v2 i128)) (bit lshr v0 v1)) (ret v2))"))
+        assert ll.contains("%v2 = lshr i128 %arg0, 64")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and i128 64, 127")
+    }
+
+    test "lowers flooring signed div/rem, unsigned div, and MIN/-1 asymmetry" {
+        let string sdiv ← emit_fn(wrap_fn("sd", "i32 i32", "i32", "(block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int sdiv.floor v0 v1)) (ret v2))"))
+        let string srem ← emit_fn(wrap_fn("sr", "i32 i32", "i32", "(block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int srem.floor v0 v1)) (ret v2))"))
+        let string udiv ← emit_fn(wrap_fn("ud", "i8 i8", "i8", "(block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (int udiv v0 v1)) (ret v2))"))
+        let string urem ← emit_fn(wrap_fn("ur", "i64 i64", "i64", "(block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int urem v0 v1)) (ret v2))"))
+        assert sdiv.contains("sdiv i32")
+        assert sdiv.contains("srem i32")
+        assert sdiv.contains("icmp eq i32 %arg0, -2147483648")
+        assert sdiv.contains("i32 3, i32 0")
+        assert sdiv.contains("i32 4, i32 0")
+        assert srem.contains("phi i32 [ 0,")
+        assert ¬ srem.contains("i32 3, i32 0")
+        assert srem.contains("i32 4, i32 0")
+        assert udiv.contains("udiv i8")
+        assert urem.contains("urem i64")
+        assert cfg.function_needs_trap(decode_fn(wrap_fn("ud", "i8 i8", "i8", "(block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (int udiv v0 v1)) (ret v2))")))
+    }
+
+    test "keeps downstream phi predecessors on the guarded-division exit label" {
+        let string lir ← «(lir (schema 1) (name "phi") (functions (fn fn0 "phi" (sig (cc fast) (params i8 i32 i32) (rets i32)) (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (inst (res (v3 i32)) (int sdiv.floor v1 v2)) (br v0 (bb1 v3) (bb2 v3))) (block bb1 (params (v4 i32)) (jmp (bb3 v4))) (block bb2 (params (v5 i32)) (jmp (bb3 v5))) (block bb3 (params (v6 i32)) (ret v6)))))»
+        let string ll ← emit_fn(lir)
+        assert ll.contains("sdiv i32")
+        assert ¬ ll.contains("[ %v3, %bb0 ]")
+        assert ll.contains("%v4 = phi i32")
+        assert ll.contains("%v3, %__")
+    }
+
+    test "emits NullPtr as ptr null" {
+        let string ll ← emit_fn(«(lir (schema 1) (name "np") (functions (fn fn0 "np" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (const (null-ptr))) (ret v0)))))»)
+        assert ll.contains("ret ptr null")
+    }
+}

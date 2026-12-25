@@ -308,8 +308,18 @@ impl FnLowerer<'_> {
     }
 
     pub(super) fn slot_addr(&mut self, insts: &mut Vec<Inst>, size: u32, align: u32) -> ValId {
+        self.slot_addr_origin(insts, size, align).0
+    }
+
+    pub(super) fn slot_addr_origin(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        size: u32,
+        align: u32,
+    ) -> (ValId, crate::aggregate::PhysicalOrigin) {
         let slot = self.alloc_layout_slot(size, align);
-        self.emit_stack_addr(insts, slot)
+        let addr = self.emit_stack_addr(insts, slot);
+        (addr, crate::aggregate::PhysicalOrigin::FreshSlot(slot))
     }
 
     pub(super) fn i64_slot(&mut self, insts: &mut Vec<Inst>, init: i64) -> ValId {
@@ -956,8 +966,7 @@ impl FnLowerer<'_> {
             && si.elem.as_ref() == de
         {
             let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-            let len_imp = self.imports.array_length();
-            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            let len = self.emit_array_length(&mut cur.insts, handle);
             let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, i64::from(cap));
             let (dlc, ec) = (dl.clone(), de.clone());
             let f = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
@@ -1021,7 +1030,7 @@ impl FnLowerer<'_> {
         c: &mut BlockCursor,
         cp: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
-        let da = self.slot_addr(&mut c.insts, dlc.size, dlc.align);
+        let (da, origin) = self.slot_addr_origin(&mut c.insts, dlc.size, dlc.align);
         self.store_i64(&mut c.insts, da, len);
         let db = self.emit_ptr_offset(&mut c.insts, da, dof);
         let idx = self.i64_slot(&mut c.insts, 0);
@@ -1036,7 +1045,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: da,
             layout: dlc,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -1052,7 +1061,7 @@ impl FnLowerer<'_> {
         c: &mut BlockCursor,
         cp: &mut Vec<Block>,
     ) -> Result<LoweredValue, LowerError> {
-        let da = self.slot_addr(&mut c.insts, dlc.size, dlc.align);
+        let (da, origin) = self.slot_addr_origin(&mut c.insts, dlc.size, dlc.align);
         self.store_i64(&mut c.insts, da, len);
         let (sb, db) = (
             self.emit_ptr_offset(&mut c.insts, sa, sof),
@@ -1074,7 +1083,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: da,
             layout: dlc,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -1155,8 +1164,7 @@ impl FnLowerer<'_> {
             && matches!(dst_r, ValueRepr::Handle(HandleKind::Bytes))
         {
             let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-            let len_imp = self.imports.array_length();
-            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            let len = self.emit_array_length(&mut cur.insts, handle);
             if let Some(cap) = dst_cap {
                 let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, cap);
                 let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
@@ -1243,13 +1251,7 @@ impl FnLowerer<'_> {
                 (self.load_i64(&mut cur.insts, ptr), ptr, 1u32, 8u32)
             }
             (1, LoweredValue::RuntimeArray { handle }, _) => {
-                let imp = self.imports.array_length();
-                (
-                    self.call_rt_import_val(&mut cur.insts, imp, &[handle], Ty::I64),
-                    handle,
-                    0,
-                    0,
-                )
+                (self.emit_array_length(&mut cur.insts, handle), handle, 0, 0)
             }
             (
                 2,
@@ -1438,7 +1440,7 @@ impl FnLowerer<'_> {
                     ..
                 },
             ) => {
-                let addr = self.slot_addr(&mut cur.insts, l.size, l.align);
+                let (addr, origin) = self.slot_addr_origin(&mut cur.insts, l.size, l.align);
                 let wbv = self.emit_const(&mut cur.insts, Constant::I64(i64::from(wb)));
                 self.store_i64(&mut cur.insts, addr, wbv);
                 for (i, bv) in bytes.into_iter().enumerate() {
@@ -1453,7 +1455,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr,
                     layout: l.clone(),
-                    base_place: None,
+                    base_place: origin,
                 }
             }
             _ => unreachable!(),
@@ -1828,8 +1830,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<(ValId, ValId), LowerError> {
-        let li = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, li, &[src], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src);
         let idx_slot = self.slot_addr(&mut cur.insts, 8, 8);
         let init = self.emit_array_new(&mut cur.insts, radix_abi::VALUE_KIND_I64);
         self.st_ptr(&mut cur.insts, idx_slot, init);
@@ -1958,7 +1959,7 @@ impl FnLowerer<'_> {
         let [f0, f1] = fields.as_slice() else {
             return Err(refuse("runtime-call-collection", &self.name));
         };
-        let tup = self.slot_addr(&mut cur.insts, layout.size, layout.align);
+        let (tup, origin) = self.slot_addr_origin(&mut cur.insts, layout.size, layout.align);
         let p0a = self.emit_ptr_offset(&mut cur.insts, tup, f0.offset);
         let p1a = self.emit_ptr_offset(&mut cur.insts, tup, f1.offset);
         self.st_ptr(&mut cur.insts, p0a, vh);
@@ -1966,7 +1967,7 @@ impl FnLowerer<'_> {
         let lv = LoweredValue::Physical {
             addr: tup,
             layout,
-            base_place: None,
+            base_place: origin,
         };
         self.write_opt_dest(dest, lv, cur, comp)
     }

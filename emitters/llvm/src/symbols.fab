@@ -1,0 +1,240 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/symbols.fab} centralizes LLVM IR symbol naming,
+single-CGU versus cross-CGU linkage/visibility, and the deterministic
+\texttt{declare} registry required by
+\texttt{docs/design/llvm-incremental-thinlto.md} §1.5 and
+\texttt{docs/design/llvm-lir-contract.md} §1.4, §5.2, and §5.3.
+
+\subsection*{Invariants}
+Every function, data, import, and trap-helper reference goes through
+\texttt{fn\_symbol}, \texttt{data\_symbol}, \texttt{import\_symbol}, or
+\texttt{trap\_helper\_symbol}. LLVM IR symbols stay unprefixed. Intrinsic and
+runtime \texttt{declare} lines are deduplicated and emitted in ascending
+lexicographical order of the LLVM symbol.
+
++++ faber
+# Centralized LLVM IR symbol naming, linkage, and declare registry.
+import from "./target"
+
+@ public
+class DeclareRegistry {
+    mut map<string, string> decls = empty
+}
+
+fn hex_byte(signed b) → string {
+    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+    return "§"(digits[(b / 16) % 16]) + digits[b % 16]
+}
+
+@ public
+fn llvm_escape_string(string s) → string {
+    let list<b8> bytes ↤ s
+    mut list<string> parts ← empty
+
+    for from bytes at [i] let raw {
+        let signed b ↤ raw ↦ u8
+
+        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≽ 127 {
+            parts.append("\\" + hex_byte(b))
+        }
+        else {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
+        }
+    }
+
+    return parts.join("")
+}
+
+@ public
+fn fn_symbol(signed id) → string {
+    return "@__faber_fn_§"(id)
+}
+
+@ public
+fn data_symbol(signed id) → string {
+    return "@__faber_data_§"(id)
+}
+
+@ public
+fn import_symbol(string name) → string {
+    return «@"§"»(llvm_escape_string(name))
+}
+
+const list<string> NORETURN_TRAP_SYMBOLS = ["__faber_rt_v1_trap", "__faber_rt_v1_trap_kind_site", "__faber_rt_v1_trap_conversion_status", "__faber_rt_v1_trap_store", "__faber_rt_v1_trap_store_wide", "__faber_rt_v1_trap_float_store", "__faber_clif_v1_trap"]
+
+@ public
+fn is_noreturn_trap_symbol(string name) → bool {
+    return NORETURN_TRAP_SYMBOLS.contains(canonical_symbol_key(name))
+}
+
+@ public
+fn trap_helper_symbol() → string {
+    return "@__faber_rt_v1_trap_kind_site"
+}
+
+@ public
+fn trap_helper_declare() → string {
+    return "declare ccc void §(ptr, i32, i32) noreturn cold"(trap_helper_symbol())
+}
+
+@ public
+fn single_cgu_fn_linkage() → string {
+    return "internal"
+}
+
+@ public
+fn single_cgu_data_linkage() → string {
+    return "private"
+}
+
+@ public
+fn fn_linkage(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string {
+    if ¬ is_cross_cgu and ¬ is_exported {
+        return single_cgu_fn_linkage()
+    }
+
+    if profile ≡ null {
+        if is_exported then return ""
+
+        return "dso_local"
+    }
+
+    return target.cross_cgu_linkage(profile, is_exported)
+}
+
+@ public
+fn fn_visibility(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string {
+    if is_exported or ¬ is_cross_cgu or profile ≡ null {
+        return ""
+    }
+
+    return target.cross_cgu_visibility(profile)
+}
+
+@ public
+fn main_visibility(target.LlvmTarget ∪ none profile) → string {
+    if profile ≡ null then return ""
+
+    return target.entry_main_visibility(profile)
+}
+
+fn canonical_symbol_key(string symbol) → string {
+    if symbol.starts_with(«@"») and symbol.ends_with(«"») and symbol.length() ≽ 3 {
+        return symbol.slice(2, symbol.length() - 1) ⊥ symbol
+    }
+
+    if symbol.starts_with("@") then return symbol.slice(1, symbol.length()) ⊥ symbol
+
+    return symbol
+}
+
+@ public
+fn note_declare(mut DeclareRegistry reg, string symbol, string line) → void {
+    let string key ← canonical_symbol_key(symbol)
+    let string ∪ none existing ← reg.decls.get(key)
+
+    if existing ≡ null {
+        reg.decls[key] ← line
+    }
+}
+
+@ public
+fn emit_declares(DeclareRegistry reg) → list<string> {
+    let list<string> keys ← sort via asc from reg.decls.keys()
+    mut list<string> out ← empty
+
+    for from keys let key {
+        out.append(reg.decls[key])
+    }
+
+    return out
+}
+
+@ public
+fn note_trap_helper(mut DeclareRegistry reg) → void {
+    note_declare(mut reg, trap_helper_symbol(), trap_helper_declare())
+}
+
++++ faber test
+import from "./symbols" let sym
+import from "./target" let tgt
+
+describe "centralized LLVM symbol names" {
+    test "emits unprefixed single-CGU function, data, import, and trap symbols" {
+        assert sym.fn_symbol(0) ≡ "@__faber_fn_0"
+        assert sym.fn_symbol(12) ≡ "@__faber_fn_12"
+        assert sym.data_symbol(3) ≡ "@__faber_data_3"
+        assert sym.import_symbol("faber_rt_v1_trap") ≡ «@"faber_rt_v1_trap"»
+        assert sym.trap_helper_symbol() ≡ "@__faber_rt_v1_trap_kind_site"
+        assert ¬ sym.fn_symbol(0).starts_with("@___")
+        assert ¬ sym.data_symbol(0).contains("i32*")
+    }
+
+    test "escapes import names that are not bare LLVM identifiers" {
+        assert sym.import_symbol(«a"b») ≡ «@"a\22b"»
+    }
+}
+
+describe "linkage and visibility helpers" {
+    test "keeps single-CGU functions internal and data private" {
+        assert sym.single_cgu_fn_linkage() ≡ "internal"
+        assert sym.single_cgu_data_linkage() ≡ "private"
+        assert sym.fn_linkage(null, false, false) ≡ "internal"
+        assert sym.fn_visibility(null, false, false) ≡ ""
+    }
+
+    test "delegates cross-CGU linkage and visibility to target profiles" {
+        let tgt.LlvmTarget linux ← tgt.x86_64_unknown_linux_gnu()
+        let tgt.LlvmTarget coff ← tgt.x86_64_pc_windows_msvc()
+        assert sym.fn_linkage(linux, true, false) ≡ tgt.cross_cgu_linkage(linux, false)
+        assert sym.fn_visibility(linux, true, false) ≡ "hidden"
+        assert sym.fn_linkage(linux, true, true) ≡ ""
+        assert sym.fn_visibility(coff, true, false) ≡ ""
+        assert sym.main_visibility(linux) ≡ tgt.entry_main_visibility(linux)
+        assert sym.main_visibility(coff) ≡ ""
+        assert sym.main_visibility(null) ≡ ""
+    }
+}
+
+describe "deterministic declare registry" {
+    test "deduplicates and emits declares in ascending symbol order" {
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        sym.note_declare(mut reg, "@llvm.fma.f64", "declare double @llvm.fma.f64(double, double, double)")
+        sym.note_trap_helper(mut reg)
+        sym.note_declare(mut reg, "@llvm.fma.f32", "declare float @llvm.fma.f32(float, float, float)")
+        sym.note_trap_helper(mut reg)
+        let list<string> lines ← sym.emit_declares(reg)
+        assert lines.length() ≡ 3
+        assert lines[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn cold"
+        assert lines[1] ≡ "declare float @llvm.fma.f32(float, float, float)"
+        assert lines[2] ≡ "declare double @llvm.fma.f64(double, double, double)"
+    }
+
+    test "deduplicates quoted and unquoted spellings of the same LLVM symbol" {
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        sym.note_declare(mut reg, sym.import_symbol("__faber_rt_v1_set_display_tokens"), «declare ccc void @"__faber_rt_v1_set_display_tokens"(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)»)
+        sym.note_declare(mut reg, "@__faber_rt_v1_set_display_tokens", "declare ccc void @__faber_rt_v1_set_display_tokens(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)")
+        let list<string> lines ← sym.emit_declares(reg)
+        assert lines.length() ≡ 1
+        assert lines[0].contains("__faber_rt_v1_set_display_tokens")
+    }
+
+    test "recognizes all known noreturn runtime trap symbols in raw, @, and quoted forms" {
+        let list<string> traps ← ["__faber_rt_v1_trap", "__faber_rt_v1_trap_kind_site", "__faber_rt_v1_trap_conversion_status", "__faber_rt_v1_trap_store", "__faber_rt_v1_trap_store_wide", "__faber_rt_v1_trap_float_store", "__faber_clif_v1_trap"]
+
+        for from traps let name {
+            assert sym.is_noreturn_trap_symbol(name)
+            assert sym.is_noreturn_trap_symbol("@§"(name))
+            assert sym.is_noreturn_trap_symbol(sym.import_symbol(name))
+        }
+
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_text_concat")
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_float_store_message")
+        assert ¬ sym.is_noreturn_trap_symbol("printf")
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_trap_extra")
+    }
+}

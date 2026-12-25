@@ -96,6 +96,19 @@ pub struct RtArray {
     pub(crate) list: *mut List,
 }
 
+const _: () = {
+    use radix_runtime_contract::clif_shapes::FaberRtV1ArrayHeader;
+    assert!(std::mem::size_of::<RtArray>() == std::mem::size_of::<FaberRtV1ArrayHeader>());
+    assert!(std::mem::align_of::<RtArray>() == std::mem::align_of::<FaberRtV1ArrayHeader>());
+    assert!(
+        std::mem::offset_of!(RtArray, elem_tag)
+            == std::mem::offset_of!(FaberRtV1ArrayHeader, elem_tag)
+    );
+    assert!(
+        std::mem::offset_of!(RtArray, list) == std::mem::offset_of!(FaberRtV1ArrayHeader, list)
+    );
+};
+
 /// Arena-owned `faber-rt-v1` map wrapper preserving declared `VALUE_KIND_*` key and
 /// value tags alongside the underlying [`Map`].
 #[repr(C)]

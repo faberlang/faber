@@ -803,8 +803,7 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> ValId {
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[src], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, src);
         let init_dst = self.emit_array_new(
             &mut cursor.insts,
             if to_tensor_flat {

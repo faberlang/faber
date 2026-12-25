@@ -66,8 +66,7 @@ impl<'a> FnLowerer<'a> {
         else {
             return Err(refuse("aggregate-construct", &self.name));
         };
-        let len_imp = self.imports.array_length();
-        let src_len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[src_handle], Ty::I64);
+        let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
         let idx_slot = self.alloc_layout_slot(8, 8);
         let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
         let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));

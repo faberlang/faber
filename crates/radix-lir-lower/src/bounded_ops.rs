@@ -563,9 +563,7 @@ impl FnLowerer<'_> {
                 data_offset: dst_off,
             } = &dst_layout.kind
         {
-            let out_len_imp = self.imports.array_length();
-            let out_len =
-                self.call_rt_import_val(&mut cursor.insts, out_len_imp, &[out_arr], Ty::I64);
+            let out_len = self.emit_array_length(&mut cursor.insts, out_arr);
             let cap_val = self.emit_const(
                 &mut cursor.insts,
                 Constant::I64(i64::try_from(*capacity).unwrap_or(i64::MAX)),
@@ -585,9 +583,7 @@ impl FnLowerer<'_> {
                 cidx_addr,
                 out_len,
                 |this, idx, bc, comp| {
-                    let get_imp = this.imports.array_get();
-                    let raw =
-                        this.call_rt_import_val(&mut bc.insts, get_imp, &[out_arr, idx], Ty::I64);
+                    let raw = this.emit_array_get(&mut bc.insts, out_arr, idx);
                     let val = this.decode_array_elem_value(&mut bc.insts, raw, dst_elem);
                     let sv = this.emit_const(&mut bc.insts, Constant::I64(i64::from(*dst_stride)));
                     let dv = this.emit_const(&mut bc.insts, Constant::I64(i64::from(*dst_off)));
@@ -600,7 +596,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr: dst_addr,
                     layout: dst_layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 },
                 cursor,
                 completed,

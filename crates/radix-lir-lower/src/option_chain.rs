@@ -158,7 +158,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out_addr,
             layout: dst_layout.clone(),
-            base_place: None,
+            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(out_slot),
         })
     }
 
@@ -264,7 +264,7 @@ impl FnLowerer<'_> {
             )?;
             self.write_option_into_addr(
                 out_addr,
-                None,
+                crate::aggregate::PhysicalOrigin::Unknown,
                 dst_layout,
                 inner,
                 &mut some_cursor,
@@ -285,7 +285,14 @@ impl FnLowerer<'_> {
             cursor.cur_bb_params = vec![];
             return Ok(());
         }
-        self.write_option_into_addr(out_addr, None, dst_layout, value, cursor, completed)
+        self.write_option_into_addr(
+            out_addr,
+            crate::aggregate::PhysicalOrigin::Unknown,
+            dst_layout,
+            value,
+            cursor,
+            completed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -490,8 +497,13 @@ impl FnLowerer<'_> {
                 insts: vec![],
                 block_vals: saved_vals.clone(),
             };
-            let payload =
-                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let payload = self.read_option_payload(
+                addr,
+                crate::aggregate::PhysicalOrigin::Unknown,
+                &m.repr,
+                payload_offset,
+                &mut hit_cursor,
+            )?;
             let text_ptr = match (kind, payload) {
                 (0, LoweredValue::Handle { ptr, .. }) => ptr,
                 (1, LoweredValue::Handle { ptr, .. }) => {
@@ -1007,9 +1019,7 @@ impl FnLowerer<'_> {
                 };
                 let (idx_val, idx_info) =
                     self.lower_chain_array_index(idx_op, cursor, completed)?;
-                let len_imp = self.imports.array_length();
-                let live_len =
-                    self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                let live_len = self.emit_array_length(&mut cursor.insts, handle);
                 let in_bounds = self.emit_in_bounds(&mut cursor.insts, idx_val, idx_info, live_len);
                 self.branch_chain_index(
                     in_bounds,
@@ -1477,7 +1487,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr,
                     layout,
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             _ => Err(refuse("option-chain-call-result", &self.name)),

@@ -368,13 +368,14 @@ fn rewrite_block(
             }
             UnrollPlan::Ready(mut ready) => {
                 // Nested bodies charge multiplicatively because each enclosing lane emits a
-                // copy. Work on cloned HIR and presentation so a refusal can keep the entire
-                // statement-loop nest intact; interning and ID counters remain monotonic.
+                // copy. The body is cloned by classification; presentation changes in this
+                // region only append authored types. Roll those back on refusal while
+                // interning and ID counters remain monotonic.
                 let body_multiplicity = ready.lanes.len().saturating_mul(multiplicity);
                 let mut nested_errors = Vec::new();
-                let mut nested_presentation = presentation.clone();
+                let authored_types_before = presentation.authored_types.len();
                 rewrite_block(
-                    &mut nested_presentation,
+                    presentation,
                     &mut ready.body,
                     root_locals,
                     lanes,
@@ -389,11 +390,11 @@ fn rewrite_block(
                 );
                 if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
+                    presentation.authored_types.truncate(authored_types_before);
                     errors.push(decline(ready.span, causa));
                     index += 1;
                     continue;
                 }
-                *presentation = nested_presentation;
                 let index_ty = types.primitive(crate::Primitive::Int);
                 let (unrolled, acc_final) =
                     emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
@@ -451,9 +452,9 @@ fn rewrite_block(
                 let ty = expr.ty;
                 let body_multiplicity = ready.lanes.len().saturating_mul(multiplicity);
                 let mut nested_errors = Vec::new();
-                let mut nested_presentation = presentation.clone();
+                let authored_types_before = presentation.authored_types.len();
                 rewrite_block(
-                    &mut nested_presentation,
+                    presentation,
                     &mut ready.body,
                     root_locals,
                     lanes,
@@ -468,10 +469,10 @@ fn rewrite_block(
                 );
                 if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
+                    presentation.authored_types.truncate(authored_types_before);
                     block.expr = Some(expr);
                     errors.push(decline(ready.span, causa));
                 } else {
-                    *presentation = nested_presentation;
                     let index_ty = types.primitive(crate::Primitive::Int);
                     let (unrolled, acc_final) =
                         emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
@@ -2456,6 +2457,9 @@ impl HirVisitorMut for FreshRemap<'_> {
 
 /// Retarget only statements following a successful splice to the last accumulator versions.
 fn remap_acc_paths_in_stmts(stmts: &mut [HirStatement], acc_final: &FxHashMap<DefId, DefId>) {
+    if acc_final.is_empty() {
+        return;
+    }
     let mut visitor = AccRemap { acc_final };
     for stmt in stmts {
         walk_stmt_mut(&mut visitor, stmt);
@@ -2464,6 +2468,9 @@ fn remap_acc_paths_in_stmts(stmts: &mut [HirStatement], acc_final: &FxHashMap<De
 
 /// Retarget a following tail expression without allocating new nodes or changing its types.
 fn remap_acc_paths_in_expr(expr: &mut HirExpression, acc_final: &FxHashMap<DefId, DefId>) {
+    if acc_final.is_empty() {
+        return;
+    }
     let mut visitor = AccRemap { acc_final };
     visitor.visit_expr_mut(expr);
 }
@@ -2472,12 +2479,19 @@ fn remap_acc_paths_in_expr(expr: &mut HirExpression, acc_final: &FxHashMap<DefId
 ///
 /// The shared walker reaches both reads and assignment targets. It does not distinguish lvalues:
 /// subsequent accumulator updates must follow the same version that later reads observe.
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static ACC_REMAP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct AccRemap<'a> {
     acc_final: &'a FxHashMap<DefId, DefId>,
 }
 
 impl HirVisitorMut for AccRemap<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        #[cfg(test)]
+        ACC_REMAP_VISITS.with(|count| count.set(count.get() + 1));
         if let HirExpressionKind::Path(def) = &mut expr.kind
             && let Some(mapped) = self.acc_final.get(def)
         {

@@ -3960,6 +3960,21 @@ pub(super) fn write_range_binder_value_conversion(
     }
 }
 
+pub(in crate::expr) fn range_value_uses_magnus(
+    emitter: &ExprEmitter<'_, '_>,
+    range_ty: Option<TypeId>,
+    parts: Option<(&HirExpression, &HirExpression, Option<&HirExpression>)>,
+) -> bool {
+    range_ty.is_some_and(|ty| match type_from_id(ty, emitter.types) {
+        Type::Range(bound, _) => super::super::big_integer_int::is_inf_type(emitter.types, bound),
+        _ => false,
+    }) || parts.is_some_and(|(start, end, step)| {
+        super::super::big_integer_int::is_inf_expr(emitter, start)
+            || super::super::big_integer_int::is_inf_expr(emitter, end)
+            || step.is_some_and(|s| super::super::big_integer_int::is_inf_expr(emitter, s))
+    })
+}
+
 /// The value-level range construction. A stored stepped range carries its
 /// stride into the carrier (`exclusive_per`/`inclusive_per`) so every
 /// consumer — walk, `intra`, length — strides exactly like the same step
@@ -3970,7 +3985,31 @@ pub(in crate::expr) fn generate_range_value_with_emitter(
     end: &HirExpression,
     step: Option<&HirExpression>,
     kind: HirRangeKind,
+    range_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
+    if range_value_uses_magnus(emitter, range_ty, Some((start, end, step))) {
+        if let Some(step) = step {
+            emitter.writer.write("{ let __range_start = ");
+            super::super::big_integer_int::write_owned(emitter, start)?;
+            emitter.writer.write("; let __range_end = ");
+            super::super::big_integer_int::write_owned(emitter, end)?;
+            emitter.writer.write("; let __range_step = ");
+            super::super::big_integer_int::write_owned(emitter, step)?;
+            emitter.writer.write("; faber::trap::require(__range_step > faber::Magnus::zero(), faber::Trap::RangeStep); ");
+            write_range_constructor(emitter, kind, true);
+            emitter
+                .writer
+                .write("(__range_start, __range_end, __range_step) }");
+        } else {
+            write_range_constructor(emitter, kind, false);
+            emitter.writer.write("(");
+            super::super::big_integer_int::write_owned(emitter, start)?;
+            emitter.writer.write(", ");
+            super::super::big_integer_int::write_owned(emitter, end)?;
+            emitter.writer.write(")");
+        }
+        return Ok(());
+    }
     // A signed stride may accompany an unsigned range. Validate it before
     // converting, and preserve the source evaluation order even for empty ranges.
     let mixed_step = step.and_then(|step| {

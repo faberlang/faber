@@ -276,13 +276,18 @@ fn check_parallel_copies_and_swaps() → void {
     # 1. Valid copies.EdgeCopyPlan verified via norma:isa/copies
     do {
         let copies.EdgeCopyPlan cp ← copies.plan_edge_copies(0, 1, swap, scratch, wasm)
-        assert stack_validate.verify_parallel_local_copies(cp, swap, wasm).is_empty()
-        assert ¬ stack_validate.verify_parallel_local_copies(cp, swap, profile.aarch64_apple_darwin()).is_empty()
+        assert stack_validate.verify_parallel_local_copies(cp, 0, 1, swap, wasm).is_empty()
+        assert ¬ stack_validate.verify_parallel_local_copies(cp, 0, 1, swap, profile.aarch64_apple_darwin()).is_empty()
         let copies.EdgeCopyPlan bad_cp ← copies.EdgeCopyPlan { steps ← [cp.steps[0]] } from cp
-        let list<stack_validate.StackVerifyError> c_errs ← stack_validate.verify_parallel_local_copies(bad_cp, swap, wasm)
+        let list<stack_validate.StackVerifyError> c_errs ← stack_validate.verify_parallel_local_copies(bad_cp, 0, 1, swap, wasm)
         assert ¬ c_errs.is_empty()
         assert c_errs[0].kind ≡ stack_validate.StackVerifyErrorKind.CorruptedCopyTransfer
         assert stack_validate.format_error(c_errs[0]).contains("origin(40:2:1+0)")
+        let copies.EdgeCopyPlan wrong_meta ← copies.EdgeCopyPlan { edge_id ← 9, target_block ← 8 } from cp
+        let list<stack_validate.StackVerifyError> m_errs ← stack_validate.verify_parallel_local_copies(wrong_meta, 0, 1, swap, wasm)
+        assert m_errs.length() ≡ 2
+        assert m_errs[0].kind ≡ stack_validate.StackVerifyErrorKind.CorruptedCopyTransfer
+        assert stack_validate.format_error(m_errs[0]).contains("[edge-metadata-mismatch]")
     }
     catch err {
         panic "expected valid edge copy plan"
@@ -458,7 +463,7 @@ describe "norma:isa/stack_validate" {
 
         do {
             let copies.EdgeCopyPlan cp ← copies.plan_edge_copies(0, 1, swap, scratch, wasm)
-            assert stack_validate.verify_parallel_local_copies(cp, swap, wasm).is_empty()
+            assert stack_validate.verify_parallel_local_copies(cp, 0, 1, swap, wasm).is_empty()
         }
         catch err {
             assert false

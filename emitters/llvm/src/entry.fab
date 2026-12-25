@@ -1,0 +1,466 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/entry.fab} lowers LIR \texttt{Entry} descriptors
+(\texttt{Main}, \texttt{Export}, and \texttt{Test}) into isolated LLVM 18+
+entry adapters linked directly against \texttt{libfaber\_rt\_clif.a} with
+zero runtime fork. Keeping entry lowering separate from internal function
+codegen preserves \texttt{docs/design/llvm-incremental-thinlto.md} §1.5
+invariant~9 so Phase~4 can emit entries into an uncached \texttt{entry} CGU.
+
+\subsection*{Runtime ABI}
+\begin{itemize}
+  \item \texttt{EntryKind::Main} emits
+        \texttt{define [hidden] ccc i32 @\_\_faber\_program\_entry\_v1(ptr \%arena)}
+        matching \texttt{ISA\_ENTRY\_TRAMPOLINE\_C} in
+        \texttt{crates/faber/src/package/clif\_build.rs}, installs localized
+        display tokens via \texttt{@\_\_faber\_rt\_v1\_set\_display\_tokens}
+        (exact signature from \texttt{runtime/clif/src/rt\_v1.rs}), invokes
+        \texttt{@\_\_faber\_fn\_<id>} with \texttt{func.sig.cc}, and checks
+        \texttt{i32}/\texttt{i64} returns via unsigned \texttt{icmp ugt 255},
+        trapping through \texttt{@\_\_faber\_clif\_v1\_trap} with
+        \texttt{"main exit code outside 0..255"} (matching
+        \texttt{emitters/isa} bit-for-bit).
+  \item \texttt{EntryKind::Export} and \texttt{EntryKind::Test} emit external
+        wrappers forwarding to \texttt{@\_\_faber\_fn\_<id>} using
+        \texttt{func.sig.cc} (supporting 0, 1, and 2-value
+        \texttt{FaberFast} returns) after enforcing the reserved-symbol guard
+        (\texttt{llvm\_reserved\_entry\_symbol}).
+\end{itemize}
+
++++ faber
+# Isolated Entry adapter lowering and faber-rt-v1 startup linkage for LLVM 18+.
+import from "norma:emitter/protocol"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "./ops_call"
+import from "./ops_checked"
+import from "./ops_mem"
+import from "./symbols"
+import from "./target"
+
+const string PROGRAM_ENTRY_SYMBOL = "@__faber_program_entry_v1"
+const string SET_DISPLAY_TOKENS_SYMBOL = "@__faber_rt_v1_set_display_tokens"
+const string SET_DISPLAY_TOKENS_DECLARE = "declare ccc void @__faber_rt_v1_set_display_tokens(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)"
+const string RUNTIME_TRAP_SYMBOL = "@__faber_clif_v1_trap"
+const string RUNTIME_TRAP_DECLARE = "declare ccc void @__faber_clif_v1_trap(ptr, ptr, i64) noreturn cold"
+const string MAIN_EXIT_TRAP_MSG = "main exit code outside 0..255"
+const string MAIN_EXIT_TRAP_GLOBAL = "@__faber_entry_trap_exit_code"
+const list<string> RESERVED_ENTRY_SYMBOLS = ["main", "__faber_program_entry_v1", "__faber_entry_body"]
+
+@ public
+class DisplayTokens {
+    let string token_true = "true"
+    let string token_false = "false"
+    let string token_none = "none"
+    let string token_tuple = "tuple"
+}
+
+@ public
+class EntryError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+@ public
+class EmittedEntries {
+    let list<string> globals
+    let list<string> texts
+    let signed next_meta
+}
+
+@ public
+fn default_display_tokens() → DisplayTokens {
+    return DisplayTokens {}
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → EntryError {
+    return EntryError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn to_refusal(EntryError err) → protocol.Refusal {
+    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
+}
+
+@ public
+fn is_reserved_entry_symbol(string name) → bool {
+    return RESERVED_ENTRY_SYMBOLS.contains(name) or name.starts_with("__faber_rt_v1_") or name.starts_with("__faber_clif_v1_")
+}
+
+fn validate_main_sig(types.Sig sig, string entry_name) → void ⇥ EntryError {
+    let signed param_count ← sig.params.length()
+
+    if param_count ≻ 1 then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [] or [ptr] parameters, got §"(entry_name, param_count), protocol.EXIT_DATA_ERROR)
+
+    if param_count ≡ 1 {
+        let types.Ty param_ty ← sig.params[0]
+
+        match param_ty {
+            case types.Ty.Ptr {}
+            case _ then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` parameter must be ptr, got `§`"(entry_name, types.ty_name(param_ty)), protocol.EXIT_DATA_ERROR)
+        }
+    }
+
+    let signed ret_count ← sig.rets.length()
+
+    if ret_count ≻ 1 then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` accepts only [], [i32], or [i64] return, got § values"(entry_name, ret_count), protocol.EXIT_DATA_ERROR)
+
+    if ret_count ≡ 1 {
+        let types.Ty ret_ty ← sig.rets[0]
+
+        match ret_ty {
+            case types.Ty.I32 {}
+            case types.Ty.I64 {}
+            case _ then throw make_error("lowering", "llvm_unsupported_entry_sig", entry_name, "Main entry `§` return must be i32 or i64, got `§`"(entry_name, types.ty_name(ret_ty)), protocol.EXIT_DATA_ERROR)
+        }
+    }
+}
+
+fn emit_token_global(string sym, string value, mut list<string> globals) → string {
+    let list<b8> bytes ↤ value
+
+    if bytes.is_empty() then return "ptr null, i64 0"
+
+    globals.append(«§ = private constant [§ x i8] c"§", align 1»(sym, bytes.length(), ops_mem.escape_bytes(bytes)))
+    return "ptr §, i64 §"(sym, bytes.length())
+}
+
+fn emit_trap_msg_global(mut list<string> globals) → signed {
+    let list<b8> bytes ↤ MAIN_EXIT_TRAP_MSG
+    globals.append(«§ = private constant [§ x i8] c"§", align 1»(MAIN_EXIT_TRAP_GLOBAL, bytes.length(), ops_mem.escape_bytes(bytes)))
+    return bytes.length()
+}
+
+fn main_header_prefix(target.LlvmTarget ∪ none profile) → string {
+    let string vis ← symbols.main_visibility(profile)
+
+    if vis.is_empty() then return ""
+
+    return vis + " "
+}
+
+fn emit_main_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, mut list<string> globals, signed meta_start) → EmittedEntries ⇥ EntryError {
+    validate_main_sig(func.sig, entry_name)
+    let bool takes_arena ← func.sig.params.length() ≡ 1
+    let bool has_ret ← func.sig.rets.length() ≡ 1
+    let string cc ← ops_call.llvm_cc(func.sig.cc)
+    let string fn_sym ← symbols.fn_symbol(func.id)
+    let string tok_true_arg ← emit_token_global("@__faber_entry_tok_true", tokens.token_true, mut globals)
+    let string tok_false_arg ← emit_token_global("@__faber_entry_tok_false", tokens.token_false, mut globals)
+    let string tok_none_arg ← emit_token_global("@__faber_entry_tok_none", tokens.token_none, mut globals)
+    let string tok_tuple_arg ← emit_token_global("@__faber_entry_tok_tuple", tokens.token_tuple, mut globals)
+    symbols.note_declare(mut decls, SET_DISPLAY_TOKENS_SYMBOL, SET_DISPLAY_TOKENS_DECLARE)
+    let string call_args ← when takes_arena then "ptr %arena" else ""
+    mut list<string> lines ← empty
+    mut signed next_meta ← meta_start
+    mut list<string> meta_lines ← empty
+    lines.append("define §ccc i32 §(ptr %arena) {"(main_header_prefix(profile), PROGRAM_ENTRY_SYMBOL))
+    lines.append("entry:")
+    lines.append("  call ccc void §(ptr %arena, §, §, §, §)"(SET_DISPLAY_TOKENS_SYMBOL, tok_true_arg, tok_false_arg, tok_none_arg, tok_tuple_arg))
+
+    if ¬ has_ret {
+        lines.append("  call § void §(§)"(cc, fn_sym, call_args))
+        lines.append("  ret i32 0")
+    }
+    else {
+        let types.Ty ret_ty ← func.sig.rets[0]
+        let string llvm_ret ← ops_mem.llvm_ty(ret_ty)
+        let signed trap_len ← emit_trap_msg_global(mut globals)
+        symbols.note_declare(mut decls, RUNTIME_TRAP_SYMBOL, RUNTIME_TRAP_DECLARE)
+        let signed meta_id ← next_meta
+        next_meta ← meta_id + 1
+        meta_lines.append(«!§ = !{!"branch_weights", i32 §, i32 §}»(meta_id, ops_checked.WEIGHT_COLD, ops_checked.WEIGHT_NORMAL))
+        lines.append("  %r = call § § §(§)"(cc, llvm_ret, fn_sym, call_args))
+        lines.append("  %oob = icmp ugt § %r, 255"(llvm_ret))
+        lines.append("  br i1 %oob, label %trap, label %ok, !prof !§"(meta_id))
+        lines.append("trap:")
+        lines.append("  call ccc void §(ptr %arena, ptr §, i64 §) noreturn"(RUNTIME_TRAP_SYMBOL, MAIN_EXIT_TRAP_GLOBAL, trap_len))
+        lines.append("  unreachable")
+        lines.append("ok:")
+
+        match ret_ty {
+            case types.Ty.I64 {
+                lines.append("  %code = trunc i64 %r to i32")
+                lines.append("  ret i32 %code")
+            }
+            case _ then lines.append("  ret i32 %r")
+        }
+    }
+
+    lines.append("}")
+    lines.extend(meta_lines)
+    return EmittedEntries { globals ← globals, texts ← [lines.join("\n")], next_meta ← next_meta }
+}
+
+fn export_header_prefix(target.LlvmTarget ∪ none profile) → string {
+    # External linkage with default visibility per llvm-incremental-thinlto.md §1.4.
+    let string vis ← symbols.fn_visibility(profile, true, true)
+
+    if vis.is_empty() then return ""
+
+    return vis + " "
+}
+
+fn format_arg_list(list<types.Ty> params) → string {
+    mut list<string> parts ← empty
+
+    for range 0 ‥ params.length() let i {
+        parts.append("§ %arg§"(ops_mem.llvm_ty(params[i]), i))
+    }
+
+    return parts.join(", ")
+}
+
+fn emit_export_or_test_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile) → string ⇥ EntryError {
+    if is_reserved_entry_symbol(entry_name) then throw make_error("lowering", "llvm_reserved_entry_symbol", entry_name, "entry symbol `§` collides with a reserved runtime/entry symbol"(entry_name), protocol.EXIT_DATA_ERROR)
+
+    mut string ret_ty ← ""
+
+    do {
+        ret_ty ← ops_call.ret_ty_of(func.sig)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
+
+    let string cc ← ops_call.llvm_cc(func.sig.cc)
+    let string params ← format_arg_list(func.sig.params)
+    let string fn_sym ← symbols.fn_symbol(func.id)
+    let string vis_prefix ← export_header_prefix(profile)
+    mut list<string> lines ← empty
+    lines.append(«define §§ § @"§"(§) {»(vis_prefix, cc, ret_ty, symbols.llvm_escape_string(entry_name), params))
+    lines.append("entry:")
+
+    if func.sig.rets.is_empty() {
+        lines.append("  call § void §(§)"(cc, fn_sym, params))
+        lines.append("  ret void")
+    }
+    else {
+        lines.append("  %res = call § § §(§)"(cc, ret_ty, fn_sym, params))
+        lines.append("  ret § %res"(ret_ty))
+    }
+
+    lines.append("}")
+    return lines.join("\n")
+}
+
+@ public
+fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
+    mut list<string> globals ← empty
+    mut list<string> texts ← empty
+    mut signed next_meta ← meta_start
+    mut bool saw_main ← false
+
+    for from prog.entries let entry {
+        let program.Function ∪ none found ← program.find_function(prog, entry.func)
+
+        if found ≡ null then throw make_error("validation", "llvm_validation_failed", "unknown-entry-function", "entry `§` references unknown function fn§"(entry.name, entry.func), protocol.EXIT_DATA_ERROR)
+
+        let program.Function func ← found
+
+        match entry.kind {
+            case Main {
+                if saw_main then throw make_error("validation", "llvm_validation_failed", "duplicate-main-entry", "program defines multiple Main entries", protocol.EXIT_DATA_ERROR)
+
+                saw_main ← true
+                let EmittedEntries emitted ← emit_main_entry(func, entry.name, profile, tokens, mut decls, mut globals, next_meta)
+                globals ← emitted.globals
+                texts.extend(emitted.texts)
+                next_meta ← emitted.next_meta
+            }
+            case Export then texts.append(emit_export_or_test_entry(func, entry.name, profile))
+            case Test then texts.append(emit_export_or_test_entry(func, entry.name, profile))
+        }
+    }
+
+    return EmittedEntries { globals ← globals, texts ← texts, next_meta ← next_meta }
+}
+
++++ faber test
+import from "./entry" let ent
+import from "./symbols" let sym
+import from "./target" let tgt
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+
+fn make_fn(signed id, string name, types.CallConv cc, list<types.Ty> params, list<types.Ty> rets) → program.Function {
+    let list<program.StackSlot> slots ← empty
+    let list<ir.Block> blocks ← empty
+    return program.Function { id ← id, name ← name, sig ← types.Sig { params ← params, rets ← rets, cc ← cc }, section ← null, slots ← slots, blocks ← blocks }
+}
+
+fn make_prog(list<program.Function> funcs, list<program.Entry> entries) → program.Program {
+    let list<program.DataObject> data ← empty
+    let list<program.Import> imports ← empty
+    return program.Program { name ← "entry_test", data ← data, imports ← imports, functions ← funcs, entries ← entries }
+}
+
+fn entry_err(program.Program prog, tgt.LlvmTarget ∪ none profile) → string {
+    mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+
+    do {
+        let _ ? ← ent.emit_entries(prog, profile, ent.default_display_tokens(), mut decls, 0)
+        return ""
+    }
+    catch err {
+        return "§:§:§"(err.category, err.issue, err.exit_code)
+    }
+}
+
+describe "Main entry adapter lowering" {
+    test "emits all 6 valid Main signature combinations with exit-code guards" {
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty i64 ← variant types.Ty.I64
+        let list<list<types.Ty>> param_sets ← [[], [ptr]]
+        let list<list<types.Ty>> ret_sets ← [[], [i32], [i64]]
+
+        for from param_sets let ps {
+            for from ret_sets let rs {
+                let program.Function fn0 ← make_fn(0, "main_body", types.CallConv.FaberFast, ps, rs)
+                let program.Program prog ← make_prog([fn0], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }])
+                mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+                let ent.EmittedEntries res ← ent.emit_entries(prog, tgt.aarch64_apple_darwin(), ent.default_display_tokens(), mut decls, 5) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+                assert res.texts.length() ≡ 1
+                let string text ← res.texts[0]
+                assert text.contains("define hidden ccc i32 @__faber_program_entry_v1(ptr %arena)")
+                assert text.contains("call ccc void @__faber_rt_v1_set_display_tokens(ptr %arena, ptr @__faber_entry_tok_true, i64 4, ptr @__faber_entry_tok_false, i64 5, ptr @__faber_entry_tok_none, i64 4, ptr @__faber_entry_tok_tuple, i64 5)")
+
+                let string ret_ty_name ← when rs.length() ≡ 1 then types.ty_name(rs[0]) else ""
+
+                if ps.length() ≡ 1 {
+                    if rs.length() ≡ 0 {
+                        assert text.contains("call fastcc void @__faber_fn_0(ptr %arena)")
+                    }
+                    else {
+                        assert text.contains("call fastcc § @__faber_fn_0(ptr %arena)"(ret_ty_name))
+                    }
+                }
+                else {
+                    if rs.length() ≡ 0 {
+                        assert text.contains("call fastcc void @__faber_fn_0()")
+                    }
+                    else {
+                        assert text.contains("call fastcc § @__faber_fn_0()"(ret_ty_name))
+                    }
+                }
+
+                let list<string> decl_lines ← sym.emit_declares(decls)
+
+                if rs.length() ≡ 0 {
+                    assert text.contains("ret i32 0")
+                    assert ¬ text.contains("icmp ugt")
+                    assert res.next_meta ≡ 5
+                    assert res.globals.length() ≡ 4
+                    assert decl_lines.length() ≡ 1
+                    assert decl_lines[0].contains("@__faber_rt_v1_set_display_tokens")
+                }
+                else {
+                    assert text.contains("%oob = icmp ugt § %r, 255"(ret_ty_name))
+                    assert text.contains("br i1 %oob, label %trap, label %ok, !prof !5")
+                    assert text.contains("call ccc void @__faber_clif_v1_trap(ptr %arena, ptr @__faber_entry_trap_exit_code, i64 29) noreturn")
+                    assert text.contains(«!5 = !{!"branch_weights", i32 1, i32 2000}»)
+                    assert res.next_meta ≡ 6
+                    assert res.globals.length() ≡ 5
+                    assert decl_lines.length() ≡ 2
+                    assert decl_lines[0].contains("@__faber_clif_v1_trap")
+                    assert decl_lines[1].contains("@__faber_rt_v1_set_display_tokens")
+
+                    if ret_ty_name ≡ "i64" {
+                        assert text.contains("%code = trunc i64 %r to i32")
+                        assert text.contains("ret i32 %code")
+                    }
+                    else {
+                        assert text.contains("ret i32 %r")
+                    }
+                }
+            }
+        }
+    }
+
+    test "emits localized display tokens and handles empty tokens cleanly" {
+        let program.Function fn0 ← make_fn(0, "m", types.CallConv.PlatformC, [], [])
+        let program.Program prog ← make_prog([fn0], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }])
+        let ent.DisplayTokens la_tok ← ent.DisplayTokens { token_true ← "verum", token_false ← "falsum", token_none ← "", token_tuple ← "iuncta" }
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        let ent.EmittedEntries res ← ent.emit_entries(prog, tgt.x86_64_pc_windows_msvc(), la_tok, mut decls, 0) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+        let string g ← res.globals.join("\n")
+        assert g.contains(«@__faber_entry_tok_true = private constant [5 x i8] c"verum", align 1»)
+        assert g.contains(«@__faber_entry_tok_false = private constant [6 x i8] c"falsum", align 1»)
+        assert ¬ g.contains("@__faber_entry_tok_none")
+        assert g.contains(«@__faber_entry_tok_tuple = private constant [6 x i8] c"iuncta", align 1»)
+        let string t ← res.texts[0]
+        assert t.starts_with("define ccc i32 @__faber_program_entry_v1(ptr %arena)")
+        assert t.contains("ptr null, i64 0, ptr @__faber_entry_tok_tuple, i64 6")
+        assert t.contains("call ccc void @__faber_fn_0()")
+    }
+
+    test "honors target entry_main_visibility on ELF, Mach-O, COFF, and target-neutral" {
+        let program.Function fn0 ← make_fn(0, "m", types.CallConv.FaberFast, [], [])
+        let program.Program prog ← make_prog([fn0], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }])
+        mut sym.DeclareRegistry d1 ← sym.DeclareRegistry {}
+        mut sym.DeclareRegistry d2 ← sym.DeclareRegistry {}
+        mut sym.DeclareRegistry d3 ← sym.DeclareRegistry {}
+        let ent.EmittedEntries mac ← ent.emit_entries(prog, tgt.aarch64_apple_darwin(), ent.default_display_tokens(), mut d1, 0) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+        let ent.EmittedEntries elf ← ent.emit_entries(prog, tgt.x86_64_unknown_linux_gnu(), ent.default_display_tokens(), mut d2, 0) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+        let ent.EmittedEntries none_p ← ent.emit_entries(prog, null, ent.default_display_tokens(), mut d3, 0) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+        assert mac.texts[0].starts_with("define hidden ccc i32 @__faber_program_entry_v1")
+        assert elf.texts[0].starts_with("define hidden ccc i32 @__faber_program_entry_v1")
+        assert none_p.texts[0].starts_with("define ccc i32 @__faber_program_entry_v1")
+    }
+
+    test "refuses invalid Main signatures and duplicate Main entries" {
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty f64 ← variant types.Ty.F64
+        let string expected ← "lowering:llvm_unsupported_entry_sig:§"(protocol.EXIT_DATA_ERROR)
+        assert entry_err(make_prog([make_fn(0, "m", types.CallConv.FaberFast, [i32], [])], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }]), null) ≡ expected
+        assert entry_err(make_prog([make_fn(0, "m", types.CallConv.FaberFast, [ptr, ptr], [])], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }]), null) ≡ expected
+        assert entry_err(make_prog([make_fn(0, "m", types.CallConv.FaberFast, [], [i64, i32])], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }]), null) ≡ expected
+        assert entry_err(make_prog([make_fn(0, "m", types.CallConv.FaberFast, [], [f64])], [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }]), null) ≡ expected
+        let program.Function ok_fn ← make_fn(0, "m", types.CallConv.FaberFast, [], [])
+        let program.Program dup_main ← make_prog([ok_fn], [program.Entry { name ← "m1", func ← 0, kind ← program.EntryKind.Main }, program.Entry { name ← "m2", func ← 0, kind ← program.EntryKind.Main }])
+        assert entry_err(dup_main, null) ≡ "validation:llvm_validation_failed:§"(protocol.EXIT_DATA_ERROR)
+    }
+}
+
+describe "Export and Test entry wrappers" {
+    test "emits external wrappers with 0, 1, and 2-value FaberFast returns" {
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty i64 ← variant types.Ty.I64
+        let program.Function f0 ← make_fn(0, "v", types.CallConv.PlatformC, [], [])
+        let program.Function f1 ← make_fn(1, "p", types.CallConv.FaberFast, [i64, i32], [i64, i32])
+        let program.Program prog ← make_prog([f0, f1], [program.Entry { name ← "t_void", func ← 0, kind ← program.EntryKind.Test }, program.Entry { name ← "e_pair", func ← 1, kind ← program.EntryKind.Export }])
+        mut sym.DeclareRegistry decls ← sym.DeclareRegistry {}
+        let ent.EmittedEntries res ← ent.emit_entries(prog, tgt.aarch64_apple_darwin(), ent.default_display_tokens(), mut decls, 0) ⊥ ent.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+        assert res.texts.length() ≡ 2
+        assert res.texts[0].contains(«define ccc void @"t_void"()»)
+        assert res.texts[0].contains("call ccc void @__faber_fn_0()")
+        assert res.texts[1].contains(«define fastcc { i64, i32 } @"e_pair"(i64 %arg0, i32 %arg1)»)
+        assert res.texts[1].contains("%res = call fastcc { i64, i32 } @__faber_fn_1(i64 %arg0, i32 %arg1)")
+        assert res.texts[1].contains("ret { i64, i32 } %res")
+    }
+
+    test "enforces reserved-symbol guard on Export and Test entries" {
+        let program.Function fn0 ← make_fn(0, "f", types.CallConv.FaberFast, [], [])
+        let list<string> reserved ← ["main", "__faber_program_entry_v1", "__faber_entry_body", "__faber_rt_v1_trap", "__faber_clif_v1_trap"]
+        let string expected ← "lowering:llvm_reserved_entry_symbol:§"(protocol.EXIT_DATA_ERROR)
+
+        for from reserved let bad {
+            assert ent.is_reserved_entry_symbol(bad)
+            assert entry_err(make_prog([fn0], [program.Entry { name ← bad, func ← 0, kind ← program.EntryKind.Export }]), null) ≡ expected
+            assert entry_err(make_prog([fn0], [program.Entry { name ← bad, func ← 0, kind ← program.EntryKind.Test }]), null) ≡ expected
+        }
+
+        assert ¬ ent.is_reserved_entry_symbol("my_export")
+    }
+}

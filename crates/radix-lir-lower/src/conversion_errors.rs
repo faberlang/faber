@@ -85,35 +85,84 @@ fn status_for_trap(trap: &ConversionTrap) -> Option<i32> {
     }
 }
 
-fn math_f64_rounding_opcode(mode: RoundingMode) -> i32 {
+struct FloatIntBounds {
+    lo_cmp: CmpOp,
+    lo_val: f64,
+    hi_cmp: CmpOp,
+    hi_val: f64,
+    exact: bool,
+}
+
+fn lower_bound_for_int(lo: i128, mode: RoundingMode) -> (CmpOp, f64) {
+    #[allow(clippy::cast_precision_loss)]
+    let lo_f = lo as f64;
     match mode {
-        RoundingMode::Floor => 23,
-        RoundingMode::Ceil => 24,
-        RoundingMode::HalfEven => 25,
-        RoundingMode::Trunc => 26,
+        RoundingMode::Trunc | RoundingMode::Ceil => (CmpOp::FGt, lo_f - 1.0),
+        RoundingMode::Floor => (CmpOp::FGe, lo_f),
+        RoundingMode::HalfEven => {
+            if lo % 2 == 0 {
+                (CmpOp::FGe, lo_f - 0.5)
+            } else {
+                (CmpOp::FGt, lo_f - 0.5)
+            }
+        }
     }
 }
 
-fn float_bounds_for_int(dst_info: ScalarInfo) -> Option<(f64, f64, bool)> {
-    // Returns `(lo_f64, hi_excl_f64, exact_at_f64)`.
+fn upper_bound_for_int(hi: i128, mode: RoundingMode) -> (CmpOp, f64) {
+    #[allow(clippy::cast_precision_loss)]
+    let hi_f = hi as f64;
+    match mode {
+        RoundingMode::Trunc | RoundingMode::Floor => (CmpOp::FLt, hi_f + 1.0),
+        RoundingMode::Ceil => (CmpOp::FLe, hi_f),
+        RoundingMode::HalfEven => {
+            if hi % 2 == 0 {
+                (CmpOp::FLe, hi_f + 0.5)
+            } else {
+                (CmpOp::FLt, hi_f + 0.5)
+            }
+        }
+    }
+}
+
+fn float_bounds_for_int(dst_info: ScalarInfo, mode: RoundingMode) -> Option<FloatIntBounds> {
+    // Returns exact unrounded `f64` acceptance bounds for `round(mode, x) ∈ [lo, hi]`.
     // Handle widths > 52 (especially `u128`, where `int_range()` returns `None`)
     // before calling `int_range()`.
     if dst_info.bit_width <= 52 {
         let (lo, hi) = dst_info.int_range()?;
-        #[allow(clippy::cast_precision_loss)]
-        return Some((lo as f64, (hi + 1) as f64, true));
+        let (lo_cmp, lo_val) = lower_bound_for_int(lo, mode);
+        let (hi_cmp, hi_val) = upper_bound_for_int(hi, mode);
+        return Some(FloatIntBounds {
+            lo_cmp,
+            lo_val,
+            hi_cmp,
+            hi_val,
+            exact: true,
+        });
     }
-    match (dst_info.is_signed_int(), dst_info.bit_width) {
-        (true, 64) => Some((F64_MIN_I64, F64_MAX_I64_EXCL, true)),
-        (false, 64) => Some((0.0, F64_MAX_U64_EXCL, true)),
-        (true, 128) => Some((F64_MIN_I128, F64_MAX_I128_EXCL, true)),
-        (false, 128) => Some((0.0, F64_MAX_U128_EXCL, true)),
-        (true, w) if w < 64 => Some((F64_MIN_I64, F64_MAX_I64_EXCL, false)),
-        (false, w) if w < 64 => Some((0.0, F64_MAX_U64_EXCL, false)),
-        (true, w) if w < 128 => Some((F64_MIN_I128, F64_MAX_I128_EXCL, false)),
-        (false, w) if w < 128 => Some((0.0, F64_MAX_U128_EXCL, false)),
-        _ => None,
-    }
+    // For widths > 52: unsigned targets still have exact `lo = 0`, while signed
+    // `i64`/`i128` minimums and all upper limits have `ulp >= 1024 >> 1`, so every
+    // `f64` near them is already an exact integer across all four rounding modes.
+    let (unsigned_lo_cmp, unsigned_lo_val) = lower_bound_for_int(0, mode);
+    let (lo_cmp, lo_val, hi_val, exact) = match (dst_info.is_signed_int(), dst_info.bit_width) {
+        (true, 64) => (CmpOp::FGe, F64_MIN_I64, F64_MAX_I64_EXCL, true),
+        (false, 64) => (unsigned_lo_cmp, unsigned_lo_val, F64_MAX_U64_EXCL, true),
+        (true, 128) => (CmpOp::FGe, F64_MIN_I128, F64_MAX_I128_EXCL, true),
+        (false, 128) => (unsigned_lo_cmp, unsigned_lo_val, F64_MAX_U128_EXCL, true),
+        (true, w) if w < 64 => (CmpOp::FGe, F64_MIN_I64, F64_MAX_I64_EXCL, false),
+        (false, w) if w < 64 => (unsigned_lo_cmp, unsigned_lo_val, F64_MAX_U64_EXCL, false),
+        (true, w) if w < 128 => (CmpOp::FGe, F64_MIN_I128, F64_MAX_I128_EXCL, false),
+        (false, w) if w < 128 => (unsigned_lo_cmp, unsigned_lo_val, F64_MAX_U128_EXCL, false),
+        _ => return None,
+    };
+    Some(FloatIntBounds {
+        lo_cmp,
+        lo_val,
+        hi_cmp: CmpOp::FLt,
+        hi_val,
+        exact,
+    })
 }
 
 impl FnLowerer<'_> {
@@ -200,7 +249,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr,
             layout: layout.clone(),
-            base_place: None,
+            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
         })
     }
 
@@ -677,55 +726,48 @@ impl FnLowerer<'_> {
     // Safe float <-> int conversion (recovery, error channel, & trap)
     // -----------------------------------------------------------------------
 
-    /// Round an `f64` value according to `mode` via `__faber_rt_v1_math_f64`
-    /// (opcodes `23=floor, 24=ceil, 25=round_ties_even, 26=trunc`).
-    fn emit_rounded_f64(
+    /// Returns an `i8` flag (`1` when `f64_val` is NaN, ±Inf, or rounds under `mode`
+    /// outside `dst_info`'s carrier range), plus whether the bound is exact for `dst_info`.
+    fn emit_float_to_int_oob(
         &mut self,
         insts: &mut Vec<Inst>,
         f64_val: ValId,
         mode: RoundingMode,
-    ) -> ValId {
-        let op = self.emit_const(insts, Constant::I32(math_f64_rounding_opcode(mode)));
-        let imp = self.imports.math_f64();
-        self.call_rt_import_val(insts, imp, &[op, f64_val], Ty::F64)
-    }
-
-    /// Returns an `i8` flag (`1` when `rounded` is NaN, ±Inf, or outside `dst_info`'s carrier range).
-    fn emit_float_to_int_oob(
-        &mut self,
-        insts: &mut Vec<Inst>,
-        rounded: ValId,
         dst_info: ScalarInfo,
     ) -> Option<(ValId, bool)> {
-        let (lo, hi_excl, exact) = float_bounds_for_int(dst_info)?;
-        let lo_c = self.emit_const(insts, Constant::F64(lo));
-        let hi_c = self.emit_const(insts, Constant::F64(hi_excl));
-        let ge_lo = self.emit_cmp(insts, CmpOp::FGe, rounded, lo_c);
-        let lt_hi = self.emit_cmp(insts, CmpOp::FLt, rounded, hi_c);
-        let fits = self.emit_bit(insts, BitOp::And, Ty::I8, ge_lo, lt_hi);
+        let bounds = float_bounds_for_int(dst_info, mode)?;
+        let lo_c = self.emit_const(insts, Constant::F64(bounds.lo_val));
+        let hi_c = self.emit_const(insts, Constant::F64(bounds.hi_val));
+        let lo_ok = self.emit_cmp(insts, bounds.lo_cmp, f64_val, lo_c);
+        let hi_ok = self.emit_cmp(insts, bounds.hi_cmp, f64_val, hi_c);
+        let fits = self.emit_bit(insts, BitOp::And, Ty::I8, lo_ok, hi_ok);
         let one = self.emit_const(insts, Constant::I8(1));
-        Some((self.emit_bit(insts, BitOp::Xor, Ty::I8, fits, one), exact))
+        Some((
+            self.emit_bit(insts, BitOp::Xor, Ty::I8, fits, one),
+            bounds.exact,
+        ))
     }
 
-    /// Convert an in-range rounded `f64` to the destination integer's raw carrier
+    /// Convert an in-range `f64` to the destination integer's raw carrier using `mode`
     /// without canonicalizing, so non-carrier-width bounds checks observe the true value.
-    fn emit_in_range_rounded_f64_to_int(
+    fn emit_in_range_f64_to_int(
         &mut self,
         insts: &mut Vec<Inst>,
-        rounded: ValId,
+        f64_val: ValId,
+        mode: RoundingMode,
         dst_info: ScalarInfo,
     ) -> ValId {
         let op = if dst_info.is_signed_int() {
-            ConvertOp::FloatToSInt(RoundingMode::Trunc)
+            ConvertOp::FloatToSInt(mode)
         } else {
-            ConvertOp::FloatToUInt(RoundingMode::Trunc)
+            ConvertOp::FloatToUInt(mode)
         };
         let carrier = if dst_info.ty.int_bits().unwrap_or(32) < 32 {
             Ty::I32
         } else {
             dst_info.ty
         };
-        let wide = self.emit_convert(insts, op, rounded, carrier);
+        let wide = self.emit_convert(insts, op, f64_val, carrier);
         if carrier == dst_info.ty {
             wide
         } else {
@@ -955,10 +997,10 @@ impl FnLowerer<'_> {
         } else {
             src
         };
-        let rounded = self.emit_rounded_f64(&mut cursor.insts, f64_val, mode);
-        let Some((oob, exact)) = self.emit_float_to_int_oob(&mut cursor.insts, rounded, dst_info)
+        let Some((oob, exact)) =
+            self.emit_float_to_int_oob(&mut cursor.insts, f64_val, mode, dst_info)
         else {
-            let raw = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
+            let raw = self.emit_in_range_f64_to_int(&mut cursor.insts, f64_val, mode, dst_info);
             let val = self.canonicalize(&mut cursor.insts, raw, dst_info);
             return self.write_opt_dest(
                 destination,
@@ -987,7 +1029,7 @@ impl FnLowerer<'_> {
                 completed,
                 |this, cur, _| {
                     let raw =
-                        this.emit_in_range_rounded_f64_to_int(&mut cur.insts, rounded, dst_info);
+                        this.emit_in_range_f64_to_int(&mut cur.insts, f64_val, mode, dst_info);
                     let extra = if let Some((lo, hi)) = ranged_bounds {
                         Some(this.emit_ranged_int_oob(&mut cur.insts, raw, dst_info, lo, hi))
                     } else if !exact {
@@ -1022,7 +1064,7 @@ impl FnLowerer<'_> {
                 completed,
             )?;
         }
-        let raw = self.emit_in_range_rounded_f64_to_int(&mut cursor.insts, rounded, dst_info);
+        let raw = self.emit_in_range_f64_to_int(&mut cursor.insts, f64_val, mode, dst_info);
         let secondary_oob = if let Some((lo, hi)) = ranged_bounds {
             Some(self.emit_ranged_int_oob(&mut cursor.insts, raw, dst_info, lo, hi))
         } else if !exact {

@@ -54,12 +54,23 @@ carry comparison uses `tests/memory_c1.wat`.
 
 ```sh
 out=$(mktemp -d)
+cargo build --locked -p radix-lir-oracle --bin radix-lir-oracle
 faber check --library-home native --lower emitters/wasm32
 faber test --library-home native emitters/wasm32
 cargo test --locked -p radix-lir-oracle wasm32
 faber build -t clif --library-home native -o "$out" emitters/wasm32
-faber run --library-home native emitters/wasm32/tests/verify.fab -- --emitter "$out/faber-emit-wasm32"
+faber run --library-home native emitters/wasm32/tests/verify.fab -- --emitter "$out/faber-emit-wasm32" --lir-oracle target/debug/radix-lir-oracle
 ```
+
+`verify.fab` probes `<oracle> --version` (default `radix-lir-oracle`, override
+with `--lir-oracle <path>`). If the provider binary cannot be spawned, the
+harness prints `skip lir-oracle differential: radix-lir-oracle unavailable` once
+and runs the hand-pinned checks; a broken provider (bad exit code or unexpected
+version line) fails immediately. When available, every scalar value and trap
+call in `scalar_suite.lir` is compared against `radix-lir-oracle` (exit 0
+`returned ...`, exit 3 `trap ...`; exit 2 fails immediately with stderr
+included). The legacy HIR Wasm comparison is printed as skipped on every run
+because `scalar_suite.lir` has no same-input Faber twin.
 
 ## Sermo host entries
 

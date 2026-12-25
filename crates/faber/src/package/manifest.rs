@@ -1070,6 +1070,52 @@ pub fn resolve_deterministic_kernels(cli_deterministic: bool, input_path: &Path)
             .is_some_and(|(manifest, _)| manifest.device.deterministic)
 }
 
+/// Resolved `[target.llvm]` manifest settings for one package or source input.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LlvmTargetConfig {
+    /// Manifest `opt` override (`"none" | "basic" | "O2" | "O3"`).
+    pub opt: Option<String>,
+    /// Manifest `arch` override.
+    pub arch: Option<String>,
+    /// Manifest `llvm_dir` override.
+    pub llvm_dir: Option<String>,
+    /// Manifest `clang` override.
+    pub clang: Option<String>,
+    /// Manifest `linker` override.
+    pub linker: Option<String>,
+    /// Phase 4 reserved `cgu_count` (`>= 1` when validated).
+    pub cgu_count: Option<u32>,
+    /// Phase 4 reserved `thinlto` flag.
+    pub thinlto: Option<bool>,
+}
+
+/// Resolve `[target.llvm]` settings from the `faber.toml` owning `input_path`.
+/// Blank strings are ignored; discovery/read/parse failure returns defaults.
+#[must_use]
+pub fn resolve_llvm_target_config(input_path: &Path) -> LlvmTargetConfig {
+    let trimmed = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    input_manifest(input_path)
+        .ok()
+        .flatten()
+        .and_then(|(manifest, _)| {
+            manifest.target.get("llvm").map(|target| LlvmTargetConfig {
+                opt: trimmed(target.opt.as_deref()),
+                arch: trimmed(target.arch.as_deref()),
+                llvm_dir: trimmed(target.llvm_dir.as_deref()),
+                clang: trimmed(target.clang.as_deref()),
+                linker: trimmed(target.linker.as_deref()),
+                cgu_count: target.cgu_count,
+                thinlto: target.thinlto,
+            })
+        })
+        .unwrap_or_default()
+}
+
 /// Resolve the native linker executable override for the package that owns `input_path`:
 /// CLI `--linker` takes precedence over `[target.clif] linker` in `faber.toml`.
 /// Empty values are ignored and defer to platform defaults.
@@ -1094,6 +1140,35 @@ pub fn resolve_clif_linker(
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(std::path::PathBuf::from)
+        })
+}
+
+/// Resolve the native linker executable override for `faber build -t llvm`:
+/// CLI `--linker` > `[target.llvm].linker` > `[target.clif].linker` > `None`.
+/// Empty values are ignored and defer to the next source or platform defaults.
+#[must_use]
+pub fn resolve_llvm_linker(
+    cli_linker: Option<&Path>,
+    input_path: &Path,
+) -> Option<std::path::PathBuf> {
+    if let Some(explicit) = cli_linker
+        && !explicit.as_os_str().is_empty()
+    {
+        return Some(explicit.to_path_buf());
+    }
+    input_manifest(input_path)
+        .ok()
+        .flatten()
+        .and_then(|(manifest, _)| {
+            ["llvm", "clif"].into_iter().find_map(|key| {
+                manifest
+                    .target
+                    .get(key)
+                    .and_then(|target| target.linker.as_deref())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(std::path::PathBuf::from)
+            })
         })
 }
 
@@ -1506,10 +1581,10 @@ fn validate_dependencies_and_dispatch(
                         .with_arg("target", target.to_owned()),
                 ));
             }
-            if target != "clif" {
+            if target != "clif" && target != "llvm" {
                 return Err(Box::new(
                     crate::package_diagnostic_error(
-                        "faber.toml target linker override is only supported for target.clif",
+                        "faber.toml target linker override is only supported for target.clif or target.llvm",
                     )
                     .with_file(path.display().to_string())
                     .with_arg("issue", "invalid_target_linker")
@@ -1517,6 +1592,7 @@ fn validate_dependencies_and_dispatch(
                 ));
             }
         }
+        validate_llvm_target_fields(target, config, path)?;
         for (name, version) in &config.dependencies {
             if name.trim().is_empty() || version.trim().is_empty() {
                 return Err(Box::new(
@@ -1528,6 +1604,85 @@ fn validate_dependencies_and_dispatch(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+fn validate_llvm_target_fields(
+    target: &str,
+    config: &ManifestTarget,
+    path: &Path,
+) -> Result<(), Box<Diagnostic>> {
+    let target_err = |message: String, issue: &str| {
+        Err(Box::new(
+            crate::package_diagnostic_error(message)
+                .with_file(path.display().to_string())
+                .with_arg("issue", issue)
+                .with_arg("target", target.to_owned()),
+        ))
+    };
+    if target != "llvm" {
+        if config.opt.is_some() {
+            return target_err(
+                "faber.toml target opt is only supported for target.llvm".to_owned(),
+                "invalid_target_opt",
+            );
+        }
+        if config.llvm_dir.is_some() {
+            return target_err(
+                "faber.toml target llvm_dir is only supported for target.llvm".to_owned(),
+                "invalid_target_llvm_dir",
+            );
+        }
+        if config.clang.is_some() {
+            return target_err(
+                "faber.toml target clang is only supported for target.llvm".to_owned(),
+                "invalid_target_clang",
+            );
+        }
+        if config.cgu_count.is_some() {
+            return target_err(
+                "faber.toml target cgu_count is only supported for target.llvm".to_owned(),
+                "invalid_target_cgu_count",
+            );
+        }
+        if config.thinlto.is_some() {
+            return target_err(
+                "faber.toml target thinlto is only supported for target.llvm".to_owned(),
+                "invalid_target_thinlto",
+            );
+        }
+        return Ok(());
+    }
+    if let Some(opt) = config.opt.as_deref()
+        && !matches!(opt, "none" | "basic" | "O2" | "O3")
+    {
+        return target_err(
+            format!("faber.toml [target.llvm].opt '{opt}' must be one of: none, basic, O2, O3"),
+            "invalid_target_opt",
+        );
+    }
+    if let Some(llvm_dir) = config.llvm_dir.as_deref()
+        && llvm_dir.trim().is_empty()
+    {
+        return target_err(
+            "faber.toml [target.llvm].llvm_dir must not be empty".to_owned(),
+            "invalid_target_llvm_dir",
+        );
+    }
+    if let Some(clang) = config.clang.as_deref()
+        && clang.trim().is_empty()
+    {
+        return target_err(
+            "faber.toml [target.llvm].clang must not be empty".to_owned(),
+            "invalid_target_clang",
+        );
+    }
+    if config.cgu_count == Some(0) {
+        return target_err(
+            "faber.toml [target.llvm].cgu_count must be >= 1".to_owned(),
+            "invalid_target_cgu_count",
+        );
     }
     Ok(())
 }

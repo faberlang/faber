@@ -141,6 +141,22 @@ main {
     let string bad_goto ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Goto (newtype 99))) (span ((end 1) (start 0))))))"
     expect_validation_err(wrap_v2(minimal_fn("(" + bad_goto + ")", "()", "()", unit_ty, "#nil")), "dangling-block")
 
+    # Declaration diagnostics precede block and terminator diagnostics.
+    let string no_entry ← "((id 1) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Goto (newtype 99))) (span ((end 1) (start 0))))))"
+    let string local ← «((id 7) (mutable §) (name §) (span ((end 1) (start 0))) (ty §))»(f, n, unit_ty)
+
+    do {
+        let _ doc ← mir.decode(wrap_v2(minimal_fn("(§)"(no_entry), "(§ §)"(local, local), "()", unit_ty, n)))
+        let list<validator.ValidationError> errs ← mir.validate(doc)
+        assert errs.length() ≡ 3
+        assert mir.error_name(errs[0]) ≡ "duplicate-local"
+        assert mir.error_name(errs[1]) ≡ "missing-entry-block"
+        assert mir.error_name(errs[2]) ≡ "dangling-block"
+    }
+    catch err {
+        panic "unexpected codec error: §"(mir.format_codec_error(err))
+    }
+
     # Dangling local reference.
     let string bad_ret_local ← "((id 0) (span ((end 1) (start 0))) (statements ()) (terminator ((kind (Return (newtype (Place (newtype ((base (Local (newtype 7))) (projections ()))))))) (span ((end 1) (start 0))))))"
     expect_validation_err(wrap_v2(minimal_fn("(" + bad_ret_local + ")", "()", "()", unit_ty, n)), "dangling-local")

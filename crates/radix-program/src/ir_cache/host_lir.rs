@@ -208,6 +208,9 @@ impl HostLirAbiProfile {
 pub struct HostLirLoweringSettings {
     /// Mirrors `radix_lir_lower::LowerConfig::thread_arena`.
     pub thread_arena: bool,
+    /// Mirrors `radix_lir_lower::LowerConfig::inline_host_rt`.
+    #[serde(default)]
+    pub inline_host_rt: bool,
     /// Mirrors `radix_module::mir::MirLoweringOptions::infer_kernel_helpers`.
     pub infer_kernel_helpers: bool,
     /// Additional sorted lowering switches not captured by dedicated fields.
@@ -237,6 +240,7 @@ impl HostLirLoweringSettings {
     fn hash_into(&self, hasher: &mut handroll::Sha256) {
         hasher.update(&[
             u8::from(self.thread_arena),
+            u8::from(self.inline_host_rt),
             u8::from(self.infer_kernel_helpers),
         ]);
         hash_str_map(hasher, &self.extra_switches);

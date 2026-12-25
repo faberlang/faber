@@ -1503,7 +1503,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 }
             }
             ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never => {
@@ -1577,7 +1577,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: src_addr,
                         layout,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                     },
                     cursor,
                     completed,

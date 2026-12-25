@@ -34,7 +34,9 @@ success.
         function lifetime \texttt{[0, program\_points)} (clamped to at least 1)
         and may never overlap any other slot. Non-address-taken \texttt{Spill}
         slots may legally share bytes when their live intervals are strictly
-        disjoint and the existing slot satisfies size and alignment requirements.
+        disjoint, they do not participate together in the same CFG edge transfer
+        (edge arguments and target block parameters), and the existing slot
+        satisfies size and alignment requirements.
   \item \textbf{Red-zone bounds:} \texttt{build\_frame\_plan} allocates stack
         space explicitly (\texttt{red\_zone\_used\_bytes = 0}).
         \texttt{verify\_frame\_plan} enforces
@@ -165,6 +167,7 @@ class SpillBucket {
     let signed size_bytes
     let signed align_bytes
     mut list<SpillInterval> uses
+    mut list<signed> vals
 }
 
 class PlacedSpill {
@@ -316,7 +319,76 @@ fn spill_interval_for(reg_plan.SpillRequest req, map<signed, reg_plan.LiveRange>
     return SpillInterval { live_start ← start, live_end ← end_excl }
 }
 
-fn bucket_can_reuse(SpillBucket bucket, PlacedSpill item) → bool {
+fn add_edge_conflict(mut map<signed, set<signed>> conflicts, signed a, signed b) → void {
+    if a ≡ b then return
+
+    if conflicts.has(a) {
+        mut set<signed> adj ← conflicts[a]
+        adj.add(b)
+        conflicts[a] ← adj
+    }
+    else {
+        mut set<signed> adj ← empty
+        adj.add(b)
+        conflicts[a] ← adj
+    }
+}
+
+fn collect_edge_participants(ir.Edge edge, ir.Block target) → list<signed> {
+    mut list<signed> out ← empty
+    mut set<signed> seen ← empty
+
+    for from edge.args let v {
+        if ¬ seen.has(v) {
+            seen.add(v)
+            out.append(v)
+        }
+    }
+
+    for from target.params let bp {
+        if ¬ seen.has(bp.val) {
+            seen.add(bp.val)
+            out.append(bp.val)
+        }
+    }
+
+    return out
+}
+
+fn build_edge_conflicts(ir.Func func) → map<signed, set<signed>> {
+    mut map<signed, set<signed>> conflicts ← empty
+
+    for from func.blocks let blk {
+        for from ir.term_edges(blk.term) let edge {
+            let ir.Block ∪ none target ← ir.find_block(func, edge.target)
+
+            if target ⊨ none then continue
+
+            let list<signed> participants ← collect_edge_participants(edge, target)
+
+            for exclusive participants.length() let i {
+                for range i + 1 ‥ participants.length() let j {
+                    add_edge_conflict(mut conflicts, participants[i], participants[j])
+                    add_edge_conflict(mut conflicts, participants[j], participants[i])
+                }
+            }
+        }
+    }
+
+    return conflicts
+}
+
+fn spill_pair_conflicts(signed a_val, signed b_val, map<signed, set<signed>> edge_conflicts) → bool {
+    if a_val ≡ b_val then return false
+
+    let set<signed> ∪ none adj ← edge_conflicts.get(a_val)
+
+    if adj ⊨ none then return false
+
+    return adj.has(b_val)
+}
+
+fn bucket_can_reuse(SpillBucket bucket, PlacedSpill item, map<signed, set<signed>> edge_conflicts) → bool {
     let reg_plan.SpillRequest req ← item.req
 
     if bucket.size_bytes ≺ req.byte_size or bucket.align_bytes ≺ req.align_bytes {
@@ -327,15 +399,17 @@ fn bucket_can_reuse(SpillBucket bucket, PlacedSpill item) → bool {
         return false
     }
 
+    if bucket.vals.any(fn (signed used_val) capture ∴ spill_pair_conflicts(used_val, req.val, edge_conflicts)) then return false
+
     return ¬ bucket.uses.any(fn (SpillInterval used) capture ∴ intervals_overlap(used.live_start, used.live_end, item.live_start, item.live_end))
 }
 
-fn pick_reusable_bucket(list<SpillBucket> buckets, PlacedSpill item) → signed ∪ none {
+fn pick_reusable_bucket(list<SpillBucket> buckets, PlacedSpill item, map<signed, set<signed>> edge_conflicts) → signed ∪ none {
     mut signed ∪ none best_idx ← null
     mut signed best_size ← 0
 
     for from buckets at [i] let bucket {
-        if bucket_can_reuse(bucket, item) {
+        if bucket_can_reuse(bucket, item, edge_conflicts) {
             if best_idx ⊨ none or bucket.size_bytes ≺ best_size {
                 best_idx ← i
                 best_size ← bucket.size_bytes
@@ -423,10 +497,11 @@ fn place_local_storage(mut FrameCursor cur, storage.StoragePlan ∪ none sp, sig
     return cur.offset - start_off
 }
 
-fn place_spills(mut FrameCursor cur, reg_plan.RegPlan rp, signed lifetime_end) → signed {
+fn place_spills(mut FrameCursor cur, ir.Func func, reg_plan.RegPlan rp, signed lifetime_end) → signed {
     if rp.spill_requests.is_empty() then return 0
 
     let map<signed, reg_plan.LiveRange> range_by_val ← build_range_map(rp)
+    let map<signed, set<signed>> edge_conflicts ← build_edge_conflicts(func)
     mut list<PlacedSpill> items ← empty
 
     for from rp.spill_requests let req {
@@ -442,18 +517,19 @@ fn place_spills(mut FrameCursor cur, reg_plan.RegPlan rp, signed lifetime_end) �
     mut list<SpillBucket> buckets ← empty
 
     for from sorted_items let it {
-        let signed ∪ none reuse_idx ← pick_reusable_bucket(buckets, it)
+        let signed ∪ none reuse_idx ← pick_reusable_bucket(buckets, it, edge_conflicts)
         let reg_plan.SpillRequest req ← it.req
 
         if reuse_idx ⊭ none {
             let signed off ← buckets[reuse_idx].offset_bytes
             buckets[reuse_idx].uses.append(SpillInterval { live_start ← it.live_start, live_end ← it.live_end })
+            buckets[reuse_idx].vals.append(req.val)
             cur.slots.append(FrameSlot { id ← cur.next_id, kind ← FrameSlotKind.Spill, offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, live_start ← it.live_start, live_end ← it.live_end, address_taken ← false, ssa_val ← req.val, storage_slot_id ← -1, origin ← req.origin })
             cur.next_id ↑
         }
         else {
             let signed off ← align_up(cur.offset, req.align_bytes)
-            buckets.append(SpillBucket { offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, uses ← [SpillInterval { live_start ← it.live_start, live_end ← it.live_end }] })
+            buckets.append(SpillBucket { offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, uses ← [SpillInterval { live_start ← it.live_start, live_end ← it.live_end }], vals ← [req.val] })
             cur.slots.append(FrameSlot { id ← cur.next_id, kind ← FrameSlotKind.Spill, offset_bytes ← off, size_bytes ← req.byte_size, align_bytes ← req.align_bytes, live_start ← it.live_start, live_end ← it.live_end, address_taken ← false, ssa_val ← req.val, storage_slot_id ← -1, origin ← req.origin })
             cur.offset ← off + req.byte_size
             cur.next_id ↑
@@ -503,7 +579,7 @@ fn build_frame_plan(ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ n
     mut FrameCursor cur ← FrameCursor { offset ← 0, next_id ← 0, slots ← empty }
     let signed out_bytes ← place_outgoing_args(mut cur, outgoing_args_bytes, p.stack_align, lifetime_end, orig)
     let signed loc_bytes ← place_local_storage(mut cur, sp, lifetime_end)
-    let signed spill_bytes ← place_spills(mut cur, rp, lifetime_end)
+    let signed spill_bytes ← place_spills(mut cur, func, rp, lifetime_end)
     let signed saved_bytes ← place_saved_regs(mut cur, p, rp.callee_saved_used.length(), lifetime_end, orig)
     let signed total_bytes ← align_up(cur.offset, p.stack_align)
     return FramePlan { func_id ← func.id, func_revision ← func.revision, target_id ← p.id, profile_revision ← profile_revision, stack_align ← p.stack_align, saved_regs_bytes ← saved_bytes, locals_bytes ← loc_bytes, spills_bytes ← spill_bytes, outgoing_args_bytes ← out_bytes, total_frame_bytes ← total_bytes, red_zone_used_bytes ← 0, uses_frame_pointer ← true, slots ← cur.slots }
@@ -570,7 +646,7 @@ fn check_one_slot_basics(signed func_id, signed total_frame_bytes, signed lifeti
     }
 }
 
-fn check_slot_pair_overlap(signed func_id, FrameSlot a, FrameSlot b, mut list<FrameError> errors) → void {
+fn check_slot_pair_overlap(signed func_id, FrameSlot a, FrameSlot b, map<signed, set<signed>> edge_conflicts, mut list<FrameError> errors) → void {
     if ¬ byte_ranges_overlap(a, b) then return
 
     if a.address_taken or b.address_taken {
@@ -585,13 +661,20 @@ fn check_slot_pair_overlap(signed func_id, FrameSlot a, FrameSlot b, mut list<Fr
 
     if intervals_overlap(a.live_start, a.live_end, b.live_start, b.live_end) {
         emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, b.id, b.origin, "slot §{b_id} live [§{bs}, §{be}) overlaps slot §{a_id} live [§{as}, §{ae})"(b_id: b.id, bs: b.live_start, be: b.live_end, a_id: a.id, as: a.live_start, ae: a.live_end))
+        return
+    }
+
+    if a.kind ≡ FrameSlotKind.Spill and b.kind ≡ FrameSlotKind.Spill and spill_pair_conflicts(a.ssa_val, b.ssa_val, edge_conflicts) {
+        emit(mut errors, FrameErrorKind.OverlappingLiveSlots, func_id, b.id, b.origin, "spill slot §{b_id} (v§{bv}) overlaps CFG edge-transfer peer slot §{a_id} (v§{av})"(b_id: b.id, bv: b.ssa_val, a_id: a.id, av: a.ssa_val))
     }
 }
 
-fn check_all_overlaps(signed func_id, list<FrameSlot> slots, mut list<FrameError> errors) → void {
+fn check_all_overlaps(ir.Func func, list<FrameSlot> slots, mut list<FrameError> errors) → void {
+    let map<signed, set<signed>> edge_conflicts ← build_edge_conflicts(func)
+
     for exclusive slots.length() let i {
         for range i + 1 ‥ slots.length() let j {
-            check_slot_pair_overlap(func_id, slots[i], slots[j], mut errors)
+            check_slot_pair_overlap(func.id, slots[i], slots[j], edge_conflicts, mut errors)
         }
     }
 }
@@ -781,7 +864,7 @@ fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.
         check_one_slot_basics(func.id, plan.total_frame_bytes, lifetime_end, slot, mut seen_ids, mut errors)
     }
 
-    check_all_overlaps(func.id, plan.slots, mut errors)
+    check_all_overlaps(func, plan.slots, mut errors)
     check_spill_coverage(func.id, plan, rp, lifetime_end, mut errors)
     check_storage_coverage(func.id, plan, sp, lifetime_end, mut errors)
     return errors

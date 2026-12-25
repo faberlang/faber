@@ -1,0 +1,1046 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/stack\_structured} is a test-only structured WebAssembly
+control-flow lowering pass for \texttt{norma:isa} (\texttt{\#1932}). Given a
+verified scalar function or module and a stack-machine
+\texttt{profile.TargetProfile}, it recognizes two canonical reducible CFG
+shapes---a single reducible diamond and a single natural loop---and lowers them
+directly to structured \texttt{If}/\texttt{Else}/\texttt{End} and
+\texttt{Loop}/\texttt{If}/\texttt{Br}/\texttt{End} regions under
+\texttt{DispatchKind.Direct}, without allocating a dispatch state local or
+emitting a \texttt{br\_table}. All other CFGs (including irreducible multi-entry
+loops) fall back to \texttt{stack\_plan.plan\_func}'s \texttt{loop + br\_table}
+dispatcher.
+
+\subsection*{Recognized Shapes and Contracts}
+\begin{itemize}
+  \item \textbf{Single block:} acyclic single-block functions lower directly
+        with \texttt{StructuredKind.Direct}.
+  \item \textbf{Single reducible diamond:} exactly four reachable blocks
+        (\texttt{header}, \texttt{then}, \texttt{else}, \texttt{join}) where
+        \texttt{header} branches to distinct single-predecessor arms that both
+        jump to \texttt{join}, and \texttt{join} terminates with
+        \texttt{Return} or \texttt{Trap}. Pure and trapping arms are both
+        supported because structured \texttt{if}/\texttt{else} preserves
+        control dependence.
+  \item \textbf{Single natural loop:} an optional \texttt{preheader} jumping
+        to \texttt{header}, a loop \texttt{header} branching to either a
+        single-predecessor \texttt{body} (jumping back to \texttt{header}) or
+        directly back to \texttt{header} (self-loop), and a single-predecessor
+        \texttt{exit} terminating with \texttt{Return} or \texttt{Trap}. Both
+        branch polarities (\texttt{body} on \texttt{then} or \texttt{else}) are
+        accepted.
+  \item \textbf{Irreducible and general fallback:} any function outside those
+        shapes returns \texttt{StructuredKind.FallbackDispatcher} and delegates
+        to \texttt{stack\_plan.plan\_func}, producing a verified
+        \texttt{DispatchKind.LoopBrTable} plan.
+  \item \textbf{Fail-closed proof boundary:} mirrors
+        \texttt{norma:isa/stack\_plan} by validating the target profile,
+        requiring \texttt{ExecModel.Stack}, checking proof revision currency,
+        re-verifying the IR, checking capability support, and emitting plans
+        intended to be verified by \texttt{norma:isa/stack\_validate}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Test-only scope:} this module is for measuring structured Wasm
+        branches against the \texttt{\#1929} \texttt{br\_table} dispatcher.
+        General CFG restructuring (relooper/stackifier for arbitrary nested
+        loops or multi-block arms) is intentionally out of scope.
+  \item \textbf{No new \texttt{StackOp} variants:} natural loops use
+        \texttt{IfEnter}/\texttt{Else}/\texttt{End} and \texttt{Br} rather than
+        \texttt{br\_if} so \texttt{norma:isa/stack\_validate} and
+        \texttt{emitters/wasm32/src/encode.fab} consume the generated plans
+        unchanged.
+\end{itemize}
+
++++ faber
+# Test-only structured Wasm lowering for a single reducible diamond and natural
+# loop over verified norma:isa scalar CFGs, falling back to stack_plan's
+# loop+br_table dispatcher for irreducible and general CFGs (#1932).
+#
+# Public import: import from "norma:isa/stack_structured"
+# Depends on: norma:isa/{ir,profile,stack_plan,validate}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/validate"
+
+@ public
+enum StructuredKind {
+    Direct,
+    Diamond,
+    NaturalLoop,
+    FallbackDispatcher
+}
+
+@ public
+class DiamondShape {
+    let signed header
+    let signed then_block
+    let signed else_block
+    let signed join_block
+    let signed cond
+    let ir.Edge then_edge
+    let ir.Edge else_edge
+    let ir.Edge then_join
+    let ir.Edge else_join
+}
+
+@ public
+class NaturalLoopShape {
+    let signed ∪ none preheader
+    let signed header
+    let signed ∪ none body
+    let signed exit_block
+    let signed cond
+    let ir.Edge ∪ none pre_edge
+    let ir.Edge enter_edge
+    let ir.Edge ∪ none back_edge
+    let ir.Edge exit_edge
+    let bool body_on_then
+}
+
+@ public
+union StructuredClassification {
+    SingleBlock,
+    Diamond {
+        DiamondShape shape
+    },
+    NaturalLoop {
+        NaturalLoopShape shape
+    },
+    Fallback {
+        string reason
+    }
+}
+
+@ public
+class StructuredPlanResult {
+    let stack_plan.FuncStackPlan plan
+    let StructuredKind kind
+    let string reason
+}
+
+@ public
+class StructuredModulePlanResult {
+    let stack_plan.ModuleStackPlan plan
+    let list<StructuredKind> func_kinds
+    let list<string> func_reasons
+}
+
+class StructuredBuilder {
+    let signed func_id
+    let list<stack_plan.WasmValTy> result_tys
+    let map<signed, stack_plan.LocalSlot> val_locals
+    let map<signed, list<signed>> block_param_vals
+    mut list<stack_plan.RegionDesc> regions = empty
+    mut list<stack_plan.StackInst> insts = empty
+    mut signed cur_height = 0
+    mut signed max_height = 0
+}
+
+@ public
+fn structured_kind_name(StructuredKind kind) → string {
+    match kind {
+        case StructuredKind.Direct then return "direct"
+        case StructuredKind.Diamond then return "diamond"
+        case StructuredKind.NaturalLoop then return "natural-loop"
+        case StructuredKind.FallbackDispatcher then return "fallback-dispatcher"
+    }
+}
+
+fn make_error(stack_plan.StackPlanErrorKind kind, signed func_id, signed block_id, signed inst_id, ir.Origin orig, string message) → stack_plan.StackPlanError {
+    return stack_plan.StackPlanError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message }
+}
+
+fn make_effect(list<stack_plan.WasmValTy> popped, list<stack_plan.WasmValTy> pushed, bool polymorphic) → stack_plan.StackEffect {
+    return stack_plan.StackEffect { popped ← popped, pushed ← pushed, delta ← pushed.length() - popped.length(), polymorphic ← polymorphic }
+}
+
+fn wasm_ty_of(ir.ScalarTy ty) → stack_plan.WasmValTy {
+    match ty {
+        case ir.ScalarTy.I64 then return stack_plan.WasmValTy.I64
+        case _ then return stack_plan.WasmValTy.I32
+    }
+}
+
+fn term_is_exit(ir.Term term) → bool {
+    match term {
+        case ir.Term.Return let ? then return true
+        case ir.Term.Trap let ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn jump_edge(ir.Term term) → ir.Edge ∪ none {
+    match term {
+        case ir.Term.Jump let edge then return edge
+        case _ then return null
+    }
+}
+
+fn has_single_pred(ir.Func f, signed block_id, signed expected_pred) → bool {
+    let list<signed> preds ← ir.predecessor_blocks(f, block_id)
+    return preds.length() ≡ 1 and preds[0] ≡ expected_pred
+}
+
+fn has_exact_two_preds(ir.Func f, signed block_id, signed a, signed b) → bool {
+    let list<signed> preds ← ir.predecessor_blocks(f, block_id)
+
+    if preds.length() ≢ 2 then return false
+
+    return (preds[0] ≡ a and preds[1] ≡ b) or (preds[0] ≡ b and preds[1] ≡ a)
+}
+
+fn entry_has_self_edge(ir.Func f) → bool {
+    let ir.Block ∪ none entry ← ir.find_block(f, f.entry_block)
+
+    if entry ⊨ none then return false
+
+    return ir.term_edges(entry.term).any(fn (ir.Edge e) capture ∴ e.target ≡ f.entry_block)
+}
+
+fn match_diamond_arms(ir.Func f, ir.Block entry, signed cond, ir.Edge te, ir.Edge ee) → DiamondShape ∪ none {
+    if te.target ≡ ee.target or entry.id ∈ [te.target, ee.target] {
+        return null
+    }
+
+    let ir.Block ∪ none tb ← ir.find_block(f, te.target)
+    let ir.Block ∪ none eb ← ir.find_block(f, ee.target)
+
+    if tb ⊨ none or eb ⊨ none {
+        return null
+    }
+
+    if ¬ has_single_pred(f, tb.id, entry.id) or ¬ has_single_pred(f, eb.id, entry.id) {
+        return null
+    }
+
+    let ir.Edge ∪ none tj ← jump_edge(tb.term)
+    let ir.Edge ∪ none ej ← jump_edge(eb.term)
+
+    if tj ⊨ none or ej ⊨ none or tj.target ≢ ej.target {
+        return null
+    }
+
+    let signed jid ← tj.target
+
+    if jid ∈ [entry.id, tb.id, eb.id] then return null
+
+    let ir.Block ∪ none jb ← ir.find_block(f, jid)
+
+    if jb ⊨ none or ¬ term_is_exit(jb.term) or ¬ has_exact_two_preds(f, jid, tb.id, eb.id) {
+        return null
+    }
+
+    return DiamondShape { header ← entry.id, then_block ← tb.id, else_block ← eb.id, join_block ← jid, cond ← cond, then_edge ← te, else_edge ← ee, then_join ← tj, else_join ← ej }
+}
+
+fn try_match_diamond(ir.Func f, list<signed> rpo, ir.Block entry) → DiamondShape ∪ none {
+    if rpo.length() ≢ 4 then return null
+
+    match entry.term {
+        case ir.Term.Branch let cond, te, ee then return match_diamond_arms(f, entry, cond, te, ee)
+        case _ then return null
+    }
+}
+
+fn try_match_loop_polarity(ir.Func f, list<signed> rpo, signed ∪ none pre_id, ir.Edge ∪ none pre_edge, ir.Block hdr, signed cond, ir.Edge enter_edge, ir.Edge exit_edge, bool body_on_then) → NaturalLoopShape ∪ none {
+    let signed enter_target ← enter_edge.target
+    let signed exit_target ← exit_edge.target
+
+    if enter_target ≡ exit_target then return null
+
+    if exit_target ≡ hdr.id then return null
+
+    if pre_id ⊭ none and exit_target ≡ pre_id {
+        return null
+    }
+
+    let ir.Block ∪ none exit_b ← ir.find_block(f, exit_target)
+
+    if exit_b ⊨ none or ¬ has_single_pred(f, exit_b.id, hdr.id) or ¬ term_is_exit(exit_b.term) {
+        return null
+    }
+
+    # Self-loop case: header branches directly back to itself.
+    if enter_target ≡ hdr.id {
+        let signed expected ← when pre_id ⊭ none then 3 else 2
+
+        if rpo.length() ≢ expected then return null
+
+        return NaturalLoopShape { preheader ← pre_id, header ← hdr.id, body ← null, exit_block ← exit_b.id, cond ← cond, pre_edge ← pre_edge, enter_edge ← enter_edge, back_edge ← null, exit_edge ← exit_edge, body_on_then ← body_on_then }
+    }
+
+    # Preheader/header/body/exit natural loop case.
+    if pre_id ⊭ none and enter_target ≡ pre_id {
+        return null
+    }
+
+    let ir.Block ∪ none body_b ← ir.find_block(f, enter_target)
+
+    if body_b ⊨ none or ¬ has_single_pred(f, body_b.id, hdr.id) {
+        return null
+    }
+
+    let ir.Edge ∪ none back_e ← jump_edge(body_b.term)
+
+    if back_e ⊨ none or back_e.target ≢ hdr.id {
+        return null
+    }
+
+    let signed expected ← when pre_id ⊭ none then 4 else 3
+
+    if rpo.length() ≢ expected then return null
+
+    return NaturalLoopShape { preheader ← pre_id, header ← hdr.id, body ← body_b.id, exit_block ← exit_b.id, cond ← cond, pre_edge ← pre_edge, enter_edge ← enter_edge, back_edge ← back_e, exit_edge ← exit_edge, body_on_then ← body_on_then }
+}
+
+fn try_match_loop_from_header(ir.Func f, list<signed> rpo, signed ∪ none pre_id, ir.Edge ∪ none pre_edge, ir.Block hdr) → NaturalLoopShape ∪ none {
+    match hdr.term {
+        case ir.Term.Branch let cond, te, ee {
+            let NaturalLoopShape ∪ none then_hit ← try_match_loop_polarity(f, rpo, pre_id, pre_edge, hdr, cond, te, ee, true)
+
+            if then_hit ⊭ none then return then_hit
+
+            return try_match_loop_polarity(f, rpo, pre_id, pre_edge, hdr, cond, ee, te, false)
+        }
+        case _ then return null
+    }
+}
+
+fn try_match_natural_loop(ir.Func f, list<signed> rpo, ir.Block entry) → NaturalLoopShape ∪ none {
+    let ir.Edge ∪ none pre_edge ← jump_edge(entry.term)
+
+    if pre_edge ⊭ none and pre_edge.target ≢ entry.id {
+        let ir.Block ∪ none hdr ← ir.find_block(f, pre_edge.target)
+
+        if hdr ⊭ none {
+            let NaturalLoopShape ∪ none hit ← try_match_loop_from_header(f, rpo, entry.id, pre_edge, hdr)
+
+            if hit ⊭ none then return hit
+        }
+    }
+
+    return try_match_loop_from_header(f, rpo, null, null, entry)
+}
+
+@ public
+fn classify_func(ir.Func f) → StructuredClassification {
+    let ir.Block ∪ none entry ← ir.find_block(f, f.entry_block)
+
+    if entry ⊨ none then return variant StructuredClassification.Fallback { reason ← "missing entry block" }
+
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+
+    if rpo.length() ≡ 1 and ¬ entry_has_self_edge(f) {
+        return variant StructuredClassification.SingleBlock
+    }
+
+    if f.blocks.any(fn (ir.Block b) capture ∴ b.insts.any(ir.is_memory)) {
+        return variant StructuredClassification.Fallback { reason ← "linear memory uses canonical stack_plan lowering" }
+    }
+
+    let DiamondShape ∪ none dm ← try_match_diamond(f, rpo, entry)
+
+    if dm ⊭ none then return variant StructuredClassification.Diamond { shape ← dm }
+
+    let NaturalLoopShape ∪ none lp ← try_match_natural_loop(f, rpo, entry)
+
+    if lp ⊭ none then return variant StructuredClassification.NaturalLoop { shape ← lp }
+
+    return variant StructuredClassification.Fallback { reason ← "CFG is irreducible or outside single diamond / natural loop scope" }
+}
+
+fn check_stack_profile(profile.TargetProfile p, signed func_id, signed entry_block) → list<stack_plan.StackPlanError> {
+    let ir.Origin orig ← ir.origin(func_id, entry_block, -1, 0)
+    mut list<stack_plan.StackPlanError> errors ← profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(stack_plan.StackPlanErrorKind.InvalidProfile, func_id, entry_block, -1, orig, profile.format_profile_error(pe)))
+
+    if ¬ profile.is_stack(p) {
+        errors.append(make_error(stack_plan.StackPlanErrorKind.NonStackProfile, func_id, entry_block, -1, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
+    }
+
+    return errors
+}
+
+fn convert_verify_errors(list<validate.VerifyError> verrs) → list<stack_plan.StackPlanError> {
+    return verrs.map(fn (validate.VerifyError ve) capture ∴ make_error(stack_plan.StackPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
+}
+
+fn check_ty_into(ir.ScalarTy ty, profile.TargetProfile p, ir.Origin orig, signed func_id, signed block_id, signed inst_id, mut list<stack_plan.StackPlanError> errors) → void {
+    do {
+        let stack_plan.WasmValTy ? ← stack_plan.lower_scalar_ty(ty, p, orig)
+    }
+    catch err {
+        errors.append(stack_plan.StackPlanError { func_id ← func_id, block_id ← block_id, inst_id ← inst_id } from err)
+    }
+}
+
+fn check_func_capabilities(ir.Func f, profile.TargetProfile p, mut list<stack_plan.StackPlanError> errors) → void {
+    let ir.Origin header_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    if f.rets.length() ≻ 1 and ¬ profile.supports(p, profile.Feature.MultiReturn) {
+        errors.append(make_error(stack_plan.StackPlanErrorKind.UnsupportedOp, f.id, f.entry_block, -1, header_orig, "target `§` lacks multi-return support for function returning § values"(p.id, f.rets.length())))
+    }
+
+    for from f.params let fp {
+        check_ty_into(fp.ty, p, fp.origin, f.id, f.entry_block, -1, mut errors)
+    }
+
+    for from f.rets let rt {
+        check_ty_into(rt, p, header_orig, f.id, f.entry_block, -1, mut errors)
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            check_ty_into(bp.ty, p, bp.origin, f.id, b.id, -1, mut errors)
+        }
+
+        for from b.insts let inst {
+            check_ty_into(inst.ty, p, inst.origin, f.id, b.id, inst.id, mut errors)
+            check_inst_cap(f.id, b.id, inst, p, mut errors)
+        }
+    }
+}
+
+fn check_inst_cap(signed func_id, signed block_id, ir.Inst inst, profile.TargetProfile p, mut list<stack_plan.StackPlanError> errors) → void {
+    match inst.op {
+        case ir.ScalarOp.IntBin let op, ?, ? {
+            if ir.int_bin_is_div(op) and ¬ profile.supports(p, profile.Feature.IntDiv) {
+                errors.append(make_error(stack_plan.StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "target `§` lacks int-div support for integer division/remainder"(p.id)))
+            }
+        }
+        case ir.ScalarOp.Select let ?, ?, ? {
+            if ¬ p.has_select {
+                errors.append(make_error(stack_plan.StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "target `§` does not support select"(p.id)))
+            }
+        }
+        case ir.ScalarOp.Convert let ?, ?, dst_ty then check_ty_into(dst_ty, p, inst.origin, func_id, block_id, inst.id, mut errors)
+        case _ {}
+    }
+}
+
+fn append_local(mut list<stack_plan.LocalSlot> locals, mut map<signed, stack_plan.LocalSlot> val_locals, ir.ScalarTy source_ty, stack_plan.WasmValTy wasm_ty, signed ∪ none ssa_val, stack_plan.LocalRole role, ir.Origin orig) → signed {
+    let signed idx ← locals.length()
+    let _ slot ← stack_plan.LocalSlot { index ← idx, wasm_ty ← wasm_ty, source_ty ← source_ty, ssa_val ← ssa_val, role ← role, origin ← orig }
+    locals.append(slot)
+
+    if ssa_val ⊭ none {
+        val_locals[ssa_val] ← slot
+    }
+
+    return idx
+}
+
+fn assign_block_locals(ir.Block b, mut list<stack_plan.LocalSlot> locals, mut map<signed, stack_plan.LocalSlot> val_locals) → void {
+    for from b.params let bp {
+        let signed ? ← append_local(mut locals, mut val_locals, bp.ty, wasm_ty_of(bp.ty), bp.val, stack_plan.LocalRole.Value, bp.origin)
+    }
+
+    for from b.insts let inst {
+        if ¬ ir.has_result(inst) then continue
+
+        let signed ? ← append_local(mut locals, mut val_locals, inst.ty, wasm_ty_of(inst.ty), inst.result, stack_plan.LocalRole.Value, inst.origin)
+    }
+}
+
+fn build_block_param_vals(ir.Func f, list<signed> rpo) → map<signed, list<signed>> {
+    mut map<signed, list<signed>> out ← empty
+
+    for from rpo let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            out[bid] ← b.params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+        }
+    }
+
+    return out
+}
+
+fn emit_op(mut StructuredBuilder sb, signed ∪ none source_inst_id, signed block_id, stack_plan.StackOp op, stack_plan.StackEffect effect, ir.Origin orig) → signed {
+    let signed pc ← sb.insts.length()
+    sb.insts.append(stack_plan.StackInst { pc ← pc, source_inst_id ← source_inst_id, block_id ← block_id, op ← op, effect ← effect, origin ← orig })
+    let signed after_pop ← sb.cur_height - effect.popped.length()
+    sb.cur_height ← after_pop ⊔ 0 + effect.pushed.length()
+    sb.max_height ← sb.max_height ⊔ sb.cur_height
+
+    if effect.polymorphic {
+        sb.cur_height ← 0
+    }
+
+    return pc
+}
+
+fn open_region(mut StructuredBuilder sb, stack_plan.RegionKind kind, signed ∪ none parent_id, signed depth, string label, signed ∪ none target_block, signed block_id, stack_plan.StackOp op, stack_plan.StackEffect effect, ir.Origin orig) → signed {
+    let signed rid ← sb.regions.length()
+    let signed pc ← emit_op(mut sb, null, block_id, op, effect, orig)
+    sb.regions.append(stack_plan.RegionDesc { id ← rid, kind ← kind, parent_id ← parent_id, depth ← depth, label ← label, target_block ← target_block, param_tys ← empty, result_tys ← empty, entry_pc ← pc, else_pc ← null, exit_pc ← pc })
+    return rid
+}
+
+fn mark_region_else(mut StructuredBuilder sb, signed region_id, signed else_pc) → void {
+    sb.regions[region_id] ← stack_plan.RegionDesc { else_pc ← else_pc } from sb.regions[region_id]
+}
+
+fn close_region(mut StructuredBuilder sb, signed region_id, signed block_id, ir.Origin orig) → void {
+    let signed pc ← emit_op(mut sb, null, block_id, variant stack_plan.StackOp.End { region_id ← region_id }, make_effect(empty, empty, false), orig)
+    sb.regions[region_id] ← stack_plan.RegionDesc { exit_pc ← pc } from sb.regions[region_id]
+}
+
+fn emit_local_get(mut StructuredBuilder sb, signed ∪ none source_inst_id, signed block_id, signed val, ir.Origin orig) → stack_plan.LocalSlot {
+    let stack_plan.LocalSlot slot ← sb.val_locals[val]
+    let signed ? ← emit_op(mut sb, source_inst_id, block_id, variant stack_plan.StackOp.LocalGet { index ← slot.index, ty ← slot.wasm_ty }, make_effect(empty, [slot.wasm_ty], false), orig)
+    return slot
+}
+
+fn emit_local_set(mut StructuredBuilder sb, signed ∪ none source_inst_id, signed block_id, stack_plan.LocalSlot slot, ir.Origin orig) → void {
+    let signed ? ← emit_op(mut sb, source_inst_id, block_id, variant stack_plan.StackOp.LocalSet { index ← slot.index, ty ← slot.wasm_ty }, make_effect([slot.wasm_ty], empty, false), orig)
+}
+
+fn emit_const_inst(mut StructuredBuilder sb, signed block_id, ir.Inst inst, ir.ScalarConst c) → void {
+    let stack_plan.LocalSlot dst ← sb.val_locals[inst.result]
+
+    match c {
+        case ir.ScalarConst.I8 let v {
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I8 }, make_effect(empty, [stack_plan.WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I16 let v {
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I16 }, make_effect(empty, [stack_plan.WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I32 let v {
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I32 }, make_effect(empty, [stack_plan.WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I64 let v {
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.ConstI64 { value ← v }, make_effect(empty, [stack_plan.WasmValTy.I64], false), inst.origin)
+        }
+    }
+
+    emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+}
+
+fn emit_scalar_inst(mut StructuredBuilder sb, signed block_id, ir.Inst inst) → void {
+    match inst.op {
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
+            let signed val ← stored ⁇ inst.result
+            let stack_plan.StackOp op ← variant stack_plan.StackOp.Memory { address_local ← sb.val_locals[addr].index, value_local ← sb.val_locals[val].index, is_store ← stored ⊭ none, ty ← inst.ty, offset ← offset, alignment ← alignment }
+            let signed ? ← emit_op(mut sb, inst.id, block_id, op, make_effect(empty, empty, false), inst.origin)
+            return
+        }
+        case _ {}
+    }
+
+    let stack_plan.LocalSlot dst ← sb.val_locals[inst.result]
+
+    match inst.op {
+        case ir.ScalarOp.Memory let ?, ?, ?, ? {}
+        case ir.ScalarOp.Const let c then emit_const_inst(mut sb, block_id, inst, c)
+        case ir.ScalarOp.IntBin let op, lhs, rhs {
+            let stack_plan.LocalSlot ls ← emit_local_get(mut sb, inst.id, block_id, lhs, inst.origin)
+            let stack_plan.LocalSlot rs ← emit_local_get(mut sb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.IntBin { op ← op, wasm_ty ← dst.wasm_ty, source_ty ← inst.ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.BitBin let op, lhs, rhs {
+            let stack_plan.LocalSlot ls ← emit_local_get(mut sb, inst.id, block_id, lhs, inst.origin)
+            let stack_plan.LocalSlot rs ← emit_local_get(mut sb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.BitBin { op ← op, wasm_ty ← dst.wasm_ty, source_ty ← inst.ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let stack_plan.LocalSlot ls ← emit_local_get(mut sb, inst.id, block_id, lhs, inst.origin)
+            let stack_plan.LocalSlot rs ← emit_local_get(mut sb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.Cmp { op ← op, operand_ty ← ls.wasm_ty, source_ty ← ls.source_ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [stack_plan.WasmValTy.I32], false), inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Select let cond, then_val, else_val {
+            let stack_plan.LocalSlot ts ← emit_local_get(mut sb, inst.id, block_id, then_val, inst.origin)
+            let stack_plan.LocalSlot fs ← emit_local_get(mut sb, inst.id, block_id, else_val, inst.origin)
+            let stack_plan.LocalSlot cs ← emit_local_get(mut sb, inst.id, block_id, cond, inst.origin)
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.Select { ty ← dst.wasm_ty }, make_effect([ts.wasm_ty, fs.wasm_ty, cs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Copy let src {
+            let stack_plan.LocalSlot ? ← emit_local_get(mut sb, inst.id, block_id, src, inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Convert let op, src, dst_ty {
+            let stack_plan.LocalSlot ss ← emit_local_get(mut sb, inst.id, block_id, src, inst.origin)
+            let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.Convert { op ← op, src_ty ← ss.source_ty, dst_ty ← dst_ty, src_wasm_ty ← ss.wasm_ty, dst_wasm_ty ← dst.wasm_ty }, make_effect([ss.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
+        }
+    }
+}
+
+fn emit_block_insts(mut StructuredBuilder sb, ir.Block b) → void {
+    for from b.insts let inst {
+        emit_scalar_inst(mut sb, b.id, inst)
+    }
+}
+
+# WHY: Push every edge argument before popping into target parameter locals in
+# reverse order so cyclic parallel copies (e.g. loop swaps) never clobber live
+# source locals and require zero scratch locals.
+fn emit_edge_copy(mut StructuredBuilder sb, signed from_block, ir.Edge edge, ir.Origin orig) → void {
+    let list<signed> no_params ← empty
+    let list<signed> target_vals ← sb.block_param_vals.get(edge.target) ⁇ no_params
+
+    for from edge.args let arg {
+        let stack_plan.LocalSlot ? ← emit_local_get(mut sb, null, from_block, arg, orig)
+    }
+
+    for reverse 0 ‥ target_vals.length() let i {
+        let stack_plan.LocalSlot dst ← sb.val_locals[target_vals[i]]
+        emit_local_set(mut sb, null, from_block, dst, orig)
+    }
+}
+
+fn emit_exit_term(mut StructuredBuilder sb, ir.Block b) → void {
+    match b.term {
+        case ir.Term.Return let values {
+            for from values let val {
+                let stack_plan.LocalSlot ? ← emit_local_get(mut sb, null, b.id, val, b.term_origin)
+            }
+
+            let list<stack_plan.WasmValTy> ret_tys ← copy sb.result_tys
+            let signed ? ← emit_op(mut sb, null, b.id, variant stack_plan.StackOp.Return { arity ← values.length() }, make_effect(ret_tys, empty, true), b.term_origin)
+        }
+        case ir.Term.Trap let kind, code {
+            let signed ? ← emit_op(mut sb, null, b.id, variant stack_plan.StackOp.Trap { kind ← kind, code ← code }, make_effect(empty, empty, true), b.term_origin)
+        }
+        case _ {
+            let signed ? ← emit_op(mut sb, null, b.id, variant stack_plan.StackOp.Unreachable, make_effect(empty, empty, true), b.term_origin)
+        }
+    }
+}
+
+fn emit_diamond_body(mut StructuredBuilder sb, ir.Func f, DiamondShape d) → void {
+    let ir.Block ∪ none hb ← ir.find_block(f, d.header)
+    let ir.Block ∪ none tb ← ir.find_block(f, d.then_block)
+    let ir.Block ∪ none eb ← ir.find_block(f, d.else_block)
+    let ir.Block ∪ none jb ← ir.find_block(f, d.join_block)
+
+    if hb ⊨ none or tb ⊨ none or eb ⊨ none or jb ⊨ none {
+        return
+    }
+
+    emit_block_insts(mut sb, hb)
+    let stack_plan.LocalSlot cs ← emit_local_get(mut sb, null, hb.id, d.cond, hb.term_origin)
+    let signed if_id ← sb.regions.length()
+    let signed ? ← open_region(mut sb, stack_plan.RegionKind.If, null, 0, "$if_diamond_bb§"(hb.id), hb.id, hb.id, variant stack_plan.StackOp.IfEnter { region_id ← if_id, param_tys ← empty, result_tys ← empty }, make_effect([cs.wasm_ty], empty, false), hb.term_origin)
+    emit_edge_copy(mut sb, hb.id, d.then_edge, hb.term_origin)
+    emit_block_insts(mut sb, tb)
+    emit_edge_copy(mut sb, tb.id, d.then_join, tb.term_origin)
+    let signed else_pc ← emit_op(mut sb, null, hb.id, variant stack_plan.StackOp.Else { region_id ← if_id }, make_effect(empty, empty, false), hb.term_origin)
+    mark_region_else(mut sb, if_id, else_pc)
+    emit_edge_copy(mut sb, hb.id, d.else_edge, hb.term_origin)
+    emit_block_insts(mut sb, eb)
+    emit_edge_copy(mut sb, eb.id, d.else_join, eb.term_origin)
+    close_region(mut sb, if_id, hb.id, hb.term_origin)
+    emit_block_insts(mut sb, jb)
+    emit_exit_term(mut sb, jb)
+}
+
+fn emit_loop_continue_arm(mut StructuredBuilder sb, ir.Func f, NaturalLoopShape lp, ir.Block hdr) → void {
+    emit_edge_copy(mut sb, hdr.id, lp.enter_edge, hdr.term_origin)
+    let signed ∪ none body_id ← lp.body
+    let ir.Edge ∪ none back_e ← lp.back_edge
+
+    if body_id ⊭ none and back_e ⊭ none {
+        let ir.Block ∪ none body_b ← ir.find_block(f, body_id)
+
+        if body_b ⊭ none {
+            emit_block_insts(mut sb, body_b)
+            emit_edge_copy(mut sb, body_b.id, back_e, body_b.term_origin)
+        }
+    }
+
+    let signed ? ← emit_op(mut sb, null, hdr.id, variant stack_plan.StackOp.Br { depth ← 1 }, make_effect(empty, empty, true), hdr.term_origin)
+}
+
+fn emit_natural_loop_body(mut StructuredBuilder sb, ir.Func f, NaturalLoopShape lp) → void {
+    let ir.Block ∪ none hdr ← ir.find_block(f, lp.header)
+    let ir.Block ∪ none exit_b ← ir.find_block(f, lp.exit_block)
+
+    if hdr ⊨ none or exit_b ⊨ none {
+        return
+    }
+
+    let signed ∪ none pre_id ← lp.preheader
+    let ir.Edge ∪ none pre_e ← lp.pre_edge
+
+    if pre_id ⊭ none and pre_e ⊭ none {
+        let ir.Block ∪ none pre_b ← ir.find_block(f, pre_id)
+
+        if pre_b ⊭ none {
+            emit_block_insts(mut sb, pre_b)
+            emit_edge_copy(mut sb, pre_b.id, pre_e, pre_b.term_origin)
+        }
+    }
+
+    let signed loop_id ← sb.regions.length()
+    let signed ? ← open_region(mut sb, stack_plan.RegionKind.Loop, null, 0, "$loop_bb§"(hdr.id), hdr.id, hdr.id, variant stack_plan.StackOp.LoopEnter { region_id ← loop_id, param_tys ← empty, result_tys ← empty }, make_effect(empty, empty, false), hdr.term_origin)
+    emit_block_insts(mut sb, hdr)
+    let stack_plan.LocalSlot cs ← emit_local_get(mut sb, null, hdr.id, lp.cond, hdr.term_origin)
+    let signed if_id ← sb.regions.length()
+    let signed ? ← open_region(mut sb, stack_plan.RegionKind.If, loop_id, 1, "$if_loop_bb§"(hdr.id), hdr.id, hdr.id, variant stack_plan.StackOp.IfEnter { region_id ← if_id, param_tys ← empty, result_tys ← empty }, make_effect([cs.wasm_ty], empty, false), hdr.term_origin)
+
+    if lp.body_on_then {
+        emit_loop_continue_arm(mut sb, f, lp, hdr)
+        let signed else_pc ← emit_op(mut sb, null, hdr.id, variant stack_plan.StackOp.Else { region_id ← if_id }, make_effect(empty, empty, false), hdr.term_origin)
+        mark_region_else(mut sb, if_id, else_pc)
+        emit_edge_copy(mut sb, hdr.id, lp.exit_edge, hdr.term_origin)
+    }
+    else {
+        emit_edge_copy(mut sb, hdr.id, lp.exit_edge, hdr.term_origin)
+        let signed else_pc ← emit_op(mut sb, null, hdr.id, variant stack_plan.StackOp.Else { region_id ← if_id }, make_effect(empty, empty, false), hdr.term_origin)
+        mark_region_else(mut sb, if_id, else_pc)
+        emit_loop_continue_arm(mut sb, f, lp, hdr)
+    }
+
+    close_region(mut sb, if_id, hdr.id, hdr.term_origin)
+    emit_block_insts(mut sb, exit_b)
+    emit_exit_term(mut sb, exit_b)
+    close_region(mut sb, loop_id, hdr.id, hdr.term_origin)
+    let signed ? ← emit_op(mut sb, null, hdr.id, variant stack_plan.StackOp.Unreachable, make_effect(empty, empty, true), hdr.term_origin)
+}
+
+fn build_structured_plan(ir.Func f, profile.TargetProfile p, signed profile_revision, StructuredClassification cls) → stack_plan.FuncStackPlan {
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    let list<stack_plan.WasmValTy> param_tys ← f.params.map(fn (ir.FuncParam fp) capture ∴ wasm_ty_of(fp.ty))
+    let list<stack_plan.WasmValTy> result_tys ← f.rets.map(fn (ir.ScalarTy rt) capture ∴ wasm_ty_of(rt))
+    mut list<stack_plan.LocalSlot> locals ← empty
+    mut map<signed, stack_plan.LocalSlot> val_locals ← empty
+
+    for from f.params let fp {
+        let signed ? ← append_local(mut locals, mut val_locals, fp.ty, wasm_ty_of(fp.ty), fp.val, stack_plan.LocalRole.Param, fp.origin)
+    }
+
+    for from rpo let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            assign_block_locals(b, mut locals, mut val_locals)
+        }
+    }
+
+    let map<signed, list<signed>> block_param_vals ← build_block_param_vals(f, rpo)
+    mut _ sb ← StructuredBuilder { func_id ← f.id, result_tys ← result_tys, val_locals ← val_locals, block_param_vals ← block_param_vals }
+
+    match cls {
+        case StructuredClassification.Diamond let shape then emit_diamond_body(mut sb, f, shape)
+        case StructuredClassification.NaturalLoop let shape then emit_natural_loop_body(mut sb, f, shape)
+        case _ {}
+    }
+
+    let _ entry ← stack_plan.DispatchEntry { dispatch_index ← 0, block_id ← f.entry_block, br_table_label ← 0, dispatch_loop_depth ← 0 }
+    let _ dispatch ← stack_plan.DispatchPlan { kind ← stack_plan.DispatchKind.Direct, state_local ← null, loop_region_id ← null, invalid_region_id ← null, entry_dispatch_index ← 0, entries ← [entry], table_labels ← empty, default_label ← null }
+    return stack_plan.FuncStackPlan { func_id ← f.id, func_name ← f.name, graph_revision ← f.revision, profile_revision ← profile_revision, target_id ← p.id, param_tys ← param_tys, result_tys ← result_tys, locals ← locals, dispatch ← dispatch, regions ← sb.regions, insts ← sb.insts, max_stack_height ← sb.max_height }
+}
+
+fn validate_func_inputs(validate.VerifiedFunc vf, profile.TargetProfile p) → list<stack_plan.StackPlanError> {
+    let ir.Func f ← vf.func
+    mut list<stack_plan.StackPlanError> errors ← check_stack_profile(p, f.id, f.entry_block)
+
+    if ¬ validate.is_func_proof_current(vf, f) {
+        errors.append(make_error(stack_plan.StackPlanErrorKind.StaleRevision, f.id, f.entry_block, -1, ir.origin(f.id, f.entry_block, -1, 0), "verified func revision §{got} does not match graph revision §{want}"(got: vf.verified_revision, want: f.revision)))
+    }
+
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+
+    if ¬ verrs.is_empty() {
+        errors.extend(convert_verify_errors(verrs))
+        return errors
+    }
+
+    check_func_capabilities(f, p, mut errors)
+    return errors
+}
+
+fn plan_classified_func(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision) → StructuredPlanResult ⇥ list<stack_plan.StackPlanError> {
+    let StructuredClassification cls ← classify_func(vf.func)
+
+    match cls {
+        case StructuredClassification.SingleBlock {
+            let stack_plan.FuncStackPlan direct ← stack_plan.plan_func(vf, p, profile_revision)
+            return StructuredPlanResult { plan ← direct, kind ← StructuredKind.Direct, reason ← "single acyclic block" }
+        }
+        case StructuredClassification.Diamond let ? {
+            let stack_plan.FuncStackPlan sp ← build_structured_plan(vf.func, p, profile_revision, cls)
+            return StructuredPlanResult { plan ← sp, kind ← StructuredKind.Diamond, reason ← "single reducible diamond lowered to structured if/else/end" }
+        }
+        case StructuredClassification.NaturalLoop let ? {
+            let stack_plan.FuncStackPlan sp ← build_structured_plan(vf.func, p, profile_revision, cls)
+            return StructuredPlanResult { plan ← sp, kind ← StructuredKind.NaturalLoop, reason ← "single natural loop lowered to structured loop/if/br/end" }
+        }
+        case StructuredClassification.Fallback let reason {
+            let stack_plan.FuncStackPlan fb ← stack_plan.plan_func(vf, p, profile_revision)
+            return StructuredPlanResult { plan ← fb, kind ← StructuredKind.FallbackDispatcher, reason ← reason }
+        }
+    }
+}
+
+@ public
+fn plan_func_structured(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision) → StructuredPlanResult ⇥ list<stack_plan.StackPlanError> {
+    let list<stack_plan.StackPlanError> errors ← validate_func_inputs(vf, p)
+    require errors.is_empty() throw errors
+    return plan_classified_func(vf, p, profile_revision)
+}
+
+fn validate_module_exports(ir.Module m, mut list<stack_plan.StackPlanError> errors) → void {
+    mut set<signed> func_ids ← empty
+
+    for from m.functions let f {
+        func_ids.add(f.id)
+    }
+
+    mut set<string> seen_exports ← empty
+
+    for from m.exports let ex {
+        let ir.Origin orig ← ir.origin(ex.func_id, -1, -1, 0)
+
+        if seen_exports.has(ex.name) {
+            errors.append(make_error(stack_plan.StackPlanErrorKind.DuplicateExport, ex.func_id, -1, -1, orig, "duplicate export name `§`"(ex.name)))
+        }
+        else {
+            seen_exports.add(ex.name)
+        }
+
+        if ¬ func_ids.has(ex.func_id) {
+            errors.append(make_error(stack_plan.StackPlanErrorKind.MissingExportFunc, ex.func_id, -1, -1, orig, "export `§{name}` references missing function fn§{func}"(name: ex.name, func: ex.func_id)))
+        }
+    }
+}
+
+@ public
+fn plan_module_structured(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → StructuredModulePlanResult ⇥ list<stack_plan.StackPlanError> {
+    let ir.Module m ← vm.module
+    mut list<stack_plan.StackPlanError> errors ← check_stack_profile(p, -1, -1)
+
+    if ¬ validate.is_module_proof_current(vm, m) {
+        errors.append(make_error(stack_plan.StackPlanErrorKind.StaleRevision, -1, -1, -1, ir.origin(-1, -1, -1, 0), "verified module revision §{got} does not match graph revision §{want}"(got: vm.verified_revision, want: m.revision)))
+    }
+
+    validate_module_exports(m, mut errors)
+    let list<validate.VerifyError> verrs ← validate.verify_module(m)
+
+    if ¬ verrs.is_empty() {
+        errors.extend(convert_verify_errors(verrs))
+    }
+    else {
+        for from m.functions let f {
+            check_func_capabilities(f, p, mut errors)
+        }
+    }
+
+    require errors.is_empty() throw errors
+    mut list<stack_plan.FuncStackPlan> func_plans ← empty
+    mut list<StructuredKind> func_kinds ← empty
+    mut list<string> func_reasons ← empty
+    mut map<signed, signed> plan_indices ← empty
+
+    for from m.functions at [i] let f {
+        plan_indices[f.id] ← i
+        let validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
+        let StructuredPlanResult res ← plan_classified_func(vf, p, profile_revision)
+        func_plans.append(res.plan)
+        func_kinds.append(res.kind)
+        func_reasons.append(res.reason)
+    }
+
+    let list<stack_plan.ExportStackPlan> exports ← m.exports.map(fn (ir.ExportEntry ex) capture ∴ stack_plan.ExportStackPlan { name ← ex.name, func_id ← ex.func_id, func_plan_index ← plan_indices[ex.func_id] })
+    let _ mod_plan ← stack_plan.ModuleStackPlan { module_name ← m.name, graph_revision ← m.revision, profile_revision ← profile_revision, target_id ← p.id, functions ← func_plans, exports ← exports }
+    return StructuredModulePlanResult { plan ← mod_plan, func_kinds ← func_kinds, func_reasons ← func_reasons }
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_structured"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+
+fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }
+}
+
+fn mk_bp(signed val, ir.ScalarTy ty, signed f, signed b) → ir.BlockParam {
+    return ir.BlockParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_i(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, signed f, signed b) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← ir.origin(f, b, id, 0) }
+}
+
+fn must_verify_fn(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn make_diamond(bool trapping) → ir.Func {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 100 } }, 0, 1)
+    let ir.ScalarOp arm_op ← when trapping then variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 10, rhs ← 1 } else variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 1 }
+    let ir.Inst t1 ← mk_i(1, 11, ir.ScalarTy.I64, arm_op, 0, 1)
+    let ir.Inst e0 ← mk_i(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, t1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [11] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [e0], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I64, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    return ir.Func { id ← 0, name ← "diamond", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn make_swap_loop(bool body_on_then) → ir.Func {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.CmpOp cmp_op ← when body_on_then then ir.CmpOp.SGt else ir.CmpOp.SLe
+    let ir.Inst cmp ← mk_i(1, 11, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← cmp_op, lhs ← 5, rhs ← 10 }, 0, 1)
+    let ir.Inst c1 ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst dec ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 12 }, 0, 2)
+    let ir.Edge te ← when body_on_then then ir.Edge { id ← 1, target ← 2, args ← empty } else ir.Edge { id ← 1, target ← 3, args ← empty }
+    let ir.Edge ee ← when body_on_then then ir.Edge { id ← 2, target ← 3, args ← empty } else ir.Edge { id ← 2, target ← 2, args ← empty }
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(3, ir.ScalarTy.I64, 0, 1), mk_bp(4, ir.ScalarTy.I64, 0, 1), mk_bp(5, ir.ScalarTy.I32, 0, 1)], insts ← [c0, cmp], term ← variant ir.Term.Branch { cond ← 11, then_edge ← te, else_edge ← ee }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c1, dec], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [4, 3, 13] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [3] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    return ir.Func { id ← 0, name ← "swap_n", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I64, 0), mk_p(1, ir.ScalarTy.I64, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn make_self_loop() → ir.Func {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst dec ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 2, rhs ← 10 }, 0, 1)
+    let ir.Inst acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I32, 0, 1), mk_bp(3, ir.ScalarTy.I32, 0, 1)], insts ← [c1, dec, acc, c0, gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [11, 12] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I32, 0, 2)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 2, -1, 0) }
+    return ir.Func { id ← 0, name ← "self_sum", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I32, 0), mk_p(1, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2] }
+}
+
+fn make_irreducible() → ir.Func {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst b1_sub ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 10 }, 0, 1)
+    let ir.Inst b1_acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 10 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst b1_gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Inst c2 ← mk_i(5, 20, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst b2_sub ← mk_i(6, 21, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 7, rhs ← 20 }, 0, 2)
+    let ir.Inst c10 ← mk_i(7, 22, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, 0, 2)
+    let ir.Inst b2_acc ← mk_i(8, 23, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 8, rhs ← 22 }, 0, 2)
+    let ir.Inst c0b ← mk_i(9, 24, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 2)
+    let ir.Inst b2_gt ← mk_i(10, 25, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 21, rhs ← 24 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(5, ir.ScalarTy.I32, 0, 1), mk_bp(6, ir.ScalarTy.I32, 0, 1)], insts ← [c1, b1_sub, b1_acc, c0, b1_gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 2, target ← 2, args ← [11, 12] }, else_edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(7, ir.ScalarTy.I32, 0, 2), mk_bp(8, ir.ScalarTy.I32, 0, 2)], insts ← [c2, b2_sub, c10, b2_acc, c0b, b2_gt], term ← variant ir.Term.Branch { cond ← 25, then_edge ← ir.Edge { id ← 4, target ← 1, args ← [21, 23] }, else_edge ← ir.Edge { id ← 5, target ← 3, args ← [23] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(30, ir.ScalarTy.I32, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [30] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    return ir.Func { id ← 0, name ← "irred", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I32, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn make_single_block() → ir.Func {
+    let ir.Inst add ← mk_i(0, 2, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, 0, 0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [add], term ← variant ir.Term.Return { values ← [2] }, term_origin ← ir.origin(0, 0, -1, 0) }
+    return ir.Func { id ← 0, name ← "add32", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I32, 0), mk_p(1, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+}
+
+describe "norma:isa/stack_structured" {
+    test "single block lowers as Direct and passes stack_validate" {
+        let ir.Func f ← make_single_block()
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        do {
+            let stack_structured.StructuredPlanResult res ← stack_structured.plan_func_structured(must_verify_fn(f), wasm, 1)
+            assert res.kind ≡ stack_structured.StructuredKind.Direct
+            assert res.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
+            let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(res.plan, f, wasm, 1)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "pure and trapping diamonds lower to structured if/else/end and verify" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        for from [false, true] let trapping {
+            let ir.Func f ← make_diamond(trapping)
+
+            do {
+                let stack_structured.StructuredPlanResult res ← stack_structured.plan_func_structured(must_verify_fn(f), wasm, 1)
+                assert res.kind ≡ stack_structured.StructuredKind.Diamond
+                assert res.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
+                assert res.plan.dispatch.state_local ⊨ none
+                assert res.plan.regions.length() ≡ 1
+                assert res.plan.regions[0].kind ≡ stack_plan.RegionKind.If
+                let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(res.plan, f, wasm, 1)
+            }
+            catch err {
+                assert false
+            }
+        }
+    }
+
+    test "natural loops with both branch polarities and self-loop lower to loop/if/br and verify" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        for from [make_swap_loop(true), make_swap_loop(false), make_self_loop()] let f {
+            do {
+                let stack_structured.StructuredPlanResult res ← stack_structured.plan_func_structured(must_verify_fn(f), wasm, 1)
+                assert res.kind ≡ stack_structured.StructuredKind.NaturalLoop
+                assert res.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
+                assert res.plan.dispatch.state_local ⊨ none
+                assert res.plan.regions.length() ≡ 2
+                assert res.plan.regions[0].kind ≡ stack_plan.RegionKind.Loop
+                assert res.plan.regions[1].kind ≡ stack_plan.RegionKind.If
+                let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(res.plan, f, wasm, 1)
+            }
+            catch err {
+                assert false
+            }
+        }
+    }
+
+    test "irreducible multi-entry loop falls back to LoopBrTable dispatcher" {
+        let ir.Func f ← make_irreducible()
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        do {
+            let stack_structured.StructuredPlanResult res ← stack_structured.plan_func_structured(must_verify_fn(f), wasm, 1)
+            assert res.kind ≡ stack_structured.StructuredKind.FallbackDispatcher
+            assert res.plan.dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(res.plan, f, wasm, 1)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "fails closed on stale revision and non-stack profile" {
+        let ir.Func f ← make_diamond(false)
+        let validate.VerifiedFunc vf ← must_verify_fn(f)
+        let validate.VerifiedFunc stale ← validate.VerifiedFunc { verified_revision ← vf.verified_revision + 1 } from vf
+
+        do {
+            let _ ? ← stack_structured.plan_func_structured(stale, profile.wasm32(), 1)
+            assert false
+        }
+        catch errs {
+            assert errs[0].kind ≡ stack_plan.StackPlanErrorKind.StaleRevision
+        }
+
+        do {
+            let _ ? ← stack_structured.plan_func_structured(vf, profile.aarch64_apple_darwin(), 1)
+            assert false
+        }
+        catch errs {
+            assert errs[0].kind ≡ stack_plan.StackPlanErrorKind.NonStackProfile
+        }
+    }
+}

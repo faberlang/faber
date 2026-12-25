@@ -10,7 +10,7 @@ use crate::discovery::{ComputeCapability, DeviceCapabilities, DtypeSurface};
 use crate::partition::{
     MemoryBudget, SafePhysicalLimit, VirtualDevicePartitionId, WorkerEndpointBinding,
 };
-use crate::runtime::ReadbackToken;
+use crate::runtime::{EntryGpuStats, ReadbackToken};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,7 @@ enum Event {
 #[derive(Clone)]
 struct ClusterRig {
     events: Arc<Mutex<Vec<Event>>>,
+    entry_gpu: Arc<Mutex<BTreeMap<usize, Vec<EntryGpuStats>>>>,
     /// Shared per-child buffer storage indexed by `(child, handle_id)` so the
     /// mock `ClusterFabric` and local `Peer` copies can move real bytes.
     storage: Arc<Mutex<BTreeMap<(usize, u64), Vec<u8>>>>,
@@ -44,6 +45,7 @@ impl ClusterRig {
     fn new(per_node: usize) -> Self {
         Self {
             events: Arc::default(),
+            entry_gpu: Arc::default(),
             storage: Arc::default(),
             peer_wire: Arc::default(),
             next_id: Arc::new(AtomicU64::new(1)),
@@ -423,6 +425,14 @@ impl DeviceRuntime for MockClusterChild {
 
     fn stats(&self) -> RuntimeStats {
         RuntimeStats {
+            entry_gpu: self
+                .rig
+                .entry_gpu
+                .lock()
+                .unwrap()
+                .get(&self.index)
+                .cloned()
+                .unwrap_or_default(),
             live_modules: 1,
             last_encoder_gpu_us: vec![11],
             last_encoder_gpu_start_us: vec![3],
@@ -1361,7 +1371,8 @@ fn merge_entry_gpu_sums_nanoseconds_and_timed_launches_without_truncation_drift(
         gpu_ns: 700,
         gpu_us: 0,
     }];
-    merge_entry_gpu(&mut totals, other);
+    let mut index = [("step".to_owned(), 0)].into_iter().collect();
+    merge_entry_gpu(&mut totals, &mut index, other);
     assert_eq!(totals.len(), 1);
     assert_eq!(totals[0].launches, 4);
     assert_eq!(totals[0].timed_launches, 3);
@@ -1555,4 +1566,71 @@ fn frozen_base_placement_receipts_match_single_worker() {
         ),
         control
     );
+}
+
+#[test]
+fn stats_merge_many_gpu_entries_in_first_seen_order() {
+    for n in [128, 256] {
+        let (runtime, _, rig) = open_cluster(3, 1, DeviceClass::Backend(DeviceBackend::Cuda));
+        let make = |i: usize, ns, us, count| EntryGpuStats {
+            entry: format!("entry-{i}"),
+            launches: count,
+            timed_launches: count,
+            gpu_ns: ns,
+            gpu_us: us,
+        };
+        let mut children = rig.entry_gpu.lock().unwrap();
+        children.insert(0, (0..n).map(|i| make(i, 600, 0, 1)).collect());
+        children.insert(1, (0..n * 2).map(|i| make(i, 700, 0, 1)).collect());
+        children.insert(2, vec![make(0, 0, u64::MAX, u64::MAX), make(n, 0, 2, 1)]);
+        drop(children);
+        let entries = runtime.stats().entry_gpu;
+        assert_eq!(entries.len(), n * 2);
+        for (i, entry) in entries.iter().enumerate() {
+            assert_eq!(entry.entry, format!("entry-{i}"));
+        }
+        assert_eq!(
+            (
+                entries[0].launches,
+                entries[0].timed_launches,
+                entries[0].gpu_ns,
+                entries[0].gpu_us
+            ),
+            (u64::MAX, u64::MAX, u64::MAX, u64::MAX / 1000)
+        );
+        assert_eq!((entries[1].gpu_ns, entries[1].gpu_us), (1300, 1));
+        assert_eq!((entries[n].gpu_ns, entries[n].gpu_us), (2700, 2));
+    }
+}
+
+#[test]
+fn gpu_entry_index_scales_with_distinct_names() {
+    for n in [128, 256] {
+        let input: Vec<_> = (0..n)
+            .map(|i| EntryGpuStats {
+                entry: format!("entry-{i}"),
+                launches: 1,
+                timed_launches: 0,
+                gpu_ns: 0,
+                gpu_us: 0,
+            })
+            .collect();
+        // Count the original linear scan's comparisons on the same fixture.
+        let mut old_names: Vec<&str> = Vec::new();
+        let mut comparisons = 0;
+        for entry in &input {
+            if !old_names.iter().any(|name| {
+                comparisons += 1;
+                *name == entry.entry
+            }) {
+                old_names.push(&entry.entry);
+            }
+        }
+        assert_eq!(comparisons, n * (n - 1) / 2);
+        let mut index = std::collections::HashMap::new();
+        let mut totals = Vec::new();
+        merge_entry_gpu(&mut totals, &mut index, input);
+        assert_eq!(index.len(), n);
+        assert_eq!(totals.len(), n);
+    }
 }

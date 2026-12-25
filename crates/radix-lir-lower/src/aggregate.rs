@@ -7,7 +7,9 @@ use crate::layout::{
     resolve_nominal_field_ty, resolve_variant_field_ty,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
-use radix_lir::{Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId};
+use radix_lir::{
+    BitOp, Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId,
+};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirConstant,
     MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind,
@@ -38,6 +40,40 @@ pub(crate) enum LocalStorage {
     },
 }
 
+/// Aliasing provenance of a physical aggregate address.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PhysicalOrigin {
+    /// Address derived from a MIR local or temporary place.
+    Place(MirPlaceBase),
+    /// Address of a freshly allocated local stack slot never bound to a `MirPlaceBase`.
+    FreshSlot(SlotId),
+    /// Caller-allocated out-parameter slot (`ret_out_ptr` or `err_ptr`), disjoint from
+    /// every callee `Place(_)` and `FreshSlot(_)`.
+    OutParam,
+    /// Opaque or potentially aliasing address (always staged before copying).
+    Unknown,
+}
+
+impl PhysicalOrigin {
+    pub(crate) fn is_disjoint_from(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Place(d), Self::Place(s)) => d != s,
+            (Self::FreshSlot(a), Self::FreshSlot(b)) => a != b,
+            (Self::FreshSlot(_), Self::Place(_)) | (Self::Place(_), Self::FreshSlot(_)) => true,
+            (Self::OutParam, Self::Place(_) | Self::FreshSlot(_))
+            | (Self::Place(_) | Self::FreshSlot(_), Self::OutParam) => true,
+            (Self::OutParam, Self::OutParam) | (Self::Unknown, _) | (_, Self::Unknown) => false,
+        }
+    }
+
+    pub(crate) fn as_place(&self) -> Option<&MirPlaceBase> {
+        match self {
+            Self::Place(base) => Some(base),
+            Self::FreshSlot(_) | Self::OutParam | Self::Unknown => None,
+        }
+    }
+}
+
 /// Lowered representation of an evaluated MIR operand or value.
 #[derive(Debug, Clone)]
 pub(crate) enum LoweredValue {
@@ -47,7 +83,7 @@ pub(crate) enum LoweredValue {
     Physical {
         addr: ValId,
         layout: PhysicalLayout,
-        base_place: Option<MirPlaceBase>,
+        base_place: PhysicalOrigin,
     },
     RuntimeArray {
         handle: ValId,
@@ -236,7 +272,7 @@ fn collect_place_val_ids(place: &MirPlace, out: &mut HashSet<MirValueId>) {
     }
 }
 
-fn operand_uses_base(op: &MirOperand, base: &MirPlaceBase) -> bool {
+pub(crate) fn operand_uses_base(op: &MirOperand, base: &MirPlaceBase) -> bool {
     match op {
         MirOperand::Place(p) => {
             &p.base == base
@@ -333,16 +369,15 @@ impl FnLowerer<'_> {
         &mut self,
         insts: &mut Vec<Inst>,
         dst_addr: ValId,
-        dst_base: Option<MirPlaceBase>,
+        dst_base: &PhysicalOrigin,
         src_addr: ValId,
-        src_base: Option<MirPlaceBase>,
+        src_base: &PhysicalOrigin,
         layout: &PhysicalLayout,
     ) {
         if layout.size == 0 {
             return;
         }
-        let provably_disjoint = matches!((dst_base, src_base), (Some(d), Some(s)) if d != s);
-        if provably_disjoint {
+        if dst_base.is_disjoint_from(src_base) {
             self.emit_mem_copy(insts, dst_addr, src_addr, layout.size);
         } else {
             let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -350,6 +385,23 @@ impl FnLowerer<'_> {
             self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
             self.emit_mem_copy(insts, dst_addr, tmp_addr, layout.size);
         }
+    }
+
+    /// Snapshot an aggregate value into a fresh temporary stack slot and return its
+    /// address and provenance so later copies skip redundant staging.
+    pub(crate) fn snapshot_physical_val(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        src_addr: ValId,
+        layout: &PhysicalLayout,
+    ) -> (ValId, PhysicalOrigin) {
+        if layout.size == 0 {
+            return (src_addr, PhysicalOrigin::Unknown);
+        }
+        let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
+        let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
+        self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
+        (tmp_addr, PhysicalOrigin::FreshSlot(tmp_slot))
     }
 
     /// Snapshot an aggregate value into a fresh temporary stack slot so later mutations
@@ -360,13 +412,7 @@ impl FnLowerer<'_> {
         src_addr: ValId,
         layout: &PhysicalLayout,
     ) -> ValId {
-        if layout.size == 0 {
-            return src_addr;
-        }
-        let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
-        let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
-        self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
-        tmp_addr
+        self.snapshot_physical_val(insts, src_addr, layout).0
     }
 
     fn resolve_map_value_repr(
@@ -997,7 +1043,7 @@ impl FnLowerer<'_> {
             ResolvedPlace::Physical { addr, layout, base } => LoweredValue::Physical {
                 addr,
                 layout,
-                base_place: Some(base),
+                base_place: PhysicalOrigin::Place(base),
             },
             ResolvedPlace::RuntimeArraySlot { addr, offset, .. } => {
                 let handle = self.alloc_val();
@@ -1107,7 +1153,7 @@ impl FnLowerer<'_> {
             ) if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) => self
                 .write_option_into_addr(
                     dst_addr,
-                    Some(dst_base),
+                    PhysicalOrigin::Place(dst_base),
                     &dst_layout,
                     val,
                     cursor,
@@ -1123,7 +1169,7 @@ impl FnLowerer<'_> {
             ) if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) => self
                 .write_union_into_addr(
                     dst_addr,
-                    Some(dst_base),
+                    PhysicalOrigin::Place(dst_base),
                     &dst_layout,
                     val,
                     cursor,
@@ -1180,9 +1226,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
-                    Some(dst_base),
+                    &PhysicalOrigin::Place(dst_base),
                     src_addr,
-                    src_base,
+                    &src_base,
                     &dst_layout,
                 );
                 Ok(())
@@ -1210,9 +1256,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
-                    Some(dst_base),
+                    &PhysicalOrigin::Place(dst_base),
                     src_addr,
-                    src_base,
+                    &src_base,
                     &dst_layout,
                 );
                 Ok(())
@@ -1911,13 +1957,27 @@ impl FnLowerer<'_> {
                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) =>
             {
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
-                self.write_option_into_addr(dst_addr, None, layout, val, cursor, completed)
+                self.write_option_into_addr(
+                    dst_addr,
+                    PhysicalOrigin::Unknown,
+                    layout,
+                    val,
+                    cursor,
+                    completed,
+                )
             }
             (ValueRepr::Physical(layout), val)
                 if matches!(layout.kind, AggregateLayoutKind::Union { .. }) =>
             {
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
-                self.write_union_into_addr(dst_addr, None, layout, val, cursor, completed)
+                self.write_union_into_addr(
+                    dst_addr,
+                    PhysicalOrigin::Unknown,
+                    layout,
+                    val,
+                    cursor,
+                    completed,
+                )
             }
             (
                 dst_repr,
@@ -2072,25 +2132,85 @@ impl FnLowerer<'_> {
         next
     }
 
+    /// Load the raw 64-bit element word at `idx_i64` from a `faber-rt-v1` array handle.
+    ///
+    /// Callers MUST ensure `0 <= idx_i64 < len` on the dominating path when
+    /// `inline_host_rt` is enabled (native 64-bit host loads
+    /// `handle->list->items[idx_i64].bits` directly without a call). When
+    /// `inline_host_rt` is `false` (`wasm32` / canonical oracle), emits the
+    /// checked `__faber_rt_v1_array_get` import call.
     pub(crate) fn emit_array_get(
         &mut self,
         insts: &mut Vec<Inst>,
         handle: ValId,
         idx_i64: ValId,
     ) -> ValId {
-        let import = self.imports.array_get();
-        let mut args = Vec::with_capacity(3);
-        if let Some(arena) = self.arena_val {
-            args.push(arena);
+        if !self.inline_host_rt {
+            let import = self.imports.array_get();
+            let mut args = Vec::with_capacity(3);
+            if let Some(arena) = self.arena_val {
+                args.push(arena);
+            }
+            args.push(handle);
+            args.push(idx_i64);
+            let raw = self.alloc_val();
+            insts.push(Inst {
+                results: vec![(raw, Ty::I64)],
+                op: Op::CallImport { import, args },
+            });
+            return raw;
         }
-        args.push(handle);
-        args.push(idx_i64);
-        let raw = self.alloc_val();
+        use radix_runtime_contract::clif_shapes::{
+            FaberClifListCell, FaberClifListHeader, FaberRtV1ArrayHeader,
+        };
+        const LIST_CELL_SHIFT: i64 = 4;
+        const _: () = {
+            assert!(std::mem::size_of::<FaberClifListCell>() == 1usize << LIST_CELL_SHIFT);
+            assert!(std::mem::offset_of!(FaberRtV1ArrayHeader, list) <= i32::MAX as usize);
+            assert!(std::mem::offset_of!(FaberClifListHeader, items) <= i32::MAX as usize);
+            assert!(std::mem::offset_of!(FaberClifListCell, bits) <= i32::MAX as usize);
+        };
+        let list_ptr = self.alloc_val();
         insts.push(Inst {
-            results: vec![(raw, Ty::I64)],
-            op: Op::CallImport { import, args },
+            results: vec![(list_ptr, Ty::Ptr)],
+            op: Op::Load {
+                addr: handle,
+                offset: std::mem::offset_of!(FaberRtV1ArrayHeader, list) as i32,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
         });
-        raw
+        let items = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(items, Ty::Ptr)],
+            op: Op::Load {
+                addr: list_ptr,
+                offset: std::mem::offset_of!(FaberClifListHeader, items) as i32,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        let shift = self.emit_const(insts, Constant::I64(LIST_CELL_SHIFT));
+        let byte_off = self.emit_bit(insts, BitOp::Shl, Ty::I64, idx_i64, shift);
+        let cell_ptr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(cell_ptr, Ty::Ptr)],
+            op: Op::PtrAdd {
+                base: items,
+                offset: byte_off,
+            },
+        });
+        let bits = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(bits, Ty::I64)],
+            op: Op::Load {
+                addr: cell_ptr,
+                offset: std::mem::offset_of!(FaberClifListCell, bits) as i32,
+                ty: Ty::I64,
+                flags: MemFlags::natural(),
+            },
+        });
+        bits
     }
 
     pub(crate) fn emit_array_set(
@@ -2166,3 +2286,7 @@ fn constant_tuple_index(
 #[cfg(test)]
 #[path = "aggregate_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "copy_physical_test.rs"]
+mod copy_physical_test;

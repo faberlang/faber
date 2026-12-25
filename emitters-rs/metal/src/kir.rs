@@ -273,13 +273,13 @@ impl MetalPrinter {
         let program = legal.program();
         radix_kir::printer::kernel_stages_only(program, PRINTER)?;
         let mut stages = Vec::new();
-        let mut entries = module.entries.clone();
+        let mut entries = BTreeSet::new();
         let mut kernels = Vec::new();
         for stage in &program.stages {
             let Some(kernel) = stage.kernel() else {
                 return Err(PrintError::not_implemented("kernel stage body", PRINTER));
             };
-            let entry = unique_entry(stage.name(), &mut entries);
+            let entry = unique_entry(stage.name(), &module.entries, &mut entries);
             let mut printer = KernelPrinter::new(&legal, target, kernel, &stage.launch, &entry)?;
             printer.lane_window = stage.lane_window().map(str::to_owned);
             let mut printed = printer.print()?;
@@ -295,7 +295,7 @@ impl MetalPrinter {
             .map(|kernel| kernel.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        module.entries = entries;
+        module.entries.extend(entries);
         module.kernels.extend(kernels);
         Ok(Printed {
             artifact: Artifact::Text(own),
@@ -452,14 +452,15 @@ fn identifier(name: &str) -> String {
 }
 
 /// `kir_<name>`, made unique among the entries of one library.
-fn unique_entry(kernel: &str, taken: &mut BTreeSet<String>) -> String {
+fn unique_entry(kernel: &str, taken: &BTreeSet<String>, pending: &mut BTreeSet<String>) -> String {
     let base = format!("kir_{}", identifier(kernel));
     let mut entry = base.clone();
     let mut suffix = 1u32;
-    while !taken.insert(entry.clone()) {
+    while taken.contains(&entry) || pending.contains(&entry) {
         suffix += 1;
         entry = format!("{base}_{suffix}");
     }
+    pending.insert(entry.clone());
     entry
 }
 
