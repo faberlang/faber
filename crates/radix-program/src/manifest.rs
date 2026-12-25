@@ -313,9 +313,27 @@ pub struct ManifestTarget {
     /// the variable the backend recipe names for `arch`. `None` supplies no override.
     pub arch: Option<String>,
 
-    /// Linker executable override for native builds (`[target.clif] linker = "..."`).
-    /// `None` uses platform defaults; overridden by CLI `--linker`.
+    /// Linker executable override for native builds (`[target.clif] linker = "..."` or
+    /// `[target.llvm] linker = "..."`). `None` uses platform defaults; overridden by CLI `--linker`.
     pub linker: Option<String>,
+
+    /// Optimization tier override for LLVM (`[target.llvm] opt = "none" | "basic" | "O2" | "O3"`).
+    /// `None` uses `--release` or default `"none"`.
+    pub opt: Option<String>,
+
+    /// Optional LLVM `bin/` directory override (`[target.llvm] llvm_dir = "..."`).
+    /// Honored only when `LLVM_HOME` is unset and no CLI override is provided.
+    pub llvm_dir: Option<String>,
+
+    /// Optional explicit `clang` path override (`[target.llvm] clang = "..."`).
+    /// Honored only when `LLVM_HOME` is unset and no CLI override is provided.
+    pub clang: Option<String>,
+
+    /// Phase 4 reserved codegen-unit count (`[target.llvm] cgu_count = N`, `N >= 1`).
+    pub cgu_count: Option<u32>,
+
+    /// Phase 4 reserved ThinLTO toggle (`[target.llvm] thinlto = true`).
+    pub thinlto: Option<bool>,
 }
 
 /// Runtime host policy for a generated Rust application, from
@@ -566,11 +584,12 @@ pub fn validate_target_tables(
     path: &Path,
 ) -> Result<(), Box<Diagnostic>> {
     let Some(key) = targets.keys().find(|key| {
-        *key != "wasm" && !Target::from_spelling(key).is_some_and(is_manifest_build_target)
+        !matches!(key.as_str(), "wasm" | "llvm")
+            && !Target::from_spelling(key).is_some_and(is_manifest_build_target)
     }) else {
         return Ok(());
     };
-    let accepted = format!("{}, wasm", manifest_build_target_spellings());
+    let accepted = format!("{}, wasm, llvm", manifest_build_target_spellings());
     Err(Box::new(
         crate::package_diagnostic_error(format!(
             "faber.toml [target.{key}] is not a target; use one of: {accepted}"

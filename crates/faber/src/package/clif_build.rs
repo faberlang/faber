@@ -436,6 +436,42 @@ pub fn host_isa_target_triple() -> Result<String, Diagnostic> {
     isa_target_triple_for_host(std::env::consts::ARCH, std::env::consts::OS)
 }
 
+/// Map a host `(arch, os)` pair to an LLVM-supported 64-bit target triple,
+/// intersecting [`super::host_target_triple`] with the five triples in
+/// `emitters/llvm/src/target.fab` and failing closed otherwise.
+///
+/// # Errors
+///
+/// Returns `llvm_unsupported_host_triple` when `(arch, os)` is not supported by LLVM.
+pub fn llvm_target_triple_for_host(arch: &str, os: &str) -> Result<String, Diagnostic> {
+    const SUPPORTED: &[&str] = &[
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "riscv64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+    ];
+    match super::host_target_triple(arch, os) {
+        Some(triple) if SUPPORTED.contains(&triple.as_str()) => Ok(triple),
+        _ => Err(issue(
+            format!(
+                "llvm does not support host {arch}-{os}; supported: {}",
+                SUPPORTED.join(", ")
+            ),
+            "llvm_unsupported_host_triple",
+        )),
+    }
+}
+
+/// Return the explicit LLVM target triple for the current host process.
+///
+/// # Errors
+///
+/// Returns `llvm_unsupported_host_triple` when the current host is unsupported.
+pub fn host_llvm_target_triple() -> Result<String, Diagnostic> {
+    llvm_target_triple_for_host(std::env::consts::ARCH, std::env::consts::OS)
+}
+
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
     let slice = bytes.get(offset..offset.checked_add(2)?)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
@@ -450,6 +486,127 @@ fn object_arch_error(message: impl Into<String>, reason: &str) -> Diagnostic {
     issue(message, "isa_object_arch_mismatch").with_arg("reason", reason)
 }
 
+fn validate_elf64_object(
+    object: &[u8],
+    triple: &str,
+    expected_machine: u16,
+    expected_label: &str,
+) -> Result<(), Diagnostic> {
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
+    const ELFCLASS64: u8 = 2;
+    const ELFDATA2LSB: u8 = 1;
+    const ET_REL: u16 = 1;
+
+    if object.len() >= 4 && object.get(0..4) != Some(ELF_MAGIC.as_slice()) {
+        let got = if read_u32_le(object, 0) == Some(MH_MAGIC_64) {
+            "Mach-O"
+        } else {
+            "non-ELF"
+        };
+        return Err(object_arch_error(
+            format!("expected ELF64 object for {triple}, got {got}"),
+            "magic_mismatch",
+        ));
+    }
+    if object.len() < 64 {
+        return Err(object_arch_error(
+            format!(
+                "expected ELF64 object header (at least 64 bytes) for {triple}, got {} bytes",
+                object.len()
+            ),
+            "truncated",
+        ));
+    }
+    if object.get(4).copied() != Some(ELFCLASS64) || object.get(5).copied() != Some(ELFDATA2LSB) {
+        return Err(object_arch_error(
+            format!("expected little-endian ELF64 object for {triple}"),
+            "class_mismatch",
+        ));
+    }
+    let e_type = read_u16_le(object, 16).unwrap_or(0);
+    if e_type != ET_REL {
+        return Err(object_arch_error(
+            format!("expected relocatable ELF64 object (ET_REL) for {triple}, got e_type {e_type}"),
+            "filetype_mismatch",
+        ));
+    }
+    let e_machine = read_u16_le(object, 18).unwrap_or(0);
+    if e_machine != expected_machine {
+        return Err(object_arch_error(
+            format!(
+                "expected {expected_label} ELF64 object for {triple}, got e_machine {e_machine}"
+            ),
+            "cpu_mismatch",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_coff_x86_64_object(object: &[u8], triple: &str) -> Result<(), Diagnostic> {
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
+    const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+    const COFF_HEADER_LEN: usize = 20;
+    const SECTION_HEADER_LEN: usize = 40;
+
+    if object.len() >= 4
+        && (object.get(0..4) == Some(ELF_MAGIC.as_slice())
+            || read_u32_le(object, 0) == Some(MH_MAGIC_64))
+    {
+        let got = if object.get(0..4) == Some(ELF_MAGIC.as_slice()) {
+            "ELF"
+        } else {
+            "Mach-O"
+        };
+        return Err(object_arch_error(
+            format!("expected COFF x86-64 object for {triple}, got {got}"),
+            "magic_mismatch",
+        ));
+    }
+    if object.len() < COFF_HEADER_LEN {
+        return Err(object_arch_error(
+            format!(
+                "expected COFF object header (at least {COFF_HEADER_LEN} bytes) for {triple}, got {} bytes",
+                object.len()
+            ),
+            "truncated",
+        ));
+    }
+    let machine = read_u16_le(object, 0).unwrap_or(0);
+    if machine != IMAGE_FILE_MACHINE_AMD64 {
+        return Err(object_arch_error(
+            format!(
+                "expected COFF AMD64 object (0x{IMAGE_FILE_MACHINE_AMD64:04x}) for {triple}, got machine 0x{machine:04x}"
+            ),
+            "cpu_mismatch",
+        ));
+    }
+    let num_sections = read_u16_le(object, 2).unwrap_or(0);
+    if num_sections == 0 {
+        return Err(object_arch_error(
+            format!("expected COFF object with at least one section for {triple}"),
+            "empty_sections",
+        ));
+    }
+    let opt_header_size = usize::from(read_u16_le(object, 16).unwrap_or(0));
+    let section_table_end = COFF_HEADER_LEN
+        .checked_add(opt_header_size)
+        .and_then(|offset| {
+            offset.checked_add(usize::from(num_sections).checked_mul(SECTION_HEADER_LEN)?)
+        });
+    if section_table_end.is_none_or(|end| end > object.len()) {
+        return Err(object_arch_error(
+            format!(
+                "COFF section table exceeds object length for {triple} ({} bytes)",
+                object.len()
+            ),
+            "truncated",
+        ));
+    }
+    Ok(())
+}
+
 /// Validate a relocatable object's container magic, endianness, file type, and CPU
 /// architecture against `triple` before invoking the host linker.
 ///
@@ -462,10 +619,9 @@ pub fn validate_object_for_triple(object: &[u8], triple: &str) -> Result<(), Dia
     const CPU_TYPE_ARM64: u32 = 0x0100_000c;
     const MH_OBJECT: u32 = 1;
     const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
-    const ELFCLASS64: u8 = 2;
-    const ELFDATA2LSB: u8 = 1;
-    const ET_REL: u16 = 1;
     const EM_X86_64: u16 = 62;
+    const EM_AARCH64: u16 = 183;
+    const EM_RISCV: u16 = 243;
 
     match triple {
         "aarch64-apple-darwin" => {
@@ -513,57 +669,18 @@ pub fn validate_object_for_triple(object: &[u8], triple: &str) -> Result<(), Dia
             Ok(())
         }
         "x86_64-unknown-linux-gnu" => {
-            if object.len() >= 4 && object.get(0..4) != Some(ELF_MAGIC.as_slice()) {
-                let got = if read_u32_le(object, 0) == Some(MH_MAGIC_64) {
-                    "Mach-O"
-                } else {
-                    "non-ELF"
-                };
-                return Err(object_arch_error(
-                    format!("expected ELF64 object for {triple}, got {got}"),
-                    "magic_mismatch",
-                ));
-            }
-            if object.len() < 64 {
-                return Err(object_arch_error(
-                    format!(
-                        "expected ELF64 object header (at least 64 bytes) for {triple}, got {} bytes",
-                        object.len()
-                    ),
-                    "truncated",
-                ));
-            }
-            if object.get(4).copied() != Some(ELFCLASS64)
-                || object.get(5).copied() != Some(ELFDATA2LSB)
-            {
-                return Err(object_arch_error(
-                    format!("expected little-endian ELF64 object for {triple}"),
-                    "class_mismatch",
-                ));
-            }
-            let e_type = read_u16_le(object, 16).unwrap_or(0);
-            if e_type != ET_REL {
-                return Err(object_arch_error(
-                    format!(
-                        "expected relocatable ELF64 object (ET_REL) for {triple}, got e_type {e_type}"
-                    ),
-                    "filetype_mismatch",
-                ));
-            }
-            let e_machine = read_u16_le(object, 18).unwrap_or(0);
-            if e_machine != EM_X86_64 {
-                return Err(object_arch_error(
-                    format!(
-                        "expected x86-64 ELF64 object (EM_X86_64) for {triple}, got e_machine {e_machine}"
-                    ),
-                    "cpu_mismatch",
-                ));
-            }
-            Ok(())
+            validate_elf64_object(object, triple, EM_X86_64, "x86-64 (EM_X86_64)")
         }
+        "aarch64-unknown-linux-gnu" => {
+            validate_elf64_object(object, triple, EM_AARCH64, "ARM64 (EM_AARCH64)")
+        }
+        "riscv64-unknown-linux-gnu" => {
+            validate_elf64_object(object, triple, EM_RISCV, "RISC-V (EM_RISCV)")
+        }
+        "x86_64-pc-windows-msvc" => validate_coff_x86_64_object(object, triple),
         _ => Err(issue(
             format!(
-                "isa does not support host triple {triple}; supported: aarch64-apple-darwin and x86_64-unknown-linux-gnu"
+                "unsupported host triple {triple}; supported: aarch64-apple-darwin, aarch64-unknown-linux-gnu, riscv64-unknown-linux-gnu, x86_64-pc-windows-msvc, and x86_64-unknown-linux-gnu"
             ),
             "isa_unsupported_host_triple",
         )),
