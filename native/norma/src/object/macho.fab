@@ -1,0 +1,1193 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:object/macho} is a pure-Faber, zero-dependency 64-bit ARM64
+Mach-O (\texttt{MH\_OBJECT}) relocatable object writer ported from
+\texttt{emitters/isa/src/macho.fab}. It builds deterministic \texttt{list<b8>}
+object files from \texttt{MachOInput} descriptions without invoking external
+assemblers or linkers.
+
+\subsection*{Layout, Symbols, and Relocations}
+\begin{itemize}
+  \item \textbf{Header and load commands:} emits \texttt{mach\_header\_64}
+        (\texttt{MH\_MAGIC\_64}, \texttt{CPU\_TYPE\_ARM64},
+        \texttt{CPU\_SUBTYPE\_ARM64\_ALL}, \texttt{MH\_OBJECT}) with three load
+        commands: \texttt{LC\_SEGMENT\_64}, \texttt{LC\_BUILD\_VERSION}
+        (\texttt{PLATFORM\_MACOS}, \texttt{MACOS\_14\_0}), and
+        \texttt{LC\_SYMTAB}.
+  \item \textbf{Sections:} always emits \texttt{\_\_TEXT,\_\_text} (with
+        \texttt{S\_ATTR\_PURE\_INSTRUCTIONS | S\_ATTR\_SOME\_INSTRUCTIONS} and
+        4-byte alignment), and conditionally emits \texttt{\_\_TEXT,\_\_const},
+        \texttt{\_\_DATA,\_\_data}, and zerofill \texttt{\_\_DATA,\_\_bss}
+        (\texttt{S\_ZEROFILL}) when data, relocations, or defined symbols exist
+        for that section. Section alignments round up to at least 8 bytes via
+        power-of-two \texttt{effective\_section\_align}.
+  \item \textbf{Symbol ordering and string table:} orders \texttt{nlist\_64}
+        entries deterministically as defined local symbols (\texttt{N\_SECT}),
+        defined external symbols (\texttt{N\_SECT | N\_EXT}), undefined externals
+        referenced by \texttt{text\_relocs} (\texttt{N\_UNDF | N\_EXT}), and
+        undefined externals referenced by \texttt{data\_relocs}, backed by a
+        NUL-prefixed string table padded to 8 bytes.
+  \item \textbf{ARM64 relocations:} encodes \texttt{ARM64\_RELOC\_UNSIGNED}
+        (64-bit data/text pointer relocations), \texttt{ARM64\_RELOC\_BRANCH26},
+        \texttt{ARM64\_RELOC\_PAGE21}, and \texttt{ARM64\_RELOC\_PAGEOFF12} in
+        packed 8-byte Mach-O \texttt{relocation\_info} records.
+\end{itemize}
+
+\subsection*{Fail-Closed Validation and Compatibility}
+\begin{itemize}
+  \item \textbf{Input validation:} \texttt{emit\_arm64\_object} fails closed
+        with a descriptive error string on non-power-of-two or non-positive
+        alignments, negative \texttt{bss\_size}, out-of-range \texttt{u32}
+        instruction words or \texttt{u8} data bytes, empty/NUL-containing/duplicate
+        defined symbol names, out-of-bounds symbol offsets, and out-of-bounds or
+        misaligned text/data relocations.
+  \item \textbf{Compatibility helpers:} exports \texttt{to\_b8\_list},
+        \texttt{to\_signed\_list}, \texttt{emit\_arm64\_object\_signed}, and
+        little-endian \texttt{list<b8>} writers (\texttt{push\_u16\_le},
+        \texttt{push\_u32\_le}, \texttt{push\_u64\_le}).
+\end{itemize}
+
++++ faber
+# Pure-Faber zero-dependency 64-bit ARM64 Mach-O relocatable object (`.o`) writer.
+#
+# Public import: import from "norma:object/macho"
+# Self-contained over Faber built-ins (`list<b8>`, `string`, `map`, `set`).
+
+@ public
+const signed MH_MAGIC_64 = 0xfeedfacf
+
+@ public
+const signed CPU_TYPE_ARM64 = 0x0100000c
+
+@ public
+const signed CPU_SUBTYPE_ARM64_ALL = 0
+
+@ public
+const signed MH_OBJECT = 1
+
+@ public
+const signed LC_SEGMENT_64 = 0x19
+
+@ public
+const signed LC_SYMTAB = 0x02
+
+@ public
+const signed LC_BUILD_VERSION = 0x32
+
+@ public
+const signed VM_PROT_ALL = 0x07
+
+@ public
+const signed S_ZEROFILL = 0x00000001
+
+@ public
+const signed S_ATTR_PURE_INSTRUCTIONS = 0x80000000
+
+@ public
+const signed S_ATTR_SOME_INSTRUCTIONS = 0x00000400
+
+@ public
+const signed PLATFORM_MACOS = 1
+
+@ public
+const signed MACOS_14_0 = 0x000e0000
+
+@ public
+const signed N_EXT = 0x01
+
+@ public
+const signed N_SECT = 0x0e
+
+@ public
+const signed N_UNDF = 0x00
+
+@ public
+const signed ARM64_RELOC_UNSIGNED = 0
+
+@ public
+const signed ARM64_RELOC_BRANCH26 = 2
+
+@ public
+const signed ARM64_RELOC_PAGE21 = 3
+
+@ public
+const signed ARM64_RELOC_PAGEOFF12 = 4
+
+const signed MAX_ALIGN = 0x40000000
+const signed MAX_SYMTAB_ENTRIES = 0x01000000
+
+@ public
+enum SectionKind {
+    Text,
+    Const,
+    Data,
+    Bss
+}
+
+@ public
+enum Arm64RelocKind {
+    Unsigned64,
+    Branch26,
+    Page21,
+    PageOff12
+}
+
+@ public
+class DefinedSym {
+    let string name
+    let SectionKind section
+    let signed offset
+    let bool global
+}
+
+@ public
+class TextReloc {
+    let signed offset
+    let string symbol
+    let Arm64RelocKind kind
+}
+
+@ public
+class DataReloc {
+    let signed offset
+    let string symbol
+}
+
+@ public
+class MachOInput {
+    let list<signed> text_words
+    let list<signed> const_data
+    let signed const_align
+    let list<signed> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
+    let list<DefinedSym> defined
+    let list<TextReloc> text_relocs
+    let list<DataReloc> data_relocs
+}
+
+class MachOLayout {
+    let bool has_const
+    let bool has_data
+    let bool has_bss
+    let signed text_sect
+    let signed const_sect
+    let signed data_sect
+    let signed bss_sect
+    let signed nsects
+    let signed seg_cmd_size
+    let signed sizeofcmds
+    let signed text_fileoff
+    let signed text_size
+    let signed const_eff_align
+    let signed const_vmaddr
+    let signed const_fileoff
+    let signed data_eff_align
+    let signed data_vmaddr
+    let signed data_fileoff
+    let signed seg_filesize
+    let signed bss_eff_align
+    let signed bss_vmaddr
+    let signed seg_vmsize
+}
+
+class SymTabPlan {
+    let list<string> names
+    let list<signed> types
+    let list<signed> sects
+    let list<signed> values
+    let list<signed> strx
+    let list<b8> strtab
+    let map<string, signed> index_by_name
+}
+
+@ public
+fn byte_of(signed v) → b8 {
+    let u8 u ↤ v ∧ 0xFF ⊥ 0
+    return u ↦ b8
+}
+
+@ public
+fn push_u16_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+}
+
+@ public
+fn push_u32_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+    out.append(byte_of(v ⇒ 16))
+    out.append(byte_of(v ⇒ 24))
+}
+
+@ public
+fn push_u64_le(mut list<b8> out, signed v) → void {
+    push_u32_le(mut out, v ∧ 0xFFFFFFFF)
+    push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
+}
+
+@ public
+fn to_b8_list(list<signed> raw) → list<b8> {
+    mut list<b8> out ← empty
+
+    for from raw let v {
+        out.append(byte_of(v))
+    }
+
+    return out
+}
+
+@ public
+fn to_signed_list(list<b8> raw) → list<signed> {
+    mut list<signed> out ← empty
+
+    for from raw let b {
+        out.append((b ↦ u8) ↦ signed)
+    }
+
+    return out
+}
+
+fn push_fixed16(mut list<b8> out, string name) → void {
+    let list<b8> raw ↤ name
+    let signed n ← raw.length()
+
+    for exclusive 16 let i {
+        if i ≺ n {
+            out.append(raw[i])
+        }
+        else {
+            out.append(byte_of(0))
+        }
+    }
+}
+
+fn align_up(signed v, signed align) → signed {
+    if align ≼ 1 then return v
+
+    let signed rem ← v % align
+
+    if rem ≡ 0 then return v
+
+    return v + (align - rem)
+}
+
+fn align_log2(signed align) → signed {
+    if align ≼ 1 then return 0
+
+    mut signed p ← 1
+    mut signed shift ← 0
+
+    for ∞ while p ≺ align {
+        p ← p ⇐ 1
+        shift ↑
+    }
+
+    return shift
+}
+
+fn effective_section_align(signed align) → signed {
+    let signed base ← when align ≻ 8 then align else 8
+    return 1 ⇐ align_log2(base)
+}
+
+fn pad_to(mut list<b8> out, signed target) → void {
+    let signed need ← target - out.length()
+
+    if need ≻ 0 {
+        for exclusive need {
+            out.append(byte_of(0))
+        }
+    }
+}
+
+fn is_power_of_two(signed n) → bool {
+    return n ≻ 0 and n ∧ (n - 1) ≡ 0
+}
+
+fn validate_align(string label, signed align) → void ⇥ string {
+    require is_power_of_two(align) and align ≼ MAX_ALIGN throw "macho: § must be a power of two in [1‥§], got §"(label, MAX_ALIGN, align)
+}
+
+fn has_nul_byte(string s) → bool {
+    let list<b8> raw ↤ s
+    return raw.any(fn (b8 b) capture ∴ (b ↦ u8) ↦ signed ≡ 0)
+}
+
+fn validate_symbol_name(string context, string name) → void ⇥ string {
+    require name ≢ "" throw "macho: § symbol name cannot be empty"(context)
+    require ¬ has_nul_byte(name) throw "macho: § symbol name contains NUL byte: §"(context, name)
+}
+
+fn section_byte_length(MachOInput input, SectionKind section) → signed {
+    match section {
+        case SectionKind.Text then return input.text_words.length() * 4
+        case SectionKind.Const then return input.const_data.length()
+        case SectionKind.Data then return input.rw_data.length()
+        case SectionKind.Bss then return input.bss_size
+    }
+}
+
+fn text_reloc_width(Arm64RelocKind kind) → signed {
+    match kind {
+        case Arm64RelocKind.Unsigned64 then return 8
+        case _ then return 4
+    }
+}
+
+fn validate_words_and_bytes(MachOInput input) → void ⇥ string {
+    for from input.text_words at [i] let w {
+        require w ≽ 0 and w ≼ 0xFFFFFFFF throw "macho: text_words[§] out of u32 range: §"(i, w)
+    }
+
+    for from input.const_data at [i] let b {
+        require b ≽ 0 and b ≼ 255 throw "macho: const_data[§] out of u8 range: §"(i, b)
+    }
+
+    for from input.rw_data at [i] let b {
+        require b ≽ 0 and b ≼ 255 throw "macho: rw_data[§] out of u8 range: §"(i, b)
+    }
+}
+
+fn validate_defined_syms(MachOInput input) → void ⇥ string {
+    mut set<string> seen ← empty
+
+    for from input.defined let s {
+        validate_symbol_name("defined", s.name)
+        require s.name ∉ seen throw "macho: duplicate defined symbol: §"(s.name)
+        seen.add(s.name)
+        let signed sec_len ← section_byte_length(input, s.section)
+        require s.offset ≽ 0 and s.offset ≼ sec_len throw "macho: symbol § offset § outside section range [0‥§]"(s.name, s.offset, sec_len)
+    }
+}
+
+fn validate_relocs(MachOInput input) → void ⇥ string {
+    let signed text_size ← input.text_words.length() * 4
+
+    for from input.text_relocs let r {
+        validate_symbol_name("text relocation", r.symbol)
+        let signed width ← text_reloc_width(r.kind)
+        require r.offset ≽ 0 and r.offset + width ≼ text_size throw "macho: text relocation at offset § (+§) outside __text range [0‥§]"(r.offset, width, text_size)
+
+        if width ≡ 4 {
+            require r.offset % 4 ≡ 0 throw "macho: 32-bit text relocation at offset § must be 4-byte aligned"(r.offset)
+        }
+    }
+
+    let signed data_size ← input.rw_data.length()
+
+    for from input.data_relocs let r {
+        validate_symbol_name("data relocation", r.symbol)
+        require r.offset ≽ 0 and r.offset + 8 ≼ data_size throw "macho: data relocation at offset § (+8) outside __data range [0‥§]"(r.offset, data_size)
+    }
+}
+
+fn validate_input(MachOInput input) → void ⇥ string {
+    validate_align("const_align", input.const_align)
+    validate_align("rw_data_align", input.rw_data_align)
+    validate_align("bss_align", input.bss_align)
+    require input.bss_size ≽ 0 throw "macho: negative bss_size: §"(input.bss_size)
+    validate_words_and_bytes(input)
+    validate_defined_syms(input)
+    validate_relocs(input)
+}
+
+fn has_sym_in_section(list<DefinedSym> syms, SectionKind target) → bool {
+    return syms.any(fn (DefinedSym s) capture ∴ s.section ≡ target)
+}
+
+fn compute_layout(MachOInput input) → MachOLayout {
+    let bool has_const ← input.const_data.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Const)
+    let bool has_data ← input.rw_data.length() ≻ 0 or input.data_relocs.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Data)
+    let bool has_bss ← input.bss_size ≻ 0 or has_sym_in_section(input.defined, SectionKind.Bss)
+
+    mut signed next_sect ← 1
+    let signed text_sect ← next_sect
+    next_sect ↑
+
+    mut signed const_sect ← 0
+
+    if has_const {
+        const_sect ← next_sect
+        next_sect ↑
+    }
+
+    mut signed data_sect ← 0
+
+    if has_data {
+        data_sect ← next_sect
+        next_sect ↑
+    }
+
+    mut signed bss_sect ← 0
+
+    if has_bss {
+        bss_sect ← next_sect
+        next_sect ↑
+    }
+
+    let signed nsects ← next_sect - 1
+    let signed seg_cmd_size ← 72 + 80 * nsects
+    let signed sizeofcmds ← seg_cmd_size + 24 + 24
+    let signed text_fileoff ← align_up(32 + sizeofcmds, 8)
+    let signed text_size ← input.text_words.length() * 4
+
+    mut signed cursor_vm ← text_size
+    let signed const_eff_align ← effective_section_align(input.const_align)
+    mut signed const_vmaddr ← 0
+
+    if has_const {
+        cursor_vm ← align_up(cursor_vm, const_eff_align)
+        const_vmaddr ← cursor_vm
+        cursor_vm ← cursor_vm + input.const_data.length()
+    }
+
+    let signed const_fileoff ← text_fileoff + const_vmaddr
+    let signed data_eff_align ← effective_section_align(input.rw_data_align)
+    mut signed data_vmaddr ← 0
+
+    if has_data {
+        cursor_vm ← align_up(cursor_vm, data_eff_align)
+        data_vmaddr ← cursor_vm
+        cursor_vm ← cursor_vm + input.rw_data.length()
+    }
+
+    let signed data_fileoff ← text_fileoff + data_vmaddr
+    let signed seg_filesize ← cursor_vm
+
+    let signed bss_eff_align ← effective_section_align(input.bss_align)
+    mut signed bss_vmaddr ← 0
+
+    if has_bss {
+        cursor_vm ← align_up(cursor_vm, bss_eff_align)
+        bss_vmaddr ← cursor_vm
+        cursor_vm ← cursor_vm + input.bss_size
+    }
+
+    return MachOLayout { has_const ← has_const, has_data ← has_data, has_bss ← has_bss, text_sect ← text_sect, const_sect ← const_sect, data_sect ← data_sect, bss_sect ← bss_sect, nsects ← nsects, seg_cmd_size ← seg_cmd_size, sizeofcmds ← sizeofcmds, text_fileoff ← text_fileoff, text_size ← text_size, const_eff_align ← const_eff_align, const_vmaddr ← const_vmaddr, const_fileoff ← const_fileoff, data_eff_align ← data_eff_align, data_vmaddr ← data_vmaddr, data_fileoff ← data_fileoff, seg_filesize ← seg_filesize, bss_eff_align ← bss_eff_align, bss_vmaddr ← bss_vmaddr, seg_vmsize ← cursor_vm }
+}
+
+fn resolve_sym_sect(SectionKind section, MachOLayout layout) → signed {
+    match section {
+        case SectionKind.Text then return layout.text_sect
+        case SectionKind.Const then return layout.const_sect
+        case SectionKind.Data then return layout.data_sect
+        case SectionKind.Bss then return layout.bss_sect
+    }
+}
+
+fn resolve_sym_base(SectionKind section, MachOLayout layout) → signed {
+    match section {
+        case SectionKind.Text then return 0
+        case SectionKind.Const then return layout.const_vmaddr
+        case SectionKind.Data then return layout.data_vmaddr
+        case SectionKind.Bss then return layout.bss_vmaddr
+    }
+}
+
+fn append_symbol(mut list<string> names, mut list<signed> types, mut list<signed> sects, mut list<signed> values, mut map<string, signed> index_by_name, string name, signed sym_type, signed sect, signed value) → void {
+    let signed idx ← names.length()
+    index_by_name[name] ← idx
+    names.append(name)
+    types.append(sym_type)
+    sects.append(sect)
+    values.append(value)
+}
+
+fn append_undef_if_absent(mut list<string> names, mut list<signed> types, mut list<signed> sects, mut list<signed> values, mut map<string, signed> index_by_name, string name) → void {
+    if index_by_name.get(name) ⊨ none {
+        append_symbol(mut names, mut types, mut sects, mut values, mut index_by_name, name, N_UNDF ∨ N_EXT, 0, 0)
+    }
+}
+
+fn build_strtab(list<string> names, mut list<signed> strx) → list<b8> {
+    mut list<b8> strtab ← [byte_of(0)]
+
+    for from names let name {
+        strx.append(strtab.length())
+        let list<b8> raw ↤ name
+        strtab.extend(raw)
+        strtab.append(byte_of(0))
+    }
+
+    for ∞ while strtab.length() % 8 ≢ 0 {
+        strtab.append(byte_of(0))
+    }
+
+    return strtab
+}
+
+fn build_symtab(MachOInput input, MachOLayout layout) → SymTabPlan ⇥ string {
+    mut list<string> names ← empty
+    mut list<signed> types ← empty
+    mut list<signed> sects ← empty
+    mut list<signed> values ← empty
+    mut map<string, signed> index_by_name ← empty
+
+    # Symbol order: defined local -> defined external -> undefined external.
+    for from input.defined let s {
+        if ¬ s.global and index_by_name.get(s.name) ⊨ none {
+            let signed sect ← resolve_sym_sect(s.section, layout)
+            let signed val ← resolve_sym_base(s.section, layout) + s.offset
+            append_symbol(mut names, mut types, mut sects, mut values, mut index_by_name, s.name, N_SECT, sect, val)
+        }
+    }
+
+    for from input.defined let s {
+        if s.global and index_by_name.get(s.name) ⊨ none {
+            let signed sect ← resolve_sym_sect(s.section, layout)
+            let signed val ← resolve_sym_base(s.section, layout) + s.offset
+            append_symbol(mut names, mut types, mut sects, mut values, mut index_by_name, s.name, N_SECT ∨ N_EXT, sect, val)
+        }
+    }
+
+    for from input.text_relocs let r {
+        append_undef_if_absent(mut names, mut types, mut sects, mut values, mut index_by_name, r.symbol)
+    }
+
+    for from input.data_relocs let r {
+        append_undef_if_absent(mut names, mut types, mut sects, mut values, mut index_by_name, r.symbol)
+    }
+
+    require names.length() ≼ MAX_SYMTAB_ENTRIES throw "macho: symbol count § exceeds 24-bit relocation limit"(names.length())
+    mut list<signed> strx ← empty
+    let list<b8> strtab ← build_strtab(names, mut strx)
+    return SymTabPlan { names ← names, types ← types, sects ← sects, values ← values, strx ← strx, strtab ← strtab, index_by_name ← index_by_name }
+}
+
+fn push_section_header(mut list<b8> out, string sectname, string segname, signed addr, signed size, signed offset, signed align_pow2, signed reloff, signed nreloc, signed flags) → void {
+    push_fixed16(mut out, sectname)
+    push_fixed16(mut out, segname)
+    push_u64_le(mut out, addr)
+    push_u64_le(mut out, size)
+    push_u32_le(mut out, offset)
+    push_u32_le(mut out, align_pow2)
+    push_u32_le(mut out, reloff)
+    push_u32_le(mut out, nreloc)
+    push_u32_le(mut out, flags)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+}
+
+fn pack_reloc(signed sym_idx, Arm64RelocKind kind) → signed {
+    mut signed r_type ← ARM64_RELOC_BRANCH26
+    mut signed r_pcrel ← 1
+    mut signed r_length ← 2
+
+    match kind {
+        case Arm64RelocKind.Unsigned64 {
+            r_type ← ARM64_RELOC_UNSIGNED
+            r_pcrel ← 0
+            r_length ← 3
+        }
+        case Arm64RelocKind.Branch26 {
+            r_type ← ARM64_RELOC_BRANCH26
+            r_pcrel ← 1
+            r_length ← 2
+        }
+        case Arm64RelocKind.Page21 {
+            r_type ← ARM64_RELOC_PAGE21
+            r_pcrel ← 1
+            r_length ← 2
+        }
+        case Arm64RelocKind.PageOff12 {
+            r_type ← ARM64_RELOC_PAGEOFF12
+            r_pcrel ← 0
+            r_length ← 2
+        }
+    }
+
+    return (sym_idx ∧ 0x00FFFFFF) ∨ (r_pcrel ⇐ 24) ∨ (r_length ⇐ 25) ∨ (1 ⇐ 27) ∨ ((r_type ∧ 0xF) ⇐ 28)
+}
+
+fn emit_header(mut list<b8> out, signed sizeofcmds) → void {
+    push_u32_le(mut out, MH_MAGIC_64)
+    push_u32_le(mut out, CPU_TYPE_ARM64)
+    push_u32_le(mut out, CPU_SUBTYPE_ARM64_ALL)
+    push_u32_le(mut out, MH_OBJECT)
+    push_u32_le(mut out, 3)
+    push_u32_le(mut out, sizeofcmds)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+}
+
+fn emit_segment_command(mut list<b8> out, MachOInput input, MachOLayout layout, signed text_reloff, signed data_reloff) → void {
+    push_u32_le(mut out, LC_SEGMENT_64)
+    push_u32_le(mut out, layout.seg_cmd_size)
+    push_fixed16(mut out, "")
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, layout.seg_vmsize)
+    push_u64_le(mut out, layout.text_fileoff)
+    push_u64_le(mut out, layout.seg_filesize)
+    push_u32_le(mut out, VM_PROT_ALL)
+    push_u32_le(mut out, VM_PROT_ALL)
+    push_u32_le(mut out, layout.nsects)
+    push_u32_le(mut out, 0)
+
+    push_section_header(mut out, "__text", "__TEXT", 0, layout.text_size, layout.text_fileoff, 2, text_reloff, input.text_relocs.length(), S_ATTR_PURE_INSTRUCTIONS ∨ S_ATTR_SOME_INSTRUCTIONS)
+
+    if layout.has_const {
+        push_section_header(mut out, "__const", "__TEXT", layout.const_vmaddr, input.const_data.length(), layout.const_fileoff, align_log2(layout.const_eff_align), 0, 0, 0)
+    }
+
+    if layout.has_data {
+        push_section_header(mut out, "__data", "__DATA", layout.data_vmaddr, input.rw_data.length(), layout.data_fileoff, align_log2(layout.data_eff_align), data_reloff, input.data_relocs.length(), 0)
+    }
+
+    if layout.has_bss {
+        push_section_header(mut out, "__bss", "__DATA", layout.bss_vmaddr, input.bss_size, 0, align_log2(layout.bss_eff_align), 0, 0, S_ZEROFILL)
+    }
+}
+
+fn emit_build_version(mut list<b8> out) → void {
+    push_u32_le(mut out, LC_BUILD_VERSION)
+    push_u32_le(mut out, 24)
+    push_u32_le(mut out, PLATFORM_MACOS)
+    push_u32_le(mut out, MACOS_14_0)
+    push_u32_le(mut out, MACOS_14_0)
+    push_u32_le(mut out, 0)
+}
+
+fn emit_symtab_command(mut list<b8> out, signed symoff, signed nsyms, signed stroff, signed strsize) → void {
+    push_u32_le(mut out, LC_SYMTAB)
+    push_u32_le(mut out, 24)
+    push_u32_le(mut out, symoff)
+    push_u32_le(mut out, nsyms)
+    push_u32_le(mut out, stroff)
+    push_u32_le(mut out, strsize)
+}
+
+fn emit_sections_payload(mut list<b8> out, MachOInput input, MachOLayout layout) → void {
+    pad_to(mut out, layout.text_fileoff)
+
+    for from input.text_words let w {
+        push_u32_le(mut out, w)
+    }
+
+    if layout.has_const {
+        pad_to(mut out, layout.const_fileoff)
+
+        for from input.const_data let b {
+            out.append(byte_of(b))
+        }
+    }
+
+    if layout.has_data {
+        pad_to(mut out, layout.data_fileoff)
+
+        for from input.rw_data let b {
+            out.append(byte_of(b))
+        }
+    }
+}
+
+fn lookup_sym_idx(SymTabPlan syms, string symbol) → signed ⇥ string {
+    let signed ∪ none idx ← syms.index_by_name.get(symbol)
+    require idx ⊭ none throw "macho: unresolved relocation symbol: §"(symbol)
+    return idx
+}
+
+fn emit_relocations(mut list<b8> out, MachOInput input, SymTabPlan syms, signed text_reloff, signed data_reloff) → void ⇥ string {
+    if ¬ input.text_relocs.is_empty() {
+        pad_to(mut out, text_reloff)
+
+        for from input.text_relocs let r {
+            let signed sym_idx ← lookup_sym_idx(syms, r.symbol)
+            push_u32_le(mut out, r.offset)
+            push_u32_le(mut out, pack_reloc(sym_idx, r.kind))
+        }
+    }
+
+    if ¬ input.data_relocs.is_empty() {
+        pad_to(mut out, data_reloff)
+
+        for from input.data_relocs let r {
+            let signed sym_idx ← lookup_sym_idx(syms, r.symbol)
+            push_u32_le(mut out, r.offset)
+            push_u32_le(mut out, pack_reloc(sym_idx, Arm64RelocKind.Unsigned64))
+        }
+    }
+}
+
+fn emit_symtab_entries(mut list<b8> out, SymTabPlan syms, signed symoff) → void {
+    pad_to(mut out, symoff)
+
+    for exclusive syms.names.length() let i {
+        push_u32_le(mut out, syms.strx[i])
+        out.append(byte_of(syms.types[i]))
+        out.append(byte_of(syms.sects[i]))
+        push_u16_le(mut out, 0)
+        push_u64_le(mut out, syms.values[i])
+    }
+
+    out.extend(syms.strtab)
+}
+
+@ public
+fn emit_arm64_object(MachOInput input) → list<b8> ⇥ string {
+    validate_input(input)
+    let MachOLayout layout ← compute_layout(input)
+    let SymTabPlan syms ← build_symtab(input, layout)
+
+    mut signed file_cursor ← layout.text_fileoff + layout.seg_filesize
+    mut signed text_reloff ← 0
+
+    if ¬ input.text_relocs.is_empty() {
+        file_cursor ← align_up(file_cursor, 4)
+        text_reloff ← file_cursor
+        file_cursor ← file_cursor + input.text_relocs.length() * 8
+    }
+
+    mut signed data_reloff ← 0
+
+    if ¬ input.data_relocs.is_empty() {
+        file_cursor ← align_up(file_cursor, 4)
+        data_reloff ← file_cursor
+        file_cursor ← file_cursor + input.data_relocs.length() * 8
+    }
+
+    let signed symoff ← align_up(file_cursor, 8)
+    let signed stroff ← symoff + syms.names.length() * 16
+
+    mut list<b8> out ← empty
+    emit_header(mut out, layout.sizeofcmds)
+    emit_segment_command(mut out, input, layout, text_reloff, data_reloff)
+    emit_build_version(mut out)
+    emit_symtab_command(mut out, symoff, syms.names.length(), stroff, syms.strtab.length())
+    emit_sections_payload(mut out, input, layout)
+    emit_relocations(mut out, input, syms, text_reloff, data_reloff)
+    emit_symtab_entries(mut out, syms, symoff)
+    return out
+}
+
+@ public
+fn emit_arm64_object_signed(MachOInput input) → list<signed> ⇥ string {
+    return to_signed_list(emit_arm64_object(input))
+}
+
++++ faber test
+import from "norma:object/macho" let macho
+
+fn hex_nibble_val(signed b) → signed {
+    if b ≽ 48 and b ≼ 57 then return b - 48
+
+    if b ≽ 97 and b ≼ 102 then return b - 87
+
+    if b ≽ 65 and b ≼ 70 then return b - 55
+
+    panic "invalid hex nibble: §"(b)
+}
+
+fn hex_to_bytes(string hex) → list<b8> {
+    let list<b8> raw ↤ hex
+    assert raw.length() % 2 ≡ 0
+    mut list<b8> out ← empty
+    mut signed i ← 0
+
+    for ∞ while i ≺ raw.length() {
+        let signed hi ← hex_nibble_val((raw[i] ↦ u8) ↦ signed)
+        let signed lo ← hex_nibble_val((raw[i + 1] ↦ u8) ↦ signed)
+        out.append(macho.byte_of(hi * 16 + lo))
+        i ← i + 2
+    }
+
+    return out
+}
+
+fn read_u16_le(list<b8> bytes, signed off) → signed {
+    let signed b0 ↤ bytes[off] ↦ u8
+    let signed b1 ↤ bytes[off + 1] ↦ u8
+    return b0 + (b1 ⇐ 8)
+}
+
+fn read_u32_le(list<b8> bytes, signed off) → signed {
+    let signed b0 ↤ bytes[off] ↦ u8
+    let signed b1 ↤ bytes[off + 1] ↦ u8
+    let signed b2 ↤ bytes[off + 2] ↦ u8
+    let signed b3 ↤ bytes[off + 3] ↦ u8
+    return b0 + (b1 ⇐ 8) + (b2 ⇐ 16) + (b3 ⇐ 24)
+}
+
+fn read_u64_le(list<b8> bytes, signed off) → signed {
+    let signed lo ← read_u32_le(bytes, off)
+    let signed hi ← read_u32_le(bytes, off + 4)
+    return lo + (hi ⇐ 32)
+}
+
+fn read_cstr(list<b8> bytes, signed off) → string {
+    mut list<b8> chars ← empty
+    mut signed i ← off
+
+    for ∞ while i ≺ bytes.length() {
+        let signed v ↤ bytes[i] ↦ u8
+
+        if v ≡ 0 then break
+
+        chars.append(bytes[i])
+        i ↑
+    }
+
+    return chars ↦ string ⊥ ""
+}
+
+fn emit_ok(macho.MachOInput input) → list<b8> {
+    do {
+        return macho.emit_arm64_object(input)
+    }
+    catch err {
+        panic "unexpected emit error: §"(err)
+    }
+}
+
+fn emit_err(macho.MachOInput input) → string {
+    do {
+        let list<b8> ? ← macho.emit_arm64_object(input)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn base_input() → macho.MachOInput {
+    return macho.MachOInput {
+        text_words ← empty,
+        const_data ← empty,
+        const_align ← 8,
+        rw_data ← empty,
+        rw_data_align ← 8,
+        bss_size ← 0,
+        bss_align ← 8,
+        defined ← empty,
+        text_relocs ← empty,
+        data_relocs ← empty
+    }
+}
+
+describe "norma:object/macho oracle parity" {
+    test "empty object matches oracle bytes exactly" {
+        let list<b8> got ← emit_ok(base_input())
+        let list<b8> expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000c8000000000000000000000019000000980000000000000000000000000000000000000000000000000000000000000000000000e8000000000000000000000000000000070000000700000001000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000000000000000000000e80000000200000000000000000000000004008000000000000000000000000032000000180000000100000000000e0000000e00000000000200000018000000e800000000000000e8000000080000000000000000000000")
+        assert got.length() ≡ 240
+        assert got ≡ expected
+    }
+
+    test "text branch26 and unsigned64 relocs match oracle bytes" {
+        let macho.MachOInput input ← macho.MachOInput {
+            text_words ← [0x94000000, 0x94000000, 0xd65f03c0, 0, 0],
+            const_data ← empty,
+            const_align ← 8,
+            rw_data ← empty,
+            rw_data_align ← 8,
+            bss_size ← 0,
+            bss_align ← 8,
+            defined ← [
+                macho.DefinedSym { name ← "_fn_pub", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "L_helper", section ← macho.SectionKind.Text, offset ← 8, global ← false }
+            ],
+            text_relocs ← [
+                macho.TextReloc { offset ← 0, symbol ← "_ext_callee", kind ← macho.Arm64RelocKind.Branch26 },
+                macho.TextReloc { offset ← 4, symbol ← "_ext_callee", kind ← macho.Arm64RelocKind.Branch26 },
+                macho.TextReloc { offset ← 12, symbol ← "L_helper", kind ← macho.Arm64RelocKind.Unsigned64 }
+            ],
+            data_relocs ← empty
+        }
+        let list<b8> got ← emit_ok(input)
+        let list<b8> expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000c8000000000000000000000019000000980000000000000000000000000000000000000000000000000000001400000000000000e8000000000000001400000000000000070000000700000001000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000001400000000000000e800000002000000fc000000030000000004008000000000000000000000000032000000180000000100000000000e0000000e00000000000200000018000000180100000300000048010000200000000000009400000094c0035fd60000000000000000000000000200002d040000000200002d0c0000000000000e00000000010000000e01000008000000000000000a0000000f010000000000000000000012000000010000000000000000000000004c5f68656c706572005f666e5f707562005f6578745f63616c6c6565000000")
+        assert got ≡ expected
+    }
+
+    test "full four-section object with page21 pageoff12 data reloc and alignments matches oracle" {
+        let macho.MachOInput input ← macho.MachOInput {
+            text_words ← [0x90000000, 0x91000000, 0xd65f03c0],
+            const_data ← [0x11, 0x22, 0x33],
+            const_align ← 16,
+            rw_data ← [0, 0, 0, 0, 0, 0, 0, 0, 0xaa, 0xbb],
+            rw_data_align ← 16,
+            bss_size ← 24,
+            bss_align ← 32,
+            defined ← [
+                macho.DefinedSym { name ← "_main", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "L_ro", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+                macho.DefinedSym { name ← "_rw", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "_bss_buf", section ← macho.SectionKind.Bss, offset ← 0, global ← true }
+            ],
+            text_relocs ← [
+                macho.TextReloc { offset ← 0, symbol ← "L_ro", kind ← macho.Arm64RelocKind.Page21 },
+                macho.TextReloc { offset ← 4, symbol ← "L_ro", kind ← macho.Arm64RelocKind.PageOff12 }
+            ],
+            data_relocs ← [
+                macho.DataReloc { offset ← 0, symbol ← "_ext_data_sym" }
+            ]
+        }
+        let list<b8> got ← emit_ok(input)
+        let list<b8> expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000b8010000000000000000000019000000880100000000000000000000000000000000000000000000000000005800000000000000d8010000000000002a00000000000000070000000700000004000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000000c00000000000000d8010000020000000402000002000000000400800000000000000000000000005f5f636f6e73740000000000000000005f5f544558540000000000000000000010000000000000000300000000000000e8010000040000000000000000000000000000000000000000000000000000005f5f64617461000000000000000000005f5f444154410000000000000000000020000000000000000a00000000000000f8010000040000001402000001000000000000000000000000000000000000005f5f62737300000000000000000000005f5f444154410000000000000000000040000000000000001800000000000000000000000500000000000000000000000100000000000000000000000000000032000000180000000100000000000e0000000e00000000000200000018000000200200000500000070020000280000000000009000000091c0035fd600000000112233000000000000000000000000000000000000000000aabb0000000000000000003d040000000000004c000000000400000e00000000010000000e0200001000000000000000060000000f01000000000000000000000c0000000f0300002000000000000000100000000f040000400000000000000019000000010000000000000000000000004c5f726f005f6d61696e005f7277005f6273735f627566005f6578745f646174615f73796d0000")
+        assert got ≡ expected
+    }
+
+    test "reg_data_reloc and accessor fixtures match oracle bytes" {
+        let macho.MachOInput data_obj ← macho.MachOInput {
+            text_words ← [0xd28009a0, 0xd65f03c0],
+            const_data ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11],
+            const_align ← 16,
+            rw_data ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            rw_data_align ← 16,
+            bss_size ← 16,
+            bss_align ← 16,
+            defined ← [
+                macho.DefinedSym { name ← "_ret77", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "Lfaber_ro_val", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+                macho.DefinedSym { name ← "_ptr_table", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }
+            ],
+            text_relocs ← empty,
+            data_relocs ← [
+                macho.DataReloc { offset ← 0, symbol ← "Lfaber_ro_val" },
+                macho.DataReloc { offset ← 8, symbol ← "_ret77" }
+            ]
+        }
+        let list<b8> data_got ← emit_ok(data_obj)
+        let list<b8> data_expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000b8010000000000000000000019000000880100000000000000000000000000000000000000000000000000004000000000000000d8010000000000003000000000000000070000000700000004000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000000800000000000000d8010000020000000000000000000000000400800000000000000000000000005f5f636f6e73740000000000000000005f5f544558540000000000000000000010000000000000000800000000000000e8010000040000000000000000000000000000000000000000000000000000005f5f64617461000000000000000000005f5f444154410000000000000000000020000000000000001000000000000000f8010000040000000802000002000000000000000000000000000000000000005f5f62737300000000000000000000005f5f444154410000000000000000000030000000000000001000000000000000000000000400000000000000000000000100000000000000000000000000000032000000180000000100000000000e0000000e0000000000020000001800000018020000040000005802000030000000a00980d2c0035fd600000000000000008877665544332211000000000000000000000000000000000000000000000000000000000000000e080000000100000e010000000e02000010000000000000000f0000000f0100000000000000000000160000000f0300002000000000000000210000000f0400003000000000000000004c66616265725f726f5f76616c005f7265743737005f7074725f7461626c65005f6273735f736c6f74000000000000")
+        assert data_got ≡ data_expected
+
+        let macho.MachOInput acc_obj ← macho.MachOInput {
+            text_words ← [0x90000000, 0x91000000, 0xd65f03c0, 0x90000000, 0x91000000, 0xd65f03c0],
+            const_data ← empty,
+            const_align ← 1,
+            rw_data ← empty,
+            rw_data_align ← 1,
+            bss_size ← 0,
+            bss_align ← 1,
+            defined ← [
+                macho.DefinedSym { name ← "_get_ptr_table", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "_get_bss_slot", section ← macho.SectionKind.Text, offset ← 12, global ← true }
+            ],
+            text_relocs ← [
+                macho.TextReloc { offset ← 0, symbol ← "_ptr_table", kind ← macho.Arm64RelocKind.Page21 },
+                macho.TextReloc { offset ← 4, symbol ← "_ptr_table", kind ← macho.Arm64RelocKind.PageOff12 },
+                macho.TextReloc { offset ← 12, symbol ← "_bss_slot", kind ← macho.Arm64RelocKind.Page21 },
+                macho.TextReloc { offset ← 16, symbol ← "_bss_slot", kind ← macho.Arm64RelocKind.PageOff12 }
+            ],
+            data_relocs ← empty
+        }
+        let list<b8> acc_got ← emit_ok(acc_obj)
+        let list<b8> acc_expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000c8000000000000000000000019000000980000000000000000000000000000000000000000000000000000001800000000000000e8000000000000001800000000000000070000000700000001000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000001800000000000000e80000000200000000010000040000000004008000000000000000000000000032000000180000000100000000000e0000000e00000000000200000018000000200100000400000060010000380000000000009000000091c0035fd60000009000000091c0035fd6000000000200003d040000000200004c0c0000000300003d100000000300004c010000000f0100000000000000000000100000000f0100000c000000000000001e00000001000000000000000000000029000000010000000000000000000000005f6765745f7074725f7461626c65005f6765745f6273735f736c6f74005f7074725f7461626c65005f6273735f736c6f74000000000000")
+        assert acc_got ≡ acc_expected
+    }
+
+    test "symbol-only empty optional sections with align 1 match oracle" {
+        let macho.MachOInput input ← macho.MachOInput {
+            text_words ← [0xd65f03c0],
+            const_data ← empty,
+            const_align ← 1,
+            rw_data ← empty,
+            rw_data_align ← 1,
+            bss_size ← 0,
+            bss_align ← 1,
+            defined ← [
+                macho.DefinedSym { name ← "_c", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+                macho.DefinedSym { name ← "_d", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "_b", section ← macho.SectionKind.Bss, offset ← 0, global ← false }
+            ],
+            text_relocs ← empty,
+            data_relocs ← empty
+        }
+        let list<b8> got ← emit_ok(input)
+        let list<b8> expected ← hex_to_bytes("cffaedfe0c000001000000000100000003000000b8010000000000000000000019000000880100000000000000000000000000000000000000000000000000000800000000000000d8010000000000000800000000000000070000000700000004000000000000005f5f74657874000000000000000000005f5f544558540000000000000000000000000000000000000400000000000000d8010000020000000000000000000000000400800000000000000000000000005f5f636f6e73740000000000000000005f5f544558540000000000000000000008000000000000000000000000000000e0010000030000000000000000000000000000000000000000000000000000005f5f64617461000000000000000000005f5f444154410000000000000000000008000000000000000000000000000000e0010000030000000000000000000000000000000000000000000000000000005f5f62737300000000000000000000005f5f444154410000000000000000000008000000000000000000000000000000000000000300000000000000000000000100000000000000000000000000000032000000180000000100000000000e0000000e00000000000200000018000000e0010000030000001002000010000000c0035fd600000000010000000e0200000800000000000000040000000e0400000800000000000000070000000f0300000800000000000000005f63005f62005f6400000000000000")
+        assert got ≡ expected
+    }
+}
+
+describe "norma:object/macho structural invariants" {
+    test "parses header load commands sections relocs and symbol ordering" {
+        let macho.MachOInput input ← macho.MachOInput {
+            text_words ← [0x94000000, 0xd65f03c0],
+            const_data ← [0xde, 0xad],
+            const_align ← 4,
+            rw_data ← [0, 0, 0, 0, 0, 0, 0, 0],
+            rw_data_align ← 8,
+            bss_size ← 12,
+            bss_align ← 16,
+            defined ← [
+                macho.DefinedSym { name ← "_pub_fn", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "L_local_ro", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+                macho.DefinedSym { name ← "_pub_data", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+                macho.DefinedSym { name ← "L_local_bss", section ← macho.SectionKind.Bss, offset ← 4, global ← false }
+            ],
+            text_relocs ← [
+                macho.TextReloc { offset ← 0, symbol ← "_ext_call", kind ← macho.Arm64RelocKind.Branch26 }
+            ],
+            data_relocs ← [
+                macho.DataReloc { offset ← 0, symbol ← "_ext_data" }
+            ]
+        }
+        let list<b8> obj ← emit_ok(input)
+
+        # mach_header_64
+        assert read_u32_le(obj, 0) ≡ macho.MH_MAGIC_64
+        assert read_u32_le(obj, 4) ≡ macho.CPU_TYPE_ARM64
+        assert read_u32_le(obj, 8) ≡ macho.CPU_SUBTYPE_ARM64_ALL
+        assert read_u32_le(obj, 12) ≡ macho.MH_OBJECT
+        assert read_u32_le(obj, 16) ≡ 3
+
+        # LC_SEGMENT_64 (offset 32)
+        assert read_u32_le(obj, 32) ≡ macho.LC_SEGMENT_64
+        assert read_u32_le(obj, 36) ≡ 72 + 80 * 4
+        assert read_u32_le(obj, 96) ≡ 4
+
+        # Section headers: __text, __const, __data, __bss
+        assert read_cstr(obj, 104) ≡ "__text"
+        assert read_cstr(obj, 120) ≡ "__TEXT"
+        assert read_u64_le(obj, 144) ≡ 8
+        assert read_u32_le(obj, 156) ≡ 2
+        assert read_u32_le(obj, 164) ≡ 1
+        assert read_u32_le(obj, 168) ≡ macho.S_ATTR_PURE_INSTRUCTIONS ∨ macho.S_ATTR_SOME_INSTRUCTIONS
+
+        assert read_cstr(obj, 184) ≡ "__const"
+        assert read_cstr(obj, 200) ≡ "__TEXT"
+        assert read_u32_le(obj, 236) ≡ 3
+
+        assert read_cstr(obj, 264) ≡ "__data"
+        assert read_cstr(obj, 280) ≡ "__DATA"
+        assert read_u32_le(obj, 316) ≡ 3
+        assert read_u32_le(obj, 324) ≡ 1
+
+        assert read_cstr(obj, 344) ≡ "__bss"
+        assert read_cstr(obj, 360) ≡ "__DATA"
+        assert read_u64_le(obj, 384) ≡ 12
+        assert read_u32_le(obj, 392) ≡ 0
+        assert read_u32_le(obj, 396) ≡ 4
+        assert read_u32_le(obj, 408) ≡ macho.S_ZEROFILL
+
+        # LC_BUILD_VERSION (offset 424)
+        let signed bv ← 32 + 72 + 80 * 4
+        assert read_u32_le(obj, bv) ≡ macho.LC_BUILD_VERSION
+        assert read_u32_le(obj, bv + 4) ≡ 24
+        assert read_u32_le(obj, bv + 8) ≡ macho.PLATFORM_MACOS
+        assert read_u32_le(obj, bv + 12) ≡ macho.MACOS_14_0
+        assert read_u32_le(obj, bv + 16) ≡ macho.MACOS_14_0
+
+        # LC_SYMTAB (offset 448)
+        let signed st ← bv + 24
+        assert read_u32_le(obj, st) ≡ macho.LC_SYMTAB
+        assert read_u32_le(obj, st + 4) ≡ 24
+        let signed symoff ← read_u32_le(obj, st + 8)
+        let signed nsyms ← read_u32_le(obj, st + 12)
+        let signed stroff ← read_u32_le(obj, st + 16)
+        let signed strsize ← read_u32_le(obj, st + 20)
+        assert nsyms ≡ 6
+        assert strsize % 8 ≡ 0
+        assert (obj[stroff] ↦ u8) ↦ signed ≡ 0
+
+        # Symtab order: locals (L_local_ro, L_local_bss) -> globals (_pub_fn, _pub_data) -> undefs (_ext_call, _ext_data)
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 0 * 16)) ≡ "L_local_ro"
+        assert (obj[symoff + 0 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_SECT
+        assert (obj[symoff + 0 * 16 + 5] ↦ u8) ↦ signed ≡ 2
+
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 1 * 16)) ≡ "L_local_bss"
+        assert (obj[symoff + 1 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_SECT
+        assert (obj[symoff + 1 * 16 + 5] ↦ u8) ↦ signed ≡ 4
+
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 2 * 16)) ≡ "_pub_fn"
+        assert (obj[symoff + 2 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_SECT ∨ macho.N_EXT
+        assert (obj[symoff + 2 * 16 + 5] ↦ u8) ↦ signed ≡ 1
+
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 3 * 16)) ≡ "_pub_data"
+        assert (obj[symoff + 3 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_SECT ∨ macho.N_EXT
+        assert (obj[symoff + 3 * 16 + 5] ↦ u8) ↦ signed ≡ 3
+
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 4 * 16)) ≡ "_ext_call"
+        assert (obj[symoff + 4 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_UNDF ∨ macho.N_EXT
+        assert (obj[symoff + 4 * 16 + 5] ↦ u8) ↦ signed ≡ 0
+
+        assert read_cstr(obj, stroff + read_u32_le(obj, symoff + 5 * 16)) ≡ "_ext_data"
+        assert (obj[symoff + 5 * 16 + 4] ↦ u8) ↦ signed ≡ macho.N_UNDF ∨ macho.N_EXT
+        assert (obj[symoff + 5 * 16 + 5] ↦ u8) ↦ signed ≡ 0
+
+        # Check relocation bitfields
+        let signed text_reloff ← read_u32_le(obj, 160)
+        let signed text_rinfo ← read_u32_le(obj, text_reloff + 4)
+        assert (text_rinfo ∧ 0x00FFFFFF) ≡ 4
+        assert ((text_rinfo ⇒ 24) ∧ 1) ≡ 1
+        assert ((text_rinfo ⇒ 25) ∧ 3) ≡ 2
+        assert ((text_rinfo ⇒ 27) ∧ 1) ≡ 1
+        assert ((text_rinfo ⇒ 28) ∧ 0xF) ≡ macho.ARM64_RELOC_BRANCH26
+
+        let signed data_reloff ← read_u32_le(obj, 320)
+        let signed data_rinfo ← read_u32_le(obj, data_reloff + 4)
+        assert (data_rinfo ∧ 0x00FFFFFF) ≡ 5
+        assert ((data_rinfo ⇒ 24) ∧ 1) ≡ 0
+        assert ((data_rinfo ⇒ 25) ∧ 3) ≡ 3
+        assert ((data_rinfo ⇒ 27) ∧ 1) ≡ 1
+        assert ((data_rinfo ⇒ 28) ∧ 0xF) ≡ macho.ARM64_RELOC_UNSIGNED
+    }
+
+    test "compatibility helpers roundtrip bytes and signed lists" {
+        mut list<b8> buf ← empty
+        macho.push_u16_le(mut buf, 0x1234)
+        macho.push_u32_le(mut buf, 0x89abcdef)
+        macho.push_u64_le(mut buf, 0x0102030405060708)
+        let list<signed> expected_le ← [0x34, 0x12, 0xef, 0xcd, 0xab, 0x89, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]
+        assert macho.to_signed_list(buf) ≡ expected_le
+        let list<signed> raw_masked ← [0x34, 0x12, 0x1ff]
+        let list<b8> expected_b8 ← [macho.byte_of(0x34), macho.byte_of(0x12), macho.byte_of(0xff)]
+        assert macho.to_b8_list(raw_masked) ≡ expected_b8
+
+        let list<b8> obj_b8 ← emit_ok(base_input())
+        let list<signed> obj_signed ← macho.emit_arm64_object_signed(base_input()) ⊥ empty
+        assert obj_signed ≡ macho.to_signed_list(obj_b8)
+        assert macho.to_b8_list(obj_signed) ≡ obj_b8
+    }
+}
+
+describe "norma:object/macho fail-closed validation" {
+    test "rejects invalid alignments and negative bss_size" {
+        assert emit_err(macho.MachOInput { const_align ← 0 } from base_input()).contains("const_align")
+        assert emit_err(macho.MachOInput { const_align ← 3 } from base_input()).contains("const_align")
+        assert emit_err(macho.MachOInput { rw_data_align ← -8 } from base_input()).contains("rw_data_align")
+        assert emit_err(macho.MachOInput { bss_align ← 6 } from base_input()).contains("bss_align")
+        assert emit_err(macho.MachOInput { bss_align ← 0x80000000 } from base_input()).contains("bss_align")
+        assert emit_err(macho.MachOInput { bss_size ← -1 } from base_input()).contains("bss_size")
+    }
+
+    test "rejects out-of-range text words and section bytes" {
+        assert emit_err(macho.MachOInput { text_words ← [-1] } from base_input()).contains("text_words[0]")
+        assert emit_err(macho.MachOInput { text_words ← [0x100000000] } from base_input()).contains("text_words[0]")
+        assert emit_err(macho.MachOInput { const_data ← [-1] } from base_input()).contains("const_data[0]")
+        assert emit_err(macho.MachOInput { const_data ← [256] } from base_input()).contains("const_data[0]")
+        assert emit_err(macho.MachOInput { rw_data ← [-5] } from base_input()).contains("rw_data[0]")
+        assert emit_err(macho.MachOInput { rw_data ← [300] } from base_input()).contains("rw_data[0]")
+    }
+
+    test "rejects invalid defined symbols" {
+        assert emit_err(macho.MachOInput { defined ← [macho.DefinedSym { name ← "", section ← macho.SectionKind.Text, offset ← 0, global ← true }] } from base_input()).contains("cannot be empty")
+        assert emit_err(macho.MachOInput { defined ← [macho.DefinedSym { name ← "_a\u{0000}b", section ← macho.SectionKind.Text, offset ← 0, global ← true }] } from base_input()).contains("NUL byte")
+        assert emit_err(macho.MachOInput { defined ← [macho.DefinedSym { name ← "_dup", section ← macho.SectionKind.Text, offset ← 0, global ← true }, macho.DefinedSym { name ← "_dup", section ← macho.SectionKind.Text, offset ← 0, global ← false }] } from base_input()).contains("duplicate defined symbol")
+        assert emit_err(macho.MachOInput { defined ← [macho.DefinedSym { name ← "_bad", section ← macho.SectionKind.Text, offset ← -4, global ← true }] } from base_input()).contains("outside section range")
+        assert emit_err(macho.MachOInput { defined ← [macho.DefinedSym { name ← "_bad", section ← macho.SectionKind.Text, offset ← 4, global ← true }] } from base_input()).contains("outside section range")
+        assert emit_err(macho.MachOInput { const_data ← [1, 2], defined ← [macho.DefinedSym { name ← "_bad_ro", section ← macho.SectionKind.Const, offset ← 3, global ← false }] } from base_input()).contains("outside section range")
+        assert emit_err(macho.MachOInput { rw_data ← [1], defined ← [macho.DefinedSym { name ← "_bad_rw", section ← macho.SectionKind.Data, offset ← 2, global ← true }] } from base_input()).contains("outside section range")
+        assert emit_err(macho.MachOInput { bss_size ← 8, defined ← [macho.DefinedSym { name ← "_bad_bss", section ← macho.SectionKind.Bss, offset ← 9, global ← true }] } from base_input()).contains("outside section range")
+    }
+
+    test "rejects malformed text and data relocations" {
+        assert emit_err(macho.MachOInput { text_words ← [0x94000000], text_relocs ← [macho.TextReloc { offset ← 0, symbol ← "", kind ← macho.Arm64RelocKind.Branch26 }] } from base_input()).contains("cannot be empty")
+        assert emit_err(macho.MachOInput { text_words ← [0x94000000], text_relocs ← [macho.TextReloc { offset ← 0, symbol ← "_x\u{0000}y", kind ← macho.Arm64RelocKind.Branch26 }] } from base_input()).contains("NUL byte")
+        assert emit_err(macho.MachOInput { text_words ← [0x94000000], text_relocs ← [macho.TextReloc { offset ← -4, symbol ← "_ext", kind ← macho.Arm64RelocKind.Branch26 }] } from base_input()).contains("outside __text range")
+        assert emit_err(macho.MachOInput { text_words ← [0x94000000], text_relocs ← [macho.TextReloc { offset ← 4, symbol ← "_ext", kind ← macho.Arm64RelocKind.Branch26 }] } from base_input()).contains("outside __text range")
+        assert emit_err(macho.MachOInput { text_words ← [0x94000000, 0xd65f03c0], text_relocs ← [macho.TextReloc { offset ← 2, symbol ← "_ext", kind ← macho.Arm64RelocKind.Page21 }] } from base_input()).contains("4-byte aligned")
+        assert emit_err(macho.MachOInput { text_words ← [0], text_relocs ← [macho.TextReloc { offset ← 0, symbol ← "_ext", kind ← macho.Arm64RelocKind.Unsigned64 }] } from base_input()).contains("outside __text range")
+
+        assert emit_err(macho.MachOInput { rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], data_relocs ← [macho.DataReloc { offset ← 0, symbol ← "" }] } from base_input()).contains("cannot be empty")
+        assert emit_err(macho.MachOInput { rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], data_relocs ← [macho.DataReloc { offset ← 0, symbol ← "_d\u{0000}z" }] } from base_input()).contains("NUL byte")
+        assert emit_err(macho.MachOInput { rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], data_relocs ← [macho.DataReloc { offset ← -1, symbol ← "_ext" }] } from base_input()).contains("outside __data range")
+        assert emit_err(macho.MachOInput { rw_data ← [0, 0, 0, 0, 0, 0, 0], data_relocs ← [macho.DataReloc { offset ← 0, symbol ← "_ext" }] } from base_input()).contains("outside __data range")
+        assert emit_err(macho.MachOInput { rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], data_relocs ← [macho.DataReloc { offset ← 4, symbol ← "_ext" }] } from base_input()).contains("outside __data range")
+    }
+}
