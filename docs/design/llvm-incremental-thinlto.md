@@ -267,14 +267,84 @@ Runtime linkage remains unchanged (`llvm-lir-contract.md` §1.2, §5.4): `libfab
 
 Distributed ThinLTO splits linking into three hermetic, cacheable steps:
 
-1. **ThinLink (index-only):** Pass all summary-bearing `.bc` inputs (in deterministic sorted order) to `lld` with index-only flags:
+1. **ThinLink (index-only):** Pass all summary-bearing `.bc` inputs (in deterministic lexicographically sorted relative logical path order) from a workspace-relative working directory to `lld` with index-only flags:
    - `--thinlto-index-only=<obj-response-file>`
    - `--thinlto-emit-imports-files`
-   - `--thinlto-prefix-replace=<input_prefix>;<output_prefix>` (relative, logical paths — never absolute temp dirs)
-   - `--thinlto-object-suffix-replace=.bc;.o`
-   This emits one `<unit>.thinlto.bc` import-index shard and one `<unit>.imports` file per input module without running backend codegen.
-2. **Distributed backend compile:** Each backend action consumes **only** `<unit>.bc`, `<unit>.thinlto.bc`, and the peer `.bc` files listed in `<unit>.imports`, producing `<unit>.o` (e.g., `clang -x ir -c <unit>.bc -fthinlto-index=<unit>.thinlto.bc -o <unit>.o`).
-3. **Final native link:** Links all `<unit>.o` objects plus native archives (such as `libfaber_rt_clif.a`) with LTO disabled.
+   - `--thinlto-prefix-replace=<input_prefix>;<output_prefix>` (relative logical paths only — never absolute temp dirs)
+   - `--threads=1 --thinlto-jobs=1` (defensive determinism pin for remote-cache consumers; see LLVM < 24 notes below)
+   - **Suffix-replace caveat (`--thinlto-object-suffix-replace=.bc;.o`):** Passing `.bc;.o` rewrites module paths inside `*.thinlto.bc`, `*.imports`, and `<obj-response-file>` from `<unit>.bc` to `<unit>.o`. On LLVM 23.1.5, invoking `clang -x ir -O3 -c bc/<unit>.bc -fthinlto-index=idx/<unit>.o.thinlto.bc` against `.bc`-named inputs prints `Error running ThinLTO backend: Error loading imported file bc/<unit>.o :`, **writes a 0-byte `<unit>.o`, and still exits `0`**. Therefore, either:
+     - **Omit `--thinlto-object-suffix-replace`** when consuming Faber `.bc` files directly (produces `idx/<unit>.bc.thinlto.bc` and `idx/<unit>.bc.imports` referencing `bc/<unit>.bc`), or
+     - **Rename/stage the bitcode inputs as `bc/<unit>.o`** (matching C/C++ `-flto=thin -c` conventions) whenever `--thinlto-object-suffix-replace=.bc;.o` is used.
+   This step emits one `<unit>.thinlto.bc` import-index shard and one `<unit>.imports` file per input module without running backend codegen.
+
+   **Verified ThinLink command recipes (Homebrew LLVM/LLD 23.1.5, run with `cwd` = workspace root containing `bc/`):**
+
+   - **macOS / Mach-O (`ld64.lld`):**
+     Note: `ld64.lld --help` omits `--thinlto-index-only`, `--thinlto-emit-imports-files`, `--thinlto-prefix-replace`, and `--thinlto-object-suffix-replace`, but Homebrew LLD 23.1.5 (and 22.1.8) accepts and implements them directly.
+
+     ```sh
+     ld64.lld \
+       -arch arm64 -platform_version macos 14.0 14.0 \
+       -e ___faber_program_entry_v1 -undefined dynamic_lookup \
+       --thinlto-index-only=idx/thinlto.rsp \
+       --thinlto-emit-imports-files \
+       --thinlto-prefix-replace='bc/;idx/' \
+       --threads=1 --thinlto-jobs=1 \
+       bc/cgu-000.bc bc/cgu-001.bc bc/cgu-002.bc bc/cgu-003.bc bc/entry.bc \
+       -o /dev/null
+     ```
+
+   - **Linux / ELF (`ld.lld`):**
+
+     ```sh
+     ld.lld -r \
+       --thinlto-index-only=idx/thinlto.rsp \
+       --thinlto-emit-imports-files \
+       --thinlto-prefix-replace='bc/;idx/' \
+       --threads=1 --thinlto-jobs=1 \
+       bc/cgu-000.bc bc/cgu-001.bc bc/cgu-002.bc bc/cgu-003.bc bc/entry.bc \
+       -o /dev/null
+     ```
+
+2. **Distributed backend compile (minimum-input sandbox):** Each backend action executes inside an isolated directory containing **only**:
+   - `bc/<unit>.bc` (the CGU's own bitcode),
+   - `idx/<unit>.bc.thinlto.bc` (its ThinLink index shard), and
+   - every peer `bc/<peer>.bc` listed in `idx/<unit>.bc.imports` (no access to unimported sibling CGUs).
+
+   ```sh
+   clang -x ir -O3 -c bc/<unit>.bc \
+     -fthinlto-index=idx/<unit>.bc.thinlto.bc \
+     --target=<triple> -Wno-override-module -fno-ident \
+     -o <unit>.o
+   ```
+
+   Always verify both `stderr` contains no `"Error running ThinLTO backend"` diagnostic and `<unit>.o` is non-empty, because `clang` exits `0` on the missing-imported-file failure noted above.
+
+3. **Final native link (LTO disabled):** Links all `<unit>.o` objects plus `entry.o` (`ISA_ENTRY_TRAMPOLINE_C` / host C helpers) and `libfaber_rt_clif.a` with LTO disabled (`clang --target=<triple> entry.o <unit>.o ... libfaber_rt_clif.a <platform-flags> -o <out>`).
+
+**Empirical validation (Phase 4e, Homebrew LLVM/LLD 23.1.5, summary version 14):**
+
+Automated reproduction: `fsh --library-home native emitters/llvm/tests/verify_dist_thinlto.fab` (supports `--llvm-dir`, `--lld-dir`, `LLVM_HOME`, `LLD_HOME`).
+
+| Check | Scope | Result |
+| --- | --- | --- |
+| Cross-directory SHA-256 identity | `K=4` (`4` code + `1` entry) in two distinct directory trees (`thin_dir_a` vs `thin_dir_b_alternate_tree`), `ld64.lld` (`aarch64-apple-darwin`) and `ld.lld` (`x86_64-unknown-linux-gnu`) | **11/11** outputs (`5` `*.thinlto.bc` + `5` `*.imports` + `thinlto.rsp`) byte-identical on both linkers |
+| Host path leak scan | Raw bytes of all `*.thinlto.bc`, `*.imports`, and `thinlto.rsp` (`llvm-dis` prints the filesystem path it opened in `ModuleID`/`source_filename`, but the raw bitcode stores only relative `bc/<unit>.bc` paths) | **0 leaks** (no temp dirs, checkout paths, or user home prefixes) |
+| Minimum-input sandbox & LTO-disabled parity | `5/5` CGUs compiled in isolated sandboxes; linked without LTO against `entry.o` + `libfaber_rt_clif.a` | Identical exit status `0` and stdout vs `K=1` `-O3` non-LTO baseline |
+| 1-body-edit blast radius (`K=4`, `step_gamma` `+17 → +117`, stable symbols) | Both `ld64.lld` and `ld.lld` (`--threads=1`) | **1/5** `.bc` changed (`cgu-000.bc`); **0/5** `*.imports` and `thinlto.rsp` changed; **1/5** `*.thinlto.bc` unchanged (`cgu-001.bc`, which does not import `cgu-000.bc`); **4/5** `*.thinlto.bc` changed (`cgu-000.bc` + its 3 importers `cgu-002.bc`, `cgu-003.bc`, `entry.bc`) |
+| Threading & input-order repeatability | `K=6` (`20` iterations each under default threads vs `--threads=1 --thinlto-jobs=1`) and `K=4` sorted vs reversed `.bc` input order | **1** unique digest set across all `20` runs in both modes on both `ld64.lld` and `ld.lld`; sorted and reversed inputs byte-identical (LLVM 22.1.8 `ld64.lld` likewise matched across `20/20` runs and reversed order on `K=4`) |
+| Cross-major summary rejection | Feeding LLVM 23.1.5 `.bc` (summary version 14) into LLD 22.1.8 (`[1-12]`) | Rejected immediately (`Invalid summary version 14. Version should be in the range [1-12].`) |
+
+**Why importer `*.thinlto.bc` shards changed on a 1-body edit:** Diffing `llvm-dis` output for importer `cgu-002.bc.thinlto.bc` before and after editing `step_gamma` in `cgu-000.bc` shows **only** the 160-bit module hash of `bc/cgu-000.bc` changed — zero summary flags, GUIDs, `insts` counts, or `*.imports` edges changed:
+
+```diff
+-^0 = module: (path: "bc/cgu-000.bc", hash: (1663295897, 3873718899, 3820404228, 1096037385, 3990419804))
++^0 = module: (path: "bc/cgu-000.bc", hash: (2821247853, 2354404101, 1148688018, 2829475955, 3860839002))
+```
+
+Unrelated CGUs that do not import the edited CGU (`cgu-001.bc`) keep byte-identical `*.thinlto.bc` shards and can reuse their cached `.o` files verbatim.
+
+**LLVM `< 24` vs LLVM `24` `IndexBitcodeWriter` determinism note:** On these `K=4`/`K=6` fixtures, both Homebrew LLVM 23.1.5 and 22.1.8 emitted ascending GUID order in `*.thinlto.bc` and produced `1` unique digest set across `20` repeated runs even without `--threads=1`. However, upstream LLVM `< 24` contains `DenseMap`-backed iteration inside distributed subset index writing (`ModuleToSummariesForIndex`), where insertion order can vary when unrelated modules are added, removed, or processed concurrently; upstream LLVM `24` addresses this by materializing `SortedSummariesForIndex` sorted by `GlobalValue::GUID` (via `sortedGlobalValueSummariesRange()` / `llvm::stable_sort`). Remote-cache consumers on LLVM `< 24` SHOULD therefore keep **both** lexicographically sorted relative `.bc` inputs and `--threads=1 --thinlto-jobs=1` pinned (or pin a patched/LLVM `24+` `IndexBitcodeWriter`) rather than relying on small-graph multi-threaded runs staying deterministic at scale.
 
 **Hygiene invariants for reproducible `*.thinlto.bc` shards:**
 
