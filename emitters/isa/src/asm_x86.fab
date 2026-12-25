@@ -475,6 +475,7 @@ fn render(elf.ElfInput input) → string ⇥ string {
     }
 
     if targets.has(off) then out ← out + target(off) + ":\n"
+
     out ← out + ".section .rodata\n.balign §\n"(input.rodata_align) + emit_data(input.rodata, elf.SectionKind.Rodata, input.defined)
     out ← out + ".data\n.balign §\n"(input.rw_data_align) + emit_data(input.rw_data, elf.SectionKind.Data, input.defined)
     out ← out + ".bss\n.balign §\n"(input.bss_align)

@@ -282,6 +282,7 @@ fn render(macho.MachOInput obj) → string {
     }
 
     if targets.has(text_end) then out ← out + "L_§:\n"(text_end)
+
     out ← out + section_data(".section __TEXT,__const", obj.const_data, obj.const_align, macho.SectionKind.Const, obj.defined)
     out ← out + section_data(".data", obj.rw_data, obj.rw_data_align, macho.SectionKind.Data, obj.defined)
     out ← out + bss_data(obj)
