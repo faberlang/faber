@@ -29,6 +29,7 @@ Any other envelope version, legacy `(target ...)` field, malformed syntax, or va
 - **Minimum version:** **LLVM 18+**. Emitted IR uses **opaque pointers (`ptr`) exclusively**. Legacy typed-pointer syntax (`i8*`, `i64*`, `%T*`, `getelementptr inbounds %T, %T*`, `bitcast ... to i8*`) is **forbidden**.
 - **Default `emit` output:** Textual LLVM IR (`.ll`, `output_extension: "ll"` in the plugin capability descriptor). Emitting `.ll` requires **zero host LLVM toolchain**, so `faber emit -t llvm` and public emitter checks run in any environment.
 - **Compiled artifacts:** Object (`.o` / `.obj`), bitcode (`.bc`), and assembly (`.s`) emission are explicit flags / Phase 3 build routes invoking external LLVM tools (`llc`, `opt`, or `clang`). They never become implicit dependencies of `emit`.
+- **CLI routing & manifest contract:** Opt-in `faber emit -t llvm`, `faber emit -t llvm --asm`, `faber build -t llvm`, `[target.llvm]` schema/precedence, and fail-closed refusal handling are specified in [`llvm-cli-integration.md`](llvm-cli-integration.md).
 - **Zero runtime fork:** External `faber-rt-v1` imports and entry adapters (`__faber_program_entry_v1`) link directly against the existing `libfaber_rt_clif.a` / `faber_rt_clif.lib` archive via `crates/faber/src/package/clif_build.rs` (`ISA_ENTRY_TRAMPOLINE_C` / `ISA_NO_ENTRY_TRAMPOLINE_C`).
 
 ### 1.3 Module header and target profile
