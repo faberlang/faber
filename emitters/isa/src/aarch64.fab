@@ -7,7 +7,10 @@ operands are exact sign extensions of their low 64 bits. The zero check
 precedes this guard. The native remainder is adjusted to the divisor's sign;
 otherwise the existing wide division loop handles the original operands.
 Document and typed LIR inputs pass the common header, validation, and ISA
-projection boundary before sharing the AArch64 object lowering.
+projection boundary before sharing the AArch64 object lowering. An internal
+\texttt{norma:isa} entry path (\texttt{aarch64\_isa}) also consumes verified
+scalar register plans and parallel edge-copy plans directly before emitting
+through the shared Mach-O writer.
 
 +++ faber
 # Pure-Faber direct 32-bit AArch64 Mach-O encoder + scalar lowerer with `--opt=none` baseline
@@ -21,8 +24,12 @@ import from "./isa_lir" let lir
 import from "./macho"
 import from "./asm_arm"
 
+import from "./aarch64_isa"
 import from "./opt"
 import from "norma:lir/decode" let decoder
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
 
 const signed SP = 31
 const signed XZR = 31
@@ -4055,6 +4062,37 @@ fn lower_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayT
 
 @ public
 fn compile_lir_sexp_to_macho(string payload, bool opt_basic) → list<signed> ⇥ string ∴ compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, lir.default_display_tokens())
+
+@ public
+fn prepare_isa_func(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, bool enable_if_convert) → aarch64_isa.PreparedAArch64Plan ⇥ string {
+    return aarch64_isa.prepare_func(vf, p, profile_revision, alloc_mode, enable_if_convert)
+}
+
+@ public
+fn compile_isa_prepared_to_macho(aarch64_isa.PreparedAArch64Plan prepared) → list<signed> ⇥ string {
+    return aarch64_isa.emit_prepared_macho(prepared)
+}
+
+@ public
+fn compile_isa_prepared_asm(aarch64_isa.PreparedAArch64Plan prepared) → string ⇥ string {
+    return aarch64_isa.emit_prepared_asm(prepared)
+}
+
+@ public
+fn compile_isa_module_to_macho(list<aarch64_isa.PreparedAArch64Plan> plans) → list<signed> ⇥ string {
+    return aarch64_isa.emit_prepared_module_macho(plans)
+}
+
+@ public
+fn compile_isa_module_asm(list<aarch64_isa.PreparedAArch64Plan> plans) → string ⇥ string {
+    return aarch64_isa.emit_prepared_module_asm(plans)
+}
+
+@ public
+fn compile_isa_func_to_macho(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, bool enable_if_convert) → list<signed> ⇥ string {
+    let aarch64_isa.PreparedAArch64Plan prepared ← aarch64_isa.prepare_func(vf, p, profile_revision, alloc_mode, enable_if_convert)
+    return aarch64_isa.emit_prepared_macho(prepared)
+}
 
 @ public
 fn new_arm_emitter() → ArmEmitter {
