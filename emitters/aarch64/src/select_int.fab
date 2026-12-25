@@ -2,29 +2,40 @@
 locale = "en"
 
 +++ latex explain
-\subsection*{Overview}
-\texttt{emitters/aarch64/src/select\_int.fab} is the scalar integer code-selection
-boundary for AArch64 (\texttt{i8}, \texttt{i16}, \texttt{i32}, \texttt{i64}
-arithmetic, comparisons, bitwise operations, conditional selection, parallel
-edge copies, traps, and control-flow terminators).
-
-\subsection*{Wave 4b Ownership Boundary}
-In Wave 4a (\texttt{\#2695}), this module defines and freezes the public
-\texttt{IntSelectContext} contract and fail-closed selector entry points so
-Wave 4b (\texttt{\#2697}) can implement scalar integer selection solely inside
-\texttt{select\_int.fab} without touching \texttt{encode.fab}, \texttt{asm.fab},
-\texttt{pipeline.fab}, or the sibling Wave 4b selector modules.
+\subsection*{Wave 4b Implementation (\texttt{\#2697})}
+Implements verified AArch64 scalar integer instruction selection over
+\texttt{VerifiedFunc}, \texttt{LegalizedFunc}, and \texttt{VerifiedRegPlan} for
+both Darwin (\texttt{MachO}) and Linux (\texttt{Elf}) targets:
+\begin{itemize}
+  \item \textbf{Proof re-verification:} fail-closed validation of profile,
+        \texttt{VerifiedFunc}, \texttt{LegalizedFunc},
+        \texttt{VerifiedRegPlan}, and \texttt{EdgeCopyPlan} currency and
+        integrity before emitting instructions.
+  \item \textbf{Scalar ops:} \texttt{Const} (\texttt{I8}--\texttt{I64},
+        \texttt{NullPtr}), \texttt{Copy}, \texttt{IntBin} (including floored
+        \texttt{SDivFloor}/\texttt{SRemFloor} and \texttt{UDiv}/\texttt{URem}
+        with trap guards), \texttt{IntBinOvf}, \texttt{IntBinSat},
+        \texttt{BitBin}, \texttt{BitNot}, integer/pointer \texttt{Cmp},
+        \texttt{Select}, and integer \texttt{Convert}.
+  \item \textbf{Peepholes \& terminators:} foldable \texttt{imm12} constants,
+        single-use \texttt{cmp; csel} and \texttt{cmp; b.cc} fusion, direct
+        \texttt{tst w, \#0xff} checks, parallel edge copies, dense/sparse
+        \texttt{Switch} dispatch, \texttt{Return}, \texttt{Trap}, and
+        \texttt{Unreachable}.
+\end{itemize}
 
 +++ faber
-# Frozen scalar integer code selector boundary (implemented in Wave 4b #2697).
+# Verified AArch64 scalar integer code selector (Wave 4b #2697).
 import from "./encode"
 import from "norma:isa/copies"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
 import from "norma:isa/validate"
+import from "norma:lir/types"
 
 @ public
 class IntSelectContext {
@@ -39,114 +50,2366 @@ class IntSelectContext {
     let signed source_revision
 }
 
+class SelectState {
+    mut signed seq = 0
+}
+
+fn next_seq(mut SelectState st) → signed {
+    let signed id ← st.seq
+    st.seq ← id + 1
+    return id
+}
+
+fn i64_min_val() → signed {
+    return -9223372036854775807 - 1
+}
+
+fn os_label_name(encode.TargetOs os) → string {
+    return when encode.is_darwin_os(os) then "darwin" else "linux"
+}
+
+fn is_scalar_int_or_ptr(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I8 then return true
+        case ir.ScalarTy.I16 then return true
+        case ir.ScalarTy.I32 then return true
+        case ir.ScalarTy.I64 then return true
+        case ir.ScalarTy.Ptr then return true
+        default then return false
+    }
+}
+
+fn is_pure_scalar_int(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I8 then return true
+        case ir.ScalarTy.I16 then return true
+        case ir.ScalarTy.I32 then return true
+        case ir.ScalarTy.I64 then return true
+        default then return false
+    }
+}
+
+fn is_narrow_int(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I8 then return true
+        case ir.ScalarTy.I16 then return true
+        default then return false
+    }
+}
+
+fn is_wide_scalar_int(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I32 then return true
+        case ir.ScalarTy.I64 then return true
+        default then return false
+    }
+}
+
+fn sf_for_ty(ir.ScalarTy ty) → signed ⇥ string {
+    match ty {
+        case ir.ScalarTy.I8 then return 0
+        case ir.ScalarTy.I16 then return 0
+        case ir.ScalarTy.I32 then return 0
+        case ir.ScalarTy.I64 then return 1
+        case ir.ScalarTy.Ptr then return 1
+        default then throw "aarch64: unsupported scalar integer type `§`"(ir.scalar_ty_name(ty))
+    }
+}
+
+fn spill_byte_offset(signed slot_index) → signed ⇥ string {
+    if slot_index ≺ 0 then throw "aarch64: negative spill slot index §"(slot_index)
+
+    return slot_index * 8
+}
+
+fn block_label(signed block_id) → string {
+    return "L_bb_§"(block_id)
+}
+
+fn func_val_types(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> types_by_val ← empty
+
+    for from f.params let p {
+        types_by_val[p.val] ← p.ty
+    }
+
+    for from f.blocks let blk {
+        for from blk.params let bp {
+            types_by_val[bp.val] ← bp.ty
+        }
+
+        for from blk.insts let inst {
+            for from ir.inst_results(inst) let vb {
+                types_by_val[vb.val] ← vb.ty
+            }
+        }
+    }
+
+    return types_by_val
+}
+
+fn lookup_val_ty(map<signed, ir.ScalarTy> types_by_val, signed val) → ir.ScalarTy ⇥ string {
+    let ir.ScalarTy ∪ none found ← types_by_val.get(val)
+
+    if found ⊨ none then throw "aarch64: missing scalar type for SSA value v§"(val)
+
+    return found
+}
+
+fn lookup_assignment(IntSelectContext ctx, signed val) → reg_plan.RegAssignment ⇥ string {
+    let reg_plan.RegAssignment ∪ none found ← reg_plan.assignment_for_val(ctx.verified_reg_plan.plan, val)
+
+    if found ⊨ none then throw "aarch64: missing register assignment for SSA value v§"(val)
+
+    return found
+}
+
+fn loc_for_val(IntSelectContext ctx, signed val) → copies.Location ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let reg then return copies.Location { kind ← copies.LocationKind.Register, index ← reg.id, ty ← asg.ty }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? then return copies.Location { kind ← copies.LocationKind.StackSlot, index ← slot_index, ty ← asg.ty }
+    }
+}
+
+fn load_val(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed dst_reg) → void ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ dst_reg {
+                buf.mov_x64(dst_reg, reg.id)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let signed off ← spill_byte_offset(slot_index)
+            buf.load_frame_u64(dst_reg, off)
+        }
+    }
+}
+
+fn val_in_reg(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed scratch_reg) → signed ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let signed off ← spill_byte_offset(slot_index)
+            buf.load_frame_u64(scratch_reg, off)
+            return scratch_reg
+        }
+    }
+}
+
+fn dest_reg_or(IntSelectContext ctx, signed val, signed scratch_reg) → signed ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return scratch_reg
+    }
+}
+
+fn store_val(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed src_reg) → void ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ src_reg {
+                buf.mov_x64(reg.id, src_reg)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let signed off ← spill_byte_offset(slot_index)
+            buf.store_frame_u64(src_reg, off)
+        }
+    }
+}
+
+fn store_if_spilled(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed reg) → void ⇥ string {
+    let reg_plan.RegAssignment asg ← lookup_assignment(ctx, val)
+
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let ? {}
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let signed off ← spill_byte_offset(slot_index)
+            buf.store_frame_u64(reg, off)
+        }
+    }
+}
+
+fn mask_narrow(mut encode.CodeBuf buf, ir.ScalarTy ty, signed reg) → void {
+    match ty {
+        case ir.ScalarTy.I8 then buf.uxtb(reg, reg)
+        case ir.ScalarTy.I16 then buf.uxth(reg, reg)
+        default {}
+    }
+}
+
+fn zero_ext_to_64(mut encode.CodeBuf buf, ir.ScalarTy ty, signed reg) → void {
+    match ty {
+        case ir.ScalarTy.I8 then buf.uxtb(reg, reg)
+        case ir.ScalarTy.I16 then buf.uxth(reg, reg)
+        case ir.ScalarTy.I32 then buf.mov_w32(reg, reg)
+        default {}
+    }
+}
+
+fn sign_ext_to_64(mut encode.CodeBuf buf, ir.ScalarTy ty, signed reg) → void {
+    match ty {
+        case ir.ScalarTy.I8 then buf.sxtb(reg, reg)
+        case ir.ScalarTy.I16 then buf.sxth(reg, reg)
+        case ir.ScalarTy.I32 then buf.sxtw(reg, reg)
+        default {}
+    }
+}
+
+fn trap_brk_code(types.TrapKind kind) → signed {
+    switch kind {
+        case types.TrapKind.DivisionByZero then return 1
+        case types.TrapKind.StoreOverflow then return 2
+        case types.TrapKind.ConversionFailed then return 3
+        case types.TrapKind.IndexOutOfBounds then return 4
+        case types.TrapKind.UnhandledError then return 5
+        default then return 1
+    }
+}
+
+fn emit_trap_brk(mut encode.CodeBuf buf, types.TrapKind kind, signed code) → void {
+    let signed imm ← when code ≻ 0 then code ∧ 0xffff else trap_brk_code(kind)
+    buf.brk(imm)
+}
+
+fn arm_cmp_is_signed(ir.CmpOp op) → bool {
+    switch op {
+        case ir.CmpOp.SLt then return true
+        case ir.CmpOp.SLe then return true
+        case ir.CmpOp.SGt then return true
+        case ir.CmpOp.SGe then return true
+        default then return false
+    }
+}
+
+fn arm_cmp_cond(ir.CmpOp op) → signed ⇥ string {
+    switch op {
+        case ir.CmpOp.Eq then return encode.COND_EQ
+        case ir.CmpOp.Ne then return encode.COND_NE
+        case ir.CmpOp.SLt then return encode.COND_LT
+        case ir.CmpOp.SLe then return encode.COND_LE
+        case ir.CmpOp.SGt then return encode.COND_GT
+        case ir.CmpOp.SGe then return encode.COND_GE
+        case ir.CmpOp.ULt then return encode.COND_CC
+        case ir.CmpOp.ULe then return encode.COND_LS
+        case ir.CmpOp.UGt then return encode.COND_HI
+        case ir.CmpOp.UGe then return encode.COND_CS
+        default then throw "aarch64: unsupported floating comparison in integer selector"
+    }
+}
+
+fn check_profile_supported(profile.TargetProfile prof) → void ⇥ string {
+    let list<profile.ProfileError> prof_errs ← profile.validate_profile(prof)
+
+    if ¬ prof_errs.is_empty() then throw "aarch64: invalid target profile `§`: §"(prof.id, profile.format_profile_error(prof_errs[0]))
+
+    if prof.arch ≢ profile.Arch.AArch64 or ¬ profile.is_register(prof) {
+        throw "aarch64: target profile `§` is not an AArch64 register profile"(prof.id)
+    }
+
+    if prof.abi ≢ profile.Abi.DarwinAapcs64 and prof.abi ≢ profile.Abi.LinuxAapcs64 {
+        throw "aarch64: unsupported ABI in profile `§`"(prof.id)
+    }
+}
+
+fn check_proofs_current(IntSelectContext ctx) → void ⇥ string {
+    let ir.Func f ← ctx.verified_func.func
+
+    if ctx.source_revision ≢ f.revision then throw "aarch64: stale source revision § for function `§` (expected §)"(ctx.source_revision, f.name, f.revision)
+
+    if ¬ validate.is_func_proof_current(ctx.verified_func, f) then throw "aarch64: stale VerifiedFunc proof for function `§`"(f.name)
+
+    let list<validate.VerifyError> val_errs ← validate.verify_func(f)
+
+    if ¬ val_errs.is_empty() then throw "aarch64: invalid IR in function `§`: §"(f.name, validate.format_error(val_errs[0]))
+
+    if ¬ legalize.is_legalized_current(ctx.legalized, ctx.target_profile, f) then throw "aarch64: stale LegalizedFunc for function `§`"(f.name)
+
+    let list<legalize.LegalizeError> leg_errs ← legalize.check_encoding_ready(ctx.legalized)
+
+    if ¬ leg_errs.is_empty() then throw "aarch64: function `§` is not encoding-ready: §"(f.name, legalize.format_legalize_error(leg_errs[0]))
+
+    if ¬ reg_validate.is_verified_reg_plan_current(ctx.verified_reg_plan, f, ctx.target_profile, ctx.profile_revision) then throw "aarch64: stale VerifiedRegPlan for function `§`"(f.name)
+
+    let list<reg_validate.RegVerifyError> reg_errs ← reg_validate.verify_reg_plan(ctx.verified_reg_plan.plan, f, ctx.target_profile, ctx.profile_revision)
+
+    if ¬ reg_errs.is_empty() then throw "aarch64: invalid register plan for function `§`: §"(f.name, reg_validate.format_error(reg_errs[0]))
+}
+
+fn check_const_supported(ir.ScalarConst c) → void ⇥ string {
+    match c {
+        case ir.ScalarConst.I8 let ? {}
+        case ir.ScalarConst.I16 let ? {}
+        case ir.ScalarConst.I32 let ? {}
+        case ir.ScalarConst.I64 let ? {}
+        case ir.ScalarConst.NullPtr {}
+        default then throw "aarch64: unsupported constant in scalar integer selector"
+    }
+}
+
+fn check_convert_supported(ir.ConvertOp op, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    match op {
+        case ir.ConvertOp.SExt {
+            if ¬ is_pure_scalar_int(src_ty) or ¬ is_pure_scalar_int(dst_ty) {
+                throw "aarch64: SExt requires scalar integer operands"
+            }
+        }
+        case ir.ConvertOp.ZExt {
+            if ¬ is_pure_scalar_int(src_ty) or ¬ is_pure_scalar_int(dst_ty) {
+                throw "aarch64: ZExt requires scalar integer operands"
+            }
+        }
+        case ir.ConvertOp.Trunc {
+            if ¬ is_pure_scalar_int(src_ty) or ¬ is_pure_scalar_int(dst_ty) {
+                throw "aarch64: Trunc requires scalar integer operands"
+            }
+        }
+        case ir.ConvertOp.Bitcast {
+            if ¬ is_scalar_int_or_ptr(src_ty) or ¬ is_scalar_int_or_ptr(dst_ty) {
+                throw "aarch64: Bitcast in integer selector requires integer or pointer operands"
+            }
+        }
+        default then throw "aarch64: unsupported ConvertOp in scalar integer selector"
+    }
+}
+
+fn check_pure_int_val(signed val, string op_name, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    let ir.ScalarTy ty ← lookup_val_ty(types_by_val, val)
+
+    if ¬ is_pure_scalar_int(ty) then throw "aarch64: unsupported § type `§`"(op_name, ir.scalar_ty_name(ty))
+}
+
+fn check_cmp_select_supported(ir.Inst inst, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.Cmp let op, lhs, ? {
+            if ir.cmp_is_float(op) then throw "aarch64: floating comparison not allowed in integer selector"
+
+            let ir.ScalarTy ty ← lookup_val_ty(types_by_val, lhs)
+
+            if ¬ is_scalar_int_or_ptr(ty) then throw "aarch64: unsupported Cmp operand type `§`"(ir.scalar_ty_name(ty))
+        }
+        case ir.ScalarOp.Select let cond, then_val, ? {
+            let ir.ScalarTy cty ← lookup_val_ty(types_by_val, cond)
+            let ir.ScalarTy tty ← lookup_val_ty(types_by_val, then_val)
+
+            if ¬ is_pure_scalar_int(cty) or ¬ is_scalar_int_or_ptr(tty) {
+                throw "aarch64: unsupported Select operand types"
+            }
+        }
+        default {}
+    }
+}
+
+fn check_inst_supported(ir.Inst inst, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    for from ir.inst_results(inst) let vb {
+        if ¬ is_scalar_int_or_ptr(vb.ty) then throw "aarch64: unsupported result type `§` on inst#§"(ir.scalar_ty_name(vb.ty), inst.id)
+    }
+
+    match inst.op {
+        case ir.ScalarOp.Const let c then check_const_supported(c)
+        case ir.ScalarOp.Copy let src {
+            let ir.ScalarTy src_ty ← lookup_val_ty(types_by_val, src)
+
+            if ¬ is_scalar_int_or_ptr(src_ty) then throw "aarch64: unsupported Copy source type `§`"(ir.scalar_ty_name(src_ty))
+        }
+        case ir.ScalarOp.IntBin let ?, lhs, ? then check_pure_int_val(lhs, "IntBin", types_by_val)
+        case ir.ScalarOp.IntBinOvf let ?, lhs, ? then check_pure_int_val(lhs, "IntBinOvf", types_by_val)
+        case ir.ScalarOp.IntBinSat let ?, lhs, ? then check_pure_int_val(lhs, "IntBinSat", types_by_val)
+        case ir.ScalarOp.BitBin let ?, lhs, ? then check_pure_int_val(lhs, "BitBin", types_by_val)
+        case ir.ScalarOp.BitNot let val then check_pure_int_val(val, "BitNot", types_by_val)
+        case ir.ScalarOp.Cmp let ?, ?, ? then check_cmp_select_supported(inst, types_by_val)
+        case ir.ScalarOp.Select let ?, ?, ? then check_cmp_select_supported(inst, types_by_val)
+        case ir.ScalarOp.Convert let op, src, dst_ty {
+            let ir.ScalarTy src_ty ← lookup_val_ty(types_by_val, src)
+            check_convert_supported(op, src_ty, dst_ty)
+        }
+        default then throw "aarch64: unsupported instruction#§ in scalar integer selector"(inst.id)
+    }
+}
+
+fn check_single_edge_plan(IntSelectContext ctx, ir.Func f, ir.Edge edge) → void ⇥ string {
+    if edge.args.is_empty() then return
+
+    let ir.Block ∪ none target_blk ← ir.find_block(f, edge.target)
+
+    if target_blk ⊨ none then throw "aarch64: edge#§ references missing block bb§"(edge.id, edge.target)
+
+    let copies.EdgeCopyPlan ∪ none found ← ctx.edge_copy_plans.find(fn (copies.EdgeCopyPlan p) capture ∴ p.edge_id ≡ edge.id)
+
+    if found ⊨ none then throw "aarch64: missing EdgeCopyPlan for edge#§ -> bb§"(edge.id, edge.target)
+
+    mut list<copies.ParallelCopy> transfers ← empty
+
+    for range 0 ‥ edge.args.length() let idx {
+        let copies.Location src_loc ← loc_for_val(ctx, edge.args[idx])
+        let copies.Location dst_loc ← loc_for_val(ctx, target_blk.params[idx].val)
+        transfers.append(copies.ParallelCopy { src ← src_loc, dst ← dst_loc, origin ← target_blk.params[idx].origin })
+    }
+
+    let list<copies.CopyError> errs ← copies.verify_edge_copy_plan(found, edge.id, edge.target, transfers, ctx.target_profile)
+
+    if ¬ errs.is_empty() then throw "aarch64: invalid EdgeCopyPlan for edge#§: §"(edge.id, copies.format_copy_error(errs[0]))
+
+    for from found.steps let step {
+        if step.src.kind ≡ copies.LocationKind.WasmLocal or step.dst.kind ≡ copies.LocationKind.WasmLocal {
+            throw "aarch64: WasmLocal copy step is invalid on AArch64 edge#§"(edge.id)
+        }
+    }
+}
+
+fn check_block_supported(IntSelectContext ctx, ir.Func f, ir.Block blk, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    for from blk.params let bp {
+        if ¬ is_scalar_int_or_ptr(bp.ty) then throw "aarch64: unsupported block param type `§` in bb§"(ir.scalar_ty_name(bp.ty), blk.id)
+
+        let reg_plan.RegAssignment ? ← lookup_assignment(ctx, bp.val)
+    }
+
+    for from blk.insts let inst {
+        check_inst_supported(inst, types_by_val)
+
+        for from ir.inst_results(inst) let vb {
+            let reg_plan.RegAssignment ? ← lookup_assignment(ctx, vb.val)
+        }
+    }
+
+    for from ir.term_edges(blk.term) let edge {
+        check_single_edge_plan(ctx, f, edge)
+    }
+}
+
+fn check_func_supported(IntSelectContext ctx) → void ⇥ string {
+    let ir.Func f ← ctx.legalized.func
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(f)
+
+    if f.rets.length() ≻ 2 then throw "aarch64: function `§` has § return values (max 2)"(f.name, f.rets.length())
+
+    for from f.params let p {
+        if ¬ is_scalar_int_or_ptr(p.ty) then throw "aarch64: unsupported parameter type `§` in `§`"(ir.scalar_ty_name(p.ty), f.name)
+
+        let reg_plan.RegAssignment ? ← lookup_assignment(ctx, p.val)
+    }
+
+    for from f.rets let rty {
+        if ¬ is_scalar_int_or_ptr(rty) then throw "aarch64: unsupported return type `§` in `§`"(ir.scalar_ty_name(rty), f.name)
+    }
+
+    for from f.blocks let blk {
+        check_block_supported(ctx, f, blk, types_by_val)
+    }
+}
+
 @ public
 fn verify_int_select_ready(IntSelectContext ctx) → void ⇥ string {
-    throw "aarch64 [not-yet]: scalar integer selector verification for `§` is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id)
+    check_profile_supported(ctx.target_profile)
+    check_proofs_current(ctx)
+    check_func_supported(ctx)
+}
+
+fn try_const_imm12(ir.ScalarConst c) → encode.Imm12 ∪ none {
+    match c {
+        case ir.ScalarConst.I32 let value then return encode.try_encode_imm12(value)
+        case ir.ScalarConst.I64 let value then return encode.try_encode_imm12(value)
+        default then return null
+    }
+}
+
+fn bump_use(mut map<signed, signed> counts, signed val) → void {
+    let signed ∪ none cur ← counts.get(val)
+    counts[val] ← when cur ⊭ none then cur + 1 else 1
+}
+
+fn count_val_uses(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> uses ← empty
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            for from ir.inst_used_vals(inst) let v {
+                bump_use(mut uses, v)
+            }
+        }
+
+        for from ir.term_used_vals(blk.term) let v {
+            bump_use(mut uses, v)
+        }
+    }
+
+    return uses
+}
+
+fn record_foldable_slot(signed val, bool allow_neg, map<signed, encode.Imm12> cand, mut map<signed, signed> foldable_uses) → void {
+    let encode.Imm12 ∪ none imm ← cand.get(val)
+
+    if imm ⊨ none then return
+
+    if imm.neg and ¬ allow_neg {
+        return
+    }
+
+    bump_use(mut foldable_uses, val)
+}
+
+fn record_int_bin_foldable(ir.IntBinOp op, signed lhs, signed rhs, map<signed, encode.Imm12> cand, map<signed, ir.ScalarTy> types_by_val, mut map<signed, signed> foldable_uses) → void {
+    if lhs ≡ rhs or op ∉ [ir.IntBinOp.Add, ir.IntBinOp.Sub] {
+        return
+    }
+
+    let ir.ScalarTy ∪ none ty ← types_by_val.get(lhs)
+
+    if ty ⊨ none or ¬ is_wide_scalar_int(ty) {
+        return
+    }
+
+    record_foldable_slot(rhs, true, cand, mut foldable_uses)
+
+    if op ≡ ir.IntBinOp.Add and cand.get(rhs) ⊨ none {
+        record_foldable_slot(lhs, true, cand, mut foldable_uses)
+    }
+}
+
+fn record_ovf_foldable(ir.IntOvfOp op, signed lhs, signed rhs, map<signed, encode.Imm12> cand, map<signed, ir.ScalarTy> types_by_val, mut map<signed, signed> foldable_uses) → void {
+    if lhs ≡ rhs or op ∉ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf, ir.IntOvfOp.SSubOvf, ir.IntOvfOp.USubOvf] {
+        return
+    }
+
+    let ir.ScalarTy ∪ none ty ← types_by_val.get(lhs)
+
+    if ty ⊨ none or ¬ is_wide_scalar_int(ty) {
+        return
+    }
+
+    record_foldable_slot(rhs, false, cand, mut foldable_uses)
+
+    if op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf] and cand.get(rhs) ⊨ none {
+        record_foldable_slot(lhs, false, cand, mut foldable_uses)
+    }
+}
+
+fn record_cmp_foldable(ir.CmpOp op, signed lhs, signed rhs, map<signed, encode.Imm12> cand, map<signed, ir.ScalarTy> types_by_val, mut map<signed, signed> foldable_uses) → void {
+    if lhs ≡ rhs or ir.cmp_is_float(op) {
+        return
+    }
+
+    let ir.ScalarTy ∪ none ty ← types_by_val.get(lhs)
+
+    if ty ⊭ none and (is_wide_scalar_int(ty) or ty ≡ ir.ScalarTy.Ptr) {
+        record_foldable_slot(rhs, false, cand, mut foldable_uses)
+    }
+}
+
+fn record_inst_foldable_uses(ir.Inst inst, map<signed, encode.Imm12> cand, map<signed, ir.ScalarTy> types_by_val, mut map<signed, signed> foldable_uses) → void {
+    match inst.op {
+        case ir.ScalarOp.IntBin let op, lhs, rhs then record_int_bin_foldable(op, lhs, rhs, cand, types_by_val, mut foldable_uses)
+        case ir.ScalarOp.IntBinOvf let op, lhs, rhs then record_ovf_foldable(op, lhs, rhs, cand, types_by_val, mut foldable_uses)
+        case ir.ScalarOp.Cmp let op, lhs, rhs then record_cmp_foldable(op, lhs, rhs, cand, types_by_val, mut foldable_uses)
+        default {}
+    }
+}
+
+fn collect_imm12_cands(ir.Func f) → map<signed, encode.Imm12> {
+    mut map<signed, encode.Imm12> cand ← empty
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Const let c {
+                    let encode.Imm12 ∪ none imm ← try_const_imm12(c)
+
+                    if imm ⊭ none {
+                        cand[inst.result] ← imm
+                    }
+                }
+                default {}
+            }
+        }
+    }
+
+    return cand
+}
+
+fn collect_foldable_uses(ir.Func f, map<signed, encode.Imm12> cand, map<signed, ir.ScalarTy> types_by_val) → map<signed, signed> {
+    mut map<signed, signed> foldable_uses ← empty
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            record_inst_foldable_uses(inst, cand, types_by_val, mut foldable_uses)
+        }
+    }
+
+    return foldable_uses
+}
+
+fn compute_foldable_imm_consts(ir.Func f, bool enable_peephole, map<signed, signed> use_counts, map<signed, ir.ScalarTy> types_by_val) → map<signed, encode.Imm12> {
+    mut map<signed, encode.Imm12> out ← empty
+
+    if ¬ enable_peephole then return out
+
+    let map<signed, encode.Imm12> cand ← collect_imm12_cands(f)
+
+    if cand.is_empty() then return out
+
+    let map<signed, signed> foldable_uses ← collect_foldable_uses(f, cand, types_by_val)
+
+    for from cand.keys() let val {
+        let encode.Imm12 imm ← cand[val]
+        let signed ∪ none total ← use_counts.get(val)
+        let signed ∪ none folded ← foldable_uses.get(val)
+
+        if total ⊭ none and total ≻ 0 and folded ⊭ none and total ≡ folded {
+            out[val] ← imm
+        }
+    }
+
+    return out
+}
+
+fn can_fuse_cmp_branch(ir.Block blk, signed cmp_idx, map<signed, signed> use_counts, map<signed, ir.ScalarTy> types_by_val) → bool {
+    if cmp_idx ≺ 0 or cmp_idx ≢ blk.insts.length() - 1 {
+        return false
+    }
+
+    let ir.Inst cmp_inst ← blk.insts[cmp_idx]
+
+    match cmp_inst.op {
+        case ir.ScalarOp.Cmp let op, lhs, ? {
+            if ir.cmp_is_float(op) then return false
+
+            let ir.ScalarTy ∪ none ty ← types_by_val.get(lhs)
+
+            if ty ⊨ none or ¬ is_scalar_int_or_ptr(ty) {
+                return false
+            }
+
+            let signed ∪ none uses ← use_counts.get(cmp_inst.result)
+
+            if uses ⊨ none or uses ≢ 1 {
+                return false
+            }
+
+            match blk.term {
+                case ir.Term.Branch let cond, then_edge, else_edge then return cond ≡ cmp_inst.result and then_edge.args.is_empty() and else_edge.args.is_empty()
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn can_fuse_cmp_select(ir.Block blk, signed cmp_idx, map<signed, signed> use_counts, map<signed, ir.ScalarTy> types_by_val) → bool {
+    if cmp_idx ≺ 0 or cmp_idx + 1 ≽ blk.insts.length() {
+        return false
+    }
+
+    let ir.Inst cmp_inst ← blk.insts[cmp_idx]
+    let ir.Inst sel_inst ← blk.insts[cmp_idx + 1]
+
+    match cmp_inst.op {
+        case ir.ScalarOp.Cmp let op, lhs, ? {
+            if ir.cmp_is_float(op) then return false
+
+            let ir.ScalarTy ∪ none ty ← types_by_val.get(lhs)
+
+            if ty ⊨ none or ¬ is_scalar_int_or_ptr(ty) {
+                return false
+            }
+
+            let signed ∪ none uses ← use_counts.get(cmp_inst.result)
+
+            if uses ⊨ none or uses ≢ 1 {
+                return false
+            }
+
+            match sel_inst.op {
+                case ir.ScalarOp.Select let cond, ?, ? then return cond ≡ cmp_inst.result
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn emit_int_cmp(mut encode.CodeBuf buf, IntSelectContext ctx, map<signed, encode.Imm12> imm_consts, map<signed, ir.ScalarTy> types_by_val, ir.CmpOp op, signed lhs, signed rhs) → signed ⇥ string {
+    let ir.ScalarTy ty ← lookup_val_ty(types_by_val, lhs)
+    let signed sf ← sf_for_ty(ty)
+    let signed cond ← arm_cmp_cond(op)
+
+    if is_narrow_int(ty) {
+        load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+        load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+
+        if arm_cmp_is_signed(op) {
+            sign_ext_to_64(mut buf, ty, encode.SCRATCH0)
+            sign_ext_to_64(mut buf, ty, encode.SCRATCH1)
+        }
+        else {
+            zero_ext_to_64(mut buf, ty, encode.SCRATCH0)
+            zero_ext_to_64(mut buf, ty, encode.SCRATCH1)
+        }
+
+        buf.cmp_reg(0, encode.SCRATCH0, encode.SCRATCH1)
+        return cond
+    }
+
+    let signed r_lhs ← val_in_reg(mut buf, ctx, lhs, encode.IP0)
+    let encode.Imm12 ∪ none imm ← imm_consts.get(rhs)
+
+    if imm ⊭ none and ¬ imm.neg and lhs ≢ rhs {
+        buf.cmp_imm(sf, r_lhs, imm.imm, imm.shift12)
+        return cond
+    }
+
+    let signed r_rhs ← val_in_reg(mut buf, ctx, rhs, encode.IP1)
+    buf.cmp_reg(sf, r_lhs, r_rhs)
+    return cond
+}
+
+fn emit_add_sub_imm(mut encode.CodeBuf buf, signed sf, signed dst, signed rn, encode.Imm12 imm, bool is_sub) → void {
+    let bool emit_sub ← when is_sub then ¬ imm.neg else imm.neg
+
+    if emit_sub {
+        buf.sub_imm_w(sf, dst, rn, imm.imm, imm.shift12)
+    }
+    else {
+        buf.add_imm_w(sf, dst, rn, imm.imm, imm.shift12)
+    }
+}
+
+fn try_select_int_bin_imm(mut encode.CodeBuf buf, IntSelectContext ctx, map<signed, encode.Imm12> imm_consts, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → bool ⇥ string {
+    if ¬ is_wide_scalar_int(inst.ty) or lhs ≡ rhs or op ∉ [ir.IntBinOp.Add, ir.IntBinOp.Sub] {
+        return false
+    }
+
+    let signed sf ← sf_for_ty(inst.ty)
+    let encode.Imm12 ∪ none rhs_imm ← imm_consts.get(rhs)
+
+    if rhs_imm ⊭ none {
+        let signed r_lhs ← val_in_reg(mut buf, ctx, lhs, encode.IP0)
+        let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+        emit_add_sub_imm(mut buf, sf, dst, r_lhs, rhs_imm, op ≡ ir.IntBinOp.Sub)
+        store_if_spilled(mut buf, ctx, inst.result, dst)
+        return true
+    }
+
+    if op ≡ ir.IntBinOp.Add {
+        let encode.Imm12 ∪ none lhs_imm ← imm_consts.get(lhs)
+
+        if lhs_imm ⊭ none {
+            let signed r_rhs ← val_in_reg(mut buf, ctx, rhs, encode.IP0)
+            let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+            emit_add_sub_imm(mut buf, sf, dst, r_rhs, lhs_imm, false)
+            store_if_spilled(mut buf, ctx, inst.result, dst)
+            return true
+        }
+    }
+
+    return false
+}
+
+fn ovf_cond_flag(ir.IntOvfOp op) → signed {
+    switch op {
+        case ir.IntOvfOp.SAddOvf then return encode.COND_VS
+        case ir.IntOvfOp.SSubOvf then return encode.COND_VS
+        case ir.IntOvfOp.UAddOvf then return encode.COND_CS
+        default then return encode.COND_CC
+    }
+}
+
+fn try_select_int_ovf_imm(mut encode.CodeBuf buf, IntSelectContext ctx, map<signed, encode.Imm12> imm_consts, ir.Inst inst, ir.IntOvfOp op, signed lhs, signed rhs) → bool ⇥ string {
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.length() ≢ 2 or ¬ is_wide_scalar_int(res[0].ty) or lhs ≡ rhs {
+        return false
+    }
+
+    let bool is_add ← op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf]
+    let bool is_sub ← op ∈ [ir.IntOvfOp.SSubOvf, ir.IntOvfOp.USubOvf]
+
+    if ¬ is_add and ¬ is_sub {
+        return false
+    }
+
+    let encode.Imm12 ∪ none rhs_imm ← imm_consts.get(rhs)
+    let encode.Imm12 ∪ none lhs_imm ← when is_add then imm_consts.get(lhs) else null
+    mut signed reg_op ← -1
+    mut encode.Imm12 ∪ none chosen ← null
+
+    if rhs_imm ⊭ none and ¬ rhs_imm.neg {
+        reg_op ← lhs
+        chosen ← rhs_imm
+    }
+    elif lhs_imm ⊭ none and ¬ lhs_imm.neg {
+        reg_op ← rhs
+        chosen ← lhs_imm
+    }
+
+    if chosen ⊨ none then return false
+
+    let signed sf ← sf_for_ty(res[0].ty)
+    let signed r_base ← val_in_reg(mut buf, ctx, reg_op, encode.IP0)
+    let signed dst0 ← dest_reg_or(ctx, res[0].val, encode.IP0)
+    let signed dst1 ← dest_reg_or(ctx, res[1].val, encode.IP1)
+
+    if is_add {
+        buf.adds_imm_w(sf, dst0, r_base, chosen.imm, chosen.shift12)
+    }
+    else {
+        buf.subs_imm_w(sf, dst0, r_base, chosen.imm, chosen.shift12)
+    }
+
+    buf.cset(dst1, ovf_cond_flag(op))
+    store_if_spilled(mut buf, ctx, res[0].val, dst0)
+    store_if_spilled(mut buf, ctx, res[1].val, dst1)
+    return true
+}
+
+fn try_select_peephole_cmp(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, ir.Inst inst, signed inst_idx, map<signed, encode.Imm12> imm_consts, map<signed, signed> use_counts, map<signed, ir.ScalarTy> types_by_val, ir.CmpOp op, signed lhs, signed rhs) → bool ⇥ string {
+    if can_fuse_cmp_select(blk, inst_idx, use_counts, types_by_val) or can_fuse_cmp_branch(blk, inst_idx, use_counts, types_by_val) {
+        return true
+    }
+
+    if ir.cmp_is_float(op) or rhs ≡ lhs {
+        return false
+    }
+
+    let encode.Imm12 ∪ none rhs_imm ← imm_consts.get(rhs)
+
+    if rhs_imm ⊨ none or rhs_imm.neg {
+        return false
+    }
+
+    let signed cond ← emit_int_cmp(mut buf, ctx, imm_consts, types_by_val, op, lhs, rhs)
+    let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+    buf.cset(dst, cond)
+    store_if_spilled(mut buf, ctx, inst.result, dst)
+    return true
+}
+
+fn try_select_peephole_select(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, ir.Inst inst, signed inst_idx, map<signed, encode.Imm12> imm_consts, map<signed, signed> use_counts, map<signed, ir.ScalarTy> types_by_val, signed then_val, signed else_val) → bool ⇥ string {
+    if inst_idx ≼ 0 or ¬ can_fuse_cmp_select(blk, inst_idx - 1, use_counts, types_by_val) {
+        return false
+    }
+
+    let ir.Inst prev ← blk.insts[inst_idx - 1]
+
+    match prev.op {
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let signed cmp_cond ← emit_int_cmp(mut buf, ctx, imm_consts, types_by_val, op, lhs, rhs)
+            let signed r_t ← val_in_reg(mut buf, ctx, then_val, encode.IP0)
+            let signed r_e ← val_in_reg(mut buf, ctx, else_val, encode.IP1)
+            let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+            let signed sf ← sf_for_ty(inst.ty)
+            buf.csel(sf, dst, r_t, r_e, cmp_cond)
+            store_if_spilled(mut buf, ctx, inst.result, dst)
+            return true
+        }
+        default then return false
+    }
 }
 
 @ public
 fn try_select_peephole(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, ir.Inst inst, signed inst_idx) → bool ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    if ¬ ctx.enable_peephole then return false
+
+    let ir.Func f ← ctx.legalized.func
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(f)
+    let map<signed, signed> use_counts ← count_val_uses(f)
+    let map<signed, encode.Imm12> imm_consts ← compute_foldable_imm_consts(f, true, use_counts, types_by_val)
+
+    match inst.op {
+        case ir.ScalarOp.Const let ? then return imm_consts.get(inst.result) ⊭ none
+        case ir.ScalarOp.IntBin let op, lhs, rhs then return try_select_int_bin_imm(mut buf, ctx, imm_consts, inst, op, lhs, rhs)
+        case ir.ScalarOp.IntBinOvf let op, lhs, rhs then return try_select_int_ovf_imm(mut buf, ctx, imm_consts, inst, op, lhs, rhs)
+        case ir.ScalarOp.Cmp let op, lhs, rhs then return try_select_peephole_cmp(mut buf, ctx, blk, inst, inst_idx, imm_consts, use_counts, types_by_val, op, lhs, rhs)
+        case ir.ScalarOp.Select let ?, then_val, else_val then return try_select_peephole_select(mut buf, ctx, blk, inst, inst_idx, imm_consts, use_counts, types_by_val, then_val, else_val)
+        default then return false
+    }
+}
+
+fn emit_cond_branch(mut encode.CodeBuf buf, signed cond, signed then_id, signed else_id, signed next_id) → void {
+    let string then_lbl ← block_label(then_id)
+    let string else_lbl ← block_label(else_id)
+
+    if then_id ≡ next_id {
+        buf.b_cond_label(encode.invert_cond(cond), else_lbl)
+        return
     }
 
-    throw "aarch64 [not-yet]: peephole selection for `§` bb§ inst#§ (id=§) is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, blk.id, inst_idx, inst.id)
+    buf.b_cond_label(cond, then_lbl)
+
+    if else_id ≢ next_id {
+        buf.b_label(else_lbl)
+    }
 }
 
 @ public
 fn try_select_fused_branch(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, signed cmp_idx) → bool ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    if ¬ ctx.enable_peephole then return false
+
+    let ir.Func f ← ctx.legalized.func
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(f)
+    let map<signed, signed> use_counts ← count_val_uses(f)
+
+    if ¬ can_fuse_cmp_branch(blk, cmp_idx, use_counts, types_by_val) then return false
+
+    let map<signed, encode.Imm12> imm_consts ← compute_foldable_imm_consts(f, true, use_counts, types_by_val)
+    let ir.Inst cmp_inst ← blk.insts[cmp_idx]
+
+    match cmp_inst.op {
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            match blk.term {
+                case ir.Term.Branch let ?, then_edge, else_edge {
+                    let signed cond ← emit_int_cmp(mut buf, ctx, imm_consts, types_by_val, op, lhs, rhs)
+                    emit_cond_branch(mut buf, cond, then_edge.target, else_edge.target, -1)
+                    return true
+                }
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn select_const_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, ir.ScalarConst c) → void ⇥ string {
+    let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+
+    match c {
+        case ir.ScalarConst.I8 let value then buf.mov_imm64(dst, value ∧ 0xff)
+        case ir.ScalarConst.I16 let value then buf.mov_imm64(dst, value ∧ 0xffff)
+        case ir.ScalarConst.I32 let value then buf.mov_imm64(dst, value ∧ 0xffffffff)
+        case ir.ScalarConst.I64 let value then buf.mov_imm64(dst, value)
+        case ir.ScalarConst.NullPtr then buf.movz(dst, 0, 0)
+        default then throw "aarch64: unsupported Const on inst#§"(inst.id)
     }
 
-    throw "aarch64 [not-yet]: fused branch selection for `§` bb§ cmp#§ is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, blk.id, cmp_idx)
+    store_if_spilled(mut buf, ctx, inst.result, dst)
+}
+
+fn select_copy_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, signed src) → void ⇥ string {
+    let reg_plan.RegAssignment dst_asg ← lookup_assignment(ctx, inst.result)
+
+    match dst_asg.location {
+        case reg_plan.ValueLocation.Reg let reg then load_val(mut buf, ctx, src, reg.id)
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed r_src ← val_in_reg(mut buf, ctx, src, encode.IP0)
+            store_val(mut buf, ctx, inst.result, r_src)
+        }
+    }
+}
+
+fn select_udiv_urem(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Inst inst, bool is_rem, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(inst.ty)
+    load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+    load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+    zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+    zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
+    let string l_ok ← "L_udiv_ok_§"(next_seq(mut st))
+    buf.cbnz(sf, encode.SCRATCH1, l_ok)
+    emit_trap_brk(mut buf, types.TrapKind.DivisionByZero, 0)
+    buf.bind(l_ok)
+
+    if is_rem {
+        buf.udiv(sf, encode.SCRATCH3, encode.SCRATCH0, encode.SCRATCH1)
+        buf.msub(sf, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH1, encode.SCRATCH0)
+    }
+    else {
+        buf.udiv(sf, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+    }
+
+    mask_narrow(mut buf, inst.ty, encode.SCRATCH2)
+    store_val(mut buf, ctx, inst.result, encode.SCRATCH2)
+}
+
+fn min_signed_for_ty(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return -128
+        case ir.ScalarTy.I16 then return -32768
+        case ir.ScalarTy.I32 then return -2147483648
+        default then return i64_min_val()
+    }
+}
+
+fn select_sdiv_srem_floor(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Inst inst, bool is_rem, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(inst.ty)
+    let signed seq ← next_seq(mut st)
+    load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+    load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+    sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+    sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
+    let string l_nz ← "L_sdiv_nz_§"(seq)
+    buf.cbnz(sf, encode.SCRATCH1, l_nz)
+    emit_trap_brk(mut buf, types.TrapKind.DivisionByZero, 0)
+    buf.bind(l_nz)
+
+    if ¬ is_rem {
+        let string l_norm ← "L_sdiv_norm_§"(seq)
+        buf.mov_imm64(encode.SCRATCH3, -1)
+        buf.cmp_reg(sf, encode.SCRATCH1, encode.SCRATCH3)
+        buf.b_cond_label(encode.COND_NE, l_norm)
+        buf.mov_imm64(encode.SCRATCH3, min_signed_for_ty(inst.ty))
+        buf.cmp_reg(sf, encode.SCRATCH0, encode.SCRATCH3)
+        buf.b_cond_label(encode.COND_NE, l_norm)
+        emit_trap_brk(mut buf, types.TrapKind.StoreOverflow, 0)
+        buf.bind(l_norm)
+    }
+
+    buf.sdiv(sf, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+    buf.msub(sf, encode.SCRATCH3, encode.SCRATCH2, encode.SCRATCH1, encode.SCRATCH0)
+    buf.eor_reg(sf, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH1)
+    buf.cmp_reg(sf, encode.SCRATCH4, encode.XZR)
+    buf.cset(encode.SCRATCH4, encode.COND_LT)
+    buf.cmp_reg(sf, encode.SCRATCH3, encode.XZR)
+    buf.cset(encode.IP0, encode.COND_NE)
+    buf.and_reg(0, encode.SCRATCH4, encode.SCRATCH4, encode.IP0)
+    buf.cmp_reg(0, encode.SCRATCH4, encode.XZR)
+
+    if ¬ is_rem {
+        buf.sub_imm_w(sf, encode.IP1, encode.SCRATCH2, 1, false)
+        buf.csel(sf, encode.SCRATCH2, encode.IP1, encode.SCRATCH2, encode.COND_NE)
+    }
+    else {
+        buf.add_reg(sf, encode.IP1, encode.SCRATCH3, encode.SCRATCH1)
+        buf.csel(sf, encode.SCRATCH2, encode.IP1, encode.SCRATCH3, encode.COND_NE)
+    }
+
+    mask_narrow(mut buf, inst.ty, encode.SCRATCH2)
+    store_val(mut buf, ctx, inst.result, encode.SCRATCH2)
+}
+
+fn select_int_bin_inst(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(inst.ty)
+
+    if op ∈ [ir.IntBinOp.Add, ir.IntBinOp.Sub, ir.IntBinOp.Mul] {
+        let signed r_lhs ← val_in_reg(mut buf, ctx, lhs, encode.IP0)
+        let signed r_rhs ← val_in_reg(mut buf, ctx, rhs, encode.IP1)
+        let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+
+        if op ≡ ir.IntBinOp.Add {
+            buf.add_reg(sf, dst, r_lhs, r_rhs)
+        }
+        elif op ≡ ir.IntBinOp.Sub {
+            buf.sub_reg(sf, dst, r_lhs, r_rhs)
+        }
+        else {
+            buf.mul_reg(sf, dst, r_lhs, r_rhs)
+        }
+
+        mask_narrow(mut buf, inst.ty, dst)
+        store_if_spilled(mut buf, ctx, inst.result, dst)
+        return
+    }
+
+    if op ≡ ir.IntBinOp.UDiv {
+        select_udiv_urem(mut buf, ctx, mut st, inst, false, lhs, rhs)
+        return
+    }
+
+    if op ≡ ir.IntBinOp.URem {
+        select_udiv_urem(mut buf, ctx, mut st, inst, true, lhs, rhs)
+        return
+    }
+
+    select_sdiv_srem_floor(mut buf, ctx, mut st, inst, op ≡ ir.IntBinOp.SRemFloor, lhs, rhs)
+}
+
+fn select_ovf_wide_add_sub(mut encode.CodeBuf buf, IntSelectContext ctx, ir.ValBinding r0, ir.ValBinding r1, ir.IntOvfOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(r0.ty)
+    let signed r_lhs ← val_in_reg(mut buf, ctx, lhs, encode.IP0)
+    let signed r_rhs ← val_in_reg(mut buf, ctx, rhs, encode.IP1)
+    let signed dst0 ← dest_reg_or(ctx, r0.val, encode.IP0)
+    let signed dst1 ← dest_reg_or(ctx, r1.val, encode.IP1)
+
+    if op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf] {
+        buf.adds_reg(sf, dst0, r_lhs, r_rhs)
+    }
+    else {
+        buf.subs_reg(sf, dst0, r_lhs, r_rhs)
+    }
+
+    buf.cset(dst1, ovf_cond_flag(op))
+    store_if_spilled(mut buf, ctx, r0.val, dst0)
+    store_if_spilled(mut buf, ctx, r1.val, dst1)
+}
+
+fn select_ovf_wide_mul(mut encode.CodeBuf buf, ir.ScalarTy ty, bool is_signed) → void {
+    if ty ≡ ir.ScalarTy.I32 {
+        if is_signed {
+            buf.sxtw(encode.SCRATCH0, encode.SCRATCH0)
+            buf.sxtw(encode.SCRATCH1, encode.SCRATCH1)
+            buf.mul_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.sxtw(encode.SCRATCH4, encode.SCRATCH2)
+        }
+        else {
+            buf.mov_w32(encode.SCRATCH0, encode.SCRATCH0)
+            buf.mov_w32(encode.SCRATCH1, encode.SCRATCH1)
+            buf.mul_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.mov_w32(encode.SCRATCH4, encode.SCRATCH2)
+        }
+
+        buf.cmp_reg(1, encode.SCRATCH2, encode.SCRATCH4)
+        buf.cset(encode.SCRATCH3, encode.COND_NE)
+        buf.mov_w32(encode.SCRATCH2, encode.SCRATCH2)
+        return
+    }
+
+    buf.mul_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+
+    if is_signed {
+        buf.smulh(encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH1)
+        buf.asr_imm64(encode.IP0, encode.SCRATCH2, 63)
+        buf.cmp_reg(1, encode.SCRATCH4, encode.IP0)
+    }
+    else {
+        buf.umulh(encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH1)
+        buf.cmp_reg(1, encode.SCRATCH4, encode.XZR)
+    }
+
+    buf.cset(encode.SCRATCH3, encode.COND_NE)
+}
+
+fn select_ovf_narrow(mut encode.CodeBuf buf, ir.ScalarTy ty, ir.IntOvfOp op) → void {
+    let bool is_signed ← op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.SSubOvf, ir.IntOvfOp.SMulOvf]
+
+    if is_signed {
+        sign_ext_to_64(mut buf, ty, encode.SCRATCH0)
+        sign_ext_to_64(mut buf, ty, encode.SCRATCH1)
+    }
+    else {
+        zero_ext_to_64(mut buf, ty, encode.SCRATCH0)
+        zero_ext_to_64(mut buf, ty, encode.SCRATCH1)
+    }
+
+    if op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf] {
+        buf.add_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+    }
+    elif op ∈ [ir.IntOvfOp.SSubOvf, ir.IntOvfOp.USubOvf] {
+        buf.sub_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+    }
+    else {
+        buf.mul_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+    }
+
+    buf.mov_x64(encode.SCRATCH4, encode.SCRATCH2)
+
+    if is_signed {
+        sign_ext_to_64(mut buf, ty, encode.SCRATCH4)
+    }
+    else {
+        mask_narrow(mut buf, ty, encode.SCRATCH4)
+    }
+
+    buf.cmp_reg(1, encode.SCRATCH2, encode.SCRATCH4)
+    buf.cset(encode.SCRATCH3, encode.COND_NE)
+    mask_narrow(mut buf, ty, encode.SCRATCH2)
+}
+
+fn select_int_ovf_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, ir.IntOvfOp op, signed lhs, signed rhs) → void ⇥ string {
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.length() ≢ 2 then throw "aarch64: IntBinOvf inst#§ requires 2 result bindings"(inst.id)
+
+    let ir.ValBinding r0 ← res[0]
+    let ir.ValBinding r1 ← res[1]
+
+    if is_wide_scalar_int(r0.ty) and op ∈ [ir.IntOvfOp.SAddOvf, ir.IntOvfOp.UAddOvf, ir.IntOvfOp.SSubOvf, ir.IntOvfOp.USubOvf] {
+        select_ovf_wide_add_sub(mut buf, ctx, r0, r1, op, lhs, rhs)
+        return
+    }
+
+    load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+    load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+
+    if is_wide_scalar_int(r0.ty) {
+        select_ovf_wide_mul(mut buf, r0.ty, op ≡ ir.IntOvfOp.SMulOvf)
+    }
+    else {
+        select_ovf_narrow(mut buf, r0.ty, op)
+    }
+
+    store_val(mut buf, ctx, r0.val, encode.SCRATCH2)
+    store_val(mut buf, ctx, r1.val, encode.SCRATCH3)
+}
+
+fn signed_sat_bounds(ir.ScalarTy ty) → list<signed> {
+    match ty {
+        case ir.ScalarTy.I8 then return [-128, 127]
+        case ir.ScalarTy.I16 then return [-32768, 32767]
+        default then return [-2147483648, 2147483647]
+    }
+}
+
+fn unsigned_sat_max(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return 0xff
+        case ir.ScalarTy.I16 then return 0xffff
+        default then return 0xffffffff
+    }
+}
+
+fn select_int_sat_i64(mut encode.CodeBuf buf, ir.IntSatOp op) → void {
+    switch op {
+        case ir.IntSatOp.SAddSat {
+            buf.mov_imm64(encode.SCRATCH3, 9223372036854775807)
+            buf.mov_imm64(encode.SCRATCH4, i64_min_val())
+            buf.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+            buf.csel(1, encode.SCRATCH3, encode.SCRATCH3, encode.SCRATCH4, encode.COND_GE)
+            buf.adds_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_VS)
+        }
+        case ir.IntSatOp.SSubSat {
+            buf.mov_imm64(encode.SCRATCH3, 9223372036854775807)
+            buf.mov_imm64(encode.SCRATCH4, i64_min_val())
+            buf.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+            buf.csel(1, encode.SCRATCH3, encode.SCRATCH3, encode.SCRATCH4, encode.COND_LT)
+            buf.subs_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_VS)
+        }
+        case ir.IntSatOp.UAddSat {
+            buf.mov_imm64(encode.SCRATCH3, -1)
+            buf.adds_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_CS)
+        }
+        case ir.IntSatOp.USubSat {
+            buf.subs_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH2, encode.XZR, encode.COND_CS)
+        }
+    }
+}
+
+fn select_int_sat_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, ir.IntSatOp op, signed lhs, signed rhs) → void ⇥ string {
+    load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+    load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+
+    if inst.ty ≡ ir.ScalarTy.I64 {
+        select_int_sat_i64(mut buf, op)
+        store_val(mut buf, ctx, inst.result, encode.SCRATCH2)
+        return
+    }
+
+    if op ∈ [ir.IntSatOp.SAddSat, ir.IntSatOp.SSubSat] {
+        let list<signed> bounds ← signed_sat_bounds(inst.ty)
+        sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+        sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
+
+        if op ≡ ir.IntSatOp.SAddSat {
+            buf.add_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+        }
+        else {
+            buf.sub_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+        }
+
+        buf.mov_imm64(encode.SCRATCH3, bounds[0])
+        buf.cmp_reg(1, encode.SCRATCH2, encode.SCRATCH3)
+        buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_LT)
+        buf.mov_imm64(encode.SCRATCH3, bounds[1])
+        buf.cmp_reg(1, encode.SCRATCH2, encode.SCRATCH3)
+        buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_GT)
+        mask_narrow(mut buf, inst.ty, encode.SCRATCH2)
+
+        if inst.ty ≡ ir.ScalarTy.I32 {
+            buf.mov_w32(encode.SCRATCH2, encode.SCRATCH2)
+        }
+    }
+    else {
+        zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+        zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
+
+        if op ≡ ir.IntSatOp.UAddSat {
+            buf.add_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.mov_imm64(encode.SCRATCH3, unsigned_sat_max(inst.ty))
+            buf.cmp_reg(1, encode.SCRATCH2, encode.SCRATCH3)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH3, encode.SCRATCH2, encode.COND_HI)
+        }
+        else {
+            buf.subs_reg(1, encode.SCRATCH2, encode.SCRATCH0, encode.SCRATCH1)
+            buf.csel(1, encode.SCRATCH2, encode.SCRATCH2, encode.XZR, encode.COND_CS)
+        }
+    }
+
+    store_val(mut buf, ctx, inst.result, encode.SCRATCH2)
+}
+
+fn select_bit_bin_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← sf_for_ty(inst.ty)
+    let bool is_shift ← op ∈ [ir.BitOp.Shl, ir.BitOp.LShr, ir.BitOp.AShr]
+
+    if is_narrow_int(inst.ty) and is_shift {
+        load_val(mut buf, ctx, lhs, encode.SCRATCH0)
+        load_val(mut buf, ctx, rhs, encode.SCRATCH1)
+
+        if op ≡ ir.BitOp.LShr {
+            zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+        }
+        elif op ≡ ir.BitOp.AShr {
+            sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH0)
+        }
+
+        let signed mask ← when inst.ty ≡ ir.ScalarTy.I8 then 7 else 15
+        buf.movz(encode.SCRATCH2, mask, 0)
+        buf.and_reg(0, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+        let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+
+        switch op {
+            case ir.BitOp.Shl then buf.lslv(0, dst, encode.SCRATCH0, encode.SCRATCH1)
+            case ir.BitOp.LShr then buf.lsrv(0, dst, encode.SCRATCH0, encode.SCRATCH1)
+            default then buf.asrv(0, dst, encode.SCRATCH0, encode.SCRATCH1)
+        }
+
+        mask_narrow(mut buf, inst.ty, dst)
+        store_if_spilled(mut buf, ctx, inst.result, dst)
+        return
+    }
+
+    let signed r_lhs ← val_in_reg(mut buf, ctx, lhs, encode.IP0)
+    let signed r_rhs ← val_in_reg(mut buf, ctx, rhs, encode.IP1)
+    let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+
+    switch op {
+        case ir.BitOp.And then buf.and_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Or then buf.orr_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Xor then buf.eor_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Shl then buf.lslv(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.LShr then buf.lsrv(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.AShr then buf.asrv(sf, dst, r_lhs, r_rhs)
+    }
+
+    mask_narrow(mut buf, inst.ty, dst)
+    store_if_spilled(mut buf, ctx, inst.result, dst)
+}
+
+fn select_convert_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    let ir.ScalarTy src_ty ← lookup_val_ty(types_by_val, src)
+    check_convert_supported(op, src_ty, dst_ty)
+    let signed r_src ← val_in_reg(mut buf, ctx, src, encode.IP0)
+    let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+
+    match op {
+        case ir.ConvertOp.SExt {
+            match src_ty {
+                case ir.ScalarTy.I8 then buf.sxtb(dst, r_src)
+                case ir.ScalarTy.I16 then buf.sxth(dst, r_src)
+                case ir.ScalarTy.I32 then buf.sxtw(dst, r_src)
+                default {}
+            }
+
+            mask_narrow(mut buf, dst_ty, dst)
+
+            if dst_ty ≡ ir.ScalarTy.I32 {
+                buf.mov_w32(dst, dst)
+            }
+        }
+        case ir.ConvertOp.ZExt {
+            match src_ty {
+                case ir.ScalarTy.I8 then buf.uxtb(dst, r_src)
+                case ir.ScalarTy.I16 then buf.uxth(dst, r_src)
+                case ir.ScalarTy.I32 then buf.mov_w32(dst, r_src)
+                default {}
+            }
+        }
+        case ir.ConvertOp.Trunc {
+            match dst_ty {
+                case ir.ScalarTy.I8 then buf.uxtb(dst, r_src)
+                case ir.ScalarTy.I16 then buf.uxth(dst, r_src)
+                case ir.ScalarTy.I32 then buf.mov_w32(dst, r_src)
+                default {}
+            }
+        }
+        case ir.ConvertOp.Bitcast {
+            if dst ≢ r_src {
+                buf.mov_x64(dst, r_src)
+            }
+        }
+        default then throw "aarch64: unsupported ConvertOp on inst#§"(inst.id)
+    }
+
+    store_if_spilled(mut buf, ctx, inst.result, dst)
+}
+
+fn select_inst_with_state(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Inst inst, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.Const let c then select_const_inst(mut buf, ctx, inst, c)
+        case ir.ScalarOp.Copy let src then select_copy_inst(mut buf, ctx, inst, src)
+        case ir.ScalarOp.IntBin let op, lhs, rhs then select_int_bin_inst(mut buf, ctx, mut st, inst, op, lhs, rhs)
+        case ir.ScalarOp.IntBinOvf let op, lhs, rhs then select_int_ovf_inst(mut buf, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.IntBinSat let op, lhs, rhs then select_int_sat_inst(mut buf, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.BitBin let op, lhs, rhs then select_bit_bin_inst(mut buf, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.BitNot let val {
+            let signed sf ← sf_for_ty(inst.ty)
+            let signed r_src ← val_in_reg(mut buf, ctx, val, encode.IP0)
+            let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+            buf.mvn_reg(sf, dst, r_src)
+            mask_narrow(mut buf, inst.ty, dst)
+            store_if_spilled(mut buf, ctx, inst.result, dst)
+        }
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let map<signed, encode.Imm12> no_imms ← empty
+            let signed cond ← emit_int_cmp(mut buf, ctx, no_imms, types_by_val, op, lhs, rhs)
+            let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+            buf.cset(dst, cond)
+            store_if_spilled(mut buf, ctx, inst.result, dst)
+        }
+        case ir.ScalarOp.Select let cond, then_val, else_val {
+            let signed r_c ← val_in_reg(mut buf, ctx, cond, encode.SCRATCH0)
+            let signed r_t ← val_in_reg(mut buf, ctx, then_val, encode.IP0)
+            let signed r_e ← val_in_reg(mut buf, ctx, else_val, encode.IP1)
+            let signed dst ← dest_reg_or(ctx, inst.result, encode.IP0)
+            let signed sf ← sf_for_ty(inst.ty)
+            buf.tst_imm_u8(r_c)
+            buf.csel(sf, dst, r_t, r_e, encode.COND_NE)
+            store_if_spilled(mut buf, ctx, inst.result, dst)
+        }
+        case ir.ScalarOp.Convert let op, src, dst_ty then select_convert_inst(mut buf, ctx, inst, op, src, dst_ty, types_by_val)
+        default then throw "aarch64: unsupported scalar integer instruction#§ for `§`"(inst.id, ctx.target_profile.id)
+    }
 }
 
 @ public
 fn select_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(ctx.legalized.func)
+    mut SelectState st ← SelectState { seq ← buf.words.length() }
+    select_inst_with_state(mut buf, ctx, mut st, inst, types_by_val)
+}
+
+fn emit_copy_step(mut encode.CodeBuf buf, copies.CopyStep step) → void ⇥ string {
+    if step.src.kind ≡ copies.LocationKind.Register and step.dst.kind ≡ copies.LocationKind.Register {
+        if step.src.index ≢ step.dst.index {
+            buf.mov_x64(step.dst.index, step.src.index)
+        }
+
+        return
     }
 
-    throw "aarch64 [not-yet]: scalar integer instruction#§ selection for `§` is not yet implemented (Wave 4b #2697)"(inst.id, ctx.target_profile.id)
+    if step.src.kind ≡ copies.LocationKind.StackSlot and step.dst.kind ≡ copies.LocationKind.Register {
+        buf.load_frame_u64(step.dst.index, spill_byte_offset(step.src.index))
+        return
+    }
+
+    if step.src.kind ≡ copies.LocationKind.Register and step.dst.kind ≡ copies.LocationKind.StackSlot {
+        buf.store_frame_u64(step.src.index, spill_byte_offset(step.dst.index))
+        return
+    }
+
+    if step.src.kind ≡ copies.LocationKind.StackSlot and step.dst.kind ≡ copies.LocationKind.StackSlot {
+        if step.src.index ≢ step.dst.index {
+            buf.load_frame_u64(encode.IP0, spill_byte_offset(step.src.index))
+            buf.store_frame_u64(encode.IP0, spill_byte_offset(step.dst.index))
+        }
+
+        return
+    }
+
+    throw "aarch64: unsupported copy location kind in EdgeCopyPlan"
+}
+
+fn emit_edge_copies(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Edge edge) → void ⇥ string {
+    if edge.args.is_empty() then return
+
+    let copies.EdgeCopyPlan ∪ none found ← ctx.edge_copy_plans.find(fn (copies.EdgeCopyPlan p) capture ∴ p.edge_id ≡ edge.id)
+
+    if found ⊨ none then throw "aarch64: missing EdgeCopyPlan for edge#§"(edge.id)
+
+    for from found.steps let step {
+        emit_copy_step(mut buf, step)
+    }
+}
+
+fn emit_jump_to_edge(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Edge edge, signed next_id) → void ⇥ string {
+    emit_edge_copies(mut buf, ctx, edge)
+
+    if edge.target ≢ next_id {
+        buf.b_label(block_label(edge.target))
+    }
+}
+
+fn emit_cmp_key(mut encode.CodeBuf buf, signed reg, signed key) → void {
+    let encode.Imm12 ∪ none enc ← encode.try_encode_imm12(key)
+
+    if enc ⊭ none and ¬ enc.neg {
+        buf.cmp_imm(1, reg, enc.imm, enc.shift12)
+        return
+    }
+
+    buf.mov_imm64(encode.SCRATCH1, key)
+    buf.cmp_reg(1, reg, encode.SCRATCH1)
+}
+
+fn sort_switch_cases(list<ir.SwitchCase> cases) → list<ir.SwitchCase> {
+    mut list<ir.SwitchCase> sorted ← copy cases
+
+    for range 1 ‥ sorted.length() let i {
+        let ir.SwitchCase key_item ← copy sorted[i]
+        mut signed j ← i - 1
+
+        for ∞ while j ≽ 0 and sorted[j].value ≻ key_item.value {
+            sorted[j + 1] ← copy sorted[j]
+            j ↓
+        }
+
+        sorted[j + 1] ← key_item
+    }
+
+    return sorted
+}
+
+fn emit_switch_linear(mut encode.CodeBuf buf, list<ir.SwitchCase> cases, signed lo, signed hi, signed key_bias, list<string> case_labels, string def_label, bool emit_def_branch) → void {
+    for range lo ‥ hi let idx {
+        emit_cmp_key(mut buf, encode.SCRATCH0, cases[idx].value - key_bias)
+        buf.b_cond_label(encode.COND_EQ, case_labels[idx])
+    }
+
+    if emit_def_branch {
+        buf.b_label(def_label)
+    }
+}
+
+fn emit_switch_tree(mut encode.CodeBuf buf, mut SelectState st, list<ir.SwitchCase> sorted, signed lo, signed hi, signed key_bias, bool unsigned_keys, list<string> case_labels, string def_label) → void {
+    if hi - lo ≼ 3 {
+        emit_switch_linear(mut buf, sorted, lo, hi, key_bias, case_labels, def_label, true)
+        return
+    }
+
+    let signed mid ← lo + (hi - lo) / 2
+    let signed pivot ← sorted[mid].value - key_bias
+    let string right_lbl ← "L_sw_r_§"(next_seq(mut st))
+    let signed lt_cond ← when unsigned_keys then encode.COND_CC else encode.COND_LT
+    emit_cmp_key(mut buf, encode.SCRATCH0, pivot)
+    buf.b_cond_label(encode.COND_EQ, case_labels[mid])
+    buf.b_cond_label(lt_cond, right_lbl)
+    emit_switch_tree(mut buf, mut st, sorted, mid + 1, hi, key_bias, unsigned_keys, case_labels, def_label)
+    buf.bind(right_lbl)
+    emit_switch_tree(mut buf, mut st, sorted, lo, mid, key_bias, unsigned_keys, case_labels, def_label)
+}
+
+fn is_dense_switch_range(list<ir.SwitchCase> sorted) → bool {
+    if sorted.length() ≺ 4 then return false
+
+    let signed min_v ← sorted[0].value
+    let signed max_v ← sorted[sorted.length() - 1].value
+
+    if min_v ≺ -1073741824 or max_v ≻ 1073741824 {
+        return false
+    }
+
+    let signed span ← max_v - min_v
+    return span ≽ 0 and span ≼ 1024 and span ≼ sorted.length() * 2
+}
+
+fn emit_switch_trampolines(mut encode.CodeBuf buf, IntSelectContext ctx, list<ir.SwitchCase> cases, list<string> tramp_labels, list<signed> tramp_idxs, ir.Edge def_edge, string def_lbl, bool need_def_tramp, signed next_id) → void ⇥ string {
+    if need_def_tramp {
+        buf.bind(def_lbl)
+        emit_jump_to_edge(mut buf, ctx, def_edge, next_id)
+    }
+
+    for range 0 ‥ tramp_idxs.length() let ti {
+        let ir.Edge ce ← cases[tramp_idxs[ti]].edge
+        buf.bind(tramp_labels[ti])
+        let signed tail_next ← when ti + 1 ≡ tramp_idxs.length() then next_id else -1
+        emit_jump_to_edge(mut buf, ctx, ce, tail_next)
+    }
+}
+
+fn emit_switch_dense_dispatch(mut encode.CodeBuf buf, mut SelectState st, list<ir.SwitchCase> ordered, list<string> case_labels, string def_lbl) → void {
+    let signed min_v ← ordered[0].value
+    let signed span ← ordered[ordered.length() - 1].value - min_v
+
+    if min_v ≢ 0 {
+        let encode.Imm12 ∪ none bias_imm ← encode.try_encode_imm12(min_v)
+
+        if bias_imm ⊭ none {
+            emit_add_sub_imm(mut buf, 1, encode.SCRATCH0, encode.SCRATCH0, bias_imm, true)
+        }
+        else {
+            buf.mov_imm64(encode.SCRATCH1, min_v)
+            buf.sub_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH1)
+        }
+    }
+
+    emit_cmp_key(mut buf, encode.SCRATCH0, span)
+    buf.b_cond_label(encode.COND_HI, def_lbl)
+    emit_switch_tree(mut buf, mut st, ordered, 0, ordered.length(), min_v, true, case_labels, def_lbl)
+}
+
+fn emit_switch_dispatch(mut encode.CodeBuf buf, mut SelectState st, list<ir.SwitchCase> ordered, bool use_tree, list<string> case_labels, string def_lbl, bool no_tramps, signed def_target, signed next_id) → void {
+    if use_tree and is_dense_switch_range(ordered) {
+        emit_switch_dense_dispatch(mut buf, mut st, ordered, case_labels, def_lbl)
+        return
+    }
+
+    if use_tree {
+        emit_switch_tree(mut buf, mut st, ordered, 0, ordered.length(), 0, false, case_labels, def_lbl)
+        return
+    }
+
+    let bool elide_def ← no_tramps and def_target ≡ next_id
+    emit_switch_linear(mut buf, ordered, 0, ordered.length(), 0, case_labels, def_lbl, ¬ elide_def)
+}
+
+fn select_switch_term(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, map<signed, ir.ScalarTy> types_by_val, signed next_id) → void ⇥ string {
+    let ir.ScalarTy sw_ty ← lookup_val_ty(types_by_val, val)
+    load_val(mut buf, ctx, val, encode.SCRATCH0)
+    sign_ext_to_64(mut buf, sw_ty, encode.SCRATCH0)
+    let bool use_tree ← ctx.enable_peephole and cases.length() ≽ 4
+    mut list<ir.SwitchCase> ordered ← copy cases
+
+    if use_tree {
+        ordered ← sort_switch_cases(cases)
+    }
+
+    mut list<string> case_labels ← empty
+    mut list<string> tramp_labels ← empty
+    mut list<signed> tramp_idxs ← empty
+
+    for range 0 ‥ ordered.length() let ci {
+        let ir.Edge ce ← ordered[ci].edge
+
+        if ce.args.is_empty() {
+            case_labels.append(block_label(ce.target))
+        }
+        else {
+            let string clbl ← "L_sw_case_§"(next_seq(mut st))
+            case_labels.append(clbl)
+            tramp_labels.append(clbl)
+            tramp_idxs.append(ci)
+        }
+    }
+
+    let bool need_def_tramp ← ¬ default_edge.args.is_empty()
+    let string def_lbl ← when need_def_tramp then "L_sw_def_§"(next_seq(mut st)) else block_label(default_edge.target)
+    let bool no_tramps ← tramp_idxs.is_empty() and ¬ need_def_tramp
+    emit_switch_dispatch(mut buf, mut st, ordered, use_tree, case_labels, def_lbl, no_tramps, default_edge.target, next_id)
+    emit_switch_trampolines(mut buf, ctx, ordered, tramp_labels, tramp_idxs, default_edge, def_lbl, need_def_tramp, next_id)
+}
+
+fn select_return_values(mut encode.CodeBuf buf, IntSelectContext ctx, list<signed> values) → void ⇥ string {
+    if values.length() ≻ 2 then throw "aarch64: Return has § values (max 2)"(values.length())
+
+    if values.is_empty() then return
+
+    if values.length() ≡ 1 {
+        load_val(mut buf, ctx, values[0], 0)
+        return
+    }
+
+    let signed v0 ← values[0]
+    let signed v1 ← values[1]
+
+    if v0 ≡ v1 {
+        load_val(mut buf, ctx, v0, 0)
+        buf.mov_x64(1, 0)
+        return
+    }
+
+    let copies.Location l0 ← loc_for_val(ctx, v0)
+    let copies.Location l1 ← loc_for_val(ctx, v1)
+    let bool v0_in_x1 ← l0.kind ≡ copies.LocationKind.Register and l0.index ≡ 1
+    let bool v1_in_x0 ← l1.kind ≡ copies.LocationKind.Register and l1.index ≡ 0
+
+    if v0_in_x1 and v1_in_x0 {
+        buf.mov_x64(encode.IP0, 0)
+        buf.mov_x64(0, 1)
+        buf.mov_x64(1, encode.IP0)
+        return
+    }
+
+    if v1_in_x0 {
+        load_val(mut buf, ctx, v1, 1)
+        load_val(mut buf, ctx, v0, 0)
+        return
+    }
+
+    load_val(mut buf, ctx, v0, 0)
+    load_val(mut buf, ctx, v1, 1)
+}
+
+fn emit_epilogue(mut encode.CodeBuf buf, reg_plan.RegPlan plan, signed frame_size) → void {
+    if frame_size ≻ 0 {
+        buf.add_sp(frame_size, encode.ADDR_SCRATCH0)
+    }
+
+    let signed cs_count ← plan.callee_saved_used.length()
+    let signed pairs ← (cs_count + 1) / 2
+    mut signed pi ← pairs - 1
+
+    for ∞ while pi ≽ 0 {
+        let signed r1 ← plan.callee_saved_used[pi * 2].id
+        let signed r2 ← when pi * 2 + 1 ≺ cs_count then plan.callee_saved_used[pi * 2 + 1].id else encode.XZR
+        buf.ldp_pair_post(r1, r2)
+        pi ↓
+    }
+
+    buf.ldp_fp_lr_post()
+    buf.ret()
+}
+
+fn select_branch_term(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, signed cond, ir.Edge then_edge, ir.Edge else_edge, signed next_id) → void ⇥ string {
+    if then_edge.args.is_empty() and else_edge.args.is_empty() {
+        let signed r_c ← val_in_reg(mut buf, ctx, cond, encode.IP0)
+        buf.tst_imm_u8(r_c)
+        emit_cond_branch(mut buf, encode.COND_NE, then_edge.target, else_edge.target, next_id)
+        return
+    }
+
+    load_val(mut buf, ctx, cond, encode.SCRATCH0)
+    buf.uxtb(encode.SCRATCH0, encode.SCRATCH0)
+    let string then_lbl ← "L_br_then_§"(next_seq(mut st))
+    buf.cbnz_w32(encode.SCRATCH0, then_lbl)
+    emit_jump_to_edge(mut buf, ctx, else_edge, -1)
+    buf.bind(then_lbl)
+    emit_jump_to_edge(mut buf, ctx, then_edge, next_id)
+}
+
+fn select_term_with_layout(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Block blk, map<signed, ir.ScalarTy> types_by_val, signed frame_size, signed next_id) → void ⇥ string {
+    match blk.term {
+        case ir.Term.Jump let edge then emit_jump_to_edge(mut buf, ctx, edge, next_id)
+        case ir.Term.Branch let cond, then_edge, else_edge then select_branch_term(mut buf, ctx, mut st, cond, then_edge, else_edge, next_id)
+        case ir.Term.Switch let val, cases, default_edge then select_switch_term(mut buf, ctx, mut st, val, cases, default_edge, types_by_val, next_id)
+        case ir.Term.Return let values {
+            select_return_values(mut buf, ctx, values)
+            emit_epilogue(mut buf, ctx.verified_reg_plan.plan, frame_size)
+        }
+        case ir.Term.Trap let kind, code then emit_trap_brk(mut buf, kind, code)
+        case ir.Term.Unreachable then buf.brk(2)
+    }
 }
 
 @ public
 fn select_term(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, signed func_idx, signed block_idx) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    let ir.Func f ← ctx.legalized.func
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(f)
+    mut SelectState st ← SelectState { seq ← buf.words.length() + func_idx * 100 + block_idx }
+    let signed spill_slots ← ctx.verified_reg_plan.plan.spill_requests.length()
+    let signed frame_size ← (spill_slots * 8 + 15) / 16 * 16
+    select_term_with_layout(mut buf, ctx, mut st, blk, types_by_val, frame_size, -1)
+}
+
+fn emit_param_entry_moves(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Func f, signed frame_size, signed cs_bytes) → void ⇥ string {
+    mut signed stack_idx ← 0
+
+    for range 0 ‥ f.params.length() let idx {
+        let ir.FuncParam p ← f.params[idx]
+        let reg_plan.RegAssignment asg ← lookup_assignment(ctx, p.val)
+
+        if idx ≺ 8 {
+            match asg.location {
+                case reg_plan.ValueLocation.Reg let reg {
+                    if reg.id ≢ idx {
+                        buf.mov_x64(reg.id, idx)
+                    }
+                }
+                case reg_plan.ValueLocation.Spill let slot_index, ?, ? then buf.store_frame_u64(idx, spill_byte_offset(slot_index))
+            }
+        }
+        else {
+            let signed caller_off ← frame_size + cs_bytes + 16 + stack_idx * 8
+            stack_idx ↑
+            buf.load_frame_u64(encode.IP0, caller_off)
+            store_val(mut buf, ctx, p.val, encode.IP0)
+        }
+    }
+}
+
+fn compute_spill_frame_size(reg_plan.RegPlan plan) → signed ⇥ string {
+    mut signed max_slot ← -1
+
+    for from plan.spill_requests let req {
+        if req.slot_index ≺ 0 then throw "aarch64: negative spill slot index §"(req.slot_index)
+
+        if req.slot_index ≻ max_slot {
+            max_slot ← req.slot_index
+        }
     }
 
-    throw "aarch64 [not-yet]: terminator selection for `§` fn#§ bb#§ (id=§) is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, func_idx, block_idx, blk.id)
+    let signed spill_bytes ← (max_slot + 1) * 8
+    return (spill_bytes + 15) / 16 * 16
+}
+
+fn emit_prologue(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Func f, signed frame_size) → void ⇥ string {
+    let reg_plan.RegPlan plan ← ctx.verified_reg_plan.plan
+    let signed cs_count ← plan.callee_saved_used.length()
+    let signed pairs ← (cs_count + 1) / 2
+    buf.stp_fp_lr_pre()
+    buf.mov_fp_sp()
+
+    for range 0 ‥ pairs let pi {
+        let signed r1 ← plan.callee_saved_used[pi * 2].id
+        let signed r2 ← when pi * 2 + 1 ≺ cs_count then plan.callee_saved_used[pi * 2 + 1].id else encode.XZR
+        buf.stp_pair_pre(r1, r2)
+    }
+
+    if frame_size ≻ 0 {
+        buf.sub_sp(frame_size, encode.ADDR_SCRATCH0)
+    }
+
+    emit_param_entry_moves(mut buf, ctx, f, frame_size, pairs * 16)
+}
+
+fn check_os_matches_profile(encode.TargetOs os, profile.TargetProfile prof) → void ⇥ string {
+    if encode.is_darwin_os(os) and prof.container ≢ profile.Container.MachO {
+        throw "aarch64: TargetOs darwin conflicts with container in profile `§`"(prof.id)
+    }
+
+    if encode.is_linux_os(os) and prof.container ≢ profile.Container.Elf {
+        throw "aarch64: TargetOs linux conflicts with container in profile `§`"(prof.id)
+    }
+}
+
+fn select_block(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, ir.Block blk, map<signed, ir.ScalarTy> types_by_val, signed frame_size, signed next_id) → void ⇥ string {
+    buf.bind(block_label(blk.id))
+    let signed last_idx ← blk.insts.length() - 1
+    mut signed ii ← 0
+
+    for ∞ while ii ≺ blk.insts.length() {
+        let ir.Inst inst ← blk.insts[ii]
+
+        if ¬ try_select_peephole(mut buf, ctx, blk, inst, ii) {
+            select_inst_with_state(mut buf, ctx, mut st, inst, types_by_val)
+        }
+
+        ii ↑
+    }
+
+    if ¬ try_select_fused_branch(mut buf, ctx, blk, last_idx) {
+        select_term_with_layout(mut buf, ctx, mut st, blk, types_by_val, frame_size, next_id)
+    }
 }
 
 @ public
 fn select_func(IntSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ string {
-    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
-    throw "aarch64 [not-yet]: scalar integer function selection for `§` (`§` § fn#§ rev=§) is not yet implemented (Wave 4b #2697)"(sym_name, ctx.target_profile.id, os_name, func_idx, ctx.source_revision)
+    if sym_name.is_empty() then throw "aarch64: empty symbol name for func#§"(func_idx)
+
+    verify_int_select_ready(ctx)
+    check_os_matches_profile(os, ctx.target_profile)
+    let ir.Func f ← ctx.legalized.func
+    let signed frame_size ← compute_spill_frame_size(ctx.verified_reg_plan.plan)
+    let map<signed, ir.ScalarTy> types_by_val ← func_val_types(f)
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    mut encode.CodeBuf buf ← encode.new_code_buf()
+    mut SelectState st ← SelectState { seq ← 0 }
+    emit_prologue(mut buf, ctx, f, frame_size)
+
+    if rpo.is_empty() then throw "aarch64: function `§` has empty RPO block list (`§`)"(sym_name, os_label_name(os))
+
+    if rpo[0] ≢ f.entry_block {
+        buf.b_label(block_label(f.entry_block))
+    }
+
+    for range 0 ‥ rpo.length() let bi {
+        let signed bid ← rpo[bi]
+        let ir.Block ∪ none blk ← ir.find_block(f, bid)
+
+        if blk ⊨ none then throw "aarch64: missing block bb§ in RPO"(bid)
+
+        let signed next_id ← when bi + 1 ≺ rpo.length() then rpo[bi + 1] else -1
+        select_block(mut buf, ctx, mut st, blk, types_by_val, frame_size, next_id)
+    }
+
+    buf.patch_labels()
+    let list<encode.ObjSym> syms ← [encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← buf.words.length() * 4, global ← true }]
+    return encode.ObjectUnit { os ← os, text_words ← buf.words, rodata ← empty, rw_data ← empty, defined ← syms, text_relocs ← empty, data_relocs ← empty }
 }
 
 +++ faber test
 import from "./encode"
+import from "./pipeline"
 import from "./select_int"
+import from "norma:isa/copies"
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
 import from "norma:isa/validate"
+import from "norma:lir/types"
 
-fn make_stub_context() → select_int.IntSelectContext {
-    let ir.Origin orig ← ir.origin(0, 0, 0, 0)
-    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }
-    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
-    let ir.Func f ← ir.Func { id ← 0, name ← "id_i64", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
-    let profile.TargetProfile prof ← profile.aarch64_apple_darwin()
+fn orig_at(signed step) → ir.Origin {
+    return ir.origin(0, 0, step, 0)
+}
 
+fn asg_loc(reg_plan.RegAssignment asg) → copies.Location {
+    match asg.location {
+        case reg_plan.ValueLocation.Reg let r then return copies.Location { kind ← copies.LocationKind.Register, index ← r.id, ty ← asg.ty }
+        case reg_plan.ValueLocation.Spill let s, ?, ? then return copies.Location { kind ← copies.LocationKind.StackSlot, index ← s, ty ← asg.ty }
+    }
+}
+
+fn plan_edge_for(ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile prof, ir.Edge edge) → copies.EdgeCopyPlan {
+    let ir.Block ∪ none dst_blk ← ir.find_block(f, edge.target)
+    assert dst_blk ⊭ none
+    mut list<copies.ParallelCopy> pcs ← empty
+
+    for range 0 ‥ edge.args.length() let idx {
+        let reg_plan.RegAssignment ∪ none sa ← reg_plan.assignment_for_val(rp, edge.args[idx])
+        let reg_plan.RegAssignment ∪ none da ← reg_plan.assignment_for_val(rp, dst_blk.params[idx].val)
+        assert sa ⊭ none and da ⊭ none
+        pcs.append(copies.ParallelCopy { src ← asg_loc(sa), dst ← asg_loc(da), origin ← dst_blk.params[idx].origin })
+    }
+
+    let copies.Location scratch ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.COPY_SCRATCH, ty ← ir.ScalarTy.I64 }
+
+    do {
+        return copies.plan_edge_copies(edge.id, edge.target, pcs, scratch, prof)
+    }
+    catch err {
+        panic "failed to plan edge copies"
+    }
+}
+
+fn build_ctx(ir.Func f, profile.TargetProfile prof, reg_plan.AllocMode mode, bool peephole) → select_int.IntSelectContext {
     do {
         let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
         let legalize.LegalizedFunc lf ← legalize.legalize_func(prof, vf)
-        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, prof, 1, reg_plan.AllocMode.Baseline)
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, prof, 1, mode)
         let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, prof, 1)
+        mut list<copies.EdgeCopyPlan> ecps ← empty
+
+        for from f.blocks let blk {
+            for from ir.term_edges(blk.term) let edge {
+                if ¬ edge.args.is_empty() {
+                    ecps.append(plan_edge_for(f, rp, prof, edge))
+                }
+            }
+        }
+
         return select_int.IntSelectContext {
             verified_func ← vf,
             target_profile ← prof,
             profile_revision ← 1,
             legalized ← lf,
             verified_reg_plan ← vrp,
+            edge_copy_plans ← ecps,
+            enable_peephole ← peephole,
+            select_traces ← empty,
+            source_revision ← f.revision
+        }
+    }
+    catch err {
+        panic "build_ctx failed"
+    }
+}
+
+fn must_select_func(select_int.IntSelectContext ctx, encode.TargetOs os, string sym) → encode.ObjectUnit {
+    do {
+        return select_int.select_func(ctx, os, sym, 0)
+    }
+    catch err {
+        panic "select_func failed: " + err
+    }
+}
+
+fn must_render_asm(select_int.IntSelectContext ctx, string sym) → string {
+    do {
+        let string rendered ← pipeline.emit_int_assembly(ctx, sym, 0)
+        assert ¬ rendered.contains(".long")
+        return rendered
+    }
+    catch err {
+        panic "emit_int_assembly failed: §"(pipeline.format_pipeline_error(err))
+    }
+}
+
+fn must_emit_obj(select_int.IntSelectContext ctx, string sym) → list<b8> {
+    do {
+        let list<b8> obj ← pipeline.emit_int_object(ctx, sym, 0)
+        assert obj.length() ≻ 0
+        return obj
+    }
+    catch err {
+        panic "emit_int_object failed: §"(pipeline.format_pipeline_error(err))
+    }
+}
+
+describe "aarch64 select_int scalar instructions" {
+    test "const, copy, and basic int_bin on Darwin and Linux" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 10 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 11, rhs ← 1 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Mul, lhs ← 12, rhs ← 1 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Copy { src ← 13 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [14] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "arith_i64", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+
+        let select_int.IntSelectContext d_ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let encode.ObjectUnit d_unit ← must_select_func(d_ctx, encode.target_os_darwin(), "_arith_i64")
+        assert d_unit.text_words.length() ≻ 0
+        let string d_asm ← must_render_asm(d_ctx, "_arith_i64")
+        assert d_asm.contains("_arith_i64:")
+        assert d_asm.contains("mul")
+        assert d_asm.contains("ret")
+        let list<b8> ? ← must_emit_obj(d_ctx, "_arith_i64")
+
+        let select_int.IntSelectContext l_ctx ← build_ctx(f, profile.aarch64_unknown_linux_gnu(), reg_plan.AllocMode.Baseline, false)
+        let encode.ObjectUnit l_unit ← must_select_func(l_ctx, encode.target_os_linux(), "arith_i64")
+        assert l_unit.text_words.length() ≻ 0
+        let string l_asm ← must_render_asm(l_ctx, "arith_i64")
+        assert l_asm.contains("arith_i64:")
+        let list<b8> ? ← must_emit_obj(l_ctx, "arith_i64")
+    }
+
+    test "const narrow and nullptr, convert sext/zext/trunc/bitcast" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.Ptr, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← -5 } }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I16, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I16 { value ← 300 } }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 70000 } }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.Const { value ← ir.ScalarConst.NullPtr }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 11, dst_ty ← ir.ScalarTy.I32 }, o),
+            ir.make_scalar_inst(6, 16, ir.ScalarTy.I8, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Trunc, src ← 12, dst_ty ← ir.ScalarTy.I8 }, o),
+            ir.make_scalar_inst(7, 17, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 1, dst_ty ← ir.ScalarTy.I64 }, o),
+            ir.make_scalar_inst(8, 18, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 14, rhs ← 17 }, o),
+            ir.make_scalar_inst(9, 19, ir.ScalarTy.I8, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 16 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [18, 19] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "conv_mix", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let string asm ← must_render_asm(ctx, "_conv_mix")
+        assert asm.contains("sbfm x")
+        assert asm.contains("#0, #7")
+        assert asm.contains("ubfm w")
+        assert asm.contains("#0, #15")
+        let list<b8> ? ← must_emit_obj(ctx, "_conv_mix")
+    }
+
+    test "floored signed div/rem and unsigned div/rem emit trap guards and adjustments" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SRemFloor, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.URem, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 11 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 12, rhs ← 13 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [14, 15] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "div_rem", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let string asm ← must_render_asm(ctx, "_div_rem")
+        assert asm.contains("sdiv")
+        assert asm.contains("udiv")
+        assert asm.contains("msub")
+        assert asm.contains("brk #1")
+        assert asm.contains("brk #2")
+        assert asm.contains("csel")
+    }
+
+    test "int_bin_ovf and int_bin_sat across narrow i8/i16 and wide i32/i64" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p2 ← ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I8, origin ← o }
+        let ir.FuncParam p3 ← ir.FuncParam { val ← 3, ty ← ir.ScalarTy.I8, origin ← o }
+        let ir.Inst ovf_add ← ir.make_inst(0, [ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst ovf_mul64 ← ir.make_inst(1, [ir.ValBinding { val ← 12, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 13, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SMulOvf, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst ovf_umul64 ← ir.make_inst(2, [ir.ValBinding { val ← 14, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 15, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UMulOvf, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst ovf_narrow ← ir.make_inst(3, [ir.ValBinding { val ← 16, ty ← ir.ScalarTy.I8 }, ir.ValBinding { val ← 17, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UAddOvf, lhs ← 2, rhs ← 3 }, o)
+        let list<ir.Inst> insts ← [
+            ovf_add,
+            ovf_mul64,
+            ovf_umul64,
+            ovf_narrow,
+            ir.make_scalar_inst(4, 18, ir.ScalarTy.I64, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SAddSat, lhs ← 10, rhs ← 12 }, o),
+            ir.make_scalar_inst(5, 19, ir.ScalarTy.I64, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SSubSat, lhs ← 18, rhs ← 14 }, o),
+            ir.make_scalar_inst(6, 20, ir.ScalarTy.I8, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.USubSat, lhs ← 16, rhs ← 2 }, o),
+            ir.make_scalar_inst(7, 21, ir.ScalarTy.I8, variant ir.ScalarOp.BitBin { op ← ir.BitOp.Or, lhs ← 11, rhs ← 17 }, o),
+            ir.make_scalar_inst(8, 22, ir.ScalarTy.I8, variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 21, rhs ← 20 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [19, 22] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "ovf_sat", revision ← 1, params ← [p0, p1, p2, p3], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let string asm ← must_render_asm(ctx, "_ovf_sat")
+        assert asm.contains("adds")
+        assert asm.contains("smulh")
+        assert asm.contains("umulh")
+        assert asm.contains("csinc")
+        assert asm.contains("subs")
+    }
+
+    test "bit_bin wrapping shifts on narrow and wide types, bit_not, cmp, and select" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I16, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I16, origin ← o }
+        let ir.FuncParam p2 ← ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p3 ← ir.FuncParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I16, variant ir.ScalarOp.BitBin { op ← ir.BitOp.Shl, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I16, variant ir.ScalarOp.BitBin { op ← ir.BitOp.AShr, lhs ← 10, rhs ← 1 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.I16, variant ir.ScalarOp.BitNot { val ← 11 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 12 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.BitBin { op ← ir.BitOp.LShr, lhs ← 2, rhs ← 3 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.I64, variant ir.ScalarOp.Select { cond ← 13, then_val ← 14, else_val ← 3 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [15] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "bit_sel", revision ← 1, params ← [p0, p1, p2, p3], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext ctx ← build_ctx(f, profile.aarch64_unknown_linux_gnu(), reg_plan.AllocMode.Baseline, false)
+        let string asm ← must_render_asm(ctx, "bit_sel")
+        assert asm.contains("lslv")
+        assert asm.contains("asrv")
+        assert asm.contains("lsrv")
+        assert asm.contains("mvn")
+        assert asm.contains("tst")
+        assert asm.contains("csel")
+    }
+}
+
+describe "aarch64 select_int peepholes, spills, and control flow" {
+    test "peephole imm12 folding, cmp+csel fusion, and cmp+b.cc fusion" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts0 ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 10 } }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 5 } }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 11 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 12, rhs ← 10 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Select { cond ← 13, then_val ← 12, else_val ← 0 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, o),
+            ir.make_scalar_inst(6, 16, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 14, rhs ← 15 }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts0, term ← variant ir.Term.Branch { cond ← 16, then_edge ← ir.Edge { id ← 1, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← empty } }, term_origin ← o }
+        let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(7, 17, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, o)], term ← variant ir.Term.Return { values ← [17] }, term_origin ← o }
+        let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(8, 18, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 2 } }, o)], term ← variant ir.Term.Return { values ← [18] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "peephole_demo", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1, bb2] }
+
+        let select_int.IntSelectContext p_ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Optimized, true)
+        let string p_asm ← must_render_asm(p_ctx, "_peephole_demo")
+        assert p_asm.contains("add x")
+        assert p_asm.contains("#5")
+        assert p_asm.contains("subs xzr,")
+        assert p_asm.contains("#10")
+        assert p_asm.contains("csel x")
+        assert p_asm.contains("b.eq")
+        assert ¬ p_asm.contains("csinc")
+        assert ¬ p_asm.contains("tst")
+    }
+
+    test "standalone entrypoints, nine params, and swapped multi-return" {
+        let ir.Origin o ← orig_at(0)
+        mut list<ir.FuncParam> ps ← empty
+
+        for range 0 ‥ 9 let pi {
+            ps.append(ir.FuncParam { val ← pi, ty ← ir.ScalarTy.I64, origin ← o })
+        }
+
+        let list<ir.Inst> insts ← [ir.make_scalar_inst(0, 20, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 8 }, o)]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [1, 20] }, term_origin ← o }
+        let ir.Func f9 ← ir.Func { id ← 0, name ← "nine_args", revision ← 1, params ← ps, rets ← [ir.ScalarTy.I64, ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext ctx9 ← build_ctx(f9, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let string asm9 ← must_render_asm(ctx9, "_nine_args")
+        assert asm9.contains("ldr x16, [sp")
+        assert asm9.contains("ret")
+
+        mut encode.CodeBuf standalone ← encode.new_code_buf()
+
+        do {
+            let bool peep ← select_int.try_select_peephole(mut standalone, ctx9, bb0, insts[0], 0)
+            assert ¬ peep
+            select_int.select_inst(mut standalone, ctx9, insts[0])
+            select_int.select_term(mut standalone, ctx9, bb0, 0, 0)
+            let bool fused ← select_int.try_select_fused_branch(mut standalone, ctx9, bb0, 0)
+            assert ¬ fused
+        }
+        catch err {
+            panic "standalone entrypoint failed: " + err
+        }
+        assert standalone.words.length() ≻ 0
+    }
+
+    test "loop with parallel edge copy cycle and AllSpill scratch handling" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block bb0 ← ir.Block {
+            id ← 0,
+            hint ← ir.BlockHint.Normal,
+            params ← empty,
+            insts ← empty,
+            term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1] } },
+            term_origin ← o
+        }
+        let ir.BlockParam bp0 ← ir.BlockParam { val ← 10, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.BlockParam bp1 ← ir.BlockParam { val ← 11, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts1 ← [
+            ir.make_scalar_inst(0, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, o),
+            ir.make_scalar_inst(1, 13, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 10, rhs ← 12 }, o),
+            ir.make_scalar_inst(2, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, o),
+            ir.make_scalar_inst(3, 15, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 10, rhs ← 14 }, o)
+        ]
+        let ir.Block bb1 ← ir.Block {
+            id ← 1,
+            hint ← ir.BlockHint.Normal,
+            params ← [bp0, bp1],
+            insts ← insts1,
+            term ← variant ir.Term.Branch { cond ← 13, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 1, args ← [11, 15] } },
+            term_origin ← o
+        }
+        let ir.Block bb2 ← ir.Block {
+            id ← 2,
+            hint ← ir.BlockHint.Normal,
+            params ← empty,
+            insts ← empty,
+            term ← variant ir.Term.Return { values ← [11] },
+            term_origin ← o
+        }
+        let ir.Func f ← ir.Func { id ← 0, name ← "loop_swap", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1, bb2] }
+
+        let select_int.IntSelectContext spill_ctx ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.AllSpill, true)
+        let string spill_asm ← must_render_asm(spill_ctx, "_loop_swap")
+        assert spill_asm.contains("ldr x16, [sp")
+        assert spill_asm.contains("str x16, [sp")
+        assert spill_asm.contains("b L_")
+        let list<b8> ? ← must_emit_obj(spill_ctx, "_loop_swap")
+    }
+
+    test "dense and sparse switch dispatch plus trap and unreachable" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.SwitchCase> cases ← [
+            ir.SwitchCase { value ← 13, edge ← ir.Edge { id ← 1, target ← 1, args ← empty } },
+            ir.SwitchCase { value ← 10, edge ← ir.Edge { id ← 2, target ← 2, args ← empty } },
+            ir.SwitchCase { value ← 12, edge ← ir.Edge { id ← 3, target ← 3, args ← empty } },
+            ir.SwitchCase { value ← 11, edge ← ir.Edge { id ← 4, target ← 4, args ← empty } }
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Switch { val ← 0, cases ← cases, default_edge ← ir.Edge { id ← 5, target ← 5, args ← empty } }, term_origin ← o }
+        let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 100 } }, o)], term ← variant ir.Term.Return { values ← [10] }, term_origin ← o }
+        let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 200 } }, o)], term ← variant ir.Term.Return { values ← [11] }, term_origin ← o }
+        let ir.Block bb3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Cold, params ← empty, insts ← empty, term ← variant ir.Term.Trap { kind ← types.TrapKind.ProgramLogic, code ← 7 }, term_origin ← o }
+        let ir.Block bb4 ← ir.Block { id ← 4, hint ← ir.BlockHint.Cold, params ← empty, insts ← empty, term ← variant ir.Term.Unreachable, term_origin ← o }
+        let ir.Block bb5 ← ir.Block { id ← 5, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, o)], term ← variant ir.Term.Return { values ← [12] }, term_origin ← o }
+        let ir.Func dense_f ← ir.Func { id ← 0, name ← "dense_sw", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1, bb2, bb3, bb4, bb5] }
+        let select_int.IntSelectContext dense_ctx ← build_ctx(dense_f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Optimized, true)
+        let string dense_asm ← must_render_asm(dense_ctx, "_dense_sw")
+        assert dense_asm.contains("sub x9, x")
+        assert dense_asm.contains("b.hi")
+        assert dense_asm.contains("brk #7")
+        assert dense_asm.contains("brk #2")
+
+        let list<ir.SwitchCase> sparse_cases ← [
+            ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 1, target ← 1, args ← empty } },
+            ir.SwitchCase { value ← 10000, edge ← ir.Edge { id ← 2, target ← 2, args ← empty } },
+            ir.SwitchCase { value ← 50000, edge ← ir.Edge { id ← 3, target ← 3, args ← empty } },
+            ir.SwitchCase { value ← 90000, edge ← ir.Edge { id ← 4, target ← 4, args ← empty } }
+        ]
+        let ir.Block sbb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Switch { val ← 0, cases ← sparse_cases, default_edge ← ir.Edge { id ← 5, target ← 5, args ← empty } }, term_origin ← o }
+        let ir.Func sparse_f ← ir.Func { id ← 1, name ← "sparse_sw", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [sbb0, bb1, bb2, bb3, bb4, bb5] }
+        let select_int.IntSelectContext sparse_ctx ← build_ctx(sparse_f, profile.aarch64_unknown_linux_gnu(), reg_plan.AllocMode.Optimized, true)
+        let string sparse_asm ← must_render_asm(sparse_ctx, "sparse_sw")
+        assert sparse_asm.contains("b.lt")
+        assert sparse_asm.contains("b.eq")
+    }
+}
+
+describe "aarch64 select_int fail-closed validation" {
+    test "rejects stale proofs, missing edge plans, mismatched OS, and non-int ops" {
+        let ir.Origin o ← orig_at(0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "id_i64", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+        let select_int.IntSelectContext base ← build_ctx(f, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+
+        let select_int.IntSelectContext stale_src ← select_int.IntSelectContext {
+            verified_func ← base.verified_func,
+            target_profile ← base.target_profile,
+            profile_revision ← base.profile_revision,
+            legalized ← base.legalized,
+            verified_reg_plan ← base.verified_reg_plan,
+            edge_copy_plans ← base.edge_copy_plans,
+            enable_peephole ← false,
+            select_traces ← empty,
+            source_revision ← 99
+        }
+        mut string err_rev ← ""
+
+        do {
+            select_int.verify_int_select_ready(stale_src)
+        }
+        catch err {
+            err_rev ← err
+        }
+        assert err_rev.contains("stale")
+
+        let select_int.IntSelectContext stale_vrp ← select_int.IntSelectContext {
+            verified_func ← base.verified_func,
+            target_profile ← base.target_profile,
+            profile_revision ← 2,
+            legalized ← base.legalized,
+            verified_reg_plan ← base.verified_reg_plan,
+            edge_copy_plans ← base.edge_copy_plans,
+            enable_peephole ← false,
+            select_traces ← empty,
+            source_revision ← base.source_revision
+        }
+        mut string err_prof_rev ← ""
+
+        do {
+            select_int.verify_int_select_ready(stale_vrp)
+        }
+        catch err {
+            err_prof_rev ← err
+        }
+        assert err_prof_rev.contains("stale VerifiedRegPlan")
+
+        mut string err_os ← ""
+
+        do {
+            let encode.ObjectUnit ? ← select_int.select_func(base, encode.target_os_linux(), "id_i64", 0)
+        }
+        catch err {
+            err_os ← err
+        }
+        assert err_os.contains("conflicts")
+
+        let ir.FuncParam fp0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F64, origin ← o }
+        let ir.Block fbb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← o }
+        let ir.Func ff ← ir.Func { id ← 2, name ← "id_f64", revision ← 1, params ← [fp0], rets ← [ir.ScalarTy.F64], entry_block ← 0, blocks ← [fbb0] }
+        let select_int.IntSelectContext fctx ← build_ctx(ff, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        mut string err_fp ← ""
+
+        do {
+            select_int.verify_int_select_ready(fctx)
+        }
+        catch err {
+            err_fp ← err
+        }
+        assert err_fp.contains("unsupported")
+
+        let ir.Block lbb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0] } }, term_origin ← o }
+        let ir.Block lbb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 10, ty ← ir.ScalarTy.I64, origin ← o }], insts ← empty, term ← variant ir.Term.Return { values ← [10] }, term_origin ← o }
+        let ir.Func lf_edge ← ir.Func { id ← 3, name ← "edge_req", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [lbb0, lbb1] }
+        let select_int.IntSelectContext good_edge ← build_ctx(lf_edge, profile.aarch64_apple_darwin(), reg_plan.AllocMode.Baseline, false)
+        let select_int.IntSelectContext no_edge_plan ← select_int.IntSelectContext {
+            verified_func ← good_edge.verified_func,
+            target_profile ← good_edge.target_profile,
+            profile_revision ← good_edge.profile_revision,
+            legalized ← good_edge.legalized,
+            verified_reg_plan ← good_edge.verified_reg_plan,
             edge_copy_plans ← empty,
             enable_peephole ← false,
             select_traces ← empty,
             source_revision ← 1
         }
-    }
-    catch err {
-        panic "failed to build IntSelectContext"
-    }
-}
-
-describe "aarch64 select_int frozen stub" {
-    test "fails closed until Wave 4b #2697 is implemented" {
-        let select_int.IntSelectContext ctx ← make_stub_context()
-        mut string verify_err ← ""
+        mut string err_edge ← ""
 
         do {
-            select_int.verify_int_select_ready(ctx)
+            select_int.verify_int_select_ready(no_edge_plan)
         }
         catch err {
-            verify_err ← err
+            err_edge ← err
         }
-        assert verify_err.contains("Wave 4b #2697")
-
-        mut string select_err ← ""
-
-        do {
-            let encode.ObjectUnit ? ← select_int.select_func(ctx, encode.target_os_darwin(), "_id_i64", 0)
-        }
-        catch err {
-            select_err ← err
-        }
-        assert select_err.contains("Wave 4b #2697")
-        assert select_err.contains("_id_i64")
+        assert err_edge.contains("EdgeCopyPlan")
     }
 }
