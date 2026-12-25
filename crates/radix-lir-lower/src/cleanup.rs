@@ -9,22 +9,26 @@
 //! 4. Eliminates overwritten intra-block dead stores and whole-function
 //!    write-only non-escaping `SlotKind::Local` stores, drops dead local
 //!    `StackAddr` instructions, and prunes unreferenced `SlotKind::Local` slots.
+//! 5. Folds redundant integer width conversions (`SExt`/`ZExt`/`Trunc`
+//!    identities, extend→truncate round-trips, nested truncates, and same-sign
+//!    nested extends) and prunes dead pure integer conversions.
 
-use radix_lir::{BlockId, Function, Op, SlotId, SlotKind, Term, Ty, ValId};
+use radix_lir::{BlockId, ConvertOp, Function, Inst, Op, SlotId, SlotKind, Term, Ty, ValId};
 use std::collections::{HashMap, HashSet};
 
 /// Fold empty jump-only trampolines, prune unreachable blocks, forward
-/// intra-block non-escaping local-slot `store` → `load` pairs, and eliminate
-/// dead stores and write-only non-escaping `SlotKind::Local` slots.
+/// intra-block non-escaping local-slot `store` → `load` pairs, eliminate
+/// dead stores and write-only non-escaping `SlotKind::Local` slots, and fold
+/// redundant integer `SExt`/`ZExt`/`Trunc` conversions.
 pub(crate) fn cleanup_function(func: &mut Function) {
     thread_trampolines(func);
     prune_unreachable_blocks(func);
-    let Some(analysis) = analyze_local_slots(func) else {
-        return;
-    };
-    forward_local_stores(func, &analysis);
-    eliminate_dead_local_stores(func, &analysis);
-    prune_dead_stack_addrs_and_local_slots(func, &analysis.local_slots);
+    if let Some(analysis) = analyze_local_slots(func) {
+        forward_local_stores(func, &analysis);
+        eliminate_dead_local_stores(func, &analysis);
+        prune_dead_stack_addrs_and_local_slots(func, &analysis.local_slots);
+    }
+    fold_int_converts(func);
 }
 
 fn thread_trampolines(func: &mut Function) {
@@ -286,20 +290,7 @@ fn forward_local_stores(func: &mut Function, analysis: &LocalSlotAnalysis) {
         });
     }
 
-    if replacements.is_empty() {
-        return;
-    }
-
-    for block in &mut func.blocks {
-        for inst in &mut block.insts {
-            for_each_op_val_mut(&mut inst.op, |val| {
-                *val = resolve_val(*val, &replacements);
-            });
-        }
-        for_each_term_val_mut(&mut block.term, |val| {
-            *val = resolve_val(*val, &replacements);
-        });
-    }
+    apply_val_replacements(func, &replacements);
 }
 
 /// Drop intra-block overwritten non-volatile stores to non-escaping
@@ -395,17 +386,7 @@ fn eliminate_dead_local_stores(func: &mut Function, analysis: &LocalSlotAnalysis
 /// prune `SlotKind::Local` declarations that are no longer referenced anywhere.
 /// Never touches `SlotKind::OutParam` slots or referenced/escaping local slots.
 fn prune_dead_stack_addrs_and_local_slots(func: &mut Function, local_slots: &HashSet<SlotId>) {
-    let mut used_vals: HashSet<ValId> = HashSet::new();
-    for block in &func.blocks {
-        for inst in &block.insts {
-            for_each_op_val(&inst.op, &mut |val| {
-                used_vals.insert(val);
-            });
-        }
-        for_each_term_val(&block.term, &mut |val| {
-            used_vals.insert(val);
-        });
-    }
+    let used_vals = collect_used_vals(func);
 
     let mut referenced_slots: HashSet<SlotId> = HashSet::new();
     for block in &mut func.blocks {
@@ -425,6 +406,299 @@ fn prune_dead_stack_addrs_and_local_slots(func: &mut Function, local_slots: &Has
 
     func.slots
         .retain(|slot| slot.kind != SlotKind::Local || referenced_slots.contains(&slot.id));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IntConvertKind {
+    SExt,
+    ZExt,
+    Trunc,
+}
+
+impl IntConvertKind {
+    const fn from_convert_op(op: ConvertOp) -> Option<Self> {
+        match op {
+            ConvertOp::SExt => Some(Self::SExt),
+            ConvertOp::ZExt => Some(Self::ZExt),
+            ConvertOp::Trunc => Some(Self::Trunc),
+            ConvertOp::SIntToFloat
+            | ConvertOp::UIntToFloat
+            | ConvertOp::FloatToSInt(_)
+            | ConvertOp::FloatToUInt(_)
+            | ConvertOp::FloatPromote
+            | ConvertOp::FloatDemote
+            | ConvertOp::Bitcast => None,
+        }
+    }
+
+    const fn to_convert_op(self) -> ConvertOp {
+        match self {
+            Self::SExt => ConvertOp::SExt,
+            Self::ZExt => ConvertOp::ZExt,
+            Self::Trunc => ConvertOp::Trunc,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct IntConvertDef {
+    kind: IntConvertKind,
+    src: ValId,
+    src_bits: u32,
+    dst: Ty,
+    dst_bits: u32,
+}
+
+enum ConvertFold {
+    ReplaceWith(ValId),
+    RewriteOp { op: ConvertOp, src: ValId },
+}
+
+/// Fold redundant integer `SExt`/`ZExt`/`Trunc` conversions (same-width
+/// identities, extend→truncate round-trips, nested truncates, and same-sign
+/// nested extends) and prune pure integer conversion instructions whose
+/// results have zero remaining uses.
+fn fold_int_converts(func: &mut Function) {
+    let mut val_types: HashMap<ValId, Ty> = HashMap::new();
+    let mut inst_count: usize = 0;
+    for block in &func.blocks {
+        for &(val, ty) in &block.params {
+            val_types.insert(val, ty);
+        }
+        inst_count += block.insts.len();
+        for inst in &block.insts {
+            for &(val, ty) in &inst.results {
+                val_types.insert(val, ty);
+            }
+        }
+    }
+    if inst_count == 0 {
+        return;
+    }
+
+    let mut converts: HashMap<ValId, IntConvertDef> = HashMap::new();
+    let mut replacements: HashMap<ValId, ValId> = HashMap::new();
+
+    for _ in 0..=inst_count {
+        converts.clear();
+        for block in &func.blocks {
+            for inst in &block.insts {
+                if let Some((res, def)) = parse_int_convert(inst, &val_types) {
+                    converts.insert(res, def);
+                }
+            }
+        }
+        if converts.is_empty() {
+            break;
+        }
+
+        replacements.clear();
+        let mut op_rewritten = false;
+
+        for block in &mut func.blocks {
+            for inst in &mut block.insts {
+                let Some((res, def)) = parse_int_convert(inst, &val_types) else {
+                    continue;
+                };
+                match fold_int_convert_step(res, def, &converts) {
+                    Some(ConvertFold::ReplaceWith(target)) if target != res => {
+                        replacements.insert(res, target);
+                    }
+                    Some(ConvertFold::RewriteOp { op, src }) => {
+                        let new_op = Op::Convert {
+                            op,
+                            src,
+                            dst: def.dst,
+                        };
+                        if inst.op != new_op {
+                            inst.op = new_op;
+                            op_rewritten = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let uses_rewritten = apply_val_replacements(func, &replacements);
+        let dce_removed = prune_dead_int_converts(func);
+
+        if !op_rewritten && !uses_rewritten && !dce_removed {
+            break;
+        }
+    }
+}
+
+fn parse_int_convert(
+    inst: &Inst,
+    val_types: &HashMap<ValId, Ty>,
+) -> Option<(ValId, IntConvertDef)> {
+    let Op::Convert { op, src, dst } = inst.op else {
+        return None;
+    };
+    let kind = IntConvertKind::from_convert_op(op)?;
+    let [(res, res_ty)] = inst.results.as_slice() else {
+        return None;
+    };
+    if *res_ty != dst {
+        return None;
+    }
+    let src_ty = val_types.get(&src).copied()?;
+    let (Some(src_bits), Some(dst_bits)) = (src_ty.int_bits(), dst.int_bits()) else {
+        return None;
+    };
+    Some((
+        *res,
+        IntConvertDef {
+            kind,
+            src,
+            src_bits,
+            dst,
+            dst_bits,
+        },
+    ))
+}
+
+fn fold_int_convert_step(
+    res: ValId,
+    def: IntConvertDef,
+    converts: &HashMap<ValId, IntConvertDef>,
+) -> Option<ConvertFold> {
+    if def.src == res {
+        return None;
+    }
+    if def.src_bits == def.dst_bits {
+        return Some(ConvertFold::ReplaceWith(def.src));
+    }
+    let outer_valid = match def.kind {
+        IntConvertKind::SExt | IntConvertKind::ZExt => def.dst_bits > def.src_bits,
+        IntConvertKind::Trunc => def.dst_bits < def.src_bits,
+    };
+    if !outer_valid {
+        return None;
+    }
+
+    let inner = converts.get(&def.src)?;
+    if inner.src == res || inner.dst_bits != def.src_bits {
+        return None;
+    }
+
+    let w1 = inner.src_bits;
+    let w2 = inner.dst_bits;
+    let w3 = def.dst_bits;
+
+    match (inner.kind, def.kind) {
+        (IntConvertKind::SExt | IntConvertKind::ZExt, IntConvertKind::Trunc)
+            if w1 < w2 && w3 < w2 =>
+        {
+            if w3 == w1 {
+                Some(ConvertFold::ReplaceWith(inner.src))
+            } else if w3 < w1 {
+                Some(ConvertFold::RewriteOp {
+                    op: ConvertOp::Trunc,
+                    src: inner.src,
+                })
+            } else {
+                Some(ConvertFold::RewriteOp {
+                    op: inner.kind.to_convert_op(),
+                    src: inner.src,
+                })
+            }
+        }
+        (IntConvertKind::Trunc, IntConvertKind::Trunc) if w3 < w2 && w2 < w1 => {
+            Some(ConvertFold::RewriteOp {
+                op: ConvertOp::Trunc,
+                src: inner.src,
+            })
+        }
+        (IntConvertKind::SExt, IntConvertKind::SExt) if w1 < w2 && w2 < w3 => {
+            Some(ConvertFold::RewriteOp {
+                op: ConvertOp::SExt,
+                src: inner.src,
+            })
+        }
+        (IntConvertKind::ZExt, IntConvertKind::ZExt) if w1 < w2 && w2 < w3 => {
+            Some(ConvertFold::RewriteOp {
+                op: ConvertOp::ZExt,
+                src: inner.src,
+            })
+        }
+        // EDGE: `sext(zext(x))`, `zext(sext(x))`, and `ext(trunc(x))` change bit
+        // meaning across widths and must never be collapsed.
+        _ => None,
+    }
+}
+
+/// Drop pure integer conversion (`SExt`/`ZExt`/`Trunc`) instructions whose
+/// result has zero remaining uses. Never drops trapping or side-effecting ops.
+fn prune_dead_int_converts(func: &mut Function) -> bool {
+    let mut removed_any = false;
+    loop {
+        let used_vals = collect_used_vals(func);
+        let mut removed_this_round = false;
+        for block in &mut func.blocks {
+            let before = block.insts.len();
+            block.insts.retain(|inst| {
+                if let Op::Convert { op, .. } = inst.op
+                    && IntConvertKind::from_convert_op(op).is_some()
+                    && let [(res, _)] = inst.results.as_slice()
+                    && !used_vals.contains(res)
+                {
+                    return false;
+                }
+                true
+            });
+            if block.insts.len() < before {
+                removed_this_round = true;
+            }
+        }
+        if !removed_this_round {
+            break;
+        }
+        removed_any = true;
+    }
+    removed_any
+}
+
+fn collect_used_vals(func: &Function) -> HashSet<ValId> {
+    let mut used_vals: HashSet<ValId> = HashSet::new();
+    for block in &func.blocks {
+        for inst in &block.insts {
+            for_each_op_val(&inst.op, &mut |val| {
+                used_vals.insert(val);
+            });
+        }
+        for_each_term_val(&block.term, &mut |val| {
+            used_vals.insert(val);
+        });
+    }
+    used_vals
+}
+
+fn apply_val_replacements(func: &mut Function, replacements: &HashMap<ValId, ValId>) -> bool {
+    if replacements.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for block in &mut func.blocks {
+        for inst in &mut block.insts {
+            for_each_op_val_mut(&mut inst.op, |val| {
+                let next = resolve_val(*val, replacements);
+                if next != *val {
+                    *val = next;
+                    changed = true;
+                }
+            });
+        }
+        for_each_term_val_mut(&mut block.term, |val| {
+            let next = resolve_val(*val, replacements);
+            if next != *val {
+                *val = next;
+                changed = true;
+            }
+        });
+    }
+    changed
 }
 
 /// Insert `[start, end)` into a sorted, disjoint, coalesced interval list.
