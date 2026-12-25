@@ -61,9 +61,16 @@ fn load_hir_sexp_round_trips_an_analyzed_module() {
         loaded.tensor_edge_policies, original.tensor_edge_policies,
         "loaded edge-policy table must match the analyzed module"
     );
+    let mut expected_shapes = original.shape_obligations.clone();
+    expected_shapes.exact_host_exprs.clear();
+    expected_shapes.exact_host_locals.clear();
     assert_eq!(
-        loaded.shape_obligations, original.shape_obligations,
-        "loaded shape-obligation table must match the analyzed module"
+        loaded.shape_obligations, expected_shapes,
+        "loaded shape-obligation table must match the serialized fields of the analyzed module"
+    );
+    assert!(
+        loaded.shape_obligations.exact_host_exprs.is_empty() && loaded.shape_obligations.exact_host_locals.is_empty(),
+        "in-memory exact host intervals are not serialized in the FHIR wire schema"
     );
     assert_eq!(
         loaded.function_facts, original.function_facts,
