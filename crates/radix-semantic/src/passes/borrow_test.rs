@@ -1989,18 +1989,24 @@ fn storage_places_enforces_path_length_cap_on_cyclic_aliases() {
 
     let mut interner = Interner::new();
     let step = interner.intern("next");
+    let leaf = interner.intern("leaf");
     let cyclic = DefId(20);
 
-    // Self-referential alias `cyclic -> (cyclic, [next])` would grow forever without the cap.
+    // Self-referential alias `cyclic -> (cyclic, [next])` widens soundly to `(cyclic, [])`.
     let mut bind_alias_roots = FxHashMap::default();
     bind_alias_roots.insert(cyclic, FxHashSet::from_iter([(cyclic, vec![step])]));
 
-    let places = super::borrow::storage_places_for_test(
-        bind_alias_roots,
+    let whole_places = super::borrow::storage_places_for_test(
+        bind_alias_roots.clone(),
         FxHashMap::default(),
         &(cyclic, Vec::new()),
     );
-    assert!(places.contains(&(cyclic, vec![step; 32])));
-    assert!(!places.contains(&(cyclic, vec![step; 33])));
-    assert_eq!(places.len(), 33);
+    assert_eq!(whole_places, FxHashSet::from_iter([(cyclic, Vec::new())]));
+
+    let field_places = super::borrow::storage_places_for_test(
+        bind_alias_roots,
+        FxHashMap::default(),
+        &(cyclic, vec![leaf]),
+    );
+    assert_eq!(field_places, FxHashSet::from_iter([(cyclic, Vec::new())]));
 }
