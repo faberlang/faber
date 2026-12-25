@@ -141,7 +141,11 @@ fn const_repr(ir.Constant c) → string ⇥ IntError {
         case ir.Constant.I16 let v then return "§"(v)
         case ir.Constant.I32 let v then return "§"(v)
         case ir.Constant.I64 let v then return "§"(v)
-        case ir.Constant.I128 let v then return v
+        case ir.Constant.I128 let v {
+            if v.starts_with("+") then return v.slice(1, v.length()) ⊥ v
+
+            return v
+        }
         case ir.Constant.NullPtr then return "null"
         case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "floating constant is not yet implemented in Phase 1b integer lowering", protocol.EXIT_UNSUPPORTED)
     }
@@ -365,6 +369,7 @@ describe "integer constants and helpers" {
         assert must_repr(variant ir.Constant.I32 { value ← -1 }) ≡ "-1"
         assert must_repr(variant ir.Constant.I64 { value ← 0 }) ≡ "0"
         assert must_repr(variant ir.Constant.I128 { value ← "-170141183460469231731687303715884105728" }) ≡ "-170141183460469231731687303715884105728"
+        assert must_repr(variant ir.Constant.I128 { value ← "+64" }) ≡ "64"
         assert must_repr(variant ir.Constant.NullPtr) ≡ "null"
     }
 
