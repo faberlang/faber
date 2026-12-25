@@ -344,6 +344,9 @@ pub fn applied_class_field_type(
         }
         None => return None,
     };
+    if applied.args.is_none() {
+        return Some(declared);
+    }
     let index = ExistingTypeIndex::build(validation.types.as_table());
     instantiated_field_type(
         applied,
@@ -366,6 +369,26 @@ pub fn applied_class_field_types(
     applied: AppliedClass<'_>,
     validation: &MirValidationContext<'_>,
 ) -> Option<Vec<(Symbol, MirType)>> {
+    if applied.args.is_none() {
+        let order = validation.struct_field_order.get(&applied.def_id)?;
+        let fields = validation.struct_fields.get(&applied.def_id)?;
+        return order
+            .iter()
+            .map(|&field| Some((field, *fields.get(&field)?)))
+            .collect();
+    }
+    let index = ExistingTypeIndex::build(validation.types.as_table());
+    applied_class_field_types_with_index(applied, validation, &index)
+}
+
+/// Like [`applied_class_field_types`], reusing a caller-held [`ExistingTypeIndex`] for the same
+/// type table.
+#[must_use]
+pub fn applied_class_field_types_with_index(
+    applied: AppliedClass<'_>,
+    validation: &MirValidationContext<'_>,
+    index: &ExistingTypeIndex,
+) -> Option<Vec<(Symbol, MirType)>> {
     let order = validation.struct_field_order.get(&applied.def_id)?;
     let (type_bindings, shape_bindings) = match applied_class_bindings(applied, validation) {
         Some(bindings) => bindings,
@@ -375,7 +398,6 @@ pub fn applied_class_field_types(
         }
         None => return None,
     };
-    let index = ExistingTypeIndex::build(validation.types.as_table());
     order
         .iter()
         .map(|&field| {
@@ -390,7 +412,7 @@ pub fn applied_class_field_types(
                 &type_bindings,
                 &shape_bindings,
                 validation,
-                &index,
+                index,
             )?;
             Some((field, ty))
         })

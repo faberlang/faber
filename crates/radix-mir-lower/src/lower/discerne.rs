@@ -26,7 +26,7 @@ use super::{
     DefId, FunctionBuilder, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral, HirMatchArm,
     HirPattern, HirStatementKind, LocalBinding, MirBlockId, MirConstant, MirError, MirGenericBindings, MirIntrinsic,
     MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection, MirSwitchCase, MirTerminatorKind, MirType,
-    MirTypeCheckOp, Primitive, Span, Symbol, Type, TypeId, instantiate_existing_generic_type, type_contains_param,
+    MirTypeCheckOp, Primitive, Span, Symbol, Type, TypeId, type_contains_param,
 };
 
 /// Recognize a block containing a direct return statement for result-slot selection.
@@ -972,12 +972,20 @@ impl FunctionBuilder<'_> {
             .copied()
             .zip(type_args.into_iter().map(MirType::semantic))
             .collect::<MirGenericBindings>();
-        instantiate_existing_generic_type(self.types, field_ty, &bindings, span)
-            .map_err(|error| {
-                self.errors
-                    .push(MirError::validation(error.span, error.message));
-            })
-            .ok()
+        let index = self.existing_type_index();
+        radix_mir::generic::instantiate_existing_generic_type_with_index(
+            self.types,
+            field_ty,
+            &bindings,
+            &radix_mir::generic::MirShapeBindings::default(),
+            span,
+            index,
+        )
+        .map_err(|error| {
+            self.errors
+                .push(MirError::validation(error.span, error.message));
+        })
+        .ok()
     }
 
     /// Choose a local for one analyzed pattern binding.

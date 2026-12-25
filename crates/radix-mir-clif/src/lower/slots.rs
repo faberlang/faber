@@ -526,12 +526,16 @@ impl FunctionLower<'_, '_> {
                         radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
-                radix_mir::generic::instantiate_existing_generic_type_with_shapes(
+                let index = self.state.existing_type_index.get_or_init(|| {
+                    radix_mir::generic::ExistingTypeIndex::build(self.state.input.types)
+                });
+                radix_mir::generic::instantiate_existing_generic_type_with_index(
                     self.state.input.types,
                     field_ty,
                     &bindings,
                     &shapes,
                     radix_lexer::Span::default(),
+                    index,
                 )
                 .map_err(|error| Decline::new(error.message))?
             } else {
@@ -661,12 +665,17 @@ impl FunctionLower<'_, '_> {
                 radix_types::AppliedArg::Policy(_) => {}
             }
         }
-        let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_shapes(
+        let type_index = self
+            .state
+            .existing_type_index
+            .get_or_init(|| radix_mir::generic::ExistingTypeIndex::build(self.state.input.types));
+        let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_index(
             self.state.input.types,
             field_ty,
             &bindings,
             &shapes,
             radix_lexer::Span::default(),
+            type_index,
         )
         .map_err(|error| Decline::new(error.message))?;
         if matches!(

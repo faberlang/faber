@@ -54,7 +54,7 @@ use radix_mir::{
     MirShapeExpr, MirShapeRelation, MirStatement, MirStatementKind, MirStructFieldDefaults, MirSwitchCase,
     MirSyntheticFunctionIdentity, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirTypeCheckOp,
     MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind, MirVectorOp, ValidatedMir, dump_program,
-    instantiate_existing_generic_type, terminator_successors, type_contains_param,
+    terminator_successors, type_contains_param,
 };
 use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
 use radix_semantic::cli::{CliDefault, CliOperand, CliOption, CliType};
@@ -3769,6 +3769,8 @@ pub struct FunctionBuilderContext<'a> {
     cli: CliLoweringContext,
     /// How kernels lower for this lowering call (see [`KernelLowering`]).
     kernel_lowering: KernelLowering,
+    /// Shared lazily built lookup index for read-only generic type instantiation against `types`.
+    existing_type_index: Arc<std::cell::OnceCell<radix_mir::generic::ExistingTypeIndex>>,
 }
 
 impl<'a> FunctionBuilderContext<'a> {
@@ -3816,6 +3818,7 @@ impl<'a> FunctionBuilderContext<'a> {
             tensor_edges: TensorEdgeLoweringContext::default(),
             cli: CliLoweringContext::default(),
             kernel_lowering: KernelLowering::Device,
+            existing_type_index: Arc::new(std::cell::OnceCell::new()),
         }
     }
 }
@@ -4005,6 +4008,12 @@ impl<'a> FunctionBuilder<'a> {
             aux: LoweringAuxState::default(),
             divergence_mark: None,
         }
+    }
+
+    pub(super) fn existing_type_index(&self) -> &radix_mir::generic::ExistingTypeIndex {
+        self.context
+            .existing_type_index
+            .get_or_init(|| radix_mir::generic::ExistingTypeIndex::build(self.types))
     }
 
     /// Whether this body lowers in the device-translatable form: it is a device function and the

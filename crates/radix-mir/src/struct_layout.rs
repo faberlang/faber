@@ -256,7 +256,7 @@ pub fn resolve_struct_uniform_layout(
     ctx: &MirValidationContext<'_>,
     selected: &[Symbol],
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
-    resolve_struct_layout_selected(ty, ctx, Some(selected))
+    resolve_struct_layout_selected(ty, ctx, Some(selected), None)
 }
 
 /// Resolve a direct `Type::Struct` or `Type::Record` into its byte layout.
@@ -289,21 +289,33 @@ pub fn resolve_struct_layout(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
-    resolve_struct_layout_selected(ty, ctx, None)
+    resolve_struct_layout_selected(ty, ctx, None, None)
+}
+
+/// Like [`resolve_struct_layout`], reusing a caller-held [`crate::generic::ExistingTypeIndex`]
+/// built from `ctx.types`.
+pub fn resolve_struct_layout_with_index(
+    ty: MirType,
+    ctx: &MirValidationContext<'_>,
+    index: &crate::generic::ExistingTypeIndex,
+) -> Result<MirStructLayout, StructLayoutRefusal> {
+    resolve_struct_layout_selected(ty, ctx, None, Some(index))
 }
 
 fn resolve_struct_layout_selected(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
     selected: Option<&[Symbol]>,
+    index: Option<&crate::generic::ExistingTypeIndex>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
-    resolve_struct_layout_inner(ty, ctx, selected, &mut Vec::new())
+    resolve_struct_layout_inner(ty, ctx, selected, index, &mut Vec::new())
 }
 
 fn resolve_struct_layout_inner(
     ty: MirType,
     ctx: &MirValidationContext<'_>,
     selected: Option<&[Symbol]>,
+    index: Option<&crate::generic::ExistingTypeIndex>,
     visiting: &mut Vec<radix_hir::DefId>,
 ) -> Result<MirStructLayout, StructLayoutRefusal> {
     let types = ctx.types.as_table();
@@ -343,8 +355,13 @@ fn resolve_struct_layout_inner(
     }
     let instantiated_fields = application
         .map(|applied| {
-            crate::class_param::applied_class_field_types(applied, ctx)
-                .ok_or(StructLayoutRefusal::UnknownFields)
+            let pairs = match index {
+                Some(index) => {
+                    crate::class_param::applied_class_field_types_with_index(applied, ctx, index)
+                }
+                None => crate::class_param::applied_class_field_types(applied, ctx),
+            };
+            pairs.ok_or(StructLayoutRefusal::UnknownFields)
         })
         .transpose()?;
     if instantiated_fields.is_none()
@@ -531,7 +548,8 @@ fn field_spec(
     }
     match types.get(ty) {
         Type::Struct(def) => {
-            let layout = resolve_struct_layout_inner(MirType::semantic(ty), ctx, None, visiting)?;
+            let layout =
+                resolve_struct_layout_inner(MirType::semantic(ty), ctx, None, None, visiting)?;
             return Ok(FieldSpec {
                 name,
                 size: layout.size,
