@@ -376,8 +376,13 @@ describe "emitter assembly" {
 
     test "selects UTF-8 content and normalizes CRLF" {
         let string input ← "+++ toml\r\nname = \"é\"\r\n+++ sexp mir\r\n(mir (schema 2) (text \"λ\"))\r\n+++ text stdout\r\nignored\r\n"
-        assert emitter.select_section(input, "mir") ≡ "(mir (schema 2) (text \"λ\"))\n"
-        assert emitter.select_section("(mir (schema 2))\r\n", "mir") ≡ "(mir (schema 2))\n"
+        do {
+            assert emitter.select_section(input, "mir") ≡ "(mir (schema 2) (text \"λ\"))\n"
+            assert emitter.select_section("(mir (schema 2))\r\n", "mir") ≡ "(mir (schema 2))\n"
+        }
+        catch err {
+            assert false
+        }
     }
 
     test "dispatches a valid schema" {

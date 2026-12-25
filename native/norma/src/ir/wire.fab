@@ -937,7 +937,7 @@ describe "wire profiles and limits" {
             }
         }
         let sexp.Limits excessive ← sexp.Limits { bytes = 10, nodes = 10, children = 10, atom_bytes = 10, depth = 1025 }
-        do { wire.parse_hir("a" ↦ list<b8>, excessive)
+        do { wire.parse_hir("(a)" ↦ list<b8>, excessive)
             assert false } catch err { assert true }
     }
 
