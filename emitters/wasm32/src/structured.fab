@@ -1,0 +1,345 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/structured.fab} provides the test-only structured
+branch lowering entry point for comparing structured WebAssembly control flow
+(\texttt{if}/\texttt{else}/\texttt{end} and
+\texttt{loop}/\texttt{if}/\texttt{br}/\texttt{end}) against the
+\texttt{\#1929} \texttt{loop + br\_table} dispatcher on identical verified
+\texttt{norma:isa} inputs (\texttt{\#1932}).
+
+\subsection*{Entry Points and Boundaries}
+\begin{itemize}
+  \item \textbf{\texttt{compile\_verified\_isa\_module}:} legalizes each
+        function without if-conversion, plans structured regions via
+        \texttt{norma:isa/stack\_structured.plan\_module\_structured} (falling
+        back to \texttt{LoopBrTable} for irreducible or general CFGs), verifies
+        the plan via \texttt{norma:isa/stack\_validate}, and encodes WebAssembly
+        bytes via \texttt{./encode.encode\_verified\_module}.
+  \item \textbf{\texttt{compile\_dispatcher\_module}:} runs the identical
+        legalization and verification stages without if-conversion, substituting
+        \texttt{norma:isa/stack\_plan.plan\_module} so structured and dispatcher
+        outputs are measured strictly apples-to-apples.
+  \item \textbf{\texttt{encode\_verified\_structured}:} fail-closed wrapper over
+        \texttt{./encode.encode\_verified\_module} rejecting stale proofs,
+        non-stack profiles, and corrupted plans.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Test-only path:} does not alter \texttt{pipeline.fab},
+        \texttt{main.fab}, or default CLI routing.
+  \item \textbf{No if-conversion:} \texttt{enable\_select\_opt} is intentionally
+        omitted on both comparison paths so pure diamonds retain their
+        4-block CFG and compare structured \texttt{if}/\texttt{else} directly
+        against \texttt{loop + br\_table}.
+\end{itemize}
+
++++ faber
+# Test-only structured Wasm lowering encoder comparing norma:isa/stack_structured
+# against the #1929 br_table dispatcher on identical verified norma:isa inputs (#1932).
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_structured"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "./encode"
+
+@ public
+class StructuredError {
+    let string stage
+    let string message
+}
+
+@ public
+class StructuredCompileResult {
+    let list<b8> wasm_bytes
+    let ir.Module final_module
+    let stack_validate.VerifiedModuleStackPlan verified_plan
+    let list<stack_structured.StructuredKind> func_kinds
+    let list<string> func_reasons
+}
+
+@ public
+fn format_structured_error(StructuredError err) → string {
+    return "wasm32 structured error [§{stage}]: §{msg}"(stage: err.stage, msg: err.message)
+}
+
+fn st_err(string stage, string message) → StructuredError {
+    return StructuredError { stage ← stage, message ← message }
+}
+
+fn legalize_func_no_select(ir.Func f, profile.TargetProfile p) → ir.Func ⇥ StructuredError {
+    mut validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← -1 }
+
+    do {
+        vf ← validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw st_err("validate", validate.format_error(errs[0]))
+    }
+
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+    let list<legalize.LegalizeError> gate_errs ← legalize.check_encoding_ready(lf)
+    require gate_errs.is_empty() throw st_err("legalize", legalize.format_legalize_error(gate_errs[0]))
+    return lf.func
+}
+
+fn prepare_module(validate.VerifiedModule vm, profile.TargetProfile p) → validate.VerifiedModule ⇥ StructuredError {
+    require profile.is_stack(p) throw st_err("profile", "profile `§` is not a stack execution model"(p.id))
+    require validate.is_module_proof_current(vm, vm.module) throw st_err("validate", "input VerifiedModule proof is stale")
+    mut list<ir.Func> prepared_funcs ← empty
+
+    for from vm.module.functions let f {
+        prepared_funcs.append(legalize_func_no_select(f, p))
+    }
+
+    let ir.Module updated ← ir.Module { revision ← vm.module.revision + 1, functions ← prepared_funcs } from vm.module
+
+    do {
+        return validate.verify_module_proof(updated)
+    }
+    catch errs {
+        throw st_err("validate", validate.format_error(errs[0]))
+    }
+}
+
+class EncodedPair {
+    let list<b8> wasm_bytes
+    let stack_validate.VerifiedModuleStackPlan verified_plan
+}
+
+fn verify_and_encode(stack_plan.ModuleStackPlan plan, ir.Module m, profile.TargetProfile p, signed profile_revision) → EncodedPair ⇥ StructuredError {
+    mut stack_validate.VerifiedModuleStackPlan vplan ← stack_validate.VerifiedModuleStackPlan { plan ← plan, verified_graph_revision ← -1, verified_profile_revision ← -1, verified_target_id ← "" }
+
+    do {
+        vplan ← stack_validate.verify_module_stack_plan_proof(plan, m, p, profile_revision)
+    }
+    catch errs {
+        throw st_err("stack-validate", stack_validate.format_error(errs[0]))
+    }
+
+    do {
+        let list<b8> wasm ← encode.encode_verified_module(vplan, m, p, profile_revision)
+        return EncodedPair { wasm_bytes ← wasm, verified_plan ← vplan }
+    }
+    catch err {
+        throw st_err("encode", encode.format_encode_error(err))
+    }
+}
+
+@ public
+fn encode_verified_structured(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → list<b8> ⇥ encode.EncodeError {
+    return encode.encode_verified_module(proof, m, p, profile_revision)
+}
+
+@ public
+fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → StructuredCompileResult ⇥ StructuredError {
+    let validate.VerifiedModule vm_final ← prepare_module(vm, p)
+    mut stack_structured.StructuredModulePlanResult planned ← stack_structured.StructuredModulePlanResult { plan ← stack_plan.ModuleStackPlan { module_name ← "", graph_revision ← -1, profile_revision ← -1, target_id ← "", functions ← empty, exports ← empty }, func_kinds ← empty, func_reasons ← empty }
+
+    do {
+        planned ← stack_structured.plan_module_structured(vm_final, p, profile_revision)
+    }
+    catch errs {
+        throw st_err("stack-structured", stack_plan.format_error(errs[0]))
+    }
+
+    let EncodedPair enc ← verify_and_encode(planned.plan, vm_final.module, p, profile_revision)
+    return StructuredCompileResult { wasm_bytes ← enc.wasm_bytes, final_module ← vm_final.module, verified_plan ← enc.verified_plan, func_kinds ← planned.func_kinds, func_reasons ← planned.func_reasons }
+}
+
+@ public
+fn compile_dispatcher_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → StructuredCompileResult ⇥ StructuredError {
+    let validate.VerifiedModule vm_final ← prepare_module(vm, p)
+    mut stack_plan.ModuleStackPlan plan ← stack_plan.ModuleStackPlan { module_name ← "", graph_revision ← -1, profile_revision ← -1, target_id ← "", functions ← empty, exports ← empty }
+
+    do {
+        plan ← stack_plan.plan_module(vm_final, p, profile_revision)
+    }
+    catch errs {
+        throw st_err("stack-plan", stack_plan.format_error(errs[0]))
+    }
+
+    let EncodedPair enc ← verify_and_encode(plan, vm_final.module, p, profile_revision)
+    let list<stack_structured.StructuredKind> kinds ← plan.functions.map(fn (stack_plan.FuncStackPlan fp) capture ∴ when fp.dispatch.kind ≡ stack_plan.DispatchKind.Direct then stack_structured.StructuredKind.Direct else stack_structured.StructuredKind.FallbackDispatcher)
+    let list<string> reasons ← plan.functions.map(fn (stack_plan.FuncStackPlan ?) capture ∴ "loop+br_table dispatcher baseline")
+    return StructuredCompileResult { wasm_bytes ← enc.wasm_bytes, final_module ← vm_final.module, verified_plan ← enc.verified_plan, func_kinds ← kinds, func_reasons ← reasons }
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_structured"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "./binary"
+import from "./structured"
+
+fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }
+}
+
+fn mk_bp(signed val, ir.ScalarTy ty, signed f, signed b) → ir.BlockParam {
+    return ir.BlockParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_i(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, signed f, signed b) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← ir.origin(f, b, id, 0) }
+}
+
+fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "expected valid module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn has_wasm_magic(list<b8> bytes) → bool {
+    if bytes.length() ≺ 8 then return false
+
+    return bytes[0] ≡ binary.byte_of(0x00) and bytes[1] ≡ binary.byte_of(0x61) and bytes[2] ≡ binary.byte_of(0x73) and bytes[3] ≡ binary.byte_of(0x6D)
+}
+
+fn make_diamond_mod(bool trapping) → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 100 } }, 0, 1)
+    let ir.ScalarOp arm_op ← when trapping then variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 10, rhs ← 1 } else variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 1 }
+    let ir.Inst t1 ← mk_i(1, 11, ir.ScalarTy.I64, arm_op, 0, 1)
+    let ir.Inst e0 ← mk_i(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, t1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [11] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [e0], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I64, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "diamond", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "diamond_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "diamond", func_id ← 0 }] }
+}
+
+fn make_sum_loop_mod() → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, 0, 0)
+    let ir.Inst c1 ← mk_i(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, 0, 0)
+    let ir.Inst cmp ← mk_i(2, 12, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLe, lhs ← 3, rhs ← 0 }, 0, 1)
+    let ir.Inst acc_next ← mk_i(3, 13, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 3 }, 0, 2)
+    let ir.Inst c1b ← mk_i(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, 0, 2)
+    let ir.Inst i_next ← mk_i(5, 15, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 14 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, c1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [10, 11] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I64, 0, 1), mk_bp(3, ir.ScalarTy.I64, 0, 1)], insts ← [cmp], term ← variant ir.Term.Branch { cond ← 12, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← empty } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [acc_next, c1b, i_next], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [13, 15] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [2] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "sum_to", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "sum_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "sum_to", func_id ← 0 }] }
+}
+
+fn make_irred_mod() → ir.Module {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst b1_sub ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 10 }, 0, 1)
+    let ir.Inst b1_acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 10 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst b1_gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Inst c2 ← mk_i(5, 20, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst b2_sub ← mk_i(6, 21, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 7, rhs ← 20 }, 0, 2)
+    let ir.Inst c10 ← mk_i(7, 22, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, 0, 2)
+    let ir.Inst b2_acc ← mk_i(8, 23, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 8, rhs ← 22 }, 0, 2)
+    let ir.Inst c0b ← mk_i(9, 24, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 2)
+    let ir.Inst b2_gt ← mk_i(10, 25, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 21, rhs ← 24 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(5, ir.ScalarTy.I32, 0, 1), mk_bp(6, ir.ScalarTy.I32, 0, 1)], insts ← [c1, b1_sub, b1_acc, c0, b1_gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 2, target ← 2, args ← [11, 12] }, else_edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(7, ir.ScalarTy.I32, 0, 2), mk_bp(8, ir.ScalarTy.I32, 0, 2)], insts ← [c2, b2_sub, c10, b2_acc, c0b, b2_gt], term ← variant ir.Term.Branch { cond ← 25, then_edge ← ir.Edge { id ← 4, target ← 1, args ← [21, 23] }, else_edge ← ir.Edge { id ← 5, target ← 3, args ← [23] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(30, ir.ScalarTy.I32, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [30] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "irred", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I32, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "irred_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "irred", func_id ← 0 }] }
+}
+
+describe "wasm32 structured lowering" {
+    test "diamond and natural loop produce smaller direct Wasm than dispatcher" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        do {
+            for from [make_diamond_mod(false), make_diamond_mod(true)] let dm {
+                let validate.VerifiedModule vm ← must_verify_mod(dm)
+                let structured.StructuredCompileResult st ← structured.compile_verified_isa_module(vm, wasm, 1)
+                let structured.StructuredCompileResult dp ← structured.compile_dispatcher_module(vm, wasm, 1)
+                assert has_wasm_magic(st.wasm_bytes)
+                assert has_wasm_magic(dp.wasm_bytes)
+                assert st.func_kinds[0] ≡ stack_structured.StructuredKind.Diamond
+                assert st.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.Direct
+                assert dp.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+                assert st.wasm_bytes.length() ≺ dp.wasm_bytes.length()
+            }
+
+            let validate.VerifiedModule vm_loop ← must_verify_mod(make_sum_loop_mod())
+            let structured.StructuredCompileResult st_loop ← structured.compile_verified_isa_module(vm_loop, wasm, 1)
+            let structured.StructuredCompileResult dp_loop ← structured.compile_dispatcher_module(vm_loop, wasm, 1)
+            assert has_wasm_magic(st_loop.wasm_bytes)
+            assert has_wasm_magic(dp_loop.wasm_bytes)
+            assert st_loop.func_kinds[0] ≡ stack_structured.StructuredKind.NaturalLoop
+            assert st_loop.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.Direct
+            assert dp_loop.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            assert st_loop.wasm_bytes.length() ≺ dp_loop.wasm_bytes.length()
+        }
+        catch err {
+            panic "unexpected error: §"(structured.format_structured_error(err))
+        }
+    }
+
+    test "irreducible CFG falls back to dispatcher with identical bytes" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let validate.VerifiedModule vm ← must_verify_mod(make_irred_mod())
+
+        do {
+            let structured.StructuredCompileResult st ← structured.compile_verified_isa_module(vm, wasm, 1)
+            let structured.StructuredCompileResult dp ← structured.compile_dispatcher_module(vm, wasm, 1)
+            assert st.func_kinds[0] ≡ stack_structured.StructuredKind.FallbackDispatcher
+            assert st.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            assert st.wasm_bytes ≡ dp.wasm_bytes
+        }
+        catch err {
+            panic "unexpected error: §"(structured.format_structured_error(err))
+        }
+    }
+
+    test "fails closed on stale proof, non-stack profile, and corrupted plan" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let validate.VerifiedModule vm ← must_verify_mod(make_diamond_mod(false))
+        let validate.VerifiedModule stale_vm ← validate.VerifiedModule { verified_revision ← vm.verified_revision + 1 } from vm
+
+        do {
+            let _ ? ← structured.compile_verified_isa_module(stale_vm, wasm, 1)
+            assert false
+        }
+        catch err {
+            assert err.stage ≡ "validate"
+        }
+
+        do {
+            let _ ? ← structured.compile_verified_isa_module(vm, profile.aarch64_apple_darwin(), 1)
+            assert false
+        }
+        catch err {
+            assert err.stage ≡ "profile"
+        }
+
+        do {
+            let structured.StructuredCompileResult ok_res ← structured.compile_verified_isa_module(vm, wasm, 1)
+            let stack_plan.ModuleStackPlan bad_plan ← stack_plan.ModuleStackPlan { exports ← [stack_plan.ExportStackPlan { name ← "ghost", func_id ← 99, func_plan_index ← 99 }] } from ok_res.verified_plan.plan
+            let stack_validate.VerifiedModuleStackPlan forged ← stack_validate.VerifiedModuleStackPlan { plan ← bad_plan } from ok_res.verified_plan
+
+            do {
+                let _ ? ← structured.encode_verified_structured(forged, ok_res.final_module, wasm, 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "invalid-plan"
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+}

@@ -1,0 +1,446 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/structured\_bench.fab} is the pure-Faber
+validation and benchmark runner for issue \texttt{\#1932} (ISA C6). It builds
+identical verified \texttt{norma:isa} modules for a single reducible pure
+diamond, a single reducible trapping-arm diamond, three natural loops
+(\texttt{sum\_to}, \texttt{gcd}, and cycle-safe \texttt{swap\_n}), and an
+irreducible two-entry loop (\texttt{irred}). Each module is compiled through
+both \texttt{structured.compile\_verified\_isa\_module} and
+\texttt{structured.compile\_dispatcher\_module} (with no if-conversion on either
+path), validated with \texttt{wasm-tools validate}, inspected with
+\texttt{wasm-tools print}, and executed repeatedly under \texttt{wasmtime}.
+
+\subsection*{Measured Outputs}
+\begin{itemize}
+  \item \textbf{Compile time:} repeated in-process compilation timings via
+        \texttt{norma:time.monotonic} for structured vs.\ dispatcher lowering.
+  \item \textbf{Code size:} total emitted \texttt{.wasm} bytes for both
+        variants.
+  \item \textbf{Runtime samples:} repeated \texttt{wasmtime --invoke} timings
+        (after one warmup run) including 50M-iteration loops where execution
+        time dominates process startup, plus single-call diamonds and the
+        irreducible fallback.
+  \item \textbf{Semantic equivalence and fallback:} asserts identical results
+        (including trapping behavior on \texttt{safe\_div(1, 0)}) and verifies
+        that the irreducible CFG falls back to \texttt{loop + br\_table} with
+        identical bytes and outputs.
+\end{itemize}
+
++++ faber
+# Validation and benchmark runner comparing structured Wasm lowering against
+# the #1929 br_table dispatcher on identical verified norma:isa inputs (#1932).
+import from "norma:console"
+import from "norma:fs"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_structured"
+import from "norma:isa/validate"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+import from "./structured"
+
+const signed COMPILE_ITERS = 20
+const signed RUN_ITERS = 7
+
+class CmdResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class BenchCase {
+    let string name
+    let ir.Module module
+    let string export_name
+    let stack_structured.StructuredKind expect_kind
+    let list<string> bench_args
+    let string bench_expect
+}
+
+class CaseStats {
+    let string name
+    let string kind
+    let signed st_bytes
+    let signed dp_bytes
+    let list<signed> st_compile_us
+    let list<signed> dp_compile_us
+    let list<signed> st_run_us
+    let list<signed> dp_run_us
+}
+
+fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }
+}
+
+fn mk_bp(signed val, ir.ScalarTy ty, signed f, signed b) → ir.BlockParam {
+    return ir.BlockParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_i(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, signed f, signed b) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← ir.origin(f, b, id, 0) }
+}
+
+fn must_verify(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "invalid IR module §: §"(m.name, validate.format_error(errs[0]))
+    }
+}
+
+fn run_cmd(list<string> argv) → CmdResult {
+    do {
+        let value raw ← process.capture(argv)
+        let signed status ↤ (value.get(raw, "status")) ⊥ -1
+        let string out ↤ (value.get(raw, "stdout")) ⊥ ""
+        let string err ↤ (value.get(raw, "stderr")) ⊥ ""
+        return CmdResult { status ← status, stdout ← out, stderr ← err }
+    }
+    catch err {
+        panic "failed to run `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn require_ok(CmdResult res, string label) → void {
+    if res.status ≢ 0 {
+        panic "§ failed (exit §)\nstdout:\n§\nstderr:\n§"(label, res.status, res.stdout, res.stderr)
+    }
+}
+
+fn write_bytes(string path, list<b8> data) → void {
+    do {
+        fs.write_bytes(path, data)
+    }
+    catch err {
+        panic "failed to write §: §"(path, err)
+    }
+}
+
+fn make_work_dir() → string {
+    do {
+        return fs.create_temp_dir("", "faber-wasm32-struct-")
+    }
+    catch err {
+        panic "failed to create temp dir: §"(err)
+    }
+}
+
+fn invoke_wasm(string wasm_path, string func_name, list<string> fn_args) → CmdResult {
+    mut list<string> argv ← ["wasmtime", "--invoke", func_name, "--", wasm_path]
+    argv.extend(fn_args)
+    return run_cmd(argv)
+}
+
+fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, string expected) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+    require_ok(res, "wasmtime §(§)"(func_name, fn_args.join(", ")))
+    let string actual ← res.stdout.trim()
+
+    if actual ≢ expected {
+        panic "wasmtime §(§): expected `§`, got `§`"(func_name, fn_args.join(", "), expected, actual)
+    }
+}
+
+fn expect_trap(string wasm_path, string func_name, list<string> fn_args) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+
+    if res.status ≡ 0 {
+        panic "wasmtime §(§): expected trap, got `§`"(func_name, fn_args.join(", "), res.stdout.trim())
+    }
+}
+
+fn validate_and_print_wat(string wasm_path, string label) → string {
+    require_ok(run_cmd(["wasm-tools", "validate", wasm_path]), "wasm-tools validate §"(label))
+    let CmdResult res ← run_cmd(["wasm-tools", "print", wasm_path])
+    require_ok(res, "wasm-tools print §"(label))
+    return res.stdout
+}
+
+fn elapsed_us(signed start_ns, signed end_ns) → signed {
+    return (end_ns - start_ns) / 1000
+}
+
+fn median_val(list<signed> xs) → signed {
+    let list<signed> sorted ← xs.sorted()
+    return sorted[sorted.length() / 2]
+}
+
+fn fmt_ms(signed us) → string {
+    let signed whole ← us / 1000
+    let signed frac ← us % 1000
+    return "§.§"(whole, frac ¶ "03d")
+}
+
+fn fmt_samples_ms(list<signed> xs) → string {
+    return xs.map(fmt_ms).join(", ")
+}
+
+fn fmt_samples_us(list<signed> xs) → string {
+    return xs.map(fn (signed x) ∴ "§"(x)).join(", ")
+}
+
+fn make_diamond_mod(string name, string export_name, bool trapping) → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 100 } }, 0, 1)
+    let ir.ScalarOp arm_op ← when trapping then variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 10, rhs ← 1 } else variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 1 }
+    let ir.Inst t1 ← mk_i(1, 11, ir.ScalarTy.I64, arm_op, 0, 1)
+    let ir.Inst e0 ← mk_i(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, t1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [11] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [e0], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I64, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← export_name, revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← name, revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← export_name, func_id ← 0 }] }
+}
+
+fn make_sum_loop_mod() → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, 0, 0)
+    let ir.Inst c1 ← mk_i(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, 0, 0)
+    let ir.Inst cmp ← mk_i(2, 12, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLe, lhs ← 3, rhs ← 0 }, 0, 1)
+    let ir.Inst acc_next ← mk_i(3, 13, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 3 }, 0, 2)
+    let ir.Inst c1b ← mk_i(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, 0, 2)
+    let ir.Inst i_next ← mk_i(5, 15, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 14 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, c1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [10, 11] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I64, 0, 1), mk_bp(3, ir.ScalarTy.I64, 0, 1)], insts ← [cmp], term ← variant ir.Term.Branch { cond ← 12, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← empty } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [acc_next, c1b, i_next], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [13, 15] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [2] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "sum_to", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "sum_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "sum_to", func_id ← 0 }] }
+}
+
+fn make_gcd_mod() → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, 0, 1)
+    let ir.Inst ne ← mk_i(1, 5, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Ne, lhs ← 3, rhs ← 4 }, 0, 1)
+    let ir.Inst rem ← mk_i(2, 6, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SRemFloor, lhs ← 2, rhs ← 3 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I64, 0, 1), mk_bp(3, ir.ScalarTy.I64, 0, 1)], insts ← [c0, ne], term ← variant ir.Term.Branch { cond ← 5, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← empty } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [rem], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [3, 6] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [2] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "gcd", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I64, 0), mk_p(1, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "gcd_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "gcd", func_id ← 0 }] }
+}
+
+fn make_swap_loop_mod() → ir.Module {
+    let ir.Inst c0 ← mk_i(0, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst gt ← mk_i(1, 7, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 5, rhs ← 6 }, 0, 1)
+    let ir.Inst c1 ← mk_i(2, 8, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst dec ← mk_i(3, 9, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 8 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(3, ir.ScalarTy.I64, 0, 1), mk_bp(4, ir.ScalarTy.I64, 0, 1), mk_bp(5, ir.ScalarTy.I32, 0, 1)], insts ← [c0, gt], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← empty } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c1, dec], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [4, 3, 9] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [3] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "swap_n", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I64, 0), mk_p(1, ir.ScalarTy.I64, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "swap_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "swap_n", func_id ← 0 }] }
+}
+
+fn make_self_loop_mod() → ir.Module {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst dec ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 2, rhs ← 10 }, 0, 1)
+    let ir.Inst acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I32, 0, 1), mk_bp(3, ir.ScalarTy.I32, 0, 1)], insts ← [c1, dec, acc, c0, gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [11, 12] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I32, 0, 2)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "self_sum", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I32, 0), mk_p(1, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2] }
+    return ir.Module { name ← "self_sum_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "self_sum", func_id ← 0 }] }
+}
+
+fn make_irred_mod() → ir.Module {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst b1_sub ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 10 }, 0, 1)
+    let ir.Inst b1_acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 10 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst b1_gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Inst c2 ← mk_i(5, 20, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst b2_sub ← mk_i(6, 21, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 7, rhs ← 20 }, 0, 2)
+    let ir.Inst c10 ← mk_i(7, 22, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, 0, 2)
+    let ir.Inst b2_acc ← mk_i(8, 23, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 8, rhs ← 22 }, 0, 2)
+    let ir.Inst c0b ← mk_i(9, 24, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 2)
+    let ir.Inst b2_gt ← mk_i(10, 25, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 21, rhs ← 24 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(5, ir.ScalarTy.I32, 0, 1), mk_bp(6, ir.ScalarTy.I32, 0, 1)], insts ← [c1, b1_sub, b1_acc, c0, b1_gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 2, target ← 2, args ← [11, 12] }, else_edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(7, ir.ScalarTy.I32, 0, 2), mk_bp(8, ir.ScalarTy.I32, 0, 2)], insts ← [c2, b2_sub, c10, b2_acc, c0b, b2_gt], term ← variant ir.Term.Branch { cond ← 25, then_edge ← ir.Edge { id ← 4, target ← 1, args ← [21, 23] }, else_edge ← ir.Edge { id ← 5, target ← 3, args ← [23] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(30, ir.ScalarTy.I32, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [30] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "irred", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I32, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "irred_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "irred", func_id ← 0 }] }
+}
+
+fn check_wat_shape(string name, stack_structured.StructuredKind expect_kind, string wat_st, string wat_dp) → void {
+    if ¬ wat_dp.contains("loop") or ¬ wat_dp.contains("br_table") {
+        panic "§: expected dispatcher WAT to contain loop and br_table"(name)
+    }
+
+    match expect_kind {
+        case stack_structured.StructuredKind.Diamond {
+            let bool bad_select ← name ≡ "diamond_pure" and wat_st.contains("select")
+
+            if ¬ wat_st.contains("if") or ¬ wat_st.contains("else") or wat_st.contains("br_table") or wat_st.contains("loop") or bad_select {
+                panic "§: expected structured diamond WAT with if/else and no loop/br_table"(name)
+            }
+        }
+        case stack_structured.StructuredKind.NaturalLoop {
+            if ¬ wat_st.contains("loop") or ¬ wat_st.contains("if") or wat_st.contains("br_table") {
+                panic "§: expected structured loop WAT with loop/if and no br_table"(name)
+            }
+        }
+        case stack_structured.StructuredKind.FallbackDispatcher {
+            if ¬ wat_st.contains("loop") or ¬ wat_st.contains("br_table") {
+                panic "§: expected irreducible fallback WAT to contain loop and br_table"(name)
+            }
+        }
+        case _ {}
+    }
+}
+
+fn verify_case_semantics(string name, string st_path, string dp_path) → void {
+    for from [st_path, dp_path] let p {
+        switch name {
+            case "diamond_pure" {
+                expect_invoke(p, "pick", ["1", "5"], "105")
+                expect_invoke(p, "pick", ["0", "5"], "42")
+            }
+            case "diamond_trap" {
+                expect_invoke(p, "safe_div", ["0", "0"], "42")
+                expect_invoke(p, "safe_div", ["1", "4"], "25")
+                expect_trap(p, "safe_div", ["1", "0"])
+            }
+            case "loop_sum" {
+                expect_invoke(p, "sum_to", ["100"], "5050")
+            }
+            case "loop_gcd" {
+                expect_invoke(p, "gcd", ["48", "18"], "6")
+                expect_invoke(p, "gcd", ["1071", "462"], "21")
+                expect_invoke(p, "gcd", ["17", "13"], "1")
+            }
+            case "loop_swap" {
+                expect_invoke(p, "swap_n", ["11", "99", "0"], "11")
+                expect_invoke(p, "swap_n", ["11", "99", "1"], "99")
+                expect_invoke(p, "swap_n", ["11", "99", "5"], "99")
+            }
+            case "loop_self" {
+                expect_invoke(p, "self_sum", ["1", "0"], "1")
+                expect_invoke(p, "self_sum", ["10", "0"], "55")
+                expect_invoke(p, "self_sum", ["100", "5"], "5055")
+            }
+            case "irred" {
+                expect_invoke(p, "irred", ["1", "3", "0"], "12")
+                expect_invoke(p, "irred", ["0", "3", "0"], "21")
+            }
+            default {}
+        }
+    }
+}
+
+fn measure_runtime(string wasm_path, string export_name, list<string> args, string expected) → list<signed> {
+    # One warmup invocation before taking repeated samples.
+    expect_invoke(wasm_path, export_name, args, expected)
+    mut list<signed> samples ← empty
+
+    for exclusive RUN_ITERS {
+        let signed t0 ← time.monotonic()
+        expect_invoke(wasm_path, export_name, args, expected)
+        let signed t1 ← time.monotonic()
+        samples.append(elapsed_us(t0, t1))
+    }
+
+    return samples
+}
+
+fn run_case(string work_dir, profile.TargetProfile wasm, BenchCase bc) → CaseStats {
+    let validate.VerifiedModule vm ← must_verify(bc.module)
+    mut list<signed> st_compile_us ← empty
+    mut list<signed> dp_compile_us ← empty
+    mut list<b8> st_bytes ← empty
+    mut list<b8> dp_bytes ← empty
+    mut stack_structured.StructuredKind got_kind ← stack_structured.StructuredKind.Direct
+
+    do {
+        for exclusive COMPILE_ITERS {
+            let signed t0 ← time.monotonic()
+            let structured.StructuredCompileResult st_res ← structured.compile_verified_isa_module(vm, wasm, 1)
+            let signed t1 ← time.monotonic()
+            st_compile_us.append(elapsed_us(t0, t1))
+            st_bytes ← st_res.wasm_bytes
+            got_kind ← st_res.func_kinds[0]
+            let signed t2 ← time.monotonic()
+            let structured.StructuredCompileResult dp_res ← structured.compile_dispatcher_module(vm, wasm, 1)
+            let signed t3 ← time.monotonic()
+            dp_compile_us.append(elapsed_us(t2, t3))
+            dp_bytes ← dp_res.wasm_bytes
+        }
+    }
+    catch err {
+        panic "§ compile failed: §"(bc.name, structured.format_structured_error(err))
+    }
+
+    if got_kind ≢ bc.expect_kind {
+        panic "§: expected kind §, got §"(bc.name, stack_structured.structured_kind_name(bc.expect_kind), stack_structured.structured_kind_name(got_kind))
+    }
+
+    if bc.expect_kind ≡ stack_structured.StructuredKind.FallbackDispatcher and st_bytes ≢ dp_bytes {
+        panic "§: irreducible fallback bytes differed from dispatcher"(bc.name)
+    }
+
+    let string st_path ← fs.join([work_dir, "§_structured.wasm"(bc.name)])
+    let string dp_path ← fs.join([work_dir, "§_dispatcher.wasm"(bc.name)])
+    write_bytes(st_path, st_bytes)
+    write_bytes(dp_path, dp_bytes)
+    let string wat_st ← validate_and_print_wat(st_path, "§ structured"(bc.name))
+    let string wat_dp ← validate_and_print_wat(dp_path, "§ dispatcher"(bc.name))
+    check_wat_shape(bc.name, bc.expect_kind, wat_st, wat_dp)
+    verify_case_semantics(bc.name, st_path, dp_path)
+    let list<signed> st_run_us ← measure_runtime(st_path, bc.export_name, bc.bench_args, bc.bench_expect)
+    let list<signed> dp_run_us ← measure_runtime(dp_path, bc.export_name, bc.bench_args, bc.bench_expect)
+    return CaseStats { name ← bc.name, kind ← stack_structured.structured_kind_name(got_kind), st_bytes ← st_bytes.length(), dp_bytes ← dp_bytes.length(), st_compile_us ← st_compile_us, dp_compile_us ← dp_compile_us, st_run_us ← st_run_us, dp_run_us ← dp_run_us }
+}
+
+fn print_report(list<CaseStats> stats) → void {
+    console.write_line("case | kind | struct_bytes | disp_bytes | delta_bytes | struct_compile_med_us | disp_compile_med_us | struct_run_med_ms | disp_run_med_ms") ⊥ pass
+    console.write_line("--- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---") ⊥ pass
+
+    for from stats let s {
+        let signed delta ← s.st_bytes - s.dp_bytes
+        console.write_line("§ | § | § | § | § | § | § | § | §"(s.name, s.kind, s.st_bytes, s.dp_bytes, delta, median_val(s.st_compile_us), median_val(s.dp_compile_us), fmt_ms(median_val(s.st_run_us)), fmt_ms(median_val(s.dp_run_us)))) ⊥ pass
+    }
+
+    console.write_line("") ⊥ pass
+    console.write_line("Repeated samples (compile in us, N=§; wasmtime wall-clock in ms, N=§ after 1 warmup):"(COMPILE_ITERS, RUN_ITERS)) ⊥ pass
+
+    for from stats let s {
+        console.write_line("- § [§]:"(s.name, s.kind)) ⊥ pass
+        console.write_line("  compile_us structured: [§]"(fmt_samples_us(s.st_compile_us))) ⊥ pass
+        console.write_line("  compile_us dispatcher: [§]"(fmt_samples_us(s.dp_compile_us))) ⊥ pass
+        console.write_line("  run_ms structured:     [§]"(fmt_samples_ms(s.st_run_us))) ⊥ pass
+        console.write_line("  run_ms dispatcher:     [§]"(fmt_samples_ms(s.dp_run_us))) ⊥ pass
+    }
+}
+
+main {
+    let string work_dir ← make_work_dir()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let list<BenchCase> cases ← [
+        BenchCase { name ← "diamond_pure", module ← make_diamond_mod("diamond_pure_mod", "pick", false), export_name ← "pick", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "5"], bench_expect ← "105" },
+        BenchCase { name ← "diamond_trap", module ← make_diamond_mod("diamond_trap_mod", "safe_div", true), export_name ← "safe_div", expect_kind ← stack_structured.StructuredKind.Diamond, bench_args ← ["1", "4"], bench_expect ← "25" },
+        BenchCase { name ← "loop_sum", module ← make_sum_loop_mod(), export_name ← "sum_to", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["50000000"], bench_expect ← "1250000025000000" },
+        BenchCase { name ← "loop_gcd", module ← make_gcd_mod(), export_name ← "gcd", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["1071", "462"], bench_expect ← "21" },
+        BenchCase { name ← "loop_swap", module ← make_swap_loop_mod(), export_name ← "swap_n", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["11", "99", "50000000"], bench_expect ← "11" },
+        BenchCase { name ← "loop_self", module ← make_self_loop_mod(), export_name ← "self_sum", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["100", "0"], bench_expect ← "5050" },
+        BenchCase { name ← "irred", module ← make_irred_mod(), export_name ← "irred", expect_kind ← stack_structured.StructuredKind.FallbackDispatcher, bench_args ← ["1", "1000000", "0"], bench_expect ← "5500000" }
+    ]
+    mut list<CaseStats> stats ← empty
+
+    for from cases let bc {
+        stats.append(run_case(work_dir, wasm, bc))
+    }
+
+    print_report(stats)
+    fs.remove_tree(work_dir) ⊥ pass
+    console.write_line("all 7 structured vs dispatcher validation + benchmark cases passed") ⊥ pass
+}
