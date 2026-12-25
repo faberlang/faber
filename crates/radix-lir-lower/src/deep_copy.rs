@@ -2029,6 +2029,7 @@ pub(crate) fn build_deep_copy_helper(
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
         extra_blocks: Vec::new(),
+        known_variants: HashMap::new(),
     };
     let mut completed = Vec::new();
     let mut cursor = BlockCursor {

@@ -993,8 +993,9 @@ impl FnLowerer<'_> {
         let AggregateLayoutKind::Enum { variants, .. } = layout.kind else {
             return Err(refuse("option-chain-variant-field", &self.name));
         };
-        let (field_offset, field_repr) =
-            self.project_enum_variant_field(addr, 0, &variants, variant, field, cursor, completed)?;
+        let (field_offset, field_repr) = self.project_enum_variant_field(
+            addr, 0, &variants, variant, field, None, cursor, completed,
+        )?;
         let field_addr = self.emit_ptr_offset(&mut cursor.insts, addr, field_offset);
         Ok(self.load_from_addr(&mut cursor.insts, field_addr, &field_repr))
     }

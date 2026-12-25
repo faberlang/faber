@@ -294,6 +294,7 @@ fn build_boxed_eq_helper(
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
         extra_blocks: vec![],
+        known_variants: HashMap::new(),
     };
 
     let (_, l_layout) = lowerer.unbox_nominal_layout(helper.key.lhs_kind, helper.key.lhs_ty)?;
@@ -422,6 +423,7 @@ fn build_boxed_display_helper(
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
         extra_blocks: vec![],
+        known_variants: HashMap::new(),
     };
 
     let layout = crate::deep_copy::unbox_nominal_for_ty(
@@ -554,6 +556,7 @@ fn build_panic_format_helper(
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
         extra_blocks: vec![],
+        known_variants: HashMap::new(),
     };
 
     let mut cursor = BlockCursor {

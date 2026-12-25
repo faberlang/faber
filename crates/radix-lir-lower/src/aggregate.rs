@@ -487,6 +487,7 @@ impl FnLowerer<'_> {
         completed: &mut Vec<Block>,
     ) -> Result<ResolvedPlace, LowerError> {
         let storage = self.base_storage(&place.base)?.clone();
+        let direct_phys = matches!(storage, LocalStorage::Physical { .. });
         let (mut addr, mut current_repr) = match storage {
             LocalStorage::Void => {
                 if !place.projections.is_empty() {
@@ -903,12 +904,13 @@ impl FnLowerer<'_> {
                     else {
                         return Err(refuse("place-projection-variant-field", &self.name));
                     };
-                    let (field_offset, field_repr) = self.project_enum_variant_field(
+                    let (field_offset, field_repr) = self.project_place_variant_field(
                         addr,
                         static_offset,
                         &variants,
                         *variant,
                         *field,
+                        direct_phys.then_some((&place.base, proj_idx)),
                         cursor,
                         completed,
                     )?;
