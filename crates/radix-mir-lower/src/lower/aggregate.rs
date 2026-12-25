@@ -158,6 +158,48 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Whether a `conversio` `⊥` fallback must be lowered into a failure-only block
+    /// rather than eagerly in the main block.
+    ///
+    /// Defers call-containing expressions (side-effect order) and pure, nullary
+    /// container constructions (`empty`, empty `[]` / `{}`) whose type uses heap
+    /// allocation, so happy-path extractions avoid throwaway container allocations.
+    pub(super) fn should_defer_conversio_recovery(&self, recovery: &HirExpression) -> bool {
+        if radix_hir::visit::expr_contains_call(recovery) {
+            return true;
+        }
+        expr_is_pure_nullary_construction(recovery)
+            && !recovery.ty.is_some_and(|id| {
+                matches!(
+                    self.normalized_type(id),
+                    Type::Tensor(..)
+                        | Type::Vector(..)
+                        | Type::Matrix(..)
+                        | Type::Struct(_)
+                        | Type::Record(_)
+                        | Type::Applied(..)
+                )
+            })
+    }
+}
+
+fn expr_is_pure_nullary_construction(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Empty => true,
+        HirExpressionKind::Array(elements) => elements.is_empty(),
+        HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(members))) => {
+            members.is_empty()
+        }
+        HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Array(items))) => items.is_empty(),
+        HirExpressionKind::Ascribe { source, entries, .. } => {
+            entries.as_ref().is_some_and(Vec::is_empty)
+                || (entries.is_none() && expr_is_pure_nullary_construction(source))
+        }
+        _ => false,
+    }
+}
+
+impl FunctionBuilder<'_> {
     /// Lower a tuple literal into an ordered MIR aggregate temp.
     ///
     /// Elements are evaluated in order. Numeric literals for sized member

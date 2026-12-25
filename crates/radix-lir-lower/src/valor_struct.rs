@@ -557,29 +557,24 @@ impl FnLowerer<'_> {
                 cur,
                 comp,
                 |this, c, comp| {
-                    // `valor_get_map_or` inspects `fb.val_tag == TAG_OPT` to normalize raw
-                    // open-data maps, so never pass null. Reuse an already-materialized
-                    // recovery handle of matching map type instead of allocating a duplicate.
-                    let fb = if let Some(rec_op) = reusable_rec
+                    // Reuse an already-materialized recovery handle of matching map type via
+                    // `valor_get_map_or`; otherwise call `valor_get_map(vp, kk, vk)` so
+                    // `TAG_OPT` normalization runs with zero throwaway `map_new` allocation.
+                    let mp = if let Some(rec_op) = reusable_rec
                         && let LoweredValue::Handle {
                             ptr: fb_ptr,
                             kind: fb_kind,
                         } = this.lower_typed_operand(rec_op, c, comp, Some(dst_r))?
                         && fb_kind == kind
                     {
-                        fb_ptr
+                        let get_imp = this.imports.value_get_map_or();
+                        this.call_rt_import_val(&mut c.insts, get_imp, &[vp, fb_ptr], Ty::Ptr)
                     } else {
                         let kk_v = this.emit_const(&mut c.insts, Constant::I32(kk));
                         let vk_v = this.emit_const(&mut c.insts, Constant::I32(vk));
-                        let new_imp = if is_ledger {
-                            this.imports.ledger_new()
-                        } else {
-                            this.imports.map_new()
-                        };
-                        this.call_rt_import_val(&mut c.insts, new_imp, &[kk_v, vk_v], Ty::Ptr)
+                        let get_imp = this.imports.value_get_map();
+                        this.call_rt_import_val(&mut c.insts, get_imp, &[vp, kk_v, vk_v], Ty::Ptr)
                     };
-                    let get_imp = this.imports.value_get_map_or();
-                    let mp = this.call_rt_import_val(&mut c.insts, get_imp, &[vp, fb], Ty::Ptr);
                     Ok(LoweredValue::Handle { ptr: mp, kind })
                 },
             )?;
@@ -648,14 +643,9 @@ impl FnLowerer<'_> {
         self.st_ptr(&mut cur.insts, out_slot, out_mp);
 
         let valor_vk = i32::try_from(VALUE_KIND_VALOR).unwrap_or(0);
-        let fb = if vk == valor_vk {
-            out_mp
-        } else {
-            let vkv = self.emit_const(&mut cur.insts, Constant::I32(valor_vk));
-            self.call_rt_import_val(&mut cur.insts, new_imp, &[kk_v, vkv], Ty::Ptr)
-        };
-        let get_imp = self.imports.value_get_map_or();
-        let src_mp = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr);
+        let vkv = self.emit_const(&mut cur.insts, Constant::I32(valor_vk));
+        let get_imp = self.imports.value_get_map();
+        let src_mp = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, kk_v, vkv], Ty::Ptr);
         let keys_imp = self.imports.map_keys();
         let vals_imp = self.imports.map_values();
         let keys = self.call_rt_import_val(&mut cur.insts, keys_imp, &[src_mp], Ty::Ptr);

@@ -14,10 +14,10 @@ use radix_abi::{
     SYMBOL_MAP_CONTAINS, SYMBOL_MAP_GET, SYMBOL_MAP_KEYS, SYMBOL_MAP_NEW, SYMBOL_MAP_PUT,
     SYMBOL_MAP_VALUES, SYMBOL_TEXT_BITS, SYMBOL_TEXT_CONCAT, SYMBOL_TEXT_DEBUG, SYMBOL_TEXT_I64,
     SYMBOL_TRAP, SYMBOL_VALOR_ARRAY, SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_I64_OR,
-    SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_STRUCT_MAP_OR, SYMBOL_VALOR_I64, SYMBOL_VALOR_IS,
-    SYMBOL_VALOR_IS_GENUS_OR_MAP, SYMBOL_VALOR_MAP, SYMBOL_VALOR_NIHIL,
-    SYMBOL_VALOR_STRUCT_FROM_LEDGER, SYMBOL_VALOR_TEXT, VALOR_CLASS_GENUS, VALOR_CLASS_LISTA,
-    VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
+    SYMBOL_VALOR_GET_MAP, SYMBOL_VALOR_GET_MAP_OR, SYMBOL_VALOR_GET_STRUCT_MAP_OR,
+    SYMBOL_VALOR_I64, SYMBOL_VALOR_IS, SYMBOL_VALOR_IS_GENUS_OR_MAP, SYMBOL_VALOR_MAP,
+    SYMBOL_VALOR_NIHIL, SYMBOL_VALOR_STRUCT_FROM_LEDGER, SYMBOL_VALOR_TEXT, VALOR_CLASS_GENUS,
+    VALOR_CLASS_LISTA, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA,
 };
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
@@ -366,6 +366,18 @@ impl RuntimeHost for InterfaceHost {
                     .and_then(|es| es.iter().find(|(k, _)| k == &key).map(|(_, v)| *v))
                     .unwrap_or(0);
                 Ok(Some(Scalar::I64(val)))
+            }
+            SYMBOL_VALOR_GET_MAP => {
+                let vp = s_ptr(args[1]);
+                let out = match self.values.get(&vp).cloned() {
+                    Some(MockVal::Ledger(entries)) => {
+                        let (id, ptr) = self.alloc_handle(mem);
+                        self.ledgers.insert(id, entries);
+                        ptr
+                    }
+                    _ => 0,
+                };
+                Ok(Some(Scalar::Ptr(out)))
             }
             SYMBOL_VALOR_GET_MAP_OR => {
                 let vp = s_ptr(args[1]);

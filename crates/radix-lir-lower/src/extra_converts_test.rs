@@ -17,7 +17,7 @@ use radix_abi::{
     SYMBOL_TEXT_BYTES_LIST, SYMBOL_TEXT_EQ, SYMBOL_TEXT_FROM_ASCII, SYMBOL_TEXT_FROM_BYTES,
     SYMBOL_TEXT_I1, SYMBOL_TEXT_LENGTH, SYMBOL_TRAP, SYMBOL_TRAP_CONVERSION_STATUS,
     SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_F64_OR,
-    SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP_OR,
+    SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP, SYMBOL_VALOR_GET_MAP_OR,
     SYMBOL_VALOR_GET_OCTETI_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_IS, VALOR_CLASS_BIVALENS,
     VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS,
     VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
@@ -549,6 +549,18 @@ impl RuntimeHost for ExtraHost {
                     .map(|m| m.iter().map(|(_, v)| *v).collect())
                     .unwrap_or_default();
                 Ok(Some(Scalar::Ptr(self.put_array(vs))))
+            }
+            SYMBOL_VALOR_GET_MAP => {
+                let (Scalar::Ptr(id), Scalar::I32(kk), Scalar::I32(vk)) =
+                    (args[1], args[2], args[3])
+                else {
+                    panic!()
+                };
+                self.last_map_fb_kinds = Some((kk, vk));
+                Ok(Some(Scalar::Ptr(match self.vals.get(&id) {
+                    Some(MockVal::Map(m)) => *m,
+                    _ => 0,
+                })))
             }
             SYMBOL_VALOR_GET_MAP_OR => {
                 let (Scalar::Ptr(id), Scalar::Ptr(fb)) = (args[1], args[2]) else {
@@ -2360,4 +2372,156 @@ fn valor_map_extraction_reuses_recovery_and_skips_alloc_on_mismatch() {
         host.map_new_calls, 0,
         "failing valor -> map extraction must not allocate output map before type check"
     );
+
+    // 3. `valor -> map<string, value>` with deferred `recovery_block` (`⊥ empty`) must
+    //    allocate 0 maps on the happy path and 1 map only on the mismatch path.
+    let deferred_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, val_t)],
+        locals: vec![local(1, map_val_t)],
+        temps: vec![
+            radix_mir::MirTemp {
+                id: radix_mir::MirTempId(0),
+                ty: map_val_t,
+                span: span(),
+            },
+            radix_mir::MirTemp {
+                id: radix_mir::MirTempId(1),
+                ty: map_val_t,
+                span: span(),
+            },
+        ],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(radix_mir::MirTempId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: val_t,
+                                target_ty: map_val_t,
+                                params: vec![],
+                                recovery: Some(MirOperand::Temp(radix_mir::MirTempId(1))),
+                                recovery_block: Some(MirBlockId(1)),
+                                struct_defaults: vec![],
+                            }),
+                            args: vec![place(0)],
+                            return_ty: map_val_t,
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::temp(radix_mir::MirTempId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_val_t,
+                                fields: MirAggregateFields::Keyed(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(radix_mir::MirTempId(0)),
+                            value: radix_mir::MirValue {
+                                id: radix_mir::MirValueId(0),
+                                kind: radix_mir::MirValueKind::Operand(MirOperand::Temp(
+                                    radix_mir::MirTempId(1),
+                                )),
+                                ty: map_val_t,
+                                span: span(),
+                            },
+                        },
+                        span: span(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(2)),
+                    span: span(),
+                },
+                span: span(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: radix_mir::MirValue {
+                            id: radix_mir::MirValueId(1),
+                            kind: radix_mir::MirValueKind::Operand(MirOperand::Temp(
+                                radix_mir::MirTempId(0),
+                            )),
+                            ty: map_val_t,
+                            span: span(),
+                        },
+                    },
+                    span: span(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(place(1))),
+                    span: span(),
+                },
+                span: span(),
+            },
+        ],
+        return_ty: map_val_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let lir_deferred = lower_decode(
+        &types,
+        &interner,
+        MirProgram {
+            functions: vec![deferred_fn],
+            ..MirProgram::default()
+        },
+    );
+    host.map_new_calls = 0;
+    host.last_map_fb_kinds = None;
+    assert_eq!(
+        run_decoded(&lir_deferred, &[Scalar::Ptr(vm)], &mut host),
+        Outcome::Returned(vec![Scalar::Ptr(mp_raw)])
+    );
+    assert_eq!(
+        host.map_new_calls, 0,
+        "happy-path valor -> map<string, value> with deferred recovery must allocate 0 maps"
+    );
+    assert_eq!(
+        host.last_map_fb_kinds,
+        Some((VALUE_KIND_TEXT as i32, VALUE_KIND_VALOR as i32))
+    );
+
+    host.map_new_calls = 0;
+    let Outcome::Returned(fail_out) = run_decoded(&lir_deferred, &[Scalar::Ptr(v_int)], &mut host)
+    else {
+        panic!("expected deferred recovery to return empty map on mismatch");
+    };
+    assert_eq!(
+        host.map_new_calls, 1,
+        "failure path must materialize the deferred recovery map once"
+    );
+    let Scalar::Ptr(fb_map) = fail_out[0] else {
+        panic!("expected map pointer");
+    };
+    assert_eq!(host.maps[&fb_map], Vec::new());
 }
