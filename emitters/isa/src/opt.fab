@@ -44,22 +44,50 @@ class AllocPlan {
 fn sign_ext32(signed v) → signed {
     let signed low ← v ∧ 0xFFFFFFFF
 
-    if low ≽ 0x80000000 ∴ low - 0x100000000
+    if low ≽ 0x80000000 then return low - 0x100000000
 
     return low
 }
 
-fn fits_i32(signed v) → bool ∴ v ≽ -2147483648 and v ≼ 2147483647
+fn fits_i32(signed v) → bool {
+    return v ≽ -2147483648 and v ≼ 2147483647
+}
 
 fn contains_int(list<signed> xs, signed target) → bool {
     for from xs let x {
-        if x ≡ target ∴ true
+        if x ≡ target then return true
     }
 
     return false
 }
 
-fn is_select_supported_ty(string ty) → bool ∴ ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "f32" or ty ≡ "f64" or ty ≡ "ptr"
+fn is_select_supported_ty(string ty) → bool {
+    return ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" or ty ≡ "i64" or ty ≡ "f32" or ty ≡ "f64" or ty ≡ "ptr"
+}
+
+fn build_block_index(lir.LirFunc f) → map<string, signed> {
+    mut map<string, signed> block_idx ← {}
+
+    for range 0 ‥ f.blocks.length() let bi {
+        let string id ← f.blocks[bi].id
+
+        if ¬ (id ∈ block_idx) {
+            block_idx[id] ← bi
+        }
+    }
+
+    return block_idx
+}
+
+fn lookup_block_idx(map<string, signed> block_idx, string bb_id) → signed {
+    return when bb_id ∈ block_idx then block_idx[bb_id] else -1
+}
+
+fn refresh_block_index_if_shrunk(lir.LirFunc f, signed old_len, mut map<string, signed> block_idx) → void {
+    if f.blocks.length() ≢ old_len {
+        block_idx ← build_block_index(f)
+    }
+}
 
 fn slot_size_map(lir.LirFunc f) → map<string, signed> {
     mut map<string, signed> out ← {}
@@ -86,14 +114,18 @@ fn find_promotable_slots(lir.LirFunc f, map<string, string> val_types) → Promo
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "stack.addr" and inst.res_names.length() ≽ 1 then stack_addr_vals[inst.res_names[0]] ← inst.a
+            if inst.op ≡ "stack.addr" and inst.res_names.length() ≽ 1 {
+                stack_addr_vals[inst.res_names[0]] ← inst.a
+            }
         }
     }
 
     mut map<string, bool> candidates ← {}
 
     for from f.slots let s {
-        if s.kind ≡ "local" and s.size ≼ 8 then candidates[s.id] ← true
+        if s.kind ≡ "local" and s.size ≼ 8 {
+            candidates[s.id] ← true
+        }
     }
 
     mut map<string, signed> store_width ← {}
@@ -105,45 +137,61 @@ fn find_promotable_slots(lir.LirFunc f, map<string, string> val_types) → Promo
                     let string s ← stack_addr_vals[inst.a]
                     let signed sz ← lir.ty_byte_size(inst.ty)
 
-                    if inst.disp ≢ 0 or inst.volatile or sz ≻ 8 then candidates[s] ← false
+                    if inst.disp ≢ 0 or inst.volatile or sz ≻ 8 {
+                        candidates[s] ← false
+                    }
                 }
             }
             elif inst.op ≡ "store" {
-                if inst.b ∈ stack_addr_vals then candidates[stack_addr_vals[inst.b]] ← false
+                if inst.b ∈ stack_addr_vals {
+                    candidates[stack_addr_vals[inst.b]] ← false
+                }
 
                 if inst.a ∈ stack_addr_vals {
                     let string s ← stack_addr_vals[inst.a]
                     let signed vsz ← lir.ty_byte_size(val_types[inst.b])
 
-                    if inst.disp ≢ 0 or inst.volatile or vsz ≻ 8 then candidates[s] ← false
-                    elif s ∈ store_width {
-                        if store_width[s] ≢ vsz then candidates[s] ← false
+                    if inst.disp ≢ 0 or inst.volatile or vsz ≻ 8 {
+                        candidates[s] ← false
                     }
-                    else then store_width[s] ← vsz
+                    elif s ∈ store_width {
+                        if store_width[s] ≢ vsz {
+                            candidates[s] ← false
+                        }
+                    }
+                    else {
+                        store_width[s] ← vsz
+                    }
                 }
             }
             else {
                 for from lir.inst_used_vals(inst) let u {
-                    if u ∈ stack_addr_vals then candidates[stack_addr_vals[u]] ← false
+                    if u ∈ stack_addr_vals {
+                        candidates[stack_addr_vals[u]] ← false
+                    }
                 }
             }
         }
 
         for from lir.term_used_vals(b) let u {
-            if u ∈ stack_addr_vals then candidates[stack_addr_vals[u]] ← false
+            if u ∈ stack_addr_vals {
+                candidates[stack_addr_vals[u]] ← false
+            }
         }
     }
 
     mut map<string, bool> promotable ← {}
 
     for from f.slots let s {
-        if s.id ∈ candidates and candidates[s.id] then promotable[s.id] ← true
+        if s.id ∈ candidates and candidates[s.id] {
+            promotable[s.id] ← true
+        }
     }
 
     return PromotableInfo { promotable ← promotable, stack_addr_vals ← stack_addr_vals }
 }
 
-fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
+fn reachable_blocks(lir.LirFunc f, map<string, signed> block_idx) → map<string, bool> {
     mut map<string, bool> visited ← {}
     mut list<string> queue ← ["bb0"]
     mut signed qpos ← 0
@@ -155,11 +203,13 @@ fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
         if bb ∈ visited then continue
 
         visited[bb] ← true
-        let signed bi ← lir.find_block_idx(f, bb)
+        let signed bi ← lookup_block_idx(block_idx, bb)
 
         if bi ≽ 0 {
             for from lir.term_targets(f.blocks[bi]) let tgt {
-                if ¬ (tgt ∈ visited) then queue.append(tgt)
+                if ¬ (tgt ∈ visited) {
+                    queue.append(tgt)
+                }
             }
         }
     }
@@ -168,18 +218,22 @@ fn reachable_blocks(lir.LirFunc f) → map<string, bool> {
 }
 
 fn is_pure_non_trapping_arm_op(lir.LirInst inst, map<string, bool> promotable, map<string, string> stack_addr_vals, map<string, signed> slot_sizes) → bool ⇥ string {
-    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" or inst.op ≡ "int.sat" ∴ true
+    if inst.op ≡ "const" or inst.op ≡ "stack.addr" or inst.op ≡ "data.addr" or inst.op ≡ "func.addr" or inst.op ≡ "float" or inst.op ≡ "bit" or inst.op ≡ "bitnot" or inst.op ≡ "cmp" or inst.op ≡ "select" or inst.op ≡ "int.ovf" or inst.op ≡ "int.sat" {
+        return true
+    }
 
-    if inst.op ≡ "int" ∴ inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul"
+    if inst.op ≡ "int" then return inst.subop ≡ "add" or inst.subop ≡ "sub" or inst.subop ≡ "mul"
 
-    if inst.op ≡ "convert" ∴ inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc" or inst.subop ≡ "bitcast" or inst.subop ≡ "sitofp" or inst.subop ≡ "uitofp" or inst.subop ≡ "fpromote" or inst.subop ≡ "fdemote"
+    if inst.op ≡ "convert" then return inst.subop ≡ "sext" or inst.subop ≡ "zext" or inst.subop ≡ "trunc" or inst.subop ≡ "bitcast" or inst.subop ≡ "sitofp" or inst.subop ≡ "uitofp" or inst.subop ≡ "fpromote" or inst.subop ≡ "fdemote"
 
     if inst.op ≡ "load" and inst.disp ≡ 0 and ¬ inst.volatile {
         if inst.a ∈ stack_addr_vals {
             let string s ← stack_addr_vals[inst.a]
             let signed sz ← lir.ty_byte_size(inst.ty)
 
-            if s ∈ promotable and s ∈ slot_sizes and slot_sizes[s] ≽ sz ∴ true
+            if s ∈ promotable and s ∈ slot_sizes and slot_sizes[s] ≽ sz {
+                return true
+            }
         }
     }
 
@@ -215,14 +269,14 @@ fn clone_insts_fresh(list<lir.LirInst> insts, mut signed val_seq, mut map<string
     return ClonedInsts { insts ← out, vmap ← vmap }
 }
 
-fn propagate_single_init_entry_slots(mut lir.LirFunc f, map<string, string> val_types) → void ⇥ string {
+fn propagate_single_init_entry_slots(mut lir.LirFunc f, map<string, string> val_types, map<string, signed> block_idx) → void ⇥ string {
     for from f.blocks let b {
         for from lir.term_targets(b) let tgt {
             if tgt ≡ "bb0" then return
         }
     }
 
-    let map<string, bool> reachable ← reachable_blocks(f)
+    let map<string, bool> reachable ← reachable_blocks(f, block_idx)
     let PromotableInfo pinfo ← find_promotable_slots(f, val_types)
     let map<string, bool> promotable ← pinfo.promotable
     let map<string, string> stack_addr_vals ← pinfo.stack_addr_vals
@@ -256,7 +310,9 @@ fn propagate_single_init_entry_slots(mut lir.LirFunc f, map<string, string> val_
     for from f.slots let sl {
         let string s ← sl.id
 
-        if s ∈ store_count and store_count[s] ≡ 1 and store_bb[s] ≡ "bb0" then cand[s] ← true
+        if s ∈ store_count and store_count[s] ≡ 1 and store_bb[s] ≡ "bb0" {
+            cand[s] ← true
+        }
     }
 
     for from f.blocks let b {
@@ -269,7 +325,9 @@ fn propagate_single_init_entry_slots(mut lir.LirFunc f, map<string, string> val_
                 if s ∈ cand and cand[s] {
                     let bool before_init ← b.id ≡ "bb0" and idx ≺ store_idx[s]
 
-                    if ¬ (b.id ∈ reachable) or inst.disp ≢ 0 or inst.volatile or inst.ty ≢ store_ty[s] or before_init then cand[s] ← false
+                    if ¬ (b.id ∈ reachable) or inst.disp ≢ 0 or inst.volatile or inst.ty ≢ store_ty[s] or before_init {
+                        cand[s] ← false
+                    }
                 }
             }
         }
@@ -322,7 +380,9 @@ fn forward_intrablock_slots(mut lir.LirFunc f, mut map<string, string> val_types
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "convert" and inst.subop ≡ "trunc" and inst.ty ≡ "i32" then trunc_i32_used[inst.a] ← true
+            if inst.op ≡ "convert" and inst.subop ≡ "trunc" and inst.ty ≡ "i32" {
+                trunc_i32_used[inst.a] ← true
+            }
             else {
                 for from lir.inst_used_vals(inst) let u {
                     non_trunc_i32_used[u] ← true
@@ -392,7 +452,9 @@ fn forward_intrablock_slots(mut lir.LirFunc f, mut map<string, string> val_types
                             mut bool keep_existing ← false
 
                             if s ∈ slot_ty {
-                                if lir.ty_byte_size(slot_ty[s]) ≻ lir.ty_byte_size(inst.ty) then keep_existing ← true
+                                if lir.ty_byte_size(slot_ty[s]) ≻ lir.ty_byte_size(inst.ty) {
+                                    keep_existing ← true
+                                }
                             }
 
                             if ¬ keep_existing {
@@ -404,13 +466,17 @@ fn forward_intrablock_slots(mut lir.LirFunc f, mut map<string, string> val_types
                     }
                 }
 
-                if ¬ forwarded then new_insts.append(inst)
+                if ¬ forwarded {
+                    new_insts.append(inst)
+                }
             }
             elif inst.op ≡ "convert" and inst.subop ≡ "trunc" and inst.ty ≡ "i32" and inst.a ∈ val_types and val_types[inst.a] ≡ "i32" {
                 subst[inst.res_names[0]] ← inst.a
                 any_sub ← true
             }
-            else then new_insts.append(inst)
+            else {
+                new_insts.append(inst)
+            }
         }
 
         mut lir.LirBlock blk ← f.blocks[bi]
@@ -440,8 +506,12 @@ fn narrow_sext_const_cmps(mut lir.LirFunc f, mut map<string, string> val_types, 
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "convert" and inst.subop ≡ "sext" and inst.ty ≡ "i64" and inst.a ∈ val_types and val_types[inst.a] ≡ "i32" then sext_src[inst.res_names[0]] ← inst.a
-            elif inst.op ≡ "const" and inst.subop ≡ "i64" and fits_i32(inst.imm) then const_i64_small[inst.res_names[0]] ← inst.imm
+            if inst.op ≡ "convert" and inst.subop ≡ "sext" and inst.ty ≡ "i64" and inst.a ∈ val_types and val_types[inst.a] ≡ "i32" {
+                sext_src[inst.res_names[0]] ← inst.a
+            }
+            elif inst.op ≡ "const" and inst.subop ≡ "i64" and fits_i32(inst.imm) {
+                const_i64_small[inst.res_names[0]] ← inst.imm
+            }
         }
     }
 
@@ -507,11 +577,17 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
                 let string s ← stack_addr_vals[inst.a]
 
                 if s ∈ promotable {
-                    if s ∈ overwritten and overwritten[s] then keep[idx] ← false
-                    else then overwritten[s] ← true
+                    if s ∈ overwritten and overwritten[s] {
+                        keep[idx] ← false
+                    }
+                    else {
+                        overwritten[s] ← true
+                    }
                 }
             }
-            elif inst.op ≡ "load" and inst.a ∈ stack_addr_vals then overwritten[stack_addr_vals[inst.a]] ← false
+            elif inst.op ≡ "load" and inst.a ∈ stack_addr_vals {
+                overwritten[stack_addr_vals[inst.a]] ← false
+            }
 
             idx ↓
         }
@@ -519,7 +595,9 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
         mut list<lir.LirInst> kept ← []
 
         for range 0 ‥ n let i {
-            if keep[i] then kept.append(f.blocks[bi].insts[i])
+            if keep[i] {
+                kept.append(f.blocks[bi].insts[i])
+            }
         }
 
         f.blocks[bi].insts ← kept
@@ -530,7 +608,9 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "load" and inst.a ∈ stack_addr_vals then loaded_slots[stack_addr_vals[inst.a]] ← true
+            if inst.op ≡ "load" and inst.a ∈ stack_addr_vals {
+                loaded_slots[stack_addr_vals[inst.a]] ← true
+            }
         }
     }
 
@@ -541,7 +621,9 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
             if inst.op ≡ "store" and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
 
-                if s ∈ promotable and ¬ (s ∈ loaded_slots) then continue
+                if s ∈ promotable and ¬ (s ∈ loaded_slots) {
+                    continue
+                }
             }
 
             kept.append(inst)
@@ -578,7 +660,9 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
                     mut bool any_used ← false
 
                     for from inst.res_names let rv {
-                        if rv ∈ used then any_used ← true
+                        if rv ∈ used {
+                            any_used ← true
+                        }
                     }
 
                     if ¬ any_used {
@@ -599,13 +683,15 @@ fn eliminate_dead_stores_and_pure_ops(mut lir.LirFunc f, map<string, string> val
     mut list<lir.LirSlot> kept_slots ← []
 
     for from f.slots let s {
-        if ¬ (s.id ∈ promotable) or s.id ∈ loaded_slots then kept_slots.append(s)
+        if ¬ (s.id ∈ promotable) or s.id ∈ loaded_slots {
+            kept_slots.append(s)
+        }
     }
 
     f.slots ← kept_slots
 }
 
-fn thread_empty_jumps(mut lir.LirFunc f) → void {
+fn thread_empty_jumps(mut lir.LirFunc f, mut map<string, signed> block_idx) → void {
     mut map<string, string> redirect ← {}
     mut signed redir_count ← 0
 
@@ -693,13 +779,17 @@ fn thread_empty_jumps(mut lir.LirFunc f) → void {
         }
     }
 
+    let signed old_len ← f.blocks.length()
     mut list<lir.LirBlock> kept ← []
 
     for from f.blocks let b {
-        if b.id ∈ referenced or ¬ (b.id ∈ redirect) then kept.append(b)
+        if b.id ∈ referenced or ¬ (b.id ∈ redirect) {
+            kept.append(b)
+        }
     }
 
     f.blocks ← kept
+    refresh_block_index_if_shrunk(f, old_len, mut block_idx)
 }
 
 class PureArm {
@@ -713,21 +803,29 @@ class PureArm {
     let list<lir.LirInst> pure_insts
 }
 
-fn invalid_arm() → PureArm ∴ PureArm { valid ← false, join_bb ← "", jump_args ← [], has_store ← false, store_slot ← "", store_val ← "", store_ty ← "", pure_insts ← [] }
+fn invalid_arm() → PureArm {
+    return PureArm { valid ← false, join_bb ← "", jump_args ← [], has_store ← false, store_slot ← "", store_val ← "", store_ty ← "", pure_insts ← [] }
+}
 
 fn analyze_pure_arm(lir.LirBlock arm, string pred_id, map<string, signed> pred_counts, map<string, map<string, bool>> val_use_blocks, map<string, string> val_types, map<string, bool> promotable, map<string, string> stack_addr_vals, map<string, string> slot_uniform_ty, map<string, bool> slot_uniform_bad, map<string, signed> slot_sizes) → PureArm ⇥ string {
-    if arm.id ≡ "bb0" or arm.id ≡ pred_id or arm.param_names.length() ≻ 0 or arm.insts.length() ≻ 12 ∴ invalid_arm()
+    if arm.id ≡ "bb0" or arm.id ≡ pred_id or arm.param_names.length() ≻ 0 or arm.insts.length() ≻ 12 {
+        return invalid_arm()
+    }
 
     let signed pc ← when arm.id ∈ pred_counts then pred_counts[arm.id] else 0
 
-    if pc ≢ 1 or arm.term_op ≢ "jmp" or arm.term_t1 ≡ arm.id or arm.term_t1 ≡ pred_id ∴ invalid_arm()
+    if pc ≢ 1 or arm.term_op ≢ "jmp" or arm.term_t1 ≡ arm.id or arm.term_t1 ≡ pred_id {
+        return invalid_arm()
+    }
 
     for from arm.insts let inst {
         for from inst.res_names let rv {
             if rv ∈ val_use_blocks {
                 let map<string, bool> ubs ← val_use_blocks[rv]
 
-                if ubs.length() ≻ 1 or (ubs.length() ≡ 1 and ¬ (arm.id ∈ ubs)) ∴ invalid_arm()
+                if ubs.length() ≻ 1 or (ubs.length() ≡ 1 and ¬ (arm.id ∈ ubs)) {
+                    return invalid_arm()
+                }
             }
         }
     }
@@ -740,19 +838,25 @@ fn analyze_pure_arm(lir.LirBlock arm, string pred_id, map<string, signed> pred_c
 
     for from arm.insts let inst {
         if inst.op ≡ "store" and inst.disp ≡ 0 and ¬ inst.volatile {
-            if has_store or ¬ (inst.a ∈ stack_addr_vals) ∴ invalid_arm()
+            if has_store or ¬ (inst.a ∈ stack_addr_vals) {
+                return invalid_arm()
+            }
 
             let string sid ← stack_addr_vals[inst.a]
 
-            if ¬ (sid ∈ promotable) or ¬ (inst.b ∈ val_types) ∴ invalid_arm()
+            if ¬ (sid ∈ promotable) or ¬ (inst.b ∈ val_types) {
+                return invalid_arm()
+            }
 
             let string vty ← val_types[inst.b]
 
-            if ¬ is_select_supported_ty(vty) or sid ∈ slot_uniform_bad or ¬ (sid ∈ slot_uniform_ty) or slot_uniform_ty[sid] ≢ vty ∴ invalid_arm()
+            if ¬ is_select_supported_ty(vty) or sid ∈ slot_uniform_bad or ¬ (sid ∈ slot_uniform_ty) or slot_uniform_ty[sid] ≢ vty {
+                return invalid_arm()
+            }
 
             let signed ssz ← when sid ∈ slot_sizes then slot_sizes[sid] else 0
 
-            if ssz ≺ lir.ty_byte_size(vty) ∴ invalid_arm()
+            if ssz ≺ lir.ty_byte_size(vty) then return invalid_arm()
 
             has_store ← true
             store_slot ← sid
@@ -760,14 +864,16 @@ fn analyze_pure_arm(lir.LirBlock arm, string pred_id, map<string, signed> pred_c
             store_ty ← vty
         }
         elif inst.op ≡ "load" {
-            if has_store and inst.a ∈ stack_addr_vals and stack_addr_vals[inst.a] ≡ store_slot ∴ invalid_arm()
+            if has_store and inst.a ∈ stack_addr_vals and stack_addr_vals[inst.a] ≡ store_slot {
+                return invalid_arm()
+            }
 
-            if ¬ is_pure_non_trapping_arm_op(inst, promotable, stack_addr_vals, slot_sizes) ∴ invalid_arm()
+            if ¬ is_pure_non_trapping_arm_op(inst, promotable, stack_addr_vals, slot_sizes) then return invalid_arm()
 
             pure_insts.append(lir.clone_inst(inst))
         }
         else {
-            if ¬ is_pure_non_trapping_arm_op(inst, promotable, stack_addr_vals, slot_sizes) ∴ invalid_arm()
+            if ¬ is_pure_non_trapping_arm_op(inst, promotable, stack_addr_vals, slot_sizes) then return invalid_arm()
 
             pure_insts.append(lir.clone_inst(inst))
         }
@@ -776,7 +882,7 @@ fn analyze_pure_arm(lir.LirBlock arm, string pred_id, map<string, signed> pred_c
     return PureArm { valid ← true, join_bb ← arm.term_t1, jump_args ← lir.clone_str_list(arm.term_a1), has_store ← has_store, store_slot ← store_slot, store_val ← store_val, store_ty ← store_ty, pure_insts ← pure_insts }
 }
 
-fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq) → bool ⇥ string {
+fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, mut map<string, signed> block_idx) → bool ⇥ string {
     mut bool any_changed ← false
 
     for ∞ {
@@ -809,9 +915,13 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                         let string vty ← val_types[inst.b]
 
                         if s ∈ slot_uniform_ty {
-                            if slot_uniform_ty[s] ≢ vty then slot_uniform_bad[s] ← true
+                            if slot_uniform_ty[s] ≢ vty {
+                                slot_uniform_bad[s] ← true
+                            }
                         }
-                        else then slot_uniform_ty[s] ← vty
+                        else {
+                            slot_uniform_ty[s] ← vty
+                        }
                     }
                 }
             }
@@ -828,13 +938,15 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
         for range 0 ‥ f.blocks.length() let pred_idx {
             let lir.LirBlock pred ← f.blocks[pred_idx]
 
-            if pred.term_op ≢ "br" or pred.term_a1.length() ≻ 0 or pred.term_a2.length() ≻ 0 or pred.term_t1 ≡ pred.term_t2 then continue
+            if pred.term_op ≢ "br" or pred.term_a1.length() ≻ 0 or pred.term_a2.length() ≻ 0 or pred.term_t1 ≡ pred.term_t2 {
+                continue
+            }
 
             let string cond ← pred.term_cond
             let string then_bb ← pred.term_t1
             let string else_bb ← pred.term_t2
-            let signed tbi ← lir.find_block_idx(f, then_bb)
-            let signed ebi ← lir.find_block_idx(f, else_bb)
+            let signed tbi ← lookup_block_idx(block_idx, then_bb)
+            let signed ebi ← lookup_block_idx(block_idx, else_bb)
             let PureArm tarm ← when tbi ≽ 0 then analyze_pure_arm(f.blocks[tbi], pred.id, pred_counts, val_use_blocks, val_types, promotable, stack_addr_vals, slot_uniform_ty, slot_uniform_bad, slot_sizes) else invalid_arm()
             let PureArm earm ← when ebi ≽ 0 then analyze_pure_arm(f.blocks[ebi], pred.id, pred_counts, val_use_blocks, val_types, promotable, stack_addr_vals, slot_uniform_ty, slot_uniform_bad, slot_sizes) else invalid_arm()
 
@@ -882,7 +994,9 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                 mut list<lir.LirBlock> kept ← []
 
                 for from f.blocks let blk {
-                    if blk.id ≢ then_bb then kept.append(blk)
+                    if blk.id ≢ then_bb {
+                        kept.append(blk)
+                    }
                 }
 
                 f.blocks ← kept
@@ -928,7 +1042,9 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                     mut list<lir.LirBlock> kept ← []
 
                     for from f.blocks let blk {
-                        if blk.id ≢ then_bb and blk.id ≢ else_bb then kept.append(blk)
+                        if blk.id ≢ then_bb and blk.id ≢ else_bb {
+                            kept.append(blk)
+                        }
                     }
 
                     f.blocks ← kept
@@ -936,13 +1052,15 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                     break
                 }
 
-                let signed jbi ← lir.find_block_idx(f, tarm.join_bb)
+                let signed jbi ← lookup_block_idx(block_idx, tarm.join_bb)
 
                 if ¬ tarm.has_store and ¬ earm.has_store and tarm.jump_args.length() ≻ 0 and tarm.jump_args.length() ≡ earm.jump_args.length() and jbi ≽ 0 and f.blocks[jbi].param_tys.length() ≡ tarm.jump_args.length() {
                     mut bool tys_ok ← true
 
                     for from f.blocks[jbi].param_tys let pty {
-                        if ¬ is_select_supported_ty(pty) then tys_ok ← false
+                        if ¬ is_select_supported_ty(pty) {
+                            tys_ok ← false
+                        }
                     }
 
                     if tys_ok {
@@ -979,7 +1097,9 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                         mut list<lir.LirBlock> kept ← []
 
                         for from f.blocks let blk {
-                            if blk.id ≢ then_bb and blk.id ≢ else_bb then kept.append(blk)
+                            if blk.id ≢ then_bb and blk.id ≢ else_bb {
+                                kept.append(blk)
+                            }
                         }
 
                         f.blocks ← kept
@@ -1033,7 +1153,9 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
                 mut list<lir.LirBlock> kept ← []
 
                 for from f.blocks let blk {
-                    if blk.id ≢ else_bb then kept.append(blk)
+                    if blk.id ≢ else_bb {
+                        kept.append(blk)
+                    }
                 }
 
                 f.blocks ← kept
@@ -1044,13 +1166,14 @@ fn if_convert_pure_diamonds(mut lir.LirFunc f, mut map<string, string> val_types
 
         if ¬ did_one then break
 
+        block_idx ← build_block_index(f)
         any_changed ← true
     }
 
     return any_changed
 }
 
-fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
+fn merge_single_pred_blocks(mut lir.LirFunc f, mut map<string, signed> block_idx) → bool {
     mut bool any_changed ← false
 
     for ∞ {
@@ -1073,7 +1196,7 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
                 let signed pc ← when b.term_t1 ∈ pred_counts then pred_counts[b.term_t1] else 0
 
                 if pc ≡ 1 {
-                    let signed j ← lir.find_block_idx(f, b.term_t1)
+                    let signed j ← lookup_block_idx(block_idx, b.term_t1)
 
                     if j ≽ 0 and f.blocks[j].param_names.length() ≡ 0 {
                         pi ← i
@@ -1116,16 +1239,19 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
         mut list<lir.LirBlock> kept ← []
 
         for range 0 ‥ f.blocks.length() let k {
-            if k ≢ si then kept.append(f.blocks[k])
+            if k ≢ si {
+                kept.append(f.blocks[k])
+            }
         }
 
         f.blocks ← kept
+        block_idx ← build_block_index(f)
     }
 
     return any_changed
 }
 
-fn rotate_simple_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq) → bool ⇥ string {
+fn rotate_simple_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, map<string, signed> block_idx) → bool ⇥ string {
     let PromotableInfo pinfo ← find_promotable_slots(f, val_types)
     let map<string, bool> promotable ← pinfo.promotable
     let map<string, string> stack_addr_vals ← pinfo.stack_addr_vals
@@ -1160,9 +1286,13 @@ fn rotate_simple_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut
     for range 0 ‥ f.blocks.length() let hi {
         let lir.LirBlock hdr ← f.blocks[hi]
 
-        if hdr.id ≡ "bb0" or hdr.param_names.length() ≻ 0 or hdr.insts.length() ≻ 8 or hdr.id ∈ touched then continue
+        if hdr.id ≡ "bb0" or hdr.param_names.length() ≻ 0 or hdr.insts.length() ≻ 8 or hdr.id ∈ touched {
+            continue
+        }
 
-        if hdr.term_op ≢ "br" or hdr.term_a1.length() ≻ 0 or hdr.term_a2.length() ≻ 0 or hdr.term_t1 ≡ hdr.term_t2 or hdr.term_t1 ≡ hdr.id or hdr.term_t2 ≡ hdr.id then continue
+        if hdr.term_op ≢ "br" or hdr.term_a1.length() ≻ 0 or hdr.term_a2.length() ≻ 0 or hdr.term_t1 ≡ hdr.term_t2 or hdr.term_t1 ≡ hdr.id or hdr.term_t2 ≡ hdr.id {
+            continue
+        }
 
         mut bool hdr_pure ← true
 
@@ -1196,7 +1326,7 @@ fn rotate_simple_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut
                 let signed pc ← when bb ∈ pred_counts then pred_counts[bb] else 0
 
                 if pc ≡ 1 {
-                    let signed bi ← lir.find_block_idx(f, bb)
+                    let signed bi ← lookup_block_idx(block_idx, bb)
 
                     if bi ≽ 0 and f.blocks[bi].param_names.length() ≡ 0 and f.blocks[bi].term_op ≡ "jmp" and f.blocks[bi].term_t1 ≡ hdr.id and f.blocks[bi].term_a1.length() ≡ 0 {
                         body_idx ← bi
@@ -1231,7 +1361,7 @@ fn rotate_simple_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut
     return any_changed
 }
 
-fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, mut signed bb_seq) → bool ⇥ string {
+fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, mut signed bb_seq, mut map<string, signed> block_idx) → bool ⇥ string {
     let PromotableInfo pinfo ← find_promotable_slots(f, val_types)
     let map<string, bool> promotable ← pinfo.promotable
     let map<string, string> stack_addr_vals ← pinfo.stack_addr_vals
@@ -1251,7 +1381,9 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
                 val_def_block[rv] ← b.id
             }
 
-            if inst.op ≡ "const" and inst.subop ≡ "i32" then const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+            if inst.op ≡ "const" and inst.subop ≡ "i32" {
+                const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+            }
 
             for from lir.inst_used_vals(inst) let u {
                 mut map<string, bool> bs ← when u ∈ val_use_blocks then val_use_blocks[u] else {}
@@ -1279,9 +1411,13 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
     mut list<signed> cmp_idxs ← []
 
     for from f.blocks let b {
-        if b.id ≡ "bb0" or b.param_names.length() ≻ 0 or b.insts.length() ≡ 0 or b.insts.length() ≻ 24 then continue
+        if b.id ≡ "bb0" or b.param_names.length() ≻ 0 or b.insts.length() ≡ 0 or b.insts.length() ≻ 24 {
+            continue
+        }
 
-        if b.term_op ≢ "br" or b.term_t1 ≢ b.id or b.term_t2 ≡ b.id or b.term_a1.length() ≻ 0 or b.term_a2.length() ≻ 0 then continue
+        if b.term_op ≢ "br" or b.term_t1 ≢ b.id or b.term_t2 ≡ b.id or b.term_a1.length() ≻ 0 or b.term_a2.length() ≻ 0 {
+            continue
+        }
 
         mut bool body_ok ← true
 
@@ -1338,14 +1474,20 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
 
         let lir.LirInst cmp_inst ← b.insts[cmp_idx]
 
-        if cmp_inst.op ≢ "cmp" or cmp_inst.subop ≢ "ult" then continue
+        if cmp_inst.op ≢ "cmp" or cmp_inst.subop ≢ "ult" {
+            continue
+        }
 
         let string iv_next ← cmp_inst.a
         let string bound_v ← cmp_inst.b
 
-        if ¬ (iv_next ∈ val_types) or val_types[iv_next] ≢ "i32" or ¬ (bound_v ∈ val_types) or val_types[bound_v] ≢ "i32" then continue
+        if ¬ (iv_next ∈ val_types) or val_types[iv_next] ≢ "i32" or ¬ (bound_v ∈ val_types) or val_types[bound_v] ≢ "i32" {
+            continue
+        }
 
-        if bound_v ∈ val_def_block and val_def_block[bound_v] ≡ b.id then continue
+        if bound_v ∈ val_def_block and val_def_block[bound_v] ≡ b.id {
+            continue
+        }
 
         mut signed add_idx ← -1
 
@@ -1360,13 +1502,21 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
 
         let lir.LirInst add_inst ← b.insts[add_idx]
 
-        if add_inst.op ≢ "int" or add_inst.subop ≢ "add" then continue
+        if add_inst.op ≢ "int" or add_inst.subop ≢ "add" {
+            continue
+        }
 
         mut string iv_cur ← ""
 
-        if add_inst.b ∈ const_i32 and const_i32[add_inst.b] ≡ 1 then iv_cur ← add_inst.a
-        elif add_inst.a ∈ const_i32 and const_i32[add_inst.a] ≡ 1 then iv_cur ← add_inst.b
-        else then continue
+        if add_inst.b ∈ const_i32 and const_i32[add_inst.b] ≡ 1 {
+            iv_cur ← add_inst.a
+        }
+        elif add_inst.a ∈ const_i32 and const_i32[add_inst.a] ≡ 1 {
+            iv_cur ← add_inst.b
+        }
+        else {
+            continue
+        }
 
         mut signed load_idx ← -1
         mut string iv_slot ← ""
@@ -1402,12 +1552,16 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
             }
         }
 
-        if st_count ≢ 1 or st_val ≢ iv_next or st_idx ≼ load_idx then continue
+        if st_count ≢ 1 or st_val ≢ iv_next or st_idx ≼ load_idx {
+            continue
+        }
 
         for range 0 ‥ b.insts.length() let ii {
             let lir.LirInst inst ← b.insts[ii]
 
-            if inst.op ≡ "load" and inst.a ∈ stack_addr_vals and stack_addr_vals[inst.a] ≡ iv_slot and ii ≻ st_idx then load_after_st ← true
+            if inst.op ≡ "load" and inst.a ∈ stack_addr_vals and stack_addr_vals[inst.a] ≡ iv_slot and ii ≻ st_idx {
+                load_after_st ← true
+            }
         }
 
         if load_after_st then continue
@@ -1417,7 +1571,9 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         for from f.blocks let other {
             if other.id ≢ b.id {
                 for from lir.term_targets(other) let tgt {
-                    if tgt ≡ b.id then has_ext_pred ← true
+                    if tgt ≡ b.id {
+                        has_ext_pred ← true
+                    }
                 }
             }
         }
@@ -1432,7 +1588,7 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         cmp_idxs.append(cmp_idx)
     }
 
-    if body_ids.length() ≡ 0 ∴ false
+    if body_ids.length() ≡ 0 then return false
 
     for range 0 ‥ body_ids.length() let pi {
         let string body_id ← body_ids[pi]
@@ -1441,14 +1597,16 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         let string iv_next ← iv_nexts[pi]
         let string bound_v ← bounds[pi]
         let signed cmp_idx ← cmp_idxs[pi]
-        let signed body_idx ← lir.find_block_idx(f, body_id)
+        let signed body_idx ← lookup_block_idx(block_idx, body_id)
 
         if body_idx ≺ 0 then continue
 
         mut list<lir.LirInst> body_no_cmp ← []
 
         for range 0 ‥ f.blocks[body_idx].insts.length() let ii {
-            if ii ≢ cmp_idx then body_no_cmp.append(lir.clone_inst(f.blocks[body_idx].insts[ii]))
+            if ii ≢ cmp_idx {
+                body_no_cmp.append(lir.clone_inst(f.blocks[body_idx].insts[ii]))
+            }
         }
 
         let string pre_id ← "bbo_§"(bb_seq)
@@ -1566,24 +1724,38 @@ fn unroll_small_counted_loops(mut lir.LirFunc f, mut map<string, string> val_typ
         for range 0 ‥ f.blocks.length() let bi {
             if f.blocks[bi].id ≡ body_id then continue
 
-            if f.blocks[bi].term_op ≡ "jmp" and f.blocks[bi].term_t1 ≡ body_id then f.blocks[bi].term_t1 ← pre_id
+            if f.blocks[bi].term_op ≡ "jmp" and f.blocks[bi].term_t1 ≡ body_id {
+                f.blocks[bi].term_t1 ← pre_id
+            }
             elif f.blocks[bi].term_op ≡ "br" {
-                if f.blocks[bi].term_t1 ≡ body_id then f.blocks[bi].term_t1 ← pre_id
+                if f.blocks[bi].term_t1 ≡ body_id {
+                    f.blocks[bi].term_t1 ← pre_id
+                }
 
-                if f.blocks[bi].term_t2 ≡ body_id then f.blocks[bi].term_t2 ← pre_id
+                if f.blocks[bi].term_t2 ≡ body_id {
+                    f.blocks[bi].term_t2 ← pre_id
+                }
             }
             elif f.blocks[bi].term_op ≡ "switch" {
                 for range 0 ‥ f.blocks[bi].term_cases.length() let ci {
-                    if f.blocks[bi].term_cases[ci].target ≡ body_id then f.blocks[bi].term_cases[ci].target ← pre_id
+                    if f.blocks[bi].term_cases[ci].target ≡ body_id {
+                        f.blocks[bi].term_cases[ci].target ← pre_id
+                    }
                 }
 
-                if f.blocks[bi].term_t1 ≡ body_id then f.blocks[bi].term_t1 ← pre_id
+                if f.blocks[bi].term_t1 ≡ body_id {
+                    f.blocks[bi].term_t1 ← pre_id
+                }
             }
         }
 
+        block_idx[pre_id] ← f.blocks.length()
         f.blocks.append(unroll_pre)
+        block_idx[calc_id] ← f.blocks.length()
         f.blocks.append(unroll_calc)
+        block_idx[main_id] ← f.blocks.length()
         f.blocks.append(main_loop)
+        block_idx[tail_chk_id] ← f.blocks.length()
         f.blocks.append(check_tail)
     }
 
@@ -1595,7 +1767,9 @@ fn fold_chained_const_adds(mut lir.LirFunc f, mut map<string, string> val_types,
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "const" and inst.subop ≡ "i32" then const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+            if inst.op ≡ "const" and inst.subop ≡ "i32" {
+                const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+            }
         }
     }
 
@@ -1697,7 +1871,9 @@ fn detect_mod_adds_in_block(lir.LirBlock b, map<string, signed> const_i32) → m
     mut map<string, ModAddInfo> out ← {}
 
     for from b.insts let inst {
-        if inst.op ≢ "select" or inst.res_names.length() ≢ 1 or inst.res_tys[0] ≢ "i32" then continue
+        if inst.op ≢ "select" or inst.res_names.length() ≢ 1 or inst.res_tys[0] ≢ "i32" {
+            continue
+        }
 
         let string cond ← inst.a
 
@@ -1706,13 +1882,17 @@ fn detect_mod_adds_in_block(lir.LirBlock b, map<string, signed> const_i32) → m
         let signed m_i32 ← cmp_m[cond]
         let signed m_u32 ← m_i32 ∧ 0xFFFFFFFF
 
-        if m_u32 ≡ 0 or m_u32 ≻ 0x80000000 then continue
+        if m_u32 ≡ 0 or m_u32 ≻ 0x80000000 {
+            continue
+        }
 
         let string sum_v ← cmp_lhs[cond]
         let string sub_arm ← when cmp_op[cond] ≡ "uge" then inst.b else inst.c
         let string raw_arm ← when cmp_op[cond] ≡ "uge" then inst.c else inst.b
 
-        if raw_arm ≢ sum_v or ¬ (sub_arm ∈ sub_lhs) or sub_lhs[sub_arm] ≢ sum_v or sub_m[sub_arm] ≢ m_i32 or ¬ (sum_v ∈ add_x) then continue
+        if raw_arm ≢ sum_v or ¬ (sub_arm ∈ sub_lhs) or sub_lhs[sub_arm] ≢ sum_v or sub_m[sub_arm] ≢ m_i32 or ¬ (sum_v ∈ add_x) {
+            continue
+        }
 
         out[inst.res_names[0]] ← ModAddInfo { x ← add_x[sum_v], y ← add_y[sum_v], m_u32 ← m_u32, sum_v ← sum_v, sub_v ← sub_arm, cmp_v ← cond }
     }
@@ -1721,22 +1901,24 @@ fn detect_mod_adds_in_block(lir.LirBlock b, map<string, signed> const_i32) → m
 }
 
 fn is_val_bounded_by_mod(string v, signed m_u32, map<string, bool> bounded_slots, map<string, signed> const_i32, map<string, string> load_of_slot, map<string, ModAddInfo> all_mod_adds, signed depth) → bool {
-    if depth ≻ 16 ∴ false
+    if depth ≻ 16 then return false
 
-    if v ∈ const_i32 ∴ const_i32[v] ∧ 0xFFFFFFFF ≺ m_u32
+    if v ∈ const_i32 then return const_i32[v] ∧ 0xFFFFFFFF ≺ m_u32
 
-    if v ∈ load_of_slot and load_of_slot[v] ∈ bounded_slots ∴ true
+    if v ∈ load_of_slot and load_of_slot[v] ∈ bounded_slots {
+        return true
+    }
 
     if v ∈ all_mod_adds {
         let ModAddInfo info ← all_mod_adds[v]
 
-        if info.m_u32 ≡ m_u32 ∴ is_val_bounded_by_mod(info.x, m_u32, bounded_slots, const_i32, load_of_slot, all_mod_adds, depth + 1) and is_val_bounded_by_mod(info.y, m_u32, bounded_slots, const_i32, load_of_slot, all_mod_adds, depth + 1)
+        if info.m_u32 ≡ m_u32 then return is_val_bounded_by_mod(info.x, m_u32, bounded_slots, const_i32, load_of_slot, all_mod_adds, depth + 1) and is_val_bounded_by_mod(info.y, m_u32, bounded_slots, const_i32, load_of_slot, all_mod_adds, depth + 1)
     }
 
     return false
 }
 
-fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, mut signed slot_seq) → void ⇥ string {
+fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_types, mut signed val_seq, mut signed slot_seq, map<string, signed> block_idx) → void ⇥ string {
     mut list<string> loop_ids ← []
 
     for from f.blocks let b {
@@ -1744,13 +1926,17 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
     }
 
     for from loop_ids let loop_id {
-        let signed loop_idx ← lir.find_block_idx(f, loop_id)
+        let signed loop_idx ← lookup_block_idx(block_idx, loop_id)
 
         if loop_idx ≺ 0 then continue
 
-        if f.blocks[loop_idx].id ≡ "bb0" or f.blocks[loop_idx].param_names.length() ≻ 0 then continue
+        if f.blocks[loop_idx].id ≡ "bb0" or f.blocks[loop_idx].param_names.length() ≻ 0 {
+            continue
+        }
 
-        if f.blocks[loop_idx].term_op ≢ "br" or f.blocks[loop_idx].term_t1 ≢ loop_id or f.blocks[loop_idx].term_t2 ≡ loop_id or f.blocks[loop_idx].term_a1.length() ≻ 0 or f.blocks[loop_idx].term_a2.length() ≻ 0 then continue
+        if f.blocks[loop_idx].term_op ≢ "br" or f.blocks[loop_idx].term_t1 ≢ loop_id or f.blocks[loop_idx].term_t2 ≡ loop_id or f.blocks[loop_idx].term_a1.length() ≻ 0 or f.blocks[loop_idx].term_a2.length() ≻ 0 {
+            continue
+        }
 
         mut list<string> ext_preds ← []
 
@@ -1781,11 +1967,15 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
 
         for from f.blocks let b {
             for from b.insts let inst {
-                if inst.op ≡ "const" and inst.subop ≡ "i32" then const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+                if inst.op ≡ "const" and inst.subop ≡ "i32" {
+                    const_i32[inst.res_names[0]] ← sign_ext32(inst.imm)
+                }
                 elif inst.op ≡ "load" and inst.disp ≡ 0 and inst.ty ≡ "i32" and ¬ inst.volatile and inst.a ∈ stack_addr_vals {
                     let string s ← stack_addr_vals[inst.a]
 
-                    if s ∈ promotable then load_of_slot[inst.res_names[0]] ← s
+                    if s ∈ promotable {
+                        load_of_slot[inst.res_names[0]] ← s
+                    }
                 }
 
                 for from lir.inst_used_vals(inst) let u {
@@ -1812,7 +2002,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             let map<string, ModAddInfo> bma ← detect_mod_adds_in_block(b, const_i32)
 
             for from b.insts let inst {
-                if inst.res_names.length() ≡ 1 and inst.res_names[0] ∈ bma then all_mod_adds[inst.res_names[0]] ← bma[inst.res_names[0]]
+                if inst.res_names.length() ≡ 1 and inst.res_names[0] ∈ bma {
+                    all_mod_adds[inst.res_names[0]] ← bma[inst.res_names[0]]
+                }
             }
         }
 
@@ -1859,7 +2051,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
                 let string sv ← inst.res_names[0]
                 let ModAddInfo info ← bma[sv]
 
-                if common_m ≡ 0 then common_m ← info.m_u32
+                if common_m ≡ 0 {
+                    common_m ← info.m_u32
+                }
                 elif common_m ≢ info.m_u32 {
                     steps_ok ← false
                     break
@@ -1879,7 +2073,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             }
         }
 
-        if ¬ steps_ok or step_sels.length() ≺ 2 or common_m ≡ 0 then continue
+        if ¬ steps_ok or step_sels.length() ≺ 2 or common_m ≡ 0 {
+            continue
+        }
 
         # Only accept loads defined INSIDE `loop_id`.
         mut map<string, string> loop_load_of_slot ← {}
@@ -1888,7 +2084,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             if inst.op ≡ "load" and inst.disp ≡ 0 and inst.ty ≡ "i32" and ¬ inst.volatile and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
 
-                if s ∈ promotable then loop_load_of_slot[inst.res_names[0]] ← s
+                if s ∈ promotable {
+                    loop_load_of_slot[inst.res_names[0]] ← s
+                }
             }
         }
 
@@ -1929,12 +2127,16 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             step_vals[sv] ← true
         }
 
-        if ¬ operands_ok or bounded_list.length() ≡ 0 or bounded_list.length() ≻ 2 then continue
+        if ¬ operands_ok or bounded_list.length() ≡ 0 or bounded_list.length() ≻ 2 {
+            continue
+        }
 
         mut bool sizes_ok ← true
 
         for from bounded_list let s {
-            if slot_sizes[s] ≺ 4 then sizes_ok ← false
+            if slot_sizes[s] ≺ 4 {
+                sizes_ok ← false
+            }
         }
 
         if ¬ sizes_ok then continue
@@ -1979,7 +2181,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
                     let signed prev ← when s ∈ sl_cnt then sl_cnt[s] else 0
                     sl_cnt[s] ← prev + 1
 
-                    if s ∈ initial_load_val and initial_load_val[s] ≡ inst.res_names[0] then init_load_idxs.append(idx)
+                    if s ∈ initial_load_val and initial_load_val[s] ≡ inst.res_names[0] {
+                        init_load_idxs.append(idx)
+                    }
                     else {
                         shape_ok ← false
                         break
@@ -2008,7 +2212,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             let signed lc ← when s ∈ sl_cnt then sl_cnt[s] else 0
             let signed sc ← when s ∈ ss_cnt then ss_cnt[s] else 0
 
-            if lc ≢ 1 or sc ≢ 1 then shape_ok ← false
+            if lc ≢ 1 or sc ≢ 1 {
+                shape_ok ← false
+            }
         }
 
         if ¬ shape_ok then continue
@@ -2036,18 +2242,24 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             mut bool is_managed ← contains_int(final_store_idxs, idx)
 
             for from inst.res_names let rv {
-                if rv ∈ drop_vals then is_managed ← true
+                if rv ∈ drop_vals {
+                    is_managed ← true
+                }
             }
 
             if ¬ is_managed {
                 for from lir.inst_used_vals(inst) let u {
-                    if u ∈ managed_vals then unrelated_use ← true
+                    if u ∈ managed_vals {
+                        unrelated_use ← true
+                    }
                 }
             }
         }
 
         for from lir.term_used_vals(f.blocks[loop_idx]) let u {
-            if u ∈ managed_vals then unrelated_use ← true
+            if u ∈ managed_vals {
+                unrelated_use ← true
+            }
         }
 
         if unrelated_use then continue
@@ -2124,7 +2336,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
         if ¬ plan_ok then continue
 
         for from bounded_list let s {
-            if sim_holds[s] ≢ final_store_val[s] then plan_ok ← false
+            if sim_holds[s] ≢ final_store_val[s] {
+                plan_ok ← false
+            }
         }
 
         if ¬ plan_ok then continue
@@ -2139,7 +2353,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             shadow_slot[s] ← sm
         }
 
-        let signed pre_idx ← lir.find_block_idx(f, pre_id)
+        let signed pre_idx ← lookup_block_idx(block_idx, pre_id)
         let signed pre_len ← f.blocks[pre_idx].insts.length()
         let signed pre_ins ← when pre_len ≻ 0 and f.blocks[pre_idx].insts[pre_len - 1].op ≡ "cmp" then pre_len - 1 else pre_len
         mut list<lir.LirInst> new_pre ← []
@@ -2330,10 +2544,14 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             mut bool drop ← contains_int(init_load_idxs, idx) or contains_int(final_store_idxs, idx)
 
             for from inst.res_names let rv {
-                if rv ∈ drop_vals then drop ← true
+                if rv ∈ drop_vals {
+                    drop ← true
+                }
             }
 
-            if ¬ drop then new_loop.append(inst)
+            if ¬ drop {
+                new_loop.append(inst)
+            }
         }
 
         mut map<string, bool> used_in ← {}
@@ -2351,7 +2569,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
         mut list<lir.LirInst> cleaned ← []
 
         for from new_loop let inst {
-            if inst.op ≡ "stack.addr" and ¬ (inst.res_names[0] ∈ used_in) then continue
+            if inst.op ≡ "stack.addr" and ¬ (inst.res_names[0] ∈ used_in) {
+                continue
+            }
 
             cleaned.append(inst)
         }
@@ -2385,7 +2605,9 @@ fn sink_single_use_cmp_to_select(mut lir.LirFunc f) → void {
             for range 0 ‥ n let i {
                 let lir.LirInst inst ← f.blocks[bi].insts[i]
 
-                if inst.op ≢ "cmp" or inst.res_names.length() ≢ 1 then continue
+                if inst.op ≢ "cmp" or inst.res_names.length() ≢ 1 {
+                    continue
+                }
 
                 let string cv ← inst.res_names[0]
                 let signed uc ← when cv ∈ use_counts then use_counts[cv] else 0
@@ -2409,7 +2631,9 @@ fn sink_single_use_cmp_to_select(mut lir.LirFunc f) → void {
                     for range 0 ‥ n let k {
                         if k ≡ i then continue
 
-                        if k ≡ j then reordered.append(inst)
+                        if k ≡ j {
+                            reordered.append(inst)
+                        }
 
                         reordered.append(f.blocks[bi].insts[k])
                     }
@@ -2428,40 +2652,45 @@ fn sink_single_use_cmp_to_select(mut lir.LirFunc f) → void {
 @ public
 fn optimize_function_lir(mut lir.LirFunc f) → void ⇥ string {
     mut map<string, string> val_types ← lir.collect_val_types(f)
+    mut map<string, signed> block_idx ← build_block_index(f)
     mut signed val_seq ← 0
     mut signed bb_seq ← 0
     mut signed slot_seq ← 0
 
-    propagate_single_init_entry_slots(mut f, val_types)
+    propagate_single_init_entry_slots(mut f, val_types, block_idx)
     forward_intrablock_slots(mut f, mut val_types)
     narrow_sext_const_cmps(mut f, mut val_types, mut val_seq)
     eliminate_dead_stores_and_pure_ops(mut f, val_types)
-    thread_empty_jumps(mut f)
+    thread_empty_jumps(mut f, mut block_idx)
 
-    mut bool cfg_changed ← if_convert_pure_diamonds(mut f, mut val_types, mut val_seq)
+    mut bool cfg_changed ← if_convert_pure_diamonds(mut f, mut val_types, mut val_seq, mut block_idx)
 
-    if cfg_changed then thread_empty_jumps(mut f)
+    if cfg_changed {
+        thread_empty_jumps(mut f, mut block_idx)
+    }
 
-    if merge_single_pred_blocks(mut f) then cfg_changed ← true
+    if merge_single_pred_blocks(mut f, mut block_idx) {
+        cfg_changed ← true
+    }
 
     if cfg_changed {
         forward_intrablock_slots(mut f, mut val_types)
         eliminate_dead_stores_and_pure_ops(mut f, val_types)
     }
 
-    if rotate_simple_loops(mut f, mut val_types, mut val_seq) {
+    if rotate_simple_loops(mut f, mut val_types, mut val_seq, block_idx) {
         forward_intrablock_slots(mut f, mut val_types)
         eliminate_dead_stores_and_pure_ops(mut f, val_types)
     }
 
-    if unroll_small_counted_loops(mut f, mut val_types, mut val_seq, mut bb_seq) {
+    if unroll_small_counted_loops(mut f, mut val_types, mut val_seq, mut bb_seq, mut block_idx) {
         forward_intrablock_slots(mut f, mut val_types)
         fold_chained_const_adds(mut f, mut val_types, mut val_seq)
         eliminate_dead_stores_and_pure_ops(mut f, val_types)
     }
 
-    rewrite_bounded_mod_add_loops(mut f, mut val_types, mut val_seq, mut slot_seq)
-    thread_empty_jumps(mut f)
+    rewrite_bounded_mod_add_loops(mut f, mut val_types, mut val_seq, mut slot_seq, block_idx)
+    thread_empty_jumps(mut f, mut block_idx)
     sink_single_use_cmp_to_select(mut f)
 }
 
@@ -2532,7 +2761,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if lir.is_call_op(inst.op) then has_call ← true
+            if lir.is_call_op(inst.op) {
+                has_call ← true
+            }
             elif (inst.op ≡ "load" or inst.op ≡ "store") and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
 
@@ -2549,25 +2780,35 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
     # Preserve caller-saved-first order on leaf functions even if `reg_pool` lists callee-saved first.
     if ¬ has_call {
         for from reg_pool let r {
-            if ¬ contains_int(callee_saved, r) then eligible_slot_regs.append(r)
+            if ¬ contains_int(callee_saved, r) {
+                eligible_slot_regs.append(r)
+            }
         }
     }
 
     for from reg_pool let r {
-        if contains_int(callee_saved, r) then eligible_slot_regs.append(r)
+        if contains_int(callee_saved, r) {
+            eligible_slot_regs.append(r)
+        }
     }
 
     mut signed max_promoted ← reg_pool.length() - min_ssa_regs
 
-    if max_promoted ≺ 0 then max_promoted ← 0
+    if max_promoted ≺ 0 {
+        max_promoted ← 0
+    }
 
-    if eligible_slot_regs.length() ≺ max_promoted then max_promoted ← eligible_slot_regs.length()
+    if eligible_slot_regs.length() ≺ max_promoted {
+        max_promoted ← eligible_slot_regs.length()
+    }
 
     # Rank promotable slots by access count descending (insertion sort).
     mut list<string> ranked_slots ← []
 
     for from f.slots let s {
-        if s.id ∈ promotable then ranked_slots.append(s.id)
+        if s.id ∈ promotable {
+            ranked_slots.append(s.id)
+        }
     }
 
     if ranked_slots.length() ≻ 1 {
@@ -2584,7 +2825,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                     ranked_slots[j + 1] ← prev
                     j ↓
                 }
-                else then break
+                else {
+                    break
+                }
             }
 
             ranked_slots[j + 1] ← key
@@ -2624,7 +2867,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
     for from f.blocks let b {
         for from b.insts let inst {
-            if inst.op ≡ "stack.addr" and inst.a ∈ promoted_set then promoted_addr_of[inst.res_names[0]] ← inst.a
+            if inst.op ≡ "stack.addr" and inst.a ∈ promoted_set {
+                promoted_addr_of[inst.res_names[0]] ← inst.a
+            }
         }
     }
 
@@ -2643,9 +2888,13 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                     let string vty ← val_types[inst.b]
 
                     if s ∈ slot_uniform_ty {
-                        if slot_uniform_ty[s] ≢ vty then slot_uniform_bad[s] ← true
+                        if slot_uniform_ty[s] ≢ vty {
+                            slot_uniform_bad[s] ← true
+                        }
                     }
-                    else then slot_uniform_ty[s] ← vty
+                    else {
+                        slot_uniform_ty[s] ← vty
+                    }
                 }
 
                 for from lir.inst_used_vals(inst) let u {
@@ -2695,12 +2944,16 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
                     if sid ∈ slot_uniform_bad then continue
 
-                    if sid ∈ slot_uniform_ty and slot_uniform_ty[sid] ≢ inst.ty then continue
+                    if sid ∈ slot_uniform_ty and slot_uniform_ty[sid] ≢ inst.ty {
+                        continue
+                    }
 
                     if rv ∈ val_use_blocks {
                         let map<string, bool> ubs ← val_use_blocks[rv]
 
-                        if ubs.length() ≻ 1 or (ubs.length() ≡ 1 and ¬ (b.id ∈ ubs)) then continue
+                        if ubs.length() ≻ 1 or (ubs.length() ≡ 1 and ¬ (b.id ∈ ubs)) {
+                            continue
+                        }
                     }
 
                     let signed lu ← when rv ∈ last_use_idx then last_use_idx[rv] else idx
@@ -2708,11 +2961,15 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
                     if sid ∈ store_idxs {
                         for from store_idxs[sid] let si {
-                            if si ≻ idx and si ≺ lu then clobbered ← true
+                            if si ≻ idx and si ≺ lu {
+                                clobbered ← true
+                            }
                         }
                     }
 
-                    if ¬ clobbered then slot_load_alias[rv] ← slot_reg[sid]
+                    if ¬ clobbered {
+                        slot_load_alias[rv] ← slot_reg[sid]
+                    }
                 }
             }
         }
@@ -2747,9 +3004,13 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                     interval_vals.append(pn)
                 }
                 else {
-                    if pos ≺ first_pos[pn] then first_pos[pn] ← pos
+                    if pos ≺ first_pos[pn] {
+                        first_pos[pn] ← pos
+                    }
 
-                    if pos ≻ last_use[pn] then last_use[pn] ← pos
+                    if pos ≻ last_use[pn] {
+                        last_use[pn] ← pos
+                    }
                 }
 
                 d_set[pn] ← true
@@ -2764,7 +3025,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                 continue
             }
 
-            if lir.is_call_op(inst.op) then call_positions.append(pos)
+            if lir.is_call_op(inst.op) {
+                call_positions.append(pos)
+            }
 
             for from lir.inst_used_vals(inst) let u {
                 if ¬ (u ∈ promoted_addr_of) {
@@ -2778,12 +3041,18 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                             interval_vals.append(u)
                         }
                         else {
-                            if pos ≺ first_pos[u] then first_pos[u] ← pos
+                            if pos ≺ first_pos[u] {
+                                first_pos[u] ← pos
+                            }
 
-                            if pos ≻ last_use[u] then last_use[u] ← pos
+                            if pos ≻ last_use[u] {
+                                last_use[u] ← pos
+                            }
                         }
 
-                        if ¬ (u ∈ d_set) then u_set[u] ← true
+                        if ¬ (u ∈ d_set) {
+                            u_set[u] ← true
+                        }
                     }
                 }
             }
@@ -2796,9 +3065,13 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                         interval_vals.append(rv)
                     }
                     else {
-                        if pos ≺ first_pos[rv] then first_pos[rv] ← pos
+                        if pos ≺ first_pos[rv] {
+                            first_pos[rv] ← pos
+                        }
 
-                        if pos ≻ last_use[rv] then last_use[rv] ← pos
+                        if pos ≻ last_use[rv] {
+                            last_use[rv] ← pos
+                        }
                     }
 
                     d_set[rv] ← true
@@ -2820,12 +3093,18 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                         interval_vals.append(u)
                     }
                     else {
-                        if pos ≺ first_pos[u] then first_pos[u] ← pos
+                        if pos ≺ first_pos[u] {
+                            first_pos[u] ← pos
+                        }
 
-                        if pos ≻ last_use[u] then last_use[u] ← pos
+                        if pos ≻ last_use[u] {
+                            last_use[u] ← pos
+                        }
                     }
 
-                    if ¬ (u ∈ d_set) then u_set[u] ← true
+                    if ¬ (u ∈ d_set) {
+                        u_set[u] ← true
+                    }
                 }
             }
         }
@@ -2846,7 +3125,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
         mut list<signed> succs ← []
 
         for from lir.term_targets(b) let tgt {
-            if tgt ∈ blk_ord_idx then succs.append(blk_ord_idx[tgt])
+            if tgt ∈ blk_ord_idx {
+                succs.append(blk_ord_idx[tgt])
+            }
         }
 
         blk_succs.append(succs)
@@ -2875,9 +3156,13 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                 let list<string> skeys ← live_in[si].keys()
 
                 for from skeys let v {
-                    if ¬ (v ∈ out_s) then out_s[v] ← true
+                    if ¬ (v ∈ out_s) {
+                        out_s[v] ← true
+                    }
 
-                    if ¬ (v ∈ d_s) and ¬ (v ∈ in_s) then in_s[v] ← true
+                    if ¬ (v ∈ d_s) and ¬ (v ∈ in_s) {
+                        in_s[v] ← true
+                    }
                 }
             }
 
@@ -2900,17 +3185,25 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
         for from live_in[oi].keys() let v {
             if v ∈ first_pos {
-                if bs ≺ first_pos[v] then first_pos[v] ← bs
+                if bs ≺ first_pos[v] {
+                    first_pos[v] ← bs
+                }
 
-                if bs ≻ last_use[v] then last_use[v] ← bs
+                if bs ≻ last_use[v] {
+                    last_use[v] ← bs
+                }
             }
         }
 
         for from live_out[oi].keys() let v {
             if v ∈ first_pos {
-                if be ≺ first_pos[v] then first_pos[v] ← be
+                if be ≺ first_pos[v] {
+                    first_pos[v] ← be
+                }
 
-                if be ≻ last_use[v] then last_use[v] ← be
+                if be ≻ last_use[v] {
+                    last_use[v] ← be
+                }
             }
         }
     }
@@ -2932,7 +3225,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
                     interval_vals[j + 1] ← prev
                     j ↓
                 }
-                else then break
+                else {
+                    break
+                }
             }
 
             interval_vals[j + 1] ← key
@@ -2943,7 +3238,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
     mut list<signed> free_regs ← []
 
     for from reg_pool let r {
-        if ¬ contains_int(used_regs, r) then free_regs.append(r)
+        if ¬ contains_int(used_regs, r) {
+            free_regs.append(r)
+        }
     }
 
     mut list<signed> active_end ← []
@@ -2965,7 +3262,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
         mut list<signed> next_reg ← []
 
         for range 0 ‥ active_end.length() let ai {
-            if active_end[ai] ≺ st then free_regs.append(active_reg[ai])
+            if active_end[ai] ≺ st {
+                free_regs.append(active_reg[ai])
+            }
             else {
                 next_end.append(active_end[ai])
                 next_reg.append(active_reg[ai])
@@ -2999,9 +3298,13 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
             if is_cs {
                 if contains_int(used_regs, r) {
-                    if pick_used_cs ≺ 0 then pick_used_cs ← fi
+                    if pick_used_cs ≺ 0 {
+                        pick_used_cs ← fi
+                    }
                 }
-                elif pick_fresh_cs ≺ 0 then pick_fresh_cs ← fi
+                elif pick_fresh_cs ≺ 0 {
+                    pick_fresh_cs ← fi
+                }
             }
         }
 
@@ -3014,12 +3317,16 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
             mut list<signed> rem ← []
 
             for range 0 ‥ free_regs.length() let fi {
-                if fi ≢ pick_idx then rem.append(free_regs[fi])
+                if fi ≢ pick_idx {
+                    rem.append(free_regs[fi])
+                }
             }
 
             free_regs ← rem
 
-            if ¬ contains_int(used_regs, reg) then used_regs.append(reg)
+            if ¬ contains_int(used_regs, reg) {
+                used_regs.append(reg)
+            }
 
             val_reg[v] ← reg
             active_end.append(en)
@@ -3034,7 +3341,9 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
     mut list<signed> used_cs ← []
 
     for from callee_saved let r {
-        if contains_int(used_regs, r) then used_cs.append(r)
+        if contains_int(used_regs, r) {
+            used_cs.append(r)
+        }
     }
 
     return AllocPlan { slot_reg ← slot_reg, slot_stack ← slot_stack, val_reg ← val_reg, val_stack ← val_stack, val_types ← val_types, promoted_addr_of ← promoted_addr_of, slot_load_alias ← slot_load_alias, used_callee_saved ← used_cs, val_use_counts ← val_use_counts, slots_region_bytes ← slots_region, frame_size ← lir.align_up(cursor, 16) }
@@ -3160,5 +3469,167 @@ describe "allocate_optimized register priority" {
             assert plan.used_callee_saved.length() ≡ 0
         }
         catch err { panic err }
+    }
+}
+
+fn parse_single_func(string payload) → lir.LirFunc {
+    do {
+        let lir.LirProgram p ← lir.parse_program_sexp(payload)
+        return p.funcs[0]
+    }
+    catch err { panic err }
+}
+
+fn has_inst_op(lir.LirFunc f, string op_name) → bool {
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ op_name then return true
+        }
+    }
+
+    return false
+}
+
+fn has_block_id(lir.LirFunc f, string bb_id) → bool {
+    for from f.blocks let blk {
+        if blk.id ≡ bb_id then return true
+    }
+
+    return false
+}
+
+fn all_targets_valid(lir.LirFunc f) → bool {
+    mut map<string, bool> ids ← {}
+
+    for from f.blocks let blk {
+        ids[blk.id] ← true
+    }
+
+    for from f.blocks let blk {
+        for from lir.term_targets(blk) let tgt {
+            if ¬ (tgt ∈ ids) then return false
+        }
+    }
+
+    return true
+}
+
+describe "optimize_function_lir indexed block lookup" {
+    test "threads empty jumps, converts block-param diamond, and merges shifted blocks" {
+        let string payload ← «(lir (schema 1) (name "cfg_chain") (functions
+            (fn fn0 "cfg_chain" (sig (cc fast) (params i32) (rets i32))
+              (block bb0 (params (v0 i32)) (jmp (bb1)))
+              (block bb1 (jmp (bb2)))
+              (block bb2 (jmp (bb3)))
+              (block bb3 (inst (res (v1 i32)) (const (i32 0))) (inst (res (v2 i8)) (cmp eq v0 v1)) (br v2 (bb4) (bb5)))
+              (block bb4 (inst (res (v3 i32)) (const (i32 10))) (jmp (bb6 v3)))
+              (block bb5 (inst (res (v4 i32)) (const (i32 20))) (jmp (bb6 v4)))
+              (block bb6 (params (v5 i32)) (jmp (bb7)))
+              (block bb7 (inst (res (v6 i32)) (const (i32 1))) (inst (res (v7 i32)) (int add v5 v6)) (ret v7)))))»
+        mut lir.LirFunc f ← parse_single_func(payload)
+        do { opt.optimize_function_lir(mut f) }
+        catch err { panic err }
+        assert f.blocks.length() ≡ 2
+        assert f.blocks[0].id ≡ "bb0"
+        assert f.blocks[0].term_op ≡ "jmp"
+        assert f.blocks[0].term_t1 ≡ "bb6"
+        assert f.blocks[1].id ≡ "bb6"
+        assert f.blocks[1].term_op ≡ "ret"
+        assert has_inst_op(f, "select")
+        assert all_targets_valid(f)
+    }
+
+    test "entry-slot propagation walks reachable chain and honors unreachable loads" {
+        let string reachable_only ← «(lir (schema 1) (name "reach_ok") (functions
+            (fn fn0 "reach_ok" (sig (cc fast) (params) (rets i32))
+              (slots (slot s0 local (size 4) (align 4)))
+              (block bb0 (inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 i32)) (const (i32 42))) (inst (res) (store v0 +0 v1 natural)) (jmp (bb1)))
+              (block bb1 (jmp (bb2)))
+              (block bb2 (inst (res (v2 ptr)) (stack.addr s0)) (inst (res (v3 i32)) (load i32 v2 +0 natural)) (ret v3))
+              (block bb9 (inst (res (v4 i32)) (const (i32 7))) (ret v4)))))»
+        mut lir.LirFunc f_ok ← parse_single_func(reachable_only)
+        do { opt.optimize_function_lir(mut f_ok) }
+        catch err { panic err }
+        assert ¬ has_inst_op(f_ok, "load")
+        assert all_targets_valid(f_ok)
+
+        let string unreachable_loads ← «(lir (schema 1) (name "reach_dead") (functions
+            (fn fn0 "reach_dead" (sig (cc fast) (params i32) (rets i32))
+              (slots (slot s0 local (size 4) (align 4)))
+              (block bb0 (params (v0 i32)) (inst (res (v1 ptr)) (stack.addr s0)) (inst (res (v2 i32)) (const (i32 42))) (inst (res) (store v1 +0 v2 natural)) (inst (res (v3 i32)) (const (i32 0))) (inst (res (v4 i8)) (cmp eq v0 v3)) (br v4 (bb1) (bb2)))
+              (block bb1 (inst (res (v5 ptr)) (stack.addr s0)) (inst (res (v6 i32)) (load i32 v5 +0 natural)) (ret v6))
+              (block bb2 (inst (res (v7 ptr)) (stack.addr s0)) (inst (res (v8 i32)) (load i32 v7 +0 natural)) (ret v8))
+              (block bb9 (inst (res (v9 ptr)) (stack.addr s0)) (inst (res (v10 i32)) (load i32 v9 +0 natural)) (ret v10)))))»
+        mut lir.LirFunc f_dead ← parse_single_func(unreachable_loads)
+        do { opt.optimize_function_lir(mut f_dead) }
+        catch err { panic err }
+        assert has_inst_op(f_dead, "load")
+        assert all_targets_valid(f_dead)
+    }
+
+    test "rotates and unrolls counted loop after earlier block removals shift indices" {
+        let string payload ← «(lir (schema 1) (name "rot_unroll") (functions
+            (fn fn0 "rot_unroll" (sig (cc fast) (params i32) (rets i32))
+              (slots (slot s0 local (size 4) (align 4)))
+              (block bb0 (params (v0 i32)) (inst (res (v1 ptr)) (stack.addr s0)) (inst (res (v2 i32)) (const (i32 0))) (inst (res) (store v1 +0 v2 natural)) (jmp (bb1)))
+              (block bb1 (jmp (bb2)))
+              (block bb2 (inst (res (v3 ptr)) (stack.addr s0)) (inst (res (v4 i32)) (load i32 v3 +0 natural)) (inst (res (v5 i8)) (cmp ult v4 v0)) (br v5 (bb3) (bb4)))
+              (block bb3 (inst (res (v6 ptr)) (stack.addr s0)) (inst (res (v7 i32)) (load i32 v6 +0 natural)) (inst (res (v8 i32)) (const (i32 1))) (inst (res (v9 i32)) (int add v7 v8)) (inst (res) (store v6 +0 v9 natural)) (jmp (bb2)))
+              (block bb4 (inst (res (v10 ptr)) (stack.addr s0)) (inst (res (v11 i32)) (load i32 v10 +0 natural)) (ret v11)))))»
+        mut lir.LirFunc f ← parse_single_func(payload)
+        do { opt.optimize_function_lir(mut f) }
+        catch err { panic err }
+        assert ¬ has_block_id(f, "bb1")
+        assert has_block_id(f, "bbo_0")
+        assert has_block_id(f, "bbo_1")
+        assert has_block_id(f, "bbo_2")
+        assert has_block_id(f, "bbo_3")
+        assert all_targets_valid(f)
+    }
+
+    test "rewrites bounded mod-add loop after block removals shift preheader and loop indices" {
+        let string payload ← «(lir (schema 1) (name "shifted_mod_add") (functions
+            (fn fn0 "shifted_mod_add" (sig (cc fast) (params i32 i32) (rets i32))
+              (slots (slot s0 local (size 4) (align 4)) (slot s1 local (size 4) (align 4))
+                     (slot s2 local (size 4) (align 4)) (slot s3 local (size 4) (align 4))
+                     (slot s4 local (size 4) (align 4)))
+              (block bb0 (params (v0 i32) (v1 i32))
+                (inst (res (v2 i32)) (const (i32 0))) (inst (res (v3 ptr)) (stack.addr s4)) (inst (res) (store v3 +0 v2 natural))
+                (inst (res (v4 i8)) (cmp ne v1 v2)) (br v4 (bb10) (bb11)))
+              (block bb10 (inst (res (v5 i32)) (const (i32 1))) (inst (res (v6 ptr)) (stack.addr s4)) (inst (res) (store v6 +0 v5 natural)) (jmp (bb11)))
+              (block bb11 (jmp (bb12)))
+              (block bb12
+                (inst (res (v10 i32)) (const (i32 0))) (inst (res (v11 ptr)) (stack.addr s0)) (inst (res) (store v11 +0 v10 natural))
+                (inst (res (v12 i32)) (const (i32 1))) (inst (res (v13 ptr)) (stack.addr s1)) (inst (res) (store v13 +0 v12 natural))
+                (inst (res (v14 i32)) (const (i32 0))) (inst (res (v15 ptr)) (stack.addr s2)) (inst (res) (store v15 +0 v14 natural))
+                (jmp (bb1)))
+              (block bb1
+                (inst (res (v20 ptr)) (stack.addr s2)) (inst (res (v21 i32)) (load i32 v20 +0 natural))
+                (inst (res (v22 i8)) (cmp ult v21 v0)) (br v22 (bb2) (bb5)))
+              (block bb2
+                (inst (res (v30 ptr)) (stack.addr s0)) (inst (res (v31 i32)) (load i32 v30 +0 natural))
+                (inst (res (v32 ptr)) (stack.addr s1)) (inst (res (v33 i32)) (load i32 v32 +0 natural))
+                (inst (res (v34 i32)) (int add v31 v33)) (inst (res (v35 ptr)) (stack.addr s3)) (inst (res) (store v35 +0 v34 natural))
+                (inst (res (v36 i32)) (const (i32 1000000))) (inst (res (v37 i8)) (cmp uge v34 v36)) (br v37 (bb3) (bb4)))
+              (block bb3
+                (inst (res (v40 ptr)) (stack.addr s3)) (inst (res (v41 i32)) (load i32 v40 +0 natural))
+                (inst (res (v42 i32)) (const (i32 1000000))) (inst (res (v43 i32)) (int sub v41 v42)) (inst (res) (store v40 +0 v43 natural)) (jmp (bb4)))
+              (block bb4
+                (inst (res (v50 ptr)) (stack.addr s1)) (inst (res (v51 i32)) (load i32 v50 +0 natural))
+                (inst (res (v52 ptr)) (stack.addr s0)) (inst (res) (store v52 +0 v51 natural))
+                (inst (res (v53 ptr)) (stack.addr s3)) (inst (res (v54 i32)) (load i32 v53 +0 natural)) (inst (res) (store v50 +0 v54 natural))
+                (inst (res (v55 ptr)) (stack.addr s2)) (inst (res (v56 i32)) (load i32 v55 +0 natural))
+                (inst (res (v57 i32)) (const (i32 1))) (inst (res (v58 i32)) (int add v56 v57)) (inst (res) (store v55 +0 v58 natural)) (jmp (bb1)))
+              (block bb5
+                (inst (res (v60 ptr)) (stack.addr s0)) (inst (res (v61 i32)) (load i32 v60 +0 natural))
+                (inst (res (v62 ptr)) (stack.addr s4)) (inst (res (v63 i32)) (load i32 v62 +0 natural))
+                (inst (res (v64 i32)) (int add v61 v63)) (ret v64)))))»
+        mut lir.LirFunc f ← parse_single_func(payload)
+        do { opt.optimize_function_lir(mut f) }
+        catch err { panic err }
+        assert ¬ has_block_id(f, "bb10")
+        assert ¬ has_block_id(f, "bb11")
+        assert has_inst_op(f, "int.ovf")
+        assert all_targets_valid(f)
     }
 }
