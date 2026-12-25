@@ -654,7 +654,7 @@ main {
     let string c_helper_c ← fs.join([POLYGLOT_DIR, "c_helper.c"])
     let string d2_driver_c ← fs.join([POLYGLOT_DIR, "d2_driver.c"])
     let string rust_driver_c ← fs.join([POLYGLOT_DIR, "rust_driver.c"])
-    let string rust_helper_rs ← fs.join([POLYGLOT_DIR, "rust_helper.rs"])
+    let string rust_helper_src ← fs.join([POLYGLOT_DIR, "rust_helper.rs.fixture"])
     let string faber_exports_lir ← fs.join([POLYGLOT_DIR, "faber_exports.lir"])
     let string faber_calls_c_lir ← fs.join([POLYGLOT_DIR, "faber_calls_c.lir"])
     let string faber_calls_rust_lir ← fs.join([POLYGLOT_DIR, "faber_calls_rust.lir"])
@@ -678,6 +678,15 @@ main {
 
     if run_rust and rustc_bin ≢ null {
         ensure_dir(scratch, rs_bc)
+        let string rust_helper_rs ← fs.join([scratch, "rust_helper.rs"])
+
+        do {
+            fs.write_file(rust_helper_rs, read_text(scratch, rust_helper_src))
+        }
+        catch err {
+            fail_with(scratch, "FAILED staging rust_helper.rs: §"(err))
+        }
+
         phase1.append(spawn_step(scratch, [rustc_bin, "--crate-type=lib", "-C", "opt-level=3", "-C", "linker-plugin-lto", "-C", "embed-bitcode=yes", "-C", "panic=abort", "--emit=llvm-bc", rust_helper_rs, "-o", fs.join([rs_bc, "rust_helper.bc"])], "rustc rust_helper thinlto bc"))
         phase1.append(spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, fs.join([rs_bc, "faber_exports_rust.bc"]), faber_exports_lir, empty_attrs), "faber_exports_rust thinlto bc"))
         phase1.append(spawn_step(scratch, faber_emit_bc_cmd(triple, llvm_bin, fs.join([rs_bc, "faber_calls_rust.bc"]), faber_calls_rust_lir, empty_attrs), "faber_calls_rust thinlto bc"))
