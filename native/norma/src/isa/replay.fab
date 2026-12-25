@@ -1120,7 +1120,8 @@ fn read_mem_flags(mut LineCursor c) → types.MemFlags ⇥ ReplayError {
 }
 
 fn read_load_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
-    expect_lit(mut c, "mem.load ")
+    expect_lit(mut c, "mem.load")
+    expect_lit(mut c, " ")
     let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, [32]), c.line_no)
     expect_lit(mut c, " ")
     let signed addr ← read_prefixed_id(mut c, "v", [32])
@@ -1171,7 +1172,7 @@ fn read_addr_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
 }
 
 fn read_bulk_mem_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
-    if starts_lit(c, "mem.load ") then return read_load_op(mut c)
+    if starts_lit(c, "mem.load") then return read_load_op(mut c)
 
     if starts_lit(c, "mem.store ") then return read_store_op(mut c)
 
