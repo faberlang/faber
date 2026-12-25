@@ -3,6 +3,7 @@ locale = "en"
 
 +++ faber
 import from "norma:air"
+import from "norma:console"
 
 fn document(string param, string items) → string {
     return «(air (schema 1) (types (t0 (f32))) (origins (o0 (def 1) (span 0 1) (role primal))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params §) (ret t0) (body (block (span 0 1) §)))) (companions))»(param, items)
@@ -22,10 +23,21 @@ fn expect_error(string src, string expected) → void {
 main {
     let string param ← "(param v0 (span 0 1) (mode ref) (ty t0) (source (def 2)))"
     let string bind ← "(bind v1 (ty t0) (origin o0) (span 0 1) (copy v0))"
-    air.decode_bounded(document(param, bind + " (result v1)") ↦ list<b8>, air.default_limits())
+
+    do {
+        air.decode_bounded(document(param, bind + " (result v1)") ↦ list<b8>, air.default_limits())
+    }
+    catch err {
+        panic "unexpected air decode error: §"(air.format_codec_error(err))
+    }
+
     expect_error(document(param, "(result v0) " + bind), "bind after result")
     expect_error(document(param, "(result v0) (result v0)"), "duplicate block result")
     expect_error(document("(param v0 (source (def 2)) (source (def 2)))", "(result v0)"), "duplicate param source")
     expect_error(document("(param v0 (bogus x))", "(result v0)"), "unknown param field")
     expect_error(document("(wrong v0 (source (def 2)))", "(result v0)"), "param head must be param")
+    console.out ⇇ "ok\n"
 }
+
++++ text stdout
+ok
