@@ -44,3 +44,39 @@ python3 scripta/check-public-emitters
 faber check --library-home native --lower emitters/llvm
 faber test --library-home native emitters/llvm
 ```
+
+### Differential & Target Verification Scripts
+
+Run the batched pure-Faber differential execution suite (`-O0` and `-O3` via
+`faber build -t llvm` vs `clif` via `faber run` vs `emitters/isa`, plus
+low-level LIR edge cases, `volatile` preservation at `-O3`, multithreaded
+atomics, `EntryKind::Main` exit-code traps, CLI `--token-*` overrides, and
+`PlatformC` C-interop ABI checks):
+
+```sh
+fsh --library-home native emitters/llvm/tests/verify.fab [--llvm-dir <bin-dir>] [--faber <path>]
+```
+
+Optional flags:
+
+- `--llvm-dir <dir>` — override the LLVM 18+ `bin/` directory (`clang`,
+  `llvm-as`, `opt`). Defaults to `$LLVM_HOME/bin`, Homebrew LLVM, or `PATH`.
+- `--faber <path>` — override the `faber` CLI binary. Defaults to `$FABER_BIN`,
+  `target/debug/faber`, `target/release/faber`, or `faber` on `PATH`.
+- `--llvm-plugin <path>` / `--isa-plugin <path>` — reuse prebuilt
+  `faber-emit-llvm` / `faber-emit-isa` binaries instead of compiling them once
+  at startup.
+- `--rt-archive <path>` — override the `libfaber_rt_clif-*.a` runtime archive
+  (defaults to `$LLVM_RT_ARCHIVE` or the local `faber` cache).
+
+Companion verification scripts under `emitters/llvm/tests/`:
+
+- `verify_scalar.fab` — Phase 1 multi-triple scalar IR verification
+  (`llvm-as` + `opt -passes=verify` across all 5 targets) and host `-O0`/`-O3`
+  trap-capturing C harness.
+- `verify_rt_v1.fab` — Phase 2 end-to-end verification against
+  `libfaber_rt_clif.a` for full-LIR Faber programs, traps, atomics, and
+  `PlatformC` ABI fixtures.
+- `verify_longtail.fab` — Cross-target object, relocation, symbol-visibility,
+  and disassembly checks for `riscv64-unknown-linux-gnu` and
+  `x86_64-pc-windows-msvc`.
