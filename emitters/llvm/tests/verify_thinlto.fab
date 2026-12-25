@@ -1,0 +1,554 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# End-to-end Phase 4b verification for multi-CGU ThinLTO bitcode emission,
+# cache-key isolation on 1-body edits, and platform lld/ld ThinLTO cache reuse.
+# Runs an 8-function cross-CGU program with shared readonly and mutable data
+# through emitters/llvm/src/main.fab, linking against libfaber_rt_clif.a and
+# ISA_ENTRY_TRAMPOLINE_C (baseline K=1 non-LTO, cold K=4 ThinLTO, warm edit).
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+const string MAIN_FAB = "emitters/llvm/src/main.fab"
+const string CLIF_BUILD_RS = "crates/faber/src/package/clif_build.rs"
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class PendingProc {
+    let string label
+    let process.Subprocess child
+}
+
+class ManifestUnit {
+    let string name
+    let string file
+    let bool is_entry
+    let bool cacheable
+    let string cache_key
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string line) → never {
+    cleanup_scratch(scratch)
+    console.warn_line(line) ⊥ pass
+    process.exit_process(1)
+}
+
+fn run_capture(list<string> args) → RunResult {
+    do {
+        let value res ← process.capture(args)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "FAILED § (status §):\n§§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn spawn_step(string scratch, list<string> args, string label) → PendingProc {
+    do {
+        let process.Subprocess child ← process.spawn(args)
+        return PendingProc { label ← label, child ← child }
+    }
+    catch err {
+        fail_with(scratch, "FAILED spawning §: §"(label, err))
+    }
+}
+
+fn wait_all(string scratch, list<PendingProc> procs) → void {
+    mut list<string> errs ← empty
+
+    for from procs let p {
+        do {
+            let signed status ← process.wait(p.child)
+
+            if status ≢ 0 {
+                errs.append("§ (status §)"(p.label, status))
+            }
+        }
+        catch err {
+            errs.append("§ (wait err: §)"(p.label, err))
+        }
+    }
+
+    if errs.length() ≻ 0 {
+        fail_with(scratch, "FAILED parallel steps: §"(errs.join("; ")))
+    }
+}
+
+fn detect_host_triple() → string {
+    let RunResult res ← run_capture(["uname", "-m"])
+    let string m ← res.stdout.trim()
+
+    if fs.exists("/proc/version") {
+        if m ∈ ["aarch64", "arm64"] then return "aarch64-unknown-linux-gnu"
+
+        return "x86_64-unknown-linux-gnu"
+    }
+
+    if m ∈ ["x86_64", "amd64"] then return "x86_64-apple-darwin"
+
+    return "aarch64-apple-darwin"
+}
+
+fn is_darwin(string triple) → bool {
+    return triple.contains("-apple-darwin")
+}
+
+fn base_link_flags(string triple) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-dead_strip", "-framework", "Security", "-framework", "CoreFoundation"]
+
+    return ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+}
+
+fn thinlto_link_flags(string triple, string cache_dir) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-cache_path_lto,§"(cache_dir)]
+
+    return ["-fuse-ld=lld", "-Wl,--thinlto-cache-dir=§"(cache_dir)]
+}
+
+fn discover_llvm_bin_dir(string scratch, list<string> args) → string {
+    for range 0 ‥ args.length() let i {
+        if args[i] ≡ "--llvm-dir" and i + 1 ≺ args.length() {
+            return args[i + 1]
+        }
+
+        if args[i].starts_with("--llvm-dir=") then return args[i].slice(11, args[i].length()) ⊥ ""
+    }
+
+    let string ∪ none env_home ← process.read_env("LLVM_HOME")
+
+    if env_home ≢ null and ¬ env_home.trim().is_empty() {
+        return fs.join([env_home.trim(), "bin"])
+    }
+
+    if fs.is_regular("/opt/homebrew/opt/llvm/bin/clang") then return "/opt/homebrew/opt/llvm/bin"
+
+    let RunResult which_clang ← run_capture(["which", "clang"])
+
+    if which_clang.status ≡ 0 {
+        let string found ← which_clang.stdout.trim()
+
+        if ¬ found.is_empty() then return fs.parent(found)
+    }
+
+    fail_with(scratch, "could not locate upstream LLVM bin directory (pass --llvm-dir or set LLVM_HOME)")
+}
+
+fn extract_trampoline(string source) → string ⇥ string {
+    let string marker ← «pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»
+    let list<string> pieces ← source.split(marker)
+
+    if pieces.length() ≢ 2 then throw "ISA_ENTRY_TRAMPOLINE_C marker missing or ambiguous"
+
+    let list<string> end ← pieces[1].split(«"#;»)
+
+    if end.length() ≺ 2 then throw "ISA_ENTRY_TRAMPOLINE_C terminator missing"
+
+    return end[0]
+}
+
+fn find_cached_archive(string cache_dir, string triple) → string ∪ none {
+    if ¬ fs.is_directory(cache_dir) then return null
+
+    let string prefix ← "libfaber_rt_clif-§-"(triple)
+
+    do {
+        let list<string> names ← sort via desc from fs.list_dir(cache_dir)
+
+        for from names let name {
+            if name.starts_with(prefix) and name.ends_with(".a") {
+                let string full ← fs.join([cache_dir, name])
+
+                if fs.is_regular(full) then return full
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+
+    return null
+}
+
+fn find_archive_in_env_dir(string env_name, list<string> subdirs, string triple) → string ∪ none {
+    let string ∪ none base ← process.read_env(env_name)
+
+    if base ≡ null or base.is_empty() {
+        return null
+    }
+
+    mut list<string> parts ← [base]
+    parts.extend(subdirs)
+    return find_cached_archive(fs.join(parts), triple)
+}
+
+fn resolve_runtime_archive(string triple, string scratch) → string ⇥ string {
+    let string ∪ none env_path ← process.read_env("LLVM_RT_ARCHIVE")
+
+    if env_path ≢ null and ¬ env_path.is_empty() {
+        if ¬ fs.is_regular(env_path) then throw "LLVM_RT_ARCHIVE not found: §"(env_path)
+
+        return fs.resolve(env_path)
+    }
+
+    for from ["target/debug/libfaber_host_clif.a", "target/release/libfaber_host_clif.a"] let cand {
+        if fs.is_regular(cand) then return fs.resolve(cand)
+    }
+
+    let string ∪ none xdg_hit ← find_archive_in_env_dir("XDG_CACHE_HOME", ["faber", "clif"], triple)
+
+    if xdg_hit ≢ null then return xdg_hit
+
+    let string ∪ none home_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if home_hit ≢ null then return home_hit
+
+    let string seed_fab ← fs.join([scratch, "seed.fab"])
+    let string seed_out ← fs.join([scratch, "seed_bin"])
+    fs.write_file(seed_fab, "main { }\n") ⊥ pass
+    let RunResult built ← run_capture(["faber", "build", "--library-home", "native", "-t", "clif", "-o", seed_out, seed_fab])
+
+    if built.status ≢ 0 then throw "failed to populate clif runtime cache:\n§§"(built.stdout, built.stderr)
+
+    let string ∪ none after_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if after_hit ≢ null then return after_hit
+
+    throw "no matching libfaber_rt_clif-*.a found for §"(triple)
+}
+
+fn thinlto_demo_lir(signed delta_c) → string {
+    return «(lir (format 1) (requires (int-64-v1)) (name "thinlto_demo")↵  (data↵    (obj data0 "fmt_str" (align 1) (readonly #true) (bytes 116 104 105 110 108 116 111 32 115 117 109 61 37 108 108 100 32 114 111 61 37 117 32 114 119 61 37 108 108 100 10 0))↵    (obj data1 "ro_table" (align 4) (readonly #true) (bytes 7 0 0 0 11 0 0 0))↵    (obj data2 "rw_acc" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (imports↵    (import imp0 "demo_print_summary" (sig (cc c) (params ptr i64 i32 i64) (rets i32))))↵  (entries↵    (entry main "main" fn0))↵  (functions↵    (fn fn0 "entry_main" (sig (cc fast) (params ptr) (rets i64))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v13 i64)) (const (i64 +10)))↵        (inst (res (v1 i64)) (call fn1 v13))↵        (inst (res (v2 i64)) (call fn2 v1))↵        (inst (res (v3 i64)) (call fn3 v2))↵        (inst (res (v4 i64)) (call fn4 v3))↵        (inst (res (v5 i64)) (call fn5 v4))↵        (inst (res (v6 i64)) (call fn6 v5))↵        (inst (res (v7 i32)) (call fn7))↵        (inst (res (v8 ptr)) (data.addr data0))↵        (inst (res (v9 ptr)) (data.addr data2))↵        (inst (res (v10 i64)) (load i64 v9 +0 natural))↵        (inst (res (v11 i32)) (call.import imp0 v8 v6 v7 v10))↵        (inst (res (v12 i64)) (const (i64 +0)))↵        (ret v12)))↵    (fn fn1 "step_alpha" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data2))↵        (inst (res (v2 i64)) (const (i64 +19)))↵        (inst (res) (store v1 +0 v2 natural))↵        (inst (res (v3 i64)) (const (i64 +15)))↵        (inst (res (v4 i64)) (int add v0 v3))↵        (ret v4)))↵    (fn fn2 "step_beta" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data1))↵        (inst (res (v2 i32)) (load i32 v1 +0 natural))↵        (inst (res (v3 i64)) (convert zext v2 i64))↵        (inst (res (v4 i64)) (const (i64 +13)))↵        (inst (res (v5 i64)) (int add v0 v3))↵        (inst (res (v6 i64)) (int add v5 v4))↵        (ret v6)))↵    (fn fn3 "step_gamma" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i64)) (const (i64 +§)))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))↵    (fn fn4 "step_delta" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data2))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (inst (res (v3 i64)) (int add v0 v2))↵        (ret v3)))↵    (fn fn5 "step_epsilon" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i64)) (const (i64 +21)))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))↵    (fn fn6 "step_zeta" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i64)) (const (i64 +15)))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))↵    (fn fn7 "read_ro_head" (sig (cc fast) (params) (rets i32))↵      (block bb0↵        (inst (res (v0 ptr)) (data.addr data1))↵        (inst (res (v1 i32)) (load i32 v0 +0 natural))↵        (ret v1)))))»(delta_c)
+}
+
+fn has_bitcode_magic(list<b8> bytes) → bool {
+    if bytes.length() ≺ 4 then return false
+
+    let signed b0 ↤ bytes[0] ↦ u8
+    let signed b1 ↤ bytes[1] ↦ u8
+    let signed b2 ↤ bytes[2] ↦ u8
+    let signed b3 ↤ bytes[3] ↦ u8
+    let bool is_raw ← b0 ≡ 0x42 and b1 ≡ 0x43 and b2 ≡ 0xC0 and b3 ≡ 0xDE
+    let bool is_wrapped ← b0 ≡ 0xDE and b1 ≡ 0xC0 and b2 ≡ 0x17 and b3 ≡ 0x0B
+    return is_raw or is_wrapped
+}
+
+fn bytes_contain_ascii(list<b8> hay, string needle) → bool {
+    let list<b8> nbytes ↤ needle
+    let signed hlen ← hay.length()
+    let signed nlen ← nbytes.length()
+
+    if nlen ≡ 0 or nlen ≻ hlen {
+        return false
+    }
+
+    for range 0 ‥ hlen - nlen + 1 let i {
+        mut bool matched ← true
+
+        for range 0 ‥ nlen let j {
+            let signed hb ↤ hay[i + j] ↦ u8
+            let signed nb ↤ nbytes[j] ↦ u8
+
+            if hb ≢ nb {
+                matched ← false
+                break
+            }
+        }
+
+        if matched then return true
+    }
+
+    return false
+}
+
+fn verify_bc_file(string scratch, string bc_path, string bcanalyzer) → void {
+    mut list<b8> bytes ← empty
+
+    do {
+        bytes ← fs.read_bytes(bc_path)
+    }
+    catch err {
+        fail_with(scratch, "FAILED reading bitcode §: §"(bc_path, err))
+    }
+
+    if ¬ has_bitcode_magic(bytes) {
+        fail_with(scratch, "MISSING LLVM bitcode magic in §"(bc_path))
+    }
+
+    if bytes_contain_ascii(bytes, scratch) {
+        fail_with(scratch, "SCRATCH PATH LEAKED into ThinLTO bitcode bytes §"(bc_path))
+    }
+
+    let RunResult dump ← run_ok(scratch, [bcanalyzer, "--dump", bc_path], "llvm-bcanalyzer §"(bc_path))
+
+    if ¬ dump.stdout.contains("GLOBALVAL_SUMMARY_BLOCK") {
+        fail_with(scratch, "MISSING GLOBALVAL_SUMMARY_BLOCK in ThinLTO bitcode §"(bc_path))
+    }
+
+    if ¬ dump.stdout.contains("STRTAB_BLOCK") {
+        fail_with(scratch, "MISSING STRTAB_BLOCK in ThinLTO bitcode §"(bc_path))
+    }
+}
+
+fn read_manifest_units(string scratch, string manifest_path) → list<ManifestUnit> {
+    mut string raw ← ""
+
+    do {
+        raw ← fs.read_file<string>(manifest_path)
+    }
+    catch err {
+        fail_with(scratch, "FAILED reading manifest §: §"(manifest_path, err))
+    }
+
+    let json ∪ none maybe_parsed ← json.try_parse(raw)
+
+    if maybe_parsed ≡ null {
+        fail_with(scratch, "FAILED parsing manifest §"(manifest_path))
+    }
+
+    let value root ↤ maybe_parsed
+    let value units_val ← value.get(root, "units")
+    let list<value> items ↤ units_val ⊥ empty
+    mut list<ManifestUnit> out ← empty
+
+    for from items let item {
+        let string name ↤ (value.get(item, "name")) ⊥ ""
+        let string file ↤ (value.get(item, "file")) ⊥ ""
+        let bool is_entry ↤ (value.get(item, "is_entry")) ⊥ false
+        let bool cacheable ↤ (value.get(item, "cacheable")) ⊥ false
+        let string cache_key ↤ (value.get(item, "cache_key")) ⊥ ""
+        out.append(ManifestUnit { name ← name, file ← file, is_entry ← is_entry, cacheable ← cacheable, cache_key ← cache_key })
+    }
+
+    return out
+}
+
+fn list_cache_files(string scratch, string cache_dir) → list<string> {
+    if ¬ fs.is_directory(cache_dir) then return empty
+
+    do {
+        return sort via asc from fs.list_dir(cache_dir)
+    }
+    catch err {
+        fail_with(scratch, "FAILED listing cache dir §: §"(cache_dir, err))
+    }
+}
+
+fn count_shared_entries(list<string> before, list<string> after) → signed {
+    mut set<string> seen ← empty
+
+    for from before let name {
+        seen.add(name)
+    }
+
+    mut signed shared ← 0
+
+    for from after let name {
+        if seen.has(name) {
+            shared ↑
+        }
+    }
+
+    return shared
+}
+
+fn stem_of_bc(string file_name) → string {
+    if file_name.ends_with(".bc") then return file_name.slice(0, file_name.length() - 3) ⊥ file_name
+
+    return file_name
+}
+
+main {
+    let signed t0 ← time.monotonic()
+    let list<string> args ← process.argv()
+    let string triple ← detect_host_triple()
+    let string scratch ← fs.create_temp_dir("", "faber-llvm-thinlto-")
+    let string llvm_bin ← discover_llvm_bin_dir(scratch, args)
+    let string clang_bin ← fs.join([llvm_bin, "clang"])
+    let string bcanalyzer ← fs.join([llvm_bin, "llvm-bcanalyzer"])
+    mut string archive ← ""
+
+    do {
+        archive ← resolve_runtime_archive(triple, scratch)
+    }
+    catch err {
+        fail_with(scratch, "runtime archive discovery failed: §"(err))
+    }
+
+    let string entry_c ← fs.join([scratch, "entry.c"])
+    let string entry_o ← fs.join([scratch, "entry.o"])
+    let string helper_c ← «#include <stdint.h>↵#include <stdio.h>↵int32_t demo_print_summary(const char *fmt, int64_t sum, uint32_t ro, int64_t rw) {↵    return printf(fmt, (long long)sum, (unsigned)ro, (long long)rw);↵}»
+
+    do {
+        fs.write_file(entry_c, extract_trampoline(fs.read_file<string>(CLIF_BUILD_RS)) + helper_c)
+    }
+    catch err {
+        fail_with(scratch, "trampoline extraction failed: §"(err))
+    }
+
+    let string cold_lir ← fs.join([scratch, "demo_cold.lir"])
+    let string warm_lir ← fs.join([scratch, "demo_warm.lir"])
+    fs.write_file(cold_lir, thinlto_demo_lir(17)) ⊥ pass
+    fs.write_file(warm_lir, thinlto_demo_lir(117)) ⊥ pass
+
+    let string base_o ← fs.join([scratch, "baseline.o"])
+    let string cold_bc_dir ← fs.join([scratch, "cold_bc"])
+    let string warm_bc_dir ← fs.join([scratch, "warm_bc"])
+    let string warm_ll_dir ← fs.join([scratch, "warm_ll"])
+    let string lto_cache_dir ← fs.join([scratch, "lto_cache"])
+    let string inc_bc_dir ← fs.join([scratch, "inc_bc"])
+    fs.create_dir(inc_bc_dir) ⊥ pass
+
+    # Spawn entry.c, baseline K=1 -O3, cold K=4 ThinLTO bc, warm K=4 bc + ll in parallel.
+    wait_all(scratch, [spawn_step(scratch, [clang_bin, "-c", "--target=§"(triple), entry_c, "-o", entry_o], "cc entry.c"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "o", "--llvm-dir", llvm_bin, "-o", base_o, cold_lir], "emit baseline K=1 .o"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", cold_bc_dir, cold_lir], "emit cold K=4 ThinLTO .bc"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", warm_bc_dir, warm_lir], "emit warm K=4 ThinLTO .bc"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--emit", "ll", "--cgu-count", "4", "--cgu-policy", "modulo", "--out-dir", warm_ll_dir, warm_lir], "emit warm K=4 .ll")])
+
+    let list<ManifestUnit> cold_units ← read_manifest_units(scratch, fs.join([cold_bc_dir, "manifest.json"]))
+    let list<ManifestUnit> warm_units ← read_manifest_units(scratch, fs.join([warm_bc_dir, "manifest.json"]))
+
+    if cold_units.length() ≢ 5 or warm_units.length() ≢ 5 {
+        fail_with(scratch, "EXPECTED 5 CGU units (4 code + 1 entry), got cold=§ warm=§"(cold_units.length(), warm_units.length()))
+    }
+
+    mut list<string> cold_bc_paths ← empty
+
+    for from cold_units let u {
+        let string bc_path ← fs.join([cold_bc_dir, u.file])
+        verify_bc_file(scratch, bc_path, bcanalyzer)
+        cold_bc_paths.append(bc_path)
+    }
+
+    # 1. Link & run K=1 baseline and cold K=4 ThinLTO binary.
+    let list<string> link_base ← base_link_flags(triple)
+    let list<string> lto_flags ← thinlto_link_flags(triple, lto_cache_dir)
+    let string base_bin ← fs.join([scratch, "baseline_bin"])
+    let string cold_bin ← fs.join([scratch, "thinlto_cold_bin"])
+    mut list<string> base_link_cmd ← [clang_bin, "--target=§"(triple), entry_o, base_o, archive]
+    base_link_cmd.extend(link_base)
+    base_link_cmd.extend(["-o", base_bin])
+    mut list<string> cold_link_cmd ← [clang_bin, "--target=§"(triple), "-flto=thin"]
+    cold_link_cmd.extend(lto_flags)
+    cold_link_cmd.append(entry_o)
+    cold_link_cmd.extend(cold_bc_paths)
+    cold_link_cmd.append(archive)
+    cold_link_cmd.extend(link_base)
+    cold_link_cmd.extend(["-o", cold_bin])
+    wait_all(scratch, [spawn_step(scratch, base_link_cmd, "link baseline"), spawn_step(scratch, cold_link_cmd, "link cold ThinLTO")])
+
+    let RunResult base_run ← run_capture([base_bin])
+    let RunResult cold_run ← run_capture([cold_bin])
+
+    if base_run.status ≢ 0 or base_run.stdout ≢ "thinlto sum=117 ro=7 rw=19\n" {
+        fail_with(scratch, "BASELINE UNEXPECTED (status=§, stdout=§, stderr=§)"(base_run.status, base_run.stdout, base_run.stderr))
+    }
+
+    if cold_run.status ≢ base_run.status or cold_run.stdout ≢ base_run.stdout {
+        fail_with(scratch, "COLD PARITY MISMATCH: baseline=(§, §) cold=(§, §)"(base_run.status, base_run.stdout, cold_run.status, cold_run.stdout))
+    }
+
+    let list<string> cold_lto_entries ← list_cache_files(scratch, lto_cache_dir)
+
+    if cold_lto_entries.is_empty() {
+        fail_with(scratch, "ThinLTO cache directory was NOT populated: §"(lto_cache_dir))
+    }
+
+    say("ok baseline K=1 -O3 non-LTO (status=0, stdout=§)"(base_run.stdout.trim()))
+    say("ok cold K=4 ThinLTO (5/5 bc magic+summary verified, parity match, lto_cache_entries=§)"(cold_lto_entries.length()))
+
+    # 2. Warm 1-body-edit check: exactly 1 cacheable CGU changed cache_key.
+    mut signed compiled_cacheable ← 0
+    mut signed reused_cacheable ← 0
+    mut list<PendingProc> inc_compiles ← empty
+    mut list<string> inc_bc_paths ← empty
+
+    for range 0 ‥ warm_units.length() let i {
+        let ManifestUnit cu ← cold_units[i]
+        let ManifestUnit wu ← warm_units[i]
+        let string dst_bc ← fs.join([inc_bc_dir, wu.file])
+
+        if wu.cacheable and wu.cache_key ≡ cu.cache_key and ¬ wu.cache_key.is_empty() {
+            fs.copy(fs.join([cold_bc_dir, cu.file]), dst_bc) ⊥ pass
+            reused_cacheable ↑
+            inc_bc_paths.append(dst_bc)
+            continue
+        }
+
+        if wu.cacheable {
+            compiled_cacheable ↑
+        }
+
+        let string ll_path ← fs.join([warm_ll_dir, "§.ll"(stem_of_bc(wu.file))])
+        inc_compiles.append(spawn_step(scratch, [clang_bin, "-x", "ir", "-O3", "-flto=thin", "-c", "--target=§"(triple), "-Wno-override-module", "-fno-ident", "-o", dst_bc, ll_path], "recompile dirty §"(wu.name)))
+        inc_bc_paths.append(dst_bc)
+    }
+
+    if compiled_cacheable ≢ 1 or reused_cacheable ≢ 3 {
+        fail_with(scratch, "WARM KEY ISOLATION FAILED: compiled_cacheable=§ reused_cacheable=§ (expected 1 and 3)"(compiled_cacheable, reused_cacheable))
+    }
+
+    wait_all(scratch, inc_compiles)
+
+    let string warm_bin ← fs.join([scratch, "thinlto_warm_bin"])
+    mut list<string> warm_link_cmd ← [clang_bin, "--target=§"(triple), "-flto=thin"]
+    warm_link_cmd.extend(lto_flags)
+    warm_link_cmd.append(entry_o)
+    warm_link_cmd.extend(inc_bc_paths)
+    warm_link_cmd.append(archive)
+    warm_link_cmd.extend(link_base)
+    warm_link_cmd.extend(["-o", warm_bin])
+    let _ ? ← run_ok(scratch, warm_link_cmd, "link warm ThinLTO")
+    let RunResult warm_run ← run_capture([warm_bin])
+
+    if warm_run.status ≢ 0 or warm_run.stdout ≢ "thinlto sum=217 ro=7 rw=19\n" {
+        fail_with(scratch, "WARM UNEXPECTED (status=§, stdout=§, stderr=§)"(warm_run.status, warm_run.stdout, warm_run.stderr))
+    }
+
+    let list<string> warm_lto_entries ← list_cache_files(scratch, lto_cache_dir)
+    let signed reused_lto ← count_shared_entries(cold_lto_entries, warm_lto_entries)
+
+    if reused_lto ≺ 1 {
+        fail_with(scratch, "ThinLTO backend cache entries were not preserved (cold=§, warm=§)"(cold_lto_entries.length(), warm_lto_entries.length()))
+    }
+
+    say("ok warm 1-body-edit K=4 ThinLTO (compiled_cacheable=§, reused_cacheable=§, compiled_entry=1, reused_lto_entries=§/§, stdout=§)"(compiled_cacheable, reused_cacheable, reused_lto, cold_lto_entries.length(), warm_run.stdout.trim()))
+    cleanup_scratch(scratch)
+    let signed elapsed_ms ← (time.monotonic() - t0) / 1000000
+    console.write_line("verify_thinlto: ok (§, llvm_bin=§, archive=§, elapsed=§ms)"(triple, llvm_bin, fs.file_name(archive), elapsed_ms))
+}

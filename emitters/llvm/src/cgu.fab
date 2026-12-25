@@ -49,8 +49,12 @@ const string KEY_SCHEMA_VERSION = "faber.llvm.cgu.key.v1"
 const string DATA_RO_DOMAIN = "faber.llvm.data.ro.v1"
 const string DATA_RW_DOMAIN = "faber.llvm.data.rw.v1"
 const string FN_ID_DOMAIN = "faber.llvm.fn.id.v1"
+const string FN_BODY_DOMAIN = "faber.llvm.fn.body.v1"
 const string FN_MODULO_DOMAIN = "faber.llvm.fn.mod.v1"
 const signed ENTRY_CGU_INDEX = -1
+
+@ public
+const string ISSUE_MISSING_CACHE_IDENTITY = "llvm_missing_cache_identity"
 
 @ public
 enum PartitionPolicy {
@@ -160,6 +164,24 @@ fn parse_policy(string raw) → PartitionPolicy ⇥ module.EmitError {
 
 fn make_usage_err(string shape, string message) → module.EmitError {
     return module.EmitError { category ← "usage", issue ← "llvm_invalid_option", shape ← shape, message ← message, exit_code ← protocol.EXIT_USAGE }
+}
+
+# Fail-closed guard for cache/ThinLTO consumers relying on `cgu_cache_key`.
+# Refuses empty/unknown `producer_build_identity` or unresolved `llvm_major`
+# so cached CGUs can never be reused across unknown producers or LLVM majors.
+@ public
+fn require_cache_identity(CguConfig cfg) → void ⇥ module.EmitError {
+    let string prod ← cfg.producer_build_identity.trim()
+
+    if prod.is_empty() or prod ≡ "unknown" {
+        throw module.EmitError { category ← "toolchain", issue ← ISSUE_MISSING_CACHE_IDENTITY, shape ← "producer_build_identity", message ← "CGU cache key requires a non-empty, known `producer_build_identity` (got `§`)"(cfg.producer_build_identity), exit_code ← protocol.EXIT_SOFTWARE }
+    }
+
+    let string llvm_ver ← cfg.llvm_major.trim()
+
+    if llvm_ver.is_empty() or llvm_ver ≡ "0" or llvm_ver.starts_with("0.") {
+        throw module.EmitError { category ← "toolchain", issue ← ISSUE_MISSING_CACHE_IDENTITY, shape ← "llvm_major", message ← "CGU cache key requires a resolved LLVM major version (got `§`)"(cfg.llvm_major), exit_code ← protocol.EXIT_SOFTWARE }
+    }
 }
 
 fn feed_u64_be(mut HashBuf buf, signed n) → void {
@@ -772,11 +794,43 @@ fn build_data_table(program.Program prog) → map<signed, DataInfo> {
     return table
 }
 
-fn build_fn_table(program.Program prog, map<signed, DataInfo> data_table) → map<signed, FnInfo> {
-    mut map<signed, string> fn_ref_keys ← empty
-    mut map<signed, string> data_ref_keys ← empty
-    mut map<signed, string> imp_ref_keys ← empty
+fn fn_sig_name_hash(program.Function f) → string {
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, FN_ID_DOMAIN)
+    feed_str(mut buf, f.name)
+    feed_sig(mut buf, f.sig)
+    return finish_sha256_hex(buf)
+}
 
+fn fn_body_hash(program.Function f, map<signed, string> fn_ref_keys, map<signed, string> data_ref_keys, map<signed, string> imp_ref_keys) → string {
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, FN_BODY_DOMAIN)
+    feed_canonical_fn(mut buf, f, fn_ref_keys, data_ref_keys, imp_ref_keys)
+    return finish_sha256_hex(buf)
+}
+
+fn add_grouped_id(mut map<string, list<signed>> groups, string key, signed id) → void {
+    let list<signed> ∪ none existing ← groups.get(key)
+
+    if existing ≡ null {
+        groups[key] ← [id]
+        return
+    }
+
+    mut list<signed> cur ← copy existing
+    cur.append(id)
+    groups[key] ← cur
+}
+
+fn has_group_collision(map<string, list<signed>> groups) → bool {
+    for from groups.keys() let base {
+        if groups[base].length() ≻ 1 then return true
+    }
+
+    return false
+}
+
+fn populate_ref_keys(program.Program prog, map<signed, DataInfo> data_table, mut map<signed, string> fn_ref_keys, mut map<signed, string> data_ref_keys, mut map<signed, string> imp_ref_keys) → void {
     for from prog.functions let f {
         fn_ref_keys[f.id] ← "§:§"(f.name, sig_key(f.sig))
     }
@@ -788,7 +842,35 @@ fn build_fn_table(program.Program prog, map<signed, DataInfo> data_table) → ma
     for from prog.imports let imp {
         imp_ref_keys[imp.id] ← "§:§"(imp.name, sig_key(imp.sig))
     }
+}
 
+fn assign_collision_group(string base, list<signed> group, map<signed, program.Function> by_id, map<signed, string> id_hashes, map<signed, string> slugs, map<signed, string> fn_ref_keys, map<signed, string> data_ref_keys, map<signed, string> imp_ref_keys, mut map<signed, FnInfo> table) → void {
+    mut map<string, list<signed>> by_body ← empty
+
+    for from group let id {
+        let string bh ← fn_body_hash(by_id[id], fn_ref_keys, data_ref_keys, imp_ref_keys)
+        add_grouped_id(mut by_body, bh, id)
+    }
+
+    let list<string> sorted_bhashes ← sort via asc from by_body.keys()
+    mut map<string, signed> sym_counts ← empty
+
+    for from sorted_bhashes let bh {
+        let list<signed> dup_ids ← sort via asc from by_body[bh]
+        let string bprefix ← bh.slice(0, 12) ⊥ bh
+        let string cbase ← "§_§"(base, bprefix)
+
+        for from dup_ids let id {
+            let program.Function f ← by_id[id]
+            let signed seen ← sym_counts.get(cbase) ⁇ 0
+            sym_counts[cbase] ← seen + 1
+            let string sym ← when seen ≡ 0 then cbase else "§_§"(cbase, seen)
+            table[id] ← FnInfo { func ← f, slug ← slugs[id], id_hash ← id_hashes[id], base_sym ← base, symbol ← sym, weight ← fn_weight(f) }
+        }
+    }
+}
+
+fn build_fn_table(program.Program prog, map<signed, DataInfo> data_table) → map<signed, FnInfo> {
     mut list<signed> ids ← empty
     mut map<signed, program.Function> by_id ← empty
 
@@ -798,22 +880,44 @@ fn build_fn_table(program.Program prog, map<signed, DataInfo> data_table) → ma
     }
 
     let list<signed> sorted_ids ← sort via asc from ids
-    mut map<string, signed> base_counts ← empty
-    mut map<signed, FnInfo> table ← empty
+    mut map<signed, string> id_hashes ← empty
+    mut map<signed, string> slugs ← empty
+    mut map<string, list<signed>> groups ← empty
 
     for from sorted_ids let id {
         let program.Function f ← by_id[id]
-        mut HashBuf buf ← HashBuf {}
-        feed_tag(mut buf, FN_ID_DOMAIN)
-        feed_canonical_fn(mut buf, f, fn_ref_keys, data_ref_keys, imp_ref_keys)
-        let string full_hash ← finish_sha256_hex(buf)
+        let string sig_hash ← fn_sig_name_hash(f)
         let string slug ← sanitize_slug(f.name, "fn", 48)
-        let string prefix ← full_hash.slice(0, 12) ⊥ full_hash
+        let string prefix ← sig_hash.slice(0, 12) ⊥ sig_hash
         let string base ← "@__faber_fn_§_§"(slug, prefix)
-        let signed seen ← base_counts.get(base) ⁇ 0
-        base_counts[base] ← seen + 1
-        let string sym ← when seen ≡ 0 then base else "§_§"(base, seen)
-        table[id] ← FnInfo { func ← f, slug ← slug, id_hash ← full_hash, base_sym ← base, symbol ← sym, weight ← fn_weight(f) }
+        id_hashes[id] ← sig_hash
+        slugs[id] ← slug
+        add_grouped_id(mut groups, base, id)
+    }
+
+    mut map<signed, string> fn_ref_keys ← empty
+    mut map<signed, string> data_ref_keys ← empty
+    mut map<signed, string> imp_ref_keys ← empty
+
+    if has_group_collision(groups) {
+        populate_ref_keys(prog, data_table, mut fn_ref_keys, mut data_ref_keys, mut imp_ref_keys)
+    }
+
+    mut map<signed, FnInfo> table ← empty
+    let list<string> sorted_bases ← sort via asc from groups.keys()
+
+    for from sorted_bases let base {
+        let list<signed> group ← groups[base]
+
+        if group.length() ≡ 1 {
+            let signed id ← group[0]
+            let program.Function f ← by_id[id]
+            table[id] ← FnInfo { func ← f, slug ← slugs[id], id_hash ← id_hashes[id], base_sym ← base, symbol ← base, weight ← fn_weight(f) }
+        }
+        else {
+            # Genuine (name, sig) collision: disambiguate by canonical body hash.
+            assign_collision_group(base, group, by_id, id_hashes, slugs, fn_ref_keys, data_ref_keys, imp_ref_keys, mut table)
+        }
     }
 
     return table
@@ -1659,5 +1763,80 @@ describe "DataObject placement and cross-CGU linkage" {
         assert combined.contains("dso_local constant [4 x i8] c\"ABCD\", align 4")
         assert combined.contains("external constant [4 x i8], align 4")
         assert combined.contains("dso_local fastcc i32 @__faber_fn_")
+    }
+}
+
+fn caller_callee_lir(signed callee_const) → string {
+    return «(lir (format 1) (requires (int-64-v1)) (name "caller_callee")↵  (functions↵    (fn fn0 "caller_a" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (call fn1 v0))↵        (ret v1)))↵    (fn fn1 "callee_b" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +§)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))↵    (fn fn2 "peer_c" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +5)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))))»(callee_const)
+}
+
+fn colliding_fn_lir(bool flip_order) → string {
+    let string f_one ← «(fn fn0 "dup" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v1 i32)) (const (i32 +1))) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))»
+    let string f_two ← «(fn fn1 "dup" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v1 i32)) (const (i32 +2))) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))»
+
+    if flip_order then return «(lir (format 1) (requires (int-64-v1)) (name "coll") (functions § §))»(f_two.replace("fn1", "fn0"), f_one.replace("fn0", "fn1"))
+
+    return «(lir (format 1) (requires (int-64-v1)) (name "coll") (functions § §))»(f_one, f_two)
+}
+
+fn identity_err_issue(cgu.CguConfig cfg) → string {
+    do {
+        cgu.require_cache_identity(cfg)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+describe "caller-stable function naming and fail-closed cache identity" {
+    test "editing a callee body preserves its symbol and keeps caller CGU cache_key byte-identical" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 3, policy ← cgu.PartitionPolicy.Modulo, producer_build_identity ← "test-build-id", llvm_major ← "23" }
+        let cgu.CguPlan before ← cgu.emit_document_cgus(caller_callee_lir(11), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Modulo, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguPlan after ← cgu.emit_document_cgus(caller_callee_lir(42), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Modulo, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let signed caller_cgu ← before.fn_to_cgu[0]
+        let signed callee_cgu ← before.fn_to_cgu[1]
+        assert caller_cgu ≢ callee_cgu
+        assert before.sym_map.fn_syms[1] ≡ after.sym_map.fn_syms[1]
+        assert before.artifacts[caller_cgu].cache_key ≡ after.artifacts[caller_cgu].cache_key
+        assert before.artifacts[caller_cgu].ll_text ≡ after.artifacts[caller_cgu].ll_text
+        assert before.artifacts[callee_cgu].cache_key ≢ after.artifacts[callee_cgu].cache_key
+        mut signed changed ← 0
+        mut signed unchanged ← 0
+
+        for range 0 ‥ 3 let i {
+            if before.artifacts[i].cache_key ≡ after.artifacts[i].cache_key {
+                unchanged ↑
+            }
+            else {
+                changed ↑
+            }
+        }
+
+        assert changed ≡ 1
+        assert unchanged ≡ 2
+    }
+
+    test "genuine (name, sig) collisions disambiguate deterministically across reordering" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "test-build-id", llvm_major ← "23" }
+        let cgu.CguPlan p1 ← cgu.emit_document_cgus(colliding_fn_lir(false), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguPlan p2 ← cgu.emit_document_cgus(colliding_fn_lir(true), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        assert p1.sym_map.fn_syms[0] ≢ p1.sym_map.fn_syms[1]
+        assert p1.sym_map.fn_syms[0] ≡ p2.sym_map.fn_syms[1]
+        assert p1.sym_map.fn_syms[1] ≡ p2.sym_map.fn_syms[0]
+
+        for range 0 ‥ 2 let i {
+            assert p1.artifacts[i].cache_key ≡ p2.artifacts[i].cache_key
+            assert p1.artifacts[i].ll_text ≡ p2.artifacts[i].ll_text
+        }
+    }
+
+    test "require_cache_identity fails closed on empty, unknown, or zero-major identity" {
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "", llvm_major ← "23" }) ≡ cgu.ISSUE_MISSING_CACHE_IDENTITY
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "unknown", llvm_major ← "23" }) ≡ cgu.ISSUE_MISSING_CACHE_IDENTITY
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "abc123", llvm_major ← "0" }) ≡ cgu.ISSUE_MISSING_CACHE_IDENTITY
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "abc123", llvm_major ← "" }) ≡ cgu.ISSUE_MISSING_CACHE_IDENTITY
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "abc123", llvm_major ← "0.0" }) ≡ cgu.ISSUE_MISSING_CACHE_IDENTITY
+        assert identity_err_issue(cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, producer_build_identity ← "abc123", llvm_major ← "23" }) ≡ ""
     }
 }
