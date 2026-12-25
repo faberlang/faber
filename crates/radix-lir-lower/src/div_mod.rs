@@ -6,7 +6,9 @@ use super::{
     BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, emit, int_constant, scalar,
     signed_max_constant, signed_min_constant, signed_neg_one_constant, zero_constant,
 };
-use radix_lir::{BitOp, Block, BlockHint, CmpOp, Inst, IntBinOp, Op, Term, TrapKind, Ty, ValId};
+use radix_lir::{
+    BitOp, Block, BlockHint, CmpOp, ConvertOp, Inst, IntBinOp, Op, Term, TrapKind, Ty, ValId,
+};
 use radix_mir::{MirBinOp, MirConstant, MirOperand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +125,140 @@ fn pow2_divisor_shift(divisor: ConstInt, info: ScalarInfo) -> Option<u32> {
     fits.then_some(shift)
 }
 
+/// Closed integer interval spanning the full `i128::MIN..=u128::MAX` domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntRange {
+    Signed(i128, i128),
+    Unsigned(u128, u128),
+}
+
+impl IntRange {
+    fn fits_in(self, dst: IntRange) -> bool {
+        match (self, dst) {
+            (IntRange::Signed(slo, shi), IntRange::Signed(dlo, dhi)) => slo >= dlo && shi <= dhi,
+            (IntRange::Unsigned(slo, shi), IntRange::Unsigned(dlo, dhi)) => {
+                slo >= dlo && shi <= dhi
+            }
+            (IntRange::Signed(slo, shi), IntRange::Unsigned(dlo, dhi)) => {
+                slo >= 0 && shi >= 0 && slo.cast_unsigned() >= dlo && shi.cast_unsigned() <= dhi
+            }
+            (IntRange::Unsigned(slo, shi), IntRange::Signed(dlo, dhi)) => {
+                dhi >= 0 && (dlo < 0 || slo >= dlo.cast_unsigned()) && shi <= dhi.cast_unsigned()
+            }
+        }
+    }
+
+    const fn is_non_negative(self) -> bool {
+        match self {
+            IntRange::Signed(lo, _) => lo >= 0,
+            IntRange::Unsigned(..) => true,
+        }
+    }
+}
+
+/// Exact mathematical range of an integer or raw-bits scalar, including `u128`
+/// and sub-carrier `bit_width` types.
+fn scalar_int_range(info: ScalarInfo) -> Option<IntRange> {
+    let w = u32::from(info.bit_width);
+    if w == 0 || w > 128 {
+        return None;
+    }
+    if info.is_signed_int() {
+        if w == 128 {
+            Some(IntRange::Signed(i128::MIN, i128::MAX))
+        } else {
+            let min = -1i128 << (w - 1);
+            let max = (1i128 << (w - 1)) - 1;
+            Some(IntRange::Signed(min, max))
+        }
+    } else if info.is_unsigned() || info.is_raw_bits() {
+        if w == 128 {
+            Some(IntRange::Unsigned(0, u128::MAX))
+        } else {
+            Some(IntRange::Unsigned(0, (1u128 << w) - 1))
+        }
+    } else {
+        None
+    }
+}
+
+/// Proven mathematical output range of `Div` or `Mod` by a strictly positive
+/// constant divisor `d > 0` executing in `op_info`'s carrier.
+fn pos_const_div_mod_range(
+    base_op: MirBinOp,
+    lhs_info: ScalarInfo,
+    op_info: ScalarInfo,
+    d: u128,
+) -> Option<IntRange> {
+    if d == 0 || op_info.is_raw_bits() {
+        return None;
+    }
+    let op_range = scalar_int_range(op_info)?;
+    if !IntRange::Unsigned(d, d).fits_in(op_range) {
+        return None;
+    }
+    match base_op {
+        MirBinOp::Mod => Some(IntRange::Unsigned(0, d - 1)),
+        MirBinOp::Div => {
+            if lhs_info.is_raw_bits() || (lhs_info.is_signed_int() && op_info.is_unsigned()) {
+                return None;
+            }
+            let lhs_range = scalar_int_range(lhs_info)?;
+            if lhs_info.is_unsigned() && op_info.is_signed_int() && !lhs_range.fits_in(op_range) {
+                return None;
+            }
+            match lhs_range {
+                IntRange::Unsigned(lo, hi) => Some(IntRange::Unsigned(lo / d, hi / d)),
+                IntRange::Signed(lo, hi) => {
+                    let sd = i128::try_from(d).ok()?;
+                    Some(IntRange::Signed(lo.div_euclid(sd), hi.div_euclid(sd)))
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
 impl FnLowerer<'_> {
+    fn try_finish_proven_div_mod(
+        &mut self,
+        cursor: &mut BlockCursor,
+        out: ValId,
+        base_op: MirBinOp,
+        lhs_info: ScalarInfo,
+        op_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        rhs_const: Option<ConstInt>,
+    ) -> Option<ValId> {
+        let ConstInt::Pos(d) = rhs_const? else {
+            return None;
+        };
+        let dst_range = scalar_int_range(dst_info)?;
+        let result_range = pos_const_div_mod_range(base_op, lhs_info, op_info, d)?;
+        if !result_range.fits_in(dst_range) {
+            return None;
+        }
+        if op_info.ty == dst_info.ty {
+            return Some(out);
+        }
+        let (Some(op_bits), Some(dst_bits)) = (op_info.ty.int_bits(), dst_info.ty.int_bits())
+        else {
+            return None;
+        };
+        let conv = if op_bits > dst_bits {
+            ConvertOp::Trunc
+        } else if op_bits < dst_bits {
+            if result_range.is_non_negative() {
+                ConvertOp::ZExt
+            } else {
+                ConvertOp::SExt
+            }
+        } else {
+            return Some(out);
+        };
+        Some(self.emit_convert(&mut cursor.insts, conv, out, dst_info.ty))
+    }
+
     /// Attempt to strength-reduce integer `MirBinOp::Div | MirBinOp::Mod` by a
     /// strictly positive power-of-two constant `2^k` without emitting `Op::Const(rhs)`.
     ///
@@ -176,7 +311,11 @@ impl FnLowerer<'_> {
             );
             self.emit_bit(&mut cursor.insts, shift_op, op_info.ty, lhs, shift_val)
         };
-        let out = self.finish_scalar_to_dst(cursor, completed_blocks, out, op_info, dst_info);
+        let out = self
+            .try_finish_proven_div_mod(cursor, out, base_op, lhs_info, op_info, dst_info, Some(c))
+            .unwrap_or_else(|| {
+                self.finish_scalar_to_dst(cursor, completed_blocks, out, op_info, dst_info)
+            });
         Some((out, dst_info))
     }
 
@@ -329,7 +468,13 @@ impl FnLowerer<'_> {
                 results: vec![(out, lhs_info.ty)],
                 op: Op::IntBin { op: iop, lhs, rhs },
             });
-            let out = self.finish_scalar_to_dst(cursor, completed_blocks, out, lhs_info, dst_info);
+            let out = self
+                .try_finish_proven_div_mod(
+                    cursor, out, base_op, lhs_info, lhs_info, dst_info, rhs_const,
+                )
+                .unwrap_or_else(|| {
+                    self.finish_scalar_to_dst(cursor, completed_blocks, out, lhs_info, dst_info)
+                });
             Ok((out, dst_info))
         }
     }
