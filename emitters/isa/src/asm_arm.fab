@@ -4,8 +4,9 @@ locale = "en"
 +++ latex explain
 The listing renders the same patched instruction words, symbol definitions and
 relocations used by the Mach-O writer. Branch destinations use labels derived
-from byte offsets. An unknown instruction is preserved as a word directive, so
-that incomplete mnemonic coverage never invents an instruction or loses bits.
+from byte offsets, emitted only at offsets targeted by a local branch. An
+unknown instruction is preserved as a word directive, so that incomplete
+mnemonic coverage never invents an instruction or loses bits.
 
 +++ faber
 import from "./macho"
@@ -33,7 +34,31 @@ fn displacement(signed n, signed bits) → signed {
     return when n ∧ sign ≢ 0 then n - (1 ⇐ bits) else n
 }
 
-fn target(signed offset, signed imm, signed bits) → string ∴ "L_§"(offset + displacement(imm, bits) * 4)
+fn target_offset(signed offset, signed imm, signed bits) → signed ∴ offset + displacement(imm, bits) * 4
+
+fn target(signed offset, signed imm, signed bits) → string ∴ "L_§"(target_offset(offset, imm, bits))
+
+fn branch_target(signed w, signed off, signed reloc) → signed ∪ none {
+    if reloc ≢ 0 then return null
+
+    if w ∧ 0xfc000000 ≡ 0x14000000 then return target_offset(off, w ∧ 0x3ffffff, 26)
+
+    if w ∧ 0xff000010 ≡ 0x54000000 then return target_offset(off, (w ⇒ 5) ∧ 0x7ffff, 19)
+
+    if w ∧ 0x7e000000 ≡ 0x34000000 then return target_offset(off, (w ⇒ 5) ∧ 0x7ffff, 19)
+
+    return null
+}
+
+fn reloc_code(macho.Arm64RelocKind kind) → signed {
+    if kind ≡ macho.Arm64RelocKind.Branch26 then return 1
+
+    if kind ≡ macho.Arm64RelocKind.Page21 then return 2
+
+    if kind ≡ macho.Arm64RelocKind.PageOff12 then return 3
+
+    return 0
+}
 
 @ public
 fn instruction(signed w, signed off, string symbol, signed reloc) → string {
@@ -206,6 +231,26 @@ fn bss_data(macho.MachOInput obj) → string {
 
 @ public
 fn render(macho.MachOInput obj) → string {
+    mut map<signed, signed> reloc_codes ← empty
+    mut map<signed, string> reloc_symbols ← empty
+
+    for from obj.text_relocs let r {
+        reloc_symbols[r.offset] ← r.symbol
+        let signed code ← reloc_code(r.kind)
+
+        if code ≢ 0 then reloc_codes[r.offset] ← code
+    }
+
+    mut set<signed> targets ← empty
+
+    for range 0 ‥ obj.text_words.length() let i {
+        let signed off ← i * 4
+        let signed reloc ← reloc_codes.get(off) ⁇ 0
+        let signed ∪ none dst ← branch_target(obj.text_words[i], off, reloc)
+
+        if dst ≢ null then targets.add(dst)
+    }
+
     mut string out ← ".text\n"
 
     for range 0 ‥ obj.text_words.length() let i {
@@ -219,22 +264,10 @@ fn render(macho.MachOInput obj) → string {
             }
         }
 
-        out ← out + "L_§:\n"(off)
-        mut string symbol ← ""
-        mut signed reloc ← 0
+        if targets.has(off) then out ← out + "L_§:\n"(off)
 
-        for from obj.text_relocs let r {
-            if r.offset ≡ off {
-                symbol ← r.symbol
-
-                if r.kind ≡ macho.Arm64RelocKind.Branch26 then reloc ← 1
-
-                if r.kind ≡ macho.Arm64RelocKind.Page21 then reloc ← 2
-
-                if r.kind ≡ macho.Arm64RelocKind.PageOff12 then reloc ← 3
-            }
-        }
-
+        let signed reloc ← reloc_codes.get(off) ⁇ 0
+        let string symbol ← reloc_symbols.get(off) ⁇ ""
         out ← out + "    " + instruction(obj.text_words[i], off, symbol, reloc) + "\n"
     }
 
@@ -248,7 +281,8 @@ fn render(macho.MachOInput obj) → string {
         }
     }
 
-    out ← out + "L_§:\n"(text_end)
+    if targets.has(text_end) then out ← out + "L_§:\n"(text_end)
+
     out ← out + section_data(".section __TEXT,__const", obj.const_data, obj.const_align, macho.SectionKind.Const, obj.defined)
     out ← out + section_data(".data", obj.rw_data, obj.rw_data_align, macho.SectionKind.Data, obj.defined)
     out ← out + bss_data(obj)
@@ -256,10 +290,74 @@ fn render(macho.MachOInput obj) → string {
 }
 
 +++ faber test
+import from "./macho"
+
+fn listing(list<signed> words, list<macho.TextReloc> relocs) → string {
+    let macho.MachOInput obj ← macho.MachOInput { text_words ← words, const_data ← [], const_align ← 8, rw_data ← [], rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← [macho.DefinedSym { name ← "_example", section ← macho.SectionKind.Text, offset ← 0, global ← true }], text_relocs ← relocs, data_relocs ← [] }
+    return render(obj)
+}
+
+fn check_labels_defined(string asm) → bool {
+    mut set<string> defined ← empty
+    let list<string> lines ← asm.split("\n")
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("L_") and trimmed.ends_with(":") {
+            defined.add(trimmed.slice(0, trimmed.length() - 1) ⊥ "")
+        }
+    }
+
+    for from lines let line {
+        if ¬ line.starts_with("    ") then continue
+
+        let string trimmed ← line.trim()
+        let list<string> parts ← trimmed.split(" ")
+
+        for from parts let part {
+            let string tok ← when part.ends_with(",") then part.slice(0, part.length() - 1) ⊥ "" else part
+
+            if tok.starts_with("L_") and ¬ defined.has(tok) then return false
+        }
+    }
+
+    return true
+}
 
 test "arm instruction and relocation listing" {
     assert instruction(0x910003fd, 0, "", 0) ≡ "add x29, sp, #0"
     assert instruction(0x14000002, 4, "", 0) ≡ "b L_12"
     assert instruction(0x97ffffff, 0, "_callee", 1) ≡ "bl _callee"
     assert instruction(0xd503201f, 0, "", 0) ≡ "nop"
+}
+
+test "arm render emits synthetic labels only at branch targets" {
+    # 0: nop, 4: cbz x0, L_20, 8: b.eq L_0, 12: bl _ext (reloc), 16: b L_24 (text_end), 20: ret
+    let string s ← listing([0xd503201f, 0xb4000080, 0x54ffffc0, 0x97ffffff, 0x14000002, 0xd65f03c0], [macho.TextReloc { offset ← 12, symbol ← "_ext", kind ← macho.Arm64RelocKind.Branch26 }])
+    assert s.contains(".globl _example\n_example:\n")
+    assert s.contains("L_0:\n    nop")
+    assert s.contains("L_20:\n    ret")
+    assert s.contains("L_24:\n")
+    assert s.contains("bl _ext")
+    assert ¬ s.contains("L_4:")
+    assert ¬ s.contains("L_8:")
+    assert ¬ s.contains("L_12:")
+    assert ¬ s.contains("L_16:")
+    assert check_labels_defined(s)
+}
+
+test "arm render omits all synthetic labels for straight-line code" {
+    let string s ← listing([0xd503201f, 0xd503201f, 0xd65f03c0], [])
+    assert s.contains(".globl _example\n_example:\n    nop")
+    assert ¬ s.contains("L_")
+    assert check_labels_defined(s)
+}
+
+test "arm render ignores relocated branch instruction for local targets" {
+    # Word at offset 0 is a raw `b +8` encoding overridden by a Branch26 reloc.
+    let string s ← listing([0x14000002, 0xd503201f, 0xd65f03c0], [macho.TextReloc { offset ← 0, symbol ← "_tail", kind ← macho.Arm64RelocKind.Branch26 }])
+    assert s.contains("bl _tail")
+    assert ¬ s.contains("L_")
+    assert check_labels_defined(s)
 }
