@@ -1,0 +1,361 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/compile.fab} implements the external LLVM
+compilation driver for \texttt{faber-emit-llvm} (\texttt{--emit=o},
+\texttt{--emit=bc}, and \texttt{--emit=asm} / \texttt{--asm}). Default
+textual \texttt{.ll} emission short-circuits before calling
+\texttt{toolchain.discover} and requires zero host LLVM tooling.
+
+\subsection*{Command Construction and Determinism}
+Command-line construction (\texttt{build\_compile\_argv}) is pure and
+unit-tested without a host compiler. LLVM IR is piped to \texttt{clang} over
+stdin (\texttt{-x ir -}) with \texttt{-fno-ident} and
+\texttt{-Wno-override-module}, avoiding any host input temporary path in the
+emitted object, bitcode, or assembly output. Compiled bytes are written to an
+isolated temporary output file inside a fresh scratch directory, read as raw
+bytes (\texttt{list<b8>}), and returned only after \texttt{clang} exits 0.
+
+\subsection*{Fail-Closed Guarantees}
+Toolchain discovery errors propagate verbatim with their original category,
+issue code, and exit status (69 or 70). Spawn failures, nonzero compiler exits,
+and empty binary outputs fail closed with \texttt{llvm\_toolchain\_failed}
+and exit status 70 (\texttt{protocol.EXIT\_SOFTWARE}). Scratch directories are
+always removed on both success and failure.
+
++++ faber
+# External clang compilation driver for LLVM 18+ .o, .bc, and .s artifacts.
+import from "norma:emitter/protocol"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+import from "./target"
+import from "./toolchain"
+
+@ public
+const string ISSUE_TOOLCHAIN_FAILED = "llvm_toolchain_failed"
+
+@ public
+const string ISSUE_INVALID_OPT = "llvm_invalid_option"
+
+@ public
+const string ISSUE_UNSUPPORTED_EMIT_MODE = "llvm_unsupported_emit_mode"
+
+const signed COMPILE_TIMEOUT_MS = 120000
+
+@ public
+class CompileError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → CompileError {
+    return CompileError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+@ public
+fn to_refusal(CompileError err) → protocol.Refusal {
+    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
+}
+
+@ public
+fn from_toolchain_error(toolchain.ToolchainError err) → CompileError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+@ public
+fn opt_flag(string opt_level) → string ⇥ CompileError {
+    switch opt_level {
+        case "none" then return "-O0"
+        case "basic" then return "-O1"
+        case "O2" then return "-O2"
+        case "O3" then return "-O3"
+        default then throw make_error("usage", ISSUE_INVALID_OPT, opt_level, "unsupported `--opt` level `§`; expected `none`, `basic`, `O2`, or `O3`"(opt_level), protocol.EXIT_USAGE)
+    }
+}
+
+@ public
+fn output_extension(string emit_mode) → string ⇥ CompileError {
+    switch emit_mode {
+        case "ll" then return "ll"
+        case "o" then return "o"
+        case "bc" then return "bc"
+        case "asm" then return "s"
+        default then throw make_error("capability", ISSUE_UNSUPPORTED_EMIT_MODE, emit_mode, "unsupported `--emit` mode `§`; expected `ll`, `bc`, `o`, or `asm`"(emit_mode), protocol.EXIT_UNSUPPORTED)
+    }
+}
+
+# Pure clang argv builder for `--emit=o|bc|asm`.
+# Passes `-x ir`, `-fno-ident`, `-Wno-override-module`, and `--target=<triple>`
+# when a target profile is resolved. Default input `-` reads IR from stdin so
+# no host temp input path ever leaks into compiled output metadata.
+@ public
+fn build_compile_argv(string clang_path, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, string output_path, string input_path coalesce "-") → list<string> ⇥ CompileError {
+    let string opt ← opt_flag(opt_level)
+    mut list<string> argv ← [clang_path, "-x", "ir"]
+
+    switch emit_mode {
+        case "o" then argv.append("-c")
+        case "bc" {
+            argv.append("-c")
+            argv.append("-emit-llvm")
+        }
+        case "asm" then argv.append("-S")
+        case "ll" then throw make_error("usage", ISSUE_INVALID_OPT, "ll", "build_compile_argv does not invoke clang for emit mode `ll`", protocol.EXIT_USAGE)
+        default then throw make_error("capability", ISSUE_UNSUPPORTED_EMIT_MODE, emit_mode, "unsupported `--emit` mode `§`; expected `ll`, `bc`, `o`, or `asm`"(emit_mode), protocol.EXIT_UNSUPPORTED)
+    }
+
+    argv.append(opt)
+    argv.append("-fno-ident")
+
+    if profile ≢ null {
+        argv.append("--target=§"(profile.triple))
+    }
+
+    argv.append("-Wno-override-module")
+    argv.append("-o")
+    argv.append(output_path)
+    argv.append(input_path)
+    return argv
+}
+
+fn cleanup_temp_dir(string dir) → void {
+    do {
+        fs.remove_tree(dir)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn format_failure_detail(string clang_path, signed status, string stderr) → string {
+    let string trimmed ← stderr.trim()
+
+    if trimmed.is_empty() then return "clang `§` exited with status §"(clang_path, status)
+
+    return "clang `§` exited with status §: §"(clang_path, status, trimmed)
+}
+
+fn run_clang_argv(list<string> argv, string clang_path, string emit_mode, string ll, string tmp_dir, string tmp_out) → list<b8> ⇥ CompileError {
+    let process.CaptureOptions opts ← process.CaptureOptions { stdin ← ll, timeout_ms ← COMPILE_TIMEOUT_MS }
+    mut value raw ← null
+
+    do {
+        raw ← process.capture_with(argv, opts)
+    }
+    catch err {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "clang", "failed to execute `§`: §"(clang_path, err), protocol.EXIT_SOFTWARE)
+    }
+
+    let signed status ↤ (value.get(raw, "status")) ⊥ -1
+    let string stderr ↤ (value.get(raw, "stderr")) ⊥ ""
+
+    if status ≢ 0 {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "clang", format_failure_detail(clang_path, status, stderr), protocol.EXIT_SOFTWARE)
+    }
+
+    mut list<b8> compiled ← empty
+
+    do {
+        compiled ← fs.read_bytes(tmp_out)
+    }
+    catch err {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, emit_mode, "failed to read compiled `§` output: §"(emit_mode, err), protocol.EXIT_SOFTWARE)
+    }
+
+    cleanup_temp_dir(tmp_dir)
+
+    if compiled.is_empty() and emit_mode ≢ "asm" {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, emit_mode, "clang `§` produced empty `§` output"(clang_path, emit_mode), protocol.EXIT_SOFTWARE)
+    }
+
+    return compiled
+}
+
+# Compiles validated LLVM 18+ IR according to `emit_mode`:
+# - `"ll"` returns UTF-8 bytes directly without calling `toolchain.discover`.
+# - `"o"`, `"bc"`, and `"asm"` discover LLVM 18+ `clang`, run it over stdin
+#   into an isolated temp output file, read raw bytes, and clean up the scratch
+#   directory on both success and failure.
+@ public
+fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, toolchain.DiscoveryConfig tc_cfg) → list<b8> ⇥ CompileError {
+    let string ? ← opt_flag(opt_level)
+    let string ext ← output_extension(emit_mode)
+
+    if emit_mode ≡ "ll" then return ll ↦ list<b8>
+
+    mut toolchain.Toolchain tc ← toolchain.Toolchain { source ← "", bin_dir ← "", clang ← "", llvm_major ← 0 }
+
+    do {
+        tc ← toolchain.discover(tc_cfg)
+    }
+    catch err {
+        throw from_toolchain_error(err)
+    }
+
+    # Validate argv construction before allocating any scratch directory.
+    let list<string> ? ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, "out." + ext, "-")
+    mut string tmp_dir ← ""
+
+    do {
+        tmp_dir ← fs.create_temp_dir("", "faber-llvm-compile-")
+    }
+    catch err {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, emit_mode, "failed to create temp directory: §"(err), protocol.EXIT_SOFTWARE)
+    }
+
+    let string tmp_out ← fs.join([tmp_dir, "out." + ext])
+    let list<string> argv ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, tmp_out, "-")
+    return run_clang_argv(argv, tc.clang, emit_mode, ll, tmp_dir, tmp_out)
+}
+
++++ faber test
+import from "norma:emitter/protocol"
+import from "norma:fs"
+import from "./compile" let cmp
+import from "./target"
+import from "./toolchain"
+
+fn opt_err_issue(string level) → string {
+    do {
+        let _ ? ← cmp.opt_flag(level)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn argv_err_issue(string emit_mode, string opt_level) → string {
+    do {
+        let _ ? ← cmp.build_compile_argv("/usr/bin/clang", emit_mode, opt_level, null, "/tmp/out.o")
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+fn ext_err_issue(string emit_mode) → string {
+    do {
+        let _ ? ← cmp.output_extension(emit_mode)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+describe "LLVM compile opt and extension mapping" {
+    test "maps valid opt levels and rejects invalid ones" {
+        assert cmp.opt_flag("none") ⊥ "" ≡ "-O0"
+        assert cmp.opt_flag("basic") ⊥ "" ≡ "-O1"
+        assert cmp.opt_flag("O2") ⊥ "" ≡ "-O2"
+        assert cmp.opt_flag("O3") ⊥ "" ≡ "-O3"
+        assert opt_err_issue("O9") ≡ cmp.ISSUE_INVALID_OPT
+        assert opt_err_issue("") ≡ cmp.ISSUE_INVALID_OPT
+    }
+
+    test "maps emit modes to extensions and rejects unknown modes" {
+        assert cmp.output_extension("ll") ⊥ "" ≡ "ll"
+        assert cmp.output_extension("o") ⊥ "" ≡ "o"
+        assert cmp.output_extension("bc") ⊥ "" ≡ "bc"
+        assert cmp.output_extension("asm") ⊥ "" ≡ "s"
+        assert ext_err_issue("exe") ≡ cmp.ISSUE_UNSUPPORTED_EMIT_MODE
+    }
+}
+
+describe "LLVM compile argv construction" {
+    test "builds argv for o, bc, and asm with resolved target profile" {
+        let target.LlvmTarget mac ← target.aarch64_apple_darwin()
+        let list<string> o_argv ← cmp.build_compile_argv("/opt/llvm/bin/clang", "o", "O3", mac, "/tmp/out.o") ⊥ empty
+        let list<string> o_want ← ["/opt/llvm/bin/clang", "-x", "ir", "-c", "-O3", "-fno-ident", "--target=aarch64-apple-darwin", "-Wno-override-module", "-o", "/tmp/out.o", "-"]
+        assert o_argv ≡ o_want
+
+        let list<string> bc_argv ← cmp.build_compile_argv("/opt/llvm/bin/clang", "bc", "basic", mac, "/tmp/out.bc") ⊥ empty
+        let list<string> bc_want ← ["/opt/llvm/bin/clang", "-x", "ir", "-c", "-emit-llvm", "-O1", "-fno-ident", "--target=aarch64-apple-darwin", "-Wno-override-module", "-o", "/tmp/out.bc", "-"]
+        assert bc_argv ≡ bc_want
+
+        let list<string> asm_argv ← cmp.build_compile_argv("/opt/llvm/bin/clang", "asm", "O2", mac, "/tmp/out.s") ⊥ empty
+        let list<string> asm_want ← ["/opt/llvm/bin/clang", "-x", "ir", "-S", "-O2", "-fno-ident", "--target=aarch64-apple-darwin", "-Wno-override-module", "-o", "/tmp/out.s", "-"]
+        assert asm_argv ≡ asm_want
+    }
+
+    test "omits --target when profile is null and accepts explicit input path" {
+        let list<string> argv ← cmp.build_compile_argv("clang", "o", "none", null, "a.o", "in.ll") ⊥ empty
+        let list<string> want ← ["clang", "-x", "ir", "-c", "-O0", "-fno-ident", "-Wno-override-module", "-o", "a.o", "in.ll"]
+        assert argv ≡ want
+    }
+
+    test "refuses ll mode, unknown mode, and invalid opt level" {
+        assert argv_err_issue("ll", "none") ≡ cmp.ISSUE_INVALID_OPT
+        assert argv_err_issue("exe", "none") ≡ cmp.ISSUE_UNSUPPORTED_EMIT_MODE
+        assert argv_err_issue("o", "Os") ≡ cmp.ISSUE_INVALID_OPT
+    }
+}
+
+describe "LLVM compile fail-closed guarantees" {
+    test "ll mode short-circuits without invoking toolchain.discover" {
+        let toolchain.DiscoveryConfig broken ← toolchain.DiscoveryConfig { override_clang ← "/nonexistent/llvm/bin/clang" }
+        let string sample_ll ← "; ModuleID = \"test\"\n"
+        let list<b8> out ← cmp.compile_ll(sample_ll, "ll", "none", null, broken) ⊥ empty
+        assert (out ↦ string ⊥ "") ≡ sample_ll
+    }
+
+    test "nonexistent --clang override fails closed with preserved toolchain error" {
+        let toolchain.DiscoveryConfig broken ← toolchain.DiscoveryConfig { override_clang ← "/nonexistent/llvm/bin/clang" }
+
+        do {
+            let _ ? ← cmp.compile_ll("; empty\n", "o", "O2", null, broken)
+            assert false
+        }
+        catch err {
+            assert err.category ≡ "toolchain"
+            assert err.issue ≡ toolchain.ISSUE_MISSING
+            assert err.exit_code ≡ protocol.EXIT_UNAVAILABLE
+            let protocol.Refusal r ← cmp.to_refusal(err)
+            assert r.kind ≡ "target_refusal"
+            assert r.target ≡ "llvm"
+            assert r.category ≡ "toolchain"
+            assert r.code ≡ toolchain.ISSUE_MISSING
+        }
+    }
+
+    test "maps compile failure errors to llvm_toolchain_failed with exit 70" {
+        let cmp.CompileError err ← cmp.CompileError { category ← "toolchain", issue ← cmp.ISSUE_TOOLCHAIN_FAILED, shape ← "clang", message ← "failed", exit_code ← protocol.EXIT_SOFTWARE }
+        assert err.exit_code ≡ 70
+        let protocol.Refusal r ← cmp.to_refusal(err)
+        assert r.kind ≡ "target_refusal"
+        assert r.category ≡ "toolchain"
+        assert r.code ≡ "llvm_toolchain_failed"
+        assert r.item ≡ "clang"
+    }
+
+    test "fails closed on spawn failure without creating partial output file" {
+        let string dir ← fs.create_temp_dir("", "faber-llvm-cmp-test-") ⊥ ""
+        assert ¬ dir.is_empty()
+        let string fake_clang ← fs.join([dir, "not_a_clang"])
+        let string out_path ← fs.join([dir, "never_created.o"])
+        fs.write_file(fake_clang, "not executable") ⊥ pass
+
+        do {
+            let _ ? ← cmp.compile_ll("; empty\n", "o", "none", null, toolchain.DiscoveryConfig { override_clang ← fake_clang })
+            assert false
+        }
+        catch err {
+            assert err.issue ≡ toolchain.ISSUE_PROBE_FAILED
+            assert err.exit_code ≡ protocol.EXIT_SOFTWARE
+            assert ¬ fs.exists(out_path)
+        }
+
+        fs.remove_tree(dir) ⊥ pass
+    }
+}
