@@ -8,6 +8,7 @@ import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/profile"
 import from "norma:isa/validate"
+import from "norma:lir/types"
 
 fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
     return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
@@ -289,10 +290,10 @@ fn check_refusal_div_and_select() → void {
     let legalize.Decision sel_dec ← lf_sel.decisions[0].decision
 
     match sel_dec {
-        case legalize.Refuse let ?, missing then assert missing ⊨ none
-        case legalize.Direct then assert false
-        case legalize.Expand let ? then assert false
-        case legalize.RuntimeRequired let ?, ? then assert false
+        case legalize.Decision.Refuse let ?, missing then assert missing ⊨ none
+        case legalize.Decision.Direct then assert false
+        case legalize.Decision.Expand let ? then assert false
+        case legalize.Decision.RuntimeRequired let ?, ? then assert false
     }
 }
 
@@ -334,6 +335,90 @@ fn check_invalid_profile() → void {
     assert ¬ legalize.is_legalized_current(lf_wasm, wasm_wasi, src)
 }
 
+fn profile_without(profile.TargetProfile base, profile.Feature drop) → profile.TargetProfile {
+    let list<profile.Feature> kept ← base.features.filter(fn (profile.Feature f) capture ∴ f ≢ drop)
+    return profile.TargetProfile { id ← "no-" + profile.feature_name(drop), features ← kept } from base
+}
+
+fn make_ty_map(list<ir.ValBinding> items) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from items let item {
+        out[item.val] ← item.ty
+    }
+
+    return out
+}
+
+fn expect_refused_feature(legalize.Decision d, profile.Feature want) → void {
+    match d {
+        case legalize.Decision.Refuse let ?, missing {
+            assert missing ⊭ none
+            assert missing ≡ want
+        }
+        case _ then assert false
+    }
+}
+
+fn check_full_lir_gates(profile.TargetProfile arm, profile.TargetProfile wasm, ir.Origin o) → void {
+    let ir.FuncSig multi_sig ← ir.FuncSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I32, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+    let map<signed, ir.ScalarTy> tys ← make_ty_map([ir.ValBinding { val ← 0, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 1, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.F32 }, ir.ValBinding { val ← 4, ty ← ir.ScalarTy.F64 }, ir.ValBinding { val ← 5, ty ← ir.ScalarTy.Ptr }, ir.ValBinding { val ← 6, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 } }])
+    let ir.Inst fma_op ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F32, variant ir.ScalarOp.Fma { a ← 3, b ← 3, c ← 3 }, o)
+    let ir.Inst sat_op ← ir.make_scalar_inst(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.UAddSat, lhs ← 0, rhs ← 0 }, o)
+    let ir.Inst mulovf64_op ← ir.make_inst(2, [ir.ValBinding { val ← 12, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 13, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SMulOvf, lhs ← 1, rhs ← 1 }, o)
+    let ir.Inst faddr_op ← ir.make_scalar_inst(3, 14, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o)
+    let ir.Inst atom_i32 ← ir.make_scalar_inst(4, 15, ir.ScalarTy.I32, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 5, val ← 0, expected ← null, ordering ← ir.Ordering.SeqCst }, o)
+    let ir.Inst atom_i128 ← ir.make_scalar_inst(5, 16, ir.ScalarTy.I128, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 5, val ← null, expected ← null, ordering ← ir.Ordering.SeqCst }, o)
+    let ir.Inst simd_ld ← ir.make_scalar_inst(6, 17, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, variant ir.ScalarOp.Load { addr ← 5, offset ← 0, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, flags ← types.mem_natural() }, o)
+    let ir.Inst mret_call ← ir.make_inst(7, [ir.ValBinding { val ← 18, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 19, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 5, sig ← multi_sig, args ← [0] }, o)
+
+    for from [arm, profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()] let native_p {
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, fma_op, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, sat_op, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, mulovf64_op, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, faddr_op, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, atom_i32, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, simd_ld, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, mret_call, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(native_p, atom_i128, tys)) ≡ "refuse"
+    }
+
+    expect_refused_feature(legalize.classify_inst_typed(wasm, fma_op, tys), profile.Feature.Fma)
+    expect_refused_feature(legalize.classify_inst_typed(wasm, sat_op, tys), profile.Feature.SaturatingArith)
+    expect_refused_feature(legalize.classify_inst_typed(wasm, mulovf64_op, tys), profile.Feature.MulOvf64)
+    expect_refused_feature(legalize.classify_inst_typed(wasm, faddr_op, tys), profile.Feature.FuncAddr)
+    expect_refused_feature(legalize.classify_inst_typed(wasm, atom_i32, tys), profile.Feature.Atomics)
+    expect_refused_feature(legalize.classify_inst_typed(wasm, simd_ld, tys), profile.Feature.Simd128)
+    expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.MultiReturn), mret_call, tys), profile.Feature.MultiReturn)
+    expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Float32), fma_op, tys), profile.Feature.Float32)
+}
+
+fn check_full_lir_wide_and_func(profile.TargetProfile arm, profile.TargetProfile wasm, ir.Origin o) → void {
+    let ir.Inst add128 ← ir.make_scalar_inst(0, 2, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, o)
+    let ir.Inst div128 ← ir.make_scalar_inst(1, 3, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, o)
+    let ir.Inst sitofp ← ir.make_scalar_inst(2, 4, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.F64 }, o)
+    let ir.Inst fptoui ← ir.make_scalar_inst(3, 5, ir.ScalarTy.I128, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.Trunc }, src ← 4, dst_ty ← ir.ScalarTy.I128 }, o)
+    let ir.Func wf ← mk_single_block_func(60, "wide_full", [mk_param(0, ir.ScalarTy.I128, 60, 0), mk_param(1, ir.ScalarTy.I128, 60, 0)], [ir.ScalarTy.I128], [add128, div128, sitofp, fptoui], [5])
+    let legalize.LegalizedFunc lf_arm ← legalize.legalize_func(arm, validate.VerifiedFunc { func ← wf, verified_revision ← wf.revision })
+    assert lf_arm.refusals.is_empty()
+    assert lf_arm.requirements.length() ≡ 3
+    assert lf_arm.requirements[0].symbol ≡ "__faber_isa_i128_udiv"
+    assert lf_arm.requirements[1].symbol ≡ "__faber_isa_sitofp_i128_f64"
+    assert lf_arm.requirements[2].symbol ≡ "__faber_isa_fptoui_f64_i128_trunc"
+    assert legalize.check_encoding_ready(lf_arm).length() ≡ 3
+
+    let legalize.LegalizedFunc lf_wasm ← legalize.legalize_func(wasm, validate.VerifiedFunc { func ← wf, verified_revision ← wf.revision })
+    assert ¬ lf_wasm.refusals.is_empty()
+}
+
+fn check_full_lir_legalization() → void {
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin o ← ir.origin(60, 0, 0, 0)
+    check_full_lir_gates(arm, wasm, o)
+    check_full_lir_wide_and_func(arm, wasm, o)
+}
+
 main {
     check_direct_on_aarch64()
     check_expand_and_semantics()
@@ -341,6 +426,7 @@ main {
     check_refusal_i64()
     check_refusal_div_and_select()
     check_invalid_profile()
+    check_full_lir_legalization()
     let ir.Func facade_src ← make_bin_func(41, ir.ScalarTy.I32, ir.IntBinOp.Add, 0)
     let legalize.LegalizedFunc facade_lf ← isa.legalize_func(profile.wasm32(), must_verify(facade_src))
     assert legalize.check_encoding_ready(facade_lf).length() ≡ 0
