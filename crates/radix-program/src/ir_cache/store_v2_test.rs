@@ -1641,6 +1641,8 @@ fn v2_status_is_read_only_and_clean_all_sweeps_unexpected_entries_preserving_loc
             + status.blobs_bytes
             + status.outputs_bytes
             + status.wasm_fragments_bytes
+            + status.llvm_fragments_bytes
+            + status.llvm_thinlto_cache_bytes
             + status.tmp_bytes
             + status.budget_state_bytes
             + status.lock_files_bytes

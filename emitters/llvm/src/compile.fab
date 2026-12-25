@@ -76,6 +76,21 @@ class CguCompileResult {
     let signed reused_cacheable
 }
 
+@ public
+class BcCacheConfig {
+    let string read_dir = ""
+    let string stage_dir = ""
+    let signed max_stage_bytes = 0
+    let bool read_only_cache = false
+}
+
+class ResolvedBcCache {
+    let string read_dir
+    let string write_dir
+    let signed max_stage_bytes
+    let bool read_only_cache
+}
+
 class PendingCguCompile {
     let cgu.CguArtifact artifact
     let string out_bc
@@ -327,8 +342,37 @@ fn publish_cache_bc(string src_bc, string cache_path, string cache_dir, string c
     }
 }
 
-fn validate_bc_cache_setup(string cache_dir, cgu.CguConfig ∪ none cache_identity_cfg) → void ⇥ CompileError {
-    if cache_dir.trim().is_empty() then return
+@ public
+fn parse_max_stage_bytes(string raw) → signed {
+    let string trimmed ← raw.trim()
+
+    if trimmed.is_empty() then return 0
+
+    do {
+        let signed n ↤ trimmed
+        if n ≺ 0 then return 0
+
+        return n
+    }
+    catch err {
+        let _ ? ← err
+        return 0
+    }
+}
+
+fn resolve_bc_cache(string cache_dir, BcCacheConfig ∪ none stage_cfg) → ResolvedBcCache {
+    if stage_cfg ≢ null {
+        return ResolvedBcCache { read_dir ← stage_cfg.read_dir, write_dir ← stage_cfg.stage_dir, max_stage_bytes ← stage_cfg.max_stage_bytes, read_only_cache ← stage_cfg.read_only_cache }
+    }
+
+    return ResolvedBcCache { read_dir ← cache_dir, write_dir ← cache_dir, max_stage_bytes ← 0, read_only_cache ← false }
+}
+
+fn validate_bc_cache_setup(ResolvedBcCache cache_cfg, cgu.CguConfig ∪ none cache_identity_cfg) → void ⇥ CompileError {
+    let bool has_read ← ¬ cache_cfg.read_dir.trim().is_empty()
+    let bool has_write ← ¬ cache_cfg.write_dir.trim().is_empty()
+
+    if ¬ has_read and ¬ has_write then return
 
     if cache_identity_cfg ≡ null {
         throw make_error("toolchain", cgu.ISSUE_MISSING_CACHE_IDENTITY, "cache_config", "CGU bitcode caching requires a validated CguConfig identity", protocol.EXIT_SOFTWARE)
@@ -341,7 +385,10 @@ fn validate_bc_cache_setup(string cache_dir, cgu.CguConfig ∪ none cache_identi
         throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
     }
 
-    ensure_dir_exists(cache_dir)
+    # Never create or touch `read_dir` when parent owns the shared read-only cache.
+    if has_write {
+        ensure_dir_exists(cache_cfg.write_dir)
+    }
 }
 
 fn wait_one_cgu(PendingCguCompile item, string clang_path) → string ∪ none {
@@ -357,27 +404,44 @@ fn wait_one_cgu(PendingCguCompile item, string clang_path) → string ∪ none {
     }
 }
 
-fn verify_and_cache_one_cgu(PendingCguCompile item, string cache_dir) → void ⇥ CompileError {
+# Validates compiled bitcode magic and stages cacheable CGU `.bc` files into
+# `write_dir` while enforcing `max_stage_bytes` (skipping staging fail-open on
+# overflow) and never staging uncached artifacts such as `entry.bc`.
+@ public
+fn stage_verified_cgu_bc(string out_bc, bool cacheable, string cache_key, string write_dir, signed max_stage_bytes, signed staged_bytes) → signed ⇥ CompileError {
     mut list<b8> compiled ← empty
 
     do {
-        compiled ← fs.read_bytes(item.out_bc)
+        compiled ← fs.read_bytes(out_bc)
     }
     catch err {
-        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "failed to read compiled bitcode `§`: §"(item.out_bc, err), protocol.EXIT_SOFTWARE)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "failed to read compiled bitcode `§`: §"(out_bc, err), protocol.EXIT_SOFTWARE)
     }
 
     if ¬ has_bitcode_magic(compiled) {
-        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "compiled artifact `§` is missing LLVM bitcode magic"(item.out_bc), protocol.EXIT_SOFTWARE)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "compiled artifact `§` is missing LLVM bitcode magic"(out_bc), protocol.EXIT_SOFTWARE)
     }
 
-    if item.artifact.cacheable and ¬ cache_dir.trim().is_empty() and ¬ item.artifact.cache_key.is_empty() {
-        let string cache_path ← fs.join([cache_dir, "§.bc"(item.artifact.cache_key)])
-        publish_cache_bc(item.out_bc, cache_path, cache_dir, item.artifact.cache_key)
+    if ¬ cacheable or write_dir.trim().is_empty() or cache_key.is_empty() {
+        return staged_bytes
     }
+
+    let signed next_bytes ← staged_bytes + compiled.length()
+
+    if max_stage_bytes ≻ 0 and next_bytes ≻ max_stage_bytes {
+        return staged_bytes
+    }
+
+    let string cache_path ← fs.join([write_dir, "§.bc"(cache_key)])
+    publish_cache_bc(out_bc, cache_path, write_dir, cache_key)
+    return next_bytes
 }
 
-fn wait_and_publish_cgus(list<PendingCguCompile> pending, string clang_path, string cache_dir, string tmp_dir) → void ⇥ CompileError {
+fn verify_and_cache_one_cgu(PendingCguCompile item, ResolvedBcCache cache_cfg, signed staged_bytes) → signed ⇥ CompileError {
+    return stage_verified_cgu_bc(item.out_bc, item.artifact.cacheable, item.artifact.cache_key, cache_cfg.write_dir, cache_cfg.max_stage_bytes, staged_bytes)
+}
+
+fn wait_and_publish_cgus(list<PendingCguCompile> pending, string clang_path, ResolvedBcCache cache_cfg, string tmp_dir) → void ⇥ CompileError {
     mut list<string> failures ← empty
 
     for from pending let item {
@@ -394,8 +458,10 @@ fn wait_and_publish_cgus(list<PendingCguCompile> pending, string clang_path, str
         throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "clang", failures.join("; "), protocol.EXIT_SOFTWARE)
     }
 
+    mut signed staged_bytes ← 0
+
     for from pending let item {
-        verify_and_cache_one_cgu(item, cache_dir)
+        staged_bytes ← verify_and_cache_one_cgu(item, cache_cfg, staged_bytes)
     }
 }
 
@@ -440,14 +506,17 @@ fn spawn_one_cgu(cgu.CguArtifact art, string stem, string out_bc, string opt_lev
 }
 
 # Compiles a list of CGU artifacts into `.bc` files in `out_dir`, spawning all
-# dirty / cache-miss CGUs in parallel via `process.spawn`. When `cache_dir` is
-# non-empty, `cache_identity_cfg` is validated fail-closed via
-# `cgu.require_cache_identity`, cacheable hits reuse `<cache_dir>/<key>.bc`,
-# and uncached artifacts (such as `entry`) are always compiled fresh.
+# dirty / cache-miss CGUs in parallel via `process.spawn`. When `stage_cfg` is
+# supplied (parent-owned L3 staging), cached fragments are read strictly
+# read-only from `stage_cfg.read_dir` and newly compiled cacheable fragments are
+# written only into `stage_cfg.stage_dir` up to `stage_cfg.max_stage_bytes`.
+# Otherwise, when `cache_dir` is non-empty, standalone `--thinlto-cache-dir`
+# reads and publishes directly inside `cache_dir`.
 @ public
-fn compile_cgus_parallel(list<cgu.CguArtifact> artifacts, string out_dir, string opt_level, target.LlvmTarget ∪ none profile, toolchain.Toolchain tc, bool thinlto, string cache_dir, cgu.CguConfig ∪ none cache_identity_cfg) → CguCompileResult ⇥ CompileError {
+fn compile_cgus_parallel(list<cgu.CguArtifact> artifacts, string out_dir, string opt_level, target.LlvmTarget ∪ none profile, toolchain.Toolchain tc, bool thinlto, string cache_dir, cgu.CguConfig ∪ none cache_identity_cfg, BcCacheConfig ∪ none stage_cfg coalesce null) → CguCompileResult ⇥ CompileError {
     let string ? ← opt_flag(opt_level)
-    validate_bc_cache_setup(cache_dir, cache_identity_cfg)
+    let ResolvedBcCache resolved_cache ← resolve_bc_cache(cache_dir, stage_cfg)
+    validate_bc_cache_setup(resolved_cache, cache_identity_cfg)
     ensure_dir_exists(out_dir)
     mut string tmp_dir ← ""
 
@@ -471,7 +540,7 @@ fn compile_cgus_parallel(list<cgu.CguArtifact> artifacts, string out_dir, string
         let string out_bc ← fs.join([out_dir, "§.bc"(stem)])
         bc_paths.append(out_bc)
 
-        if try_reuse_cached_cgu(art, cache_dir, out_bc, tmp_dir) {
+        if try_reuse_cached_cgu(art, resolved_cache.read_dir, out_bc, tmp_dir) {
             reused_count ↑
             reused_cacheable ↑
             units.append(CguCompileUnit { name ← art.name, index ← art.index, is_entry ← art.is_entry, cacheable ← art.cacheable, cache_key ← art.cache_key, bc_path ← out_bc, reused ← true })
@@ -488,7 +557,7 @@ fn compile_cgus_parallel(list<cgu.CguArtifact> artifacts, string out_dir, string
         units.append(CguCompileUnit { name ← art.name, index ← art.index, is_entry ← art.is_entry, cacheable ← art.cacheable, cache_key ← art.cache_key, bc_path ← out_bc, reused ← false })
     }
 
-    wait_and_publish_cgus(pending, tc.clang, cache_dir, tmp_dir)
+    wait_and_publish_cgus(pending, tc.clang, resolved_cache, tmp_dir)
     let list<string> sorted_bc_paths ← sort via asc from bc_paths
     return CguCompileResult { units ← units, bc_paths ← sorted_bc_paths, compiled_count ← compiled_count, reused_count ← reused_count, compiled_cacheable ← compiled_cacheable, reused_cacheable ← reused_cacheable }
 }
@@ -795,6 +864,62 @@ describe "platform ThinLTO linker cache flags" {
         assert manifest.contains(«"reused_cacheable": 1»)
         assert manifest.contains(«"cache_key": "deadbeef"»)
         assert manifest.contains(«"reused": true»)
+    }
+
+    test "parses max_stage_bytes safely" {
+        assert cmp.parse_max_stage_bytes("") ≡ 0
+        assert cmp.parse_max_stage_bytes("  ") ≡ 0
+        assert cmp.parse_max_stage_bytes("-10") ≡ 0
+        assert cmp.parse_max_stage_bytes("abc") ≡ 0
+        assert cmp.parse_max_stage_bytes("4096") ≡ 4096
+        assert cmp.parse_max_stage_bytes("  65536  ") ≡ 65536
+    }
+
+    test "stage_verified_cgu_bc enforces max_stage_bytes and skips uncached entry.bc" {
+        let string scratch ← fs.create_temp_dir("", "faber-llvm-stage-test-") ⊥ ""
+        assert ¬ scratch.is_empty()
+        let string read_dir ← fs.join([scratch, "readonly-cache"])
+        let string stage_dir ← fs.join([scratch, "stage"])
+        fs.create_dir(stage_dir) ⊥ pass
+        let list<b8> bc_bytes ← [0x42, 0x43, 0xC0, 0xDE, 0x01, 0x02, 0x03, 0x04]
+        let string cgu0_bc ← fs.join([scratch, "cgu-000.bc"])
+        let string cgu1_bc ← fs.join([scratch, "cgu-001.bc"])
+        let string entry_bc ← fs.join([scratch, "entry.bc"])
+        fs.write_bytes(cgu0_bc, bc_bytes) ⊥ pass
+        fs.write_bytes(cgu1_bc, bc_bytes) ⊥ pass
+        fs.write_bytes(entry_bc, bc_bytes) ⊥ pass
+
+        # Cap allows exactly 1 fragment (8 bytes), refuses 2nd fragment (16 > 10), skips entry.bc.
+        mut signed staged ← 0
+        staged ← cmp.stage_verified_cgu_bc(entry_bc, false, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", stage_dir, 10, staged) ⊥ -1
+        assert staged ≡ 0
+        assert ¬ fs.exists(fs.join([stage_dir, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bc"]))
+
+        staged ← cmp.stage_verified_cgu_bc(cgu0_bc, true, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", stage_dir, 10, staged) ⊥ -1
+        assert staged ≡ 8
+        assert fs.is_regular(fs.join([stage_dir, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bc"]))
+
+        staged ← cmp.stage_verified_cgu_bc(cgu1_bc, true, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", stage_dir, 10, staged) ⊥ -1
+        assert staged ≡ 8
+        assert ¬ fs.exists(fs.join([stage_dir, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.bc"]))
+        assert ¬ fs.exists(read_dir)
+
+        fs.remove_tree(scratch) ⊥ pass
+    }
+
+    test "read-only fragment cache setup never creates read_dir" {
+        let string scratch ← fs.create_temp_dir("", "faber-llvm-ro-test-") ⊥ ""
+        assert ¬ scratch.is_empty()
+        let string missing_read_dir ← fs.join([scratch, "does-not-exist-cache"])
+        let string stage_dir ← fs.join([scratch, "stage"])
+        let toolchain.Toolchain dummy_tc ← toolchain.Toolchain { source ← "test", bin_dir ← "", clang ← "clang", llvm_major ← 23 }
+        let cgu.CguConfig valid_cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Modulo, producer_build_identity ← "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", llvm_major ← "23" }
+        let cmp.BcCacheConfig ro_cfg ← cmp.BcCacheConfig { read_dir ← missing_read_dir, stage_dir ← stage_dir, max_stage_bytes ← 1024, read_only_cache ← true }
+        let string out_dir ← fs.join([scratch, "out"])
+        let _ ? ← cmp.compile_cgus_parallel(empty, out_dir, "O3", null, dummy_tc, true, "", valid_cfg, ro_cfg) ⊥ cmp.CguCompileResult { units ← empty, bc_paths ← empty, compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0 }
+        assert ¬ fs.exists(missing_read_dir)
+        assert fs.is_directory(stage_dir)
+        fs.remove_tree(scratch) ⊥ pass
     }
 }
 

@@ -12,7 +12,8 @@ use std::path::Path;
 use radix::program::ir_cache::{
     BLOB_EXTENSION, BLOBS_DIR_NAME, BUDGET_STATE_FILE_NAME, BlobEnvelopeLimits,
     GENERATION_EXTENSION, GENERATIONS_DIR_NAME, GenerationId, GenerationManifest, HEAD_EXTENSION,
-    HEADS_DIR_NAME, HeadPointerV2, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, TMP_DIR_NAME,
+    HEADS_DIR_NAME, HeadPointerV2, LLVM_FRAG_STAGE_DIR_PREFIX, LLVM_FRAGMENTS_DIR_NAME,
+    LLVM_THINLTO_CACHE_DIR_NAME, STORE_V2_RELATIVE_ROOT, STORE_V2_SCHEMA_VERSION, TMP_DIR_NAME,
     V2BudgetState, V2HeadRoute, V2LockContentionStatus, V2Store, WASM_FRAG_STAGE_DIR_PREFIX,
     WASM_FRAGMENTS_DIR_NAME, inspect_legacy_v1_store, inspect_v2_envelope_file,
     stream_decode_v2_reader,
@@ -27,6 +28,8 @@ const DOCTOR_JSON_SCHEMA_VERSION: u32 = 1;
 const SHARD_PREFIX_LEN: usize = 2;
 const WASM_FRAGMENT_EXTENSION: &str = "fwlf";
 const WASM_FRAGMENT_TMP_MARKER: &str = ".fwlf.tmp-";
+const LLVM_FRAGMENT_EXTENSION: &str = "bc";
+const LLVM_FRAGMENT_TMP_MARKER: &str = ".bc.tmp-";
 
 /// Severity of one audit finding emitted by `faber cache doctor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,6 +69,7 @@ pub(super) struct CacheDoctorReport {
     pub(super) checked_output_indexes: usize,
     pub(super) checked_output_blobs: usize,
     pub(super) checked_wasm_fragments: usize,
+    pub(super) checked_llvm_fragments: usize,
     pub(super) legacy_v1_exists: bool,
     pub(super) legacy_v1_bytes: u64,
     pub(super) findings: Vec<DoctorFinding>,
@@ -96,6 +100,7 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
         checked_output_indexes: 0,
         checked_output_blobs: 0,
         checked_wasm_fragments: 0,
+        checked_llvm_fragments: 0,
         legacy_v1_exists: false,
         legacy_v1_bytes: 0,
         findings: Vec::new(),
@@ -245,6 +250,16 @@ pub(super) fn audit_cache(package_root: &Path) -> CacheDoctorReport {
 
     check_outputs(&v2_root, &canonical_root, &mut report);
     check_wasm_fragments(&v2_root, &canonical_root, &mut report);
+    check_llvm_fragments(&v2_root, &canonical_root, &mut report);
+    let lto_cache_dir = v2_root.join(LLVM_THINLTO_CACHE_DIR_NAME);
+    let expected_lto_cache = canonical_root.join(LLVM_THINLTO_CACHE_DIR_NAME);
+    let _ = check_contained_dir_readable(
+        &lto_cache_dir,
+        &canonical_root,
+        &expected_lto_cache,
+        "llvm_thinlto_cache",
+        &mut report,
+    );
     check_tmp_dir(
         &v2_root.join(TMP_DIR_NAME),
         &canonical_root,
@@ -311,13 +326,14 @@ pub(super) fn print_report_text(report: &CacheDoctorReport) {
     );
     if report.exists {
         println!(
-            "checked: {} head(s), {} generation(s), {} blob(s), {} output index(es), {} output blob(s), {} wasm fragment(s)",
+            "checked: {} head(s), {} generation(s), {} blob(s), {} output index(es), {} output blob(s), {} wasm fragment(s), {} llvm fragment(s)",
             report.checked_heads,
             report.checked_generations,
             report.checked_blobs,
             report.checked_output_indexes,
             report.checked_output_blobs,
-            report.checked_wasm_fragments
+            report.checked_wasm_fragments,
+            report.checked_llvm_fragments
         );
     }
     for finding in &report.findings {
@@ -1159,6 +1175,125 @@ fn validate_one_wasm_fragment(path: &Path, _stem: &str, report: &mut CacheDoctor
     );
 }
 
+fn check_llvm_fragments(v2_root: &Path, canonical_root: &Path, report: &mut CacheDoctorReport) {
+    let frags_dir = v2_root.join(LLVM_FRAGMENTS_DIR_NAME);
+    let expected_frags = canonical_root.join(LLVM_FRAGMENTS_DIR_NAME);
+    if !check_contained_dir_readable(
+        &frags_dir,
+        canonical_root,
+        &expected_frags,
+        "llvm_fragments",
+        report,
+    ) {
+        return;
+    }
+    let Ok(emitters) = fs::read_dir(&frags_dir) else {
+        return;
+    };
+    for emitter_res in emitters {
+        let Ok(emitter_entry) = emitter_res else {
+            continue;
+        };
+        let emitter_name = emitter_entry.file_name();
+        let Some(emitter_str) = emitter_name.to_str() else {
+            continue;
+        };
+        let emitter_dir = frags_dir.join(&emitter_name);
+        if !is_sha256_hex_name(emitter_str) {
+            report.push(
+                DoctorSeverity::Warning,
+                "llvm_fragments",
+                Some(&emitter_dir),
+                "unexpected entry in llvm-fragments/ (expected 64-char emitter SHA-256 dir)"
+                    .to_owned(),
+            );
+            continue;
+        }
+        let expected_emitter = expected_frags.join(&emitter_name);
+        if !check_contained_dir_readable(
+            &emitter_dir,
+            canonical_root,
+            &expected_emitter,
+            "llvm_fragments",
+            report,
+        ) {
+            continue;
+        }
+        let Ok(files) = fs::read_dir(&emitter_dir) else {
+            continue;
+        };
+        for file_res in files {
+            let Ok(file_entry) = file_res else {
+                continue;
+            };
+            let file_name = file_entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            let path = emitter_dir.join(&file_name);
+            if name_str.contains(LLVM_FRAGMENT_TMP_MARKER) {
+                report.push(
+                    DoctorSeverity::Warning,
+                    "llvm_fragments",
+                    Some(&path),
+                    "stale llvm fragment temp file; clear with `faber cache gc` or `faber cache clean`"
+                        .to_owned(),
+                );
+                continue;
+            }
+            let Some(stem) = name_str.strip_suffix(&format!(".{LLVM_FRAGMENT_EXTENSION}")) else {
+                report.push(
+                    DoctorSeverity::Warning,
+                    "llvm_fragments",
+                    Some(&path),
+                    "unexpected file in llvm-fragments emitter directory".to_owned(),
+                );
+                continue;
+            };
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            report.checked_llvm_fragments = report.checked_llvm_fragments.saturating_add(1);
+            validate_one_llvm_fragment(&path, stem, report);
+        }
+    }
+}
+
+fn validate_one_llvm_fragment(path: &Path, stem: &str, report: &mut CacheDoctorReport) {
+    if !super::ir_cache_llvm_fragments::is_sha256_hex(stem) {
+        report.push(
+            DoctorSeverity::Error,
+            "llvm_fragments",
+            Some(path),
+            "llvm fragment filename stem is not 64-char lowercase SHA-256 hex".to_owned(),
+        );
+        return;
+    }
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            report.push(
+                DoctorSeverity::Error,
+                "llvm_fragments",
+                Some(path),
+                format!("cannot read llvm fragment: {err}"),
+            );
+            return;
+        }
+    };
+    if let Err(err) = super::ir_cache_llvm_fragments::validate_llvm_bc_bytes(&bytes, stem) {
+        report.push(
+            DoctorSeverity::Error,
+            "llvm_fragments",
+            Some(path),
+            format!("invalid .bc fragment: {err}"),
+        );
+    }
+}
+
 fn check_tmp_dir(
     dir: &Path,
     canonical_root: &Path,
@@ -1195,6 +1330,16 @@ fn check_tmp_dir(
                 area,
                 Some(&path),
                 "orphaned wasm fragment staging directory; clear with `faber cache gc` or `faber cache clean`".to_owned(),
+            );
+        } else if check_stage_dirs
+            && meta.file_type().is_dir()
+            && name_str.starts_with(LLVM_FRAG_STAGE_DIR_PREFIX)
+        {
+            report.push(
+                DoctorSeverity::Warning,
+                area,
+                Some(&path),
+                "orphaned llvm fragment staging directory; clear with `faber cache gc` or `faber cache clean`".to_owned(),
             );
         } else {
             report.push(

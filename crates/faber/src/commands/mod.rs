@@ -108,6 +108,10 @@ mod ir_cache_clif;
 #[cfg(feature = "hir-fhir")]
 mod ir_cache_comptime;
 mod ir_cache_driver;
+mod ir_cache_llvm_fragments;
+#[cfg(test)]
+#[path = "ir_cache_llvm_fragments_test.rs"]
+mod ir_cache_llvm_fragments_test;
 #[cfg(feature = "hir-fhir")]
 mod ir_cache_output;
 #[cfg(all(test, feature = "hir-fhir"))]

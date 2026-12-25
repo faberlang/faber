@@ -173,6 +173,10 @@ struct CacheStatusJson {
     outputs_tmp_count: usize,
     wasm_fragments_bytes: u64,
     wasm_fragments_count: usize,
+    llvm_fragments_bytes: u64,
+    llvm_fragments_count: usize,
+    llvm_thinlto_cache_bytes: u64,
+    llvm_thinlto_cache_count: usize,
     tmp_bytes: u64,
     tmp_files_count: usize,
     stage_dirs_count: usize,
@@ -232,6 +236,10 @@ fn cmd_status(path: &Path, json: bool) {
             outputs_tmp_count: status.outputs_tmp_count,
             wasm_fragments_bytes: status.wasm_fragments_bytes,
             wasm_fragments_count: status.wasm_fragments_count,
+            llvm_fragments_bytes: status.llvm_fragments_bytes,
+            llvm_fragments_count: status.llvm_fragments_count,
+            llvm_thinlto_cache_bytes: status.llvm_thinlto_cache_bytes,
+            llvm_thinlto_cache_count: status.llvm_thinlto_cache_count,
             tmp_bytes: status.tmp_bytes,
             tmp_files_count: status.tmp_files_count,
             stage_dirs_count: status.stage_dirs_count,
@@ -306,6 +314,16 @@ fn print_status_text(
             "  wasm-fragments: {} bytes ({} file(s))",
             status.wasm_fragments_bytes, status.wasm_fragments_count
         );
+        println!(
+            "  llvm-fragments: {} bytes ({} file(s))",
+            status.llvm_fragments_bytes, status.llvm_fragments_count
+        );
+        if status.llvm_thinlto_cache_bytes > 0 || status.llvm_thinlto_cache_count > 0 {
+            println!(
+                "  llvm-thinlto-cache: {} bytes ({} file(s))",
+                status.llvm_thinlto_cache_bytes, status.llvm_thinlto_cache_count
+            );
+        }
         println!(
             "  tmp: {} bytes ({} file(s), {} stage dir(s))",
             status.tmp_bytes, status.tmp_files_count, status.stage_dirs_count

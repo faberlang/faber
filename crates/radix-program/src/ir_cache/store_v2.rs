@@ -146,6 +146,15 @@ pub const WASM_FRAGMENTS_DIR_NAME: &str = "wasm-fragments";
 /// Filename prefix for private per-invocation Wasm L3 fragment staging directories under `tmp/`.
 pub const WASM_FRAG_STAGE_DIR_PREFIX: &str = "wasm-frag-stage-";
 
+/// Directory under the v2 cache root holding emitter-scoped LLVM CGU bitcode fragments.
+pub const LLVM_FRAGMENTS_DIR_NAME: &str = "llvm-fragments";
+
+/// Filename prefix for private per-invocation LLVM CGU fragment staging directories under `tmp/`.
+pub const LLVM_FRAG_STAGE_DIR_PREFIX: &str = "llvm-frag-stage-";
+
+/// Directory under the v2 cache root holding managed local `lld`/ThinLTO linker cache entries.
+pub const LLVM_THINLTO_CACHE_DIR_NAME: &str = "llvm-thinlto-cache";
+
 /// Filename of the lightweight cached byte-accounting and reservation ledger under the v2 root.
 pub const BUDGET_STATE_FILE_NAME: &str = "budget-state.json";
 
@@ -155,6 +164,10 @@ pub const ROUTE_DEFAULT: &str = "default";
 pub const ROUTE_WASM_BUILD: &str = "wasm-build";
 /// Route slug for `faber emit -t wasm` (`heads/wasm-emit.json`).
 pub const ROUTE_WASM_EMIT: &str = "wasm-emit";
+/// Route slug for `faber build -t llvm` (`heads/llvm-build.json`).
+pub const ROUTE_LLVM_BUILD: &str = "llvm-build";
+/// Route slug for `faber emit -t llvm` (`heads/llvm-emit.json`).
+pub const ROUTE_LLVM_EMIT: &str = "llvm-emit";
 /// Route slug for `faber check` (`heads/check.json`).
 pub const ROUTE_CHECK: &str = "check";
 /// Route slug for `faber test` (`heads/test.json`).
@@ -218,6 +231,18 @@ impl V2HeadRoute {
     #[must_use]
     pub fn wasm_emit() -> Self {
         Self(ROUTE_WASM_EMIT.to_owned())
+    }
+
+    /// Return the route for `faber build -t llvm` (`"llvm-build"`).
+    #[must_use]
+    pub fn llvm_build() -> Self {
+        Self(ROUTE_LLVM_BUILD.to_owned())
+    }
+
+    /// Return the route for `faber emit -t llvm` (`"llvm-emit"`).
+    #[must_use]
+    pub fn llvm_emit() -> Self {
+        Self(ROUTE_LLVM_EMIT.to_owned())
     }
 
     /// Return the route for `faber check` (`"check"`).
@@ -818,6 +843,14 @@ pub struct V2StoreStatus {
     pub wasm_fragments_bytes: u64,
     /// Number of Wasm L3 fragment files under `wasm-fragments/`.
     pub wasm_fragments_count: usize,
+    /// Bytes used by LLVM CGU bitcode fragments under `llvm-fragments/`.
+    pub llvm_fragments_bytes: u64,
+    /// Number of LLVM CGU bitcode fragment files under `llvm-fragments/`.
+    pub llvm_fragments_count: usize,
+    /// Bytes used by managed ThinLTO linker cache files under `llvm-thinlto-cache/`.
+    pub llvm_thinlto_cache_bytes: u64,
+    /// Number of managed ThinLTO linker cache files under `llvm-thinlto-cache/`.
+    pub llvm_thinlto_cache_count: usize,
     /// Bytes used by staging files and orphaned fragment stage dirs under `tmp/`.
     pub tmp_bytes: u64,
     /// Number of staging files directly under `tmp/`.
@@ -1172,6 +1205,16 @@ impl V2Store {
     /// Return the `<v2_root>/wasm-fragments` directory path.
     pub fn wasm_fragments_dir(&self) -> PathBuf {
         self.root.join(WASM_FRAGMENTS_DIR_NAME)
+    }
+
+    /// Return the `<v2_root>/llvm-fragments` directory path.
+    pub fn llvm_fragments_dir(&self) -> PathBuf {
+        self.root.join(LLVM_FRAGMENTS_DIR_NAME)
+    }
+
+    /// Return the `<v2_root>/llvm-thinlto-cache` directory path.
+    pub fn llvm_thinlto_cache_dir(&self) -> PathBuf {
+        self.root.join(LLVM_THINLTO_CACHE_DIR_NAME)
     }
 
     /// Return the `<v2_root>/budget-state.json` cached accounting ledger path.
@@ -2415,16 +2458,34 @@ impl V2Store {
             surviving_output_blobs = snapshot.output_blobs;
         }
 
-        // 5. Evict oldest Wasm L3 fragments.
+        // 5. Evict oldest Wasm L3 and LLVM CGU fragments, then ThinLTO linker cache files.
         let mut fragments_removed = 0usize;
         if over_target(bytes_after) {
             let mut frag_entries = snapshot.fragments;
+            frag_entries.extend(snapshot.llvm_fragments);
             frag_entries.sort_by(|left, right| {
                 left.modified
                     .cmp(&right.modified)
                     .then_with(|| left.path.cmp(&right.path))
             });
             for entry in frag_entries {
+                if !over_target(bytes_after) {
+                    break;
+                }
+                if remove_file_checked(&entry.path)? {
+                    fragments_removed += 1;
+                    bytes_after = bytes_after.saturating_sub(entry.byte_len);
+                }
+            }
+        }
+        if over_target(bytes_after) {
+            let mut lto_entries = snapshot.llvm_thinlto_cache_files;
+            lto_entries.sort_by(|left, right| {
+                left.modified
+                    .cmp(&right.modified)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            for entry in lto_entries {
                 if !over_target(bytes_after) {
                     break;
                 }
@@ -2548,6 +2609,15 @@ impl V2Store {
             remove_dir_if_empty(dir);
         }
         if let Some(dir) = &snapshot.fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.llvm_fragment_emitter_dirs {
+            remove_dir_if_empty(dir);
+        }
+        if let Some(dir) = &snapshot.llvm_fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+        for dir in snapshot.llvm_thinlto_cache_dirs.iter().rev() {
             remove_dir_if_empty(dir);
         }
 
@@ -2690,7 +2760,12 @@ impl V2Store {
         }
 
         let mut fragments_removed = 0usize;
-        for entry in &snapshot.fragments {
+        for entry in snapshot
+            .fragments
+            .iter()
+            .chain(&snapshot.llvm_fragments)
+            .chain(&snapshot.llvm_thinlto_cache_files)
+        {
             if remove_file_checked(&entry.path)? {
                 fragments_removed += 1;
                 bytes_after = bytes_after.saturating_sub(entry.byte_len);
@@ -2727,6 +2802,15 @@ impl V2Store {
             remove_dir_if_empty(dir);
         }
         if let Some(dir) = &snapshot.fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+        for dir in &snapshot.llvm_fragment_emitter_dirs {
+            remove_dir_if_empty(dir);
+        }
+        if let Some(dir) = &snapshot.llvm_fragments_root_dir {
+            remove_dir_if_empty(dir);
+        }
+        for dir in snapshot.llvm_thinlto_cache_dirs.iter().rev() {
             remove_dir_if_empty(dir);
         }
 
@@ -2777,6 +2861,10 @@ impl V2Store {
                 outputs_tmp_count: 0,
                 wasm_fragments_bytes: 0,
                 wasm_fragments_count: 0,
+                llvm_fragments_bytes: 0,
+                llvm_fragments_count: 0,
+                llvm_thinlto_cache_bytes: 0,
+                llvm_thinlto_cache_count: 0,
                 tmp_bytes: 0,
                 tmp_files_count: 0,
                 stage_dirs_count: 0,
@@ -2803,6 +2891,10 @@ impl V2Store {
                 .chain(snapshot.output_tmp_files.iter().map(|e| e.byte_len)),
         );
         let wasm_fragments_bytes = sum_bytes(&mut snapshot.fragments.iter().map(|e| e.byte_len));
+        let llvm_fragments_bytes =
+            sum_bytes(&mut snapshot.llvm_fragments.iter().map(|e| e.byte_len));
+        let llvm_thinlto_cache_bytes =
+            sum_bytes(&mut snapshot.llvm_thinlto_cache_files.iter().map(|e| e.byte_len));
         let tmp_bytes = sum_bytes(
             &mut snapshot
                 .tmp_files
@@ -2833,6 +2925,10 @@ impl V2Store {
             outputs_tmp_count: snapshot.output_tmp_files.len(),
             wasm_fragments_bytes,
             wasm_fragments_count: snapshot.fragments.len(),
+            llvm_fragments_bytes,
+            llvm_fragments_count: snapshot.llvm_fragments.len(),
+            llvm_thinlto_cache_bytes,
+            llvm_thinlto_cache_count: snapshot.llvm_thinlto_cache_files.len(),
             tmp_bytes,
             tmp_files_count: snapshot.tmp_files.len(),
             stage_dirs_count: snapshot.stage_dirs.len(),

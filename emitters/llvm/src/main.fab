@@ -468,6 +468,25 @@ fn resolve_target_or_exit(string arch) → target.LlvmTarget ∪ none {
     }
 }
 
+const string ENV_FRAGMENT_CACHE_DIR = "FABER_LLVM_FRAGMENT_CACHE_DIR"
+const string ENV_FRAGMENT_STAGE_DIR = "FABER_LLVM_FRAGMENT_STAGE_DIR"
+const string ENV_FRAGMENT_MAX_STAGE_BYTES = "FABER_LLVM_FRAGMENT_MAX_STAGE_BYTES"
+
+@ public
+fn build_bc_cache_config(string ∪ none read_dir_raw, string ∪ none stage_dir_raw, string ∪ none max_stage_raw) → compile.BcCacheConfig ∪ none {
+    let string read_dir ← (read_dir_raw ⁇ "").trim()
+    let string stage_dir ← (stage_dir_raw ⁇ "").trim()
+
+    if read_dir.is_empty() and stage_dir.is_empty() then return null
+
+    let signed max_stage ← compile.parse_max_stage_bytes(max_stage_raw ⁇ "")
+    return compile.BcCacheConfig { read_dir ← read_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage, read_only_cache ← true }
+}
+
+fn env_bc_cache_config() → compile.BcCacheConfig ∪ none {
+    return build_bc_cache_config(process.read_env(ENV_FRAGMENT_CACHE_DIR), process.read_env(ENV_FRAGMENT_STAGE_DIR), process.read_env(ENV_FRAGMENT_MAX_STAGE_BYTES))
+}
+
 fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) → void {
     mut cgu.PartitionPolicy policy ← cgu.PartitionPolicy.Balanced
 
@@ -500,10 +519,12 @@ fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) →
     let toolchain.Toolchain tc ← discover_tc_or_exit(opts)
     let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, producer_build_identity ← resolve_producer_identity(), llvm_major ← "§"(tc.llvm_major), opt_level ← opts.opt_level, thinlto ← opts.thinlto }
     let cgu.CguPlan plan ← emit_cgus_or_exit(input_doc, opts.arch, tokens, cfg)
+    let compile.BcCacheConfig ∪ none stage_cfg ← env_bc_cache_config()
+    let string direct_cache_dir ← when stage_cfg ≢ null then "" else opts.thinlto_cache_dir
     mut compile.CguCompileResult res ← compile.CguCompileResult { units ← empty, bc_paths ← empty, compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0 }
 
     do {
-        res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, opts.thinlto_cache_dir, cfg)
+        res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, direct_cache_dir, cfg, stage_cfg)
     }
     catch err {
         protocol.write_refusal(compile.to_refusal(err))
@@ -776,5 +797,18 @@ describe "LLVM plugin CLI argument parsing" {
         assert parse_err(["emit", "--token-none"]) ≢ ""
         assert parse_err(["emit", "--token-tuple"]) ≢ ""
         assert parse_err(["emit", "a.lir", "b.lir"]) ≢ ""
+    }
+
+    test "builds read-only BcCacheConfig only when fragment env vars are present" {
+        assert cli_main.build_bc_cache_config(null, null, null) ≡ null
+        assert cli_main.build_bc_cache_config("", "   ", "1024") ≡ null
+        let _ cfg ← cli_main.build_bc_cache_config("/ro/cache", "/priv/stage", "4096")
+        assert cfg ≢ null
+        if cfg ≢ null {
+            assert cfg.read_dir ≡ "/ro/cache"
+            assert cfg.stage_dir ≡ "/priv/stage"
+            assert cfg.max_stage_bytes ≡ 4096
+            assert cfg.read_only_cache
+        }
     }
 }
