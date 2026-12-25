@@ -1,0 +1,371 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Opt-in live clang smoke harness for emitters/llvm/src/main.fab (--emit=o/bc/asm).
+# Skips cleanly (exit 0) when no LLVM 18+ clang is discovered unless --llvm-dir,
+# --clang, or --require-clang is supplied, in which case it fails closed (exit 1).
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+const string LLVM_MAIN_FAB = "emitters/llvm/src/main.fab"
+const signed EXIT_UNAVAILABLE = 69
+
+class Config {
+    mut string llvm_dir = ""
+    mut string clang_path = ""
+    mut string arch = ""
+    mut bool require_clang = false
+}
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string message) → never {
+    cleanup_scratch(scratch)
+    console.warn_line("FAIL: §"(message)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn require_val(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() or args[idx + 1].is_empty() {
+        throw "§ requires a non-empty value"(flag)
+    }
+
+    return args[idx + 1]
+}
+
+fn suffix_val(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val.is_empty() then throw "§ requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_one_arg(list<string> args, signed idx, mut Config cfg) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--llvm-dir" {
+        cfg.llvm_dir ← require_val(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--llvm-dir=") {
+        cfg.llvm_dir ← suffix_val(arg, 11, "--llvm-dir")
+        return idx + 1
+    }
+
+    if arg ≡ "--clang" {
+        cfg.clang_path ← require_val(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--clang=") {
+        cfg.clang_path ← suffix_val(arg, 8, "--clang")
+        return idx + 1
+    }
+
+    if arg ≡ "--arch" {
+        cfg.arch ← require_val(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--arch=") {
+        cfg.arch ← suffix_val(arg, 7, "--arch")
+        return idx + 1
+    }
+
+    if arg ≡ "--require-clang" {
+        cfg.require_clang ← true
+        return idx + 1
+    }
+
+    throw "unknown argument: §"(arg)
+}
+
+fn parse_args(list<string> args) → Config ⇥ string {
+    mut Config cfg ← Config {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_one_arg(args, i, mut cfg)
+    }
+
+    return cfg
+}
+
+fn run_capture(list<string> args, map<string, string> env) → RunResult {
+    do {
+        let value res ← process.capture_with(args, process.CaptureOptions { env ← env })
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn detect_host_triple() → string {
+    let RunResult res ← run_capture(["uname", "-m"], empty)
+    let string m ← res.stdout.trim()
+
+    if fs.exists("/proc/version") {
+        if m ∈ ["aarch64", "arm64"] then return "aarch64-unknown-linux-gnu"
+
+        return "x86_64-unknown-linux-gnu"
+    }
+
+    if m ∈ ["x86_64", "amd64"] then return "x86_64-apple-darwin"
+
+    return "aarch64-apple-darwin"
+}
+
+fn minimal_smoke_lir() → string {
+    return «(lir (format 1)↵  (requires (int-64-v1))↵  (name "compile_smoke")↵  (entries (entry export "smoke_add" fn0))↵  (functions↵    (fn fn0 "smoke_add" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))))»
+}
+
+fn byte_at(list<b8> bytes, signed idx) → signed {
+    let signed v ↤ bytes[idx] ↦ u8
+    return v
+}
+
+fn has_valid_object_magic(list<b8> bytes, string triple) → bool {
+    if bytes.length() ≺ 4 then return false
+
+    let signed b0 ← byte_at(bytes, 0)
+    let signed b1 ← byte_at(bytes, 1)
+    let signed b2 ← byte_at(bytes, 2)
+    let signed b3 ← byte_at(bytes, 3)
+
+    if triple.contains("-apple-darwin") {
+        let bool macho64 ← b0 ≡ 0xCF and b1 ≡ 0xFA and b2 ≡ 0xED and b3 ≡ 0xFE
+        let bool fat ← b0 ≡ 0xCA and b1 ≡ 0xFE and b2 ≡ 0xBA and b3 ≡ 0xBE
+        return macho64 or fat
+    }
+
+    if triple.contains("-windows-") {
+        let bool x64_coff ← b0 ≡ 0x64 and b1 ≡ 0x86
+        let bool arm64_coff ← b0 ≡ 0x64 and b1 ≡ 0xAA
+        return x64_coff or arm64_coff
+    }
+
+    return b0 ≡ 0x7F and b1 ≡ 0x45 and b2 ≡ 0x4C and b3 ≡ 0x46
+}
+
+fn has_bitcode_magic(list<b8> bytes) → bool {
+    if bytes.length() ≺ 4 then return false
+
+    let signed b0 ← byte_at(bytes, 0)
+    let signed b1 ← byte_at(bytes, 1)
+    let signed b2 ← byte_at(bytes, 2)
+    let signed b3 ← byte_at(bytes, 3)
+    let bool is_raw ← b0 ≡ 0x42 and b1 ≡ 0x43 and b2 ≡ 0xC0 and b3 ≡ 0xDE
+    let bool is_wrapped ← b0 ≡ 0xDE and b1 ≡ 0xC0 and b2 ≡ 0x17 and b3 ≡ 0x0B
+    return is_raw or is_wrapped
+}
+
+fn is_missing_toolchain_refusal(RunResult res) → bool {
+    if res.status ≢ EXIT_UNAVAILABLE then return false
+
+    return res.stderr.contains("llvm_toolchain_missing") or res.stderr.contains("llvm_toolchain_version_unsupported")
+}
+
+fn build_emit_cmd(string emit_mode, string out_path, string lir_path, string triple, string llvm_dir, string clang_path) → list<string> {
+    mut list<string> cmd ← ["fsh", "--library-home", "native", LLVM_MAIN_FAB, "emit", "--arch", triple, "--opt", "O2", "--emit", emit_mode, "-o", out_path]
+
+    if ¬ llvm_dir.is_empty() {
+        cmd.append("--llvm-dir")
+        cmd.append(llvm_dir)
+    }
+
+    if ¬ clang_path.is_empty() {
+        cmd.append("--clang")
+        cmd.append(clang_path)
+    }
+
+    cmd.append(lir_path)
+    return cmd
+}
+
+fn assert_no_compile_leak(string scratch, string isolated_tmp) → void {
+    let list<string> entries ← fs.list_dir(isolated_tmp) ⊥ empty
+
+    for from entries let name {
+        if name.starts_with("faber-llvm-compile-") {
+            fail_with(scratch, "leftover scratch directory in isolated TMPDIR: §"(name))
+        }
+    }
+}
+
+fn read_bytes_or_fail(string scratch, string path, string label) → list<b8> {
+    do {
+        let list<b8> data ← fs.read_bytes(path)
+
+        if data.is_empty() {
+            fail_with(scratch, "§ produced empty output at §"(label, path))
+        }
+
+        return data
+    }
+    catch err {
+        fail_with(scratch, "reading § output §: §"(label, path, err))
+    }
+}
+
+fn run_emit_checked(string scratch, string emit_mode, string out_path, string lir_path, string triple, string llvm_dir, string clang_path, string isolated_tmp, map<string, string> env) → list<b8> {
+    let list<string> cmd ← build_emit_cmd(emit_mode, out_path, lir_path, triple, llvm_dir, clang_path)
+    let RunResult res ← run_capture(cmd, env)
+    assert_no_compile_leak(scratch, isolated_tmp)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "--emit=§ failed (status §):\n§§"(emit_mode, res.status, res.stdout, res.stderr))
+    }
+
+    return read_bytes_or_fail(scratch, out_path, "--emit=§"(emit_mode))
+}
+
+fn discover_clang_for_override_check() → string {
+    let string ∪ none env_home ← process.read_env("LLVM_HOME")
+
+    if env_home ≢ null and ¬ env_home.trim().is_empty() {
+        let string cand ← fs.join([env_home.trim(), "bin", "clang"])
+
+        if fs.is_regular(cand) then return cand
+    }
+
+    let string ∪ none path_var ← process.read_env("PATH")
+
+    if path_var ≡ null or path_var.is_empty() {
+        return ""
+    }
+
+    let string sep ← when path_var.contains(";") then ";" else ":"
+
+    for from path_var.split(sep) let dir {
+        if ¬ dir.is_empty() {
+            let string cand ← fs.join([dir, "clang"])
+
+            if fs.is_regular(cand) then return cand
+        }
+    }
+
+    return ""
+}
+
+fn build_isolated_tmp_env(string isolated_tmp) → map<string, string> {
+    mut map<string, string> env ← empty
+    env["TMPDIR"] ← isolated_tmp
+    env["TMP"] ← isolated_tmp
+    env["TEMP"] ← isolated_tmp
+    return env
+}
+
+main {
+    mut Config cfg ← Config {}
+
+    do {
+        cfg ← parse_args(process.argv())
+    }
+    catch err {
+        console.warn_line("ERROR: §"(err)) ⊥ pass
+        process.exit_process(64)
+    }
+
+    let string triple ← when cfg.arch.is_empty() then detect_host_triple() else cfg.arch
+    let bool explicit_override ← ¬ cfg.llvm_dir.is_empty() or ¬ cfg.clang_path.is_empty()
+    let string scratch ← fs.create_temp_dir("", "faber-llvm-verify-compile-")
+    let string isolated_tmp ← fs.join([scratch, "tmp"])
+
+    do {
+        fs.create_dir(isolated_tmp)
+    }
+    catch err {
+        fail_with(scratch, "creating isolated TMPDIR: §"(err))
+    }
+
+    let map<string, string> env ← build_isolated_tmp_env(isolated_tmp)
+    let string lir_path ← fs.join([scratch, "smoke.lir"])
+
+    do {
+        fs.write_file(lir_path, minimal_smoke_lir())
+    }
+    catch err {
+        fail_with(scratch, "writing smoke LIR: §"(err))
+    }
+
+    let string out_o ← fs.join([scratch, "smoke.o"])
+    let RunResult o_res ← run_capture(build_emit_cmd("o", out_o, lir_path, triple, cfg.llvm_dir, cfg.clang_path), env)
+    assert_no_compile_leak(scratch, isolated_tmp)
+
+    if o_res.status ≢ 0 {
+        if ¬ explicit_override and ¬ cfg.require_clang and is_missing_toolchain_refusal(o_res) {
+            cleanup_scratch(scratch)
+            say("verify_compile: skip (no LLVM 18+ clang found on host)")
+            process.exit_process(0)
+        }
+
+        fail_with(scratch, "--emit=o failed (status §):\n§§"(o_res.status, o_res.stdout, o_res.stderr))
+    }
+
+    let list<b8> o_bytes ← read_bytes_or_fail(scratch, out_o, "--emit=o")
+
+    if ¬ has_valid_object_magic(o_bytes, triple) {
+        fail_with(scratch, "--emit=o output failed object magic check for §"(triple))
+    }
+
+    let string out_bc ← fs.join([scratch, "smoke.bc"])
+    let list<b8> bc_bytes ← run_emit_checked(scratch, "bc", out_bc, lir_path, triple, cfg.llvm_dir, cfg.clang_path, isolated_tmp, env)
+
+    if ¬ has_bitcode_magic(bc_bytes) {
+        fail_with(scratch, "--emit=bc output failed LLVM bitcode magic check")
+    }
+
+    let string out_asm ← fs.join([scratch, "smoke.s"])
+    let list<b8> asm_bytes ← run_emit_checked(scratch, "asm", out_asm, lir_path, triple, cfg.llvm_dir, cfg.clang_path, isolated_tmp, env)
+    let string asm_text ↤ asm_bytes ⊥ ""
+
+    if ¬ asm_text.contains("smoke_add") {
+        fail_with(scratch, "--emit=asm output missing exported symbol smoke_add")
+    }
+
+    if ¬ explicit_override {
+        let string clang_bin ← discover_clang_for_override_check()
+
+        if ¬ clang_bin.is_empty() {
+            let string override_o ← fs.join([scratch, "smoke_override.o"])
+            let list<b8> override_bytes ← run_emit_checked(scratch, "o", override_o, lir_path, triple, "", clang_bin, isolated_tmp, env)
+
+            if ¬ has_valid_object_magic(override_bytes, triple) {
+                fail_with(scratch, "--emit=o with --clang override failed object magic check")
+            }
+        }
+    }
+
+    assert_no_compile_leak(scratch, isolated_tmp)
+    cleanup_scratch(scratch)
+    say("verify_compile: ok (arch=§, o=§B, bc=§B, asm=§B)"(triple, o_bytes.length(), bc_bytes.length(), asm_bytes.length()))
+}
