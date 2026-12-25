@@ -70,8 +70,51 @@ pub(crate) unsafe fn packed_mut<'a>(handle: *mut PackedByteList) -> &'a mut Pack
 ///
 /// # Safety
 /// `handle` must be null or a live `PackedByteList`.
-pub(crate) unsafe fn packed_bytes<'a>(handle: *const PackedByteList) -> &'a [u8] {
+pub unsafe fn packed_bytes<'a>(handle: *const PackedByteList) -> &'a [u8] {
     unsafe { handle.as_ref() }.map_or(&[], |list| list.items.as_slice())
+}
+
+/// Why borrowing raw bytes from a [`ByteListCarrier`] failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByteCarrierError {
+    /// The carrier kind is unknown or its handle is null.
+    InvalidCarrier,
+    /// A `List` or `Window` cell payload falls outside `0..=255`.
+    NotAByte,
+}
+
+/// Borrow raw bytes from an immutable [`ByteListCarrier`] without expanding
+/// compact `TEXT` or `PACKED` backings into a polymorphic `List`.
+///
+/// `LIST` and `WINDOW` backings are compacted directly into a 1 B/byte `Vec<u8>`.
+///
+/// # Safety
+/// `carrier_kind` and `handle` must identify a live immutable backing for `'a`.
+pub unsafe fn byte_list_carrier_bytes<'a>(
+    carrier_kind: i64,
+    handle: *const u8,
+) -> Result<std::borrow::Cow<'a, [u8]>, ByteCarrierError> {
+    let Some(view) = (unsafe {
+        ByteListCarrier {
+            kind: carrier_kind,
+            handle,
+        }
+        .view()
+    }) else {
+        return Err(ByteCarrierError::InvalidCarrier);
+    };
+    let items = match view {
+        ByteListView::Text(bytes) | ByteListView::Packed(bytes) => {
+            return Ok(std::borrow::Cow::Borrowed(bytes));
+        }
+        ByteListView::List(list) => list.items.as_slice(),
+        ByteListView::Window(items) => items,
+    };
+    let mut bytes = Vec::with_capacity(items.len());
+    for &(_, bits) in items {
+        bytes.push(u8::try_from(bits).map_err(|_| ByteCarrierError::NotAByte)?);
+    }
+    Ok(std::borrow::Cow::Owned(bytes))
 }
 
 /// Allocate a packed byte list populated directly from `bytes` (single 1 B/byte copy).

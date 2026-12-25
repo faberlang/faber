@@ -2331,46 +2331,34 @@ impl FunctionLower<'_, '_> {
                 Some(self.builder.block_params(done)[0])
             }
             BytesTensor::Dense { kind, .. } => {
-                let bytes = if rep == Rep::PackedBytes {
-                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
-                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                let sym = if rep == Rep::PackedBytes {
+                    &abi::device::TENSOR_FROM_PACKED_BYTES
                 } else {
-                    bytes
+                    &abi::device::TENSOR_FROM_BYTES
                 };
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let flags = self.builder.ins().iconst(types::I32, big);
-                self.call_runtime(
-                    &abi::device::TENSOR_FROM_BYTES,
-                    &[bytes, extents, kind, flags],
-                )?
+                self.call_runtime(sym, &[bytes, extents, kind, flags])?
             }
             BytesTensor::Packed { bits, signed } => {
-                let bytes = if rep == Rep::PackedBytes {
-                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
-                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                let sym = if rep == Rep::PackedBytes {
+                    &abi::device::PACKED_TENSOR_FROM_PACKED_BYTES
                 } else {
-                    bytes
+                    &abi::device::PACKED_TENSOR_FROM_BYTES
                 };
                 let bits = self.builder.ins().iconst(types::I64, i64::from(bits));
                 let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
                 let big = self.builder.ins().iconst(types::I32, big);
-                self.call_runtime(
-                    &abi::device::PACKED_TENSOR_FROM_BYTES,
-                    &[bytes, extents, bits, signed, big],
-                )?
+                self.call_runtime(sym, &[bytes, extents, bits, signed, big])?
             }
             BytesTensor::Record { element } => {
-                let bytes = if rep == Rep::PackedBytes {
-                    self.call_runtime(&abi::PACKED_BYTE_LIST_TO_LIST, &[bytes])?
-                        .ok_or_else(|| Decline::new("packed byte list expansion"))?
+                let sym = if rep == Rep::PackedBytes {
+                    &abi::device::TENSOR_FROM_RECORD_PACKED_BYTES
                 } else {
-                    bytes
+                    &abi::device::TENSOR_FROM_RECORD_BYTES
                 };
                 let element = self.builder.ins().iconst(types::I64, i64::from(element.0));
-                self.call_runtime(
-                    &abi::device::TENSOR_FROM_RECORD_BYTES,
-                    &[bytes, extents, element],
-                )?
+                self.call_runtime(sym, &[bytes, extents, element])?
             }
         }
         .ok_or_else(|| Decline::new("tensor from bytes result"))?;

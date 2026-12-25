@@ -551,6 +551,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_store),
         sym!(tensor, __faber_clif_v1_tensor_narrow_failure),
         sym!(tensor, __faber_clif_v1_tensor_from_bytes),
+        sym!(tensor_bytes, __faber_clif_v1_tensor_from_packed_bytes),
         sym!(tensor, __faber_clif_v1_tensor_fill),
         sym!(tensor, __faber_clif_v1_tensor_fill_row),
         sym!(tensor, __faber_clif_v1_tensor_duplicate),
@@ -579,6 +580,10 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_packed_tensor_from_words),
         sym!(tensor, __faber_clif_v1_packed_tensor_to_words),
         sym!(tensor, __faber_clif_v1_packed_tensor_from_bytes),
+        sym!(
+            tensor_bytes,
+            __faber_clif_v1_packed_tensor_from_packed_bytes
+        ),
         sym!(tensor, __faber_clif_v1_packed_tensor_to_bytes),
         sym!(tensor, __faber_clif_v1_packed_tensor_reshape),
         sym!(tensor, __faber_clif_v1_packed_tensor_slice),

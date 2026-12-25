@@ -7,7 +7,7 @@ use super::*;
 ///
 /// The storage carries unsigned widths 1..=63 and signed widths 2..=63, the widths its
 /// packed codec and the packed element-kind encoding admit; anything else is unrepresentable.
-fn packed_image_width(arena: &Arena, width: i64, signed: i32) -> (u8, bool) {
+pub(super) fn packed_image_width(arena: &Arena, width: i64, signed: i32) -> (u8, bool) {
     let signed = match signed {
         0 => false,
         1 => true,
@@ -33,7 +33,7 @@ fn packed_image_width(arena: &Arena, width: i64, signed: i32) -> (u8, bool) {
 ///
 /// A rank-zero shape or a word count no `u64` can hold has no packed image, so the run ends
 /// with the shared element-count overflow trap before any list is read.
-fn packed_image_layout(arena: &Arena, shape: &[i64], bits: u8) -> (Vec<u64>, u64) {
+pub(super) fn packed_image_layout(arena: &Arena, shape: &[i64], bits: u8) -> (Vec<u64>, u64) {
     let dims: Vec<u64> = shape
         .iter()
         .map(|dim| u64::try_from(*dim).unwrap_or_else(|_| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW)))

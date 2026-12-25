@@ -6815,7 +6815,7 @@ fn packed_image_conversions_lower_and_require_byte_order() {
         (
             bytes,
             tensor,
-            crate::abi::device::PACKED_TENSOR_FROM_BYTES.name,
+            crate::abi::device::PACKED_TENSOR_FROM_PACKED_BYTES.name,
             "tensor from bytes without a byte order",
         ),
     ] {

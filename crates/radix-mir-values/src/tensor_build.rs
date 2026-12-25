@@ -327,12 +327,12 @@ macro_rules! decode_vec {
 ///
 /// [`DenseDecodeError::Length`] when `bytes` is not exactly `shape` product times the element
 /// width long, [`DenseDecodeError::Strides`] when the shape has unrepresentable strides.
-pub fn decode_dense_tensor(
-    bytes: Vec<u8>,
+/// Validate that `bytes_len` is `shape` product times `kind.width()`.
+fn checked_dense_len(
+    bytes_len: usize,
     kind: DenseKind,
-    big_endian: bool,
-    shape: Vec<i64>,
-) -> Result<TensorValue, DenseDecodeError> {
+    shape: &[i64],
+) -> Result<(), DenseDecodeError> {
     // The byte count also establishes the backing-length invariant that the tensor constructor
     // does not check. Decode only after this proof, since chunk readers ignore an incomplete
     // trailing element rather than returning an error.
@@ -341,14 +341,46 @@ pub fn decode_dense_tensor(
         .try_fold(kind.width(), |acc, dim| {
             usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
         })
-        .filter(|expected| *expected == bytes.len())
-        .ok_or(DenseDecodeError::Length)?;
+        .filter(|expected| *expected == bytes_len)
+        .map(|_| ())
+        .ok_or(DenseDecodeError::Length)
+}
+
+pub fn decode_dense_tensor(
+    bytes: Vec<u8>,
+    kind: DenseKind,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
+    checked_dense_len(bytes.len(), kind, &shape)?;
     let endian = if big_endian {
         EndianHint::Be
     } else {
         EndianHint::Le
     };
     TensorValue::try_contiguous_typed(decode_dense(kind, bytes, endian), shape)
+        .ok_or(DenseDecodeError::Strides)
+}
+
+/// Borrowed-slice twin of [`decode_dense_tensor`]: decodes directly from `&[u8]` without copying
+/// into an intermediate `Vec<u8>` (only `U8` clones the byte buffer for owned storage).
+///
+/// # Errors
+///
+/// As [`decode_dense_tensor`].
+pub fn decode_dense_tensor_slice(
+    bytes: &[u8],
+    kind: DenseKind,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
+    checked_dense_len(bytes.len(), kind, &shape)?;
+    let endian = if big_endian {
+        EndianHint::Be
+    } else {
+        EndianHint::Le
+    };
+    TensorValue::try_contiguous_typed(decode_dense_slice(kind, bytes, endian), shape)
         .ok_or(DenseDecodeError::Strides)
 }
 
@@ -361,6 +393,21 @@ pub fn decode_dense(kind: DenseKind, bytes: Vec<u8>, endian: EndianHint) -> Dens
         DenseKind::Bool => DenseStorage::Bool(bytes.into_iter().map(|byte| byte != 0).collect()),
         DenseKind::F16 => DenseStorage::F16(decode_vec!(u16, bytes, endian)),
         DenseKind::BF16 => DenseStorage::BF16(decode_vec!(u16, bytes, endian)),
+        DenseKind::F32 => DenseStorage::F32(decode_vec!(f32, bytes, endian)),
+        DenseKind::F64 => DenseStorage::F64(decode_vec!(f64, bytes, endian)),
+        DenseKind::I32 => DenseStorage::I32(decode_vec!(i32, bytes, endian)),
+        DenseKind::I64 => DenseStorage::I64(decode_vec!(i64, bytes, endian)),
+        DenseKind::U32 => DenseStorage::U32(decode_vec!(u32, bytes, endian)),
+        DenseKind::U64 => DenseStorage::U64(decode_vec!(u64, bytes, endian)),
+    }
+}
+
+/// Borrowed-slice twin of [`decode_dense`]: `bytes.len()` is already proven `n * kind.width()`.
+#[must_use]
+pub fn decode_dense_slice(kind: DenseKind, bytes: &[u8], endian: EndianHint) -> DenseStorage {
+    match kind {
+        DenseKind::U8 => DenseStorage::U8(bytes.to_vec()),
+        DenseKind::Bool => DenseStorage::Bool(bytes.iter().map(|&byte| byte != 0).collect()),
         DenseKind::F32 => DenseStorage::F32(decode_vec!(f32, bytes, endian)),
         DenseKind::F64 => DenseStorage::F64(decode_vec!(f64, bytes, endian)),
         DenseKind::I32 => DenseStorage::I32(decode_vec!(i32, bytes, endian)),
@@ -391,6 +438,22 @@ pub fn decode_packed_tensor(
     big_endian: bool,
     shape: Vec<i64>,
 ) -> Result<TensorValue, DenseDecodeError> {
+    decode_packed_tensor_slice(&bytes, bits, signed, big_endian, shape)
+}
+
+/// Borrowed-slice twin of [`decode_packed_tensor`]: decodes directly from `&[u8]` without an
+/// intermediate `Vec<u8>` copy.
+///
+/// # Errors
+///
+/// As [`decode_packed_tensor`].
+pub fn decode_packed_tensor_slice(
+    bytes: &[u8],
+    bits: u8,
+    signed: bool,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
     if !packed_int_width_is_valid(bits, signed) {
         return Err(DenseDecodeError::Length);
     }
@@ -407,7 +470,7 @@ pub fn decode_packed_tensor(
     if bytes.len() != expected {
         return Err(DenseDecodeError::Length);
     }
-    TensorValue::packed_from_bytes(bits, signed, &dims, &bytes, big_endian)
+    TensorValue::packed_from_bytes(bits, signed, &dims, bytes, big_endian)
         .ok_or(DenseDecodeError::Strides)
 }
 

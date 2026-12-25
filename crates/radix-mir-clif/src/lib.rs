@@ -27,6 +27,7 @@
 ///
 /// These declarations describe the matching `runtime/clif` ABI; they do not load or call it.
 pub mod abi;
+mod abi_device_packed;
 /// Structural target-support checks, separate from MIR validation and code emission.
 ///
 /// A capable verdict means no known gap was found by that walk, not guaranteed emission.

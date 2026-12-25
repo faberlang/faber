@@ -72,6 +72,9 @@ mod tensor_indexed;
 #[path = "clif_device_cells.rs"]
 mod cells;
 
+#[path = "clif_device_packed_bytes.rs"]
+mod packed_bytes;
+
 #[path = "clif_device_packed_image.rs"]
 mod packed_image;
 
@@ -89,15 +92,15 @@ mod views;
 // device test modules, so a shipping (non-test) build sees them as unused.
 #[allow(unused_imports)]
 use cells::{
-    byte_list_tensor, byte_view_tensor, cell_value, collect_if_due, encode_struct_from_spec,
-    frame_enter, frame_leave, genus_struct_value, integer_cell_value, kind_from_code, list_cells,
-    lookup_tensor, push_cell, read_text_cell, shape_argument_value, shape_from_list,
-    sparse_nonzero_count, tensor_copy_into, tensor_create, tensor_create_lanes, tensor_empty,
-    tensor_extremum, tensor_fill, tensor_fill_row, tensor_flat_failure, tensor_flatten,
-    tensor_from_bytes, tensor_from_flat, tensor_from_flat_lanes, tensor_from_flat_record,
-    tensor_from_record_bytes, tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle,
-    tensor_index, tensor_index_unchecked, tensor_kind_from_code, tensor_length, tensor_pin,
-    tensor_rank, tensor_set, tensor_set_index_unchecked, tensor_slice_view_copy_into, tensor_sum,
+    byte_view_tensor, cell_value, collect_if_due, encode_struct_from_spec, frame_enter,
+    frame_leave, genus_struct_value, integer_cell_value, kind_from_code, list_cells, lookup_tensor,
+    push_cell, read_text_cell, shape_argument_value, shape_from_list, sparse_nonzero_count,
+    tensor_copy_into, tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum,
+    tensor_fill, tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes,
+    tensor_from_flat, tensor_from_flat_lanes, tensor_from_flat_record, tensor_from_record_bytes,
+    tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle, tensor_index,
+    tensor_index_unchecked, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank,
+    tensor_set, tensor_set_index_unchecked, tensor_slice_view_copy_into, tensor_sum,
     tensor_to_bytes, text_cell, value_cell,
 };
 #[allow(unused_imports)]
@@ -107,6 +110,7 @@ use lift::{
     tensor_map, tensor_map2, tensor_matmul, tensor_method, tensor_narrow_checked,
     tensor_narrow_failure, tensor_scaled_contraction, tensor_select, tensor_store, value_as_float,
 };
+use packed_bytes::bridge_symbols as packed_byte_bridge_symbols;
 use packed_image::{
     packed_tensor_from_bytes, packed_tensor_from_words, packed_tensor_to_bytes,
     packed_tensor_to_words,
@@ -1354,7 +1358,7 @@ fn install_host_tensors(args: Vec<String>, input: PathBuf, rendering: FailureRen
 /// External device runtimes (`faber-device-cli`) extend this slice with their own session-aware
 /// dispatch, flush, finish, step-count, and handled-block symbols.
 pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
-    vec![
+    let mut symbols = vec![
         (device::TENSOR_CREATE.name, tensor_create as *const u8),
         (device::TENSOR_STORE.name, tensor_store as *const u8),
         (
@@ -1363,7 +1367,6 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         ),
         (device::TENSOR_EMPTY.name, tensor_empty as *const u8),
         (device::BYTE_VIEW_TENSOR.name, byte_view_tensor as *const u8),
-        (device::BYTE_LIST_TENSOR.name, byte_list_tensor as *const u8),
         (
             device::TENSOR_FROM_BYTES.name,
             tensor_from_bytes as *const u8,
@@ -1523,7 +1526,9 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::ENTRY_ARGS.name, entry_args as *const u8),
-    ]
+    ];
+    symbols.extend(packed_byte_bridge_symbols());
+    symbols
 }
 
 /// The public host-only bridge symbol family as a JIT runtime-table slice, paired with
