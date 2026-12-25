@@ -894,14 +894,15 @@ fn emit_return(mut encode.CodeBuf buf, ir.Func func, list<signed> ret_vals, reg_
     emit_epilogue(mut buf, frame_plan, abi_plan, p)
 }
 
-fn resolve_stack_slot_offset(signed idx, frame.VerifiedFramePlan frame_plan) → signed ⇥ string {
+# `copies.LocationKind.StackSlot.index` encodes a frame byte offset (shared with `select_int` and `pipeline`).
+fn verify_stack_slot_byte_offset(signed byte_offset, frame.VerifiedFramePlan frame_plan) → signed ⇥ string {
     for from frame_plan.plan.slots let slot {
-        if is_body_slot_kind(slot.kind) and idx ≽ slot.offset_bytes and idx ≺ slot.offset_bytes + slot.size_bytes {
-            return idx
+        if is_body_slot_kind(slot.kind) and byte_offset ≽ slot.offset_bytes and byte_offset ≺ slot.offset_bytes + slot.size_bytes {
+            return byte_offset
         }
     }
 
-    throw "unknown edge-copy stack slot offset §"(idx)
+    throw "unknown edge-copy stack slot byte offset §"(byte_offset)
 }
 
 fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
@@ -912,7 +913,7 @@ fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, frame.Verifi
         case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
         case copies.LocationKind.Register then emit_single_reg_move(mut buf, is_fp, step.dst.index, step.src.index)
         case copies.LocationKind.StackSlot {
-            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, frame_plan)
+            let signed dst_off ← verify_stack_slot_byte_offset(step.dst.index, frame_plan)
 
             if is_fp {
                 store_xmm_disp(mut buf, ty, encode.RSP, dst_off, step.src.index, encode.SCRATCH2)
@@ -947,7 +948,7 @@ fn emit_copy_stack_to_stack(mut encode.CodeBuf buf, signed src_off, signed dst_o
 fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
     let ir.ScalarTy ty ← step.src.ty
     let bool is_fp ← is_fp_or_vec_ty(ty)
-    let signed src_off ← resolve_stack_slot_offset(step.src.index, frame_plan)
+    let signed src_off ← verify_stack_slot_byte_offset(step.src.index, frame_plan)
 
     match step.dst.kind {
         case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
@@ -960,7 +961,7 @@ fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, frame.Veri
             }
         }
         case copies.LocationKind.StackSlot {
-            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, frame_plan)
+            let signed dst_off ← verify_stack_slot_byte_offset(step.dst.index, frame_plan)
             emit_copy_stack_to_stack(mut buf, src_off, dst_off, ty)
         }
     }
