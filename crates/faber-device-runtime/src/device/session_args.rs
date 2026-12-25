@@ -230,3 +230,223 @@ pub(super) fn encode_vector_slot(
             )
         })
 }
+
+/// One planned KIR stage launch stored in reusable dispatcher scratch buffers.
+pub(super) struct PlannedKirLaunch {
+    pub stage_index: usize,
+    pub geometry: LaunchGeometry,
+    pub slots: std::ops::Range<usize>,
+    pub span: Option<LaunchSpan>,
+    pub record: Option<Reservation>,
+}
+
+/// Build an `&[Arg<'_>]` slice on the stack for up to 32 arguments, avoiding a
+/// per-launch heap allocation in steady state.
+pub(super) fn with_launch_args<R>(slots: &[LaunchSlot], f: impl FnOnce(&[Arg<'_>]) -> R) -> R {
+    const INLINE_ARGS: usize = 32;
+    if slots.len() <= INLINE_ARGS {
+        let mut buf = [const { Arg::Bytes(&[]) }; INLINE_ARGS];
+        for (dst, slot) in buf.iter_mut().zip(slots) {
+            *dst = slot.arg();
+        }
+        return f(&buf[..slots.len()]);
+    }
+    let heap: Vec<Arg<'_>> = slots.iter().map(LaunchSlot::arg).collect();
+    f(&heap)
+}
+
+/// Build borrowed `(arg_index, bytes)` pairs on the stack for small stream host inputs.
+pub(super) fn with_stream_host_inputs<R>(
+    host_bytes: &[(usize, Vec<u8>)],
+    f: impl FnOnce(&[(usize, &[u8])]) -> R,
+) -> R {
+    const INLINE_HOST: usize = 16;
+    if host_bytes.len() <= INLINE_HOST {
+        let mut buf: [(usize, &[u8]); INLINE_HOST] = [(0, &[]); INLINE_HOST];
+        for (dst, (argument, bytes)) in buf.iter_mut().zip(host_bytes) {
+            *dst = (*argument, bytes.as_slice());
+        }
+        return f(&buf[..host_bytes.len()]);
+    }
+    let heap: Vec<(usize, &[u8])> = host_bytes
+        .iter()
+        .map(|(argument, bytes)| (*argument, bytes.as_slice()))
+        .collect();
+    f(&heap)
+}
+
+/// A launch's name and span, raising the two refusal classes by name: what
+/// this class never supports ([`KirRefusal::impossible`]) and what a
+/// not-yet-built feature needs ([`KirRefusal::not_yet`]).
+pub(super) struct KirRefusal<'a> {
+    pub span: Span,
+    pub entry: &'a str,
+}
+
+impl<'a> KirRefusal<'a> {
+    pub(super) const fn new(span: Span, entry: &'a str) -> Self {
+        Self { span, entry }
+    }
+
+    pub(super) fn impossible(&self, message: String) -> RunnerError {
+        device_refusal(
+            self.span,
+            DeviceRefusalClass::Impossible,
+            format!("kernel `{}`: {message}", self.entry),
+        )
+    }
+
+    pub(super) fn not_yet(&self, message: String) -> RunnerError {
+        device_refusal(
+            self.span,
+            DeviceRefusalClass::NotYet,
+            format!("kernel `{}`: {message}", self.entry),
+        )
+    }
+}
+
+/// Pack one stage's constants block: the window and slab origins are the
+/// whole-lane window and the replica origin, an extent is its 32-bit logical
+/// value, and a scalar is the bytes the call bound for it.
+///
+/// # Errors
+///
+/// A value the call cannot supply, by name: an extent with no 32-bit value, a
+/// scalar with no resource, a scalar bound as a tensor buffer, or a scalar whose
+/// bytes are not its entry's size. Pointer-backed scalar slots retain their
+/// original host bytes for packing.
+pub(super) fn pack_constants(
+    block: &radix_kir::ConstantsBlock,
+    template: &[KirConstantTemplate],
+    extents: &radix_kir::ExtentBindings,
+    bound: &[LaunchSlot],
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    use radix_kir::ConstantValue;
+    let mut resolved = template.iter();
+    block
+        .pack_into(out, |value, bytes| {
+            let template = resolved.next().ok_or_else(|| {
+                format!(
+                    "constants block `{}` has no resolved value for `{}`",
+                    block.name,
+                    value.name()
+                )
+            })?;
+            match (value, template) {
+                (ConstantValue::Window(_), KirConstantTemplate::Window) => {
+                    bytes.copy_from_slice(&span_plan::WHOLE_LANE_RANGE);
+                    Ok(())
+                }
+                (ConstantValue::SlabOrigin { .. }, KirConstantTemplate::SlabOrigin) => {
+                    bytes.copy_from_slice(&span_plan::REPLICA_SLAB_ORIGIN);
+                    Ok(())
+                }
+                (ConstantValue::Extent { buffer, axis }, KirConstantTemplate::Extent(size)) => {
+                    let value = size
+                        .eval(extents)
+                        .ok()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or_else(|| {
+                            // target: an extent argument is 32-bit
+                            format!("no 32-bit extent for `{buffer}` axis {axis}")
+                        })?;
+                    bytes.copy_from_slice(&value.to_le_bytes());
+                    Ok(())
+                }
+                (ConstantValue::Scalar { name, .. }, KirConstantTemplate::Scalar { slot }) => {
+                    let slot = slot.ok_or_else(|| format!("no resource for `{name}`"))?;
+                    let raw = match bound
+                        .get(slot)
+                        .ok_or_else(|| format!("resource `{name}` is not bound"))?
+                    {
+                        LaunchSlot::Bytes(raw) | LaunchSlot::ScalarBuffer { bytes: raw, .. } => raw,
+                        _ => {
+                            return Err(format!(
+                                "the scalar `{name}` is bound as a buffer, not as bytes"
+                            ));
+                        }
+                    };
+                    let raw = raw.as_slice();
+                    let expected = value.size() as usize;
+                    if raw.len() != expected {
+                        return Err(format!(
+                            "the scalar `{name}` has {} bytes, not its {expected}",
+                            raw.len()
+                        ));
+                    }
+                    bytes.copy_from_slice(raw);
+                    Ok(())
+                }
+                (value, _) => Err(format!(
+                    "constants value `{}` does not match its launch template",
+                    value.name()
+                )),
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Fill `extents` with each resource's shape, keyed by the resource's binding
+/// slot. A resource with no shape stays unbound, as it did when extents were
+/// keyed by buffer name.
+///
+/// # Errors
+///
+/// A shape whose rank does not fit a KIR tensor axis (`u8`).
+pub(super) fn fill_kir_extents(
+    resources: &[DeviceResource],
+    shapes: &[Vec<u64>],
+    extents: &mut radix_kir::ExtentBindings,
+) -> Result<(), String> {
+    extents.clear();
+    for (position, resource) in resources.iter().enumerate() {
+        let Some(shape) = shapes.get(position) else {
+            continue;
+        };
+        // target: KIR tensor axes are a u8
+        if shape.len() > usize::from(u8::MAX) + 1 {
+            return Err("an axis above 255".to_owned());
+        }
+        extents.set_slot(resource.binding.binding, shape);
+    }
+    Ok(())
+}
+
+/// A grow-only cached device buffer of at least `bytes`, with its capacity.
+/// A smaller cached buffer is released only after a sync, so launches queued
+/// against it finish first; deferred faults are not delivered. The cache
+/// never keeps an entry for a released handle, even when the replacement
+/// allocation fails.
+pub(super) fn grown_buffer<K: Ord>(
+    session: &mut DeviceSession,
+    cache: &mut BTreeMap<K, (SessionHandle, u64)>,
+    key: K,
+    bytes: u64,
+) -> HostResult<(SessionHandle, u64)> {
+    if let Some(&(handle, capacity)) = cache.get(&key) {
+        if capacity >= bytes {
+            return Ok((handle, capacity));
+        }
+        session.sync()?;
+        session.release(handle)?;
+        cache.remove(&key);
+    }
+    let handle = session.alloc(bytes)?;
+    cache.insert(key, (handle, bytes));
+    Ok((handle, bytes))
+}
+
+/// Pre-allocated per-dispatcher scratch vectors reused across steady-state kernel launches.
+#[derive(Default)]
+pub(super) struct DispatchScratch {
+    pub(super) encode: Vec<u8>,
+    pub(super) consts: Vec<u8>,
+    pub(super) kir_halos: Vec<(u32, u64)>,
+    pub(super) kir_planned: Vec<PlannedKirLaunch>,
+    pub(super) kir_slots: Vec<LaunchSlot>,
+    pub(super) dispatch_tensors: Vec<usize>,
+    pub(super) dispatch_bound: Vec<LaunchSlot>,
+    pub(super) dispatch_written_bindings: Vec<WrittenBinding>,
+    pub(super) planned_layouts: Vec<Option<Option<Layout>>>,
+}

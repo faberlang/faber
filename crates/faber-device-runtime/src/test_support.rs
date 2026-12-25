@@ -206,3 +206,73 @@ pub(crate) fn test_temp_dir(label: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("create test temp dir");
     dir
 }
+
+struct CountingAlloc;
+
+thread_local! {
+    static COUNTING_ALLOCS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[global_allocator]
+static TEST_ALLOC: CountingAlloc = CountingAlloc;
+
+// SAFETY: forwards every allocation directly to `std::alloc::System` and only
+// increments a thread-local counter when `count_allocations` is active.
+unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        COUNTING_ALLOCS
+            .try_with(|cell| {
+                if let Some(count) = cell.get() {
+                    cell.set(Some(count.saturating_add(1)));
+                }
+            })
+            .ok();
+        // SAFETY: `layout` satisfies the `GlobalAlloc` contract forwarded from the caller.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: `ptr` and `layout` originated from `std::alloc::System`.
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        COUNTING_ALLOCS
+            .try_with(|cell| {
+                if let Some(count) = cell.get() {
+                    cell.set(Some(count.saturating_add(1)));
+                }
+            })
+            .ok();
+        // SAFETY: `layout` satisfies the `GlobalAlloc` contract forwarded from the caller.
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        COUNTING_ALLOCS
+            .try_with(|cell| {
+                if let Some(count) = cell.get() {
+                    cell.set(Some(count.saturating_add(1)));
+                }
+            })
+            .ok();
+        // SAFETY: `ptr`, `layout`, and `new_size` satisfy the `GlobalAlloc` contract.
+        unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
+    }
+}
+
+/// Count heap allocations performed on the current thread while running `f`.
+#[allow(dead_code)]
+pub(crate) fn count_allocations<R>(f: impl FnOnce() -> R) -> (usize, R) {
+    struct Reset(Option<usize>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            COUNTING_ALLOCS.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = COUNTING_ALLOCS.with(|cell| cell.replace(Some(0)));
+    let _guard = Reset(previous);
+    let result = f();
+    let count = COUNTING_ALLOCS.with(|cell| cell.get().unwrap_or(0));
+    (count, result)
+}

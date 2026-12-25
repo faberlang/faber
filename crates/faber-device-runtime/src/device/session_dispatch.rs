@@ -120,7 +120,11 @@ mod partition_dispatch;
 mod session_args;
 use super::{KirRowUnits, kir_target};
 pub use session_args::SCALAR_SLOT_STRIDE_BYTES;
-use session_args::{LaunchSlot, ScalarArena, SlotBytes, encode_scalar_slot, encode_vector_slot};
+use session_args::{
+    DispatchScratch, KirRefusal, LaunchSlot, PlannedKirLaunch, ScalarArena, SlotBytes,
+    encode_scalar_slot, encode_vector_slot, fill_kir_extents, grown_buffer, pack_constants,
+    with_launch_args, with_stream_host_inputs,
+};
 use session_residency::*;
 use session_runtime_checks::*;
 #[cfg(test)]
@@ -713,6 +717,8 @@ pub struct SessionKernelDispatcher {
     /// The extents of the KIR call in flight, keyed by binding slot. One
     /// allocation serves every launch: it is emptied and refilled per call.
     kir_extents: radix_kir::ExtentBindings,
+    /// Reusable scratch buffers for steady-state zero-allocation launch planning and dispatch.
+    scratch: DispatchScratch,
     /// PERF: immutable per-kernel metadata is shared across launches. Cloning
     /// this Arc avoids copying resource names and optional shape vectors.
     /// One or more units per function, already decomposed by image construction. Grouping
@@ -819,10 +825,6 @@ pub struct SessionKernelDispatcher {
     /// The persistent scalar/extent argument arena: slots handed out per
     /// launch and recycled at each flush's sync.
     pub scalar_arena: ScalarArena,
-    /// Reused host storage for scalar and vector argument encoding.
-    encode_scratch: Vec<u8>,
-    /// Reused storage for packed KIR constants blocks.
-    const_scratch: Vec<u8>,
     /// Host clock spent encoding launches (argument binding, buffer binding
     /// and launch encode), in nanoseconds; the scalar-result delivery reads
     /// that follow a launch are excluded, and so is the time spent blocked
@@ -1152,12 +1154,12 @@ impl SessionKernelDispatcher {
 
     /// Pre-plan all tensor and fresh-output layouts for one launch in a single two-pass batch.
     ///
-    /// Returns one `Option<Option<Layout>>` per resource slot (`None` means no batch decision was
-    /// made for that slot, falling back to single-binding resolution). If any slot fails shape or
-    /// type pre-validation, bails out cleanly so the main binding loop reports the exact original
-    /// diagnostic in slot order.
+    /// Populates `self.scratch.planned_layouts` with one `Option<Option<Layout>>` per resource
+    /// slot and returns `true`, or returns `false` without allocating when no batch placement plan
+    /// is active or any slot fails pre-validation.
+    #[allow(clippy::too_many_arguments)]
     fn plan_launch_layouts(
-        &self,
+        &mut self,
         unit: &KernelUnit,
         kinds: &[Result<ElementKind, UnsupportedElement>],
         args: &[Value],
@@ -1165,10 +1167,9 @@ impl SessionKernelDispatcher {
         sources: Option<&[Option<ResourceSource>]>,
         span: Span,
         reserved_floor: u64,
-    ) -> Vec<Option<Option<Layout>>> {
-        let mut planned = vec![None; unit.resources.len()];
+    ) -> bool {
         let Some(plan) = self.placement.as_ref() else {
-            return planned;
+            return false;
         };
         struct SlotBacking<'a> {
             slot: usize,
@@ -1188,7 +1189,7 @@ impl SessionKernelDispatcher {
 
         for (slot, resource) in unit.resources.iter().enumerate() {
             let Ok(kind) = kinds[slot] else {
-                return vec![None; unit.resources.len()];
+                return false;
             };
             let resolved = resolve_resource_value(slot, resource, args, sources, genus_bindings);
             let value = resolved.as_ref().map(|(_, value)| value);
@@ -1208,7 +1209,7 @@ impl SessionKernelDispatcher {
             if let Some((_, Value::Tensor(tensor))) = resolved {
                 let borrowed = tensor.borrow();
                 let Some(shape) = call_shape_from_dims(&borrowed.shape) else {
-                    return vec![None; unit.resources.len()];
+                    return false;
                 };
                 let dims = borrowed.shape.clone();
                 let width = kind.width() as u64;
@@ -1217,16 +1218,16 @@ impl SessionKernelDispatcher {
                         let Some(bytes) = radix_types::packed_tensor_word_count(&shape, bits)
                             .and_then(|words| words.checked_mul(4))
                         else {
-                            return vec![None; unit.resources.len()];
+                            return false;
                         };
                         (None, bytes, true)
                     }
                     _ if !borrowed.is_contiguous() => {
                         let Some(count) = borrowed.logical_len() else {
-                            return vec![None; unit.resources.len()];
+                            return false;
                         };
                         let Some(bytes) = (count as u64).checked_mul(width) else {
-                            return vec![None; unit.resources.len()];
+                            return false;
                         };
                         (plan.buffer(resource.buffer.id), bytes, true)
                     }
@@ -1234,7 +1235,7 @@ impl SessionKernelDispatcher {
                         let len = borrowed.data.len();
                         let count = borrowed.logical_len().unwrap_or(len);
                         let Some(offset_elems) = usize::try_from(borrowed.offset).ok() else {
-                            return vec![None; unit.resources.len()];
+                            return false;
                         };
                         let offset_bytes = (offset_elems as u64).saturating_mul(width);
                         let span_bytes = (count as u64).saturating_mul(width);
@@ -1270,16 +1271,16 @@ impl SessionKernelDispatcher {
                 });
                 pre_shapes.push(shape);
             } else if resource.access == MirKernelResourceAccess::Read {
-                return vec![None; unit.resources.len()];
+                return false;
             } else {
                 let Ok(shape) = self.fresh_output_shape(unit, resource, &pre_shapes, span) else {
-                    return vec![None; unit.resources.len()];
+                    return false;
                 };
                 let Some(count) = shape.iter().try_fold(1_u64, |acc, e| acc.checked_mul(*e)) else {
-                    return vec![None; unit.resources.len()];
+                    return false;
                 };
                 let Some(span_bytes) = count.checked_mul(kind.width() as u64) else {
-                    return vec![None; unit.resources.len()];
+                    return false;
                 };
                 let group = next_group;
                 next_group += 1;
@@ -1296,7 +1297,7 @@ impl SessionKernelDispatcher {
         }
 
         if backings.is_empty() {
-            return planned;
+            return false;
         }
         let specs: Vec<span_plan::BackingSpec<'_>> = backings
             .iter()
@@ -1309,10 +1310,14 @@ impl SessionKernelDispatcher {
             })
             .collect();
         let layouts = plan.layouts_for_backings(&specs, reserved_floor);
+        self.scratch.planned_layouts.clear();
+        self.scratch
+            .planned_layouts
+            .resize(unit.resources.len(), None);
         for (entry, layout) in backings.iter().zip(layouts) {
-            planned[entry.slot] = Some(layout);
+            self.scratch.planned_layouts[entry.slot] = Some(layout);
         }
-        planned
+        true
     }
 
     /// Bind and encode one unit.
@@ -2063,13 +2068,16 @@ impl SessionKernelDispatcher {
         // Scalars/vectors occupy their own data-resource slots rather than a trailing scalar
         // list. Struct arguments have reflected bindings but no data-resource row, so without
         // explicit resource sources the argument index must include every preceding struct.
-        let tensors: Vec<usize> = args
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| matches!(value, Value::Tensor(_)))
-            .map(|(index, _)| index)
-            .collect();
+        let mut tensors = std::mem::take(&mut self.scratch.dispatch_tensors);
+        tensors.clear();
+        tensors.extend(
+            args.iter()
+                .enumerate()
+                .filter(|(_, value)| matches!(value, Value::Tensor(_)))
+                .map(|(index, _)| index),
+        );
         if sources.is_none() && tensors.len() > unit.resources.len() {
+            self.scratch.dispatch_tensors = tensors;
             return Err(missing_fact(
                 span,
                 E_INVALID_ARGS,
@@ -2078,12 +2086,16 @@ impl SessionKernelDispatcher {
         }
         // Fail closed before any upload or launch: a written binding must not
         // overlap another binding of the same backing storage.
-        refuse_written_overlap(unit, kinds, &tensors, args, &genus_bindings, sources, span)?;
+        let overlap =
+            refuse_written_overlap(unit, kinds, &tensors, args, &genus_bindings, sources, span);
+        self.scratch.dispatch_tensors = tensors;
+        overlap?;
         // `shapes` collects every resource's call-site shape, count-one slots
         // included: the launch geometry, the extent scalars and the run-time
         // matmul and gather checks below all read it.
         let mut shapes: Vec<Vec<u64>> = Vec::with_capacity(unit.resources.len());
-        let mut bound: Vec<LaunchSlot> = Vec::with_capacity(unit.resources.len());
+        let mut bound = std::mem::take(&mut self.scratch.dispatch_bound);
+        bound.clear();
         let mut written_args: Vec<(usize, DeviceToken)> = Vec::new();
         // `(arg_slot, launch_position, resource_slot)` for caller-supplied `mut`
         // tensor arguments written by a streamed launch (never whole-allocated).
@@ -2092,7 +2104,8 @@ impl SessionKernelDispatcher {
         // ordinary launches must never consume them (the id is invalid too).
         let mut streamed_written_args: Vec<(usize, usize, usize)> = Vec::new();
         // Every written tensor binding, for the launch's span proof.
-        let mut written_bindings: Vec<WrittenBinding> = Vec::new();
+        let mut written_bindings = std::mem::take(&mut self.scratch.dispatch_written_bindings);
+        written_bindings.clear();
         let mut outputs: Vec<(DeviceToken, TensorValue)> = Vec::new();
         // `(host_tensor, launch_position, resource_slot)` for fresh outputs of a
         // streamed launch (never whole-allocated).
@@ -2102,7 +2115,7 @@ impl SessionKernelDispatcher {
         // Pre-plan all tensor and fresh-output layouts across the launch in one two-pass batch
         // so pairs of large slab candidates promote together instead of OOMing as Replica + Slab.
         let reserved_floor = self.faults.reserved_arena_floor(&unit.entry);
-        let mut planned_layouts = self.plan_launch_layouts(
+        let has_planned_layouts = self.plan_launch_layouts(
             unit,
             kinds,
             args,
@@ -2159,11 +2172,11 @@ impl SessionKernelDispatcher {
             ) = value
             {
                 shapes.push(vec![1]); // count-one resource
-                let mut scratch = std::mem::take(&mut self.encode_scratch);
+                let mut scratch = std::mem::take(&mut self.scratch.encode);
                 scratch.clear();
                 let result = encode_scalar_slot(value, kind, &mut scratch, &unit.entry, span)
                     .and_then(|()| self.scalar_slot_for(&scratch, &unit.entry, span));
-                self.encode_scratch = scratch;
+                self.scratch.encode = scratch;
                 bound.push(result?);
                 continue;
             }
@@ -2173,11 +2186,11 @@ impl SessionKernelDispatcher {
             // rule as a genus parameter).
             if let Some(value @ Value::Vector(_)) = value {
                 shapes.push(vec![1]);
-                let mut scratch = std::mem::take(&mut self.encode_scratch);
+                let mut scratch = std::mem::take(&mut self.scratch.encode);
                 scratch.clear();
                 let result = encode_vector_slot(value, kind, &mut scratch, &unit.entry, span)
                     .and_then(|()| self.scalar_slot_for(&scratch, &unit.entry, span));
-                self.encode_scratch = scratch;
+                self.scratch.encode = scratch;
                 bound.push(result?);
                 continue;
             }
@@ -2212,6 +2225,11 @@ impl SessionKernelDispatcher {
                             "tensor argument has a negative extent",
                         )
                     })?;
+                    let planned_layout = if has_planned_layouts {
+                        self.scratch.planned_layouts[slot].take()
+                    } else {
+                        None
+                    };
                     let (token, offset_bytes, span_bytes, occupied) = self
                         .bind_tensor_with_layout(
                             &tensor,
@@ -2219,7 +2237,7 @@ impl SessionKernelDispatcher {
                             Some((&unit.entry, resource)),
                             span,
                             reserved_bytes,
-                            planned_layouts[slot].take(),
+                            planned_layout,
                         )?;
                     reserved_bytes += occupied;
                     if resource.access != MirKernelResourceAccess::Read {
@@ -2313,7 +2331,12 @@ impl SessionKernelDispatcher {
                     });
                     streamed_outputs.push((host, position, slot));
                 } else {
-                    let layout = match planned_layouts[slot].take() {
+                    let planned_layout = if has_planned_layouts {
+                        self.scratch.planned_layouts[slot].take()
+                    } else {
+                        None
+                    };
+                    let layout = match planned_layout {
                         Some(planned) => planned,
                         None => self.wanted_layout(
                             resource,
@@ -2381,9 +2404,11 @@ impl SessionKernelDispatcher {
                 Ok(LaunchStages::Empty)
             )
         {
-            if let Some(value) =
-                self.store_empty_reduction(unit, kinds, &genus_bindings, &bound, span)?
-            {
+            let empty_result =
+                self.store_empty_reduction(unit, kinds, &genus_bindings, &bound, span);
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
+            if let Some(value) = empty_result? {
                 return Ok(Some(value));
             }
             return self.finish_dispatch(unit, args, written_args, outputs, hook, span);
@@ -2798,7 +2823,10 @@ impl SessionKernelDispatcher {
                 &bound,
                 span,
                 stream_plan.as_ref(),
-            )?;
+            );
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
+            let streamed = streamed?;
             let window_ns = u64::try_from(encode_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
             let blocked_ns = self
                 .session
@@ -2828,6 +2856,8 @@ impl SessionKernelDispatcher {
             return self.finish_dispatch(unit, args, written_args, outputs, hook, span);
         }
         if stream_plan.is_some() {
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
             return Err(impossible(
                 span,
                 format!(
@@ -2886,13 +2916,15 @@ impl SessionKernelDispatcher {
         if stream_plan.is_none()
             && matches!(&stages, LaunchStages::Single(geometry) if geometry.grid.contains(&0))
         {
+            self.scratch.dispatch_bound = bound;
+            self.scratch.dispatch_written_bindings = written_bindings;
             // No existing argument was written: keep its host copy current.
             return self.finish_dispatch(unit, args, Vec::new(), outputs, hook, span);
         }
 
         // Reserve fault storage only after argument/geometry admission. Deliver a full arena
         // before reserving again: wrapping would overwrite undelivered launches. The default
-        // arena holds 65 536 minimum-sized records, fewer for entries with more sites.
+        // arena holds 262 144 minimum-sized records, fewer for entries with more sites.
         if self.faults.needs_delivery_first(&unit.entry) {
             self.sync_and_defer_faults();
         }
@@ -3116,6 +3148,9 @@ impl SessionKernelDispatcher {
             self.faults
                 .enqueue(function, &unit.entry, span, reservation, launch_ids);
         }
+        drop(launch_args);
+        self.scratch.dispatch_bound = bound;
+        self.scratch.dispatch_written_bindings = written_bindings;
 
         self.finish_dispatch(unit, args, written_args, outputs, hook, span)
     }
@@ -4119,34 +4154,39 @@ impl SessionKernelDispatcher {
     }
 
     /// Audit the spans belonging to the stages that will actually launch.
-    fn announce_kir_spans(&mut self, unit: &KernelUnit, planned: &[KirLaunch<'_>]) {
+    fn announce_kir_spans(&mut self, unit: &KernelUnit, class: &KirClass) {
         use radix_kir::BindingSource;
         if self.spanned {
-            let spans: Vec<LaunchSpan> = planned
+            let spans: Vec<LaunchSpan> = self
+                .scratch
+                .kir_planned
                 .iter()
                 .filter_map(|launch| launch.span.clone())
                 .collect();
             self.advise_one_partition(&unit.entry, &spans);
             // Each planned launch carries its own stage: a skipped empty stage has no launch to pair.
-            let writes: Vec<u64> =
-                planned
-                    .iter()
-                    .flat_map(|launch| {
-                        launch.stage.bindings.iter().zip(&launch.slots).filter_map(
-                            |(binding, slot)| match (&binding.source, slot) {
-                                (
-                                    BindingSource::Param(radix_kir::BoundParam::Buffer {
-                                        access:
-                                            radix_kir::Access::Write | radix_kir::Access::ReadWrite,
-                                        ..
-                                    }),
-                                    LaunchSlot::Buffer { id, .. },
-                                ) => Some(*id),
-                                _ => None,
-                            },
-                        )
-                    })
-                    .collect();
+            let writes: Vec<u64> = self
+                .scratch
+                .kir_planned
+                .iter()
+                .flat_map(|launch| {
+                    let stage = &class.record.stages[launch.stage_index];
+                    stage
+                        .bindings
+                        .iter()
+                        .zip(&self.scratch.kir_slots[launch.slots.clone()])
+                        .filter_map(|(binding, slot)| match (&binding.source, slot) {
+                            (
+                                BindingSource::Param(radix_kir::BoundParam::Buffer {
+                                    access: radix_kir::Access::Write | radix_kir::Access::ReadWrite,
+                                    ..
+                                }),
+                                LaunchSlot::Buffer { id, .. },
+                            ) => Some(*id),
+                            _ => None,
+                        })
+                })
+                .collect();
             self.span_audit
                 .observe(&unit.entry, &unit.plan, None, writes, &spans);
             if let Some(plan) = &self.placement {
@@ -4183,8 +4223,8 @@ impl SessionKernelDispatcher {
     /// [`Self::prepare_kir_scratch`] grows the scratch,
     /// [`Self::plan_kir_launches`] plans every stage and reserves each fault
     /// record there, [`Self::announce_kir_spans`] audits a spanned call,
-    /// [`Self::record_kir_call`] counts it, and [`Self::stream_kir_launch`] /
-    /// [`Self::submit_kir_launch`] run the planned launches.
+    /// [`Self::record_kir_call`] counts it, and [`Self::stream_kir_launch_stage`] /
+    /// [`Self::submit_kir_launch_stage`] run the planned launches.
     #[allow(
         clippy::too_many_arguments,
         reason = "the call's facts, each read once"
@@ -4249,15 +4289,19 @@ impl SessionKernelDispatcher {
                 "the program binds a device fault record, which a private-placement launch does not deliver".to_owned(),
             ));
         }
-        let planned =
-            self.plan_kir_launches(unit, class, bound, extents, scratch_slots, &refusals)?;
+        self.plan_kir_launches(unit, class, bound, extents, scratch_slots, &refusals)?;
         let plan_ns = u64::try_from(plan_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let plan_wait = self.session.blocking_wait_ns().saturating_sub(plan_waited);
         self.launch_plan_ns = self
             .launch_plan_ns
             .saturating_add(plan_ns.saturating_sub(plan_wait));
-        self.announce_kir_spans(unit, &planned);
-        self.record_kir_call(unit, classes.len(), index, !planned.is_empty());
+        self.announce_kir_spans(unit, class);
+        self.record_kir_call(
+            unit,
+            classes.len(),
+            index,
+            !self.scratch.kir_planned.is_empty(),
+        );
         #[cfg(feature = "test-device")]
         let role = if self.backward.contains(&function) {
             KernelLaunchRole::Backward
@@ -4267,75 +4311,111 @@ impl SessionKernelDispatcher {
         // A routed stream applies to a call whose whole launch is one lane
         // split: the ring cuts that stage's lane range into chunks itself.
         let stream_stage = stream.filter(|_| {
-            planned.len() == 1
-                && planned.first().is_some_and(|launch| {
-                    matches!(launch.stage.span, radix_kir::StageSpan::SplitLanes { .. })
+            self.scratch.kir_planned.len() == 1
+                && self.scratch.kir_planned.first().is_some_and(|launch| {
+                    matches!(
+                        class.record.stages[launch.stage_index].span,
+                        radix_kir::StageSpan::SplitLanes { .. }
+                    )
                 })
         });
         if stream.is_some() && stream_stage.is_none() {
             return Err(refusals
                 .impossible("planned stream launch is not a single SplitLanes stage".to_owned()));
         }
+        // Take the reused buffers across stage submission so `&slots_buf[range]` does not
+        // alias `&mut self`, then restore both buffers before returning to keep their capacity.
+        let mut slots_buf = std::mem::take(&mut self.scratch.kir_slots);
+        let mut planned_buf = std::mem::take(&mut self.scratch.kir_planned);
         let mut streamed: Option<StreamOutcome> = None;
-        for launch in planned {
-            // The entry is a borrow outliving the launch: the log keeps it
-            // after the launch moves into its helper.
-            #[cfg(feature = "test-device")]
-            let entry = launch.entry;
-            if let Some(plan) = stream_stage {
-                let outcome = self.stream_kir_launch(module, launch, plan, span)?;
+        let run_result: Result<(), RunnerError> = (|| {
+            for launch in planned_buf.drain(..) {
+                let stage = &class.record.stages[launch.stage_index];
+                let stage_slots = &slots_buf[launch.slots];
+                if let Some(plan) = stream_stage {
+                    let outcome = self.stream_kir_launch_stage(
+                        module,
+                        &stage.entry,
+                        launch.geometry,
+                        stage_slots,
+                        plan,
+                        span,
+                    )?;
+                    #[cfg(feature = "test-device")]
+                    self.launch_log.push((stage.entry.clone(), role));
+                    streamed = Some(outcome);
+                    continue;
+                }
+                self.submit_kir_launch_stage(
+                    function,
+                    module,
+                    unit,
+                    stage,
+                    &stage.entry,
+                    launch.geometry,
+                    stage_slots,
+                    launch.span.as_ref(),
+                    launch.record,
+                    span,
+                )?;
                 #[cfg(feature = "test-device")]
-                self.launch_log.push((entry.to_owned(), role));
-                streamed = Some(outcome);
-                continue;
+                self.launch_log.push((stage.entry.clone(), role));
             }
-            self.submit_kir_launch(function, module, unit, launch, span)?;
-            #[cfg(feature = "test-device")]
-            self.launch_log.push((entry.to_owned(), role));
-        }
+            Ok(())
+        })();
+        planned_buf.clear();
+        slots_buf.clear();
+        self.scratch.kir_planned = planned_buf;
+        self.scratch.kir_slots = slots_buf;
+        run_result?;
         Ok(streamed)
     }
-    /// Plan every stage the call launches, in stage order. Each stage's
-    /// geometry is admitted first (a zero workgroup refuses; a zero grid
-    /// launches nothing and plans no stage), then its slots are bound. Each
-    /// stage that binds the fault record gets its own, reserved when the
-    /// stage is planned, after its geometry is admitted (an empty call needs
-    /// none). Stages share nothing: a later stage cannot overwrite an earlier
-    /// stage's fault, and delivery finds the earliest stage's.
+
+    /// Plan every stage the call launches, in stage order, into `self.scratch.kir_planned`
+    /// and `self.scratch.kir_slots`. Each stage's geometry is admitted first (a zero
+    /// workgroup refuses; a zero grid launches nothing and plans no stage), then its
+    /// slots are bound. Each stage that binds the fault record gets its own, reserved
+    /// when the stage is planned, after its geometry is admitted (an empty call needs
+    /// none). Stages share nothing: a later stage cannot overwrite an earlier stage's
+    /// fault, and delivery finds the earliest stage's.
     #[allow(clippy::too_many_arguments)]
-    fn plan_kir_launches<'a>(
+    fn plan_kir_launches(
         &mut self,
         unit: &KernelUnit,
-        class: &'a KirClass,
+        class: &KirClass,
         bound: &[LaunchSlot],
         extents: &radix_kir::ExtentBindings,
         scratch_slots: &[(SessionHandle, u64)],
-        refusals: &KirRefusal,
-    ) -> Result<Vec<KirLaunch<'a>>, RunnerError> {
+        refusals: &KirRefusal<'_>,
+    ) -> Result<(), RunnerError> {
         let template = &class.template;
         let record_stages = template.fault_stages;
         let mut reserved = 0u64;
-        // The planned halo of each binding whose settled verdict is a slab, by
-        // resource binding number. A lane split checks its stated read against it.
-        let halos: Vec<(u32, u64)> = self.placement.as_ref().map_or_else(Vec::new, |plan| {
-            unit.resources
-                .iter()
-                .filter_map(|resource| {
+        self.scratch.kir_halos.clear();
+        if self.spanned
+            && let Some(plan) = &self.placement
+        {
+            // The planned halo of each binding whose settled verdict is a slab, by
+            // resource binding number. A lane split checks its stated read against it.
+            self.scratch
+                .kir_halos
+                .extend(unit.resources.iter().filter_map(|resource| {
                     let placement = plan.buffer(resource.buffer.id)?;
                     let span_plan::Verdict::Slab { halo_bytes, .. } = placement.verdict else {
                         return None;
                     };
                     Some((resource.binding.binding, halo_bytes))
-                })
-                .collect()
-        });
-        let mut planned: Vec<KirLaunch<'_>> = Vec::with_capacity(class.record.stages.len());
-        for ((stage, stage_template), resolved) in class
+                }));
+        }
+        self.scratch.kir_planned.clear();
+        self.scratch.kir_slots.clear();
+        for (stage_index, ((stage, stage_template), resolved)) in class
             .record
             .stages
             .iter()
             .zip(&template.stages)
             .zip(&class.resolved.stages)
+            .enumerate()
         {
             let (workgroup, grid) = resolved
                 .launch
@@ -4373,7 +4453,8 @@ impl SessionKernelDispatcher {
             };
             let geometry = LaunchGeometry::new(narrow(grid)?, narrow(workgroup)?);
             let mut stage_record: Option<Reservation> = None;
-            let slots = self.plan_stage_slots(
+            let slot_start = self.scratch.kir_slots.len();
+            self.plan_stage_slots(
                 stage,
                 stage_template,
                 &mut stage_record,
@@ -4385,15 +4466,16 @@ impl SessionKernelDispatcher {
                 scratch_slots,
                 refusals,
             )?;
+            let slot_end = self.scratch.kir_slots.len();
             let launch_span = if self.spanned {
                 Some(
                     kir_launch_span(
                         stage,
                         stage_template,
                         resolved,
-                        &slots,
+                        &self.scratch.kir_slots[slot_start..slot_end],
                         extents,
-                        &halos,
+                        &self.scratch.kir_halos,
                         &template.scratch,
                     )
                     .map_err(|error| refusals.impossible(error))?,
@@ -4401,22 +4483,20 @@ impl SessionKernelDispatcher {
             } else {
                 None
             };
-            planned.push(KirLaunch {
-                stage,
-                entry: &stage.entry,
+            self.scratch.kir_planned.push(PlannedKirLaunch {
+                stage_index,
                 geometry,
-                slots,
+                slots: slot_start..slot_end,
                 span: launch_span,
                 record: stage_record,
             });
         }
-        Ok(planned)
+        Ok(())
     }
 
-    /// Bind one stage's slots in binding order. A stage's fault record is
-    /// reserved on its first fault-record binding, and a full arena is
-    /// delivered before reserving again: wrapping would overwrite undelivered
-    /// launches.
+    /// Bind one stage's slots into `self.scratch.kir_slots` in binding order. A stage's
+    /// fault record is reserved on its first fault-record binding, and a full arena is
+    /// delivered before reserving again: wrapping would overwrite undelivered launches.
     #[allow(clippy::too_many_arguments)]
     fn plan_stage_slots(
         &mut self,
@@ -4429,10 +4509,9 @@ impl SessionKernelDispatcher {
         bound: &[LaunchSlot],
         extents: &radix_kir::ExtentBindings,
         scratch_slots: &[(SessionHandle, u64)],
-        refusals: &KirRefusal,
-    ) -> Result<Vec<LaunchSlot>, RunnerError> {
+        refusals: &KirRefusal<'_>,
+    ) -> Result<(), RunnerError> {
         use radix_kir::BindingSource;
-        let mut slots: Vec<LaunchSlot> = Vec::with_capacity(stage.bindings.len());
         for (binding, binding_template) in stage.bindings.iter().zip(&stage_template.bindings) {
             let slot = match binding_template {
                 KirBindingTemplate::Bound(position) => {
@@ -4453,7 +4532,7 @@ impl SessionKernelDispatcher {
                             param_name(binding)
                         )));
                     };
-                    let mut scratch = std::mem::take(&mut self.const_scratch);
+                    let mut scratch = std::mem::take(&mut self.scratch.consts);
                     let packed = pack_constants(
                         block,
                         &stage_template.constants[*index],
@@ -4461,9 +4540,9 @@ impl SessionKernelDispatcher {
                         bound,
                         &mut scratch,
                     );
-                    self.const_scratch = scratch;
+                    self.scratch.consts = scratch;
                     packed.map_err(|error| refusals.impossible(error))?;
-                    LaunchSlot::Bytes(SlotBytes::from_slice(&self.const_scratch))
+                    LaunchSlot::Bytes(SlotBytes::from_slice(&self.scratch.consts))
                 }
                 KirBindingTemplate::FaultRecord => {
                     let record = match stage_record.as_ref() {
@@ -4506,38 +4585,38 @@ impl SessionKernelDispatcher {
                     }
                 }
             };
-            slots.push(slot);
+            self.scratch.kir_slots.push(slot);
         }
-        Ok(slots)
+        Ok(())
     }
 
     /// Stream one launch through the routed stream: the ring cuts the stage's
     /// lane range into chunks, and the outcome is recorded and counted.
-    fn stream_kir_launch(
+    fn stream_kir_launch_stage(
         &mut self,
         module: SessionHandle,
-        launch: KirLaunch<'_>,
+        entry: &str,
+        geometry: LaunchGeometry,
+        slots: &[LaunchSlot],
         plan: &stream_dispatch::StreamPlan,
         span: Span,
     ) -> Result<StreamOutcome, RunnerError> {
-        let args: Vec<Arg<'_>> = launch.slots.iter().map(LaunchSlot::arg).collect();
-        let host: Vec<(usize, &[u8])> = plan
-            .host_bytes
-            .iter()
-            .map(|(argument, bytes)| (*argument, bytes.as_slice()))
-            .collect();
         self.settlement_proven = false;
-        let outcome = self.session.stream_lanes(
-            module,
-            launch.entry,
-            &args,
-            launch.geometry,
-            plan.lane_range_arg,
-            &plan.op,
-            plan.chunk_bytes,
-            StreamHostInputs { buffers: &host },
-            &mut self.stream_ring,
-        );
+        let outcome = with_launch_args(slots, |args| {
+            with_stream_host_inputs(&plan.host_bytes, |host| {
+                self.session.stream_lanes(
+                    module,
+                    entry,
+                    args,
+                    geometry,
+                    plan.lane_range_arg,
+                    &plan.op,
+                    plan.chunk_bytes,
+                    StreamHostInputs { buffers: host },
+                    &mut self.stream_ring,
+                )
+            })
+        });
         let outcome = outcome.map_err(|error| device_error(span, &error))?;
         self.record_stream_outcome(&outcome);
         self.call_launches += 1;
@@ -4551,25 +4630,31 @@ impl SessionKernelDispatcher {
     /// a later stage that fails to encode leaves the encoded stages' records
     /// queued and the arena's bump pointer past them, so the next launch cannot
     /// reuse a record a live launch will write.
-    fn submit_kir_launch(
+    #[allow(clippy::too_many_arguments)]
+    fn submit_kir_launch_stage(
         &mut self,
         function: MirFunctionId,
         module: SessionHandle,
         unit: &KernelUnit,
-        launch: KirLaunch<'_>,
+        stage: &radix_kir::StageRecord,
+        entry: &str,
+        geometry: LaunchGeometry,
+        slots: &[LaunchSlot],
+        launch_span: Option<&LaunchSpan>,
+        record: Option<Reservation>,
         span: Span,
     ) -> Result<(), RunnerError> {
         if self.private_facts_enabled {
             let operation = self
-                .kir_partition_operation(unit, launch.stage)
+                .kir_partition_operation(unit, stage)
                 .map_err(|error| device_error(span, &error))?;
             self.session
-                .configure_partitioned_launch(module, launch.entry, operation)
+                .configure_partitioned_launch(module, entry, operation)
                 .map_err(|error| device_error(span, &error))?;
         }
         let recoverable_writes = self.session.class().backend().is_some()
             && self.faults.has_recoverable_sites(&unit.entry)
-            && launch.stage.bindings.iter().any(|binding| {
+            && stage.bindings.iter().any(|binding| {
                 matches!(
                     &binding.source,
                     radix_kir::BindingSource::Param(radix_kir::BoundParam::Buffer {
@@ -4580,7 +4665,7 @@ impl SessionKernelDispatcher {
             });
         // A reflected recoverable writer without a record cannot be replayed:
         // no winning lane can be identified. Never submit it speculatively.
-        if recoverable_writes && launch.record.is_none() {
+        if recoverable_writes && record.is_none() {
             return Err(device_refusal(
                 span,
                 DeviceRefusalClass::NotYet,
@@ -4589,24 +4674,27 @@ impl SessionKernelDispatcher {
         }
         let transactional = recoverable_writes;
         if transactional {
-            self.prepare_prefix_replay(module, &launch, span)?;
+            self.prepare_prefix_replay_slots(
+                module,
+                stage,
+                entry,
+                geometry,
+                slots,
+                launch_span,
+                record.as_ref(),
+                span,
+            )?;
         }
-        let args: Vec<Arg<'_>> = launch.slots.iter().map(LaunchSlot::arg).collect();
         let submit_started = std::time::Instant::now();
         let submit_waited_before = self.session.blocking_wait_ns();
         self.settlement_proven = false;
-        let result = match &launch.span {
-            Some(launch_span) => self.session.launch_spanned(
-                module,
-                launch.entry,
-                &args,
-                launch.geometry,
-                launch_span,
-            ),
-            None => self
-                .session
-                .launch(module, launch.entry, &args, launch.geometry),
-        };
+        let result = with_launch_args(slots, |args| match launch_span {
+            Some(launch_span) => {
+                self.session
+                    .launch_spanned(module, entry, args, geometry, launch_span)
+            }
+            None => self.session.launch(module, entry, args, geometry),
+        });
         let submit_ns = u64::try_from(submit_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let submit_wait_ns = self
             .session
@@ -4629,9 +4717,9 @@ impl SessionKernelDispatcher {
             .launch_submit_ns
             .saturating_add(submit_ns.saturating_sub(submit_wait_ns));
         self.remember_launch(launch_id);
-        if let Some(record) = launch.record {
+        if let Some(record) = record {
             self.faults
-                .enqueue(function, &unit.entry, span, record, vec![launch_id]);
+                .enqueue_one(function, &unit.entry, span, record, launch_id);
         }
         self.call_launches += 1;
         self.kir_stage_launches += 1;
@@ -4642,10 +4730,58 @@ impl SessionKernelDispatcher {
         Ok(())
     }
 
+    #[cfg(all(test, target_os = "macos"))]
+    fn submit_kir_launch(
+        &mut self,
+        function: MirFunctionId,
+        module: SessionHandle,
+        unit: &KernelUnit,
+        launch: KirLaunch<'_>,
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        self.submit_kir_launch_stage(
+            function,
+            module,
+            unit,
+            launch.stage,
+            launch.entry,
+            launch.geometry,
+            &launch.slots,
+            launch.span.as_ref(),
+            launch.record,
+            span,
+        )
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
     fn prepare_prefix_replay(
         &mut self,
         module: SessionHandle,
         launch: &KirLaunch<'_>,
+        span: Span,
+    ) -> Result<(), RunnerError> {
+        self.prepare_prefix_replay_slots(
+            module,
+            launch.stage,
+            launch.entry,
+            launch.geometry,
+            &launch.slots,
+            launch.span.as_ref(),
+            launch.record.as_ref(),
+            span,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_prefix_replay_slots(
+        &mut self,
+        module: SessionHandle,
+        stage: &radix_kir::StageRecord,
+        entry: &str,
+        geometry: LaunchGeometry,
+        slots: &[LaunchSlot],
+        launch_span: Option<&LaunchSpan>,
+        record: Option<&Reservation>,
         span: Span,
     ) -> Result<(), RunnerError> {
         use radix_kir::{Access, BindingSource, BoundParam, ConstantValue, StageSpan};
@@ -4656,25 +4792,25 @@ impl SessionKernelDispatcher {
                 radix_kir_lower::lane::RECOVERABLE_LANE_RECIPE.to_owned(),
             )
         };
-        if launch.stage.bindings.len() != launch.slots.len()
-            || launch.span.is_some()
+        if stage.bindings.len() != slots.len()
+            || launch_span.is_some()
             || self.prefix_replay.is_some()
-            || launch.geometry.block[1..] != [1, 1]
-            || launch.geometry.grid[1..] != [1, 1]
+            || geometry.block[1..] != [1, 1]
+            || geometry.grid[1..] != [1, 1]
         {
             return Err(refuse());
         }
-        let StageSpan::SplitLanes { range, .. } = &launch.stage.span else {
+        let StageSpan::SplitLanes { range, .. } = &stage.span else {
             return Err(refuse());
         };
-        let Some(record) = launch.record.as_ref() else {
+        let Some(record) = record else {
             return Err(refuse());
         };
         // A read-only parameter may alias a writer at runtime even when the
         // KIR names differ. In that case speculative reads can change which
         // lane throws, so the original fault record is not authoritative.
         let mut ranges = Vec::new();
-        for (binding, slot) in launch.stage.bindings.iter().zip(&launch.slots) {
+        for (binding, slot) in stage.bindings.iter().zip(slots) {
             let BindingSource::Param(BoundParam::Buffer { access, .. }) = &binding.source else {
                 continue;
             };
@@ -4705,8 +4841,7 @@ impl SessionKernelDispatcher {
         let mut record_bound = false;
         let mut window = None;
         let mut snapshots = Vec::new();
-        for (index, (binding, slot)) in launch.stage.bindings.iter().zip(&launch.slots).enumerate()
-        {
+        for (index, (binding, slot)) in stage.bindings.iter().zip(slots).enumerate() {
             match (&binding.source, slot) {
                 (
                     BindingSource::FaultRecord,
@@ -4770,7 +4905,7 @@ impl SessionKernelDispatcher {
         if snapshots.is_empty() || !record_bound {
             return Err(refuse());
         }
-        let Some(LaunchSlot::Bytes(bytes)) = launch.slots.get(window_arg) else {
+        let Some(LaunchSlot::Bytes(bytes)) = slots.get(window_arg) else {
             return Err(refuse());
         };
         let Some(end) = window_offset.checked_add(span_plan::WHOLE_LANE_RANGE.len()) else {
@@ -4779,136 +4914,21 @@ impl SessionKernelDispatcher {
         // Replay starts at lane zero, so only the whole-domain launch has
         // the same lower bound. Validate before speculative stores occur.
         if bytes.as_slice().get(window_offset..end) != Some(&span_plan::WHOLE_LANE_RANGE)
-            || launch.geometry.block[0] == 0
+            || geometry.block[0] == 0
         {
             return Err(refuse());
         }
         self.prefix_replay = Some(PrefixReplay {
             module,
-            entry: launch.entry.to_owned(),
-            geometry: launch.geometry,
-            slots: launch.slots.clone(),
+            entry: entry.to_owned(),
+            geometry,
+            slots: slots.to_vec(),
             window_arg,
             window_offset,
             snapshots,
         });
         Ok(())
     }
-}
-
-/// A launch's name and span, raising the two refusal classes by name: what
-/// this class never supports ([`KirRefusal::impossible`]) and what a
-/// not-yet-built feature needs ([`KirRefusal::not_yet`]).
-struct KirRefusal {
-    span: Span,
-    entry: String,
-}
-
-impl KirRefusal {
-    fn new(span: Span, entry: &str) -> Self {
-        Self {
-            span,
-            entry: entry.to_owned(),
-        }
-    }
-
-    fn impossible(&self, message: String) -> RunnerError {
-        device_refusal(
-            self.span,
-            DeviceRefusalClass::Impossible,
-            format!("kernel `{}`: {message}", self.entry),
-        )
-    }
-
-    fn not_yet(&self, message: String) -> RunnerError {
-        device_refusal(
-            self.span,
-            DeviceRefusalClass::NotYet,
-            format!("kernel `{}`: {message}", self.entry),
-        )
-    }
-}
-
-/// Pack one stage's constants block: the window and slab origins are the
-/// whole-lane window and the replica origin, an extent is its 32-bit logical
-/// value, and a scalar is the bytes the call bound for it.
-///
-/// # Errors
-///
-/// A value the call cannot supply, by name: an extent with no 32-bit value, a
-/// scalar with no resource, a scalar bound as a tensor buffer, or a scalar whose
-/// bytes are not its entry's size. Pointer-backed scalar slots retain their
-/// original host bytes for packing.
-fn pack_constants(
-    block: &radix_kir::ConstantsBlock,
-    template: &[KirConstantTemplate],
-    extents: &radix_kir::ExtentBindings,
-    bound: &[LaunchSlot],
-    out: &mut Vec<u8>,
-) -> Result<(), String> {
-    use radix_kir::ConstantValue;
-    let mut resolved = template.iter();
-    block
-        .pack_into(out, |value, bytes| {
-            let template = resolved.next().ok_or_else(|| {
-                format!(
-                    "constants block `{}` has no resolved value for `{}`",
-                    block.name,
-                    value.name()
-                )
-            })?;
-            match (value, template) {
-                (ConstantValue::Window(_), KirConstantTemplate::Window) => {
-                    bytes.copy_from_slice(&span_plan::WHOLE_LANE_RANGE);
-                    Ok(())
-                }
-                (ConstantValue::SlabOrigin { .. }, KirConstantTemplate::SlabOrigin) => {
-                    bytes.copy_from_slice(&span_plan::REPLICA_SLAB_ORIGIN);
-                    Ok(())
-                }
-                (ConstantValue::Extent { buffer, axis }, KirConstantTemplate::Extent(size)) => {
-                    let value = size
-                        .eval(extents)
-                        .ok()
-                        .and_then(|value| u32::try_from(value).ok())
-                        .ok_or_else(|| {
-                            // target: an extent argument is 32-bit
-                            format!("no 32-bit extent for `{buffer}` axis {axis}")
-                        })?;
-                    bytes.copy_from_slice(&value.to_le_bytes());
-                    Ok(())
-                }
-                (ConstantValue::Scalar { name, .. }, KirConstantTemplate::Scalar { slot }) => {
-                    let slot = slot.ok_or_else(|| format!("no resource for `{name}`"))?;
-                    let raw = match bound
-                        .get(slot)
-                        .ok_or_else(|| format!("resource `{name}` is not bound"))?
-                    {
-                        LaunchSlot::Bytes(raw) | LaunchSlot::ScalarBuffer { bytes: raw, .. } => raw,
-                        _ => {
-                            return Err(format!(
-                                "the scalar `{name}` is bound as a buffer, not as bytes"
-                            ));
-                        }
-                    };
-                    let raw = raw.as_slice();
-                    let expected = value.size() as usize;
-                    if raw.len() != expected {
-                        return Err(format!(
-                            "the scalar `{name}` has {} bytes, not its {expected}",
-                            raw.len()
-                        ));
-                    }
-                    bytes.copy_from_slice(raw);
-                    Ok(())
-                }
-                (value, _) => Err(format!(
-                    "constants value `{}` does not match its launch template",
-                    value.name()
-                )),
-            }
-        })
-        .map_err(|error| error.to_string())
 }
 
 /// Owned state held until the fault record of one transactional launch is read.
@@ -4922,66 +4942,15 @@ struct PrefixReplay {
     snapshots: Vec<(SessionHandle, u64, Vec<u8>)>,
 }
 
-/// One planned KIR stage launch.
+/// One planned KIR stage launch (used by macOS fault_test unit fixtures).
+#[cfg(all(test, target_os = "macos"))]
 struct KirLaunch<'a> {
-    /// The stage's record: its entry, launch, bindings and split.
     stage: &'a radix_kir::StageRecord,
     entry: &'a str,
     geometry: LaunchGeometry,
     slots: Vec<LaunchSlot>,
     span: Option<LaunchSpan>,
-    /// The stage's own fault record, queued once its launch is encoded.
     record: Option<Reservation>,
-}
-
-/// Fill `extents` with each resource's shape, keyed by the resource's binding
-/// slot. A resource with no shape stays unbound, as it did when extents were
-/// keyed by buffer name.
-///
-/// # Errors
-///
-/// A shape whose rank does not fit a KIR tensor axis (`u8`).
-fn fill_kir_extents(
-    resources: &[DeviceResource],
-    shapes: &[Vec<u64>],
-    extents: &mut radix_kir::ExtentBindings,
-) -> Result<(), String> {
-    extents.clear();
-    for (position, resource) in resources.iter().enumerate() {
-        let Some(shape) = shapes.get(position) else {
-            continue;
-        };
-        // target: KIR tensor axes are a u8
-        if shape.len() > usize::from(u8::MAX) + 1 {
-            return Err("an axis above 255".to_owned());
-        }
-        extents.set_slot(resource.binding.binding, shape);
-    }
-    Ok(())
-}
-
-/// A grow-only cached device buffer of at least `bytes`, with its capacity.
-/// A smaller cached buffer is released only after a sync, so launches queued
-/// against it finish first; deferred faults are not delivered. The cache
-/// never keeps an entry for a released handle, even when the replacement
-/// allocation fails.
-fn grown_buffer<K: Ord>(
-    session: &mut DeviceSession,
-    cache: &mut BTreeMap<K, (SessionHandle, u64)>,
-    key: K,
-    bytes: u64,
-) -> HostResult<(SessionHandle, u64)> {
-    if let Some(&(handle, capacity)) = cache.get(&key) {
-        if capacity >= bytes {
-            return Ok((handle, capacity));
-        }
-        session.sync()?;
-        session.release(handle)?;
-        cache.remove(&key);
-    }
-    let handle = session.alloc(bytes)?;
-    cache.insert(key, (handle, bytes));
-    Ok((handle, bytes))
 }
 
 /// The runtime's fallback reason for a KIR stage that runs on the first
@@ -5011,6 +4980,14 @@ use super::span_plan::{self, WrittenBinding};
 #[cfg(all(test, target_os = "macos"))]
 #[path = "fault_test.rs"]
 mod fault_test;
+
+#[cfg(test)]
+#[path = "fault_capacity_test.rs"]
+mod fault_capacity_test;
+
+#[cfg(test)]
+#[path = "kir_dispatch_perf_test.rs"]
+mod kir_dispatch_perf_test;
 
 #[cfg(test)]
 #[path = "genus_pack_test.rs"]
