@@ -1,0 +1,1388 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Phase 5a reproducible compile-time and runtime benchmark suite (\texttt{\#2450} / \texttt{\#2385}).
+Compares \texttt{clif}, \texttt{norma:isa} (\texttt{isa}), \texttt{llvm -O0},
+\texttt{llvm -O3} monolithic, and \texttt{llvm -O3} incremental ThinLTO across
+tight scalar/FP loops, exact-integer \texttt{IntBinOvf} + \texttt{BlockHint::Cold}
+loops, string/collection/ADT workloads linked against \texttt{libfaber\_rt\_clif.a},
+and multi-module packages (\texttt{m36} and \texttt{m80}) measuring cold/warm
+rebuild speed, peak RSS (\texttt{wait4}), CGU cache hit rates, binary sizes,
+runtime speed, and exact stdout parity against \texttt{clif}.
+
++++ faber
+# Phase 5a reproducible compile-time & runtime benchmark suite (#2450 / #2385).
+# Measures median-of-N cold/warm builds, peak RSS, binary sizes, runtime speed, and stdout parity.
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+const string LLVM_MAIN_FAB = "emitters/llvm/src/main.fab"
+const string ISA_MAIN_FAB = "emitters/isa/src/main.fab"
+const string CLIF_BUILD_RS = "crates/faber/src/package/clif_build.rs"
+const list<string> REQUIRED_LLVM_TOOLS = ["clang", "opt", "llvm-as"]
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class ExecSample {
+    let f64 wall_ms
+    let signed maxrss_kib
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class BuildSample {
+    let f64 lir_ms
+    let f64 backend_ms
+    let f64 link_ms
+    let f64 total_ms
+    let signed peak_rss_kib
+    let signed cgu_reused
+    let signed cgu_total
+    let signed lto_cache_entries
+}
+
+class BackendStats {
+    let string workload
+    let string backend
+    let bool supported
+    let string note
+    let f64 cold_ms
+    let signed cold_rss_kib
+    let f64 cold_lir_ms
+    let f64 cold_backend_ms
+    let f64 cold_link_ms
+    let f64 warm_ms
+    let signed warm_rss_kib
+    let f64 warm_lir_ms
+    let f64 warm_backend_ms
+    let f64 warm_link_ms
+    let signed cgu_reused
+    let signed cgu_total
+    let signed lto_cache_entries
+    let signed bin_bytes
+    let f64 exec_ms
+    let signed exec_rss_kib
+    let bool parity_ok
+    let string stdout_preview
+}
+
+class BenchConfig {
+    mut string faber_bin = ""
+    mut string llvm_dir = ""
+    mut string llvm_plugin = ""
+    mut string isa_plugin = ""
+    mut string rt_archive = ""
+    mut string out_json = ""
+    mut signed runs = 5
+    mut list<string> workloads = ["scalar_fp_loop", "ovf_hot_cold", "rt_adt_collections", "m36", "m80"]
+    mut list<string> backends = ["clif", "isa", "llvm-O0", "llvm-O3", "llvm-O3-thinlto"]
+}
+
+class WorkloadSpec {
+    let string name
+    let string kind
+    let signed modules
+    let signed fns_per_mod
+    let signed cgu_count
+    let signed loop_rounds
+}
+
+class ToolCtx {
+    let string triple
+    let string faber_bin
+    let string faber_ver
+    let string clang_ver
+    let string raw_llvm_bin
+    let string llvm_bin
+    let string llvm_home
+    let string clang_bin
+    let string llvm_plugin
+    let string isa_plugin
+    let string isa_mode
+    let string rt_archive
+    let string entry_o
+    let string bench_exec_bin
+    let map<string, string> env_map
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn warn(string line) → void {
+    console.warn_line(line) ⊥ pass
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string msg) → never {
+    cleanup_scratch(scratch)
+    warn("bench: " + msg)
+    process.exit_process(1)
+}
+
+fn write_text(string scratch, string path, string body) → void {
+    do {
+        fs.write_file(path, body)
+    }
+    catch err {
+        fail_with(scratch, "failed writing §: §"(path, err))
+    }
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "failed reading §: §"(path, err))
+    }
+}
+
+fn read_text_opt(string path) → string {
+    if ¬ fs.is_regular(path) then return ""
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn ensure_dir(string scratch, string path) → void {
+    if path.is_empty() or fs.is_directory(path) {
+        return
+    }
+
+    let string parent_dir ← fs.parent(path)
+
+    if ¬ parent_dir.is_empty() and parent_dir ≢ path and ¬ fs.is_directory(parent_dir) {
+        ensure_dir(scratch, parent_dir)
+    }
+
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) {
+            fail_with(scratch, "mkdir §: §"(path, err))
+        }
+    }
+}
+
+fn remove_tree_if_exists(string path) → void {
+    if ¬ fs.exists(path) then return
+
+    do {
+        fs.remove_tree(path)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn reset_dir(string scratch, string dir) → void {
+    remove_tree_if_exists(dir)
+    ensure_dir(scratch, dir)
+}
+
+fn copy_bytes(string scratch, string src, string dst) → void {
+    do {
+        fs.copy(src, dst)
+    }
+    catch err {
+        fail_with(scratch, "copying § -> §: §"(src, dst, err))
+    }
+}
+
+fn file_bytes(string path) → signed {
+    return fs.byte_length(path) ⊥ 0
+}
+
+fn count_files_in_dir(string dir) → signed {
+    if ¬ fs.is_directory(dir) then return 0
+
+    do {
+        return fs.list_dir(dir).length()
+    }
+    catch err {
+        let _ ? ← err
+        return 0
+    }
+}
+
+fn list_bc_files(string dir) → list<string> {
+    let list<string> names ← sort via asc from (fs.list_dir(dir) ⊥ empty)
+    mut list<string> out ← empty
+
+    for from names let name {
+        if name.ends_with(".bc") {
+            out.append(fs.join([dir, name]))
+        }
+    }
+
+    return out
+}
+
+fn ns_to_ms(signed ns) → f64 {
+    let f64 f ↤ ns
+    return f ÷ 1000000.0
+}
+
+fn median_f64(list<f64> values) → f64 {
+    if values.is_empty() then return 0.0
+
+    let list<f64> sorted ← sort via asc from values
+    let signed mid ← sorted.length() / 2
+
+    if sorted.length() % 2 ≡ 1 then return sorted[mid]
+
+    return (sorted[mid - 1] + sorted[mid]) ÷ 2.0
+}
+
+fn median_signed(list<signed> values) → signed {
+    if values.is_empty() then return 0
+
+    let list<signed> sorted ← sort via asc from values
+    let signed mid ← sorted.length() / 2
+
+    if sorted.length() % 2 ≡ 1 then return sorted[mid]
+
+    return (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+fn fmt_ms(f64 ms) → string {
+    return "§"(ms ¶ ".1")
+}
+
+fn fmt_kib(signed kib) → string {
+    let f64 mib ↤ kib
+    return "§ MiB"(mib ÷ 1024.0 ¶ ".1")
+}
+
+fn fmt_bytes(signed b) → string {
+    let f64 kb ↤ b
+    return "§ KiB"(kb ÷ 1024.0 ¶ ".1")
+}
+
+fn pad_left(string s, signed width) → string {
+    mut list<string> parts ← empty
+    mut signed n ← width - s.length()
+
+    for ∞ while n ≻ 0 {
+        parts.append(" ")
+        n ↓
+    }
+
+    parts.append(s)
+    return parts.join("")
+}
+
+fn pad_right(string s, signed width) → string {
+    mut list<string> parts ← [s]
+    mut signed n ← width - s.length()
+
+    for ∞ while n ≻ 0 {
+        parts.append(" ")
+        n ↓
+    }
+
+    return parts.join("")
+}
+
+fn empty_env() → map<string, string> {
+    let map<string, string> m ← empty
+    return m
+}
+
+fn run_capture_env(list<string> args, map<string, string> env_map) → RunResult {
+    do {
+        let value res ← process.capture_with(args, process.CaptureOptions { env ← env_map })
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_capture(list<string> args) → RunResult {
+    return run_capture_env(args, empty_env())
+}
+
+fn run_ok_env(string scratch, list<string> args, map<string, string> env_map, string label) → RunResult {
+    let RunResult res ← run_capture_env(args, env_map)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "FAILED § (status §):\n§§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    return run_ok_env(scratch, args, empty_env(), label)
+}
+
+fn usage_line() → string {
+    return "usage: fsh --library-home native emitters/llvm/tests/bench.fab [--llvm-dir <dir>] [--faber <path>] [--llvm-plugin <path>] [--isa-plugin <path>] [--rt-archive <path>] [--iterations <N>] [--filter <csv>] [--backends <csv>] [--out-json <path>]"
+}
+
+fn parse_flag_val(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() or args[idx + 1].is_empty() {
+        throw "§ requires a non-empty value"(flag)
+    }
+
+    return args[idx + 1]
+}
+
+fn parse_csv_items(string raw) → list<string> {
+    mut list<string> out ← empty
+
+    for from raw.split(",") let item {
+        let string t ← item.trim()
+
+        if ¬ t.is_empty() {
+            out.append(t)
+        }
+    }
+
+    return out
+}
+
+fn parse_runs_val(string val) → signed {
+    let signed parsed ↤ val ⊥ 5
+    return when parsed ≺ 1 then 1 else parsed
+}
+
+fn pick_csv_or_keep(string val, list<string> fallback) → list<string> {
+    let list<string> picked ← parse_csv_items(val)
+    return when picked.is_empty() then fallback else picked
+}
+
+fn apply_config_flag(string flag, string val, mut BenchConfig cfg) → void {
+    switch flag {
+        case "--llvm-dir" then cfg.llvm_dir ← val
+        case "--faber" then cfg.faber_bin ← val
+        case "--llvm-plugin" then cfg.llvm_plugin ← val
+        case "--isa-plugin" then cfg.isa_plugin ← val
+        case "--rt-archive" then cfg.rt_archive ← val
+        case "--out-json" then cfg.out_json ← val
+        case "--iterations", "--runs" then cfg.runs ← parse_runs_val(val)
+        case "--filter", "--workloads" then cfg.workloads ← pick_csv_or_keep(val, cfg.workloads)
+        case "--backends" then cfg.backends ← pick_csv_or_keep(val, cfg.backends)
+        default {}
+    }
+}
+
+fn match_flag(list<string> args, signed idx, string flag, mut BenchConfig cfg) → signed ∪ none ⇥ string {
+    let string a ← args[idx]
+    let string eq ← "§="(flag)
+
+    if a ≡ flag {
+        apply_config_flag(flag, parse_flag_val(args, idx, a), mut cfg)
+        return idx + 2
+    }
+
+    if a.starts_with(eq) {
+        let string val ← a.slice(eq.length(), a.length()) ⊥ ""
+
+        if val.is_empty() then throw "§ requires a non-empty value"(flag)
+
+        apply_config_flag(flag, val, mut cfg)
+        return idx + 1
+    }
+
+    return null
+}
+
+fn parse_config(list<string> args) → BenchConfig ⇥ string {
+    mut BenchConfig cfg ← BenchConfig {}
+    let list<string> flags ← ["--llvm-dir", "--faber", "--llvm-plugin", "--isa-plugin", "--rt-archive", "--out-json", "--iterations", "--runs", "--filter", "--workloads", "--backends"]
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string a ← args[i]
+
+        if a ∈ ["-h", "--help"] {
+            say(usage_line())
+            process.exit_process(0)
+        }
+
+        mut signed ∪ none next ← null
+
+        for from flags let flag {
+            if next ≡ null {
+                next ← match_flag(args, i, flag, mut cfg)
+            }
+        }
+
+        if next ≡ null then throw "unknown argument: §"(a)
+
+        i ← next
+    }
+
+    return cfg
+}
+
+fn detect_host_triple() → string {
+    let RunResult res ← run_capture(["uname", "-m"])
+    let string m ← res.stdout.trim()
+
+    if fs.exists("/proc/version") {
+        if m ∈ ["aarch64", "arm64"] then return "aarch64-unknown-linux-gnu"
+
+        return "x86_64-unknown-linux-gnu"
+    }
+
+    if m ∈ ["x86_64", "amd64"] then return "x86_64-apple-darwin"
+
+    return "aarch64-apple-darwin"
+}
+
+fn is_darwin(string triple) → bool {
+    return triple.contains("-apple-darwin")
+}
+
+fn base_link_flags(string triple) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-dead_strip", "-framework", "Security", "-framework", "CoreFoundation"]
+
+    return ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+}
+
+fn thinlto_link_flags(string triple, string lto_cache) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-cache_path_lto,§"(lto_cache)]
+
+    return ["-fuse-ld=lld", "-Wl,--thinlto-cache-dir=§"(lto_cache)]
+}
+
+fn has_llvm_tools(string dir) → bool {
+    if dir.is_empty() or ¬ fs.is_directory(dir) {
+        return false
+    }
+
+    for from REQUIRED_LLVM_TOOLS let name {
+        let string exe ← fs.join([dir, name])
+
+        if ¬ fs.is_regular(exe) and ¬ fs.is_regular(exe + ".exe") {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn find_llvm_dir_on_path() → string {
+    let string ∪ none p ← process.read_env("PATH")
+
+    if p ≡ null or p.is_empty() {
+        return ""
+    }
+
+    let string sep ← when p.contains(";") then ";" else ":"
+
+    for from p.split(sep) let dir {
+        if has_llvm_tools(dir) then return dir
+    }
+
+    return ""
+}
+
+fn discover_llvm_dir(string scratch, string override_dir) → string {
+    mut list<string> cands ← empty
+
+    if ¬ override_dir.is_empty() {
+        cands.append(override_dir)
+    }
+    else {
+        let string ∪ none env_home ← process.read_env("LLVM_HOME")
+
+        if env_home ≢ null and ¬ env_home.trim().is_empty() {
+            cands.append(fs.join([env_home.trim(), "bin"]))
+        }
+
+        cands.append("/opt/homebrew/opt/llvm/bin")
+        cands.append("/usr/local/opt/llvm/bin")
+        let string from_path ← find_llvm_dir_on_path()
+
+        if ¬ from_path.is_empty() {
+            cands.append(from_path)
+        }
+    }
+
+    for from cands let dir {
+        if has_llvm_tools(dir) then return fs.resolve(dir)
+    }
+
+    fail_with(scratch, "no LLVM 18+ bin dir found (need clang, llvm-as, opt); pass --llvm-dir <dir> or set LLVM_HOME")
+}
+
+# Ubuntu's generic `lld` multiplexer exits 1 on `lld --version`, causing
+# `emitters/llvm/src/toolchain.fab` companion probing to fail closed when `lld`
+# sits beside `clang` and `ld.lld`. Stage a clean symlink bin dir omitting
+# `lld` whenever `<raw_dir>/lld --version` fails while `ld.lld` is healthy.
+fn prepare_clean_llvm_home(string scratch, string raw_dir) → string {
+    let string lld_path ← fs.join([raw_dir, "lld"])
+
+    if ¬ fs.is_regular(lld_path) then return fs.parent(raw_dir)
+
+    let RunResult probe ← run_capture([lld_path, "--version"])
+
+    if probe.status ≡ 0 then return fs.parent(raw_dir)
+
+    let string clean_home ← fs.join([scratch, "llvm_home"])
+    let string clean_bin ← fs.join([clean_home, "bin"])
+    ensure_dir(scratch, clean_bin)
+
+    for from ["clang", "clang++", "opt", "llc", "llvm-as", "llvm-dis", "llvm-objdump", "ld.lld", "ld64.lld", "lld-link", "wasm-ld"] let tool {
+        let string src ← fs.join([raw_dir, tool])
+
+        if fs.is_regular(src) {
+            let string dst ← fs.join([clean_bin, tool])
+            let _ ? ← run_ok(scratch, ["ln", "-sf", src, dst], "symlink §"(tool))
+        }
+    }
+
+    return clean_home
+}
+
+fn discover_faber_bin(string scratch, string override_bin) → string {
+    if ¬ override_bin.is_empty() {
+        if ¬ fs.is_regular(override_bin) {
+            fail_with(scratch, "--faber not found: §"(override_bin))
+        }
+
+        return fs.resolve(override_bin)
+    }
+
+    let string ∪ none env_bin ← process.read_env("FABER_BIN")
+
+    if env_bin ≢ null and ¬ env_bin.trim().is_empty() {
+        let string p ← env_bin.trim()
+
+        if fs.is_regular(p) then return fs.resolve(p)
+    }
+
+    for from ["target/release/faber", "target/debug/faber"] let cand {
+        if fs.is_regular(cand) then return fs.resolve(cand)
+    }
+
+    let RunResult w ← run_capture(["which", "faber"])
+
+    if w.status ≡ 0 and ¬ w.stdout.trim().is_empty() {
+        return w.stdout.trim()
+    }
+
+    fail_with(scratch, "could not locate faber binary (pass --faber <path>)")
+}
+
+fn find_cached_archive(string cache_dir, string triple) → string ∪ none {
+    if ¬ fs.is_directory(cache_dir) then return null
+
+    let string prefix ← "libfaber_rt_clif-§-"(triple)
+
+    do {
+        let list<string> names ← sort via desc from fs.list_dir(cache_dir)
+
+        for from names let name {
+            if name.starts_with(prefix) and name.ends_with(".a") {
+                let string full ← fs.join([cache_dir, name])
+
+                if fs.is_regular(full) then return full
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+
+    return null
+}
+
+fn find_archive_in_env(string env_name, list<string> subdirs, string triple) → string ∪ none {
+    let string ∪ none base ← process.read_env(env_name)
+
+    if base ≡ null or base.is_empty() {
+        return null
+    }
+
+    mut list<string> parts ← [base]
+    parts.extend(subdirs)
+    return find_cached_archive(fs.join(parts), triple)
+}
+
+fn resolve_rt_archive(string scratch, string override_path, string faber_bin, string triple) → string {
+    if ¬ override_path.is_empty() {
+        if ¬ fs.is_regular(override_path) {
+            fail_with(scratch, "--rt-archive not found: §"(override_path))
+        }
+
+        return fs.resolve(override_path)
+    }
+
+    let string ∪ none env_path ← process.read_env("LLVM_RT_ARCHIVE")
+
+    if env_path ≢ null and ¬ env_path.trim().is_empty() and fs.is_regular(env_path.trim()) {
+        return fs.resolve(env_path.trim())
+    }
+
+    let string ∪ none xdg_hit ← find_archive_in_env("XDG_CACHE_HOME", ["faber", "clif"], triple)
+
+    if xdg_hit ≢ null then return xdg_hit
+
+    let string ∪ none home_hit ← find_archive_in_env("HOME", [".cache", "faber", "clif"], triple)
+
+    if home_hit ≢ null then return home_hit
+
+    let string seed_fab ← fs.join([scratch, "seed_rt.fab"])
+    let string seed_out ← fs.join([scratch, "seed_rt_out"])
+    write_text(scratch, seed_fab, "main { }\n")
+    let _ ? ← run_ok(scratch, [faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", seed_out, seed_fab], "seed clif runtime archive")
+    let string ∪ none after_hit ← find_archive_in_env("HOME", [".cache", "faber", "clif"], triple)
+
+    if after_hit ≢ null then return after_hit
+
+    fail_with(scratch, "no matching libfaber_rt_clif-*.a found for §"(triple))
+}
+
+fn extract_trampoline(string scratch) → string {
+    let string src ← read_text(scratch, CLIF_BUILD_RS)
+    let string marker ← «pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»
+    let list<string> pieces ← src.split(marker)
+
+    if pieces.length() ≢ 2 {
+        fail_with(scratch, "ISA_ENTRY_TRAMPOLINE_C marker missing")
+    }
+
+    let list<string> end ← pieces[1].split(«"#;»)
+
+    if end.length() ≺ 2 {
+        fail_with(scratch, "ISA_ENTRY_TRAMPOLINE_C terminator missing")
+    }
+
+    return end[0]
+}
+
+fn bench_exec_c_source() → string {
+    return «#include <errno.h>↵#include <fcntl.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <sys/resource.h>↵#include <sys/time.h>↵#include <sys/wait.h>↵#include <time.h>↵#include <unistd.h>↵static long long mono_ns(void) {↵    struct timespec ts;↵    clock_gettime(CLOCK_MONOTONIC, &ts);↵    return (long long)ts.tv_sec * 1000000000LL + (long long)ts.tv_nsec;↵}↵int main(int argc, char **argv) {↵    if (argc < 5) return 64;↵    const char *stat_path = argv[1];↵    const char *out_path = argv[2];↵    const char *err_path = argv[3];↵    char **cmd_argv = &argv[4];↵    long long t0 = mono_ns();↵    pid_t pid = fork();↵    if (pid < 0) return 127;↵    if (pid == 0) {↵        int fd_out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);↵        int fd_err = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);↵        if (fd_out >= 0) { dup2(fd_out, STDOUT_FILENO); close(fd_out); }↵        if (fd_err >= 0) { dup2(fd_err, STDERR_FILENO); close(fd_err); }↵        execvp(cmd_argv[0], cmd_argv);↵        _exit(127);↵    }↵    int status = 0;↵    struct rusage ru;↵    while (wait4(pid, &status, 0, &ru) < 0 && errno == EINTR) {}↵    long long t1 = mono_ns();↵    int rc = WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 128);↵    long long rss_kib = (long long)ru.ru_maxrss;↵#ifdef __APPLE__↵    rss_kib /= 1024;↵#endif↵    FILE *f = fopen(stat_path, "w");↵    if (f) {↵        fprintf(f, "%lld %lld %d\n", t1 - t0, rss_kib, rc);↵        fclose(f);↵    }↵    return 0;↵}↵»
+}
+
+fn build_plugin_env(string llvm_home, string llvm_bin, string rt_archive) → map<string, string> {
+    let string ∪ none orig_path ← process.read_env("PATH")
+    let string sep ← when orig_path ≢ null and orig_path.contains(";") then ";" else ":"
+    let string new_path ← when orig_path ≡ null or orig_path.is_empty() then llvm_bin else "§§§"(llvm_bin, sep, orig_path)
+    mut map<string, string> env ← empty
+    env["LLVM_HOME"] ← llvm_home
+    env["LLVM_RT_ARCHIVE"] ← rt_archive
+    env["FABER_LLVM_PRODUCER_ID"] ← "bench-2450-v1"
+    env["PATH"] ← new_path
+    return env
+}
+
+fn stage_llvm_plugin(string scratch, BenchConfig cfg, string faber_bin, string emit_dir) → string {
+    if ¬ cfg.llvm_plugin.is_empty() {
+        if ¬ fs.is_regular(cfg.llvm_plugin) {
+            fail_with(scratch, "--llvm-plugin not found: §"(cfg.llvm_plugin))
+        }
+
+        let string dst ← fs.join([emit_dir, "faber-emit-llvm"])
+        copy_bytes(scratch, cfg.llvm_plugin, dst)
+        return dst
+    }
+
+    let _ ? ← run_ok(scratch, [faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", emit_dir, LLVM_MAIN_FAB], "build faber-emit-llvm")
+    return fs.join([emit_dir, "faber-emit-llvm"])
+}
+
+fn stage_isa_plugin(string scratch, BenchConfig cfg, string faber_bin, string emit_dir) → list<string> {
+    if ¬ cfg.isa_plugin.is_empty() {
+        if ¬ fs.is_regular(cfg.isa_plugin) {
+            fail_with(scratch, "--isa-plugin not found: §"(cfg.isa_plugin))
+        }
+
+        let string dst ← fs.join([emit_dir, "faber-emit-isa"])
+        copy_bytes(scratch, cfg.isa_plugin, dst)
+        return [dst, "plugin"]
+    }
+
+    let RunResult res ← run_capture([faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", emit_dir, ISA_MAIN_FAB])
+
+    if res.status ≡ 0 then return [fs.join([emit_dir, "faber-emit-isa"]), "plugin"]
+
+    return ["", "builtin_emit"]
+}
+
+fn first_line(string text) → string {
+    let list<string> lines ← text.trim().split("\n")
+
+    if lines.is_empty() then return ""
+
+    return lines[0].replace("\r", "").trim()
+}
+
+fn build_tool_ctx(string scratch, BenchConfig cfg) → ToolCtx {
+    let string triple ← detect_host_triple()
+    let string faber_bin ← discover_faber_bin(scratch, cfg.faber_bin)
+    let string raw_llvm_bin ← discover_llvm_dir(scratch, cfg.llvm_dir)
+    let string llvm_home ← prepare_clean_llvm_home(scratch, raw_llvm_bin)
+    let string llvm_bin ← fs.join([llvm_home, "bin"])
+    let string clang_bin ← fs.join([llvm_bin, "clang"])
+    let string rt_archive ← resolve_rt_archive(scratch, cfg.rt_archive, faber_bin, triple)
+    let string faber_ver ← first_line(run_ok(scratch, [faber_bin, "--version"], "faber --version").stdout)
+    let string clang_ver ← first_line(run_ok(scratch, [clang_bin, "--version"], "clang --version").stdout)
+    let string emit_dir ← fs.join([scratch, "plugins"])
+    ensure_dir(scratch, emit_dir)
+    let string llvm_plugin ← stage_llvm_plugin(scratch, cfg, faber_bin, emit_dir)
+    let list<string> isa_info ← stage_isa_plugin(scratch, cfg, faber_bin, emit_dir)
+    let string entry_c ← fs.join([scratch, "entry.c"])
+    let string entry_o ← fs.join([scratch, "entry.o"])
+    write_text(scratch, entry_c, extract_trampoline(scratch))
+    let _ ? ← run_ok(scratch, [clang_bin, "-c", "--target=§"(triple), entry_c, "-o", entry_o], "compile entry.o")
+    let string exec_c ← fs.join([scratch, "bench_exec.c"])
+    let string exec_bin ← fs.join([scratch, "bench_exec"])
+    write_text(scratch, exec_c, bench_exec_c_source())
+    let _ ? ← run_ok(scratch, [clang_bin, "-O2", exec_c, "-o", exec_bin], "compile bench_exec")
+    let map<string, string> env_map ← build_plugin_env(llvm_home, llvm_bin, rt_archive)
+    return ToolCtx { triple ← triple, faber_bin ← faber_bin, faber_ver ← faber_ver, clang_ver ← clang_ver, raw_llvm_bin ← raw_llvm_bin, llvm_bin ← llvm_bin, llvm_home ← llvm_home, clang_bin ← clang_bin, llvm_plugin ← llvm_plugin, isa_plugin ← isa_info[0], isa_mode ← isa_info[1], rt_archive ← rt_archive, entry_o ← entry_o, bench_exec_bin ← exec_bin, env_map ← env_map }
+}
+
+fn run_timed(string scratch, ToolCtx ctx, list<string> cmd) → ExecSample {
+    let string stat_path ← fs.join([scratch, "bench_stat.txt"])
+    let string out_path ← fs.join([scratch, "bench_out.txt"])
+    let string err_path ← fs.join([scratch, "bench_err.txt"])
+    mut list<string> wrapped ← [ctx.bench_exec_bin, stat_path, out_path, err_path]
+    wrapped.extend(cmd)
+    let RunResult wres ← run_capture_env(wrapped, ctx.env_map)
+
+    if wres.status ≢ 0 {
+        fail_with(scratch, "bench_exec failed (status §): §"(wres.status, wres.stderr))
+    }
+
+    let list<string> cols ← read_text(scratch, stat_path).trim().split(" ")
+
+    if cols.length() ≺ 3 {
+        fail_with(scratch, "malformed bench_stat output")
+    }
+
+    let signed wall_ns ↤ cols[0] ⊥ 0
+    let signed rss_kib ↤ cols[1] ⊥ 0
+    let signed status ↤ cols[2] ⊥ -1
+    return ExecSample { wall_ms ← ns_to_ms(wall_ns), maxrss_kib ← rss_kib, status ← status, stdout ← read_text_opt(out_path), stderr ← read_text_opt(err_path) }
+}
+
+fn run_timed_ok(string scratch, ToolCtx ctx, list<string> cmd, string label) → ExecSample {
+    let ExecSample sample ← run_timed(scratch, ctx, cmd)
+
+    if sample.status ≢ 0 {
+        fail_with(scratch, "FAILED § (status §):\n§§"(label, sample.status, sample.stdout, sample.stderr))
+    }
+
+    return sample
+}
+
+# =============================================================================
+# Workload Generators
+# =============================================================================
+fn scalar_fp_loop_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵↵fn run_scalar_fp(signed outer, signed inner, signed seed) → signed {↵    mut wrapping<i64> sum0 ↤ seed↵    mut wrapping<i64> sum1 ↤ seed + 1↵    mut wrapping<i64> sum2 ↤ seed + 2↵    mut wrapping<i64> sum3 ↤ seed + 3↵    mut f64 fp0 ← 1.0↵    mut f64 fp1 ← 1.5↵    mut f64 fp2 ← 2.0↵    mut f64 fp3 ← 2.5↵    let f64 inv_scale ← 1.0 ÷ 1048576.0↵    let f64 bias ← 0.000001↵↵    for range 0 ‥ outer let o {↵        let wrapping<i64> o_inv ↤ (o * 7 + seed) * 13 + 5↵        let f64 fo ↤ (o % 256) + 1↵        let f64 inv_c ← fo * inv_scale + bias↵        mut f64 fj ← 1.0↵↵        for range 0 ‥ inner let ? {↵            let wrapping<i64> term ← o_inv + 3↵            sum0 ↤ sum0 + term↵            sum1 ↤ sum1 + term + 1↵            sum2 ↤ sum2 + term + 2↵            sum3 ↤ sum3 + term + 3↵            let f64 d ← fj * inv_c↵            fp0 ← fp0 + d↵            fp1 ← fp1 + d * 1.25↵            fp2 ← fp2 + d * 1.5↵            fp3 ← fp3 + d * 1.75↵            fj ← fj + 1.0↵        }↵    }↵↵    let wrapping<i64> total_i ↤ sum0 + sum1 + sum2 + sum3↵    let signed fp_int ↤ (fp0 + fp1 + fp2 + fp3) via trunc ⊥ 0↵    return (total_i ↦ signed) + fp_int↵}↵↵main {↵    let signed seed ← process.argv().length() + 3↵    console.out ⇇ "§\n"(run_scalar_fp(100, 5000, seed))↵}↵»
+}
+
+fn ovf_hot_cold_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵↵fn ovf_hot_cold(signed n, signed seed) → signed {↵    mut signed acc ← seed↵    mut signed prev ← 1↵↵    for range 0 ‥ n let i {↵        let signed step ← (i % 97) - 48↵        let signed s1 ← step + step↵        let signed s2 ← s1 + step↵        let signed t1 ← acc + s2↵        let signed next ← t1 - prev↵↵        if next ≻ 1000000 {↵            acc ← next / 7↵        }↵        elif next ≺ -1000000 {↵            acc ← next / 5↵        }↵        else {↵            acc ← next↵        }↵↵        prev ← (i % 13) - 6↵    }↵↵    let signed twice ← acc + acc↵    let signed total ← twice + prev↵    return total↵}↵↵main {↵    let signed seed ← process.argv().length() + 17↵    console.out ⇇ "§\n"(ovf_hot_cold(5000000, seed))↵}↵»
+}
+
+fn rt_adt_collections_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵↵enum Tag {↵    Alpha,↵    Beta,↵    Gamma↵}↵↵union Node {↵    Leaf { signed val },↵    Pair {↵        signed left↵        signed right↵    }↵}↵↵union ParseErr {↵    @ shared↵    string message↵↵    BadInput↵}↵↵class Bucket {↵    let string label↵    mut signed score↵}↵↵fn eval_node(Node n) → signed {↵    match n {↵        case Leaf let v ∴ v * 3 + 1↵        case Pair let l, r ∴ l * 2 - r↵    }↵}↵↵fn tag_code(Tag t) → string {↵    match t {↵        case Alpha ∴ "a"↵        case Beta ∴ "b"↵        case Gamma ∴ "g"↵    }↵}↵↵fn pick_tag(signed r) → Tag {↵    switch r {↵        case 0 ∴ Tag.Alpha↵        case 1 ∴ Tag.Beta↵        default ∴ Tag.Gamma↵    }↵}↵↵fn checked_step(signed x) → signed ⇥ ParseErr {↵    if x ≺ 0 then throw variant ParseErr.BadInput { message ← "neg" }↵↵    return x + 5↵}↵↵fn run_rt_workload(signed rounds, signed seed) → string {↵    mut list<signed> nums ← [10, 20, 30, 40]↵    mut map<string, signed> counts ← empty↵    mut set<string> keys ← empty↵    mut signed total ← 0↵↵    for range 0 ‥ rounds let i {↵        let Tag t ← pick_tag(i % 3)↵        let string k ← "k_§_§"(tag_code(t), i % 16)↵        keys.add(k)↵        let Node nd ← when i % 2 ≡ 0 then variant Node.Leaf { val ← (i % 29) + seed } else variant Node.Pair { left ← i % 17, right ← i % 11 }↵        let signed ev ← eval_node(nd)↵        let signed ok ← checked_step((i % 7) - 1) ⊥ 1↵        let Bucket b ← Bucket { label ← k, score ← ev + ok }↵        let signed prev ← counts.get(b.label) ⁇ 0↵        counts[b.label] ← prev + b.score↵        nums.append(b.score % 19)↵↵        if nums.length() ≻ 32 {↵            nums.swap(0, nums.length() - 1) ⊥ pass↵            nums ← nums.take(16) ⊥ nums↵        }↵↵        total ← total + b.score↵    }↵↵    mut signed list_sum ← 0↵↵    for from nums let x {↵        list_sum ← list_sum + x↵    }↵↵    let string s ← "items=§:§:§"(keys.length(), counts.get("k_a_0") ⁇ 0, list_sum)↵    return "§:§:§"(s, s.slice(0, 7) ⊥ "", total)↵}↵↵main {↵    let signed seed ← process.argv().length() + 1↵    console.out ⇇ "§\n"(run_rt_workload(36000, seed))↵}↵»
+}
+
+fn gen_helper_fn(string name, signed seed, signed bias, bool is_pub) → string {
+    let string pub_attr ← when is_pub then "@ public\n" else ""
+    let signed a ← (seed * 7 + 3) % 29 + 1
+    return «§fn §(wrapping<i64> x) → wrapping<i64> {↵    # seed=§ bias=§↵    mut wrapping<i64> acc ← x↵    acc ↤ acc * § + §↵    return acc↵}↵↵»(pub_attr, name, a, bias, a, bias)
+}
+
+fn gen_pkg_manifest(string name) → string {
+    return «[package]↵name = "§"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵↵[locale]↵locale = "en"↵»(name)
+}
+
+fn write_multi_mod_pkg(string scratch, string pkg_dir, WorkloadSpec spec, signed bias) → void {
+    let string src_dir ← fs.join([pkg_dir, "src"])
+    ensure_dir(scratch, src_dir)
+    write_text(scratch, fs.join([pkg_dir, "faber.toml"]), gen_pkg_manifest(spec.name))
+    let signed providers ← spec.modules - 1
+    let signed edit_mod ← providers / 2
+    mut list<string> imports ← [«+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "norma:process"↵»]
+    mut list<string> loop_body ← ["\nfn run_pkg(signed rounds, signed seed) → signed {\n    mut wrapping<i64> total ↤ seed\n    for range 0 ‥ rounds let r {\n        let wrapping<i64> rw ↤ r\n"]
+
+    for range 0 ‥ providers let m {
+        mut list<string> mparts ← [«+++ toml↵locale = "en"↵↵+++ faber↵↵»]
+
+        for range 0 ‥ spec.fns_per_mod let f {
+            let signed fn_bias ← when m ≡ edit_mod and f ≡ 0 then bias else (m * 7 + f) % 19 + 1
+            mparts.append(gen_helper_fn("m§_f§"(m, f), m * 31 + f + 1, fn_bias, f ≡ 0))
+        }
+
+        mparts.append("@ public\nfn m§_sum(wrapping<i64> x) → wrapping<i64> {\n    mut wrapping<i64> acc ← x\n"(m))
+
+        for range 0 ‥ spec.fns_per_mod let f {
+            mparts.append("    acc ↤ acc + m§_f§(acc)\n"(m, f))
+        }
+
+        mparts.append("    return acc\n}\n")
+        write_text(scratch, fs.join([src_dir, "mod_§.fab"(m ¶ "03d")]), mparts.join(""))
+        imports.append("import from \"./mod_§\"\n"(m ¶ "03d"))
+        loop_body.append("        total ↤ total + mod_§.m§_sum(total + rw + §)\n"(m ¶ "03d", m, m + 1))
+    }
+
+    loop_body.append("    }\n    return total ↦ signed\n}\n\nmain {\n    let signed seed ← process.argv().length() + 1\n    console.out ⇇ \"§\\n\"(run_pkg(§, seed))\n}\n"("§", spec.loop_rounds))
+    write_text(scratch, fs.join([src_dir, "main.fab"]), imports.join("") + loop_body.join(""))
+}
+
+fn set_pkg_bias(string scratch, string pkg_dir, WorkloadSpec spec, signed old_bias, signed new_bias) → void {
+    let signed edit_mod ← (spec.modules - 1) / 2
+    let string p ← fs.join([pkg_dir, "src", "mod_§.fab"(edit_mod ¶ "03d")])
+    let string old_pat ← " + §\n"(old_bias)
+    let string text ← read_text(scratch, p)
+
+    if ¬ text.contains(old_pat) {
+        fail_with(scratch, "failed to locate toggle bias § in §"(old_bias, p))
+    }
+
+    write_text(scratch, p, text.replace(old_pat, " + §\n"(new_bias)))
+}
+
+# =============================================================================
+# Build & Execution Measurement Helpers
+# =============================================================================
+fn build_clif_once(string scratch, ToolCtx ctx, string input_path, string out_dir, bool no_cache) → BuildSample {
+    reset_dir(scratch, out_dir)
+    mut list<string> cmd ← [ctx.faber_bin, "build", "--library-home", "native", "-t", "clif"]
+
+    if no_cache {
+        cmd.append("--no-ir-cache")
+    }
+
+    cmd.extend(["-o", out_dir, input_path])
+    let ExecSample ex ← run_timed_ok(scratch, ctx, cmd, "build clif §"(input_path))
+    return BuildSample { lir_ms ← 0.0, backend_ms ← ex.wall_ms, link_ms ← 0.0, total_ms ← ex.wall_ms, peak_rss_kib ← ex.maxrss_kib, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0 }
+}
+
+fn link_obj_cmd(ToolCtx ctx, string obj_path, string bin_path) → list<string> {
+    mut list<string> cmd ← [ctx.clang_bin, "--target=§"(ctx.triple), ctx.entry_o, obj_path, ctx.rt_archive]
+    cmd.extend(base_link_flags(ctx.triple))
+    cmd.extend(["-o", bin_path])
+    return cmd
+}
+
+fn build_isa_once(string scratch, ToolCtx ctx, string input_path, string work_dir, string bin_path, bool no_cache) → BuildSample {
+    ensure_dir(scratch, work_dir)
+    let string obj_path ← fs.join([work_dir, "program.o"])
+
+    if ctx.isa_mode ≡ "plugin" {
+        let string lir_path ← fs.join([work_dir, "program.lir"])
+        mut list<string> lir_cmd ← [ctx.faber_bin, "emit", "--library-home", "native", "-t", "lir", "--internal-lir-canonical"]
+
+        if no_cache {
+            lir_cmd.append("--no-ir-cache")
+        }
+
+        lir_cmd.extend(["-o", lir_path, input_path])
+        let ExecSample s1 ← run_timed_ok(scratch, ctx, lir_cmd, "emit lir for isa")
+        let ExecSample s2 ← run_timed_ok(scratch, ctx, [ctx.isa_plugin, "emit", "--arch", ctx.triple, "--opt", "basic", "-o", obj_path, lir_path], "isa-plugin emit")
+        let ExecSample s3 ← run_timed_ok(scratch, ctx, link_obj_cmd(ctx, obj_path, bin_path), "link isa")
+        let signed peak ← s1.maxrss_kib ⊔ s2.maxrss_kib ⊔ s3.maxrss_kib
+        return BuildSample { lir_ms ← s1.wall_ms, backend_ms ← s2.wall_ms, link_ms ← s3.wall_ms, total_ms ← s1.wall_ms + s2.wall_ms + s3.wall_ms, peak_rss_kib ← peak, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0 }
+    }
+
+    mut list<string> isa_cmd ← [ctx.faber_bin, "emit", "--library-home", "native", "-t", "isa"]
+
+    if no_cache {
+        isa_cmd.append("--no-ir-cache")
+    }
+
+    isa_cmd.extend(["-o", obj_path, input_path])
+    let ExecSample s1 ← run_timed_ok(scratch, ctx, isa_cmd, "emit isa")
+    let ExecSample s2 ← run_timed_ok(scratch, ctx, link_obj_cmd(ctx, obj_path, bin_path), "link isa")
+    let signed peak ← s1.maxrss_kib ⊔ s2.maxrss_kib
+    return BuildSample { lir_ms ← 0.0, backend_ms ← s1.wall_ms, link_ms ← s2.wall_ms, total_ms ← s1.wall_ms + s2.wall_ms, peak_rss_kib ← peak, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0 }
+}
+
+fn build_llvm_mono_once(string scratch, ToolCtx ctx, string input_path, string work_dir, string bin_path, string opt_tier, bool no_cache) → BuildSample {
+    ensure_dir(scratch, work_dir)
+    let string lir_path ← fs.join([work_dir, "program.lir"])
+    let string obj_path ← fs.join([work_dir, "program.o"])
+    mut list<string> lir_cmd ← [ctx.faber_bin, "emit", "--library-home", "native", "-t", "lir", "--internal-lir-canonical"]
+
+    if no_cache {
+        lir_cmd.append("--no-ir-cache")
+    }
+
+    lir_cmd.extend(["-o", lir_path, input_path])
+    let ExecSample s1 ← run_timed_ok(scratch, ctx, lir_cmd, "emit lir for llvm §"(opt_tier))
+    let ExecSample s2 ← run_timed_ok(scratch, ctx, [ctx.llvm_plugin, "emit", "--arch", ctx.triple, "--opt", opt_tier, "--emit=o", "--llvm-dir", ctx.llvm_bin, "-o", obj_path, lir_path], "llvm emit §"(opt_tier))
+    let ExecSample s3 ← run_timed_ok(scratch, ctx, link_obj_cmd(ctx, obj_path, bin_path), "link llvm §"(opt_tier))
+    let signed peak ← s1.maxrss_kib ⊔ s2.maxrss_kib ⊔ s3.maxrss_kib
+    return BuildSample { lir_ms ← s1.wall_ms, backend_ms ← s2.wall_ms, link_ms ← s3.wall_ms, total_ms ← s1.wall_ms + s2.wall_ms + s3.wall_ms, peak_rss_kib ← peak, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0 }
+}
+
+fn read_cgu_counts(string scratch, string manifest_path) → list<signed> {
+    let json ∪ none parsed ← json.try_parse(read_text(scratch, manifest_path))
+
+    if parsed ≡ null then return [0, 0]
+
+    let value root ↤ parsed
+    let signed cc ↤ (value.get(root, "compiled_cacheable")) ⊥ 0
+    let signed rc ↤ (value.get(root, "reused_cacheable")) ⊥ 0
+    return [rc, cc + rc]
+}
+
+fn build_llvm_thinlto_once(string scratch, ToolCtx ctx, string input_path, string work_dir, string bc_cache, string lto_cache, string bin_path, signed cgu_count, bool no_cache) → BuildSample {
+    ensure_dir(scratch, work_dir)
+    let string bc_dir ← fs.join([work_dir, "bc"])
+    reset_dir(scratch, bc_dir)
+    let string lir_path ← fs.join([work_dir, "program.lir"])
+    mut list<string> lir_cmd ← [ctx.faber_bin, "emit", "--library-home", "native", "-t", "lir", "--internal-lir-canonical"]
+
+    if no_cache {
+        lir_cmd.append("--no-ir-cache")
+    }
+
+    lir_cmd.extend(["-o", lir_path, input_path])
+    let ExecSample s1 ← run_timed_ok(scratch, ctx, lir_cmd, "emit lir for thinlto")
+    mut list<string> emit_cmd ← [ctx.llvm_plugin, "emit", "--arch", ctx.triple, "--opt", "O3", "--emit=bc", "--thinlto", "--cgu-count", "§"(cgu_count), "--llvm-dir", ctx.llvm_bin, "--out-dir", bc_dir]
+
+    if ¬ bc_cache.is_empty() {
+        emit_cmd.extend(["--thinlto-cache-dir", bc_cache])
+    }
+
+    emit_cmd.append(lir_path)
+    let ExecSample s2 ← run_timed_ok(scratch, ctx, emit_cmd, "llvm thinlto emit")
+    mut list<string> link_cmd ← [ctx.clang_bin, "--target=§"(ctx.triple), "-flto=thin"]
+
+    if ¬ lto_cache.is_empty() {
+        link_cmd.extend(thinlto_link_flags(ctx.triple, lto_cache))
+    }
+    elif ¬ is_darwin(ctx.triple) {
+        link_cmd.append("-fuse-ld=lld")
+    }
+
+    link_cmd.append(ctx.entry_o)
+    link_cmd.extend(list_bc_files(bc_dir))
+    link_cmd.append(ctx.rt_archive)
+    link_cmd.extend(base_link_flags(ctx.triple))
+    link_cmd.extend(["-o", bin_path])
+    let ExecSample s3 ← run_timed_ok(scratch, ctx, link_cmd, "thinlto link")
+    let signed peak ← s1.maxrss_kib ⊔ s2.maxrss_kib ⊔ s3.maxrss_kib
+    let list<signed> counts ← read_cgu_counts(scratch, fs.join([bc_dir, "manifest.json"]))
+    let signed lto_entries ← when lto_cache.is_empty() then 0 else count_files_in_dir(lto_cache)
+    return BuildSample { lir_ms ← s1.wall_ms, backend_ms ← s2.wall_ms, link_ms ← s3.wall_ms, total_ms ← s1.wall_ms + s2.wall_ms + s3.wall_ms, peak_rss_kib ← peak, cgu_reused ← counts[0], cgu_total ← counts[1], lto_cache_entries ← lto_entries }
+}
+
+fn measure_runtime(string scratch, ToolCtx ctx, string bin_path, signed runs, string expected_stdout, string label) → list<string> {
+    let ExecSample warm_up ← run_timed_ok(scratch, ctx, [bin_path], "warmup §"(label))
+    let string actual_out ← warm_up.stdout
+
+    if ¬ expected_stdout.is_empty() and actual_out ≢ expected_stdout {
+        fail_with(scratch, "STDOUT PARITY MISMATCH on §\nwant: §\ngot:  §"(label, expected_stdout.trim(), actual_out.trim()))
+    }
+
+    mut list<f64> times ← empty
+    mut list<signed> rsses ← empty
+
+    for range 0 ‥ runs {
+        let ExecSample s ← run_timed_ok(scratch, ctx, [bin_path], "exec §"(label))
+
+        if s.stdout ≢ actual_out {
+            fail_with(scratch, "NON-DETERMINISTIC STDOUT on §"(label))
+        }
+
+        times.append(s.wall_ms)
+        rsses.append(s.maxrss_kib)
+    }
+
+    return ["§"(median_f64(times)), "§"(median_signed(rsses)), actual_out]
+}
+
+fn aggregate_build_samples(list<BuildSample> samples) → BuildSample {
+    mut list<f64> lirs ← empty
+    mut list<f64> backs ← empty
+    mut list<f64> links ← empty
+    mut list<f64> totals ← empty
+    mut list<signed> rsses ← empty
+    mut signed reused ← 0
+    mut signed total_cgus ← 0
+    mut signed lto_entries ← 0
+
+    for from samples let s {
+        lirs.append(s.lir_ms)
+        backs.append(s.backend_ms)
+        links.append(s.link_ms)
+        totals.append(s.total_ms)
+        rsses.append(s.peak_rss_kib)
+        reused ← s.cgu_reused
+        total_cgus ← s.cgu_total
+        lto_entries ← s.lto_cache_entries
+    }
+
+    return BuildSample { lir_ms ← median_f64(lirs), backend_ms ← median_f64(backs), link_ms ← median_f64(links), total_ms ← median_f64(totals), peak_rss_kib ← median_signed(rsses), cgu_reused ← reused, cgu_total ← total_cgus, lto_cache_entries ← lto_entries }
+}
+
+fn build_backend_stats(string wname, string bname, BuildSample cold, BuildSample warm, signed bin_bytes, list<string> rt, string note) → BackendStats {
+    let f64 exec_ms ↤ rt[0] ⊥ 0.0
+    let signed exec_rss ↤ rt[1] ⊥ 0
+    return BackendStats { workload ← wname, backend ← bname, supported ← true, note ← note, cold_ms ← cold.total_ms, cold_rss_kib ← cold.peak_rss_kib, cold_lir_ms ← cold.lir_ms, cold_backend_ms ← cold.backend_ms, cold_link_ms ← cold.link_ms, warm_ms ← warm.total_ms, warm_rss_kib ← warm.peak_rss_kib, warm_lir_ms ← warm.lir_ms, warm_backend_ms ← warm.backend_ms, warm_link_ms ← warm.link_ms, cgu_reused ← warm.cgu_reused, cgu_total ← warm.cgu_total, lto_cache_entries ← warm.lto_cache_entries, bin_bytes ← bin_bytes, exec_ms ← exec_ms, exec_rss_kib ← exec_rss, parity_ok ← true, stdout_preview ← rt[2].trim() }
+}
+
+fn unsupported_backend_stats(string wname, string bname, string note) → BackendStats {
+    return BackendStats { workload ← wname, backend ← bname, supported ← false, note ← note, cold_ms ← 0.0, cold_rss_kib ← 0, cold_lir_ms ← 0.0, cold_backend_ms ← 0.0, cold_link_ms ← 0.0, warm_ms ← 0.0, warm_rss_kib ← 0, warm_lir_ms ← 0.0, warm_backend_ms ← 0.0, warm_link_ms ← 0.0, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0, bin_bytes ← 0, exec_ms ← 0.0, exec_rss_kib ← 0, parity_ok ← false, stdout_preview ← "" }
+}
+
+fn zero_sample() → BuildSample {
+    return BuildSample { lir_ms ← 0.0, backend_ms ← 0.0, link_ms ← 0.0, total_ms ← 0.0, peak_rss_kib ← 0, cgu_reused ← 0, cgu_total ← 0, lto_cache_entries ← 0 }
+}
+
+# =============================================================================
+# Single-File Workload Benchmark
+# =============================================================================
+fn single_workload_source(string name) → string {
+    switch name {
+        case "scalar_fp_loop" then return scalar_fp_loop_source()
+        case "ovf_hot_cold" then return ovf_hot_cold_source()
+        default then return rt_adt_collections_source()
+    }
+}
+
+fn run_single_backend_cold(string scratch, ToolCtx ctx, string src_path, string work_root, string bname, signed runs) → BuildSample {
+    mut list<BuildSample> samples ← empty
+
+    for range 0 ‥ runs {
+        if bname ≡ "clif" {
+            samples.append(build_clif_once(scratch, ctx, src_path, fs.join([work_root, "clif_out"]), true))
+        }
+        elif bname ≡ "isa" {
+            samples.append(build_isa_once(scratch, ctx, src_path, fs.join([work_root, "isa_work"]), fs.join([work_root, "bin_isa"]), true))
+        }
+        elif bname ≡ "llvm-O0" {
+            samples.append(build_llvm_mono_once(scratch, ctx, src_path, fs.join([work_root, "o0_work"]), fs.join([work_root, "bin_o0"]), "none", true))
+        }
+        elif bname ≡ "llvm-O3" {
+            samples.append(build_llvm_mono_once(scratch, ctx, src_path, fs.join([work_root, "o3_work"]), fs.join([work_root, "bin_o3"]), "O3", true))
+        }
+        else {
+            let string bc_cache ← fs.join([work_root, "thin_bc_cache"])
+            let string lto_cache ← fs.join([work_root, "thin_lto_cache"])
+            remove_tree_if_exists(bc_cache)
+            remove_tree_if_exists(lto_cache)
+            ensure_dir(scratch, bc_cache)
+            ensure_dir(scratch, lto_cache)
+            samples.append(build_llvm_thinlto_once(scratch, ctx, src_path, fs.join([work_root, "thin_work"]), bc_cache, lto_cache, fs.join([work_root, "bin_thin"]), 4, true))
+        }
+    }
+
+    return aggregate_build_samples(samples)
+}
+
+fn single_bin_path(string work_root, string wname, string bname) → string {
+    switch bname {
+        case "clif" then return fs.join([work_root, "clif_out", wname])
+        case "isa" then return fs.join([work_root, "bin_isa"])
+        case "llvm-O0" then return fs.join([work_root, "bin_o0"])
+        case "llvm-O3" then return fs.join([work_root, "bin_o3"])
+        default then return fs.join([work_root, "bin_thin"])
+    }
+}
+
+fn bench_single_file(string scratch, ToolCtx ctx, WorkloadSpec spec, signed runs, list<string> backends) → list<BackendStats> {
+    say("=== workload: § (single-file, runs=§) ==="(spec.name, runs))
+    let string wdir ← fs.join([scratch, "w_§"(spec.name)])
+    ensure_dir(scratch, wdir)
+    let string src_path ← fs.join([wdir, "§.fab"(spec.name)])
+    write_text(scratch, src_path, single_workload_source(spec.name))
+
+    mut list<BackendStats> rows ← empty
+    mut string oracle_stdout ← ""
+
+    for from backends let bname {
+        let BuildSample cold ← run_single_backend_cold(scratch, ctx, src_path, wdir, bname, runs)
+        let string bin_path ← single_bin_path(wdir, spec.name, bname)
+        let signed sz ← file_bytes(bin_path)
+        let list<string> rt ← measure_runtime(scratch, ctx, bin_path, runs, oracle_stdout, "§/§"(spec.name, bname))
+
+        if oracle_stdout.is_empty() {
+            oracle_stdout ← rt[2]
+        }
+
+        let string note ← when bname ≡ "isa" then "mode=§"(ctx.isa_mode) else ""
+        let BackendStats st ← build_backend_stats(spec.name, bname, cold, zero_sample(), sz, rt, note)
+        rows.append(st)
+        say("  § cold=§ms (rss=§) size=§ exec=§ms out=§"(pad_right(bname, 16), fmt_ms(st.cold_ms), fmt_kib(st.cold_rss_kib), fmt_bytes(st.bin_bytes), fmt_ms(st.exec_ms), st.stdout_preview))
+    }
+
+    return rows
+}
+
+# =============================================================================
+# Multi-Module Package Benchmark (m36 / m80)
+# =============================================================================
+fn run_pkg_backend_cold(string scratch, ToolCtx ctx, string pkg_dir, string work_root, string bname, signed cgu_count, signed runs) → BuildSample {
+    mut list<BuildSample> samples ← empty
+
+    for range 0 ‥ runs {
+        remove_tree_if_exists(fs.join([pkg_dir, "target"]))
+
+        if bname ≡ "clif" {
+            samples.append(build_clif_once(scratch, ctx, pkg_dir, fs.join([work_root, "clif_out"]), true))
+        }
+        elif bname ≡ "isa" {
+            samples.append(build_isa_once(scratch, ctx, pkg_dir, fs.join([work_root, "isa_work"]), fs.join([work_root, "bin_isa"]), true))
+        }
+        elif bname ≡ "llvm-O0" {
+            samples.append(build_llvm_mono_once(scratch, ctx, pkg_dir, fs.join([work_root, "o0_work"]), fs.join([work_root, "bin_o0"]), "none", true))
+        }
+        elif bname ≡ "llvm-O3" {
+            samples.append(build_llvm_mono_once(scratch, ctx, pkg_dir, fs.join([work_root, "o3_work"]), fs.join([work_root, "bin_o3"]), "O3", true))
+        }
+        else {
+            let string bc_cache ← fs.join([work_root, "thin_bc_cache"])
+            let string lto_cache ← fs.join([work_root, "thin_lto_cache"])
+            remove_tree_if_exists(bc_cache)
+            remove_tree_if_exists(lto_cache)
+            ensure_dir(scratch, bc_cache)
+            ensure_dir(scratch, lto_cache)
+            samples.append(build_llvm_thinlto_once(scratch, ctx, pkg_dir, fs.join([work_root, "thin_work"]), bc_cache, lto_cache, fs.join([work_root, "bin_thin"]), cgu_count, true))
+        }
+    }
+
+    return aggregate_build_samples(samples)
+}
+
+fn pkg_bin_path(string work_root, string wname, string bname) → string {
+    switch bname {
+        case "clif" then return fs.join([work_root, "clif_out", wname])
+        case "isa" then return fs.join([work_root, "bin_isa"])
+        case "llvm-O0" then return fs.join([work_root, "bin_o0"])
+        case "llvm-O3" then return fs.join([work_root, "bin_o3"])
+        default then return fs.join([work_root, "bin_thin"])
+    }
+}
+
+fn warm_pkg_step(string scratch, ToolCtx ctx, string pkg_dir, string work_root, string bname, signed cgu_count) → BuildSample {
+    if bname ≡ "clif" then return build_clif_once(scratch, ctx, pkg_dir, fs.join([work_root, "clif_out"]), false)
+
+    if bname ≡ "isa" then return build_isa_once(scratch, ctx, pkg_dir, fs.join([work_root, "isa_work"]), fs.join([work_root, "bin_isa"]), false)
+
+    if bname ≡ "llvm-O0" then return build_llvm_mono_once(scratch, ctx, pkg_dir, fs.join([work_root, "o0_work"]), fs.join([work_root, "bin_o0"]), "none", false)
+
+    if bname ≡ "llvm-O3" then return build_llvm_mono_once(scratch, ctx, pkg_dir, fs.join([work_root, "o3_work"]), fs.join([work_root, "bin_o3"]), "O3", false)
+
+    let string bc_cache ← fs.join([work_root, "thin_bc_cache"])
+    let string lto_cache ← fs.join([work_root, "thin_lto_cache"])
+    return build_llvm_thinlto_once(scratch, ctx, pkg_dir, fs.join([work_root, "thin_work"]), bc_cache, lto_cache, fs.join([work_root, "bin_thin"]), cgu_count, false)
+}
+
+fn run_pkg_backend_warm(string scratch, ToolCtx ctx, string pkg_dir, string work_root, WorkloadSpec spec, string bname, signed runs, string baseline_out) → BuildSample {
+    remove_tree_if_exists(fs.join([pkg_dir, "target"]))
+    write_multi_mod_pkg(scratch, pkg_dir, spec, 1717)
+
+    if bname ≡ "llvm-O3-thinlto" {
+        reset_dir(scratch, fs.join([work_root, "thin_bc_cache"]))
+        reset_dir(scratch, fs.join([work_root, "thin_lto_cache"]))
+    }
+
+    let _ ? ← warm_pkg_step(scratch, ctx, pkg_dir, work_root, bname, spec.cgu_count)
+    mut list<BuildSample> samples ← empty
+    mut signed prev_bias ← 1717
+
+    for range 0 ‥ runs let i {
+        let signed next_bias ← 1800 + i
+        set_pkg_bias(scratch, pkg_dir, spec, prev_bias, next_bias)
+        let BuildSample s ← warm_pkg_step(scratch, ctx, pkg_dir, work_root, bname, spec.cgu_count)
+        samples.append(s)
+
+        if i ≡ 0 {
+            let ExecSample check_ex ← run_timed_ok(scratch, ctx, [pkg_bin_path(work_root, spec.name, bname)], "warm verify §/§"(spec.name, bname))
+
+            if check_ex.stdout ≡ baseline_out {
+                fail_with(scratch, "warm 1-body edit did not change stdout on §/§ (still §)"(spec.name, bname, baseline_out.trim()))
+            }
+        }
+
+        prev_bias ← next_bias
+    }
+
+    return aggregate_build_samples(samples)
+}
+
+fn resolve_pkg_oracle(string scratch, ToolCtx ctx, string pkg_dir, string wdir, WorkloadSpec spec, signed runs, list<string> backends) → string {
+    if "clif" ∈ backends then return ""
+
+    let signed final_bias ← 1800 + runs - 1
+    set_pkg_bias(scratch, pkg_dir, spec, 1717, final_bias)
+    let _ ? ← build_clif_once(scratch, ctx, pkg_dir, fs.join([wdir, "oracle_clif"]), true)
+    let string out ← run_timed_ok(scratch, ctx, [fs.join([wdir, "oracle_clif", spec.name])], "oracle clif §"(spec.name)).stdout
+    set_pkg_bias(scratch, pkg_dir, spec, final_bias, 1717)
+    return out
+}
+
+fn bench_multi_module(string scratch, ToolCtx ctx, WorkloadSpec spec, signed runs, list<string> backends) → list<BackendStats> {
+    say("=== workload: § (mods=§, fns/mod=§, K=§, runs=§) ==="(spec.name, spec.modules, spec.fns_per_mod, spec.cgu_count, runs))
+    let string wdir ← fs.join([scratch, "w_§"(spec.name)])
+    let string pkg_dir ← fs.join([wdir, spec.name])
+    ensure_dir(scratch, wdir)
+    write_multi_mod_pkg(scratch, pkg_dir, spec, 1717)
+
+    # Capture unedited baseline stdout from clif so warm edits can prove output changed.
+    let _ ? ← build_clif_once(scratch, ctx, pkg_dir, fs.join([wdir, "baseline_clif"]), true)
+    let string baseline_out ← run_timed_ok(scratch, ctx, [fs.join([wdir, "baseline_clif", spec.name])], "baseline §"(spec.name)).stdout
+
+    mut list<BackendStats> rows ← empty
+    mut string oracle_stdout ← resolve_pkg_oracle(scratch, ctx, pkg_dir, wdir, spec, runs, backends)
+
+    for from backends let bname {
+        if bname ≡ "isa" and ctx.isa_mode ≢ "plugin" {
+            let BackendStats skip_st ← unsupported_backend_stats(spec.name, bname, "skipped: 1.42.0 in-process isa rejects packages; pass --isa-plugin")
+            rows.append(skip_st)
+            say("  § SKIPPED (§)"(pad_right(bname, 16), skip_st.note))
+            continue
+        }
+
+        write_multi_mod_pkg(scratch, pkg_dir, spec, 1717)
+        let BuildSample cold ← run_pkg_backend_cold(scratch, ctx, pkg_dir, wdir, bname, spec.cgu_count, runs)
+        let BuildSample warm ← run_pkg_backend_warm(scratch, ctx, pkg_dir, wdir, spec, bname, runs, baseline_out)
+        let string bin_path ← pkg_bin_path(wdir, spec.name, bname)
+        let signed sz ← file_bytes(bin_path)
+        let list<string> rt ← measure_runtime(scratch, ctx, bin_path, runs, oracle_stdout, "§/§"(spec.name, bname))
+
+        if oracle_stdout.is_empty() {
+            oracle_stdout ← rt[2]
+        }
+
+        let string note ← when bname ≡ "llvm-O3-thinlto" then "cgu=§/§ lto_cache=§"(warm.cgu_reused, warm.cgu_total, warm.lto_cache_entries) else ""
+        let BackendStats st ← build_backend_stats(spec.name, bname, cold, warm, sz, rt, note)
+        rows.append(st)
+        say("  § cold=§ms (rss=§) warm=§ms (rss=§) size=§ exec=§ms §"(pad_right(bname, 16), fmt_ms(st.cold_ms), fmt_kib(st.cold_rss_kib), fmt_ms(st.warm_ms), fmt_kib(st.warm_rss_kib), fmt_bytes(st.bin_bytes), fmt_ms(st.exec_ms), note))
+    }
+
+    return rows
+}
+
+fn workload_spec(string name) → WorkloadSpec ∪ none {
+    switch name {
+        case "scalar_fp_loop" then return WorkloadSpec { name ← "scalar_fp_loop", kind ← "single", modules ← 1, fns_per_mod ← 1, cgu_count ← 4, loop_rounds ← 1 }
+        case "ovf_hot_cold" then return WorkloadSpec { name ← "ovf_hot_cold", kind ← "single", modules ← 1, fns_per_mod ← 1, cgu_count ← 4, loop_rounds ← 1 }
+        case "rt_adt_collections" then return WorkloadSpec { name ← "rt_adt_collections", kind ← "single", modules ← 1, fns_per_mod ← 1, cgu_count ← 4, loop_rounds ← 1 }
+        case "m36" then return WorkloadSpec { name ← "m36", kind ← "multi", modules ← 36, fns_per_mod ← 10, cgu_count ← 8, loop_rounds ← 1000 }
+        case "m80" then return WorkloadSpec { name ← "m80", kind ← "multi", modules ← 80, fns_per_mod ← 6, cgu_count ← 8, loop_rounds ← 500 }
+        default then return null
+    }
+}
+
+# =============================================================================
+# Summary Tables & JSON Output
+# =============================================================================
+fn print_summary_tables(list<BackendStats> all_rows, signed runs) → void {
+    say("")
+    say("SUMMARY (quiet median of § runs)"(runs))
+    say("§ § § § § § § § § §"(pad_right("workload", 18), pad_right("backend", 16), pad_left("cold_ms", 8), pad_left("cold_rss", 9), pad_left("warm_ms", 8), pad_left("cgu_hit", 7), pad_left("size_KiB", 9), pad_left("exec_ms", 8), pad_left("parity", 6), "note"))
+
+    for from all_rows let r {
+        if ¬ r.supported {
+            say("§ § § § § § § § § §"(pad_right(r.workload, 18), pad_right(r.backend, 16), pad_left("-", 8), pad_left("-", 9), pad_left("-", 8), pad_left("-", 7), pad_left("-", 9), pad_left("-", 8), pad_left("skip", 6), r.note))
+            continue
+        }
+
+        let string warm_str ← when r.warm_ms ≻ 0.0 then fmt_ms(r.warm_ms) else "-"
+        let string cgu_str ← when r.cgu_total ≻ 0 then "§/§"(r.cgu_reused, r.cgu_total) else "-"
+        let f64 size_kib ↤ r.bin_bytes
+        say("§ § § § § § § § § §"(pad_right(r.workload, 18), pad_right(r.backend, 16), pad_left(fmt_ms(r.cold_ms), 8), pad_left("§K"(r.cold_rss_kib), 9), pad_left(warm_str, 8), pad_left(cgu_str, 7), pad_left(size_kib ÷ 1024.0 ¶ ".1", 9), pad_left(fmt_ms(r.exec_ms), 8), pad_left(when r.parity_ok then "ok" else "FAIL", 6), r.note))
+    }
+}
+
+fn json_escape(string s) → string {
+    return s.replace("\\", "\\\\").replace(«"», «\"»).replace("\n", "\\n")
+}
+
+fn stat_to_json(BackendStats r) → string {
+    return «    {↵      "workload": "§",↵      "backend": "§",↵      "supported": §,↵      "note": "§",↵      "cold_ms": §,↵      "cold_rss_kib": §,↵      "cold_lir_ms": §,↵      "cold_backend_ms": §,↵      "cold_link_ms": §,↵      "warm_ms": §,↵      "warm_rss_kib": §,↵      "warm_lir_ms": §,↵      "warm_backend_ms": §,↵      "warm_link_ms": §,↵      "cgu_reused": §,↵      "cgu_total": §,↵      "lto_cache_entries": §,↵      "bin_bytes": §,↵      "exec_ms": §,↵      "exec_rss_kib": §,↵      "parity_ok": §,↵      "stdout_preview": "§"↵    }»(json_escape(r.workload), json_escape(r.backend), when r.supported then "true" else "false", json_escape(r.note), r.cold_ms ¶ ".2", r.cold_rss_kib, r.cold_lir_ms ¶ ".2", r.cold_backend_ms ¶ ".2", r.cold_link_ms ¶ ".2", r.warm_ms ¶ ".2", r.warm_rss_kib, r.warm_lir_ms ¶ ".2", r.warm_backend_ms ¶ ".2", r.warm_link_ms ¶ ".2", r.cgu_reused, r.cgu_total, r.lto_cache_entries, r.bin_bytes, r.exec_ms ¶ ".2", r.exec_rss_kib, when r.parity_ok then "true" else "false", json_escape(r.stdout_preview))
+}
+
+fn write_json_report(string scratch, ToolCtx ctx, BenchConfig cfg, list<BackendStats> all_rows) → void {
+    if cfg.out_json.is_empty() then return
+
+    mut list<string> items ← empty
+
+    for from all_rows let r {
+        items.append(stat_to_json(r))
+    }
+
+    let string doc ← «{↵  "triple": "§",↵  "faber_version": "§",↵  "clang_version": "§",↵  "isa_mode": "§",↵  "runs": §,↵  "results": [↵§↵  ]↵}↵»(json_escape(ctx.triple), json_escape(ctx.faber_ver), json_escape(ctx.clang_ver), json_escape(ctx.isa_mode), cfg.runs, items.join(",\n"))
+    write_text(scratch, cfg.out_json, doc)
+    say("wrote JSON report: §"(cfg.out_json))
+}
+
+main {
+    let signed t_start ← time.monotonic()
+    mut BenchConfig cfg ← BenchConfig {}
+
+    do {
+        cfg ← parse_config(process.argv())
+    }
+    catch err {
+        warn("ERROR: §"(err))
+        process.exit_process(64)
+    }
+
+    let string scratch ← fs.create_temp_dir("", "faber-bench-2450-")
+    let ToolCtx ctx ← build_tool_ctx(scratch, cfg)
+    say("bench: triple=§ runs=§ faber=§"(ctx.triple, cfg.runs, ctx.faber_ver))
+    say("bench: clang=§ llvm_bin=§ isa_mode=§"(ctx.clang_ver, ctx.llvm_bin, ctx.isa_mode))
+
+    mut list<BackendStats> all_rows ← empty
+
+    for from cfg.workloads let wname {
+        let WorkloadSpec ∪ none spec ← workload_spec(wname)
+
+        if spec ≡ null {
+            say("skipping unknown workload: §"(wname))
+            continue
+        }
+
+        if spec.kind ≡ "single" {
+            all_rows.extend(bench_single_file(scratch, ctx, spec, cfg.runs, cfg.backends))
+        }
+        else {
+            all_rows.extend(bench_multi_module(scratch, ctx, spec, cfg.runs, cfg.backends))
+        }
+    }
+
+    print_summary_tables(all_rows, cfg.runs)
+    write_json_report(scratch, ctx, cfg, all_rows)
+    cleanup_scratch(scratch)
+    let signed total_s ← (time.monotonic() - t_start) / 1000000000
+    say("bench: completed in §s"(total_s))
+}
