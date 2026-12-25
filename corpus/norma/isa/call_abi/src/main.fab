@@ -543,6 +543,36 @@ fn check_stack_and_invalid_profiles() → void {
     assert_abi_fails(b.plan, b.vcalls, b.vregs, b.vframe, b.func, bad_prof, PROF_REV, call_abi.CallAbiErrorKind.InvalidProfile, ir.format_origin(ir.origin(0, 0, -1, 0)))
 }
 
+fn check_ir_and_i128_routes() → void {
+    let ir.Origin o ← ir.origin(30, 0, -1, 0)
+    let ir.Func callee ← ir.Func { id ← 29, name ← "pair_ret", revision ← 1, params ← [mk_param(0, ir.ScalarTy.Ptr, 29, 0), mk_param(1, ir.ScalarTy.I128, 29, 0)], rets ← [ir.ScalarTy.I128, ir.ScalarTy.I128], cc ← types.CallConv.FaberFast, entry_block ← 0, blocks ← [ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [1, 1] }, term_origin ← o }] }
+    let ir.Inst c0 ← ir.make_inst(0, [ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I128 }], variant ir.ScalarOp.Call { func ← 29, args ← [0, 1] }, ir.origin(30, 0, 0, 0))
+    let ir.Func caller ← ir.Func { id ← 30, name ← "ir_abi_caller", revision ← 1, params ← [mk_param(0, ir.ScalarTy.Ptr, 30, 0), mk_param(1, ir.ScalarTy.I128, 30, 0)], rets ← [ir.ScalarTy.I128, ir.ScalarTy.I128], cc ← types.CallConv.FaberFast, entry_block ← 0, blocks ← [ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0], term ← variant ir.Term.Return { values ← [10, 11] }, term_origin ← o }] }
+    let ir.Module m ← ir.Module { name ← "call_abi_ir_proof", revision ← 1, functions ← [callee, caller], exports ← empty }
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+
+    do {
+        let list<reg_plan.PhysReg> fps ← call_abi.caller_saved_fps_for_profile(darwin)
+        assert fps.length() ≻ 0
+        let calls.CallPlan cp ← calls.derive_call_plan(m, caller)
+        let calls.VerifiedCallPlan vcalls ← calls.verify_call_plan_proof(cp, m, caller, darwin, empty)
+        let signed out_bytes ← call_abi.max_outgoing_stack_bytes_for_calls(cp, darwin)
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(caller)
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, darwin, PROF_REV, reg_plan.AllocMode.Optimized)
+        let reg_validate.VerifiedRegPlan vregs ← reg_validate.verify_reg_plan_proof(rp, caller, darwin, PROF_REV)
+        let frame.FramePlan fp ← frame.build_frame_plan(caller, rp, null, out_bytes, darwin, PROF_REV)
+        let frame.VerifiedFramePlan vframe ← frame.verify_frame_plan_proof(fp, caller, rp, null, darwin, PROF_REV)
+        let call_abi.NativeCallAbiPlan abi ← call_abi.derive_native_call_abi_plan(vcalls, vregs, vframe, caller, darwin, PROF_REV)
+        let call_abi.VerifiedNativeCallAbiPlan proof ← call_abi.verify_native_call_abi_plan_proof(abi, vcalls, vregs, vframe, caller, darwin, PROF_REV)
+        assert call_abi.is_verified_call_abi_proof_current(proof, caller, darwin, PROF_REV)
+        let call_abi.CallSignatureLayout pair_layout ← call_abi.assign_call_layout([call_abi.AbiArgTy.Ptr, call_abi.AbiArgTy.I128], [call_abi.AbiArgTy.I128, call_abi.AbiArgTy.I128], types.CallConv.FaberFast, profile.x86_64_unknown_linux_gnu(), o)
+        assert pair_layout.ret_locs.length() ≡ 2
+    }
+    catch err {
+        assert false
+    }
+}
+
 main {
     check_labels()
     check_darwin_reference_layout()
@@ -553,6 +583,7 @@ main {
     check_corruptions_for_target(profile.aarch64_apple_darwin(), mk_gpr(0, "x0", false, false), mk_gpr(18, "x18", false, true), orig)
     check_corruptions_for_target(profile.x86_64_unknown_linux_gnu(), mk_gpr(0, "rax", false, false), mk_gpr(4, "rsp", false, true), orig)
     check_stack_and_invalid_profiles()
+    check_ir_and_i128_routes()
     console.out ⇇ "call_abi ok\n"
 }
 
