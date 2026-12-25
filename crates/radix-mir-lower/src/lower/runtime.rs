@@ -261,6 +261,8 @@ pub(super) enum SyntheticHelperKey {
         /// Error payload type (`textus`).
         error_ty: MirType,
     },
+    /// Infallible host floating-point `power` helper keyed by carrier type.
+    FloatPow { ty: MirType },
     /// Byte view whose bounds check runs inside the runtime view call.
     ByteView {
         /// Receiver, then offset type in ABI order.
