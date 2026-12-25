@@ -67,6 +67,7 @@ members = [
     "crates/faber",
     "crates/faber-bundle",
     "crates/faber-gen-norma",
+    "crates/faber-lir-bridge",
     "crates/faber-device-tests",
     # MIR emit-probe integration harness (test-only): pipeline-shaped emit
     # tests that cannot live in a leaf. Workspace member, not a default

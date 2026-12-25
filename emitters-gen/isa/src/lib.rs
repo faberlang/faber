@@ -24,8 +24,6 @@ use faber_emitter_api::{
     InProcessEmitter, OptMode, OutputFormat,
 };
 
-#[cfg(faber_generated_isa)]
-mod bridge;
 mod constant;
 #[cfg(faber_generated_isa)]
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
@@ -138,7 +136,7 @@ impl InProcessEmitter for Emitter {
                 let program = ir
                     .downcast_ref::<radix_lir::Program>()
                     .ok_or_else(|| usage("`isa` sealed IR requires `radix_lir::Program`".into()))?;
-                let decoded = bridge::convert(program).map_err(unsupported)?;
+                let decoded = faber_lir_bridge::convert(program).map_err(unsupported)?;
                 if asm {
                     object::emit_assembly_program(&decoded, arch, basic, &tokens)
                         .map(EmitterPayload::text)

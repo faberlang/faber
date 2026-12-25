@@ -1,6 +1,16 @@
 use faber_gen_norma::lir::types as d;
 use radix_lir as s;
-macro_rules! simple { ($fn:ident, $src:ident, $dst:ident, $($v:ident),+ $(,)?) => { pub(super) fn $fn(v: s::$src) -> d::$dst { match v { $(s::$src::$v => d::$dst::$v),+ } } }; }
+
+macro_rules! simple {
+    ($fn:ident, $src:ident, $dst:ident, $($v:ident),+ $(,)?) => {
+        pub(crate) fn $fn(v: s::$src) -> d::$dst {
+            match v {
+                $(s::$src::$v => d::$dst::$v),+
+            }
+        }
+    };
+}
+
 simple!(lane, LaneTy, LaneTy, I8, I16, I32, I64, F32, F64);
 simple!(
     round,
@@ -22,7 +32,8 @@ simple!(
     ConversionFailed,
     UnhandledError
 );
-pub(super) fn ty(v: s::Ty) -> d::Ty {
+
+pub(crate) fn ty(v: s::Ty) -> d::Ty {
     match v {
         s::Ty::I8 => d::Ty::I8,
         s::Ty::I16 => d::Ty::I16,
@@ -35,7 +46,8 @@ pub(super) fn ty(v: s::Ty) -> d::Ty {
         s::Ty::V128(v) => d::Ty::V128 { lane: lane(v) },
     }
 }
-pub(super) fn sig(v: &s::Sig) -> d::Sig {
+
+pub(crate) fn sig(v: &s::Sig) -> d::Sig {
     d::Sig {
         params: v.params.iter().copied().map(ty).collect(),
         rets: v.rets.iter().copied().map(ty).collect(),
@@ -45,7 +57,8 @@ pub(super) fn sig(v: &s::Sig) -> d::Sig {
         },
     }
 }
-pub(super) fn flags(v: s::MemFlags) -> d::MemFlags {
+
+pub(crate) fn flags(v: s::MemFlags) -> d::MemFlags {
     d::MemFlags {
         align: match v.align {
             s::AlignFact::Unaligned => d::AlignFact::Unaligned,
