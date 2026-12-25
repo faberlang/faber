@@ -32,7 +32,9 @@ canonical \texttt{+++ sexp lir} input.
 import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
+import from "norma:fs"
 import from "norma:process"
+import from "./pipeline"
 
 const string TARGET_NAME = "aarch64"
 
@@ -73,12 +75,45 @@ fn io_refusal(string message) → protocol.Refusal {
 fn codegen_refusal(EmitArgs opts) → protocol.Refusal {
     let string mode ← when opts.assembly then "assembly" else "object"
     let string target_arch ← when opts.arch.is_empty() then "default" else opts.arch
-    return protocol.not_yet(TARGET_NAME, "codegen", "aarch64 §{mode} emission for arch `§{arch}` is not yet wired (Wave 0 scaffold)"(mode: mode, arch: target_arch))
+    return protocol.not_yet(TARGET_NAME, "codegen", "aarch64 §{mode} emission for arch `§{arch}` is not yet wired"(mode: mode, arch: target_arch))
+}
+
+@ public
+fn pipeline_refusal(string stage, string message) → protocol.Refusal {
+    if stage ≡ "select" and message.contains("Wave 4b") {
+        return protocol.not_yet(TARGET_NAME, "codegen", message)
+    }
+
+    if stage ≡ "target" then return protocol.target_refusal(TARGET_NAME, "unsupported_target", "aarch64_unsupported_target", "target", message)
+
+    if stage ∈ ["extract", "decode", "validate"] then return protocol.target_refusal(TARGET_NAME, "validation", "aarch64_invalid_lir", stage, message)
+
+    return protocol.target_refusal(TARGET_NAME, "codegen", "aarch64_emit_error", stage, message)
 }
 
 @ public
 fn supports_arch(string arch) → bool {
-    return arch ∈ ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64", "arm64", "arm64-apple-darwin"]
+    return pipeline.supports_arch(arch)
+}
+
+@ public
+fn detect_default_arch() → string {
+    let string ∪ none env_arch ← process.read_env("FABER_ISA_ARCH")
+
+    if env_arch ⊨ string and supports_arch(env_arch) {
+        return env_arch
+    }
+
+    if fs.exists("/proc/version") then return "aarch64-unknown-linux-gnu"
+
+    return "aarch64-apple-darwin"
+}
+
+@ public
+fn opt_level_code(string opt_level) → signed {
+    if opt_level ≡ "none" then return 0
+
+    return 2
 }
 
 @ public
@@ -302,16 +337,60 @@ main {
         process.exit_process(protocol.EXIT_USAGE)
     }
 
+    mut string document ← ""
+
     do {
-        let string ? ← cli.read_input(opts.input_path)
+        document ← cli.read_input(opts.input_path)
     }
     catch msg {
         protocol.write_refusal(io_refusal(msg))
         process.exit_process(protocol.EXIT_NO_INPUT)
     }
 
-    protocol.write_refusal(codegen_refusal(opts))
-    process.exit_process(protocol.EXIT_REFUSAL)
+    let string target_arch ← when opts.arch.is_empty() then detect_default_arch() else opts.arch
+    let signed opt_code ← opt_level_code(opts.opt_level)
+
+    if opts.assembly {
+        mut string listing ← ""
+
+        do {
+            listing ← pipeline.emit_assembly_document(document, target_arch, opt_code)
+        }
+        catch err {
+            protocol.write_refusal(pipeline_refusal(err.stage, err.message))
+            process.exit_process(protocol.EXIT_REFUSAL)
+        }
+
+        do {
+            cli.write_output(opts.output_path, listing)
+        }
+        catch msg {
+            protocol.write_refusal(io_refusal(msg))
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    mut list<b8> obj_bytes ← empty
+
+    do {
+        obj_bytes ← pipeline.emit_document(document, target_arch, opt_code)
+    }
+    catch err {
+        protocol.write_refusal(pipeline_refusal(err.stage, err.message))
+        process.exit_process(protocol.EXIT_REFUSAL)
+    }
+
+    do {
+        cli.write_output_bytes(opts.output_path, obj_bytes)
+    }
+    catch msg {
+        protocol.write_refusal(io_refusal(msg))
+        process.exit_process(protocol.EXIT_IO_ERROR)
+    }
+
+    process.exit_process(protocol.EXIT_OK)
 }
 
 +++ faber test
@@ -433,5 +512,20 @@ describe "aarch64 fail-closed refusal formatting" {
         assert io_json.contains(«"category":"io"»)
         assert io_json.contains(«"issue":"aarch64_io_error"»)
         assert io_json.contains(«"shape":"io"»)
+
+        let string wave4b_json ← protocol.refusal_json(cli_main.pipeline_refusal("select", "pending Wave 4b #2699")) ⊥ ""
+        assert wave4b_json.contains(«"category":"not_yet"»)
+
+        let string decode_json ← protocol.refusal_json(cli_main.pipeline_refusal("decode", "bad sexp")) ⊥ ""
+        assert decode_json.contains(«"category":"validation"»)
+        assert decode_json.contains(«"issue":"aarch64_invalid_lir"»)
+
+        let string target_json ← protocol.refusal_json(cli_main.pipeline_refusal("target", "bad triple")) ⊥ ""
+        assert target_json.contains(«"category":"unsupported_target"»)
+        assert target_json.contains(«"issue":"aarch64_unsupported_target"»)
+
+        assert cli_main.opt_level_code("none") ≡ 0
+        assert cli_main.opt_level_code("basic") ≡ 2
+        assert cli_main.supports_arch(cli_main.detect_default_arch())
     }
 }

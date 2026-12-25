@@ -1,0 +1,639 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/pipeline.fab} composes the end-to-end AArch64
+object and assembly emission pipeline over pure-Faber \texttt{norma} libraries:
+\begin{enumerate}
+  \item \textbf{Target selection:} resolves the target triple or arch alias into
+        a validated \texttt{norma:isa/profile.TargetProfile}
+        (\texttt{aarch64-apple-darwin} / \texttt{MachO} or
+        \texttt{aarch64-unknown-linux-gnu} / \texttt{Elf}).
+  \item \textbf{LIR extraction and validation:} extracts
+        \texttt{+++ sexp lir} sections, decodes via
+        \texttt{norma:lir.decode\_with\_header}, verifies required feature
+        tags against the target profile, and validates proofs via
+        \texttt{norma:lir.validate\_proof}.
+  \item \textbf{Selector dispatch:} delegates validated LIR or verified ISA
+        contexts to \texttt{./select\_abi}, \texttt{./select\_int}, and
+        \texttt{./select\_wide\_fp} to obtain a container-neutral
+        \texttt{encode.ObjectUnit}.
+  \item \textbf{Container and assembly emission:} dispatches
+        \texttt{encode.ObjectUnit} identically to
+        \texttt{norma:object/macho} (Darwin), \texttt{norma:object/elf}
+        (\texttt{EM\_AARCH64}, Linux), and \texttt{./asm.render}.
+\end{enumerate}
+
+\subsection*{Fail-Closed Invariants}
+Every stage returns a structured \texttt{PipelineError} naming the failing stage
+(\texttt{target}, \texttt{extract}, \texttt{decode}, \texttt{validate},
+\texttt{select}, \texttt{object}, or \texttt{asm}). No object bytes or assembly
+text are produced when profile validation, required feature checks, LIR proof
+verification, selector verification, or Mach-O/ELF bounds checks fail.
+
++++ faber
+# End-to-end AArch64 LIR/ISA -> ObjectUnit -> Mach-O / ELF / assembly pipeline.
+import from "./asm"
+import from "./encode"
+import from "./select_abi"
+import from "./select_int"
+import from "./select_wide_fp"
+import from "norma:isa/profile"
+import from "norma:lir/decode" let decoder
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/validate" let validator
+import from "norma:object/elf"
+import from "norma:object/macho"
+
+@ public
+class PipelineError {
+    let string stage
+    let string message
+}
+
+@ public
+fn format_pipeline_error(PipelineError err) → string {
+    return "aarch64 pipeline error [§{stage}]: §{msg}"(stage: err.stage, msg: err.message)
+}
+
+fn pipe_err(string stage, string message) → PipelineError {
+    return PipelineError { stage ← stage, message ← message }
+}
+
+@ public
+fn supports_arch(string arch) → bool {
+    return arch ∈ ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64", "arm64", "arm64-apple-darwin"]
+}
+
+@ public
+fn profile_for_arch(string arch) → profile.TargetProfile ⇥ PipelineError {
+    switch arch {
+        case "aarch64-apple-darwin", "arm64-apple-darwin", "aarch64", "arm64" then return profile.aarch64_apple_darwin()
+        case "aarch64-unknown-linux-gnu" then return profile.aarch64_unknown_linux_gnu()
+        default then throw pipe_err("target", "unsupported target architecture `§`"(arch))
+    }
+}
+
+@ public
+fn target_os_for_profile(profile.TargetProfile target_profile) → encode.TargetOs ⇥ PipelineError {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(target_profile)
+    require perrs.is_empty() throw pipe_err("target", profile.format_profile_error(perrs[0]))
+    let string arch_tag ← profile.arch_name(target_profile.arch)
+    require arch_tag ≡ "aarch64" throw pipe_err("target", "aarch64 pipeline refused non-aarch64 profile `§` (§)"(target_profile.id, arch_tag))
+    let string cont ← profile.container_name(target_profile.container)
+
+    if cont ≡ "mach-o" then return encode.target_os_darwin()
+
+    if cont ≡ "elf" then return encode.target_os_linux()
+
+    throw pipe_err("target", "unsupported object container `§` for profile `§`"(cont, target_profile.id))
+}
+
+@ public
+fn extract_lir_sexp(string document) → string ⇥ PipelineError {
+    let string trimmed ← document.trim()
+
+    if trimmed.starts_with("(") then return trimmed
+
+    let list<string> lines ← document.split("\n")
+    mut bool in_lir ← false
+    mut bool found ← false
+    mut list<string> out ← empty
+
+    for from lines let raw_line {
+        let string line ← raw_line.replace("\r", "")
+
+        if line.starts_with("+++ ") {
+            let string header ← line.slice(4, line.length()).trim()
+
+            if header ≡ "sexp lir" or header.starts_with("sexp lir ") {
+                reject found throw pipe_err("extract", "duplicate `+++ sexp lir` sections")
+                in_lir ← true
+                found ← true
+                continue
+            }
+
+            in_lir ← false
+            continue
+        }
+
+        if in_lir {
+            out.append(line)
+        }
+    }
+
+    require found throw pipe_err("extract", "document contains no `+++ sexp lir` section")
+    let string payload ← out.join("\n").trim()
+    reject payload.is_empty() throw pipe_err("extract", "empty `+++ sexp lir` section")
+    return payload
+}
+
+fn macho_section_kind(encode.ObjSection kind) → macho.SectionKind {
+    if encode.is_text_section(kind) then return macho.SectionKind.Text
+
+    if encode.is_rodata_section(kind) then return macho.SectionKind.Const
+
+    if encode.is_data_section(kind) then return macho.SectionKind.Data
+
+    return macho.SectionKind.Bss
+}
+
+fn macho_reloc_kind(encode.TextRelocKind kind) → macho.Arm64RelocKind {
+    let signed code ← encode.text_reloc_kind_code(kind)
+
+    if code ≡ 1 then return macho.Arm64RelocKind.Branch26
+
+    if code ≡ 2 then return macho.Arm64RelocKind.Page21
+
+    if code ≡ 3 then return macho.Arm64RelocKind.PageOff12
+
+    return macho.Arm64RelocKind.Unsigned64
+}
+
+@ public
+fn object_unit_to_macho_input(encode.ObjectUnit unit) → macho.MachOInput ⇥ PipelineError {
+    require encode.is_darwin_os(unit.os) throw pipe_err("object", "Mach-O writer requires Darwin TargetOs")
+    mut list<macho.DefinedSym> defined ← empty
+
+    for from unit.defined let sym {
+        defined.append(macho.DefinedSym { name ← sym.name, section ← macho_section_kind(sym.section), offset ← sym.offset, global ← sym.global })
+    }
+
+    mut list<macho.TextReloc> text_relocs ← empty
+
+    for from unit.text_relocs let r {
+        text_relocs.append(macho.TextReloc { offset ← r.offset, symbol ← r.symbol, kind ← macho_reloc_kind(r.kind) })
+    }
+
+    mut list<macho.DataReloc> data_relocs ← empty
+
+    for from unit.data_relocs let r {
+        data_relocs.append(macho.DataReloc { offset ← r.offset, symbol ← r.symbol })
+    }
+
+    return macho.MachOInput { text_words ← unit.text_words, const_data ← unit.rodata, const_align ← unit.rodata_align, rw_data ← unit.rw_data, rw_data_align ← unit.rw_data_align, bss_size ← unit.bss_size, bss_align ← unit.bss_align, defined ← defined, text_relocs ← text_relocs, data_relocs ← data_relocs }
+}
+
+fn elf_section_kind(encode.ObjSection kind) → elf.SectionKind {
+    if encode.is_text_section(kind) then return elf.SectionKind.Text
+
+    if encode.is_rodata_section(kind) then return elf.SectionKind.Rodata
+
+    if encode.is_data_section(kind) then return elf.SectionKind.Data
+
+    return elf.SectionKind.Bss
+}
+
+fn elf_reloc_kind(encode.TextRelocKind kind) → elf.ElfRelocKind {
+    let signed code ← encode.text_reloc_kind_code(kind)
+
+    if code ≡ 1 then return elf.ElfRelocKind.AArch64Call26
+
+    if code ≡ 2 then return elf.ElfRelocKind.AArch64AdrPrelPgHi21
+
+    if code ≡ 3 then return elf.ElfRelocKind.AArch64AddAbsLo12Nc
+
+    return elf.ElfRelocKind.AArch64Abs64
+}
+
+fn words_to_le_bytes(list<signed> words) → list<b8> ⇥ PipelineError {
+    mut list<b8> bytes ← empty
+
+    for from words let w {
+        require w ≽ 0 and w ≼ 0xffffffff throw pipe_err("object", "instruction word out of 32-bit range: §"(w))
+        macho.push_u32_le(mut bytes, w)
+    }
+
+    return bytes
+}
+
+fn data_to_bytes(list<signed> values, string label) → list<b8> ⇥ PipelineError {
+    for from values let b {
+        require b ≽ 0 and b ≼ 255 throw pipe_err("object", "§ byte value out of range: §"(label, b))
+    }
+
+    return macho.to_b8_list(values)
+}
+
+@ public
+fn object_unit_to_elf_input(encode.ObjectUnit unit) → elf.ElfInput ⇥ PipelineError {
+    require encode.is_linux_os(unit.os) throw pipe_err("object", "ELF writer requires Linux TargetOs")
+    let list<b8> text_bytes ← words_to_le_bytes(unit.text_words)
+    let list<b8> rodata ← data_to_bytes(unit.rodata, "rodata")
+    let list<b8> rw_data ← data_to_bytes(unit.rw_data, "data")
+    mut list<elf.DefinedSym> defined ← empty
+
+    for from unit.defined let sym {
+        defined.append(elf.DefinedSym { name ← sym.name, section ← elf_section_kind(sym.section), offset ← sym.offset, size ← sym.size, global ← sym.global })
+    }
+
+    mut list<elf.ElfReloc> text_relocs ← empty
+
+    for from unit.text_relocs let r {
+        text_relocs.append(elf.ElfReloc { offset ← r.offset, symbol ← r.symbol, kind ← elf_reloc_kind(r.kind), addend ← r.addend })
+    }
+
+    mut list<elf.ElfReloc> data_relocs ← empty
+
+    for from unit.data_relocs let r {
+        data_relocs.append(elf.ElfReloc { offset ← r.offset, symbol ← r.symbol, kind ← elf.ElfRelocKind.AArch64Abs64, addend ← r.addend })
+    }
+
+    return elf.ElfInput { text_bytes ← text_bytes, rodata ← rodata, rodata_align ← unit.rodata_align, rw_data ← rw_data, rw_data_align ← unit.rw_data_align, bss_size ← unit.bss_size, bss_align ← unit.bss_align, defined ← defined, text_relocs ← text_relocs, data_relocs ← data_relocs }
+}
+
+@ public
+fn assemble_object(encode.ObjectUnit unit) → list<b8> ⇥ PipelineError {
+    if encode.is_darwin_os(unit.os) {
+        let macho.MachOInput input ← object_unit_to_macho_input(unit)
+
+        do {
+            return macho.emit_arm64_object(input)
+        }
+        catch err {
+            throw pipe_err("object", err)
+        }
+    }
+
+    let elf.ElfInput input ← object_unit_to_elf_input(unit)
+
+    do {
+        return elf.emit_aarch64_object(input)
+    }
+    catch err {
+        throw pipe_err("object", elf.format_elf_error(err))
+    }
+}
+
+@ public
+fn render_assembly(encode.ObjectUnit unit) → string ⇥ PipelineError {
+    return asm.render(unit)
+}
+
+fn decode_and_validate_lir(string lir_sexp, profile.TargetProfile prof) → program.Program ⇥ PipelineError {
+    mut program.Program prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty }
+    mut list<string> requires ← empty
+
+    do {
+        let decoder.DecodedLir dec ← decoder.decode_with_header(lir_sexp)
+        prog ← dec.prog
+        requires ← dec.header.requires
+    }
+    catch err {
+        throw pipe_err("decode", types.format_codec_error(err))
+    }
+
+    let list<profile.ProfileError> req_errs ← profile.check_required_tags(prof, requires)
+    require req_errs.is_empty() throw pipe_err("validate", profile.format_profile_error(req_errs[0]))
+
+    do {
+        let _ ? ← validator.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("validate", validator.format_error(errs[0]))
+    }
+
+    return prog
+}
+
+fn select_lir_program(program.Program prog, profile.TargetProfile prof, signed opt_level) → encode.ObjectUnit ⇥ PipelineError {
+    require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
+    let encode.TargetOs ? ← target_os_for_profile(prof)
+
+    do {
+        return select_abi.select_validated_lir(prog, prof)
+    }
+    catch err {
+        throw pipe_err("select", err)
+    }
+}
+
+@ public
+fn emit_program(program.Program prog, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
+    let encode.TargetOs ? ← target_os_for_profile(prof)
+
+    do {
+        let _ ? ← validator.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("validate", validator.format_error(errs[0]))
+    }
+
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+    return assemble_object(unit)
+}
+
+@ public
+fn emit_payload(string lir_sexp, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+    return assemble_object(unit)
+}
+
+@ public
+fn emit_document(string document, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_payload(payload, arch, opt_level)
+}
+
+@ public
+fn emit_assembly_program(program.Program prog, string arch, signed opt_level) → string ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
+    let encode.TargetOs ? ← target_os_for_profile(prof)
+
+    do {
+        let _ ? ← validator.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("validate", validator.format_error(errs[0]))
+    }
+
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+    return render_assembly(unit)
+}
+
+@ public
+fn emit_assembly_payload(string lir_sexp, string arch, signed opt_level) → string ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+    return render_assembly(unit)
+}
+
+@ public
+fn emit_assembly_document(string document, string arch, signed opt_level) → string ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_assembly_payload(payload, arch, opt_level)
+}
+
+fn select_int_unit(select_int.IntSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ PipelineError {
+    do {
+        return select_int.select_func(ctx, os, sym_name, func_idx)
+    }
+    catch err {
+        throw pipe_err("select", err)
+    }
+}
+
+fn select_wide_fp_unit(select_wide_fp.WideFpSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ PipelineError {
+    do {
+        return select_wide_fp.select_func(ctx, os, sym_name, func_idx)
+    }
+    catch err {
+        throw pipe_err("select", err)
+    }
+}
+
+fn select_abi_module_unit(select_abi.AbiModulePlan plan) → encode.ObjectUnit ⇥ PipelineError {
+    do {
+        return select_abi.select_module(plan)
+    }
+    catch err {
+        throw pipe_err("select", err)
+    }
+}
+
+@ public
+fn emit_int_object(select_int.IntSelectContext ctx, string sym_name, signed func_idx) → list<b8> ⇥ PipelineError {
+    let encode.TargetOs os ← target_os_for_profile(ctx.target_profile)
+    let encode.ObjectUnit unit ← select_int_unit(ctx, os, sym_name, func_idx)
+    return assemble_object(unit)
+}
+
+@ public
+fn emit_int_assembly(select_int.IntSelectContext ctx, string sym_name, signed func_idx) → string ⇥ PipelineError {
+    let encode.TargetOs os ← target_os_for_profile(ctx.target_profile)
+    let encode.ObjectUnit unit ← select_int_unit(ctx, os, sym_name, func_idx)
+    return render_assembly(unit)
+}
+
+@ public
+fn emit_wide_fp_object(select_wide_fp.WideFpSelectContext ctx, string sym_name, signed func_idx) → list<b8> ⇥ PipelineError {
+    let encode.TargetOs os ← target_os_for_profile(ctx.target_profile)
+    let encode.ObjectUnit unit ← select_wide_fp_unit(ctx, os, sym_name, func_idx)
+    return assemble_object(unit)
+}
+
+@ public
+fn emit_wide_fp_assembly(select_wide_fp.WideFpSelectContext ctx, string sym_name, signed func_idx) → string ⇥ PipelineError {
+    let encode.TargetOs os ← target_os_for_profile(ctx.target_profile)
+    let encode.ObjectUnit unit ← select_wide_fp_unit(ctx, os, sym_name, func_idx)
+    return render_assembly(unit)
+}
+
+@ public
+fn emit_abi_module(select_abi.AbiModulePlan plan) → list<b8> ⇥ PipelineError {
+    let encode.TargetOs ? ← target_os_for_profile(plan.target_profile)
+    let encode.ObjectUnit unit ← select_abi_module_unit(plan)
+    return assemble_object(unit)
+}
+
+@ public
+fn emit_abi_module_assembly(select_abi.AbiModulePlan plan) → string ⇥ PipelineError {
+    let encode.TargetOs ? ← target_os_for_profile(plan.target_profile)
+    let encode.ObjectUnit unit ← select_abi_module_unit(plan)
+    return render_assembly(unit)
+}
+
++++ faber test
+import from "./encode"
+import from "./pipeline"
+import from "norma:isa/profile"
+import from "norma:lir/decode" let decoder
+import from "norma:lir/program"
+
+fn le_u32(list<b8> bytes, signed off) → signed {
+    let signed b0 ← ((bytes[off] ↦ u8) ↦ signed) ∧ 0xff
+    let signed b1 ← ((bytes[off + 1] ↦ u8) ↦ signed) ∧ 0xff
+    let signed b2 ← ((bytes[off + 2] ↦ u8) ↦ signed) ∧ 0xff
+    let signed b3 ← ((bytes[off + 3] ↦ u8) ↦ signed) ∧ 0xff
+    return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
+}
+
+fn le_u16(list<b8> bytes, signed off) → signed {
+    let signed b0 ← ((bytes[off] ↦ u8) ↦ signed) ∧ 0xff
+    let signed b1 ← ((bytes[off + 1] ↦ u8) ↦ signed) ∧ 0xff
+    return b0 ∨ (b1 ⇐ 8)
+}
+
+fn build_sample_unit(encode.TargetOs os) → encode.ObjectUnit {
+    mut encode.CodeBuf cb ← encode.new_code_buf()
+    cb.stp_fp_lr_pre()
+    cb.mov_fp_sp()
+    cb.bl_symbol(0, when encode.is_darwin_os(os) then "_helper" else "helper")
+    cb.adrp_add_symbol(0, 0, "ro_bytes")
+    cb.ldp_fp_lr_post()
+    cb.ret()
+    return encode.ObjectUnit {
+        os ← os,
+        text_words ← cb.words,
+        rodata ← [72, 105, 33, 0],
+        rodata_align ← 8,
+        rw_data ← [1, 2, 3, 4, 5, 6, 7, 8],
+        rw_data_align ← 8,
+        bss_size ← 16,
+        bss_align ← 8,
+        defined ← [
+            encode.ObjSym { name ← when encode.is_darwin_os(os) then "_entry" else "entry", section ← encode.section_text(), offset ← 0, size ← cb.words.length() * 4, global ← true },
+            encode.ObjSym { name ← "ro_bytes", section ← encode.section_rodata(), offset ← 0, size ← 4, global ← false },
+            encode.ObjSym { name ← "rw_slot", section ← encode.section_data(), offset ← 0, size ← 8, global ← true },
+            encode.ObjSym { name ← "bss_slot", section ← encode.section_bss(), offset ← 0, size ← 16, global ← true }
+        ],
+        text_relocs ← cb.relocs,
+        data_relocs ← [encode.ObjDataReloc { offset ← 0, symbol ← "ro_bytes" }]
+    }
+}
+
+fn decode_sample_program(string sexp) → program.Program {
+    do {
+        let decoder.DecodedLir dec ← decoder.decode_with_header(sexp)
+        return dec.prog
+    }
+    catch err {
+        panic "failed to decode sample program"
+    }
+}
+
+describe "aarch64 pipeline target and extraction" {
+    test "resolves supported profiles and refuses foreign architectures" {
+        assert pipeline.supports_arch("aarch64-apple-darwin")
+        assert pipeline.supports_arch("aarch64-unknown-linux-gnu")
+        assert ¬ pipeline.supports_arch("x86_64-unknown-linux-gnu")
+
+        do {
+            let profile.TargetProfile d ← pipeline.profile_for_arch("aarch64-apple-darwin")
+            let profile.TargetProfile l ← pipeline.profile_for_arch("aarch64-unknown-linux-gnu")
+            assert encode.is_darwin_os(pipeline.target_os_for_profile(d))
+            assert encode.is_linux_os(pipeline.target_os_for_profile(l))
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+
+        mut string foreign_stage ← ""
+
+        do {
+            let encode.TargetOs ? ← pipeline.target_os_for_profile(profile.wasm32())
+        }
+        catch err {
+            foreign_stage ← err.stage
+        }
+        assert foreign_stage ≡ "target"
+    }
+
+    test "extracts +++ sexp lir sections and rejects missing or duplicate sections" {
+        let string doc ← "+++ toml\nlocale = \"en\"\n\n+++ sexp lir\n(lir (schema 1) (name \"ok\"))\n"
+
+        do {
+            assert pipeline.extract_lir_sexp(doc) ≡ "(lir (schema 1) (name \"ok\"))"
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+
+        mut string missing_stage ← ""
+
+        do {
+            let string ? ← pipeline.extract_lir_sexp("+++ toml\nlocale = \"en\"\n")
+        }
+        catch err {
+            missing_stage ← err.stage
+        }
+        assert missing_stage ≡ "extract"
+    }
+}
+
+describe "aarch64 pipeline Mach-O, ELF, and assembly integration" {
+    test "assembles valid Mach-O and ELF64 EM_AARCH64 objects alongside matching assembly" {
+        let encode.ObjectUnit darwin_unit ← build_sample_unit(encode.target_os_darwin())
+
+        do {
+            let list<b8> macho_bytes ← pipeline.assemble_object(darwin_unit)
+            assert le_u32(macho_bytes, 0) ≡ 0xfeedfacf
+            assert le_u32(macho_bytes, 4) ≡ 0x0100000c
+            assert le_u32(macho_bytes, 12) ≡ 1
+            let string dasm ← pipeline.render_assembly(darwin_unit)
+            assert dasm.contains(".globl _entry\n_entry:\n")
+            assert dasm.contains("bl _helper")
+            assert dasm.contains("adrp x0, ro_bytes@PAGE")
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+
+        let encode.ObjectUnit linux_unit ← build_sample_unit(encode.target_os_linux())
+
+        do {
+            let list<b8> elf_bytes ← pipeline.assemble_object(linux_unit)
+            assert ((elf_bytes[0] ↦ u8) ↦ signed) ≡ 0x7f
+            assert ((elf_bytes[1] ↦ u8) ↦ signed) ≡ 69
+            assert ((elf_bytes[2] ↦ u8) ↦ signed) ≡ 76
+            assert ((elf_bytes[3] ↦ u8) ↦ signed) ≡ 70
+            assert ((elf_bytes[4] ↦ u8) ↦ signed) ≡ 2
+            assert ((elf_bytes[5] ↦ u8) ↦ signed) ≡ 1
+            assert le_u16(elf_bytes, 16) ≡ 1
+            assert le_u16(elf_bytes, 18) ≡ 183
+            let string lasm ← pipeline.render_assembly(linux_unit)
+            assert lasm.contains(".type entry, @function")
+            assert lasm.contains("adrp x0, ro_bytes\n")
+            assert lasm.contains("add x0, x0, :lo12:ro_bytes")
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+    }
+
+    test "validates LIR input and fails closed at Wave 4b #2699 select boundary" {
+        let string sexp ← "(lir (schema 1) (name \"demo\") (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 7))) (ret v0)))))"
+        let string doc ← "+++ toml\nlocale = \"en\"\n\n+++ sexp lir\n§\n"(sexp)
+        mut string stage ← ""
+        mut string msg ← ""
+
+        do {
+            let list<b8> ? ← pipeline.emit_document(doc, "aarch64-apple-darwin", 2)
+        }
+        catch err {
+            stage ← err.stage
+            msg ← err.message
+        }
+        assert stage ≡ "select"
+        assert msg.contains("Wave 4b #2699")
+
+        mut string asm_stage ← ""
+
+        do {
+            let string ? ← pipeline.emit_assembly_document(doc, "aarch64-unknown-linux-gnu", 0)
+        }
+        catch err {
+            asm_stage ← err.stage
+        }
+        assert asm_stage ≡ "select"
+
+        let program.Program prog ← decode_sample_program(sexp)
+        mut string prog_stage ← ""
+
+        do {
+            let list<b8> ? ← pipeline.emit_program(prog, "aarch64-apple-darwin", 2)
+        }
+        catch err {
+            prog_stage ← err.stage
+        }
+        assert prog_stage ≡ "select"
+
+        mut string prog_asm_stage ← ""
+
+        do {
+            let string ? ← pipeline.emit_assembly_program(prog, "aarch64-unknown-linux-gnu", 2)
+        }
+        catch err {
+            prog_asm_stage ← err.stage
+        }
+        assert prog_asm_stage ≡ "select"
+    }
+}

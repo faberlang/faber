@@ -1,0 +1,1487 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/encode.fab} provides the pure-Faber ARMv8-A /
+AArch64 instruction encoder, label and branch-displacement fixup resolver,
+container-neutral relocation records, and \texttt{ObjectUnit} payload carrier.
+Both \texttt{emitters/aarch64/src/asm.fab} and the
+\texttt{norma:object/\{macho,elf\}} adapters in \texttt{pipeline.fab} consume the
+exact same encoded instruction words, symbol definitions, and relocations.
+
+\subsection*{Encoding Domains and Fixups}
+\begin{itemize}
+  \item \textbf{GPR and frame instructions:} emits 32-bit and 64-bit integer
+        arithmetic, flag-setting \texttt{adds}/\texttt{subs}/\texttt{adcs}/
+        \texttt{sbcs}, \texttt{mul}/\texttt{smulh}/\texttt{umulh}/\texttt{sdiv}/
+        \texttt{udiv}/\texttt{msub}/\texttt{madd}, bitwise and shift ops,
+        conditional selects (\texttt{csel}/\texttt{csinc}/\texttt{cset}),
+        width extensions, \texttt{movz}/\texttt{movk}/\texttt{movn} 64-bit
+        constant materialization, and scaled/unscaled frame and memory accesses.
+  \item \textbf{Scalar floating-point and NEON (\texttt{v128}):} emits IEEE-754
+        \texttt{f32}/\texttt{f64} arithmetic, \texttt{fmadd}, \texttt{fcmp},
+        \texttt{fmov}, \texttt{fcvt}, \texttt{frint*},
+        \texttt{scvtf}/\texttt{ucvtf}/\texttt{fcvtzs}/\texttt{fcvtzu},
+        callee-saved \texttt{d}/\texttt{q} pair saves, and Advanced SIMD
+        vector bitwise, arithmetic, splat (\texttt{dup}), and lane
+        insert/extract (\texttt{ins}/\texttt{umov}) encodings.
+  \item \textbf{Atomics and barriers:} emits \texttt{dmb ish}/\texttt{ishld}/
+        \texttt{ishst}, acquire/release \texttt{ldar}/\texttt{stlr}, and
+        ARMv8.1-A LSE \texttt{ldadd}/\texttt{swp}/\texttt{cas} across
+        1/2/4/8-byte widths.
+  \item \textbf{Fail-closed branch patching:} \texttt{CodeBuf.patch\_labels}
+        checks every target label for presence and validates signed 26-bit
+        (\texttt{b}) and 19-bit (\texttt{b.cc}/\texttt{cbz}/\texttt{cbnz})
+        instruction-word displacement ranges before committing words.
+\end{itemize}
+
++++ faber
+# Pure-Faber AArch64 instruction encoder, label/branch fixups, and container-neutral ObjectUnit.
+
+@ public
+const signed SP = 31
+
+@ public
+const signed XZR = 31
+
+@ public
+const signed FP = 29
+
+@ public
+const signed LR = 30
+
+@ public
+const signed IP0 = 16
+
+@ public
+const signed IP1 = 17
+
+@ public
+const signed SCRATCH0 = 9
+
+@ public
+const signed SCRATCH1 = 10
+
+@ public
+const signed SCRATCH2 = 11
+
+@ public
+const signed COPY_SCRATCH = 11
+
+@ public
+const signed SCRATCH3 = 12
+
+@ public
+const signed SCRATCH4 = 13
+
+@ public
+const signed ADDR_SCRATCH0 = 14
+
+@ public
+const signed ADDR_SCRATCH1 = 15
+
+@ public
+const signed FP_SCRATCH0 = 16
+
+@ public
+const signed FP_SCRATCH1 = 17
+
+@ public
+const signed FP_SCRATCH2 = 18
+
+@ public
+const signed VEC_SCRATCH0 = 16
+
+@ public
+const signed VEC_SCRATCH1 = 17
+
+@ public
+const signed VEC_SCRATCH2 = 18
+
+@ public
+const signed COND_EQ = 0
+
+@ public
+const signed COND_NE = 1
+
+@ public
+const signed COND_CS = 2
+
+@ public
+const signed COND_CC = 3
+
+@ public
+const signed COND_MI = 4
+
+@ public
+const signed COND_PL = 5
+
+@ public
+const signed COND_VS = 6
+
+@ public
+const signed COND_VC = 7
+
+@ public
+const signed COND_HI = 8
+
+@ public
+const signed COND_LS = 9
+
+@ public
+const signed COND_GE = 10
+
+@ public
+const signed COND_LT = 11
+
+@ public
+const signed COND_GT = 12
+
+@ public
+const signed COND_LE = 13
+
+@ public
+const signed COND_AL = 14
+
+const signed MIN_IMM19 = -262144
+const signed MAX_IMM19 = 262143
+const signed MIN_IMM26 = -33554432
+const signed MAX_IMM26 = 33554431
+
+@ public
+enum TargetOs {
+    Darwin,
+    Linux
+}
+
+@ public
+enum ObjSection {
+    Text,
+    Rodata,
+    Data,
+    Bss
+}
+
+@ public
+enum TextRelocKind {
+    Branch26,
+    Page21,
+    PageOff12,
+    Abs64
+}
+
+@ public
+fn target_os_darwin() → TargetOs {
+    return TargetOs.Darwin
+}
+
+@ public
+fn target_os_linux() → TargetOs {
+    return TargetOs.Linux
+}
+
+@ public
+fn is_darwin_os(TargetOs os) → bool {
+    return os ≡ TargetOs.Darwin
+}
+
+@ public
+fn is_linux_os(TargetOs os) → bool {
+    return os ≡ TargetOs.Linux
+}
+
+@ public
+fn section_text() → ObjSection {
+    return ObjSection.Text
+}
+
+@ public
+fn section_rodata() → ObjSection {
+    return ObjSection.Rodata
+}
+
+@ public
+fn section_data() → ObjSection {
+    return ObjSection.Data
+}
+
+@ public
+fn section_bss() → ObjSection {
+    return ObjSection.Bss
+}
+
+@ public
+fn is_text_section(ObjSection kind) → bool {
+    return kind ≡ ObjSection.Text
+}
+
+@ public
+fn is_rodata_section(ObjSection kind) → bool {
+    return kind ≡ ObjSection.Rodata
+}
+
+@ public
+fn is_data_section(ObjSection kind) → bool {
+    return kind ≡ ObjSection.Data
+}
+
+@ public
+fn is_bss_section(ObjSection kind) → bool {
+    return kind ≡ ObjSection.Bss
+}
+
+@ public
+fn text_reloc_kind_code(TextRelocKind kind) → signed {
+    match kind {
+        case TextRelocKind.Branch26 then return 1
+        case TextRelocKind.Page21 then return 2
+        case TextRelocKind.PageOff12 then return 3
+        case TextRelocKind.Abs64 then return 4
+    }
+}
+
+@ public
+enum FixupKind {
+    B26,
+    Bcond19,
+    Cbz32,
+    Cbnz32,
+    Cbz64,
+    Cbnz64
+}
+
+@ public
+class DisplayTokens {
+    let string true_tok = "true"
+    let string false_tok = "false"
+    let string none_tok = "none"
+    let string tuple_tok = "tuple"
+}
+
+@ public
+class ObjSym {
+    let string name
+    let ObjSection section
+    let signed offset
+    let signed size = 0
+    let bool global
+}
+
+@ public
+class ObjTextReloc {
+    let signed offset
+    let string symbol
+    let TextRelocKind kind
+    let signed addend = 0
+}
+
+@ public
+class ObjDataReloc {
+    let signed offset
+    let string symbol
+    let signed addend = 0
+}
+
+@ public
+class ObjectUnit {
+    let TargetOs os
+    let list<signed> text_words
+    let list<signed> rodata
+    let signed rodata_align = 8
+    let list<signed> rw_data
+    let signed rw_data_align = 8
+    let signed bss_size = 0
+    let signed bss_align = 8
+    let list<ObjSym> defined
+    let list<ObjTextReloc> text_relocs
+    let list<ObjDataReloc> data_relocs
+}
+
+@ public
+class Fixup {
+    let signed word_idx
+    let FixupKind kind
+    let signed rt
+    let string label
+}
+
+@ public
+class Imm12 {
+    let signed imm
+    let bool shift12
+    let bool neg
+}
+
+@ public
+fn default_display_tokens() → DisplayTokens {
+    return DisplayTokens {}
+}
+
+@ public
+fn invert_cond(signed cond) → signed {
+    return cond ⊻ 1
+}
+
+@ public
+fn try_encode_imm12(signed v) → Imm12 ∪ none {
+    if v ≽ 0 and v ≼ 4095 {
+        return Imm12 { imm ← v, shift12 ← false, neg ← false }
+    }
+
+    if v ≻ 0 and v ∧ 0xFFF ≡ 0 and v ⇒ 12 ≼ 4095 {
+        return Imm12 { imm ← v ⇒ 12, shift12 ← true, neg ← false }
+    }
+
+    if v ≺ 0 and v ≻ -16777216 {
+        let signed pos ← -v
+
+        if pos ≽ 1 and pos ≼ 4095 {
+            return Imm12 { imm ← pos, shift12 ← false, neg ← true }
+        }
+
+        if pos ∧ 0xFFF ≡ 0 and pos ⇒ 12 ≼ 4095 {
+            return Imm12 { imm ← pos ⇒ 12, shift12 ← true, neg ← true }
+        }
+    }
+
+    return null
+}
+
+fn atomic_sz_bits(signed sz) → signed {
+    if sz ≡ 1 then return 0
+
+    if sz ≡ 2 then return 1
+
+    if sz ≡ 4 then return 2
+
+    return 3
+}
+
+fn mem_uoff_base(signed size, bool is_load) → signed {
+    if is_load {
+        if size ≡ 1 then return 0x39400000
+
+        if size ≡ 2 then return 0x79400000
+
+        if size ≡ 4 then return 0xb9400000
+
+        return 0xf9400000
+    }
+
+    if size ≡ 1 then return 0x39000000
+
+    if size ≡ 2 then return 0x79000000
+
+    if size ≡ 4 then return 0xb9000000
+
+    return 0xf9000000
+}
+
+fn neon_size_bits(signed lane_bytes) → signed {
+    if lane_bytes ≡ 1 then return 0
+
+    if lane_bytes ≡ 2 then return 1
+
+    if lane_bytes ≡ 4 then return 2
+
+    return 3
+}
+
+fn neon_imm5_lane(signed lane_bytes, signed lane) → signed {
+    if lane_bytes ≡ 1 then return ((lane ∧ 15) ⇐ 1) ∨ 1
+
+    if lane_bytes ≡ 2 then return ((lane ∧ 7) ⇐ 2) ∨ 2
+
+    if lane_bytes ≡ 4 then return ((lane ∧ 3) ⇐ 3) ∨ 4
+
+    return ((lane ∧ 1) ⇐ 4) ∨ 8
+}
+
+fn check_imm19(signed delta, string label) → signed ⇥ string {
+    require delta ≽ MIN_IMM19 and delta ≼ MAX_IMM19 throw "aarch64-encode: branch offset § out of 19-bit range for label §"(delta, label)
+    return delta ∧ 0x7FFFF
+}
+
+fn check_imm26(signed delta, string label) → signed ⇥ string {
+    require delta ≽ MIN_IMM26 and delta ≼ MAX_IMM26 throw "aarch64-encode: branch offset § out of 26-bit range for label §"(delta, label)
+    return delta ∧ 0x03FFFFFF
+}
+
+@ public
+class CodeBuf {
+    mut list<signed> words
+    mut map<string, signed> labels
+    mut list<Fixup> fixups
+    mut list<ObjTextReloc> relocs
+
+    fn bind(string label) → void {
+        self.labels[label] ← self.words.length()
+    }
+
+    fn find_label(string label) → signed {
+        let signed ∪ none pos ← self.labels.get(label)
+
+        if pos ≢ null then return pos
+
+        return -1
+    }
+
+    fn emit(signed w) → void {
+        self.words.append(w ∧ 0xFFFFFFFF)
+    }
+
+    fn current_byte_offset(signed base_byte_off) → signed {
+        return base_byte_off + self.words.length() * 4
+    }
+
+    fn nop() → void {
+        self.emit(0xd503201f)
+    }
+
+    fn align_to(signed align_bytes) → void {
+        let signed align_words ← align_bytes / 4
+
+        for ∞ while self.words.length() % align_words ≢ 0 {
+            self.nop()
+        }
+    }
+
+    fn stp_fp_lr_pre() → void {
+        self.emit(0xa9bf7bfd)
+    }
+
+    fn ldp_fp_lr_post() → void {
+        self.emit(0xa8c17bfd)
+    }
+
+    fn stp_pair_pre(signed r1, signed r2) → void {
+        let signed imm7 ← -2 ∧ 0x7F
+        self.emit(0xa9800000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn ldp_pair_post(signed r1, signed r2) → void {
+        self.emit(0xa8c00000 ∨ (2 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn stp_pair_off(signed r1, signed r2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0xa9000000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xa9000000 ∨ ((r2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn ldp_pair_off(signed r1, signed r2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0xa9400000 ∨ (imm7 ⇐ 15) ∨ ((r2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (r1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xa9400000 ∨ ((r2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (r1 ∧ 31))
+    }
+
+    fn stp_d_off(signed dt1, signed dt2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0x6d000000 ∨ (imm7 ⇐ 15) ∨ ((dt2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (dt1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0x6d000000 ∨ ((dt2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (dt1 ∧ 31))
+    }
+
+    fn ldp_d_off(signed dt1, signed dt2, signed off) → void {
+        if off ≽ 0 and off ≼ 504 and off ∧ 7 ≡ 0 {
+            let signed imm7 ← (off / 8) ∧ 0x7F
+            self.emit(0x6d400000 ∨ (imm7 ⇐ 15) ∨ ((dt2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (dt1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0x6d400000 ∨ ((dt2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (dt1 ∧ 31))
+    }
+
+    fn stp_q_off(signed qt1, signed qt2, signed off) → void {
+        if off ≽ 0 and off ≼ 1008 and off ∧ 15 ≡ 0 {
+            let signed imm7 ← (off / 16) ∧ 0x7F
+            self.emit(0xad000000 ∨ (imm7 ⇐ 15) ∨ ((qt2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (qt1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xad000000 ∨ ((qt2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (qt1 ∧ 31))
+    }
+
+    fn ldp_q_off(signed qt1, signed qt2, signed off) → void {
+        if off ≽ 0 and off ≼ 1008 and off ∧ 15 ≡ 0 {
+            let signed imm7 ← (off / 16) ∧ 0x7F
+            self.emit(0xad400000 ∨ (imm7 ⇐ 15) ∨ ((qt2 ∧ 31) ⇐ 10) ∨ (SP ⇐ 5) ∨ (qt1 ∧ 31))
+            return
+        }
+
+        self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+        self.emit(0xad400000 ∨ ((qt2 ∧ 31) ⇐ 10) ∨ ((ADDR_SCRATCH1 ∧ 31) ⇐ 5) ∨ (qt1 ∧ 31))
+    }
+
+    fn mov_fp_sp() → void {
+        self.emit(0x910003fd)
+    }
+
+    fn add_imm(signed rd, signed rn, signed imm12) → void {
+        self.emit(0x91000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_imm(signed rd, signed rn, signed imm12) → void {
+        self.emit(0xd1000000 ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn add_offset(signed rd, signed rn, signed offset, signed scratch) → void {
+        if offset ≡ 0 {
+            if rd ≢ rn {
+                self.mov_x64(rd, rn)
+            }
+
+            return
+        }
+
+        if offset ≻ 0 and offset ≺ 4096 {
+            self.add_imm(rd, rn, offset)
+            return
+        }
+
+        self.mov_imm64(scratch, offset)
+        self.emit(0x8b206000 ∨ ((scratch ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_sp(signed bytes, signed scratch) → void {
+        if bytes ≡ 0 then return
+
+        if bytes ≻ 0 and bytes ≺ 4096 {
+            self.sub_imm(SP, SP, bytes)
+            return
+        }
+
+        self.mov_imm64(scratch, bytes)
+        self.emit(0xcb206000 ∨ ((scratch ∧ 31) ⇐ 16) ∨ (SP ⇐ 5) ∨ SP)
+    }
+
+    fn add_sp(signed bytes, signed scratch) → void {
+        if bytes ≡ 0 then return
+
+        self.add_offset(SP, SP, bytes, scratch)
+    }
+
+    fn ldr_uoff(signed size, signed rt, signed rn, signed off) → void {
+        let signed base ← mem_uoff_base(size, true)
+        let signed imm12 ← (off / size) ∧ 0xFFF
+        self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn str_uoff(signed size, signed rt, signed rn, signed off) → void {
+        let signed base ← mem_uoff_base(size, false)
+        let signed imm12 ← (off / size) ∧ 0xFFF
+        self.emit(base ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn load_frame_u64(signed rd, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * 8 and off ∧ 7 ≡ 0 {
+            self.ldr_uoff(8, rd, SP, off)
+        }
+        else {
+            self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+            self.ldr_uoff(8, rd, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_frame_u64(signed rt, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * 8 and off ∧ 7 ≡ 0 {
+            self.str_uoff(8, rt, SP, off)
+        }
+        else {
+            self.add_offset(ADDR_SCRATCH1, SP, off, ADDR_SCRATCH0)
+            self.str_uoff(8, rt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn load_mem(signed sz, signed rt, signed base, signed disp) → void {
+        if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 {
+            self.ldr_uoff(sz, rt, base, disp)
+        }
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.ldr_uoff(sz, rt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_mem(signed sz, signed rt, signed base, signed disp) → void {
+        if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 {
+            self.str_uoff(sz, rt, base, disp)
+        }
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.str_uoff(sz, rt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn ldrb_post1(signed rt, signed rn) → void {
+        self.emit(0x38401400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn strb_post1(signed rt, signed rn) → void {
+        self.emit(0x38001400 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn mov_x64(signed rd, signed rm) → void {
+        self.emit(0xaa0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    }
+
+    fn mov_w32(signed rd, signed rm) → void {
+        self.emit(0x2a0003e0 ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    }
+
+    fn movz(signed rd, signed imm16, signed hw) → void {
+        self.emit(0xd2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn movk(signed rd, signed imm16, signed hw) → void {
+        self.emit(0xf2800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn movn(signed rd, signed imm16, signed hw) → void {
+        self.emit(0x92800000 ∨ ((hw ∧ 3) ⇐ 21) ∨ ((imm16 ∧ 0xFFFF) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn mov_imm64(signed rd, signed value) → void {
+        mut bool emitted ← false
+
+        for range 0 ‥ 4 let hw {
+            let signed bits ← (value ⇒ (hw * 16)) ∧ 0xFFFF
+
+            if bits ≢ 0 {
+                if ¬ emitted {
+                    self.movz(rd, bits, hw)
+                    emitted ← true
+                }
+                else {
+                    self.movk(rd, bits, hw)
+                }
+            }
+        }
+
+        if ¬ emitted {
+            self.movz(rd, 0, 0)
+        }
+    }
+
+    fn add_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x0b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn adds_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x2b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn adc_reg(signed rd, signed rn, signed rm) → void {
+        self.emit(0x9a000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn adcs_reg(signed rd, signed rn, signed rm) → void {
+        self.emit(0xba000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x4b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn subs_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x6b000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sbc_reg(signed rd, signed rn, signed rm) → void {
+        self.emit(0xda000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sbcs_reg(signed rd, signed rn, signed rm) → void {
+        self.emit(0xfa000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn add_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
+        self.emit(0x11000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn adds_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
+        self.emit(0x31000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sub_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
+        self.emit(0x51000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn subs_imm_w(signed sf, signed rd, signed rn, signed imm12, bool shift12) → void {
+        let signed sh ← when shift12 then 1 else 0
+        self.emit(0x71000000 ∨ (sf ⇐ 31) ∨ (sh ⇐ 22) ∨ ((imm12 ∧ 0xFFF) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn cmp_imm(signed sf, signed rn, signed imm12, bool shift12) → void {
+        self.subs_imm_w(sf, XZR, rn, imm12, shift12)
+    }
+
+    fn cmp_reg(signed sf, signed rn, signed rm) → void {
+        self.subs_reg(sf, XZR, rn, rm)
+    }
+
+    fn tst_imm_u8(signed rn) → void {
+        self.emit(0x72001c1f ∨ ((rn ∧ 31) ⇐ 5))
+    }
+
+    fn tst_reg(signed sf, signed rn, signed rm) → void {
+        self.emit(0x6a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ XZR)
+    }
+
+    fn mul_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1b007c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn smulh(signed rd, signed rn, signed rm) → void {
+        self.emit(0x9b407c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn umulh(signed rd, signed rn, signed rm) → void {
+        self.emit(0x9bc07c00 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sdiv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac00c00 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn udiv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac00800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn msub(signed sf, signed rd, signed rn, signed rm, signed ra) → void {
+        self.emit(0x1b008000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn madd64(signed rd, signed rn, signed rm, signed ra) → void {
+        self.emit(0x9b000000 ∨ ((rm ∧ 31) ⇐ 16) ∨ ((ra ∧ 31) ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn and_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x0a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn orr_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x2a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn eor_reg(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x4a000000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn mvn_reg(signed sf, signed rd, signed rm) → void {
+        self.emit(0x2a2003e0 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ (rd ∧ 31))
+    }
+
+    fn lslv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn lsrv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02400 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn asrv(signed sf, signed rd, signed rn, signed rm) → void {
+        self.emit(0x1ac02800 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn asr_imm64(signed rd, signed rn, signed shift) → void {
+        self.emit(0x9340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn lsr_imm64(signed rd, signed rn, signed shift) → void {
+        self.emit(0xd340fc00 ∨ ((shift ∧ 63) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn csel(signed sf, signed rd, signed rn, signed rm, signed cond) → void {
+        self.emit(0x1a800000 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((cond ∧ 0xF) ⇐ 12) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn csinc(signed sf, signed rd, signed rn, signed rm, signed cond) → void {
+        self.emit(0x1a800400 ∨ (sf ⇐ 31) ∨ ((rm ∧ 31) ⇐ 16) ∨ ((cond ∧ 0xF) ⇐ 12) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn cset(signed rd, signed cond) → void {
+        let signed inv ← cond ⊻ 1
+        self.emit(0x1a9f07e0 ∨ ((inv ∧ 0xF) ⇐ 12) ∨ (rd ∧ 31))
+    }
+
+    fn uxtb(signed rd, signed rn) → void {
+        self.emit(0x53001c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn uxth(signed rd, signed rn) → void {
+        self.emit(0x53003c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxtb(signed rd, signed rn) → void {
+        self.emit(0x93401c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxth(signed rd, signed rn) → void {
+        self.emit(0x93403c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn sxtw(signed rd, signed rn) → void {
+        self.emit(0x93407c00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn b_label(string label) → void {
+        let signed idx ← self.words.length()
+        self.emit(0x14000000)
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.B26, rt ← 0, label ← label })
+    }
+
+    fn b_cond_label(signed cond, string label) → void {
+        let signed idx ← self.words.length()
+        self.emit(0x54000000 ∨ (cond ∧ 0xF))
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.Bcond19, rt ← cond, label ← label })
+    }
+
+    fn cbz_w32(signed rt, string label) → void {
+        let signed idx ← self.words.length()
+        self.emit(0x34000000 ∨ (rt ∧ 31))
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.Cbz32, rt ← rt, label ← label })
+    }
+
+    fn cbnz_w32(signed rt, string label) → void {
+        let signed idx ← self.words.length()
+        self.emit(0x35000000 ∨ (rt ∧ 31))
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.Cbnz32, rt ← rt, label ← label })
+    }
+
+    fn cbz(signed sf, signed rt, string label) → void {
+        if sf ≡ 0 {
+            self.cbz_w32(rt, label)
+            return
+        }
+
+        let signed idx ← self.words.length()
+        self.emit(0xb4000000 ∨ (rt ∧ 31))
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.Cbz64, rt ← rt, label ← label })
+    }
+
+    fn cbnz(signed sf, signed rt, string label) → void {
+        if sf ≡ 0 {
+            self.cbnz_w32(rt, label)
+            return
+        }
+
+        let signed idx ← self.words.length()
+        self.emit(0xb5000000 ∨ (rt ∧ 31))
+        self.fixups.append(Fixup { word_idx ← idx, kind ← FixupKind.Cbnz64, rt ← rt, label ← label })
+    }
+
+    fn bl_symbol(signed base_byte_off, string symbol) → void {
+        let signed reloc_off ← self.current_byte_offset(base_byte_off)
+        self.emit(0x94000000)
+        self.relocs.append(ObjTextReloc { offset ← reloc_off, symbol ← symbol, kind ← TextRelocKind.Branch26 })
+    }
+
+    fn b_symbol(signed base_byte_off, string symbol) → void {
+        let signed reloc_off ← self.current_byte_offset(base_byte_off)
+        self.emit(0x14000000)
+        self.relocs.append(ObjTextReloc { offset ← reloc_off, symbol ← symbol, kind ← TextRelocKind.Branch26 })
+    }
+
+    fn adrp_add_symbol(signed base_byte_off, signed rd, string symbol) → void {
+        let signed adrp_off ← self.current_byte_offset(base_byte_off)
+        self.emit(0x90000000 ∨ (rd ∧ 31))
+        self.relocs.append(ObjTextReloc { offset ← adrp_off, symbol ← symbol, kind ← TextRelocKind.Page21 })
+        let signed add_off ← self.current_byte_offset(base_byte_off)
+        self.emit(0x91000000 ∨ ((rd ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+        self.relocs.append(ObjTextReloc { offset ← add_off, symbol ← symbol, kind ← TextRelocKind.PageOff12 })
+    }
+
+    fn blr(signed rn) → void {
+        self.emit(0xd63f0000 ∨ ((rn ∧ 31) ⇐ 5))
+    }
+
+    fn ret() → void {
+        self.emit(0xd65f03c0)
+    }
+
+    fn brk(signed imm16) → void {
+        self.emit(0xd4200000 ∨ ((imm16 ∧ 0xFFFF) ⇐ 5))
+    }
+
+    fn fmov_from_gpr(bool is64, signed fd, signed rn) → void {
+        let signed base ← when is64 then 0x9e670000 else 0x1e270000
+        self.emit(base ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fmov_to_gpr(bool is64, signed rd, signed fn_reg) → void {
+        let signed base ← when is64 then 0x9e660000 else 0x1e260000
+        self.emit(base ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn fmov_fp(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e204000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn ldr_s_uoff(signed st, signed rn, signed off) → void {
+        let signed imm12 ← (off / 4) ∧ 0xFFF
+        self.emit(0xbd400000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (st ∧ 31))
+    }
+
+    fn str_s_uoff(signed st, signed rn, signed off) → void {
+        let signed imm12 ← (off / 4) ∧ 0xFFF
+        self.emit(0xbd000000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (st ∧ 31))
+    }
+
+    fn ldr_d_uoff(signed dt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 8) ∧ 0xFFF
+        self.emit(0xfd400000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (dt ∧ 31))
+    }
+
+    fn str_d_uoff(signed dt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 8) ∧ 0xFFF
+        self.emit(0xfd000000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (dt ∧ 31))
+    }
+
+    fn fmadd(bool is64, signed fd, signed fn_reg, signed fm, signed fa) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1f000000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fa ∧ 31) ⇐ 10) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fadd(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e202800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fsub(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e203800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fmul(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e200800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fdiv(bool is64, signed fd, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e201800 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fcmp(bool is64, signed fn_reg, signed fm) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e202000 ∨ ft ∨ ((fm ∧ 31) ⇐ 16) ∨ ((fn_reg ∧ 31) ⇐ 5))
+    }
+
+    fn fcvt_s_to_d(signed dd, signed sn) → void {
+        self.emit(0x1e22c000 ∨ ((sn ∧ 31) ⇐ 5) ∨ (dd ∧ 31))
+    }
+
+    fn fcvt_d_to_s(signed sd, signed dn) → void {
+        self.emit(0x1e624000 ∨ ((dn ∧ 31) ⇐ 5) ∨ (sd ∧ 31))
+    }
+
+    fn fabs(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e20c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fneg(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e214000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fsqrt(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e21c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintn(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e244000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintp(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e24c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintm(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e254000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn frintz(bool is64, signed fd, signed fn_reg) → void {
+        let signed ft ← when is64 then 0x00400000 else 0
+        self.emit(0x1e25c000 ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn scvtf(bool is64_fp, signed sf, signed fd, signed rn) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e220000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn ucvtf(bool is64_fp, signed sf, signed fd, signed rn) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e230000 ∨ (sf ⇐ 31) ∨ ft ∨ ((rn ∧ 31) ⇐ 5) ∨ (fd ∧ 31))
+    }
+
+    fn fcvtzs(signed sf, bool is64_fp, signed rd, signed fn_reg) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e380000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn fcvtzu(signed sf, bool is64_fp, signed rd, signed fn_reg) → void {
+        let signed ft ← when is64_fp then 0x00400000 else 0
+        self.emit(0x1e390000 ∨ (sf ⇐ 31) ∨ ft ∨ ((fn_reg ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn dmb_ish() → void {
+        self.emit(0xd5033bbf)
+    }
+
+    fn dmb_ishld() → void {
+        self.emit(0xd50339bf)
+    }
+
+    fn dmb_ishst() → void {
+        self.emit(0xd5033abf)
+    }
+
+    fn ldar(signed sz, signed rt, signed rn) → void {
+        let signed sb ← atomic_sz_bits(sz)
+        self.emit((sb ⇐ 30) ∨ 0x08dffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn stlr(signed sz, signed rt, signed rn) → void {
+        let signed sb ← atomic_sz_bits(sz)
+        self.emit((sb ⇐ 30) ∨ 0x089ffc00 ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn ldadd(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
+        let signed sb ← atomic_sz_bits(sz)
+        let signed ab ← when acq then 0x00800000 else 0
+        let signed rb ← when rel then 0x00400000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x38200000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn swp(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
+        let signed sb ← atomic_sz_bits(sz)
+        let signed ab ← when acq then 0x00800000 else 0
+        let signed rb ← when rel then 0x00400000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x38208000 ∨ ab ∨ rb ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn cas(signed sz, bool acq, bool rel, signed rs, signed rt, signed rn) → void {
+        let signed sb ← atomic_sz_bits(sz)
+        let signed lb ← when acq then 0x00400000 else 0
+        let signed ob ← when rel then 0x00008000 else 0
+        self.emit((sb ⇐ 30) ∨ 0x08a07c00 ∨ lb ∨ ob ∨ ((rs ∧ 31) ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (rt ∧ 31))
+    }
+
+    fn ldr_q_uoff(signed qt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 16) ∧ 0xFFF
+        self.emit(0x3dc00000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
+    }
+
+    fn str_q_uoff(signed qt, signed rn, signed off) → void {
+        let signed imm12 ← (off / 16) ∧ 0xFFF
+        self.emit(0x3d800000 ∨ (imm12 ⇐ 10) ∨ ((rn ∧ 31) ⇐ 5) ∨ (qt ∧ 31))
+    }
+
+    fn load_base_q_any(signed qt, signed base, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 {
+            self.ldr_q_uoff(qt, base, off)
+        }
+        else {
+            self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
+            self.ldr_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_base_q_any(signed qt, signed base, signed off) → void {
+        if off ≽ 0 and off ≺ 4096 * 16 and off ∧ 15 ≡ 0 {
+            self.str_q_uoff(qt, base, off)
+        }
+        else {
+            self.add_offset(ADDR_SCRATCH1, base, off, ADDR_SCRATCH0)
+            self.str_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn load_frame_q(signed qt, signed off) → void {
+        self.load_base_q_any(qt, SP, off)
+    }
+
+    fn store_frame_q(signed qt, signed off) → void {
+        self.store_base_q_any(qt, SP, off)
+    }
+
+    fn load_mem_q(signed qt, signed base, signed disp) → void {
+        if disp ≽ 0 and disp ≺ 4096 * 16 and disp ∧ 15 ≡ 0 {
+            self.ldr_q_uoff(qt, base, disp)
+        }
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.ldr_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn store_mem_q(signed qt, signed base, signed disp) → void {
+        if disp ≽ 0 and disp ≺ 4096 * 16 and disp ∧ 15 ≡ 0 {
+            self.str_q_uoff(qt, base, disp)
+        }
+        else {
+            self.mov_imm64(ADDR_SCRATCH0, disp)
+            self.add_reg(1, ADDR_SCRATCH1, base, ADDR_SCRATCH0)
+            self.str_q_uoff(qt, ADDR_SCRATCH1, 0)
+        }
+    }
+
+    fn vec_mov(signed vd, signed vn) → void {
+        self.vec_orr(vd, vn, vn)
+    }
+
+    fn vec_and(signed vd, signed vn, signed vm) → void {
+        self.emit(0x4e201c00 ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_orr(signed vd, signed vn, signed vm) → void {
+        self.emit(0x4ea01c00 ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_eor(signed vd, signed vn, signed vm) → void {
+        self.emit(0x6e201c00 ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_bsl(signed vd, signed vn, signed vm) → void {
+        self.emit(0x6e601c00 ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_add(signed lane_bytes, signed vd, signed vn, signed vm) → void {
+        let signed sz ← neon_size_bits(lane_bytes)
+        self.emit(0x4e208400 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_sub(signed lane_bytes, signed vd, signed vn, signed vm) → void {
+        let signed sz ← neon_size_bits(lane_bytes)
+        self.emit(0x6e208400 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_mul(signed lane_bytes, signed vd, signed vn, signed vm) → void {
+        let signed sz ← neon_size_bits(lane_bytes)
+        self.emit(0x4e209c00 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_fadd(bool is64, signed vd, signed vn, signed vm) → void {
+        let signed sz ← when is64 then 1 else 0
+        self.emit(0x4e20d400 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_fsub(bool is64, signed vd, signed vn, signed vm) → void {
+        let signed sz ← when is64 then 1 else 0
+        self.emit(0x4ea0d400 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_fmul(bool is64, signed vd, signed vn, signed vm) → void {
+        let signed sz ← when is64 then 1 else 0
+        self.emit(0x6e20dc00 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_fdiv(bool is64, signed vd, signed vn, signed vm) → void {
+        let signed sz ← when is64 then 1 else 0
+        self.emit(0x6e20fc00 ∨ (sz ⇐ 22) ∨ ((vm ∧ 31) ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_dup_gpr(signed lane_bytes, signed vd, signed rn) → void {
+        let signed imm5 ← neon_imm5_lane(lane_bytes, 0)
+        self.emit(0x4e000c00 ∨ (imm5 ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_dup_elem0(bool is64, signed vd, signed vn) → void {
+        let signed imm5 ← when is64 then 8 else 4
+        self.emit(0x4e000400 ∨ (imm5 ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_ins_gpr(signed lane_bytes, signed vd, signed lane, signed rn) → void {
+        let signed imm5 ← neon_imm5_lane(lane_bytes, lane)
+        self.emit(0x4e001c00 ∨ (imm5 ⇐ 16) ∨ ((rn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn vec_umov_gpr(signed lane_bytes, signed rd, signed vn, signed lane) → void {
+        let signed q ← when lane_bytes ≡ 8 then 1 else 0
+        let signed imm5 ← neon_imm5_lane(lane_bytes, lane)
+        self.emit(0x0e003c00 ∨ (q ⇐ 30) ∨ (imm5 ⇐ 16) ∨ ((vn ∧ 31) ⇐ 5) ∨ (rd ∧ 31))
+    }
+
+    fn vec_ins_elem(signed lane_bytes, signed vd, signed dst_lane, signed vn, signed src_lane) → void {
+        let signed imm5 ← neon_imm5_lane(lane_bytes, dst_lane)
+        mut signed imm4 ← src_lane ∧ 15
+
+        if lane_bytes ≡ 2 {
+            imm4 ← (src_lane ∧ 7) ⇐ 1
+        }
+        elif lane_bytes ≡ 4 {
+            imm4 ← (src_lane ∧ 3) ⇐ 2
+        }
+        elif lane_bytes ≡ 8 {
+            imm4 ← (src_lane ∧ 1) ⇐ 3
+        }
+
+        self.emit(0x6e000400 ∨ (imm5 ⇐ 16) ∨ (imm4 ⇐ 11) ∨ ((vn ∧ 31) ⇐ 5) ∨ (vd ∧ 31))
+    }
+
+    fn patch_labels() → void ⇥ string {
+        for from self.fixups let fx {
+            let signed target ← self.find_label(fx.label)
+            require target ≽ 0 throw "aarch64-encode: unresolved branch label: " + fx.label
+            let signed delta ← target - fx.word_idx
+
+            match fx.kind {
+                case FixupKind.B26 {
+                    let signed imm26 ← check_imm26(delta, fx.label)
+                    self.words[fx.word_idx] ← 0x14000000 ∨ imm26
+                }
+                case FixupKind.Bcond19 {
+                    let signed imm19 ← check_imm19(delta, fx.label)
+                    self.words[fx.word_idx] ← 0x54000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 0xF)
+                }
+                case FixupKind.Cbz32 {
+                    let signed imm19 ← check_imm19(delta, fx.label)
+                    self.words[fx.word_idx] ← 0x34000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
+                }
+                case FixupKind.Cbnz32 {
+                    let signed imm19 ← check_imm19(delta, fx.label)
+                    self.words[fx.word_idx] ← 0x35000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
+                }
+                case FixupKind.Cbz64 {
+                    let signed imm19 ← check_imm19(delta, fx.label)
+                    self.words[fx.word_idx] ← 0xb4000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
+                }
+                case FixupKind.Cbnz64 {
+                    let signed imm19 ← check_imm19(delta, fx.label)
+                    self.words[fx.word_idx] ← 0xb5000000 ∨ (imm19 ⇐ 5) ∨ (fx.rt ∧ 31)
+                }
+            }
+        }
+    }
+}
+
+@ public
+fn new_code_buf() → CodeBuf {
+    return CodeBuf { words ← empty, labels ← empty, fixups ← empty, relocs ← empty }
+}
+
++++ faber test
+import from "./encode"
+
+fn must_patch(mut encode.CodeBuf cb) → void {
+    do {
+        cb.patch_labels()
+    }
+    catch err {
+        panic "unexpected patch failure: §"(err)
+    }
+}
+
+fn patch_err(mut encode.CodeBuf cb) → string {
+    do {
+        cb.patch_labels()
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "aarch64 CodeBuf instruction encodings" {
+    test "encodes golden ARMv8 GPR, frame, FP, and barrier machine words" {
+        mut encode.CodeBuf e ← encode.new_code_buf()
+        e.stp_fp_lr_pre()
+        e.mov_fp_sp()
+        e.ldp_fp_lr_post()
+        e.ret()
+        e.blr(16)
+        e.dmb_ish()
+        e.dmb_ishld()
+        e.dmb_ishst()
+        e.fadd(true, 0, 1, 2)
+        e.fcmp(true, 0, 1)
+        e.frintn(true, 0, 1)
+        e.fcvtzs(1, true, 0, 1)
+        e.add_imm_w(0, 0, 1, 4, false)
+        e.add_imm_w(1, 0, 1, 1, true)
+        e.adds_imm_w(0, 0, 1, 4, false)
+        e.sub_imm_w(0, 0, 1, 4, false)
+        e.cmp_imm(0, 1, 4, false)
+        e.tst_imm_u8(5)
+        e.nop()
+        let list<signed> expected ← [
+            0xa9bf7bfd,
+            0x910003fd,
+            0xa8c17bfd,
+            0xd65f03c0,
+            0xd63f0200,
+            0xd5033bbf,
+            0xd50339bf,
+            0xd5033abf,
+            0x1e622820,
+            0x1e612000,
+            0x1e644020,
+            0x9e780020,
+            0x11001020,
+            0x91400420,
+            0x31001020,
+            0x51001020,
+            0x7100103f,
+            0x72001cbf,
+            0xd503201f
+        ]
+        assert e.words ≡ expected
+        assert e.fixups.length() ≡ 0
+        assert e.relocs.length() ≡ 0
+    }
+
+    test "encodes NEON v128, FP register saves, and LSE atomics matching clang" {
+        mut encode.CodeBuf e ← encode.new_code_buf()
+        e.vec_orr(0, 1, 2)
+        e.vec_and(0, 1, 2)
+        e.vec_eor(0, 1, 2)
+        e.vec_bsl(0, 1, 2)
+        e.vec_add(4, 0, 1, 2)
+        e.vec_sub(8, 0, 1, 2)
+        e.vec_mul(4, 0, 1, 2)
+        e.vec_fadd(false, 0, 1, 2)
+        e.vec_fsub(true, 0, 1, 2)
+        e.vec_fmul(false, 0, 1, 2)
+        e.vec_fdiv(true, 0, 1, 2)
+        e.vec_dup_gpr(4, 0, 1)
+        e.vec_dup_gpr(8, 0, 1)
+        e.vec_dup_elem0(false, 0, 1)
+        e.vec_dup_elem0(true, 0, 1)
+        e.vec_ins_gpr(4, 0, 2, 1)
+        e.vec_ins_gpr(8, 0, 1, 1)
+        e.vec_umov_gpr(4, 0, 1, 2)
+        e.vec_umov_gpr(8, 0, 1, 1)
+        e.vec_ins_elem(4, 0, 1, 1, 0)
+        e.vec_ins_elem(8, 0, 1, 1, 0)
+        e.stp_d_off(8, 9, 16)
+        e.ldp_d_off(8, 9, 16)
+        e.stp_q_off(8, 9, 32)
+        e.ldp_q_off(8, 9, 32)
+        e.fmov_fp(false, 0, 1)
+        e.fmov_fp(true, 0, 1)
+        e.fabs(false, 0, 1)
+        e.fsqrt(true, 0, 1)
+        e.ldr_d_uoff(0, 1, 8)
+        e.str_d_uoff(0, 1, 8)
+        e.ldr_s_uoff(0, 1, 4)
+        e.str_s_uoff(0, 1, 4)
+        e.ldar(8, 0, 1)
+        e.ldadd(8, true, true, 2, 0, 1)
+        e.cas(8, true, true, 2, 0, 1)
+        let list<signed> expected ← [
+            0x4ea21c20,
+            0x4e221c20,
+            0x6e221c20,
+            0x6e621c20,
+            0x4ea28420,
+            0x6ee28420,
+            0x4ea29c20,
+            0x4e22d420,
+            0x4ee2d420,
+            0x6e22dc20,
+            0x6e62fc20,
+            0x4e040c20,
+            0x4e080c20,
+            0x4e040420,
+            0x4e080420,
+            0x4e141c20,
+            0x4e181c20,
+            0x0e143c20,
+            0x4e183c20,
+            0x6e0c0420,
+            0x6e180420,
+            0x6d0127e8,
+            0x6d4127e8,
+            0xad0127e8,
+            0xad4127e8,
+            0x1e204020,
+            0x1e604020,
+            0x1e20c020,
+            0x1e61c020,
+            0xfd400420,
+            0xfd000420,
+            0xbd400420,
+            0xbd000420,
+            0xc8dffc20,
+            0xf8e20020,
+            0xc8e2fc20
+        ]
+        assert e.words ≡ expected
+    }
+}
+
+describe "aarch64 label fixups, imm12, and relocations" {
+    test "patches forward and backward branches and records container-neutral relocations" {
+        mut encode.CodeBuf e ← encode.new_code_buf()
+        e.bind("L_start")
+        e.cbz(1, 0, "L_exit")
+        e.b_cond_label(encode.COND_NE, "L_start")
+        e.bl_symbol(16, "_helper")
+        e.adrp_add_symbol(16, 0, "_global")
+        e.b_label("L_exit")
+        e.nop()
+        e.bind("L_exit")
+        e.ret()
+        must_patch(mut e)
+        assert e.words[0] ≡ 0xb40000e0
+        assert e.words[1] ≡ 0x54ffffe1
+        assert e.words[2] ≡ 0x94000000
+        assert e.words[3] ≡ 0x90000000
+        assert e.words[4] ≡ 0x91000000
+        assert e.words[5] ≡ 0x14000002
+        assert e.relocs.length() ≡ 3
+        assert e.relocs[0].offset ≡ 24
+        assert e.relocs[0].kind ≡ encode.TextRelocKind.Branch26
+        assert e.relocs[1].offset ≡ 28
+        assert e.relocs[1].kind ≡ encode.TextRelocKind.Page21
+        assert e.relocs[2].offset ≡ 32
+        assert e.relocs[2].kind ≡ encode.TextRelocKind.PageOff12
+    }
+
+    test "fails closed on unresolved branch labels" {
+        mut encode.CodeBuf e ← encode.new_code_buf()
+        e.b_label("L_missing")
+        assert patch_err(mut e).contains("unresolved branch label")
+    }
+
+    test "encodes imm12 unshifted, shifted, negative, and rejects non-encodable values" {
+        let encode.Imm12 ∪ none a ← encode.try_encode_imm12(42)
+        assert a ≢ null and a.imm ≡ 42 and ¬ a.shift12 and ¬ a.neg
+        let encode.Imm12 ∪ none b ← encode.try_encode_imm12(4096)
+        assert b ≢ null and b.imm ≡ 1 and b.shift12 and ¬ b.neg
+        let encode.Imm12 ∪ none c ← encode.try_encode_imm12(-16)
+        assert c ≢ null and c.imm ≡ 16 and ¬ c.shift12 and c.neg
+        assert encode.try_encode_imm12(4097) ≡ null
+    }
+}
