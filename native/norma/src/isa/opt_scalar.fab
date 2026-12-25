@@ -1,0 +1,1843 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/opt\_scalar} implements target-neutral scalar and CFG cleanup
+passes on verified virtual ISA IR (\texttt{norma:isa/ir},
+\texttt{norma:isa/validate}), strictly gated by \texttt{norma:isa/effects}.
+Every pass operates directly on typed \texttt{ir.Func} / \texttt{ir.Module}
+graphs, bumps \texttt{Func.revision} (and \texttt{Module.revision}) whenever a
+rewrite occurs, and returns a freshly verified \texttt{validate.VerifiedFunc}
+or \texttt{validate.VerifiedModule}.
+
+\subsection*{Optimization Passes}
+\begin{itemize}
+  \item \textbf{Non-escaping stack-slot promotion (\texttt{promote\_stack\_slots}):}
+        promotes uniform-width, offset-0, non-volatile \texttt{SlotKind.Local}
+        slots whose \texttt{StackAddr} never escapes into calls, pointer
+        arithmetic, stores as values, or terminators. Backward slot liveness
+        inserts SSA \texttt{BlockParam}s and threaded edge arguments across
+        \texttt{Jump}, \texttt{Branch}, and \texttt{Switch}. Slots with
+        \texttt{OutParam} kind, address escapes, stores of slot addresses,
+        size/alignment mismatches, volatile accesses, non-zero offsets, mixed
+        types, or uninitialized/partial-init reads (\texttt{live\_in} at entry
+        or missing reachable definitions) are rejected fail-closed.
+  \item \textbf{Propagation and store-to-load forwarding
+        (\texttt{propagate\_and\_forward\_slots}):} propagates single-store
+        entry-block initializations of non-escaping local slots to dominated
+        reachable loads, and performs intra-block store-to-load and redundant
+        load-to-load forwarding while invalidating aliased pointer state on
+        memory-writing ops and invalidating all tracked forwarding across
+        \texttt{effects.op\_effects} barriers (\texttt{Fence}, \texttt{Call*},
+        and ordered \texttt{Atomic} ops).
+  \item \textbf{Effect-gated dead code elimination (\texttt{eliminate\_dead\_code}):}
+        removes overwritten and unread stores on non-escaping local slots,
+        prunes unreferenced local \texttt{StackSlot} declarations, and runs
+        fixed-point dead-op elimination strictly gated by
+        \texttt{effects.op\_effects} so trapping divisions/conversions, memory
+        accesses, volatiles, fences, atomics, and calls are never dropped.
+  \item \textbf{CFG cleanup (\texttt{cleanup\_cfg}):} threads empty and pure
+        parameter-forwarding jump trampolines across \texttt{Jump},
+        \texttt{Branch}, and \texttt{Switch} edges (breaking trampoline cycles
+        safely), and merges single-predecessor blocks (substituting unique-edge
+        \texttt{BlockParam}s with their incoming arguments) while preserving
+        entry-block emptiness, dominators, and SSA validity.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Target-neutral scalar scope:} does not perform target-specific
+        loop unrolling, instruction sinking, or register-width peepholes; those
+        remain target-lowering responsibilities.
+  \item \textbf{Conservative escape and alias rules:} any use of a
+        \texttt{StackAddr} outside direct offset-0 non-volatile \texttt{Load}
+        or \texttt{Store} base pointers (including \texttt{Copy} or storage as
+        a \texttt{Store} value) disqualifies that slot from promotion and
+        dead-store elimination.
+\end{itemize}
+
++++ faber
+# Target-neutral scalar and CFG optimizations for virtual ISA IR:
+# non-escaping mem2reg slot promotion, forwarding, effect-gated DCE,
+# empty-jump threading, and single-predecessor block merging.
+#
+# Public import: import from "norma:isa/opt_scalar"
+# Depends on: norma:lir/types, norma:isa/{effects,ir,validate}
+import from "norma:lir/types"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/validate"
+
+@ public
+class OptStats {
+    let signed promoted_slots = 0
+    let signed forwarded_loads = 0
+    let signed dead_stores_removed = 0
+    let signed dead_ops_removed = 0
+    let signed threaded_jumps = 0
+    let signed merged_blocks = 0
+}
+
+@ public
+class OptResult {
+    let validate.VerifiedFunc verified
+    let signed source_revision
+    let bool changed
+    let OptStats stats
+}
+
+@ public
+class OptModuleResult {
+    let validate.VerifiedModule verified
+    let signed source_revision
+    let bool changed
+    let OptStats stats
+}
+
+class FuncPassState {
+    let ir.Func func
+    let OptStats stats
+    let bool changed
+}
+
+class SlotAnalysis {
+    let map<signed, ir.StackSlot> slots_by_id
+    let map<signed, ir.ScalarTy> val_types
+    let map<signed, signed> addr_to_slot
+    let map<signed, ir.ScalarTy> slot_tys
+    let list<signed> eligible_ids
+    let set<signed> eligible_set
+    let set<signed> has_load
+    let set<signed> has_reachable_store
+}
+
+class ForwardBlockState {
+    mut map<signed, signed> slot_val
+    mut map<signed, ir.ScalarTy> slot_ty
+    mut map<string, signed> ptr_val
+    mut map<string, ir.ScalarTy> ptr_ty
+}
+
+class JumpRedirect {
+    let signed target
+    let list<signed> param_indices
+}
+
+class ThreadOutcome {
+    let ir.Edge edge
+    let bool changed
+}
+
+fn empty_stats() → OptStats {
+    return OptStats {}
+}
+
+fn add_stats(OptStats a, OptStats b) → OptStats {
+    return OptStats { promoted_slots ← a.promoted_slots + b.promoted_slots, forwarded_loads ← a.forwarded_loads + b.forwarded_loads, dead_stores_removed ← a.dead_stores_removed + b.dead_stores_removed, dead_ops_removed ← a.dead_ops_removed + b.dead_ops_removed, threaded_jumps ← a.threaded_jumps + b.threaded_jumps, merged_blocks ← a.merged_blocks + b.merged_blocks }
+}
+
+fn verify_rewritten_func(ir.Func f, string pass_name) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "internal error in §{pass}: §{err}"(pass: pass_name, err: validate.format_error(errs[0]))
+    }
+}
+
+fn verify_rewritten_module(ir.Module m, string pass_name) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "internal error in §{pass}: §{err}"(pass: pass_name, err: validate.format_error(errs[0]))
+    }
+}
+
+fn finalize_func_pass(validate.VerifiedFunc vf, FuncPassState st, string pass_name) → OptResult {
+    if ¬ st.changed then return OptResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, stats ← st.stats }
+
+    let validate.VerifiedFunc verified ← verify_rewritten_func(ir.bump_func_revision(st.func), pass_name)
+    return OptResult { verified ← verified, source_revision ← vf.func.revision, changed ← true, stats ← st.stats }
+}
+
+fn collect_val_types(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from f.params let fp {
+        out[fp.val] ← fp.ty
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                out[res.val] ← res.ty
+            }
+        }
+    }
+
+    return out
+}
+
+fn max_val_id(ir.Func f) → signed {
+    mut signed next_id ← 0
+
+    for from f.params let fp {
+        next_id ← next_id ⊔ (fp.val + 1)
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            next_id ← next_id ⊔ (bp.val + 1)
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                next_id ← next_id ⊔ (res.val + 1)
+            }
+        }
+    }
+
+    return next_id
+}
+
+fn resolve_val(map<signed, signed> subst, signed v) → signed {
+    mut signed cur ← v
+    let signed limit ← subst.length() + 1
+
+    for exclusive limit {
+        let signed ∪ none next ← subst.get(cur)
+
+        if next ⊨ none then return cur
+
+        cur ← next
+    }
+
+    return cur
+}
+
+fn resolve_val_list(map<signed, signed> subst, list<signed> vals) → list<signed> {
+    return vals.map(fn (signed v) capture ∴ resolve_val(subst, v))
+}
+
+fn resolve_opt_val(map<signed, signed> subst, signed ∪ none v) → signed ∪ none {
+    if v ⊨ none then return null
+
+    return resolve_val(subst, v)
+}
+
+fn rewrite_scalar_arith_op(ir.ScalarOp op, map<signed, signed> subst) → ir.ScalarOp {
+    match op {
+        case ir.ScalarOp.IntBin let bop, lhs, rhs then return variant ir.ScalarOp.IntBin { op ← bop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.IntBinOvf let oop, lhs, rhs then return variant ir.ScalarOp.IntBinOvf { op ← oop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.IntBinSat let sop, lhs, rhs then return variant ir.ScalarOp.IntBinSat { op ← sop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.FloatBin let fop, lhs, rhs then return variant ir.ScalarOp.FloatBin { op ← fop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.Fma let a, b, c then return variant ir.ScalarOp.Fma { a ← resolve_val(subst, a), b ← resolve_val(subst, b), c ← resolve_val(subst, c) }
+        case ir.ScalarOp.BitBin let bop, lhs, rhs then return variant ir.ScalarOp.BitBin { op ← bop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.BitNot let val then return variant ir.ScalarOp.BitNot { val ← resolve_val(subst, val) }
+        case ir.ScalarOp.Cmp let cop, lhs, rhs then return variant ir.ScalarOp.Cmp { op ← cop, lhs ← resolve_val(subst, lhs), rhs ← resolve_val(subst, rhs) }
+        case ir.ScalarOp.Select let cond, tv, ev then return variant ir.ScalarOp.Select { cond ← resolve_val(subst, cond), then_val ← resolve_val(subst, tv), else_val ← resolve_val(subst, ev) }
+        case ir.ScalarOp.Convert let cop, src, dst_ty then return variant ir.ScalarOp.Convert { op ← cop, src ← resolve_val(subst, src), dst_ty ← dst_ty }
+        case ir.ScalarOp.Copy let src then return variant ir.ScalarOp.Copy { src ← resolve_val(subst, src) }
+        case _ then return op
+    }
+}
+
+fn rewrite_scalar_mem_op(ir.ScalarOp op, map<signed, signed> subst) → ir.ScalarOp {
+    match op {
+        case ir.ScalarOp.PtrAdd let base, offset then return variant ir.ScalarOp.PtrAdd { base ← resolve_val(subst, base), offset ← resolve_val(subst, offset) }
+        case ir.ScalarOp.Load let addr, offset, ty, flags then return variant ir.ScalarOp.Load { addr ← resolve_val(subst, addr), offset ← offset, ty ← ty, flags ← flags }
+        case ir.ScalarOp.Store let addr, offset, val, flags then return variant ir.ScalarOp.Store { addr ← resolve_val(subst, addr), offset ← offset, val ← resolve_val(subst, val), flags ← flags }
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored then return variant ir.ScalarOp.Memory { addr ← resolve_val(subst, addr), offset ← offset, alignment ← alignment, stored ← resolve_opt_val(subst, stored) }
+        case ir.ScalarOp.MemCopy let dst, src, len then return variant ir.ScalarOp.MemCopy { dst ← resolve_val(subst, dst), src ← resolve_val(subst, src), len ← resolve_val(subst, len) }
+        case ir.ScalarOp.MemZero let dst, len then return variant ir.ScalarOp.MemZero { dst ← resolve_val(subst, dst), len ← resolve_val(subst, len) }
+        case ir.ScalarOp.Call let func, args then return variant ir.ScalarOp.Call { func ← func, args ← resolve_val_list(subst, args) }
+        case ir.ScalarOp.CallImport let import_id, args then return variant ir.ScalarOp.CallImport { import_id ← import_id, args ← resolve_val_list(subst, args) }
+        case ir.ScalarOp.CallIndirect let callee, sig, args then return variant ir.ScalarOp.CallIndirect { callee ← resolve_val(subst, callee), sig ← sig, args ← resolve_val_list(subst, args) }
+        case ir.ScalarOp.Atomic let aop, addr, val, expected, ordering then return variant ir.ScalarOp.Atomic { op ← aop, addr ← resolve_val(subst, addr), val ← resolve_opt_val(subst, val), expected ← resolve_opt_val(subst, expected), ordering ← ordering }
+        case _ then return rewrite_scalar_arith_op(op, subst)
+    }
+}
+
+fn rewrite_inst_with_subst(ir.Inst inst, map<signed, signed> subst) → ir.Inst {
+    return ir.Inst { op ← rewrite_scalar_mem_op(inst.op, subst) } from inst
+}
+
+fn rewrite_edge_args(ir.Edge edge, map<signed, signed> subst) → ir.Edge {
+    return ir.Edge { args ← resolve_val_list(subst, edge.args) } from edge
+}
+
+fn rewrite_term_with_subst(ir.Term term, map<signed, signed> subst) → ir.Term {
+    match term {
+        case ir.Term.Jump let edge then return variant ir.Term.Jump { edge ← rewrite_edge_args(edge, subst) }
+        case ir.Term.Branch let cond, te, ee then return variant ir.Term.Branch { cond ← resolve_val(subst, cond), then_edge ← rewrite_edge_args(te, subst), else_edge ← rewrite_edge_args(ee, subst) }
+        case ir.Term.Switch let val, cases, default_edge {
+            let list<ir.SwitchCase> new_cases ← cases.map(fn (ir.SwitchCase sc) capture ∴ ir.SwitchCase { value ← sc.value, edge ← rewrite_edge_args(sc.edge, subst) })
+            return variant ir.Term.Switch { val ← resolve_val(subst, val), cases ← new_cases, default_edge ← rewrite_edge_args(default_edge, subst) }
+        }
+        case ir.Term.Return let values then return variant ir.Term.Return { values ← resolve_val_list(subst, values) }
+        case _ then return term
+    }
+}
+
+fn apply_subst_to_func(ir.Func f, map<signed, signed> subst) → ir.Func {
+    if subst.is_empty() then return f
+
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        let list<ir.Inst> new_insts ← b.insts.map(fn (ir.Inst inst) capture ∴ rewrite_inst_with_subst(inst, subst))
+        let ir.Term new_term ← rewrite_term_with_subst(b.term, subst)
+        out_blocks.append(ir.Block { insts ← new_insts, term ← new_term } from b)
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn is_power_of_two(signed n) → bool {
+    return n ≻ 0 and n ∧ (n - 1) ≡ 0
+}
+
+fn align_fits(signed bytes, signed slot_align, types.MemFlags flags) → bool {
+    if slot_align ≺ bytes then return false
+
+    match flags.align {
+        case types.AlignFact.Natural then return true
+        case types.AlignFact.Unaligned then return true
+        case types.AlignFact.Bytes let n then return n ≽ bytes and n ≼ slot_align
+    }
+}
+
+fn slot_fits_access(ir.StackSlot slot, ir.ScalarTy ty, types.MemFlags flags) → bool {
+    let signed bytes ← ir.scalar_ty_bytes(ty)
+
+    if bytes ≼ 0 or bytes ≻ slot.size {
+        return false
+    }
+
+    if slot.size ≻ 8 and slot.size ≢ bytes {
+        return false
+    }
+
+    return align_fits(bytes, slot.align, flags)
+}
+
+fn check_slot_uniform_ty(signed sid, ir.ScalarTy ty, mut map<signed, ir.ScalarTy> slot_tys, mut set<signed> bad) → void {
+    let ir.ScalarTy ∪ none prev ← slot_tys.get(sid)
+
+    if prev ⊨ none {
+        slot_tys[sid] ← ty
+    }
+    elif prev ≢ ty {
+        bad.add(sid)
+    }
+}
+
+fn mark_escaping_vals(list<signed> vals, map<signed, signed> addr_to_slot, mut set<signed> bad) → void {
+    for from vals let v {
+        let signed ∪ none sid ← addr_to_slot.get(v)
+
+        if sid ⊭ none {
+            bad.add(sid)
+        }
+    }
+}
+
+fn scan_load_access(signed addr, signed offset, ir.ScalarTy ty, types.MemFlags flags, map<signed, ir.StackSlot> slots_by_id, map<signed, signed> addr_to_slot, mut map<signed, ir.ScalarTy> slot_tys, mut set<signed> has_load, mut set<signed> bad) → void {
+    let signed ∪ none sid ← addr_to_slot.get(addr)
+
+    if sid ⊨ none then return
+
+    has_load.add(sid)
+    let ir.StackSlot ∪ none slot ← slots_by_id.get(sid)
+
+    if slot ⊨ none or offset ≢ 0 or flags.volatile or ¬ slot_fits_access(slot, ty, flags) {
+        bad.add(sid)
+        return
+    }
+
+    check_slot_uniform_ty(sid, ty, mut slot_tys, mut bad)
+}
+
+fn scan_store_access(signed addr, signed offset, signed val, types.MemFlags flags, bool is_reachable, map<signed, ir.StackSlot> slots_by_id, map<signed, ir.ScalarTy> val_types, map<signed, signed> addr_to_slot, mut map<signed, ir.ScalarTy> slot_tys, mut set<signed> has_reachable_store, mut set<signed> bad) → void {
+    mark_escaping_vals([val], addr_to_slot, mut bad)
+    let signed ∪ none sid ← addr_to_slot.get(addr)
+
+    if sid ⊨ none then return
+
+    if is_reachable {
+        has_reachable_store.add(sid)
+    }
+
+    let ir.StackSlot ∪ none slot ← slots_by_id.get(sid)
+    let ir.ScalarTy ∪ none vty ← val_types.get(val)
+
+    if slot ⊨ none or offset ≢ 0 or flags.volatile or addr_to_slot.has(val) or vty ⊨ none or ¬ slot_fits_access(slot, vty, flags) {
+        bad.add(sid)
+        return
+    }
+
+    check_slot_uniform_ty(sid, vty, mut slot_tys, mut bad)
+}
+
+fn reachable_block_set(ir.Func f) → set<signed> {
+    mut set<signed> out ← empty
+
+    for from ir.rpo_block_ids(f) let bid {
+        out.add(bid)
+    }
+
+    return out
+}
+
+fn scan_inst_slot_addr(ir.Inst inst, map<signed, ir.StackSlot> slots_by_id, mut map<signed, signed> addr_to_slot, mut set<signed> bad) → void {
+    match inst.op {
+        case ir.ScalarOp.StackAddr let sid {
+            if ¬ slots_by_id.has(sid) then return
+
+            let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+            if res.length() ≡ 1 {
+                addr_to_slot[res[0].val] ← sid
+            }
+            else {
+                bad.add(sid)
+            }
+        }
+        case _ {}
+    }
+}
+
+fn collect_slot_addrs(ir.Func f, map<signed, ir.StackSlot> slots_by_id, mut set<signed> bad) → map<signed, signed> {
+    mut map<signed, signed> addr_to_slot ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            scan_inst_slot_addr(inst, slots_by_id, mut addr_to_slot, mut bad)
+        }
+    }
+
+    return addr_to_slot
+}
+
+fn scan_block_for_slots(ir.Block b, bool is_reach, map<signed, ir.StackSlot> slots_by_id, map<signed, ir.ScalarTy> val_types, map<signed, signed> addr_to_slot, mut map<signed, ir.ScalarTy> slot_tys, mut set<signed> has_load, mut set<signed> has_reachable_store, mut set<signed> bad) → void {
+    for from b.insts let inst {
+        match inst.op {
+            case ir.ScalarOp.StackAddr let ? {}
+            case ir.ScalarOp.Load let addr, offset, ty, flags then scan_load_access(addr, offset, ty, flags, slots_by_id, addr_to_slot, mut slot_tys, mut has_load, mut bad)
+            case ir.ScalarOp.Store let addr, offset, val, flags then scan_store_access(addr, offset, val, flags, is_reach, slots_by_id, val_types, addr_to_slot, mut slot_tys, mut has_reachable_store, mut bad)
+            case _ then mark_escaping_vals(ir.inst_used_vals(inst), addr_to_slot, mut bad)
+        }
+    }
+
+    mark_escaping_vals(ir.term_used_vals(b.term), addr_to_slot, mut bad)
+}
+
+fn analyze_promotable_slots(ir.Func f) → SlotAnalysis {
+    let map<signed, ir.ScalarTy> val_types ← collect_val_types(f)
+    mut map<signed, ir.StackSlot> slots_by_id ← empty
+    mut set<signed> bad ← empty
+
+    for from f.slots let s {
+        slots_by_id[s.id] ← s
+
+        if s.kind ≢ ir.SlotKind.Local or s.size ≼ 0 or ¬ is_power_of_two(s.align) {
+            bad.add(s.id)
+        }
+    }
+
+    let map<signed, signed> addr_to_slot ← collect_slot_addrs(f, slots_by_id, mut bad)
+    let set<signed> reachable ← reachable_block_set(f)
+    mut map<signed, ir.ScalarTy> slot_tys ← empty
+    mut set<signed> has_load ← empty
+    mut set<signed> has_reachable_store ← empty
+
+    for from f.blocks let b {
+        scan_block_for_slots(b, reachable.has(b.id), slots_by_id, val_types, addr_to_slot, mut slot_tys, mut has_load, mut has_reachable_store, mut bad)
+    }
+
+    mut list<signed> eligible_ids ← empty
+    mut set<signed> eligible_set ← empty
+
+    for from f.slots let s {
+        if ¬ bad.has(s.id) and slot_tys.has(s.id) {
+            eligible_ids.append(s.id)
+            eligible_set.add(s.id)
+        }
+    }
+
+    return SlotAnalysis { slots_by_id ← slots_by_id, val_types ← val_types, addr_to_slot ← addr_to_slot, slot_tys ← slot_tys, eligible_ids ← eligible_ids, eligible_set ← eligible_set, has_load ← has_load, has_reachable_store ← has_reachable_store }
+}
+
+fn promoted_load_slot(ir.Inst inst, SlotAnalysis sa, set<signed> active_set) → signed ∪ none {
+    match inst.op {
+        case ir.ScalarOp.Load let addr, ?, ?, ? {
+            let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+            if sid ⊭ none and active_set.has(sid) {
+                return sid
+            }
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn promoted_store_slot(ir.Inst inst, SlotAnalysis sa, set<signed> active_set) → signed ∪ none {
+    match inst.op {
+        case ir.ScalarOp.Store let addr, ?, ?, ? {
+            let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+            if sid ⊭ none and active_set.has(sid) {
+                return sid
+            }
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn block_slot_use_def(ir.Block b, SlotAnalysis sa) → list<set<signed>> {
+    mut set<signed> use_before_def ← empty
+    mut set<signed> defs ← empty
+
+    for from b.insts let inst {
+        let signed ∪ none lsid ← promoted_load_slot(inst, sa, sa.eligible_set)
+
+        if lsid ⊭ none and ¬ defs.has(lsid) {
+            use_before_def.add(lsid)
+        }
+
+        let signed ∪ none ssid ← promoted_store_slot(inst, sa, sa.eligible_set)
+
+        if ssid ⊭ none {
+            defs.add(ssid)
+        }
+    }
+
+    return [use_before_def, defs]
+}
+
+fn merge_succ_liveness(list<signed> candidate_ids, set<signed> succ_in, set<signed> defs, mut set<signed> cur) → bool {
+    mut bool grew ← false
+
+    for from candidate_ids let sid {
+        if succ_in.has(sid) and ¬ defs.has(sid) and ¬ cur.has(sid) {
+            cur.add(sid)
+            grew ← true
+        }
+    }
+
+    return grew
+}
+
+fn step_block_slot_liveness(ir.Block b, list<signed> candidate_ids, set<signed> defs, mut map<signed, set<signed>> live_in) → bool {
+    mut set<signed> cur ← copy live_in[b.id]
+    mut bool grew ← false
+
+    for from ir.term_edges(b.term) let edge {
+        let set<signed> ∪ none succ_in ← live_in.get(edge.target)
+
+        if succ_in ⊭ none and merge_succ_liveness(candidate_ids, succ_in, defs, mut cur) {
+            grew ← true
+        }
+    }
+
+    live_in[b.id] ← cur
+    return grew
+}
+
+fn compute_slot_live_in(ir.Func f, SlotAnalysis sa) → map<signed, set<signed>> {
+    mut map<signed, set<signed>> def_b ← empty
+    mut map<signed, set<signed>> live_in ← empty
+
+    for from f.blocks let b {
+        let list<set<signed>> ud ← block_slot_use_def(b, sa)
+        def_b[b.id] ← ud[1]
+        live_in[b.id] ← copy ud[0]
+    }
+
+    mut bool changed ← true
+
+    for ∞ while changed {
+        changed ← false
+
+        for from f.blocks let b {
+            if step_block_slot_liveness(b, sa.eligible_ids, def_b[b.id], mut live_in) {
+                changed ← true
+            }
+        }
+    }
+
+    return live_in
+}
+
+fn filter_safe_promoted_slots(ir.Func f, SlotAnalysis sa, map<signed, set<signed>> live_in) → list<signed> {
+    let set<signed> entry_live ← live_in[f.entry_block]
+    mut list<signed> safe_ids ← empty
+
+    for from sa.eligible_ids let sid {
+        if entry_live.has(sid) then continue
+
+        if sa.has_load.has(sid) and ¬ sa.has_reachable_store.has(sid) {
+            continue
+        }
+
+        safe_ids.append(sid)
+    }
+
+    return safe_ids
+}
+
+fn order_live_slots_for_blocks(ir.Func f, list<signed> safe_ids, map<signed, set<signed>> raw_live_in) → map<signed, list<signed>> {
+    mut map<signed, list<signed>> ordered ← empty
+
+    for from f.blocks let b {
+        let set<signed> lin ← raw_live_in[b.id]
+        ordered[b.id] ← safe_ids.filter(fn (signed sid) capture ∴ lin.has(sid))
+    }
+
+    return ordered
+}
+
+fn alloc_block_slot_params(ir.Func f, map<signed, list<signed>> live_in) → map<signed, map<signed, signed>> {
+    mut signed next_val ← max_val_id(f)
+    mut map<signed, map<signed, signed>> out ← empty
+
+    for from f.blocks let b {
+        mut map<signed, signed> pmap ← empty
+
+        for from live_in[b.id] let sid {
+            pmap[sid] ← next_val
+            next_val ↑
+        }
+
+        out[b.id] ← pmap
+    }
+
+    return out
+}
+
+fn try_consume_promoted_inst(ir.Inst inst, SlotAnalysis sa, set<signed> promoted_set, mut map<signed, signed> slot_val, mut map<signed, signed> alias) → bool {
+    match inst.op {
+        case ir.ScalarOp.StackAddr let sid then return promoted_set.has(sid)
+        case ir.ScalarOp.Store let addr, ?, val, ? {
+            let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+            if sid ⊭ none and promoted_set.has(sid) {
+                slot_val[sid] ← resolve_val(alias, val)
+                return true
+            }
+
+            return false
+        }
+        case ir.ScalarOp.Load let addr, ?, ?, ? {
+            let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+            if sid ⊭ none and promoted_set.has(sid) {
+                let signed res_v ← ir.inst_result_val(inst)
+
+                if res_v ≽ 0 {
+                    alias[res_v] ← slot_val[sid]
+                    return true
+                }
+            }
+
+            return false
+        }
+        case _ then return false
+    }
+}
+
+fn append_promoted_edge_args(ir.Edge edge, map<signed, list<signed>> live_in, map<signed, signed> slot_val) → ir.Edge {
+    mut list<signed> args ← copy edge.args
+    let list<signed> ∪ none needed ← live_in.get(edge.target)
+
+    if needed ⊭ none {
+        for from needed let sid {
+            args.append(slot_val[sid])
+        }
+    }
+
+    return ir.Edge { args ← args } from edge
+}
+
+fn rewrite_promoted_term(ir.Term term, map<signed, list<signed>> live_in, map<signed, signed> slot_val) → ir.Term {
+    match term {
+        case ir.Term.Jump let edge then return variant ir.Term.Jump { edge ← append_promoted_edge_args(edge, live_in, slot_val) }
+        case ir.Term.Branch let cond, te, ee then return variant ir.Term.Branch { cond ← cond, then_edge ← append_promoted_edge_args(te, live_in, slot_val), else_edge ← append_promoted_edge_args(ee, live_in, slot_val) }
+        case ir.Term.Switch let val, cases, default_edge {
+            let list<ir.SwitchCase> new_cases ← cases.map(fn (ir.SwitchCase sc) capture ∴ ir.SwitchCase { value ← sc.value, edge ← append_promoted_edge_args(sc.edge, live_in, slot_val) })
+            return variant ir.Term.Switch { val ← val, cases ← new_cases, default_edge ← append_promoted_edge_args(default_edge, live_in, slot_val) }
+        }
+        case _ then return term
+    }
+}
+
+fn rewrite_block_for_mem2reg(ir.Block b, signed func_id, SlotAnalysis sa, set<signed> promoted_set, map<signed, list<signed>> live_in, map<signed, map<signed, signed>> param_vals, mut map<signed, signed> alias) → ir.Block {
+    mut list<ir.BlockParam> new_params ← copy b.params
+    mut map<signed, signed> slot_val ← empty
+    let ir.Origin param_orig ← ir.origin(func_id, b.id, -1, 0)
+    let map<signed, signed> pmap ← param_vals[b.id]
+
+    for from live_in[b.id] let sid {
+        let signed pv ← pmap[sid]
+        new_params.append(ir.BlockParam { val ← pv, ty ← sa.slot_tys[sid], origin ← param_orig })
+        slot_val[sid] ← pv
+    }
+
+    mut list<ir.Inst> new_insts ← empty
+
+    for from b.insts let inst {
+        if ¬ try_consume_promoted_inst(inst, sa, promoted_set, mut slot_val, mut alias) {
+            new_insts.append(inst)
+        }
+    }
+
+    let ir.Term new_term ← rewrite_promoted_term(b.term, live_in, slot_val)
+    return ir.Block { params ← new_params, insts ← new_insts, term ← new_term } from b
+}
+
+fn rpo_then_unreachable_order(ir.Func f) → list<signed> {
+    mut list<signed> order ← ir.rpo_block_ids(f)
+    mut set<signed> seen ← empty
+
+    for from order let bid {
+        seen.add(bid)
+    }
+
+    for from f.blocks let b {
+        if ¬ seen.has(b.id) {
+            order.append(b.id)
+        }
+    }
+
+    return order
+}
+
+fn run_mem2reg(ir.Func f) → FuncPassState {
+    if f.slots.is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let SlotAnalysis sa ← analyze_promotable_slots(f)
+
+    if sa.eligible_ids.is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let map<signed, set<signed>> raw_live_in ← compute_slot_live_in(f, sa)
+    let list<signed> safe_ids ← filter_safe_promoted_slots(f, sa, raw_live_in)
+
+    if safe_ids.is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    mut set<signed> promoted_set ← empty
+
+    for from safe_ids let sid {
+        promoted_set.add(sid)
+    }
+
+    let map<signed, list<signed>> live_in ← order_live_slots_for_blocks(f, safe_ids, raw_live_in)
+    let map<signed, map<signed, signed>> param_vals ← alloc_block_slot_params(f, live_in)
+    mut map<signed, signed> alias ← empty
+    mut map<signed, ir.Block> rewritten_by_id ← empty
+
+    for from rpo_then_unreachable_order(f) let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            rewritten_by_id[bid] ← rewrite_block_for_mem2reg(b, f.id, sa, promoted_set, live_in, param_vals, mut alias)
+        }
+    }
+
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        out_blocks.append(rewritten_by_id[b.id])
+    }
+
+    let list<ir.StackSlot> remaining_slots ← f.slots.filter(fn (ir.StackSlot s) capture ∴ ¬ promoted_set.has(s.id))
+    let ir.Func updated ← apply_subst_to_func(ir.Func { slots ← remaining_slots, blocks ← out_blocks } from f, alias)
+    let OptStats st ← OptStats { promoted_slots ← safe_ids.length() }
+    return FuncPassState { func ← updated, stats ← st, changed ← true }
+}
+
+@ public
+fn promote_stack_slots(validate.VerifiedFunc vf) → OptResult {
+    let FuncPassState st ← run_mem2reg(vf.func)
+    return finalize_func_pass(vf, st, "promote_stack_slots")
+}
+
+fn entry_has_barrier_between(ir.Block entry, signed store_idx, signed load_idx) → bool {
+    if load_idx ≼ store_idx + 1 then return false
+
+    for range store_idx + 1 ‥ load_idx let idx {
+        if effects.op_effects(entry.insts[idx].op).is_barrier then return true
+    }
+
+    return false
+}
+
+class EntryStoreTracker {
+    mut map<signed, signed> store_count
+    mut map<signed, signed> store_block
+    mut map<signed, signed> store_idx
+    mut map<signed, signed> store_val
+}
+
+fn record_block_slot_stores(ir.Block b, SlotAnalysis sa, mut EntryStoreTracker tr) → void {
+    for from b.insts at [idx] let inst {
+        match inst.op {
+            case ir.ScalarOp.Store let addr, ?, val, ? {
+                let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+                if sid ⊭ none and sa.eligible_set.has(sid) {
+                    tr.store_count[sid] ← (tr.store_count.get(sid) ⁇ 0) + 1
+                    tr.store_block[sid] ← b.id
+                    tr.store_idx[sid] ← idx
+                    tr.store_val[sid] ← val
+                }
+            }
+            case _ {}
+        }
+    }
+}
+
+fn prune_entry_candidates_in_block(ir.Block b, signed entry_block, bool is_reach, SlotAnalysis sa, EntryStoreTracker tr, mut set<signed> cand) → void {
+    for from b.insts at [idx] let inst {
+        let signed ∪ none lsid ← promoted_load_slot(inst, sa, sa.eligible_set)
+
+        if lsid ⊨ none or ¬ cand.has(lsid) {
+            continue
+        }
+
+        let bool before_init ← b.id ≡ entry_block and idx ≺ tr.store_idx[lsid]
+        let bool barrier_hit ← b.id ≡ entry_block and entry_has_barrier_between(b, tr.store_idx[lsid], idx)
+
+        if ¬ is_reach or before_init or barrier_hit or inst.ty ≢ sa.slot_tys[lsid] {
+            cand.delete(lsid)
+        }
+    }
+}
+
+fn collect_single_init_entry_slots(ir.Func f, SlotAnalysis sa, set<signed> reachable) → map<signed, signed> {
+    mut EntryStoreTracker tr ← EntryStoreTracker { store_count ← empty, store_block ← empty, store_idx ← empty, store_val ← empty }
+
+    for from f.blocks let b {
+        record_block_slot_stores(b, sa, mut tr)
+    }
+
+    mut set<signed> cand ← empty
+
+    for from sa.eligible_ids let sid {
+        if tr.store_count.get(sid) ⁇ 0 ≡ 1 and tr.store_block.get(sid) ⁇ (-1) ≡ f.entry_block {
+            cand.add(sid)
+        }
+    }
+
+    if cand.is_empty() then return empty
+
+    for from f.blocks let b {
+        prune_entry_candidates_in_block(b, f.entry_block, reachable.has(b.id), sa, tr, mut cand)
+    }
+
+    mut map<signed, signed> out ← empty
+
+    for from sa.eligible_ids let sid {
+        if cand.has(sid) {
+            out[sid] ← tr.store_val[sid]
+        }
+    }
+
+    return out
+}
+
+fn propagate_single_init_entry_slots(ir.Func f) → FuncPassState {
+    if ¬ ir.predecessor_blocks(f, f.entry_block).is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let SlotAnalysis sa ← analyze_promotable_slots(f)
+
+    if sa.eligible_ids.is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let set<signed> reachable ← reachable_block_set(f)
+    let map<signed, signed> init_vals ← collect_single_init_entry_slots(f, sa, reachable)
+
+    if init_vals.is_empty() then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    mut map<signed, signed> subst ← empty
+    mut signed forwarded ← 0
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        mut list<ir.Inst> kept ← empty
+
+        for from b.insts let inst {
+            let signed ∪ none lsid ← promoted_load_slot(inst, sa, sa.eligible_set)
+
+            if lsid ⊭ none and init_vals.has(lsid) {
+                let signed res_v ← ir.inst_result_val(inst)
+
+                if res_v ≽ 0 {
+                    subst[res_v] ← init_vals[lsid]
+                    forwarded ↑
+                    continue
+                }
+            }
+
+            kept.append(inst)
+        }
+
+        out_blocks.append(ir.Block { insts ← kept } from b)
+    }
+
+    if forwarded ≡ 0 then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let ir.Func updated ← apply_subst_to_func(ir.Func { blocks ← out_blocks } from f, subst)
+    return FuncPassState { func ← updated, stats ← OptStats { forwarded_loads ← forwarded }, changed ← true }
+}
+
+fn ptr_offset_key(signed addr, signed offset) → string {
+    return "§:§"(addr, offset)
+}
+
+fn clear_ptr_forwarding(mut ForwardBlockState fbs) → void {
+    fbs.ptr_val ← empty
+    fbs.ptr_ty ← empty
+}
+
+fn clear_all_forwarding(mut ForwardBlockState fbs) → void {
+    fbs.slot_val ← empty
+    fbs.slot_ty ← empty
+    clear_ptr_forwarding(mut fbs)
+}
+
+fn handle_forward_store(signed addr, signed offset, signed val, types.MemFlags flags, SlotAnalysis sa, mut ForwardBlockState fbs) → void {
+    let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+    if flags.volatile {
+        clear_ptr_forwarding(mut fbs)
+
+        if sid ⊭ none {
+            fbs.slot_val.delete(sid)
+            fbs.slot_ty.delete(sid)
+        }
+
+        return
+    }
+
+    let ir.ScalarTy ∪ none vty ← sa.val_types.get(val)
+
+    if offset ≡ 0 and sid ⊭ none and sa.eligible_set.has(sid) and vty ⊭ none {
+        fbs.slot_val[sid] ← val
+        fbs.slot_ty[sid] ← vty
+        return
+    }
+
+    clear_ptr_forwarding(mut fbs)
+
+    if vty ⊭ none {
+        let string k ← ptr_offset_key(addr, offset)
+        fbs.ptr_val[k] ← val
+        fbs.ptr_ty[k] ← vty
+    }
+}
+
+fn try_forward_load(ir.Inst inst, signed addr, signed offset, ir.ScalarTy ty, types.MemFlags flags, SlotAnalysis sa, mut ForwardBlockState fbs, mut map<signed, signed> subst) → bool {
+    if flags.volatile then return false
+
+    let signed res_v ← ir.inst_result_val(inst)
+
+    if res_v ≺ 0 then return false
+
+    let signed ∪ none sid ← sa.addr_to_slot.get(addr)
+
+    if offset ≡ 0 and sid ⊭ none and sa.eligible_set.has(sid) {
+        let signed ∪ none prev_v ← fbs.slot_val.get(sid)
+        let ir.ScalarTy ∪ none prev_ty ← fbs.slot_ty.get(sid)
+
+        if prev_v ⊭ none and prev_ty ⊭ none and prev_ty ≡ ty {
+            subst[res_v] ← prev_v
+            return true
+        }
+
+        fbs.slot_val[sid] ← res_v
+        fbs.slot_ty[sid] ← ty
+        return false
+    }
+
+    let string k ← ptr_offset_key(addr, offset)
+    let signed ∪ none prev_pv ← fbs.ptr_val.get(k)
+    let ir.ScalarTy ∪ none prev_pty ← fbs.ptr_ty.get(k)
+
+    if prev_pv ⊭ none and prev_pty ⊭ none and prev_pty ≡ ty {
+        subst[res_v] ← prev_pv
+        return true
+    }
+
+    fbs.ptr_val[k] ← res_v
+    fbs.ptr_ty[k] ← ty
+    return false
+}
+
+fn forward_block_insts(ir.Block b, SlotAnalysis sa, mut map<signed, signed> subst, mut signed forwarded) → ir.Block {
+    mut ForwardBlockState fbs ← ForwardBlockState { slot_val ← empty, slot_ty ← empty, ptr_val ← empty, ptr_ty ← empty }
+    mut list<ir.Inst> kept ← empty
+
+    for from b.insts let orig {
+        let ir.Inst inst ← rewrite_inst_with_subst(orig, subst)
+        let effects.EffectSummary eff ← effects.op_effects(inst.op)
+
+        match inst.op {
+            case ir.ScalarOp.Store let addr, offset, val, flags {
+                handle_forward_store(addr, offset, val, flags, sa, mut fbs)
+                kept.append(inst)
+            }
+            case ir.ScalarOp.Load let addr, offset, ty, flags {
+                if try_forward_load(inst, addr, offset, ty, flags, sa, mut fbs, mut subst) {
+                    forwarded ↑
+                }
+                else {
+                    kept.append(inst)
+                }
+            }
+            case _ {
+                if eff.is_barrier {
+                    clear_all_forwarding(mut fbs)
+                }
+                elif eff.writes_memory {
+                    clear_ptr_forwarding(mut fbs)
+                }
+
+                kept.append(inst)
+            }
+        }
+    }
+
+    return ir.Block { insts ← kept, term ← rewrite_term_with_subst(b.term, subst) } from b
+}
+
+fn forward_intrablock_loads(ir.Func f) → FuncPassState {
+    let SlotAnalysis sa ← analyze_promotable_slots(f)
+    mut map<signed, signed> subst ← empty
+    mut signed forwarded ← 0
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        out_blocks.append(forward_block_insts(b, sa, mut subst, mut forwarded))
+    }
+
+    if forwarded ≡ 0 then return FuncPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    let ir.Func updated ← apply_subst_to_func(ir.Func { blocks ← out_blocks } from f, subst)
+    return FuncPassState { func ← updated, stats ← OptStats { forwarded_loads ← forwarded }, changed ← true }
+}
+
+fn run_propagate_and_forward(ir.Func f) → FuncPassState {
+    let FuncPassState p1 ← propagate_single_init_entry_slots(f)
+    let FuncPassState p2 ← forward_intrablock_loads(p1.func)
+    let OptStats total ← add_stats(p1.stats, p2.stats)
+    return FuncPassState { func ← p2.func, stats ← total, changed ← p1.changed or p2.changed }
+}
+
+@ public
+fn propagate_and_forward_slots(validate.VerifiedFunc vf) → OptResult {
+    let FuncPassState st ← run_propagate_and_forward(vf.func)
+    return finalize_func_pass(vf, st, "propagate_and_forward_slots")
+}
+
+fn step_overwritten_store(ir.Inst inst, SlotAnalysis sa, mut set<signed> overwritten) → bool {
+    let signed ∪ none ssid ← promoted_store_slot(inst, sa, sa.eligible_set)
+
+    if ssid ⊭ none {
+        if overwritten.has(ssid) then return false
+
+        overwritten.add(ssid)
+        return true
+    }
+
+    let signed ∪ none lsid ← promoted_load_slot(inst, sa, sa.eligible_set)
+
+    if lsid ⊭ none {
+        overwritten.delete(lsid)
+    }
+    elif effects.op_effects(inst.op).is_barrier {
+        overwritten ← empty
+    }
+
+    return true
+}
+
+fn drop_overwritten_stores_in_block(ir.Block b, SlotAnalysis sa, mut signed removed) → ir.Block {
+    let signed n ← b.insts.length()
+
+    if n ≡ 0 then return b
+
+    mut list<bool> keep ← empty
+
+    for exclusive n {
+        keep.append(true)
+    }
+
+    mut set<signed> overwritten ← empty
+
+    for reverse 0 ‥ n let idx {
+        if ¬ step_overwritten_store(b.insts[idx], sa, mut overwritten) {
+            keep[idx] ← false
+            removed ↑
+        }
+    }
+
+    mut list<ir.Inst> kept ← empty
+
+    for exclusive n let idx {
+        if keep[idx] {
+            kept.append(b.insts[idx])
+        }
+    }
+
+    return ir.Block { insts ← kept } from b
+}
+
+fn drop_unread_slot_stores(ir.Func f, SlotAnalysis sa, mut signed removed) → ir.Func {
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        mut list<ir.Inst> kept ← empty
+
+        for from b.insts let inst {
+            let signed ∪ none ssid ← promoted_store_slot(inst, sa, sa.eligible_set)
+
+            if ssid ⊭ none and ¬ sa.has_load.has(ssid) {
+                removed ↑
+                continue
+            }
+
+            kept.append(inst)
+        }
+
+        out_blocks.append(ir.Block { insts ← kept } from b)
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn is_effect_pure_droppable(ir.Inst inst) → bool {
+    let effects.EffectSummary eff ← effects.op_effects(inst.op)
+    return eff.pure and eff.can_speculate and ¬ eff.may_trap and ¬ eff.has_side_effect and ¬ eff.reads_memory and ¬ eff.writes_memory and ¬ eff.has_call and ¬ eff.is_barrier
+}
+
+fn collect_used_val_set(ir.Func f) → set<signed> {
+    mut set<signed> used ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            for from ir.inst_used_vals(inst) let u {
+                used.add(u)
+            }
+        }
+
+        for from ir.term_used_vals(b.term) let u {
+            used.add(u)
+        }
+    }
+
+    return used
+}
+
+fn eliminate_pure_dead_ops_step(ir.Func f, mut signed removed) → list<ir.Block> {
+    let set<signed> used ← collect_used_val_set(f)
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        mut list<ir.Inst> kept ← empty
+
+        for from b.insts let inst {
+            let list<signed> defs ← ir.inst_def_vals(inst)
+
+            if is_effect_pure_droppable(inst) and defs.all(fn (signed v) capture ∴ ¬ used.has(v)) {
+                removed ↑
+                continue
+            }
+
+            kept.append(inst)
+        }
+
+        out_blocks.append(ir.Block { insts ← kept } from b)
+    }
+
+    return out_blocks
+}
+
+fn prune_unused_local_slots(ir.Func f) → ir.Func {
+    if f.slots.is_empty() then return f
+
+    mut set<signed> referenced ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.StackAddr let sid then referenced.add(sid)
+                case _ {}
+            }
+        }
+    }
+
+    let list<ir.StackSlot> kept ← f.slots.filter(fn (ir.StackSlot s) capture ∴ s.kind ≢ ir.SlotKind.Local or referenced.has(s.id))
+
+    if kept.length() ≡ f.slots.length() then return f
+
+    return ir.Func { slots ← kept } from f
+}
+
+fn run_dce(ir.Func f) → FuncPassState {
+    let SlotAnalysis sa ← analyze_promotable_slots(f)
+    mut signed dead_stores ← 0
+    mut list<ir.Block> after_overwritten ← empty
+
+    for from f.blocks let b {
+        after_overwritten.append(drop_overwritten_stores_in_block(b, sa, mut dead_stores))
+    }
+
+    mut ir.Func cur ← drop_unread_slot_stores(ir.Func { blocks ← after_overwritten } from f, sa, mut dead_stores)
+    mut signed dead_ops ← 0
+
+    for ∞ {
+        let signed before ← dead_ops
+        let list<ir.Block> next_blocks ← eliminate_pure_dead_ops_step(cur, mut dead_ops)
+        cur ← ir.Func { blocks ← next_blocks } from cur
+
+        if dead_ops ≡ before then break
+    }
+
+    let signed slots_before ← cur.slots.length()
+    cur ← prune_unused_local_slots(cur)
+    let bool slots_changed ← cur.slots.length() ≢ slots_before
+    let bool changed ← dead_stores ≻ 0 or dead_ops ≻ 0 or slots_changed
+    let OptStats st ← OptStats { dead_stores_removed ← dead_stores, dead_ops_removed ← dead_ops }
+    return FuncPassState { func ← cur, stats ← st, changed ← changed }
+}
+
+@ public
+fn eliminate_dead_code(validate.VerifiedFunc vf) → OptResult {
+    let FuncPassState st ← run_dce(vf.func)
+    return finalize_func_pass(vf, st, "eliminate_dead_code")
+}
+
+fn find_param_index(list<ir.BlockParam> params, signed target_val) → signed {
+    for from params at [pi] let bp {
+        if bp.val ≡ target_val then return pi
+    }
+
+    return -1
+}
+
+fn build_param_forward_indices(list<ir.BlockParam> params, list<signed> args) → list<signed> ∪ none {
+    mut list<signed> indices ← empty
+
+    for from args let arg {
+        let signed idx ← find_param_index(params, arg)
+
+        if idx ≺ 0 then return null
+
+        indices.append(idx)
+    }
+
+    return indices
+}
+
+fn match_trampoline_redirect(ir.Block b, signed entry_block) → JumpRedirect ∪ none {
+    if b.id ≡ entry_block or ¬ b.insts.is_empty() {
+        return null
+    }
+
+    match b.term {
+        case ir.Term.Jump let edge {
+            if edge.target ≡ b.id then return null
+
+            if b.params.is_empty() and edge.args.is_empty() {
+                return JumpRedirect { target ← edge.target, param_indices ← empty }
+            }
+
+            let list<signed> ∪ none indices ← build_param_forward_indices(b.params, edge.args)
+
+            if indices ⊨ none then return null
+
+            return JumpRedirect { target ← edge.target, param_indices ← indices }
+        }
+        case _ then return null
+    }
+}
+
+fn thread_edge_target(ir.Edge edge, map<signed, JumpRedirect> redirects) → ThreadOutcome {
+    mut signed cur_target ← edge.target
+    mut list<signed> cur_args ← copy edge.args
+    mut set<signed> visited ← empty
+    mut bool moved ← false
+
+    for ∞ {
+        let JumpRedirect ∪ none redir ← redirects.get(cur_target)
+
+        if redir ⊨ none or visited.has(cur_target) {
+            break
+        }
+
+        visited.add(cur_target)
+        mut list<signed> next_args ← empty
+
+        for from redir.param_indices let idx {
+            next_args.append(cur_args[idx])
+        }
+
+        cur_target ← redir.target
+        cur_args ← next_args
+        moved ← true
+    }
+
+    if ¬ moved then return ThreadOutcome { edge ← edge, changed ← false }
+
+    return ThreadOutcome { edge ← ir.Edge { target ← cur_target, args ← cur_args } from edge, changed ← true }
+}
+
+fn thread_edge_counting(ir.Edge edge, map<signed, JumpRedirect> redirects, mut signed threaded) → ir.Edge {
+    let ThreadOutcome out ← thread_edge_target(edge, redirects)
+
+    if out.changed {
+        threaded ↑
+    }
+
+    return out.edge
+}
+
+fn thread_switch_cases(list<ir.SwitchCase> cases, map<signed, JumpRedirect> redirects, mut signed threaded) → list<ir.SwitchCase> {
+    mut list<ir.SwitchCase> out ← empty
+
+    for from cases let sc {
+        out.append(ir.SwitchCase { value ← sc.value, edge ← thread_edge_counting(sc.edge, redirects, mut threaded) })
+    }
+
+    return out
+}
+
+fn thread_block_term(ir.Term term, map<signed, JumpRedirect> redirects, mut signed threaded) → ir.Term {
+    match term {
+        case ir.Term.Jump let edge then return variant ir.Term.Jump { edge ← thread_edge_counting(edge, redirects, mut threaded) }
+        case ir.Term.Branch let cond, te, ee then return variant ir.Term.Branch { cond ← cond, then_edge ← thread_edge_counting(te, redirects, mut threaded), else_edge ← thread_edge_counting(ee, redirects, mut threaded) }
+        case ir.Term.Switch let val, cases, default_edge then return variant ir.Term.Switch { val ← val, cases ← thread_switch_cases(cases, redirects, mut threaded), default_edge ← thread_edge_counting(default_edge, redirects, mut threaded) }
+        case _ then return term
+    }
+}
+
+fn thread_empty_jumps_pass(ir.Func f, mut signed threaded) → ir.Func {
+    mut map<signed, JumpRedirect> redirects ← empty
+
+    for from f.blocks let b {
+        let JumpRedirect ∪ none redir ← match_trampoline_redirect(b, f.entry_block)
+
+        if redir ⊭ none {
+            redirects[b.id] ← redir
+        }
+    }
+
+    if redirects.is_empty() then return f
+
+    let signed before ← threaded
+    mut list<ir.Block> threaded_blocks ← empty
+
+    for from f.blocks let b {
+        threaded_blocks.append(ir.Block { term ← thread_block_term(b.term, redirects, mut threaded) } from b)
+    }
+
+    mut set<signed> referenced ← empty
+    referenced.add(f.entry_block)
+
+    for from threaded_blocks let b {
+        for from ir.term_edges(b.term) let e {
+            referenced.add(e.target)
+        }
+    }
+
+    let list<ir.Block> kept ← threaded_blocks.filter(fn (ir.Block b) capture ∴ referenced.has(b.id) or ¬ redirects.has(b.id))
+
+    if threaded - before ≡ 0 and kept.length() ≡ f.blocks.length() {
+        return f
+    }
+
+    return ir.Func { blocks ← kept } from f
+}
+
+fn count_in_edges(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> counts ← empty
+
+    for from f.blocks let b {
+        for from ir.term_edges(b.term) let e {
+            counts[e.target] ← (counts.get(e.target) ⁇ 0) + 1
+        }
+    }
+
+    return counts
+}
+
+fn find_mergeable_pair(ir.Func f, map<signed, signed> in_edges, map<signed, signed> block_pos) → list<signed> {
+    for from f.blocks at [pi] let b {
+        match b.term {
+            case ir.Term.Jump let edge {
+                if edge.target ≢ b.id and edge.target ≢ f.entry_block and in_edges.get(edge.target) ⁇ 0 ≡ 1 {
+                    let signed si ← block_pos.get(edge.target) ⁇ (-1)
+
+                    if si ≽ 0 and f.blocks[si].params.length() ≡ edge.args.length() {
+                        return [pi, si]
+                    }
+                }
+            }
+            case _ {}
+        }
+    }
+
+    return empty
+}
+
+fn merge_block_pair(ir.Func f, signed pi, signed si) → ir.Func {
+    let ir.Block pred ← f.blocks[pi]
+    let ir.Block succ ← f.blocks[si]
+    mut map<signed, signed> param_subst ← empty
+
+    match pred.term {
+        case ir.Term.Jump let edge {
+            let signed count ← succ.params.length() ⊓ edge.args.length()
+
+            for exclusive count let k {
+                param_subst[succ.params[k].val] ← edge.args[k]
+            }
+        }
+        case _ {}
+    }
+
+    mut list<ir.Inst> merged_insts ← copy pred.insts
+    merged_insts.extend(succ.insts)
+    let ir.Block merged_pred ← ir.Block { insts ← merged_insts, term ← succ.term, term_origin ← succ.term_origin } from pred
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks at [k] let b {
+        if k ≡ pi {
+            out_blocks.append(merged_pred)
+        }
+        elif k ≢ si {
+            out_blocks.append(b)
+        }
+    }
+
+    return apply_subst_to_func(ir.Func { blocks ← out_blocks } from f, param_subst)
+}
+
+fn merge_single_pred_blocks_pass(ir.Func f, mut signed merged) → ir.Func {
+    mut ir.Func cur ← copy f
+
+    for ∞ {
+        let map<signed, signed> in_edges ← count_in_edges(cur)
+        mut map<signed, signed> block_pos ← empty
+
+        for from cur.blocks at [bi] let b {
+            block_pos[b.id] ← bi
+        }
+
+        let list<signed> pair ← find_mergeable_pair(cur, in_edges, block_pos)
+
+        if pair.is_empty() then break
+
+        cur ← merge_block_pair(cur, pair[0], pair[1])
+        merged ↑
+    }
+
+    return cur
+}
+
+fn run_cfg_cleanup(ir.Func f) → FuncPassState {
+    mut signed threaded ← 0
+    mut signed merged ← 0
+    mut ir.Func cur ← thread_empty_jumps_pass(f, mut threaded)
+    let bool first_thread_blocks ← cur.blocks.length() ≢ f.blocks.length()
+    cur ← merge_single_pred_blocks_pass(cur, mut merged)
+    cur ← thread_empty_jumps_pass(cur, mut threaded)
+    let bool changed ← threaded ≻ 0 or merged ≻ 0 or first_thread_blocks
+    let OptStats st ← OptStats { threaded_jumps ← threaded, merged_blocks ← merged }
+    return FuncPassState { func ← cur, stats ← st, changed ← changed }
+}
+
+@ public
+fn cleanup_cfg(validate.VerifiedFunc vf) → OptResult {
+    let FuncPassState st ← run_cfg_cleanup(vf.func)
+    return finalize_func_pass(vf, st, "cleanup_cfg")
+}
+
+@ public
+fn optimize_func(validate.VerifiedFunc vf, bool enable_opt) → OptResult {
+    if ¬ enable_opt then return OptResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, stats ← empty_stats() }
+
+    let FuncPassState p_mem ← run_mem2reg(vf.func)
+    let FuncPassState p_fwd1 ← run_propagate_and_forward(p_mem.func)
+    let FuncPassState p_dce1 ← run_dce(p_fwd1.func)
+    let FuncPassState p_cfg ← run_cfg_cleanup(p_dce1.func)
+    let FuncPassState p_fwd2 ← run_propagate_and_forward(p_cfg.func)
+    let FuncPassState p_dce2 ← run_dce(p_fwd2.func)
+    let bool changed ← p_mem.changed or p_fwd1.changed or p_dce1.changed or p_cfg.changed or p_fwd2.changed or p_dce2.changed
+    mut OptStats stats ← add_stats(p_mem.stats, p_fwd1.stats)
+    stats ← add_stats(stats, p_dce1.stats)
+    stats ← add_stats(stats, p_cfg.stats)
+    stats ← add_stats(stats, p_fwd2.stats)
+    stats ← add_stats(stats, p_dce2.stats)
+    let FuncPassState final_st ← FuncPassState { func ← p_dce2.func, stats ← stats, changed ← changed }
+    return finalize_func_pass(vf, final_st, "optimize_func")
+}
+
+@ public
+fn optimize_module(validate.VerifiedModule vm, bool enable_opt) → OptModuleResult {
+    if ¬ enable_opt then return OptModuleResult { verified ← vm, source_revision ← vm.module.revision, changed ← false, stats ← empty_stats() }
+
+    mut list<ir.Func> out_funcs ← empty
+    mut OptStats total_stats ← empty_stats()
+    mut bool any_changed ← false
+
+    for from vm.module.functions let f {
+        let validate.VerifiedFunc fvf ← validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
+        let OptResult fres ← optimize_func(fvf, true)
+        out_funcs.append(fres.verified.func)
+        total_stats ← add_stats(total_stats, fres.stats)
+
+        if fres.changed {
+            any_changed ← true
+        }
+    }
+
+    if ¬ any_changed then return OptModuleResult { verified ← vm, source_revision ← vm.module.revision, changed ← false, stats ← total_stats }
+
+    let ir.Module updated ← ir.bump_module_revision(ir.Module { functions ← out_funcs } from vm.module)
+    let validate.VerifiedModule verified ← verify_rewritten_module(updated, "optimize_module")
+    return OptModuleResult { verified ← verified, source_revision ← vm.module.revision, changed ← true, stats ← total_stats }
+}
+
++++ faber test
+import from "norma:lir/types"
+import from "norma:isa/ir"
+import from "norma:isa/validate"
+import from "norma:isa/opt_scalar"
+
+fn orig(signed b, signed i) → ir.Origin {
+    return ir.origin(0, b, i, 0)
+}
+
+fn verify_or_panic(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid test func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn verify_mod_or_panic(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "expected valid test module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn count_op_stack_addr(ir.Func f) → signed {
+    mut signed n ← 0
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.StackAddr let ? then n ↑
+                case _ {}
+            }
+        }
+    }
+
+    return n
+}
+
+fn count_op_load(ir.Func f) → signed {
+    mut signed n ← 0
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Load let ?, ?, ?, ? then n ↑
+                case _ {}
+            }
+        }
+    }
+
+    return n
+}
+
+fn count_op_store(ir.Func f) → signed {
+    mut signed n ← 0
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Store let ?, ?, ?, ? then n ↑
+                case _ {}
+            }
+        }
+    }
+
+    return n
+}
+
+describe "norma:isa/opt_scalar mem2reg slot promotion" {
+    test "promotes diamond and loop uniform local stack slots to SSA block params" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, o), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 1, offset ← 0, val ← 2, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 3, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(4, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 3, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o), ir.make_scalar_inst(5, 5, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 4, rhs ← 0 }, o)], term ← variant ir.Term.Branch { cond ← 5, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(6, 6, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(7, 7, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 6, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o), ir.make_scalar_inst(8, 8, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, o), ir.make_scalar_inst(9, 9, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 7, rhs ← 8 }, o), ir.make_void_inst(10, variant ir.ScalarOp.Store { addr ← 6, offset ← 0, val ← 9, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [] } }, term_origin ← orig(2, -1) }
+        let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(11, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(12, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 10, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o)], term ← variant ir.Term.Return { values ← [11] }, term_origin ← orig(3, -1) }
+        let ir.Func f ← ir.Func { id ← 0, name ← "loop_slot", revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I64], slots ← [s0], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.promote_stack_slots(vf)
+        assert res.changed
+        assert res.source_revision ≡ 1
+        assert res.verified.func.revision ≡ 2
+        assert ¬ validate.is_func_proof_current(vf, res.verified.func)
+        assert validate.is_func_proof_current(res.verified, res.verified.func)
+        assert res.stats.promoted_slots ≡ 1
+        assert res.verified.func.slots.is_empty()
+        assert count_op_stack_addr(res.verified.func) ≡ 0
+        assert count_op_load(res.verified.func) ≡ 0
+        assert count_op_store(res.verified.func) ≡ 0
+        assert res.verified.func.blocks[1].params.length() ≡ 1
+        assert res.verified.func.blocks[3].params.length() ≡ 1
+    }
+
+    test "rejects address escape, slot-addr store, size/align mismatch, volatile, offset, and OutParam" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let types.MemFlags vmf ← types.mem_volatile(variant types.AlignFact.Natural)
+        let types.MemFlags align8_mf ← types.MemFlags { align ← variant types.AlignFact.Bytes { n ← 8 }, volatile ← false }
+        let ir.StackSlot s_escape ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_store_addr ← ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_small ← ir.StackSlot { id ← 2, size ← 4, align ← 4, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_align_bad ← ir.StackSlot { id ← 3, size ← 8, align ← 4, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_vol ← ir.StackSlot { id ← 4, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_off ← ir.StackSlot { id ← 5, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_out ← ir.StackSlot { id ← 6, size ← 8, align ← 8, kind ← ir.SlotKind.OutParam }
+        let ir.StackSlot s_mixed ← ir.StackSlot { id ← 7, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_i32 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 10, offset ← 0, val ← 0, flags ← mf }, o),
+            ir.make_scalar_inst(2, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 10, offset ← 0 }, o),
+            ir.make_scalar_inst(3, 12, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o),
+            ir.make_void_inst(4, variant ir.ScalarOp.Store { addr ← 11, offset ← 0, val ← 12, flags ← mf }, o),
+            ir.make_scalar_inst(5, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 2 }, o),
+            ir.make_void_inst(6, variant ir.ScalarOp.Store { addr ← 13, offset ← 0, val ← 0, flags ← mf }, o),
+            ir.make_scalar_inst(7, 14, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 3 }, o),
+            ir.make_void_inst(8, variant ir.ScalarOp.Store { addr ← 14, offset ← 0, val ← 1, flags ← align8_mf }, o),
+            ir.make_scalar_inst(9, 15, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 4 }, o),
+            ir.make_void_inst(10, variant ir.ScalarOp.Store { addr ← 15, offset ← 0, val ← 0, flags ← vmf }, o),
+            ir.make_scalar_inst(11, 16, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 5 }, o),
+            ir.make_void_inst(12, variant ir.ScalarOp.Store { addr ← 16, offset ← 4, val ← 1, flags ← mf }, o),
+            ir.make_scalar_inst(13, 17, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 6 }, o),
+            ir.make_void_inst(14, variant ir.ScalarOp.Store { addr ← 17, offset ← 0, val ← 0, flags ← mf }, o),
+            ir.make_scalar_inst(15, 18, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 7 }, o),
+            ir.make_void_inst(16, variant ir.ScalarOp.Store { addr ← 18, offset ← 0, val ← 1, flags ← mf }, o),
+            ir.make_scalar_inst(17, 19, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 18, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [19] }, term_origin ← orig(0, -1) }
+        let ir.Func f ← ir.Func { id ← 1, name ← "reject_all", revision ← 1, params ← [p0, p_i32], rets ← [ir.ScalarTy.I64], slots ← [s_escape, s_store_addr, s_small, s_align_bad, s_vol, s_off, s_out, s_mixed], entry_block ← 0, blocks ← [b0] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.promote_stack_slots(vf)
+        assert ¬ res.changed
+        assert res.stats.promoted_slots ≡ 0
+        assert res.verified.func.slots.length() ≡ 8
+        assert res.verified.func.revision ≡ 1
+    }
+
+    test "rejects uninitialized and partial-init multi-def hazards while promoting safe sibling slot" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.StackSlot s_partial ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_safe ← ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_cond ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← o }
+        let ir.FuncParam p_val ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o), ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 2, offset ← 0, val ← 1, flags ← mf }, o)], term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(2, 3, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_void_inst(3, variant ir.ScalarOp.Store { addr ← 3, offset ← 0, val ← 1, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [] } }, term_origin ← orig(2, -1) }
+        let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(4, 4, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(5, 5, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 4, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o), ir.make_scalar_inst(6, 6, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o), ir.make_scalar_inst(7, 7, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 6, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o), ir.make_scalar_inst(8, 8, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 5, rhs ← 7 }, o)], term ← variant ir.Term.Return { values ← [8] }, term_origin ← orig(3, -1) }
+        let ir.Func f ← ir.Func { id ← 2, name ← "partial_init", revision ← 1, params ← [p_cond, p_val], rets ← [ir.ScalarTy.I64], slots ← [s_partial, s_safe], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.promote_stack_slots(vf)
+        assert res.changed
+        assert res.stats.promoted_slots ≡ 1
+        assert res.verified.func.slots.length() ≡ 1
+        assert res.verified.func.slots[0].id ≡ 0
+        assert count_op_load(res.verified.func) ≡ 1
+    }
+}
+
+describe "norma:isa/opt_scalar forwarding, DCE, and CFG cleanup" {
+    test "forwards non-aliasing stores and stops at aliasing writes and barriers" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let types.MemFlags vmf ← types.mem_volatile(variant types.AlignFact.Natural)
+        let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_ext ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }
+        let ir.FuncParam p_val ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 10, offset ← 0, val ← 1, flags ← mf }, o),
+            ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← mf }, o),
+            ir.make_scalar_inst(3, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 10, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o),
+            ir.make_scalar_inst(4, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o),
+            ir.make_void_inst(5, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_scalar_inst(6, 13, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 10, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o),
+            ir.make_scalar_inst(7, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I64, flags ← vmf }, o),
+            ir.make_scalar_inst(8, 15, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 11, rhs ← 12 }, o),
+            ir.make_scalar_inst(9, 16, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 13, rhs ← 14 }, o),
+            ir.make_scalar_inst(10, 17, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 15, rhs ← 16 }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [17] }, term_origin ← orig(0, -1) }
+        let ir.Func f ← ir.Func { id ← 3, name ← "fwd_barriers", revision ← 1, params ← [p_ext, p_val], rets ← [ir.ScalarTy.I64], slots ← [s0], entry_block ← 0, blocks ← [b0] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.propagate_and_forward_slots(vf)
+        assert res.changed
+        assert res.stats.forwarded_loads ≡ 2
+        assert count_op_load(res.verified.func) ≡ 2
+    }
+
+    test "DCE eliminates dead stores and pure ops while preserving trapping, volatile, fence, atomic, and call ops" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let types.MemFlags vmf ← types.mem_volatile(variant types.AlignFact.Natural)
+        let ir.StackSlot s_dead ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_a ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_b ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_ptr ← ir.FuncParam { val ← 2, ty ← ir.ScalarTy.Ptr, origin ← o }
+        let ir.FuncParam p_flt ← ir.FuncParam { val ← 3, ty ← ir.ScalarTy.F64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 10, offset ← 0, val ← 0, flags ← mf }, o),
+            ir.make_scalar_inst(2, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 99 } }, o),
+            ir.make_scalar_inst(3, 12, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 11 }, o),
+            ir.make_scalar_inst(4, 13, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 }, o),
+            ir.make_scalar_inst(5, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 3, dst_ty ← ir.ScalarTy.I64 }, o),
+            ir.make_scalar_inst(6, 15, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 2, offset ← 0, ty ← ir.ScalarTy.I64, flags ← vmf }, o),
+            ir.make_void_inst(7, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_scalar_inst(8, 16, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 2, val ← 0, expected ← null, ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_scalar_inst(9, 17, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 9, args ← [0] }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig(0, -1) }
+        let ir.Func f ← ir.Func { id ← 4, name ← "dce_effects", revision ← 1, params ← [p_a, p_b, p_ptr, p_flt], rets ← [ir.ScalarTy.I64], slots ← [s_dead], entry_block ← 0, blocks ← [b0] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.eliminate_dead_code(vf)
+        assert res.changed
+        assert res.stats.dead_stores_removed ≡ 1
+        assert res.stats.dead_ops_removed ≡ 3
+        assert res.verified.func.slots.is_empty()
+        assert res.verified.func.blocks[0].insts.length() ≡ 6
+    }
+
+    test "threads empty jumps and merges single-pred blocks including block params" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 0, rhs ← 1 }, o)], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 4, args ← [0] } }, term_origin ← orig(3, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 4, target ← 4, args ← [1] } }, term_origin ← orig(2, -1) }
+        let ir.Block b4 ← ir.Block { id ← 4, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← orig(4, -1) }], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 5, target ← 5, args ← [3] } }, term_origin ← orig(4, -1) }
+        let ir.Block b5 ← ir.Block { id ← 5, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I64, origin ← orig(5, -1) }], insts ← [ir.make_scalar_inst(1, 5, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 0 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 6, target ← 6, args ← [5] } }, term_origin ← orig(5, -1) }
+        let ir.Block b6 ← ir.Block { id ← 6, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I64, origin ← orig(6, -1) }], insts ← [ir.make_scalar_inst(2, 7, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 1 }, o)], term ← variant ir.Term.Return { values ← [7] }, term_origin ← orig(6, -1) }
+        let ir.Func f ← ir.Func { id ← 5, name ← "cfg_clean", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b3, b2, b4, b5, b6] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.cleanup_cfg(vf)
+        assert res.changed
+        assert res.stats.threaded_jumps ≡ 3
+        assert res.stats.merged_blocks ≡ 1
+        assert res.verified.func.blocks.length() ≡ 4
+    }
+
+    test "mem2reg rejects loop read-before-write, entry uninit, Copy/Call/Return escapes, and oversized struct slot" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.StackSlot s_uninit_loop ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_copy_esc ← ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_call_esc ← ir.StackSlot { id ← 2, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_struct16 ← ir.StackSlot { id ← 3, size ← 16, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o), ir.make_scalar_inst(1, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.Copy { src ← 10 }, o), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 11, offset ← 0, val ← 0, flags ← mf }, o), ir.make_scalar_inst(3, 12, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 2 }, o), ir.make_scalar_inst(4, 13, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 9, args ← [12] }, o), ir.make_scalar_inst(5, 14, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 3 }, o), ir.make_void_inst(6, variant ir.ScalarOp.Store { addr ← 14, offset ← 0, val ← 0, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(7, 15, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(8, 16, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 15, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o), ir.make_void_inst(9, variant ir.ScalarOp.Store { addr ← 15, offset ← 0, val ← 0, flags ← mf }, o), ir.make_scalar_inst(10, 17, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 16, rhs ← 0 }, o)], term ← variant ir.Term.Branch { cond ← 17, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [13] }, term_origin ← orig(2, -1) }
+        let ir.Func f ← ir.Func { id ← 6, name ← "reject_hazards", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], slots ← [s_uninit_loop, s_copy_esc, s_call_esc, s_struct16], entry_block ← 0, blocks ← [b0, b1, b2] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult res ← opt_scalar.promote_stack_slots(vf)
+        assert ¬ res.changed
+        assert res.verified.func.slots.length() ≡ 4
+    }
+
+    test "mem2reg promotes Switch targets and F64 local slots while DCE preserves multi-result ovf and trapping ops" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.StackSlot s_flt ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_ovw ← ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_sel ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_f0 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F64, origin ← o }
+        let ir.FuncParam p_f1 ← ir.FuncParam { val ← 2, ty ← ir.ScalarTy.F64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o), ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 10, offset ← 0, val ← 0, flags ← mf }, o), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 10, offset ← 0, val ← 0, flags ← mf }, o), ir.make_inst(3, [ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 12, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 0 }, o)], term ← variant ir.Term.Switch { val ← 0, cases ← [ir.SwitchCase { value ← 0, edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }], default_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(4, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_void_inst(5, variant ir.ScalarOp.Store { addr ← 13, offset ← 0, val ← 1, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(6, 14, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_void_inst(7, variant ir.ScalarOp.Store { addr ← 14, offset ← 0, val ← 2, flags ← mf }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [] } }, term_origin ← orig(2, -1) }
+        let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(8, 15, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(9, 16, ir.ScalarTy.F64, variant ir.ScalarOp.Load { addr ← 15, offset ← 0, ty ← ir.ScalarTy.F64, flags ← mf }, o)], term ← variant ir.Term.Return { values ← [16] }, term_origin ← orig(3, -1) }
+        let ir.Func f ← ir.Func { id ← 7, name ← "sw_f64", revision ← 1, params ← [p_sel, p_f0, p_f1], rets ← [ir.ScalarTy.F64], slots ← [s_flt, s_ovw], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult opt_res ← opt_scalar.optimize_func(vf, true)
+        assert opt_res.changed
+        assert opt_res.stats.promoted_slots ≡ 2
+        assert opt_res.stats.dead_ops_removed ≽ 1
+        assert opt_res.verified.func.slots.is_empty()
+        assert opt_res.verified.func.blocks[3].params.length() ≡ 1
+        assert opt_res.verified.func.blocks[3].params[0].ty ≡ ir.ScalarTy.F64
+    }
+
+    test "optimize_func and optimize_module run full pipeline and respect enable_opt = false" {
+        let ir.Origin o ← orig(0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_void_inst(1, variant ir.ScalarOp.Store { addr ← 1, offset ← 0, val ← 0, flags ← mf }, o), ir.make_scalar_inst(2, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 3, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o), ir.make_scalar_inst(4, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 3, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o)], term ← variant ir.Term.Return { values ← [4] }, term_origin ← orig(2, -1) }
+        let ir.Func f ← ir.Func { id ← 0, name ← "full_opt", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], slots ← [s0], entry_block ← 0, blocks ← [b0, b1, b2] }
+        let validate.VerifiedFunc vf ← verify_or_panic(f)
+        let opt_scalar.OptResult off ← opt_scalar.optimize_func(vf, false)
+        assert ¬ off.changed
+        assert off.verified.func.revision ≡ 1
+        let opt_scalar.OptResult on ← opt_scalar.optimize_func(vf, true)
+        assert on.changed
+        assert on.verified.func.revision ≡ 2
+        assert on.verified.func.slots.is_empty()
+        assert on.verified.func.blocks.length() ≡ 1
+        assert on.verified.func.blocks[0].insts.is_empty()
+
+        let ir.ExportEntry ex ← ir.ExportEntry { name ← "full_opt", func_id ← 0, kind ← ir.EntryKind.Export }
+        let ir.Module m ← ir.Module { name ← "opt_mod", revision ← 1, functions ← [f], exports ← [ex], entries ← [ex] }
+        let validate.VerifiedModule vm ← verify_mod_or_panic(m)
+        let opt_scalar.OptModuleResult m_off ← opt_scalar.optimize_module(vm, false)
+        assert ¬ m_off.changed
+        assert m_off.verified.module.revision ≡ 1
+        let opt_scalar.OptModuleResult m_on ← opt_scalar.optimize_module(vm, true)
+        assert m_on.changed
+        assert m_on.source_revision ≡ 1
+        assert m_on.verified.module.revision ≡ 2
+        assert validate.is_module_proof_current(m_on.verified, m_on.verified.module)
+    }
+}
