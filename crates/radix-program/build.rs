@@ -8,7 +8,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const VECTOR_IMPORT_IN_TENSOR: &str = "import { formatF32, fmaF64 } from \"./vector.mjs\";\n";
 const VECTOR_IMPORT_IN_CORE: &str =
@@ -39,10 +39,14 @@ fn replace_once(
     Ok(out)
 }
 
-fn read_runtime(runtime_dir: &PathBuf, name: &str) -> Result<String, String> {
+fn read_runtime(runtime_dir: &Path, name: &str) -> Result<String, String> {
     let path = runtime_dir.join(name);
     println!("cargo:rerun-if-changed={}", path.display());
-    fs::read_to_string(&path).map_err(|err| format!("failed to read {}: {err}", path.display()))
+    let source = fs::read_to_string(&path)
+        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    // EDGE: Windows checkouts or source archives can carry CRLF line endings while
+    // the multiline anchors below use LF.
+    Ok(source.replace("\r\n", "\n"))
 }
 
 const READ_MEM_OLD: &str = r#"  function readMem(ptr, len) {
@@ -584,21 +588,10 @@ export function instantiateFaber(input, options = {}) {
   return buildFaberHost(options).instantiate(input);
 }"#;
 
-fn main() -> Result<(), String> {
-    let manifest_dir = PathBuf::from(
-        env::var("CARGO_MANIFEST_DIR")
-            .map_err(|err| format!("missing CARGO_MANIFEST_DIR: {err}"))?,
-    );
-    let runtime_dir = manifest_dir
-        .join("..")
-        .join("..")
-        .join("emitters")
-        .join("wasm")
-        .join("runtime");
-
-    let vector = read_runtime(&runtime_dir, "vector.mjs")?;
-    let tensor = read_runtime(&runtime_dir, "tensor.mjs")?;
-    let core = read_runtime(&runtime_dir, "core.mjs")?;
+pub(crate) fn bundle_browser_host_from_dir(runtime_dir: &Path) -> Result<String, String> {
+    let vector = read_runtime(runtime_dir, "vector.mjs")?;
+    let tensor = read_runtime(runtime_dir, "tensor.mjs")?;
+    let core = read_runtime(runtime_dir, "core.mjs")?;
 
     let vector = replace_once(
         &vector,
@@ -682,7 +675,22 @@ fn main() -> Result<(), String> {
     bundled.push_str("\n\n");
     bundled.push_str(&core);
     bundled.push('\n');
+    Ok(bundled)
+}
 
+fn main() -> Result<(), String> {
+    let manifest_dir = PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR")
+            .map_err(|err| format!("missing CARGO_MANIFEST_DIR: {err}"))?,
+    );
+    let runtime_dir = manifest_dir
+        .join("..")
+        .join("..")
+        .join("emitters")
+        .join("wasm")
+        .join("runtime");
+
+    let bundled = bundle_browser_host_from_dir(&runtime_dir)?;
     let out_dir =
         PathBuf::from(env::var("OUT_DIR").map_err(|err| format!("missing OUT_DIR: {err}"))?);
     let out_path = out_dir.join("browser_host.mjs");

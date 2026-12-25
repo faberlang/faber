@@ -1419,3 +1419,29 @@ for (const module of ['pagina', 'tela', 'web']) {
 "#,
     );
 }
+
+#[allow(dead_code)]
+#[path = "../build.rs"]
+mod build_script;
+
+#[test]
+fn browser_host_bundler_normalizes_crlf_runtime_sources() {
+    let runtime_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../emitters/wasm/runtime");
+    let temp = tempfile::tempdir().unwrap();
+    for name in ["vector.mjs", "tensor.mjs", "core.mjs"] {
+        let lf = fs::read_to_string(runtime_dir.join(name))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        assert!(
+            crlf.contains("\r\n"),
+            "{name} should have CRLF fixture bytes"
+        );
+        fs::write(temp.path().join(name), crlf).unwrap();
+    }
+
+    let bundled = build_script::bundle_browser_host_from_dir(temp.path()).unwrap();
+    assert!(!bundled.contains('\r'));
+    assert_eq!(bundled, BROWSER_HOST);
+}
