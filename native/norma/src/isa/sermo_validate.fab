@@ -103,7 +103,7 @@ fn check_end(mut State st) → void ⇥ string {
         return
     }
 
-    let Frame frame ← st.frames[st.frames.length() - 1]
+    let Frame frame ← copy st.frames[st.frames.length() - 1]
     let _ ? ← st.frames.remove_last()
     require st.stack.length() ≡ frame.base throw "control stack height mismatch"
     st.terminated ← false
