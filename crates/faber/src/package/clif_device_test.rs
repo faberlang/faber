@@ -679,8 +679,14 @@ fn boxed_text_tensor_cells_roundtrip_through_get_set_and_flatten() {
                 .collect();
             assert_eq!(actual, ["alpha", "γamma", ""]);
             assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_TEXT), None);
-            assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_F16), None);
-            assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_BF16), None);
+            assert_eq!(
+                tensor_kind_from_code(arena, device::TENSOR_KIND_F16),
+                Some(DenseKind::F16)
+            );
+            assert_eq!(
+                tensor_kind_from_code(arena, device::TENSOR_KIND_BF16),
+                Some(DenseKind::BF16)
+            );
         }
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         0

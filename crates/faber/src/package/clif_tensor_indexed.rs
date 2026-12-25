@@ -169,6 +169,8 @@ fn checked<T>(arena: &Arena, result: Result<T, RunnerError>) -> T {
 /// carry no scalar width to check against.
 fn scatter_width(kind: Option<DenseKind>) -> Option<NumericWidth> {
     match kind {
+        Some(DenseKind::F16) => Some(NumericWidth::F16),
+        Some(DenseKind::BF16) => Some(NumericWidth::BF16),
         Some(DenseKind::F32) => Some(NumericWidth::F32),
         Some(DenseKind::F64) => Some(NumericWidth::F64),
         Some(DenseKind::I32) => Some(NumericWidth::I32),

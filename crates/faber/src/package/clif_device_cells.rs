@@ -5,6 +5,8 @@ use super::*;
 /// The dense backing kind for a wire code, or a trap for an unknown code.
 pub(super) fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
     match code {
+        device::TENSOR_KIND_F16 => DenseKind::F16,
+        device::TENSOR_KIND_BF16 => DenseKind::BF16,
         x if x == device::DENSE_KIND_F32 => DenseKind::F32,
         x if x == device::DENSE_KIND_F64 => DenseKind::F64,
         x if x == device::DENSE_KIND_I32 => DenseKind::I32,
@@ -20,15 +22,11 @@ pub(super) fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
     }
 }
 
-/// F16, BF16, text and optional cells use the runner's boxed carrier, not a fictitious dense
-/// kind. F16 and BF16 packed device bytes are encoded by the existing element transport at
-/// binding time; an optional element's absent cell is the runner's none value.
+/// Text, complex and optional cells use boxed/packed carriers rather than a scalar dense kind.
 pub(super) fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKind> {
     if matches!(
         code,
-        device::TENSOR_KIND_F16
-            | device::TENSOR_KIND_BF16
-            | device::TENSOR_KIND_TEXT
+        device::TENSOR_KIND_TEXT
             | device::TENSOR_KIND_OPT
             | device::TENSOR_KIND_CF32
             | device::TENSOR_KIND_CF64
@@ -1572,7 +1570,7 @@ pub(super) unsafe extern "C" fn tensor_get_rank1(
 
 fn dense_untagged_value(kind: DenseKind, bits: i64) -> Value {
     match kind {
-        DenseKind::F32 | DenseKind::F64 => {
+        DenseKind::F16 | DenseKind::BF16 | DenseKind::F32 | DenseKind::F64 => {
             Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
         DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => Value::Int(bits),
@@ -1834,7 +1832,10 @@ fn fill_row_kinds_compatible(
     receiver_kind == fill_kind
         || matches!(
             (receiver_kind, fill_kind),
-            (Some(DenseKind::F32 | DenseKind::F64), None)
+            (
+                Some(DenseKind::F16 | DenseKind::BF16 | DenseKind::F32 | DenseKind::F64),
+                None
+            )
         )
 }
 
@@ -2060,19 +2061,17 @@ pub(super) unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kin
     }
     let kind = tensor_kind_from_code(arena, kind).unwrap_or(DenseKind::F64);
     // Dense row-major float backings sum their plain binary64 series directly.
-    if matches!(kind, DenseKind::F32 | DenseKind::F64) {
-        if let Some(count) = borrow.logical_len() {
-            if let Some(values) = borrow.float_prefix(count) {
-                let total =
-                    exact_f64_sum(&values).unwrap_or_else(|error| trap(arena, &error.message));
-                return i64::from_ne_bytes(total.to_bits().to_ne_bytes());
-            }
-        }
+    if matches!(kind, DenseKind::F32 | DenseKind::F64)
+        && let Some(count) = borrow.logical_len()
+        && let Some(values) = borrow.float_prefix(count)
+    {
+        let total = exact_f64_sum(&values).unwrap_or_else(|error| trap(arena, &error.message));
+        return i64::from_ne_bytes(total.to_bits().to_ne_bytes());
     }
     let values =
         super::views::view_logical_values(arena, &borrow, "tensor logical layout is invalid");
     match kind {
-        DenseKind::F32 | DenseKind::F64 => {
+        DenseKind::F16 | DenseKind::BF16 | DenseKind::F32 | DenseKind::F64 => {
             let total = radix_mir_values::exact_float_sum(values)
                 .unwrap_or_else(|error| trap(arena, &error.message));
             i64::from_ne_bytes(total.to_bits().to_ne_bytes())

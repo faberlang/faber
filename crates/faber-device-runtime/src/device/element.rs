@@ -117,6 +117,8 @@ impl ScalarKind {
     /// no dense kind stores `I8`, `I16`, `U16`, or a record row.
     pub fn of_dense(kind: DenseKind) -> Self {
         match kind {
+            DenseKind::F16 => Self::F16,
+            DenseKind::BF16 => Self::Bf16,
             DenseKind::F32 => Self::F32,
             DenseKind::F64 => Self::F64,
             DenseKind::I32 => Self::I32,
@@ -655,11 +657,11 @@ pub fn dense_lane_kind_of(kind: ElementKind) -> Option<(DenseKind, u8)> {
 fn dense_kind_of_scalar(scalar: ScalarKind) -> Option<DenseKind> {
     Some(match scalar {
         ScalarKind::Bool => DenseKind::Bool,
+        ScalarKind::F16 => DenseKind::F16,
+        ScalarKind::Bf16 => DenseKind::BF16,
         ScalarKind::F32 => DenseKind::F32,
         ScalarKind::F64 => DenseKind::F64,
-        ScalarKind::F16 | ScalarKind::Bf16 | ScalarKind::I8 | ScalarKind::I16 | ScalarKind::U16 => {
-            return None;
-        }
+        ScalarKind::I8 | ScalarKind::I16 | ScalarKind::U16 => return None,
         ScalarKind::I32 => DenseKind::I32,
         ScalarKind::I64 => DenseKind::I64,
         ScalarKind::U8 => DenseKind::U8,

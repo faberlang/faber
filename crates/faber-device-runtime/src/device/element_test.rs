@@ -306,8 +306,8 @@ fn bf16_tensor_transport_preserves_two_byte_cells_and_refuses_unrounded_values()
     assert_eq!(element.width(), 2);
     assert_eq!(
         dense_kind_of(element),
-        None,
-        "F32 backing is not BF16 bytes"
+        Some(DenseKind::BF16),
+        "BF16 element maps to 2-byte DenseKind::BF16"
     );
     let bits = [0x0000_u16, 0x8000, 0x3fc0, 0xc020, 0x7f80, 0xff80, 0x7fc1];
     let values: Vec<_> = bits
@@ -342,7 +342,11 @@ fn f16_tensor_transport_preserves_two_byte_cells_and_refuses_unrounded_values() 
     let f16_ty = types.sized_numeric(Primitive::Float, NumericWidth::F16);
     let element = ElementKind::of(&types, f16_ty).expect("F16 tensor element admits");
     assert_eq!(element.width(), 2);
-    assert_eq!(dense_kind_of(element), None, "F32 backing is not F16 bytes");
+    assert_eq!(
+        dense_kind_of(element),
+        Some(DenseKind::F16),
+        "F16 element maps to 2-byte DenseKind::F16"
+    );
     let bits = [0x0000_u16, 0x8000, 0x3e00, 0xc200, 0x7c00, 0xfc00, 0x7e00];
     let values: Vec<_> = bits
         .iter()

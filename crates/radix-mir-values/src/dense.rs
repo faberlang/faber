@@ -20,6 +20,9 @@
 //! processes, or devices are accessed. See `DenseCell` for the externally maintained aliasing
 //! discipline and the limits of its debug-only checks.
 
+use crate::dense_half::{
+    decode_half, float_kind, le_bytes_u16, reads_back_exactly, set_half, write_le_u16, zero_value,
+};
 use crate::value::Value;
 use handroll::FxHashMap;
 use radix_hir::DefId;
@@ -28,7 +31,7 @@ use radix_mir::{
     MirDeviceViewElement, MirScalarLayout, MirType, MirValidationContext, StructLayoutRefusal,
     resolve_struct_layout,
 };
-use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{FloatFormat, Primitive, Type, TypeId, TypeTable};
 use std::borrow::Cow;
 use std::cell::{RefCell, UnsafeCell};
 use std::ops::Range;
@@ -334,6 +337,10 @@ impl ComplexListCell {
 /// Scalar representation of a typed array, independent of shape and semantic arithmetic policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DenseKind {
+    /// IEEE binary16 stored as raw `u16` bit patterns, read as widened `Value::Float`.
+    F16,
+    /// BFloat16 stored as raw `u16` bit patterns, read as widened `Value::Float`.
+    BF16,
     /// IEEE binary32, read as a widened `Value::Float`.
     F32,
     /// IEEE binary64, read as `Value::Float` without narrowing.
@@ -353,12 +360,13 @@ pub enum DenseKind {
 }
 
 impl DenseKind {
-    /// Number of bytes per element in the little-endian view, always one, four, or eight.
+    /// Number of bytes per element in the little-endian view: one, two, four, or eight.
     /// This is independent of any tensor shape or vector lane count.
     #[must_use]
     pub const fn width(self) -> usize {
         match self {
             Self::U8 | Self::Bool => 1,
+            Self::F16 | Self::BF16 => 2,
             Self::F32 | Self::I32 | Self::U32 => 4,
             Self::F64 | Self::I64 | Self::U64 => 8,
         }
@@ -380,6 +388,10 @@ impl DenseKind {
 /// unlike the materializing equality of [`DenseCell`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum DenseStorage {
+    /// Binary16 raw bit patterns; `set` rounds from the runner's binary64 carrier.
+    F16(Vec<u16>),
+    /// BFloat16 raw bit patterns; `set` rounds from the runner's binary64 carrier.
+    BF16(Vec<u16>),
     /// Binary32 elements; `set` rounds from the runner's binary64 carrier.
     F32(Vec<f32>),
     /// Binary64 elements in their native runner precision.
@@ -584,26 +596,6 @@ fn narrow_int<T: TryFrom<i64> + TryFrom<u64>>(value: &Value) -> Option<T> {
     }
 }
 
-/// Whether storing `value` in a `kind` array and reading it back returns the
-/// same value (same carrier, bit-identical for floats up to NaN payload).
-fn reads_back_exactly(kind: DenseKind, value: &Value) -> bool {
-    match (kind, value) {
-        (DenseKind::F32, Value::Float(v)) => {
-            // This round trip measures the required binary32 storage rounding.
-            let rounded = f64::from(crate::round_f64_to_f32(*v));
-            v.to_bits() == rounded.to_bits() || (v.is_nan() && rounded.is_nan())
-        }
-        (DenseKind::F64, Value::Float(_))
-        | (DenseKind::I64, Value::Int(_))
-        | (DenseKind::U64, Value::UInt(_))
-        | (DenseKind::Bool, Value::Bool(_)) => true,
-        (DenseKind::I32, Value::Int(v)) => i32::try_from(*v).is_ok(),
-        (DenseKind::U8, Value::Int(v)) => u8::try_from(*v).is_ok(),
-        (DenseKind::U32, Value::Int(v)) => u32::try_from(*v).is_ok(),
-        _ => false,
-    }
-}
-
 /// Select the scalar backing kind for a semantic tensor element type from `types`.
 ///
 /// Aliases are followed; `ty` and alias targets must belong to this table and be acyclic. `None`
@@ -625,22 +617,13 @@ pub fn dense_kind_of_type(types: &TypeTable, ty: TypeId) -> Option<DenseKind> {
         Type::Primitive(Primitive::Int | Primitive::Signed) => Some(DenseKind::I64),
         Type::Primitive(Primitive::Float) => Some(DenseKind::F64),
         Type::SizedNumeric(Primitive::Int, width) => match width {
-            NumericWidth::I32 => Some(DenseKind::I32),
-            NumericWidth::I64 => Some(DenseKind::I64),
-            NumericWidth::U8 => Some(DenseKind::U8),
-            NumericWidth::U32 => Some(DenseKind::U32),
-            NumericWidth::U64 => Some(DenseKind::U64),
+            radix_types::NumericWidth::I32 => Some(DenseKind::I32),
+            radix_types::NumericWidth::I64 => Some(DenseKind::I64),
+            radix_types::NumericWidth::U8 => Some(DenseKind::U8),
+            radix_types::NumericWidth::U32 => Some(DenseKind::U32),
+            radix_types::NumericWidth::U64 => Some(DenseKind::U64),
             _ => None,
         },
-        _ => None,
-    }
-}
-
-/// Only float widths with a native scalar backing participate in dense storage.
-fn float_kind(width: NumericWidth) -> Option<DenseKind> {
-    match width {
-        NumericWidth::F32 => Some(DenseKind::F32),
-        NumericWidth::F64 => Some(DenseKind::F64),
         _ => None,
     }
 }
@@ -667,7 +650,9 @@ pub fn packed_int_of_type(types: &TypeTable, ty: TypeId) -> Option<(u8, bool)> {
 pub fn packed_float_of_type(types: &TypeTable, ty: TypeId) -> Option<radix_types::FloatFormat> {
     match types.get(ty) {
         Type::Alias(_, inner) => packed_float_of_type(types, *inner),
-        Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => Some(*format),
+        Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::FloatBits(format)) => {
+            Some(*format)
+        }
         _ => None,
     }
 }
@@ -678,6 +663,8 @@ impl DenseStorage {
     #[must_use]
     pub fn zeros(kind: DenseKind, len: usize) -> Self {
         match kind {
+            DenseKind::F16 => Self::F16(vec![0; len]),
+            DenseKind::BF16 => Self::BF16(vec![0; len]),
             DenseKind::F32 => Self::F32(vec![0.0; len]),
             DenseKind::F64 => Self::F64(vec![0.0; len]),
             DenseKind::I32 => Self::I32(vec![0; len]),
@@ -833,6 +820,8 @@ impl DenseStorage {
             return Some(Self::fresh_zeros(kind, len));
         }
         Some(match one {
+            Self::F16(v) => Self::F16(vec![v[0]; len]),
+            Self::BF16(v) => Self::BF16(vec![v[0]; len]),
             Self::F32(v) => Self::F32(vec![v[0]; len]),
             Self::F64(v) => Self::F64(vec![v[0]; len]),
             Self::I32(v) => Self::I32(vec![v[0]; len]),
@@ -849,6 +838,7 @@ impl DenseStorage {
     /// pattern (`+0.0`, `0`, `false`); `false` for any other storage.
     fn is_all_zero_bits(&self) -> bool {
         match self {
+            Self::F16(v) | Self::BF16(v) => v.iter().all(|x| *x == 0),
             Self::F32(v) => v.iter().all(|x| x.to_bits() == 0),
             Self::F64(v) => v.iter().all(|x| x.to_bits() == 0),
             Self::I32(v) => v.iter().all(|x| *x == 0),
@@ -870,6 +860,8 @@ impl DenseStorage {
     #[must_use]
     pub fn kind(&self) -> Option<DenseKind> {
         match self {
+            Self::F16(_) => Some(DenseKind::F16),
+            Self::BF16(_) => Some(DenseKind::BF16),
             Self::F32(_) => Some(DenseKind::F32),
             Self::F64(_) => Some(DenseKind::F64),
             Self::I32(_) => Some(DenseKind::I32),
@@ -980,6 +972,7 @@ impl DenseStorage {
     #[must_use]
     pub fn backing_bytes(&self) -> usize {
         match self {
+            Self::F16(items) | Self::BF16(items) => items.len() * size_of::<u16>(),
             Self::F32(items) => items.len() * size_of::<f32>(),
             Self::F64(items) => items.len() * size_of::<f64>(),
             Self::I32(items) => items.len() * size_of::<i32>(),
@@ -1034,6 +1027,7 @@ impl DenseStorage {
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
+            Self::F16(items) | Self::BF16(items) => items.len(),
             Self::F32(items) => items.len(),
             Self::F64(items) => items.len(),
             Self::I32(items) => items.len(),
@@ -1096,6 +1090,8 @@ impl DenseStorage {
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Value> {
         Some(match self {
+            Self::F16(items) => Value::Float(decode_half(FloatFormat::F16, *items.get(index)?)),
+            Self::BF16(items) => Value::Float(decode_half(FloatFormat::BF16, *items.get(index)?)),
             Self::F32(items) => Value::Float(f64::from(*items.get(index)?)),
             Self::F64(items) => Value::Float(*items.get(index)?),
             Self::I32(items) => Value::Int(i64::from(*items.get(index)?)),
@@ -1171,6 +1167,8 @@ impl DenseStorage {
     pub fn set(&mut self, index: usize, value: &Value) -> bool {
         self.materialized_zeros();
         match (self, value) {
+            (Self::F16(items), v) => set_half(items, index, v, FloatFormat::F16),
+            (Self::BF16(items), v) => set_half(items, index, v, FloatFormat::BF16),
             (Self::F32(items), Value::Float(v)) => items.get_mut(index).map(|s| *s = *v as f32),
             (Self::F64(items), Value::Float(v)) => items.get_mut(index).map(|s| *s = *v),
             (Self::I32(items), Value::Int(v)) => store(items, index, i32::try_from(*v).ok()),
@@ -1279,6 +1277,7 @@ impl DenseStorage {
         f: impl FnOnce(Cow<'_, [u8]>) -> R,
     ) -> Option<R> {
         match self {
+            Self::F16(items) | Self::BF16(items) => le_bytes_u16(items, range, f),
             Self::F32(items) => le_bytes(items, range, f),
             Self::F64(items) => le_bytes(items, range, f),
             Self::I32(items) => le_bytes(items, range, f),
@@ -1331,6 +1330,7 @@ impl DenseStorage {
     pub fn write_le_bytes(&mut self, range: Range<usize>, bytes: &[u8]) -> bool {
         self.materialized_zeros();
         match self {
+            Self::F16(items) | Self::BF16(items) => write_le_u16(items, range, bytes),
             Self::F32(items) => write_le(items, range, bytes),
             Self::F64(items) => write_le(items, range, bytes),
             Self::I32(items) => write_le(items, range, bytes),
@@ -1423,17 +1423,6 @@ fn zero_vector_value(kind: DenseKind, lanes: u8) -> Value {
     Value::Vector(Rc::new(RefCell::new(
         (0..lanes).map(|_| zero_value(kind)).collect(),
     )))
-}
-
-/// The zero element of a dense kind, as [`DenseStorage::get`] reads it: the
-/// carrier and value a fresh zeros cell synthesizes.
-fn zero_value(kind: DenseKind) -> Value {
-    match kind {
-        DenseKind::F32 | DenseKind::F64 => Value::Float(0.0),
-        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => Value::Int(0),
-        DenseKind::U64 => Value::UInt(0),
-        DenseKind::Bool => Value::Bool(false),
-    }
 }
 
 /// Check the range before allocating temporary zero wire bytes; keep the backing deferred.

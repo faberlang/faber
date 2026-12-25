@@ -1096,3 +1096,95 @@ fn tensor_to_bytes_propagates_residency_download_failures() {
         "missing download failure error in stderr: {stderr}"
     );
 }
+
+#[test]
+fn half_precision_tensor_create_defers_zeros_and_from_bytes_decodes_directly() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("half-precision-dense-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: lists and arena are live for the duration of this entry.
+        unsafe {
+            faber_rt_clif::__faber_clif_v1_list_push(arena, shape, abi::TAG_INT as i32, 4);
+            for (kind_code, dense_kind, half_bits) in [
+                (device::TENSOR_KIND_F16, DenseKind::F16, 0x3800_u16),
+                (device::TENSOR_KIND_BF16, DenseKind::BF16, 0x3f00_u16),
+            ] {
+                let zero_bits = i64::from_ne_bytes(0.0_f64.to_bits().to_ne_bytes());
+                let zero_handle =
+                    tensor_create(arena, abi::TAG_FLOAT as i32, zero_bits, shape, kind_code);
+                with_bridge(arena, |state| {
+                    let tensor = lookup_tensor(arena, state, zero_handle);
+                    let borrow = tensor.borrow();
+                    assert_eq!(borrow.data.kind(), Some(dense_kind));
+                    assert!(borrow.data.is_deferred_zeros());
+                    assert_eq!(borrow.data.backing_bytes(), 0);
+                });
+
+                let half_bits_f64 = i64::from_ne_bytes(0.5_f64.to_bits().to_ne_bytes());
+                let filled_handle = tensor_create(
+                    arena,
+                    abi::TAG_FLOAT as i32,
+                    half_bits_f64,
+                    shape,
+                    kind_code,
+                );
+                with_bridge(arena, |state| {
+                    let tensor = lookup_tensor(arena, state, filled_handle);
+                    let borrow = tensor.borrow();
+                    assert_eq!(borrow.data.kind(), Some(dense_kind));
+                    assert!(!borrow.data.is_deferred_zeros());
+                    assert_eq!(borrow.data.backing_bytes(), 8);
+                    assert_eq!(borrow.data.get(3), Some(Value::Float(0.5)));
+                });
+
+                let patterns = [0x0000_u16, half_bits, 0xc000_u16, half_bits];
+                let le_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                let be_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                for pattern in patterns {
+                    for b in pattern.to_le_bytes() {
+                        faber_rt_clif::__faber_clif_v1_list_push(
+                            arena,
+                            le_list,
+                            abi::TAG_INT as i32,
+                            i64::from(b),
+                        );
+                    }
+                    for b in pattern.to_be_bytes() {
+                        faber_rt_clif::__faber_clif_v1_list_push(
+                            arena,
+                            be_list,
+                            abi::TAG_INT as i32,
+                            i64::from(b),
+                        );
+                    }
+                }
+                let le_handle = tensor_from_bytes(arena, le_list, shape, kind_code, 0);
+                let be_handle = tensor_from_bytes(arena, be_list, shape, kind_code, 1);
+                assert_ne!(le_handle, 0);
+                assert_ne!(be_handle, 0);
+                with_bridge(arena, |state| {
+                    let le = lookup_tensor(arena, state, le_handle);
+                    let be = lookup_tensor(arena, state, be_handle);
+                    assert_eq!(le.borrow().data.kind(), Some(dense_kind));
+                    assert_eq!(le.borrow().data.backing_bytes(), 8);
+                    assert_eq!(le.borrow().data, be.borrow().data);
+                    assert_eq!(le.borrow().data.get(1), Some(Value::Float(0.5)));
+                    assert_eq!(le.borrow().data.get(2), Some(Value::Float(-2.0)));
+                });
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

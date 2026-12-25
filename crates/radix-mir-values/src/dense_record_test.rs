@@ -5,6 +5,7 @@
 use super::*;
 use radix_lexer::Interner;
 use radix_mir::MirInterner;
+use radix_types::NumericWidth;
 
 const DEF: DefId = DefId(11);
 const NESTED: DefId = DefId(12);
