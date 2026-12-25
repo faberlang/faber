@@ -101,6 +101,8 @@ pub mod source_files;
 pub(crate) mod specialize_support;
 /// In-memory standard library bundle and virtual source paths.
 pub mod stdlib_bundle;
+/// Parse-only test inventory discovery for `faber test --list`.
+pub mod test_list;
 /// Test-unit classification, single-inventory accounting, and package-wide focus planning.
 pub mod test_plan;
 /// Include/exclude path matching for selecting package test-source roots.

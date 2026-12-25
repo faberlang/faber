@@ -20,8 +20,9 @@
 
 use radix::module::diagnostics::Diagnostic;
 use radix::module::driver::Config;
-use radix::program::analyze::AnalyzedProgram;
+use radix::program::analyze::{AnalyzedProgram, TestDiscoveryScope};
 use radix::program::source_files::is_proba_source_path;
+use radix::program::test_list::ParsedTestInventory;
 use radix::program::test_source_filter::TestSourceFilter;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
@@ -139,49 +140,98 @@ pub fn analyze_package_for_tests(
     input: &Path,
     proba_filter: Option<&TestSourceFilter>,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
-    let hook = TEST_PREFLIGHT_HOOK.with(|cell| cell.borrow_mut().take());
-    if let Some(hook) = hook {
-        let result = hook(config, input, proba_filter, &|| {
-            analyze_package_for_tests_with_budget(
-                config,
-                input,
-                proba_filter,
-                PACKAGE_TEST_ANALYZE_BUDGET,
-            )
-        });
-        TEST_PREFLIGHT_HOOK.with(|cell| {
-            *cell.borrow_mut() = Some(hook);
-        });
-        return result;
-    }
-    analyze_package_for_tests_with_budget(config, input, proba_filter, PACKAGE_TEST_ANALYZE_BUDGET)
+    analyze_package_for_tests_with_scope(
+        config,
+        input,
+        proba_filter,
+        TestDiscoveryScope::PackageWide,
+    )
 }
 
-/// Use the same analysis route with a caller-selected worker wait duration.
+/// Like [`analyze_package_for_tests`], honoring explicit single-file vs package-wide discovery.
 ///
-/// Intended for focused timeout tests. The cloned configuration and filter belong to the
-/// worker so it may outlive this call. Caller-thread local state is not cloned into that
-/// thread; product analysis seams are constructed inside the worker. A zero budget is still
-/// passed to `recv_timeout` after spawning: it is not a synchronous skip and can accept a result
-/// that is already queued.
+/// [`TestDiscoveryScope::SingleFile`] bypasses the whole-package IR cache preflight hook and
+/// restricts discovery, `+++ faber test` synthesis, and analysis strictly to `input` and its
+/// transitive import closure.
 ///
 /// # Errors
-/// Returns compiler diagnostics or the same budget/spawn refusal as `analyze_package_for_tests`.
-///
-/// # Panics
-/// Resumes a worker panic if joined before returning, as in the public adapter.
-pub(crate) fn analyze_package_for_tests_with_budget(
+/// Returns the same diagnostics as [`analyze_package_for_tests`].
+pub fn analyze_package_for_tests_with_scope(
     config: &Config,
     input: &Path,
     proba_filter: Option<&TestSourceFilter>,
+    scope: TestDiscoveryScope,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    if scope == TestDiscoveryScope::PackageWide {
+        let hook = TEST_PREFLIGHT_HOOK.with(|cell| cell.borrow_mut().take());
+        if let Some(hook) = hook {
+            let result = hook(config, input, proba_filter, &|| {
+                analyze_package_for_tests_with_budget_and_scope(
+                    config,
+                    input,
+                    proba_filter,
+                    scope,
+                    PACKAGE_TEST_ANALYZE_BUDGET,
+                )
+            });
+            TEST_PREFLIGHT_HOOK.with(|cell| {
+                *cell.borrow_mut() = Some(hook);
+            });
+            return result;
+        }
+    }
+    analyze_package_for_tests_with_budget_and_scope(
+        config,
+        input,
+        proba_filter,
+        scope,
+        PACKAGE_TEST_ANALYZE_BUDGET,
+    )
+}
+
+/// Discover and parse test-bearing units for `faber test --list` without running semantic analysis.
+///
+/// # Errors
+/// Returns discovery, manifest, I/O, frontmatter, locale, or lex/parse diagnostics.
+pub fn discover_package_tests_parse_only(
+    config: &Config,
+    input: &Path,
+    proba_filter: Option<&TestSourceFilter>,
+    scope: TestDiscoveryScope,
+) -> Result<ParsedTestInventory, Vec<Diagnostic>> {
+    let input = super::absolutize_path(input);
+    let owned_filter = if scope == TestDiscoveryScope::PackageWide {
+        merge_explicit_proba_filter(&input, proba_filter)
+    } else {
+        None
+    };
+    let filter = owned_filter.as_ref().or(proba_filter);
+    radix::program::test_list::discover_package_tests_parse_only(
+        config,
+        &input,
+        filter,
+        scope,
+        &super::faber_analysis_seams(),
+    )
+}
+
+fn analyze_package_for_tests_with_budget_and_scope(
+    config: &Config,
+    input: &Path,
+    proba_filter: Option<&TestSourceFilter>,
+    scope: TestDiscoveryScope,
     budget: Duration,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
     let input = super::absolutize_path(input);
-    let owned_filter = merge_explicit_proba_filter(&input, proba_filter);
+    let owned_filter = if scope == TestDiscoveryScope::PackageWide {
+        merge_explicit_proba_filter(&input, proba_filter)
+    } else {
+        None
+    };
     let filter = owned_filter.as_ref().or(proba_filter);
     // The snapshot explains the requested source set, not live worker progress. Take it before
     // moving owned inputs into the thread; later compiler discovery may observe changed files.
-    let descent = test_route_descent(&input, filter);
+    let descent = test_route_descent_with_scope(&input, filter, scope);
     // Propagate worker-thread analysis phase counts back into the caller's active scope.
     let measure_worker = radix::program::analyze::phase_counts::is_active();
     let result = run_with_analyze_budget(budget, {
@@ -190,10 +240,11 @@ pub(crate) fn analyze_package_for_tests_with_budget(
         let filter = filter.cloned();
         move || {
             let run = || {
-                radix::program::analyze::analyze_package_for_tests(
+                radix::program::analyze::analyze_package_for_tests_with_scope(
                     &config,
                     &input,
                     filter.as_ref(),
+                    scope,
                     &super::faber_analysis_seams(),
                 )
             };
@@ -283,15 +334,24 @@ pub(crate) struct TestRouteDescent {
 /// its parent tree. All names are retained here; truncation happens only at rendering.
 /// `None` admits every discovered test path. This snapshot omits the exclude patterns themselves
 /// and cannot establish which files the later analysis will load through production imports.
+#[cfg(test)]
 pub(crate) fn test_route_descent(
     input: &Path,
     filter: Option<&TestSourceFilter>,
 ) -> TestRouteDescent {
+    test_route_descent_with_scope(input, filter, TestDiscoveryScope::PackageWide)
+}
+
+fn test_route_descent_with_scope(
+    input: &Path,
+    filter: Option<&TestSourceFilter>,
+    scope: TestDiscoveryScope,
+) -> TestRouteDescent {
     let input = super::absolutize_path(input);
     let source_root = source_root_for_input(&input);
-    // A standalone explicit file is its own run: do not enumerate the parent
-    // tree, including unrelated entries that discovery would report as errors.
-    let standalone = super::discover_package(&input).is_ok_and(|spec| spec.explicit_file_input);
+    // A standalone explicit file or single-file-scoped run does not enumerate the parent tree.
+    let standalone = scope == TestDiscoveryScope::SingleFile
+        || super::discover_package(&input).is_ok_and(|spec| spec.explicit_file_input);
     let discovered_paths = if standalone {
         vec![input.clone()]
     } else {
