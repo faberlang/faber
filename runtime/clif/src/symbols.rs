@@ -663,6 +663,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(rt_v1, __faber_rt_v1_valor_get_f64_or),
         sym!(rt_v1, __faber_rt_v1_valor_get_i1_or),
         sym!(rt_v1, __faber_rt_v1_valor_get_text_or),
+        sym!(rt_v1, __faber_rt_v1_valor_get_map),
         sym!(rt_v1, __faber_rt_v1_valor_get_map_or),
         sym!(rt_v1, __faber_rt_v1_array_new),
         sym!(rt_v1, __faber_rt_v1_array_push),

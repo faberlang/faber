@@ -858,6 +858,99 @@ fn rt_v1_valor_get_map_or_normalizes_mixed_raw_and_nil_entries() {
 }
 
 #[test]
+fn rt_v1_valor_get_map_normalizes_without_fallback_parity() {
+    use crate::map::{__faber_clif_v1_map_new, __faber_clif_v1_map_set};
+    use crate::values::{Present, TAG_INT, TAG_MAP, TAG_OPT, TAG_TEXT};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        let raw_map = __faber_clif_v1_map_new(arena_ptr, 0);
+        with_aligned_static_buf(b"missing", |k_nil| {
+            with_aligned_static_buf(b"path", |k_path| {
+                with_aligned_static_buf(b"exit 3", |v_path| {
+                    __faber_clif_v1_map_set(
+                        arena_ptr,
+                        raw_map,
+                        TAG_TEXT,
+                        k_nil.addr() as i64,
+                        TAG_OPT,
+                        0,
+                    );
+                    __faber_clif_v1_map_set(
+                        arena_ptr,
+                        raw_map,
+                        TAG_TEXT,
+                        k_path.addr() as i64,
+                        TAG_TEXT,
+                        v_path.addr() as i64,
+                    );
+                    let boxed = crate::arena::ArenaPointer::put(
+                        arena_ptr,
+                        Present {
+                            tag: TAG_MAP,
+                            bits: raw_map as i64,
+                        },
+                    );
+                    // `VALUE_KIND_TEXT = 14`, `VALUE_KIND_VALOR = 15` (`TAG_OPT`).
+                    let normalized = __faber_rt_v1_valor_get_map(arena_ptr, boxed, 14, 15);
+                    assert!(!normalized.is_null());
+                    assert_eq!((*normalized).key_tag, TAG_TEXT);
+                    assert_eq!((*normalized).val_tag, TAG_OPT);
+                    assert_eq!(
+                        __faber_rt_v1_map_get(arena_ptr, normalized, k_nil.addr() as i64),
+                        0
+                    );
+                    let got = __faber_rt_v1_map_get(arena_ptr, normalized, k_path.addr() as i64);
+                    let got_ptr = std::ptr::with_exposed_provenance::<Present>(
+                        usize::try_from(got).expect("addr fits usize"),
+                    );
+                    with_aligned_static_buf(b"", |empty_fb| {
+                        assert_eq!(
+                            text_bytes(__faber_rt_v1_valor_get_text_or(
+                                arena_ptr, got_ptr, empty_fb
+                            )),
+                            b"exit 3"
+                        );
+                    });
+
+                    // Non-valor `val_kind` (`VALUE_KIND_I64 = 4`) leaves raw map untouched.
+                    let typed = __faber_rt_v1_valor_get_map(arena_ptr, boxed, 14, 4);
+                    assert_eq!((*typed).map, raw_map);
+                    assert_eq!(
+                        __faber_rt_v1_map_get(arena_ptr, typed, k_path.addr() as i64),
+                        v_path.addr() as i64
+                    );
+
+                    // Empty map defaults `key_tag` from `key_kind` and `val_tag` to `TAG_OPT`.
+                    let empty_raw = __faber_clif_v1_map_new(arena_ptr, 0);
+                    let boxed_empty = crate::arena::ArenaPointer::put(
+                        arena_ptr,
+                        Present {
+                            tag: TAG_MAP,
+                            bits: empty_raw as i64,
+                        },
+                    );
+                    let empty_extracted =
+                        __faber_rt_v1_valor_get_map(arena_ptr, boxed_empty, 14, 15);
+                    assert_eq!((*empty_extracted).key_tag, TAG_TEXT);
+                    assert_eq!((*empty_extracted).val_tag, TAG_OPT);
+                    assert_eq!((*empty_extracted).map, empty_raw);
+
+                    // Null or non-map input returns null without allocating.
+                    let int_val = __faber_rt_v1_valor_i64(arena_ptr, 7);
+                    assert!(
+                        __faber_rt_v1_valor_get_map(arena_ptr, std::ptr::null(), 14, 15).is_null()
+                    );
+                    assert!(__faber_rt_v1_valor_get_map(arena_ptr, int_val, 14, 15).is_null());
+                    assert_eq!((*int_val).tag, TAG_INT);
+                });
+            });
+        });
+    }
+}
+
+#[test]
 fn float_store_message_rt_v1_formats_f32_and_f64() {
     let arena = Arena::new();
     let arena_ptr = std::ptr::from_ref(&arena);

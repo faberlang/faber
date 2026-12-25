@@ -1020,32 +1020,24 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_text_or(
     }
 }
 
-/// Extract a map handle from `val`, or return `fallback` on null or mismatched tag.
+/// Extract an [`RtMap`] handle from `map_ptr`, normalizing raw entries to
+/// `TAG_OPT`-boxed [`Present`] handles when `normalize_opt` is set.
 ///
 /// # Safety
 ///
-/// `arena` is live and `val` is null or addresses a live [`Present`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
+/// `arena` is live and `map_ptr` addresses a live [`Map`].
+unsafe fn valor_extract_map(
     arena: *const Arena,
-    val: *const Present,
-    fallback: *mut RtMap,
+    map_ptr: *mut Map,
+    default_key_tag: i32,
+    normalize_opt: bool,
 ) -> *mut RtMap {
-    let Some(p) = (unsafe { val.as_ref() }) else {
-        return fallback;
-    };
-    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
-        return fallback;
-    }
-    let map_ptr =
-        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
     let orig = unsafe { &*map_ptr };
-    let fallback_ref = unsafe { fallback.as_ref() };
-    let key_tag = orig.entries.first().map_or_else(
-        || fallback_ref.map_or(TAG_TEXT, |fb| fb.key_tag),
-        |&(kt, _, _, _)| kt,
-    );
-    if fallback_ref.is_some_and(|fb| fb.val_tag == TAG_OPT) {
+    let key_tag = orig
+        .entries
+        .first()
+        .map_or(default_key_tag, |&(kt, _, _, _)| kt);
+    if normalize_opt {
         // Open-data maps constructed by host replies (`sermo` / `reply_map`) store
         // raw value tags (`TAG_TEXT`, `TAG_MAP`, ...) rather than `TAG_OPT`-boxed
         // `Present` handles. Normalize raw entries on extraction into `map<K, value>`
@@ -1083,6 +1075,65 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
         map: map_ptr,
         key_desc: std::ptr::null(),
     })
+}
+
+/// Extract a map handle from `val` for declared `(key_kind, val_kind)` without
+/// requiring a pre-allocated fallback map, normalizing raw entries when
+/// `val_kind` maps to `TAG_OPT` (`VALUE_KIND_VALOR`). Returns null on null or
+/// mismatched tag.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_map(
+    arena: *const Arena,
+    val: *const Present,
+    key_kind: i32,
+    val_kind: i32,
+) -> *mut RtMap {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
+        return std::ptr::null_mut();
+    }
+    let map_ptr =
+        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
+    if map_ptr.is_null() {
+        return std::ptr::null_mut();
+    }
+    let default_key_tag = value_kind_to_tag(key_kind);
+    let normalize_opt = value_kind_to_tag(val_kind) == TAG_OPT;
+    unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+}
+
+/// Extract a map handle from `val`, or return `fallback` on null or mismatched tag.
+///
+/// # Safety
+///
+/// `arena` is live and `val` is null or addresses a live [`Present`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
+    arena: *const Arena,
+    val: *const Present,
+    fallback: *mut RtMap,
+) -> *mut RtMap {
+    let Some(p) = (unsafe { val.as_ref() }) else {
+        return fallback;
+    };
+    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
+        return fallback;
+    }
+    let map_ptr =
+        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
+    if map_ptr.is_null() {
+        return fallback;
+    }
+    let fallback_ref = unsafe { fallback.as_ref() };
+    let default_key_tag = fallback_ref.map_or(TAG_TEXT, |fb| fb.key_tag);
+    let normalize_opt = fallback_ref.is_some_and(|fb| fb.val_tag == TAG_OPT);
+    unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
 }
 
 // ---------------------------------------------------------------------------

@@ -417,3 +417,192 @@ fn record_genus_conversio_duplicates_bounded_fields_but_not_ref_views() {
         assert_eq!(duplicated, !marked);
     }
 }
+
+fn lower_source_to_mir_and_clif(source: &str) -> (radix_mir::MirProgram, radix_types::TypeTable) {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = radix_semantic::AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = crate::lower::lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("MIR lowering failed: {errors:?}"));
+    let object = radix_mir_clif::emit_object(&lowered.validated, &lowered.interner)
+        .unwrap_or_else(|error| panic!("CLIF emission declined: {error:?}"));
+    assert!(!object.bytes.is_empty());
+    (lowered.validated.program().clone(), analysis.types)
+}
+
+fn happy_path_blocks(function: &radix_mir::MirFunction) -> std::collections::HashSet<MirBlockId> {
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![function.blocks[0].id];
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let block = function
+            .blocks
+            .iter()
+            .find(|block| block.id == id)
+            .expect("reachable block");
+        stack.extend(radix_mir::visit::terminator_successors(&block.terminator.kind));
+    }
+    visited
+}
+
+fn find_convert(function: &radix_mir::MirFunction) -> &radix_mir::MirConversion {
+    function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::Convert(conv) => Some(conv),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("expected Convert intrinsic")
+}
+
+#[test]
+fn valor_map_empty_recovery_sinks_into_failure_block_with_zero_happy_path_map_new() {
+    for source in [
+        r#"
+fn extract(value v) → map<string, value> {
+    let map<string, value> tab ↤ v ⊥ empty
+    return tab
+}
+"#,
+        r#"
+fn extract(value v) → map<string, value> {
+    let map<string, value> tab ↤ v ⊥ {}
+    return tab
+}
+"#,
+    ] {
+        let (program, _) = lower_source_to_mir_and_clif(source);
+        let func = &program.functions[0];
+        let happy = happy_path_blocks(func);
+        let happy_map_constructs = func
+            .blocks
+            .iter()
+            .filter(|block| happy.contains(&block.id))
+            .flat_map(|block| &block.statements)
+            .filter(|statement| {
+                matches!(
+                    &statement.kind,
+                    MirStatementKind::Construct { aggregate, .. }
+                        if matches!(aggregate.kind, MirAggregateKind::Map)
+                )
+            })
+            .count();
+        assert_eq!(
+            happy_map_constructs, 0,
+            "no Map Construct may dominate the success path in {source}"
+        );
+        let conv = find_convert(func);
+        let rec_bb = conv
+            .recovery_block
+            .expect("empty map recovery must sink into recovery_block");
+        assert!(
+            !happy.contains(&rec_bb),
+            "recovery_block must be detached from happy-path terminator flow"
+        );
+        let rec_block = func
+            .blocks
+            .iter()
+            .find(|block| block.id == rec_bb)
+            .expect("recovery block exists");
+        assert!(
+            rec_block.statements.iter().any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if matches!(aggregate.kind, MirAggregateKind::Map)
+            )),
+            "recovery_block must construct the fallback map on failure"
+        );
+    }
+}
+
+#[test]
+fn non_nullary_or_eager_recovery_preserves_eager_evaluation_order() {
+    // Reading a local binder or a non-nullary expression stays eager (`recovery_block: None`)
+    // so side-effect and read ordering is preserved; a call still defers (`recovery_block: Some`).
+    let (eager_local, _) = lower_source_to_mir_and_clif(
+        r#"
+fn extract(value v) → map<string, value> {
+    let map<string, value> fb ← empty
+    let map<string, value> tab ↤ v ⊥ fb
+    return tab
+}
+"#,
+    );
+    assert_eq!(find_convert(&eager_local.functions[0]).recovery_block, None);
+
+    let (eager_arith, _) = lower_source_to_mir_and_clif(
+        r#"
+fn parse(string s, signed x) → signed {
+    let signed n ↤ s ⊥ (x + 1)
+    return n
+}
+"#,
+    );
+    assert_eq!(find_convert(&eager_arith.functions[0]).recovery_block, None);
+
+    let (deferred_call, _) = lower_source_to_mir_and_clif(
+        r#"
+fn make_fb() → map<string, value> {
+    return empty
+}
+fn extract(value v) → map<string, value> {
+    let map<string, value> tab ↤ v ⊥ make_fb()
+    return tab
+}
+"#,
+    );
+    assert!(
+        find_convert(&deferred_call.functions[1])
+            .recovery_block
+            .is_some()
+    );
+}

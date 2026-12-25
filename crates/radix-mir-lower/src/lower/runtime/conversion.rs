@@ -1085,19 +1085,18 @@ impl FunctionBuilder<'_> {
         Some(self.adapt_lane_coordinate_operand(operand, source))
     }
 
-    /// Lower call-free fallbacks eagerly; isolate call-containing fallbacks from normal control
-    /// flow.
+    /// Lower non-allocating call-free fallbacks eagerly; isolate call-containing and
+    /// pure nullary container-construction fallbacks from normal control flow.
     ///
     /// Returns the fallback operand and optional deferred tail block. `None` tail means eager;
     /// `Some(tail)` leaves a region for the caller to join after emitting `Convert`. A deferred
-    /// fallback must leave an open frontier or a diagnostic is recorded. This uses only the call
-    /// scan, not a general purity proof; deferral of other effectful forms is not verified.
+    /// fallback must leave an open frontier or a diagnostic is recorded.
     pub(super) fn lower_conversio_recovery(
         &mut self,
         recovery: &HirExpression,
         span: Span,
     ) -> Option<(MirOperand, Option<(MirBlockId, MirBlockId)>)> {
-        if !radix_hir::visit::expr_contains_call(recovery) {
+        if !self.should_defer_conversio_recovery(recovery) {
             return Some((self.lower_expr_value(recovery)?, None));
         }
         let Some(main_block) = self.storage.frontier.current() else {
