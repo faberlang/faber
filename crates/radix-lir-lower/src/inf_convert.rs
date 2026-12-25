@@ -1247,8 +1247,7 @@ impl FnLowerer<'_> {
                     )
                 ) =>
             {
-                let len_imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                let len = self.emit_array_length(&mut cursor.insts, handle);
                 let bytes_buf = self.copy_list_to_bytes(handle, len, cursor, completed)?;
                 let be = self.emit_const(&mut cursor.insts, Constant::I32(big_endian));
                 let imp = self.imports.inf_from_bytes();

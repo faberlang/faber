@@ -773,8 +773,7 @@ impl FnLowerer<'_> {
             let vals_imp = self.imports.map_values();
             Some(self.call_rt_import_val(&mut cursor.insts, vals_imp, &[ptr], Ty::Ptr))
         };
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[raw_keys_arr], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, raw_keys_arr);
         let elem_ctx = DisplayCtx {
             in_collection: true,
             dynamic,
@@ -833,13 +832,7 @@ impl FnLowerer<'_> {
                 cursor.cur_bb_id = sk_body_bb;
                 cursor.cur_bb_params = vec![];
                 cursor.insts = vec![];
-                let get_imp = self.imports.array_get();
-                let raw_k = self.call_rt_import_val(
-                    &mut cursor.insts,
-                    get_imp,
-                    &[raw_keys_arr, sk_i],
-                    Ty::I64,
-                );
+                let raw_k = self.emit_array_get(&mut cursor.insts, raw_keys_arr, sk_i);
                 let k_val = self.decode_array_elem_value(&mut cursor.insts, raw_k, &key_repr);
                 let bare_k_txt = self.render_lowered_value_to_text_ctx(
                     k_val,
@@ -953,8 +946,7 @@ impl FnLowerer<'_> {
         cursor.cur_bb_params = vec![];
         cursor.insts = vec![];
         let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
-        let get_imp = self.imports.array_get();
-        let raw_k = self.call_rt_import_val(&mut cursor.insts, get_imp, &[keys, i_param], Ty::I64);
+        let raw_k = self.emit_array_get(&mut cursor.insts, keys, i_param);
         let k_val = self.decode_array_elem_value(&mut cursor.insts, raw_k, &key_repr);
         let acc_next = if let (Some(vals_ptr), Some(v_repr)) = (vals, val_repr.as_ref()) {
             let k_txt = if matches!(key_repr, ValueRepr::Handle(HandleKind::Text)) {
@@ -979,8 +971,7 @@ impl FnLowerer<'_> {
             let colon_id = self.data.intern_text(": ");
             let colon_ptr = self.emit_data_addr(&mut cursor.insts, colon_id);
             let with_colon = self.text_concat_val(&mut cursor.insts, with_k, colon_ptr);
-            let raw_v =
-                self.call_rt_import_val(&mut cursor.insts, get_imp, &[vals_ptr, i_param], Ty::I64);
+            let raw_v = self.emit_array_get(&mut cursor.insts, vals_ptr, i_param);
             let v_val = self.decode_array_elem_value(&mut cursor.insts, raw_v, v_repr);
             let v_txt =
                 self.render_lowered_value_to_text_ctx(v_val, val_ty, elem_ctx, cursor, completed)?;
@@ -1334,9 +1325,7 @@ impl FnLowerer<'_> {
                 if min == 0 && max.is_none() {
                     handle
                 } else {
-                    let len_imp = self.imports.array_length();
-                    let len =
-                        self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                    let len = self.emit_array_length(&mut cursor.insts, handle);
                     let mut oob: Option<ValId> = None;
                     if min > 0 {
                         let min_v = self.emit_const(
@@ -1410,8 +1399,7 @@ impl FnLowerer<'_> {
         if min == 0 && max.is_none() {
             return;
         }
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, handle);
         if min > 0 {
             let min_i64 = i64::try_from(min).unwrap_or(i64::MAX);
             let min_val = self.emit_const(&mut cursor.insts, Constant::I64(min_i64));

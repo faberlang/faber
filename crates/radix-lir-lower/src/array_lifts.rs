@@ -219,9 +219,7 @@ impl FnLowerer<'_> {
                     if !is_supported_elem_repr(&elem_repr) {
                         return Err(refuse("runtime-call-collection", &self.name));
                     }
-                    let len_imp = self.imports.array_length();
-                    let len =
-                        self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                    let len = self.emit_array_length(&mut cursor.insts, handle);
                     (
                         LiftOperandSource::RuntimeArray { handle, elem_repr },
                         Some(len),
@@ -333,13 +331,7 @@ impl FnLowerer<'_> {
                 for src in &sources {
                     let elem = match src {
                         LiftOperandSource::RuntimeArray { handle, elem_repr } => {
-                            let get_imp = this.imports.array_get();
-                            let raw = this.call_rt_import_val(
-                                &mut bc.insts,
-                                get_imp,
-                                &[*handle, idx],
-                                Ty::I64,
-                            );
+                            let raw = this.emit_array_get(&mut bc.insts, *handle, idx);
                             let val = this.decode_array_elem_value(&mut bc.insts, raw, elem_repr);
                             this.lowered_to_lift_elem(val)?
                         }

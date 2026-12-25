@@ -1442,8 +1442,7 @@ impl FnLowerer<'_> {
                 }
                 let dst = this.emit_array_new(&mut c.insts, info.value_kind);
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[handle], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, handle);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let raw = t.emit_array_get(&mut bc.insts, handle, idx);
@@ -1538,8 +1537,7 @@ impl FnLowerer<'_> {
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
                 let keys_imp = this.imports.map_keys();
                 let keys = this.call_rt_import_val(&mut c.insts, keys_imp, &[handle], Ty::Ptr);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[keys], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, keys);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let k_raw = t.emit_array_get(&mut bc.insts, keys, idx);
@@ -1641,8 +1639,7 @@ impl FnLowerer<'_> {
                 this.memo_store(&mut c.insts, memo_slot, key, dst);
                 let keys_imp = this.imports.map_keys();
                 let keys = this.call_rt_import_val(&mut c.insts, keys_imp, &[handle], Ty::Ptr);
-                let len_imp = this.imports.array_length();
-                let len = this.call_rt_import_val(&mut c.insts, len_imp, &[keys], Ty::I64);
+                let len = this.emit_array_length(&mut c.insts, keys);
                 let dst_slot = this.emit_ptr_slot(&mut c.insts, dst);
                 this.emit_for_range_loop(len, c, comp, |t, idx, bc, bcomp| {
                     let raw = t.emit_array_get(&mut bc.insts, keys, idx);

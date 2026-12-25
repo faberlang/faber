@@ -7,7 +7,9 @@ use crate::layout::{
     resolve_nominal_field_ty, resolve_variant_field_ty,
 };
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse};
-use radix_lir::{Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId};
+use radix_lir::{
+    BitOp, Block, Constant, ConvertOp, Inst, IntBinOp, MemFlags, Op, SlotId, Ty, ValId,
+};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlock, MirConstant,
     MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTerminatorKind,
@@ -2072,25 +2074,85 @@ impl FnLowerer<'_> {
         next
     }
 
+    /// Load the raw 64-bit element word at `idx_i64` from a `faber-rt-v1` array handle.
+    ///
+    /// Callers MUST ensure `0 <= idx_i64 < len` on the dominating path when
+    /// `inline_host_rt` is enabled (native 64-bit host loads
+    /// `handle->list->items[idx_i64].bits` directly without a call). When
+    /// `inline_host_rt` is `false` (`wasm32` / canonical oracle), emits the
+    /// checked `__faber_rt_v1_array_get` import call.
     pub(crate) fn emit_array_get(
         &mut self,
         insts: &mut Vec<Inst>,
         handle: ValId,
         idx_i64: ValId,
     ) -> ValId {
-        let import = self.imports.array_get();
-        let mut args = Vec::with_capacity(3);
-        if let Some(arena) = self.arena_val {
-            args.push(arena);
+        if !self.inline_host_rt {
+            let import = self.imports.array_get();
+            let mut args = Vec::with_capacity(3);
+            if let Some(arena) = self.arena_val {
+                args.push(arena);
+            }
+            args.push(handle);
+            args.push(idx_i64);
+            let raw = self.alloc_val();
+            insts.push(Inst {
+                results: vec![(raw, Ty::I64)],
+                op: Op::CallImport { import, args },
+            });
+            return raw;
         }
-        args.push(handle);
-        args.push(idx_i64);
-        let raw = self.alloc_val();
+        use radix_runtime_contract::clif_shapes::{
+            FaberClifListCell, FaberClifListHeader, FaberRtV1ArrayHeader,
+        };
+        const LIST_CELL_SHIFT: i64 = 4;
+        const _: () = {
+            assert!(std::mem::size_of::<FaberClifListCell>() == 1usize << LIST_CELL_SHIFT);
+            assert!(std::mem::offset_of!(FaberRtV1ArrayHeader, list) <= i32::MAX as usize);
+            assert!(std::mem::offset_of!(FaberClifListHeader, items) <= i32::MAX as usize);
+            assert!(std::mem::offset_of!(FaberClifListCell, bits) <= i32::MAX as usize);
+        };
+        let list_ptr = self.alloc_val();
         insts.push(Inst {
-            results: vec![(raw, Ty::I64)],
-            op: Op::CallImport { import, args },
+            results: vec![(list_ptr, Ty::Ptr)],
+            op: Op::Load {
+                addr: handle,
+                offset: std::mem::offset_of!(FaberRtV1ArrayHeader, list) as i32,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
         });
-        raw
+        let items = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(items, Ty::Ptr)],
+            op: Op::Load {
+                addr: list_ptr,
+                offset: std::mem::offset_of!(FaberClifListHeader, items) as i32,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        let shift = self.emit_const(insts, Constant::I64(LIST_CELL_SHIFT));
+        let byte_off = self.emit_bit(insts, BitOp::Shl, Ty::I64, idx_i64, shift);
+        let cell_ptr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(cell_ptr, Ty::Ptr)],
+            op: Op::PtrAdd {
+                base: items,
+                offset: byte_off,
+            },
+        });
+        let bits = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(bits, Ty::I64)],
+            op: Op::Load {
+                addr: cell_ptr,
+                offset: std::mem::offset_of!(FaberClifListCell, bits) as i32,
+                ty: Ty::I64,
+                flags: MemFlags::natural(),
+            },
+        });
+        bits
     }
 
     pub(crate) fn emit_array_set(

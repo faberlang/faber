@@ -873,9 +873,7 @@ impl FnLowerer<'_> {
                     &self.name,
                     self.channel_handles,
                 )?;
-                let len_imp = self.imports.array_length();
-                let len_val =
-                    self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                let len_val = self.emit_array_length(&mut cursor.insts, handle);
                 let out_init = self.emit_array_new(&mut cursor.insts, VALUE_KIND_VALOR);
                 let idx_slot = self.alloc_layout_slot(8, 8);
                 let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);

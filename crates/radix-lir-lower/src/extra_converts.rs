@@ -956,8 +956,7 @@ impl FnLowerer<'_> {
             && si.elem.as_ref() == de
         {
             let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-            let len_imp = self.imports.array_length();
-            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            let len = self.emit_array_length(&mut cur.insts, handle);
             let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, i64::from(cap));
             let (dlc, ec) = (dl.clone(), de.clone());
             let f = xf_msg(LABEL_LIST, LABEL_LIST, trap_text::LIST_TO_BOUNDED_FAILED);
@@ -1155,8 +1154,7 @@ impl FnLowerer<'_> {
             && matches!(dst_r, ValueRepr::Handle(HandleKind::Bytes))
         {
             let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-            let len_imp = self.imports.array_length();
-            let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[handle], Ty::I64);
+            let len = self.emit_array_length(&mut cur.insts, handle);
             if let Some(cap) = dst_cap {
                 let bad = self.cmp_i(&mut cur.insts, CmpOp::UGt, len, cap);
                 let f = xf_msg(LABEL_BYTES, LABEL_BYTES, trap_text::BYTES_TO_BOUNDED_FAILED);
@@ -1243,13 +1241,7 @@ impl FnLowerer<'_> {
                 (self.load_i64(&mut cur.insts, ptr), ptr, 1u32, 8u32)
             }
             (1, LoweredValue::RuntimeArray { handle }, _) => {
-                let imp = self.imports.array_length();
-                (
-                    self.call_rt_import_val(&mut cur.insts, imp, &[handle], Ty::I64),
-                    handle,
-                    0,
-                    0,
-                )
+                (self.emit_array_length(&mut cur.insts, handle), handle, 0, 0)
             }
             (
                 2,
@@ -1828,8 +1820,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<(ValId, ValId), LowerError> {
-        let li = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, li, &[src], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src);
         let idx_slot = self.slot_addr(&mut cur.insts, 8, 8);
         let init = self.emit_array_new(&mut cur.insts, radix_abi::VALUE_KIND_I64);
         self.st_ptr(&mut cur.insts, idx_slot, init);
