@@ -525,6 +525,25 @@ Therefore, before emitting `phi` nodes for a function, execute this deterministi
 | `FaberFast` | `fast` | `fastcc` | 2 (`{ T0, T1 }`) | Internal LIR functions and Faber-facing entries (`Main`, `Test`, `Export`) |
 | `PlatformC` | `c` | `ccc` | 1 | External `faber-rt-v1` / C ABI imports, C-ABI export shims, and `CallIndirect` targeting C |
 
+#### Verified target-specific `PlatformC` ABI notes (Clang 23.1.5 probe)
+
+Schema-1 LIR `types.Sig` is sign-agnostic (`i8`, `i16`, `i32`, `i64`, `i128` carry no signedness). Probing `clang -target <triple> -O2/-O3` across the five supported 64-bit targets yields the following C-ABI expectations for `ccc` declarations, definitions, and indirect calls:
+
+| Target triple | `i8` / `i16` (`u8` / `u16`) extension | `i32` extension | `i128` across `PlatformC` | `v128` (`v4f32`) across `PlatformC` |
+| --- | --- | --- | --- | --- |
+| `aarch64-apple-darwin` (Apple AAPCS64) | Caller extends to 32 bits (`signext` / `zeroext`); `-O3` callee trusts upper bits (`mov w0, w0` / `sxtw x0, w0`) | None | Direct `i128` | Direct `<4 x float>` |
+| `aarch64-unknown-linux-gnu` (Linux AAPCS64) | Callee extends (`and #0xff` / `sxtb` / `#0xffff` / `sxth`); raw `i8`/`i16` matches | None | Direct `i128` | Direct `<4 x float>` |
+| `x86_64-unknown-linux-gnu` (SysV AMD64) | Caller extends to 32 bits (`signext` / `zeroext`); `-O3` callee trusts upper bits (`movl %edi, %eax` / `movslq %edi, %rax`) | None | Direct `i128` | Direct `<4 x float>` |
+| `x86_64-pc-windows-msvc` (Win64 MSVC) | Callee extends (`movzbl` / `movsbq` / `movzwl` / `movswq`); raw `i8`/`i16` matches | None | Indirect by-ref `ptr readonly align 16` params; `<2 x i64>` return | Direct `<4 x float>` |
+| `riscv64-unknown-linux-gnu` (RV64 LP64D) | Caller extends to 64 bits (`signext` / `zeroext`); `-O3` callee relies on caller | Caller sign-extends to 64 bits (`signext`) | Direct `i128` | Coerced to `i128` without RVV vector ABI |
+
+Audit against live runtime and ABI fixtures:
+
+- **`runtime/clif/src/rt_v1.rs`:** All `i8` parameters and returns are boolean `0`/`1` flags (e.g. `unsigned_slot`, `narrow`, `value`, `-> i8`), where zero-extended raw `i8` agrees with both `signext` and `zeroext`. No `extern "C"` entrypoint takes or returns `i16`, `u16`, `i128`, `u128` (wide trap helpers split `i128` into `(low: i64, high: i64)`), or `v128`.
+- **`emitters/isa/tests/foreign/abi_*.c`:** `c_mixed_sum` / `c_mixed_checksum` pass `uint8_t`/`uint16_t` with non-negative values (`0x3C`, `0x5A`, `0x7E`, `0x1234`, `0x2B4D`, `0x3456`). Passing negative `int8_t`/`int16_t` via raw `ccc i8`/`i16` without `signext` miscompiles under optimization on caller-extended ABIs (empirically verified on `aarch64-apple-darwin` Clang 23.1.5: `call ccc i64 @c_check_i8(i8 -1)` returns `-1` at `-O0` and `255` at `-O3`).
+- **Schema-1 lowering rule & follow-ups:** Because `types.Sig` carries no signedness, `emitters/llvm` emits raw LLVM types (`i8`, `i16`, `i32`, `i128`, `<N x T>`) on `ccc` imports, definitions, and indirect calls. Arbitrary C interop involving negative `int8_t`/`int16_t` (or `int32_t` on RV64), Win64 MSVC `i128` by-ref lowering, or RV64 non-RVV `v128` coercion requires sign/ABI metadata in a future schema revision or target-specific C-shim adapters in Phase 3.
+- **Indirect calls:** `CallIndirect` uses its explicit call-site `sig.cc` (`fastcc` vs `ccc`). Two-value `{ T0, T1 }` returns are restricted to `FaberFast` and unpacked via `extractvalue`; attempting `> 1` return under `PlatformC` fails closed.
+
 ### 5.2 `DataObject`
 
 | Field | LLVM 18+ lowering |
