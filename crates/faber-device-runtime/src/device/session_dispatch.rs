@@ -1714,11 +1714,15 @@ impl SessionKernelDispatcher {
                 }
                 if let CollectionKernelPlan::SharedInputGemv(_) = &unit.plan {
                     for kind in kinds.iter().flatten() {
-                        if kind.scalar != ScalarKind::F32 || kind.lanes.is_some() {
+                        if !matches!(
+                            kind.scalar,
+                            ScalarKind::F32 | ScalarKind::F16 | ScalarKind::Bf16
+                        ) || kind.lanes.is_some()
+                        {
                             return Err(missing_fact(
                                 span,
                                 E_INVALID_ARGS,
-                                "shared GEMV requires f32 buffers",
+                                "shared GEMV requires scalar f32, f16, or bf16 buffers",
                             ));
                         }
                     }
@@ -4199,6 +4203,7 @@ impl SessionKernelDispatcher {
     ) -> Result<Option<StreamOutcome>, RunnerError> {
         let refusals = KirRefusal::new(span, &unit.entry);
         let plan_started = std::time::Instant::now();
+        let plan_waited = self.session.blocking_wait_ns();
         let index = select_kir_class_index(classes, unit, shapes, extents)
             .map_err(|error| refusals.impossible(format!("class selection: {error}")))?;
         let class = &classes[index];
@@ -4206,8 +4211,7 @@ impl SessionKernelDispatcher {
             && class.template.fault_stages > 0
             && self.faults.has_recoverable_sites(&unit.entry)
         {
-            // Fault delivery must precede the snapshot: an earlier call cannot be
-            // replayed after its effects have already entered this snapshot.
+            // Fault delivery must precede the snapshot.
             self.deliver_faults_as_error()?;
             if self.recoverable.is_some() {
                 return Err(
@@ -4220,8 +4224,7 @@ impl SessionKernelDispatcher {
                 );
             }
         }
-        // A class whose unit the dispatcher does not hold has no template: a
-        // launch refuses it by name instead of planning no stage at all.
+        // A class whose unit the dispatcher does not hold has no template.
         if class.template.stages.len() != class.record.stages.len()
             || class.template.scratch.len() != class.record.scratch.len()
         {
@@ -4234,28 +4237,25 @@ impl SessionKernelDispatcher {
         let module = self.compile_kir_module(class.module).map_err(|reason| {
             refusals.impossible(format!("class `{}`: {reason}", class.record.program))
         })?;
-        // A tensor past a stage's index domain is refused rather than
-        // computed with wrapped offsets.
+        // A tensor past a stage's index domain is refused rather than wrapped.
         class
             .resolved
             .check_index_domain(extents)
             .map_err(|error| refusals.impossible(error.to_string()))?;
         self.prepare_kir_scratch(class, extents, scratch_slots, &refusals)?;
-        // A spanned launch states, per stage, how its fault record combines (see
-        // `kir_launch_span`); a private-placement runtime has no partition operation for a KIR
-        // stage at all.
+        // A private-placement launch cannot deliver a device fault record.
         if class.template.fault_stages > 0 && self.private_facts_enabled {
             return Err(refusals.not_yet(
-                "the program binds a device fault record, which a private-placement launch does \
-                 not deliver"
-                    .to_owned(),
+                "the program binds a device fault record, which a private-placement launch does not deliver".to_owned(),
             ));
         }
         let planned =
             self.plan_kir_launches(unit, class, bound, extents, scratch_slots, &refusals)?;
+        let plan_ns = u64::try_from(plan_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let plan_wait = self.session.blocking_wait_ns().saturating_sub(plan_waited);
         self.launch_plan_ns = self
             .launch_plan_ns
-            .saturating_add(u64::try_from(plan_started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+            .saturating_add(plan_ns.saturating_sub(plan_wait));
         self.announce_kir_spans(unit, &planned);
         self.record_kir_call(unit, classes.len(), index, !planned.is_empty());
         #[cfg(feature = "test-device")]
