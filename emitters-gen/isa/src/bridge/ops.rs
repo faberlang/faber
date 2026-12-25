@@ -1,5 +1,6 @@
 //! Exhaustive instruction projection; no wire-format round trip is involved.
 use super::{types, vals};
+use crate::constant::{EncodedConstant, encode as encode_constant};
 use faber_gen_norma::lir::ir as d;
 use radix_lir as s;
 macro_rules! simple { ($fn:ident, $kind:ident, $($v:ident),+ $(,)?) => { fn $fn(v: s::$kind) -> d::$kind { match v { $(s::$kind::$v => d::$kind::$v),+ } } }; }
@@ -46,58 +47,15 @@ fn convert(v: s::ConvertOp) -> d::ConvertOp {
     }
 }
 fn constant(v: s::Constant) -> Result<d::Constant, String> {
-    Ok(match v {
-        s::Constant::I8(value) => d::Constant::I8 {
-            value: value.into(),
-        },
-        s::Constant::I16(value) => d::Constant::I16 {
-            value: value.into(),
-        },
-        s::Constant::I32(value) => d::Constant::I32 {
-            value: value.into(),
-        },
-        s::Constant::I64(value) => d::Constant::I64 { value },
-        s::Constant::I128(value) => d::Constant::I128 {
-            value: value.to_string(),
-        },
-        s::Constant::F32(value) => {
-            let bits = value.to_bits();
-            // The generated f32 consumer quiets NaNs, so refuse signalling NaNs.
-            if value.is_nan() && bits & 0x0040_0000 == 0 {
-                return Err("signalling f32 NaN cannot be represented losslessly".into());
-            }
-            let raw = if value.is_nan() {
-                let widened = ((u64::from(bits & 0x8000_0000)) << 32)
-                    | 0x7ff8_0000_0000_0000
-                    | (u64::from(bits & 0x003f_ffff) << 29);
-                format!("+nan.0x{widened:016x}")
-            } else if value.is_infinite() {
-                if value.is_sign_negative() {
-                    "-inf.0"
-                } else {
-                    "+inf.0"
-                }
-                .into()
-            } else {
-                format!("{value:?}")
-            };
-            d::Constant::F32 { raw }
-        }
-        s::Constant::F64(value) => d::Constant::F64 {
-            raw: if value.is_nan() {
-                format!("+nan.0x{:016x}", value.to_bits())
-            } else if value.is_infinite() {
-                if value.is_sign_negative() {
-                    "-inf.0"
-                } else {
-                    "+inf.0"
-                }
-                .into()
-            } else {
-                format!("{value:?}")
-            },
-        },
-        s::Constant::NullPtr => d::Constant::NullPtr,
+    Ok(match encode_constant(v)? {
+        EncodedConstant::I8(value) => d::Constant::I8 { value },
+        EncodedConstant::I16(value) => d::Constant::I16 { value },
+        EncodedConstant::I32(value) => d::Constant::I32 { value },
+        EncodedConstant::I64(value) => d::Constant::I64 { value },
+        EncodedConstant::I128(value) => d::Constant::I128 { value },
+        EncodedConstant::F32(raw) => d::Constant::F32 { raw },
+        EncodedConstant::F64(raw) => d::Constant::F64 { raw },
+        EncodedConstant::NullPtr => d::Constant::NullPtr,
     })
 }
 pub(super) fn op(v: &s::Op) -> Result<d::Op, String> {
