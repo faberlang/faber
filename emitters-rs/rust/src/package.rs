@@ -34,7 +34,9 @@ use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirItemKind, LibraryRegistry,
 };
-use radix_hir_fhir::emitter_package::{EmitterModule, EmitterPackage, EmitterProvider, load_units};
+use radix_hir_fhir::emitter_package::{
+    EmitterImport, EmitterModule, EmitterPackage, EmitterProvider, load_units,
+};
 use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry, LoadedUnit};
 use radix_lexer::Symbol;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -388,11 +390,22 @@ fn emit_emitter_package_inner(
             &mut unit.types,
             &siblings,
         );
-        let bridge = ResolverSnapshotBridge::new(
+        let local_lookup = |import: &radix_hir::HirImport| {
+            let edge = find_local_import_edge(module, import, &unit.interner)?;
+            let &target_idx = source_to_index.get(edge.source.as_str())?;
+            let target_unit = if target_idx == idx {
+                &unit
+            } else {
+                slots.get(target_idx).and_then(Option::as_ref)?
+            };
+            Some((&target_unit.artifact.hir, &target_unit.interner))
+        };
+        let bridge = ResolverSnapshotBridge::new_with_local_lookup(
             &unit.artifact.resolver,
             &unit.interner,
             &unit.artifact.hir,
             &unit.provider_units,
+            Some(&local_lookup),
         );
         let mut imported_namespace_info = build_local_import_namespaces(
             &unit.artifact.hir,
@@ -412,11 +425,12 @@ fn emit_emitter_package_inner(
             console_module.as_deref(),
             &mut imported_namespace_info,
         );
-        crate::loaded_adapter::register_norma_sink_types(
+        crate::loaded_adapter::register_norma_sink_types_with_bridge(
             &unit.artifact.resolver,
             &unit.interner,
             &unit.artifact.hir,
             &unit.provider_units,
+            &bridge,
             &mut imported_namespace_info,
         );
         provider_type_paths::register_provider_type_paths(
@@ -1226,6 +1240,34 @@ fn exported_names_for_unit(unit: &LoadedUnit) -> Vec<String> {
     names
 }
 
+pub(crate) fn find_local_import_edge<'a>(
+    module: &'a EmitterModule,
+    import: &radix_hir::HirImport,
+    interner: &radix_lexer::Interner,
+) -> Option<&'a EmitterImport> {
+    if import.target.is_some() {
+        return None;
+    }
+    let import_path = interner.resolve(import.path);
+    module
+        .imports
+        .iter()
+        .find(|edge| {
+            edge.binding == import_path
+                || (!import.selective
+                    && import.items.iter().any(|entry| {
+                        interner.resolve(entry.alias.unwrap_or(entry.name)) == edge.binding
+                    }))
+        })
+        .or_else(|| {
+            let import_key = local_import_module_key(import_path);
+            module
+                .imports
+                .iter()
+                .find(|edge| local_import_module_key(&edge.binding) == import_key)
+        })
+}
+
 fn build_siblings_for_unit<'a>(
     unit_idx: usize,
     unit: &LoadedUnit,
@@ -1247,15 +1289,7 @@ fn build_siblings_for_unit<'a>(
             continue;
         };
         let import_path = unit.interner.resolve(import.path);
-        let matched_edge = module.imports.iter().find(|edge| {
-            edge.binding == import_path
-                || import.items.iter().any(|entry| {
-                    let binding = unit.interner.resolve(entry.alias.unwrap_or(entry.name));
-                    binding == edge.binding
-                })
-                || local_import_module_key(import_path) == local_import_module_key(&edge.binding)
-        });
-        let Some(edge) = matched_edge else {
+        let Some(edge) = find_local_import_edge(module, import, &unit.interner) else {
             continue;
         };
         let Some(&target_idx) = source_to_index.get(edge.source.as_str()) else {
@@ -1377,15 +1411,7 @@ fn compute_package_borrow_plans(
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
             };
-            let import_path = unit.interner.resolve(import.path);
-            let Some(edge) = module.imports.iter().find(|edge| {
-                edge.binding == import_path
-                    || import.items.iter().any(|entry| {
-                        unit.interner.resolve(entry.alias.unwrap_or(entry.name)) == edge.binding
-                    })
-                    || local_import_module_key(import_path)
-                        == local_import_module_key(&edge.binding)
-            }) else {
+            let Some(edge) = find_local_import_edge(module, import, &unit.interner) else {
                 continue;
             };
             let Some(&target_idx) = source_to_index.get(edge.source.as_str()) else {
@@ -1479,6 +1505,10 @@ fn apply_package_borrow_plans(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "package_omit_local_test.rs"]
+mod omit_local_test;
 
 #[cfg(test)]
 mod tests {

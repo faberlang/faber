@@ -4,9 +4,7 @@
 //! crosses a closed package edge, both ends must choose the same carrier; a
 //! clone or conversion at that edge would lose the source alias identity.
 
-use crate::import_params::{
-    NamespaceImportLookup, collect_sibling_nominal_def_map, local_import_module_key,
-};
+use crate::import_params::{NamespaceImportLookup, collect_sibling_nominal_def_map};
 use crate::loaded_adapter::ResolverSnapshotBridge;
 use crate::module::RustCodegen;
 use handroll::{FxHashMap, FxHashSet};
@@ -147,24 +145,25 @@ pub(crate) fn plan(
     let mut edges = Vec::new();
     for (idx, module) in package.modules.iter().enumerate() {
         let unit = &units[idx];
-        let bridge = ResolverSnapshotBridge::new(
+        let local_lookup = |import: &radix_hir::HirImport| {
+            let edge = crate::package::find_local_import_edge(module, import, &unit.interner)?;
+            let &target_idx = by_source.get(edge.source.as_str())?;
+            let target_unit = &units[target_idx];
+            Some((&target_unit.artifact.hir, &target_unit.interner))
+        };
+        let bridge = ResolverSnapshotBridge::new_with_local_lookup(
             &unit.artifact.resolver,
             &unit.interner,
             &unit.artifact.hir,
             &unit.provider_units,
+            Some(&local_lookup),
         );
         for item in &unit.artifact.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
             };
             let path = unit.interner.resolve(import.path);
-            let edge = module.imports.iter().find(|edge| {
-                edge.binding == path
-                    || import.items.iter().any(|entry| {
-                        unit.interner.resolve(entry.alias.unwrap_or(entry.name)) == edge.binding
-                    })
-                    || local_import_module_key(path) == local_import_module_key(&edge.binding)
-            });
+            let edge = crate::package::find_local_import_edge(module, import, &unit.interner);
             let Some(producer_idx) = edge
                 .and_then(|edge| by_source.get(edge.source.as_str()))
                 .copied()
