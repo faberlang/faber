@@ -515,7 +515,7 @@ fn verify_rewritten(ir.Func f) → validate.VerifiedFunc {
 fn if_convert_diamonds(validate.VerifiedFunc vf, profile.TargetProfile p, bool enable_opt) → SelectResult {
     if ¬ enable_opt then return SelectResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, traces ← empty }
 
-    mut ir.Func current ← vf.func
+    mut ir.Func current ← copy vf.func
     mut bool changed ← false
     mut list<SelectTrace> traces ← empty
     mut set<signed> visited ← empty
