@@ -26,11 +26,12 @@ and exit status 70 (\texttt{protocol.EXIT\_SOFTWARE}). Scratch directories are
 always removed on both success and failure.
 
 +++ faber
-# External clang compilation driver for LLVM 18+ .o, .bc, and .s artifacts.
+# External clang compilation driver for LLVM 18+ .o, .bc, .s, and parallel ThinLTO CGU artifacts.
 import from "norma:emitter/protocol"
 import from "norma:fs"
 import from "norma:process"
 import from "norma:value"
+import from "./cgu"
 import from "./target"
 import from "./toolchain"
 
@@ -52,6 +53,34 @@ class CompileError {
     let string shape
     let string message
     let signed exit_code
+}
+
+@ public
+class CguCompileUnit {
+    let string name
+    let signed index
+    let bool is_entry
+    let bool cacheable
+    let string cache_key
+    let string bc_path
+    let bool reused
+}
+
+@ public
+class CguCompileResult {
+    let list<CguCompileUnit> units
+    let list<string> bc_paths
+    let signed compiled_count
+    let signed reused_count
+    let signed compiled_cacheable
+    let signed reused_cacheable
+}
+
+class PendingCguCompile {
+    let cgu.CguArtifact artifact
+    let string out_bc
+    let string tmp_ll
+    let process.Subprocess child
 }
 
 fn make_error(string category, string issue, string shape, string message, signed exit_code) → CompileError {
@@ -90,14 +119,38 @@ fn output_extension(string emit_mode) → string ⇥ CompileError {
     }
 }
 
-# Pure clang argv builder for `--emit=o|bc|asm`.
+# Pure clang argv builder for `--emit=o|bc|asm` (and optional ThinLTO summary bitcode).
 # Passes `-x ir`, `-fno-ident`, `-Wno-override-module`, and `--target=<triple>`
 # when a target profile is resolved. Default input `-` reads IR from stdin so
 # no host temp input path ever leaks into compiled output metadata.
+# When `thinlto` is true for `emit_mode == "bc"`, emits summary-bearing ThinLTO
+# bitcode via `-O<N> -flto=thin -c`.
 @ public
-fn build_compile_argv(string clang_path, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, string output_path, string input_path coalesce "-") → list<string> ⇥ CompileError {
+fn build_compile_argv(string clang_path, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, string output_path, string input_path coalesce "-", bool thinlto coalesce false) → list<string> ⇥ CompileError {
     let string opt ← opt_flag(opt_level)
+
+    if thinlto and emit_mode ≢ "bc" {
+        throw make_error("usage", ISSUE_INVALID_OPT, emit_mode, "`--thinlto` requires `--emit=bc`, got `§`"(emit_mode), protocol.EXIT_USAGE)
+    }
+
     mut list<string> argv ← [clang_path, "-x", "ir"]
+
+    if emit_mode ≡ "bc" and thinlto {
+        argv.append(opt)
+        argv.append("-flto=thin")
+        argv.append("-c")
+
+        if profile ≢ null {
+            argv.append("--target=§"(profile.triple))
+        }
+
+        argv.append("-Wno-override-module")
+        argv.append("-fno-ident")
+        argv.append("-o")
+        argv.append(output_path)
+        argv.append(input_path)
+        return argv
+    }
 
     switch emit_mode {
         case "o" then argv.append("-c")
@@ -122,6 +175,334 @@ fn build_compile_argv(string clang_path, string emit_mode, string opt_level, tar
     argv.append(output_path)
     argv.append(input_path)
     return argv
+}
+
+# Pure raw linker cache flags for `ld.lld` (ELF), `ld64.lld`/Apple `ld` (Mach-O),
+# and `lld-link` (COFF) per docs/design/llvm-incremental-thinlto.md §4.2.
+@ public
+fn thinlto_linker_cache_flags(target.ObjFormat fmt, string cache_dir, signed cache_size_bytes coalesce 0) → list<string> {
+    if cache_dir.trim().is_empty() then return empty
+
+    mut list<string> flags ← empty
+
+    match fmt {
+        case Elf {
+            flags.append("--thinlto-cache-dir=§"(cache_dir))
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("--thinlto-cache-policy=cache_size_bytes=§"(cache_size_bytes))
+            }
+        }
+        case MachO {
+            flags.append("-cache_path_lto")
+            flags.append(cache_dir)
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("-cache_size_lto")
+                flags.append("§"(cache_size_bytes))
+            }
+        }
+        case Coff {
+            flags.append("/lldltocache:§"(cache_dir))
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("/lldltocachepolicy:cache_size_bytes=§"(cache_size_bytes))
+            }
+        }
+    }
+
+    return flags
+}
+
+# Pure clang driver flags for local incremental ThinLTO linking with cache
+# directory and optional byte-size pruning policy (contract §4.2).
+@ public
+fn thinlto_link_flags(target.LlvmTarget profile, string cache_dir, signed cache_size_bytes coalesce 0, bool use_lld_on_darwin coalesce false) → list<string> {
+    if cache_dir.trim().is_empty() then return empty
+
+    mut list<string> flags ← empty
+
+    match profile.obj_format {
+        case Elf {
+            flags.append("-fuse-ld=lld")
+            flags.append("-Wl,--thinlto-cache-dir=§"(cache_dir))
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("-Wl,--thinlto-cache-policy=cache_size_bytes=§"(cache_size_bytes))
+            }
+        }
+        case MachO {
+            if use_lld_on_darwin {
+                flags.append("-fuse-ld=lld")
+            }
+
+            flags.append("-Wl,-cache_path_lto,§"(cache_dir))
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("-Wl,-cache_size_lto,§"(cache_size_bytes))
+            }
+        }
+        case Coff {
+            flags.append("-Wl,/lldltocache:§"(cache_dir))
+
+            if cache_size_bytes ≻ 0 {
+                flags.append("-Wl,/lldltocachepolicy:cache_size_bytes=§"(cache_size_bytes))
+            }
+        }
+    }
+
+    return flags
+}
+
+# Returns true when `bytes` begins with either raw LLVM bitcode magic
+# (`BC\xC0\xDE`) or bitcode wrapper magic (`0x0B17C0DE`, little-endian).
+@ public
+fn has_bitcode_magic(list<b8> bytes) → bool {
+    if bytes.length() ≺ 4 then return false
+
+    let signed b0 ↤ bytes[0] ↦ u8
+    let signed b1 ↤ bytes[1] ↦ u8
+    let signed b2 ↤ bytes[2] ↦ u8
+    let signed b3 ↤ bytes[3] ↦ u8
+    let bool is_raw ← b0 ≡ 0x42 and b1 ≡ 0x43 and b2 ≡ 0xC0 and b3 ≡ 0xDE
+    let bool is_wrapped ← b0 ≡ 0xDE and b1 ≡ 0xC0 and b2 ≡ 0x17 and b3 ≡ 0x0B
+    return is_raw or is_wrapped
+}
+
+fn zero_pad_3(signed n) → string {
+    if n ≺ 10 then return "00§"(n)
+
+    if n ≺ 100 then return "0§"(n)
+
+    return "§"(n)
+}
+
+@ public
+fn cgu_output_stem(cgu.CguArtifact art) → string {
+    if art.is_entry then return "entry"
+
+    return "cgu-§"(zero_pad_3(art.index))
+}
+
+fn ensure_dir_exists(string dir) → void ⇥ CompileError {
+    if fs.is_directory(dir) then return
+
+    do {
+        fs.create_dir(dir)
+    }
+    catch err {
+        throw make_error("io", ISSUE_TOOLCHAIN_FAILED, "dir", "failed to create directory `§`: §"(dir, err), protocol.EXIT_CANT_CREATE)
+    }
+}
+
+fn is_valid_cached_bc(string path) → bool {
+    if ¬ fs.is_regular(path) then return false
+
+    do {
+        let list<b8> bytes ← fs.read_bytes(path)
+        return has_bitcode_magic(bytes)
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn publish_cache_bc(string src_bc, string cache_path, string cache_dir, string cache_key) → void ⇥ CompileError {
+    let string tmp_stage ← fs.join([cache_dir, ".tmp-§-§.bc"(process.pid(), cache_key)])
+
+    do {
+        fs.copy(src_bc, tmp_stage)
+        fs.rename(tmp_stage, cache_path)
+    }
+    catch err {
+        do {
+            fs.delete(tmp_stage)
+        }
+        catch derr {
+            let _ ? ← derr
+        }
+
+        throw make_error("io", ISSUE_TOOLCHAIN_FAILED, "cache", "failed to populate CGU bitcode cache `§`: §"(cache_path, err), protocol.EXIT_SOFTWARE)
+    }
+}
+
+fn validate_bc_cache_setup(string cache_dir, cgu.CguConfig ∪ none cache_identity_cfg) → void ⇥ CompileError {
+    if cache_dir.trim().is_empty() then return
+
+    if cache_identity_cfg ≡ null {
+        throw make_error("toolchain", cgu.ISSUE_MISSING_CACHE_IDENTITY, "cache_config", "CGU bitcode caching requires a validated CguConfig identity", protocol.EXIT_SOFTWARE)
+    }
+
+    do {
+        cgu.require_cache_identity(cache_identity_cfg)
+    }
+    catch err {
+        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+    }
+
+    ensure_dir_exists(cache_dir)
+}
+
+fn wait_one_cgu(PendingCguCompile item, string clang_path) → string ∪ none {
+    do {
+        let signed status ← process.wait(item.child)
+
+        if status ≢ 0 then return "clang `§` failed for `§` (status §)"(clang_path, item.artifact.name, status)
+
+        return null
+    }
+    catch err {
+        return "failed waiting on clang for `§`: §"(item.artifact.name, err)
+    }
+}
+
+fn verify_and_cache_one_cgu(PendingCguCompile item, string cache_dir) → void ⇥ CompileError {
+    mut list<b8> compiled ← empty
+
+    do {
+        compiled ← fs.read_bytes(item.out_bc)
+    }
+    catch err {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "failed to read compiled bitcode `§`: §"(item.out_bc, err), protocol.EXIT_SOFTWARE)
+    }
+
+    if ¬ has_bitcode_magic(compiled) {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "compiled artifact `§` is missing LLVM bitcode magic"(item.out_bc), protocol.EXIT_SOFTWARE)
+    }
+
+    if item.artifact.cacheable and ¬ cache_dir.trim().is_empty() and ¬ item.artifact.cache_key.is_empty() {
+        let string cache_path ← fs.join([cache_dir, "§.bc"(item.artifact.cache_key)])
+        publish_cache_bc(item.out_bc, cache_path, cache_dir, item.artifact.cache_key)
+    }
+}
+
+fn wait_and_publish_cgus(list<PendingCguCompile> pending, string clang_path, string cache_dir, string tmp_dir) → void ⇥ CompileError {
+    mut list<string> failures ← empty
+
+    for from pending let item {
+        let string ∪ none fail ← wait_one_cgu(item, clang_path)
+
+        if fail ≢ null {
+            failures.append(fail)
+        }
+    }
+
+    cleanup_temp_dir(tmp_dir)
+
+    if failures.length() ≻ 0 {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "clang", failures.join("; "), protocol.EXIT_SOFTWARE)
+    }
+
+    for from pending let item {
+        verify_and_cache_one_cgu(item, cache_dir)
+    }
+}
+
+fn try_reuse_cached_cgu(cgu.CguArtifact art, string cache_dir, string out_bc, string tmp_dir) → bool ⇥ CompileError {
+    if cache_dir.trim().is_empty() or ¬ art.cacheable or art.cache_key.is_empty() then return false
+
+    let string cache_path ← fs.join([cache_dir, "§.bc"(art.cache_key)])
+
+    if ¬ is_valid_cached_bc(cache_path) then return false
+
+    do {
+        fs.copy(cache_path, out_bc)
+        return true
+    }
+    catch err {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("io", ISSUE_TOOLCHAIN_FAILED, "cache", "failed to copy cached CGU bitcode `§` to `§`: §"(cache_path, out_bc, err), protocol.EXIT_SOFTWARE)
+    }
+}
+
+fn spawn_one_cgu(cgu.CguArtifact art, string stem, string out_bc, string opt_level, target.LlvmTarget ∪ none profile, toolchain.Toolchain tc, bool thinlto, string tmp_dir) → PendingCguCompile ⇥ CompileError {
+    let string tmp_ll ← fs.join([tmp_dir, "§.ll"(stem)])
+
+    do {
+        fs.write_file(tmp_ll, art.ll_text)
+    }
+    catch err {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("io", ISSUE_TOOLCHAIN_FAILED, "ll", "failed to write temp CGU IR `§`: §"(tmp_ll, err), protocol.EXIT_SOFTWARE)
+    }
+
+    let list<string> argv ← build_compile_argv(tc.clang, "bc", opt_level, profile, out_bc, tmp_ll, thinlto)
+
+    do {
+        let process.Subprocess child ← process.spawn(argv)
+        return PendingCguCompile { artifact ← art, out_bc ← out_bc, tmp_ll ← tmp_ll, child ← child }
+    }
+    catch err {
+        cleanup_temp_dir(tmp_dir)
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "clang", "failed to spawn `§` for `§`: §"(tc.clang, art.name, err), protocol.EXIT_SOFTWARE)
+    }
+}
+
+# Compiles a list of CGU artifacts into `.bc` files in `out_dir`, spawning all
+# dirty / cache-miss CGUs in parallel via `process.spawn`. When `cache_dir` is
+# non-empty, `cache_identity_cfg` is validated fail-closed via
+# `cgu.require_cache_identity`, cacheable hits reuse `<cache_dir>/<key>.bc`,
+# and uncached artifacts (such as `entry`) are always compiled fresh.
+@ public
+fn compile_cgus_parallel(list<cgu.CguArtifact> artifacts, string out_dir, string opt_level, target.LlvmTarget ∪ none profile, toolchain.Toolchain tc, bool thinlto, string cache_dir, cgu.CguConfig ∪ none cache_identity_cfg) → CguCompileResult ⇥ CompileError {
+    let string ? ← opt_flag(opt_level)
+    validate_bc_cache_setup(cache_dir, cache_identity_cfg)
+    ensure_dir_exists(out_dir)
+    mut string tmp_dir ← ""
+
+    do {
+        tmp_dir ← fs.create_temp_dir("", "faber-llvm-cgu-")
+    }
+    catch err {
+        throw make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, "bc", "failed to create temp directory: §"(err), protocol.EXIT_SOFTWARE)
+    }
+
+    mut list<PendingCguCompile> pending ← empty
+    mut list<CguCompileUnit> units ← empty
+    mut list<string> bc_paths ← empty
+    mut signed compiled_count ← 0
+    mut signed reused_count ← 0
+    mut signed compiled_cacheable ← 0
+    mut signed reused_cacheable ← 0
+
+    for from artifacts let art {
+        let string stem ← cgu_output_stem(art)
+        let string out_bc ← fs.join([out_dir, "§.bc"(stem)])
+        bc_paths.append(out_bc)
+
+        if try_reuse_cached_cgu(art, cache_dir, out_bc, tmp_dir) {
+            reused_count ↑
+            reused_cacheable ↑
+            units.append(CguCompileUnit { name ← art.name, index ← art.index, is_entry ← art.is_entry, cacheable ← art.cacheable, cache_key ← art.cache_key, bc_path ← out_bc, reused ← true })
+            continue
+        }
+
+        pending.append(spawn_one_cgu(art, stem, out_bc, opt_level, profile, tc, thinlto, tmp_dir))
+        compiled_count ↑
+
+        if art.cacheable {
+            compiled_cacheable ↑
+        }
+
+        units.append(CguCompileUnit { name ← art.name, index ← art.index, is_entry ← art.is_entry, cacheable ← art.cacheable, cache_key ← art.cache_key, bc_path ← out_bc, reused ← false })
+    }
+
+    wait_and_publish_cgus(pending, tc.clang, cache_dir, tmp_dir)
+    let list<string> sorted_bc_paths ← sort via asc from bc_paths
+    return CguCompileResult { units ← units, bc_paths ← sorted_bc_paths, compiled_count ← compiled_count, reused_count ← reused_count, compiled_cacheable ← compiled_cacheable, reused_cacheable ← reused_cacheable }
+}
+
+@ public
+fn format_cgu_manifest_json(CguCompileResult res, cgu.PartitionPolicy policy, signed cgu_count, string triple, bool thinlto) → string {
+    mut list<string> unit_lines ← empty
+
+    for from res.units let u {
+        let string file_name ← fs.file_name(u.bc_path)
+        unit_lines.append(«    { "name": "§", "file": "§", "index": §, "is_entry": §, "cacheable": §, "cache_key": "§", "reused": § }»(u.name, file_name, u.index, u.is_entry, u.cacheable, u.cache_key, u.reused))
+    }
+
+    return «{↵  "cgu_count": §,↵  "policy": "§",↵  "triple": "§",↵  "thinlto": §,↵  "compiled_count": §,↵  "reused_count": §,↵  "compiled_cacheable": §,↵  "reused_cacheable": §,↵  "units": [↵§↵  ]↵}↵»(cgu_count, cgu.policy_name(policy), triple, thinlto, res.compiled_count, res.reused_count, res.compiled_cacheable, res.reused_cacheable, unit_lines.join(",\n"))
 }
 
 fn cleanup_temp_dir(string dir) → void {
@@ -186,9 +567,13 @@ fn run_clang_argv(list<string> argv, string clang_path, string emit_mode, string
 #   into an isolated temp output file, read raw bytes, and clean up the scratch
 #   directory on both success and failure.
 @ public
-fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, toolchain.DiscoveryConfig tc_cfg) → list<b8> ⇥ CompileError {
+fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, toolchain.DiscoveryConfig tc_cfg, bool thinlto coalesce false) → list<b8> ⇥ CompileError {
     let string ? ← opt_flag(opt_level)
     let string ext ← output_extension(emit_mode)
+
+    if thinlto and emit_mode ≢ "bc" {
+        throw make_error("usage", ISSUE_INVALID_OPT, emit_mode, "`--thinlto` requires `--emit=bc`, got `§`"(emit_mode), protocol.EXIT_USAGE)
+    }
 
     if emit_mode ≡ "ll" then return ll ↦ list<b8>
 
@@ -202,7 +587,7 @@ fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget �
     }
 
     # Validate argv construction before allocating any scratch directory.
-    let list<string> ? ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, "out." + ext, "-")
+    let list<string> ? ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, "out." + ext, "-", thinlto)
     mut string tmp_dir ← ""
 
     do {
@@ -213,13 +598,14 @@ fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget �
     }
 
     let string tmp_out ← fs.join([tmp_dir, "out." + ext])
-    let list<string> argv ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, tmp_out, "-")
+    let list<string> argv ← build_compile_argv(tc.clang, emit_mode, opt_level, profile, tmp_out, "-", thinlto)
     return run_clang_argv(argv, tc.clang, emit_mode, ll, tmp_dir, tmp_out)
 }
 
 +++ faber test
 import from "norma:emitter/protocol"
 import from "norma:fs"
+import from "./cgu"
 import from "./compile" let cmp
 import from "./target"
 import from "./toolchain"
@@ -299,6 +685,116 @@ describe "LLVM compile argv construction" {
         assert argv_err_issue("ll", "none") ≡ cmp.ISSUE_INVALID_OPT
         assert argv_err_issue("exe", "none") ≡ cmp.ISSUE_UNSUPPORTED_EMIT_MODE
         assert argv_err_issue("o", "Os") ≡ cmp.ISSUE_INVALID_OPT
+    }
+
+    test "builds ThinLTO summary bitcode argv with -flto=thin -c and keeps plain bc on -emit-llvm" {
+        let target.LlvmTarget linux ← target.x86_64_unknown_linux_gnu()
+        let list<string> plain_bc ← cmp.build_compile_argv("/usr/bin/clang", "bc", "O3", linux, "a.bc", "-", false) ⊥ empty
+        let list<string> plain_want ← ["/usr/bin/clang", "-x", "ir", "-c", "-emit-llvm", "-O3", "-fno-ident", "--target=x86_64-unknown-linux-gnu", "-Wno-override-module", "-o", "a.bc", "-"]
+        assert plain_bc ≡ plain_want
+
+        let list<string> thin_bc ← cmp.build_compile_argv("/usr/bin/clang", "bc", "O3", linux, "a.bc", "-", true) ⊥ empty
+        let list<string> thin_want ← ["/usr/bin/clang", "-x", "ir", "-O3", "-flto=thin", "-c", "--target=x86_64-unknown-linux-gnu", "-Wno-override-module", "-fno-ident", "-o", "a.bc", "-"]
+        assert thin_bc ≡ thin_want
+
+        do {
+            let _ ? ← cmp.build_compile_argv("/usr/bin/clang", "o", "O3", linux, "a.o", "-", true)
+            assert false
+        }
+        catch err {
+            assert err.issue ≡ cmp.ISSUE_INVALID_OPT
+        }
+    }
+}
+
+fn assert_flags(list<string> got, list<string> want) → void {
+    assert got ≡ want
+}
+
+describe "platform ThinLTO linker cache flags" {
+    test "emits ELF, Mach-O, and COFF cache flags with and without size policy" {
+        let target.LlvmTarget elf_arm ← target.aarch64_unknown_linux_gnu()
+        let target.LlvmTarget elf_x64 ← target.x86_64_unknown_linux_gnu()
+        let target.LlvmTarget elf_rv ← target.riscv64_unknown_linux_gnu()
+        let target.LlvmTarget macho ← target.aarch64_apple_darwin()
+        let target.LlvmTarget coff ← target.x86_64_pc_windows_msvc()
+
+        assert_flags(cmp.thinlto_link_flags(elf_arm, "/cache/lto"), ["-fuse-ld=lld", "-Wl,--thinlto-cache-dir=/cache/lto"])
+        assert_flags(cmp.thinlto_link_flags(elf_x64, "/cache/lto", 1048576), ["-fuse-ld=lld", "-Wl,--thinlto-cache-dir=/cache/lto", "-Wl,--thinlto-cache-policy=cache_size_bytes=1048576"])
+        assert_flags(cmp.thinlto_link_flags(elf_rv, "/cache/lto", 2048), ["-fuse-ld=lld", "-Wl,--thinlto-cache-dir=/cache/lto", "-Wl,--thinlto-cache-policy=cache_size_bytes=2048"])
+
+        assert_flags(cmp.thinlto_link_flags(macho, "/cache/lto"), ["-Wl,-cache_path_lto,/cache/lto"])
+        assert_flags(cmp.thinlto_link_flags(macho, "/cache/lto", 4096), ["-Wl,-cache_path_lto,/cache/lto", "-Wl,-cache_size_lto,4096"])
+        assert_flags(cmp.thinlto_link_flags(macho, "/cache/lto", 0, true), ["-fuse-ld=lld", "-Wl,-cache_path_lto,/cache/lto"])
+
+        assert_flags(cmp.thinlto_link_flags(coff, "C:\\lto"), ["-Wl,/lldltocache:C:\\lto"])
+        assert_flags(cmp.thinlto_link_flags(coff, "C:\\lto", 8192), ["-Wl,/lldltocache:C:\\lto", "-Wl,/lldltocachepolicy:cache_size_bytes=8192"])
+
+        assert_flags(cmp.thinlto_linker_cache_flags(target.ObjFormat.Elf, "/c", 100), ["--thinlto-cache-dir=/c", "--thinlto-cache-policy=cache_size_bytes=100"])
+        assert_flags(cmp.thinlto_linker_cache_flags(target.ObjFormat.MachO, "/c", 100), ["-cache_path_lto", "/c", "-cache_size_lto", "100"])
+        assert_flags(cmp.thinlto_linker_cache_flags(target.ObjFormat.Coff, "/c", 100), ["/lldltocache:/c", "/lldltocachepolicy:cache_size_bytes=100"])
+
+        assert cmp.thinlto_link_flags(elf_x64, "").is_empty()
+        assert cmp.thinlto_linker_cache_flags(target.ObjFormat.MachO, "   ").is_empty()
+    }
+
+    test "recognizes raw and wrapped LLVM bitcode magic" {
+        let list<b8> raw_bc ← [0x42, 0x43, 0xC0, 0xDE, 0x00]
+        let list<b8> wrapped_bc ← [0xDE, 0xC0, 0x17, 0x0B, 0x00]
+        let list<b8> elf_magic ← [0x7F, 0x45, 0x4C, 0x46]
+        let list<b8> short_bytes ← [0x42, 0x43]
+        assert cmp.has_bitcode_magic(raw_bc)
+        assert cmp.has_bitcode_magic(wrapped_bc)
+        assert ¬ cmp.has_bitcode_magic(elf_magic)
+        assert ¬ cmp.has_bitcode_magic(short_bytes)
+    }
+
+    test "compile_cgus_parallel fails closed when cache_dir is set without valid cache identity" {
+        let toolchain.Toolchain dummy_tc ← toolchain.Toolchain { source ← "test", bin_dir ← "", clang ← "clang", llvm_major ← 23 }
+
+        do {
+            let _ ? ← cmp.compile_cgus_parallel(empty, "/nonexistent-out", "O3", null, dummy_tc, true, "/nonexistent-cache", null)
+            assert false
+        }
+        catch err {
+            assert err.issue ≡ "llvm_missing_cache_identity"
+        }
+
+        let cgu.CguConfig bad_cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Modulo, producer_build_identity ← "", llvm_major ← "23" }
+
+        do {
+            let _ ? ← cmp.compile_cgus_parallel(empty, "/nonexistent-out", "O3", null, dummy_tc, true, "/nonexistent-cache", bad_cfg)
+            assert false
+        }
+        catch err {
+            assert err.issue ≡ "llvm_missing_cache_identity"
+        }
+    }
+
+    test "formats deterministic multi-CGU manifest JSON and output stems" {
+        let cgu.CguArtifact code_art ← cgu.CguArtifact { name ← "demo::cgu-002", index ← 2, is_entry ← false, cacheable ← true, cache_key ← "abc", ll_text ← "", defined_fns ← empty, defined_data ← empty, external_fns ← empty, external_data ← empty, imports ← empty }
+        let cgu.CguArtifact entry_art ← cgu.CguArtifact { name ← "demo::entry", index ← -1, is_entry ← true, cacheable ← false, cache_key ← "", ll_text ← "", defined_fns ← empty, defined_data ← empty, external_fns ← empty, external_data ← empty, imports ← empty }
+        assert cmp.cgu_output_stem(code_art) ≡ "cgu-002"
+        assert cmp.cgu_output_stem(entry_art) ≡ "entry"
+
+        let cmp.CguCompileResult res ← cmp.CguCompileResult {
+            units ← [
+                cmp.CguCompileUnit { name ← "demo::cgu-000", index ← 0, is_entry ← false, cacheable ← true, cache_key ← "deadbeef", bc_path ← "out/cgu-000.bc", reused ← true },
+                cmp.CguCompileUnit { name ← "demo::entry", index ← -1, is_entry ← true, cacheable ← false, cache_key ← "", bc_path ← "out/entry.bc", reused ← false }
+            ],
+            bc_paths ← ["out/cgu-000.bc", "out/entry.bc"],
+            compiled_count ← 1,
+            reused_count ← 1,
+            compiled_cacheable ← 0,
+            reused_cacheable ← 1
+        }
+        let string manifest ← cmp.format_cgu_manifest_json(res, cgu.PartitionPolicy.Modulo, 1, "aarch64-apple-darwin", true)
+        assert manifest.contains(«"policy": "modulo"»)
+        assert manifest.contains(«"thinlto": true»)
+        assert manifest.contains(«"compiled_cacheable": 0»)
+        assert manifest.contains(«"reused_cacheable": 1»)
+        assert manifest.contains(«"cache_key": "deadbeef"»)
+        assert manifest.contains(«"reused": true»)
     }
 }
 

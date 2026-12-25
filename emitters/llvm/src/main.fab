@@ -34,10 +34,13 @@ LLVM 18+ \texttt{.ll} emission to \texttt{./module}.
 import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
+import from "norma:fs"
 import from "norma:process"
+import from "./cgu"
 import from "./compile"
 import from "./entry"
 import from "./module"
+import from "./symbols"
 import from "./target"
 import from "./toolchain"
 
@@ -45,9 +48,12 @@ import from "./toolchain"
 class EmitArgs {
     mut string input_path = ""
     mut string output_path = ""
+    mut string out_dir = ""
     mut string arch = ""
     mut string opt_level = "none"
     mut string emit_mode = "ll"
+    mut bool thinlto = false
+    mut string thinlto_cache_dir = ""
     mut string llvm_dir = ""
     mut string clang_path = ""
     mut signed cgu_count = 1
@@ -70,7 +76,7 @@ fn capabilities_json() → string {
 }
 
 fn usage_text() → string {
-    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--asm] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
+    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--thinlto] [--thinlto-cache-dir <dir>] [--asm] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
 }
 
 fn validate_cgu_count(string raw) → signed ⇥ string {
@@ -116,6 +122,31 @@ fn parse_cgu_flag(list<string> args, signed idx, mut EmitArgs out) → signed �
 
     if arg.starts_with("--cgu-policy=") {
         out.cgu_policy ← validate_cgu_policy(require_suffix(arg, 13, "--cgu-policy"))
+        return idx + 1
+    }
+
+    if arg ≡ "--out-dir" {
+        out.out_dir ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--out-dir=") {
+        out.out_dir ← require_suffix(arg, 10, "--out-dir")
+        return idx + 1
+    }
+
+    if arg ≡ "--thinlto" {
+        out.thinlto ← true
+        return idx + 1
+    }
+
+    if arg ≡ "--thinlto-cache-dir" {
+        out.thinlto_cache_dir ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--thinlto-cache-dir=") {
+        out.thinlto_cache_dir ← require_suffix(arg, 20, "--thinlto-cache-dir")
         return idx + 1
     }
 
@@ -338,7 +369,150 @@ fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
         state.args.emit_mode ← "asm"
     }
 
+    if state.args.thinlto and state.args.emit_mode ≢ "bc" {
+        throw "`--thinlto` requires `--emit=bc`, got `--emit §`"(state.args.emit_mode)
+    }
+
+    if ¬ state.args.output_path.is_empty() and ¬ state.args.out_dir.is_empty() {
+        throw "cannot combine `-o/--output` with `--out-dir`"
+    }
+
     return state.args
+}
+
+# Resolves a deterministic producer build identity for CGU caching:
+# 1. Explicit `FABER_LLVM_PRODUCER_ID` environment variable (trimmed).
+# 2. SHA-256 digest of the running script (`process.script_path()`, e.g. under `fsh`).
+# 3. SHA-256 digest of `/proc/self/exe` (Linux compiled-plugin binaries).
+# Returns "" when unavailable so cache consumers fail closed with
+# `llvm_missing_cache_identity` rather than reusing across unknown producers.
+fn resolve_producer_identity() → string {
+    let string ∪ none env_id ← process.read_env("FABER_LLVM_PRODUCER_ID")
+
+    if env_id ≢ null {
+        let string trimmed ← env_id.trim()
+
+        if trimmed.is_empty() or trimmed ≡ "unknown" then return ""
+
+        return trimmed
+    }
+
+    let string ∪ none self_path ← process.script_path()
+
+    if self_path ≢ null and fs.is_regular(self_path) {
+        let string digest ← fs.digest_file(self_path) ⊥ ""
+
+        if ¬ digest.is_empty() then return digest
+    }
+
+    if fs.is_regular("/proc/self/exe") {
+        let string exe_digest ← fs.digest_file("/proc/self/exe") ⊥ ""
+
+        if ¬ exe_digest.is_empty() then return exe_digest
+    }
+
+    return ""
+}
+
+fn write_dir_file_or_exit(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        protocol.write_refusal(protocol.target_refusal("llvm", "io", "llvm_io_error", "io", "failed to write `§`: §"(path, err)))
+        process.exit_process(protocol.EXIT_CANT_CREATE)
+    }
+}
+
+fn ensure_out_dir_or_exit(string out_dir) → void {
+    if fs.is_directory(out_dir) then return
+
+    do {
+        fs.create_dir(out_dir)
+    }
+    catch err {
+        protocol.write_refusal(protocol.target_refusal("llvm", "io", "llvm_io_error", "io", "failed to create `--out-dir` `§`: §"(out_dir, err)))
+        process.exit_process(protocol.EXIT_CANT_CREATE)
+    }
+}
+
+fn emit_cgus_or_exit(string input_doc, string arch, entry.DisplayTokens tokens, cgu.CguConfig cfg) → cgu.CguPlan {
+    do {
+        return cgu.emit_document_cgus_with_tokens(input_doc, arch, tokens, cfg)
+    }
+    catch err {
+        protocol.write_refusal(module.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+}
+
+fn discover_tc_or_exit(EmitArgs opts) → toolchain.Toolchain {
+    let toolchain.DiscoveryConfig tc_cfg ← toolchain.DiscoveryConfig { override_clang ← opts.clang_path, override_bin_dir ← opts.llvm_dir }
+
+    do {
+        return toolchain.discover(tc_cfg)
+    }
+    catch err {
+        protocol.write_refusal(toolchain.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+}
+
+fn resolve_target_or_exit(string arch) → target.LlvmTarget ∪ none {
+    do {
+        return target.resolve_target(arch)
+    }
+    catch err {
+        protocol.write_refusal(target.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+}
+
+fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) → void {
+    mut cgu.PartitionPolicy policy ← cgu.PartitionPolicy.Balanced
+
+    do {
+        policy ← cgu.parse_policy(opts.cgu_policy)
+    }
+    catch err {
+        protocol.write_refusal(module.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+
+    if opts.emit_mode ≡ "ll" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, opt_level ← opts.opt_level, thinlto ← false }
+        let cgu.CguPlan plan ← emit_cgus_or_exit(input_doc, opts.arch, tokens, cfg)
+        ensure_out_dir_or_exit(opts.out_dir)
+
+        for from plan.artifacts let art {
+            write_dir_file_or_exit(fs.join([opts.out_dir, "§.ll"(compile.cgu_output_stem(art))]), art.ll_text)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if opts.emit_mode ≢ "bc" {
+        write_usage_refusal("`--out-dir` supports `--emit=ll` and `--emit=bc`, got `--emit §`"(opts.emit_mode))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let target.LlvmTarget ∪ none profile ← resolve_target_or_exit(opts.arch)
+    let toolchain.Toolchain tc ← discover_tc_or_exit(opts)
+    let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, producer_build_identity ← resolve_producer_identity(), llvm_major ← "§"(tc.llvm_major), opt_level ← opts.opt_level, thinlto ← opts.thinlto }
+    let cgu.CguPlan plan ← emit_cgus_or_exit(input_doc, opts.arch, tokens, cfg)
+    mut compile.CguCompileResult res ← compile.CguCompileResult { units ← empty, bc_paths ← empty, compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0 }
+
+    do {
+        res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, opts.thinlto_cache_dir, cfg)
+    }
+    catch err {
+        protocol.write_refusal(compile.to_refusal(err))
+        process.exit_process(err.exit_code)
+    }
+
+    let string triple_name ← when profile ≢ null then profile.triple else ""
+    write_dir_file_or_exit(fs.join([opts.out_dir, "manifest.json"]), compile.format_cgu_manifest_json(res, policy, opts.cgu_count, triple_name, opts.thinlto))
+    process.exit_process(protocol.EXIT_OK)
 }
 
 main {
@@ -393,13 +567,18 @@ main {
         process.exit_process(protocol.EXIT_NO_INPUT)
     }
 
+    let entry.DisplayTokens tokens ← entry.DisplayTokens { token_true ← opts.token_true, token_false ← opts.token_false, token_none ← opts.token_none, token_tuple ← opts.token_tuple }
+
+    if ¬ opts.out_dir.is_empty() {
+        run_dir_emit(opts, input_doc, tokens)
+    }
+
     if opts.cgu_count ≻ 1 {
-        write_usage_refusal("`--cgu-count §` requires multi-CGU directory output (not supported on single-file stdout emit yet)"(opts.cgu_count))
+        write_usage_refusal("`--cgu-count §` requires `--out-dir <dir>`"(opts.cgu_count))
         process.exit_process(protocol.EXIT_USAGE)
     }
 
     mut string ll ← ""
-    let entry.DisplayTokens tokens ← entry.DisplayTokens { token_true ← opts.token_true, token_false ← opts.token_false, token_none ← opts.token_none, token_tuple ← opts.token_tuple }
 
     do {
         ll ← module.emit_document_with_tokens(input_doc, opts.arch, tokens)
@@ -435,7 +614,7 @@ main {
     mut list<b8> compiled ← empty
 
     do {
-        compiled ← compile.compile_ll(ll, opts.emit_mode, opts.opt_level, profile, tc_cfg)
+        compiled ← compile.compile_ll(ll, opts.emit_mode, opts.opt_level, profile, tc_cfg, opts.thinlto)
     }
     catch err {
         protocol.write_refusal(compile.to_refusal(err))
@@ -551,6 +730,19 @@ describe "LLVM plugin CLI argument parsing" {
         let cli_main.EmitArgs cgu_eq ← cli_main.parse_emit_args(["emit", "--cgu-count=2", "--cgu-policy=balanced", "in.lir"]) ⊥ cli_main.EmitArgs {}
         assert cgu_eq.cgu_count ≡ 2
         assert cgu_eq.cgu_policy ≡ "balanced"
+
+        let cli_main.EmitArgs lto_args ← cli_main.parse_emit_args(["emit", "--emit=bc", "--thinlto", "--out-dir", "build/cgus", "--thinlto-cache-dir", "build/lto-cache", "--cgu-count", "4", "--cgu-policy", "modulo", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert lto_args.emit_mode ≡ "bc"
+        assert lto_args.thinlto
+        assert lto_args.out_dir ≡ "build/cgus"
+        assert lto_args.thinlto_cache_dir ≡ "build/lto-cache"
+        assert lto_args.cgu_count ≡ 4
+        assert lto_args.cgu_policy ≡ "modulo"
+
+        let cli_main.EmitArgs lto_eq ← cli_main.parse_emit_args(["emit", "--emit=bc", "--thinlto", "--out-dir=out/dir", "--thinlto-cache-dir=out/cache", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert lto_eq.out_dir ≡ "out/dir"
+        assert lto_eq.thinlto_cache_dir ≡ "out/cache"
+        assert lto_eq.thinlto
     }
 
     test "refuses unknown flags, invalid values, conflicting --asm, and extra positionals" {
@@ -561,6 +753,13 @@ describe "LLVM plugin CLI argument parsing" {
         assert parse_err(["emit", "--emit", "exe"]) ≢ ""
         assert parse_err(["emit", "--asm", "--emit=o"]) ≢ ""
         assert parse_err(["emit", "--emit", "bc", "--asm"]) ≢ ""
+        assert parse_err(["emit", "--thinlto"]) ≢ ""
+        assert parse_err(["emit", "--emit=o", "--thinlto"]) ≢ ""
+        assert parse_err(["emit", "--out-dir"]) ≢ ""
+        assert parse_err(["emit", "--out-dir="]) ≢ ""
+        assert parse_err(["emit", "--thinlto-cache-dir"]) ≢ ""
+        assert parse_err(["emit", "--thinlto-cache-dir="]) ≢ ""
+        assert parse_err(["emit", "-o", "out.bc", "--out-dir", "dir", "--emit=bc"]) ≢ ""
         assert parse_err(["emit", "--cgu-count"]) ≢ ""
         assert parse_err(["emit", "--cgu-count=0"]) ≢ ""
         assert parse_err(["emit", "--cgu-count=-1"]) ≢ ""
