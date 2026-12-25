@@ -54,6 +54,7 @@ fn imported_generic_string_field_uses_instantiated_type() {
         )]
         .into_iter()
         .collect(),
+        struct_field_defaults: handroll::FxHashMap::default(),
         imported_nominals: handroll::FxHashMap::default(),
         struct_methods: handroll::FxHashMap::default(),
         failable_method_defs: handroll::FxHashSet::default(),
@@ -129,6 +130,7 @@ fn imported_text_constant_is_owned_in_struct_field() {
         )]
         .into_iter()
         .collect(),
+        struct_field_defaults: Default::default(),
         imported_nominals: Default::default(),
         struct_methods: Default::default(),
         failable_method_defs: Default::default(),

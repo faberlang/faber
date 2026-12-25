@@ -34,6 +34,7 @@ fn namespace_info(
         exports: FxHashMap::default(),
         type_paths: FxHashMap::default(),
         struct_fields: FxHashMap::default(),
+        struct_field_defaults: FxHashMap::default(),
         imported_nominals: FxHashMap::default(),
         struct_methods: FxHashMap::default(),
         failable_method_defs: FxHashSet::default(),

@@ -64,6 +64,7 @@ mod access;
 mod access_tests;
 mod block;
 pub(crate) mod call;
+mod carried_default;
 mod collection;
 mod control;
 mod conversion_outcome;
@@ -3585,7 +3586,7 @@ pub(super) fn inc_dec_needs_element_store(target: &HirExpression, types: &TypeTa
         || exact_int::is_exact_inc_dec(target, types)
 }
 
-fn generate_vacua_expr(
+pub(super) fn generate_vacua_expr(
     expr: &HirExpression,
     emitter: &mut ExprEmitter<'_, '_>,
 ) -> Result<(), CodegenError> {

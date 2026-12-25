@@ -720,13 +720,20 @@ pub(crate) fn file_namespaces(
                 .collect()
         };
         for name in bindings {
-            crate::carried_nominals::collect_carried_provider_nominals_recursive(
+            let module_name = interner.resolve(name).replace('-', "_");
+            let provider_segments = [module_name];
+            crate::carried_nominals::collect_carried_provider_nominals_and_defaults_recursive(
                 interner,
                 resolver,
                 name,
                 provider,
+                Some(&provider_segments),
+                &loaded_nested_provider_segments,
                 types,
                 &mut info.imported_nominals,
+                &mut info.struct_field_defaults,
+                &mut info.type_paths,
+                &mut info.enum_variants,
             );
             let nominal_defs = crate::module::collect_sibling_nominal_def_map(
                 interner,
@@ -753,8 +760,33 @@ pub(crate) fn file_namespaces(
             );
         }
     }
-    register_norma_sink_types(resolver, interner, hir, provider_units, &mut info);
+    register_norma_sink_types(resolver, interner, hir, provider_units, types, &mut info);
     info
+}
+
+fn loaded_nested_provider_segments(
+    nested_key: &str,
+    provider_hir: &HirModule,
+    provider_interner: &Interner,
+) -> Option<Vec<String>> {
+    for item in &provider_hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if provider_interner.resolve(import.path) != nested_key {
+            continue;
+        }
+        if let Some(entry) = import.items.first() {
+            let binding = entry.alias.unwrap_or(entry.name);
+            let seg = provider_interner.resolve(binding).replace('-', "_");
+            return Some(vec![seg]);
+        }
+    }
+    nested_key
+        .rsplit([':', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|s| vec![s.replace('-', "_")])
 }
 
 /// Sink is also installed as an implicit provider. Its interface uses the
@@ -764,10 +796,19 @@ pub(crate) fn register_norma_sink_types(
     interner: &Interner,
     hir: &HirModule,
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
+    types: &mut TypeTable,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
     let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
-    register_norma_sink_types_with_bridge(resolver, interner, hir, provider_units, &bridge, info);
+    register_norma_sink_types_with_bridge(
+        resolver,
+        interner,
+        hir,
+        provider_units,
+        &bridge,
+        types,
+        info,
+    );
 }
 
 pub(crate) fn register_norma_sink_types_with_bridge(
@@ -776,6 +817,7 @@ pub(crate) fn register_norma_sink_types_with_bridge(
     hir: &HirModule,
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
     bridge: &ResolverSnapshotBridge<'_>,
+    types: &mut TypeTable,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
     let provider =
@@ -828,6 +870,20 @@ pub(crate) fn register_norma_sink_types_with_bridge(
                 .insert(def_id, format!("crate::sink::{}", interner.resolve(name)));
         }
         if let Some(provider) = provider {
+            let sink_segments = ["sink".to_owned()];
+            crate::carried_nominals::collect_carried_provider_nominals_and_defaults_recursive(
+                interner,
+                resolver,
+                binding,
+                provider,
+                Some(&sink_segments),
+                &loaded_nested_provider_segments,
+                types,
+                &mut info.imported_nominals,
+                &mut info.struct_field_defaults,
+                &mut info.type_paths,
+                &mut info.enum_variants,
+            );
             crate::import_params::collect_sibling_mut_self_methods(
                 interner,
                 bridge,

@@ -60,6 +60,22 @@ fn bounded_ascii_capacity(
     ))
 }
 
+pub(super) fn bounded_ascii_capacity_for_type(
+    codegen: &RustCodegen<'_>,
+    ty: TypeId,
+    types: &TypeTable,
+) -> Option<String> {
+    bounded_ascii_capacity(codegen, ty, types)
+}
+
+pub(super) fn bounded_string_capacity_for_type(
+    codegen: &RustCodegen<'_>,
+    ty: TypeId,
+    types: &TypeTable,
+) -> Option<String> {
+    bounded_string_capacity(codegen, ty, types)
+}
+
 fn bounded_string_capacity(
     codegen: &RustCodegen<'_>,
     ty: TypeId,
