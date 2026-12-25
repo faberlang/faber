@@ -3,26 +3,40 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{norma:isa/validate} is the semantic verifier for \texttt{norma:isa/ir}
-scalar functions and modules. Downstream passes such as legalization and
-if-conversion consume its revision-bound proof wrappers
+\texttt{norma:isa/validate} is the full-LIR semantic verifier for
+\texttt{norma:isa/ir} functions and modules. Downstream passes such as
+legalization, scalar optimization, if-conversion, register planning, stack
+planning, and target encoders consume its revision-bound proof wrappers
 (\texttt{VerifiedFunc}, \texttt{VerifiedModule}) so malformed or stale IR cannot
 reach target lowering or encoding.
 
 \subsection*{Checks Performed}
 \begin{itemize}
-  \item \textbf{Structural hygiene:} non-negative and unique function, block,
-        value, instruction, and edge IDs; non-empty block list; valid entry
-        block with empty block parameters; valid module export table.
+  \item \textbf{Structural hygiene and metadata:} non-negative and unique
+        function, block, value, instruction, edge, stack-slot, data-object,
+        and import IDs; non-empty block list; valid entry block with empty
+        block parameters; power-of-two alignments on \texttt{StackSlot},
+        \texttt{DataObject}, and \texttt{MemFlags}; valid ASCII linker section
+        names; \texttt{CallConv} return-arity caps (\texttt{FaberFast} $\le 2$,
+        \texttt{PlatformC} $\le 1$, imports $\le 1$); consistent import
+        signatures per symbol name; and valid module \texttt{exports} and
+        \texttt{entries}.
   \item \textbf{Dominance and SSA:} builds the CFG and iterative
         Cooper--Harvey--Kennedy dominator tree, then walks the dominator tree
         with a scoped undo log to reject undefined values, intra-block forward
-        or self uses, and cross-branch dominance violations.
-  \item \textbf{Typing and conversions:} enforces matching operand/result
-        widths for \texttt{IntBin}/\texttt{BitBin}, \texttt{i8} predicates on
-        \texttt{Cmp}/\texttt{Select}/\texttt{Branch}, strict widening for
-        \texttt{SExt}/\texttt{ZExt}, strict narrowing for \texttt{Trunc}, and
-        exact arity/type agreement on every branch/jump edge and \texttt{Return}.
+        or self uses, and cross-branch dominance violations across 0-, 1-, and
+        N-result instructions.
+  \item \textbf{Full-LIR typing, conversions, calls, and atomics:} verifies all
+        9 \texttt{ScalarTy} types (\texttt{i8}--\texttt{i128}, \texttt{f32},
+        \texttt{f64}, \texttt{ptr}, \texttt{v128}), all 8 \texttt{ScalarConst}
+        forms, all 24 canonical LIR ops plus \texttt{Copy}/\texttt{Memory}
+        (including 2-result \texttt{IntBinOvf} $(T, \texttt{i8})$, float
+        \texttt{Fma}, full \texttt{ConvertOp} width/family/bitcast rules,
+        \texttt{StackAddr}/\texttt{DataAddr}/\texttt{FuncAddr}/\texttt{PtrAdd},
+        \texttt{Call}/\texttt{CallImport}/\texttt{CallIndirect} signatures, and
+        \texttt{Atomic} operand/result/ordering legality), and all 6 terminators
+        (including \texttt{Switch} integer scrutinee, unique case keys, edge
+        arity/types, and \texttt{Unreachable}).
   \item \textbf{Unreachable blocks:} unreachable and duplicate-ID blocks are
         still checked locally with an empty dominating scope so local type and
         undefined-value defects are not silently masked.
@@ -34,10 +48,16 @@ reach target lowering or encoding.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Core scalar IR only:} validates \texttt{norma:isa/ir} constructs
-        only. Storage plans, call plans, edge-copy schedules, register plans,
-        and stack plans are verified by their dedicated \texttt{norma:isa/*}
+  \item \textbf{Core IR only:} validates \texttt{norma:isa/ir} constructs only.
+        Storage plans, call plans, edge-copy schedules, register plans, and
+        stack plans are verified by their dedicated \texttt{norma:isa/*}
         verifiers.
+  \item \textbf{Standalone function checks:} \texttt{verify\_func} checks
+        module-external references (\texttt{DataAddr}, \texttt{FuncAddr},
+        \texttt{Call}, \texttt{CallImport}) for non-negative IDs, operand
+        dominance, and result shape (plus self-recursion signatures when
+        \texttt{func == f.id}); full target existence and cross-function
+        signature checks run in \texttt{verify\_module}.
   \item \textbf{No structural mutation guards:} \texttt{VerifiedFunc} and
         \texttt{VerifiedModule} detect revision drift by comparing
         \texttt{verified\_revision} against \texttt{Func.revision} /
@@ -49,12 +69,13 @@ reach target lowering or encoding.
 \end{itemize}
 
 +++ faber
-# Verifier for virtual ISA scalar CFG definitions, dominance, types, and
-# control flow, with typed diagnostics and revision-bound proof wrappers.
+# Full-LIR verifier for virtual ISA CFG definitions, dominance, types,
+# calls, atomics, storage/import references, and control flow.
 #
 # Public import: import from "norma:isa/validate"
-# Depends on: norma:isa/ir
+# Depends on: norma:isa/ir, norma:lir/types
 import from "norma:isa/ir"
+import from "norma:lir/types"
 
 @ public
 enum VerifyErrorKind {
@@ -90,10 +111,17 @@ class VerifiedModule {
     let signed verified_revision
 }
 
+class ModuleContext {
+    let map<signed, ir.Func> funcs_by_id
+    let set<signed> data_ids
+    let map<signed, ir.Import> imports_by_id
+}
+
 class FuncIndex {
     let map<signed, ir.ScalarTy> all_vals
     let map<signed, list<ir.ScalarTy>> block_params
     let map<signed, signed> first_block_idx
+    let set<signed> slot_ids
 }
 
 class DomTree {
@@ -130,13 +158,18 @@ fn emit(mut list<VerifyError> errors, VerifyErrorKind kind, signed func_id, sign
     errors.append(VerifyError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message })
 }
 
-fn const_ty(ir.ScalarConst c) → ir.ScalarTy ∪ none {
-    match c {
-        case ir.ScalarConst.I8 let ? then return ir.ScalarTy.I8
-        case ir.ScalarConst.I16 let ? then return ir.ScalarTy.I16
-        case ir.ScalarConst.I32 let ? then return ir.ScalarTy.I32
-        case ir.ScalarConst.I64 let ? then return ir.ScalarTy.I64
-        case _ then return null
+fn is_power_of_two(signed n) → bool {
+    return n ≻ 0 and n ∧ (n - 1) ≡ 0
+}
+
+fn is_valid_section_name(string name) → bool {
+    do {
+        let regex printable ↤ "^[!-~]+$"
+
+        return printable.matches(name)
+    }
+    catch err {
+        return false
     }
 }
 
@@ -183,13 +216,29 @@ fn collect_func_params(ir.Func f, mut map<signed, ir.ScalarTy> all_vals, mut lis
     }
 }
 
+fn collect_func_slots(ir.Func f, mut set<signed> slot_ids, mut list<VerifyError> errors) → void {
+    let ir.Origin zero_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    for from f.slots let s {
+        claim_unique_id(f.id, f.entry_block, -1, zero_orig, "slot", s.id, mut slot_ids, mut errors)
+
+        if s.size ≺ 0 {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, f.entry_block, -1, zero_orig, "slot s§{slot} has negative size §{size}"(slot: s.id, size: s.size))
+        }
+
+        if ¬ is_power_of_two(s.align) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, f.entry_block, -1, zero_orig, "slot s§{slot} has non-power-of-two align §{align}"(slot: s.id, align: s.align))
+        }
+    }
+}
+
 fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> all_vals, mut set<signed> seen_insts, mut list<VerifyError> errors) → void {
     for from b.insts let inst {
         check_id_nonneg(func_id, b.id, inst.id, inst.origin, "derived_step", inst.origin.derived_step, mut errors)
         claim_unique_id(func_id, b.id, inst.id, inst.origin, "inst", inst.id, mut seen_insts, mut errors)
 
-        if ir.has_result(inst) {
-            claim_val_def(func_id, b.id, inst.id, inst.origin, inst.result, inst.ty, mut all_vals, mut errors)
+        for from ir.inst_results(inst) let res {
+            claim_val_def(func_id, b.id, inst.id, inst.origin, res.val, res.ty, mut all_vals, mut errors)
         }
     }
 }
@@ -219,10 +268,12 @@ fn index_func(ir.Func f, mut list<VerifyError> errors) → FuncIndex {
     mut map<signed, ir.ScalarTy> all_vals ← empty
     mut map<signed, list<ir.ScalarTy>> block_params ← empty
     mut map<signed, signed> first_idx ← empty
+    mut set<signed> slot_ids ← empty
     mut set<signed> seen_blocks ← empty
     mut set<signed> seen_insts ← empty
     mut set<signed> seen_edges ← empty
     collect_func_params(f, mut all_vals, mut errors)
+    collect_func_slots(f, mut slot_ids, mut errors)
 
     for from f.blocks at [bi] let b {
         claim_unique_id(f.id, b.id, -1, b.term_origin, "block", b.id, mut seen_blocks, mut errors)
@@ -241,7 +292,7 @@ fn index_func(ir.Func f, mut list<VerifyError> errors) → FuncIndex {
         collect_block_edges(f.id, b, mut seen_edges, mut errors)
     }
 
-    return FuncIndex { all_vals ← all_vals, block_params ← block_params, first_block_idx ← first_idx }
+    return FuncIndex { all_vals ← all_vals, block_params ← block_params, first_block_idx ← first_idx, slot_ids ← slot_ids }
 }
 
 fn build_cfg_edges(ir.Func f, map<signed, signed> first_idx, mut map<signed, list<signed>> preds, mut map<signed, list<signed>> succs) → void {
@@ -452,20 +503,23 @@ fn lookup_val(signed func_id, signed block_id, signed inst_id, ir.Origin orig, s
     return null
 }
 
-fn check_bin_op(signed func_id, signed block_id, ir.Inst inst, string label, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
-    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
-    let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
+fn check_single_result(signed func_id, signed block_id, ir.Inst inst, ir.ScalarTy expected, string label, mut list<VerifyError> errors) → void {
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
 
-    if lt ⊨ none or rt ⊨ none {
-        return
-    }
-
-    if lt ≢ rt or lt ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{op} requires matching operands and result type, got (§{lhs}, §{rhs}) → §{res}"(op: label, lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt), res: ir.scalar_ty_name(inst.ty)))
+    if res.length() ≢ 1 or res[0].ty ≢ expected {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{op} expected single result of type §{want}"(op: label, want: ir.scalar_ty_name(expected)))
     }
 }
 
-fn check_cmp_op(signed func_id, signed block_id, ir.Inst inst, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+fn check_no_results(signed func_id, signed block_id, ir.Inst inst, string label, mut list<VerifyError> errors) → void {
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if ¬ res.is_empty() {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§ produces no results"(label))
+    }
+}
+
+fn check_int_bin_op(signed func_id, signed block_id, ir.Inst inst, string label, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
     let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
 
@@ -473,14 +527,102 @@ fn check_cmp_op(signed func_id, signed block_id, ir.Inst inst, signed lhs, signe
         return
     }
 
-    if lt ≢ rt {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "cmp operands must match, got §{lhs} and §{rhs}"(lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
+    if lt ≢ rt or ¬ ir.scalar_ty_is_int(lt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{op} requires matching integer operands, got (§{lhs}, §{rhs})"(op: label, lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
         return
     }
 
-    if inst.ty ≢ ir.ScalarTy.I8 {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "cmp result must be i8, got §"(ir.scalar_ty_name(inst.ty)))
+    check_single_result(func_id, block_id, inst, lt, label, mut errors)
+}
+
+fn check_int_ovf_op(signed func_id, signed block_id, ir.Inst inst, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
+
+    if lt ⊨ none or rt ⊨ none {
+        return
     }
+
+    if lt ≢ rt or ¬ ir.scalar_ty_is_int(lt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "intbin.ovf requires matching integer operands, got (§{lhs}, §{rhs})"(lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
+        return
+    }
+
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.length() ≢ 2 or res[0].ty ≢ lt or res[1].ty ≢ ir.ScalarTy.I8 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "intbin.ovf must produce (§, i8)"(ir.scalar_ty_name(lt)))
+    }
+}
+
+fn check_float_bin_op(signed func_id, signed block_id, ir.Inst inst, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
+
+    if lt ⊨ none or rt ⊨ none {
+        return
+    }
+
+    if lt ≢ rt or ¬ ir.scalar_ty_is_float(lt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "floatbin requires matching float operands, got (§{lhs}, §{rhs})"(lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, lt, "floatbin", mut errors)
+}
+
+fn check_fma_op(signed func_id, signed block_id, ir.Inst inst, signed a, signed b, signed c, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none ta ← lookup_val(func_id, block_id, inst.id, inst.origin, a, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none tb ← lookup_val(func_id, block_id, inst.id, inst.origin, b, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none tc ← lookup_val(func_id, block_id, inst.id, inst.origin, c, available, all_vals, mut errors)
+
+    if ta ⊨ none or tb ⊨ none or tc ⊨ none {
+        return
+    }
+
+    if ta ≢ tb or tb ≢ tc or ¬ ir.scalar_ty_is_float(ta) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "fma requires matching float operands, got (§{a}, §{b}, §{c})"(a: ir.scalar_ty_name(ta), b: ir.scalar_ty_name(tb), c: ir.scalar_ty_name(tc)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, ta, "fma", mut errors)
+}
+
+fn check_bit_not_op(signed func_id, signed block_id, ir.Inst inst, signed val, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none vt ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+
+    if vt ⊨ none then return
+
+    if ¬ ir.scalar_ty_is_int(vt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "bitnot requires integer operand, got §"(ir.scalar_ty_name(vt)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, vt, "bitnot", mut errors)
+}
+
+fn cmp_types_ok(ir.CmpOp cop, ir.ScalarTy lt, ir.ScalarTy rt) → bool {
+    if lt ≢ rt then return false
+
+    if ir.cmp_is_float(cop) then return ir.scalar_ty_is_float(lt)
+
+    return ir.scalar_ty_is_int(lt) or lt ≡ ir.ScalarTy.Ptr
+}
+
+fn check_cmp_op(signed func_id, signed block_id, ir.Inst inst, ir.CmpOp cop, signed lhs, signed rhs, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, lhs, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none rt ← lookup_val(func_id, block_id, inst.id, inst.origin, rhs, available, all_vals, mut errors)
+
+    if lt ⊨ none or rt ⊨ none {
+        return
+    }
+
+    if ¬ cmp_types_ok(cop, lt, rt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "cmp operands invalid for (§{lhs}, §{rhs})"(lhs: ir.scalar_ty_name(lt), rhs: ir.scalar_ty_name(rt)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, ir.ScalarTy.I8, "cmp", mut errors)
 }
 
 fn check_select_op(signed func_id, signed block_id, ir.Inst inst, signed cond, signed then_val, signed else_val, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
@@ -492,20 +634,53 @@ fn check_select_op(signed func_id, signed block_id, ir.Inst inst, signed cond, s
         return
     }
 
-    if ct ≢ ir.ScalarTy.I8 or tt ≢ ft or tt ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "select requires (i8, T, T) → T, got (§{cond}, §{tv}, §{fv}) → §{res}"(cond: ir.scalar_ty_name(ct), tv: ir.scalar_ty_name(tt), fv: ir.scalar_ty_name(ft), res: ir.scalar_ty_name(inst.ty)))
+    if ct ≢ ir.ScalarTy.I8 or tt ≢ ft {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "select requires (i8, T, T), got (§{cond}, §{tv}, §{fv})"(cond: ir.scalar_ty_name(ct), tv: ir.scalar_ty_name(tt), fv: ir.scalar_ty_name(ft)))
+        return
     }
+
+    check_single_result(func_id, block_id, inst, tt, "select", mut errors)
 }
 
-fn convert_width_ok(ir.ConvertOp cop, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → bool {
-    let signed src_bits ← ir.scalar_ty_bits(src_ty)
-    let signed dst_bits ← ir.scalar_ty_bits(dst_ty)
+fn convert_bitcast_ok(ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → bool {
+    if src_ty ≡ ir.ScalarTy.F32 and dst_ty ≡ ir.ScalarTy.I32 {
+        return true
+    }
+
+    if src_ty ≡ ir.ScalarTy.I32 and dst_ty ≡ ir.ScalarTy.F32 {
+        return true
+    }
+
+    if src_ty ≡ ir.ScalarTy.F64 and dst_ty ≡ ir.ScalarTy.I64 {
+        return true
+    }
+
+    if src_ty ≡ ir.ScalarTy.I64 and dst_ty ≡ ir.ScalarTy.F64 {
+        return true
+    }
+
+    if src_ty ≡ ir.ScalarTy.Ptr and dst_ty ≡ ir.ScalarTy.I64 {
+        return true
+    }
+
+    return src_ty ≡ ir.ScalarTy.I64 and dst_ty ≡ ir.ScalarTy.Ptr
+}
+
+fn convert_rules_ok(ir.ConvertOp cop, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → bool {
+    let signed ∪ none src_bits ← ir.scalar_ty_int_bits(src_ty)
+    let signed ∪ none dst_bits ← ir.scalar_ty_int_bits(dst_ty)
 
     match cop {
-        case ir.ConvertOp.SExt then return src_bits ≺ dst_bits
-        case ir.ConvertOp.ZExt then return src_bits ≺ dst_bits
-        case ir.ConvertOp.Trunc then return src_bits ≻ dst_bits
-        case _ then return false
+        case ir.ConvertOp.SExt then return src_bits ⊭ none and dst_bits ⊭ none and dst_bits ≻ src_bits
+        case ir.ConvertOp.ZExt then return src_bits ⊭ none and dst_bits ⊭ none and dst_bits ≻ src_bits
+        case ir.ConvertOp.Trunc then return src_bits ⊭ none and dst_bits ⊭ none and dst_bits ≺ src_bits
+        case ir.ConvertOp.SIntToFloat then return ir.scalar_ty_is_int(src_ty) and ir.scalar_ty_is_float(dst_ty)
+        case ir.ConvertOp.UIntToFloat then return ir.scalar_ty_is_int(src_ty) and ir.scalar_ty_is_float(dst_ty)
+        case ir.ConvertOp.FloatToSInt let ? then return ir.scalar_ty_is_float(src_ty) and ir.scalar_ty_is_int(dst_ty)
+        case ir.ConvertOp.FloatToUInt let ? then return ir.scalar_ty_is_float(src_ty) and ir.scalar_ty_is_int(dst_ty)
+        case ir.ConvertOp.FloatPromote then return src_ty ≡ ir.ScalarTy.F32 and dst_ty ≡ ir.ScalarTy.F64
+        case ir.ConvertOp.FloatDemote then return src_ty ≡ ir.ScalarTy.F64 and dst_ty ≡ ir.ScalarTy.F32
+        case ir.ConvertOp.Bitcast then return convert_bitcast_ok(src_ty, dst_ty)
     }
 }
 
@@ -514,14 +689,117 @@ fn check_convert_op(signed func_id, signed block_id, ir.Inst inst, ir.ConvertOp 
 
     if st ⊨ none then return
 
-    if dst_ty ≢ inst.ty {
-        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "convert dst_ty §{dst} does not match inst type §{inst}"(dst: ir.scalar_ty_name(dst_ty), inst: ir.scalar_ty_name(inst.ty)))
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.length() ≢ 1 or res[0].ty ≢ dst_ty {
+        emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "convert dst_ty §{dst} does not match inst result type"(dst: ir.scalar_ty_name(dst_ty)))
         return
     }
 
-    if ¬ convert_width_ok(cop, st, dst_ty) {
+    if ¬ convert_rules_ok(cop, st, dst_ty) {
         emit(mut errors, VerifyErrorKind.InvalidConvert, func_id, block_id, inst.id, inst.origin, "invalid convert from §{src} to §{dst}"(src: ir.scalar_ty_name(st), dst: ir.scalar_ty_name(dst_ty)))
     }
+}
+
+fn check_copy_op(signed func_id, signed block_id, ir.Inst inst, signed src, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
+
+    if st ⊨ none then return
+
+    check_single_result(func_id, block_id, inst, st, "copy", mut errors)
+}
+
+fn check_stack_addr(signed func_id, signed block_id, ir.Inst inst, signed slot, FuncIndex idx, mut list<VerifyError> errors) → void {
+    if slot ≺ 0 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "negative slot id s§"(slot))
+    }
+    elif ¬ idx.slot_ids.has(slot) {
+        emit(mut errors, VerifyErrorKind.MissingTarget, func_id, block_id, inst.id, inst.origin, "stack.addr references missing slot s§"(slot))
+    }
+
+    check_single_result(func_id, block_id, inst, ir.ScalarTy.Ptr, "stack.addr", mut errors)
+}
+
+fn check_data_addr(signed func_id, signed block_id, ir.Inst inst, signed data, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
+    if data ≺ 0 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "negative data id data§"(data))
+    }
+    elif mod_ctx ⊭ none and ¬ mod_ctx.data_ids.has(data) {
+        emit(mut errors, VerifyErrorKind.MissingTarget, func_id, block_id, inst.id, inst.origin, "data.addr references missing data data§"(data))
+    }
+
+    check_single_result(func_id, block_id, inst, ir.ScalarTy.Ptr, "data.addr", mut errors)
+}
+
+fn check_func_addr(signed func_id, signed block_id, ir.Inst inst, signed target_func, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
+    if target_func ≺ 0 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "negative func id fn§"(target_func))
+    }
+    elif mod_ctx ⊭ none and ¬ mod_ctx.funcs_by_id.has(target_func) {
+        emit(mut errors, VerifyErrorKind.MissingTarget, func_id, block_id, inst.id, inst.origin, "func.addr references missing function fn§"(target_func))
+    }
+
+    check_single_result(func_id, block_id, inst, ir.ScalarTy.Ptr, "func.addr", mut errors)
+}
+
+fn check_ptr_add(signed func_id, signed block_id, ir.Inst inst, signed base, signed offset, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none bt ← lookup_val(func_id, block_id, inst.id, inst.origin, base, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none ot ← lookup_val(func_id, block_id, inst.id, inst.origin, offset, available, all_vals, mut errors)
+
+    if bt ⊨ none or ot ⊨ none {
+        return
+    }
+
+    if bt ≢ ir.ScalarTy.Ptr or ot ≢ ir.ScalarTy.I64 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "ptr.add requires (ptr, i64), got (§{base}, §{off})"(base: ir.scalar_ty_name(bt), off: ir.scalar_ty_name(ot)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, ir.ScalarTy.Ptr, "ptr.add", mut errors)
+}
+
+fn check_mem_flags(signed func_id, signed block_id, ir.Inst inst, types.MemFlags flags, mut list<VerifyError> errors) → void {
+    match flags.align {
+        case types.AlignFact.Bytes let n {
+            if ¬ is_power_of_two(n) {
+                emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "memory alignment must be a positive power of two, got §"(n))
+            }
+        }
+        case _ {}
+    }
+}
+
+fn check_load_op(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, ir.ScalarTy ty, types.MemFlags flags, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    check_mem_flags(func_id, block_id, inst, flags, mut errors)
+
+    if offset ∉ -2147483648 … 2147483647 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "load offset § out of i32 range"(offset))
+    }
+
+    let ir.ScalarTy ∪ none at ← lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+
+    if at ⊭ none and at ≢ ir.ScalarTy.Ptr {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "load addr must be ptr, got §"(ir.scalar_ty_name(at)))
+    }
+
+    check_single_result(func_id, block_id, inst, ty, "load", mut errors)
+}
+
+fn check_store_op(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, signed val, types.MemFlags flags, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    check_mem_flags(func_id, block_id, inst, flags, mut errors)
+
+    if offset ∉ -2147483648 … 2147483647 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "store offset § out of i32 range"(offset))
+    }
+
+    let ir.ScalarTy ∪ none at ← lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+
+    if at ⊭ none and at ≢ ir.ScalarTy.Ptr {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store addr must be ptr, got §"(ir.scalar_ty_name(at)))
+    }
+
+    let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+    check_no_results(func_id, block_id, inst, "store", mut errors)
 }
 
 fn check_memory(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, signed alignment, signed ∪ none stored, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
@@ -538,38 +816,316 @@ fn check_memory(signed func_id, signed block_id, ir.Inst inst, signed addr, sign
     if stored ⊭ none {
         let ir.ScalarTy ∪ none value_ty ← lookup_val(func_id, block_id, inst.id, inst.origin, stored, available, all_vals, mut errors)
 
-        if inst.result ≢ -1 or (value_ty ⊭ none and value_ty ≢ inst.ty) {
+        if ¬ ir.inst_results(inst).is_empty() or (value_ty ⊭ none and value_ty ≢ inst.ty) {
             emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store requires matching operand and no result")
+        }
+    }
+    else {
+        check_single_result(func_id, block_id, inst, inst.ty, "memory.load", mut errors)
+    }
+}
+
+fn check_mem_copy(signed func_id, signed block_id, ir.Inst inst, signed dst, signed src, signed len, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none dt ← lookup_val(func_id, block_id, inst.id, inst.origin, dst, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, len, available, all_vals, mut errors)
+
+    if dt ⊭ none and st ⊭ none and lt ⊭ none {
+        if dt ≢ ir.ScalarTy.Ptr or st ≢ ir.ScalarTy.Ptr or ¬ ir.scalar_ty_is_int(lt) {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "memcpy requires (ptr, ptr, int), got (§{dst}, §{src}, §{len})"(dst: ir.scalar_ty_name(dt), src: ir.scalar_ty_name(st), len: ir.scalar_ty_name(lt)))
+        }
+    }
+
+    check_no_results(func_id, block_id, inst, "memcpy", mut errors)
+}
+
+fn check_mem_zero(signed func_id, signed block_id, ir.Inst inst, signed dst, signed len, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none dt ← lookup_val(func_id, block_id, inst.id, inst.origin, dst, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none lt ← lookup_val(func_id, block_id, inst.id, inst.origin, len, available, all_vals, mut errors)
+
+    if dt ⊭ none and lt ⊭ none {
+        if dt ≢ ir.ScalarTy.Ptr or ¬ ir.scalar_ty_is_int(lt) {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "memzero requires (ptr, int), got (§{dst}, §{len})"(dst: ir.scalar_ty_name(dt), len: ir.scalar_ty_name(lt)))
+        }
+    }
+
+    check_no_results(func_id, block_id, inst, "memzero", mut errors)
+}
+
+fn check_call_sig_match(signed func_id, signed block_id, ir.Inst inst, ir.FuncSig sig, list<signed> args, string label, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    mut list<ir.ScalarTy ∪ none> arg_tys ← empty
+
+    for from args let a {
+        arg_tys.append(lookup_val(func_id, block_id, inst.id, inst.origin, a, available, all_vals, mut errors))
+    }
+
+    if arg_tys.length() ≢ sig.params.length() {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{label} passes §{got} args, expected §{want}"(label: label, got: arg_tys.length(), want: sig.params.length()))
+    }
+    else {
+        for exclusive sig.params.length() let i {
+            let ir.ScalarTy ∪ none got_ty ← arg_tys[i]
+            let ir.ScalarTy exp_ty ← sig.params[i]
+
+            if got_ty ⊭ none and got_ty ≢ exp_ty {
+                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{label} arg §{index} has type §{got}, expected §{want}"(label: label, index: i, got: ir.scalar_ty_name(got_ty), want: ir.scalar_ty_name(exp_ty)))
+            }
+        }
+    }
+
+    let list<ir.ValBinding> results ← ir.inst_results(inst)
+
+    if results.length() ≢ sig.rets.length() {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{label} produces §{got} results, expected §{want}"(label: label, got: results.length(), want: sig.rets.length()))
+        return
+    }
+
+    for exclusive sig.rets.length() let i {
+        let ir.ValBinding res ← results[i]
+        let ir.ScalarTy exp_ty ← sig.rets[i]
+
+        if res.ty ≢ exp_ty {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{label} result §{index} has type §{got}, expected §{want}"(label: label, index: i, got: ir.scalar_ty_name(res.ty), want: ir.scalar_ty_name(exp_ty)))
         }
     }
 }
 
-fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+fn lookup_call_args(signed func_id, signed block_id, ir.Inst inst, list<signed> args, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    for from args let a {
+        let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, a, available, all_vals, mut errors)
+    }
+}
+
+fn check_call_op(ir.Func f, signed block_id, ir.Inst inst, signed target_func, list<signed> args, map<signed, ir.ScalarTy> available, FuncIndex idx, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
+    if target_func ≺ 0 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, block_id, inst.id, inst.origin, "negative callee func id fn§"(target_func))
+        lookup_call_args(f.id, block_id, inst, args, available, idx.all_vals, mut errors)
+        return
+    }
+
+    if mod_ctx ⊭ none {
+        let ir.Func ∪ none callee ← mod_ctx.funcs_by_id.get(target_func)
+
+        if callee ⊨ none {
+            emit(mut errors, VerifyErrorKind.MissingTarget, f.id, block_id, inst.id, inst.origin, "call references missing function fn§"(target_func))
+            lookup_call_args(f.id, block_id, inst, args, available, idx.all_vals, mut errors)
+            return
+        }
+
+        check_call_sig_match(f.id, block_id, inst, ir.func_sig(callee), args, "call to `§`"(callee.name), available, idx.all_vals, mut errors)
+        return
+    }
+
+    if target_func ≡ f.id {
+        check_call_sig_match(f.id, block_id, inst, ir.func_sig(f), args, "call to `§`"(f.name), available, idx.all_vals, mut errors)
+        return
+    }
+
+    lookup_call_args(f.id, block_id, inst, args, available, idx.all_vals, mut errors)
+
+    if ir.inst_results(inst).length() ≻ types.MAX_FAST_RETURNS {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, f.id, block_id, inst.id, inst.origin, "call produces § results; max is §"(ir.inst_results(inst).length(), types.MAX_FAST_RETURNS))
+    }
+}
+
+fn check_call_import_op(signed func_id, signed block_id, ir.Inst inst, signed import_id, list<signed> args, map<signed, ir.ScalarTy> available, FuncIndex idx, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
+    if import_id ≺ 0 {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "negative import id imp§"(import_id))
+        lookup_call_args(func_id, block_id, inst, args, available, idx.all_vals, mut errors)
+        return
+    }
+
+    if mod_ctx ⊭ none {
+        let ir.Import ∪ none imp ← mod_ctx.imports_by_id.get(import_id)
+
+        if imp ⊨ none {
+            emit(mut errors, VerifyErrorKind.MissingTarget, func_id, block_id, inst.id, inst.origin, "call.import references missing import imp§"(import_id))
+            lookup_call_args(func_id, block_id, inst, args, available, idx.all_vals, mut errors)
+            return
+        }
+
+        check_call_sig_match(func_id, block_id, inst, imp.sig, args, "call to import `§`"(imp.name), available, idx.all_vals, mut errors)
+        return
+    }
+
+    lookup_call_args(func_id, block_id, inst, args, available, idx.all_vals, mut errors)
+
+    if ir.inst_results(inst).length() ≻ 1 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "call.import produces § results; max is 1"(ir.inst_results(inst).length()))
+    }
+}
+
+fn check_call_indirect_op(signed func_id, signed block_id, ir.Inst inst, signed callee, ir.FuncSig sig, list<signed> args, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none ct ← lookup_val(func_id, block_id, inst.id, inst.origin, callee, available, all_vals, mut errors)
+
+    if ct ⊭ none and ct ≢ ir.ScalarTy.Ptr {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "indirect callee must be ptr, got §"(ir.scalar_ty_name(ct)))
+    }
+
+    let signed ret_limit ← types.cc_max_returns(sig.cc)
+
+    if sig.rets.length() ≻ ret_limit {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "call.indirect (§{cc}) returns §{got} values; max is §{lim}"(cc: types.cc_name(sig.cc), got: sig.rets.length(), lim: ret_limit))
+    }
+
+    check_call_sig_match(func_id, block_id, inst, sig, args, "call.indirect", available, all_vals, mut errors)
+}
+
+fn ordering_name(ir.Ordering ordering) → string {
+    match ordering {
+        case ir.Ordering.Relaxed then return "relaxed"
+        case ir.Ordering.Acquire then return "acquire"
+        case ir.Ordering.Release then return "release"
+        case ir.Ordering.AcqRel then return "acq-rel"
+        case ir.Ordering.SeqCst then return "seq-cst"
+    }
+}
+
+fn check_atomic_load(signed func_id, signed block_id, ir.Inst inst, signed ∪ none val, signed ∪ none expected, ir.Ordering ordering, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    if val ⊭ none {
+        let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+    }
+
+    if expected ⊭ none {
+        let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, expected, available, all_vals, mut errors)
+    }
+
+    if val ⊭ none or expected ⊭ none {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic load takes no val or expected")
+    }
+
+    if ordering ∉ [ir.Ordering.Relaxed, ir.Ordering.Acquire, ir.Ordering.SeqCst] {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "atomic load cannot use § ordering"(ordering_name(ordering)))
+    }
+
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.length() ≢ 1 or ¬ ir.scalar_ty_is_int(res[0].ty) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic load must produce one integer result")
+    }
+}
+
+fn check_atomic_store(signed func_id, signed block_id, ir.Inst inst, signed ∪ none val, signed ∪ none expected, ir.Ordering ordering, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    if expected ⊭ none {
+        let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, expected, available, all_vals, mut errors)
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic store takes no expected")
+    }
+
+    if val ⊨ none {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic store requires val")
+    }
+    else {
+        let ir.ScalarTy ∪ none vt ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+
+        if vt ⊭ none and ¬ ir.scalar_ty_is_int(vt) {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic store val must be integer, got §"(ir.scalar_ty_name(vt)))
+        }
+    }
+
+    if ordering ∉ [ir.Ordering.Relaxed, ir.Ordering.Release, ir.Ordering.SeqCst] {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, inst.id, inst.origin, "atomic store cannot use § ordering"(ordering_name(ordering)))
+    }
+
+    check_no_results(func_id, block_id, inst, "atomic store", mut errors)
+}
+
+fn check_atomic_rmw(signed func_id, signed block_id, ir.Inst inst, string label, signed ∪ none val, signed ∪ none expected, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    if expected ⊭ none {
+        let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, expected, available, all_vals, mut errors)
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§ takes no expected"(label))
+    }
+
+    if val ⊨ none {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§ requires val"(label))
+        return
+    }
+
+    let ir.ScalarTy ∪ none vt ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+
+    if vt ⊨ none then return
+
+    if ¬ ir.scalar_ty_is_int(vt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "§{op} val must be integer, got §{ty}"(op: label, ty: ir.scalar_ty_name(vt)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, vt, label, mut errors)
+}
+
+fn check_atomic_cmpxchg(signed func_id, signed block_id, ir.Inst inst, signed ∪ none val, signed ∪ none expected, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    if val ⊨ none or expected ⊨ none {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic cmpxchg requires both val and expected")
+
+        if val ⊭ none {
+            let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+        }
+
+        if expected ⊭ none {
+            let ir.ScalarTy ∪ none ? ← lookup_val(func_id, block_id, inst.id, inst.origin, expected, available, all_vals, mut errors)
+        }
+
+        return
+    }
+
+    let ir.ScalarTy ∪ none vt ← lookup_val(func_id, block_id, inst.id, inst.origin, val, available, all_vals, mut errors)
+    let ir.ScalarTy ∪ none et ← lookup_val(func_id, block_id, inst.id, inst.origin, expected, available, all_vals, mut errors)
+
+    if vt ⊨ none or et ⊨ none {
+        return
+    }
+
+    if ¬ ir.scalar_ty_is_int(vt) or vt ≢ et {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic cmpxchg val/expected must be matching integers, got (§{val}, §{exp})"(val: ir.scalar_ty_name(vt), exp: ir.scalar_ty_name(et)))
+        return
+    }
+
+    check_single_result(func_id, block_id, inst, vt, "atomic cmpxchg", mut errors)
+}
+
+fn check_atomic_op(signed func_id, signed block_id, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val, signed ∪ none expected, ir.Ordering ordering, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none at ← lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+
+    if at ⊭ none and at ≢ ir.ScalarTy.Ptr {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "atomic addr must be ptr, got §"(ir.scalar_ty_name(at)))
+    }
+
+    match aop {
+        case ir.AtomicOp.Load then check_atomic_load(func_id, block_id, inst, val, expected, ordering, available, all_vals, mut errors)
+        case ir.AtomicOp.Store then check_atomic_store(func_id, block_id, inst, val, expected, ordering, available, all_vals, mut errors)
+        case ir.AtomicOp.Add then check_atomic_rmw(func_id, block_id, inst, "atomic add", val, expected, available, all_vals, mut errors)
+        case ir.AtomicOp.Exchange then check_atomic_rmw(func_id, block_id, inst, "atomic xchg", val, expected, available, all_vals, mut errors)
+        case ir.AtomicOp.CompareExchange then check_atomic_cmpxchg(func_id, block_id, inst, val, expected, available, all_vals, mut errors)
+    }
+}
+
+fn check_inst(ir.Func f, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> available, FuncIndex idx, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
     match inst.op {
-        case Const let c {
-            let ir.ScalarTy ∪ none cty ← const_ty(c)
-
-            if cty ⊨ none {
-                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "unsupported constant in scalar ISA slice")
-            }
-            elif cty ≢ inst.ty {
-                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "const width §{const_ty} does not match inst type §{inst_ty}"(const_ty: ir.scalar_ty_name(cty), inst_ty: ir.scalar_ty_name(inst.ty)))
-            }
-        }
-        case IntBin let ?, lhs, rhs then check_bin_op(func_id, block_id, inst, "intbin", lhs, rhs, available, all_vals, mut errors)
-        case BitBin let ?, lhs, rhs then check_bin_op(func_id, block_id, inst, "bitbin", lhs, rhs, available, all_vals, mut errors)
-        case Cmp let ?, lhs, rhs then check_cmp_op(func_id, block_id, inst, lhs, rhs, available, all_vals, mut errors)
-        case Select let cond, then_val, else_val then check_select_op(func_id, block_id, inst, cond, then_val, else_val, available, all_vals, mut errors)
-        case Memory let addr, offset, alignment, stored then check_memory(func_id, block_id, inst, addr, offset, alignment, stored, available, all_vals, mut errors)
-        case Copy let src {
-            let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
-
-            if st ⊭ none and st ≢ inst.ty {
-                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "copy source §{src} does not match inst type §{inst}"(src: ir.scalar_ty_name(st), inst: ir.scalar_ty_name(inst.ty)))
-            }
-        }
-        case Convert let cop, src, dst_ty then check_convert_op(func_id, block_id, inst, cop, src, dst_ty, available, all_vals, mut errors)
-        case _ then emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "unsupported op in scalar ISA slice")
+        case ir.ScalarOp.Const let c then check_single_result(f.id, block_id, inst, ir.scalar_const_ty(c), "const", mut errors)
+        case ir.ScalarOp.IntBin let ?, lhs, rhs then check_int_bin_op(f.id, block_id, inst, "intbin", lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.IntBinOvf let ?, lhs, rhs then check_int_ovf_op(f.id, block_id, inst, lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.IntBinSat let ?, lhs, rhs then check_int_bin_op(f.id, block_id, inst, "intbin.sat", lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.FloatBin let ?, lhs, rhs then check_float_bin_op(f.id, block_id, inst, lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Fma let a, b, c then check_fma_op(f.id, block_id, inst, a, b, c, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.BitBin let ?, lhs, rhs then check_int_bin_op(f.id, block_id, inst, "bitbin", lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.BitNot let val then check_bit_not_op(f.id, block_id, inst, val, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Cmp let cop, lhs, rhs then check_cmp_op(f.id, block_id, inst, cop, lhs, rhs, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Select let cond, then_val, else_val then check_select_op(f.id, block_id, inst, cond, then_val, else_val, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Convert let cop, src, dst_ty then check_convert_op(f.id, block_id, inst, cop, src, dst_ty, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Copy let src then check_copy_op(f.id, block_id, inst, src, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.StackAddr let slot then check_stack_addr(f.id, block_id, inst, slot, idx, mut errors)
+        case ir.ScalarOp.DataAddr let data then check_data_addr(f.id, block_id, inst, data, mod_ctx, mut errors)
+        case ir.ScalarOp.FuncAddr let target_func then check_func_addr(f.id, block_id, inst, target_func, mod_ctx, mut errors)
+        case ir.ScalarOp.PtrAdd let base, offset then check_ptr_add(f.id, block_id, inst, base, offset, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Load let addr, offset, ty, flags then check_load_op(f.id, block_id, inst, addr, offset, ty, flags, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Store let addr, offset, val, flags then check_store_op(f.id, block_id, inst, addr, offset, val, flags, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored then check_memory(f.id, block_id, inst, addr, offset, alignment, stored, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Fence let ? then check_no_results(f.id, block_id, inst, "fence", mut errors)
+        case ir.ScalarOp.MemCopy let dst, src, len then check_mem_copy(f.id, block_id, inst, dst, src, len, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.MemZero let dst, len then check_mem_zero(f.id, block_id, inst, dst, len, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Call let target_func, args then check_call_op(f, block_id, inst, target_func, args, available, idx, mod_ctx, mut errors)
+        case ir.ScalarOp.CallImport let import_id, args then check_call_import_op(f.id, block_id, inst, import_id, args, available, idx, mod_ctx, mut errors)
+        case ir.ScalarOp.CallIndirect let callee, sig, args then check_call_indirect_op(f.id, block_id, inst, callee, sig, args, available, idx.all_vals, mut errors)
+        case ir.ScalarOp.Atomic let aop, addr, val, expected, ordering then check_atomic_op(f.id, block_id, inst, aop, addr, val, expected, ordering, available, idx.all_vals, mut errors)
     }
 }
 
@@ -608,6 +1164,29 @@ fn check_branch(signed func_id, signed block_id, ir.Origin orig, signed cond, ir
     check_edge(func_id, block_id, orig, else_edge, available, idx, mut errors)
 }
 
+fn check_switch(signed func_id, signed block_id, ir.Origin orig, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, map<signed, ir.ScalarTy> available, FuncIndex idx, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none vt ← lookup_val(func_id, block_id, -1, orig, val, available, idx.all_vals, mut errors)
+
+    if vt ⊭ none and ¬ ir.scalar_ty_is_int(vt) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, -1, orig, "switch scrutinee must be integer, got §"(ir.scalar_ty_name(vt)))
+    }
+
+    mut set<signed> seen_keys ← empty
+
+    for from cases let c {
+        if seen_keys.has(c.value) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, func_id, block_id, -1, orig, "duplicate switch case value §"(c.value))
+        }
+        else {
+            seen_keys.add(c.value)
+        }
+
+        check_edge(func_id, block_id, orig, c.edge, available, idx, mut errors)
+    }
+
+    check_edge(func_id, block_id, orig, default_edge, available, idx, mut errors)
+}
+
 fn check_return(ir.Func f, signed block_id, ir.Origin orig, list<signed> values, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     let list<ir.ScalarTy> rets ← f.rets
 
@@ -629,9 +1208,10 @@ fn check_term(ir.Func f, ir.Block b, map<signed, ir.ScalarTy> available, FuncInd
     match b.term {
         case Jump let edge then check_edge(f.id, b.id, b.term_origin, edge, available, idx, mut errors)
         case Branch let cond, then_edge, else_edge then check_branch(f.id, b.id, b.term_origin, cond, then_edge, else_edge, available, idx, mut errors)
+        case Switch let val, cases, default_edge then check_switch(f.id, b.id, b.term_origin, val, cases, default_edge, available, idx, mut errors)
         case Return let values then check_return(f, b.id, b.term_origin, values, available, idx.all_vals, mut errors)
         case Trap let ?, ? {}
-        case _ then emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, b.id, -1, b.term_origin, "unsupported terminator in scalar ISA slice")
+        case Unreachable {}
     }
 }
 
@@ -665,16 +1245,16 @@ fn undo_to(signed mark, mut map<signed, ir.ScalarTy> available, mut list<UndoEnt
     }
 }
 
-fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.ScalarTy> available, mut list<UndoEntry> undo_log, mut list<VerifyError> errors) → void {
+fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, ModuleContext ∪ none mod_ctx, mut map<signed, ir.ScalarTy> available, mut list<UndoEntry> undo_log, mut list<VerifyError> errors) → void {
     for from b.params let p {
         bind_val(p.val, p.ty, mut available, mut undo_log)
     }
 
     for from b.insts let inst {
-        check_inst(f.id, b.id, inst, available, idx.all_vals, mut errors)
+        check_inst(f, b.id, inst, available, idx, mod_ctx, mut errors)
 
-        if ir.has_result(inst) {
-            bind_val(inst.result, inst.ty, mut available, mut undo_log)
+        for from ir.inst_results(inst) let res {
+            bind_val(res.val, res.ty, mut available, mut undo_log)
         }
     }
 
@@ -686,7 +1266,7 @@ fn push_children(list<signed> kids, mut list<signed> work_bid, mut list<bool> wo
     work_enter.extend(kids.map(fn (signed kid) capture ∴ true))
 }
 
-fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
+fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
     if ¬ dom_tree.reachable.has(f.entry_block) then return
 
     mut map<signed, ir.ScalarTy> available ← empty
@@ -719,7 +1299,7 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
         let ir.Block ∪ none b ← get_block_at(f, idx.first_block_idx, bid)
 
         if b ⊭ none {
-            check_block_body(f, b, idx, mut available, mut undo_log, mut errors)
+            check_block_body(f, b, idx, mod_ctx, mut available, mut undo_log, mut errors)
         }
 
         let list<signed> ∪ none kids ← dom_tree.children.get(bid)
@@ -730,7 +1310,7 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
     }
 }
 
-fn verify_unreachable_blocks(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
+fn verify_unreachable_blocks(ir.Func f, FuncIndex idx, DomTree dom_tree, ModuleContext ∪ none mod_ctx, mut list<VerifyError> errors) → void {
     for from f.blocks at [bi] let b {
         let signed first_bi ← idx.first_block_idx.get(b.id) ⁇ (-1)
 
@@ -740,13 +1320,25 @@ fn verify_unreachable_blocks(ir.Func f, FuncIndex idx, DomTree dom_tree, mut lis
 
         mut map<signed, ir.ScalarTy> available ← empty
         mut list<UndoEntry> undo_log ← empty
-        check_block_body(f, b, idx, mut available, mut undo_log, mut errors)
+        check_block_body(f, b, idx, mod_ctx, mut available, mut undo_log, mut errors)
     }
 }
 
 fn check_func_header(ir.Func f, FuncIndex idx, mut list<VerifyError> errors) → bool {
     let ir.Origin zero_orig ← ir.origin(f.id, f.entry_block, -1, 0)
     check_id_nonneg(f.id, f.entry_block, -1, zero_orig, "func", f.id, mut errors)
+    let types.CallConv cc ← ir.func_cc(f)
+    let signed ret_limit ← types.cc_max_returns(cc)
+
+    if f.rets.length() ≻ ret_limit {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, f.entry_block, -1, zero_orig, "function `§{name}` (§{cc}) returns §{got} values; max is §{lim}"(name: f.name, cc: types.cc_name(cc), got: f.rets.length(), lim: ret_limit))
+    }
+
+    let string ∪ none sec ← f.section
+
+    if sec ⊭ none and ¬ is_valid_section_name(sec) {
+        emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, f.entry_block, -1, zero_orig, "function fn§{func} has invalid linker section name `§{sec}`"(func: f.id, sec: sec))
+    }
 
     if f.blocks.is_empty() {
         emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, -1, -1, zero_orig, "function has no blocks")
@@ -768,17 +1360,72 @@ fn check_func_header(ir.Func f, FuncIndex idx, mut list<VerifyError> errors) →
     return true
 }
 
-@ public
-fn verify_func(ir.Func f) → list<VerifyError> {
+fn verify_func_with_context(ir.Func f, ModuleContext ∪ none mod_ctx) → list<VerifyError> {
     mut list<VerifyError> errors ← empty
     let FuncIndex idx ← index_func(f, mut errors)
 
     if ¬ check_func_header(f, idx, mut errors) then return errors
 
     let DomTree dom_tree ← compute_dom_tree(f, idx.first_block_idx)
-    verify_reachable_dom(f, idx, dom_tree, mut errors)
-    verify_unreachable_blocks(f, idx, dom_tree, mut errors)
+    verify_reachable_dom(f, idx, dom_tree, mod_ctx, mut errors)
+    verify_unreachable_blocks(f, idx, dom_tree, mod_ctx, mut errors)
     return errors
+}
+
+@ public
+fn verify_func(ir.Func f) → list<VerifyError> {
+    return verify_func_with_context(f, null)
+}
+
+fn index_module_data(ir.Module m, mut set<signed> data_ids, mut list<VerifyError> errors) → void {
+    let ir.Origin zero_orig ← ir.origin(-1, -1, -1, 0)
+
+    for from m.data let d {
+        claim_unique_id(-1, -1, -1, zero_orig, "data", d.id, mut data_ids, mut errors)
+
+        if ¬ is_power_of_two(d.align) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, -1, -1, -1, zero_orig, "data object data§{id} has non-power-of-two align §{align}"(id: d.id, align: d.align))
+        }
+
+        let string ∪ none dsec ← d.section
+
+        if dsec ⊭ none and ¬ is_valid_section_name(dsec) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, -1, -1, -1, zero_orig, "data object data§{id} has invalid linker section name `§{sec}`"(id: d.id, sec: dsec))
+        }
+    }
+}
+
+fn sigs_equal(ir.FuncSig a, ir.FuncSig b) → bool {
+    return a.params ≡ b.params and a.rets ≡ b.rets and a.cc ≡ b.cc
+}
+
+fn index_module_imports(ir.Module m, mut map<signed, ir.Import> imports_by_id, mut list<VerifyError> errors) → void {
+    let ir.Origin zero_orig ← ir.origin(-1, -1, -1, 0)
+    mut set<signed> seen_ids ← empty
+    mut map<string, ir.FuncSig> import_sigs ← empty
+
+    for from m.imports let imp {
+        claim_unique_id(-1, -1, -1, zero_orig, "import", imp.id, mut seen_ids, mut errors)
+
+        if ¬ imports_by_id.has(imp.id) and imp.id ≽ 0 {
+            imports_by_id[imp.id] ← imp
+        }
+
+        if imp.sig.rets.length() ≻ 1 {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, -1, -1, -1, zero_orig, "import `§{name}` returns §{got} values; max is 1"(name: imp.name, got: imp.sig.rets.length()))
+        }
+
+        let ir.FuncSig ∪ none prev_sig ← import_sigs.get(imp.name)
+
+        if prev_sig ⊭ none {
+            if ¬ sigs_equal(prev_sig, imp.sig) {
+                emit(mut errors, VerifyErrorKind.TypeMismatch, -1, -1, -1, zero_orig, "conflicting signature for import `§`"(imp.name))
+            }
+        }
+        else {
+            import_sigs[imp.name] ← imp.sig
+        }
+    }
 }
 
 fn validate_module_exports(ir.Module m, set<signed> seen_funcs, mut list<VerifyError> errors) → void {
@@ -800,18 +1447,54 @@ fn validate_module_exports(ir.Module m, set<signed> seen_funcs, mut list<VerifyE
     }
 }
 
+fn validate_module_entries(ir.Module m, set<signed> seen_funcs, mut list<VerifyError> errors) → void {
+    mut set<string> seen_entries ← empty
+
+    for from m.entries let en {
+        let ir.Origin orig ← ir.origin(en.func_id, -1, -1, 0)
+        let ir.EntryKind kind ← ir.export_kind(en)
+        let string key ← "§:§"(ir.entry_kind_name(kind), en.name)
+
+        if seen_entries.has(key) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, en.func_id, -1, -1, orig, "duplicate §{kind} entry name `§{name}`"(kind: ir.entry_kind_name(kind), name: en.name))
+        }
+        else {
+            seen_entries.add(key)
+        }
+
+        if en.func_id ≺ 0 or ¬ seen_funcs.has(en.func_id) {
+            emit(mut errors, VerifyErrorKind.InvalidStructure, en.func_id, -1, -1, orig, "§{kind} entry `§{name}` references missing function fn§{func}"(kind: ir.entry_kind_name(kind), name: en.name, func: en.func_id))
+        }
+    }
+}
+
 @ public
 fn verify_module(ir.Module m) → list<VerifyError> {
     mut list<VerifyError> errors ← empty
     mut set<signed> seen_funcs ← empty
+    mut map<signed, ir.Func> funcs_by_id ← empty
+    mut set<signed> data_ids ← empty
+    mut map<signed, ir.Import> imports_by_id ← empty
 
     for from m.functions let f {
         let ir.Origin orig ← ir.origin(f.id, -1, -1, 0)
         claim_unique_id(f.id, -1, -1, orig, "func", f.id, mut seen_funcs, mut errors)
-        errors.extend(verify_func(f))
+
+        if f.id ≽ 0 and ¬ funcs_by_id.has(f.id) {
+            funcs_by_id[f.id] ← f
+        }
+    }
+
+    index_module_data(m, mut data_ids, mut errors)
+    index_module_imports(m, mut imports_by_id, mut errors)
+    let ModuleContext mod_ctx ← ModuleContext { funcs_by_id ← funcs_by_id, data_ids ← data_ids, imports_by_id ← imports_by_id }
+
+    for from m.functions let f {
+        errors.extend(verify_func_with_context(f, mod_ctx))
     }
 
     validate_module_exports(m, seen_funcs, mut errors)
+    validate_module_entries(m, seen_funcs, mut errors)
     return errors
 }
 
@@ -853,4 +1536,229 @@ fn is_module_proof_current(VerifiedModule proof, ir.Module current) → bool {
     }
 
     return funcs_match_revisions(proof.module.functions, current.functions)
+}
+
++++ faber test
+import from "norma:isa/ir" let ir
+import from "norma:isa/validate" let validate
+import from "norma:lir/types" let types
+
+fn orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.origin(f, b, i, 0)
+}
+
+fn mem_flags(types.AlignFact align) → types.MemFlags {
+    return types.MemFlags { align ← align, volatile ← false }
+}
+
+fn single_block_fn(signed id, list<ir.FuncParam> params, list<ir.ScalarTy> rets, list<ir.Inst> insts, ir.Term term) → ir.Func {
+    let ir.Origin o ← orig(id, 0, -1)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← term, term_origin ← o }
+    return ir.Func { id ← id, name ← "fn_§"(id), revision ← 1, params ← params, rets ← rets, entry_block ← 0, blocks ← [b0] }
+}
+
+fn assert_err_kind(list<validate.VerifyError> errs, validate.VerifyErrorKind expected) → void {
+    assert ¬ errs.is_empty()
+    assert errs.any(fn (validate.VerifyError e) capture ∴ e.kind ≡ expected)
+}
+
+describe "norma:isa/validate full LIR" {
+    test "all 8 ScalarConst forms, FloatBin, Fma, IntBinSat, BitNot, V128, and Select" {
+        let ir.Origin o ← orig(1, 0, 0)
+        let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let ir.FuncParam p_cond ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← o }
+        let ir.FuncParam p_v0 ← ir.FuncParam { val ← 1, ty ← v128, origin ← o }
+        let ir.FuncParam p_v1 ← ir.FuncParam { val ← 2, ty ← v128, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I128, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "170141183460469231731687303715884105727" } }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "1.5" } }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "2.5" } }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.NullPtr }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I128, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SAddSat, lhs ← 10, rhs ← 10 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.I128, variant ir.ScalarOp.BitNot { val ← 14 }, o),
+            ir.make_scalar_inst(6, 16, ir.ScalarTy.F32, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 11, rhs ← 11 }, o),
+            ir.make_scalar_inst(7, 17, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 12, b ← 12, c ← 12 }, o),
+            ir.make_scalar_inst(8, 18, v128, variant ir.ScalarOp.Select { cond ← 0, then_val ← 1, else_val ← 2 }, o),
+            ir.make_scalar_inst(9, 19, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FEq, lhs ← 16, rhs ← 11 }, o),
+            ir.make_scalar_inst(10, 20, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 13, rhs ← 13 }, o)
+        ]
+        let ir.Func ok ← single_block_fn(1, [p_cond, p_v0, p_v1], [ir.ScalarTy.F64, ir.ScalarTy.I8], insts, variant ir.Term.Return { values ← [17, 20] })
+        assert validate.verify_func(ok).is_empty()
+
+        # Negative: FloatBin with int operands, Fma mismatch, BitNot on float, Cmp float-op on int
+        let ir.Inst bad_fbin ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Mul, lhs ← 0, rhs ← 0 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(2, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }], [], [bad_fbin], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+
+        let ir.Inst bad_fma ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 0, b ← 0, c ← 1 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(3, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F64, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F32, origin ← o }], [], [bad_fma], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+
+        let ir.Inst bad_bnot ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F32, variant ir.ScalarOp.BitNot { val ← 0 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(4, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F32, origin ← o }], [], [bad_bnot], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+
+        let ir.Inst bad_fcmp ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FLt, lhs ← 0, rhs ← 0 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(5, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }], [], [bad_fcmp], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+    }
+
+    test "IntBinOvf multi-result (T, i8) positive and negative" {
+        let ir.Origin o ← orig(10, 0, 0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Inst good ← ir.make_inst(0, [ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 1 }, o)
+        assert validate.verify_func(single_block_fn(10, [p0, p1], [ir.ScalarTy.I64, ir.ScalarTy.I8], [good], variant ir.Term.Return { values ← [2, 3] })).is_empty()
+
+        let ir.Inst single_res ← ir.make_scalar_inst(0, 2, ir.ScalarTy.I64, variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UAddOvf, lhs ← 0, rhs ← 1 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(11, [p0, p1], [], [single_res], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+
+        let ir.Inst bad_flag ← ir.make_inst(0, [ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.I32 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SMulOvf, lhs ← 0, rhs ← 1 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(12, [p0, p1], [], [bad_flag], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+
+        let ir.Inst self_use ← ir.make_inst(0, [ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 3 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(13, [p0, p1], [], [self_use], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.DominanceViolation)
+    }
+
+    test "Convert width, family, float promote/demote, and bitcast rules" {
+        let ir.Origin o ← orig(20, 0, 0)
+        let ir.FuncParam p_i32 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.FuncParam p_i64 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.F32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.F32 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatPromote, src ← 10, dst_ty ← ir.ScalarTy.F64 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.F32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatDemote, src ← 11, dst_ty ← ir.ScalarTy.F32 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 12, dst_ty ← ir.ScalarTy.I64 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 1, dst_ty ← ir.ScalarTy.F64 }, o),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.Ptr, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 1, dst_ty ← ir.ScalarTy.Ptr }, o),
+            ir.make_scalar_inst(6, 16, ir.ScalarTy.I128, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 1, dst_ty ← ir.ScalarTy.I128 }, o)
+        ]
+        assert validate.verify_func(single_block_fn(20, [p_i32, p_i64], [ir.ScalarTy.I128], insts, variant ir.Term.Return { values ← [16] })).is_empty()
+
+        # Negative: bad bitcast (Ptr <-> I32), bad promote (F64 -> F64), SIntToFloat to I64
+        let ir.Inst bad_bc ← ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 0, dst_ty ← ir.ScalarTy.Ptr }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(21, [p_i32], [], [bad_bc], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidConvert)
+
+        let ir.Inst bad_prom ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatPromote, src ← 0, dst_ty ← ir.ScalarTy.F64 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(22, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F64, origin ← o }], [], [bad_prom], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidConvert)
+
+        let ir.Inst bad_itof ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.UIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.I64 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(23, [p_i32], [], [bad_itof], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidConvert)
+    }
+
+    test "memory ops, PtrAdd, StackAddr, DataAddr, FuncAddr, and alignments" {
+        let ir.Origin o ← orig(30, 0, 0)
+        let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 16, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.FuncParam p_off ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_len ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 30 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 10, offset ← 0 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.F64, variant ir.ScalarOp.Load { addr ← 13, offset ← 0, ty ← ir.ScalarTy.F64, flags ← mem_flags(types.AlignFact.Natural) }, o),
+            ir.make_void_inst(5, variant ir.ScalarOp.Store { addr ← 13, offset ← 8, val ← 14, flags ← mem_flags(variant types.AlignFact.Bytes { n ← 8 }) }, o),
+            ir.make_void_inst(6, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_void_inst(7, variant ir.ScalarOp.MemCopy { dst ← 10, src ← 11, len ← 1 }, o),
+            ir.make_void_inst(8, variant ir.ScalarOp.MemZero { dst ← 10, len ← 1 }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [14] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 30, name ← "mem_ok", revision ← 1, params ← [p_off, p_len], rets ← [ir.ScalarTy.F64], slots ← [s0], entry_block ← 0, blocks ← [b0] }
+        let ir.DataObject d0 ← ir.DataObject { id ← 0, name ← "ro", align ← 8, readonly ← true, section ← ".rodata", bytes ← [0x01] }
+        let ir.Module m ← ir.Module { name ← "mem_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "mem_ok", func_id ← 30 }], data ← [d0] }
+        assert validate.verify_module(m).is_empty()
+
+        # Negative: missing stack slot, bad load alignment, missing data/func in module, bad slot/data alignment
+        let ir.Inst bad_slot_ref ← ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 99 }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(31, [], [], [bad_slot_ref], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.MissingTarget)
+
+        let ir.Inst bad_align ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I32, flags ← mem_flags(variant types.AlignFact.Bytes { n ← 3 }) }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(32, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }], [], [bad_align], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidStructure)
+
+        let ir.Func bad_slot_align ← ir.Func { id ← 33, name ← "bad_slot", revision ← 1, params ← [], rets ← [], slots ← [ir.StackSlot { id ← 0, size ← 8, align ← 3, kind ← ir.SlotKind.Local }], entry_block ← 0, blocks ← [ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable, term_origin ← o }] }
+        assert_err_kind(validate.verify_func(bad_slot_align), validate.VerifyErrorKind.InvalidStructure)
+
+        let ir.Func ghost_refs ← single_block_fn(34, [], [], [ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 5 }, o), ir.make_scalar_inst(1, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 99 }, o)], variant ir.Term.Return { values ← [] })
+        let ir.Module bad_mod ← ir.Module { name ← "bad_refs", revision ← 1, functions ← [ghost_refs], exports ← [], data ← [ir.DataObject { id ← 0, name ← "bad", align ← 0, readonly ← true, section ← ".bad sec", bytes ← [] }] }
+        let list<validate.VerifyError> merrs ← validate.verify_module(bad_mod)
+        assert_err_kind(merrs, validate.VerifyErrorKind.InvalidStructure)
+        assert_err_kind(merrs, validate.VerifyErrorKind.MissingTarget)
+    }
+
+    test "Atomic operand, result, and ordering legality" {
+        let ir.Origin o ← orig(40, 0, 0)
+        let ir.FuncParam p_ptr ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }
+        let ir.FuncParam p_val ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.FuncParam p_exp ← ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I64, origin ← o }
+        let list<ir.Inst> ok_insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 0, val ← null, expected ← null, ordering ← ir.Ordering.Acquire }, o),
+            ir.make_void_inst(1, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.Release }, o),
+            ir.make_scalar_inst(2, 11, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.AcqRel }, o),
+            ir.make_scalar_inst(3, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 0, val ← 1, expected ← 2, ordering ← ir.Ordering.SeqCst }, o)
+        ]
+        assert validate.verify_func(single_block_fn(40, [p_ptr, p_val, p_exp], [ir.ScalarTy.I64], ok_insts, variant ir.Term.Return { values ← [12] })).is_empty()
+
+        # Negative: atomic load with Release ordering
+        let ir.Inst bad_load_ord ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 0, val ← null, expected ← null, ordering ← ir.Ordering.Release }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(41, [p_ptr], [], [bad_load_ord], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidStructure)
+
+        # Negative: atomic store with Acquire ordering
+        let ir.Inst bad_store_ord ← ir.make_void_inst(0, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.Acquire }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(42, [p_ptr, p_val], [], [bad_store_ord], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.InvalidStructure)
+
+        # Negative: atomic cmpxchg missing expected
+        let ir.Inst bad_cas ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.SeqCst }, o)
+        assert_err_kind(validate.verify_func(single_block_fn(43, [p_ptr, p_val], [], [bad_cas], variant ir.Term.Return { values ← [] })), validate.VerifyErrorKind.TypeMismatch)
+    }
+
+    test "Call, CallImport, CallIndirect, Switch, and Unreachable" {
+        let ir.Origin o ← orig(50, 0, 0)
+        let ir.FuncSig ext_sig ← ir.FuncSig { params ← [ir.ScalarTy.Ptr], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+        let ir.FuncSig ind_sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+        let ir.Import imp ← ir.Import { id ← 0, name ← "rt_len", sig ← ext_sig }
+
+        let ir.Func callee ← single_block_fn(1, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }], [ir.ScalarTy.I64, ir.ScalarTy.I8], [ir.make_scalar_inst(0, 1, ir.ScalarTy.I8, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0 } }, o)], variant ir.Term.Return { values ← [0, 1] })
+
+        let list<ir.Inst> caller_insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 1 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [0] }, o),
+            ir.make_inst(2, [ir.ValBinding { val ← 12, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 13, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.Call { func ← 1, args ← [11] }, o),
+            ir.make_inst(3, [ir.ValBinding { val ← 14, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 15, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 10, sig ← ind_sig, args ← [12] }, o)
+        ]
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← caller_insts, term ← variant ir.Term.Switch { val ← 15, cases ← [ir.SwitchCase { value ← 0, edge ← ir.Edge { id ← 0, target ← 1, args ← [14] } }], default_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← o }
+        let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 20, ty ← ir.ScalarTy.I64, origin ← o }], insts ← [], term ← variant ir.Term.Return { values ← [20] }, term_origin ← o }
+        let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable, term_origin ← o }
+        let ir.Func caller ← ir.Func { id ← 0, name ← "caller", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1, bb2] }
+
+        let ir.Module mod_ok ← ir.Module { name ← "calls_ok", revision ← 1, functions ← [caller, callee], exports ← [ir.ExportEntry { name ← "caller", func_id ← 0 }], data ← empty, imports ← [imp], entries ← [ir.ExportEntry { name ← "main", func_id ← 0, kind ← ir.EntryKind.Main }] }
+        assert validate.verify_module(mod_ok).is_empty()
+
+        # Negative: Switch float scrutinee & duplicate case key
+        let ir.Block bad_sw_bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Switch { val ← 0, cases ← [ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }, ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 1, target ← 1, args ← [] } }], default_edge ← ir.Edge { id ← 2, target ← 1, args ← [] } }, term_origin ← o }
+        let ir.Block sw_tgt ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable, term_origin ← o }
+        let ir.Func bad_sw ← ir.Func { id ← 51, name ← "bad_sw", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F64, origin ← o }], rets ← [], entry_block ← 0, blocks ← [bad_sw_bb, sw_tgt] }
+        let list<validate.VerifyError> sw_errs ← validate.verify_func(bad_sw)
+        assert_err_kind(sw_errs, validate.VerifyErrorKind.TypeMismatch)
+        assert_err_kind(sw_errs, validate.VerifyErrorKind.InvalidStructure)
+
+        # Negative: Call signature mismatch and missing import in verify_module
+        let ir.Inst bad_call ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0] }, o)
+        let ir.Inst miss_imp ← ir.make_scalar_inst(1, 11, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 88, args ← [0] }, o)
+        let ir.Func bad_caller ← single_block_fn(2, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }], [], [bad_call, miss_imp], variant ir.Term.Return { values ← [] })
+        let ir.Module bad_mod ← ir.Module { name ← "calls_bad", revision ← 1, functions ← [callee, bad_caller], exports ← [], imports ← [imp] }
+        let list<validate.VerifyError> call_errs ← validate.verify_module(bad_mod)
+        assert_err_kind(call_errs, validate.VerifyErrorKind.TypeMismatch)
+        assert_err_kind(call_errs, validate.VerifyErrorKind.MissingTarget)
+    }
+
+    test "dominance violation formats func, block, and origin" {
+        let ir.Origin o0 ← ir.origin(5, 0, 0, 0)
+        let ir.Inst self_u ← ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Copy { src ← 1 }, origin ← o0 }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [self_u], term ← variant ir.Term.Return { values ← [1] }, term_origin ← o0 }
+        let ir.Func f ← ir.Func { id ← 5, name ← "self_use", revision ← 1, params ← [], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+        let list<validate.VerifyError> errs ← validate.verify_func(f)
+        assert errs.length() ≡ 1
+        assert errs[0].kind ≡ validate.VerifyErrorKind.DominanceViolation
+        assert validate.error_kind_name(errs[0].kind) ≡ "dominance-violation"
+        let string msg ← validate.format_error(errs[0])
+        assert msg.contains("fn5")
+        assert msg.contains("bb0")
+        assert msg.contains("origin(5:0:0+0)")
+    }
 }
