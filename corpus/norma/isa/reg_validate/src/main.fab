@@ -175,6 +175,8 @@ fn check_error_kind_names() → void {
     assert reg_validate.error_kind_name(reg_validate.RegVerifyErrorKind.LiveOverlapConflict) ≡ "live-overlap-conflict"
     assert reg_validate.error_kind_name(reg_validate.RegVerifyErrorKind.InvalidSpill) ≡ "invalid-spill"
     assert reg_validate.error_kind_name(reg_validate.RegVerifyErrorKind.MissingCalleeSaved) ≡ "missing-callee-saved"
+    assert reg_validate.error_kind_name(reg_validate.RegVerifyErrorKind.InvalidPair) ≡ "invalid-pair"
+    assert reg_validate.error_kind_name(reg_validate.RegVerifyErrorKind.CallClobberConflict) ≡ "call-clobber-conflict"
 }
 
 fn check_valid_plans_for_target(profile.TargetProfile p) → void {
@@ -183,7 +185,7 @@ fn check_valid_plans_for_target(profile.TargetProfile p) → void {
     let ir.Func hp ← make_high_pressure_func()
     let ir.Func diamond ← make_diamond_func()
     let ir.Func loop_f ← make_swap_loop_func()
-    let list<reg_plan.AllocMode> modes ← [reg_plan.AllocMode.Baseline, reg_plan.AllocMode.Optimized]
+    let list<reg_plan.AllocMode> modes ← [reg_plan.AllocMode.Baseline, reg_plan.AllocMode.Optimized, reg_plan.AllocMode.AllSpill]
 
     for from modes let mode {
         let _ ? ← must_verify_plan(must_plan(low, p, 1, mode, empty), low, p, 1)
