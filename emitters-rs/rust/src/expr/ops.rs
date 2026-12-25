@@ -1510,6 +1510,7 @@ pub(super) fn generate_binary_expr_with_emitter(
                     end,
                     step.as_deref(),
                     *kind,
+                    rhs.ty,
                 )?;
             } else if rhs
                 .ty
@@ -1527,9 +1528,23 @@ pub(super) fn generate_binary_expr_with_emitter(
                     args: Vec::new(),
                 });
             }
-            emitter.writer.write(".continet(&(");
-            emitter.expr(lhs)?;
-            emitter.writer.write("))");
+            let parts = if let HirExpressionKind::Range {
+                start, end, step, ..
+            } = &rhs.kind
+            {
+                Some((start.as_ref(), end.as_ref(), step.as_deref()))
+            } else {
+                None
+            };
+            if super::control::range_value_uses_magnus(emitter, rhs.ty, parts) {
+                emitter.writer.write(".continet(");
+                super::big_integer_int::write_ref(emitter, lhs)?;
+                emitter.writer.write(")");
+            } else {
+                emitter.writer.write(".continet(&(");
+                emitter.expr(lhs)?;
+                emitter.writer.write("))");
+            }
             if wrap {
                 emitter.writer.write(")");
             }
@@ -5548,3 +5563,7 @@ mod ops_value_equality_test;
 #[cfg(test)]
 #[path = "conversion_assign_test.rs"]
 mod conversion_assign_test;
+
+#[cfg(test)]
+#[path = "inf_interval_membership_test.rs"]
+mod inf_interval_membership_test;

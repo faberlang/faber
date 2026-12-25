@@ -1,6 +1,6 @@
 //! Faber `intervallum<T>` runtime — numeric interval with glyph-encoded inclusivity.
 
-use crate::Tensor;
+use crate::{Magnus, Tensor};
 use core::fmt;
 
 /// Endpoint inclusion policy declared at construction (`‥` vs `…` / `usque`).
@@ -47,141 +47,80 @@ where
 // ---------------------------------------------------------------------------
 
 /// Sealed — sized-integer numeric helpers for `Intervallum` methods.
-pub trait IntervallumNumeric: PartialOrd + Copy + Sized {
-    const MAX: Self;
-    const MIN: Self;
-
+pub trait IntervallumNumeric: PartialOrd + Clone + Sized {
+    const MAX: Option<Self>;
+    const MIN: Option<Self>;
     fn one() -> Self;
     fn zero() -> Self;
-
-    #[must_use]
-    fn saturating_add(self, rhs: Self) -> Self;
-    #[must_use]
-    fn saturating_sub(self, rhs: Self) -> Self;
-
-    /// Step one unit forward (toward +∞).  Wraps for unsigned underflow-safe
-    /// walking; callers guard against MAX beforehand.
-    #[must_use]
-    fn walk_ascend(self) -> Self;
-
-    /// Step one unit backward (toward −∞).  Wraps for unsigned underflow-safe
-    /// walking; callers guard against MIN beforehand.
-    #[must_use]
-    fn walk_descend(self) -> Self;
-
-    /// Convert to `i64` for cardinality / length returns.
-    fn to_i64(self) -> i64;
-
-    /// Convert to `i128` for exact span and stride-congruence arithmetic.
-    fn to_i128(self) -> i128;
+    fn saturating_add(&self, rhs: &Self) -> Self;
+    fn saturating_sub(&self, rhs: &Self) -> Self;
+    fn walk_ascend(&self) -> Self;
+    fn walk_descend(&self) -> Self;
+    fn to_i64(&self) -> i64;
+    fn to_i128(&self) -> i128;
+    fn rem_euclid(&self, rhs: &Self) -> Self;
+    fn to_magnus(&self) -> Magnus;
 }
 
-macro_rules! impl_intervallum_numeric_signed {
-    ($($ty:ty),+ $(,)?) => {
-        $(impl IntervallumNumeric for $ty {
-            const MAX: Self = <$ty>::MAX;
-            const MIN: Self = <$ty>::MIN;
-
-            fn one() -> Self { 1 }
-            fn zero() -> Self { 0 }
-
-            fn saturating_add(self, rhs: Self) -> Self { self.saturating_add(rhs) }
-            fn saturating_sub(self, rhs: Self) -> Self { self.saturating_sub(rhs) }
-
-            fn walk_ascend(self) -> Self { self + 1 }
-            fn walk_descend(self) -> Self { self - 1 }
-
-            fn to_i64(self) -> i64 { i64::from(self) }
-            fn to_i128(self) -> i128 { i128::from(self) }
-        })+
-    }
+macro_rules! impl_intervallum_numeric {
+    ($($ty:ty),+ $(,)?) => { $(impl IntervallumNumeric for $ty {
+        const MAX: Option<Self> = Some(<$ty>::MAX);
+        const MIN: Option<Self> = Some(<$ty>::MIN);
+        fn one() -> Self { 1 }
+        fn zero() -> Self { 0 }
+        fn saturating_add(&self, rhs: &Self) -> Self { <$ty>::saturating_add(*self, *rhs) }
+        fn saturating_sub(&self, rhs: &Self) -> Self { <$ty>::saturating_sub(*self, *rhs) }
+        fn walk_ascend(&self) -> Self { self.wrapping_add(1) }
+        fn walk_descend(&self) -> Self { self.wrapping_sub(1) }
+        fn to_i64(&self) -> i64 { i64::try_from(*self).unwrap_or(if (*self as i128) < 0 { i64::MIN } else { i64::MAX }) }
+        fn to_i128(&self) -> i128 { i128::from(*self) }
+        fn rem_euclid(&self, rhs: &Self) -> Self { <$ty>::rem_euclid(*self, *rhs) }
+        fn to_magnus(&self) -> Magnus { Magnus::from_i128(i128::from(*self)) }
+    })+ }
 }
+impl_intervallum_numeric!(i8, i16, i32, i64, i128, u8, u16, u32, u64);
 
-macro_rules! impl_intervallum_numeric_unsigned {
-    ($($ty:ty),+ $(,)?) => {
-        $(impl IntervallumNumeric for $ty {
-            const MAX: Self = <$ty>::MAX;
-            const MIN: Self = <$ty>::MIN;
-
-            fn one() -> Self { 1 }
-            fn zero() -> Self { 0 }
-
-            fn saturating_add(self, rhs: Self) -> Self { self.saturating_add(rhs) }
-            fn saturating_sub(self, rhs: Self) -> Self { self.saturating_sub(rhs) }
-
-            fn walk_ascend(self) -> Self { self + 1 }
-            fn walk_descend(self) -> Self { self.wrapping_sub(1) }
-
-            fn to_i64(self) -> i64 { i64::from(self) }
-            fn to_i128(self) -> i128 { i128::from(self) }
-        })+
-    }
-}
-
-impl_intervallum_numeric_signed!(i8, i16, i32, i64);
-impl_intervallum_numeric_unsigned!(u8, u16, u32);
-
-impl IntervallumNumeric for i128 {
-    const MAX: Self = Self::MAX;
-    const MIN: Self = Self::MIN;
-
+impl IntervallumNumeric for Magnus {
+    const MAX: Option<Self> = None;
+    const MIN: Option<Self> = None;
     fn one() -> Self {
-        1
+        Magnus::from_i64(1)
     }
     fn zero() -> Self {
-        0
+        Magnus::from_i64(0)
     }
-    fn saturating_add(self, rhs: Self) -> Self {
-        self.saturating_add(rhs)
+    // Magnus is unbounded, so these operations are exact rather than saturating.
+    fn saturating_add(&self, rhs: &Self) -> Self {
+        self + rhs
     }
-    fn saturating_sub(self, rhs: Self) -> Self {
-        self.saturating_sub(rhs)
+    fn saturating_sub(&self, rhs: &Self) -> Self {
+        self - rhs
     }
-    fn walk_ascend(self) -> Self {
-        self + 1
+    fn walk_ascend(&self) -> Self {
+        self + &Self::one()
     }
-    fn walk_descend(self) -> Self {
-        self - 1
+    fn walk_descend(&self) -> Self {
+        self - &Self::one()
     }
-    fn to_i64(self) -> i64 {
-        self.clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    fn to_i64(&self) -> i64 {
+        Magnus::to_i64(self).unwrap_or(if self < &Self::zero() {
+            i64::MIN
+        } else {
+            i64::MAX
+        })
     }
-    fn to_i128(self) -> i128 {
-        self
+    fn to_i128(&self) -> i128 {
+        Magnus::to_i128(self).unwrap_or(if self < &Self::zero() {
+            i128::MIN
+        } else {
+            i128::MAX
+        })
     }
-}
-
-impl IntervallumNumeric for u64 {
-    const MAX: Self = Self::MAX;
-    const MIN: Self = Self::MIN;
-
-    fn one() -> Self {
-        1
+    fn rem_euclid(&self, rhs: &Self) -> Self {
+        self.mod_floor(rhs).expect("positive interval stride")
     }
-    fn zero() -> Self {
-        0
-    }
-
-    fn saturating_add(self, rhs: Self) -> Self {
-        self.saturating_add(rhs)
-    }
-    fn saturating_sub(self, rhs: Self) -> Self {
-        self.saturating_sub(rhs)
-    }
-
-    fn walk_ascend(self) -> Self {
-        self + 1
-    }
-    fn walk_descend(self) -> Self {
-        self.wrapping_sub(1)
-    }
-
-    fn to_i64(self) -> i64 {
-        i64::try_from(self).unwrap_or(i64::MAX)
-    }
-
-    fn to_i128(self) -> i128 {
-        i128::from(self)
+    fn to_magnus(&self) -> Magnus {
+        self.clone()
     }
 }
 
@@ -234,11 +173,10 @@ impl<T: IntervallumNumeric> Intervallum<T> {
         if !self.within_bounds(value) {
             return false;
         }
-        let gradus = self.gradus.to_i128();
-        if gradus <= 1 {
+        if self.gradus <= T::one() {
             return true;
         }
-        value.to_i128().rem_euclid(gradus) == self.initium.to_i128().rem_euclid(gradus)
+        value.rem_euclid(&self.gradus) == self.initium.rem_euclid(&self.gradus)
     }
 
     /// Whether `value` lies between the bounds under the declared inclusivity,
@@ -275,12 +213,12 @@ impl<T: IntervallumNumeric> Intervallum<T> {
     }
 }
 
-fn max_bound<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a >= b { a } else { b }
+fn max_bound<T: PartialOrd + Clone>(a: &T, b: &T) -> T {
+    if a >= b { a.clone() } else { b.clone() }
 }
 
-fn min_bound<T: PartialOrd + Copy>(a: T, b: T) -> T {
-    if a <= b { a } else { b }
+fn min_bound<T: PartialOrd + Clone>(a: &T, b: &T) -> T {
+    if a <= b { a.clone() } else { b.clone() }
 }
 
 // ---------------------------------------------------------------------------
@@ -301,17 +239,17 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             return value;
         }
         let ascending = self.initium <= self.finis;
-        let lo = min_bound(self.initium, self.finis);
-        let hi = max_bound(self.initium, self.finis);
+        let lo = min_bound(&self.initium, &self.finis);
+        let hi = max_bound(&self.initium, &self.finis);
 
         // When the excluded `finis` is the outward bound of the valid range,
         // the nearest valid point is one step inside from it.
         let lo_valid = match self.kind {
-            IntervallumKind::Exclusive if !ascending => lo.saturating_add(T::one()),
+            IntervallumKind::Exclusive if !ascending => lo.saturating_add(&T::one()),
             _ => lo,
         };
         let hi_valid = match self.kind {
-            IntervallumKind::Exclusive if ascending => hi.saturating_sub(T::one()),
+            IntervallumKind::Exclusive if ascending => hi.saturating_sub(&T::one()),
             _ => hi,
         };
 
@@ -337,46 +275,46 @@ impl<T: IntervallumNumeric> Intervallum<T> {
         }
 
         let a_asc = self.initium <= self.finis;
-        let a_raw_lo = min_bound(self.initium, self.finis);
-        let a_raw_hi = max_bound(self.initium, self.finis);
+        let a_raw_lo = min_bound(&self.initium, &self.finis);
+        let a_raw_hi = max_bound(&self.initium, &self.finis);
         let a_lo = match self.kind {
-            IntervallumKind::Exclusive if !a_asc => a_raw_lo.saturating_add(T::one()),
+            IntervallumKind::Exclusive if !a_asc => a_raw_lo.saturating_add(&T::one()),
             _ => a_raw_lo,
         };
         let a_hi = match self.kind {
-            IntervallumKind::Exclusive if a_asc => a_raw_hi.saturating_sub(T::one()),
+            IntervallumKind::Exclusive if a_asc => a_raw_hi.saturating_sub(&T::one()),
             _ => a_raw_hi,
         };
 
         let b_asc = target.initium <= target.finis;
-        let b_raw_lo = min_bound(target.initium, target.finis);
-        let b_raw_hi = max_bound(target.initium, target.finis);
+        let b_raw_lo = min_bound(&target.initium, &target.finis);
+        let b_raw_hi = max_bound(&target.initium, &target.finis);
         let b_lo = match target.kind {
-            IntervallumKind::Exclusive if !b_asc => b_raw_lo.saturating_add(T::one()),
+            IntervallumKind::Exclusive if !b_asc => b_raw_lo.saturating_add(&T::one()),
             _ => b_raw_lo,
         };
         let b_hi = match target.kind {
-            IntervallumKind::Exclusive if b_asc => b_raw_hi.saturating_sub(T::one()),
+            IntervallumKind::Exclusive if b_asc => b_raw_hi.saturating_sub(&T::one()),
             _ => b_raw_hi,
         };
 
-        let lo = max_bound(a_lo, b_lo);
-        let hi = min_bound(a_hi, b_hi);
+        let lo = max_bound(&a_lo, &b_lo);
+        let hi = min_bound(&a_hi, &b_hi);
         if lo > hi {
             crate::trap::fail("interval clamp produced an empty interval");
         }
 
         let (initium, finis, kind) = if a_asc {
             match target.kind {
-                IntervallumKind::Exclusive if hi < T::MAX => {
-                    (lo, hi.saturating_add(T::one()), IntervallumKind::Exclusive)
+                IntervallumKind::Exclusive if T::MAX.as_ref().is_none_or(|max| &hi < max) => {
+                    (lo, hi.saturating_add(&T::one()), IntervallumKind::Exclusive)
                 }
                 _ => (lo, hi, IntervallumKind::Inclusive),
             }
         } else {
             match target.kind {
-                IntervallumKind::Exclusive if lo > T::MIN => {
-                    (hi, lo.saturating_sub(T::one()), IntervallumKind::Exclusive)
+                IntervallumKind::Exclusive if T::MIN.as_ref().is_none_or(|min| &lo > min) => {
+                    (hi, lo.saturating_sub(&T::one()), IntervallumKind::Exclusive)
                 }
                 _ => (hi, lo, IntervallumKind::Inclusive),
             }
@@ -386,7 +324,7 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             initium,
             finis,
             kind,
-            gradus: target.gradus,
+            gradus: target.gradus.clone(),
         }
     }
 
@@ -399,16 +337,16 @@ impl<T: IntervallumNumeric> Intervallum<T> {
         }
         if self.initium <= self.finis {
             let hi = match self.kind {
-                IntervallumKind::Exclusive => self.finis.saturating_sub(T::one()),
-                IntervallumKind::Inclusive => self.finis,
+                IntervallumKind::Exclusive => self.finis.saturating_sub(&T::one()),
+                IntervallumKind::Inclusive => self.finis.clone(),
             };
-            Some((self.initium, hi))
+            Some((self.initium.clone(), hi))
         } else {
             let lo = match self.kind {
-                IntervallumKind::Exclusive => self.finis.saturating_add(T::one()),
-                IntervallumKind::Inclusive => self.finis,
+                IntervallumKind::Exclusive => self.finis.saturating_add(&T::one()),
+                IntervallumKind::Inclusive => self.finis.clone(),
             };
-            Some((lo, self.initium))
+            Some((lo, self.initium.clone()))
         }
     }
 
@@ -461,8 +399,8 @@ impl<T: IntervallumNumeric> Intervallum<T> {
     #[must_use]
     pub fn ambula(&self) -> IntervallumWalk<T> {
         IntervallumWalk {
-            interval: *self,
-            cursor: self.initium,
+            interval: self.clone(),
+            cursor: self.initium.clone(),
             exhausted: false,
         }
     }
@@ -470,15 +408,17 @@ impl<T: IntervallumNumeric> Intervallum<T> {
     /// Discrete span count (same cardinality as `ad_lista()`).
     #[must_use]
     pub fn longitudo(&self) -> i64 {
-        let span = self.finis.to_i128().abs_diff(self.initium.to_i128());
-        let gradus = self.gradus.to_i128().max(1) as u128;
-        let steps = span / gradus;
-        let remainder = span % gradus;
-        let count = match self.kind {
-            IntervallumKind::Exclusive => steps.saturating_add(u128::from(remainder != 0)),
-            IntervallumKind::Inclusive => steps.saturating_add(1),
+        let span = (&self.finis.to_magnus() - &self.initium.to_magnus()).abs();
+        let gradus = if self.gradus <= T::one() {
+            Magnus::from_i64(1)
+        } else {
+            self.gradus.to_magnus()
         };
-        i64::try_from(count).unwrap_or(i64::MAX)
+        let steps = span.div_floor(&gradus).expect("positive interval stride");
+        let remainder = span.mod_floor(&gradus).expect("positive interval stride");
+        let extra = self.kind == IntervallumKind::Inclusive || remainder != Magnus::from_i64(0);
+        let count = &steps + &Magnus::from_i64(if extra { 1 } else { 0 });
+        Magnus::to_i64(&count).unwrap_or(i64::MAX)
     }
 
     /// Interval intersection; `None` when disjoint (distinct from range clamp).
@@ -487,13 +427,13 @@ impl<T: IntervallumNumeric> Intervallum<T> {
     /// sets, returned as an inclusive interval in the direction of the left operand.
     #[must_use]
     pub fn inter(self, other: Self) -> Option<Self> {
-        let lo_a = min_bound(self.initium, self.finis);
-        let hi_a = max_bound(self.initium, self.finis);
-        let lo_b = min_bound(other.initium, other.finis);
-        let hi_b = max_bound(other.initium, other.finis);
+        let lo_a = min_bound(&self.initium, &self.finis);
+        let hi_a = max_bound(&self.initium, &self.finis);
+        let lo_b = min_bound(&other.initium, &other.finis);
+        let hi_b = max_bound(&other.initium, &other.finis);
 
-        let lo = max_bound(lo_a, lo_b);
-        let hi = min_bound(hi_a, hi_b);
+        let lo = max_bound(&lo_a, &lo_b);
+        let hi = min_bound(&hi_a, &hi_b);
 
         if lo > hi {
             return None;
@@ -508,7 +448,7 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             if new_lo >= hi {
                 return None;
             }
-            new_lo = new_lo.saturating_add(T::one());
+            new_lo = new_lo.saturating_add(&T::one());
         }
 
         // Find last point in the overlapping region that belongs to both intervals.
@@ -520,7 +460,7 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             if new_hi <= new_lo {
                 return None;
             }
-            new_hi = new_hi.saturating_sub(T::one());
+            new_hi = new_hi.saturating_sub(&T::one());
         }
 
         // Result direction follows left operand.
@@ -545,17 +485,17 @@ impl<T: IntervallumNumeric> Intervallum<T> {
     /// returned as an inclusive interval in the direction of the left operand.
     #[must_use]
     pub fn union(self, other: Self) -> Option<Self> {
-        if self.inter(other).is_none() && !self.touches(other) {
+        if self.clone().inter(other.clone()).is_none() && !self.clone().touches(other.clone()) {
             return None;
         }
 
-        let lo_a = min_bound(self.initium, self.finis);
-        let hi_a = max_bound(self.initium, self.finis);
-        let lo_b = min_bound(other.initium, other.finis);
-        let hi_b = max_bound(other.initium, other.finis);
+        let lo_a = min_bound(&self.initium, &self.finis);
+        let hi_a = max_bound(&self.initium, &self.finis);
+        let lo_b = min_bound(&other.initium, &other.finis);
+        let hi_b = max_bound(&other.initium, &other.finis);
 
-        let lo = min_bound(lo_a, lo_b);
-        let hi = max_bound(hi_a, hi_b);
+        let lo = min_bound(&lo_a, &lo_b);
+        let hi = max_bound(&hi_a, &hi_b);
 
         // Find first point from the union that is in at least one interval.
         let mut new_lo = lo;
@@ -563,7 +503,7 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             if self.continet(&new_lo) || other.continet(&new_lo) {
                 break;
             }
-            new_lo = new_lo.saturating_add(T::one());
+            new_lo = new_lo.saturating_add(&T::one());
         }
 
         // Find last point from the union that is in at least one interval.
@@ -572,7 +512,7 @@ impl<T: IntervallumNumeric> Intervallum<T> {
             if self.continet(&new_hi) || other.continet(&new_hi) {
                 break;
             }
-            new_hi = new_hi.saturating_sub(T::one());
+            new_hi = new_hi.saturating_sub(&T::one());
         }
 
         let left_descending = self.initium > self.finis;
@@ -609,37 +549,37 @@ impl<T: IntervallumNumeric> Intervallum<T> {
         //
         // Compute the actual valid bounds (the outermost point each interval
         // includes) before checking whether they're adjacent.
-        let lo_a = min_bound(self.initium, self.finis);
-        let hi_a = max_bound(self.initium, self.finis);
-        let lo_b = min_bound(other.initium, other.finis);
-        let hi_b = max_bound(other.initium, other.finis);
+        let lo_a = min_bound(&self.initium, &self.finis);
+        let hi_a = max_bound(&self.initium, &self.finis);
+        let lo_b = min_bound(&other.initium, &other.finis);
+        let hi_b = max_bound(&other.initium, &other.finis);
 
         let actual_hi_a = if self.continet(&hi_a) {
             hi_a
         } else {
             // hi_a is the excluded finis endpoint.
-            hi_a.saturating_sub(T::one())
+            hi_a.saturating_sub(&T::one())
         };
         let actual_lo_b = if other.continet(&lo_b) {
             lo_b
         } else {
-            lo_b.saturating_add(T::one())
+            lo_b.saturating_add(&T::one())
         };
-        if actual_hi_a.saturating_add(T::one()) == actual_lo_b {
+        if actual_hi_a.saturating_add(&T::one()) == actual_lo_b {
             return true;
         }
 
         let actual_hi_b = if other.continet(&hi_b) {
             hi_b
         } else {
-            hi_b.saturating_sub(T::one())
+            hi_b.saturating_sub(&T::one())
         };
         let actual_lo_a = if self.continet(&lo_a) {
             lo_a
         } else {
-            lo_a.saturating_add(T::one())
+            lo_a.saturating_add(&T::one())
         };
-        if actual_hi_b.saturating_add(T::one()) == actual_lo_a {
+        if actual_hi_b.saturating_add(&T::one()) == actual_lo_a {
             return true;
         }
 
@@ -689,13 +629,15 @@ impl<T: IntervallumNumeric> Iterator for IntervallumWalk<T> {
             return None;
         }
 
-        let current = self.cursor;
+        let current = self.cursor.clone();
         let next = if ascending {
-            current.saturating_add(self.interval.gradus)
+            current.saturating_add(&self.interval.gradus)
         } else {
-            current.saturating_sub(self.interval.gradus)
+            current.saturating_sub(&self.interval.gradus)
         };
-        if next == current || ((next == T::MAX || next == T::MIN) && !self.interval.continet(&next))
+        if next == current
+            || ((T::MAX.as_ref() == Some(&next) || T::MIN.as_ref() == Some(&next))
+                && !self.interval.continet(&next))
         {
             // No representable successor: the stride saturated at the extreme
             // (or a non-positive stride cannot advance), so this was the last.

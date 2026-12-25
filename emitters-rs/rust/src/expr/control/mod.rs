@@ -27,7 +27,7 @@ pub(super) use iteration::{
     enclosing_return_needs_divergent_tail, generate_for_expr_with_emitter,
     generate_lockstep_for_expr_with_emitter, generate_loop_body_after_scope_lets,
     generate_range_product_for_expr_with_emitter, generate_range_value_with_emitter,
-    threaded_lockstep, try_generate_handled_loop_expr_with_emitter,
+    range_value_uses_magnus, threaded_lockstep, try_generate_handled_loop_expr_with_emitter,
 };
 /// Range-walk pieces the lockstep range reduction shares with the `itera` lockstep walker.
 pub(in crate::expr) use iteration::{
