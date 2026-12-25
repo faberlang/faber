@@ -331,7 +331,7 @@ impl FnLowerer<'_> {
         is_abort: bool,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
+    ) -> Result<Term, LowerError> {
         let [arg] = args else {
             return Err(refuse("runtime-call-panic", &self.name));
         };
@@ -406,9 +406,10 @@ impl FnLowerer<'_> {
                 args: call_args,
             },
         });
-        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-        self.emit_trap_branch(cursor, completed, always, TrapKind::ProgramLogic);
-        Ok(())
+        Ok(Term::Trap {
+            kind: TrapKind::ProgramLogic,
+            site: 0,
+        })
     }
 
     pub(crate) fn call_rt_import_void(
