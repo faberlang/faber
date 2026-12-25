@@ -1859,6 +1859,7 @@ fn option_unwrap_nil_emits_direct_trap_without_branch() {
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: HashMap::new(),
+        proven_int_ranges: None,
         record_field_orders: HashMap::new(),
         val_reprs: HashMap::new(),
         block_val_tys: HashMap::new(),
