@@ -1,0 +1,224 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/wasm\_lower.fab} promotes non-escaping local scalar
+stack slots via \texttt{norma:isa/opt\_scalar.promote\_stack\_slots} and lowers
+remaining virtual ISA pointer and memory ops (\texttt{Ptr}, \texttt{NullPtr},
+pointer \texttt{Bitcast}, \texttt{Load}, \texttt{Store}, \texttt{PtrAdd}) into
+\texttt{wasm32} \texttt{I32} / \texttt{ScalarOp.Memory} form before
+optimization and stack planning.
+
++++ faber
+# Wasm32 slot promotion and pointer/memory ISA normalization.
+import from "norma:isa/ir"
+import from "norma:isa/opt_scalar"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+@ public
+class LowerStepError {
+    let string stage
+    let string message
+}
+
+class WasmLowerState {
+    mut signed next_val = 0
+    mut signed next_inst_id = 0
+}
+
+fn step_err(string stage, string message) → LowerStepError {
+    return LowerStepError { stage ← stage, message ← message }
+}
+
+fn verify_isa_mod(ir.Module m) → validate.VerifiedModule ⇥ LowerStepError {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        throw step_err("validate", validate.format_error(errs[0]))
+    }
+}
+
+fn promote_func_slots(ir.Func f) → ir.Func ⇥ LowerStepError {
+    if f.slots.is_empty() then return f
+
+    mut validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← -1 }
+
+    do {
+        vf ← validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw step_err("validate", validate.format_error(errs[0]))
+    }
+
+    let opt_scalar.OptResult res ← opt_scalar.promote_stack_slots(vf)
+    require res.verified.func.slots.is_empty() throw step_err("lower", "stack slots are not supported for stack profile in function `§`"(f.name))
+    return res.verified.func
+}
+
+@ public
+fn promote_module_slots(validate.VerifiedModule vm) → validate.VerifiedModule ⇥ LowerStepError {
+    mut list<ir.Func> out_funcs ← empty
+
+    for from vm.module.functions let f {
+        out_funcs.append(promote_func_slots(f))
+    }
+
+    let ir.Module updated ← ir.bump_module_revision(ir.Module { functions ← out_funcs } from vm.module)
+    return verify_isa_mod(updated)
+}
+
+fn wasm_scalar_ty(ir.ScalarTy ty) → ir.ScalarTy {
+    return when ty ≡ ir.ScalarTy.Ptr then ir.ScalarTy.I32 else ty
+}
+
+fn wasm_sig(ir.FuncSig sig) → ir.FuncSig {
+    let list<ir.ScalarTy> params ← sig.params.map(fn (ir.ScalarTy t) capture ∴ wasm_scalar_ty(t))
+    let list<ir.ScalarTy> rets ← sig.rets.map(fn (ir.ScalarTy t) capture ∴ wasm_scalar_ty(t))
+    return ir.FuncSig { params ← params, rets ← rets, cc ← sig.cc }
+}
+
+fn fresh_wasm_inst_id(mut WasmLowerState st) → signed {
+    let signed id ← st.next_inst_id
+    st.next_inst_id ↑
+    return id
+}
+
+fn wasm_memory_inst(signed id, signed addr, signed offset, ir.ScalarTy source_ty, types.MemFlags flags, signed ∪ none stored, signed result, ir.Origin orig) → ir.Inst {
+    let types.Ty lir_ty ← ir.to_lir_ty(source_ty)
+    let ir.ScalarTy ty ← wasm_scalar_ty(source_ty)
+    let signed width ← types.ty_byte_size(lir_ty, 4)
+    let signed alignment ← types.align_effective_bytes(flags.align, lir_ty, 4) ⊓ width
+    let ir.ScalarOp op ← variant ir.ScalarOp.Memory { addr ← addr, offset ← offset, alignment ← alignment, stored ← stored }
+
+    if stored ⊭ none then return ir.Inst { id ← id, result ← -1, ty ← ty, results ← empty, op ← op, origin ← orig }
+
+    return ir.make_scalar_inst(id, result, ty, op, orig)
+}
+
+fn wasm_convert_op(ir.ConvertOp cop, signed src, ir.ScalarTy dst_ty, map<signed, ir.ScalarTy> val_types) → ir.ScalarOp {
+    if cop ≡ variant ir.ConvertOp.Bitcast {
+        let ir.ScalarTy ∪ none src_ty ← val_types.get(src)
+
+        if dst_ty ≡ ir.ScalarTy.Ptr and src_ty ⊭ none and src_ty ≡ ir.ScalarTy.I64 {
+            return variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.Trunc, src ← src, dst_ty ← ir.ScalarTy.I32 }
+        }
+
+        if dst_ty ≡ ir.ScalarTy.I64 and src_ty ⊭ none and src_ty ≡ ir.ScalarTy.Ptr {
+            return variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.ZExt, src ← src, dst_ty ← ir.ScalarTy.I64 }
+        }
+    }
+
+    return variant ir.ScalarOp.Convert { op ← cop, src ← src, dst_ty ← wasm_scalar_ty(dst_ty) }
+}
+
+fn wasm_map_op(ir.ScalarOp op, map<signed, ir.ScalarTy> val_types) → ir.ScalarOp {
+    match op {
+        case ir.ScalarOp.Const let c {
+            if c ≡ variant ir.ScalarConst.NullPtr then return variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }
+
+            return op
+        }
+        case ir.ScalarOp.Convert let cop, src, dst_ty then return wasm_convert_op(cop, src, dst_ty, val_types)
+        case ir.ScalarOp.CallIndirect let callee, sig, args then return variant ir.ScalarOp.CallIndirect { callee ← callee, sig ← wasm_sig(sig), args ← args }
+        case _ then return op
+    }
+}
+
+fn lower_wasm32_inst(ir.Inst inst, map<signed, ir.ScalarTy> val_types, mut WasmLowerState st, mut list<ir.Inst> out) → void ⇥ LowerStepError {
+    match inst.op {
+        case ir.ScalarOp.Store let addr, offset, val, flags {
+            let ir.ScalarTy ∪ none source_ty ← val_types.get(val)
+            require source_ty ⊭ none throw step_err("lower", "missing value type for store operand v§"(val))
+            out.append(wasm_memory_inst(fresh_wasm_inst_id(mut st), addr, offset, source_ty, flags, val, -1, inst.origin))
+        }
+        case ir.ScalarOp.Load let addr, offset, ty, flags {
+            let list<ir.ValBinding> res ← ir.inst_results(inst)
+            require res.length() ≡ 1 throw step_err("lower", "load instruction must produce 1 result")
+            out.append(wasm_memory_inst(fresh_wasm_inst_id(mut st), addr, offset, ty, flags, null, res[0].val, inst.origin))
+        }
+        case ir.ScalarOp.PtrAdd let base, delta {
+            let list<ir.ValBinding> res ← ir.inst_results(inst)
+            require res.length() ≡ 1 throw step_err("lower", "ptr.add instruction must produce 1 result")
+            let signed tmp ← st.next_val
+            st.next_val ↑
+            let ir.ScalarOp trunc_op ← variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.Trunc, src ← delta, dst_ty ← ir.ScalarTy.I32 }
+            out.append(ir.make_scalar_inst(fresh_wasm_inst_id(mut st), tmp, ir.ScalarTy.I32, trunc_op, inst.origin))
+            let ir.ScalarOp add_op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← base, rhs ← tmp }
+            out.append(ir.make_scalar_inst(fresh_wasm_inst_id(mut st), res[0].val, ir.ScalarTy.I32, add_op, ir.derive_origin(inst.origin, 1)))
+        }
+        case _ {
+            let ir.ScalarOp mapped_op ← wasm_map_op(inst.op, val_types)
+            let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+            if res.is_empty() {
+                out.append(ir.Inst { id ← fresh_wasm_inst_id(mut st), result ← -1, ty ← wasm_scalar_ty(inst.ty), results ← empty, op ← mapped_op, origin ← inst.origin })
+                return
+            }
+
+            let list<ir.ValBinding> mapped_res ← res.map(fn (ir.ValBinding vb) capture ∴ ir.ValBinding { val ← vb.val, ty ← wasm_scalar_ty(vb.ty) })
+            out.append(ir.make_inst(fresh_wasm_inst_id(mut st), mapped_res, mapped_op, inst.origin))
+        }
+    }
+}
+
+fn collect_func_val_types(ir.Func f, mut WasmLowerState st) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from f.params let fp {
+        out[fp.val] ← fp.ty
+        st.next_val ← st.next_val ⊔ (fp.val + 1)
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← bp.ty
+            st.next_val ← st.next_val ⊔ (bp.val + 1)
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                out[res.val] ← res.ty
+                st.next_val ← st.next_val ⊔ (res.val + 1)
+            }
+        }
+    }
+
+    return out
+}
+
+fn lower_wasm32_func(ir.Func f) → ir.Func ⇥ LowerStepError {
+    mut WasmLowerState st ← WasmLowerState {}
+    let map<signed, ir.ScalarTy> val_types ← collect_func_val_types(f, mut st)
+    let list<ir.FuncParam> params ← f.params.map(fn (ir.FuncParam fp) capture ∴ ir.FuncParam { ty ← wasm_scalar_ty(fp.ty) } from fp)
+    let list<ir.ScalarTy> rets ← f.rets.map(fn (ir.ScalarTy t) capture ∴ wasm_scalar_ty(t))
+    mut list<ir.Block> blocks ← empty
+
+    for from f.blocks let b {
+        let list<ir.BlockParam> bparams ← b.params.map(fn (ir.BlockParam bp) capture ∴ ir.BlockParam { ty ← wasm_scalar_ty(bp.ty) } from bp)
+        mut list<ir.Inst> insts ← empty
+
+        for from b.insts let inst {
+            lower_wasm32_inst(inst, val_types, mut st, mut insts)
+        }
+
+        blocks.append(ir.Block { params ← bparams, insts ← insts } from b)
+    }
+
+    return ir.bump_func_revision(ir.Func { params ← params, rets ← rets, blocks ← blocks } from f)
+}
+
+@ public
+fn lower_wasm32_module(validate.VerifiedModule vm) → validate.VerifiedModule ⇥ LowerStepError {
+    let list<ir.Import> imports ← vm.module.imports.map(fn (ir.Import imp) capture ∴ ir.Import { sig ← wasm_sig(imp.sig) } from imp)
+    mut list<ir.Func> funcs ← empty
+
+    for from vm.module.functions let f {
+        funcs.append(lower_wasm32_func(f))
+    }
+
+    let ir.Module updated ← ir.bump_module_revision(ir.Module { imports ← imports, functions ← funcs } from vm.module)
+    return verify_isa_mod(updated)
+}
