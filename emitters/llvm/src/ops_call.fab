@@ -180,6 +180,14 @@ fn fn_linkage_prefix(target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool
 }
 
 @ public
+fn fn_declare_line(string sym, types.Sig sig) → string ⇥ CallError {
+    let string ret_ty ← ret_ty_of(sig)
+    let string cc ← llvm_cc(sig.cc)
+    let string params ← format_param_types(sig.params)
+    return "declare § § §(§)"(cc, ret_ty, sym, params)
+}
+
+@ public
 fn import_declare_line(program.Import imp) → string ⇥ CallError {
     let string ret_ty ← ret_ty_of(imp.sig)
     let string cc ← llvm_cc(imp.sig.cc)
@@ -207,7 +215,7 @@ fn emit_import_declares(list<program.Import> imports) → list<string> ⇥ CallE
 }
 
 @ public
-fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
+fn emit_fn_header_with_symbol(program.Function func, string sym, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
     let string ret_ty ← ret_ty_of(func.sig)
     mut string section_clause ← ""
 
@@ -218,9 +226,13 @@ fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, boo
 
     let string prefix ← fn_linkage_prefix(profile, is_cross_cgu, is_exported)
     let string cc ← llvm_cc(func.sig.cc)
-    let string sym ← symbols.fn_symbol(func.id)
     let string params ← format_named_params(func.sig.params)
     return "define §§ § §(§)§ {"(prefix, cc, ret_ty, sym, params, section_clause)
+}
+
+@ public
+fn emit_fn_header(program.Function func, target.LlvmTarget ∪ none profile, bool is_cross_cgu, bool is_exported) → string ⇥ CallError {
+    return emit_fn_header_with_symbol(func, symbols.fn_symbol(func.id), profile, is_cross_cgu, is_exported)
 }
 
 @ public
@@ -264,8 +276,13 @@ fn emit_call_core(mut ops_int.IntCursor cur, types.Sig sig, string callee_repr, 
 }
 
 @ public
+fn emit_call_direct_with_symbol(mut ops_int.IntCursor cur, string callee_sym, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
+    emit_call_core(mut cur, sig, callee_sym, arg_reprs, result_names)
+}
+
+@ public
 fn emit_call_direct_sig(mut ops_int.IntCursor cur, signed func_id, types.Sig sig, list<string> arg_reprs, list<string> result_names) → void ⇥ CallError {
-    emit_call_core(mut cur, sig, symbols.fn_symbol(func_id), arg_reprs, result_names)
+    emit_call_direct_with_symbol(mut cur, symbols.fn_symbol(func_id), sig, arg_reprs, result_names)
 }
 
 @ public

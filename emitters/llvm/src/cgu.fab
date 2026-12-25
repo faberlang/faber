@@ -1,0 +1,1663 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/cgu.fab} implements deterministic multi-CGU LIR
+partitioning, stable cross-CGU symbol naming, exact \texttt{DataObject} and
+\texttt{Function} placement/linkage, dedicated uncached \texttt{entry} CGU
+isolation, and post-LIR canonical SHA-256 cache keys per
+\texttt{docs/design/llvm-incremental-thinlto.md} §1 and §2.3.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item \texttt{K = 1} delegates directly to \texttt{module.emit\_module\_with\_tokens},
+        preserving single-CGU output byte-for-byte.
+  \item \texttt{K > 1} derives cross-CGU symbol names strictly from function
+        signatures, alpha-normalized bodies, and \texttt{DataObject} contents
+        (with deterministic collision-group disambiguation), keeping symbols,
+        partitioning, \texttt{.ll} output, and cache keys invariant under
+        unrelated function reordering and \texttt{FuncId}/\texttt{DataId}
+        renumbering.
+  \item Every \texttt{cgu\_cache\_key} is a domain-separated, length-prefixed
+        SHA-256 over schema/wire version, emitter/toolchain identity, target
+        profile, partition config, canonicalized post-lowering LIR slice, owned
+        and declared \texttt{DataObject}s, and sorted external declarations.
+  \item The \texttt{entry} CGU is always isolated and marked
+        \texttt{cacheable = false}.
+\end{itemize}
+
++++ faber
+# Deterministic multi-CGU LIR partitioning, stable cross-CGU linkage, and post-LIR cache keys.
+import from "norma:crypto"
+import from "norma:encoding"
+import from "norma:emitter/protocol"
+import from "norma:lir/decode" let lir_decode
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/validate" let lir_validate
+import from "./cfg"
+import from "./entry"
+import from "./module"
+import from "./ops_call"
+import from "./ops_mem"
+import from "./symbols"
+import from "./target"
+
+const string KEY_SCHEMA_VERSION = "faber.llvm.cgu.key.v1"
+const string DATA_RO_DOMAIN = "faber.llvm.data.ro.v1"
+const string DATA_RW_DOMAIN = "faber.llvm.data.rw.v1"
+const string FN_ID_DOMAIN = "faber.llvm.fn.id.v1"
+const string FN_MODULO_DOMAIN = "faber.llvm.fn.mod.v1"
+const signed ENTRY_CGU_INDEX = -1
+
+@ public
+enum PartitionPolicy {
+    Balanced,
+    Modulo
+}
+
+@ public
+class CguConfig {
+    let signed cgu_count = 1
+    let PartitionPolicy policy
+    let string emit_version = "faber-emit-llvm/0.1.0"
+    let string producer_build_identity = ""
+    let string llvm_major = "0"
+    let string opt_level = "none"
+    let bool thinlto = false
+    let string wire_family = "canonical"
+    let signed wire_version = 1
+}
+
+@ public
+fn default_config() → CguConfig {
+    return CguConfig { policy ← Balanced }
+}
+
+@ public
+class CguArtifact {
+    let string name
+    let signed index
+    let bool is_entry
+    let bool cacheable
+    let string cache_key
+    let string ll_text
+    let list<string> defined_fns
+    let list<string> defined_data
+    let list<string> external_fns
+    let list<string> external_data
+    let list<string> imports
+}
+
+@ public
+class CguPlan {
+    let list<CguArtifact> artifacts
+    let signed cgu_count
+    let PartitionPolicy policy
+    let map<signed, signed> fn_to_cgu
+    let map<string, signed> data_sym_to_owner
+    let symbols.SymbolMap sym_map
+}
+
+class HashBuf {
+    mut list<b8> bytes = empty
+}
+
+class DataInfo {
+    let program.DataObject data
+    let string base_sym
+    let string symbol
+    let string content_hash
+}
+
+class FnInfo {
+    let program.Function func
+    let string slug
+    let string id_hash
+    let string base_sym
+    let string symbol
+    let signed weight
+}
+
+class CanonMaps {
+    mut map<signed, signed> slots = empty
+    mut map<signed, signed> blocks = empty
+    mut map<signed, signed> vals = empty
+    mut signed next_val = 0
+}
+
+class RefScan {
+    mut set<string> data_syms = empty
+    mut set<signed> fn_ids = empty
+    mut set<signed> import_ids = empty
+}
+
+class DataPlacement {
+    let map<string, signed> owner
+    let map<string, bool> is_cross
+    let map<signed, list<string>> owned_syms
+    let map<signed, list<string>> ext_syms
+}
+
+@ public
+fn policy_name(PartitionPolicy policy) → string {
+    match policy {
+        case Balanced then return "balanced"
+        case Modulo then return "modulo"
+    }
+}
+
+@ public
+fn parse_policy(string raw) → PartitionPolicy ⇥ module.EmitError {
+    if raw ≡ "balanced" then return Balanced
+
+    if raw ≡ "modulo" then return Modulo
+
+    throw module.EmitError { category ← "usage", issue ← "llvm_invalid_option", shape ← "cgu-policy", message ← "invalid CGU partition policy `§`; expected `balanced` or `modulo`"(raw), exit_code ← protocol.EXIT_USAGE }
+}
+
+fn make_usage_err(string shape, string message) → module.EmitError {
+    return module.EmitError { category ← "usage", issue ← "llvm_invalid_option", shape ← shape, message ← message, exit_code ← protocol.EXIT_USAGE }
+}
+
+fn feed_u64_be(mut HashBuf buf, signed n) → void {
+    mut signed v ← when n ≺ 0 then 0 else n
+    mut list<b8> tmp ← empty
+
+    for range 0 ‥ 8 {
+        let u8 u ↤ v % 256 ⊥ 0
+        let b8 b ↤ u
+        tmp.append(b)
+        v ← v / 256
+    }
+
+    for reverse 0 ‥ 8 let i {
+        buf.bytes.append(tmp[i])
+    }
+}
+
+fn feed_bytes(mut HashBuf buf, list<b8> data) → void {
+    feed_u64_be(mut buf, data.length())
+    buf.bytes.extend(data)
+}
+
+fn feed_str(mut HashBuf buf, string s) → void {
+    let list<b8> raw ↤ s
+    feed_bytes(mut buf, raw)
+}
+
+fn feed_tag(mut HashBuf buf, string tag) → void {
+    let list<b8> raw ↤ tag
+    buf.bytes.append(0x54)
+    feed_bytes(mut buf, raw)
+}
+
+fn feed_bool(mut HashBuf buf, bool flag) → void {
+    if flag {
+        buf.bytes.append(0x01)
+    }
+    else {
+        buf.bytes.append(0x00)
+    }
+}
+
+fn feed_int(mut HashBuf buf, signed n) → void {
+    buf.bytes.append(0x49)
+    feed_str(mut buf, "§"(n))
+}
+
+fn feed_opt_str(mut HashBuf buf, string ∪ none val) → void {
+    if val ≡ null {
+        buf.bytes.append(0x00)
+        return
+    }
+
+    buf.bytes.append(0x01)
+    feed_str(mut buf, val)
+}
+
+fn finish_sha256_bytes(HashBuf buf) → list<b8> {
+    return crypto.digest<via sha256>(buf.bytes) ⊥ []
+}
+
+fn finish_sha256_hex(HashBuf buf) → string {
+    return encoding.hex(finish_sha256_bytes(buf))
+}
+
+fn hash64_nonneg(string key) → signed {
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, FN_MODULO_DOMAIN)
+    feed_str(mut buf, key)
+    let list<b8> digest ← finish_sha256_bytes(buf)
+
+    if digest.length() ≺ 8 then return 0
+
+    let signed first_raw ↤ digest[0] ↦ u8
+    mut signed acc ← first_raw % 128
+
+    for range 1 ‥ 8 let i {
+        let signed b ↤ digest[i] ↦ u8
+        acc ← acc * 256 + b
+    }
+
+    return acc
+}
+
+fn is_ident_ascii(signed b) → bool {
+    return (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95
+}
+
+fn is_portable_prog_ascii(signed b) → bool {
+    return is_ident_ascii(b) or b ≡ 45 or b ≡ 46
+}
+
+fn sanitize_with(string raw, string fallback, signed max_len, bool allow_dot_dash) → string {
+    let list<b8> bytes ↤ raw
+    mut list<string> parts ← empty
+    mut bool last_underscore ← false
+
+    for from bytes at [i] let byte {
+        if parts.length() ≽ max_len then break
+
+        let signed b ↤ byte ↦ u8
+        let bool keep ← when allow_dot_dash then is_portable_prog_ascii(b) else is_ident_ascii(b)
+
+        if keep {
+            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
+            last_underscore ← false
+        }
+        elif ¬ last_underscore {
+            parts.append("_")
+            last_underscore ← true
+        }
+    }
+
+    let string joined ← parts.join("").trim()
+
+    if joined.is_empty() or joined ≡ "_" {
+        return fallback
+    }
+
+    return joined
+}
+
+@ public
+fn sanitize_program_name(string raw) → string {
+    return sanitize_with(raw, "program", 64, true)
+}
+
+fn sanitize_slug(string raw, string fallback, signed max_len) → string {
+    return sanitize_with(raw, fallback, max_len, false)
+}
+
+fn zero_pad_3(signed n) → string {
+    if n ≺ 10 then return "00§"(n)
+
+    if n ≺ 100 then return "0§"(n)
+
+    return "§"(n)
+}
+
+@ public
+fn cgu_module_id(string prog_name, signed cgu_count, signed cgu_index, bool is_entry) → string {
+    let string base ← sanitize_program_name(prog_name)
+
+    if is_entry then return "§::entry"(base)
+
+    if cgu_count ≡ 1 then return base
+
+    return "§::cgu-§"(base, zero_pad_3(cgu_index))
+}
+
+fn sig_key(types.Sig sig) → string {
+    mut list<string> ps ← empty
+
+    for from sig.params let p {
+        ps.append(types.ty_name(p))
+    }
+
+    mut list<string> rs ← empty
+
+    for from sig.rets let r {
+        rs.append(types.ty_name(r))
+    }
+
+    return "§(§)->(§)"(types.cc_name(sig.cc), ps.join(","), rs.join(","))
+}
+
+fn feed_sig(mut HashBuf buf, types.Sig sig) → void {
+    feed_str(mut buf, types.cc_name(sig.cc))
+    feed_int(mut buf, sig.params.length())
+
+    for from sig.params let p {
+        feed_str(mut buf, types.ty_name(p))
+    }
+
+    feed_int(mut buf, sig.rets.length())
+
+    for from sig.rets let r {
+        feed_str(mut buf, types.ty_name(r))
+    }
+}
+
+fn feed_mem_flags(mut HashBuf buf, types.MemFlags flags) → void {
+    match flags.align {
+        case Unaligned then feed_tag(mut buf, "u")
+        case Natural then feed_tag(mut buf, "n")
+        case Bytes let n {
+            feed_tag(mut buf, "b")
+            feed_int(mut buf, n)
+        }
+    }
+
+    feed_bool(mut buf, flags.volatile)
+}
+
+fn feed_constant(mut HashBuf buf, ir.Constant c) → void {
+    match c {
+        case ir.Constant.I8 let v {
+            feed_tag(mut buf, "ci8")
+            feed_int(mut buf, v)
+        }
+        case ir.Constant.I16 let v {
+            feed_tag(mut buf, "ci16")
+            feed_int(mut buf, v)
+        }
+        case ir.Constant.I32 let v {
+            feed_tag(mut buf, "ci32")
+            feed_int(mut buf, v)
+        }
+        case ir.Constant.I64 let v {
+            feed_tag(mut buf, "ci64")
+            feed_int(mut buf, v)
+        }
+        case ir.Constant.I128 let v {
+            feed_tag(mut buf, "ci128")
+            feed_str(mut buf, v)
+        }
+        case ir.Constant.F32 let r {
+            feed_tag(mut buf, "cf32")
+            feed_str(mut buf, r)
+        }
+        case ir.Constant.F64 let r {
+            feed_tag(mut buf, "cf64")
+            feed_str(mut buf, r)
+        }
+        case ir.Constant.NullPtr then feed_tag(mut buf, "cnull")
+    }
+}
+
+fn feed_convert_op(mut HashBuf buf, ir.ConvertOp op) → void {
+    match op {
+        case ir.ConvertOp.SExt then feed_tag(mut buf, "sext")
+        case ir.ConvertOp.ZExt then feed_tag(mut buf, "zext")
+        case ir.ConvertOp.Trunc then feed_tag(mut buf, "trunc")
+        case ir.ConvertOp.SIntToFloat then feed_tag(mut buf, "sitofp")
+        case ir.ConvertOp.UIntToFloat then feed_tag(mut buf, "uitofp")
+        case ir.ConvertOp.FloatToSInt let mode {
+            feed_tag(mut buf, "fptosi")
+            feed_str(mut buf, types.rounding_name(mode))
+        }
+        case ir.ConvertOp.FloatToUInt let mode {
+            feed_tag(mut buf, "fptoui")
+            feed_str(mut buf, types.rounding_name(mode))
+        }
+        case ir.ConvertOp.FloatPromote then feed_tag(mut buf, "fpext")
+        case ir.ConvertOp.FloatDemote then feed_tag(mut buf, "fptrunc")
+        case ir.ConvertOp.Bitcast then feed_tag(mut buf, "bitcast")
+    }
+}
+
+fn norm_val(CanonMaps maps, signed v) → signed {
+    return maps.vals.get(v) ⁇ (-1)
+}
+
+fn norm_block(CanonMaps maps, signed b) → signed {
+    return maps.blocks.get(b) ⁇ (-1)
+}
+
+fn norm_slot(CanonMaps maps, signed s) → signed {
+    return maps.slots.get(s) ⁇ (-1)
+}
+
+fn assign_val(mut CanonMaps maps, signed raw) → signed {
+    let signed id ← maps.next_val
+    maps.vals[raw] ← id
+    maps.next_val ← id + 1
+    return id
+}
+
+fn feed_val_list(mut HashBuf buf, CanonMaps maps, list<signed> vals) → void {
+    feed_int(mut buf, vals.length())
+
+    for from vals let v {
+        feed_int(mut buf, norm_val(maps, v))
+    }
+}
+
+fn feed_opt_val(mut HashBuf buf, CanonMaps maps, signed ∪ none v) → void {
+    if v ≡ null {
+        buf.bytes.append(0x00)
+        return
+    }
+
+    buf.bytes.append(0x01)
+    feed_int(mut buf, norm_val(maps, v))
+}
+
+fn feed_op(mut HashBuf buf, CanonMaps maps, ir.Op op, map<signed, string> fn_ref_keys, map<signed, string> data_ref_keys, map<signed, string> imp_ref_keys) → void {
+    match op {
+        case Const let value {
+            feed_tag(mut buf, "const")
+            feed_constant(mut buf, value)
+        }
+        case IntBin let bop, lhs, rhs {
+            feed_tag(mut buf, "ibin")
+            feed_str(mut buf, ir.int_bin_name(bop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case IntBinOvf let oop, lhs, rhs {
+            feed_tag(mut buf, "iovf")
+            feed_str(mut buf, ir.int_ovf_name(oop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case IntBinSat let sop, lhs, rhs {
+            feed_tag(mut buf, "isat")
+            feed_str(mut buf, ir.int_sat_name(sop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case FloatBin let fop, lhs, rhs {
+            feed_tag(mut buf, "fbin")
+            feed_str(mut buf, ir.float_bin_name(fop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case Fma let a, b, c {
+            feed_tag(mut buf, "fma")
+            feed_int(mut buf, norm_val(maps, a))
+            feed_int(mut buf, norm_val(maps, b))
+            feed_int(mut buf, norm_val(maps, c))
+        }
+        case Bit let bop, lhs, rhs {
+            feed_tag(mut buf, "bit")
+            feed_str(mut buf, ir.bit_name(bop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case BitNot let val {
+            feed_tag(mut buf, "bnot")
+            feed_int(mut buf, norm_val(maps, val))
+        }
+        case Cmp let cop, lhs, rhs {
+            feed_tag(mut buf, "cmp")
+            feed_str(mut buf, ir.cmp_name(cop))
+            feed_int(mut buf, norm_val(maps, lhs))
+            feed_int(mut buf, norm_val(maps, rhs))
+        }
+        case Select let cond, when_true, when_false {
+            feed_tag(mut buf, "sel")
+            feed_int(mut buf, norm_val(maps, cond))
+            feed_int(mut buf, norm_val(maps, when_true))
+            feed_int(mut buf, norm_val(maps, when_false))
+        }
+        case Convert let cop, src, dst {
+            feed_tag(mut buf, "cvt")
+            feed_convert_op(mut buf, cop)
+            feed_int(mut buf, norm_val(maps, src))
+            feed_str(mut buf, types.ty_name(dst))
+        }
+        case StackAddr let slot {
+            feed_tag(mut buf, "saddr")
+            feed_int(mut buf, norm_slot(maps, slot))
+        }
+        case DataAddr let data {
+            feed_tag(mut buf, "daddr")
+            feed_str(mut buf, data_ref_keys.get(data) ⁇ "missing-data")
+        }
+        case FuncAddr let fid {
+            feed_tag(mut buf, "faddr")
+            feed_str(mut buf, fn_ref_keys.get(fid) ⁇ "missing-fn")
+        }
+        case PtrAdd let base, offset {
+            feed_tag(mut buf, "padd")
+            feed_int(mut buf, norm_val(maps, base))
+            feed_int(mut buf, norm_val(maps, offset))
+        }
+        case ir.Op.Load let addr, offset, ty, flags {
+            feed_tag(mut buf, "ld")
+            feed_int(mut buf, norm_val(maps, addr))
+            feed_int(mut buf, offset)
+            feed_str(mut buf, types.ty_name(ty))
+            feed_mem_flags(mut buf, flags)
+        }
+        case ir.Op.Store let addr, offset, val, flags {
+            feed_tag(mut buf, "st")
+            feed_int(mut buf, norm_val(maps, addr))
+            feed_int(mut buf, offset)
+            feed_int(mut buf, norm_val(maps, val))
+            feed_mem_flags(mut buf, flags)
+        }
+        case Fence let ordering {
+            feed_tag(mut buf, "fence")
+            feed_str(mut buf, ir.ordering_name(ordering))
+        }
+        case MemCopy let dst, src, len {
+            feed_tag(mut buf, "mcpy")
+            feed_int(mut buf, norm_val(maps, dst))
+            feed_int(mut buf, norm_val(maps, src))
+            feed_int(mut buf, norm_val(maps, len))
+        }
+        case MemZero let dst, len {
+            feed_tag(mut buf, "mzero")
+            feed_int(mut buf, norm_val(maps, dst))
+            feed_int(mut buf, norm_val(maps, len))
+        }
+        case Call let fid, args {
+            feed_tag(mut buf, "call")
+            feed_str(mut buf, fn_ref_keys.get(fid) ⁇ "missing-fn")
+            feed_val_list(mut buf, maps, args)
+        }
+        case CallImport let imp_id, args {
+            feed_tag(mut buf, "cimp")
+            feed_str(mut buf, imp_ref_keys.get(imp_id) ⁇ "missing-imp")
+            feed_val_list(mut buf, maps, args)
+        }
+        case CallIndirect let callee, sig, args {
+            feed_tag(mut buf, "cind")
+            feed_int(mut buf, norm_val(maps, callee))
+            feed_sig(mut buf, sig)
+            feed_val_list(mut buf, maps, args)
+        }
+        case Atomic let aop, addr, val, expected, ordering {
+            feed_tag(mut buf, "atom")
+            feed_str(mut buf, ir.atomic_name(aop))
+            feed_str(mut buf, ir.ordering_name(ordering))
+            feed_int(mut buf, norm_val(maps, addr))
+            feed_opt_val(mut buf, maps, val)
+            feed_opt_val(mut buf, maps, expected)
+        }
+    }
+}
+
+fn feed_term(mut HashBuf buf, CanonMaps maps, ir.Term term) → void {
+    match term {
+        case Jump let target, args {
+            feed_tag(mut buf, "jmp")
+            feed_int(mut buf, norm_block(maps, target))
+            feed_val_list(mut buf, maps, args)
+        }
+        case Branch let cond, then_bb, then_args, else_bb, else_args {
+            feed_tag(mut buf, "br")
+            feed_int(mut buf, norm_val(maps, cond))
+            feed_int(mut buf, norm_block(maps, then_bb))
+            feed_val_list(mut buf, maps, then_args)
+            feed_int(mut buf, norm_block(maps, else_bb))
+            feed_val_list(mut buf, maps, else_args)
+        }
+        case Switch let val, cases, default_bb, default_args {
+            feed_tag(mut buf, "sw")
+            feed_int(mut buf, norm_val(maps, val))
+            feed_int(mut buf, cases.length())
+
+            for from cases let c {
+                feed_int(mut buf, c.value)
+                feed_int(mut buf, norm_block(maps, c.target))
+                feed_val_list(mut buf, maps, c.args)
+            }
+
+            feed_int(mut buf, norm_block(maps, default_bb))
+            feed_val_list(mut buf, maps, default_args)
+        }
+        case Return let vals {
+            feed_tag(mut buf, "ret")
+            feed_val_list(mut buf, maps, vals)
+        }
+        case Trap let kind, site {
+            feed_tag(mut buf, "trap")
+            feed_str(mut buf, types.trap_name(kind))
+            feed_int(mut buf, site)
+        }
+        case Unreachable then feed_tag(mut buf, "unreach")
+    }
+}
+
+fn feed_fn_slots(mut HashBuf buf, mut CanonMaps maps, list<program.StackSlot> slots) → void {
+    feed_int(mut buf, slots.length())
+
+    for range 0 ‥ slots.length() let i {
+        let program.StackSlot slot ← slots[i]
+        maps.slots[slot.id] ← i
+        feed_int(mut buf, slot.size)
+        feed_int(mut buf, slot.align)
+        feed_str(mut buf, program.slot_kind_name(slot.kind))
+    }
+}
+
+fn assign_fn_blocks_and_vals(mut CanonMaps maps, list<ir.Block> blocks) → void {
+    for range 0 ‥ blocks.length() let i {
+        let ir.Block bb ← blocks[i]
+        maps.blocks[bb.id] ← i
+
+        for from bb.params let p {
+            let signed ? ← assign_val(mut maps, p.val)
+        }
+
+        for from bb.insts let inst {
+            for from inst.results let r {
+                let signed ? ← assign_val(mut maps, r.val)
+            }
+        }
+    }
+}
+
+fn feed_fn_block(mut HashBuf buf, CanonMaps maps, ir.Block bb, map<signed, string> fn_ref_keys, map<signed, string> data_ref_keys, map<signed, string> imp_ref_keys) → void {
+    feed_str(mut buf, ir.block_hint_name(bb.hint))
+    feed_int(mut buf, bb.params.length())
+
+    for from bb.params let p {
+        feed_int(mut buf, norm_val(maps, p.val))
+        feed_str(mut buf, types.ty_name(p.ty))
+    }
+
+    feed_int(mut buf, bb.insts.length())
+
+    for from bb.insts let inst {
+        feed_int(mut buf, inst.results.length())
+
+        for from inst.results let r {
+            feed_int(mut buf, norm_val(maps, r.val))
+            feed_str(mut buf, types.ty_name(r.ty))
+        }
+
+        feed_op(mut buf, maps, inst.op, fn_ref_keys, data_ref_keys, imp_ref_keys)
+    }
+
+    feed_term(mut buf, maps, bb.term)
+}
+
+fn feed_canonical_fn(mut HashBuf buf, program.Function func, map<signed, string> fn_ref_keys, map<signed, string> data_ref_keys, map<signed, string> imp_ref_keys) → void {
+    mut CanonMaps maps ← CanonMaps {}
+    feed_str(mut buf, func.name)
+    feed_sig(mut buf, func.sig)
+    feed_opt_str(mut buf, func.section)
+    feed_fn_slots(mut buf, mut maps, func.slots)
+    feed_int(mut buf, func.blocks.length())
+    assign_fn_blocks_and_vals(mut maps, func.blocks)
+
+    for from func.blocks let bb {
+        feed_fn_block(mut buf, maps, bb, fn_ref_keys, data_ref_keys, imp_ref_keys)
+    }
+}
+
+fn fn_weight(program.Function func) → signed {
+    mut signed w ← 0
+
+    for from func.blocks let bb {
+        w ← w + bb.insts.length() + 1
+    }
+
+    if w ≺ 1 then return 1
+
+    return w
+}
+
+fn make_ro_data_info(program.DataObject d, mut map<string, signed> ro_prefix_to_count, mut map<string, string> ro_hash_to_sym) → DataInfo {
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, DATA_RO_DOMAIN)
+    feed_int(mut buf, d.align)
+    feed_opt_str(mut buf, d.section)
+    feed_bytes(mut buf, d.bytes)
+    let string full_hash ← finish_sha256_hex(buf)
+    let string ∪ none existing ← ro_hash_to_sym.get(full_hash)
+
+    if existing ≢ null then return DataInfo { data ← d, base_sym ← existing, symbol ← existing, content_hash ← full_hash }
+
+    let string prefix ← full_hash.slice(0, 16) ⊥ full_hash
+    let string base ← "@__faber_data_§"(prefix)
+    let signed seen ← ro_prefix_to_count.get(base) ⁇ 0
+    ro_prefix_to_count[base] ← seen + 1
+    let string sym ← when seen ≡ 0 then base else "§_§"(base, seen)
+    ro_hash_to_sym[full_hash] ← sym
+    return DataInfo { data ← d, base_sym ← base, symbol ← sym, content_hash ← full_hash }
+}
+
+fn make_rw_data_info(program.DataObject d, mut map<string, signed> rw_base_counts) → DataInfo {
+    let string slug ← sanitize_slug(d.name, "data", 40)
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, DATA_RW_DOMAIN)
+    feed_str(mut buf, slug)
+    feed_int(mut buf, d.align)
+    feed_opt_str(mut buf, d.section)
+    feed_bytes(mut buf, d.bytes)
+    let string full_hash ← finish_sha256_hex(buf)
+    let string prefix ← full_hash.slice(0, 12) ⊥ full_hash
+    let string base ← "@__faber_data_§_§"(slug, prefix)
+    let signed seen ← rw_base_counts.get(base) ⁇ 0
+    rw_base_counts[base] ← seen + 1
+    let string sym ← when seen ≡ 0 then base else "§_§"(base, seen)
+    return DataInfo { data ← d, base_sym ← base, symbol ← sym, content_hash ← full_hash }
+}
+
+fn build_data_table(program.Program prog) → map<signed, DataInfo> {
+    mut list<signed> ids ← empty
+    mut map<signed, program.DataObject> by_id ← empty
+
+    for from prog.data let d {
+        ids.append(d.id)
+        by_id[d.id] ← d
+    }
+
+    let list<signed> sorted_ids ← sort via asc from ids
+    mut map<string, signed> ro_prefix_to_count ← empty
+    mut map<string, string> ro_hash_to_sym ← empty
+    mut map<string, signed> rw_base_counts ← empty
+    mut map<signed, DataInfo> table ← empty
+
+    for from sorted_ids let id {
+        let program.DataObject d ← by_id[id]
+
+        if d.readonly {
+            table[id] ← make_ro_data_info(d, mut ro_prefix_to_count, mut ro_hash_to_sym)
+        }
+        else {
+            table[id] ← make_rw_data_info(d, mut rw_base_counts)
+        }
+    }
+
+    return table
+}
+
+fn build_fn_table(program.Program prog, map<signed, DataInfo> data_table) → map<signed, FnInfo> {
+    mut map<signed, string> fn_ref_keys ← empty
+    mut map<signed, string> data_ref_keys ← empty
+    mut map<signed, string> imp_ref_keys ← empty
+
+    for from prog.functions let f {
+        fn_ref_keys[f.id] ← "§:§"(f.name, sig_key(f.sig))
+    }
+
+    for from prog.data let d {
+        data_ref_keys[d.id] ← data_table[d.id].symbol
+    }
+
+    for from prog.imports let imp {
+        imp_ref_keys[imp.id] ← "§:§"(imp.name, sig_key(imp.sig))
+    }
+
+    mut list<signed> ids ← empty
+    mut map<signed, program.Function> by_id ← empty
+
+    for from prog.functions let f {
+        ids.append(f.id)
+        by_id[f.id] ← f
+    }
+
+    let list<signed> sorted_ids ← sort via asc from ids
+    mut map<string, signed> base_counts ← empty
+    mut map<signed, FnInfo> table ← empty
+
+    for from sorted_ids let id {
+        let program.Function f ← by_id[id]
+        mut HashBuf buf ← HashBuf {}
+        feed_tag(mut buf, FN_ID_DOMAIN)
+        feed_canonical_fn(mut buf, f, fn_ref_keys, data_ref_keys, imp_ref_keys)
+        let string full_hash ← finish_sha256_hex(buf)
+        let string slug ← sanitize_slug(f.name, "fn", 48)
+        let string prefix ← full_hash.slice(0, 12) ⊥ full_hash
+        let string base ← "@__faber_fn_§_§"(slug, prefix)
+        let signed seen ← base_counts.get(base) ⁇ 0
+        base_counts[base] ← seen + 1
+        let string sym ← when seen ≡ 0 then base else "§_§"(base, seen)
+        table[id] ← FnInfo { func ← f, slug ← slug, id_hash ← full_hash, base_sym ← base, symbol ← sym, weight ← fn_weight(f) }
+    }
+
+    return table
+}
+
+fn sorted_fn_ids_by_symbol(program.Program prog, map<signed, FnInfo> fn_table) → list<signed> {
+    mut list<string> syms ← empty
+    mut map<string, signed> sym_to_id ← empty
+
+    for from prog.functions let f {
+        let string sym ← fn_table[f.id].symbol
+        syms.append(sym)
+        sym_to_id[sym] ← f.id
+    }
+
+    let list<string> sorted_syms ← sort via asc from syms
+    mut list<signed> out ← empty
+
+    for from sorted_syms let s {
+        out.append(sym_to_id[s])
+    }
+
+    return out
+}
+
+fn assign_functions(list<signed> sorted_fn_ids, map<signed, FnInfo> fn_table, signed k, PartitionPolicy policy) → map<signed, signed> {
+    mut map<signed, signed> fn_to_cgu ← empty
+    mut list<signed> bin_weights ← empty
+
+    for range 0 ‥ k {
+        bin_weights.append(0)
+    }
+
+    for from sorted_fn_ids let fid {
+        let FnInfo info ← fn_table[fid]
+
+        if k ≡ 1 {
+            fn_to_cgu[fid] ← 0
+            continue
+        }
+
+        match policy {
+            case Modulo {
+                let signed cgu_idx ← hash64_nonneg(info.symbol) % k
+                fn_to_cgu[fid] ← cgu_idx
+            }
+            case Balanced {
+                mut signed best ← 0
+                mut signed best_w ← bin_weights[0]
+
+                for range 1 ‥ k let idx {
+                    if bin_weights[idx] ≺ best_w {
+                        best ← idx
+                        best_w ← bin_weights[idx]
+                    }
+                }
+
+                fn_to_cgu[fid] ← best
+                bin_weights[best] ← best_w + info.weight
+            }
+        }
+    }
+
+    return fn_to_cgu
+}
+
+fn scan_fn_refs(program.Function func, map<signed, DataInfo> data_table) → RefScan {
+    mut RefScan scan ← RefScan {}
+
+    for from func.blocks let bb {
+        for from bb.insts let inst {
+            match inst.op {
+                case DataAddr let data_id {
+                    let DataInfo ∪ none di ← data_table.get(data_id)
+
+                    if di ≢ null {
+                        scan.data_syms.add(di.symbol)
+                    }
+                }
+                case FuncAddr let fid then scan.fn_ids.add(fid)
+                case Call let fid, ? then scan.fn_ids.add(fid)
+                case CallImport let imp_id, ? then scan.import_ids.add(imp_id)
+                case _ {}
+            }
+        }
+    }
+
+    return scan
+}
+
+fn sorted_int_set(set<signed> vals) → list<signed> {
+    mut list<signed> out ← empty
+
+    for from vals let v {
+        out.append(v)
+    }
+
+    return sort via asc from out
+}
+
+fn sorted_str_set(set<string> vals) → list<string> {
+    mut list<string> out ← empty
+
+    for from vals let v {
+        out.append(v)
+    }
+
+    return sort via asc from out
+}
+
+fn add_referrer(mut map<string, set<signed>> refs, string key, signed cgu_idx) → void {
+    let set<signed> ∪ none existing ← refs.get(key)
+
+    if existing ≡ null {
+        mut set<signed> fresh ← empty
+        fresh.add(cgu_idx)
+        refs[key] ← fresh
+        return
+    }
+
+    mut set<signed> cur ← copy existing
+    cur.add(cgu_idx)
+    refs[key] ← cur
+}
+
+fn add_fn_referrer(mut map<signed, set<signed>> refs, signed fid, signed cgu_idx) → void {
+    let set<signed> ∪ none existing ← refs.get(fid)
+
+    if existing ≡ null {
+        mut set<signed> fresh ← empty
+        fresh.add(cgu_idx)
+        refs[fid] ← fresh
+        return
+    }
+
+    mut set<signed> cur ← copy existing
+    cur.add(cgu_idx)
+    refs[fid] ← cur
+}
+
+fn min_int(list<signed> vals) → signed {
+    return vals[0]
+}
+
+fn canonical_data_reps(program.Program prog, map<signed, DataInfo> data_table) → map<string, program.DataObject> {
+    mut map<string, program.DataObject> reps ← empty
+    mut list<signed> ids ← empty
+    mut map<signed, DataInfo> by_id ← empty
+
+    for from prog.data let d {
+        ids.append(d.id)
+        by_id[d.id] ← data_table[d.id]
+    }
+
+    let list<signed> sorted_ids ← sort via asc from ids
+
+    for from sorted_ids let id {
+        let DataInfo di ← by_id[id]
+
+        if reps.get(di.symbol) ≡ null {
+            reps[di.symbol] ← di.data
+        }
+    }
+
+    return reps
+}
+
+fn append_cgu_sym(mut map<signed, list<string>> target, signed cgu_idx, string sym) → void {
+    mut list<string> cur ← target[cgu_idx]
+    cur.append(sym)
+    target[cgu_idx] ← cur
+}
+
+fn place_one_data(string sym, program.DataObject rep, list<signed> ref_list, mut map<string, signed> owner, mut map<string, bool> is_cross, mut map<signed, list<string>> owned_syms, mut map<signed, list<string>> ext_syms) → void {
+    if ref_list.is_empty() {
+        if rep.section ≢ null {
+            owner[sym] ← 0
+            is_cross[sym] ← false
+            append_cgu_sym(mut owned_syms, 0, sym)
+        }
+
+        return
+    }
+
+    let signed owner_cgu ← min_int(ref_list)
+    let bool cross ← ref_list.length() ≻ 1
+    owner[sym] ← owner_cgu
+    is_cross[sym] ← cross
+    append_cgu_sym(mut owned_syms, owner_cgu, sym)
+
+    if ¬ cross then return
+
+    for from ref_list let ref_cgu {
+        if ref_cgu ≢ owner_cgu {
+            append_cgu_sym(mut ext_syms, ref_cgu, sym)
+        }
+    }
+}
+
+fn place_data_objects(map<string, program.DataObject> reps, map<string, set<signed>> data_refs, signed k) → DataPlacement {
+    mut map<string, signed> owner ← empty
+    mut map<string, bool> is_cross ← empty
+    mut map<signed, list<string>> owned_syms ← empty
+    mut map<signed, list<string>> ext_syms ← empty
+
+    for range 0 ‥ k let c {
+        owned_syms[c] ← empty
+        ext_syms[c] ← empty
+    }
+
+    let list<string> sorted_syms ← sort via asc from reps.keys()
+
+    for from sorted_syms let sym {
+        let program.DataObject rep ← reps[sym]
+        let set<signed> ∪ none maybe_refs ← data_refs.get(sym)
+        mut list<signed> ref_list ← empty
+
+        if maybe_refs ≢ null {
+            ref_list ← sorted_int_set(maybe_refs)
+        }
+
+        place_one_data(sym, rep, ref_list, mut owner, mut is_cross, mut owned_syms, mut ext_syms)
+    }
+
+    return DataPlacement { owner ← owner, is_cross ← is_cross, owned_syms ← owned_syms, ext_syms ← ext_syms }
+}
+
+fn fn_has_external_ref(set<signed> ∪ none refs, signed owner_cgu) → bool {
+    if refs ≡ null then return false
+
+    for from refs let r {
+        if r ≢ owner_cgu then return true
+    }
+
+    return false
+}
+
+fn compute_cgu_cache_key(CguConfig cfg, target.LlvmTarget ∪ none profile, signed cgu_index, list<program.Function> owned_fns, list<string> owned_data_syms, list<string> ext_data_syms, map<string, program.DataObject> data_reps, list<string> ext_fn_syms, map<string, program.Function> fn_by_sym, list<string> import_names, map<string, program.Import> imp_by_name, map<signed, string> final_fn_keys, map<signed, string> final_data_keys, map<signed, string> final_imp_keys) → string {
+    mut HashBuf buf ← HashBuf {}
+    feed_tag(mut buf, KEY_SCHEMA_VERSION)
+    feed_str(mut buf, cfg.wire_family)
+    feed_int(mut buf, cfg.wire_version)
+    feed_str(mut buf, cfg.emit_version)
+    feed_str(mut buf, cfg.producer_build_identity)
+    feed_str(mut buf, cfg.llvm_major)
+
+    if profile ≡ null {
+        feed_str(mut buf, "neutral")
+        feed_str(mut buf, "neutral")
+    }
+    else {
+        feed_str(mut buf, profile.triple)
+        feed_str(mut buf, profile.datalayout)
+    }
+
+    feed_str(mut buf, cfg.opt_level)
+    feed_bool(mut buf, cfg.thinlto)
+    feed_int(mut buf, cfg.cgu_count)
+    feed_str(mut buf, policy_name(cfg.policy))
+    feed_int(mut buf, cgu_index)
+    feed_tag(mut buf, "fns")
+    feed_int(mut buf, owned_fns.length())
+
+    for from owned_fns let f {
+        feed_str(mut buf, final_fn_keys[f.id])
+        feed_canonical_fn(mut buf, f, final_fn_keys, final_data_keys, final_imp_keys)
+    }
+
+    feed_tag(mut buf, "data-def")
+    feed_int(mut buf, owned_data_syms.length())
+
+    for from owned_data_syms let sym {
+        let program.DataObject d ← data_reps[sym]
+        feed_str(mut buf, sym)
+        feed_bool(mut buf, d.readonly)
+        feed_int(mut buf, d.align)
+        feed_opt_str(mut buf, d.section)
+        feed_bytes(mut buf, d.bytes)
+    }
+
+    feed_tag(mut buf, "data-decl")
+    feed_int(mut buf, ext_data_syms.length())
+
+    for from ext_data_syms let sym {
+        let program.DataObject d ← data_reps[sym]
+        feed_str(mut buf, sym)
+        feed_bool(mut buf, d.readonly)
+        feed_int(mut buf, d.align)
+        feed_opt_str(mut buf, d.section)
+        feed_int(mut buf, d.bytes.length())
+    }
+
+    feed_tag(mut buf, "ext-fn")
+    feed_int(mut buf, ext_fn_syms.length())
+
+    for from ext_fn_syms let sym {
+        let program.Function f ← fn_by_sym[sym]
+        feed_str(mut buf, sym)
+        feed_sig(mut buf, f.sig)
+    }
+
+    feed_tag(mut buf, "imports")
+    feed_int(mut buf, import_names.length())
+
+    for from import_names let name {
+        let program.Import imp ← imp_by_name[name]
+        feed_str(mut buf, name)
+        feed_sig(mut buf, imp.sig)
+    }
+
+    return finish_sha256_hex(buf)
+}
+
+fn format_cgu_header(string mod_id, target.LlvmTarget ∪ none profile) → string {
+    let string escaped ← symbols.llvm_escape_string(mod_id)
+    mut list<string> lines ← [«; ModuleID = "§"»(escaped), «source_filename = "§"»(escaped)]
+
+    if profile ≢ null {
+        lines.append(target.format_target_header(profile))
+    }
+
+    return lines.join("\n")
+}
+
+fn wrap_mem_err(ops_mem.MemError err) → module.EmitError {
+    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+}
+
+fn wrap_call_err(ops_call.CallError err) → module.EmitError {
+    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+}
+
+fn wrap_cfg_err(cfg.CfgError err) → module.EmitError {
+    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+}
+
+fn wrap_entry_err(entry.EntryError err) → module.EmitError {
+    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+}
+
+fn emit_single_cgu_plan(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+    let string ll ← module.emit_module_with_tokens(valid, arch, tokens)
+    let program.Program prog ← valid.program
+    mut target.LlvmTarget ∪ none profile ← null
+
+    do {
+        profile ← target.resolve_target(arch)
+    }
+    catch err {
+        throw module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+    }
+
+    mut symbols.SymbolMap sym_map ← symbols.empty_symbol_map()
+    mut map<signed, signed> fn_to_cgu ← empty
+    mut map<string, signed> data_owner ← empty
+    mut map<signed, string> final_fn_keys ← empty
+    mut map<signed, string> final_data_keys ← empty
+    mut map<signed, string> final_imp_keys ← empty
+    mut map<string, program.DataObject> data_reps ← empty
+    mut list<string> def_fns ← empty
+    mut list<string> def_data ← empty
+    mut list<string> imp_names ← empty
+    mut map<string, program.Import> imp_by_name ← empty
+    mut map<string, program.Function> fn_by_sym ← empty
+
+    for from prog.functions let f {
+        let string sym ← symbols.fn_symbol(f.id)
+        sym_map.fn_syms[f.id] ← sym
+        fn_to_cgu[f.id] ← 0
+        final_fn_keys[f.id] ← sym
+        def_fns.append(sym)
+        fn_by_sym[sym] ← f
+    }
+
+    for from prog.data let d {
+        let string sym ← symbols.data_symbol(d.id)
+        sym_map.data_syms[d.id] ← sym
+        data_owner[sym] ← 0
+        final_data_keys[d.id] ← sym
+        data_reps[sym] ← d
+        def_data.append(sym)
+    }
+
+    for from prog.imports let imp {
+        final_imp_keys[imp.id] ← "§:§"(imp.name, sig_key(imp.sig))
+        imp_names.append(imp.name)
+        imp_by_name[imp.name] ← imp
+    }
+
+    let list<string> sorted_def_fns ← sort via asc from def_fns
+    let list<string> sorted_def_data ← sort via asc from def_data
+    let list<string> sorted_imps ← sort via asc from imp_names
+    mut list<program.Function> sorted_fn_objs ← empty
+
+    for from sorted_def_fns let sym {
+        sorted_fn_objs.append(fn_by_sym[sym])
+    }
+
+    let bool cacheable ← prog.entries.is_empty()
+    let string key ← when cacheable then compute_cgu_cache_key(cfg, profile, 0, sorted_fn_objs, sorted_def_data, [], data_reps, [], fn_by_sym, sorted_imps, imp_by_name, final_fn_keys, final_data_keys, final_imp_keys) else ""
+    let CguArtifact art ← CguArtifact { name ← cgu_module_id(prog.name, 1, 0, false), index ← 0, is_entry ← false, cacheable ← cacheable, cache_key ← key, ll_text ← ll, defined_fns ← sorted_def_fns, defined_data ← sorted_def_data, external_fns ← empty, external_data ← empty, imports ← sorted_imps }
+    return CguPlan { artifacts ← [art], cgu_count ← 1, policy ← cfg.policy, fn_to_cgu ← fn_to_cgu, data_sym_to_owner ← data_owner, sym_map ← sym_map }
+}
+
+class MultiCguRefs {
+    let map<signed, list<program.Function>> cgu_fns
+    let map<signed, set<signed>> cgu_ext_fns
+    let map<signed, set<string>> cgu_imports
+    let map<string, set<signed>> data_refs
+    let map<signed, set<signed>> fn_refs
+}
+
+fn record_fn_refs_in_cgu(program.Program prog, program.Function f, signed owner_cgu, map<signed, DataInfo> data_table, map<signed, signed> fn_to_cgu, mut map<string, set<signed>> data_refs, mut map<signed, set<signed>> fn_refs, mut map<signed, set<signed>> cgu_ext_fns, mut map<signed, set<string>> cgu_imports) → void {
+    let RefScan scan ← scan_fn_refs(f, data_table)
+
+    for from scan.data_syms let dsym {
+        add_referrer(mut data_refs, dsym, owner_cgu)
+    }
+
+    for from scan.fn_ids let target_fid {
+        add_fn_referrer(mut fn_refs, target_fid, owner_cgu)
+
+        if fn_to_cgu[target_fid] ≢ owner_cgu {
+            mut set<signed> exts ← cgu_ext_fns[owner_cgu]
+            exts.add(target_fid)
+            cgu_ext_fns[owner_cgu] ← exts
+        }
+    }
+
+    for from scan.import_ids let imp_id {
+        let program.Import ∪ none imp ← program.find_import(prog, imp_id)
+
+        if imp ≢ null {
+            mut set<string> imps ← cgu_imports[owner_cgu]
+            imps.add(imp.name)
+            cgu_imports[owner_cgu] ← imps
+        }
+    }
+}
+
+fn collect_multi_cgu_refs(program.Program prog, list<signed> sorted_fn_ids, map<signed, FnInfo> fn_table, map<signed, DataInfo> data_table, map<signed, signed> fn_to_cgu, signed k) → MultiCguRefs {
+    mut map<string, set<signed>> data_refs ← empty
+    mut map<signed, set<signed>> fn_refs ← empty
+    mut map<signed, list<program.Function>> cgu_fns ← empty
+    mut map<signed, set<signed>> cgu_ext_fns ← empty
+    mut map<signed, set<string>> cgu_imports ← empty
+
+    for range 0 ‥ k let c {
+        cgu_fns[c] ← empty
+        cgu_ext_fns[c] ← empty
+        cgu_imports[c] ← empty
+    }
+
+    for from sorted_fn_ids let fid {
+        let program.Function f ← fn_table[fid].func
+        let signed owner_cgu ← fn_to_cgu[fid]
+        mut list<program.Function> bucket ← cgu_fns[owner_cgu]
+        bucket.append(f)
+        cgu_fns[owner_cgu] ← bucket
+        record_fn_refs_in_cgu(prog, f, owner_cgu, data_table, fn_to_cgu, mut data_refs, mut fn_refs, mut cgu_ext_fns, mut cgu_imports)
+    }
+
+    for from prog.entries let ent {
+        add_fn_referrer(mut fn_refs, ent.func, ENTRY_CGU_INDEX)
+    }
+
+    return MultiCguRefs { cgu_fns ← cgu_fns, cgu_ext_fns ← cgu_ext_fns, cgu_imports ← cgu_imports, data_refs ← data_refs, fn_refs ← fn_refs }
+}
+
+fn emit_cgu_globals(list<string> owned_data_syms, list<string> ext_data_syms, map<string, program.DataObject> data_reps, map<string, bool> is_cross, target.LlvmTarget ∪ none profile) → list<string> ⇥ module.EmitError {
+    mut list<string> globals ← empty
+
+    for from owned_data_syms let dsym {
+        let program.DataObject d ← data_reps[dsym]
+        let string linkage ← symbols.data_linkage(profile, is_cross[dsym])
+
+        do {
+            globals.append(ops_mem.emit_data_object_named(d, dsym, profile, linkage))
+        }
+        catch err {
+            throw wrap_mem_err(err)
+        }
+    }
+
+    for from ext_data_syms let dsym {
+        let program.DataObject d ← data_reps[dsym]
+
+        do {
+            globals.append(ops_mem.emit_data_object_decl(d, dsym, profile))
+        }
+        catch err {
+            throw wrap_mem_err(err)
+        }
+    }
+
+    return globals
+}
+
+fn register_ext_fn_declares(list<string> sorted_ext_fn_syms, map<string, program.Function> fn_by_sym, mut symbols.DeclareRegistry decls) → void ⇥ module.EmitError {
+    for from sorted_ext_fn_syms let sym {
+        let program.Function callee ← fn_by_sym[sym]
+
+        do {
+            let string line ← ops_call.fn_declare_line(sym, callee.sig)
+            symbols.note_declare(mut decls, sym, line)
+        }
+        catch err {
+            throw wrap_call_err(err)
+        }
+    }
+}
+
+fn emit_one_code_cgu(program.Program prog, signed c, CguConfig config, target.LlvmTarget ∪ none profile, MultiCguRefs refs, DataPlacement placement, map<string, program.DataObject> data_reps, map<signed, FnInfo> fn_table, map<string, program.Function> fn_by_sym, map<string, program.Import> imp_by_name, symbols.SymbolMap sym_map, map<signed, string> final_fn_keys, map<signed, string> final_data_keys, map<signed, string> final_imp_keys) → CguArtifact ⇥ module.EmitError {
+    let list<program.Function> owned_fns ← refs.cgu_fns[c]
+    let list<string> owned_data_syms ← placement.owned_syms[c]
+    let list<string> ext_data_syms ← placement.ext_syms[c]
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+    mut list<string> ext_fn_syms ← empty
+
+    for from refs.cgu_ext_fns[c] let target_fid {
+        ext_fn_syms.append(fn_table[target_fid].symbol)
+    }
+
+    let list<string> sorted_ext_fn_syms ← sort via asc from ext_fn_syms
+    register_ext_fn_declares(sorted_ext_fn_syms, fn_by_sym, mut decls)
+    let list<string> sorted_imports ← sorted_str_set(refs.cgu_imports[c])
+    let list<string> globals ← emit_cgu_globals(owned_data_syms, ext_data_syms, data_reps, placement.is_cross, profile)
+    mut list<string> fn_texts ← empty
+    mut list<string> def_fn_syms ← empty
+    mut signed next_meta ← 0
+
+    for from owned_fns let f {
+        let bool cross ← fn_has_external_ref(refs.fn_refs.get(f.id), c)
+        def_fn_syms.append(fn_table[f.id].symbol)
+
+        do {
+            let cfg.EmittedFunction emitted ← cfg.emit_function_with_options(prog, f, profile, sym_map, cross, mut decls, next_meta)
+            fn_texts.append(emitted.text)
+            next_meta ← emitted.next_meta
+        }
+        catch err {
+            throw wrap_cfg_err(err)
+        }
+    }
+
+    let string mod_id ← cgu_module_id(prog.name, config.cgu_count, c, false)
+    mut list<string> sections ← [format_cgu_header(mod_id, profile)]
+    let list<string> declare_lines ← symbols.emit_declares(decls)
+
+    if declare_lines.length() ≻ 0 {
+        sections.append(declare_lines.join("\n"))
+    }
+
+    if globals.length() ≻ 0 {
+        sections.append(globals.join("\n"))
+    }
+
+    sections.extend(fn_texts)
+    let string ll_text ← sections.join("\n\n") + "\n"
+    let string cache_key ← compute_cgu_cache_key(config, profile, c, owned_fns, owned_data_syms, ext_data_syms, data_reps, sorted_ext_fn_syms, fn_by_sym, sorted_imports, imp_by_name, final_fn_keys, final_data_keys, final_imp_keys)
+    return CguArtifact { name ← mod_id, index ← c, is_entry ← false, cacheable ← true, cache_key ← cache_key, ll_text ← ll_text, defined_fns ← def_fn_syms, defined_data ← owned_data_syms, external_fns ← sorted_ext_fn_syms, external_data ← ext_data_syms, imports ← sorted_imports }
+}
+
+fn emit_entry_cgu(program.Program prog, signed k, target.LlvmTarget ∪ none profile, entry.DisplayTokens tokens, symbols.SymbolMap sym_map) → CguArtifact ⇥ module.EmitError {
+    mut symbols.DeclareRegistry entry_decls ← symbols.DeclareRegistry {}
+    mut entry.EmittedEntries entries_out ← entry.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
+
+    do {
+        entries_out ← entry.emit_entries_with_symbols(prog, profile, tokens, sym_map, mut entry_decls, 0)
+    }
+    catch err {
+        throw wrap_entry_err(err)
+    }
+
+    mut set<string> entry_ext_set ← empty
+
+    for from prog.entries let ent {
+        let string ∪ none sym ← sym_map.fn_syms.get(ent.func)
+
+        if sym ≢ null {
+            entry_ext_set.add(sym)
+        }
+    }
+
+    let list<string> entry_ext_fns ← sorted_str_set(entry_ext_set)
+    let string entry_id ← cgu_module_id(prog.name, k, ENTRY_CGU_INDEX, true)
+    mut list<string> entry_sections ← [format_cgu_header(entry_id, profile)]
+    let list<string> entry_decl_lines ← symbols.emit_declares(entry_decls)
+
+    if entry_decl_lines.length() ≻ 0 {
+        entry_sections.append(entry_decl_lines.join("\n"))
+    }
+
+    if entries_out.globals.length() ≻ 0 {
+        entry_sections.append(entries_out.globals.join("\n"))
+    }
+
+    entry_sections.extend(entries_out.texts)
+    let string entry_ll ← entry_sections.join("\n\n") + "\n"
+    return CguArtifact { name ← entry_id, index ← ENTRY_CGU_INDEX, is_entry ← true, cacheable ← false, cache_key ← "", ll_text ← entry_ll, defined_fns ← empty, defined_data ← empty, external_fns ← entry_ext_fns, external_data ← empty, imports ← empty }
+}
+
+@ public
+fn emit_cgus_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig config) → CguPlan ⇥ module.EmitError {
+    if config.cgu_count ≺ 1 then throw make_usage_err("cgu-count", "`--cgu-count` must be >= 1, got §"(config.cgu_count))
+
+    if config.cgu_count ≡ 1 then return emit_single_cgu_plan(valid, arch, tokens, config)
+
+    mut target.LlvmTarget ∪ none profile ← null
+
+    do {
+        profile ← target.resolve_target(arch)
+    }
+    catch err {
+        throw module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
+    }
+
+    let program.Program prog ← valid.program
+    let signed k ← config.cgu_count
+    let map<signed, DataInfo> data_table ← build_data_table(prog)
+    let map<signed, FnInfo> fn_table ← build_fn_table(prog, data_table)
+    let list<signed> sorted_fn_ids ← sorted_fn_ids_by_symbol(prog, fn_table)
+    let map<signed, signed> fn_to_cgu ← assign_functions(sorted_fn_ids, fn_table, k, config.policy)
+    mut symbols.SymbolMap sym_map ← symbols.empty_symbol_map()
+    mut map<signed, string> final_fn_keys ← empty
+    mut map<signed, string> final_data_keys ← empty
+    mut map<signed, string> final_imp_keys ← empty
+    mut map<string, program.Function> fn_by_sym ← empty
+    mut map<string, program.Import> imp_by_name ← empty
+
+    for from prog.functions let f {
+        let string sym ← fn_table[f.id].symbol
+        sym_map.fn_syms[f.id] ← sym
+        final_fn_keys[f.id] ← sym
+        fn_by_sym[sym] ← f
+    }
+
+    for from prog.data let d {
+        let string sym ← data_table[d.id].symbol
+        sym_map.data_syms[d.id] ← sym
+        final_data_keys[d.id] ← sym
+    }
+
+    for from prog.imports let imp {
+        final_imp_keys[imp.id] ← "§:§"(imp.name, sig_key(imp.sig))
+        imp_by_name[imp.name] ← imp
+    }
+
+    let MultiCguRefs refs ← collect_multi_cgu_refs(prog, sorted_fn_ids, fn_table, data_table, fn_to_cgu, k)
+    let map<string, program.DataObject> data_reps ← canonical_data_reps(prog, data_table)
+    let DataPlacement placement ← place_data_objects(data_reps, refs.data_refs, k)
+    mut list<CguArtifact> artifacts ← empty
+
+    for range 0 ‥ k let c {
+        artifacts.append(emit_one_code_cgu(prog, c, config, profile, refs, placement, data_reps, fn_table, fn_by_sym, imp_by_name, sym_map, final_fn_keys, final_data_keys, final_imp_keys))
+    }
+
+    if prog.entries.length() ≻ 0 {
+        artifacts.append(emit_entry_cgu(prog, k, profile, tokens, sym_map))
+    }
+
+    return CguPlan { artifacts ← artifacts, cgu_count ← k, policy ← config.policy, fn_to_cgu ← fn_to_cgu, data_sym_to_owner ← placement.owner, sym_map ← sym_map }
+}
+
+@ public
+fn emit_cgus(lir_validate.ValidatedLir valid, string arch, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+    return emit_cgus_with_tokens(valid, arch, entry.default_display_tokens(), cfg)
+}
+
+@ public
+fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+    let string lir_sexp ← module.extract_lir_section(document)
+    mut lir_decode.DecodedLir decoded ← lir_decode.DecodedLir { header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← 1, requires ← empty }, prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty } }
+
+    do {
+        decoded ← lir_decode.decode_with_header(lir_sexp)
+    }
+    catch err {
+        throw module.EmitError { category ← "schema", issue ← "llvm_malformed_lir", shape ← types.codec_error_name(err), message ← types.format_codec_error(err), exit_code ← protocol.EXIT_DATA_ERROR }
+    }
+
+    let lir_validate.ValidatedLir valid ← module.decode_and_validate(lir_sexp)
+    mut string wire_family ← "canonical"
+
+    match decoded.header.family {
+        case types.WireFamily.Canonical then wire_family ← "canonical"
+        case types.WireFamily.Legacy then wire_family ← "legacy"
+    }
+
+    let CguConfig bound_cfg ← CguConfig { cgu_count ← cfg.cgu_count, policy ← cfg.policy, emit_version ← cfg.emit_version, producer_build_identity ← cfg.producer_build_identity, llvm_major ← cfg.llvm_major, opt_level ← cfg.opt_level, thinlto ← cfg.thinlto, wire_family ← wire_family, wire_version ← decoded.header.version }
+    return emit_cgus_with_tokens(valid, arch, tokens, bound_cfg)
+}
+
+@ public
+fn emit_document_cgus(string document, string arch, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+    return emit_document_cgus_with_tokens(document, arch, entry.default_display_tokens(), cfg)
+}
+
++++ faber test
+import from "./cgu" let cgu
+import from "./module" let mod
+import from "./symbols"
+
+fn multi_cgu_lir() → string {
+    return «(lir (format 1) (requires (int-64-v1)) (name "multi/demo")↵  (data↵    (obj data0 "shared_ro" (align 4) (readonly #true) (bytes 65 66 67 68))↵    (obj data1 "shared_ro_dup" (align 4) (readonly #true) (bytes 65 66 67 68))↵    (obj data2 "only_a" (align 1) (readonly #true) (bytes 120 121))↵    (obj data3 "dead_plain" (align 1) (readonly #true) (bytes 99))↵    (obj data4 "dead_sec" (align 4) (readonly #true) (section ".rodata.keep") (bytes 1 2 3 4))↵    (obj data5 "mut_a" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0))↵    (obj data6 "mut_b" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (imports (import imp0 "ext_hook" (sig (cc c) (params i32) (rets i32))))↵  (entries (entry main "main" fn0) (entry export "run_alpha" fn0))↵  (functions↵    (fn fn0 "alpha" (sig (cc fast) (params ptr) (rets i32))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 ptr)) (data.addr data2))↵        (inst (res (v3 ptr)) (data.addr data5))↵        (inst (res (v4 i32)) (load i32 v1 +0 natural))↵        (inst (res (v5 i32)) (call fn1 v4))↵        (inst (res (v6 i32)) (call fn2 v5))↵        (inst (res (v7 i32)) (call.import imp0 v6))↵        (ret v7)))↵    (fn fn1 "beta" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 ptr)) (data.addr data1))↵        (inst (res (v2 ptr)) (data.addr data6))↵        (inst (res (v3 i32)) (load i32 v1 +0 natural))↵        (inst (res (v4 i32)) (int add v0 v3))↵        (inst (res (v5 i32)) (call fn3 v4))↵        (ret v5)))↵    (fn fn2 "gamma" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +7)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))↵    (fn fn3 "delta" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +11)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))))»
+}
+
+fn reordered_cgu_lir() → string {
+    return «(lir (format 1) (requires (int-64-v1)) (name "multi/demo")↵  (data↵    (obj data6 "mut_b" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0))↵    (obj data5 "mut_a" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0))↵    (obj data4 "dead_sec" (align 4) (readonly #true) (section ".rodata.keep") (bytes 1 2 3 4))↵    (obj data3 "dead_plain" (align 1) (readonly #true) (bytes 99))↵    (obj data2 "only_a" (align 1) (readonly #true) (bytes 120 121))↵    (obj data1 "shared_ro_dup" (align 4) (readonly #true) (bytes 65 66 67 68))↵    (obj data0 "shared_ro" (align 4) (readonly #true) (bytes 65 66 67 68)))↵  (imports (import imp0 "ext_hook" (sig (cc c) (params i32) (rets i32))))↵  (entries (entry main "main" fn9) (entry export "run_alpha" fn9))↵  (functions↵    (fn fn4 "delta" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +11)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))↵    (fn fn5 "gamma" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 +7)))↵        (inst (res (v2 i32)) (int add v0 v1))↵        (ret v2)))↵    (fn fn7 "beta" (sig (cc fast) (params i32) (rets i32))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 ptr)) (data.addr data1))↵        (inst (res (v2 ptr)) (data.addr data6))↵        (inst (res (v3 i32)) (load i32 v1 +0 natural))↵        (inst (res (v4 i32)) (int add v0 v3))↵        (inst (res (v5 i32)) (call fn4 v4))↵        (ret v5)))↵    (fn fn9 "alpha" (sig (cc fast) (params ptr) (rets i32))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 ptr)) (data.addr data2))↵        (inst (res (v3 ptr)) (data.addr data5))↵        (inst (res (v4 i32)) (load i32 v1 +0 natural))↵        (inst (res (v5 i32)) (call fn7 v4))↵        (inst (res (v6 i32)) (call fn5 v5))↵        (inst (res (v7 i32)) (call.import imp0 v6))↵        (ret v7)))))»
+}
+
+fn three_fn_lir(signed delta_const) → string {
+    return «(lir (format 1) (requires (int-64-v1)) (name "iso")↵  (functions↵    (fn fn0 "f_a" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v1 i32)) (const (i32 +1))) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))↵    (fn fn1 "f_b" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v1 i32)) (const (i32 +2))) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))↵    (fn fn2 "f_c" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (inst (res (v1 i32)) (const (i32 +§))) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))))»(delta_const)
+}
+
+fn expect_cgu_err(string doc, string arch, cgu.CguConfig cfg) → string {
+    do {
+        let _ ? ← cgu.emit_document_cgus(doc, arch, cfg)
+        return ""
+    }
+    catch err {
+        return err.issue
+    }
+}
+
+describe "single-CGU backward compatibility and validation" {
+    test "K = 1 matches module.emit_document byte-for-byte" {
+        let string doc ← three_fn_lir(3)
+        let string single_ll ← mod.emit_document(doc, "x86_64-unknown-linux-gnu") ⊥ ""
+        let cgu.CguPlan plan ← cgu.emit_document_cgus(doc, "x86_64-unknown-linux-gnu", cgu.CguConfig { cgu_count ← 1, policy ← cgu.PartitionPolicy.Balanced }) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        assert plan.artifacts.length() ≡ 1
+        assert plan.artifacts[0].ll_text ≡ single_ll
+        assert plan.artifacts[0].cacheable
+        assert plan.artifacts[0].cache_key.length() ≡ 64
+        assert plan.artifacts[0].name ≡ "iso"
+    }
+
+    test "refuses cgu_count < 1 and unknown policy" {
+        assert expect_cgu_err(three_fn_lir(3), "", cgu.CguConfig { cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced }) ≡ "llvm_invalid_option"
+        assert expect_cgu_err(three_fn_lir(3), "", cgu.CguConfig { cgu_count ← -2, policy ← cgu.PartitionPolicy.Balanced }) ≡ "llvm_invalid_option"
+        mut string pol_err ← ""
+
+        do {
+            let _ ? ← cgu.parse_policy("random")
+        }
+        catch err {
+            pol_err ← err.issue
+        }
+
+        assert pol_err ≡ "llvm_invalid_option"
+    }
+}
+
+fn sym_empty() → symbols.SymbolMap {
+    return symbols.empty_symbol_map()
+}
+
+describe "deterministic multi-CGU partitioning and stability" {
+    test "produces byte-identical CGU .ll and cache keys across repeated runs and reordering" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced, llvm_major ← "23" }
+        let cgu.CguPlan p1 ← cgu.emit_document_cgus(multi_cgu_lir(), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguPlan p2 ← cgu.emit_document_cgus(reordered_cgu_lir(), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        assert p1.artifacts.length() ≡ 3
+        assert p2.artifacts.length() ≡ 3
+
+        for range 0 ‥ 3 let i {
+            assert p1.artifacts[i].name ≡ p2.artifacts[i].name
+            assert p1.artifacts[i].cacheable ≡ p2.artifacts[i].cacheable
+            assert p1.artifacts[i].cache_key ≡ p2.artifacts[i].cache_key
+            assert p1.artifacts[i].ll_text ≡ p2.artifacts[i].ll_text
+        }
+
+        assert p1.artifacts[0].name ≡ "multi_demo::cgu-000"
+        assert p1.artifacts[1].name ≡ "multi_demo::cgu-001"
+        assert p1.artifacts[2].name ≡ "multi_demo::entry"
+        assert p1.artifacts[2].is_entry
+        assert ¬ p1.artifacts[2].cacheable
+        assert p1.artifacts[2].cache_key ≡ ""
+    }
+
+    test "1-body edit changes only the owning CGU cache key while siblings stay identical" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 3, policy ← cgu.PartitionPolicy.Balanced, llvm_major ← "23" }
+        let cgu.CguPlan before ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguPlan after ← cgu.emit_document_cgus(three_fn_lir(99), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        assert before.artifacts.length() ≡ 3
+        assert after.artifacts.length() ≡ 3
+        mut signed changed ← 0
+        mut signed unchanged ← 0
+
+        for range 0 ‥ 3 let i {
+            if before.artifacts[i].cache_key ≡ after.artifacts[i].cache_key {
+                unchanged ↑
+            }
+            else {
+                changed ↑
+            }
+        }
+
+        assert changed ≡ 1
+        assert unchanged ≡ 2
+    }
+
+    test "modulo policy assigns deterministically and changes cache key vs balanced" {
+        let cgu.CguPlan bal ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced }) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguPlan modp ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Modulo }) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Modulo, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        assert bal.artifacts[0].cache_key ≢ modp.artifacts[0].cache_key
+        assert modp.artifacts[0].ll_text.contains(«; ModuleID = "iso::cgu-000"»)
+    }
+}
+
+describe "DataObject placement and cross-CGU linkage" {
+    test "omits dead plain data, keeps dead sectioned data, deduplicates ro literals, and separates mutable globals" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced }
+        let cgu.CguPlan elf ← cgu.emit_document_cgus(multi_cgu_lir(), "x86_64-unknown-linux-gnu", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let string c0 ← elf.artifacts[0].ll_text
+        let string c1 ← elf.artifacts[1].ll_text
+        let string ent ← elf.artifacts[2].ll_text
+        let string combined ← c0 + "\n" + c1
+        assert ¬ combined.contains(«c"c"»)
+        assert c0.contains(«section ".rodata.keep"»)
+        assert combined.contains("private constant [2 x i8] c\"xy\", align 1")
+        assert elf.sym_map.data_syms[0] ≡ elf.sym_map.data_syms[1]
+        assert elf.sym_map.data_syms[5] ≢ elf.sym_map.data_syms[6]
+        assert combined.contains("dso_local hidden constant [4 x i8] c\"ABCD\", align 4")
+        assert combined.contains("external constant [4 x i8], align 4")
+        assert ¬ combined.contains("unnamed_addr")
+        assert combined.contains("dso_local hidden fastcc i32 @__faber_fn_")
+        assert ent.contains("define hidden ccc i32 @__faber_program_entry_v1")
+        assert ent.contains("declare fastcc i32 @__faber_fn_")
+        assert ent.contains(«define fastcc i32 @"run_alpha"(ptr %arg0)»)
+        assert c0.contains(«declare ccc i32 @"ext_hook"(i32)») or c1.contains(«declare ccc i32 @"ext_hook"(i32)»)
+        assert ¬ ent.contains(«@"ext_hook"»)
+    }
+
+    test "COFF omits hidden visibility on cross-CGU definitions and keeps external decls" {
+        let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced }
+        let cgu.CguPlan coff ← cgu.emit_document_cgus(multi_cgu_lir(), "x86_64-pc-windows-msvc", cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let string c0 ← coff.artifacts[0].ll_text
+        let string c1 ← coff.artifacts[1].ll_text
+        let string combined ← c0 + "\n" + c1
+        assert ¬ combined.contains("hidden")
+        assert ¬ combined.contains("dllexport")
+        assert combined.contains("dso_local constant [4 x i8] c\"ABCD\", align 4")
+        assert combined.contains("external constant [4 x i8], align 4")
+        assert combined.contains("dso_local fastcc i32 @__faber_fn_")
+    }
+}

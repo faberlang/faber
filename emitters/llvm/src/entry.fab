@@ -145,12 +145,23 @@ fn main_header_prefix(target.LlvmTarget ∪ none profile) → string {
     return vis + " "
 }
 
-fn emit_main_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, mut list<string> globals, signed meta_start) → EmittedEntries ⇥ EntryError {
+fn emit_main_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, DisplayTokens tokens, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, mut list<string> globals, signed meta_start) → EmittedEntries ⇥ EntryError {
     validate_main_sig(func.sig, entry_name)
     let bool takes_arena ← func.sig.params.length() ≡ 1
     let bool has_ret ← func.sig.rets.length() ≡ 1
     let string cc ← ops_call.llvm_cc(func.sig.cc)
-    let string fn_sym ← symbols.fn_symbol(func.id)
+    let string fn_sym ← symbols.fn_symbol_in(sym_map, func.id)
+
+    if sym_map ≢ null {
+        do {
+            let string decl_line ← ops_call.fn_declare_line(fn_sym, func.sig)
+            symbols.note_declare(mut decls, fn_sym, decl_line)
+        }
+        catch err {
+            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+        }
+    }
+
     let string tok_true_arg ← emit_token_global("@__faber_entry_tok_true", tokens.token_true, mut globals)
     let string tok_false_arg ← emit_token_global("@__faber_entry_tok_false", tokens.token_false, mut globals)
     let string tok_none_arg ← emit_token_global("@__faber_entry_tok_none", tokens.token_none, mut globals)
@@ -217,7 +228,7 @@ fn format_arg_list(list<types.Ty> params) → string {
     return parts.join(", ")
 }
 
-fn emit_export_or_test_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile) → string ⇥ EntryError {
+fn emit_export_or_test_entry(program.Function func, string entry_name, target.LlvmTarget ∪ none profile, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls) → string ⇥ EntryError {
     if is_reserved_entry_symbol(entry_name) then throw make_error("lowering", "llvm_reserved_entry_symbol", entry_name, "entry symbol `§` collides with a reserved runtime/entry symbol"(entry_name), protocol.EXIT_DATA_ERROR)
 
     mut string ret_ty ← ""
@@ -231,7 +242,18 @@ fn emit_export_or_test_entry(program.Function func, string entry_name, target.Ll
 
     let string cc ← ops_call.llvm_cc(func.sig.cc)
     let string params ← format_arg_list(func.sig.params)
-    let string fn_sym ← symbols.fn_symbol(func.id)
+    let string fn_sym ← symbols.fn_symbol_in(sym_map, func.id)
+
+    if sym_map ≢ null {
+        do {
+            let string decl_line ← ops_call.fn_declare_line(fn_sym, func.sig)
+            symbols.note_declare(mut decls, fn_sym, decl_line)
+        }
+        catch err {
+            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+        }
+    }
+
     let string vis_prefix ← export_header_prefix(profile)
     mut list<string> lines ← empty
     lines.append(«define §§ § @"§"(§) {»(vis_prefix, cc, ret_ty, symbols.llvm_escape_string(entry_name), params))
@@ -251,7 +273,7 @@ fn emit_export_or_test_entry(program.Function func, string entry_name, target.Ll
 }
 
 @ public
-fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
+fn emit_entries_with_symbols(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, symbols.SymbolMap ∪ none sym_map, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
     mut list<string> globals ← empty
     mut list<string> texts ← empty
     mut signed next_meta ← meta_start
@@ -269,17 +291,22 @@ fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, Displa
                 if saw_main then throw make_error("validation", "llvm_validation_failed", "duplicate-main-entry", "program defines multiple Main entries", protocol.EXIT_DATA_ERROR)
 
                 saw_main ← true
-                let EmittedEntries emitted ← emit_main_entry(func, entry.name, profile, tokens, mut decls, mut globals, next_meta)
+                let EmittedEntries emitted ← emit_main_entry(func, entry.name, profile, tokens, sym_map, mut decls, mut globals, next_meta)
                 globals ← emitted.globals
                 texts.extend(emitted.texts)
                 next_meta ← emitted.next_meta
             }
-            case Export then texts.append(emit_export_or_test_entry(func, entry.name, profile))
-            case Test then texts.append(emit_export_or_test_entry(func, entry.name, profile))
+            case Export then texts.append(emit_export_or_test_entry(func, entry.name, profile, sym_map, mut decls))
+            case Test then texts.append(emit_export_or_test_entry(func, entry.name, profile, sym_map, mut decls))
         }
     }
 
     return EmittedEntries { globals ← globals, texts ← texts, next_meta ← next_meta }
+}
+
+@ public
+fn emit_entries(program.Program prog, target.LlvmTarget ∪ none profile, DisplayTokens tokens, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedEntries ⇥ EntryError {
+    return emit_entries_with_symbols(prog, profile, tokens, null, mut decls, meta_start)
 }
 
 +++ faber test

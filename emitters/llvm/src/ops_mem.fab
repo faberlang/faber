@@ -157,8 +157,7 @@ fn escape_bytes(list<b8> bytes) → string {
 }
 
 @ public
-fn emit_data_object_with_linkage(program.DataObject d, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ MemError {
-    let string sym ← symbols.data_symbol(d.id)
+fn emit_data_object_named(program.DataObject d, string sym, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ MemError {
     let string kind ← when d.readonly then "constant" else "global"
     let string link_prefix ← when linkage.is_empty() then "" else linkage + " "
     let signed len ← d.bytes.length()
@@ -171,6 +170,25 @@ fn emit_data_object_with_linkage(program.DataObject d, target.LlvmTarget ∪ non
     }
 
     return "§ = §§ §§, align §"(sym, link_prefix, kind, init, section_clause, d.align)
+}
+
+@ public
+fn emit_data_object_decl(program.DataObject d, string sym, target.LlvmTarget ∪ none profile) → string ⇥ MemError {
+    let string kind ← when d.readonly then "constant" else "global"
+    let signed len ← d.bytes.length()
+    mut string section_clause ← ""
+
+    if d.section ≢ null {
+        let string validated ← validate_data_section(profile, d.section)
+        section_clause ← «, section "§"»(symbols.llvm_escape_string(validated))
+    }
+
+    return "§ = external § [§ x i8]§, align §"(sym, kind, len, section_clause, d.align)
+}
+
+@ public
+fn emit_data_object_with_linkage(program.DataObject d, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ MemError {
+    return emit_data_object_named(d, symbols.data_symbol(d.id), profile, linkage)
 }
 
 @ public

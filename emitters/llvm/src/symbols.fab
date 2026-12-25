@@ -25,6 +25,17 @@ class DeclareRegistry {
     mut map<string, string> decls = empty
 }
 
+@ public
+class SymbolMap {
+    mut map<signed, string> fn_syms = empty
+    mut map<signed, string> data_syms = empty
+}
+
+@ public
+fn empty_symbol_map() → SymbolMap {
+    return SymbolMap {}
+}
+
 fn hex_byte(signed b) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
     return "§"(digits[(b / 16) % 16]) + digits[b % 16]
@@ -55,8 +66,30 @@ fn fn_symbol(signed id) → string {
 }
 
 @ public
+fn fn_symbol_in(SymbolMap ∪ none sym_map, signed id) → string {
+    if sym_map ≢ null {
+        let string ∪ none mapped ← sym_map.fn_syms.get(id)
+
+        if mapped ≢ null then return mapped
+    }
+
+    return fn_symbol(id)
+}
+
+@ public
 fn data_symbol(signed id) → string {
     return "@__faber_data_§"(id)
+}
+
+@ public
+fn data_symbol_in(SymbolMap ∪ none sym_map, signed id) → string {
+    if sym_map ≢ null {
+        let string ∪ none mapped ← sym_map.data_syms.get(id)
+
+        if mapped ≢ null then return mapped
+    }
+
+    return data_symbol(id)
 }
 
 @ public
@@ -89,6 +122,24 @@ fn single_cgu_fn_linkage() → string {
 @ public
 fn single_cgu_data_linkage() → string {
     return "private"
+}
+
+@ public
+fn data_linkage(target.LlvmTarget ∪ none profile, bool is_cross_cgu) → string {
+    if ¬ is_cross_cgu then return single_cgu_data_linkage()
+
+    if profile ≡ null then return "dso_local"
+
+    return target.cross_cgu_linkage(profile, false)
+}
+
+@ public
+fn data_visibility(target.LlvmTarget ∪ none profile, bool is_cross_cgu) → string {
+    if ¬ is_cross_cgu or profile ≡ null {
+        return ""
+    }
+
+    return target.cross_cgu_visibility(profile)
 }
 
 @ public
