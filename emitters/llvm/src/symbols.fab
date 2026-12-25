@@ -115,12 +115,23 @@ fn main_visibility(target.LlvmTarget ∪ none profile) → string {
     return target.entry_main_visibility(profile)
 }
 
+fn canonical_symbol_key(string symbol) → string {
+    if symbol.starts_with(«@"») and symbol.ends_with(«"») and symbol.length() ≽ 3 {
+        return symbol.slice(2, symbol.length() - 1) ⊥ symbol
+    }
+
+    if symbol.starts_with("@") then return symbol.slice(1, symbol.length()) ⊥ symbol
+
+    return symbol
+}
+
 @ public
 fn note_declare(mut DeclareRegistry reg, string symbol, string line) → void {
-    let string ∪ none existing ← reg.decls.get(symbol)
+    let string key ← canonical_symbol_key(symbol)
+    let string ∪ none existing ← reg.decls.get(key)
 
     if existing ≡ null {
-        reg.decls[symbol] ← line
+        reg.decls[key] ← line
     }
 }
 
@@ -194,5 +205,14 @@ describe "deterministic declare registry" {
         assert lines[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn"
         assert lines[1] ≡ "declare float @llvm.fma.f32(float, float, float)"
         assert lines[2] ≡ "declare double @llvm.fma.f64(double, double, double)"
+    }
+
+    test "deduplicates quoted and unquoted spellings of the same LLVM symbol" {
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        sym.note_declare(mut reg, sym.import_symbol("__faber_rt_v1_set_display_tokens"), «declare ccc void @"__faber_rt_v1_set_display_tokens"(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)»)
+        sym.note_declare(mut reg, "@__faber_rt_v1_set_display_tokens", "declare ccc void @__faber_rt_v1_set_display_tokens(ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64)")
+        let list<string> lines ← sym.emit_declares(reg)
+        assert lines.length() ≡ 1
+        assert lines[0].contains("__faber_rt_v1_set_display_tokens")
     }
 }

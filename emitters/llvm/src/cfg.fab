@@ -23,10 +23,14 @@ import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./ops_atomic_simd"
+import from "./ops_call"
 import from "./ops_checked"
 import from "./ops_float"
 import from "./ops_int"
+import from "./ops_mem"
 import from "./symbols"
+import from "./target"
 
 @ public
 class CfgError {
@@ -378,6 +382,67 @@ fn map_float_error(ops_float.FloatError err) → CfgError {
     return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
 }
 
+fn map_mem_error(ops_mem.MemError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+fn map_atomic_simd_error(ops_atomic_simd.AtomicSimdError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+fn map_call_error(ops_call.CallError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+fn require_program(program.Program ∪ none prog, string shape) → program.Program ⇥ CfgError {
+    if prog ≢ null then return prog
+
+    throw make_error("validation", "llvm_validation_failed", shape, "program context is required to resolve `§`"(shape), protocol.EXIT_DATA_ERROR)
+}
+
+fn require_data(program.Program ∪ none prog, signed data_id) → program.DataObject ⇥ CfgError {
+    let program.Program p ← require_program(prog, "data-addr")
+    let program.DataObject ∪ none found ← program.find_data(p, data_id)
+
+    if found ≢ null then return found
+
+    throw make_error("validation", "llvm_validation_failed", "unknown-data", "missing data object d§"(data_id), protocol.EXIT_DATA_ERROR)
+}
+
+fn require_function(program.Program ∪ none prog, signed func_id) → program.Function ⇥ CfgError {
+    let program.Program p ← require_program(prog, "func-ref")
+    let program.Function ∪ none found ← program.find_function(p, func_id)
+
+    if found ≢ null then return found
+
+    throw make_error("validation", "llvm_validation_failed", "unknown-function", "missing function fn§"(func_id), protocol.EXIT_DATA_ERROR)
+}
+
+fn require_import(program.Program ∪ none prog, signed import_id) → program.Import ⇥ CfgError {
+    let program.Program p ← require_program(prog, "import-ref")
+    let program.Import ∪ none found ← program.find_import(p, import_id)
+
+    if found ≢ null then return found
+
+    throw make_error("validation", "llvm_validation_failed", "unknown-import", "missing import imp§"(import_id), protocol.EXIT_DATA_ERROR)
+}
+
+fn result_names_of(list<ir.ValBinding> results) → list<string> {
+    mut list<string> names ← empty
+
+    for from results let res {
+        names.append("%v§"(res.val))
+    }
+
+    return names
+}
+
+fn bind_results(mut LowerCtx ctx, list<ir.ValBinding> results) → void {
+    for from results let res {
+        bind_val(mut ctx, res.val, "%v§"(res.val), res.ty)
+    }
+}
+
 fn emit_const_repr(ir.Constant c) → string ⇥ CfgError {
     if ops_float.is_float_const(c) {
         do {
@@ -410,16 +475,6 @@ fn take_cursor_meta(mut LowerCtx ctx, ops_int.IntCursor cur) → void {
     for from ops_int.finish_cursor(cur) let b {
         ctx.split_blocks.append(b)
     }
-}
-
-fn emit_mem_ptr(LowerCtx ctx, mut list<string> lines, signed bb_id, signed inst_idx, signed addr_val, signed offset) → string ⇥ CfgError {
-    let string base ← lookup_repr(ctx, addr_val)
-
-    if offset ≡ 0 then return base
-
-    let string ptr_name ← "%__gep_bb§_§"(bb_id, inst_idx)
-    lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, base, offset))
-    return ptr_name
 }
 
 fn emit_int_bin(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ CfgError {
@@ -582,6 +637,18 @@ fn emit_select_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, s
     let string t ← lookup_repr(ctx, when_true)
     let string f ← lookup_repr(ctx, when_false)
 
+    if ops_atomic_simd.is_v128(res.ty) {
+        do {
+            ops_atomic_simd.emit_v128_select(mut cur, res.ty, c, t, f, name)
+        }
+        catch err {
+            throw map_atomic_simd_error(err)
+        }
+
+        bind_val(mut ctx, res.val, name, res.ty)
+        return
+    }
+
     do {
         ops_int.emit_select(mut cur, res.ty, c, t, f, name)
     }
@@ -592,26 +659,167 @@ fn emit_select_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, s
     bind_val(mut ctx, res.val, name, res.ty)
 }
 
-fn emit_load_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, signed inst_idx, ir.Inst inst, signed addr, signed offset, types.Ty ty, types.MemFlags flags) → void ⇥ CfgError {
+fn emit_ptr_add_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, signed base, signed offset) → void ⇥ CfgError {
     let ir.ValBinding res ← inst.results[0]
-    let string ptr_repr ← emit_mem_ptr(ctx, mut cur.lines, bb_id, inst_idx, addr, offset)
-    let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
-    let string vol ← when flags.volatile then "volatile " else ""
+    let string b ← lookup_repr(ctx, base)
+    let string off ← lookup_repr(ctx, offset)
     let string name ← dest_name(inst)
-    cur.lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
+    ops_mem.emit_ptr_add(mut cur, b, off, name)
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_load_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, signed addr, signed offset, types.Ty ty, types.MemFlags flags) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string ptr_repr ← lookup_repr(ctx, addr)
+    let string name ← dest_name(inst)
+
+    if ops_atomic_simd.is_v128(ty) {
+        do {
+            ops_atomic_simd.emit_v128_load(mut cur, ptr_repr, offset, ty, flags, name)
+        }
+        catch err {
+            throw map_atomic_simd_error(err)
+        }
+    }
+    else {
+        ops_mem.emit_load(mut cur, ptr_repr, offset, ty, flags, name)
+    }
+
     bind_val(mut ctx, res.val, name, ty)
 }
 
-fn emit_store_inst(LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, signed inst_idx, signed addr, signed offset, signed val, types.MemFlags flags) → void ⇥ CfgError {
-    let string ptr_repr ← emit_mem_ptr(ctx, mut cur.lines, bb_id, inst_idx, addr, offset)
+fn emit_store_inst(LowerCtx ctx, mut ops_int.IntCursor cur, signed addr, signed offset, signed val, types.MemFlags flags) → void ⇥ CfgError {
+    let string ptr_repr ← lookup_repr(ctx, addr)
     let string val_repr ← lookup_repr(ctx, val)
     let types.Ty vty ← lookup_ty(ctx, val)
-    let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
-    let string vol ← when flags.volatile then "volatile " else ""
-    cur.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
+
+    if ops_atomic_simd.is_v128(vty) {
+        do {
+            ops_atomic_simd.emit_v128_store(mut cur, ptr_repr, offset, vty, val_repr, flags)
+        }
+        catch err {
+            throw map_atomic_simd_error(err)
+        }
+    }
+    else {
+        ops_mem.emit_store(mut cur, ptr_repr, offset, vty, val_repr, flags)
+    }
 }
 
-fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+fn emit_memcpy_inst(LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, signed dst, signed src, signed len) → void ⇥ CfgError {
+    let string dst_repr ← lookup_repr(ctx, dst)
+    let string src_repr ← lookup_repr(ctx, src)
+    let types.Ty len_ty ← lookup_ty(ctx, len)
+    let string len_repr ← lookup_repr(ctx, len)
+
+    do {
+        ops_mem.emit_memcpy(mut cur, mut decls, dst_repr, src_repr, len_ty, len_repr)
+    }
+    catch err {
+        throw map_mem_error(err)
+    }
+}
+
+fn emit_memzero_inst(LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, signed dst, signed len) → void ⇥ CfgError {
+    let string dst_repr ← lookup_repr(ctx, dst)
+    let types.Ty len_ty ← lookup_ty(ctx, len)
+    let string len_repr ← lookup_repr(ctx, len)
+
+    do {
+        ops_mem.emit_memzero(mut cur, mut decls, dst_repr, len_ty, len_repr)
+    }
+    catch err {
+        throw map_mem_error(err)
+    }
+}
+
+fn emit_call_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCursor cur, ir.Inst inst, signed func_id, list<signed> args) → void ⇥ CfgError {
+    let program.Function callee ← require_function(prog, func_id)
+    let list<string> arg_reprs ← resolve_args(ctx, args)
+    let list<string> res_names ← result_names_of(inst.results)
+
+    do {
+        ops_call.emit_call_direct(mut cur, callee, arg_reprs, res_names)
+    }
+    catch err {
+        throw map_call_error(err)
+    }
+
+    bind_results(mut ctx, inst.results)
+}
+
+fn emit_call_import_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, signed import_id, list<signed> args) → void ⇥ CfgError {
+    let program.Import imp ← require_import(prog, import_id)
+    let list<string> arg_reprs ← resolve_args(ctx, args)
+    let list<string> res_names ← result_names_of(inst.results)
+
+    do {
+        ops_call.emit_call_import(mut cur, mut decls, imp, arg_reprs, res_names)
+    }
+    catch err {
+        throw map_call_error(err)
+    }
+
+    bind_results(mut ctx, inst.results)
+}
+
+fn emit_call_indirect_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, signed callee, types.Sig sig, list<signed> args) → void ⇥ CfgError {
+    let string callee_ptr ← lookup_repr(ctx, callee)
+    let list<string> arg_reprs ← resolve_args(ctx, args)
+    let list<string> res_names ← result_names_of(inst.results)
+
+    do {
+        ops_call.emit_call_indirect(mut cur, callee_ptr, sig, arg_reprs, res_names)
+    }
+    catch err {
+        throw map_call_error(err)
+    }
+
+    bind_results(mut ctx, inst.results)
+}
+
+fn emit_atomic_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.AtomicOp op, signed addr, signed ∪ none val, signed ∪ none expected, ir.Ordering ordering) → void ⇥ CfgError {
+    let string addr_repr ← lookup_repr(ctx, addr)
+    mut string ∪ none val_repr ← null
+
+    if val ≢ null {
+        val_repr ← lookup_repr(ctx, val)
+    }
+
+    mut string ∪ none exp_repr ← null
+
+    if expected ≢ null {
+        exp_repr ← lookup_repr(ctx, expected)
+    }
+
+    mut string ∪ none dest ← null
+    mut types.Ty ty ← variant types.Ty.I32
+
+    match op {
+        case ir.AtomicOp.Store {
+            if val ≡ null then throw make_error("validation", "llvm_validation_failed", "atomic-store", "atomic store requires val", protocol.EXIT_DATA_ERROR)
+
+            ty ← lookup_ty(ctx, val)
+        }
+        case _ {
+            if inst.results.is_empty() then throw make_error("validation", "llvm_validation_failed", "atomic-result", "atomic operation requires a result binding", protocol.EXIT_DATA_ERROR)
+
+            ty ← inst.results[0].ty
+            dest ← "%v§"(inst.results[0].val)
+        }
+    }
+
+    do {
+        ops_atomic_simd.emit_atomic(mut cur, op, ty, addr_repr, val_repr, exp_repr, ordering, dest)
+    }
+    catch err {
+        throw map_atomic_simd_error(err)
+    }
+
+    bind_results(mut ctx, inst.results)
+}
+
+fn emit_inst(mut LowerCtx ctx, program.Program ∪ none prog, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
     cur.inst_idx ← inst_idx
 
     match inst.op {
@@ -622,7 +830,17 @@ fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareReg
         }
         case StackAddr let slot {
             let ir.ValBinding res ← inst.results[0]
-            bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
+            bind_val(mut ctx, res.val, ops_mem.stack_addr_repr(slot), res.ty)
+        }
+        case DataAddr let data {
+            let program.DataObject d ← require_data(prog, data)
+            let ir.ValBinding res ← inst.results[0]
+            bind_val(mut ctx, res.val, ops_mem.data_addr_repr(d.id), res.ty)
+        }
+        case FuncAddr let func_id {
+            let program.Function f ← require_function(prog, func_id)
+            let ir.ValBinding res ← inst.results[0]
+            bind_val(mut ctx, res.val, ops_mem.func_addr_repr(f.id), res.ty)
         }
         case IntBin let op, lhs, rhs then emit_int_bin(mut ctx, mut cur, inst, op, lhs, rhs)
         case IntBinOvf let op, lhs, rhs then emit_int_ovf_inst(mut ctx, mut cur, mut decls, inst, op, lhs, rhs)
@@ -634,9 +852,16 @@ fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareReg
         case Bit let op, lhs, rhs then emit_bit_inst(mut ctx, mut cur, inst, op, lhs, rhs)
         case BitNot let val then emit_bitnot_inst(mut ctx, mut cur, inst, val)
         case Select let cond, when_true, when_false then emit_select_inst(mut ctx, mut cur, inst, cond, when_true, when_false)
-        case ir.Op.Load let addr, offset, ty, flags then emit_load_inst(mut ctx, mut cur, bb_id, inst_idx, inst, addr, offset, ty, flags)
-        case ir.Op.Store let addr, offset, val, flags then emit_store_inst(ctx, mut cur, bb_id, inst_idx, addr, offset, val, flags)
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 1 scalar lowering", protocol.EXIT_UNSUPPORTED)
+        case PtrAdd let base, offset then emit_ptr_add_inst(mut ctx, mut cur, inst, base, offset)
+        case ir.Op.Load let addr, offset, ty, flags then emit_load_inst(mut ctx, mut cur, inst, addr, offset, ty, flags)
+        case ir.Op.Store let addr, offset, val, flags then emit_store_inst(ctx, mut cur, addr, offset, val, flags)
+        case Fence let ordering then ops_mem.emit_fence(mut cur, ordering)
+        case MemCopy let dst, src, len then emit_memcpy_inst(ctx, mut cur, mut decls, dst, src, len)
+        case MemZero let dst, len then emit_memzero_inst(ctx, mut cur, mut decls, dst, len)
+        case Call let func_id, args then emit_call_inst(mut ctx, prog, mut cur, inst, func_id, args)
+        case CallImport let import_id, args then emit_call_import_inst(mut ctx, prog, mut cur, mut decls, inst, import_id, args)
+        case CallIndirect let callee, sig, args then emit_call_indirect_inst(mut ctx, mut cur, inst, callee, sig, args)
+        case Atomic let op, addr, val, expected, ordering then emit_atomic_inst(mut ctx, mut cur, inst, op, addr, val, expected, ordering)
     }
 }
 
@@ -737,7 +962,15 @@ fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reacha
                 }
                 case StackAddr let slot {
                     let ir.ValBinding res ← inst.results[0]
-                    bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
+                    bind_val(mut ctx, res.val, ops_mem.stack_addr_repr(slot), res.ty)
+                }
+                case DataAddr let data {
+                    let ir.ValBinding res ← inst.results[0]
+                    bind_val(mut ctx, res.val, ops_mem.data_addr_repr(data), res.ty)
+                }
+                case FuncAddr let func_id {
+                    let ir.ValBinding res ← inst.results[0]
+                    bind_val(mut ctx, res.val, ops_mem.func_addr_repr(func_id), res.ty)
                 }
                 case _ {
                     for from inst.results let res {
@@ -749,12 +982,12 @@ fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reacha
     }
 }
 
-fn lower_block_body(mut LowerCtx ctx, mut symbols.DeclareRegistry decls, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
+fn lower_block_body(mut LowerCtx ctx, program.Program ∪ none prog, mut symbols.DeclareRegistry decls, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
     mut ops_int.IntCursor cur ← ops_int.new_cursor(bb.id, default_exit_label(bb.id), ctx.prof.next_meta)
     note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
 
     for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, mut cur, mut decls, bb.id, bb.insts[idx], idx)
+        emit_inst(mut ctx, prog, mut cur, mut decls, bb.insts[idx], idx)
     }
 
     ctx.prof.next_meta ← cur.next_meta
@@ -844,29 +1077,8 @@ fn emit_phis(mut list<string> lines, ir.Block bb, list<Incoming> preds) → void
     }
 }
 
-fn format_param_list(list<types.Ty> params) → string {
-    mut list<string> out ← empty
-
-    for range 0 ‥ params.length() let i {
-        out.append("§ %arg§"(llvm_ty(params[i]), i))
-    }
-
-    return out.join(", ")
-}
-
-@ public
-fn ret_ty_of(types.Sig sig) → string {
-    if sig.rets.length() ≡ 0 then return "void"
-
-    if sig.rets.length() ≡ 1 then return llvm_ty(sig.rets[0])
-
-    return "{ §, § }"(llvm_ty(sig.rets[0]), llvm_ty(sig.rets[1]))
-}
-
 fn emit_allocas(mut list<string> lines, list<program.StackSlot> slots) → void {
-    for from slots let s {
-        lines.append("  %slot_s§ = alloca [§ x i8], align §"(s.id, s.size, s.align))
-    }
+    lines.extend(ops_call.emit_stack_slots(slots))
 }
 
 fn op_needs_trap(ir.Op op) → bool {
@@ -917,19 +1129,25 @@ fn emit_function(program.Function func) → string ⇥ CfgError {
 }
 
 @ public
-fn emit_function_from(program.Function func, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_in_program(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
     let map<signed, string> none_splits ← empty
-    return emit_function_with_splits_from(func, mut decls, none_splits, meta_start)
+    return emit_function_with_splits_impl(prog, func, profile, mut decls, none_splits, meta_start)
 }
 
-fn lower_all_bodies(mut LowerCtx ctx, mut symbols.DeclareRegistry decls, program.Function func, set<signed> reachable, map<signed, string> splits) → map<signed, BlockBody> ⇥ CfgError {
+@ public
+fn emit_function_from(program.Function func, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
+    let map<signed, string> none_splits ← empty
+    return emit_function_with_splits_impl(null, func, null, mut decls, none_splits, meta_start)
+}
+
+fn lower_all_bodies(mut LowerCtx ctx, program.Program ∪ none prog, mut symbols.DeclareRegistry decls, program.Function func, set<signed> reachable, map<signed, string> splits) → map<signed, BlockBody> ⇥ CfgError {
     mut map<signed, BlockBody> bodies ← empty
 
     for from func.blocks let bb {
         if ¬ reachable.has(bb.id) then continue
 
         let string ∪ none split ← splits.get(bb.id)
-        bodies[bb.id] ← lower_block_body(mut ctx, mut decls, func, bb, split)
+        bodies[bb.id] ← lower_block_body(mut ctx, prog, mut decls, func, bb, split)
     }
 
     return bodies
@@ -949,10 +1167,19 @@ fn emit_trampolines(mut list<string> lines, LowerCtx ctx) → void {
     }
 }
 
-fn assemble_function(LowerCtx ctx, program.Function func, set<signed> reachable, map<signed, BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string {
+fn emit_header(program.Function func, target.LlvmTarget ∪ none profile) → string ⇥ CfgError {
+    do {
+        return ops_call.emit_fn_header_single_cgu(func, profile)
+    }
+    catch err {
+        throw map_call_error(err)
+    }
+}
+
+fn assemble_function(LowerCtx ctx, program.Function func, target.LlvmTarget ∪ none profile, set<signed> reachable, map<signed, BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string ⇥ CfgError {
     mut list<string> lines ← empty
     let ir.Block entry ← func.blocks[0]
-    lines.append("define § § § §(§) {"(symbols.single_cgu_fn_linkage(), llvm_cc(func.sig.cc), ret_ty_of(func.sig), symbols.fn_symbol(func.id), format_param_list(func.sig.params)))
+    lines.append(emit_header(func, profile))
 
     if looping_entry {
         lines.append("__entry:")
@@ -1000,11 +1227,11 @@ fn assemble_function(LowerCtx ctx, program.Function func, set<signed> reachable,
 @ public
 fn emit_function_with_splits(program.Function func, map<signed, string> splits) → string ⇥ CfgError {
     mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
-    let EmittedFunction emitted ← emit_function_with_splits_from(func, mut decls, splits, 0)
+    let EmittedFunction emitted ← emit_function_with_splits_impl(null, func, null, mut decls, splits, 0)
     return emitted.text
 }
 
-fn emit_function_with_splits_from(program.Function func, mut symbols.DeclareRegistry decls, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_with_splits_impl(program.Program ∪ none prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
     if func.blocks.length() ≡ 0 then throw make_error("validation", "llvm_validation_failed", "empty-function", "function has no blocks", protocol.EXIT_DATA_ERROR)
 
     mut LowerCtx ctx ← LowerCtx { prof ← ops_checked.new_prof_state(meta_start) }
@@ -1013,14 +1240,14 @@ fn emit_function_with_splits_from(program.Function func, mut symbols.DeclareRegi
     plan_duplicate_edges(mut ctx, func, reachable)
     let bool looping_entry ← entry_has_predecessor(func, reachable)
     prebind_reachable(mut ctx, func, reachable, looping_entry)
-    let map<signed, BlockBody> bodies ← lower_all_bodies(mut ctx, mut decls, func, reachable, splits)
+    let map<signed, BlockBody> bodies ← lower_all_bodies(mut ctx, prog, mut decls, func, reachable, splits)
     let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, reachable, looping_entry)
 
     if ctx.needs_trap {
         symbols.note_trap_helper(mut decls)
     }
 
-    return EmittedFunction { text ← assemble_function(ctx, func, reachable, bodies, incoming, looping_entry), next_meta ← ctx.prof.next_meta }
+    return EmittedFunction { text ← assemble_function(ctx, func, profile, reachable, bodies, incoming, looping_entry), next_meta ← ctx.prof.next_meta }
 }
 
 +++ faber test
