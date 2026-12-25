@@ -387,6 +387,95 @@ fn collection_needs_graph(
     }
 }
 
+/// Return `true` when `entries` cover `[0, total_size)` with no gaps or overlapping writes.
+fn entries_cover_layout<'a>(
+    total_size: u32,
+    entries: impl IntoIterator<Item = (u32, &'a ValueRepr)>,
+) -> bool {
+    if total_size == 0 {
+        return false;
+    }
+    let mut ranges = Vec::new();
+    for (offset, repr) in entries {
+        if !repr_fully_covers_bytes(repr) {
+            return false;
+        }
+        let Some(end) = offset.checked_add(repr.storage_size()) else {
+            return false;
+        };
+        if end > offset {
+            ranges.push((offset, end));
+        }
+    }
+    ranges.sort_unstable();
+    let mut covered_until: u32 = 0;
+    for (start, end) in ranges {
+        if start != covered_until || end > total_size {
+            return false;
+        }
+        covered_until = end;
+    }
+    covered_until == total_size
+}
+
+fn repr_fully_covers_bytes(repr: &ValueRepr) -> bool {
+    match repr {
+        ValueRepr::Void
+        | ValueRepr::Nil
+        | ValueRepr::Never
+        | ValueRepr::Scalar(_)
+        | ValueRepr::Handle(_)
+        | ValueRepr::RuntimeArray(_) => true,
+        ValueRepr::Physical(layout) => physical_fully_covers_bytes(layout),
+    }
+}
+
+fn physical_fully_covers_bytes(layout: &PhysicalLayout) -> bool {
+    if layout.size == 0 {
+        return true;
+    }
+    match &layout.kind {
+        // WHY: `WideLimbsHeader` is packed (u16 + u8 + u8 + u32 = 8 B, zero padding)
+        // followed immediately by `ceil(bits / 64)` contiguous `u64` limbs.
+        AggregateLayoutKind::WideLimbs { bits, .. } => {
+            *bits > 0 && layout.size == 8 + u32::from(*bits).div_ceil(64) * 8
+        }
+        AggregateLayoutKind::Record(fields) | AggregateLayoutKind::Struct { fields, .. } => {
+            entries_cover_layout(layout.size, fields.iter().map(|f| (f.offset, &f.repr)))
+        }
+        AggregateLayoutKind::Tuple(members) => {
+            entries_cover_layout(layout.size, members.iter().map(|m| (m.offset, &m.repr)))
+        }
+        // EDGE: Options, enums, unions, and bounded arrays may carry alignment padding
+        // or inactive payload/element bytes, so keep the zero-fill.
+        AggregateLayoutKind::BoundedArray { .. }
+        | AggregateLayoutKind::Option { .. }
+        | AggregateLayoutKind::Enum { .. }
+        | AggregateLayoutKind::Union { .. } => false,
+    }
+}
+
+/// Return `true` when `layout.size > 0` and `named` initializes every byte of
+/// `[0, layout.size)` without duplicates, gaps, overlaps, or inner padding.
+fn named_fields_cover_layout(
+    layout: &PhysicalLayout,
+    fields: &[crate::layout::FieldLayout],
+    named: &[radix_mir::MirNamedOperand],
+) -> bool {
+    let mut seen = HashSet::with_capacity(named.len());
+    let mut entries = Vec::with_capacity(named.len());
+    for item in named {
+        if !seen.insert(item.name) {
+            return false;
+        }
+        let Some(field) = fields.iter().find(|f| f.name == item.name) else {
+            return false;
+        };
+        entries.push((field.offset, &field.repr));
+    }
+    entries_cover_layout(layout.size, entries)
+}
+
 impl FnLowerer<'_> {
     /// Allocate and initialize an arena-boxed nominal `struct` (`HandleKind::BoxedStruct`).
     pub(crate) fn lower_boxed_struct_construct(
@@ -412,7 +501,9 @@ impl FnLowerer<'_> {
         };
         let box_size = layout.size.max(1);
         let box_ptr = self.emit_arena_alloc(&mut cursor.insts, box_size, layout.align.max(1));
-        self.emit_mem_zero(&mut cursor.insts, box_ptr, box_size);
+        if !named_fields_cover_layout(&layout, fields, named) {
+            self.emit_mem_zero(&mut cursor.insts, box_ptr, box_size);
+        }
         for item in named {
             let Some(field) = fields.iter().find(|f| f.name == item.name) else {
                 return Err(refuse("aggregate-construct-unknown-field", &self.name));
