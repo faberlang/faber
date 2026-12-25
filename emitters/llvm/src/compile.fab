@@ -350,6 +350,7 @@ fn parse_max_stage_bytes(string raw) → signed {
 
     do {
         let signed n ↤ trimmed
+
         if n ≺ 0 then return 0
 
         return n
