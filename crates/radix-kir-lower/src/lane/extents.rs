@@ -114,14 +114,15 @@ pub(crate) fn tensor_rank(
     tensor_field_rank(function, context, local, None)
 }
 
-/// The per-axis extents of a tensor parameter's (or its field's) type when
-/// every axis is a literal: `None` for a tensor of run-time or symbolic shape.
-pub(crate) fn tensor_static_extents(
+/// The per-axis literal extents of a tensor parameter's (or its field's) type:
+/// `Some(n)` for a literal axis extent, `None` for a symbolic or run-time
+/// axis, or `None` at top level when the tensor's shape is not decomposed.
+pub(crate) fn tensor_axis_extents(
     function: &radix_mir::MirFunction,
     context: &radix_mir::MirValidationContext<'_>,
     local: Option<radix_mir::MirLocalId>,
     field: Option<radix_lexer::Symbol>,
-) -> Option<Vec<u64>> {
+) -> Option<Vec<Option<u64>>> {
     let ty = radix_mir::class_param::resource_tensor_type(local, field, function, context)?;
     let types = context.types.as_table();
     let Type::Tensor(_, shape) = types.get(resolve(types, ty)) else {
@@ -132,10 +133,23 @@ pub(crate) fn tensor_static_extents(
         _ => None,
     };
     match types.get_index(*shape) {
-        IndexExpr::Literal(extent) => Some(vec![*extent]),
-        IndexExpr::Tuple(dims) => dims.iter().map(|dim| extent(*dim)).collect(),
-        _ => None,
+        IndexExpr::Tuple(dims) => Some(dims.iter().map(|dim| extent(*dim)).collect()),
+        IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
+        _ => Some(vec![extent(*shape)]),
     }
+}
+
+/// The per-axis extents of a tensor parameter's (or its field's) type when
+/// every axis is a literal: `None` for a tensor of run-time or symbolic shape.
+pub(crate) fn tensor_static_extents(
+    function: &radix_mir::MirFunction,
+    context: &radix_mir::MirValidationContext<'_>,
+    local: Option<radix_mir::MirLocalId>,
+    field: Option<radix_lexer::Symbol>,
+) -> Option<Vec<u64>> {
+    tensor_axis_extents(function, context, local, field)?
+        .into_iter()
+        .collect()
 }
 
 pub(crate) fn tensor_field_rank(

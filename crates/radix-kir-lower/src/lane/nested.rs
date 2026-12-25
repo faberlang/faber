@@ -182,8 +182,14 @@ fn group_fold_checks(
         None,
         || unsupported("a thread group fold whose extents are not its source's"),
     )?;
-    let count = suffix_domain(kernel, args, group_axes, rank, reduction.coordinates.len())?
-        .ok_or_else(|| unsupported("a thread group fold whose source has no literal suffix"))?;
+    let domain = suffix_domain(
+        kernel,
+        args,
+        group_axes,
+        rank,
+        reduction.coordinates.len(),
+        &bound,
+    )?;
     nested_call_over(
         args,
         reduction.coordinates.len(),
@@ -191,26 +197,41 @@ fn group_fold_checks(
         kernel,
         &bound,
         group_axes,
-        Some(count),
+        NestedDomainSource::GroupSuffix(domain),
     )?;
     Ok(())
 }
 
-/// The selected cell count of the suffix `[G,R)`: the product of the source's
-/// literal suffix dimensions when every one is literal, else zero (a run-time
-/// shape binds its extents, so no literal count can stand in for it). Each
-/// literal extent operand must also equal its own suffix dimension, so a
-/// same-product axis permutation cannot pass. A coordinate-omitted call
-/// (`extent_operands == 0`) carries no extent operands; the product still
-/// comes from the literal suffix, and [`nested_call_over`] synthesizes Bound
-/// axes over `[group_axes, source_rank)`.
+/// Whether a strict-prefix group fold's suffix axes are all statically sized
+/// literals or include at least one symbolic/run-time axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SuffixDomain {
+    Literal(u64),
+    Symbolic,
+}
+
+/// Which domain bounds a nested reduction call's extents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NestedDomainSource {
+    FullSource,
+    GroupSuffix(SuffixDomain),
+}
+
+/// Validate and classify the suffix `[G, R)` of a strict-prefix `thread group`
+/// fold. Returns `SuffixDomain::Literal(product)` when every suffix axis is a
+/// literal (preserving static non-emptiness for `max`/`min`), or
+/// `SuffixDomain::Symbolic` when any suffix axis is symbolic or run-time. Each
+/// declared extent operand must match its own suffix dimension (either equal to
+/// its literal dimension or bound to `(source_local, G + i)`), so same-product
+/// permutations, wrong ranks, or cross-tensor extents are refused.
 pub(super) fn suffix_domain(
     kernel: &LaneKernel<'_>,
     args: &[MirOperand],
     group_axes: u8,
     rank: u8,
     extent_operands: usize,
-) -> Result<Option<u64>, LowerError> {
+    bound: &std::collections::BTreeMap<Slot, (MirLocalId, u32)>,
+) -> Result<SuffixDomain, LowerError> {
     let Some(MirOperand::Place(source)) = args.first() else {
         return Err(unsupported(
             "a thread group fold over a tensor that is not a kernel parameter",
@@ -237,47 +258,70 @@ pub(super) fn suffix_domain(
             "a thread group fold over a tensor that is not the group's source",
         ));
     }
-    let Some(extents) = (source.projections.is_empty())
-        .then(|| {
-            super::extents::tensor_static_extents(
-                kernel.function,
-                kernel.context,
-                Some(*source_local),
-                None,
-            )
-        })
-        .flatten()
-    else {
-        return Ok(Some(0));
-    };
-    let extents = extents
+    if !source.projections.is_empty() {
+        return Err(unsupported(
+            "a thread group fold whose extents are not its source's",
+        ));
+    }
+    let axis_extents = super::extents::tensor_axis_extents(
+        kernel.function,
+        kernel.context,
+        Some(*source_local),
+        None,
+    )
+    .ok_or_else(|| unsupported("a thread group fold whose extents are not its source's"))?;
+    let extents = axis_extents
         .get(usize::from(group_axes)..usize::from(rank))
         .ok_or_else(|| unsupported("a thread group fold whose extents are not its source's"))?;
-    // Coordinate-omitted folds declare no extent operands: synthesize the
-    // suffix cell count from the literal shape and let `nested_call_over`'s
-    // rank-zero branch bind `[group_axes, source_rank)`.
-    if extent_operands == 0 {
-        return Ok(extents
-            .iter()
-            .try_fold(1_u64, |product, extent| product.checked_mul(*extent)));
-    }
-    // The call is `[src, extent×R, coalesce?, capture×n, Function]`: the
-    // extents lead, and `nested_call_over` takes the rest apart.
-    let operands = args
-        .get(1..1 + extents.len())
-        .ok_or_else(|| unsupported("a thread group fold whose extents are not its source's"))?;
-    for (operand, extent) in operands.iter().zip(extents) {
-        if let MirOperand::Constant(MirConstant::Int(literal)) = operand
-            && u64::try_from(*literal) != Ok(*extent)
-        {
+    if extent_operands > 0 {
+        if extent_operands != extents.len() {
             return Err(unsupported(
                 "a thread group fold whose extents are not its source's",
             ));
         }
+        // The call is `[src, extent×R, coalesce?, capture×n, Function]`: the
+        // extents lead, and `nested_call_over` takes the rest apart.
+        let operands = args
+            .get(1..1 + extent_operands)
+            .ok_or_else(|| unsupported("a thread group fold whose extents are not its source's"))?;
+        for (axis_offset, (operand, static_extent)) in operands.iter().zip(extents).enumerate() {
+            let expected_axis = u32::from(group_axes)
+                + u32::try_from(axis_offset)
+                    .map_err(|_| super::types::impossible("a tensor axis above 255"))?;
+            match operand {
+                MirOperand::Constant(MirConstant::Int(literal)) => {
+                    if static_extent.is_none_or(|expected| u64::try_from(*literal) != Ok(expected))
+                    {
+                        return Err(unsupported(
+                            "a thread group fold whose extents are not its source's",
+                        ));
+                    }
+                }
+                _ => {
+                    let matches_source = slot_of_operand(operand)
+                        .and_then(|slot| bound.get(&slot))
+                        .is_some_and(|&(tensor, axis)| {
+                            tensor == *source_local && axis == expected_axis
+                        });
+                    if !matches_source {
+                        return Err(unsupported(
+                            "a thread group fold whose extents are not its source's",
+                        ));
+                    }
+                }
+            }
+        }
     }
-    Ok(extents
-        .iter()
-        .try_fold(1_u64, |product, extent| product.checked_mul(*extent)))
+    if extents.iter().all(Option::is_some) {
+        let count = extents
+            .iter()
+            .flatten()
+            .try_fold(1_u64, |product, extent| product.checked_mul(*extent))
+            .ok_or_else(|| unsupported("a thread group fold whose source has no literal suffix"))?;
+        Ok(SuffixDomain::Literal(count))
+    } else {
+        Ok(SuffixDomain::Symbolic)
+    }
 }
 
 /// One extent operand of a nested reduction call: the source's own bound
@@ -319,11 +363,19 @@ pub(super) fn nested_call<'a>(
     kernel: &LaneKernel<'_>,
     bound: &std::collections::BTreeMap<Slot, (MirLocalId, u32)>,
 ) -> Result<NestedCall<'a>, LowerError> {
-    nested_call_over(args, rank, captures, kernel, bound, 0, None)
+    nested_call_over(
+        args,
+        rank,
+        captures,
+        kernel,
+        bound,
+        0,
+        NestedDomainSource::FullSource,
+    )
 }
 
 /// As [`nested_call`], for a fold over the source axes `[axis_base, axis_base + rank)`
-/// selecting `count` cells (`None` for an ordinary lane region's whole source).
+/// bounded by `domain`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn nested_call_over<'a>(
     args: &'a [MirOperand],
@@ -332,7 +384,7 @@ pub(super) fn nested_call_over<'a>(
     kernel: &LaneKernel<'_>,
     bound: &std::collections::BTreeMap<Slot, (MirLocalId, u32)>,
     axis_base: u8,
-    count: Option<u64>,
+    domain: NestedDomainSource,
 ) -> Result<NestedCall<'a>, LowerError> {
     let Some(MirOperand::Place(source_place)) = args.first() else {
         return Err(unsupported(
@@ -391,12 +443,12 @@ pub(super) fn nested_call_over<'a>(
         }
         extents
     } else {
-        // The extents are the source's own: the printed program counts the
-        // tensor's true shape, so a call that counts anything else is not
-        // this reduction.
-        let count = match count {
-            Some(count) => count,
-            None => kernel
+        if matches!(domain, NestedDomainSource::FullSource) {
+            // The extents are the source's own: the printed program counts the
+            // tensor's true shape, so a call that counts anything else is not
+            // this reduction. For a strict-prefix group fold, `suffix_domain`
+            // has already verified each suffix axis individually.
+            let count = kernel
                 .signature
                 .resources_by_binding()
                 .find(|resource| {
@@ -408,19 +460,19 @@ pub(super) fn nested_call_over<'a>(
                 .map(|resource| resource.element_count)
                 .ok_or_else(|| {
                     unsupported("a nested reduction whose extents are not its source's")
-                })?,
-        };
-        if !extents_are_the_sources(
-            extents_operands,
-            bound,
-            *source_local,
-            u32::from(axis_base),
-            rank,
-            count,
-        ) {
-            return Err(unsupported(
-                "a nested reduction whose extents are not its source's",
-            ));
+                })?;
+            if !extents_are_the_sources(
+                extents_operands,
+                bound,
+                *source_local,
+                u32::from(axis_base),
+                rank,
+                count,
+            ) {
+                return Err(unsupported(
+                    "a nested reduction whose extents are not its source's",
+                ));
+            }
         }
         extents_operands
             .iter()
@@ -773,3 +825,7 @@ mod tests;
 #[cfg(test)]
 #[path = "nested_half_capture_test.rs"]
 mod half_capture_test;
+
+#[cfg(test)]
+#[path = "nested_group_symbolic_test.rs"]
+mod group_symbolic_test;

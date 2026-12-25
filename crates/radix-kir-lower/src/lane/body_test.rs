@@ -157,6 +157,8 @@ fn pure_term_expr_accepts_single_assignment_and_defers_effects() {
         scalar: ScalarType::F32,
         params: Vec::new(),
         vars: 1,
+        private_arrays: Vec::new(),
+        next_private: 0,
     };
     assert_eq!(pure_term_expr(&ok_term), Some(expr::lit_f32(2.5)));
 
@@ -176,6 +178,8 @@ fn pure_term_expr_accepts_single_assignment_and_defers_effects() {
         scalar: ScalarType::F32,
         params: Vec::new(),
         vars: 1,
+        private_arrays: Vec::new(),
+        next_private: 0,
     };
     assert!(pure_term_expr(&faulting).is_none());
 
@@ -195,6 +199,8 @@ fn pure_term_expr_accepts_single_assignment_and_defers_effects() {
         scalar: ScalarType::F32,
         params: Vec::new(),
         vars: 1,
+        private_arrays: Vec::new(),
+        next_private: 0,
     };
     assert!(pure_term_expr(&double_assign).is_none());
 
@@ -214,6 +220,8 @@ fn pure_term_expr_accepts_single_assignment_and_defers_effects() {
         scalar: ScalarType::F32,
         params: Vec::new(),
         vars: 2,
+        private_arrays: Vec::new(),
+        next_private: 0,
     };
     assert!(pure_term_expr(&extra_stmt).is_none());
 }
