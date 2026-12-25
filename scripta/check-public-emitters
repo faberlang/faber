@@ -10,7 +10,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-NAME = re.compile(r"[a-z][a-z0-9-]*")
+NAME = re.compile(r"[a-z][a-z0-9_-]*")
 ROOT_FILES = {"README.md", "LICENSE-MIT", "LICENSE-APACHE", "faber.toml", ".gitignore"}
 IMPORT = re.compile(r'^\s*(?:import\s+from|importa\s+ex)\s+"([^"]+)"', re.M)
 

@@ -8,7 +8,7 @@ import sys
 import tomllib
 
 STABLE = {"rust", "python", "typescript", "go", "metal", "cuda"}
-NAME = re.compile(r"[a-z][a-z0-9-]*")
+NAME = re.compile(r"[a-z][a-z0-9_-]*")
 ALIASES = {"ts": "typescript", "metal-text": "metal"}
 BUILTINS = ("python", "typescript", "go", "c", "swift")
 SCALAR = "main {\n    let int n ← 4217\n}\n"
@@ -24,7 +24,7 @@ def repositories():
     while True:
         rows = api(f"installation/repositories?per_page=100&page={page}")["repositories"]
         for row in rows:
-            if not row["archived"] and re.fullmatch(r"faberlang/faber-emit-[a-z][a-z0-9-]*", row["full_name"]):
+            if not row["archived"] and re.fullmatch(r"faberlang/faber-emit-[a-z][a-z0-9_-]*", row["full_name"]):
                 yield row["full_name"]
         if len(rows) < 100:
             return
@@ -37,7 +37,7 @@ def releases():
     candidates = {}
     for page in json.loads(rows):
         for row in page:
-            m = re.fullmatch(r"faber-emit-([a-z][a-z0-9-]*)-v(\d+)\.(\d+)\.(\d+)", row["tag_name"])
+            m = re.fullmatch(r"faber-emit-([a-z][a-z0-9_-]*)-v(\d+)\.(\d+)\.(\d+)", row["tag_name"])
             if not m or row["draft"] or row["prerelease"]:
                 continue
             name = m[1]

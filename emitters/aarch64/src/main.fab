@@ -1,0 +1,437 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/main.fab} is the external plugin CLI entry point
+for the pure-Faber \texttt{aarch64} direct-ISA emitter
+(\texttt{faber-emit-aarch64}). It implements the protocol-v1
+\texttt{capabilities} handshake and \texttt{emit} CLI argument validation over
+canonical \texttt{+++ sexp lir} input.
+
+\subsection*{CLI Surface and Failure Behavior}
+\begin{itemize}
+  \item \texttt{capabilities}: prints the protocol-v1 JSON descriptor
+        advertising \texttt{target = "aarch64"}, \texttt{output\_extension = "o"},
+        and LIR schema 1 / canonical format 1 ingress.
+  \item \texttt{emit [--asm] [--arch <triple>] [--opt <none|basic>] [--token-*] [-o <path>] [path|-]}:
+        validates CLI options, target architecture triples
+        (\texttt{aarch64-apple-darwin}, \texttt{aarch64-unknown-linux-gnu},
+        \texttt{aarch64}, \texttt{arm64}, \texttt{arm64-apple-darwin}), and
+        input readability via \texttt{norma:emitter/cli}.
+  \item \textbf{Fail-closed refusals:} until Wave 4 wires ARM64 instruction
+        encoding and \texttt{norma:object/\{macho,elf\}} emission, \texttt{emit}
+        emits a structured \texttt{target\_refusal} JSON record via
+        \texttt{norma:emitter/protocol} and exits with
+        \texttt{protocol.EXIT\_REFUSAL} (65) without writing partial output.
+\end{itemize}
+
++++ faber
+# Pure-Faber aarch64 external emitter plugin scaffold over norma:emitter/protocol and norma:emitter/cli.
+import from "norma:console"
+import from "norma:emitter/cli"
+import from "norma:emitter/protocol"
+import from "norma:process"
+
+const string TARGET_NAME = "aarch64"
+
+@ public
+class EmitArgs {
+    mut string input_path = ""
+    mut string output_path = ""
+    mut string arch = ""
+    mut string opt_level = "basic"
+    mut bool assembly = false
+    mut string token_true = "true"
+    mut string token_false = "false"
+    mut string token_none = "none"
+    mut string token_tuple = "tuple"
+}
+
+@ public
+fn capabilities_json() → string {
+    return «{↵  "protocol_version": 1,↵  "target": "aarch64",↵  "description": "Pure-Faber AArch64 direct-ISA native emitter plugin over norma:isa and +++ sexp lir",↵  "output_extension": "o",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": []↵    }↵  ]↵}»
+}
+
+@ public
+fn usage_text() → string {
+    return "usage: faber-emit-aarch64 <capabilities | emit [--asm] [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [-o|--output <path>] [path|-]>"
+}
+
+@ public
+fn usage_refusal(string message) → protocol.Refusal {
+    return protocol.target_refusal(TARGET_NAME, "usage", "aarch64_usage_error", "cli", message)
+}
+
+@ public
+fn io_refusal(string message) → protocol.Refusal {
+    return protocol.target_refusal(TARGET_NAME, "io", "aarch64_io_error", "io", message)
+}
+
+@ public
+fn codegen_refusal(EmitArgs opts) → protocol.Refusal {
+    let string mode ← when opts.assembly then "assembly" else "object"
+    let string target_arch ← when opts.arch.is_empty() then "default" else opts.arch
+    return protocol.not_yet(TARGET_NAME, "codegen", "aarch64 §{mode} emission for arch `§{arch}` is not yet wired (Wave 0 scaffold)"(mode: mode, arch: target_arch))
+}
+
+@ public
+fn supports_arch(string arch) → bool {
+    return arch ∈ ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "aarch64", "arm64", "arm64-apple-darwin"]
+}
+
+@ public
+fn validate_arch(string arch) → void ⇥ string {
+    if arch.is_empty() then return
+
+    if supports_arch(arch) then return
+
+    throw "unsupported `--arch` value for aarch64: `§`"(arch)
+}
+
+fn validate_opt_level(string val) → string ⇥ string {
+    if val ∈ ["none", "basic"] then return val
+
+    throw "`--opt` expects `none` or `basic`, got `§`"(val)
+}
+
+fn require_arg_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() then throw "`§` requires a value"(flag)
+
+    return args[idx + 1]
+}
+
+fn require_non_empty_arg_value(list<string> args, signed idx, string flag) → string ⇥ string {
+    let string val ← require_arg_value(args, idx, flag)
+    require ¬ val.is_empty() throw "`§` requires a non-empty value"(flag)
+    return val
+}
+
+fn require_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val.is_empty() then throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_token_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--token-true" {
+        out.token_true ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-true=") {
+        out.token_true ← arg.slice(13, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-false" {
+        out.token_false ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-false=") {
+        out.token_false ← arg.slice(14, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-none" {
+        out.token_none ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-none=") {
+        out.token_none ← arg.slice(13, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-tuple" {
+        out.token_tuple ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-tuple=") {
+        out.token_tuple ← arg.slice(14, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    return null
+}
+
+fn parse_value_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ∈ ["-o", "--output"] {
+        out.output_path ← require_non_empty_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--output=") {
+        out.output_path ← require_suffix(arg, 9, "--output")
+        return idx + 1
+    }
+
+    if arg ≡ "--arch" {
+        out.arch ← require_non_empty_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--arch=") {
+        out.arch ← require_suffix(arg, 7, "--arch")
+        return idx + 1
+    }
+
+    if arg ≡ "--opt" {
+        out.opt_level ← validate_opt_level(require_arg_value(args, idx, arg))
+        return idx + 2
+    }
+
+    if arg.starts_with("--opt=") {
+        out.opt_level ← validate_opt_level(require_suffix(arg, 6, "--opt"))
+        return idx + 1
+    }
+
+    return null
+}
+
+fn parse_one_emit_arg(list<string> args, signed idx, mut EmitArgs out) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    if arg ≡ "--asm" {
+        out.assembly ← true
+        return idx + 1
+    }
+
+    let signed ∪ none value_next ← parse_value_flag(args, idx, mut out)
+
+    if value_next ≢ null then return value_next
+
+    let signed ∪ none tok_next ← parse_token_flag(args, idx, mut out)
+
+    if tok_next ≢ null then return tok_next
+
+    reject arg.starts_with("-") and arg ≢ "-" throw "unknown flag: `§`"(arg)
+    require out.input_path.is_empty() throw "unexpected positional argument: `§`"(arg)
+    out.input_path ← arg
+    return idx + 1
+}
+
+@ public
+fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
+    require ¬ args.is_empty() and args[0] ≡ "emit" throw "expected `emit` command"
+    mut EmitArgs out ← EmitArgs {}
+    mut bool positional_only ← false
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if positional_only {
+            require out.input_path.is_empty() throw "unexpected positional argument: `§`"(arg)
+            out.input_path ← arg
+            i ↑
+        }
+        elif arg ≡ "--" {
+            positional_only ← true
+            i ↑
+        }
+        else {
+            i ← parse_one_emit_arg(args, i, mut out)
+        }
+    }
+
+    return out
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.is_empty() {
+        console.warn_line(usage_text())
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["help", "--help", "-h"] {
+        do {
+            console.write_line(usage_text())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if cmd ∈ ["capabilities", "--capabilities"] {
+        if args.length() ≻ 1 {
+            protocol.write_refusal(usage_refusal("unexpected argument after capabilities: `§`"(args[1])))
+            process.exit_process(protocol.EXIT_USAGE)
+        }
+
+        do {
+            console.write_line(capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if cmd ≢ "emit" {
+        protocol.write_refusal(usage_refusal("unknown command: `§`"(cmd)))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    mut EmitArgs opts ← EmitArgs {}
+
+    do {
+        opts ← parse_emit_args(args)
+        validate_arch(opts.arch)
+    }
+    catch msg {
+        protocol.write_refusal(usage_refusal(msg))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    do {
+        let string ? ← cli.read_input(opts.input_path)
+    }
+    catch msg {
+        protocol.write_refusal(io_refusal(msg))
+        process.exit_process(protocol.EXIT_NO_INPUT)
+    }
+
+    protocol.write_refusal(codegen_refusal(opts))
+    process.exit_process(protocol.EXIT_REFUSAL)
+}
+
++++ faber test
+import from "norma:emitter/protocol"
+import from "./main" let cli_main
+
+fn parse_err(list<string> args) → string {
+    do {
+        let _ opts ← cli_main.parse_emit_args(args)
+        cli_main.validate_arch(opts.arch)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "aarch64 plugin capabilities" {
+    test "advertises protocol-v1 object LIR capabilities" {
+        let string json ← cli_main.capabilities_json()
+        assert json.contains(«"protocol_version": 1»)
+        assert json.contains(«"target": "aarch64"»)
+        assert json.contains(«"output_extension": "o"»)
+        assert json.contains(«"supports_package": true»)
+        assert json.contains(«"supports_rational": false»)
+        assert json.contains(«"supports_build": false»)
+        assert json.contains(«"supports_run": false»)
+        assert json.contains(«"tier": "lir"»)
+        assert json.contains(«"schema_version": 1»)
+        assert json.contains(«"formats": [1]»)
+        assert json.contains(«"features": []»)
+    }
+}
+
+describe "aarch64 plugin CLI argument parsing" {
+    test "parses defaults and all supported emit flags" {
+        let cli_main.EmitArgs defaults ← cli_main.parse_emit_args(["emit"]) ⊥ cli_main.EmitArgs {}
+        assert defaults.input_path ≡ ""
+        assert defaults.output_path ≡ ""
+        assert defaults.arch ≡ ""
+        assert defaults.opt_level ≡ "basic"
+        assert ¬ defaults.assembly
+        assert defaults.token_true ≡ "true"
+        assert defaults.token_false ≡ "false"
+        assert defaults.token_none ≡ "none"
+        assert defaults.token_tuple ≡ "tuple"
+
+        let cli_main.EmitArgs parsed ← cli_main.parse_emit_args(["emit", "--asm", "--arch", "aarch64-apple-darwin", "--opt", "none", "--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta", "-o", "out.s", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert parsed.assembly
+        assert parsed.arch ≡ "aarch64-apple-darwin"
+        assert parsed.opt_level ≡ "none"
+        assert parsed.token_true ≡ "verum"
+        assert parsed.token_false ≡ "falsum"
+        assert parsed.token_none ≡ "nihil"
+        assert parsed.token_tuple ≡ "iuncta"
+        assert parsed.output_path ≡ "out.s"
+        assert parsed.input_path ≡ "in.lir"
+
+        let cli_main.EmitArgs eq_parsed ← cli_main.parse_emit_args(["emit", "--output=out.o", "--arch=aarch64-unknown-linux-gnu", "--opt=basic", "--token-true=yes", "--token-false=no", "--token-none=", "--token-tuple=pair", "-"]) ⊥ cli_main.EmitArgs {}
+        assert eq_parsed.output_path ≡ "out.o"
+        assert eq_parsed.arch ≡ "aarch64-unknown-linux-gnu"
+        assert eq_parsed.opt_level ≡ "basic"
+        assert eq_parsed.token_true ≡ "yes"
+        assert eq_parsed.token_false ≡ "no"
+        assert eq_parsed.token_none ≡ ""
+        assert eq_parsed.token_tuple ≡ "pair"
+        assert eq_parsed.input_path ≡ "-"
+
+        let cli_main.EmitArgs dash_pos ← cli_main.parse_emit_args(["emit", "--", "-in.lir"]) ⊥ cli_main.EmitArgs {}
+        assert dash_pos.input_path ≡ "-in.lir"
+    }
+
+    test "refuses unknown flags, missing values, invalid opt, foreign arch, and extra positionals" {
+        assert parse_err([]) ≢ ""
+        assert parse_err(["emit", "--bogus"]) ≢ ""
+        assert parse_err(["emit", "-o"]) ≢ ""
+        assert parse_err(["emit", "-o", ""]) ≢ ""
+        assert parse_err(["emit", "--output="]) ≢ ""
+        assert parse_err(["emit", "--arch"]) ≢ ""
+        assert parse_err(["emit", "--arch", ""]) ≢ ""
+        assert parse_err(["emit", "--arch="]) ≢ ""
+        assert parse_err(["emit", "--arch", "x86_64-unknown-linux-gnu"]) ≢ ""
+        assert parse_err(["emit", "--opt"]) ≢ ""
+        assert parse_err(["emit", "--opt", "O2"]) ≢ ""
+        assert parse_err(["emit", "--opt="]) ≢ ""
+        assert parse_err(["emit", "--token-true"]) ≢ ""
+        assert parse_err(["emit", "--token-false"]) ≢ ""
+        assert parse_err(["emit", "--token-none"]) ≢ ""
+        assert parse_err(["emit", "--token-tuple"]) ≢ ""
+        assert parse_err(["emit", "a.lir", "b.lir"]) ≢ ""
+    }
+}
+
+describe "aarch64 fail-closed refusal formatting" {
+    test "formats structured target_refusal envelopes for codegen, usage, and io" {
+        let cli_main.EmitArgs obj_opts ← cli_main.EmitArgs { arch ← "aarch64-apple-darwin" }
+        let string obj_json ← protocol.refusal_json(cli_main.codegen_refusal(obj_opts)) ⊥ ""
+        assert obj_json.contains(«"kind":"target_refusal"»)
+        assert obj_json.contains(«"category":"not_yet"»)
+        assert obj_json.contains(«"target":"aarch64"»)
+        assert obj_json.contains(«"issue":"aarch64_unsupported"»)
+        assert obj_json.contains(«"shape":"codegen"»)
+        assert obj_json.contains("object")
+        assert obj_json.contains("aarch64-apple-darwin")
+
+        let cli_main.EmitArgs asm_opts ← cli_main.EmitArgs { assembly ← true, arch ← "aarch64-unknown-linux-gnu" }
+        let string asm_json ← protocol.refusal_json(cli_main.codegen_refusal(asm_opts)) ⊥ ""
+        assert asm_json.contains("assembly")
+        assert asm_json.contains("aarch64-unknown-linux-gnu")
+
+        let string usage_json ← protocol.refusal_json(cli_main.usage_refusal("bad flag")) ⊥ ""
+        assert usage_json.contains(«"kind":"target_refusal"»)
+        assert usage_json.contains(«"category":"usage"»)
+        assert usage_json.contains(«"issue":"aarch64_usage_error"»)
+        assert usage_json.contains(«"shape":"cli"»)
+
+        let string io_json ← protocol.refusal_json(cli_main.io_refusal("missing file")) ⊥ ""
+        assert io_json.contains(«"kind":"target_refusal"»)
+        assert io_json.contains(«"category":"io"»)
+        assert io_json.contains(«"issue":"aarch64_io_error"»)
+        assert io_json.contains(«"shape":"io"»)
+    }
+}
