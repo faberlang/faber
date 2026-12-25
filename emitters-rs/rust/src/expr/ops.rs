@@ -282,6 +282,11 @@ fn binary_emission_shape(
                 ExprEmissionShape::Operator(RANK_SHIFT)
             }
         }
+        HirBinOp::And
+            if super::narrow_shadow::null_check_target(codegen, types, lhs, true).is_some() =>
+        {
+            ExprEmissionShape::Block
+        }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
             if binary_has_instant_operand(lhs, rhs, types)
                 || binary_has_nil_equality_operand_types(lhs, rhs, types) =>
@@ -1609,11 +1614,19 @@ pub(super) fn generate_binary_expr_with_emitter(
                 };
                 if let Some(carrier) = carrier {
                     emitter.writer.write(".continet(&((");
-                    emitter.expr(lhs)?;
+                    generate_cast_operand(emitter, lhs)?;
                     emitter.writer.write(&format!(") as {carrier}))"));
                 } else {
                     emitter.writer.write(".continet(&(");
-                    emitter.expr(lhs)?;
+                    if super::expr_requires_narrowed_option_unwrap(
+                        emitter.codegen,
+                        emitter.types,
+                        lhs,
+                    ) {
+                        emitter.generate_narrowed_owned(lhs)?;
+                    } else {
+                        emitter.expr(lhs)?;
+                    }
                     emitter.writer.write("))");
                 }
             }
@@ -4534,6 +4547,7 @@ pub(super) fn write_assignment_value(
         }
     };
     if let Some(target_ty) = target_ty {
+        let (_, target_ty) = emitter.types.peel_access_marker(target_ty);
         if crate::type_shape::type_id_is_option(target_ty, emitter.types) {
             // A nullable slot stores `Option<T>`: the value (the store policy
             // applies to its numeric member) is wrapped, `nihil` passes through.
@@ -4750,6 +4764,13 @@ fn write_assignment_place_with_temps(
             {
                 // The alias cell itself is the assignment place; value reads
                 // use a shared borrow, but stores need its exclusive guard.
+            } else if emitter.codegen.binding_is_borrowed_param(*def_id)
+                && emitter.codegen.binding_stores_option(*def_id)
+                && !emitter.codegen.is_option_param_def(*def_id)
+            {
+                emitter.writer.write("(*");
+                emitter.expr_unwrapped(target)?;
+                emitter.writer.write(")");
             } else {
                 emitter.expr(target)?;
             }
@@ -5071,7 +5092,24 @@ pub(super) fn write_shared_alias_place(
                 .write(&format!("){})", trap_form::some_close(TrapKind::ListIndex)));
             Ok(())
         }
-        _ => emitter.expr(place),
+        _ => {
+            if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, place) {
+                emitter.writer.write("(*");
+                emitter.expr(place)?;
+                if matches!(
+                    &place.kind,
+                    HirExpressionKind::Path(def_id)
+                        if emitter.codegen.is_option_param_def(*def_id)
+                ) {
+                    emitter.writer.write(".as_deref().unwrap())");
+                } else {
+                    emitter.writer.write(".as_ref().unwrap())");
+                }
+                Ok(())
+            } else {
+                emitter.expr(place)
+            }
+        }
     }
 }
 

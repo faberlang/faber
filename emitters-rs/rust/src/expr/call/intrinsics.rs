@@ -2153,10 +2153,22 @@ fn generate_list_method(
                 emitter.writer.write(".is_empty()");
             }
             MirCollectionOp::Contains => {
-                emitter.generate_narrowed_use(receiver)?;
-                emitter.writer.write(".contains(&(");
-                write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
-                emitter.writer.write("))");
+                if matches!(
+                    type_from_id(elem_ty, emitter.types),
+                    Type::Primitive(Primitive::String)
+                ) {
+                    emitter.generate_narrowed_use(receiver)?;
+                    emitter
+                        .writer
+                        .write(".iter().any(|__elem| AsRef::<str>::as_ref(__elem) == AsRef::<str>::as_ref(&(");
+                    write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
+                    emitter.writer.write(")))");
+                } else {
+                    emitter.generate_narrowed_use(receiver)?;
+                    emitter.writer.write(".contains(&(");
+                    write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
+                    emitter.writer.write("))");
+                }
             }
             MirCollectionOp::Index => {
                 emitter.generate_narrowed_use(receiver)?;
@@ -2810,30 +2822,31 @@ pub(in crate::expr) fn tabula_insert_clones_owned_path(
     emitter: &ExprEmitter<'_, '_>,
     value: &HirExpression,
 ) -> bool {
-    let HirExpressionKind::Path(def_id) = &value.kind else {
-        return false;
+    let ty = match &value.kind {
+        HirExpressionKind::Path(def_id) => emitter.codegen.binding_type(*def_id).or(value.ty),
+        HirExpressionKind::Field(..) => value.ty,
+        _ => return false,
     };
-    emitter
-        .codegen
-        .binding_type(*def_id)
-        .or(value.ty)
-        .is_some_and(|ty| {
-            // `type_from_id` follows the entire alias chain before this
-            // ownership decision, including aliases of Copy types.
-            matches!(
-                type_from_id(ty, emitter.types),
-                Type::Array(_)
-                    | Type::Map(_, _)
-                    | Type::Record(_)
-                    | Type::Struct(_)
-                    | Type::Enum(_)
-                    | Type::Set(_)
-                    | Type::Option(_)
-                    | Type::Tuple(_)
-                    | Type::Primitive(Primitive::String | Primitive::Bytes)
-                    | Type::SizedNumeric(_, radix_types::NumericWidth::Inf)
-            )
-        })
+    ty.is_some_and(|ty| {
+        let (_, payload) = emitter.types.peel_access_marker(ty);
+        // `type_from_id` follows the entire alias chain before this
+        // ownership decision, including aliases of Copy types.
+        matches!(
+            type_from_id(payload, emitter.types),
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::Map(_, _)
+                | Type::Record(_)
+                | Type::Struct(_)
+                | Type::Enum(_)
+                | Type::Set(_)
+                | Type::Option(_)
+                | Type::Tuple(_)
+                | Type::Primitive(Primitive::String | Primitive::Bytes)
+                | Type::SizedNumeric(_, radix_types::NumericWidth::Inf)
+        )
+    })
 }
 
 fn generate_ascii_method(
@@ -4690,10 +4703,22 @@ fn generate_copia_method(
             emitter.writer.write(")");
         }
         MirCollectionOp::Contains => {
-            emitter.generate_narrowed_use(receiver)?;
-            emitter.writer.write(".contains(&(");
-            write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
-            emitter.writer.write("))");
+            if matches!(
+                type_from_id(elem_ty, emitter.types),
+                Type::Primitive(Primitive::String)
+            ) {
+                emitter.generate_narrowed_use(receiver)?;
+                emitter.writer.write(
+                    ".iter().any(|__elem| AsRef::<str>::as_ref(__elem) == AsRef::<str>::as_ref(&(",
+                );
+                write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
+                emitter.writer.write(")))");
+            } else {
+                emitter.generate_narrowed_use(receiver)?;
+                emitter.writer.write(".contains(&(");
+                write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
+                emitter.writer.write("))");
+            }
         }
         MirCollectionOp::Delete => {
             emitter.generate_narrowed_use_mut(receiver)?;

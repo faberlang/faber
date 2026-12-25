@@ -176,7 +176,19 @@ pub(super) fn write_owned(
     expr: &HirExpression,
 ) -> Result<(), CodegenError> {
     if is_inf_expr(emitter, expr) {
-        return emitter.expr(expr);
+        if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, expr) {
+            return emitter.generate_narrowed_owned(expr);
+        }
+        emitter.expr(expr)?;
+        if matches!(
+            expr.kind,
+            HirExpressionKind::Path(_)
+                | HirExpressionKind::Field(..)
+                | HirExpressionKind::Index(..)
+        ) {
+            emitter.writer.write(".clone()");
+        }
+        return Ok(());
     }
     emitter.writer.write("faber::Magnus::from_i128(");
     write_exact(emitter, expr, false)?;

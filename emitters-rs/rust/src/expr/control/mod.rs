@@ -410,10 +410,15 @@ fn write_closure_body_with_err_boundary(
             .replace_current_return_ty(previous_return_ty);
         result
     } else if err_ty.is_none() {
+        let previous_return_ty = emitter.codegen.replace_current_return_ty(ret_ty);
         let body_policy = closure_body_policy(emitter.policy, err_ty);
         let mut inner =
             ExprEmitter::new(emitter.codegen, emitter.types, emitter.writer, body_policy);
-        inner.expr(body)
+        let expr_result = inner.expr(body);
+        emitter
+            .codegen
+            .replace_current_return_ty(previous_return_ty);
+        expr_result
     } else if let HirExpressionKind::Block(block) = &body.kind {
         // Failable block bodies ride the named-function body path: trailing
         // `redde` becomes the tail expression, vacuum bodies close with
@@ -437,6 +442,7 @@ fn write_closure_body_with_err_boundary(
             .replace_current_return_ty(previous_return_ty);
         block_result
     } else {
+        let previous_return_ty = emitter.codegen.replace_current_return_ty(ret_ty);
         let body_policy = closure_body_policy(emitter.policy, err_ty);
         let mut inner =
             ExprEmitter::new(emitter.codegen, emitter.types, emitter.writer, body_policy);
@@ -446,6 +452,9 @@ fn write_closure_body_with_err_boundary(
         inner.writer.write("Ok(");
         let expr_result = inner.expr(body);
         inner.writer.write(")");
+        emitter
+            .codegen
+            .replace_current_return_ty(previous_return_ty);
         expr_result
     };
     emitter.codegen.replace_current_err_ty(previous_err_ty);

@@ -82,6 +82,12 @@ pub(super) fn generate_array_expr(
             };
             if let Some(elem_ty) = dynamic_elem_ty {
                 write_array_element_as_type(emitter, elem, elem_ty)?;
+            } else if super::expr_requires_narrowed_option_unwrap(
+                emitter.codegen,
+                emitter.types,
+                elem,
+            ) {
+                emitter.generate_narrowed_owned(elem)?;
             } else {
                 emitter.expr(elem)?;
                 write_array_element_clone(emitter, elem)?;
@@ -259,8 +265,15 @@ fn generate_spread_array_expr(
 }
 
 fn dynamic_array_element_type(expr_ty: Option<TypeId>, types: &TypeTable) -> Option<TypeId> {
-    let Type::Array(elem_ty) = type_from_id(expr_ty?, types) else {
-        return None;
+    let elem_ty = match type_from_id(expr_ty?, types) {
+        Type::Array(elem_ty)
+        | Type::BoundedArray {
+            element: elem_ty, ..
+        }
+        | Type::RangedArray {
+            element: elem_ty, ..
+        } => elem_ty,
+        _ => return None,
     };
     if type_id_is_dynamic_value(elem_ty, types)
         || type_id_is_value(elem_ty, types)

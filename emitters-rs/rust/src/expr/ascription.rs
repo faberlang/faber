@@ -390,7 +390,7 @@ fn write_inherited_struct_fields(
         let ident = emitter.codegen.rust_field_ident(field.name);
         emitter.writer.write(&ident);
         emitter.writer.write(": ");
-        emitter.expr(source)?;
+        emitter.generate_narrowed_use(source)?;
         emitter.writer.write(".");
         emitter.writer.write(&ident);
         if !type_is_trivially_copy_for_move(field.ty, emitter.types) {
@@ -551,7 +551,7 @@ fn write_inherited_record_fields(
     );
     if !bare {
         emitter.writer.write("..(");
-        let result = emitter.expr(source);
+        let result = emitter.generate_narrowed_use(source);
         emitter.writer.writeln(").clone()");
         return result;
     }
@@ -564,7 +564,7 @@ fn write_inherited_record_fields(
         let ident = emitter.codegen.rust_field_ident(*name);
         emitter.writer.write(&ident);
         emitter.writer.write(": ");
-        emitter.expr(source)?;
+        emitter.generate_narrowed_use(source)?;
         emitter.writer.write(".");
         emitter.writer.write(&ident);
         if !type_is_trivially_copy_for_move(*field_ty, emitter.types) {

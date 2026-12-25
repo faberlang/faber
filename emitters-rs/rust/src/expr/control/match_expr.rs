@@ -107,7 +107,8 @@ fn write_match_expr(
         && catch.is_none()
         && body_mode == ArmBody::Stored
         && arms.iter().all(|arm| arm_body_terminates(&arm.body));
-    let borrow_scrutinee = match_reuses_enum_path(scrutinees, arms, catch, emitter.types);
+    let borrow_scrutinee =
+        match_reuses_enum_path(emitter.codegen, scrutinees, arms, catch, emitter.types);
     emitter.writer.write("match ");
     if borrow_scrutinee {
         emitter.writer.write("&");
@@ -417,6 +418,7 @@ fn generate_match_scrutinee_with_emitter(
 /// subject is read again in the arm. Borrow that subject and own the bound
 /// payloads instead. Leave ordinary consuming matches unchanged.
 fn match_reuses_enum_path(
+    codegen: &RustCodegen<'_>,
     scrutinees: &[HirExpression],
     arms: &[HirMatchArm],
     catch: Option<&HirCatch>,
@@ -435,6 +437,9 @@ fn match_reuses_enum_path(
             .all(borrowable_pattern)
     {
         return false;
+    }
+    if codegen.binding_reused_or_in_loop(subject) {
+        return true;
     }
     struct SubjectUse {
         subject: radix_hir::DefId,
