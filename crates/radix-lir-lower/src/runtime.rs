@@ -473,24 +473,36 @@ impl FnLowerer<'_> {
         {
             return Err(refuse("non-scalar-value-op", &self.name));
         }
-        let text_hint = ValueRepr::Handle(HandleKind::Text);
-        let lhs = self.lower_typed_operand(lhs_op, cursor, completed, Some(&text_hint))?;
-        let rhs = self.lower_typed_operand(rhs_op, cursor, completed, Some(&text_hint))?;
-        let (
-            LoweredValue::Handle {
-                ptr: lp,
-                kind: HandleKind::Text,
-            },
-            LoweredValue::Handle {
-                ptr: rp,
-                kind: HandleKind::Text,
-            },
-        ) = (lhs, rhs)
-        else {
-            return Err(refuse("non-scalar-value-op", &self.name));
+        let ptr = if let (
+            MirOperand::Constant(MirConstant::String(lsym)),
+            MirOperand::Constant(MirConstant::String(rsym)),
+            Some(interner),
+        ) = (lhs_op, rhs_op, self.interner)
+        {
+            let mut folded = decode_textus_literal(interner.resolve(*lsym));
+            folded.push_str(&decode_textus_literal(interner.resolve(*rsym)));
+            let id = self.data.intern_text(&folded);
+            self.emit_data_addr(&mut cursor.insts, id)
+        } else {
+            let text_hint = ValueRepr::Handle(HandleKind::Text);
+            let lhs = self.lower_typed_operand(lhs_op, cursor, completed, Some(&text_hint))?;
+            let rhs = self.lower_typed_operand(rhs_op, cursor, completed, Some(&text_hint))?;
+            let (
+                LoweredValue::Handle {
+                    ptr: lp,
+                    kind: HandleKind::Text,
+                },
+                LoweredValue::Handle {
+                    ptr: rp,
+                    kind: HandleKind::Text,
+                },
+            ) = (lhs, rhs)
+            else {
+                return Err(refuse("non-scalar-value-op", &self.name));
+            };
+            let import = self.imports.text_concat();
+            self.call_rt_import_val(&mut cursor.insts, import, &[lp, rp], Ty::Ptr)
         };
-        let import = self.imports.text_concat();
-        let ptr = self.call_rt_import_val(&mut cursor.insts, import, &[lp, rp], Ty::Ptr);
         if matches!(dst_repr, ValueRepr::Handle(HandleKind::Value)) {
             let boxed = self.box_to_value(
                 LoweredValue::Handle {
@@ -1871,14 +1883,23 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-format", &self.name));
         };
         let decoded = decode_textus_literal(interner.resolve(template));
+        enum ArgPiece {
+            Lit(String),
+            Val(ValId),
+        }
         let mut rendered = Vec::with_capacity(args.len());
         for arg in args {
-            rendered.push(self.render_operand_to_text(arg, cursor, completed)?);
+            rendered.push(match arg {
+                MirOperand::Constant(MirConstant::String(sym)) => {
+                    ArgPiece::Lit(decode_textus_literal(interner.resolve(*sym)))
+                }
+                _ => ArgPiece::Val(self.render_operand_to_text(arg, cursor, completed)?),
+            });
         }
 
         enum Part {
             Literal(String),
-            Arg(usize),
+            Arg(ValId),
         }
         let mut parts = Vec::new();
         let mut lit = String::new();
@@ -1902,14 +1923,18 @@ impl FnLowerer<'_> {
             } else {
                 idx_str.parse::<usize>().unwrap_or(usize::MAX)
             };
-            if arg_idx < rendered.len() {
-                if !lit.is_empty() {
-                    parts.push(Part::Literal(std::mem::take(&mut lit)));
+            match rendered.get(arg_idx) {
+                Some(ArgPiece::Lit(s)) => lit.push_str(s),
+                Some(ArgPiece::Val(v)) => {
+                    if !lit.is_empty() {
+                        parts.push(Part::Literal(std::mem::take(&mut lit)));
+                    }
+                    parts.push(Part::Arg(*v));
                 }
-                parts.push(Part::Arg(arg_idx));
-            } else {
-                lit.push('§');
-                lit.push_str(&idx_str);
+                None => {
+                    lit.push('§');
+                    lit.push_str(&idx_str);
+                }
             }
         }
         if !lit.is_empty() {
@@ -1923,7 +1948,7 @@ impl FnLowerer<'_> {
                     let id = self.data.intern_text(&s);
                     self.emit_data_addr(&mut cursor.insts, id)
                 }
-                Part::Arg(i) => rendered[i],
+                Part::Arg(v) => v,
             };
             acc = Some(match acc {
                 None => piece,
@@ -2487,6 +2512,9 @@ impl FnLowerer<'_> {
     }
 }
 
+#[cfg(test)]
+#[path = "string_fold_test.rs"]
+mod string_fold_test;
 #[cfg(test)]
 #[path = "runtime_test.rs"]
 mod tests;
