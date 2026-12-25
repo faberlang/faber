@@ -5944,4 +5944,38 @@ describe "isa-x86_64 verified ABI calls frames and storage" {
         }
         if ¬ live_clobber_failed then panic "live_clobber_failed false (victim v§)"(victim_val)
     }
+
+    test "verified ABI path rejects narrow (<8-byte) frame spill slots before emitting ELF bytes" {
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 6, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← isa_orig(0) }], term ← variant ir.Term.Return { values ← [6] }, term_origin ← isa_orig(1) }
+        mut list<ir.FuncParam> ps ← empty
+        for exclusive 6 let i {
+            ps.append(ir.FuncParam { val ← i, ty ← ir.ScalarTy.I32, origin ← isa_orig(0) })
+        }
+        let ir.Func f ← ir.Func { id ← 0, name ← "narrow_spill_demo", revision ← 1, params ← ps, rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+        let ir.Module m ← ir.Module { name ← "narrow_spill_mod", revision ← 1, functions ← [f], exports ← empty }
+        let calls.CallPlan cplan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← empty, sites ← empty }
+        mut bool narrow_rejected ← false
+        mut string err_msg ← ""
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, linux, 1, reg_plan.AllocMode.Baseline)
+            let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, linux, 1)
+            let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, linux, 1)
+            let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, null, linux, 1)
+            let calls.VerifiedCallPlan vcp ← calls.verify_call_plan_proof(cplan, m, f, linux, empty)
+            let call_abi.NativeCallAbiPlan aplan ← call_abi.NativeCallAbiPlan { func_id ← f.id, func_revision ← f.revision, target_id ← linux.id, profile_revision ← 1, saved_regs ← rp.callee_saved_used, sites ← empty }
+            let call_abi.VerifiedNativeCallAbiPlan vap ← call_abi.verify_native_call_abi_plan_proof(aplan, vcp, vrp, vfp, f, linux, 1)
+            let isa_abi.AbiLoweringInput input ← isa_abi.AbiLoweringInput { module ← m, func ← f, target ← linux, profile_revision ← 1, reg_proof ← vrp, storage_plan ← null, frame_proof ← vfp, call_proof ← vcp, runtime_bindings ← empty, call_abi_proof ← vap, data_objects ← empty, call_targets ← empty, ops ← [variant isa_abi.AbiOp.Return { values ← [6], origin ← isa_orig(1) }] }
+            let _ ? ← x86.compile_verified_isa_abi_to_elf(input)
+        }
+        catch err {
+            narrow_rejected ← true
+            err_msg ← "§"(err)
+        }
+
+        if ¬ narrow_rejected then panic "expected narrow 4-byte spill slot to fail closed"
+        if ¬ err_msg.contains("narrower than the x86-64 8-byte spill access") then panic "unexpected error: §"(err_msg)
+    }
 }

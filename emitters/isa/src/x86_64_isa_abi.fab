@@ -297,6 +297,7 @@ fn build_val_locs(reg_plan.RegPlan rp, frame.FramePlan fp) → map<signed, IsaAb
             case reg_plan.ValueLocation.Spill let ?, ?, ? {
                 let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, a.val)
                 require slot ⊭ none throw "missing verified frame spill slot for value v§"(a.val)
+                require slot.size_bytes ≽ 8 throw "verified spill slot § for v§ (§ bytes) is narrower than the x86-64 8-byte spill access"(slot.id, a.val, slot.size_bytes)
                 locs[a.val] ← IsaAbiLoc { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, stack_off ← slot.offset_bytes }
             }
         }
@@ -558,6 +559,7 @@ fn check_call_abi_supported(call_abi.NativeCallSiteAbi site) → void ⇥ string
         match loc {
             case call_abi.AbiLocation.Fp let ?, name then throw "x86-64 verified call ABI slice does not support FP/vector arg `§`"(name)
             case call_abi.AbiLocation.HiddenOutPtr let reg then throw "x86-64 verified call ABI slice does not support hidden out-pointer in `§`"(reg.name)
+            case call_abi.AbiLocation.Stack let ?, byte_size, ? then require byte_size ≽ 8 throw "x86-64 outgoing stack arg slot (§ bytes) is narrower than the 8-byte SysV stack store"(byte_size)
             case _ {}
         }
     }
