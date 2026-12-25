@@ -418,7 +418,7 @@ fn entries_cover_layout<'a>(
     covered_until == total_size
 }
 
-fn repr_fully_covers_bytes(repr: &ValueRepr) -> bool {
+pub(crate) fn repr_fully_covers_bytes(repr: &ValueRepr) -> bool {
     match repr {
         ValueRepr::Void
         | ValueRepr::Nil
