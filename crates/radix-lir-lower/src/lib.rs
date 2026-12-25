@@ -552,6 +552,120 @@ fn int_constant(ty: Ty, value: i64) -> Constant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstInt {
+    Zero,
+    Pos(u128),
+    Neg(i128),
+}
+
+fn const_int_operand(op: &MirOperand) -> Option<ConstInt> {
+    match op {
+        MirOperand::Constant(MirConstant::Int(n)) => Some(if *n == 0 {
+            ConstInt::Zero
+        } else if *n > 0 {
+            ConstInt::Pos(u128::from(n.cast_unsigned()))
+        } else {
+            ConstInt::Neg(i128::from(*n))
+        }),
+        MirOperand::Constant(MirConstant::UInt(n)) => Some(if *n == 0 {
+            ConstInt::Zero
+        } else {
+            ConstInt::Pos(u128::from(*n))
+        }),
+        MirOperand::Constant(MirConstant::Magnus(digits)) => {
+            if let Ok(v) = digits.parse::<i128>() {
+                Some(if v == 0 {
+                    ConstInt::Zero
+                } else if v > 0 {
+                    ConstInt::Pos(v.cast_unsigned())
+                } else {
+                    ConstInt::Neg(v)
+                })
+            } else if let Ok(u) = digits.parse::<u128>() {
+                Some(if u == 0 {
+                    ConstInt::Zero
+                } else {
+                    ConstInt::Pos(u)
+                })
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Mirror `lower_constant` / `lower_magnus_scalar_fallback` scalar info selection
+/// without emitting an `Op::Const` instruction.
+fn const_int_scalar_info(op: &MirOperand, expected: Option<ScalarInfo>) -> Option<ScalarInfo> {
+    let MirOperand::Constant(c) = op else {
+        return None;
+    };
+    match c {
+        MirConstant::Int(n) => {
+            let info = expected.unwrap_or(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64));
+            if info.is_unsigned() && info.bit_width == 128 {
+                return None;
+            }
+            if !info.ty.is_float()
+                && info.int_range().is_some_and(|(lo, hi)| {
+                    let v = i128::from(*n);
+                    v < lo || v > hi
+                })
+            {
+                return Some(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64));
+            }
+            let (lo, hi) = info.int_range()?;
+            let v = i128::from(*n);
+            (v >= lo && v <= hi).then_some(info)
+        }
+        MirConstant::UInt(n) => {
+            let info = expected.unwrap_or(scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64));
+            if info.is_unsigned() && info.bit_width == 128 {
+                return Some(info);
+            }
+            let (lo, hi) = info.int_range()?;
+            let v = i128::from(*n);
+            (v >= lo && v <= hi).then_some(info)
+        }
+        MirConstant::Magnus(digits) => {
+            if let Some(info) = expected
+                && crate::wide::parse_magnus_for_i128(digits, info).is_some()
+            {
+                return Some(info);
+            }
+            if digits.parse::<i128>().is_ok() {
+                Some(scalar(Ty::I128, ScalarPolicy::TrappingSigned, 128))
+            } else if digits.parse::<u128>().is_ok() {
+                Some(scalar(Ty::I128, ScalarPolicy::TrappingUnsigned, 128))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Return `k` when `divisor` is a strictly positive power of two `2^k`
+/// representable in `info`'s carrier (`k < cbits` unsigned, `k + 1 < cbits` signed).
+fn pow2_divisor_shift(divisor: ConstInt, info: ScalarInfo) -> Option<u32> {
+    let ConstInt::Pos(p) = divisor else {
+        return None;
+    };
+    if !p.is_power_of_two() || !(info.is_unsigned() || info.is_signed_int()) {
+        return None;
+    }
+    let cbits = info.ty.int_bits()?;
+    let shift = p.trailing_zeros();
+    let fits = if info.is_unsigned() {
+        shift < cbits
+    } else {
+        shift + 1 < cbits
+    };
+    fits.then_some(shift)
+}
+
 #[derive(Debug, Clone)]
 struct FnSigInfo {
     lir_id: FuncId,
@@ -2240,6 +2354,52 @@ impl FnLowerer<'_> {
         } else {
             Some(dst_info)
         };
+        let rhs_const =
+            if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && !lhs_info.ty.is_float() {
+                const_int_operand(rhs_op)
+            } else {
+                None
+            };
+        // WHY: Under two's-complement flooring semantics (`SDivFloor`/`SRemFloor`) and
+        // unsigned (`UDiv`/`URem`), dividing/modding by a positive power of two `2^k`
+        // equals `AShr`/`LShr` by `k` or `And` with `2^k - 1` for every integer (including
+        // negative signed values and `INT_MIN`), with no div-by-zero or `MIN / -1` case.
+        // Skip lowering `rhs_op` here so no dead `Op::Const(rhs)` is emitted.
+        if let Some(c) = rhs_const
+            && let Some(rhs_info) = const_int_scalar_info(rhs_op, rhs_expected)
+            && let op_info = widest_int_op_info(lhs_info, rhs_info, dst_info)
+            && let Some(shift) = pow2_divisor_shift(c, op_info)
+        {
+            let lhs = self.widen_scalar(&mut cursor.insts, lhs, lhs_info, op_info.ty);
+            let lhs = self.canonicalize(&mut cursor.insts, lhs, op_info);
+            let out = if shift == 0 {
+                if base_op == MirBinOp::Mod {
+                    self.emit_const(&mut cursor.insts, zero_constant(op_info.ty))
+                } else {
+                    lhs
+                }
+            } else if base_op == MirBinOp::Mod {
+                let mask = (1u128 << shift) - 1;
+                let mask_val = self.emit_const(
+                    &mut cursor.insts,
+                    emit::encode_constant(op_info.ty, mask.cast_signed()),
+                );
+                self.emit_bit(&mut cursor.insts, BitOp::And, op_info.ty, lhs, mask_val)
+            } else {
+                let shift_op = if op_info.is_unsigned() {
+                    BitOp::LShr
+                } else {
+                    BitOp::AShr
+                };
+                let shift_val = self.emit_const(
+                    &mut cursor.insts,
+                    int_constant(op_info.ty, i64::from(shift)),
+                );
+                self.emit_bit(&mut cursor.insts, shift_op, op_info.ty, lhs, shift_val)
+            };
+            let out = self.finish_scalar_to_dst(cursor, completed_blocks, out, op_info, dst_info);
+            return Ok((out, dst_info));
+        }
         let (rhs, rhs_info) =
             self.lower_scalar_operand(rhs_op, cursor, completed_blocks, rhs_expected)?;
 
@@ -2461,31 +2621,29 @@ impl FnLowerer<'_> {
                 }
             },
             MirBinOp::Div | MirBinOp::Mod => {
-                // Guard against division by zero with a cold trap block.
-                let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
-                let is_zero = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(is_zero, Ty::I8)],
-                    op: Op::Cmp {
-                        op: CmpOp::Eq,
-                        lhs: rhs,
-                        rhs: zero,
-                    },
-                });
-                if is_modular_div {
+                let rhs_known_nonzero =
+                    matches!(rhs_const, Some(ConstInt::Pos(_) | ConstInt::Neg(_)));
+                // WHY: Non-modular divisions rely on the built-in `TrapKind::DivisionByZero`
+                // contract of `SDivFloor`/`SRemFloor`/`UDiv`/`URem`; only modular divisions
+                // with a possibly-zero divisor need an explicit pre-check to carry the
+                // `MODULUS_DIVISION_FAILED` diagnostic message.
+                if is_modular_div && !rhs_known_nonzero {
+                    let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
+                    let is_zero = self.alloc_val();
+                    cursor.insts.push(Inst {
+                        results: vec![(is_zero, Ty::I8)],
+                        op: Op::Cmp {
+                            op: CmpOp::Eq,
+                            lhs: rhs,
+                            rhs: zero,
+                        },
+                    });
                     self.emit_message_trap_branch(
                         cursor,
                         completed_blocks,
                         is_zero,
                         radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
                         radix_abi::TRAP_KIND_PROGRAM_LOGIC,
-                        TrapKind::DivisionByZero,
-                    );
-                } else {
-                    self.emit_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        is_zero,
                         TrapKind::DivisionByZero,
                     );
                 }
@@ -2496,10 +2654,13 @@ impl FnLowerer<'_> {
                     (MirBinOp::Div, true) => IntBinOp::UDiv,
                     _ => IntBinOp::URem,
                 };
-                if matches!(
-                    dst_info.policy,
-                    ScalarPolicy::WrappingSigned | ScalarPolicy::SaturatingSigned
-                ) {
+                let rhs_may_be_neg_one = rhs_const.is_none_or(|c| matches!(c, ConstInt::Neg(-1)));
+                if rhs_may_be_neg_one
+                    && matches!(
+                        dst_info.policy,
+                        ScalarPolicy::WrappingSigned | ScalarPolicy::SaturatingSigned
+                    )
+                {
                     // Guard signed `MIN / -1` (and `MIN % -1`) so wrapping yields `MIN` / `0`
                     // and saturating yields `MAX` / `0` instead of trapping in `SDivFloor`.
                     let min_val =
