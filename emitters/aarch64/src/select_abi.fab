@@ -110,11 +110,14 @@ class ModuleSymIndex {
     let bool c_prefix_symbols
 }
 
+const signed EDGE_SPILL_HI_BASE = 1000000
+
 class ValLocInfo {
     let signed val
     let ir.ScalarTy ty
     let bool in_reg
     let signed reg_id
+    let signed hi_reg_id
     let signed stack_off
 }
 
@@ -616,11 +619,20 @@ fn index_val_locs(reg_plan.RegPlan rp, frame.FramePlan fp) → map<signed, ValLo
 
     for from rp.assignments let a {
         match a.location {
-            case reg_plan.ValueLocation.Reg let reg then out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← true, reg_id ← reg.id, stack_off ← 0 }
+            case reg_plan.ValueLocation.Reg let reg {
+                mut signed hi_id ← -1
+
+                if a.reg_class ≡ reg_plan.RegClass.GprPair {
+                    require a.pair_hi ⊭ none throw "missing pair_hi for GprPair assignment v§"(a.val)
+                    hi_id ← a.pair_hi.id
+                }
+
+                out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← true, reg_id ← reg.id, hi_reg_id ← hi_id, stack_off ← 0 }
+            }
             case reg_plan.ValueLocation.Spill let ?, ?, ? {
                 let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, a.val)
                 require slot ⊭ none throw "missing verified spill frame slot for v§"(a.val)
-                out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, stack_off ← slot.offset_bytes }
+                out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, hi_reg_id ← -1, stack_off ← slot.offset_bytes }
             }
         }
     }
@@ -847,11 +859,28 @@ fn copy_loc_from_val_assignment(reg_plan.RegAssignment a) → copies.Location {
     }
 }
 
+fn copy_i128_half_locs_from_assignment(reg_plan.RegAssignment a) → list<copies.Location> ⇥ string {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            require a.pair_hi ⊭ none throw "missing pair_hi for GprPair assignment v§"(a.val)
+            let copies.Location lo ← copies.Location { kind ← copies.LocationKind.Register, index ← reg.id, ty ← ir.ScalarTy.I64 }
+            let copies.Location hi ← copies.Location { kind ← copies.LocationKind.Register, index ← a.pair_hi.id, ty ← ir.ScalarTy.I64 }
+            return [lo, hi]
+        }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let copies.Location lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← slot_index, ty ← ir.ScalarTy.I64 }
+            let copies.Location hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← EDGE_SPILL_HI_BASE + slot_index, ty ← ir.ScalarTy.I64 }
+            return [lo, hi]
+        }
+    }
+}
+
 fn edge_transfers_for_edge(ir.Func ir_func, map<signed, ir.Block> block_by_id, map<signed, reg_plan.RegAssignment> assign_by_val, ir.Edge edge) → list<copies.ParallelCopy> ⇥ string {
     let ir.Block ∪ none dst_blk ← block_by_id.get(edge.target)
     require dst_blk ⊭ none throw "edge § targets unknown block §"(edge.id, edge.target)
     require edge.args.length() ≡ dst_blk.params.length() throw "edge § arity mismatch"(edge.id)
     mut list<copies.ParallelCopy> out ← []
+    let ir.Origin orig ← ir_func.blocks[0].term_origin
 
     for range 0 ‥ edge.args.length() let idx {
         let signed src_val ← edge.args[idx]
@@ -859,7 +888,16 @@ fn edge_transfers_for_edge(ir.Func ir_func, map<signed, ir.Block> block_by_id, m
         let reg_plan.RegAssignment ∪ none sa ← assign_by_val.get(src_val)
         let reg_plan.RegAssignment ∪ none da ← assign_by_val.get(dst_val)
         require sa ⊭ none and da ⊭ none throw "missing assignment for edge copy on edge §"(edge.id)
-        out.append(copies.ParallelCopy { src ← copy_loc_from_val_assignment(sa), dst ← copy_loc_from_val_assignment(da), origin ← ir_func.blocks[0].term_origin })
+
+        if scalar_is_i128(sa.ty) or scalar_is_i128(da.ty) {
+            let list<copies.Location> ss ← copy_i128_half_locs_from_assignment(sa)
+            let list<copies.Location> ds ← copy_i128_half_locs_from_assignment(da)
+            out.append(copies.ParallelCopy { src ← ss[0], dst ← ds[0], origin ← orig })
+            out.append(copies.ParallelCopy { src ← ss[1], dst ← ds[1], origin ← orig })
+        }
+        else {
+            out.append(copies.ParallelCopy { src ← copy_loc_from_val_assignment(sa), dst ← copy_loc_from_val_assignment(da), origin ← orig })
+        }
     }
 
     return out
@@ -1308,6 +1346,13 @@ fn emit_epilogue(mut encode.CodeBuf cb, AbiLowerCtx ctx) → void ⇥ string {
 fn resolve_copy_stack_off(AbiLowerCtx ctx, signed loc_index, bool index_is_slot_id) → signed ⇥ string {
     if ¬ index_is_slot_id then return loc_index
 
+    if loc_index ≽ EDGE_SPILL_HI_BASE {
+        let signed base_idx ← loc_index - EDGE_SPILL_HI_BASE
+        let signed ∪ none hi_base ← ctx.spill_off_by_slot_index.get(base_idx)
+        require hi_base ⊭ none throw "missing frame offset for spill slot index §"(base_idx)
+        return hi_base + 8
+    }
+
     let signed ∪ none off ← ctx.spill_off_by_slot_index.get(loc_index)
     require off ⊭ none throw "missing frame offset for spill slot index §"(loc_index)
     return off
@@ -1580,6 +1625,60 @@ fn val_to_copy_location(ValLocInfo loc) → copies.Location {
     return copies.Location { kind ← copies.LocationKind.StackSlot, index ← loc.stack_off, ty ← loc.ty }
 }
 
+fn val_to_i128_half_locs(ValLocInfo info) → list<copies.Location> ⇥ string {
+    if info.in_reg {
+        require info.hi_reg_id ≽ 0 throw "missing hi_reg_id for i128 ValLocInfo v§"(info.val)
+        let copies.Location lo ← copies.Location { kind ← copies.LocationKind.Register, index ← info.reg_id, ty ← ir.ScalarTy.I64 }
+        let copies.Location hi ← copies.Location { kind ← copies.LocationKind.Register, index ← info.hi_reg_id, ty ← ir.ScalarTy.I64 }
+        return [lo, hi]
+    }
+
+    let copies.Location lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← info.stack_off, ty ← ir.ScalarTy.I64 }
+    let copies.Location hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← info.stack_off + 8, ty ← ir.ScalarTy.I64 }
+    return [lo, hi]
+}
+
+fn abi_to_i128_half_locs(call_abi.AbiLocation aloc, reg_plan.PhysReg ∪ none hi_opt, signed stack_base) → list<copies.Location> ⇥ string {
+    match aloc {
+        case call_abi.AbiLocation.Gpr let lo_reg {
+            require hi_opt ⊭ none throw "missing hi_reg for i128 GPR ABI location"
+            let copies.Location lo ← copies.Location { kind ← copies.LocationKind.Register, index ← lo_reg.id, ty ← ir.ScalarTy.I64 }
+            let copies.Location hi ← copies.Location { kind ← copies.LocationKind.Register, index ← hi_opt.id, ty ← ir.ScalarTy.I64 }
+            return [lo, hi]
+        }
+        case call_abi.AbiLocation.Stack let off, ?, ? {
+            let copies.Location lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← stack_base + off, ty ← ir.ScalarTy.I64 }
+            let copies.Location hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← stack_base + off + 8, ty ← ir.ScalarTy.I64 }
+            return [lo, hi]
+        }
+        case _ then throw "unsupported i128 ABI location"
+    }
+}
+
+fn load_val_i128_halves(mut encode.CodeBuf cb, ValLocInfo info, signed dst_lo, signed dst_hi) → void ⇥ string {
+    if info.in_reg {
+        require info.hi_reg_id ≽ 0 throw "missing hi_reg_id for i128 ValLocInfo v§"(info.val)
+        cb.mov_x64(dst_lo, info.reg_id)
+        cb.mov_x64(dst_hi, info.hi_reg_id)
+        return
+    }
+
+    load_frame_u64_safe(mut cb, dst_lo, info.stack_off)
+    load_frame_u64_safe(mut cb, dst_hi, info.stack_off + 8)
+}
+
+fn store_val_i128_halves(mut encode.CodeBuf cb, ValLocInfo info, signed src_lo, signed src_hi) → void ⇥ string {
+    if info.in_reg {
+        require info.hi_reg_id ≽ 0 throw "missing hi_reg_id for i128 ValLocInfo v§"(info.val)
+        cb.mov_x64(info.reg_id, src_lo)
+        cb.mov_x64(info.hi_reg_id, src_hi)
+        return
+    }
+
+    store_frame_u64_safe(mut cb, src_lo, info.stack_off)
+    store_frame_u64_safe(mut cb, src_hi, info.stack_off + 8)
+}
+
 fn plan_bank_copies_helper(signed id_hint, list<copies.ParallelCopy> transfers, copies.Location scratch, profile.TargetProfile p) → copies.EdgeCopyPlan ⇥ string {
     do {
         return copies.plan_edge_copies(id_hint, 0, transfers, scratch, p)
@@ -1645,20 +1744,12 @@ fn abi_loc_to_copy_location(call_abi.AbiLocation aloc, ir.ScalarTy ty, signed st
 }
 
 fn append_val_to_abi_transfers(mut list<copies.ParallelCopy> out, ValLocInfo src_info, call_abi.AbiLocation dst_abi, reg_plan.PhysReg ∪ none hi_opt, ir.Origin orig) → void ⇥ string {
-    if scalar_is_i128(src_info.ty) and ¬ src_info.in_reg {
-        match dst_abi {
-            case call_abi.AbiLocation.Gpr let lo_reg {
-                require hi_opt ⊭ none throw "missing hi_reg for i128 GPR ABI location"
-                let copies.Location s_lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← src_info.stack_off, ty ← ir.ScalarTy.I64 }
-                let copies.Location s_hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← src_info.stack_off + 8, ty ← ir.ScalarTy.I64 }
-                let copies.Location d_lo ← copies.Location { kind ← copies.LocationKind.Register, index ← lo_reg.id, ty ← ir.ScalarTy.I64 }
-                let copies.Location d_hi ← copies.Location { kind ← copies.LocationKind.Register, index ← hi_opt.id, ty ← ir.ScalarTy.I64 }
-                out.append(copies.ParallelCopy { src ← s_lo, dst ← d_lo, origin ← orig })
-                out.append(copies.ParallelCopy { src ← s_hi, dst ← d_hi, origin ← orig })
-                return
-            }
-            case _ {}
-        }
+    if scalar_is_i128(src_info.ty) {
+        let list<copies.Location> ss ← val_to_i128_half_locs(src_info)
+        let list<copies.Location> ds ← abi_to_i128_half_locs(dst_abi, hi_opt, 0)
+        out.append(copies.ParallelCopy { src ← ss[0], dst ← ds[0], origin ← orig })
+        out.append(copies.ParallelCopy { src ← ss[1], dst ← ds[1], origin ← orig })
+        return
     }
 
     let copies.Location dst_loc ← abi_loc_to_copy_location(dst_abi, src_info.ty, 0)
@@ -1666,20 +1757,12 @@ fn append_val_to_abi_transfers(mut list<copies.ParallelCopy> out, ValLocInfo src
 }
 
 fn append_abi_to_val_transfers(mut list<copies.ParallelCopy> out, call_abi.AbiLocation src_abi, reg_plan.PhysReg ∪ none hi_opt, ValLocInfo dst_info, signed stack_base, ir.Origin orig) → void ⇥ string {
-    if scalar_is_i128(dst_info.ty) and ¬ dst_info.in_reg {
-        match src_abi {
-            case call_abi.AbiLocation.Gpr let lo_reg {
-                require hi_opt ⊭ none throw "missing hi_reg for i128 GPR ABI location"
-                let copies.Location s_lo ← copies.Location { kind ← copies.LocationKind.Register, index ← lo_reg.id, ty ← ir.ScalarTy.I64 }
-                let copies.Location s_hi ← copies.Location { kind ← copies.LocationKind.Register, index ← hi_opt.id, ty ← ir.ScalarTy.I64 }
-                let copies.Location d_lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← dst_info.stack_off, ty ← ir.ScalarTy.I64 }
-                let copies.Location d_hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← dst_info.stack_off + 8, ty ← ir.ScalarTy.I64 }
-                out.append(copies.ParallelCopy { src ← s_lo, dst ← d_lo, origin ← orig })
-                out.append(copies.ParallelCopy { src ← s_hi, dst ← d_hi, origin ← orig })
-                return
-            }
-            case _ {}
-        }
+    if scalar_is_i128(dst_info.ty) {
+        let list<copies.Location> ss ← abi_to_i128_half_locs(src_abi, hi_opt, stack_base)
+        let list<copies.Location> ds ← val_to_i128_half_locs(dst_info)
+        out.append(copies.ParallelCopy { src ← ss[0], dst ← ds[0], origin ← orig })
+        out.append(copies.ParallelCopy { src ← ss[1], dst ← ds[1], origin ← orig })
+        return
     }
 
     let copies.Location src_loc ← abi_loc_to_copy_location(src_abi, dst_info.ty, stack_base)
@@ -1709,8 +1792,7 @@ fn emit_entry_param_moves(mut encode.CodeBuf cb, AbiLowerCtx ctx) → void ⇥ s
                 if scalar_is_i128(dst_info.ty) {
                     load_frame_u64_safe(mut cb, encode.SCRATCH0, fp.total_frame_bytes + off)
                     load_frame_u64_safe(mut cb, encode.SCRATCH1, fp.total_frame_bytes + off + 8)
-                    store_frame_u64_safe(mut cb, encode.SCRATCH0, dst_info.stack_off)
-                    store_frame_u64_safe(mut cb, encode.SCRATCH1, dst_info.stack_off + 8)
+                    store_val_i128_halves(mut cb, dst_info, encode.SCRATCH0, encode.SCRATCH1)
                 }
                 else {
                     append_abi_to_val_transfers(mut stack_transfers, ploc, hi_opt, dst_info, fp.total_frame_bytes, orig)
@@ -1809,8 +1891,7 @@ fn emit_load_inst(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed a
     if scalar_is_i128(ty) {
         load_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, base_r, offset)
         load_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, base_r, offset + 8)
-        store_frame_u64_safe(mut cb, encode.SCRATCH0, dst_info.stack_off)
-        store_frame_u64_safe(mut cb, encode.SCRATCH1, dst_info.stack_off + 8)
+        store_val_i128_halves(mut cb, dst_info, encode.SCRATCH0, encode.SCRATCH1)
         return
     }
 
@@ -1838,8 +1919,7 @@ fn emit_store_inst(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed addr_val, sign
     let ValLocInfo src_info ← require_val_loc(ctx, src_val)
 
     if scalar_is_i128(ty) {
-        load_frame_u64_safe(mut cb, encode.SCRATCH0, src_info.stack_off)
-        load_frame_u64_safe(mut cb, encode.SCRATCH1, src_info.stack_off + 8)
+        load_val_i128_halves(mut cb, src_info, encode.SCRATCH0, encode.SCRATCH1)
         store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, base_r, offset)
         store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, base_r, offset + 8)
         return
@@ -2039,8 +2119,7 @@ fn emit_call_outgoing_stack_args(mut encode.CodeBuf cb, AbiLowerCtx ctx, calls.C
                 let signed stack_off ← out_base + off
 
                 if scalar_is_i128(src_info.ty) {
-                    load_frame_u64_safe(mut cb, encode.SCRATCH0, src_info.stack_off)
-                    load_frame_u64_safe(mut cb, encode.SCRATCH1, src_info.stack_off + 8)
+                    load_val_i128_halves(mut cb, src_info, encode.SCRATCH0, encode.SCRATCH1)
                     store_frame_u64_safe(mut cb, encode.SCRATCH0, stack_off)
                     store_frame_u64_safe(mut cb, encode.SCRATCH1, stack_off + 8)
                 }
@@ -2133,8 +2212,7 @@ fn emit_hidden_out_return(mut encode.CodeBuf cb, AbiLowerCtx ctx, list<signed> v
 
         if scalar_is_i128(info.ty) {
             off ← align_up(off, 16)
-            load_frame_u64_safe(mut cb, encode.SCRATCH0, info.stack_off)
-            load_frame_u64_safe(mut cb, encode.SCRATCH1, info.stack_off + 8)
+            load_val_i128_halves(mut cb, info, encode.SCRATCH0, encode.SCRATCH1)
             store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, encode.SCRATCH2, off)
             store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, encode.SCRATCH2, off + 8)
             off ← off + 16
@@ -2297,9 +2375,18 @@ fn emit_cmp_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.CmpOp op
     }
 }
 
+fn load_convert_src_gpr(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed src, ValLocInfo s_info) → signed ⇥ string {
+    if scalar_is_i128(s_info.ty) and ¬ s_info.in_reg {
+        load_frame_u64_safe(mut cb, encode.SCRATCH0, s_info.stack_off)
+        return encode.SCRATCH0
+    }
+
+    return load_val_gpr_in_reg(mut cb, ctx, src, encode.SCRATCH0)
+}
+
 fn emit_convert_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
     let ValLocInfo s_info ← require_val_loc(ctx, src)
-    let signed r_s ← load_val_gpr_in_reg(mut cb, ctx, src, encode.SCRATCH0)
+    let signed r_s ← load_convert_src_gpr(mut cb, ctx, src, s_info)
     let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH1)
 
     match op {
@@ -2340,6 +2427,13 @@ fn emit_convert_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.Conv
 fn emit_copy_inst_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed src) → void ⇥ string {
     let ValLocInfo s_info ← require_val_loc(ctx, src)
     let ValLocInfo d_info ← require_val_loc(ctx, inst.result)
+
+    if scalar_is_i128(d_info.ty) {
+        load_val_i128_halves(mut cb, s_info, encode.SCRATCH0, encode.SCRATCH1)
+        store_val_i128_halves(mut cb, d_info, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
     let copies.CopyStep step ← copies.CopyStep { src ← val_to_copy_location(s_info), dst ← val_to_copy_location(d_info), uses_scratch ← false, origin ← inst.origin }
     emit_copy_step(mut cb, ctx, step, false)
 }
@@ -3060,15 +3154,20 @@ fn find_main_entry_func_id(ir.Module ir_mod) → signed {
     return -1
 }
 
-fn entry_ret_ty_str(ir.Func f) → string {
+fn validate_main_entry_sig(ir.Func f) → string ⇥ string {
+    require f.params.length() ≼ 1 throw "unsupported main entry parameter signature"
+
+    if f.params.length() ≡ 1 {
+        require f.params[0].ty ≡ ir.ScalarTy.Ptr throw "unsupported main entry parameter signature"
+    }
+
+    require f.rets.length() ≼ 1 throw "unsupported main entry return signature"
+
     if f.rets.is_empty() then return ""
 
-    let ir.ScalarTy rty ← f.rets[0]
-
-    match rty {
-        case ir.ScalarTy.I32 then return "i32"
-        case _ then return "i64"
-    }
+    let string rty ← ir.scalar_ty_name(f.rets[0])
+    require rty ∈ ["i64", "i32"] throw "unsupported main entry return type: " + rty
+    return rty
 }
 
 fn lir_ty_to_scalar(types.Ty ty) → ir.ScalarTy {
@@ -3752,10 +3851,11 @@ fn select_validated_lir(program.Program prog, profile.TargetProfile target_profi
         let ir.Func ir_func ← find_ir_func_by_id(pf.ir_module, pf.verified_func.func.id)
 
         if main_fid ≽ 0 and ir_func.id ≡ main_fid {
+            let string ret_ty ← validate_main_entry_sig(ir_func)
             let string priv_sym ← format_private_body_sym(os)
             units.append(select_func_with_sym_index(pf, os, priv_sym, sym_idx, false))
             let bool takes_arena ← ir_func.params.length() ≡ 1
-            units.append(emit_entry_adapter_with_tokens(os, priv_sym, runtime_program_entry_sym(os), encode.default_display_tokens(), takes_arena, entry_ret_ty_str(ir_func)))
+            units.append(emit_entry_adapter_with_tokens(os, priv_sym, runtime_program_entry_sym(os), encode.default_display_tokens(), takes_arena, ret_ty))
         }
         else {
             let string fn_sym ← format_c_symbol(os, ir_func.name)
@@ -3799,6 +3899,19 @@ fn select_lir_ok(string sexp_text, profile.TargetProfile prof) → encode.Object
     }
     catch err {
         panic "select_validated_lir failed: §"(err)
+    }
+}
+
+fn select_lir_err(string sexp_text, profile.TargetProfile prof) → string {
+    let program.Program prog ← decode_test_lir(sexp_text)
+
+    do {
+        let _ u ← select_abi.select_validated_lir(prog, prof)
+        let _ ? ← u
+        return ""
+    }
+    catch err {
+        return err
     }
 }
 
@@ -4091,5 +4204,45 @@ describe "aarch64 select_abi" {
         let select_abi.AbiModulePlan bad_dplan ← select_abi.AbiModulePlan { target_profile ← profile.aarch64_apple_darwin(), funcs ← [], data_objects ← [bss_d], extern_data ← [], data_relocs ← [bad_rel] }
         assert verify_mod_err(bad_dplan).length() ≻ 0
     }
+
+    test "i128 GprPair pair_hi preserves lo and hi halves across calls, returns, loads/stores, stack args, and edge swaps" {
+        let string swap128_lir ← "(lir (schema 1) (name \"pair128\") (entries) (functions (fn fn0 \"swap_ret_128\" (sig (cc fast) (params i128 i128) (rets i128 i128)) (block bb0 (params (v0 i128) (v1 i128)) (ret v1 v0))) (fn fn1 \"mem_and_edge_128\" (sig (cc fast) (params ptr i128 i128 i128 i128 i128) (rets i128)) (block bb0 (params (v0 ptr) (v1 i128) (v2 i128) (v3 i128) (v4 i128) (v5 i128)) (inst (res (v6 i128)) (load i128 v0 0 (bytes 16))) (inst (res) (store v0 16 v1 (bytes 16))) (inst (res (v7 i128) (v8 i128)) (call fn0 v6 v2)) (inst (res (v9 i64)) (const (i64 1))) (inst (res (v10 i8)) (cmp sgt v9 v9)) (br v10 (bb1 v7 v8) (bb1 v8 v7))) (block bb1 (params (v11 i128) (v12 i128)) (inst (res) (store v0 32 v11 (bytes 16))) (ret v12)))))"
+        let encode.ObjectUnit du ← select_lir_ok(swap128_lir, profile.aarch64_apple_darwin())
+        let string dasm ← asm.render(du)
+        assert dasm.contains("_swap_ret_128:")
+        assert dasm.contains("_mem_and_edge_128:")
+        assert dasm.contains("orr x0,") or dasm.contains("orr x2,")
+        assert dasm.contains("orr x1,") and dasm.contains("orr x3,")
+        assert dasm.contains("[x")
+        assert ¬dasm.contains(".long")
+
+        let string stk128_lir ← "(lir (schema 1) (name \"stk128\") (entries) (functions (fn fn0 \"take5_128\" (sig (cc fast) (params i128 i128 i128 i128 i128) (rets i128)) (block bb0 (params (v0 i128) (v1 i128) (v2 i128) (v3 i128) (v4 i128)) (ret v4))) (fn fn1 \"pass5_128\" (sig (cc fast) (params i128) (rets i128)) (block bb0 (params (v0 i128)) (inst (res (v1 i128)) (call fn0 v0 v0 v0 v0 v0)) (ret v1)))))"
+        let encode.ObjectUnit lu ← select_lir_ok(stk128_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert lasm.contains("take5_128:")
+        assert lasm.contains("pass5_128:")
+        assert lasm.contains("[sp")
+        assert ¬lasm.contains(".long")
+    }
+
+    test "select_validated_lir refuses invalid main entry parameter and return signatures" {
+        let profile.TargetProfile dp ← profile.aarch64_apple_darwin()
+        let string bad_param_ty ← "(lir (schema 1) (name \"badp1\") (entries (entry main \"main\" fn0)) (functions (fn fn0 \"main\" (sig (cc fast) (params i32) (rets i64)) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (const (i64 0))) (ret v1)))))"
+        assert select_lir_err(bad_param_ty, dp).contains("unsupported main entry parameter signature")
+
+        let string bad_param_cnt ← "(lir (schema 1) (name \"badp2\") (entries (entry main \"main\" fn0)) (functions (fn fn0 \"main\" (sig (cc fast) (params ptr ptr) (rets i64)) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i64)) (const (i64 0))) (ret v2)))))"
+        assert select_lir_err(bad_param_cnt, dp).contains("unsupported main entry parameter signature")
+
+        let string bad_ret_ty ← "(lir (schema 1) (name \"badr1\") (entries (entry main \"main\" fn0)) (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i8)) (block bb0 (inst (res (v0 i8)) (const (i8 1))) (ret v0)))))"
+        assert select_lir_err(bad_ret_ty, dp).contains("unsupported main entry return type: i8")
+
+        let string bad_ret_cnt ← "(lir (schema 1) (name \"badr2\") (entries (entry main \"main\" fn0)) (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i64 i64)) (block bb0 (inst (res (v0 i64)) (const (i64 1))) (ret v0 v0)))))"
+        assert select_lir_err(bad_ret_cnt, dp).contains("unsupported main entry return signature")
+
+        let string ok_i32 ← "(lir (schema 1) (name \"oki32\") (entries (entry main \"main\" fn0)) (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v0 i32)) (const (i32 0))) (ret v0)))))"
+        let encode.ObjectUnit u32 ← select_lir_ok(ok_i32, dp)
+        assert asm.render(u32).contains("sbfm x0, x0, #0, #31")
+    }
 }
+
 
