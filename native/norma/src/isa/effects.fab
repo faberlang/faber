@@ -3,22 +3,56 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{norma:isa/effects} defines the virtual ISA scalar effect and trap
-classification model (\texttt{TrapBehavior}, \texttt{EffectSummary},
-\texttt{op\_effects}, \texttt{term\_traps}, \texttt{block\_can\_speculate},
+\texttt{norma:isa/effects} defines the full-LIR virtual ISA effect, memory,
+barrier, and trap classification model (\texttt{TrapBehavior},
+\texttt{EffectSummary}, \texttt{op\_effects}, \texttt{term\_effects},
+\texttt{term\_traps}, \texttt{block\_can\_speculate},
 \texttt{func\_has\_trapping\_ops}) and an effect-guarded diamond if-conversion
 pass (\texttt{if\_convert\_diamonds}) that folds pure two-arm branch diamonds
 into \texttt{ScalarOp.Select} instructions while refusing to speculate trapping
-arms.
+or side-effecting arms.
+
+\subsection*{Classification Model}
+\begin{itemize}
+  \item \textbf{Pure speculatable ops:} constants, non-dividing
+        \texttt{IntBin}, \texttt{IntBinOvf} (non-trapping flag output),
+        \texttt{IntBinSat}, \texttt{FloatBin}, \texttt{Fma}, \texttt{BitBin},
+        \texttt{BitNot}, \texttt{Cmp}, \texttt{Select}, \texttt{Copy},
+        \texttt{StackAddr}, \texttt{DataAddr}, \texttt{FuncAddr},
+        \texttt{PtrAdd}, and non-trapping \texttt{Convert} ops
+        (\texttt{SExt}, \texttt{ZExt}, \texttt{Trunc}, \texttt{SIntToFloat},
+        \texttt{UIntToFloat}, \texttt{FloatPromote}, \texttt{FloatDemote},
+        \texttt{Bitcast}) are classified with \texttt{pure = true} and
+        \texttt{can\_speculate = true}.
+  \item \textbf{Trapping arithmetic and conversions:} integer division and
+        remainder ops (\texttt{ir.int\_bin\_is\_div}) carry
+        \texttt{MayTrapDivZero}; \texttt{FloatToSInt} and \texttt{FloatToUInt}
+        carry \texttt{MayTrapConversion}; both set \texttt{may\_trap = true} and
+        \texttt{can\_speculate = false}.
+  \item \textbf{Memory, barriers, atomics, and calls:} \texttt{Load} and
+        read-mode \texttt{Memory} set \texttt{reads\_memory = true} and
+        \texttt{MayTrapMemory} (with \texttt{has\_side\_effect = true} when
+        \texttt{volatile}); \texttt{Store}, write-mode \texttt{Memory},
+        \texttt{MemCopy}, and \texttt{MemZero} write memory and have side
+        effects; \texttt{Fence} is a non-trapping side-effecting barrier;
+        \texttt{Atomic} ops set read/write flags by \texttt{AtomicOp} and
+        \texttt{is\_barrier} when ordering is stronger than \texttt{Relaxed};
+        \texttt{Call}, \texttt{CallImport}, and \texttt{CallIndirect} carry
+        \texttt{has\_call}, memory read/write, \texttt{MayTrapCall}, side-effect,
+        and barrier flags.
+  \item \textbf{Terminators:} \texttt{term\_effects} and \texttt{term\_traps}
+        cover all 6 \texttt{ir.Term} variants (\texttt{Jump}, \texttt{Branch},
+        \texttt{Switch}, \texttt{Return}, \texttt{Trap}, \texttt{Unreachable});
+        only \texttt{Jump}-terminated blocks with speculatable instructions
+        satisfy \texttt{block\_can\_speculate}.
+\end{itemize}
 
 \subsection*{If-Conversion Contracts}
 \begin{itemize}
-  \item \textbf{Conservative speculation guard:} any integer division/remainder
-        op (\texttt{ir.int\_bin\_is\_div}) is classified with
-        \texttt{MayTrapDivZero} and \texttt{can\_speculate = false}, and any
-        block whose terminator is not a \texttt{Jump} cannot speculate.
-        Trapping arms are left as explicit control flow with a
-        \texttt{KeptTrappingArm} trace.
+  \item \textbf{Conservative speculation guard:} any diamond arm containing
+        trapping, volatile, memory-accessing, fence, atomic, or call ops fails
+        \texttt{block\_can\_speculate} and is left as explicit control flow with
+        a \texttt{KeptTrappingArm} trace.
   \item \textbf{Profile and opt-in gating:} when \texttt{enable\_opt} is false
         the input \texttt{VerifiedFunc} is returned unchanged; when
         \texttt{p.has\_select} is false, convertible diamonds are left intact
@@ -32,8 +66,6 @@ arms.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item Memory operations read or write memory and may trap. Neither can be
-        speculated into a select. Calls and trapping overflow remain separate.
   \item \textbf{Diamond shape restriction:} \texttt{match\_diamond} folds only
         two-arm branches with empty branch-edge arguments, empty arm block
         parameters, single-predecessor arms, and a non-empty-parameter join
@@ -58,6 +90,8 @@ enum TrapBehavior {
     MayTrapDivZero,
     MayTrapOverflow,
     MayTrapMemory,
+    MayTrapConversion,
+    MayTrapCall,
     AlwaysTraps
 }
 
@@ -69,6 +103,9 @@ class EffectSummary {
     let bool has_call
     let TrapBehavior trap
     let bool can_speculate
+    let bool may_trap = false
+    let bool has_side_effect = false
+    let bool is_barrier = false
 }
 
 @ public
@@ -115,6 +152,8 @@ fn trap_behavior_name(TrapBehavior t) → string {
         case TrapBehavior.MayTrapDivZero then return "may-trap-div-zero"
         case TrapBehavior.MayTrapMemory then return "may-trap-memory"
         case TrapBehavior.MayTrapOverflow then return "may-trap-overflow"
+        case TrapBehavior.MayTrapConversion then return "may-trap-conversion"
+        case TrapBehavior.MayTrapCall then return "may-trap-call"
         case TrapBehavior.AlwaysTraps then return "always-traps"
     }
 }
@@ -130,63 +169,149 @@ fn select_decision_name(SelectDecision d) → string {
 }
 
 fn pure_effect() → EffectSummary {
-    return EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← true }
+    return EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← true, may_trap ← false, has_side_effect ← false, is_barrier ← false }
 }
 
 fn div_trap_effect() → EffectSummary {
-    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapDivZero, can_speculate ← false }
+    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapDivZero, can_speculate ← false, may_trap ← true, has_side_effect ← false, is_barrier ← false }
+}
+
+fn conversion_trap_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapConversion, can_speculate ← false, may_trap ← true, has_side_effect ← false, is_barrier ← false }
+}
+
+fn load_effect(bool is_volatile) → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← true, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false, may_trap ← true, has_side_effect ← is_volatile, is_barrier ← false }
+}
+
+fn store_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← true, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false, may_trap ← true, has_side_effect ← true, is_barrier ← false }
+}
+
+fn mem_copy_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← true, writes_memory ← true, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false, may_trap ← true, has_side_effect ← true, is_barrier ← false }
+}
+
+fn fence_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← false, may_trap ← false, has_side_effect ← true, is_barrier ← true }
+}
+
+fn call_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← true, writes_memory ← true, has_call ← true, trap ← TrapBehavior.MayTrapCall, can_speculate ← false, may_trap ← true, has_side_effect ← true, is_barrier ← true }
+}
+
+fn atomic_effect(ir.AtomicOp op, ir.Ordering ordering) → EffectSummary {
+    let bool reads ← op ≢ ir.AtomicOp.Store
+    let bool writes ← op ≢ ir.AtomicOp.Load
+    let bool barrier ← ordering ≢ ir.Ordering.Relaxed
+    return EffectSummary { pure ← false, reads_memory ← reads, writes_memory ← writes, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false, may_trap ← true, has_side_effect ← true, is_barrier ← barrier }
+}
+
+fn convert_op_effects(ir.ConvertOp op) → EffectSummary {
+    match op {
+        case ir.ConvertOp.FloatToSInt let ? then return conversion_trap_effect()
+        case ir.ConvertOp.FloatToUInt let ? then return conversion_trap_effect()
+        case ir.ConvertOp.SExt then return pure_effect()
+        case ir.ConvertOp.ZExt then return pure_effect()
+        case ir.ConvertOp.Trunc then return pure_effect()
+        case ir.ConvertOp.SIntToFloat then return pure_effect()
+        case ir.ConvertOp.UIntToFloat then return pure_effect()
+        case ir.ConvertOp.FloatPromote then return pure_effect()
+        case ir.ConvertOp.FloatDemote then return pure_effect()
+        case ir.ConvertOp.Bitcast then return pure_effect()
+    }
 }
 
 @ public
 fn op_effects(ir.ScalarOp op) → EffectSummary {
     match op {
-        case ir.ScalarOp.Memory let ?, ?, ?, stored then return EffectSummary { pure ← false, reads_memory ← stored ⊨ none, writes_memory ← stored ⊭ none, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false }
+        case ir.ScalarOp.Const let ? then return pure_effect()
         case ir.ScalarOp.IntBin let bop, ?, ? {
             if ir.int_bin_is_div(bop) then return div_trap_effect()
 
             return pure_effect()
         }
-        case _ then return pure_effect()
+        case ir.ScalarOp.IntBinOvf let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.IntBinSat let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.FloatBin let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.Fma let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.BitBin let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.BitNot let ? then return pure_effect()
+        case ir.ScalarOp.Cmp let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.Select let ?, ?, ? then return pure_effect()
+        case ir.ScalarOp.Convert let cop, ?, ? then return convert_op_effects(cop)
+        case ir.ScalarOp.Copy let ? then return pure_effect()
+        case ir.ScalarOp.StackAddr let ? then return pure_effect()
+        case ir.ScalarOp.DataAddr let ? then return pure_effect()
+        case ir.ScalarOp.FuncAddr let ? then return pure_effect()
+        case ir.ScalarOp.PtrAdd let ?, ? then return pure_effect()
+        case ir.ScalarOp.Load let ?, ?, ?, flags then return load_effect(flags.volatile)
+        case ir.ScalarOp.Store let ?, ?, ?, ? then return store_effect()
+        case ir.ScalarOp.Memory let ?, ?, ?, stored {
+            if stored ⊨ none then return load_effect(false)
+
+            return store_effect()
+        }
+        case ir.ScalarOp.Fence let ? then return fence_effect()
+        case ir.ScalarOp.MemCopy let ?, ?, ? then return mem_copy_effect()
+        case ir.ScalarOp.MemZero let ?, ? then return store_effect()
+        case ir.ScalarOp.Call let ?, ? then return call_effect()
+        case ir.ScalarOp.CallImport let ?, ? then return call_effect()
+        case ir.ScalarOp.CallIndirect let ?, ?, ? then return call_effect()
+        case ir.ScalarOp.Atomic let aop, ?, ?, ?, ordering then return atomic_effect(aop, ordering)
+    }
+}
+
+fn non_speculative_pure_term() → EffectSummary {
+    return EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← false, may_trap ← false, has_side_effect ← false, is_barrier ← false }
+}
+
+@ public
+fn term_effects(ir.Term term) → EffectSummary {
+    match term {
+        case ir.Term.Jump let ? then return pure_effect()
+        case ir.Term.Branch let ?, ?, ? then return non_speculative_pure_term()
+        case ir.Term.Switch let ?, ?, ? then return non_speculative_pure_term()
+        case ir.Term.Return let ? then return non_speculative_pure_term()
+        case ir.Term.Trap let ?, ? then return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.AlwaysTraps, can_speculate ← false, may_trap ← true, has_side_effect ← true, is_barrier ← false }
+        case ir.Term.Unreachable then return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← false, may_trap ← false, has_side_effect ← false, is_barrier ← false }
     }
 }
 
 @ public
 fn term_traps(ir.Term term) → bool {
-    match term {
-        case ir.Term.Trap let ?, ? then return true
-        case _ then return false
-    }
-}
-
-fn term_is_jump(ir.Term term) → bool {
-    match term {
-        case ir.Term.Jump let ? then return true
-        case _ then return false
-    }
+    return term_effects(term).may_trap
 }
 
 fn term_is_jump_or_return(ir.Term term) → bool {
     match term {
         case ir.Term.Jump let ? then return true
         case ir.Term.Return let ? then return true
-        case _ then return false
+        case ir.Term.Branch let ?, ?, ? then return false
+        case ir.Term.Switch let ?, ?, ? then return false
+        case ir.Term.Trap let ?, ? then return false
+        case ir.Term.Unreachable then return false
     }
 }
 
 fn jump_edge(ir.Term term) → ir.Edge ∪ none {
     match term {
         case ir.Term.Jump let edge then return edge
-        case _ then return null
+        case ir.Term.Branch let ?, ?, ? then return null
+        case ir.Term.Switch let ?, ?, ? then return null
+        case ir.Term.Return let ? then return null
+        case ir.Term.Trap let ?, ? then return null
+        case ir.Term.Unreachable then return null
     }
 }
 
 @ public
 fn block_can_speculate(ir.Block b) → bool {
-    return term_is_jump(b.term) and b.insts.all(fn (ir.Inst inst) capture ∴ op_effects(inst.op).can_speculate)
+    return term_effects(b.term).can_speculate and b.insts.all(fn (ir.Inst inst) capture ∴ op_effects(inst.op).can_speculate)
 }
 
 fn block_has_trapping_ops(ir.Block b) → bool {
-    return term_traps(b.term) or b.insts.any(fn (ir.Inst inst) capture ∴ op_effects(inst.op).trap ≢ TrapBehavior.NoTrap)
+    return term_traps(b.term) or b.insts.any(fn (ir.Inst inst) capture ∴ op_effects(inst.op).may_trap)
 }
 
 @ public
@@ -297,7 +422,7 @@ fn fold_diamond_insts(DiamondMatch d, signed first_inst_id) → list<ir.Inst> {
     for from d.join_b.params at [k] let jp {
         let ir.Origin sel_orig ← ir.derive_origin(d.header.term_origin, base_step + k + 1)
         let _ sel_op ← variant ir.ScalarOp.Select { cond ← d.cond, then_val ← d.then_join.args[k], else_val ← d.else_join.args[k] }
-        out.append(ir.Inst { id ← first_inst_id + k, result ← jp.val, ty ← jp.ty, op ← sel_op, origin ← sel_orig })
+        out.append(ir.make_scalar_inst(first_inst_id + k, jp.val, jp.ty, sel_op, sel_orig))
     }
 
     out.extend(d.join_b.insts)
@@ -366,7 +491,11 @@ fn step_first_branch(ir.Func f, profile.TargetProfile p, mut set<signed> visited
 
                 visited.add(b.id)
             }
-            case _ then visited.add(b.id)
+            case ir.Term.Jump let ? then visited.add(b.id)
+            case ir.Term.Switch let ?, ?, ? then visited.add(b.id)
+            case ir.Term.Return let ? then visited.add(b.id)
+            case ir.Term.Trap let ?, ? then visited.add(b.id)
+            case ir.Term.Unreachable then visited.add(b.id)
         }
     }
 
@@ -405,3 +534,217 @@ fn if_convert_diamonds(validate.VerifiedFunc vf, profile.TargetProfile p, bool e
     let validate.VerifiedFunc verified ← verify_rewritten(ir.bump_func_revision(current))
     return SelectResult { verified ← verified, source_revision ← vf.func.revision, changed ← true, traces ← traces }
 }
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/effects"
+import from "norma:lir/types"
+
+fn test_origin(signed b, signed i) → ir.Origin {
+    return ir.origin(0, b, i, 0)
+}
+
+fn assert_pure_summary(effects.EffectSummary eff) → void {
+    assert eff.pure
+    assert ¬ eff.reads_memory
+    assert ¬ eff.writes_memory
+    assert ¬ eff.has_call
+    assert eff.trap ≡ effects.TrapBehavior.NoTrap
+    assert ¬ eff.may_trap
+    assert ¬ eff.has_side_effect
+    assert ¬ eff.is_barrier
+    assert eff.can_speculate
+}
+
+fn make_unverified_diamond(ir.ScalarTy val_ty, ir.Inst arm_inst) → validate.VerifiedFunc {
+    let ir.Origin orig ← test_origin(0, 0)
+    let ir.Block h ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← test_origin(0, -1) }
+    let ir.Block tb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [arm_inst], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [1] } }, term_origin ← test_origin(1, -1) }
+    let ir.Block eb ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [2] } }, term_origin ← test_origin(2, -1) }
+    let ir.Block jb ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 4, ty ← val_ty, origin ← test_origin(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [4] }, term_origin ← test_origin(3, -1) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "diamond", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← orig }, ir.FuncParam { val ← 1, ty ← val_ty, origin ← orig }, ir.FuncParam { val ← 2, ty ← val_ty, origin ← orig }], rets ← [val_ty], entry_block ← 0, blocks ← [h, tb, eb, jb] }
+    return validate.VerifiedFunc { func ← f, verified_revision ← 1 }
+}
+
+fn make_verified_copy_diamond(ir.ScalarTy val_ty) → validate.VerifiedFunc {
+    let ir.Origin orig ← test_origin(0, 0)
+    let ir.Inst cp_then ← ir.make_scalar_inst(0, 3, val_ty, variant ir.ScalarOp.Copy { src ← 1 }, test_origin(1, 0))
+    let ir.Inst cp_else ← ir.make_scalar_inst(1, 4, val_ty, variant ir.ScalarOp.Copy { src ← 2 }, test_origin(2, 0))
+    let ir.Block h ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← test_origin(0, -1) }
+    let ir.Block tb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [cp_then], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← test_origin(1, -1) }
+    let ir.Block eb ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [cp_else], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [4] } }, term_origin ← test_origin(2, -1) }
+    let ir.Block jb ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 5, ty ← val_ty, origin ← test_origin(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [5] }, term_origin ← test_origin(3, -1) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "copy_diamond", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← orig }, ir.FuncParam { val ← 1, ty ← val_ty, origin ← orig }, ir.FuncParam { val ← 2, ty ← val_ty, origin ← orig }], rets ← [val_ty], entry_block ← 0, blocks ← [h, tb, eb, jb] }
+
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid copy diamond: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn assert_diamond_kept_trapping(ir.ScalarTy val_ty, ir.Inst arm_inst) → void {
+    let validate.VerifiedFunc vf ← make_unverified_diamond(val_ty, arm_inst)
+    let effects.SelectResult res ← effects.if_convert_diamonds(vf, profile.aarch64_apple_darwin(), true)
+    assert ¬ res.changed
+    assert res.verified.func.blocks.length() ≡ 4
+    assert res.traces.length() ≡ 1
+    assert res.traces[0].decision ≡ effects.SelectDecision.KeptTrappingArm
+}
+
+describe "norma:isa/effects full-LIR classification" {
+    test "pure ops across all integer, float, bit, addr, ovf, sat, and non-trapping converts" {
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "1" } }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "1.0" } }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.NullPtr }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Mul, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UMulOvf, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SAddSat, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Div, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Fma { a ← 0, b ← 1, c ← 2 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.BitNot { val ← 0 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FEq, lhs ← 0, rhs ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Select { cond ← 0, then_val ← 1, else_val ← 2 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Copy { src ← 0 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.StackAddr { slot ← 0 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.DataAddr { data ← 0 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.FuncAddr { func ← 0 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.PtrAdd { base ← 0, offset ← 1 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 0, dst_ty ← ir.ScalarTy.I64 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Trunc, src ← 0, dst_ty ← ir.ScalarTy.I32 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.F64 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.UIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.F32 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatPromote, src ← 0, dst_ty ← ir.ScalarTy.F64 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatDemote, src ← 0, dst_ty ← ir.ScalarTy.F32 }))
+        assert_pure_summary(effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 0, dst_ty ← ir.ScalarTy.Ptr }))
+    }
+
+    test "trapping arithmetic and float-to-int conversions" {
+        for from [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor, ir.IntBinOp.UDiv, ir.IntBinOp.URem] let div_op {
+            let effects.EffectSummary eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← div_op, lhs ← 0, rhs ← 1 })
+            assert ¬ eff.pure and ¬ eff.reads_memory and ¬ eff.writes_memory and ¬ eff.has_call
+            assert eff.trap ≡ effects.TrapBehavior.MayTrapDivZero
+            assert eff.may_trap and ¬ eff.has_side_effect and ¬ eff.is_barrier and ¬ eff.can_speculate
+        }
+
+        let effects.EffectSummary f2s ← effects.op_effects(variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 0, dst_ty ← ir.ScalarTy.I64 })
+        let effects.EffectSummary f2u ← effects.op_effects(variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.Floor }, src ← 0, dst_ty ← ir.ScalarTy.I64 })
+
+        for from [f2s, f2u] let eff {
+            assert ¬ eff.pure and ¬ eff.reads_memory and ¬ eff.writes_memory and ¬ eff.has_call
+            assert eff.trap ≡ effects.TrapBehavior.MayTrapConversion
+            assert eff.may_trap and ¬ eff.has_side_effect and ¬ eff.is_barrier and ¬ eff.can_speculate
+        }
+    }
+
+    test "loads, stores, volatile accesses, MemCopy, MemZero, Fence, Atomic, and Calls" {
+        let effects.EffectSummary ld ← effects.op_effects(variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I64, flags ← types.mem_natural() })
+        assert ¬ ld.pure and ld.reads_memory and ¬ ld.writes_memory and ld.may_trap and ¬ ld.has_side_effect and ¬ ld.is_barrier and ¬ ld.can_speculate
+
+        let effects.EffectSummary vld ← effects.op_effects(variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I64, flags ← types.mem_volatile(variant types.AlignFact.Natural) })
+        assert ¬ vld.pure and vld.reads_memory and ¬ vld.writes_memory and vld.may_trap and vld.has_side_effect and ¬ vld.is_barrier and ¬ vld.can_speculate
+
+        let effects.EffectSummary st ← effects.op_effects(variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← types.mem_natural() })
+        assert ¬ st.pure and ¬ st.reads_memory and st.writes_memory and st.may_trap and st.has_side_effect and ¬ st.is_barrier and ¬ st.can_speculate
+
+        let effects.EffectSummary vst ← effects.op_effects(variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← types.mem_volatile(variant types.AlignFact.Natural) })
+        assert ¬ vst.pure and ¬ vst.reads_memory and vst.writes_memory and vst.may_trap and vst.has_side_effect and ¬ vst.is_barrier and ¬ vst.can_speculate
+
+        let effects.EffectSummary mcp ← effects.op_effects(variant ir.ScalarOp.MemCopy { dst ← 0, src ← 1, len ← 2 })
+        assert mcp.reads_memory and mcp.writes_memory and mcp.may_trap and mcp.has_side_effect and ¬ mcp.is_barrier and ¬ mcp.can_speculate
+
+        let effects.EffectSummary mzr ← effects.op_effects(variant ir.ScalarOp.MemZero { dst ← 0, len ← 1 })
+        assert ¬ mzr.reads_memory and mzr.writes_memory and mzr.may_trap and mzr.has_side_effect and ¬ mzr.is_barrier and ¬ mzr.can_speculate
+
+        let effects.EffectSummary fnc ← effects.op_effects(variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst })
+        assert ¬ fnc.pure and ¬ fnc.reads_memory and ¬ fnc.writes_memory and ¬ fnc.may_trap and fnc.has_side_effect and fnc.is_barrier and ¬ fnc.can_speculate
+        assert fnc.trap ≡ effects.TrapBehavior.NoTrap
+
+        let effects.EffectSummary ald_rlx ← effects.op_effects(variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 0, val ← null, expected ← null, ordering ← ir.Ordering.Relaxed })
+        assert ald_rlx.reads_memory and ¬ ald_rlx.writes_memory and ald_rlx.may_trap and ald_rlx.has_side_effect and ¬ ald_rlx.is_barrier and ¬ ald_rlx.can_speculate
+
+        let effects.EffectSummary ald_acq ← effects.op_effects(variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 0, val ← null, expected ← null, ordering ← ir.Ordering.Acquire })
+        assert ald_acq.reads_memory and ¬ ald_acq.writes_memory and ald_acq.is_barrier and ¬ ald_acq.can_speculate
+
+        let effects.EffectSummary ast_rel ← effects.op_effects(variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 0, val ← 1, expected ← null, ordering ← ir.Ordering.Release })
+        assert ¬ ast_rel.reads_memory and ast_rel.writes_memory and ast_rel.is_barrier and ¬ ast_rel.can_speculate
+
+        let effects.EffectSummary acas ← effects.op_effects(variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 0, val ← 1, expected ← 2, ordering ← ir.Ordering.SeqCst })
+        assert acas.reads_memory and acas.writes_memory and acas.may_trap and acas.has_side_effect and acas.is_barrier and ¬ acas.can_speculate
+
+        let ir.FuncSig sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+
+        for from [variant ir.ScalarOp.Call { func ← 0, args ← [1] }, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [1] }, variant ir.ScalarOp.CallIndirect { callee ← 0, sig ← sig, args ← [1] }] let cop {
+            let effects.EffectSummary ceff ← effects.op_effects(cop)
+            assert ¬ ceff.pure and ceff.reads_memory and ceff.writes_memory and ceff.has_call and ceff.may_trap and ceff.has_side_effect and ceff.is_barrier and ¬ ceff.can_speculate
+            assert ceff.trap ≡ effects.TrapBehavior.MayTrapCall
+        }
+    }
+
+    test "all 6 terminators and block_can_speculate" {
+        let ir.Edge e0 ← ir.Edge { id ← 0, target ← 1, args ← [] }
+        let ir.Edge e1 ← ir.Edge { id ← 1, target ← 2, args ← [] }
+        let ir.Term jmp ← variant ir.Term.Jump { edge ← e0 }
+        let ir.Term br ← variant ir.Term.Branch { cond ← 0, then_edge ← e0, else_edge ← e1 }
+        let ir.Term sw ← variant ir.Term.Switch { val ← 0, cases ← [ir.SwitchCase { value ← 0, edge ← e0 }], default_edge ← e1 }
+        let ir.Term ret ← variant ir.Term.Return { values ← [] }
+        let ir.Term trap ← variant ir.Term.Trap { kind ← types.TrapKind.ProgramLogic, code ← 1 }
+        let ir.Term unreach ← variant ir.Term.Unreachable
+
+        assert effects.term_effects(jmp).can_speculate and ¬ effects.term_traps(jmp)
+        assert ¬ effects.term_effects(br).can_speculate and ¬ effects.term_traps(br)
+        assert ¬ effects.term_effects(sw).can_speculate and ¬ effects.term_traps(sw)
+        assert ¬ effects.term_effects(ret).can_speculate and ¬ effects.term_traps(ret)
+        assert ¬ effects.term_effects(trap).can_speculate and effects.term_traps(trap)
+        assert effects.term_effects(trap).trap ≡ effects.TrapBehavior.AlwaysTraps
+        assert ¬ effects.term_effects(unreach).can_speculate and ¬ effects.term_traps(unreach)
+
+        let ir.Origin o ← test_origin(0, 0)
+        let ir.Block pure_blk ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 10, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 0, b ← 1, c ← 2 }, o), ir.make_scalar_inst(1, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 3, offset ← 4 }, o)], term ← jmp, term_origin ← o }
+        let ir.Block fence_blk ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_void_inst(2, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.Acquire }, o)], term ← jmp, term_origin ← o }
+        let ir.Block sw_blk ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← sw, term_origin ← o }
+        assert effects.block_can_speculate(pure_blk)
+        assert ¬ effects.block_can_speculate(fence_blk)
+        assert ¬ effects.block_can_speculate(sw_blk)
+    }
+
+    test "if_convert_diamonds converts pure integer, pointer, and float diamonds" {
+        for from [ir.ScalarTy.I64, ir.ScalarTy.Ptr, ir.ScalarTy.F32, ir.ScalarTy.F64] let ty {
+            let validate.VerifiedFunc vf ← make_verified_copy_diamond(ty)
+            let effects.SelectResult res ← effects.if_convert_diamonds(vf, profile.aarch64_apple_darwin(), true)
+            assert res.changed
+            assert res.verified.func.blocks.length() ≡ 1
+            assert res.traces.length() ≡ 1
+            assert res.traces[0].decision ≡ effects.SelectDecision.Converted
+            assert res.verified.func.blocks[0].insts[2].ty ≡ ty
+        }
+    }
+
+    test "if_convert_diamonds never speculates trapping, volatile, atomic, call, fence, or memory-writing arms" {
+        let ir.Origin o ← test_origin(0, 0)
+        let ir.FuncSig sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+
+        assert_diamond_kept_trapping(ir.ScalarTy.I64, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 1, rhs ← 2 }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.I64, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 1, dst_ty ← ir.ScalarTy.I64 }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 1, offset ← 0, ty ← ir.ScalarTy.I64, flags ← types.mem_natural() }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 1, offset ← 0, ty ← ir.ScalarTy.I64, flags ← types.mem_volatile(variant types.AlignFact.Natural) }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_void_inst(0, variant ir.ScalarOp.Store { addr ← 1, offset ← 0, val ← 2, flags ← types.mem_natural() }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_void_inst(0, variant ir.ScalarOp.MemCopy { dst ← 1, src ← 2, len ← 1 }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_void_inst(0, variant ir.ScalarOp.MemZero { dst ← 1, len ← 2 }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.I64, ir.make_void_inst(0, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 1, val ← 2, expected ← 2, ordering ← ir.Ordering.SeqCst }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.I64, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 0, args ← [1] }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.I64, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [1] }, o))
+        assert_diamond_kept_trapping(ir.ScalarTy.Ptr, ir.make_scalar_inst(0, 3, ir.ScalarTy.I64, variant ir.ScalarOp.CallIndirect { callee ← 1, sig ← sig, args ← [2] }, o))
+    }
+}
+
