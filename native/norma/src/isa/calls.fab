@@ -4,8 +4,10 @@ locale = "en"
 +++ latex explain
 \subsection*{Overview}
 \texttt{norma:isa/calls} defines typed call sites, calling conventions,
-canonical/display symbol identity, runtime import declarations, and runtime
-binding verification for virtual ISA plans (\texttt{CallPlan},
+canonical/display symbol identity, runtime import declarations, IR call-plan
+derivation (\texttt{derive\_call\_plan},
+\texttt{derive\_call\_plan\_with\_imports}, \texttt{call\_sig\_from\_ir}), and
+runtime binding verification for virtual ISA plans (\texttt{CallPlan},
 \texttt{verify\_call\_plan}, \texttt{VerifiedCallPlan},
 \texttt{verify\_call\_plan\_proof}, \texttt{is\_call\_plan\_proof\_current}).
 It reuses \texttt{norma:lir/types.CallConv} and \texttt{cc\_max\_returns} so
@@ -35,6 +37,12 @@ calling-convention semantics stay single-sourced with LIR.
         \texttt{RuntimeImportDecl} and be satisfied by a
         \texttt{RuntimeBinding} matching namespace, canonical symbol, arena
         contract, and full \texttt{CallSig} (never name-only matching).
+  \item \textbf{Live IR call-site parity:} when \texttt{derived\_from\_ir} is
+        set, any site carries \texttt{inst\_id} $\ge 0$, or \texttt{ir.Func}
+        contains call instructions, \texttt{verify\_call\_plan} enforces a
+        1-to-1 bijection against RPO \texttt{Call}/\texttt{CallImport}/%
+        \texttt{CallIndirect} instructions, matching \texttt{call\_pos},
+        argument/result values and types, and module signatures/conventions.
 \end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
@@ -44,11 +52,11 @@ calling-convention semantics stay single-sourced with LIR.
         caller-saved clobber sets, or Wasm indirect function table indices;
         those live in the native call-location and Wasm call-plan modules.
   \item \textbf{Scalar signatures only:} \texttt{CallSig} uses
-        \texttt{ir.ScalarTy} parameters and results; aggregate/float/SIMD ABI
+        \texttt{ir.ScalarTy} parameters and results; aggregate struct ABI
         classification is layered separately.
-  \item \textbf{SSA value existence not cross-checked here:} argument, result,
-        and callee value IDs are checked for arity/non-negativity here rather
-        than dominance against \texttt{ir.Func}.
+  \item \textbf{Legacy sidecar compatibility:} manually constructed
+        \texttt{CallPlan} fixtures for functions with no IR call instructions
+        bypass IR call-site bijection checks for backwards compatibility.
 \end{itemize}
 
 +++ faber
@@ -123,6 +131,8 @@ class CallSite {
     let list<ir.ScalarTy> result_tys
     let list<CallEffect> effects
     let ir.Origin origin
+    let signed inst_id = -1
+    let signed call_pos = -1
 }
 
 @ public
@@ -131,6 +141,7 @@ class CallPlan {
     let signed func_revision
     let list<RuntimeImportDecl> imports
     let list<CallSite> sites
+    let bool derived_from_ir = false
 }
 
 @ public
@@ -152,7 +163,10 @@ enum CallErrorKind {
     UnsupportedIndirectCall,
     UnresolvedRuntimeBinding,
     RuntimeBindingMismatch,
-    StaleRevision
+    StaleRevision,
+    MissingCallSite,
+    UnexpectedCallSite,
+    CallSiteMismatch
 }
 
 @ public
@@ -178,6 +192,9 @@ fn call_error_kind_name(CallErrorKind kind) → string {
         case CallErrorKind.UnresolvedRuntimeBinding then return "unresolved-runtime-binding"
         case CallErrorKind.RuntimeBindingMismatch then return "runtime-binding-mismatch"
         case CallErrorKind.StaleRevision then return "stale-revision"
+        case CallErrorKind.MissingCallSite then return "missing-call-site"
+        case CallErrorKind.UnexpectedCallSite then return "unexpected-call-site"
+        case CallErrorKind.CallSiteMismatch then return "call-site-mismatch"
     }
 }
 
@@ -409,6 +426,319 @@ fn verify_site(CallSite site, CallPlan plan, ir.Module m, ir.Func f, profile.Tar
     }
 }
 
+class IrCallSiteSpec {
+    let signed block_id
+    let signed inst_id
+    let signed call_pos
+    let CallKind kind
+    let signed target_id
+    let signed callee_val
+    let list<signed> arg_vals
+    let list<signed> result_vals
+    let list<ir.ScalarTy> result_tys
+    let ir.FuncSig ∪ none indirect_sig
+    let ir.Origin origin
+}
+
+fn collect_func_val_tys(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> val_tys ← empty
+
+    for from f.params let p {
+        val_tys[p.val] ← p.ty
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            val_tys[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                val_tys[res.val] ← res.ty
+            }
+        }
+    }
+
+    return val_tys
+}
+
+fn make_ir_call_spec(signed block_id, ir.Inst inst, signed pos, CallKind kind, signed target_id, signed callee_val, list<signed> args, ir.FuncSig ∪ none indirect_sig) → IrCallSiteSpec {
+    let list<ir.ValBinding> results ← ir.inst_results(inst)
+    let list<signed> result_vals ← results.map(fn (ir.ValBinding r) capture ∴ r.val)
+    let list<ir.ScalarTy> result_tys ← results.map(fn (ir.ValBinding r) capture ∴ r.ty)
+    return IrCallSiteSpec { block_id ← block_id, inst_id ← inst.id, call_pos ← pos, kind ← kind, target_id ← target_id, callee_val ← callee_val, arg_vals ← args, result_vals ← result_vals, result_tys ← result_tys, indirect_sig ← indirect_sig, origin ← inst.origin }
+}
+
+fn maybe_append_ir_call(signed block_id, ir.Inst inst, signed pos, mut list<IrCallSiteSpec> out) → void {
+    match inst.op {
+        case ir.ScalarOp.Call let func, args then out.append(make_ir_call_spec(block_id, inst, pos, CallKind.Direct, func, -1, args, null))
+        case ir.ScalarOp.CallImport let import_id, args then out.append(make_ir_call_spec(block_id, inst, pos, CallKind.RuntimeImport, import_id, -1, args, null))
+        case ir.ScalarOp.CallIndirect let callee, sig, args then out.append(make_ir_call_spec(block_id, inst, pos, CallKind.Indirect, -1, callee, args, sig))
+        default then return
+    }
+}
+
+fn collect_ir_call_sites(ir.Func f) → list<IrCallSiteSpec> {
+    mut list<IrCallSiteSpec> out ← empty
+    mut signed pos ← 0
+
+    for from ir.rpo_block_ids(f) let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            pos ↑
+
+            for from b.insts let inst {
+                maybe_append_ir_call(b.id, inst, pos, mut out)
+                pos ↑
+            }
+
+            pos ↑
+        }
+    }
+
+    return out
+}
+
+@ public
+fn call_sig_from_ir(ir.FuncSig sig) → CallSig {
+    return CallSig { params ← sig.params, rets ← sig.rets, cc ← sig.cc }
+}
+
+fn default_call_effects(CallKind kind) → list<CallEffect> {
+    match kind {
+        case CallKind.RuntimeImport then return [CallEffect.ReadsMemory, CallEffect.WritesMemory, CallEffect.MayTrap, CallEffect.HostEffect]
+        default then return [CallEffect.ReadsMemory, CallEffect.WritesMemory, CallEffect.MayTrap]
+    }
+}
+
+fn resolve_call_arg_tys(signed func_id, signed site_id, ir.Origin orig, list<signed> args, list<ir.ScalarTy> ∪ none expected_params, map<signed, ir.ScalarTy> val_tys, mut list<CallError> errors) → list<ir.ScalarTy> {
+    mut list<ir.ScalarTy> arg_tys ← empty
+
+    for from args at [i] let arg {
+        if val_tys.has(arg) {
+            arg_tys.append(val_tys[arg])
+        }
+        else {
+            emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site_id, orig, "call argument value v§ is not defined in function"(arg))
+
+            if expected_params ⊭ none and i ≺ expected_params.length() {
+                arg_tys.append(expected_params[i])
+            }
+        }
+    }
+
+    return arg_tys
+}
+
+fn build_default_import_decl(ir.Import imp, ir.Origin orig) → RuntimeImportDecl {
+    let SymbolIdentity sym ← SymbolIdentity { id ← imp.id, canonical_symbol ← imp.name, display_name ← imp.name }
+    return RuntimeImportDecl { symbol ← sym, namespace ← "runtime", sig ← call_sig_from_ir(imp.sig), needs_arena ← false, effects ← default_call_effects(CallKind.RuntimeImport), origin ← orig }
+}
+
+fn resolve_import_decl_for_site(ir.Module m, ir.Func f, IrCallSiteSpec spec, list<RuntimeImportDecl> import_overrides, mut set<signed> seen_imports, mut list<RuntimeImportDecl> imports, mut list<CallError> errors) → CallSig ∪ none {
+    let ir.Import ∪ none imp ← ir.find_import(m, spec.target_id)
+
+    if imp ⊨ none {
+        emit(mut errors, CallErrorKind.UnknownTarget, f.id, spec.inst_id, spec.origin, "unknown runtime import id § in IR instruction"(spec.target_id))
+        return null
+    }
+
+    let CallSig ir_sig ← call_sig_from_ir(imp.sig)
+    let RuntimeImportDecl ∪ none ov ← find_import_decl(import_overrides, imp.id)
+    mut RuntimeImportDecl decl ← build_default_import_decl(imp, spec.origin)
+
+    if ov ⊭ none {
+        decl ← copy ov
+
+        if ¬ sig_matches(ov.sig, ir_sig) {
+            emit(mut errors, CallErrorKind.RuntimeBindingMismatch, f.id, imp.id, ov.origin, "import override signature does not match module import `§`"(imp.name))
+        }
+    }
+
+    if ¬ seen_imports.has(imp.id) {
+        seen_imports.add(imp.id)
+        imports.append(decl)
+    }
+
+    return ir_sig
+}
+
+fn resolve_site_sig(ir.Module m, ir.Func f, IrCallSiteSpec spec, list<RuntimeImportDecl> import_overrides, mut set<signed> seen_imports, mut list<RuntimeImportDecl> imports, mut list<CallError> errors) → CallSig ∪ none {
+    match spec.kind {
+        case CallKind.Direct {
+            {
+                let ir.Func ∪ none target ← ir.find_func(m, spec.target_id)
+
+                if target ⊨ none {
+                    emit(mut errors, CallErrorKind.UnknownTarget, f.id, spec.inst_id, spec.origin, "unknown direct call target function id § in IR instruction"(spec.target_id))
+                    return null
+                }
+
+                return call_sig_from_ir(ir.func_sig(target))
+            }
+        }
+        case CallKind.RuntimeImport then return resolve_import_decl_for_site(m, f, spec, import_overrides, mut seen_imports, mut imports, mut errors)
+        case CallKind.Indirect {
+            {
+                if spec.indirect_sig ⊨ none {
+                    emit(mut errors, CallErrorKind.MissingSignature, f.id, spec.inst_id, spec.origin, "indirect IR call instruction § is missing signature"(spec.inst_id))
+                    return null
+                }
+
+                return call_sig_from_ir(spec.indirect_sig)
+            }
+        }
+    }
+}
+
+fn derive_one_call_site(signed site_id, ir.Module m, ir.Func f, IrCallSiteSpec spec, map<signed, ir.ScalarTy> val_tys, list<RuntimeImportDecl> import_overrides, mut set<signed> seen_imports, mut list<RuntimeImportDecl> imports, mut list<CallError> errors) → CallSite {
+    let CallSig ∪ none sig ← resolve_site_sig(m, f, spec, import_overrides, mut seen_imports, mut imports, mut errors)
+    mut list<ir.ScalarTy> ∪ none expected_params ← null
+
+    if sig ⊭ none {
+        expected_params ← copy sig.params
+    }
+
+    let list<ir.ScalarTy> arg_tys ← resolve_call_arg_tys(f.id, site_id, spec.origin, spec.arg_vals, expected_params, val_tys, mut errors)
+    return CallSite { id ← site_id, block_id ← spec.block_id, kind ← spec.kind, target_id ← spec.target_id, callee_val ← spec.callee_val, sig ← sig, arg_vals ← spec.arg_vals, arg_tys ← arg_tys, result_vals ← spec.result_vals, result_tys ← spec.result_tys, effects ← default_call_effects(spec.kind), origin ← spec.origin, inst_id ← spec.inst_id, call_pos ← spec.call_pos }
+}
+
+@ public
+fn derive_call_plan_with_imports(ir.Module m, ir.Func f, list<RuntimeImportDecl> import_overrides) → CallPlan ⇥ list<CallError> {
+    mut list<CallError> errors ← empty
+    check_unique_imports(f.id, import_overrides, mut errors)
+    let map<signed, ir.ScalarTy> val_tys ← collect_func_val_tys(f)
+    let list<IrCallSiteSpec> specs ← collect_ir_call_sites(f)
+    mut list<RuntimeImportDecl> imports ← empty
+    mut set<signed> seen_imports ← empty
+    mut list<CallSite> sites ← empty
+
+    for from specs at [i] let spec {
+        sites.append(derive_one_call_site(i, m, f, spec, val_tys, import_overrides, mut seen_imports, mut imports, mut errors))
+    }
+
+    require errors.is_empty() throw errors
+    return CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← imports, sites ← sites, derived_from_ir ← true }
+}
+
+@ public
+fn derive_call_plan(ir.Module m, ir.Func f) → CallPlan ⇥ list<CallError> {
+    return derive_call_plan_with_imports(m, f, empty)
+}
+
+fn find_matching_ir_spec(list<IrCallSiteSpec> specs, CallSite site) → IrCallSiteSpec ∪ none {
+    if site.inst_id ≺ 0 then return null
+
+    return specs.find(fn (IrCallSiteSpec sp) capture ∴ sp.block_id ≡ site.block_id and sp.inst_id ≡ site.inst_id)
+}
+
+fn find_matching_plan_site(list<CallSite> sites, IrCallSiteSpec spec) → CallSite ∪ none {
+    return sites.find(fn (CallSite s) capture ∴ s.block_id ≡ spec.block_id and s.inst_id ≡ spec.inst_id)
+}
+
+fn check_ir_import_sig(signed func_id, CallSite site, IrCallSiteSpec spec, CallSig sig, ir.Module m, list<RuntimeImportDecl> imports, mut list<CallError> errors) → void {
+    let ir.Import ∪ none imp ← ir.find_import(m, spec.target_id)
+
+    if imp ⊨ none {
+        emit(mut errors, CallErrorKind.UnknownTarget, func_id, site.id, site.origin, "unknown module import id §"(spec.target_id))
+        return
+    }
+
+    let CallSig want_sig ← call_sig_from_ir(imp.sig)
+
+    if ¬ sig_matches(sig, want_sig) {
+        emit(mut errors, CallErrorKind.CallSiteMismatch, func_id, site.id, site.origin, "import call site signature does not match module import `§`"(imp.name))
+    }
+
+    let RuntimeImportDecl ∪ none decl ← find_import_decl(imports, spec.target_id)
+
+    if decl ⊭ none and ¬ sig_matches(decl.sig, want_sig) {
+        emit(mut errors, CallErrorKind.RuntimeBindingMismatch, func_id, decl.symbol.id, decl.origin, "import decl signature does not match module import `§`"(imp.name))
+    }
+}
+
+fn check_ir_site_sig_cc(signed func_id, CallSite site, IrCallSiteSpec spec, CallSig sig, ir.Module m, list<RuntimeImportDecl> imports, mut list<CallError> errors) → void {
+    match spec.kind {
+        case CallKind.Direct {
+            {
+                let ir.Func ∪ none target ← ir.find_func(m, spec.target_id)
+
+                if target ⊭ none and sig.cc ≢ ir.func_cc(target) {
+                    emit(mut errors, CallErrorKind.CallSiteMismatch, func_id, site.id, site.origin, "direct call cc `§{got}` does not match target cc `§{want}`"(got: types.cc_name(sig.cc), want: types.cc_name(ir.func_cc(target))))
+                }
+            }
+        }
+        case CallKind.RuntimeImport then check_ir_import_sig(func_id, site, spec, sig, m, imports, mut errors)
+        case CallKind.Indirect {
+            {
+                if spec.indirect_sig ⊭ none and ¬ sig_matches(sig, call_sig_from_ir(spec.indirect_sig)) {
+                    emit(mut errors, CallErrorKind.CallSiteMismatch, func_id, site.id, site.origin, "indirect call site signature does not match IR instruction signature")
+                }
+            }
+        }
+    }
+}
+
+fn check_ir_site_val_types(signed func_id, CallSite site, map<signed, ir.ScalarTy> val_tys, mut list<CallError> errors) → void {
+    for from site.arg_vals at [i] let val {
+        if i ≺ site.arg_tys.length() {
+            let ir.ScalarTy ty ← site.arg_tys[i]
+
+            if val_tys.has(val) and val_tys[val] ≢ ty {
+                emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "arg §{idx} value v§{val} has IR type §{want}, plan has §{got}"(idx: i, val: val, want: ir.scalar_ty_name(val_tys[val]), got: ir.scalar_ty_name(ty)))
+            }
+        }
+    }
+}
+
+fn check_ir_site_match(CallSite site, IrCallSiteSpec spec, ir.Module m, ir.Func f, map<signed, ir.ScalarTy> val_tys, list<RuntimeImportDecl> imports, mut list<CallError> errors) → void {
+    if site.call_pos ≢ spec.call_pos {
+        emit(mut errors, CallErrorKind.CallSiteMismatch, f.id, site.id, site.origin, "call site position §{got} does not match IR RPO position §{want}"(got: site.call_pos, want: spec.call_pos))
+    }
+
+    if site.kind ≢ spec.kind or site.target_id ≢ spec.target_id or site.callee_val ≢ spec.callee_val {
+        emit(mut errors, CallErrorKind.CallSiteMismatch, f.id, site.id, site.origin, "call site kind/target/callee does not match IR instruction §"(spec.inst_id))
+    }
+
+    if site.arg_vals ≢ spec.arg_vals {
+        emit(mut errors, CallErrorKind.IncompatibleParams, f.id, site.id, site.origin, "call site argument values do not match IR instruction §"(spec.inst_id))
+    }
+
+    if site.result_vals ≢ spec.result_vals or site.result_tys ≢ spec.result_tys {
+        emit(mut errors, CallErrorKind.IncompatibleResults, f.id, site.id, site.origin, "call site results do not match IR instruction §"(spec.inst_id))
+    }
+
+    check_ir_site_val_types(f.id, site, val_tys, mut errors)
+
+    if site.sig ⊭ none {
+        check_ir_site_sig_cc(f.id, site, spec, site.sig, m, imports, mut errors)
+    }
+}
+
+fn verify_plan_against_ir(CallPlan plan, list<IrCallSiteSpec> specs, ir.Module m, ir.Func f, mut list<CallError> errors) → void {
+    let map<signed, ir.ScalarTy> val_tys ← collect_func_val_tys(f)
+
+    for from specs let spec {
+        let CallSite ∪ none matched ← find_matching_plan_site(plan.sites, spec)
+
+        if matched ⊨ none {
+            emit(mut errors, CallErrorKind.MissingCallSite, f.id, spec.inst_id, spec.origin, "IR call instruction § in block § is missing from CallPlan"(spec.inst_id, spec.block_id))
+        }
+        else {
+            check_ir_site_match(matched, spec, m, f, val_tys, plan.imports, mut errors)
+        }
+    }
+
+    for from plan.sites let site {
+        let IrCallSiteSpec ∪ none matched ← find_matching_ir_spec(specs, site)
+
+        if matched ⊨ none {
+            emit(mut errors, CallErrorKind.UnexpectedCallSite, f.id, site.id, site.origin, "CallPlan site § (block §, inst §) has no matching IR call instruction"(site.id, site.block_id, site.inst_id))
+        }
+    }
+}
+
 @ public
 fn verify_call_plan(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile p, list<RuntimeBinding> bindings) → list<CallError> {
     mut list<CallError> errors ← empty
@@ -418,6 +748,13 @@ fn verify_call_plan(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile
 
     for from plan.sites let site {
         verify_site(site, plan, m, f, p, bindings, mut errors)
+    }
+
+    let list<IrCallSiteSpec> ir_calls ← collect_ir_call_sites(f)
+    let bool ir_mode ← plan.derived_from_ir or ¬ ir_calls.is_empty() or plan.sites.any(fn (CallSite s) capture ∴ s.inst_id ≽ 0)
+
+    if ir_mode {
+        verify_plan_against_ir(plan, ir_calls, m, f, mut errors)
     }
 
     return errors
@@ -434,3 +771,156 @@ fn verify_call_plan_proof(CallPlan plan, ir.Module m, ir.Func f, profile.TargetP
 fn is_call_plan_proof_current(VerifiedCallPlan proof, ir.Func current) → bool {
     return proof.verified_func_id ≡ current.id and proof.verified_revision ≡ current.revision
 }
+
++++ faber test
+import from "./calls"
+import from "./ir"
+import from "./profile"
+import from "norma:lir/types"
+
+fn test_orig(signed func_id, signed block_id, signed inst_id) → ir.Origin {
+    return ir.origin(func_id, block_id, inst_id, 0)
+}
+
+fn make_test_func_and_module() → ir.Module {
+    let ir.Origin o0 ← test_orig(0, 0, -1)
+    let ir.ScalarTy v128_ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+    let list<ir.FuncParam> p_helper ← [
+        ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o0 },
+        ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I128, origin ← o0 },
+        ir.FuncParam { val ← 2, ty ← v128_ty, origin ← o0 },
+        ir.FuncParam { val ← 3, ty ← ir.ScalarTy.Ptr, origin ← o0 }
+    ]
+    let ir.Block helper_b ← ir.Block {
+        id ← 0,
+        hint ← ir.BlockHint.Normal,
+        params ← empty,
+        insts ← empty,
+        term ← variant ir.Term.Return { values ← [1, 1] },
+        term_origin ← o0
+    }
+    let ir.Func helper ← ir.Func {
+        id ← 0,
+        name ← "helper_pair",
+        revision ← 1,
+        params ← p_helper,
+        rets ← [ir.ScalarTy.I128, ir.ScalarTy.I128],
+        cc ← types.CallConv.FaberFast,
+        entry_block ← 0,
+        blocks ← [helper_b]
+    }
+    let ir.Origin o1 ← test_orig(1, 0, -1)
+    let ir.FuncSig ind_sig ← ir.FuncSig {
+        params ← [ir.ScalarTy.I64, ir.ScalarTy.F64],
+        rets ← [v128_ty],
+        cc ← types.CallConv.PlatformC
+    }
+    let ir.FuncSig imp_sig ← ir.FuncSig {
+        params ← [ir.ScalarTy.Ptr, ir.ScalarTy.I8, ir.ScalarTy.I16, ir.ScalarTy.F32],
+        rets ← [ir.ScalarTy.I64],
+        cc ← types.CallConv.PlatformC
+    }
+    let list<ir.FuncParam> p_caller ← [
+        ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o1 },
+        ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I128, origin ← o1 },
+        ir.FuncParam { val ← 2, ty ← v128_ty, origin ← o1 },
+        ir.FuncParam { val ← 3, ty ← ir.ScalarTy.Ptr, origin ← o1 },
+        ir.FuncParam { val ← 4, ty ← ir.ScalarTy.I8, origin ← o1 },
+        ir.FuncParam { val ← 5, ty ← ir.ScalarTy.I16, origin ← o1 },
+        ir.FuncParam { val ← 6, ty ← ir.ScalarTy.F32, origin ← o1 },
+        ir.FuncParam { val ← 7, ty ← ir.ScalarTy.F64, origin ← o1 },
+        ir.FuncParam { val ← 8, ty ← ir.ScalarTy.I64, origin ← o1 }
+    ]
+    let ir.Inst c_direct ← ir.make_inst(10, [ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I128 }], variant ir.ScalarOp.Call { func ← 0, args ← [0, 1, 2, 3] }, test_orig(1, 0, 10))
+    let ir.Inst c_import ← ir.make_scalar_inst(11, 12, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 7, args ← [3, 4, 5, 6] }, test_orig(1, 0, 11))
+    let ir.Inst c_indirect ← ir.make_scalar_inst(12, 13, v128_ty, variant ir.ScalarOp.CallIndirect { callee ← 3, sig ← ind_sig, args ← [12, 7] }, test_orig(1, 0, 12))
+    let ir.Block caller_b ← ir.Block {
+        id ← 0,
+        hint ← ir.BlockHint.Normal,
+        params ← empty,
+        insts ← [c_direct, c_import, c_indirect],
+        term ← variant ir.Term.Return { values ← [10, 11] },
+        term_origin ← o1
+    }
+    let ir.Func caller ← ir.Func {
+        id ← 1,
+        name ← "caller_main",
+        revision ← 3,
+        params ← p_caller,
+        rets ← [ir.ScalarTy.I128, ir.ScalarTy.I128],
+        cc ← types.CallConv.FaberFast,
+        entry_block ← 0,
+        blocks ← [caller_b]
+    }
+    let ir.Import imp ← ir.Import { id ← 7, name ← "rt_host_hook", sig ← imp_sig }
+    return ir.Module { name ← "calls_test", revision ← 1, functions ← [helper, caller], data ← empty, imports ← [imp], exports ← empty }
+}
+
+test "calls: derive_call_plan and verify_call_plan_proof over IR direct import indirect" {
+    let ir.Module m ← make_test_func_and_module()
+    let ir.Func f ← m.functions[1]
+    let profile.TargetProfile p ← profile.aarch64_apple_darwin()
+    let calls.RuntimeImportDecl ov ← calls.RuntimeImportDecl {
+        symbol ← calls.SymbolIdentity { id ← 7, canonical_symbol ← "rt_host_hook", display_name ← "rt_host_hook" },
+        namespace ← "sys",
+        sig ← calls.call_sig_from_ir(m.imports[0].sig),
+        needs_arena ← true,
+        effects ← [calls.CallEffect.HostEffect],
+        origin ← test_orig(1, 0, 11)
+    }
+
+    do {
+        let calls.CallPlan plan ← calls.derive_call_plan_with_imports(m, f, [ov])
+        assert plan.derived_from_ir
+        assert plan.sites.length() ≡ 3
+        assert plan.sites[0].call_pos ≡ 1
+        assert plan.sites[1].call_pos ≡ 2
+        assert plan.sites[2].call_pos ≡ 3
+        assert plan.sites[0].result_tys.length() ≡ 2
+        assert plan.sites[0].result_tys[0] ≡ ir.ScalarTy.I128
+        assert plan.sites[0].result_tys[1] ≡ ir.ScalarTy.I128
+        assert plan.imports.length() ≡ 1
+        assert plan.imports[0].namespace ≡ "sys"
+        let list<calls.RuntimeBinding> bindings ← [
+            calls.RuntimeBinding { namespace ← "sys", canonical_symbol ← "rt_host_hook", sig ← calls.call_sig_from_ir(m.imports[0].sig), provides_arena ← true }
+        ]
+        let calls.VerifiedCallPlan proof ← calls.verify_call_plan_proof(plan, m, f, p, bindings)
+        assert calls.is_call_plan_proof_current(proof, f)
+        let calls.CallPlan default_plan ← calls.derive_call_plan(m, f)
+        let list<calls.RuntimeBinding> default_bindings ← [
+            calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← "rt_host_hook", sig ← calls.call_sig_from_ir(m.imports[0].sig), provides_arena ← false }
+        ]
+        let calls.VerifiedCallPlan default_proof ← calls.verify_call_plan_proof(default_plan, m, f, p, default_bindings)
+        assert default_proof.verified_func_id ≡ 1
+    }
+    catch err {
+        assert false
+    }
+}
+
+test "calls: tampered IR CallPlan rejected fail-closed" {
+    let ir.Module m ← make_test_func_and_module()
+    let ir.Func f ← m.functions[1]
+    let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+
+    do {
+        let calls.CallPlan plan ← calls.derive_call_plan(m, f)
+        let list<calls.RuntimeBinding> bindings ← [
+            calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← "rt_host_hook", sig ← calls.call_sig_from_ir(m.imports[0].sig), provides_arena ← false }
+        ]
+        let calls.CallPlan missing_site ← calls.CallPlan { func_id ← plan.func_id, func_revision ← plan.func_revision, imports ← plan.imports, sites ← [plan.sites[0], plan.sites[1]], derived_from_ir ← true }
+        let list<calls.CallError> err_missing ← calls.verify_call_plan(missing_site, m, f, p, bindings)
+        assert err_missing.any(fn (calls.CallError e) capture ∴ e.kind ≡ calls.CallErrorKind.MissingCallSite)
+        let calls.CallSite bad_pos_s0 ← calls.CallSite { id ← plan.sites[0].id, block_id ← plan.sites[0].block_id, kind ← plan.sites[0].kind, target_id ← plan.sites[0].target_id, callee_val ← plan.sites[0].callee_val, sig ← plan.sites[0].sig, arg_vals ← plan.sites[0].arg_vals, arg_tys ← plan.sites[0].arg_tys, result_vals ← plan.sites[0].result_vals, result_tys ← plan.sites[0].result_tys, effects ← plan.sites[0].effects, origin ← plan.sites[0].origin, inst_id ← plan.sites[0].inst_id, call_pos ← 99 }
+        let calls.CallPlan bad_pos_plan ← calls.CallPlan { func_id ← plan.func_id, func_revision ← plan.func_revision, imports ← plan.imports, sites ← [bad_pos_s0, plan.sites[1], plan.sites[2]], derived_from_ir ← true }
+        let list<calls.CallError> err_pos ← calls.verify_call_plan(bad_pos_plan, m, f, p, bindings)
+        assert err_pos.any(fn (calls.CallError e) capture ∴ e.kind ≡ calls.CallErrorKind.CallSiteMismatch)
+        let ir.Func stale_f ← ir.Func { id ← f.id, name ← f.name, revision ← 9, params ← f.params, rets ← f.rets, cc ← f.cc, entry_block ← f.entry_block, blocks ← f.blocks }
+        let list<calls.CallError> err_stale ← calls.verify_call_plan(plan, m, stale_f, p, bindings)
+        assert err_stale.any(fn (calls.CallError e) capture ∴ e.kind ≡ calls.CallErrorKind.StaleRevision)
+    }
+    catch err {
+        assert false
+    }
+}
+
