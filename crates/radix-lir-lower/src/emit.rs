@@ -889,18 +889,18 @@ impl FnLowerer<'_> {
         previous: Option<&radix_mir::MirStatement>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
-    ) -> Result<(), LowerError> {
+    ) -> Result<Option<Term>, LowerError> {
+        if matches!(call.intrinsic, MirIntrinsic::Panic | MirIntrinsic::Abort) {
+            let is_abort = matches!(call.intrinsic, MirIntrinsic::Abort);
+            return self
+                .lower_panic(&call.args, is_abort, cursor, completed)
+                .map(Some);
+        }
         match &call.intrinsic {
             MirIntrinsic::Assert => self.lower_assert(&call.args, cursor, completed),
             MirIntrinsic::Convert(conv) => {
                 self.lower_convert(destination, conv, &call.args, cursor, completed)
             }
-            MirIntrinsic::Panic | MirIntrinsic::Abort => self.lower_panic(
-                &call.args,
-                matches!(call.intrinsic, MirIntrinsic::Abort),
-                cursor,
-                completed,
-            ),
             MirIntrinsic::TypeCheck(op) => {
                 self.lower_type_check(destination, op, &call.args, cursor, completed)
             }
@@ -975,6 +975,7 @@ impl FnLowerer<'_> {
             }
             other => self.lower_tensor_or_refuse(destination, call, other, cursor, completed),
         }
+        .map(|()| None)
     }
 
     fn lower_assert(

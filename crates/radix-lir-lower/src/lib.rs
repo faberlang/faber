@@ -2892,6 +2892,7 @@ fn lower_function(
         }
 
         let mut stmt_idx = 0;
+        let mut early_term = None;
         while stmt_idx < mir_block.statements.len() {
             if let Some(pair) = fusion_plan.pairs.get(&(mir_block.id, stmt_idx)) {
                 lowerer.lower_fused_wide_op(
@@ -3148,13 +3149,16 @@ fn lower_function(
                     let previous = stmt_idx
                         .checked_sub(2)
                         .and_then(|previous_idx| mir_block.statements.get(previous_idx));
-                    lowerer.lower_runtime(
+                    if let Some(term) = lowerer.lower_runtime(
                         destination,
                         call,
                         previous,
                         &mut cursor,
                         &mut completed_blocks,
-                    )?;
+                    )? {
+                        early_term = Some(term);
+                        break;
+                    }
                 }
                 MirStatementKind::Construct {
                     destination,
@@ -3168,6 +3172,17 @@ fn lower_function(
                     )?;
                 }
             }
+        }
+
+        if let Some(term) = early_term {
+            completed_blocks.push(Block {
+                id: cursor.cur_bb_id,
+                hint: BlockHint::Normal,
+                params: cursor.cur_bb_params,
+                insts: cursor.insts,
+                term,
+            });
+            continue;
         }
 
         let term = match &mir_block.terminator.kind {
@@ -4046,6 +4061,10 @@ mod parity_tests;
 #[cfg(test)]
 #[path = "store_trap_test.rs"]
 mod store_trap_tests;
+
+#[cfg(test)]
+#[path = "panic_trap_test.rs"]
+mod panic_trap_test;
 
 #[cfg(test)]
 #[path = "valor_text_windowing_test.rs"]
