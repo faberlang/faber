@@ -460,46 +460,90 @@ pub(super) fn write_omitted_struct_fields(
     provided: &FxHashSet<Symbol>,
     struct_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
-    for field in emitter.codegen.sorted_struct_omittable_fields(def_id) {
-        if provided.contains(&field.name) {
-            continue;
-        }
+    for entry in emitter.codegen.sorted_struct_omittable_entries(def_id) {
+        let (field_name_str, field_sym, field_ty, field_sponte, field_shared, init, carried_init) =
+            match entry {
+                crate::module::OmittedStructField::Indexed { info, carried_init } => {
+                    if provided.contains(&info.name) {
+                        continue;
+                    }
+                    (
+                        emitter.codegen.resolve_symbol(info.name).to_owned(),
+                        Some(info.name),
+                        info.ty,
+                        info.sponte,
+                        info.shared,
+                        info.init,
+                        carried_init,
+                    )
+                }
+                crate::module::OmittedStructField::Extra(carried) => {
+                    let sym = emitter.codegen.interner().lookup(&carried.name);
+                    if sym.is_some_and(|s| provided.contains(&s)) {
+                        continue;
+                    }
+                    (
+                        carried.name,
+                        sym,
+                        carried.ty,
+                        carried.sponte,
+                        false,
+                        None,
+                        carried.init,
+                    )
+                }
+            };
         emitter
             .writer
-            .write(&emitter.codegen.rust_field_ident(field.name));
+            .write(&emitter.codegen.rust_field_ident_str(&field_name_str));
         emitter.writer.write(": ");
-        if let Some(init) = field.init.as_deref() {
-            write_struct_field_value(emitter, def_id, field.name, init, struct_ty)?;
-        } else if field.shared {
-            emitter
-                .writer
-                .write("std::rc::Rc::new(std::cell::RefCell::new(");
-            if struct_field_stores_option(
-                emitter.codegen,
+        if let Some(init) = init.as_deref()
+            && let Some(sym) = field_sym
+        {
+            write_struct_field_value(emitter, def_id, sym, init, struct_ty)?;
+        } else if let Some(carried_init) = carried_init {
+            super::carried_default::write_carried_struct_field_default(
+                emitter,
                 def_id,
-                field.name,
+                &field_name_str,
+                field_ty,
+                field_sponte,
+                field_shared,
+                &carried_init,
                 struct_ty,
-                emitter.types,
-            ) {
+            )?;
+        } else {
+            let stores_option = field_sym.map_or_else(
+                || field_sponte || type_id_is_option(field_ty, emitter.types),
+                |sym| {
+                    struct_field_stores_option(
+                        emitter.codegen,
+                        def_id,
+                        sym,
+                        struct_ty,
+                        emitter.types,
+                    )
+                },
+            );
+            if field_shared {
+                emitter
+                    .writer
+                    .write("std::rc::Rc::new(std::cell::RefCell::new(");
+                if stores_option {
+                    emitter.writer.write("None");
+                } else if type_is_dynamic_value_storage(field_ty, emitter.types) {
+                    emitter.writer.write("faber::Valor::Nihil");
+                } else {
+                    emitter.writer.write("None");
+                }
+                emitter.writer.write("))");
+            } else if stores_option {
                 emitter.writer.write("None");
-            } else if type_is_dynamic_value_storage(field.ty, emitter.types) {
+            } else if type_is_dynamic_value_storage(field_ty, emitter.types) {
                 emitter.writer.write("faber::Valor::Nihil");
             } else {
                 emitter.writer.write("None");
             }
-            emitter.writer.write("))");
-        } else if struct_field_stores_option(
-            emitter.codegen,
-            def_id,
-            field.name,
-            struct_ty,
-            emitter.types,
-        ) {
-            emitter.writer.write("None");
-        } else if type_is_dynamic_value_storage(field.ty, emitter.types) {
-            emitter.writer.write("faber::Valor::Nihil");
-        } else {
-            emitter.writer.write("None");
         }
         emitter.writer.writeln(",");
     }
@@ -768,7 +812,7 @@ pub(super) fn struct_field_stores_option(
     field.sponte || type_id_is_option(stored_ty, types)
 }
 
-fn instantiated_struct_field_type(
+pub(super) fn instantiated_struct_field_type(
     types: &TypeTable,
     def_id: DefId,
     struct_ty: TypeId,

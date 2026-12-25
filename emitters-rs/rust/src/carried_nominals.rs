@@ -17,7 +17,7 @@ use radix_hir_fhir::loaded::{LoadedProvider, LoadedProviderEntry};
 use radix_lexer::{Interner, Symbol};
 use radix_types::{AppliedArg, IndexExpr, IndexId, Type, TypeId, TypeTable};
 
-fn canonical_export_name(iface: &FileInterfaceSnapshot, surface: Symbol) -> Symbol {
+pub(crate) fn canonical_export_name(iface: &FileInterfaceSnapshot, surface: Symbol) -> Symbol {
     iface
         .canonical_exports
         .iter()
@@ -604,15 +604,21 @@ pub(crate) fn build_provider_nominal_def_map(
     nominal_defs
 }
 
-/// Collect carried producer declarations from a `LoadedProvider` and any nested
-/// providers whose library identity is present in `consumer_resolver`.
-pub(crate) fn collect_carried_provider_nominals_recursive(
+/// Collect both carried producer declaration types (`PartialEq` proofs) and
+/// carried struct field defaults across a `LoadedProvider` and its nested providers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_carried_provider_nominals_and_defaults_recursive(
     consumer_interner: &Interner,
     consumer_resolver: &ResolverSnapshot,
     consumer_binding: Symbol,
     provider: &LoadedProvider,
+    provider_segments: Option<&[String]>,
+    nested_mount_segments: &dyn Fn(&str, &HirModule, &Interner) -> Option<Vec<String>>,
     importer_types: &mut TypeTable,
     out: &mut FxHashMap<DefId, ImportedNominalDeclaration>,
+    defaults_out: &mut FxHashMap<DefId, Vec<crate::carried_defaults::CarriedStructFieldDefault>>,
+    type_paths: &mut FxHashMap<DefId, String>,
+    enum_variants: &mut FxHashMap<DefId, crate::import_params::ImportedEnumVariantInfo>,
 ) {
     let mut visited = FxHashSet::default();
     let Some(c_iface) = find_interface(consumer_resolver, consumer_binding) else {
@@ -623,23 +629,84 @@ pub(crate) fn collect_carried_provider_nominals_recursive(
         consumer_resolver,
         c_iface,
         provider,
+        provider_segments,
+        nested_mount_segments,
         importer_types,
         out,
+        defaults_out,
+        type_paths,
+        enum_variants,
         &mut visited,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_provider_with_interface(
     consumer_interner: &Interner,
     consumer_resolver: &ResolverSnapshot,
     consumer_iface: &FileInterfaceSnapshot,
     provider: &LoadedProvider,
+    provider_segments: Option<&[String]>,
+    nested_mount_segments: &dyn Fn(&str, &HirModule, &Interner) -> Option<Vec<String>>,
     importer_types: &mut TypeTable,
     out: &mut FxHashMap<DefId, ImportedNominalDeclaration>,
+    defaults_out: &mut FxHashMap<DefId, Vec<crate::carried_defaults::CarriedStructFieldDefault>>,
+    type_paths: &mut FxHashMap<DefId, String>,
+    enum_variants: &mut FxHashMap<DefId, crate::import_params::ImportedEnumVariantInfo>,
     visited: &mut FxHashSet<*const LoadedProvider>,
 ) {
     if !visited.insert(std::ptr::from_ref(provider)) {
         return;
+    }
+    if let Some(segments) = provider_segments
+        && !segments.is_empty()
+    {
+        let prefix = format!("crate::{}", segments.join("::"));
+        for (member, export) in &consumer_iface.exports {
+            let canonical = canonical_export_name(consumer_iface, *member);
+            let name = consumer_interner.resolve(canonical);
+            let rust_name = crate::ident::rust_ident(name);
+            match export {
+                FileExportSnapshot::Struct { def_id, .. }
+                | FileExportSnapshot::Type {
+                    def_id: Some(def_id),
+                    ..
+                } => {
+                    type_paths
+                        .entry(*def_id)
+                        .or_insert_with(|| format!("{prefix}::{rust_name}"));
+                }
+                FileExportSnapshot::Enum {
+                    def_id,
+                    variants,
+                    shared_fields,
+                    ..
+                } => {
+                    let enum_path = format!("{prefix}::{rust_name}");
+                    type_paths
+                        .entry(*def_id)
+                        .or_insert_with(|| enum_path.clone());
+                    let commune_fields: Vec<_> = shared_fields.iter().map(|f| f.name).collect();
+                    for variant in variants {
+                        let v_name =
+                            crate::ident::rust_ident(consumer_interner.resolve(variant.name));
+                        type_paths
+                            .entry(variant.def_id)
+                            .or_insert_with(|| format!("{enum_path}::{v_name}"));
+                        enum_variants.entry(variant.def_id).or_insert_with(|| {
+                            crate::import_params::ImportedEnumVariantInfo {
+                                enum_def: *def_id,
+                                fields: variant.fields.iter().map(|f| f.name).collect(),
+                                field_types: variant.fields.iter().map(|f| f.ty).collect(),
+                                commune_fields: commune_fields.clone(),
+                            }
+                        });
+                    }
+                }
+                FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => {
+                }
+            }
+        }
     }
     let nominal_defs = build_provider_nominal_def_map(
         consumer_interner,
@@ -658,6 +725,35 @@ fn collect_provider_with_interface(
         consumer_interner,
         out,
     );
+    let (variant_defs, mapped_enum_variants) =
+        crate::carried_defaults::collect_carried_variant_maps(
+            &provider.artifact.hir,
+            &provider.interner,
+            &nominal_defs,
+            consumer_resolver,
+            consumer_interner,
+        );
+    let external = crate::carried_defaults::collect_provider_external_structs(
+        &provider.artifact.hir,
+        &provider.interner,
+        &provider.types,
+        &provider.artifact.resolver,
+        &provider.nested,
+        provider_segments,
+        nested_mount_segments,
+    );
+    crate::carried_defaults::collect_carried_struct_field_defaults(
+        &provider.artifact.hir,
+        &provider.interner,
+        &provider.types,
+        &nominal_defs,
+        &variant_defs,
+        &mapped_enum_variants,
+        &external,
+        importer_types,
+        consumer_interner,
+        defaults_out,
+    );
     for (nested_key, entry) in &provider.nested {
         let LoadedProviderEntry::Unit(nested) = entry else {
             continue;
@@ -666,13 +762,20 @@ fn collect_provider_with_interface(
         else {
             continue;
         };
+        let nested_segments =
+            nested_mount_segments(nested_key, &provider.artifact.hir, &provider.interner);
         collect_provider_with_interface(
             consumer_interner,
             consumer_resolver,
             nested_iface,
             nested,
+            nested_segments.as_deref(),
+            nested_mount_segments,
             importer_types,
             out,
+            defaults_out,
+            type_paths,
+            enum_variants,
             visited,
         );
     }

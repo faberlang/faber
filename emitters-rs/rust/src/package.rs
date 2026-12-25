@@ -431,6 +431,7 @@ fn emit_emitter_package_inner(
             &unit.artifact.hir,
             &unit.provider_units,
             &bridge,
+            &mut unit.types,
             &mut imported_namespace_info,
         );
         provider_type_paths::register_provider_type_paths(
@@ -470,8 +471,10 @@ fn emit_emitter_package_inner(
             &slots,
             &source_to_index,
             &siblings,
+            console_module.as_deref(),
             &mut unit.types,
             &mut imported_namespace_info.imported_nominals,
+            &mut imported_namespace_info.struct_field_defaults,
         );
         apply_package_borrow_plans(
             &unit,
@@ -802,13 +805,18 @@ fn extend_provider_namespaces_for_unit(
             if let Some(binding_sym) = interner.lookup(&provider_spec.binding) {
                 register_provider_type_paths(binding_sym, &module_segments, interner, bridge, info);
                 if let Some(carried) = carried {
-                    crate::carried_nominals::collect_carried_provider_nominals_recursive(
+                    crate::carried_nominals::collect_carried_provider_nominals_and_defaults_recursive(
                         interner,
                         resolver,
                         binding_sym,
                         carried,
+                        Some(&module_segments),
+                        &|nested_key, _, _| Some(nested_provider_module_segments(nested_key)),
                         entry_types,
                         &mut info.imported_nominals,
+                        &mut info.struct_field_defaults,
+                        &mut info.type_paths,
+                        &mut info.enum_variants,
                     );
                     let nominal_defs = collect_sibling_nominal_def_map(
                         interner,
@@ -868,13 +876,18 @@ fn extend_provider_namespaces_for_unit(
             }
         }
         if let Some(carried) = carried {
-            crate::carried_nominals::collect_carried_provider_nominals_recursive(
+            crate::carried_nominals::collect_carried_provider_nominals_and_defaults_recursive(
                 interner,
                 resolver,
                 binding_sym,
                 carried,
+                Some(&module_segments),
+                &|nested_key, _, _| Some(nested_provider_module_segments(nested_key)),
                 entry_types,
                 &mut info.imported_nominals,
+                &mut info.struct_field_defaults,
+                &mut info.type_paths,
+                &mut info.enum_variants,
             );
             // The installed file interface already expresses transitive
             // nominal errors in the consumer's type table. Remapping only
@@ -1544,8 +1557,13 @@ fn collect_carried_package_sibling_nominals(
     slots: &[Option<LoadedUnit>],
     source_to_index: &FxHashMap<&str, usize>,
     siblings: &[SiblingModuleExports<'_>],
+    console_module: Option<&str>,
     entry_types: &mut radix_types::TypeTable,
     imported_nominals: &mut FxHashMap<DefId, crate::carried_nominals::ImportedNominalDeclaration>,
+    struct_field_defaults: &mut FxHashMap<
+        DefId,
+        Vec<crate::carried_defaults::CarriedStructFieldDefault>,
+    >,
 ) {
     let module = &package.modules[unit_idx];
     let iface_for_binding = |binding: Symbol| {
@@ -1620,6 +1638,9 @@ fn collect_carried_package_sibling_nominals(
             &target_unit.interner,
             &target_unit.artifact.resolver,
         );
+        let mut imported_type_paths: FxHashMap<DefId, String> = FxHashMap::default();
+        let mut imported_structs = Vec::new();
+        let mut imported_enums = Vec::new();
         for edge in &package.modules[target_idx].imports {
             let Some(&dep_idx) = source_to_index.get(edge.source.as_str()) else {
                 continue;
@@ -1636,6 +1657,20 @@ fn collect_carried_package_sibling_nominals(
             else {
                 continue;
             };
+            if let Some(dep_unit) = slots.get(dep_idx).and_then(Option::as_ref) {
+                let dep_segments = &package.modules[dep_idx].segments;
+                collect_external_exports_for_iface(
+                    p_iface,
+                    &target_unit.interner,
+                    &dep_unit.artifact.hir,
+                    &dep_unit.interner,
+                    &dep_unit.types,
+                    dep_segments,
+                    &mut imported_type_paths,
+                    &mut imported_structs,
+                    &mut imported_enums,
+                );
+            }
             let Some(dep_c_iface) = consumer_iface_for_source(dep_idx) else {
                 continue;
             };
@@ -1647,6 +1682,37 @@ fn collect_carried_package_sibling_nominals(
                 &mut nominal_defs,
             );
         }
+        for provider_spec in &package.modules[target_idx].providers {
+            let Some(LoadedProviderEntry::Unit(prov_unit)) =
+                target_unit.provider_units.get(&provider_spec.provider)
+            else {
+                continue;
+            };
+            let Some(p_binding) = target_unit.interner.lookup(&provider_spec.binding) else {
+                continue;
+            };
+            let Some((_, p_iface)) = target_unit
+                .artifact
+                .resolver
+                .file_interfaces
+                .iter()
+                .find(|(ns, _)| *ns == p_binding)
+            else {
+                continue;
+            };
+            let dep_segments = provider_module_segments(provider_spec, console_module);
+            collect_external_exports_for_iface(
+                p_iface,
+                &target_unit.interner,
+                &prov_unit.artifact.hir,
+                &prov_unit.interner,
+                &prov_unit.types,
+                &dep_segments,
+                &mut imported_type_paths,
+                &mut imported_structs,
+                &mut imported_enums,
+            );
+        }
         crate::carried_nominals::collect_carried_nominal_declarations(
             &target_unit.artifact.hir,
             &target_unit.interner,
@@ -1656,6 +1722,100 @@ fn collect_carried_package_sibling_nominals(
             interner,
             imported_nominals,
         );
+        let (variant_defs, enum_variants) = crate::carried_defaults::collect_carried_variant_maps(
+            &target_unit.artifact.hir,
+            &target_unit.interner,
+            &nominal_defs,
+            resolver,
+            interner,
+        );
+        let external = crate::carried_defaults::build_producer_external_lookup_from_module(
+            &target_unit.artifact.hir,
+            &target_unit.interner,
+            &target_unit.types,
+            Some(&package.modules[target_idx].segments),
+            &imported_type_paths,
+            imported_structs,
+            imported_enums,
+        );
+        crate::carried_defaults::collect_carried_struct_field_defaults(
+            &target_unit.artifact.hir,
+            &target_unit.interner,
+            &target_unit.types,
+            &nominal_defs,
+            &variant_defs,
+            &enum_variants,
+            &external,
+            entry_types,
+            interner,
+            struct_field_defaults,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_external_exports_for_iface<'a>(
+    iface: &radix_hir_fhir::artifact::FileInterfaceSnapshot,
+    consumer_interner: &radix_lexer::Interner,
+    dep_hir: &'a radix_hir::HirModule,
+    dep_interner: &'a radix_lexer::Interner,
+    dep_types: &'a radix_types::TypeTable,
+    dep_segments: &[String],
+    imported_type_paths: &mut FxHashMap<DefId, String>,
+    imported_structs: &mut Vec<(
+        DefId,
+        &'a radix_hir::HirStruct,
+        &'a radix_types::TypeTable,
+        &'a radix_lexer::Interner,
+        &'a radix_hir::HirModule,
+    )>,
+    imported_enums: &mut Vec<(DefId, Vec<(DefId, String)>)>,
+) {
+    let prefix = if dep_segments.is_empty() {
+        "crate".to_owned()
+    } else {
+        format!("crate::{}", dep_segments.join("::"))
+    };
+    let mut struct_by_name = FxHashMap::default();
+    for item in &dep_hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind {
+            struct_by_name.insert(dep_interner.resolve(strukt.name), strukt);
+        }
+    }
+    for (member, export) in &iface.exports {
+        let canonical = crate::carried_nominals::canonical_export_name(iface, *member);
+        let name = consumer_interner.resolve(canonical);
+        match export {
+            radix_hir_fhir::artifact::FileExportSnapshot::Struct { def_id, .. } => {
+                if let Some(strukt) = struct_by_name.get(name) {
+                    imported_type_paths.insert(
+                        *def_id,
+                        format!("{prefix}::{}", crate::ident::rust_ident(name)),
+                    );
+                    imported_structs.push((*def_id, *strukt, dep_types, dep_interner, dep_hir));
+                }
+            }
+            radix_hir_fhir::artifact::FileExportSnapshot::Enum {
+                def_id, variants, ..
+            } => {
+                imported_type_paths.insert(
+                    *def_id,
+                    format!("{prefix}::{}", crate::ident::rust_ident(name)),
+                );
+                let mapped_variants = variants
+                    .iter()
+                    .map(|v| {
+                        (
+                            v.def_id,
+                            crate::ident::rust_ident(consumer_interner.resolve(v.name))
+                                .into_owned(),
+                        )
+                    })
+                    .collect();
+                imported_enums.push((*def_id, mapped_variants));
+            }
+            _ => {}
+        }
     }
 }
 

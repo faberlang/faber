@@ -98,3 +98,7 @@ path = "tests/handled_optional.rs"
 [[test]]
 name = "imported_partial_eq"
 path = "tests/imported_partial_eq.rs"
+
+[[test]]
+name = "imported_record_defaults"
+path = "tests/imported_record_defaults.rs"

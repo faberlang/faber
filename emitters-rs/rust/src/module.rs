@@ -41,6 +41,7 @@
     clippy::unused_self,
     clippy::cast_possible_truncation
 )]
+pub use crate::carried_defaults::{CarriedStructFieldDefault, ImportedFieldDefault};
 pub use crate::import_params::{
     ImportedEnumVariantExport, ImportedEnumVariantInfo, ImportedNamespaceFunctionEffects,
     ImportedNamespaceInfo, ImportedNominalDeclaration, ImportedStructFieldInfo, ImportedTypeExport,
@@ -172,6 +173,14 @@ pub(super) struct StructFieldInfo<'a> {
     pub(super) type_params: Vec<Symbol>,
     pub(super) init: Option<Cow<'a, HirExpression>>,
     annotations: &'a [HirAnnotation],
+}
+
+pub(super) enum OmittedStructField<'a> {
+    Indexed {
+        info: StructFieldInfo<'a>,
+        carried_init: Option<ImportedFieldDefault>,
+    },
+    Extra(CarriedStructFieldDefault),
 }
 
 /// A sibling `vel` default reduced to an owned literal.
@@ -465,6 +474,10 @@ pub struct RustCodegen<'a> {
     /// Carried producer-side nominal declaration field types remapped into
     /// this module's `TypeTable`, keyed by importer-local nominal `DefId`.
     imported_nominals: FxHashMap<DefId, ImportedNominalDeclaration>,
+
+    /// Carried producer-side struct field defaults and voluntary fields keyed
+    /// by importer-local struct `DefId`.
+    imported_struct_defaults: FxHashMap<DefId, Vec<CarriedStructFieldDefault>>,
 
     /// Struct definitions with compiler-owned `@ json` metadata.
     json_structs: FxHashSet<DefId>,
@@ -1013,6 +1026,7 @@ impl<'a> RustCodegen<'a> {
             },
             struct_fields: FxHashMap::default(),
             imported_nominals: FxHashMap::default(),
+            imported_struct_defaults: FxHashMap::default(),
             json_structs: FxHashSet::default(),
             struct_creo_hooks: FxHashSet::default(),
             current_return_ty: Cell::new(None),
@@ -1841,11 +1855,14 @@ impl<'a> RustCodegen<'a> {
     }
 
     pub(super) fn rust_field_ident(&self, sym: Symbol) -> String {
+        self.rust_field_ident_str(self.resolve_symbol(sym))
+    }
+
+    pub(super) fn rust_field_ident_str(&self, name: &str) -> String {
         match self.field_name_policy {
-            RustFieldNamePolicy::Preserve => self.rust_ident(sym).into_owned(),
+            RustFieldNamePolicy::Preserve => crate::ident::rust_ident(name).into_owned(),
             RustFieldNamePolicy::SnakeCase => {
-                crate::ident::rust_ident(&rust_snake_case_ident(self.resolve_symbol(sym)))
-                    .into_owned()
+                crate::ident::rust_ident(&rust_snake_case_ident(name)).into_owned()
             }
         }
     }
@@ -3655,6 +3672,7 @@ impl<'a> RustCodegen<'a> {
         }
         self.imported_namespace_type_paths = info.type_paths;
         self.imported_nominals = info.imported_nominals;
+        self.imported_struct_defaults = info.struct_field_defaults;
         self.imported_struct_methods = info.struct_methods;
         self.imported_interface_methods = info.interface_methods;
         self.imported_failable_method_defs = info.failable_method_defs;
@@ -4937,11 +4955,45 @@ impl<'a> RustCodegen<'a> {
         self.class_state.borrow()
     }
 
-    pub(super) fn sorted_struct_omittable_fields(&self, def_id: DefId) -> Vec<StructFieldInfo<'a>> {
-        let mut fields = self.struct_instance_fields(def_id);
-        fields.retain(|field| field.sponte || field.init.is_some());
-        fields.sort_by(|a, b| self.resolve_symbol(a.name).cmp(self.resolve_symbol(b.name)));
-        fields
+    pub(super) fn carried_field_ty(&self, def_id: DefId, field_name: &str) -> Option<TypeId> {
+        self.imported_struct_defaults
+            .get(&def_id)?
+            .iter()
+            .find(|carried| carried.name == field_name)
+            .map(|carried| carried.ty)
+    }
+
+    pub(super) fn sorted_struct_omittable_entries(
+        &self,
+        def_id: DefId,
+    ) -> Vec<OmittedStructField<'a>> {
+        let carried = self.imported_struct_defaults.get(&def_id);
+        let mut seen = FxHashSet::default();
+        let mut entries = Vec::new();
+        for field in self.struct_instance_fields(def_id) {
+            let name = self.resolve_symbol(field.name);
+            seen.insert(name.to_owned());
+            let carried_match = carried.and_then(|list| list.iter().find(|c| c.name == name));
+            let has_carried_default = carried_match.is_some_and(|c| c.sponte || c.init.is_some());
+            if field.sponte || field.init.is_some() || has_carried_default {
+                entries.push((
+                    name.to_owned(),
+                    OmittedStructField::Indexed {
+                        info: field,
+                        carried_init: carried_match.and_then(|c| c.init.clone()),
+                    },
+                ));
+            }
+        }
+        if let Some(list) = carried {
+            for item in list {
+                if !seen.contains(&item.name) && (item.sponte || item.init.is_some()) {
+                    entries.push((item.name.clone(), OmittedStructField::Extra(item.clone())));
+                }
+            }
+        }
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        entries.into_iter().map(|(_, entry)| entry).collect()
     }
 
     pub(super) fn struct_has_creo_hook(&self, def_id: DefId) -> bool {

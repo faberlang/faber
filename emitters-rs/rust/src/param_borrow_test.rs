@@ -126,6 +126,7 @@ fn namespace_forwarding_package_emission_and_owned_uses() {
         type_paths: Default::default(),
         canonical_members: Default::default(),
         struct_fields: Default::default(),
+        struct_field_defaults: Default::default(),
         imported_nominals: Default::default(),
         struct_methods: Default::default(),
         failable_method_defs: Default::default(),
