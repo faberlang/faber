@@ -4,32 +4,31 @@ locale = "en"
 +++ latex explain
 \subsection*{Overview}
 \texttt{emitters/aarch64/src/select\_abi.fab} is the AArch64 ABI, stack frame,
-call lowering, storage, data-section layout, and LIR entry-adapter boundary.
+call lowering, storage, data-section layout, and LIR entry-adapter implementation
+over verified \texttt{norma:isa} plans.
 
-\subsection*{Wave 4b Ownership Boundary}
-In Wave 4a (\texttt{\#2695}), this module defines and freezes the public
-\texttt{AbiModulePlan}, \texttt{PreparedAbiFunc}, data-layout carrier types,
-and fail-closed ABI/module selector entry points so Wave 4b (\texttt{\#2699})
-can implement frame prologues/epilogues, spills, calls, relocations, and
-entry adapters solely inside \texttt{select\_abi.fab} without editing
-\texttt{encode.fab}, \texttt{asm.fab}, \texttt{pipeline.fab}, or the sibling
-Wave 4b selector modules.
+\subsection*{Verification and Lowering Boundary}
+All ABI, frame, storage, call, parallel-copy, relocation, and Mach-O/ELF
+entry-adapter lowering paths re-verify proof currency fail-closed before
+emitting machine words through \texttt{./encode}.
 
 +++ faber
-# Frozen AArch64 ABI, frame, calls, data, and LIR module selector boundary (Wave 4b #2699).
+# AArch64 ABI, frame, calls, data, relocations, and LIR module selector (Wave 4d #2699).
 import from "./encode"
-import from "./select_int"
-import from "./select_wide_fp"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/encode" let { encode_canonical }
+import from "norma:sexp"
 import from "norma:isa/call_abi"
 import from "norma:isa/calls"
 import from "norma:isa/copies"
 import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
 import from "norma:isa/storage"
 import from "norma:isa/validate"
-import from "norma:lir/program"
 
 @ public
 class DataSectionObject {
@@ -103,99 +102,3994 @@ class AbiModulePlan {
     let list<DataPtrReloc> data_relocs
 }
 
-@ public
-fn verify_abi_module(AbiModulePlan plan) → void ⇥ string {
-    throw "aarch64 [not-yet]: ABI module verification for `§` is not yet implemented (Wave 4b #2699)"(plan.target_profile.id)
+class ModuleSymIndex {
+    let map<signed, string> func_syms
+    let map<signed, string> data_syms
+    let map<signed, string> extern_data_syms
+    let map<string, bool> all_syms
+    let bool c_prefix_symbols
 }
 
-@ public
-fn select_func(PreparedAbiFunc func, encode.TargetOs os, string sym_name) → encode.ObjectUnit ⇥ string {
-    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
-    throw "aarch64 [not-yet]: ABI function lowering for `§` (`§` §) is not yet implemented (Wave 4b #2699)"(sym_name, func.target_profile.id, os_name)
+class ValLocInfo {
+    let signed val
+    let ir.ScalarTy ty
+    let bool in_reg
+    let signed reg_id
+    let signed stack_off
 }
 
-@ public
-fn select_module(AbiModulePlan plan) → encode.ObjectUnit ⇥ string {
-    throw "aarch64 [not-yet]: ABI module lowering for `§` is not yet implemented (Wave 4b #2699)"(plan.target_profile.id)
-}
-
-@ public
-fn select_validated_lir(program.Program prog, profile.TargetProfile target_profile) → encode.ObjectUnit ⇥ string {
-    throw "aarch64 [not-yet]: LIR module `§` code selection for target `§` is not yet implemented (Wave 4b #2699)"(prog.name, target_profile.id)
-}
-
-@ public
-fn emit_entry_adapter(encode.TargetOs os, string main_sym, string entry_sym) → encode.ObjectUnit ⇥ string {
-    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
-    throw "aarch64 [not-yet]: § entry adapter emission (`§` -> `§`) is not yet implemented (Wave 4b #2699)"(os_name, entry_sym, main_sym)
+class AbiLowerCtx {
+    let PreparedAbiFunc prep
+    let ir.Func ir_func
+    let encode.TargetOs os
+    let string fn_sym
+    let ModuleSymIndex sym_idx
+    let call_abi.CallSignatureLayout entry_layout
+    let map<signed, ir.Block> block_by_id
+    let map<signed, ValLocInfo> loc_by_val
+    let map<signed, frame.FrameSlot> slot_by_storage
+    let map<signed, signed> spill_off_by_slot_index
+    let map<signed, calls.CallSite> call_site_by_id
+    let map<signed, call_abi.NativeCallSiteAbi> call_abi_by_id
+    let map<signed, CallLoweringSpec> call_spec_by_inst
+    let map<signed, MemLoweringSpec> mem_spec_by_inst
+    let map<signed, AddrLoweringSpec> addr_spec_by_inst
+    let map<signed, copies.EdgeCopyPlan> edge_copy_by_id
+    let map<signed, ir.Inst> def_inst_by_val
+    mut signed next_local_label
+    let signed hidden_out_slot_off
+    let bool has_hidden_out_slot
 }
 
 @ public
 fn describe_wave_4b_imports() → string {
-    let select_int.IntSelectContext ∪ none unused_int ← null
-    let select_wide_fp.WideFpSelectContext ∪ none unused_wf ← null
-    let bool have_both ← unused_int ⊨ none and unused_wf ⊨ none
-    return when have_both then "select_int+select_wide_fp" else "unexpected"
+    return "select_abi implements verified Wave 4d AArch64 prologue/epilogue, calls, storage, relocs, memops, and Darwin/Linux entry lowering"
+}
+
+fn main_exit_trap_msg() → string {
+    return "main exit code outside 0..255"
+}
+
+fn target_os_from_profile(profile.TargetProfile p) → encode.TargetOs ⇥ string {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw "invalid target profile: §"(profile.format_profile_error(perrs[0]))
+    require profile.is_register(p) throw "AArch64 ABI emitter requires register execution model"
+    require p.arch ≡ profile.Arch.AArch64 throw "unsupported target architecture for AArch64 ABI emitter"
+
+    if p.abi ≡ profile.Abi.DarwinAapcs64 {
+        require p.container ≡ profile.Container.MachO throw "DarwinAapcs64 requires MachO container"
+        return encode.target_os_darwin()
+    }
+
+    if p.abi ≡ profile.Abi.LinuxAapcs64 {
+        require p.container ≡ profile.Container.Elf throw "LinuxAapcs64 requires Elf container"
+        return encode.target_os_linux()
+    }
+
+    throw "unsupported ABI kind for AArch64 ABI emitter"
+}
+
+fn validate_os_matches_profile(profile.TargetProfile p, encode.TargetOs os) → void ⇥ string {
+    let encode.TargetOs expected ← target_os_from_profile(p)
+    require expected ≡ os throw "TargetOs does not match TargetProfile"
+}
+
+fn validate_target_os(encode.TargetOs os) → void ⇥ string {
+    require encode.is_darwin_os(os) or encode.is_linux_os(os) throw "unsupported TargetOs for AArch64 ABI emitter"
+}
+
+fn is_darwin_os(encode.TargetOs os) → bool {
+    return encode.is_darwin_os(os)
+}
+
+fn runtime_set_display_tokens_sym(encode.TargetOs os) → string {
+    if is_darwin_os(os) then return "___faber_clif_v1_set_display_tokens"
+
+    return "__faber_clif_v1_set_display_tokens"
+}
+
+fn runtime_trap_sym(encode.TargetOs os) → string {
+    if is_darwin_os(os) then return "___faber_clif_v1_trap"
+
+    return "__faber_clif_v1_trap"
+}
+
+fn runtime_program_entry_sym(encode.TargetOs os) → string {
+    if is_darwin_os(os) then return "___faber_program_entry_v1"
+
+    return "__faber_program_entry_v1"
+}
+
+fn align_up(signed val, signed align) → signed {
+    if align ≼ 1 then return val
+
+    let signed rem ← val % align
+
+    if rem ≡ 0 then return val
+
+    return val + (align - rem)
+}
+
+fn align_min_one(signed a) → signed {
+    if a ≻ 1 then return a
+
+    return 1
+}
+
+fn max_align(signed cur, signed candidate) → signed {
+    if candidate ≻ cur then return candidate
+
+    return cur
+}
+
+fn safe_ascii_char(signed code) → string {
+    let string digits ← "0123456789"
+    let string uppers ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let string lowers ← "abcdefghijklmnopqrstuvwxyz"
+
+    if code ≽ 48 and code ≼ 57 {
+        return digits.slice(code - 48, code - 47)
+    }
+
+    if code ≽ 65 and code ≼ 90 {
+        return uppers.slice(code - 65, code - 64)
+    }
+
+    if code ≽ 97 and code ≼ 122 {
+        return lowers.slice(code - 97, code - 96)
+    }
+
+    if code ≡ 95 then return "_"
+
+    if code ≡ 46 then return "."
+
+    if code ≡ 36 then return "$"
+
+    return "_"
+}
+
+fn utf8_bytes(string text) → list<signed> {
+    mut list<signed> out ← []
+    let list<b8> raw ↤ text
+
+    for from raw let b {
+        out.append(((b ↦ u8) ↦ signed) ∧ 0xFF)
+    }
+
+    return out
+}
+
+fn sanitize_symbol(string raw_name) → string {
+    mut string out ← ""
+
+    for from utf8_bytes(raw_name) let code {
+        out ← out + safe_ascii_char(code)
+    }
+
+    if out.length() ≡ 0 then return "sym"
+
+    return out
+}
+
+fn format_c_symbol(encode.TargetOs os, string raw_name) → string {
+    let string clean ← sanitize_symbol(raw_name)
+
+    if is_darwin_os(os) then return "_" + clean
+
+    return clean
+}
+
+fn format_private_body_sym(encode.TargetOs os) → string {
+    if is_darwin_os(os) then return "Lfaber_entry_body"
+
+    return ".Lfaber_entry_body"
+}
+
+fn pack_u32_le_chunks(list<signed> bytes) → list<signed> {
+    mut list<signed> chunks ← []
+    mut signed i ← 0
+
+    for ∞ while i ≺ bytes.length() {
+        mut signed word ← 0
+        mut signed mult ← 1
+
+        for range 0 ‥ 4 let lane {
+            if i + lane ≺ bytes.length() {
+                word ← word ∨ ((bytes[i + lane] ∧ 0xFF) * mult)
+            }
+
+            mult ← mult * 256
+        }
+
+        chunks.append(word)
+        i ← i + 4
+    }
+
+    return chunks
+}
+
+fn append_zero_padding(mut list<signed> buf, signed target_len) → void {
+    for ∞ while buf.length() ≺ target_len {
+        buf.append(0)
+    }
+}
+
+fn append_signed_to(mut list<signed> dst, list<signed> src) → void {
+    for from src let b {
+        dst.append(b)
+    }
+}
+
+fn shift_section_offset(encode.ObjSection sec, signed off, signed text_base, signed ro_base, signed rw_base, signed bss_base) → signed {
+    if encode.is_text_section(sec) then return text_base + off
+
+    if encode.is_rodata_section(sec) then return ro_base + off
+
+    if encode.is_data_section(sec) then return rw_base + off
+
+    if encode.is_bss_section(sec) then return bss_base + off
+
+    return off
+}
+
+fn merge_object_units(encode.TargetOs os, list<encode.ObjectUnit> units) → encode.ObjectUnit ⇥ string {
+    mut list<signed> text_words ← []
+    mut list<signed> rodata ← []
+    mut list<signed> rw_data ← []
+    mut signed bss_size ← 0
+    mut signed rodata_align ← 8
+    mut signed rw_data_align ← 8
+    mut signed bss_align ← 8
+    mut list<encode.ObjSym> defined ← []
+    mut list<encode.ObjTextReloc> text_relocs ← []
+    mut list<encode.ObjDataReloc> data_relocs ← []
+
+    for from units let u {
+        require u.os ≡ os throw "cannot merge ObjectUnits with differing TargetOs"
+        let signed text_base ← text_words.length() * 4
+        append_signed_to(mut text_words, u.text_words)
+        let signed ro_align ← align_min_one(u.rodata_align)
+        let signed ro_base ← align_up(rodata.length(), ro_align)
+        rodata_align ← max_align(rodata_align, ro_align)
+        append_zero_padding(mut rodata, ro_base)
+        append_signed_to(mut rodata, u.rodata)
+        let signed rw_align ← align_min_one(u.rw_data_align)
+        let signed rw_base ← align_up(rw_data.length(), rw_align)
+        rw_data_align ← max_align(rw_data_align, rw_align)
+        append_zero_padding(mut rw_data, rw_base)
+        append_signed_to(mut rw_data, u.rw_data)
+        let signed b_align ← align_min_one(u.bss_align)
+        let signed bss_base ← align_up(bss_size, b_align)
+        bss_align ← max_align(bss_align, b_align)
+        bss_size ← bss_base + u.bss_size
+
+        for from u.defined let s {
+            let signed shifted_off ← shift_section_offset(s.section, s.offset, text_base, ro_base, rw_base, bss_base)
+            defined.append(encode.ObjSym { name ← s.name, section ← s.section, offset ← shifted_off, size ← s.size, global ← s.global })
+        }
+
+        for from u.text_relocs let r {
+            text_relocs.append(encode.ObjTextReloc { offset ← text_base + r.offset, symbol ← r.symbol, kind ← r.kind, addend ← r.addend })
+        }
+
+        for from u.data_relocs let r {
+            data_relocs.append(encode.ObjDataReloc { offset ← rw_base + r.offset, symbol ← r.symbol, addend ← r.addend })
+        }
+    }
+
+    return encode.ObjectUnit { os ← os, text_words ← text_words, rodata ← rodata, rodata_align ← rodata_align, rw_data ← rw_data, rw_data_align ← rw_data_align, bss_size ← bss_size, bss_align ← bss_align, defined ← defined, text_relocs ← text_relocs, data_relocs ← data_relocs }
+}
+
+fn find_ir_func_by_id(ir.Module m, signed func_id) → ir.Func ⇥ string {
+    let ir.Func ∪ none found ← ir.find_func(m, func_id)
+    require found ⊭ none throw "missing IR function fn§"(func_id)
+    return found
+}
+
+fn find_frame_record_slot(frame.FramePlan fp) → frame.FrameSlot ⇥ string {
+    for from fp.slots let s {
+        if s.kind ≡ frame.FrameSlotKind.FrameRecord then return s
+    }
+
+    throw "missing FrameRecord slot in FramePlan"
+}
+
+fn find_callee_saved_slot(frame.FramePlan fp, bool is_fp) → frame.FrameSlot ⇥ string {
+    for from fp.slots let s {
+        if s.kind ≡ frame.FrameSlotKind.CalleeSaved and s.is_fp_callee_saved ≡ is_fp {
+            return s
+        }
+    }
+
+    throw "missing CalleeSaved slot in FramePlan"
+}
+
+fn find_outgoing_args_base(frame.FramePlan fp) → signed {
+    for from fp.slots let s {
+        if s.kind ≡ frame.FrameSlotKind.OutgoingArgs then return s.offset_bytes
+    }
+
+    return 0
+}
+
+fn scalar_byte_size(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return 1
+        case ir.ScalarTy.I16 then return 2
+        case ir.ScalarTy.I32 then return 4
+        case ir.ScalarTy.F32 then return 4
+        case ir.ScalarTy.I64 then return 8
+        case ir.ScalarTy.F64 then return 8
+        case ir.ScalarTy.Ptr then return 8
+        case ir.ScalarTy.I128 then return 16
+        case ir.ScalarTy.V128 let ? then return 16
+    }
+}
+
+fn scalar_is_i128(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I128 then return true
+        case _ then return false
+    }
+}
+
+fn scalar_is_f32(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.F32 then return true
+        case _ then return false
+    }
+}
+
+fn scalar_is_f64(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.F64 then return true
+        case _ then return false
+    }
+}
+
+fn scalar_is_v128(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+fn scalar_is_fp_or_vec(ir.ScalarTy ty) → bool {
+    return scalar_is_f32(ty) or scalar_is_f64(ty) or scalar_is_v128(ty)
+}
+
+fn scalar_is_64_gpr(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I64 then return true
+        case ir.ScalarTy.Ptr then return true
+        case _ then return false
+    }
+}
+
+fn abi_arg_ty_from_scalar(ir.ScalarTy ty) → call_abi.AbiArgTy {
+    match ty {
+        case ir.ScalarTy.I8 then return call_abi.AbiArgTy.I8
+        case ir.ScalarTy.I16 then return call_abi.AbiArgTy.I16
+        case ir.ScalarTy.I32 then return call_abi.AbiArgTy.I32
+        case ir.ScalarTy.I64 then return call_abi.AbiArgTy.I64
+        case ir.ScalarTy.I128 then return call_abi.AbiArgTy.I128
+        case ir.ScalarTy.F32 then return call_abi.AbiArgTy.F32
+        case ir.ScalarTy.F64 then return call_abi.AbiArgTy.F64
+        case ir.ScalarTy.Ptr then return call_abi.AbiArgTy.Ptr
+        case ir.ScalarTy.V128 let ? then return call_abi.AbiArgTy.V128
+    }
+}
+
+fn func_call_conv(ir.Func f) → types.CallConv {
+    if f.cc ⊭ none then return f.cc
+
+    return types.CallConv.FaberFast
+}
+
+fn compute_entry_layout(ir.Func f, profile.TargetProfile p) → call_abi.CallSignatureLayout ⇥ string {
+    mut list<call_abi.AbiArgTy> p_tys ← []
+
+    for from f.params let param {
+        p_tys.append(abi_arg_ty_from_scalar(param.ty))
+    }
+
+    mut list<call_abi.AbiArgTy> r_tys ← []
+
+    for from f.rets let rty {
+        r_tys.append(abi_arg_ty_from_scalar(rty))
+    }
+
+    let ir.Origin orig ← ir.Origin { lir_func ← f.id, lir_block ← f.entry_block, lir_inst ← -1, derived_step ← 0 }
+
+    do {
+        return call_abi.assign_call_layout(p_tys, r_tys, func_call_conv(f), p, orig)
+    }
+    catch err {
+        throw "invalid entry ABI layout for §: §"(f.name, call_abi.format_call_abi_error(err))
+    }
+}
+
+fn is_call_op(ir.ScalarOp op) → bool {
+    match op {
+        case ir.ScalarOp.Call let ?, ? then return true
+        case ir.ScalarOp.CallImport let ?, ? then return true
+        case ir.ScalarOp.CallIndirect let ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn is_load_store_op(ir.ScalarOp op) → bool {
+    match op {
+        case ir.ScalarOp.Load let ?, ?, ?, ? then return true
+        case ir.ScalarOp.Store let ?, ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn is_bulk_mem_op(ir.ScalarOp op) → bool {
+    match op {
+        case ir.ScalarOp.MemCopy let ?, ?, ? then return true
+        case ir.ScalarOp.MemZero let ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn is_mem_op(ir.ScalarOp op) → bool {
+    return is_load_store_op(op) or is_bulk_mem_op(op)
+}
+
+fn is_addr_op(ir.ScalarOp op) → bool {
+    match op {
+        case ir.ScalarOp.StackAddr let ? then return true
+        case ir.ScalarOp.DataAddr let ? then return true
+        case ir.ScalarOp.FuncAddr let ? then return true
+        case _ then return false
+    }
+}
+
+fn index_blocks(ir.Func f) → map<signed, ir.Block> {
+    mut map<signed, ir.Block> out ← empty
+
+    for from f.blocks let b {
+        out[b.id] ← b
+    }
+
+    return out
+}
+
+fn index_insts(ir.Func f) → map<signed, ir.Inst> {
+    mut map<signed, ir.Inst> out ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            out[inst.id] ← inst
+        }
+    }
+
+    return out
+}
+
+fn index_def_insts(ir.Func f) → map<signed, ir.Inst> {
+    mut map<signed, ir.Inst> out ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            if inst.result ≽ 0 {
+                out[inst.result] ← inst
+            }
+
+            for from inst.results let vb {
+                out[vb.val] ← inst
+            }
+        }
+    }
+
+    return out
+}
+
+fn index_storage_slots(storage.StoragePlan sp, frame.FramePlan fp) → map<signed, frame.FrameSlot> ⇥ string {
+    mut map<signed, frame.FrameSlot> out ← empty
+
+    for from sp.slots let decl {
+        let frame.FrameSlot ∪ none slot ← frame.slot_for_storage(fp, decl.id)
+        require slot ⊭ none throw "missing verified frame slot for storage slot §"(decl.id)
+        out[decl.id] ← slot
+    }
+
+    return out
+}
+
+fn index_spill_offsets(reg_plan.RegPlan rp, frame.FramePlan fp) → map<signed, signed> ⇥ string {
+    mut map<signed, signed> out ← empty
+
+    for from rp.spill_requests let req {
+        let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, req.val)
+        require slot ⊭ none throw "missing verified spill frame slot for v§"(req.val)
+        out[req.slot_index] ← slot.offset_bytes
+    }
+
+    return out
+}
+
+fn index_val_locs(reg_plan.RegPlan rp, frame.FramePlan fp) → map<signed, ValLocInfo> ⇥ string {
+    mut map<signed, ValLocInfo> out ← empty
+
+    for from rp.assignments let a {
+        match a.location {
+            case reg_plan.ValueLocation.Reg let reg then out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← true, reg_id ← reg.id, stack_off ← 0 }
+            case reg_plan.ValueLocation.Spill let ?, ?, ? {
+                let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, a.val)
+                require slot ⊭ none throw "missing verified spill frame slot for v§"(a.val)
+                out[a.val] ← ValLocInfo { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, stack_off ← slot.offset_bytes }
+            }
+        }
+    }
+
+    return out
+}
+
+fn verify_data_section_objects(AbiModulePlan plan) → map<signed, DataSectionObject> ⇥ string {
+    mut map<signed, DataSectionObject> by_id ← empty
+    mut map<string, bool> used_names ← empty
+
+    for from plan.data_objects let obj {
+        require obj.symbol_name.length() ≻ 0 throw "DataSectionObject has empty symbol_name"
+        require ¬ (obj.symbol_id ∈ by_id) throw "duplicate DataSectionObject symbol_id §"(obj.symbol_id)
+        require ¬ (obj.symbol_name ∈ used_names) throw "duplicate DataSectionObject symbol_name §"(obj.symbol_name)
+        require obj.align_bytes ≻ 0 and obj.align_bytes ∧ (obj.align_bytes - 1) ≡ 0 throw "DataSectionObject align_bytes must be power of two"
+
+        for from obj.bytes let b {
+            require b ≽ 0 and b ≼ 255 throw "DataSectionObject byte out of 0..255 range"
+        }
+
+        by_id[obj.symbol_id] ← obj
+        used_names[obj.symbol_name] ← true
+    }
+
+    return by_id
+}
+
+fn verify_extern_data_symbols(AbiModulePlan plan, map<signed, DataSectionObject> data_by_id) → map<signed, ExternDataSymbol> ⇥ string {
+    mut map<signed, ExternDataSymbol> ext_by_id ← empty
+    mut map<string, bool> used_names ← empty
+
+    for from plan.extern_data let ext {
+        require ext.symbol_name.length() ≻ 0 throw "ExternDataSymbol has empty symbol_name"
+        require ¬ (ext.symbol_id ∈ ext_by_id) and ¬ (ext.symbol_id ∈ data_by_id) throw "duplicate data/extern symbol_id §"(ext.symbol_id)
+        require ¬ (ext.symbol_name ∈ used_names) throw "duplicate ExternDataSymbol symbol_name §"(ext.symbol_name)
+        ext_by_id[ext.symbol_id] ← ext
+        used_names[ext.symbol_name] ← true
+    }
+
+    return ext_by_id
+}
+
+fn collect_defined_module_symbols(AbiModulePlan plan, map<signed, DataSectionObject> data_by_id, map<signed, ExternDataSymbol> ext_by_id) → map<string, bool> {
+    mut map<string, bool> known ← empty
+
+    for from data_by_id.values() let d {
+        known[d.symbol_name] ← true
+    }
+
+    for from ext_by_id.values() let e {
+        known[e.symbol_name] ← true
+    }
+
+    for from plan.funcs let pf {
+        for from pf.ir_module.functions let mf {
+            known[mf.name] ← true
+        }
+
+        for from pf.runtime_bindings let rb {
+            known[rb.canonical_symbol] ← true
+        }
+    }
+
+    return known
+}
+
+fn verify_data_relocs(AbiModulePlan plan, map<signed, DataSectionObject> data_by_id, map<string, bool> known_syms) → void ⇥ string {
+    for from plan.data_relocs let rel {
+        require rel.data_symbol_id ∈ data_by_id throw "DataPtrReloc references unknown data_symbol_id §"(rel.data_symbol_id)
+        let DataSectionObject obj ← data_by_id[rel.data_symbol_id]
+        require ¬ obj.zerofill throw "DataPtrReloc cannot target zerofill bss data object §"(obj.symbol_name)
+        require rel.offset_bytes ≽ 0 and rel.offset_bytes + 8 ≼ obj.bytes.length() throw "DataPtrReloc offset out of bounds for §"(obj.symbol_name)
+        require rel.target_symbol.length() ≻ 0 and rel.target_symbol ∈ known_syms throw "DataPtrReloc references unresolved target symbol §"(rel.target_symbol)
+    }
+}
+
+fn call_plan_has_site(calls.CallPlan cp, signed site_id, signed inst_id) → bool {
+    for from cp.sites let s {
+        if s.id ≡ site_id and s.inst_id ≡ inst_id {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn call_abi_has_site(call_abi.NativeCallAbiPlan cap, signed site_id) → bool {
+    for from cap.sites let cs {
+        if cs.call_site_id ≡ site_id then return true
+    }
+
+    return false
+}
+
+fn check_all_calls_have_specs(ir.Func ir_func, map<signed, CallLoweringSpec> by_inst) → void ⇥ string {
+    for from ir_func.blocks let b {
+        for from b.insts let inst {
+            if is_call_op(inst.op) and ¬ (inst.id ∈ by_inst) {
+                throw "missing CallLoweringSpec for call inst §"(inst.id)
+            }
+        }
+    }
+}
+
+fn verify_call_lowering_specs(PreparedAbiFunc pf, ir.Func ir_func, map<signed, ir.Inst> inst_by_id) → void ⇥ string {
+    let calls.CallPlan cp ← pf.verified_call_plan.plan
+    let call_abi.NativeCallAbiPlan cap ← pf.verified_call_abi_plan.plan
+    mut map<signed, CallLoweringSpec> by_inst ← empty
+    mut map<signed, bool> seen_sites ← empty
+
+    for from pf.call_specs let spec {
+        let ir.Inst ∪ none inst ← inst_by_id.get(spec.inst_id)
+        require inst ⊭ none throw "CallLoweringSpec references missing inst_id §"(spec.inst_id)
+        require is_call_op(inst.op) throw "CallLoweringSpec targets non-call inst §"(spec.inst_id)
+        require ¬ (spec.inst_id ∈ by_inst) throw "duplicate CallLoweringSpec for inst §"(spec.inst_id)
+        require ¬ (spec.call_site_id ∈ seen_sites) throw "duplicate CallLoweringSpec for call_site_id §"(spec.call_site_id)
+        require call_plan_has_site(cp, spec.call_site_id, spec.inst_id) throw "CallLoweringSpec does not match VerifiedCallPlan site §"(spec.call_site_id)
+        require call_abi_has_site(cap, spec.call_site_id) throw "CallLoweringSpec missing NativeCallSiteAbi for site §"(spec.call_site_id)
+        by_inst[spec.inst_id] ← spec
+        seen_sites[spec.call_site_id] ← true
+    }
+
+    check_all_calls_have_specs(ir_func, by_inst)
+}
+
+fn has_access_id(storage.StoragePlan sp, signed acc_id) → bool {
+    for from sp.accesses let a {
+        if a.id ≡ acc_id then return true
+    }
+
+    return false
+}
+
+fn has_bulk_id(storage.StoragePlan sp, signed bulk_id) → bool {
+    for from sp.bulk_ops let b {
+        if b.id ≡ bulk_id then return true
+    }
+
+    return false
+}
+
+fn has_slot_id(storage.StoragePlan sp, signed slot_id) → bool {
+    for from sp.slots let s {
+        if s.id ≡ slot_id then return true
+    }
+
+    return false
+}
+
+fn check_mem_spec_target(ir.Inst inst, signed acc_id, storage.StoragePlan sp) → void ⇥ string {
+    if is_load_store_op(inst.op) {
+        require has_access_id(sp, acc_id) throw "MemLoweringSpec references missing StoragePlan access id §"(acc_id)
+        return
+    }
+
+    require is_bulk_mem_op(inst.op) throw "MemLoweringSpec targets non-memory inst §"(inst.id)
+    require has_bulk_id(sp, acc_id) throw "MemLoweringSpec references missing StoragePlan bulk_op id §"(acc_id)
+}
+
+fn verify_mem_lowering_specs(PreparedAbiFunc pf, ir.Func ir_func, map<signed, ir.Inst> inst_by_id) → void ⇥ string {
+    mut map<signed, MemLoweringSpec> by_inst ← empty
+
+    for from pf.mem_specs let spec {
+        let ir.Inst ∪ none inst ← inst_by_id.get(spec.inst_id)
+        require inst ⊭ none throw "MemLoweringSpec references missing inst_id §"(spec.inst_id)
+        require ¬ (spec.inst_id ∈ by_inst) throw "duplicate MemLoweringSpec for inst §"(spec.inst_id)
+        check_mem_spec_target(inst, spec.access_id, pf.storage_plan)
+        by_inst[spec.inst_id] ← spec
+    }
+
+    for from ir_func.blocks let b {
+        for from b.insts let inst {
+            if is_mem_op(inst.op) and ¬ (inst.id ∈ by_inst) {
+                throw "missing MemLoweringSpec for memory inst §"(inst.id)
+            }
+        }
+    }
+}
+
+fn check_addr_spec_target(ir.Inst inst, AddrLoweringSpec spec, storage.StoragePlan sp) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.StackAddr let ? {
+            require spec.space ≡ storage.AddressSpace.Stack and has_slot_id(sp, spec.ref_id) throw "invalid StackAddr AddrLoweringSpec for inst §"(spec.inst_id)
+        }
+        case ir.ScalarOp.DataAddr let ? {
+            require spec.space ≡ storage.AddressSpace.Data and spec.ref_id ≽ 0 throw "invalid DataAddr AddrLoweringSpec for inst §"(spec.inst_id)
+        }
+        case ir.ScalarOp.FuncAddr let ? {
+            require spec.ref_id ≽ 0 throw "invalid FuncAddr AddrLoweringSpec for inst §"(spec.inst_id)
+        }
+        case _ then throw "AddrLoweringSpec targets non-address inst §"(spec.inst_id)
+    }
+}
+
+fn verify_addr_lowering_specs(PreparedAbiFunc pf, ir.Func ir_func, map<signed, ir.Inst> inst_by_id) → void ⇥ string {
+    mut map<signed, AddrLoweringSpec> by_inst ← empty
+
+    for from pf.addr_specs let spec {
+        let ir.Inst ∪ none inst ← inst_by_id.get(spec.inst_id)
+        require inst ⊭ none throw "AddrLoweringSpec references missing inst_id §"(spec.inst_id)
+        require ¬ (spec.inst_id ∈ by_inst) throw "duplicate AddrLoweringSpec for inst §"(spec.inst_id)
+        check_addr_spec_target(inst, spec, pf.storage_plan)
+        by_inst[spec.inst_id] ← spec
+    }
+
+    for from ir_func.blocks let b {
+        for from b.insts let inst {
+            if is_addr_op(inst.op) and ¬ (inst.id ∈ by_inst) {
+                throw "missing AddrLoweringSpec for address inst §"(inst.id)
+            }
+        }
+    }
+}
+
+fn copy_loc_from_val_assignment(reg_plan.RegAssignment a) → copies.Location {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            let bool is_fp_vec ← scalar_is_f32(a.ty) or scalar_is_f64(a.ty) or scalar_is_v128(a.ty)
+            let signed idx ← when is_fp_vec then 32 + reg.id else reg.id
+            return copies.Location { kind ← copies.LocationKind.Register, index ← idx, ty ← a.ty }
+        }
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? then return copies.Location { kind ← copies.LocationKind.StackSlot, index ← slot_index, ty ← a.ty }
+    }
+}
+
+fn edge_transfers_for_edge(ir.Func ir_func, map<signed, ir.Block> block_by_id, map<signed, reg_plan.RegAssignment> assign_by_val, ir.Edge edge) → list<copies.ParallelCopy> ⇥ string {
+    let ir.Block ∪ none dst_blk ← block_by_id.get(edge.target)
+    require dst_blk ⊭ none throw "edge § targets unknown block §"(edge.id, edge.target)
+    require edge.args.length() ≡ dst_blk.params.length() throw "edge § arity mismatch"(edge.id)
+    mut list<copies.ParallelCopy> out ← []
+
+    for range 0 ‥ edge.args.length() let idx {
+        let signed src_val ← edge.args[idx]
+        let signed dst_val ← dst_blk.params[idx].val
+        let reg_plan.RegAssignment ∪ none sa ← assign_by_val.get(src_val)
+        let reg_plan.RegAssignment ∪ none da ← assign_by_val.get(dst_val)
+        require sa ⊭ none and da ⊭ none throw "missing assignment for edge copy on edge §"(edge.id)
+        out.append(copies.ParallelCopy { src ← copy_loc_from_val_assignment(sa), dst ← copy_loc_from_val_assignment(da), origin ← ir_func.blocks[0].term_origin })
+    }
+
+    return out
+}
+
+fn collect_func_edges(ir.Func f) → list<ir.Edge> {
+    mut list<ir.Edge> edges ← []
+
+    for from f.blocks let b {
+        match b.term {
+            case ir.Term.Jump let e then edges.append(e)
+            case ir.Term.Branch let ?, te, ee {
+                edges.append(te)
+                edges.append(ee)
+            }
+            case ir.Term.Switch let ?, cases, def_e {
+                for from cases let sc {
+                    edges.append(sc.edge)
+                }
+
+                edges.append(def_e)
+            }
+            case _ {}
+        }
+    }
+
+    return edges
+}
+
+fn verify_edge_copy_plans(PreparedAbiFunc pf, ir.Func ir_func) → void ⇥ string {
+    let map<signed, ir.Block> block_by_id ← index_blocks(ir_func)
+    mut map<signed, reg_plan.RegAssignment> assign_by_val ← empty
+
+    for from pf.verified_reg_plan.plan.assignments let a {
+        assign_by_val[a.val] ← a
+    }
+
+    mut map<signed, ir.Edge> edge_by_id ← empty
+
+    for from collect_func_edges(ir_func) let e {
+        edge_by_id[e.id] ← e
+    }
+
+    mut map<signed, copies.EdgeCopyPlan> plan_by_edge ← empty
+
+    for from pf.edge_copy_plans let ep {
+        require ¬ (ep.edge_id ∈ plan_by_edge) throw "duplicate EdgeCopyPlan edge_id §"(ep.edge_id)
+        let ir.Edge ∪ none edge ← edge_by_id.get(ep.edge_id)
+        require edge ⊭ none throw "EdgeCopyPlan references unknown edge_id §"(ep.edge_id)
+        let list<copies.ParallelCopy> transfers ← edge_transfers_for_edge(ir_func, block_by_id, assign_by_val, edge)
+        let list<copies.CopyError> cerrs ← copies.verify_edge_copy_plan(ep, edge.id, edge.target, transfers, pf.target_profile)
+        require cerrs.is_empty() throw "invalid EdgeCopyPlan for edge §: §"(ep.edge_id, copies.format_copy_error(cerrs[0]))
+        plan_by_edge[ep.edge_id] ← ep
+    }
+
+    for from edge_by_id.values() let e {
+        if ¬ e.args.is_empty() {
+            require e.id ∈ plan_by_edge throw "missing EdgeCopyPlan for edge §"(e.id)
+        }
+    }
+}
+
+fn verify_func_proof_errors(PreparedAbiFunc pf, ir.Func ir_func) → void ⇥ string {
+    let list<validate.VerifyError> merrs ← validate.verify_module(pf.ir_module)
+    require merrs.is_empty() throw "invalid IR module: §"(validate.format_error(merrs[0]))
+    require validate.is_func_proof_current(pf.verified_func, ir_func) throw "stale VerifiedFunc proof for function §"(ir_func.name)
+    require pf.verified_reg_plan.verified_profile_revision ≡ pf.profile_revision throw "stale profile_revision on VerifiedRegPlan for §"(ir_func.name)
+    require reg_validate.is_verified_reg_plan_current(pf.verified_reg_plan, ir_func, pf.target_profile, pf.profile_revision) throw "stale VerifiedRegPlan proof for §"(ir_func.name)
+    let list<reg_validate.RegVerifyError> rerrs ← reg_validate.verify_reg_plan(pf.verified_reg_plan.plan, ir_func, pf.target_profile, pf.profile_revision)
+    require rerrs.is_empty() throw "invalid VerifiedRegPlan: §"(reg_validate.format_error(rerrs[0]))
+    let list<storage.StorageError> serrs ← storage.verify_storage_plan_in_module(pf.storage_plan, pf.ir_module, ir_func, pf.target_profile)
+    require serrs.is_empty() throw "invalid StoragePlan: §"(storage.format_storage_error(serrs[0]))
+    require frame.is_verified_frame_plan_current(pf.verified_frame_plan, ir_func, pf.target_profile, pf.profile_revision) throw "stale VerifiedFramePlan proof for §"(ir_func.name)
+    let list<frame.FrameError> ferrs ← frame.verify_frame_plan_in_module(pf.verified_frame_plan.plan, pf.ir_module, ir_func, pf.verified_reg_plan.plan, pf.storage_plan, pf.target_profile, pf.profile_revision)
+    require ferrs.is_empty() throw "invalid FramePlan: §"(frame.format_frame_error(ferrs[0]))
+    require calls.is_call_plan_proof_current(pf.verified_call_plan, ir_func) throw "stale VerifiedCallPlan proof for §"(ir_func.name)
+    let list<calls.CallError> cerrs ← calls.verify_call_plan(pf.verified_call_plan.plan, pf.ir_module, ir_func, pf.target_profile, pf.runtime_bindings)
+    require cerrs.is_empty() throw "invalid CallPlan: §"(calls.format_call_error(cerrs[0]))
+    require call_abi.is_verified_call_abi_proof_current(pf.verified_call_abi_plan, ir_func, pf.target_profile, pf.profile_revision) throw "stale VerifiedNativeCallAbiPlan proof for §"(ir_func.name)
+    let list<call_abi.CallAbiError> aerrs ← call_abi.verify_native_call_abi_plan(pf.verified_call_abi_plan.plan, pf.verified_call_plan, pf.verified_reg_plan, pf.verified_frame_plan, ir_func, pf.target_profile, pf.profile_revision)
+    require aerrs.is_empty() throw "invalid NativeCallAbiPlan: §"(call_abi.format_call_abi_error(aerrs[0]))
+}
+
+@ public
+fn verify_prepared_abi_func(PreparedAbiFunc pf, encode.TargetOs os) → void ⇥ string {
+    validate_os_matches_profile(pf.target_profile, os)
+    let ir.Func ir_func ← find_ir_func_by_id(pf.ir_module, pf.verified_func.func.id)
+    verify_func_proof_errors(pf, ir_func)
+    let frame.FramePlan fp ← pf.verified_frame_plan.plan
+    require fp.stack_align ≡ 16 and fp.total_frame_bytes % 16 ≡ 0 throw "frame total_frame_bytes must be 16-byte aligned for AArch64"
+    let map<signed, ir.Inst> inst_by_id ← index_insts(ir_func)
+    verify_edge_copy_plans(pf, ir_func)
+    verify_call_lowering_specs(pf, ir_func, inst_by_id)
+    verify_mem_lowering_specs(pf, ir_func, inst_by_id)
+    verify_addr_lowering_specs(pf, ir_func, inst_by_id)
+}
+
+@ public
+fn verify_abi_module(AbiModulePlan plan) → void ⇥ string {
+    let encode.TargetOs os ← target_os_from_profile(plan.target_profile)
+    let map<signed, DataSectionObject> data_by_id ← verify_data_section_objects(plan)
+    let map<signed, ExternDataSymbol> ext_by_id ← verify_extern_data_symbols(plan, data_by_id)
+    let map<string, bool> known_syms ← collect_defined_module_symbols(plan, data_by_id, ext_by_id)
+    verify_data_relocs(plan, data_by_id, known_syms)
+    mut map<signed, bool> seen_funcs ← empty
+
+    for from plan.funcs let pf {
+        require pf.target_profile.id ≡ plan.target_profile.id and pf.target_profile.abi ≡ plan.target_profile.abi throw "PreparedAbiFunc target_profile differs from AbiModulePlan target_profile"
+        let signed fid ← pf.verified_func.func.id
+        require ¬ (fid ∈ seen_funcs) throw "duplicate func_id in AbiModulePlan §"(fid)
+        seen_funcs[fid] ← true
+        verify_prepared_abi_func(pf, os)
+    }
+}
+
+fn store_frame_u64_safe(mut encode.CodeBuf cb, signed rt, signed off) → void {
+    if off ≽ 0 and off ≺ 32768 and off % 8 ≡ 0 {
+        cb.str_uoff(8, rt, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.str_uoff(8, rt, encode.ADDR_SCRATCH1, 0)
+}
+
+fn load_frame_u64_safe(mut encode.CodeBuf cb, signed rd, signed off) → void {
+    if off ≽ 0 and off ≺ 32768 and off % 8 ≡ 0 {
+        cb.ldr_uoff(8, rd, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.ldr_uoff(8, rd, encode.ADDR_SCRATCH1, 0)
+}
+
+fn store_frame_d64_safe(mut encode.CodeBuf cb, signed dt, signed off) → void {
+    if off ≽ 0 and off ≺ 32768 and off % 8 ≡ 0 {
+        cb.str_d_uoff(dt, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.str_d_uoff(dt, encode.ADDR_SCRATCH1, 0)
+}
+
+fn load_frame_d64_safe(mut encode.CodeBuf cb, signed dt, signed off) → void {
+    if off ≽ 0 and off ≺ 32768 and off % 8 ≡ 0 {
+        cb.ldr_d_uoff(dt, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.ldr_d_uoff(dt, encode.ADDR_SCRATCH1, 0)
+}
+
+fn load_frame_typed_safe(mut encode.CodeBuf cb, ir.ScalarTy ty, signed rt, signed off) → void {
+    let signed sz ← scalar_byte_size(ty)
+
+    if scalar_is_f32(ty) {
+        if off ≽ 0 and off ≺ 16384 and off % 4 ≡ 0 {
+            cb.ldr_s_uoff(rt, encode.SP, off)
+        }
+        else {
+            cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+            cb.ldr_s_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_f64(ty) {
+        load_frame_d64_safe(mut cb, rt, off)
+        return
+    }
+
+    if scalar_is_v128(ty) {
+        cb.load_frame_q(rt, off)
+        return
+    }
+
+    if off ≽ 0 and off ≺ 4096 * sz and off % sz ≡ 0 {
+        cb.ldr_uoff(sz, rt, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.ldr_uoff(sz, rt, encode.ADDR_SCRATCH1, 0)
+}
+
+fn store_frame_typed_safe(mut encode.CodeBuf cb, ir.ScalarTy ty, signed rt, signed off) → void {
+    let signed sz ← scalar_byte_size(ty)
+
+    if scalar_is_f32(ty) {
+        if off ≽ 0 and off ≺ 16384 and off % 4 ≡ 0 {
+            cb.str_s_uoff(rt, encode.SP, off)
+        }
+        else {
+            cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+            cb.str_s_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_f64(ty) {
+        store_frame_d64_safe(mut cb, rt, off)
+        return
+    }
+
+    if scalar_is_v128(ty) {
+        cb.store_frame_q(rt, off)
+        return
+    }
+
+    if off ≽ 0 and off ≺ 4096 * sz and off % sz ≡ 0 {
+        cb.str_uoff(sz, rt, encode.SP, off)
+        return
+    }
+
+    cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+    cb.str_uoff(sz, rt, encode.ADDR_SCRATCH1, 0)
+}
+
+fn load_base_typed_safe(mut encode.CodeBuf cb, ir.ScalarTy ty, signed rt, signed base, signed disp) → void {
+    let signed sz ← scalar_byte_size(ty)
+
+    if scalar_is_f32(ty) {
+        if disp ≽ 0 and disp ≺ 16384 and disp % 4 ≡ 0 {
+            cb.ldr_s_uoff(rt, base, disp)
+        }
+        else {
+            cb.mov_imm64(encode.ADDR_SCRATCH0, disp)
+            cb.add_reg(1, encode.ADDR_SCRATCH1, base, encode.ADDR_SCRATCH0)
+            cb.ldr_s_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_f64(ty) {
+        if disp ≽ 0 and disp ≺ 32768 and disp % 8 ≡ 0 {
+            cb.ldr_d_uoff(rt, base, disp)
+        }
+        else {
+            cb.mov_imm64(encode.ADDR_SCRATCH0, disp)
+            cb.add_reg(1, encode.ADDR_SCRATCH1, base, encode.ADDR_SCRATCH0)
+            cb.ldr_d_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_v128(ty) {
+        cb.load_mem_q(rt, base, disp)
+        return
+    }
+
+    if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 {
+        cb.ldr_uoff(sz, rt, base, disp)
+        return
+    }
+
+    cb.load_mem(sz, rt, base, disp)
+}
+
+fn store_base_typed_safe(mut encode.CodeBuf cb, ir.ScalarTy ty, signed rt, signed base, signed disp) → void {
+    let signed sz ← scalar_byte_size(ty)
+
+    if scalar_is_f32(ty) {
+        if disp ≽ 0 and disp ≺ 16384 and disp % 4 ≡ 0 {
+            cb.str_s_uoff(rt, base, disp)
+        }
+        else {
+            cb.mov_imm64(encode.ADDR_SCRATCH0, disp)
+            cb.add_reg(1, encode.ADDR_SCRATCH1, base, encode.ADDR_SCRATCH0)
+            cb.str_s_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_f64(ty) {
+        if disp ≽ 0 and disp ≺ 32768 and disp % 8 ≡ 0 {
+            cb.str_d_uoff(rt, base, disp)
+        }
+        else {
+            cb.mov_imm64(encode.ADDR_SCRATCH0, disp)
+            cb.add_reg(1, encode.ADDR_SCRATCH1, base, encode.ADDR_SCRATCH0)
+            cb.str_d_uoff(rt, encode.ADDR_SCRATCH1, 0)
+        }
+
+        return
+    }
+
+    if scalar_is_v128(ty) {
+        cb.store_mem_q(rt, base, disp)
+        return
+    }
+
+    if disp ≽ 0 and disp ≺ 4096 * sz and disp % sz ≡ 0 {
+        cb.str_uoff(sz, rt, base, disp)
+        return
+    }
+
+    cb.store_mem(sz, rt, base, disp)
+}
+
+fn emit_save_gpr_pair_list(mut encode.CodeBuf cb, list<reg_plan.PhysReg> regs, signed base_off) → void {
+    mut signed i ← 0
+
+    for ∞ while i ≺ regs.length() {
+        let signed off ← base_off + i * 8
+
+        if i + 1 ≺ regs.length() and off ≽ -512 and off ≼ 504 and off % 8 ≡ 0 {
+            cb.stp_pair_off(regs[i].id, regs[i + 1].id, off)
+            i ← i + 2
+        }
+        else {
+            store_frame_u64_safe(mut cb, regs[i].id, off)
+            i ← i + 1
+        }
+    }
+}
+
+fn emit_restore_gpr_pair_list(mut encode.CodeBuf cb, list<reg_plan.PhysReg> regs, signed base_off) → void {
+    mut signed i ← 0
+
+    for ∞ while i ≺ regs.length() {
+        let signed off ← base_off + i * 8
+
+        if i + 1 ≺ regs.length() and off ≽ -512 and off ≼ 504 and off % 8 ≡ 0 {
+            cb.ldp_pair_off(regs[i].id, regs[i + 1].id, off)
+            i ← i + 2
+        }
+        else {
+            load_frame_u64_safe(mut cb, regs[i].id, off)
+            i ← i + 1
+        }
+    }
+}
+
+fn emit_save_fp_pair_list(mut encode.CodeBuf cb, list<reg_plan.PhysReg> regs, signed base_off) → void {
+    mut signed i ← 0
+
+    for ∞ while i ≺ regs.length() {
+        let signed off ← base_off + i * 8
+
+        if i + 1 ≺ regs.length() and off ≽ -512 and off ≼ 504 and off % 8 ≡ 0 {
+            cb.stp_d_off(regs[i].id, regs[i + 1].id, off)
+            i ← i + 2
+        }
+        else {
+            store_frame_d64_safe(mut cb, regs[i].id, off)
+            i ← i + 1
+        }
+    }
+}
+
+fn emit_restore_fp_pair_list(mut encode.CodeBuf cb, list<reg_plan.PhysReg> regs, signed base_off) → void {
+    mut signed i ← 0
+
+    for ∞ while i ≺ regs.length() {
+        let signed off ← base_off + i * 8
+
+        if i + 1 ≺ regs.length() and off ≽ -512 and off ≼ 504 and off % 8 ≡ 0 {
+            cb.ldp_d_off(regs[i].id, regs[i + 1].id, off)
+            i ← i + 2
+        }
+        else {
+            load_frame_d64_safe(mut cb, regs[i].id, off)
+            i ← i + 1
+        }
+    }
+}
+
+fn emit_prologue(mut encode.CodeBuf cb, AbiLowerCtx ctx) → void ⇥ string {
+    let frame.FramePlan fp ← ctx.prep.verified_frame_plan.plan
+    let call_abi.NativeCallAbiPlan cap ← ctx.prep.verified_call_abi_plan.plan
+
+    if fp.total_frame_bytes ≻ 0 {
+        cb.sub_sp(fp.total_frame_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    if fp.uses_frame_pointer {
+        let frame.FrameSlot fr ← find_frame_record_slot(fp)
+
+        if fr.offset_bytes ≽ -512 and fr.offset_bytes ≼ 504 and fr.offset_bytes % 8 ≡ 0 {
+            cb.stp_pair_off(encode.FP, encode.LR, fr.offset_bytes)
+        }
+        else {
+            store_frame_u64_safe(mut cb, encode.FP, fr.offset_bytes)
+            store_frame_u64_safe(mut cb, encode.LR, fr.offset_bytes + 8)
+        }
+
+        cb.add_offset(encode.FP, encode.SP, fr.offset_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    if cap.saved_regs.length() ≻ 0 {
+        let frame.FrameSlot cs_gpr ← find_callee_saved_slot(fp, false)
+        emit_save_gpr_pair_list(mut cb, cap.saved_regs, cs_gpr.offset_bytes)
+    }
+
+    if cap.saved_fp_regs.length() ≻ 0 {
+        let frame.FrameSlot cs_fp ← find_callee_saved_slot(fp, true)
+        emit_save_fp_pair_list(mut cb, cap.saved_fp_regs, cs_fp.offset_bytes)
+    }
+
+    if ctx.has_hidden_out_slot {
+        store_frame_u64_safe(mut cb, 8, ctx.hidden_out_slot_off)
+    }
+}
+
+fn emit_epilogue(mut encode.CodeBuf cb, AbiLowerCtx ctx) → void ⇥ string {
+    let frame.FramePlan fp ← ctx.prep.verified_frame_plan.plan
+    let call_abi.NativeCallAbiPlan cap ← ctx.prep.verified_call_abi_plan.plan
+
+    if cap.saved_fp_regs.length() ≻ 0 {
+        let frame.FrameSlot cs_fp ← find_callee_saved_slot(fp, true)
+        emit_restore_fp_pair_list(mut cb, cap.saved_fp_regs, cs_fp.offset_bytes)
+    }
+
+    if cap.saved_regs.length() ≻ 0 {
+        let frame.FrameSlot cs_gpr ← find_callee_saved_slot(fp, false)
+        emit_restore_gpr_pair_list(mut cb, cap.saved_regs, cs_gpr.offset_bytes)
+    }
+
+    if fp.uses_frame_pointer {
+        let frame.FrameSlot fr ← find_frame_record_slot(fp)
+
+        if fr.offset_bytes ≽ -512 and fr.offset_bytes ≼ 504 and fr.offset_bytes % 8 ≡ 0 {
+            cb.ldp_pair_off(encode.FP, encode.LR, fr.offset_bytes)
+        }
+        else {
+            load_frame_u64_safe(mut cb, encode.FP, fr.offset_bytes)
+            load_frame_u64_safe(mut cb, encode.LR, fr.offset_bytes + 8)
+        }
+    }
+
+    if fp.total_frame_bytes ≻ 0 {
+        cb.add_sp(fp.total_frame_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    cb.ret()
+}
+
+fn resolve_copy_stack_off(AbiLowerCtx ctx, signed loc_index, bool index_is_slot_id) → signed ⇥ string {
+    if ¬ index_is_slot_id then return loc_index
+
+    let signed ∪ none off ← ctx.spill_off_by_slot_index.get(loc_index)
+    require off ⊭ none throw "missing frame offset for spill slot index §"(loc_index)
+    return off
+}
+
+fn emit_copy_step_gpr(mut encode.CodeBuf cb, AbiLowerCtx ctx, copies.Location src, copies.Location dst, bool slot_is_id) → void ⇥ string {
+    if src.kind ≡ copies.LocationKind.Register and dst.kind ≡ copies.LocationKind.Register {
+        if src.index ≢ dst.index {
+            cb.mov_x64(dst.index, src.index)
+        }
+    }
+    elif src.kind ≡ copies.LocationKind.StackSlot and dst.kind ≡ copies.LocationKind.Register {
+        let signed off ← resolve_copy_stack_off(ctx, src.index, slot_is_id)
+        load_frame_u64_safe(mut cb, dst.index, off)
+    }
+    elif src.kind ≡ copies.LocationKind.Register and dst.kind ≡ copies.LocationKind.StackSlot {
+        let signed off ← resolve_copy_stack_off(ctx, dst.index, slot_is_id)
+        store_frame_u64_safe(mut cb, src.index, off)
+    }
+    elif src.kind ≡ copies.LocationKind.StackSlot and dst.kind ≡ copies.LocationKind.StackSlot {
+        let signed src_off ← resolve_copy_stack_off(ctx, src.index, slot_is_id)
+        let signed dst_off ← resolve_copy_stack_off(ctx, dst.index, slot_is_id)
+        load_frame_u64_safe(mut cb, encode.COPY_SCRATCH, src_off)
+        store_frame_u64_safe(mut cb, encode.COPY_SCRATCH, dst_off)
+    }
+    else {
+        throw "unsupported GPR CopyStep location kind"
+    }
+}
+
+fn phys_fp_reg(bool slot_is_id, signed idx) → signed {
+    if slot_is_id and idx ≽ 32 {
+        return idx - 32
+    }
+
+    return idx
+}
+
+fn is_edge_gpr_scratch_reg(bool slot_is_id, copies.Location loc) → bool {
+    return slot_is_id and loc.kind ≡ copies.LocationKind.Register and loc.index ≺ 32
+}
+
+fn emit_copy_step_fp_reg_reg(mut encode.CodeBuf cb, bool is64, bool src_gpr, bool dst_gpr, signed s_reg, signed d_reg) → void {
+    if src_gpr and ¬ dst_gpr {
+        cb.fmov_from_gpr(is64, d_reg, s_reg)
+        return
+    }
+
+    if ¬ src_gpr and dst_gpr {
+        cb.fmov_to_gpr(is64, d_reg, s_reg)
+        return
+    }
+
+    if src_gpr and dst_gpr {
+        if s_reg ≢ d_reg {
+            cb.mov_x64(d_reg, s_reg)
+        }
+
+        return
+    }
+
+    if s_reg ≢ d_reg {
+        cb.fmov_fp(true, d_reg, s_reg)
+    }
+}
+
+fn emit_copy_step_fp_stack_to_stack(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed src_idx, signed dst_idx, bool slot_is_id) → void ⇥ string {
+    let signed src_off ← resolve_copy_stack_off(ctx, src_idx, slot_is_id)
+    let signed dst_off ← resolve_copy_stack_off(ctx, dst_idx, slot_is_id)
+    load_frame_d64_safe(mut cb, encode.FP_SCRATCH0, src_off)
+    store_frame_d64_safe(mut cb, encode.FP_SCRATCH0, dst_off)
+}
+
+fn emit_copy_step_fp(mut encode.CodeBuf cb, AbiLowerCtx ctx, copies.Location src, copies.Location dst, bool slot_is_id) → void ⇥ string {
+    let bool src_reg ← src.kind ≡ copies.LocationKind.Register
+    let bool dst_reg ← dst.kind ≡ copies.LocationKind.Register
+    let signed s_reg ← phys_fp_reg(slot_is_id, src.index)
+    let signed d_reg ← phys_fp_reg(slot_is_id, dst.index)
+
+    if src_reg and dst_reg {
+        emit_copy_step_fp_reg_reg(mut cb, scalar_is_f64(dst.ty), is_edge_gpr_scratch_reg(slot_is_id, src), is_edge_gpr_scratch_reg(slot_is_id, dst), s_reg, d_reg)
+        return
+    }
+
+    if src.kind ≡ copies.LocationKind.StackSlot and dst_reg {
+        let signed off ← resolve_copy_stack_off(ctx, src.index, slot_is_id)
+
+        if is_edge_gpr_scratch_reg(slot_is_id, dst) {
+            load_frame_u64_safe(mut cb, d_reg, off)
+        }
+        else {
+            load_frame_d64_safe(mut cb, d_reg, off)
+        }
+
+        return
+    }
+
+    if src_reg and dst.kind ≡ copies.LocationKind.StackSlot {
+        let signed off ← resolve_copy_stack_off(ctx, dst.index, slot_is_id)
+
+        if is_edge_gpr_scratch_reg(slot_is_id, src) {
+            store_frame_u64_safe(mut cb, s_reg, off)
+        }
+        else {
+            store_frame_d64_safe(mut cb, s_reg, off)
+        }
+
+        return
+    }
+
+    require src.kind ≡ copies.LocationKind.StackSlot and dst.kind ≡ copies.LocationKind.StackSlot throw "unsupported FP CopyStep location kind"
+    emit_copy_step_fp_stack_to_stack(mut cb, ctx, src.index, dst.index, slot_is_id)
+}
+
+fn emit_copy_step_vec(mut encode.CodeBuf cb, AbiLowerCtx ctx, copies.Location src, copies.Location dst, bool slot_is_id) → void ⇥ string {
+    let signed s_reg ← phys_fp_reg(slot_is_id, src.index)
+    let signed d_reg ← phys_fp_reg(slot_is_id, dst.index)
+
+    if src.kind ≡ copies.LocationKind.Register and dst.kind ≡ copies.LocationKind.Register {
+        if s_reg ≢ d_reg {
+            cb.vec_mov(d_reg, s_reg)
+        }
+    }
+    elif src.kind ≡ copies.LocationKind.StackSlot and dst.kind ≡ copies.LocationKind.Register {
+        let signed off ← resolve_copy_stack_off(ctx, src.index, slot_is_id)
+        cb.load_frame_q(d_reg, off)
+    }
+    elif src.kind ≡ copies.LocationKind.Register and dst.kind ≡ copies.LocationKind.StackSlot {
+        let signed off ← resolve_copy_stack_off(ctx, dst.index, slot_is_id)
+        cb.store_frame_q(s_reg, off)
+    }
+    elif src.kind ≡ copies.LocationKind.StackSlot and dst.kind ≡ copies.LocationKind.StackSlot {
+        let signed src_off ← resolve_copy_stack_off(ctx, src.index, slot_is_id)
+        let signed dst_off ← resolve_copy_stack_off(ctx, dst.index, slot_is_id)
+        cb.load_frame_q(encode.VEC_SCRATCH0, src_off)
+        cb.store_frame_q(encode.VEC_SCRATCH0, dst_off)
+    }
+    else {
+        throw "unsupported Vec CopyStep location kind"
+    }
+}
+
+fn emit_copy_step(mut encode.CodeBuf cb, AbiLowerCtx ctx, copies.CopyStep step, bool slot_is_id) → void ⇥ string {
+    if copies.loc_eq(step.src, step.dst) then return
+
+    let bool src_fp ← scalar_is_f32(step.src.ty) or scalar_is_f64(step.src.ty)
+    let bool dst_fp ← scalar_is_f32(step.dst.ty) or scalar_is_f64(step.dst.ty)
+
+    if src_fp and ¬ dst_fp and step.src.kind ≡ copies.LocationKind.Register and step.dst.kind ≡ copies.LocationKind.Register {
+        cb.fmov_to_gpr(true, step.dst.index, phys_fp_reg(slot_is_id, step.src.index))
+        return
+    }
+
+    if ¬ src_fp and dst_fp and step.src.kind ≡ copies.LocationKind.Register and step.dst.kind ≡ copies.LocationKind.Register {
+        cb.fmov_from_gpr(true, phys_fp_reg(slot_is_id, step.dst.index), step.src.index)
+        return
+    }
+
+    if scalar_is_v128(step.dst.ty) {
+        emit_copy_step_vec(mut cb, ctx, step.src, step.dst, slot_is_id)
+        return
+    }
+
+    if dst_fp {
+        emit_copy_step_fp(mut cb, ctx, step.src, step.dst, slot_is_id)
+        return
+    }
+
+    emit_copy_step_gpr(mut cb, ctx, step.src, step.dst, slot_is_id)
+}
+
+fn emit_edge_copy_plan(mut encode.CodeBuf cb, AbiLowerCtx ctx, copies.EdgeCopyPlan ep) → void ⇥ string {
+    for from ep.steps let st {
+        emit_copy_step(mut cb, ctx, st, true)
+    }
+}
+
+fn require_val_loc(AbiLowerCtx ctx, signed val_id) → ValLocInfo ⇥ string {
+    let ValLocInfo ∪ none loc ← ctx.loc_by_val.get(val_id)
+    require loc ⊭ none throw "missing ValLocInfo for v§"(val_id)
+    return loc
+}
+
+fn dest_reg_or(AbiLowerCtx ctx, signed val_id, signed scratch) → signed ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg then return loc.reg_id
+
+    return scratch
+}
+
+fn load_val_gpr_in_reg(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed val_id, signed scratch) → signed ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg then return loc.reg_id
+
+    load_frame_typed_safe(mut cb, loc.ty, scratch, loc.stack_off)
+    return scratch
+}
+
+fn load_val_gpr(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed val_id, signed dst_reg) → void ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ dst_reg {
+            cb.mov_x64(dst_reg, loc.reg_id)
+        }
+
+        return
+    }
+
+    load_frame_typed_safe(mut cb, loc.ty, dst_reg, loc.stack_off)
+}
+
+fn store_val_gpr(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed val_id, signed src_reg) → void ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ src_reg {
+            cb.mov_x64(loc.reg_id, src_reg)
+        }
+
+        return
+    }
+
+    store_frame_typed_safe(mut cb, loc.ty, src_reg, loc.stack_off)
+}
+
+fn load_val_fp_vec(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed val_id, signed dst_reg) → void ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ dst_reg {
+            if scalar_is_v128(loc.ty) {
+                cb.vec_mov(dst_reg, loc.reg_id)
+            }
+            else {
+                cb.fmov_fp(true, dst_reg, loc.reg_id)
+            }
+        }
+
+        return
+    }
+
+    load_frame_typed_safe(mut cb, loc.ty, dst_reg, loc.stack_off)
+}
+
+fn store_val_fp_vec(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed val_id, signed src_reg) → void ⇥ string {
+    let ValLocInfo loc ← require_val_loc(ctx, val_id)
+
+    if loc.in_reg {
+        if loc.reg_id ≢ src_reg {
+            if scalar_is_v128(loc.ty) {
+                cb.vec_mov(loc.reg_id, src_reg)
+            }
+            else {
+                cb.fmov_fp(true, loc.reg_id, src_reg)
+            }
+        }
+
+        return
+    }
+
+    store_frame_typed_safe(mut cb, loc.ty, src_reg, loc.stack_off)
+}
+
+fn val_to_copy_location(ValLocInfo loc) → copies.Location {
+    if loc.in_reg then return copies.Location { kind ← copies.LocationKind.Register, index ← loc.reg_id, ty ← loc.ty }
+
+    return copies.Location { kind ← copies.LocationKind.StackSlot, index ← loc.stack_off, ty ← loc.ty }
+}
+
+fn plan_bank_copies_helper(signed id_hint, list<copies.ParallelCopy> transfers, copies.Location scratch, profile.TargetProfile p) → copies.EdgeCopyPlan ⇥ string {
+    do {
+        return copies.plan_edge_copies(id_hint, 0, transfers, scratch, p)
+    }
+    catch cerrs {
+        throw "parallel copy planning failed: §"(copies.format_copy_error(cerrs[0]))
+    }
+}
+
+fn normalize_bank_transfers(list<copies.ParallelCopy> transfers, ir.ScalarTy bank_ty) → list<copies.ParallelCopy> {
+    mut list<copies.ParallelCopy> out ← []
+
+    for from transfers let tr {
+        let copies.Location s ← copies.Location { kind ← tr.src.kind, index ← tr.src.index, ty ← bank_ty }
+        let copies.Location d ← copies.Location { kind ← tr.dst.kind, index ← tr.dst.index, ty ← bank_ty }
+        out.append(copies.ParallelCopy { src ← s, dst ← d, origin ← tr.origin })
+    }
+
+    return out
+}
+
+fn emit_parallel_transfers_for_bank(mut encode.CodeBuf cb, AbiLowerCtx ctx, list<copies.ParallelCopy> transfers, signed scratch_reg, ir.ScalarTy scratch_ty, signed id_hint) → void ⇥ string {
+    if transfers.is_empty() then return
+
+    let list<copies.ParallelCopy> norm ← normalize_bank_transfers(transfers, scratch_ty)
+    let copies.Location scratch ← copies.Location { kind ← copies.LocationKind.Register, index ← scratch_reg, ty ← scratch_ty }
+    let copies.EdgeCopyPlan plan ← plan_bank_copies_helper(id_hint, norm, scratch, ctx.prep.target_profile)
+
+    for from plan.steps let st {
+        emit_copy_step(mut cb, ctx, st, false)
+    }
+}
+
+fn emit_parallel_banked_transfers(mut encode.CodeBuf cb, AbiLowerCtx ctx, list<copies.ParallelCopy> transfers, signed id_hint) → void ⇥ string {
+    mut list<copies.ParallelCopy> gprs ← []
+    mut list<copies.ParallelCopy> fps ← []
+    mut list<copies.ParallelCopy> vecs ← []
+
+    for from transfers let tr {
+        if scalar_is_v128(tr.dst.ty) {
+            vecs.append(tr)
+        }
+        elif scalar_is_f32(tr.dst.ty) or scalar_is_f64(tr.dst.ty) {
+            fps.append(tr)
+        }
+        else {
+            gprs.append(tr)
+        }
+    }
+
+    emit_parallel_transfers_for_bank(mut cb, ctx, gprs, encode.COPY_SCRATCH, ir.ScalarTy.I64, id_hint)
+    emit_parallel_transfers_for_bank(mut cb, ctx, fps, encode.FP_SCRATCH0, ir.ScalarTy.F64, id_hint + 1)
+    emit_parallel_transfers_for_bank(mut cb, ctx, vecs, encode.VEC_SCRATCH0, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }, id_hint + 2)
+}
+
+fn abi_loc_to_copy_location(call_abi.AbiLocation aloc, ir.ScalarTy ty, signed stack_base) → copies.Location ⇥ string {
+    match aloc {
+        case call_abi.AbiLocation.Gpr let reg then return copies.Location { kind ← copies.LocationKind.Register, index ← reg.id, ty ← ty }
+        case call_abi.AbiLocation.Fp let index, ? then return copies.Location { kind ← copies.LocationKind.Register, index ← index, ty ← ty }
+        case call_abi.AbiLocation.Stack let off, ?, ? then return copies.Location { kind ← copies.LocationKind.StackSlot, index ← stack_base + off, ty ← ty }
+        case call_abi.AbiLocation.HiddenOutPtr let reg then return copies.Location { kind ← copies.LocationKind.Register, index ← reg.id, ty ← ir.ScalarTy.Ptr }
+    }
+}
+
+fn append_val_to_abi_transfers(mut list<copies.ParallelCopy> out, ValLocInfo src_info, call_abi.AbiLocation dst_abi, reg_plan.PhysReg ∪ none hi_opt, ir.Origin orig) → void ⇥ string {
+    if scalar_is_i128(src_info.ty) and ¬ src_info.in_reg {
+        match dst_abi {
+            case call_abi.AbiLocation.Gpr let lo_reg {
+                require hi_opt ⊭ none throw "missing hi_reg for i128 GPR ABI location"
+                let copies.Location s_lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← src_info.stack_off, ty ← ir.ScalarTy.I64 }
+                let copies.Location s_hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← src_info.stack_off + 8, ty ← ir.ScalarTy.I64 }
+                let copies.Location d_lo ← copies.Location { kind ← copies.LocationKind.Register, index ← lo_reg.id, ty ← ir.ScalarTy.I64 }
+                let copies.Location d_hi ← copies.Location { kind ← copies.LocationKind.Register, index ← hi_opt.id, ty ← ir.ScalarTy.I64 }
+                out.append(copies.ParallelCopy { src ← s_lo, dst ← d_lo, origin ← orig })
+                out.append(copies.ParallelCopy { src ← s_hi, dst ← d_hi, origin ← orig })
+                return
+            }
+            case _ {}
+        }
+    }
+
+    let copies.Location dst_loc ← abi_loc_to_copy_location(dst_abi, src_info.ty, 0)
+    out.append(copies.ParallelCopy { src ← val_to_copy_location(src_info), dst ← dst_loc, origin ← orig })
+}
+
+fn append_abi_to_val_transfers(mut list<copies.ParallelCopy> out, call_abi.AbiLocation src_abi, reg_plan.PhysReg ∪ none hi_opt, ValLocInfo dst_info, signed stack_base, ir.Origin orig) → void ⇥ string {
+    if scalar_is_i128(dst_info.ty) and ¬ dst_info.in_reg {
+        match src_abi {
+            case call_abi.AbiLocation.Gpr let lo_reg {
+                require hi_opt ⊭ none throw "missing hi_reg for i128 GPR ABI location"
+                let copies.Location s_lo ← copies.Location { kind ← copies.LocationKind.Register, index ← lo_reg.id, ty ← ir.ScalarTy.I64 }
+                let copies.Location s_hi ← copies.Location { kind ← copies.LocationKind.Register, index ← hi_opt.id, ty ← ir.ScalarTy.I64 }
+                let copies.Location d_lo ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← dst_info.stack_off, ty ← ir.ScalarTy.I64 }
+                let copies.Location d_hi ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← dst_info.stack_off + 8, ty ← ir.ScalarTy.I64 }
+                out.append(copies.ParallelCopy { src ← s_lo, dst ← d_lo, origin ← orig })
+                out.append(copies.ParallelCopy { src ← s_hi, dst ← d_hi, origin ← orig })
+                return
+            }
+            case _ {}
+        }
+    }
+
+    let copies.Location src_loc ← abi_loc_to_copy_location(src_abi, dst_info.ty, stack_base)
+    out.append(copies.ParallelCopy { src ← src_loc, dst ← val_to_copy_location(dst_info), origin ← orig })
+}
+
+fn emit_entry_param_moves(mut encode.CodeBuf cb, AbiLowerCtx ctx) → void ⇥ string {
+    let frame.FramePlan fp ← ctx.prep.verified_frame_plan.plan
+    let call_abi.CallSignatureLayout layout ← ctx.entry_layout
+    let ir.Origin orig ← ctx.ir_func.blocks[0].term_origin
+
+    if ctx.has_hidden_out_slot and layout.hidden_out_ptr ⊭ none {
+        store_frame_u64_safe(mut cb, layout.hidden_out_ptr.id, ctx.hidden_out_slot_off)
+    }
+
+    mut list<copies.ParallelCopy> reg_transfers ← []
+    mut list<copies.ParallelCopy> stack_transfers ← []
+
+    for range 0 ‥ ctx.ir_func.params.length() let idx {
+        let ir.FuncParam fp_param ← ctx.ir_func.params[idx]
+        let call_abi.AbiLocation ploc ← layout.arg_locs[idx]
+        let ValLocInfo dst_info ← require_val_loc(ctx, fp_param.val)
+        let reg_plan.PhysReg ∪ none hi_opt ← when idx ≺ layout.arg_pair_his.length() then layout.arg_pair_his[idx] else null
+
+        match ploc {
+            case call_abi.AbiLocation.Stack let off, ?, ? {
+                if scalar_is_i128(dst_info.ty) {
+                    load_frame_u64_safe(mut cb, encode.SCRATCH0, fp.total_frame_bytes + off)
+                    load_frame_u64_safe(mut cb, encode.SCRATCH1, fp.total_frame_bytes + off + 8)
+                    store_frame_u64_safe(mut cb, encode.SCRATCH0, dst_info.stack_off)
+                    store_frame_u64_safe(mut cb, encode.SCRATCH1, dst_info.stack_off + 8)
+                }
+                else {
+                    append_abi_to_val_transfers(mut stack_transfers, ploc, hi_opt, dst_info, fp.total_frame_bytes, orig)
+                }
+            }
+            case _ then append_abi_to_val_transfers(mut reg_transfers, ploc, hi_opt, dst_info, 0, orig)
+        }
+    }
+
+    emit_parallel_banked_transfers(mut cb, ctx, reg_transfers, 100000)
+    emit_parallel_banked_transfers(mut cb, ctx, stack_transfers, 100100)
+}
+
+fn emit_stack_addr(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, AddrLoweringSpec spec) → void ⇥ string {
+    let frame.FrameSlot ∪ none sl ← ctx.slot_by_storage.get(spec.ref_id)
+    require sl ⊭ none throw "StackAddr missing FrameSlot for storage_slot_id §"(spec.ref_id)
+    let signed total_off ← sl.offset_bytes + spec.offset_bytes
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH0)
+    cb.add_offset(rd, encode.SP, total_off, encode.ADDR_SCRATCH0)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn resolve_data_symbol(AbiLowerCtx ctx, signed ref_id) → string ⇥ string {
+    if ref_id ∈ ctx.sym_idx.data_syms then return ctx.sym_idx.data_syms[ref_id]
+
+    if ref_id ∈ ctx.sym_idx.extern_data_syms then return ctx.sym_idx.extern_data_syms[ref_id]
+
+    for from ctx.prep.ir_module.data let dobj {
+        if dobj.id ≡ ref_id then return format_c_symbol(ctx.os, dobj.name)
+    }
+
+    throw "unresolved DataAddr ref_id §"(ref_id)
+}
+
+fn resolve_func_symbol(AbiLowerCtx ctx, signed ref_id) → string ⇥ string {
+    if ref_id ∈ ctx.sym_idx.func_syms then return ctx.sym_idx.func_syms[ref_id]
+
+    for from ctx.prep.ir_module.functions let mf {
+        if mf.id ≡ ref_id {
+            if ctx.sym_idx.c_prefix_symbols then return format_c_symbol(ctx.os, mf.name)
+
+            return mf.name
+        }
+    }
+
+    throw "unresolved FuncAddr ref_id §"(ref_id)
+}
+
+fn emit_data_addr(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, AddrLoweringSpec spec) → void ⇥ string {
+    let string sym ← resolve_data_symbol(ctx, spec.ref_id)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH0)
+    cb.adrp_add_symbol(0, rd, sym)
+
+    if spec.offset_bytes ≢ 0 {
+        cb.add_offset(rd, rd, spec.offset_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_func_addr(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, AddrLoweringSpec spec) → void ⇥ string {
+    let string sym ← resolve_func_symbol(ctx, spec.ref_id)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH0)
+    cb.adrp_add_symbol(0, rd, sym)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_ptr_add(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed base_val, signed off_val) → void ⇥ string {
+    let signed base_r ← load_val_gpr_in_reg(mut cb, ctx, base_val, encode.SCRATCH0)
+    let signed off_r ← load_val_gpr_in_reg(mut cb, ctx, off_val, encode.SCRATCH1)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH2)
+    cb.add_reg(1, rd, base_r, off_r)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_load_inst(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed addr_val, signed offset, ir.ScalarTy ty) → void ⇥ string {
+    let signed base_r ← load_val_gpr_in_reg(mut cb, ctx, addr_val, encode.ADDR_SCRATCH1)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if scalar_is_i128(ty) {
+        load_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, base_r, offset)
+        load_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, base_r, offset + 8)
+        store_frame_u64_safe(mut cb, encode.SCRATCH0, dst_info.stack_off)
+        store_frame_u64_safe(mut cb, encode.SCRATCH1, dst_info.stack_off + 8)
+        return
+    }
+
+    if scalar_is_fp_or_vec(ty) {
+        let signed rt ← dest_reg_or(ctx, inst.result, encode.VEC_SCRATCH0)
+        load_base_typed_safe(mut cb, ty, rt, base_r, offset)
+
+        if ¬ dst_info.in_reg {
+            store_val_fp_vec(mut cb, ctx, inst.result, rt)
+        }
+
+        return
+    }
+
+    let signed rt ← dest_reg_or(ctx, inst.result, encode.SCRATCH0)
+    load_base_typed_safe(mut cb, ty, rt, base_r, offset)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rt)
+    }
+}
+
+fn emit_store_inst(mut encode.CodeBuf cb, AbiLowerCtx ctx, signed addr_val, signed offset, signed src_val, ir.ScalarTy ty) → void ⇥ string {
+    let signed base_r ← load_val_gpr_in_reg(mut cb, ctx, addr_val, encode.ADDR_SCRATCH1)
+    let ValLocInfo src_info ← require_val_loc(ctx, src_val)
+
+    if scalar_is_i128(ty) {
+        load_frame_u64_safe(mut cb, encode.SCRATCH0, src_info.stack_off)
+        load_frame_u64_safe(mut cb, encode.SCRATCH1, src_info.stack_off + 8)
+        store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, base_r, offset)
+        store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, base_r, offset + 8)
+        return
+    }
+
+    if scalar_is_fp_or_vec(ty) {
+        if src_info.in_reg {
+            store_base_typed_safe(mut cb, ty, src_info.reg_id, base_r, offset)
+        }
+        else {
+            load_val_fp_vec(mut cb, ctx, src_val, encode.VEC_SCRATCH0)
+            store_base_typed_safe(mut cb, ty, encode.VEC_SCRATCH0, base_r, offset)
+        }
+
+        return
+    }
+
+    let signed rt ← load_val_gpr_in_reg(mut cb, ctx, src_val, encode.SCRATCH0)
+    store_base_typed_safe(mut cb, ty, rt, base_r, offset)
+}
+
+fn try_const_len(AbiLowerCtx ctx, signed val_id) → signed {
+    let ir.Inst ∪ none def ← ctx.def_inst_by_val.get(val_id)
+
+    if def ⊨ none then return -1
+
+    match def.op {
+        case ir.ScalarOp.Const let c {
+            match c {
+                case ir.ScalarConst.I8 let v then return v ∧ 0xFF
+                case ir.ScalarConst.I16 let v then return v ∧ 0xFFFF
+                case ir.ScalarConst.I32 let v then return v ∧ 0xFFFFFFFF
+                case ir.ScalarConst.I64 let v then return v
+                case _ then return -1
+            }
+        }
+        case _ then return -1
+    }
+}
+
+fn emit_memcopy_const(mut encode.CodeBuf cb, signed dst_r, signed src_r, signed nbytes) → void {
+    mut signed off ← 0
+
+    for ∞ while nbytes - off ≽ 8 {
+        cb.ldr_uoff(8, encode.SCRATCH2, src_r, off)
+        cb.str_uoff(8, encode.SCRATCH2, dst_r, off)
+        off ← off + 8
+    }
+
+    if nbytes - off ≽ 4 {
+        cb.ldr_uoff(4, encode.SCRATCH2, src_r, off)
+        cb.str_uoff(4, encode.SCRATCH2, dst_r, off)
+        off ← off + 4
+    }
+
+    if nbytes - off ≽ 2 {
+        cb.ldr_uoff(2, encode.SCRATCH2, src_r, off)
+        cb.str_uoff(2, encode.SCRATCH2, dst_r, off)
+        off ← off + 2
+    }
+
+    if nbytes - off ≽ 1 {
+        cb.ldr_uoff(1, encode.SCRATCH2, src_r, off)
+        cb.str_uoff(1, encode.SCRATCH2, dst_r, off)
+    }
+}
+
+fn emit_memzero_const(mut encode.CodeBuf cb, signed dst_r, signed nbytes) → void {
+    mut signed off ← 0
+
+    for ∞ while nbytes - off ≽ 16 {
+        cb.str_uoff(8, encode.XZR, dst_r, off)
+        cb.str_uoff(8, encode.XZR, dst_r, off + 8)
+        off ← off + 16
+    }
+
+    if nbytes - off ≽ 8 {
+        cb.str_uoff(8, encode.XZR, dst_r, off)
+        off ← off + 8
+    }
+
+    if nbytes - off ≽ 4 {
+        cb.str_uoff(4, encode.XZR, dst_r, off)
+        off ← off + 4
+    }
+
+    if nbytes - off ≽ 2 {
+        cb.str_uoff(2, encode.XZR, dst_r, off)
+        off ← off + 2
+    }
+
+    if nbytes - off ≽ 1 {
+        cb.str_uoff(1, encode.XZR, dst_r, off)
+    }
+}
+
+fn next_mem_label(mut AbiLowerCtx ctx, string stem) → string {
+    let signed id ← ctx.next_local_label
+    ctx.next_local_label ← id + 1
+    return ".L_§_§"(stem, id)
+}
+
+fn emit_memcopy_inst(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, signed dst_val, signed src_val, signed len_val) → void ⇥ string {
+    load_val_gpr(mut cb, ctx, dst_val, encode.SCRATCH0)
+    load_val_gpr(mut cb, ctx, src_val, encode.SCRATCH1)
+    let signed const_len ← try_const_len(ctx, len_val)
+
+    if const_len ≽ 0 and const_len ≼ 64 {
+        emit_memcopy_const(mut cb, encode.SCRATCH0, encode.SCRATCH1, const_len)
+        return
+    }
+
+    load_val_gpr(mut cb, ctx, len_val, encode.SCRATCH2)
+    let string lbl_loop8 ← next_mem_label(mut ctx, "memcpy8")
+    let string lbl_tail ← next_mem_label(mut ctx, "memcpy_tail")
+    let string lbl_loop1 ← next_mem_label(mut ctx, "memcpy1")
+    let string lbl_done ← next_mem_label(mut ctx, "memcpy_done")
+    cb.lsr_imm64(encode.SCRATCH3, encode.SCRATCH2, 3)
+    cb.cbz(1, encode.SCRATCH3, lbl_tail)
+    cb.bind(lbl_loop8)
+    cb.ldr_uoff(8, encode.SCRATCH4, encode.SCRATCH1, 0)
+    cb.str_uoff(8, encode.SCRATCH4, encode.SCRATCH0, 0)
+    cb.add_imm(encode.SCRATCH1, encode.SCRATCH1, 8)
+    cb.add_imm(encode.SCRATCH0, encode.SCRATCH0, 8)
+    cb.sub_imm(encode.SCRATCH3, encode.SCRATCH3, 1)
+    cb.cbnz(1, encode.SCRATCH3, lbl_loop8)
+    cb.bind(lbl_tail)
+    cb.mov_imm64(encode.SCRATCH4, 7)
+    cb.and_reg(1, encode.SCRATCH3, encode.SCRATCH2, encode.SCRATCH4)
+    cb.cbz(1, encode.SCRATCH3, lbl_done)
+    cb.bind(lbl_loop1)
+    cb.ldrb_post1(encode.SCRATCH4, encode.SCRATCH1)
+    cb.strb_post1(encode.SCRATCH4, encode.SCRATCH0)
+    cb.sub_imm(encode.SCRATCH3, encode.SCRATCH3, 1)
+    cb.cbnz(1, encode.SCRATCH3, lbl_loop1)
+    cb.bind(lbl_done)
+}
+
+fn emit_memzero_inst(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, signed dst_val, signed len_val) → void ⇥ string {
+    load_val_gpr(mut cb, ctx, dst_val, encode.SCRATCH0)
+    let signed const_len ← try_const_len(ctx, len_val)
+
+    if const_len ≽ 0 and const_len ≼ 64 {
+        emit_memzero_const(mut cb, encode.SCRATCH0, const_len)
+        return
+    }
+
+    load_val_gpr(mut cb, ctx, len_val, encode.SCRATCH2)
+    let string lbl_loop8 ← next_mem_label(mut ctx, "memzero8")
+    let string lbl_tail ← next_mem_label(mut ctx, "memzero_tail")
+    let string lbl_loop1 ← next_mem_label(mut ctx, "memzero1")
+    let string lbl_done ← next_mem_label(mut ctx, "memzero_done")
+    cb.lsr_imm64(encode.SCRATCH3, encode.SCRATCH2, 3)
+    cb.cbz(1, encode.SCRATCH3, lbl_tail)
+    cb.bind(lbl_loop8)
+    cb.str_uoff(8, encode.XZR, encode.SCRATCH0, 0)
+    cb.add_imm(encode.SCRATCH0, encode.SCRATCH0, 8)
+    cb.sub_imm(encode.SCRATCH3, encode.SCRATCH3, 1)
+    cb.cbnz(1, encode.SCRATCH3, lbl_loop8)
+    cb.bind(lbl_tail)
+    cb.mov_imm64(encode.SCRATCH4, 7)
+    cb.and_reg(1, encode.SCRATCH3, encode.SCRATCH2, encode.SCRATCH4)
+    cb.cbz(1, encode.SCRATCH3, lbl_done)
+    cb.bind(lbl_loop1)
+    cb.strb_post1(encode.XZR, encode.SCRATCH0)
+    cb.sub_imm(encode.SCRATCH3, encode.SCRATCH3, 1)
+    cb.cbnz(1, encode.SCRATCH3, lbl_loop1)
+    cb.bind(lbl_done)
+}
+
+fn find_call_site_target_symbol(AbiLowerCtx ctx, calls.CallSite site) → string ⇥ string {
+    match site.kind {
+        case calls.CallKind.Direct then return resolve_func_symbol(ctx, site.target_id)
+        case calls.CallKind.RuntimeImport {
+            for from ctx.prep.verified_call_plan.plan.imports let decl {
+                if decl.symbol.id ≡ site.target_id {
+                    if ctx.sym_idx.c_prefix_symbols then return format_c_symbol(ctx.os, decl.symbol.canonical_symbol)
+
+                    return decl.symbol.canonical_symbol
+                }
+            }
+
+            throw "missing RuntimeImportDecl for target id §"(site.target_id)
+        }
+        case calls.CallKind.Indirect then throw "indirect call has no static target symbol"
+    }
+}
+
+fn emit_call_outgoing_stack_args(mut encode.CodeBuf cb, AbiLowerCtx ctx, calls.CallSite site, call_abi.NativeCallSiteAbi cs, signed out_base) → void ⇥ string {
+    for range 0 ‥ cs.arg_locs.length() let ai {
+        let call_abi.AbiLocation aloc ← cs.arg_locs[ai]
+
+        match aloc {
+            case call_abi.AbiLocation.Stack let off, ?, ? {
+                let signed arg_val ← site.arg_vals[ai]
+                let ValLocInfo src_info ← require_val_loc(ctx, arg_val)
+                let signed stack_off ← out_base + off
+
+                if scalar_is_i128(src_info.ty) {
+                    load_frame_u64_safe(mut cb, encode.SCRATCH0, src_info.stack_off)
+                    load_frame_u64_safe(mut cb, encode.SCRATCH1, src_info.stack_off + 8)
+                    store_frame_u64_safe(mut cb, encode.SCRATCH0, stack_off)
+                    store_frame_u64_safe(mut cb, encode.SCRATCH1, stack_off + 8)
+                }
+                elif scalar_is_fp_or_vec(src_info.ty) {
+                    load_val_fp_vec(mut cb, ctx, arg_val, encode.VEC_SCRATCH0)
+                    store_frame_typed_safe(mut cb, src_info.ty, encode.VEC_SCRATCH0, stack_off)
+                }
+                else {
+                    let signed r ← load_val_gpr_in_reg(mut cb, ctx, arg_val, encode.SCRATCH0)
+                    store_frame_typed_safe(mut cb, src_info.ty, r, stack_off)
+                }
+            }
+            case _ {}
+        }
+    }
+}
+
+fn collect_call_reg_arg_transfers(AbiLowerCtx ctx, calls.CallSite site, call_abi.NativeCallSiteAbi cs, ir.Origin orig) → list<copies.ParallelCopy> ⇥ string {
+    mut list<copies.ParallelCopy> reg_transfers ← []
+
+    if site.kind ≡ calls.CallKind.Indirect {
+        let ValLocInfo callee_info ← require_val_loc(ctx, site.callee_val)
+        let copies.Location ip0_dst ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.IP0, ty ← ir.ScalarTy.Ptr }
+        reg_transfers.append(copies.ParallelCopy { src ← val_to_copy_location(callee_info), dst ← ip0_dst, origin ← orig })
+    }
+
+    for range 0 ‥ cs.arg_locs.length() let ai {
+        let call_abi.AbiLocation aloc ← cs.arg_locs[ai]
+
+        match aloc {
+            case call_abi.AbiLocation.Stack let ?, ?, ? {}
+            case _ {
+                let ValLocInfo arg_info ← require_val_loc(ctx, site.arg_vals[ai])
+                let reg_plan.PhysReg ∪ none hi_opt ← when ai ≺ cs.arg_pair_his.length() then cs.arg_pair_his[ai] else null
+                append_val_to_abi_transfers(mut reg_transfers, arg_info, aloc, hi_opt, orig)
+            }
+        }
+    }
+
+    return reg_transfers
+}
+
+fn collect_call_ret_transfers(AbiLowerCtx ctx, calls.CallSite site, call_abi.NativeCallSiteAbi cs, ir.Origin orig) → list<copies.ParallelCopy> ⇥ string {
+    mut list<copies.ParallelCopy> ret_transfers ← []
+
+    for range 0 ‥ cs.ret_locs.length() let ri {
+        if ri ≺ site.result_vals.length() {
+            let ValLocInfo dst_info ← require_val_loc(ctx, site.result_vals[ri])
+            let reg_plan.PhysReg ∪ none hi_opt ← when ri ≺ cs.ret_pair_his.length() then cs.ret_pair_his[ri] else null
+            append_abi_to_val_transfers(mut ret_transfers, cs.ret_locs[ri], hi_opt, dst_info, 0, orig)
+        }
+    }
+
+    return ret_transfers
+}
+
+fn emit_call_inst(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, CallLoweringSpec spec) → void ⇥ string {
+    let calls.CallSite ∪ none site ← ctx.call_site_by_id.get(spec.call_site_id)
+    let call_abi.NativeCallSiteAbi ∪ none cs ← ctx.call_abi_by_id.get(spec.call_site_id)
+    require site ⊭ none and cs ⊭ none throw "missing CallSite/NativeCallSiteAbi for site §"(spec.call_site_id)
+    let signed out_base ← find_outgoing_args_base(ctx.prep.verified_frame_plan.plan)
+    emit_call_outgoing_stack_args(mut cb, ctx, site, cs, out_base)
+    let list<copies.ParallelCopy> reg_transfers ← collect_call_reg_arg_transfers(ctx, site, cs, inst.origin)
+    emit_parallel_banked_transfers(mut cb, ctx, reg_transfers, 200000 + spec.call_site_id * 10)
+
+    if site.kind ≡ calls.CallKind.Indirect {
+        cb.blr(encode.IP0)
+    }
+    else {
+        let string sym ← find_call_site_target_symbol(ctx, site)
+        cb.bl_symbol(0, sym)
+    }
+
+    let list<copies.ParallelCopy> ret_transfers ← collect_call_ret_transfers(ctx, site, cs, inst.origin)
+    emit_parallel_banked_transfers(mut cb, ctx, ret_transfers, 300000 + spec.call_site_id * 10)
+}
+
+fn emit_hidden_out_return(mut encode.CodeBuf cb, AbiLowerCtx ctx, list<signed> values, signed ptr_reg) → void ⇥ string {
+    if ctx.has_hidden_out_slot {
+        load_frame_u64_safe(mut cb, encode.SCRATCH2, ctx.hidden_out_slot_off)
+    }
+    elif ptr_reg ≢ encode.SCRATCH2 {
+        cb.mov_x64(encode.SCRATCH2, ptr_reg)
+    }
+
+    mut signed off ← 0
+
+    for from values let v {
+        let ValLocInfo info ← require_val_loc(ctx, v)
+
+        if scalar_is_i128(info.ty) {
+            off ← align_up(off, 16)
+            load_frame_u64_safe(mut cb, encode.SCRATCH0, info.stack_off)
+            load_frame_u64_safe(mut cb, encode.SCRATCH1, info.stack_off + 8)
+            store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH0, encode.SCRATCH2, off)
+            store_base_typed_safe(mut cb, ir.ScalarTy.I64, encode.SCRATCH1, encode.SCRATCH2, off + 8)
+            off ← off + 16
+        }
+        elif scalar_is_fp_or_vec(info.ty) {
+            let signed sz ← ir.scalar_ty_bytes(info.ty)
+            off ← align_up(off, sz)
+            load_val_fp_vec(mut cb, ctx, v, encode.VEC_SCRATCH0)
+            store_base_typed_safe(mut cb, info.ty, encode.VEC_SCRATCH0, encode.SCRATCH2, off)
+            off ← off + sz
+        }
+        else {
+            let signed sz ← ir.scalar_ty_bytes(info.ty)
+            off ← align_up(off, sz)
+            let signed r ← load_val_gpr_in_reg(mut cb, ctx, v, encode.SCRATCH0)
+            store_base_typed_safe(mut cb, info.ty, r, encode.SCRATCH2, off)
+            off ← off + sz
+        }
+    }
+}
+
+fn emit_return_term(mut encode.CodeBuf cb, AbiLowerCtx ctx, list<signed> values) → void ⇥ string {
+    let call_abi.CallSignatureLayout layout ← ctx.entry_layout
+
+    if layout.hidden_out_ptr ⊭ none {
+        emit_hidden_out_return(mut cb, ctx, values, layout.hidden_out_ptr.id)
+        emit_epilogue(mut cb, ctx)
+        return
+    }
+
+    let ir.Origin orig ← ctx.ir_func.blocks[0].term_origin
+    mut list<copies.ParallelCopy> ret_transfers ← []
+
+    for range 0 ‥ layout.ret_locs.length() let ri {
+        if ri ≺ values.length() {
+            let ValLocInfo src_info ← require_val_loc(ctx, values[ri])
+            let reg_plan.PhysReg ∪ none hi_opt ← when ri ≺ layout.ret_pair_his.length() then layout.ret_pair_his[ri] else null
+            append_val_to_abi_transfers(mut ret_transfers, src_info, layout.ret_locs[ri], hi_opt, orig)
+        }
+    }
+
+    emit_parallel_banked_transfers(mut cb, ctx, ret_transfers, 400000)
+    emit_epilogue(mut cb, ctx)
+}
+
+fn block_label(signed block_id) → string {
+    return ".Lbb_§"(block_id)
+}
+
+fn emit_edge_branch(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Edge edge) → void ⇥ string {
+    if ¬ edge.args.is_empty() {
+        let copies.EdgeCopyPlan ∪ none ep ← ctx.edge_copy_by_id.get(edge.id)
+        require ep ⊭ none throw "missing EdgeCopyPlan for edge §"(edge.id)
+        emit_edge_copy_plan(mut cb, ctx, ep)
+    }
+
+    cb.b_label(block_label(edge.target))
+}
+
+fn cond_for_cmp(ir.CmpOp op) → signed ⇥ string {
+    match op {
+        case ir.CmpOp.Eq then return encode.COND_EQ
+        case ir.CmpOp.Ne then return encode.COND_NE
+        case ir.CmpOp.SLt then return encode.COND_LT
+        case ir.CmpOp.SLe then return encode.COND_LE
+        case ir.CmpOp.SGt then return encode.COND_GT
+        case ir.CmpOp.SGe then return encode.COND_GE
+        case ir.CmpOp.ULt then return encode.COND_CC
+        case ir.CmpOp.ULe then return encode.COND_LS
+        case ir.CmpOp.UGt then return encode.COND_HI
+        case ir.CmpOp.UGe then return encode.COND_CS
+        case _ then throw "unsupported CmpOp in integer cmp"
+    }
+}
+
+fn emit_const_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.ScalarConst c) → void ⇥ string {
+    mut signed imm_val ← 0
+
+    match c {
+        case ir.ScalarConst.I8 let v then imm_val ← v ∧ 0xFF
+        case ir.ScalarConst.I16 let v then imm_val ← v ∧ 0xFFFF
+        case ir.ScalarConst.I32 let v then imm_val ← v ∧ 0xFFFFFFFF
+        case ir.ScalarConst.I64 let v then imm_val ← v
+        case ir.ScalarConst.NullPtr then imm_val ← 0
+        case _ then throw "unsupported ScalarConst in AArch64 ABI selector"
+    }
+
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH0)
+    cb.mov_imm64(rd, imm_val)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_int_bin_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed is64 ← when scalar_is_64_gpr(inst.ty) then 1 else 0
+    let signed r_l ← load_val_gpr_in_reg(mut cb, ctx, lhs, encode.SCRATCH0)
+    let signed r_r ← load_val_gpr_in_reg(mut cb, ctx, rhs, encode.SCRATCH1)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH2)
+
+    match op {
+        case ir.IntBinOp.Add then cb.add_reg(is64, rd, r_l, r_r)
+        case ir.IntBinOp.Sub then cb.sub_reg(is64, rd, r_l, r_r)
+        case ir.IntBinOp.Mul then cb.mul_reg(is64, rd, r_l, r_r)
+        case ir.IntBinOp.UDiv then cb.udiv(is64, rd, r_l, r_r)
+        case ir.IntBinOp.SDivFloor then cb.sdiv(is64, rd, r_l, r_r)
+        case ir.IntBinOp.URem {
+            cb.udiv(is64, encode.SCRATCH3, r_l, r_r)
+            cb.msub(is64, rd, encode.SCRATCH3, r_r, r_l)
+        }
+        case ir.IntBinOp.SRemFloor {
+            cb.sdiv(is64, encode.SCRATCH3, r_l, r_r)
+            cb.msub(is64, rd, encode.SCRATCH3, r_r, r_l)
+        }
+    }
+
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_bit_bin_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed is64 ← when scalar_is_64_gpr(inst.ty) then 1 else 0
+    let signed r_l ← load_val_gpr_in_reg(mut cb, ctx, lhs, encode.SCRATCH0)
+    let signed r_r ← load_val_gpr_in_reg(mut cb, ctx, rhs, encode.SCRATCH1)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH2)
+
+    match op {
+        case ir.BitOp.And then cb.and_reg(is64, rd, r_l, r_r)
+        case ir.BitOp.Or then cb.orr_reg(is64, rd, r_l, r_r)
+        case ir.BitOp.Xor then cb.eor_reg(is64, rd, r_l, r_r)
+        case ir.BitOp.Shl then cb.lslv(is64, rd, r_l, r_r)
+        case ir.BitOp.LShr then cb.lsrv(is64, rd, r_l, r_r)
+        case ir.BitOp.AShr then cb.asrv(is64, rd, r_l, r_r)
+    }
+
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_cmp_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.CmpOp op, signed lhs, signed rhs) → void ⇥ string {
+    let ValLocInfo l_info ← require_val_loc(ctx, lhs)
+    let signed is64 ← when scalar_is_64_gpr(l_info.ty) then 1 else 0
+    let signed r_l ← load_val_gpr_in_reg(mut cb, ctx, lhs, encode.SCRATCH0)
+    let signed r_r ← load_val_gpr_in_reg(mut cb, ctx, rhs, encode.SCRATCH1)
+    cb.cmp_reg(is64, r_l, r_r)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH2)
+    cb.cset(rd, cond_for_cmp(op))
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_convert_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+    let ValLocInfo s_info ← require_val_loc(ctx, src)
+    let signed r_s ← load_val_gpr_in_reg(mut cb, ctx, src, encode.SCRATCH0)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH1)
+
+    match op {
+        case ir.ConvertOp.ZExt {
+            match s_info.ty {
+                case ir.ScalarTy.I8 then cb.uxtb(rd, r_s)
+                case ir.ScalarTy.I16 then cb.uxth(rd, r_s)
+                case ir.ScalarTy.I32 then cb.mov_w32(rd, r_s)
+                case _ then cb.mov_x64(rd, r_s)
+            }
+        }
+        case ir.ConvertOp.SExt {
+            match s_info.ty {
+                case ir.ScalarTy.I8 then cb.sxtb(rd, r_s)
+                case ir.ScalarTy.I16 then cb.sxth(rd, r_s)
+                case ir.ScalarTy.I32 then cb.sxtw(rd, r_s)
+                case _ then cb.mov_x64(rd, r_s)
+            }
+        }
+        case ir.ConvertOp.Trunc {
+            match dst_ty {
+                case ir.ScalarTy.I8 then cb.uxtb(rd, r_s)
+                case ir.ScalarTy.I16 then cb.uxth(rd, r_s)
+                case ir.ScalarTy.I32 then cb.mov_w32(rd, r_s)
+                case _ then cb.mov_x64(rd, r_s)
+            }
+        }
+        case _ then throw "unsupported ConvertOp in AArch64 ABI selector"
+    }
+
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_copy_inst_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed src) → void ⇥ string {
+    let ValLocInfo s_info ← require_val_loc(ctx, src)
+    let ValLocInfo d_info ← require_val_loc(ctx, inst.result)
+    let copies.CopyStep step ← copies.CopyStep { src ← val_to_copy_location(s_info), dst ← val_to_copy_location(d_info), uses_scratch ← false, origin ← inst.origin }
+    emit_copy_step(mut cb, ctx, step, false)
+}
+
+fn emit_bit_not_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed val) → void ⇥ string {
+    let signed is64 ← when scalar_is_64_gpr(inst.ty) then 1 else 0
+    let signed r_s ← load_val_gpr_in_reg(mut cb, ctx, val, encode.SCRATCH0)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH1)
+    cb.mvn_reg(is64, rd, r_s)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_select_op(mut encode.CodeBuf cb, AbiLowerCtx ctx, ir.Inst inst, signed cond, signed tv, signed fv) → void ⇥ string {
+    let signed is64 ← when scalar_is_64_gpr(inst.ty) then 1 else 0
+    let signed r_c ← load_val_gpr_in_reg(mut cb, ctx, cond, encode.SCRATCH0)
+    let signed r_t ← load_val_gpr_in_reg(mut cb, ctx, tv, encode.SCRATCH1)
+    let signed r_f ← load_val_gpr_in_reg(mut cb, ctx, fv, encode.SCRATCH2)
+    cb.tst_imm_u8(r_c)
+    let signed rd ← dest_reg_or(ctx, inst.result, encode.SCRATCH3)
+    cb.csel(is64, rd, r_t, r_f, encode.COND_NE)
+    let ValLocInfo dst_info ← require_val_loc(ctx, inst.result)
+
+    if ¬ dst_info.in_reg {
+        store_val_gpr(mut cb, ctx, inst.result, rd)
+    }
+}
+
+fn emit_inst(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.StackAddr let ? then emit_stack_addr(mut cb, ctx, inst, ctx.addr_spec_by_inst[inst.id])
+        case ir.ScalarOp.DataAddr let ? then emit_data_addr(mut cb, ctx, inst, ctx.addr_spec_by_inst[inst.id])
+        case ir.ScalarOp.FuncAddr let ? then emit_func_addr(mut cb, ctx, inst, ctx.addr_spec_by_inst[inst.id])
+        case ir.ScalarOp.PtrAdd let base, off then emit_ptr_add(mut cb, ctx, inst, base, off)
+        case ir.ScalarOp.Load let addr, offset, ty, ? then emit_load_inst(mut cb, ctx, inst, addr, offset, ty)
+        case ir.ScalarOp.Store let addr, offset, val, ? {
+            let ValLocInfo v_info ← require_val_loc(ctx, val)
+            emit_store_inst(mut cb, ctx, addr, offset, val, v_info.ty)
+        }
+        case ir.ScalarOp.MemCopy let dst, src, len then emit_memcopy_inst(mut cb, mut ctx, dst, src, len)
+        case ir.ScalarOp.MemZero let dst, len then emit_memzero_inst(mut cb, mut ctx, dst, len)
+        case ir.ScalarOp.Call let ?, ? then emit_call_inst(mut cb, ctx, inst, ctx.call_spec_by_inst[inst.id])
+        case ir.ScalarOp.CallImport let ?, ? then emit_call_inst(mut cb, ctx, inst, ctx.call_spec_by_inst[inst.id])
+        case ir.ScalarOp.CallIndirect let ?, ?, ? then emit_call_inst(mut cb, ctx, inst, ctx.call_spec_by_inst[inst.id])
+        case ir.ScalarOp.Const let c then emit_const_op(mut cb, ctx, inst, c)
+        case ir.ScalarOp.IntBin let op, lhs, rhs then emit_int_bin_op(mut cb, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.BitBin let op, lhs, rhs then emit_bit_bin_op(mut cb, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.BitNot let v then emit_bit_not_op(mut cb, ctx, inst, v)
+        case ir.ScalarOp.Cmp let op, lhs, rhs then emit_cmp_op(mut cb, ctx, inst, op, lhs, rhs)
+        case ir.ScalarOp.Select let c, tv, fv then emit_select_op(mut cb, ctx, inst, c, tv, fv)
+        case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_op(mut cb, ctx, inst, op, src, dst_ty)
+        case ir.ScalarOp.Copy let src then emit_copy_inst_op(mut cb, ctx, inst, src)
+        case _ then throw "unsupported IR op in AArch64 ABI selector for inst §"(inst.id)
+    }
+}
+
+fn emit_block_term(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, ir.Block b) → void ⇥ string {
+    match b.term {
+        case ir.Term.Jump let e then emit_edge_branch(mut cb, ctx, e)
+        case ir.Term.Branch let cond, te, ee {
+            let signed cond_r ← load_val_gpr_in_reg(mut cb, ctx, cond, encode.SCRATCH0)
+            let string lbl_true ← next_mem_label(mut ctx, "br_true")
+            cb.tst_imm_u8(cond_r)
+            cb.b_cond_label(encode.COND_NE, lbl_true)
+            emit_edge_branch(mut cb, ctx, ee)
+            cb.bind(lbl_true)
+            emit_edge_branch(mut cb, ctx, te)
+        }
+        case ir.Term.Switch let val, cases, def_e {
+            let signed key_r ← load_val_gpr_in_reg(mut cb, ctx, val, encode.SCRATCH0)
+
+            for from cases let sc {
+                let string lbl_next ← next_mem_label(mut ctx, "sw_next")
+                cb.mov_imm64(encode.SCRATCH1, sc.value)
+                cb.cmp_reg(1, key_r, encode.SCRATCH1)
+                cb.b_cond_label(encode.COND_NE, lbl_next)
+                emit_edge_branch(mut cb, ctx, sc.edge)
+                cb.bind(lbl_next)
+            }
+
+            emit_edge_branch(mut cb, ctx, def_e)
+        }
+        case ir.Term.Return let values then emit_return_term(mut cb, ctx, values)
+        case ir.Term.Trap let ?, code then cb.brk(code)
+        case ir.Term.Unreachable then cb.brk(0)
+    }
+}
+
+fn build_abi_lower_ctx(PreparedAbiFunc pf, encode.TargetOs os, string fn_sym, ModuleSymIndex sym_idx) → AbiLowerCtx ⇥ string {
+    let ir.Func ir_func ← find_ir_func_by_id(pf.ir_module, pf.verified_func.func.id)
+    let call_abi.CallSignatureLayout entry_layout ← compute_entry_layout(ir_func, pf.target_profile)
+    let frame.FramePlan fp ← pf.verified_frame_plan.plan
+    mut map<signed, calls.CallSite> call_site_by_id ← empty
+
+    for from pf.verified_call_plan.plan.sites let s {
+        call_site_by_id[s.id] ← s
+    }
+
+    mut map<signed, call_abi.NativeCallSiteAbi> call_abi_by_id ← empty
+
+    for from pf.verified_call_abi_plan.plan.sites let cs {
+        call_abi_by_id[cs.call_site_id] ← cs
+    }
+
+    mut map<signed, CallLoweringSpec> call_spec_by_inst ← empty
+
+    for from pf.call_specs let cs {
+        call_spec_by_inst[cs.inst_id] ← cs
+    }
+
+    mut map<signed, MemLoweringSpec> mem_spec_by_inst ← empty
+
+    for from pf.mem_specs let ms {
+        mem_spec_by_inst[ms.inst_id] ← ms
+    }
+
+    mut map<signed, AddrLoweringSpec> addr_spec_by_inst ← empty
+
+    for from pf.addr_specs let ads {
+        addr_spec_by_inst[ads.inst_id] ← ads
+    }
+
+    mut map<signed, copies.EdgeCopyPlan> edge_copy_by_id ← empty
+
+    for from pf.edge_copy_plans let ep {
+        edge_copy_by_id[ep.edge_id] ← ep
+    }
+
+    mut signed hop_off ← -1
+    mut bool has_hop ← false
+
+    if entry_layout.hidden_out_ptr ⊭ none {
+        for from fp.slots let sl {
+            if sl.kind ≡ frame.FrameSlotKind.LocalStorage and sl.size_bytes ≽ 8 {
+                hop_off ← sl.offset_bytes
+                has_hop ← true
+                break
+            }
+        }
+    }
+
+    return AbiLowerCtx { prep ← pf, ir_func ← ir_func, os ← os, fn_sym ← fn_sym, sym_idx ← sym_idx, entry_layout ← entry_layout, block_by_id ← index_blocks(ir_func), loc_by_val ← index_val_locs(pf.verified_reg_plan.plan, fp), slot_by_storage ← index_storage_slots(pf.storage_plan, fp), spill_off_by_slot_index ← index_spill_offsets(pf.verified_reg_plan.plan, fp), call_site_by_id ← call_site_by_id, call_abi_by_id ← call_abi_by_id, call_spec_by_inst ← call_spec_by_inst, mem_spec_by_inst ← mem_spec_by_inst, addr_spec_by_inst ← addr_spec_by_inst, edge_copy_by_id ← edge_copy_by_id, def_inst_by_val ← index_def_insts(ir_func), next_local_label ← 0, hidden_out_slot_off ← hop_off, has_hidden_out_slot ← has_hop }
+}
+
+fn select_func_with_sym_index(PreparedAbiFunc func, encode.TargetOs os, string sym_name, ModuleSymIndex sym_idx, bool is_global) → encode.ObjectUnit ⇥ string {
+    require sym_name.length() ≻ 0 throw "select_func requires non-empty sym_name"
+    verify_prepared_abi_func(func, os)
+    mut AbiLowerCtx ctx ← build_abi_lower_ctx(func, os, sym_name, sym_idx)
+    mut encode.CodeBuf cb ← encode.new_code_buf()
+    emit_prologue(mut cb, ctx)
+    emit_entry_param_moves(mut cb, ctx)
+
+    for from ctx.ir_func.blocks let b {
+        cb.bind(block_label(b.id))
+
+        for from b.insts let inst {
+            emit_inst(mut cb, mut ctx, inst)
+        }
+
+        emit_block_term(mut cb, mut ctx, b)
+    }
+
+    cb.patch_labels()
+    let encode.ObjSym sym ← encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← cb.words.length() * 4, global ← is_global }
+    return encode.ObjectUnit { os ← os, text_words ← cb.words, rodata ← [], rw_data ← [], bss_size ← 0, defined ← [sym], text_relocs ← cb.relocs, data_relocs ← [] }
+}
+
+@ public
+fn select_func(PreparedAbiFunc func, encode.TargetOs os, string sym_name) → encode.ObjectUnit ⇥ string {
+    let ModuleSymIndex empty_idx ← ModuleSymIndex { func_syms ← empty, data_syms ← empty, extern_data_syms ← empty, all_syms ← empty, c_prefix_symbols ← false }
+    return select_func_with_sym_index(func, os, sym_name, empty_idx, true)
+}
+
+fn build_module_sym_index(AbiModulePlan plan, encode.TargetOs os, bool c_prefix_symbols) → ModuleSymIndex {
+    mut map<signed, string> func_syms ← empty
+    mut map<signed, string> data_syms ← empty
+    mut map<signed, string> extern_data_syms ← empty
+    mut map<string, bool> all_syms ← empty
+
+    for from plan.data_objects let d {
+        data_syms[d.symbol_id] ← d.symbol_name
+        all_syms[d.symbol_name] ← true
+    }
+
+    for from plan.extern_data let e {
+        extern_data_syms[e.symbol_id] ← e.symbol_name
+        all_syms[e.symbol_name] ← true
+    }
+
+    for from plan.funcs let pf {
+        for from pf.ir_module.functions let mf {
+            let string fsym ← when c_prefix_symbols then format_c_symbol(os, mf.name) else mf.name
+            func_syms[mf.id] ← fsym
+            all_syms[fsym] ← true
+        }
+    }
+
+    return ModuleSymIndex { func_syms ← func_syms, data_syms ← data_syms, extern_data_syms ← extern_data_syms, all_syms ← all_syms, c_prefix_symbols ← c_prefix_symbols }
+}
+
+fn emit_module_data_unit(AbiModulePlan plan, encode.TargetOs os) → encode.ObjectUnit ⇥ string {
+    mut list<signed> rodata ← []
+    mut list<signed> rw_data ← []
+    mut signed bss_size ← 0
+    mut signed ro_align ← 8
+    mut signed rw_align ← 8
+    mut signed b_align ← 8
+    mut list<encode.ObjSym> defined ← []
+    mut map<signed, signed> rw_offsets ← empty
+
+    for from plan.data_objects let d {
+        if d.zerofill {
+            let signed off ← align_up(bss_size, d.align_bytes)
+            b_align ← max_align(b_align, d.align_bytes)
+            let signed sz ← d.bytes.length()
+            bss_size ← off + sz
+            defined.append(encode.ObjSym { name ← d.symbol_name, section ← encode.section_bss(), offset ← off, size ← sz, global ← d.global })
+        }
+        elif d.readonly {
+            let signed off ← align_up(rodata.length(), d.align_bytes)
+            ro_align ← max_align(ro_align, d.align_bytes)
+            append_zero_padding(mut rodata, off)
+            append_signed_to(mut rodata, d.bytes)
+            defined.append(encode.ObjSym { name ← d.symbol_name, section ← encode.section_rodata(), offset ← off, size ← d.bytes.length(), global ← d.global })
+        }
+        else {
+            let signed off ← align_up(rw_data.length(), d.align_bytes)
+            rw_align ← max_align(rw_align, d.align_bytes)
+            append_zero_padding(mut rw_data, off)
+            append_signed_to(mut rw_data, d.bytes)
+            rw_offsets[d.symbol_id] ← off
+            defined.append(encode.ObjSym { name ← d.symbol_name, section ← encode.section_data(), offset ← off, size ← d.bytes.length(), global ← d.global })
+        }
+    }
+
+    mut list<encode.ObjDataReloc> data_relocs ← []
+
+    for from plan.data_relocs let rel {
+        require rel.data_symbol_id ∈ rw_offsets throw "DataPtrReloc requires writable Data section object for id §"(rel.data_symbol_id)
+        let signed base_off ← rw_offsets[rel.data_symbol_id]
+        data_relocs.append(encode.ObjDataReloc { offset ← base_off + rel.offset_bytes, symbol ← rel.target_symbol, addend ← 0 })
+    }
+
+    return encode.ObjectUnit { os ← os, text_words ← [], rodata ← rodata, rodata_align ← ro_align, rw_data ← rw_data, rw_data_align ← rw_align, bss_size ← bss_size, bss_align ← b_align, defined ← defined, text_relocs ← [], data_relocs ← data_relocs }
+}
+
+@ public
+fn select_module(AbiModulePlan plan) → encode.ObjectUnit ⇥ string {
+    verify_abi_module(plan)
+    let encode.TargetOs os ← target_os_from_profile(plan.target_profile)
+    let ModuleSymIndex sym_idx ← build_module_sym_index(plan, os, false)
+    mut list<encode.ObjectUnit> units ← [emit_module_data_unit(plan, os)]
+
+    for from plan.funcs let pf {
+        let ir.Func ir_func ← find_ir_func_by_id(pf.ir_module, pf.verified_func.func.id)
+        let encode.ObjectUnit fn_unit ← select_func_with_sym_index(pf, os, ir_func.name, sym_idx, true)
+        units.append(fn_unit)
+    }
+
+    return merge_object_units(os, units)
+}
+
+fn emit_bytes_to_stack(mut encode.CodeBuf cb, list<signed> bytes, signed off) → void {
+    let list<signed> chunks ← pack_u32_le_chunks(bytes)
+
+    for range 0 ‥ chunks.length() let ci {
+        cb.mov_imm64(encode.SCRATCH0, chunks[ci])
+        let signed cur_off ← off + ci * 4
+
+        if cur_off ≽ 0 and cur_off ≺ 16384 {
+            cb.str_uoff(4, encode.SCRATCH0, encode.SP, cur_off)
+        }
+        else {
+            cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, cur_off, encode.ADDR_SCRATCH0)
+            cb.str_uoff(4, encode.SCRATCH0, encode.ADDR_SCRATCH1, 0)
+        }
+    }
+}
+
+fn load_token_ptr(mut encode.CodeBuf cb, signed reg, signed off, signed byte_len) → void {
+    if byte_len ≡ 0 {
+        cb.mov_imm64(reg, 0)
+    }
+    else {
+        cb.add_offset(reg, encode.SP, off, encode.ADDR_SCRATCH0)
+    }
+}
+
+@ public
+fn emit_entry_adapter_with_tokens(encode.TargetOs os, string main_sym, string entry_sym, encode.DisplayTokens tokens, bool takes_arena, string ret_ty) → encode.ObjectUnit ⇥ string {
+    validate_target_os(os)
+    require main_sym.length() ≻ 0 throw "emit_entry_adapter requires non-empty main_sym"
+    require entry_sym.length() ≻ 0 throw "emit_entry_adapter requires non-empty entry_sym"
+    require ret_ty ∈ ["", "i64", "i32"] throw "unsupported main entry return type: " + ret_ty
+    let list<signed> b_true ← utf8_bytes(tokens.true_tok)
+    let list<signed> b_false ← utf8_bytes(tokens.false_tok)
+    let list<signed> b_none ← utf8_bytes(tokens.none_tok)
+    let list<signed> b_tuple ← utf8_bytes(tokens.tuple_tok)
+    let list<signed> b_trap ← utf8_bytes(main_exit_trap_msg())
+
+    # Reserve 16 bytes at [sp, #0..16] for the 9th AAPCS64 arg (`tuple_len`).
+    mut signed cursor ← 16
+    let signed off_true ← cursor
+
+    if b_true.length() ≻ 0 {
+        cursor ← cursor + align_up(b_true.length(), 4)
+    }
+
+    let signed off_false ← cursor
+
+    if b_false.length() ≻ 0 {
+        cursor ← cursor + align_up(b_false.length(), 4)
+    }
+
+    let signed off_none ← cursor
+
+    if b_none.length() ≻ 0 {
+        cursor ← cursor + align_up(b_none.length(), 4)
+    }
+
+    let signed off_tuple ← cursor
+
+    if b_tuple.length() ≻ 0 {
+        cursor ← cursor + align_up(b_tuple.length(), 4)
+    }
+
+    let signed off_trap ← cursor
+
+    if ret_ty.length() ≻ 0 {
+        cursor ← cursor + align_up(b_trap.length(), 4)
+    }
+
+    let signed frame_size ← align_up(cursor, 16)
+    mut encode.CodeBuf cb ← encode.new_code_buf()
+    cb.stp_fp_lr_pre()
+    cb.mov_fp_sp()
+    cb.stp_pair_pre(19, 20)
+    cb.sub_sp(frame_size, encode.ADDR_SCRATCH0)
+    cb.mov_x64(19, 0)
+    emit_bytes_to_stack(mut cb, b_true, off_true)
+    emit_bytes_to_stack(mut cb, b_false, off_false)
+    emit_bytes_to_stack(mut cb, b_none, off_none)
+    emit_bytes_to_stack(mut cb, b_tuple, off_tuple)
+    cb.mov_x64(0, 19)
+    load_token_ptr(mut cb, 1, off_true, b_true.length())
+    cb.mov_imm64(2, b_true.length())
+    load_token_ptr(mut cb, 3, off_false, b_false.length())
+    cb.mov_imm64(4, b_false.length())
+    load_token_ptr(mut cb, 5, off_none, b_none.length())
+    cb.mov_imm64(6, b_none.length())
+    load_token_ptr(mut cb, 7, off_tuple, b_tuple.length())
+    cb.mov_imm64(encode.SCRATCH0, b_tuple.length())
+    cb.str_uoff(8, encode.SCRATCH0, encode.SP, 0)
+    cb.bl_symbol(0, runtime_set_display_tokens_sym(os))
+
+    if takes_arena {
+        cb.mov_x64(0, 19)
+    }
+
+    cb.bl_symbol(0, main_sym)
+
+    if ret_ty.length() ≡ 0 {
+        cb.mov_imm64(0, 0)
+    }
+    else {
+        if ret_ty ≡ "i32" {
+            cb.sxtw(0, 0)
+        }
+
+        cb.cmp_imm(1, 0, 255, false)
+        cb.b_cond_label(encode.COND_HI, ".L_entry_trap")
+        cb.mov_w32(0, 0)
+        cb.b_label(".L_entry_epilogue")
+        cb.bind(".L_entry_trap")
+        emit_bytes_to_stack(mut cb, b_trap, off_trap)
+        cb.mov_x64(0, 19)
+        cb.add_offset(1, encode.SP, off_trap, encode.ADDR_SCRATCH0)
+        cb.mov_imm64(2, b_trap.length())
+        cb.bl_symbol(0, runtime_trap_sym(os))
+        cb.brk(0)
+    }
+
+    cb.bind(".L_entry_epilogue")
+    cb.add_sp(frame_size, encode.ADDR_SCRATCH0)
+    cb.ldp_pair_post(19, 20)
+    cb.ldp_fp_lr_post()
+    cb.ret()
+    cb.patch_labels()
+    let encode.ObjSym sym ← encode.ObjSym { name ← entry_sym, section ← encode.section_text(), offset ← 0, size ← cb.words.length() * 4, global ← true }
+    return encode.ObjectUnit { os ← os, text_words ← cb.words, rodata ← [], rw_data ← [], bss_size ← 0, defined ← [sym], text_relocs ← cb.relocs, data_relocs ← [] }
+}
+
+@ public
+fn emit_entry_adapter(encode.TargetOs os, string main_sym, string entry_sym) → encode.ObjectUnit ⇥ string {
+    return emit_entry_adapter_with_tokens(os, main_sym, entry_sym, encode.default_display_tokens(), true, "i64")
+}
+
+fn run_reg_plan_step(validate.VerifiedFunc vf, ir.Func ir_func, profile.TargetProfile p, signed rev) → reg_plan.RegPlan ⇥ string {
+    do {
+        return reg_plan.plan_func_regs(vf, p, rev, reg_plan.AllocMode.Optimized)
+    }
+    catch rerrs {
+        throw "reg_plan failed for §: §"(ir_func.name, reg_plan.format_error(rerrs[0]))
+    }
+}
+
+fn plan_regs_verified(validate.VerifiedFunc vf, ir.Func ir_func, profile.TargetProfile p, signed rev) → reg_validate.VerifiedRegPlan ⇥ string {
+    let reg_plan.RegPlan rp ← run_reg_plan_step(vf, ir_func, p, rev)
+
+    do {
+        return reg_validate.verify_reg_plan_proof(rp, ir_func, p, rev)
+    }
+    catch err {
+        throw "reg_validate failed for §"(ir_func.name)
+    }
+}
+
+fn derive_calls_step(ir.Module m, ir.Func ir_func) → calls.CallPlan ⇥ string {
+    do {
+        return calls.derive_call_plan(m, ir_func)
+    }
+    catch cerrs {
+        throw "call plan failed for §: §"(ir_func.name, calls.format_call_error(cerrs[0]))
+    }
+}
+
+fn plan_calls_verified(ir.Module m, ir.Func ir_func, profile.TargetProfile p, list<calls.RuntimeBinding> runtime_bindings) → calls.VerifiedCallPlan ⇥ string {
+    let calls.CallPlan cp ← derive_calls_step(m, ir_func)
+
+    do {
+        return calls.verify_call_plan_proof(cp, m, ir_func, p, runtime_bindings)
+    }
+    catch cerrs {
+        throw "call plan verify failed for §: §"(ir_func.name, calls.format_call_error(cerrs[0]))
+    }
+}
+
+fn derive_storage_step(ir.Module m, ir.Func ir_func, profile.TargetProfile p) → storage.StoragePlan ⇥ string {
+    do {
+        return storage.derive_storage_plan(m, ir_func, p)
+    }
+    catch serrs {
+        throw "storage plan failed for §: §"(ir_func.name, storage.format_storage_error(serrs[0]))
+    }
+}
+
+fn build_frame_step(ir.Module m, ir.Func ir_func, reg_plan.RegPlan rp, storage.StoragePlan sp, profile.TargetProfile p, signed rev) → frame.FramePlan ⇥ string {
+    do {
+        return frame.build_frame_plan_from_module(m, ir_func, rp, sp, p, rev)
+    }
+    catch ferrs {
+        throw "frame plan failed for §: §"(ir_func.name, frame.format_frame_error(ferrs[0]))
+    }
+}
+
+fn verify_frame_step(ir.Module m, ir.Func ir_func, reg_plan.RegPlan rp, storage.StoragePlan sp, profile.TargetProfile p, signed rev) → frame.VerifiedFramePlan ⇥ string {
+    let frame.FramePlan fp ← build_frame_step(m, ir_func, rp, sp, p, rev)
+
+    do {
+        return frame.verify_frame_plan_module_proof(fp, m, ir_func, rp, sp, p, rev)
+    }
+    catch err {
+        throw "frame verify failed for §"(ir_func.name)
+    }
+}
+
+fn derive_call_abi_step(calls.VerifiedCallPlan vcp, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, ir.Func ir_func, profile.TargetProfile p, signed rev) → call_abi.NativeCallAbiPlan ⇥ string {
+    do {
+        return call_abi.derive_native_call_abi_plan(vcp, vrp, vfp, ir_func, p, rev)
+    }
+    catch aerrs {
+        throw "call ABI plan failed for §: §"(ir_func.name, call_abi.format_call_abi_error(aerrs[0]))
+    }
+}
+
+fn verify_call_abi_step(calls.VerifiedCallPlan vcp, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, ir.Func ir_func, profile.TargetProfile p, signed rev) → call_abi.VerifiedNativeCallAbiPlan ⇥ string {
+    let call_abi.NativeCallAbiPlan cap ← derive_call_abi_step(vcp, vrp, vfp, ir_func, p, rev)
+
+    do {
+        return call_abi.verify_native_call_abi_plan_proof(cap, vcp, vrp, vfp, ir_func, p, rev)
+    }
+    catch aerrs {
+        throw "call ABI verify failed for §: §"(ir_func.name, call_abi.format_call_abi_error(aerrs[0]))
+    }
+}
+
+fn edge_has_single_ty(list<copies.ParallelCopy> transfers) → bool {
+    if transfers.length() ≼ 1 then return true
+
+    let string first_ty ← ir.scalar_ty_name(transfers[0].dst.ty)
+
+    for from transfers let tr {
+        if ir.scalar_ty_name(tr.dst.ty) ≢ first_ty then return false
+    }
+
+    return true
+}
+
+fn edge_scratch_for_transfers(list<copies.ParallelCopy> transfers) → copies.Location {
+    if transfers.is_empty() then return copies.Location { kind ← copies.LocationKind.Register, index ← encode.COPY_SCRATCH, ty ← ir.ScalarTy.I64 }
+
+    if ¬ edge_has_single_ty(transfers) then return copies.Location { kind ← copies.LocationKind.Register, index ← encode.COPY_SCRATCH, ty ← ir.ScalarTy.I64 }
+
+    let ir.ScalarTy ty ← transfers[0].dst.ty
+
+    if scalar_is_v128(ty) then return copies.Location { kind ← copies.LocationKind.Register, index ← 32 + encode.VEC_SCRATCH0, ty ← ty }
+
+    if scalar_is_f32(ty) or scalar_is_f64(ty) {
+        return copies.Location { kind ← copies.LocationKind.Register, index ← 32 + encode.FP_SCRATCH0, ty ← ty }
+    }
+
+    return copies.Location { kind ← copies.LocationKind.Register, index ← encode.COPY_SCRATCH, ty ← ty }
+}
+
+fn group_transfers_by_ty(list<copies.ParallelCopy> transfers) → list<list<copies.ParallelCopy>> {
+    mut map<string, signed> bucket_idx ← empty
+    mut list<list<copies.ParallelCopy>> groups ← []
+
+    for from transfers let tr {
+        let string k ← ir.scalar_ty_name(tr.dst.ty)
+        let signed ∪ none existing ← bucket_idx.get(k)
+
+        if existing ⊭ none {
+            groups[existing].append(tr)
+        }
+        else {
+            bucket_idx[k] ← groups.length()
+            groups.append([tr])
+        }
+    }
+
+    return groups
+}
+
+fn plan_edge_bucket_steps(signed edge_id, signed target, list<copies.ParallelCopy> grp, profile.TargetProfile p, mut list<copies.CopyStep> out_steps) → void ⇥ string {
+    let copies.Location scratch ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.COPY_SCRATCH, ty ← grp[0].dst.ty }
+
+    do {
+        let copies.EdgeCopyPlan sub ← copies.plan_edge_copies(edge_id, target, grp, scratch, p)
+
+        for from sub.steps let st {
+            out_steps.append(st)
+        }
+    }
+    catch cerrs {
+        throw "edge copy planning failed for edge §: §"(edge_id, copies.format_copy_error(cerrs[0]))
+    }
+}
+
+fn plan_single_edge_copies(ir.Edge e, list<copies.ParallelCopy> transfers, profile.TargetProfile p) → copies.EdgeCopyPlan ⇥ string {
+    let copies.Location scratch ← edge_scratch_for_transfers(transfers)
+
+    if edge_has_single_ty(transfers) {
+        do {
+            return copies.plan_edge_copies(e.id, e.target, transfers, scratch, p)
+        }
+        catch cerrs {
+            throw "edge copy planning failed for edge §: §"(e.id, copies.format_copy_error(cerrs[0]))
+        }
+    }
+
+    mut list<copies.CopyStep> steps ← []
+
+    for from group_transfers_by_ty(transfers) let grp {
+        plan_edge_bucket_steps(e.id, e.target, grp, p, mut steps)
+    }
+
+    let copies.EdgeCopyPlan combined ← copies.EdgeCopyPlan { edge_id ← e.id, target_block ← e.target, scratch ← scratch, steps ← steps }
+    let list<copies.CopyError> verrs ← copies.verify_edge_copy_plan(combined, e.id, e.target, transfers, p)
+    require verrs.is_empty() throw "edge copy planning failed for edge §: §"(e.id, copies.format_copy_error(verrs[0]))
+    return combined
+}
+
+fn build_edge_copy_plans_for_func(ir.Func ir_func, reg_plan.RegPlan rp, profile.TargetProfile p) → list<copies.EdgeCopyPlan> ⇥ string {
+    let map<signed, ir.Block> block_by_id ← index_blocks(ir_func)
+    mut map<signed, reg_plan.RegAssignment> assign_by_val ← empty
+
+    for from rp.assignments let a {
+        assign_by_val[a.val] ← a
+    }
+
+    mut list<copies.EdgeCopyPlan> edge_plans ← []
+
+    for from collect_func_edges(ir_func) let e {
+        if ¬ e.args.is_empty() {
+            let list<copies.ParallelCopy> transfers ← edge_transfers_for_edge(ir_func, block_by_id, assign_by_val, e)
+            edge_plans.append(plan_single_edge_copies(e, transfers, p))
+        }
+    }
+
+    return edge_plans
+}
+
+fn append_mem_spec_for_inst(ir.Inst inst, storage.StoragePlan sp, mut list<MemLoweringSpec> mem_specs, mut signed acc_idx, mut signed bulk_idx) → void {
+    match inst.op {
+        case ir.ScalarOp.Load let addr, ?, ?, ? {
+            if acc_idx ≺ sp.accesses.length() {
+                mem_specs.append(MemLoweringSpec { access_id ← sp.accesses[acc_idx].id, inst_id ← inst.id, val_id ← addr })
+                acc_idx ↑
+            }
+        }
+        case ir.ScalarOp.Store let addr, ?, ?, ? {
+            if acc_idx ≺ sp.accesses.length() {
+                mem_specs.append(MemLoweringSpec { access_id ← sp.accesses[acc_idx].id, inst_id ← inst.id, val_id ← addr })
+                acc_idx ↑
+            }
+        }
+        case ir.ScalarOp.MemCopy let dst, ?, ? {
+            if bulk_idx ≺ sp.bulk_ops.length() {
+                mem_specs.append(MemLoweringSpec { access_id ← sp.bulk_ops[bulk_idx].id, inst_id ← inst.id, val_id ← dst })
+                bulk_idx ↑
+            }
+        }
+        case ir.ScalarOp.MemZero let dst, ? {
+            if bulk_idx ≺ sp.bulk_ops.length() {
+                mem_specs.append(MemLoweringSpec { access_id ← sp.bulk_ops[bulk_idx].id, inst_id ← inst.id, val_id ← dst })
+                bulk_idx ↑
+            }
+        }
+        case _ {}
+    }
+}
+
+fn collect_mem_lowering_specs(ir.Func ir_func, storage.StoragePlan sp) → list<MemLoweringSpec> {
+    mut list<MemLoweringSpec> mem_specs ← []
+    mut signed acc_idx ← 0
+    mut signed bulk_idx ← 0
+
+    for from ir_func.blocks let b {
+        for from b.insts let inst {
+            append_mem_spec_for_inst(inst, sp, mut mem_specs, mut acc_idx, mut bulk_idx)
+        }
+    }
+
+    return mem_specs
+}
+
+fn collect_addr_lowering_specs(ir.Func ir_func) → list<AddrLoweringSpec> {
+    mut list<AddrLoweringSpec> addr_specs ← []
+
+    for from ir_func.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.StackAddr let sl then addr_specs.append(AddrLoweringSpec { inst_id ← inst.id, space ← storage.AddressSpace.Stack, ref_id ← sl, offset_bytes ← 0 })
+                case ir.ScalarOp.DataAddr let did then addr_specs.append(AddrLoweringSpec { inst_id ← inst.id, space ← storage.AddressSpace.Data, ref_id ← did, offset_bytes ← 0 })
+                case ir.ScalarOp.FuncAddr let fid then addr_specs.append(AddrLoweringSpec { inst_id ← inst.id, space ← storage.AddressSpace.Data, ref_id ← fid, offset_bytes ← 0 })
+                case _ {}
+            }
+        }
+    }
+
+    return addr_specs
+}
+
+fn prepare_abi_func_with_specs(validate.VerifiedFunc vf, ir.Module m, profile.TargetProfile p, signed profile_revision, list<calls.RuntimeBinding> runtime_bindings) → PreparedAbiFunc ⇥ string {
+    let ir.Func ir_func ← vf.func
+    let reg_validate.VerifiedRegPlan vrp ← plan_regs_verified(vf, ir_func, p, profile_revision)
+    let storage.StoragePlan sp ← derive_storage_step(m, ir_func, p)
+    let calls.VerifiedCallPlan vcp ← plan_calls_verified(m, ir_func, p, runtime_bindings)
+    let frame.VerifiedFramePlan vfp ← verify_frame_step(m, ir_func, vrp.plan, sp, p, profile_revision)
+    let call_abi.VerifiedNativeCallAbiPlan vcap ← verify_call_abi_step(vcp, vrp, vfp, ir_func, p, profile_revision)
+    let list<copies.EdgeCopyPlan> edge_plans ← build_edge_copy_plans_for_func(ir_func, vrp.plan, p)
+    mut list<CallLoweringSpec> call_specs ← []
+
+    for from vcp.plan.sites let site {
+        call_specs.append(CallLoweringSpec { call_site_id ← site.id, inst_id ← site.inst_id })
+    }
+
+    return PreparedAbiFunc { verified_func ← vf, ir_module ← m, target_profile ← p, profile_revision ← profile_revision, verified_reg_plan ← vrp, storage_plan ← sp, verified_frame_plan ← vfp, verified_call_plan ← vcp, verified_call_abi_plan ← vcap, runtime_bindings ← runtime_bindings, edge_copy_plans ← edge_plans, call_specs ← call_specs, mem_specs ← collect_mem_lowering_specs(ir_func, sp), addr_specs ← collect_addr_lowering_specs(ir_func) }
+}
+
+@ public
+fn prepare_abi_func(validate.VerifiedFunc vf, ir.Module m, profile.TargetProfile p, signed profile_revision, list<calls.RuntimeBinding> runtime_bindings) → PreparedAbiFunc ⇥ string {
+    return prepare_abi_func_with_specs(vf, m, p, profile_revision, runtime_bindings)
+}
+
+fn all_bytes_zero(list<signed> bs) → bool {
+    for from bs let b {
+        if b ∧ 0xFF ≢ 0 then return false
+    }
+
+    return true
+}
+
+fn build_data_objects_from_ir(ir.Module m, encode.TargetOs os) → list<DataSectionObject> {
+    mut list<DataSectionObject> out ← []
+
+    for from m.data let d {
+        mut list<signed> ints ← []
+
+        for from d.bytes let b {
+            ints.append(((b ↦ u8) ↦ signed) ∧ 0xFF)
+        }
+
+        let bool is_zero ← ¬ d.readonly and all_bytes_zero(ints)
+        out.append(DataSectionObject { symbol_id ← d.id, symbol_name ← format_c_symbol(os, d.name), global ← false, readonly ← d.readonly, zerofill ← is_zero, bytes ← ints, align_bytes ← align_min_one(d.align) })
+    }
+
+    return out
+}
+
+fn find_main_entry_func_id(ir.Module ir_mod) → signed {
+    for from ir_mod.entries let ent {
+        if ent.kind ⊭ none and ent.kind ≡ ir.EntryKind.Main {
+            return ent.func_id
+        }
+    }
+
+    for from ir_mod.exports let ent {
+        if ent.kind ⊭ none and ent.kind ≡ ir.EntryKind.Main {
+            return ent.func_id
+        }
+    }
+
+    return -1
+}
+
+fn entry_ret_ty_str(ir.Func f) → string {
+    if f.rets.is_empty() then return ""
+
+    let ir.ScalarTy rty ← f.rets[0]
+
+    match rty {
+        case ir.ScalarTy.I32 then return "i32"
+        case _ then return "i64"
+    }
+}
+
+fn lir_ty_to_scalar(types.Ty ty) → ir.ScalarTy {
+    match ty {
+        case types.Ty.I8 then return ir.ScalarTy.I8
+        case types.Ty.I16 then return ir.ScalarTy.I16
+        case types.Ty.I32 then return ir.ScalarTy.I32
+        case types.Ty.I64 then return ir.ScalarTy.I64
+        case types.Ty.I128 then return ir.ScalarTy.I128
+        case types.Ty.F32 then return ir.ScalarTy.F32
+        case types.Ty.F64 then return ir.ScalarTy.F64
+        case types.Ty.Ptr then return ir.ScalarTy.Ptr
+        case types.Ty.V128 let lane then return variant ir.ScalarTy.V128 { lane ← lane }
+    }
+}
+
+fn lir_sig_to_func_sig(types.Sig sig) → ir.FuncSig {
+    mut list<ir.ScalarTy> params ← []
+    mut list<ir.ScalarTy> rets ← []
+
+    for from sig.params let pt {
+        params.append(lir_ty_to_scalar(pt))
+    }
+
+    for from sig.rets let rt {
+        rets.append(lir_ty_to_scalar(rt))
+    }
+
+    return ir.FuncSig { params ← params, rets ← rets, cc ← sig.cc }
+}
+
+fn parse_signed_decimal(string text) → signed ⇥ string {
+    let list<b8> bytes ↤ text
+    let signed n ← bytes.length()
+    require n ≻ 0 throw "empty integer in LIR sexp"
+    mut signed start ← 0
+    mut bool neg ← false
+    let signed first ↤ bytes[0] ↦ u8
+
+    if first ≡ 43 or first ≡ 45 {
+        start ← 1
+        neg ← first ≡ 45
+    }
+
+    require start ≺ n throw "malformed integer §"(text)
+
+    if neg and text ≡ "-9223372036854775808" {
+        return -9223372036854775807 - 1
+    }
+
+    mut signed acc ← 0
+
+    for range start ‥ n let i {
+        let signed d ← ((bytes[i] ↦ u8) ↦ signed) - 48
+        require d ≽ 0 and d ≼ 9 throw "invalid digit in integer §"(text)
+        acc ← acc * 10 + d
+    }
+
+    if neg then return 0 - acc
+
+    return acc
+}
+
+fn parse_prefixed_num(string raw, string pfx) → signed ⇥ string {
+    require raw.starts_with(pfx) throw "expected prefix § in §"(pfx, raw)
+    return parse_signed_decimal(raw.slice(pfx.length(), raw.length()) ⊥ "")
+}
+
+fn sexp_atom(ref sexp.Tree tr, signed nid) → string ⇥ string {
+    require ¬ sexp.is_list(tr, nid) throw "expected sexp atom, got list"
+    return sexp.text(tr, nid)
+}
+
+fn sexp_kid_atom(ref sexp.Tree tr, signed lid, signed idx) → string ⇥ string {
+    let signed kid ← sexp.kid_at(tr, lid, idx)
+    require kid ≽ 0 throw "missing sexp child at index §"(idx)
+    return sexp_atom(tr, kid)
+}
+
+fn sexp_kid_req(ref sexp.Tree tr, signed lid, signed idx) → signed ⇥ string {
+    let signed kid ← sexp.kid_at(tr, lid, idx)
+    require kid ≽ 0 throw "missing sexp list child at index §"(idx)
+    return kid
+}
+
+fn parse_sexp_scalar_ty(string name) → ir.ScalarTy ⇥ string {
+    let ir.ScalarTy ∪ none ty ← ir.parse_scalar_ty(name)
+    require ty ⊭ none throw "unknown LIR scalar type §"(name)
+    return ty
+}
+
+fn parse_sexp_align(ref sexp.Tree tr, signed aid) → types.AlignFact ⇥ string {
+    if ¬ sexp.is_list(tr, aid) {
+        let string sym ← sexp.text(tr, aid)
+
+        if sym ≡ "unaligned" then return types.AlignFact.Unaligned
+
+        if sym ≡ "natural" then return types.AlignFact.Natural
+
+        throw "unknown align fact §"(sym)
+    }
+
+    require sexp_kid_atom(tr, aid, 0) ≡ "bytes" throw "expected bytes align fact"
+    return variant types.AlignFact.Bytes { n ← parse_signed_decimal(sexp_kid_atom(tr, aid, 1)) }
+}
+
+fn parse_sexp_mem_flags(ref sexp.Tree tr, signed fid) → types.MemFlags ⇥ string {
+    if sexp.is_list(tr, fid) and sexp_kid_atom(tr, fid, 0) ≡ "volatile" {
+        let signed inner ← sexp_kid_req(tr, fid, 1)
+        return types.MemFlags { align ← parse_sexp_align(tr, inner), volatile ← true }
+    }
+
+    return types.MemFlags { align ← parse_sexp_align(tr, fid), volatile ← false }
+}
+
+fn parse_sexp_const(ref sexp.Tree tr, signed cid) → ir.ScalarConst ⇥ string {
+    let string tag ← sexp_kid_atom(tr, cid, 0)
+
+    switch tag {
+        case "i8" then return variant ir.ScalarConst.I8 { value ← parse_signed_decimal(sexp_kid_atom(tr, cid, 1)) }
+        case "i16" then return variant ir.ScalarConst.I16 { value ← parse_signed_decimal(sexp_kid_atom(tr, cid, 1)) }
+        case "i32" then return variant ir.ScalarConst.I32 { value ← parse_signed_decimal(sexp_kid_atom(tr, cid, 1)) }
+        case "i64" then return variant ir.ScalarConst.I64 { value ← parse_signed_decimal(sexp_kid_atom(tr, cid, 1)) }
+        case "i128" then return variant ir.ScalarConst.I128 { value ← sexp_kid_atom(tr, cid, 1) }
+        case "f32" then return variant ir.ScalarConst.F32 { raw ← sexp_kid_atom(tr, cid, 1) }
+        case "f64" then return variant ir.ScalarConst.F64 { raw ← sexp_kid_atom(tr, cid, 1) }
+        case "null-ptr" then return ir.ScalarConst.NullPtr
+        default then throw "unknown constant kind §"(tag)
+    }
+}
+
+fn parse_sexp_int_bin_op(string name) → ir.IntBinOp ⇥ string {
+    switch name {
+        case "add" then return ir.IntBinOp.Add
+        case "sub" then return ir.IntBinOp.Sub
+        case "mul" then return ir.IntBinOp.Mul
+        case "sdiv.floor" then return ir.IntBinOp.SDivFloor
+        case "srem.floor" then return ir.IntBinOp.SRemFloor
+        case "udiv" then return ir.IntBinOp.UDiv
+        case "urem" then return ir.IntBinOp.URem
+        default then throw "unknown int bin op §"(name)
+    }
+}
+
+fn parse_sexp_int_ovf_op(string name) → ir.IntOvfOp ⇥ string {
+    switch name {
+        case "sadd.ovf" then return ir.IntOvfOp.SAddOvf
+        case "ssub.ovf" then return ir.IntOvfOp.SSubOvf
+        case "smul.ovf" then return ir.IntOvfOp.SMulOvf
+        case "uadd.ovf" then return ir.IntOvfOp.UAddOvf
+        case "usub.ovf" then return ir.IntOvfOp.USubOvf
+        case "umul.ovf" then return ir.IntOvfOp.UMulOvf
+        default then throw "unknown int ovf op §"(name)
+    }
+}
+
+fn parse_sexp_int_sat_op(string name) → ir.IntSatOp ⇥ string {
+    switch name {
+        case "sadd.sat" then return ir.IntSatOp.SAddSat
+        case "ssub.sat" then return ir.IntSatOp.SSubSat
+        case "uadd.sat" then return ir.IntSatOp.UAddSat
+        case "usub.sat" then return ir.IntSatOp.USubSat
+        default then throw "unknown int sat op §"(name)
+    }
+}
+
+fn parse_sexp_float_bin_op(string name) → ir.FloatBinOp ⇥ string {
+    switch name {
+        case "fadd" then return ir.FloatBinOp.Add
+        case "fsub" then return ir.FloatBinOp.Sub
+        case "fmul" then return ir.FloatBinOp.Mul
+        case "fdiv" then return ir.FloatBinOp.Div
+        default then throw "unknown float bin op §"(name)
+    }
+}
+
+fn parse_sexp_bit_op(string name) → ir.BitOp ⇥ string {
+    switch name {
+        case "and" then return ir.BitOp.And
+        case "or" then return ir.BitOp.Or
+        case "xor" then return ir.BitOp.Xor
+        case "shl" then return ir.BitOp.Shl
+        case "lshr" then return ir.BitOp.LShr
+        case "ashr" then return ir.BitOp.AShr
+        default then throw "unknown bit op §"(name)
+    }
+}
+
+fn parse_sexp_cmp_int(string name) → ir.CmpOp ∪ none {
+    switch name {
+        case "eq" then return ir.CmpOp.Eq
+        case "ne" then return ir.CmpOp.Ne
+        case "slt" then return ir.CmpOp.SLt
+        case "sle" then return ir.CmpOp.SLe
+        case "sgt" then return ir.CmpOp.SGt
+        case "sge" then return ir.CmpOp.SGe
+        case "ult" then return ir.CmpOp.ULt
+        case "ule" then return ir.CmpOp.ULe
+        case "ugt" then return ir.CmpOp.UGt
+        case "uge" then return ir.CmpOp.UGe
+        default then return null
+    }
+}
+
+fn parse_sexp_cmp_op(string name) → ir.CmpOp ⇥ string {
+    let ir.CmpOp ∪ none int_cmp ← parse_sexp_cmp_int(name)
+
+    if int_cmp ⊭ none then return int_cmp
+
+    switch name {
+        case "feq" then return ir.CmpOp.FEq
+        case "fne" then return ir.CmpOp.FNe
+        case "flt" then return ir.CmpOp.FLt
+        case "fle" then return ir.CmpOp.FLe
+        case "fgt" then return ir.CmpOp.FGt
+        case "fge" then return ir.CmpOp.FGe
+        default then throw "unknown cmp op §"(name)
+    }
+}
+
+fn parse_sexp_rounding(string name) → types.RoundingMode ⇥ string {
+    let types.RoundingMode ∪ none mode ← types.parse_rounding(name)
+    require mode ⊭ none throw "unknown rounding mode §"(name)
+    return mode
+}
+
+fn parse_sexp_convert_op(ref sexp.Tree tr, signed cid) → ir.ConvertOp ⇥ string {
+    if sexp.is_list(tr, cid) {
+        let string head ← sexp_kid_atom(tr, cid, 0)
+        let types.RoundingMode mode ← parse_sexp_rounding(sexp_kid_atom(tr, cid, 1))
+
+        if head ≡ "fptosi" then return variant ir.ConvertOp.FloatToSInt { mode ← mode }
+
+        if head ≡ "fptoui" then return variant ir.ConvertOp.FloatToUInt { mode ← mode }
+
+        throw "unknown list convert op §"(head)
+    }
+
+    let string sym ← sexp.text(tr, cid)
+
+    switch sym {
+        case "sext" then return ir.ConvertOp.SExt
+        case "zext" then return ir.ConvertOp.ZExt
+        case "trunc" then return ir.ConvertOp.Trunc
+        case "sitofp" then return ir.ConvertOp.SIntToFloat
+        case "uitofp" then return ir.ConvertOp.UIntToFloat
+        case "fpromote" then return ir.ConvertOp.FloatPromote
+        case "fdemote" then return ir.ConvertOp.FloatDemote
+        case "bitcast" then return ir.ConvertOp.Bitcast
+        default then throw "unknown convert op §"(sym)
+    }
+}
+
+fn parse_sexp_ordering(string name) → ir.Ordering ⇥ string {
+    switch name {
+        case "relaxed" then return ir.Ordering.Relaxed
+        case "acquire" then return ir.Ordering.Acquire
+        case "release" then return ir.Ordering.Release
+        case "acqrel" then return ir.Ordering.AcqRel
+        case "seqcst" then return ir.Ordering.SeqCst
+        default then throw "unknown ordering §"(name)
+    }
+}
+
+fn parse_sexp_atomic_op(string name) → ir.AtomicOp ⇥ string {
+    switch name {
+        case "load" then return ir.AtomicOp.Load
+        case "store" then return ir.AtomicOp.Store
+        case "add" then return ir.AtomicOp.Add
+        case "xchg" then return ir.AtomicOp.Exchange
+        case "cmpxchg" then return ir.AtomicOp.CompareExchange
+        default then throw "unknown atomic op §"(name)
+    }
+}
+
+fn parse_sexp_sig(ref sexp.Tree tr, signed sid) → ir.FuncSig ⇥ string {
+    let signed cc_node ← sexp_kid_req(tr, sid, 1)
+    let types.CallConv ∪ none cc_opt ← types.parse_cc(sexp_kid_atom(tr, cc_node, 1))
+    require cc_opt ⊭ none throw "unknown calling convention in sig"
+    let signed p_node ← sexp_kid_req(tr, sid, 2)
+    let signed r_node ← sexp_kid_req(tr, sid, 3)
+    mut list<ir.ScalarTy> params ← []
+    mut list<ir.ScalarTy> rets ← []
+
+    for range 1 ‥ sexp.kid_count(tr, p_node) let i {
+        params.append(parse_sexp_scalar_ty(sexp_kid_atom(tr, p_node, i)))
+    }
+
+    for range 1 ‥ sexp.kid_count(tr, r_node) let i {
+        rets.append(parse_sexp_scalar_ty(sexp_kid_atom(tr, r_node, i)))
+    }
+
+    return ir.FuncSig { params ← params, rets ← rets, cc ← cc_opt }
+}
+
+fn parse_val_id_kid(ref sexp.Tree tr, signed lid, signed idx) → signed ⇥ string {
+    return parse_prefixed_num(sexp_kid_atom(tr, lid, idx), "v")
+}
+
+fn parse_opt_val_id_kid(ref sexp.Tree tr, signed lid, signed idx) → signed ∪ none ⇥ string {
+    let string raw ← sexp_kid_atom(tr, lid, idx)
+
+    if raw ≡ "#nil" then return null
+
+    return parse_prefixed_num(raw, "v")
+}
+
+fn parse_sexp_val_list(ref sexp.Tree tr, signed lid, signed start_idx) → list<signed> ⇥ string {
+    mut list<signed> out ← []
+
+    for range start_idx ‥ sexp.kid_count(tr, lid) let i {
+        out.append(parse_val_id_kid(tr, lid, i))
+    }
+
+    return out
+}
+
+fn parse_sexp_op_mem_call(string head, ref sexp.Tree tr, signed oid) → ir.ScalarOp ⇥ string {
+    switch head {
+        case "stack.addr" then return variant ir.ScalarOp.StackAddr { slot ← parse_prefixed_num(sexp_kid_atom(tr, oid, 1), "s") }
+        case "data.addr" then return variant ir.ScalarOp.DataAddr { data ← parse_prefixed_num(sexp_kid_atom(tr, oid, 1), "data") }
+        case "func.addr" then return variant ir.ScalarOp.FuncAddr { func ← parse_prefixed_num(sexp_kid_atom(tr, oid, 1), "fn") }
+        case "ptr.add" then return variant ir.ScalarOp.PtrAdd { base ← parse_val_id_kid(tr, oid, 1), offset ← parse_val_id_kid(tr, oid, 2) }
+        case "load" then return variant ir.ScalarOp.Load { addr ← parse_val_id_kid(tr, oid, 2), offset ← parse_signed_decimal(sexp_kid_atom(tr, oid, 3)), ty ← parse_sexp_scalar_ty(sexp_kid_atom(tr, oid, 1)), flags ← parse_sexp_mem_flags(tr, sexp_kid_req(tr, oid, 4)) }
+        case "store" then return variant ir.ScalarOp.Store { addr ← parse_val_id_kid(tr, oid, 1), offset ← parse_signed_decimal(sexp_kid_atom(tr, oid, 2)), val ← parse_val_id_kid(tr, oid, 3), flags ← parse_sexp_mem_flags(tr, sexp_kid_req(tr, oid, 4)) }
+        case "fence" then return variant ir.ScalarOp.Fence { ordering ← parse_sexp_ordering(sexp_kid_atom(tr, oid, 1)) }
+        case "memcpy" then return variant ir.ScalarOp.MemCopy { dst ← parse_val_id_kid(tr, oid, 1), src ← parse_val_id_kid(tr, oid, 2), len ← parse_val_id_kid(tr, oid, 3) }
+        case "memzero" then return variant ir.ScalarOp.MemZero { dst ← parse_val_id_kid(tr, oid, 1), len ← parse_val_id_kid(tr, oid, 2) }
+        case "call" then return variant ir.ScalarOp.Call { func ← parse_prefixed_num(sexp_kid_atom(tr, oid, 1), "fn"), args ← parse_sexp_val_list(tr, oid, 2) }
+        case "call.import" then return variant ir.ScalarOp.CallImport { import_id ← parse_prefixed_num(sexp_kid_atom(tr, oid, 1), "imp"), args ← parse_sexp_val_list(tr, oid, 2) }
+        case "call.indirect" then return variant ir.ScalarOp.CallIndirect { callee ← parse_val_id_kid(tr, oid, 2), sig ← parse_sexp_sig(tr, sexp_kid_req(tr, oid, 1)), args ← parse_sexp_val_list(tr, oid, 3) }
+        case "atomic" then return variant ir.ScalarOp.Atomic { op ← parse_sexp_atomic_op(sexp_kid_atom(tr, oid, 1)), addr ← parse_val_id_kid(tr, oid, 3), val ← parse_opt_val_id_kid(tr, oid, 4), expected ← parse_opt_val_id_kid(tr, oid, 5), ordering ← parse_sexp_ordering(sexp_kid_atom(tr, oid, 2)) }
+        default then throw "unknown LIR op §"(head)
+    }
+}
+
+fn parse_sexp_op_value(string head, ref sexp.Tree tr, signed oid) → ir.ScalarOp ⇥ string {
+    switch head {
+        case "const" then return variant ir.ScalarOp.Const { value ← parse_sexp_const(tr, sexp_kid_req(tr, oid, 1)) }
+        case "int" then return variant ir.ScalarOp.IntBin { op ← parse_sexp_int_bin_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "int.ovf" then return variant ir.ScalarOp.IntBinOvf { op ← parse_sexp_int_ovf_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "int.sat" then return variant ir.ScalarOp.IntBinSat { op ← parse_sexp_int_sat_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "float" then return variant ir.ScalarOp.FloatBin { op ← parse_sexp_float_bin_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "fma" then return variant ir.ScalarOp.Fma { a ← parse_val_id_kid(tr, oid, 1), b ← parse_val_id_kid(tr, oid, 2), c ← parse_val_id_kid(tr, oid, 3) }
+        case "bit" then return variant ir.ScalarOp.BitBin { op ← parse_sexp_bit_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "bitnot" then return variant ir.ScalarOp.BitNot { val ← parse_val_id_kid(tr, oid, 1) }
+        case "cmp" then return variant ir.ScalarOp.Cmp { op ← parse_sexp_cmp_op(sexp_kid_atom(tr, oid, 1)), lhs ← parse_val_id_kid(tr, oid, 2), rhs ← parse_val_id_kid(tr, oid, 3) }
+        case "select" then return variant ir.ScalarOp.Select { cond ← parse_val_id_kid(tr, oid, 1), then_val ← parse_val_id_kid(tr, oid, 2), else_val ← parse_val_id_kid(tr, oid, 3) }
+        case "convert" then return variant ir.ScalarOp.Convert { op ← parse_sexp_convert_op(tr, sexp_kid_req(tr, oid, 1)), src ← parse_val_id_kid(tr, oid, 2), dst_ty ← parse_sexp_scalar_ty(sexp_kid_atom(tr, oid, 3)) }
+        default then return parse_sexp_op_mem_call(head, tr, oid)
+    }
+}
+
+fn parse_sexp_inst(ref sexp.Tree tr, signed iid, signed func_id, signed bb_id, signed idx, mut signed next_inst_id) → ir.Inst ⇥ string {
+    let signed res_node ← sexp_kid_req(tr, iid, 1)
+    let signed op_node ← sexp_kid_req(tr, iid, 2)
+    mut list<ir.ValBinding> results ← []
+
+    for range 1 ‥ sexp.kid_count(tr, res_node) let ri {
+        let signed pair ← sexp_kid_req(tr, res_node, ri)
+        let signed val_id ← parse_val_id_kid(tr, pair, 0)
+        let ir.ScalarTy rty ← parse_sexp_scalar_ty(sexp_kid_atom(tr, pair, 1))
+        results.append(ir.ValBinding { val ← val_id, ty ← rty })
+    }
+
+    let string head ← sexp_kid_atom(tr, op_node, 0)
+    let ir.ScalarOp op ← parse_sexp_op_value(head, tr, op_node)
+    let signed assigned_id ← next_inst_id
+    next_inst_id ↑
+    return ir.make_inst(assigned_id, results, op, ir.origin(func_id, bb_id, idx, 0))
+}
+
+fn parse_sexp_edge(ref sexp.Tree tr, signed eid, mut signed next_edge_id) → ir.Edge ⇥ string {
+    let signed target ← parse_prefixed_num(sexp_kid_atom(tr, eid, 0), "bb")
+    let list<signed> args ← parse_sexp_val_list(tr, eid, 1)
+    let signed id ← next_edge_id
+    next_edge_id ↑
+    return ir.Edge { id ← id, target ← target, args ← args }
+}
+
+fn parse_sexp_term(ref sexp.Tree tr, signed tid, mut signed next_edge_id) → ir.Term ⇥ string {
+    let string head ← sexp_kid_atom(tr, tid, 0)
+
+    switch head {
+        case "jmp" then return variant ir.Term.Jump { edge ← parse_sexp_edge(tr, sexp_kid_req(tr, tid, 1), mut next_edge_id) }
+        case "br" {
+            let signed cond ← parse_val_id_kid(tr, tid, 1)
+            let ir.Edge te ← parse_sexp_edge(tr, sexp_kid_req(tr, tid, 2), mut next_edge_id)
+            let ir.Edge ee ← parse_sexp_edge(tr, sexp_kid_req(tr, tid, 3), mut next_edge_id)
+            return variant ir.Term.Branch { cond ← cond, then_edge ← te, else_edge ← ee }
+        }
+        case "switch" {
+            let signed val ← parse_val_id_kid(tr, tid, 1)
+            let signed cs_node ← sexp_kid_req(tr, tid, 2)
+            mut list<ir.SwitchCase> cases ← []
+
+            for range 1 ‥ sexp.kid_count(tr, cs_node) let ci {
+                let signed cn ← sexp_kid_req(tr, cs_node, ci)
+                let signed cv ← parse_signed_decimal(sexp_kid_atom(tr, cn, 0))
+                let ir.Edge ce ← parse_sexp_edge(tr, sexp_kid_req(tr, cn, 1), mut next_edge_id)
+                cases.append(ir.SwitchCase { value ← cv, edge ← ce })
+            }
+
+            let ir.Edge def_edge ← parse_sexp_edge(tr, sexp_kid_req(tr, tid, 3), mut next_edge_id)
+            return variant ir.Term.Switch { val ← val, cases ← cases, default_edge ← def_edge }
+        }
+        case "ret" then return variant ir.Term.Return { values ← parse_sexp_val_list(tr, tid, 1) }
+        case "trap" {
+            let types.TrapKind ∪ none tk ← types.parse_trap(sexp_kid_atom(tr, tid, 1))
+            require tk ⊭ none throw "unknown trap kind"
+            return variant ir.Term.Trap { kind ← tk, code ← parse_signed_decimal(sexp_kid_atom(tr, tid, 2)) }
+        }
+        case "unreachable" then return ir.Term.Unreachable
+        default then throw "unknown LIR terminator §"(head)
+    }
+}
+
+fn parse_sexp_block_params(ref sexp.Tree tr, signed pnode, signed func_id, signed bb_id, bool is_entry, mut list<ir.FuncParam> entry_params) → list<ir.BlockParam> ⇥ string {
+    mut list<ir.BlockParam> bparams ← []
+    let ir.Origin orig ← ir.origin(func_id, bb_id, -1, 0)
+
+    for range 1 ‥ sexp.kid_count(tr, pnode) let pi {
+        let signed pair ← sexp_kid_req(tr, pnode, pi)
+        let signed vid ← parse_val_id_kid(tr, pair, 0)
+        let ir.ScalarTy pty ← parse_sexp_scalar_ty(sexp_kid_atom(tr, pair, 1))
+
+        if is_entry {
+            entry_params.append(ir.FuncParam { val ← vid, ty ← pty, origin ← orig })
+        }
+        else {
+            bparams.append(ir.BlockParam { val ← vid, ty ← pty, origin ← orig })
+        }
+    }
+
+    return bparams
+}
+
+fn parse_sexp_block(ref sexp.Tree tr, signed bid, signed func_id, bool is_entry, mut signed next_inst_id, mut signed next_edge_id, mut list<ir.FuncParam> entry_params) → ir.Block ⇥ string {
+    let signed bb_id ← parse_prefixed_num(sexp_kid_atom(tr, bid, 1), "bb")
+    mut ir.BlockHint hint ← ir.BlockHint.Normal
+    mut list<ir.BlockParam> params ← []
+    mut list<ir.Inst> insts ← []
+    let signed n_kids ← sexp.kid_count(tr, bid)
+    require n_kids ≽ 3 throw "block bb§ missing terminator"(bb_id)
+    let ir.Term term ← parse_sexp_term(tr, sexp_kid_req(tr, bid, n_kids - 1), mut next_edge_id)
+    mut signed inst_idx ← 0
+
+    for range 2 ‥ n_kids - 1 let ki {
+        let signed child ← sexp_kid_req(tr, bid, ki)
+        let string head ← sexp_kid_atom(tr, child, 0)
+
+        if head ≡ "hint" {
+            if sexp_kid_atom(tr, child, 1) ≡ "cold" {
+                hint ← ir.BlockHint.Cold
+            }
+        }
+        elif head ≡ "params" {
+            params ← parse_sexp_block_params(tr, child, func_id, bb_id, is_entry, mut entry_params)
+        }
+        elif head ≡ "inst" {
+            insts.append(parse_sexp_inst(tr, child, func_id, bb_id, inst_idx, mut next_inst_id))
+            inst_idx ↑
+        }
+        else {
+            throw "unexpected form § inside block"(head)
+        }
+    }
+
+    return ir.Block { id ← bb_id, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← ir.origin(func_id, bb_id, -1, 0) }
+}
+
+fn lower_func_slots(program.Function lf) → list<ir.StackSlot> {
+    mut list<ir.StackSlot> out ← []
+
+    for from lf.slots let s {
+        let ir.SlotKind sk ← when s.kind ≡ program.SlotKind.OutParam then ir.SlotKind.OutParam else ir.SlotKind.Local
+        out.append(ir.StackSlot { id ← s.id, size ← s.size, align ← s.align, kind ← sk })
+    }
+
+    return out
+}
+
+fn lower_func_rets_from_sig(types.Sig sig) → list<ir.ScalarTy> {
+    mut list<ir.ScalarTy> rets ← []
+
+    for from sig.rets let rt {
+        rets.append(lir_ty_to_scalar(rt))
+    }
+
+    return rets
+}
+
+fn build_ir_func_from_sexp(program.Function lf, ref sexp.Tree tr, signed fn_node) → ir.Func ⇥ string {
+    mut list<ir.FuncParam> entry_params ← []
+    mut list<ir.Block> blocks ← []
+    mut signed next_inst_id ← 0
+    mut signed next_edge_id ← 0
+    mut signed bb_idx ← 0
+
+    for range 4 ‥ sexp.kid_count(tr, fn_node) let ki {
+        let signed child ← sexp_kid_req(tr, fn_node, ki)
+
+        if sexp_kid_atom(tr, child, 0) ≡ "block" {
+            blocks.append(parse_sexp_block(tr, child, lf.id, bb_idx ≡ 0, mut next_inst_id, mut next_edge_id, mut entry_params))
+            bb_idx ↑
+        }
+    }
+
+    require ¬ blocks.is_empty() throw "LIR function `§` has no blocks"(lf.name)
+    let signed entry_bb ← blocks[0].id
+
+    do {
+        return ir.build_func_full(lf.id, lf.name, 1, entry_params, lower_func_rets_from_sig(lf.sig), lf.sig.cc, lf.section, lower_func_slots(lf), entry_bb, blocks)
+    }
+    catch err {
+        throw "failed building ISA function `§`: §"(lf.name, ir.format_build_error(err))
+    }
+}
+
+fn find_sexp_functions_node(ref sexp.Tree tr) → signed ⇥ string {
+    let signed root ← tr.root
+
+    for range 1 ‥ sexp.kid_count(tr, root) let i {
+        let signed child ← sexp_kid_req(tr, root, i)
+
+        if sexp.is_list(tr, child) and sexp_kid_atom(tr, child, 0) ≡ "functions" {
+            return child
+        }
+    }
+
+    throw "canonical LIR missing functions section"
+}
+
+fn lower_program_data_objs(program.Program prog) → list<ir.DataObject> {
+    mut list<ir.DataObject> out ← []
+
+    for from prog.data let d {
+        out.append(ir.DataObject { id ← d.id, name ← d.name, align ← d.align, readonly ← d.readonly, section ← d.section, bytes ← d.bytes })
+    }
+
+    return out
+}
+
+fn lower_program_imports(program.Program prog) → list<ir.Import> {
+    mut list<ir.Import> out ← []
+
+    for from prog.imports let imp {
+        out.append(ir.Import { id ← imp.id, name ← imp.name, sig ← lir_sig_to_func_sig(imp.sig) })
+    }
+
+    return out
+}
+
+fn map_entry_kind(program.EntryKind kind) → ir.EntryKind {
+    match kind {
+        case program.EntryKind.Main then return ir.EntryKind.Main
+        case program.EntryKind.Test then return ir.EntryKind.Test
+        case program.EntryKind.Export then return ir.EntryKind.Export
+    }
+}
+
+fn lower_program_entries(program.Program prog, mut list<ir.ExportEntry> exports, mut list<ir.ExportEntry> entries) → void {
+    mut set<string> seen ← empty
+
+    for from prog.entries let e {
+        let ir.EntryKind ek ← map_entry_kind(e.kind)
+        entries.append(ir.ExportEntry { name ← e.name, func_id ← e.func, kind ← ek })
+
+        if (e.kind ≡ program.EntryKind.Export or e.kind ≡ program.EntryKind.Main) and ¬ seen.has(e.name) {
+            seen.add(e.name)
+            exports.append(ir.ExportEntry { name ← e.name, func_id ← e.func, kind ← ek })
+        }
+    }
+}
+
+fn parse_sexp_tree(string sexp_text) → sexp.Tree ⇥ string {
+    do {
+        return sexp.parse(sexp_text)
+    }
+    catch serr {
+        throw "LIR sexp parse failed: §"(sexp.describe(serr))
+    }
+}
+
+fn build_ir_module_checked(program.Program prog, list<ir.Func> funcs, list<ir.ExportEntry> exports, list<ir.ExportEntry> entries) → ir.Module ⇥ string {
+    do {
+        return ir.build_module_full(prog.name, 1, lower_program_data_objs(prog), lower_program_imports(prog), funcs, exports, entries)
+    }
+    catch err {
+        throw "failed building ISA module: §"(ir.format_build_error(err))
+    }
+}
+
+fn lower_validated_module(program.Program prog) → ir.Module ⇥ string {
+    let string sexp_text ← encode_canonical(prog)
+    let sexp.Tree tr ← parse_sexp_tree(sexp_text)
+    let signed fns_node ← find_sexp_functions_node(tr)
+    require sexp.kid_count(tr, fns_node) - 1 ≡ prog.functions.length() throw "LIR function count mismatch"
+    mut list<ir.Func> funcs ← []
+
+    for range 0 ‥ prog.functions.length() let fi {
+        let signed fn_node ← sexp_kid_req(tr, fns_node, fi + 1)
+        funcs.append(build_ir_func_from_sexp(prog.functions[fi], tr, fn_node))
+    }
+
+    mut list<ir.ExportEntry> exports ← []
+    mut list<ir.ExportEntry> entries ← []
+    lower_program_entries(prog, mut exports, mut entries)
+    return build_ir_module_checked(prog, funcs, exports, entries)
+}
+
+fn verify_ir_func_or_throw(ir.Func f) → validate.VerifiedFunc ⇥ string {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch err {
+        throw "function § verification failed"(f.name)
+    }
+}
+
+fn runtime_bindings_from_ir_module(ir.Module ir_mod) → list<calls.RuntimeBinding> {
+    mut list<calls.RuntimeBinding> out ← []
+
+    for from ir_mod.imports let imp {
+        let calls.CallSig sig ← calls.CallSig { params ← imp.sig.params, rets ← imp.sig.rets, cc ← imp.sig.cc }
+        out.append(calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← imp.name, sig ← sig, provides_arena ← false })
+    }
+
+    return out
+}
+
+fn append_export_aliases(ir.Module ir_mod, ir.Func ir_func, encode.TargetOs os, string primary_sym, encode.ObjectUnit fn_unit) → encode.ObjectUnit {
+    mut list<encode.ObjSym> extra_syms ← []
+    let signed code_sz ← fn_unit.text_words.length() * 4
+
+    for from ir_mod.exports let ent {
+        if ent.func_id ≡ ir_func.id and (ent.kind ⊨ none or ent.kind ≢ ir.EntryKind.Main) {
+            let string exp_sym ← format_c_symbol(os, ent.name)
+
+            if exp_sym ≢ primary_sym {
+                extra_syms.append(encode.ObjSym { name ← exp_sym, section ← encode.section_text(), offset ← 0, size ← code_sz, global ← true })
+            }
+        }
+    }
+
+    if extra_syms.is_empty() then return fn_unit
+
+    mut list<encode.ObjSym> syms ← []
+
+    for from fn_unit.defined let s {
+        syms.append(s)
+    }
+
+    for from extra_syms let s {
+        syms.append(s)
+    }
+
+    return encode.ObjectUnit { os ← fn_unit.os, text_words ← fn_unit.text_words, rodata ← fn_unit.rodata, rodata_align ← fn_unit.rodata_align, rw_data ← fn_unit.rw_data, rw_data_align ← fn_unit.rw_data_align, bss_size ← fn_unit.bss_size, bss_align ← fn_unit.bss_align, defined ← syms, text_relocs ← fn_unit.text_relocs, data_relocs ← fn_unit.data_relocs }
+}
+
+@ public
+fn select_validated_lir(program.Program prog, profile.TargetProfile target_profile) → encode.ObjectUnit ⇥ string {
+    let encode.TargetOs os ← target_os_from_profile(target_profile)
+    let ir.Module ir_mod ← lower_validated_module(prog)
+    let list<calls.RuntimeBinding> runtime_bindings ← runtime_bindings_from_ir_module(ir_mod)
+    mut list<PreparedAbiFunc> prep_funcs ← []
+    let signed rev ← 1
+
+    for from ir_mod.functions let f {
+        let validate.VerifiedFunc vf ← verify_ir_func_or_throw(f)
+        prep_funcs.append(prepare_abi_func_with_specs(vf, ir_mod, target_profile, rev, runtime_bindings))
+    }
+
+    let AbiModulePlan plan ← AbiModulePlan { target_profile ← target_profile, funcs ← prep_funcs, data_objects ← build_data_objects_from_ir(ir_mod, os), extern_data ← [], data_relocs ← [] }
+    verify_abi_module(plan)
+    let ModuleSymIndex sym_idx ← build_module_sym_index(plan, os, true)
+    let signed main_fid ← find_main_entry_func_id(ir_mod)
+    mut list<encode.ObjectUnit> units ← [emit_module_data_unit(plan, os)]
+
+    for from plan.funcs let pf {
+        let ir.Func ir_func ← find_ir_func_by_id(pf.ir_module, pf.verified_func.func.id)
+
+        if main_fid ≽ 0 and ir_func.id ≡ main_fid {
+            let string priv_sym ← format_private_body_sym(os)
+            units.append(select_func_with_sym_index(pf, os, priv_sym, sym_idx, false))
+            let bool takes_arena ← ir_func.params.length() ≡ 1
+            units.append(emit_entry_adapter_with_tokens(os, priv_sym, runtime_program_entry_sym(os), encode.default_display_tokens(), takes_arena, entry_ret_ty_str(ir_func)))
+        }
+        else {
+            let string fn_sym ← format_c_symbol(os, ir_func.name)
+            let encode.ObjectUnit fn_unit ← select_func_with_sym_index(pf, os, fn_sym, sym_idx, true)
+            units.append(append_export_aliases(ir_mod, ir_func, os, fn_sym, fn_unit))
+        }
+    }
+
+    return merge_object_units(os, units)
 }
 
 +++ faber test
+
+import from "./asm"
 import from "./encode"
 import from "./select_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:isa/validate"
 import from "norma:lir/decode" let decoder
 import from "norma:lir/program"
+import from "norma:lir/types"
 
-const string MINIMAL_LIR = "(lir (schema 1) (name \"stub\") (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 42))) (ret v0)))))"
-
-fn decode_stub_program() → program.Program {
+fn decode_test_lir(string sexp_text) → program.Program {
     do {
-        let decoder.DecodedLir dec ← decoder.decode_with_header(MINIMAL_LIR)
+        let decoder.DecodedLir dec ← decoder.decode_with_header(sexp_text)
         return dec.prog
     }
     catch err {
-        panic "failed to decode minimal LIR fixture"
+        panic "LIR decode failed: §"(types.format_codec_error(err))
     }
 }
 
-describe "aarch64 select_abi frozen stub" {
-    test "fails closed on entry adapter, module verification, and validated LIR until Wave 4b #2699" {
-        mut string entry_err ← ""
+fn select_lir_ok(string sexp_text, profile.TargetProfile prof) → encode.ObjectUnit {
+    let program.Program prog ← decode_test_lir(sexp_text)
 
-        do {
-            let encode.ObjectUnit ? ← select_abi.emit_entry_adapter(encode.target_os_darwin(), "__faber_main", "_main")
-        }
-        catch err {
-            entry_err ← err
-        }
-        assert entry_err.contains("Wave 4b #2699")
-
-        let select_abi.AbiModulePlan plan ← select_abi.AbiModulePlan {
-            target_profile ← profile.aarch64_apple_darwin(),
-            funcs ← empty,
-            data_objects ← empty,
-            extern_data ← empty,
-            data_relocs ← empty
-        }
-        mut string verify_err ← ""
-
-        do {
-            select_abi.verify_abi_module(plan)
-        }
-        catch err {
-            verify_err ← err
-        }
-        assert verify_err.contains("Wave 4b #2699")
-
-        let program.Program prog ← decode_stub_program()
-        mut string lir_err ← ""
-
-        do {
-            let encode.ObjectUnit ? ← select_abi.select_validated_lir(prog, profile.aarch64_unknown_linux_gnu())
-        }
-        catch err {
-            lir_err ← err
-        }
-        assert lir_err.contains("Wave 4b #2699")
-        assert select_abi.describe_wave_4b_imports() ≡ "select_int+select_wide_fp"
+    do {
+        return select_abi.select_validated_lir(prog, prof)
+    }
+    catch err {
+        panic "select_validated_lir failed: §"(err)
     }
 }
+
+fn verify_mod_err(select_abi.AbiModulePlan plan) → string {
+    do {
+        select_abi.verify_abi_module(plan)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn verify_func_err(select_abi.PreparedAbiFunc pf, encode.TargetOs os) → string {
+    do {
+        select_abi.verify_prepared_abi_func(pf, os)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn has_reloc_sym_kind(list<encode.ObjTextReloc> relocs, string sym, encode.TextRelocKind kind) → bool {
+    for from relocs let r {
+        if r.symbol ≡ sym and r.kind ≡ kind then return true
+    }
+
+    return false
+}
+
+fn has_defined_sym(list<encode.ObjSym> syms, string name) → bool {
+    for from syms let s {
+        if s.name ≡ name then return true
+    }
+
+    return false
+}
+
+fn prepare_ir_func(ir.Func f, ir.Module m, profile.TargetProfile prof, list<calls.RuntimeBinding> bindings) → select_abi.PreparedAbiFunc {
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        return select_abi.prepare_abi_func(vf, m, prof, 1, bindings)
+    }
+    catch err {
+        panic "prepare_ir_func failed"
+    }
+}
+
+fn build_single_func_module(string mod_name, ir.Func f, list<ir.DataObject> data_objs, list<ir.Import> imps, list<ir.ExportEntry> exports) → ir.Module {
+    do {
+        return ir.build_module_full(mod_name, 1, data_objs, imps, [f], exports, exports)
+    }
+    catch err {
+        panic "build_module_full failed: §"(ir.format_build_error(err))
+    }
+}
+
+fn make_two_live_across_call_func() → ir.Module {
+    let ir.Origin orig ← ir.origin(0, 0, 0, 0)
+    let ir.FuncSig callee_sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+    let ir.Import imp ← ir.Import { id ← 0, name ← "ext_hook", sig ← callee_sig }
+    mut list<ir.Inst> insts ← []
+    insts.append(ir.make_inst(0, [ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I64 }], variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 0 }, orig))
+    insts.append(ir.make_inst(1, [ir.ValBinding { val ← 3, ty ← ir.ScalarTy.F64 }], variant ir.ScalarOp.Copy { src ← 1 }, orig))
+    insts.append(ir.make_inst(2, [ir.ValBinding { val ← 4, ty ← ir.ScalarTy.I64 }], variant ir.ScalarOp.CallImport { import_id ← 0, args ← [0] }, orig))
+    insts.append(ir.make_inst(3, [ir.ValBinding { val ← 5, ty ← ir.ScalarTy.I64 }], variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 4 }, orig))
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [5, 3] }, term_origin ← orig }
+    let list<ir.FuncParam> ps ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F64, origin ← orig }]
+
+    do {
+        let ir.Func f ← ir.build_func_full(0, "keep_live", 1, ps, [ir.ScalarTy.I64, ir.ScalarTy.F64], types.CallConv.FaberFast, null, [], 0, [bb0])
+        return build_single_func_module("live_mod", f, [], [imp], [])
+    }
+    catch err {
+        panic "build_func_full failed: §"(ir.format_build_error(err))
+    }
+}
+
+fn clone_pf_with_rev(select_abi.PreparedAbiFunc pf, signed rev) → select_abi.PreparedAbiFunc {
+    return select_abi.PreparedAbiFunc { verified_func ← pf.verified_func, ir_module ← pf.ir_module, target_profile ← pf.target_profile, profile_revision ← rev, verified_reg_plan ← pf.verified_reg_plan, storage_plan ← pf.storage_plan, verified_frame_plan ← pf.verified_frame_plan, verified_call_plan ← pf.verified_call_plan, verified_call_abi_plan ← pf.verified_call_abi_plan, runtime_bindings ← pf.runtime_bindings, edge_copy_plans ← pf.edge_copy_plans, call_specs ← pf.call_specs, mem_specs ← pf.mem_specs, addr_specs ← pf.addr_specs }
+}
+
+describe "aarch64 select_abi" {
+    test "describe_wave_4b_imports and profile validation" {
+        let string desc ← select_abi.describe_wave_4b_imports()
+        assert desc.contains("Wave 4d")
+        assert profile.validate_profile(profile.aarch64_apple_darwin()).is_empty()
+        assert profile.validate_profile(profile.aarch64_unknown_linux_gnu()).is_empty()
+    }
+
+    test "entry adapters emit Darwin and Linux symbols, display tokens, and exit traps" {
+        do {
+            let encode.DisplayTokens toks ← encode.DisplayTokens { true_tok ← "yes", false_tok ← "no", none_tok ← "nil", tuple_tok ← "pair" }
+            let encode.ObjectUnit du ← select_abi.emit_entry_adapter_with_tokens(encode.target_os_darwin(), "__faber_main", "___faber_program_entry_v1", toks, true, "i64")
+            let string dasm ← asm.render(du)
+            assert has_defined_sym(du.defined, "___faber_program_entry_v1")
+            assert has_reloc_sym_kind(du.text_relocs, "___faber_clif_v1_set_display_tokens", encode.TextRelocKind.Branch26)
+            assert has_reloc_sym_kind(du.text_relocs, "__faber_main", encode.TextRelocKind.Branch26)
+            assert has_reloc_sym_kind(du.text_relocs, "___faber_clif_v1_trap", encode.TextRelocKind.Branch26)
+            assert dasm.contains("stp x29, x30, [sp, #-16]!")
+            assert dasm.contains("b.hi")
+            assert dasm.contains("brk #0")
+            assert ¬dasm.contains(".long")
+
+            let encode.ObjectUnit lu32 ← select_abi.emit_entry_adapter_with_tokens(encode.target_os_linux(), "_faber_main", "__faber_program_entry_v1", toks, false, "i32")
+            let string lasm32 ← asm.render(lu32)
+            assert has_defined_sym(lu32.defined, "__faber_program_entry_v1")
+            assert has_reloc_sym_kind(lu32.text_relocs, "__faber_clif_v1_set_display_tokens", encode.TextRelocKind.Branch26)
+            assert has_reloc_sym_kind(lu32.text_relocs, "__faber_clif_v1_trap", encode.TextRelocKind.Branch26)
+            assert lasm32.contains("sbfm x0, x0, #0, #31")
+            assert ¬lasm32.contains(".long")
+
+            let encode.ObjectUnit lu_void ← select_abi.emit_entry_adapter_with_tokens(encode.target_os_linux(), "_faber_main", "__faber_program_entry_v1", encode.default_display_tokens(), true, "")
+            let string lasm_void ← asm.render(lu_void)
+            assert ¬has_reloc_sym_kind(lu_void.text_relocs, "__faber_clif_v1_trap", encode.TextRelocKind.Branch26)
+            assert ¬lasm_void.contains("brk #0")
+            assert ¬lasm_void.contains(".long")
+        }
+        catch err {
+            panic "entry adapter failed: §"(err)
+        }
+    }
+
+    test "prologues and epilogues handle leaf, FrameRecord, and large >4095 frames" {
+        let string leaf_lir ← "(lir (schema 1) (name \"leaf\") (entries) (functions (fn fn0 \"leaf_add\" (sig (cc fast) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int add v0 v1)) (ret v2)))))"
+        let encode.ObjectUnit leaf_du ← select_lir_ok(leaf_lir, profile.aarch64_apple_darwin())
+        let string leaf_asm ← asm.render(leaf_du)
+        assert leaf_asm.contains("_leaf_add:")
+        assert leaf_asm.contains("ret")
+        assert ¬leaf_asm.contains(".long")
+
+        let string big_lir ← "(lir (schema 1) (name \"bigframe\") (entries) (functions (fn fn0 \"big_frame\" (sig (cc c) (params i64) (rets i64)) (slots (slot s0 local (size 8192) (align 16))) (block bb0 (params (v0 i64)) (inst (res (v1 ptr)) (stack.addr s0)) (inst (res) (store v1 0 v0 (bytes 8))) (inst (res (v2 i64)) (load i64 v1 4096 (bytes 8))) (ret v2)))))"
+        let encode.ObjectUnit big_lu ← select_lir_ok(big_lir, profile.aarch64_unknown_linux_gnu())
+        let string big_asm ← asm.render(big_lu)
+        if ¬big_asm.contains("big_frame:") then panic "missing big_frame:\n§"(big_asm)
+        if ¬big_asm.contains("sub sp, sp,") then panic "missing sub sp in:\n§"(big_asm)
+        if ¬big_asm.contains("add sp, sp,") then panic "missing add sp in:\n§"(big_asm)
+        assert ¬big_asm.contains(".long")
+    }
+
+    test "callee-saved GPR and FP registers are saved and restored across calls" {
+        let ir.Module m ← make_two_live_across_call_func()
+        let ir.Func f ← m.functions[0]
+        let list<calls.RuntimeBinding> binds ← [calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← "ext_hook", sig ← calls.CallSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }, provides_arena ← false }]
+        let select_abi.PreparedAbiFunc pf ← prepare_ir_func(f, m, profile.aarch64_apple_darwin(), binds)
+        assert pf.verified_frame_plan.plan.saved_regs_bytes ≻ 0 or pf.verified_frame_plan.plan.saved_fp_regs_bytes ≻ 0
+
+        do {
+            let encode.ObjectUnit u ← select_abi.select_func(pf, encode.target_os_darwin(), "_keep_live")
+            let string s ← asm.render(u)
+            assert s.contains("_keep_live:")
+            assert has_reloc_sym_kind(u.text_relocs, "ext_hook", encode.TextRelocKind.Branch26)
+            assert s.contains("stp x29, x30, [sp,")
+            assert s.contains("ldp x29, x30, [sp,")
+            assert s.contains("str d8, [sp,") or s.contains("stp d8,")
+            assert s.contains("x19")
+            assert ¬s.contains(".long")
+        }
+        catch err {
+            panic "callee-save select_func failed: §"(err)
+        }
+    }
+
+    test "direct, imported, indirect calls, FaberFast multi-ret (i128, i128), and PlatformC" {
+        let string calls_lir ← "(lir (schema 1) (name \"calls\") (imports (import imp0 \"c_sink\" (sig (cc c) (params i64 f64) (rets i64)))) (entries) (functions (fn fn0 \"ret_two_128\" (sig (cc fast) (params i128 i128) (rets i128 i128)) (block bb0 (params (v0 i128) (v1 i128)) (ret v1 v0))) (fn fn1 \"caller\" (sig (cc fast) (params ptr i64 f64 i128 i128) (rets i64)) (block bb0 (params (v0 ptr) (v1 i64) (v2 f64) (v3 i128) (v4 i128)) (inst (res (v5 i128) (v6 i128)) (call fn0 v3 v4)) (inst (res (v7 i64)) (call.import imp0 v1 v2)) (inst (res (v8 i64)) (call.indirect (sig (cc c) (params i64) (rets i64)) v0 v7)) (inst (res (v9 i64)) (convert trunc v5 i64)) (inst (res (v10 i64)) (int add v8 v9)) (ret v10)))))"
+        let encode.ObjectUnit du ← select_lir_ok(calls_lir, profile.aarch64_apple_darwin())
+        let string dasm ← asm.render(du)
+        assert dasm.contains("_ret_two_128:")
+        assert dasm.contains("_caller:")
+        assert has_reloc_sym_kind(du.text_relocs, "_ret_two_128", encode.TextRelocKind.Branch26)
+        assert has_reloc_sym_kind(du.text_relocs, "_c_sink", encode.TextRelocKind.Branch26)
+        assert dasm.contains("blr ")
+        assert ¬dasm.contains(".long")
+
+        let encode.ObjectUnit lu ← select_lir_ok(calls_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert has_reloc_sym_kind(lu.text_relocs, "ret_two_128", encode.TextRelocKind.Branch26)
+        assert has_reloc_sym_kind(lu.text_relocs, "c_sink", encode.TextRelocKind.Branch26)
+        assert ¬lasm.contains(".long")
+    }
+
+    test "outgoing stack args (>8) and incoming (>8) stack parameters" {
+        let string stk_lir ← "(lir (schema 1) (name \"stack_args\") (entries) (functions (fn fn0 \"sum10\" (sig (cc fast) (params i64 i64 i64 i64 i64 i64 i64 i64 i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64) (v2 i64) (v3 i64) (v4 i64) (v5 i64) (v6 i64) (v7 i64) (v8 i64) (v9 i64)) (inst (res (v10 i64)) (int add v8 v9)) (inst (res (v11 i64)) (int add v10 v0)) (ret v11))) (fn fn1 \"pass10\" (sig (cc fast) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (call fn0 v0 v0 v0 v0 v0 v0 v0 v0 v0 v0)) (ret v1)))))"
+        let encode.ObjectUnit du ← select_lir_ok(stk_lir, profile.aarch64_apple_darwin())
+        let string dasm ← asm.render(du)
+        assert dasm.contains("_sum10:")
+        assert dasm.contains("_pass10:")
+        assert dasm.contains("[sp")
+        assert ¬dasm.contains(".long")
+    }
+
+    test "cycle-safe parallel EdgeCopyPlan across loop backedge" {
+        let string loop_lir ← "(lir (schema 1) (name \"swaploop\") (entries) (functions (fn fn0 \"swap_loop\" (sig (cc fast) (params i64 i64 i64 f64 f64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64) (v2 i64) (v3 f64) (v4 f64)) (jmp (bb1 v0 v1 v2 v3 v4))) (block bb1 (params (v5 i64) (v6 i64) (v7 i64) (v8 f64) (v9 f64)) (inst (res (v10 i64)) (const (i64 0))) (inst (res (v11 i8)) (cmp sgt v7 v10)) (br v11 (bb2 v6 v5 v7 v9 v8) (bb3 v5))) (block bb2 (params (v12 i64) (v13 i64) (v14 i64) (v15 f64) (v16 f64)) (inst (res (v17 i64)) (const (i64 1))) (inst (res (v18 i64)) (int sub v14 v17)) (jmp (bb1 v12 v13 v18 v15 v16))) (block bb3 (params (v19 i64)) (ret v19)))))"
+        let encode.ObjectUnit lu ← select_lir_ok(loop_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert lasm.contains("swap_loop:")
+        assert lasm.contains("b.")
+        assert ¬lasm.contains(".long")
+    }
+
+    test "DataAddr, FuncAddr, PtrAdd, Load/Store all widths, and DataSectionObject relocs" {
+        let string mem_lir ← "(lir (schema 1) (name \"memwidths\") (data (obj data0 \"ro_msg\" (align 8) (readonly #true) (section \"rodata\") (bytes 104 101 108 108 111 0 0 0)) (obj data1 \"rw_buf\" (align 16) (readonly #false) (section \"data\") (bytes 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)) (obj data2 \"bss_arr\" (align 16) (readonly #false) (section \"bss\") (bytes 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))) (entries) (functions (fn fn0 \"target_fn\" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 7))) (ret v0))) (fn fn1 \"exercise_mem\" (sig (cc fast) (params i8 i16 i32 i64 i128 f32 f64 v128.i32) (rets i64)) (block bb0 (params (v0 i8) (v1 i16) (v2 i32) (v3 i64) (v4 i128) (v5 f32) (v6 f64) (v7 v128.i32)) (inst (res (v8 ptr)) (data.addr data0)) (inst (res (v9 ptr)) (data.addr data1)) (inst (res (v10 ptr)) (data.addr data2)) (inst (res (v11 ptr)) (func.addr fn0)) (inst (res (v12 i64)) (const (i64 16))) (inst (res (v13 ptr)) (ptr.add v10 v12)) (inst (res) (store v13 0 v0 natural)) (inst (res) (store v13 2 v1 natural)) (inst (res) (store v13 4 v2 natural)) (inst (res) (store v13 8 v3 (volatile (bytes 8)))) (inst (res) (store v9 0 v4 (bytes 16))) (inst (res) (store v13 16 v5 natural)) (inst (res) (store v13 24 v6 natural)) (inst (res) (store v13 32 v7 (bytes 16))) (inst (res (v14 i8)) (load i8 v13 0 natural)) (inst (res (v15 i16)) (load i16 v13 2 natural)) (inst (res (v16 i32)) (load i32 v13 4 natural)) (inst (res (v17 i64)) (load i64 v8 0 natural)) (inst (res (v18 i128)) (load i128 v9 0 (bytes 16))) (inst (res (v19 f32)) (load f32 v13 16 natural)) (inst (res (v20 f64)) (load f64 v13 24 natural)) (inst (res (v21 v128.i32)) (load v128.i32 v13 32 (bytes 16))) (ret v17)))))"
+        let encode.ObjectUnit du ← select_lir_ok(mem_lir, profile.aarch64_apple_darwin())
+        let string dasm ← asm.render(du)
+        assert dasm.contains("@PAGE")
+        assert dasm.contains("@PAGEOFF")
+        assert has_reloc_sym_kind(du.text_relocs, "_ro_msg", encode.TextRelocKind.Page21)
+        assert has_reloc_sym_kind(du.text_relocs, "_target_fn", encode.TextRelocKind.Page21)
+        assert has_defined_sym(du.defined, "_ro_msg")
+        assert has_defined_sym(du.defined, "_rw_buf")
+        assert has_defined_sym(du.defined, "_bss_arr")
+        assert du.bss_size ≽ 64
+        assert ¬dasm.contains(".long")
+
+        let encode.ObjectUnit lu ← select_lir_ok(mem_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert lasm.contains(":lo12:ro_msg")
+        assert lasm.contains(":lo12:target_fn")
+        assert ¬lasm.contains(".long")
+
+        let select_abi.DataSectionObject d0 ← select_abi.DataSectionObject { symbol_id ← 1, symbol_name ← "ptr_table", global ← true, readonly ← false, zerofill ← false, bytes ← [0, 0, 0, 0, 0, 0, 0, 0], align_bytes ← 8 }
+        let select_abi.ExternDataSymbol ext ← select_abi.ExternDataSymbol { symbol_id ← 2, symbol_name ← "ext_sym" }
+        let select_abi.DataPtrReloc drel ← select_abi.DataPtrReloc { data_symbol_id ← 1, offset_bytes ← 0, target_symbol ← "ext_sym" }
+        let select_abi.AbiModulePlan dplan ← select_abi.AbiModulePlan { target_profile ← profile.aarch64_unknown_linux_gnu(), funcs ← [], data_objects ← [d0], extern_data ← [ext], data_relocs ← [drel] }
+
+        do {
+            let encode.ObjectUnit mdu ← select_abi.select_module(dplan)
+            assert mdu.data_relocs.length() ≡ 1
+            assert mdu.data_relocs[0].symbol ≡ "ext_sym"
+        }
+        catch err {
+            panic "DataPtrReloc select_module failed: §"(err)
+        }
+    }
+
+    test "MemCopy and MemZero emit unrolled constant <=64 and loop >64/dynamic" {
+        let string memops_lir ← "(lir (schema 1) (name \"memops\") (entries) (functions (fn fn0 \"small_memops\" (sig (cc fast) (params ptr ptr) (rets)) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i64)) (const (i64 24))) (inst (res) (memcpy v0 v1 v2)) (inst (res (v3 i64)) (const (i64 16))) (inst (res) (memzero v1 v3)) (ret))) (fn fn1 \"large_memops\" (sig (cc fast) (params ptr ptr i64) (rets)) (block bb0 (params (v0 ptr) (v1 ptr) (v2 i64)) (inst (res (v3 i64)) (const (i64 128))) (inst (res) (memcpy v0 v1 v3)) (inst (res) (memzero v0 v2)) (ret)))))"
+        let encode.ObjectUnit lu ← select_lir_ok(memops_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert lasm.contains("small_memops:")
+        assert lasm.contains("large_memops:")
+        assert lasm.contains("cbz ")
+        assert lasm.contains("cbnz ")
+        assert ¬lasm.contains(".long")
+    }
+
+    test "select_validated_lir multi-func Darwin and Linux with export alias and asm check" {
+        let string full_lir ← "(lir (schema 1) (name \"full_app\") (data (obj data0 \"seed\" (align 8) (readonly #true) (section \"rodata\") (bytes 42 0 0 0 0 0 0 0))) (imports (import imp0 \"rt_bump\" (sig (cc c) (params i64) (rets i64)))) (entries (entry main \"main\" fn1) (entry export \"pub_add\" fn0)) (functions (fn fn0 \"helper_add\" (sig (cc fast) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int add v0 v1)) (ret v2))) (fn fn1 \"main_fn\" (sig (cc fast) (params ptr) (rets i64)) (block bb0 (params (v0 ptr)) (inst (res (v1 ptr)) (data.addr data0)) (inst (res (v2 i64)) (load i64 v1 0 (bytes 8))) (inst (res (v3 i64)) (call fn0 v2 v2)) (inst (res (v4 i64)) (call.import imp0 v3)) (ret v4)))))"
+        let encode.ObjectUnit du ← select_lir_ok(full_lir, profile.aarch64_apple_darwin())
+        let string dasm ← asm.render(du)
+        assert dasm.contains("___faber_program_entry_v1:")
+        assert dasm.contains("Lfaber_entry_body:")
+        assert dasm.contains("_helper_add:")
+        assert dasm.contains("_pub_add:")
+        assert has_reloc_sym_kind(du.text_relocs, "_rt_bump", encode.TextRelocKind.Branch26)
+        assert has_reloc_sym_kind(du.text_relocs, "_seed", encode.TextRelocKind.Page21)
+        assert ¬dasm.contains(".long")
+
+        let encode.ObjectUnit lu ← select_lir_ok(full_lir, profile.aarch64_unknown_linux_gnu())
+        let string lasm ← asm.render(lu)
+        assert lasm.contains("__faber_program_entry_v1:")
+        assert lasm.contains(".Lfaber_entry_body:")
+        assert lasm.contains("helper_add:")
+        assert lasm.contains("pub_add:")
+        assert has_reloc_sym_kind(lu.text_relocs, "rt_bump", encode.TextRelocKind.Branch26)
+        assert has_reloc_sym_kind(lu.text_relocs, "seed", encode.TextRelocKind.Page21)
+        assert ¬lasm.contains(".long")
+    }
+
+    test "fail-closed proof currency and verification refusals" {
+        let ir.Module m ← make_two_live_across_call_func()
+        let ir.Func f ← m.functions[0]
+        let list<calls.RuntimeBinding> binds ← [calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← "ext_hook", sig ← calls.CallSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }, provides_arena ← false }]
+        let select_abi.PreparedAbiFunc pf ← prepare_ir_func(f, m, profile.aarch64_apple_darwin(), binds)
+
+        assert verify_func_err(pf, encode.target_os_linux()).contains("TargetOs")
+        assert verify_func_err(clone_pf_with_rev(pf, 99), encode.target_os_darwin()).contains("stale")
+
+        let select_abi.PreparedAbiFunc missing_calls ← select_abi.PreparedAbiFunc { verified_func ← pf.verified_func, ir_module ← pf.ir_module, target_profile ← pf.target_profile, profile_revision ← pf.profile_revision, verified_reg_plan ← pf.verified_reg_plan, storage_plan ← pf.storage_plan, verified_frame_plan ← pf.verified_frame_plan, verified_call_plan ← pf.verified_call_plan, verified_call_abi_plan ← pf.verified_call_abi_plan, runtime_bindings ← pf.runtime_bindings, edge_copy_plans ← pf.edge_copy_plans, call_specs ← [], mem_specs ← pf.mem_specs, addr_specs ← pf.addr_specs }
+        assert verify_func_err(missing_calls, encode.target_os_darwin()).contains("CallLoweringSpec")
+
+        let frame.FramePlan bad_fp ← frame.FramePlan { func_id ← pf.verified_frame_plan.plan.func_id, func_revision ← pf.verified_frame_plan.plan.func_revision, target_id ← pf.verified_frame_plan.plan.target_id, profile_revision ← pf.verified_frame_plan.plan.profile_revision, stack_align ← 8, saved_regs_bytes ← 0, locals_bytes ← 0, spills_bytes ← 0, outgoing_args_bytes ← 0, total_frame_bytes ← 8, red_zone_used_bytes ← 0, uses_frame_pointer ← false, slots ← [] }
+        let frame.VerifiedFramePlan bad_vfp ← frame.VerifiedFramePlan { plan ← bad_fp, verified_func_revision ← pf.verified_frame_plan.verified_func_revision, verified_target_id ← pf.verified_frame_plan.verified_target_id, verified_profile_revision ← pf.verified_frame_plan.verified_profile_revision }
+        let select_abi.PreparedAbiFunc bad_align_pf ← select_abi.PreparedAbiFunc { verified_func ← pf.verified_func, ir_module ← pf.ir_module, target_profile ← pf.target_profile, profile_revision ← pf.profile_revision, verified_reg_plan ← pf.verified_reg_plan, storage_plan ← pf.storage_plan, verified_frame_plan ← bad_vfp, verified_call_plan ← pf.verified_call_plan, verified_call_abi_plan ← pf.verified_call_abi_plan, runtime_bindings ← pf.runtime_bindings, edge_copy_plans ← pf.edge_copy_plans, call_specs ← pf.call_specs, mem_specs ← pf.mem_specs, addr_specs ← pf.addr_specs }
+        assert verify_func_err(bad_align_pf, encode.target_os_darwin()).contains("FramePlan")
+
+        let select_abi.DataSectionObject bss_d ← select_abi.DataSectionObject { symbol_id ← 1, symbol_name ← "bss_obj", global ← true, readonly ← false, zerofill ← true, bytes ← [0, 0, 0, 0, 0, 0, 0, 0], align_bytes ← 8 }
+        let select_abi.DataPtrReloc bad_rel ← select_abi.DataPtrReloc { data_symbol_id ← 1, offset_bytes ← 0, target_symbol ← "missing_target" }
+        let select_abi.AbiModulePlan bad_dplan ← select_abi.AbiModulePlan { target_profile ← profile.aarch64_apple_darwin(), funcs ← [], data_objects ← [bss_d], extern_data ← [], data_relocs ← [bad_rel] }
+        assert verify_mod_err(bad_dplan).length() ≻ 0
+    }
+}
+
