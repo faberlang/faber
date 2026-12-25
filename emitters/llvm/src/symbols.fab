@@ -64,6 +64,13 @@ fn import_symbol(string name) → string {
     return «@"§"»(llvm_escape_string(name))
 }
 
+const list<string> NORETURN_TRAP_SYMBOLS = ["__faber_rt_v1_trap", "__faber_rt_v1_trap_kind_site", "__faber_rt_v1_trap_conversion_status", "__faber_rt_v1_trap_store", "__faber_rt_v1_trap_store_wide", "__faber_rt_v1_trap_float_store", "__faber_clif_v1_trap"]
+
+@ public
+fn is_noreturn_trap_symbol(string name) → bool {
+    return NORETURN_TRAP_SYMBOLS.contains(canonical_symbol_key(name))
+}
+
 @ public
 fn trap_helper_symbol() → string {
     return "@__faber_rt_v1_trap_kind_site"
@@ -71,7 +78,7 @@ fn trap_helper_symbol() → string {
 
 @ public
 fn trap_helper_declare() → string {
-    return "declare ccc void §(ptr, i32, i32) noreturn"(trap_helper_symbol())
+    return "declare ccc void §(ptr, i32, i32) noreturn cold"(trap_helper_symbol())
 }
 
 @ public
@@ -202,7 +209,7 @@ describe "deterministic declare registry" {
         sym.note_trap_helper(mut reg)
         let list<string> lines ← sym.emit_declares(reg)
         assert lines.length() ≡ 3
-        assert lines[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn"
+        assert lines[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn cold"
         assert lines[1] ≡ "declare float @llvm.fma.f32(float, float, float)"
         assert lines[2] ≡ "declare double @llvm.fma.f64(double, double, double)"
     }
@@ -214,5 +221,20 @@ describe "deterministic declare registry" {
         let list<string> lines ← sym.emit_declares(reg)
         assert lines.length() ≡ 1
         assert lines[0].contains("__faber_rt_v1_set_display_tokens")
+    }
+
+    test "recognizes all known noreturn runtime trap symbols in raw, @, and quoted forms" {
+        let list<string> traps ← ["__faber_rt_v1_trap", "__faber_rt_v1_trap_kind_site", "__faber_rt_v1_trap_conversion_status", "__faber_rt_v1_trap_store", "__faber_rt_v1_trap_store_wide", "__faber_rt_v1_trap_float_store", "__faber_clif_v1_trap"]
+
+        for from traps let name {
+            assert sym.is_noreturn_trap_symbol(name)
+            assert sym.is_noreturn_trap_symbol("@§"(name))
+            assert sym.is_noreturn_trap_symbol(sym.import_symbol(name))
+        }
+
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_text_concat")
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_float_store_message")
+        assert ¬ sym.is_noreturn_trap_symbol("printf")
+        assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_trap_extra")
     }
 }
