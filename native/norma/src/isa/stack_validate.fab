@@ -69,7 +69,7 @@ target byte emission occurs.
 \begin{itemize}
   \item \textbf{Scalar integer wasm32 slice only:} checks \texttt{i32} and
         \texttt{i64} operand types and \texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64}
-        source annotations; floats, SIMD128, linear memory, tables, and calls
+        source annotations; floats, SIMD128, tables, and calls
         are outside this slice.
   \item \textbf{Branch depth excludes implicit function return frame:}
         \texttt{Br} and \texttt{BrTable} depths index explicit
@@ -94,6 +94,7 @@ target byte emission occurs.
 import from "norma:isa/copies"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:isa/validate"
 import from "norma:isa/stack_plan"
 
 @ public
@@ -805,6 +806,7 @@ fn sim_inst_value(mut SimState st, stack_plan.StackInst si) → void {
             pop_expected(mut st, si, operand_ty)
             push_ty(mut st, stack_plan.WasmValTy.I32)
         }
+        case stack_plan.StackOp.Memory let ?, ?, ?, ?, ?, ? then check_effect(mut st, si, empty, empty, false)
         case stack_plan.StackOp.Select let ty {
             let string target_id ← st.profile.id
 
@@ -1230,6 +1232,35 @@ fn verify_cfg_edge_transfers(stack_plan.FuncStackPlan plan, ir.Func current, pro
 }
 
 @ public
+fn is_memory(stack_plan.StackInst si) → bool {
+    match si.op {
+        case stack_plan.StackOp.Memory let ?, ?, ?, ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+# A balanced stack alone cannot detect a different same-width operand, a
+# deleted store or a load moved across a branch. Replay the SSA assignment.
+fn memory_consistent(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p) → bool {
+    if ¬ plan.insts.any(is_memory) and ¬ current.blocks.any(fn (ir.Block b) capture ∴ b.insts.any(fn (ir.Inst i) capture ∴ ir.is_memory(i))) {
+        return true
+    }
+
+    if p.arch ≢ profile.Arch.Wasm32 or p.ptr_bytes ≢ 4 {
+        return false
+    }
+
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(current)
+        let stack_plan.FuncStackPlan expected ← stack_plan.plan_func(vf, p, plan.profile_revision)
+        return plan.locals ≡ expected.locals and plan.insts ≡ expected.insts
+    }
+    catch err {
+        return false
+    }
+}
+
+@ public
 fn verify_func_stack_plan(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision) → list<StackVerifyError> {
     mut list<StackVerifyError> errors ← empty
     check_profile_and_revision(plan, current, p, profile_revision, mut errors)
@@ -1239,6 +1270,11 @@ fn verify_func_stack_plan(stack_plan.FuncStackPlan plan, ir.Func current, profil
     check_region_table(plan, mut errors)
     simulate_plan(plan, p, mut errors)
     verify_cfg_edge_transfers(plan, current, p, mut errors)
+
+    if ¬ memory_consistent(plan, current, p) {
+        errors.append(make_error(StackVerifyErrorKind.UnsupportedOp, current.id, current.entry_block, -1, null, ir.origin(current.id, current.entry_block, -1, 0), "memory plan differs from ISA operands or instruction order"))
+    }
+
     return errors
 }
 

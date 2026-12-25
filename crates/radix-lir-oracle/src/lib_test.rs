@@ -5,6 +5,87 @@ use radix_lir::{
     ValidationError, sexp, validate,
 };
 
+#[test]
+fn wasm32_memory_suite_matches_controlled_one_page() {
+    let mut program = sexp::decode(include_str!(
+        "../../../emitters/wasm32/tests/memory_suite.lir"
+    ))
+    .expect("decode shared wasm32 memory fixture");
+    // The oracle reserves 16 bytes before data; size this object so its
+    // address space matches the single-page Wasm fixture exactly.
+    program.data.push(DataObject {
+        id: DataId(0),
+        name: "memory".to_owned(),
+        align: 1,
+        readonly: false,
+        section: None,
+        bytes: vec![0; 65520],
+    });
+    let valid = validate(&program).expect("validate memory fixture");
+    let mut host = NoopHost;
+    let call = |id, args: &[Scalar], host: &mut NoopHost| {
+        run_for_target(&valid, &Target::wasm32(), FuncId(id), args, host)
+    };
+    assert_eq!(
+        call(0, &[Scalar::I64(0xffff_ffff), Scalar::I64(2)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(1)])
+    );
+    assert_eq!(
+        call(1, &[Scalar::I64(101), Scalar::I32(12345)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I32(12345)])
+    );
+    assert_eq!(
+        call(2, &[Scalar::I64(65535), Scalar::I8(127)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I8(127)])
+    );
+    assert_eq!(
+        call(
+            3,
+            &[Scalar::I64(100), Scalar::I64(0x1_0000_0007)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(7)])
+    );
+    assert_eq!(
+        call(4, &[Scalar::I64(100), Scalar::I64(123456)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(123456)])
+    );
+    assert_eq!(
+        call(
+            5,
+            &[Scalar::I64(100), Scalar::I64(0x1_0000_0007)],
+            &mut host
+        )
+        .unwrap(),
+        Outcome::Returned(vec![Scalar::I64(0x5566_7788_0000_0007)])
+    );
+    assert_eq!(
+        call(6, &[Scalar::I64(32)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(32)])
+    );
+    assert_eq!(
+        call(7, &[Scalar::I8(0), Scalar::I64(0)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I32(42)])
+    );
+    assert!(matches!(
+        call(7, &[Scalar::I8(1), Scalar::I64(0)], &mut host),
+        Err(OracleError::InvalidMemoryAccess { .. })
+    ));
+    assert_eq!(
+        call(8, &[Scalar::I64(-1)], &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I8(0)])
+    );
+    assert!(matches!(
+        call(1, &[Scalar::I64(1), Scalar::I32(42)], &mut host),
+        Err(OracleError::InvalidMemoryAccess { .. })
+    ));
+    assert!(matches!(
+        call(1, &[Scalar::I64(65535), Scalar::I32(42)], &mut host),
+        Err(OracleError::InvalidMemoryAccess { .. })
+    ));
+}
+
 /// Demonstrates Faber's exact-in-the-ether `(a + 1) - 1` pattern:
 /// hot path runs native `i64` `sadd.ovf`; on overflow, cold block replays in `i128`
 /// and recovers `i64::MAX` without trapping!

@@ -150,6 +150,11 @@ fn fmt_op(ir.ScalarOp op) → string {
         case ir.ScalarOp.BitBin let bop, lhs, rhs then return "bitbin.§{op} v§{lhs} v§{rhs}"(op: bit_op_name(bop), lhs: lhs, rhs: rhs)
         case ir.ScalarOp.Cmp let cop, lhs, rhs then return "cmp.§{op} v§{lhs} v§{rhs}"(op: cmp_op_name(cop), lhs: lhs, rhs: rhs)
         case ir.ScalarOp.Select let cond, then_val, else_val then return "select v§{cond} v§{tv} v§{fv}"(cond: cond, tv: then_val, fv: else_val)
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
+            if stored ⊭ none then return "store v§ v§ offset=§ align=§"(addr, stored, offset, alignment)
+
+            return "load v§ offset=§ align=§"(addr, offset, alignment)
+        }
         case ir.ScalarOp.Copy let src then return "copy v§"(src)
         case ir.ScalarOp.Convert let cop, src, dst_ty then return "convert.§{op} v§{src} -> §{dst}"(op: convert_op_name(cop), src: src, dst: ir.scalar_ty_name(dst_ty))
     }

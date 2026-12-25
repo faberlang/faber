@@ -71,9 +71,10 @@ canonical LIR layout. Every diagnostic retains its originating
         \texttt{stack\_validate.VerifiedFuncStackPlan} and shadow-stack frame
         revision against \texttt{ir.Func}; module-wide multi-frame planning
         passes call it per function.
-  \item \textbf{Sampled dynamic bases:} dynamic pointer values are represented
-        by \texttt{sample\_addr} plus static \texttt{offset\_bytes}; runtime
-        wasm bounds traps remain mandatory for arbitrary computed addresses.
+  \item \textbf{Dynamic addresses:} \texttt{operations} binds addresses and
+        values to the verified SSA graph and stack locals. Runtime null and
+        span checks apply after wrapping addition. The separate sampled
+        \texttt{accesses} list only describes concrete layout probes.
 \end{itemize}
 
 +++ faber
@@ -86,6 +87,7 @@ import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/stack_validate"
 import from "norma:isa/storage"
+import from "norma:isa/stack_plan"
 
 @ public
 const signed WASM_PAGE_BYTES = 65536
@@ -199,6 +201,7 @@ class WasmMemoryPlan {
     let WasmMemoryConfig config
     let list<WasmDataSegment> data_segments
     let list<ShadowFramePlan> shadow_frames
+    let list<MemoryOpPlan> operations = []
     let list<WasmMemAccess> accesses
     let storage.StoragePlan ∪ none storage_plan
 }
@@ -805,11 +808,70 @@ fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, 
     check_access_span(func_id, acc, cfg, init_bytes, valid_segs, mut errors)
 }
 
+# These accesses have no sample address. The stack verifier binds their
+# concrete locals to the current ISA and rejects missing or reordered ops.
+# Runtime bounds are enforced by Wasm after the effective-address null guard.
+@ public
+fn dynamic_ops(stack_validate.VerifiedFuncStackPlan vfsp) → list<MemoryOpPlan> {
+    mut list<MemoryOpPlan> ops ← empty
+
+    for from vfsp.plan.insts let si {
+        match si.op {
+            case stack_plan.StackOp.Memory let addr, val, store, ty, offset, alignment {
+                let MemoryOpKind kind ← when store then MemoryOpKind.Store else MemoryOpKind.Load
+                ops.append(MemoryOpPlan { access_id ← si.pc, origin ← si.origin, kind ← kind, ty ← ty, address_val ← vfsp.plan.locals[addr].ssa_val ⁇ (-1), value_val ← vfsp.plan.locals[val].ssa_val ⁇ (-1), offset_bytes ← offset, align_bytes ← alignment })
+            }
+            case _ {}
+        }
+    }
+
+    return ops
+}
+
+fn same_operation(MemoryOpPlan a, MemoryOpPlan b) → bool {
+    if a.access_id ≢ b.access_id or a.address_val ≢ b.address_val or a.value_val ≢ b.value_val {
+        return false
+    }
+
+    if a.kind ≢ b.kind or a.ty ≢ b.ty or a.offset_bytes ≢ b.offset_bytes or a.align_bytes ≢ b.align_bytes {
+        return false
+    }
+
+    return ir.origin_matches(a.origin, b.origin.lir_func, b.origin.lir_block, b.origin.lir_inst) and a.origin.derived_step ≡ b.origin.derived_step
+}
+
+fn dynamic_valid(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed revision) → bool {
+    if ¬ stack_validate.verify_func_stack_plan(vfsp.plan, func, p, revision).is_empty() then return false
+
+    let list<MemoryOpPlan> expected ← dynamic_ops(vfsp)
+
+    if expected.length() ≢ plan.operations.length() then return false
+
+    if expected.is_empty() then return true
+
+    if plan.config.null_guard_bytes ≢ 1 or ¬ plan.data_segments.is_empty() or plan.config.shadow_stack_size ≢ 0 {
+        return false
+    }
+
+    for from expected at [i] let a {
+        let MemoryOpPlan b ← plan.operations[i]
+
+        if ¬ same_operation(a, b) then return false
+    }
+
+    return true
+}
+
 @ public
 fn verify_wasm_memory_plan(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision) → list<WasmMemError> {
     mut list<WasmMemError> errors ← empty
     let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
     check_profile_and_revision(plan, vfsp, func, p, profile_revision, mut errors)
+
+    if ¬ dynamic_valid(plan, vfsp, func, p, profile_revision) {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func.id, -1, orig, "dynamic accesses do not match the verified stack plan or memory regions")
+    }
+
     let signed init_bytes ← check_config_pages(func.id, plan.config, orig, mut errors)
     check_config_regions(func.id, plan.config, init_bytes, p, orig, mut errors)
     let list<WasmDataSegment> valid_segs ← check_data_segments(func.id, plan.data_segments, plan.config, init_bytes, mut errors)

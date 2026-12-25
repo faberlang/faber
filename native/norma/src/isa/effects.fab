@@ -32,13 +32,8 @@ arms.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar ops only:} \texttt{op\_effects} inspects
-        \texttt{ir.ScalarOp} only; memory loads/stores, calls, and trapping
-        overflow ops are modeled in sibling modules (\texttt{norma:isa/storage},
-        \texttt{norma:isa/calls}, and extended arithmetic modules), so
-        \texttt{reads\_memory}, \texttt{writes\_memory}, \texttt{has\_call},
-        and \texttt{MayTrapOverflow} are carried on \texttt{EffectSummary} as
-        forward-compatible fields for callers.
+  \item Memory operations read or write memory and may trap. Neither can be
+        speculated into a select. Calls and trapping overflow remain separate.
   \item \textbf{Diamond shape restriction:} \texttt{match\_diamond} folds only
         two-arm branches with empty branch-edge arguments, empty arm block
         parameters, single-predecessor arms, and a non-empty-parameter join
@@ -62,6 +57,7 @@ enum TrapBehavior {
     NoTrap,
     MayTrapDivZero,
     MayTrapOverflow,
+    MayTrapMemory,
     AlwaysTraps
 }
 
@@ -117,6 +113,7 @@ fn trap_behavior_name(TrapBehavior t) → string {
     match t {
         case TrapBehavior.NoTrap then return "no-trap"
         case TrapBehavior.MayTrapDivZero then return "may-trap-div-zero"
+        case TrapBehavior.MayTrapMemory then return "may-trap-memory"
         case TrapBehavior.MayTrapOverflow then return "may-trap-overflow"
         case TrapBehavior.AlwaysTraps then return "always-traps"
     }
@@ -143,6 +140,7 @@ fn div_trap_effect() → EffectSummary {
 @ public
 fn op_effects(ir.ScalarOp op) → EffectSummary {
     match op {
+        case ir.ScalarOp.Memory let ?, ?, ?, stored then return EffectSummary { pure ← false, reads_memory ← stored ⊨ none, writes_memory ← stored ⊭ none, has_call ← false, trap ← TrapBehavior.MayTrapMemory, can_speculate ← false }
         case ir.ScalarOp.IntBin let bop, ?, ? {
             if ir.int_bin_is_div(bop) then return div_trap_effect()
 
@@ -228,9 +226,7 @@ fn distinct_diamond_ids(signed entry_id, signed h, signed t, signed e, signed j)
         return false
     }
 
-    if j ∈ [h, t, e] {
-        return false
-    }
+    if j ∈ [h, t, e] then return false
 
     return entry_id ∉ [t, e, j]
 }

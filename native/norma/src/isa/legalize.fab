@@ -173,6 +173,13 @@ fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
     }
 
     match inst.op {
+        case ir.ScalarOp.Memory let ?, ?, ?, ? {
+            if p.arch ≢ profile.Arch.Wasm32 or p.ptr_bytes ≢ 4 {
+                return variant Refuse { reason ← "linear memory requires wasm32", missing_feature ← null }
+            }
+
+            return variant Direct
+        }
         case ir.ScalarOp.Select let ?, ?, ? {
             if ¬ p.has_select then return variant Refuse { reason ← "target profile does not support select", missing_feature ← null }
 
@@ -205,7 +212,9 @@ fn value_types(ir.Func f) → map<signed, ir.ScalarTy> {
         }
 
         for from b.insts let inst {
-            types[inst.result] ← inst.ty
+            if ir.has_result(inst) {
+                types[inst.result] ← inst.ty
+            }
         }
     }
 

@@ -31,9 +31,8 @@ compiling through \texttt{./pipeline} (\texttt{norma:isa/lower},
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Host-free scalar slice (\texttt{\#1929}):} modules requiring
-        linear memory, static data, runtime imports, floats, or calls fail
-        closed until \texttt{\#1706}--\texttt{\#1709} wire those contracts.
+  \item Integer and pointer accesses use one private page. Static data,
+        unpromoted frame slots and general calls require later slices.
 \end{itemize}
 
 +++ faber

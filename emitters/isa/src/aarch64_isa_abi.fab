@@ -1678,6 +1678,7 @@ fn emit_scalar_inst(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns,
             store_if_spilled(mut cb, assigns, fp, inst.result, dst)
         }
         case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_op(mut cb, assigns, fp, inst, op, src, dst_ty)
+        case ir.ScalarOp.Memory let ?, ?, ?, ? then throw "wasm32 linear memory is unsupported on aarch64"
     }
 }
 

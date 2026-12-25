@@ -59,7 +59,7 @@ allocation.
         \texttt{source\_ty} preserved) and \texttt{i64} (lowered to
         \texttt{WasmValTy.I64} when \texttt{Feature.Int64} is present; refused
         with \texttt{UnsupportedType} otherwise). Floats, \texttt{i128},
-        pointers, SIMD, memory accesses, and calls are outside this slice.
+        SIMD and calls are outside this slice. Memory accesses bind both locals directly.
   \item \textbf{Unreachable blocks:} dead blocks absent from
         \texttt{ir.rpo\_block\_ids} are still verified by
         \texttt{validate.verify\_func} but excluded from the dispatch table and
@@ -223,6 +223,14 @@ union StackOp {
         ir.ScalarTy dst_ty
         WasmValTy src_wasm_ty
         WasmValTy dst_wasm_ty
+    },
+    Memory {
+        signed address_local
+        signed value_local
+        bool is_store
+        ir.ScalarTy ty
+        signed offset
+        signed alignment
     },
     BlockEnter {
         signed region_id
@@ -508,6 +516,8 @@ fn assign_block_locals(ir.Block b, mut list<LocalSlot> locals, mut map<signed, L
     }
 
     for from b.insts let inst {
+        if ¬ ir.has_result(inst) then continue
+
         let signed ? ← append_local(mut locals, mut val_locals, inst.ty, wasm_ty_of(inst.ty), inst.result, LocalRole.Value, inst.origin)
     }
 }
@@ -588,9 +598,20 @@ fn emit_const_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst, ir.ScalarC
 }
 
 fn emit_scalar_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst) → void {
+    match inst.op {
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
+            let signed val ← stored ⁇ inst.result
+            let StackOp op ← variant StackOp.Memory { address_local ← pb.val_locals[addr].index, value_local ← pb.val_locals[val].index, is_store ← stored ⊭ none, ty ← inst.ty, offset ← offset, alignment ← alignment }
+            let signed ? ← emit_op(mut pb, inst.id, block_id, op, make_effect(empty, empty, false), inst.origin)
+            return
+        }
+        case _ {}
+    }
+
     let LocalSlot dst ← pb.val_locals[inst.result]
 
     match inst.op {
+        case ir.ScalarOp.Memory let ?, ?, ?, ? {}
         case ir.ScalarOp.Const let c then emit_const_inst(mut pb, block_id, inst, c)
         case ir.ScalarOp.IntBin let op, lhs, rhs {
             let LocalSlot ls ← emit_local_get(mut pb, inst.id, block_id, lhs, inst.origin)

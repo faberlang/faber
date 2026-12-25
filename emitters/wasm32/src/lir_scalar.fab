@@ -36,7 +36,7 @@ untouched. Every promoted program is immediately re-validated by
 \begin{itemize}
   \item \textbf{Host-free scalar exports only:} does not alter functions with
         calls, static data, runtime imports, or escaping pointers; those wait
-        for linear-memory and call lowering (\texttt{\#1706}--\texttt{\#1709}).
+        for frame and call lowering (\texttt{\#1707}--\texttt{\#1709}).
   \item \textbf{Terminator support:} threads promoted slot block arguments
         across \texttt{Jump} and \texttt{Branch} terminators; functions using
         \texttt{Switch} leave slots unpromoted.
