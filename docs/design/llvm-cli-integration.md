@@ -35,11 +35,11 @@ This document audits live `faber` CLI external-emitter dispatch and settles the 
 | `supports_run` | `false` (but `check_host_run()` allows via `is_host_linked_object_emitter()`) | `false` | `false` |
 | `distinct_build_verb` | omitted (`false`) | omitted (`false`) | omitted (`false`) |
 | `is_host_linked_object_emitter()` | `true` | `false` | **`false`** (blocked by `output_extension == "o"`) |
-| Plugin CLI flags accepted | `--asm`, `--arch`, `--opt <none\|basic>`, `--token-{true,false,none,tuple}` (`emitters/isa/src/main.fab:60,150-159`) | plugin-specific | `-o/--output`, `--arch`, `--opt <none\|basic\|O2\|O3>`, `--emit <ll\|bc\|o\|asm>`, `--token-{true,false,none,tuple}` (`emitters/llvm/src/main.fab:58-174`) |
+| Plugin CLI flags accepted | `--asm`, `--arch`, `--opt <none\|basic>`, `--token-{true,false,none,tuple}` (`emitters/isa/src/main.fab:60,150-159`) | plugin-specific | `-o/--output`, `--out-dir`, `--arch`, `--target-cpu`, `--target-features`, `--tune-cpu`, `--opt <none\|basic\|O2\|O3>`, `--emit <ll\|bc\|o\|asm>`, `--asm`, `--thinlto`, `--thinlto-cache-dir`, `--cgu-count`, `--cgu-policy`, `--llvm-dir`, `--clang`, `--token-{true,false,none,tuple}` (`emitters/llvm/src/main.fab:108-371`) |
 | In `Target::ALL` | No | No | No |
 | In `RunTarget` | Yes (`RunTarget::Isa`, `cli_surface.rs:554`) | No | No |
 
-*(Note: `emitters/llvm/src/main.fab:253-256` currently accepts `--emit` values `ll`, `bc`, `o`, and `asm` in `validate_emit_mode` and fails closed on non-`ll` modes with `llvm_unsupported_emit_mode` until Phase 3 compiled emission lands. It does **not** accept bare `--asm`, `--llvm-dir`, or `--clang` yet; see §3.1–§3.3 and §5.)*
+*(Note: `emitters/llvm/src/main.fab` accepts `--emit` values `ll`, `bc`, `o`, and `asm` as well as `--asm`, `--llvm-dir`, and `--clang` (plus Phase 4 CGU/ThinLTO flags `--out-dir`, `--cgu-count`, `--cgu-policy`, `--thinlto`, `--thinlto-cache-dir`, `--target-cpu`, `--target-features`, `--tune-cpu`). Default `--emit=ll` writes textual `.ll` IR with zero host LLVM toolchain; `--emit=o|bc|asm` and `--asm` invoke discovered LLVM 18+ `clang` via `compile.fab` and fail closed on missing, unsupported, or failing toolchains (`llvm_toolchain_*`, exits `69`/`70`).)*
 
 ### 2.2 Live Rust files, symbols, and current behavior
 
@@ -85,10 +85,10 @@ This document audits live `faber` CLI external-emitter dispatch and settles the 
 
 1. **`--token-*` forwarding is absent in Rust today.** `emitters/isa/src/main.fab` and `emitters/llvm/src/main.fab` both parse `--token-true`, `--token-false`, `--token-none`, and `--token-tuple`, but `crates/faber/src/commands/emitter_plugin.rs` never passes them. Defaulting to English tokens in `llvm` would silently break localized `bool` / `none` / tuple display output on non-English `faber build -t llvm` programs unless 3c forwards them.
 2. **`output_extension: "ll"` vs `is_host_linked_object_emitter()`.** Because `faber-emit-llvm` must keep `"output_extension": "ll"` so `faber emit -t llvm` outputs textual `.ll` with zero host LLVM toolchain, `is_host_linked_object_emitter()` (`output_extension == "o"`) cannot recognize `llvm` as-is.
-3. **`--asm` expects `--emit=asm`, not `--asm`.** `emitter_plugin.rs:2708` currently pushes `"--asm"`, which `faber-emit-llvm` rejects as `llvm_invalid_option`.
+3. **`--asm` vs `--emit=asm` in Rust `emitter_plugin.rs`:** `emitter_plugin.rs` forwards `"--emit=asm"` for `llvm` (while `emitters/llvm/src/main.fab` also accepts `--asm` directly as an alias for `--emit=asm`).
 4. **`clif_build.rs` object validation covers only 2 of the 5 LLVM triples.** `validate_object_for_triple` and `host_isa_target_triple` do not yet cover `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, or `riscv64-unknown-linux-gnu` (even though `emitters/llvm/src/target.fab` and `package::host_target_triple` cover more).
 5. **`[target.llvm]` is rejected by `validate_target_tables` today.** `validate_target_tables` must explicitly admit `"llvm"` without adding `Llvm` to `Target::ALL`.
-6. **`emitters/llvm/src/main.fab` does not yet declare `--llvm-dir` or `--clang` flags.** `emitters/llvm/src/toolchain.fab:72-78` already models `override_clang` and `override_bin_dir` on `DiscoveryConfig`, so `#2439` / `#2441` must wire `--llvm-dir` and `--clang` into `main.fab`'s `parse_emit_args` before `faber` passes them (never pass unknown flags to a plugin).
+6. **`--llvm-dir` and `--clang` flags in `emitters/llvm/src/main.fab`:** `emitters/llvm/src/main.fab` declares `--llvm-dir <path>` / `--llvm-dir=<path>` and `--clang <path>` / `--clang=<path>` (`parse_toolchain_flag`, wired into `toolchain.DiscoveryConfig` via `compile.fab` for non-`ll` modes and ignored on `--emit=ll`), matching `faber` CLI/`[target.llvm]` forwarding when `LLVM_HOME` is unset.
 
 ## 3. Exact `emit` / `build` / `run` routing contract for `-t llvm`
 

@@ -15,8 +15,10 @@ and \texttt{srem} truncate toward zero, so signed lowering applies the
 contract flooring fixup. \texttt{SDivFloor(MIN, -1)} traps with
 \texttt{StoreOverflow}; \texttt{SRemFloor(MIN, -1)} yields \texttt{0}.
 Each guard opens a continuation block and records that label so later
-\texttt{phi} predecessors stay valid. Shifts mask the count with
-\texttt{W-1}. No \texttt{nsw}, \texttt{nuw}, or \texttt{exact} flags.
+\texttt{phi} predecessors stay valid. Shift counts are reduced modulo
+\texttt{W} (folded at emit time for decimal constants and \texttt{and}-masked
+with \texttt{W-1} for runtime operands). No \texttt{nsw}, \texttt{nuw}, or
+\texttt{exact} flags.
 
 +++ faber
 # Scalar integer Const, IntBin, Bit, BitNot, and Select lowering for LLVM 18+.

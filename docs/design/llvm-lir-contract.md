@@ -245,11 +245,11 @@ Matches `eval_bit` (`semantics.rs:296-305`).
 | `And` | `and T %l, %r` |
 | `Or` | `or T %l, %r` |
 | `Xor` | `xor T %l, %r` |
-| `Shl` | `%m = and T %r, <W-1>` then `shl T %l, %m` |
-| `LShr` | `%m = and T %r, <W-1>` then `lshr T %l, %m` |
-| `AShr` | `%m = and T %r, <W-1>` then `ashr T %l, %m` |
+| `Shl` | `shl T %l, <c mod W>` (decimal constant `%r`); else `%m = and T %r, <W-1>` then `shl T %l, %m` |
+| `LShr` | `lshr T %l, <c mod W>` (decimal constant `%r`); else `%m = and T %r, <W-1>` then `lshr T %l, %m` |
+| `AShr` | `ashr T %l, <c mod W>` (decimal constant `%r`); else `%m = and T %r, <W-1>` then `ashr T %l, %m` |
 
-> **Semantic law (`semantics.rs:276-290`):** `eval_bit_width!` uses Rust `wrapping_shl` / `wrapping_shr`, which masks the shift distance modulo the operand bit width $W \in \{8, 16, 32, 64, 128\}$. In LLVM IR, `shl`/`lshr`/`ashr` produce `poison` whenever `%r u>= W`. Masking with `and T %r, <W-1>` before shifting is mandatory; target selectors eliminate the mask automatically when the instruction set already masks shifts.
+> **Semantic law (`semantics.rs:276-290`):** `eval_bit_width!` uses Rust `wrapping_shl` / `wrapping_shr`, which masks the shift distance modulo the operand bit width $W \in \{8, 16, 32, 64, 128\}$. In LLVM IR, `shl`/`lshr`/`ashr` produce `poison` whenever `%r u>= W`. Decimal constant shift counts (including negative or $\ge W$ counts, reduced modulo $W$ into $0 \dots W-1$) are folded at emit time in `emitters/llvm/src/ops_int.fab` (`fold_shift_imm`), emitting the shift directly with no `and` instruction; runtime (and non-decimal) shift operands still emit `and T %r, <W-1>` before shifting, and target selectors eliminate that mask automatically when the instruction set already masks shifts.
 
 ### 3.8 `BitNot(val)`
 
@@ -630,16 +630,17 @@ No partial `.ll` (or `.o`/`.bc`/`.s`) output is published on any refusal. Exit s
 | `capability` | `llvm_narrow_ptr_unsupported` | `2` (`EXIT_UNSUPPORTED`) | 4-byte pointer target profile (`wasm32`) |
 | `capability` | `llvm_missing_feature` | `2` (`EXIT_UNSUPPORTED`) | Program requires a `Feature` absent from the selected target profile |
 | `capability` | `llvm_unsupported_section` | `2` (`EXIT_UNSUPPORTED`) | Authored `section` placement incompatible with target object format |
-| `capability` | `llvm_unsupported_emit_mode` | `2` (`EXIT_UNSUPPORTED`) | Non-`ll` `--emit` mode requested before compiled artifact emission is implemented |
+| `capability` | `llvm_unsupported_emit_mode` | `2` (`EXIT_UNSUPPORTED`) | Unrecognized `--emit` mode outside `ll`, `bc`, `o`, or `asm` in `compile.fab` |
 | `lowering` | `llvm_unsupported_atomic_ordering` | `65` (`EXIT_DATA_ERROR`) | Illegal LLVM ordering (`release`/`acq_rel` on `AtomicOp::Load`, `acquire`/`acq_rel` on `AtomicOp::Store`) |
 | `lowering` | `llvm_duplicate_switch_case` | `65` (`EXIT_DATA_ERROR`) | Duplicate `SwitchCase.value` inside one `Term::Switch` |
 | `lowering` | `llvm_unsupported_mem_len_ty` | `65` (`EXIT_DATA_ERROR`) | `MemCopy`/`MemZero` length wider than `i64` (`i128`) |
-| `lowering` | `llvm_unsupported_entry_sig` | `65` (`EXIT_DATA_ERROR`) | `EntryKind::Main` signature outside `([] | [ptr]) -> ([] | [i32] | [i64])` |
+| `lowering` | `llvm_unsupported_entry_sig` | `65` (`EXIT_DATA_ERROR`) | `EntryKind::Main` signature outside `([] \| [ptr]) -> ([] \| [i32] \| [i64])` |
 | `lowering` | `llvm_reserved_entry_symbol` | `65` (`EXIT_DATA_ERROR`) | `Export`/`Test` name collides with reserved runtime/entry symbol |
 | `toolchain` | `llvm_toolchain_missing` | `69` (`EXIT_UNAVAILABLE`) | Required LLVM tool (`clang`, `llvm-as`, `opt`, or `lld`) not found at explicit override, `LLVM_HOME`, or `PATH` |
 | `toolchain` | `llvm_toolchain_version_unsupported` | `69` (`EXIT_UNAVAILABLE`) | Discovered `clang` major version below 18 or Apple Xcode Clang/LLVM banner |
 | `toolchain` | `llvm_toolchain_version_mismatch` | `69` (`EXIT_UNAVAILABLE`) | Companion tool (`llvm-as`, `opt`, or `lld`) major version does not match `clang` |
 | `toolchain` | `llvm_toolchain_probe_failed` | `70` (`EXIT_SOFTWARE`) | Executing `--version` failed, exited nonzero, or produced an unparseable banner |
+| `toolchain` | `llvm_toolchain_failed` | `70` (`EXIT_SOFTWARE`) | Nonzero `clang` exit, spawn/execution failure, unreadable/empty compiled output, or invalid CGU bitcode magic |
 | `usage` | `llvm_invalid_option` | `64` (`EXIT_USAGE`) | Unknown CLI flag or missing argument |
 
 ## 7. Complete cross-check summary table
@@ -676,7 +677,7 @@ No partial `.ll` (or `.o`/`.bc`/`.s`) output is published on any refusal. Exit s
 | 5 | `FloatBin` (`Add`..`Div`) | `fadd` / `fsub` / `fmul` / `fdiv` (strict, no fast-math) | `eval_float_bin` |
 | 6 | `Fma` | `@llvm.fma.<f32\|f64>` | Single-rounding IEEE-754 FMA |
 | 7 | `Bit` (`And`, `Or`, `Xor`) | `and` / `or` / `xor` | `eval_bit` |
-| 7 | `Bit` (`Shl`, `LShr`, `AShr`) | `and %r, (W-1)` then `shl` / `lshr` / `ashr` | `eval_bit` (`wrapping_shl`/`wrapping_shr`) |
+| 7 | `Bit` (`Shl`, `LShr`, `AShr`) | Folded `c mod W` on decimal constants, else `and %r, (W-1)` then `shl` / `lshr` / `ashr` | `eval_bit` (`wrapping_shl`/`wrapping_shr`) |
 | 8 | `BitNot` | `xor T %v, -1` | Two's-complement bitwise NOT |
 | 9 | `Cmp` (int: `Eq`..`UGe`) | `icmp {eq,ne,slt,sle,sgt,sge,ult,ule,ugt,uge}` + `zext i1 to i8` | `eval_cmp` / `cmp_int` |
 | 9 | `Cmp` (`ptr`: `Eq`,`Ne`,`SLt`..`UGe`) | `icmp {eq,ne,ult,ule,ugt,uge}` + `zext i1 to i8` | `eval_cmp` (`i128::from(u64)`) |

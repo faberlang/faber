@@ -10,37 +10,54 @@ for the normative lowering contract and fail-closed refusal taxonomy.
 
 ```text
 faber-emit-llvm capabilities
-faber-emit-llvm emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--target-cpu <cpu>] [--target-features <feats>] [--tune-cpu <cpu>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--thinlto] [--thinlto-cache-dir <dir>] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [path|-]
+faber-emit-llvm emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--target-cpu <cpu>] [--target-features <feats>] [--tune-cpu <cpu>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--asm] [--thinlto] [--thinlto-cache-dir <dir>] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [--llvm-dir <path>] [--clang <path>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]
 ```
 
-- Default output is textual LLVM IR (`output_extension: "ll"`), requiring no
-  host LLVM tools on `PATH`.
-- `--emit=o|bc|asm` invokes discovered LLVM 18+ `clang`; `--emit=bc --thinlto`
-  emits summary-bearing ThinLTO bitcode (`GLOBALVAL_SUMMARY_BLOCK` +
-  `STRTAB_BLOCK`).
+- Default output is textual LLVM IR (`--emit=ll`, `output_extension: "ll"`),
+  requiring no host LLVM tools on `PATH`.
+- `--emit=o|bc|asm` (and `--asm`, equivalent to `--emit=asm`) invokes
+  discovered LLVM 18+ `clang` via `compile.fab` (resolved strictly from
+  `--clang <path>` / `--llvm-dir <path>`, `LLVM_HOME`, or sibling-only `PATH`
+  search). Missing, Apple/below-18, or version-mismatched toolchains fail closed
+  with exit `69` (`llvm_toolchain_missing`,
+  `llvm_toolchain_version_unsupported`, `llvm_toolchain_version_mismatch`);
+  probe failures, nonzero `clang` exits, spawn failures, and empty binary
+  outputs fail closed with exit `70` (`llvm_toolchain_probe_failed`,
+  `llvm_toolchain_failed`).
+- `--emit=bc --thinlto` emits summary-bearing ThinLTO bitcode
+  (`GLOBALVAL_SUMMARY_BLOCK` + `STRTAB_BLOCK`); `--out-dir <dir>` emits
+  multi-CGU `.ll` files or compiles parallel `.bc` CGUs with `manifest.json`
+  (`--cgu-count`, `--cgu-policy`, `--thinlto-cache-dir`).
 - `--target-cpu <cpu>`, `--target-features <feats>`, and `--tune-cpu <cpu>`
   attach matching `attributes #0 = { "target-cpu"="..." "target-features"="..." "tune-cpu"="..." }`
   to emitted function definitions and participate in `cgu_cache_key` (omitted by
   default).
+- `--token-true <s>`, `--token-false <s>`, `--token-none <s>`, and
+  `--token-tuple <s>` override localized display tokens passed to
+  `@__faber_rt_v1_set_display_tokens` in `EntryKind::Main`.
 - All errors emit structured protocol-v1 JSON refusals on `stderr` via
   `norma:emitter/protocol` and never publish partial output.
 
-## Pipeline Status (Phase 0 Scaffold)
+## Pipeline Status
 
 - Protocol-v1 `capabilities` handshake and CLI argument parsing.
 - `+++ sexp lir` section extraction (or bare LIR S-expression input).
 - `norma:lir/decode` and `norma:lir/validate` ingress with contract refusal
   codes (`llvm_invalid_envelope`, `llvm_unsupported_schema`,
   `llvm_unsupported_format`, `llvm_legacy_target_field`, `llvm_malformed_lir`,
-  `llvm_limit_exceeded`, `llvm_validation_failed`).
-- Minimal target profile header resolution (`aarch64-apple-darwin`,
-  `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`,
-  `x86_64-pc-windows-msvc`, or target-neutral preview when `--arch` is omitted);
-  refuses `wasm32` (`llvm_narrow_ptr_unsupported`) and unknown triples
-  (`llvm_unknown_target`).
-- Single-block scalar emission slice (`const` integers/`null-ptr`, `int add`,
-  `stack.addr`, `load`, `store`, `ret` 0/1, `unreachable`, `export`/`test`
-  wrappers with reserved-symbol guards). All other constructs fail closed.
+  `llvm_limit_exceeded`, `llvm_missing_feature`, `llvm_validation_failed`).
+- Target profile resolution across the five supported 64-bit triples
+  (`aarch64-apple-darwin`, `aarch64-unknown-linux-gnu`,
+  `riscv64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`,
+  `x86_64-unknown-linux-gnu`, or target-neutral preview when `--arch` is
+  omitted); refuses `wasm32` (`llvm_narrow_ptr_unsupported`) and unknown
+  triples (`llvm_unknown_target`).
+- Full schema-1 LIR lowering (all 9 `Ty` variants, 8 `Constant` variants,
+  24 `Op` variants, 6 `Term` variants, multi-block CFG and parallel-edge
+  splitting, `EntryKind::{Main,Export,Test}` wrappers with reserved-symbol
+  guards, `DataObject`, and `Import`), external `clang` compilation
+  (`--emit=o|bc|asm` / `--asm`), and multi-CGU ThinLTO bitcode emission
+  (`--out-dir`, `--cgu-count`, `--thinlto`, `--thinlto-cache-dir`).
 
 ## Verification
 
