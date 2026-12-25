@@ -23,11 +23,13 @@ semantics-preserving, fail-closed local normalizations before
 
 \subsection*{Fail-Closed Invariants}
 Any slot whose address escapes (used outside offset-0 non-volatile
-\texttt{load}/\texttt{store}), mixes access types, holds a non-scalar type, or
-is read before initialization at function entry is left unpromoted so
-\texttt{norma:isa/lower} refuses it explicitly. Programs already in pure SSA
-form (zero slots and no unused leading \texttt{ptr}) pass through untouched.
-Every promoted program is immediately re-validated by
+\texttt{load}/\texttt{store}, including being stored as the value of a
+\texttt{store} into another slot or pointer), mixes access types, holds a
+non-scalar type, has a non-positive or insufficient \texttt{size}/\texttt{align}
+for the access width, or is read before initialization at function entry is left
+unpromoted so \texttt{norma:isa/lower} refuses it explicitly. Programs already
+in pure SSA form (zero slots and no unused leading \texttt{ptr}) pass through
+untouched. Every promoted program is immediately re-validated by
 \texttt{norma:lir/validate.validate\_proof} before entering \texttt{norma:isa}.
 
 \subsection*{Known Gaps and Scope Limits}
@@ -46,6 +48,11 @@ import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
 
+class SlotMeta {
+    let map<signed, signed> sizes
+    let map<signed, signed> aligns
+}
+
 class SlotAnalysis {
     let map<signed, signed> addr_to_slot
     let map<signed, signed> slot_ty_tags
@@ -61,6 +68,18 @@ fn scalar_int_tag(types.Ty ty) → signed {
         case types.Ty.I64 then return 4
         case _ then return 0
     }
+}
+
+fn scalar_tag_width(signed tag) → signed {
+    if tag ≡ 1 then return 1
+
+    if tag ≡ 2 then return 2
+
+    if tag ≡ 3 then return 4
+
+    if tag ≡ 4 then return 8
+
+    return 0
 }
 
 fn ty_from_tag(signed tag) → types.Ty {
@@ -220,26 +239,41 @@ fn mark_escaping_uses(list<signed> used, map<signed, signed> addr_to_slot, mut m
     }
 }
 
-fn scan_load_for_slot(signed addr, signed offset, types.Ty ty, types.MemFlags flags, map<signed, signed> addr_to_slot, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
+fn slot_fits_access(signed sid, signed tag, SlotMeta meta) → bool {
+    let signed width ← scalar_tag_width(tag)
+
+    if width ≼ 0 then return false
+
+    let signed ∪ none size ← meta.sizes.get(sid)
+    let signed ∪ none align ← meta.aligns.get(sid)
+
+    if size ⊨ none or align ⊨ none {
+        return false
+    }
+
+    return size ≻ 0 and align ≻ 0 and width ≼ size and width ≼ align
+}
+
+fn scan_load_for_slot(signed addr, signed offset, types.Ty ty, types.MemFlags flags, map<signed, signed> addr_to_slot, SlotMeta meta, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
     let signed ∪ none sid ← addr_to_slot.get(addr)
 
     if sid ⊨ none then return
 
-    if offset ≢ 0 or flags.volatile {
+    let signed tag ← scalar_int_tag(ty)
+
+    if offset ≢ 0 or flags.volatile or ¬ slot_fits_access(sid, tag, meta) {
         bad[sid] ← true
         return
     }
 
-    check_slot_ty_tag(sid, scalar_int_tag(ty), mut slot_ty_tags, mut bad)
+    check_slot_ty_tag(sid, tag, mut slot_ty_tags, mut bad)
 }
 
-fn scan_store_for_slot(signed addr, signed offset, signed val, types.MemFlags flags, map<signed, signed> addr_to_slot, map<signed, signed> val_ty_tags, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
+fn scan_store_for_slot(signed addr, signed offset, signed val, types.MemFlags flags, map<signed, signed> addr_to_slot, map<signed, signed> val_ty_tags, SlotMeta meta, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
+    mark_escaping_uses([val], addr_to_slot, mut bad)
     let signed ∪ none sid ← addr_to_slot.get(addr)
 
-    if sid ⊨ none {
-        mark_escaping_uses([val], addr_to_slot, mut bad)
-        return
-    }
+    if sid ⊨ none then return
 
     let signed ∪ none vtag ← val_ty_tags.get(val)
 
@@ -248,23 +282,42 @@ fn scan_store_for_slot(signed addr, signed offset, signed val, types.MemFlags fl
         return
     }
 
+    if ¬ slot_fits_access(sid, vtag, meta) {
+        bad[sid] ← true
+        return
+    }
+
     check_slot_ty_tag(sid, vtag, mut slot_ty_tags, mut bad)
 }
 
-fn scan_inst_for_slots(ir.Inst inst, map<signed, signed> addr_to_slot, map<signed, signed> val_ty_tags, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
+fn scan_inst_for_slots(ir.Inst inst, map<signed, signed> addr_to_slot, map<signed, signed> val_ty_tags, SlotMeta meta, mut map<signed, signed> slot_ty_tags, mut map<signed, bool> bad) → void {
     match inst.op {
         case ir.Op.StackAddr let ? {}
-        case ir.Op.Load let addr, offset, ty, flags then scan_load_for_slot(addr, offset, ty, flags, addr_to_slot, mut slot_ty_tags, mut bad)
-        case ir.Op.Store let addr, offset, val, flags then scan_store_for_slot(addr, offset, val, flags, addr_to_slot, val_ty_tags, mut slot_ty_tags, mut bad)
+        case ir.Op.Load let addr, offset, ty, flags then scan_load_for_slot(addr, offset, ty, flags, addr_to_slot, meta, mut slot_ty_tags, mut bad)
+        case ir.Op.Store let addr, offset, val, flags then scan_store_for_slot(addr, offset, val, flags, addr_to_slot, val_ty_tags, meta, mut slot_ty_tags, mut bad)
         case _ then mark_escaping_uses(lir_op_used_vals(inst.op), addr_to_slot, mut bad)
     }
 }
 
-fn collect_block_slot_addrs(ir.Block b, map<signed, bool> local_slots, mut map<signed, signed> addr_to_slot) → void {
+fn collect_local_slot_meta(program.Function f) → SlotMeta {
+    mut map<signed, signed> sizes ← empty
+    mut map<signed, signed> aligns ← empty
+
+    for from f.slots let s {
+        if s.kind ≡ program.SlotKind.Local {
+            sizes[s.id] ← s.size
+            aligns[s.id] ← s.align
+        }
+    }
+
+    return SlotMeta { sizes ← sizes, aligns ← aligns }
+}
+
+fn collect_block_slot_addrs(ir.Block b, SlotMeta meta, mut map<signed, signed> addr_to_slot) → void {
     for from b.insts let inst {
         match inst.op {
             case ir.Op.StackAddr let sid {
-                if inst.results.length() ≡ 1 and local_slots.has(sid) {
+                if inst.results.length() ≡ 1 and meta.sizes.has(sid) {
                     addr_to_slot[inst.results[0].val] ← sid
                 }
             }
@@ -273,33 +326,26 @@ fn collect_block_slot_addrs(ir.Block b, map<signed, bool> local_slots, mut map<s
     }
 }
 
-fn collect_local_slot_addrs(program.Function f) → map<signed, signed> {
-    mut map<signed, bool> local_slots ← empty
-
-    for from f.slots let s {
-        if s.kind ≡ program.SlotKind.Local {
-            local_slots[s.id] ← true
-        }
-    }
-
+fn collect_local_slot_addrs(program.Function f, SlotMeta meta) → map<signed, signed> {
     mut map<signed, signed> addr_to_slot ← empty
 
     for from f.blocks let b {
-        collect_block_slot_addrs(b, local_slots, mut addr_to_slot)
+        collect_block_slot_addrs(b, meta, mut addr_to_slot)
     }
 
     return addr_to_slot
 }
 
 fn analyze_slots(program.Function f) → SlotAnalysis {
-    let map<signed, signed> addr_to_slot ← collect_local_slot_addrs(f)
+    let SlotMeta meta ← collect_local_slot_meta(f)
+    let map<signed, signed> addr_to_slot ← collect_local_slot_addrs(f, meta)
     let map<signed, signed> val_ty_tags ← collect_val_ty_tags(f)
     mut map<signed, signed> slot_ty_tags ← empty
     mut map<signed, bool> bad ← empty
 
     for from f.blocks let b {
         for from b.insts let inst {
-            scan_inst_for_slots(inst, addr_to_slot, val_ty_tags, mut slot_ty_tags, mut bad)
+            scan_inst_for_slots(inst, addr_to_slot, val_ty_tags, meta, mut slot_ty_tags, mut bad)
         }
 
         mark_escaping_uses(lir_term_used_vals(b.term), addr_to_slot, mut bad)

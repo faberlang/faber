@@ -278,8 +278,10 @@ import from "norma:isa/profile"
 import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
+import from "norma:lir"
 import from "./binary"
 import from "./encode"
+import from "./lir_scalar"
 import from "./pipeline"
 
 fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
@@ -300,6 +302,25 @@ fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
     }
     catch errs {
         panic "expected valid module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn assert_refused_at_lower(string sexp, signed expected_slots) → void {
+    do {
+        let _ ? ← pipeline.compile_lir_sexp(sexp, true)
+        assert false
+    }
+    catch err {
+        if err.stage ≢ "lower" then panic "expected lower refusal, got §"(pipeline.format_pipeline_error(err))
+    }
+
+    do {
+        let _ prog ← lir.decode(sexp)
+        let _ promoted ← lir_scalar.promote_program(prog)
+        assert promoted.functions[0].slots.length() ≡ expected_slots
+    }
+    catch err {
+        panic "unexpected LIR decode failure: §"(lir.format_codec_error(err))
     }
 }
 
@@ -405,6 +426,18 @@ describe "wasm32 norma:isa scalar pipeline" {
         catch err {
             panic "unexpected slot-promotion failure: §"(pipeline.format_pipeline_error(err))
         }
+    }
+
+    test "size-mismatched and under-aligned slots are not promoted and refuse at lower" {
+        let string bad_size ← «(lir (schema 1) (name "size_mismatch")↵  (entries (entry export "bad_size" fn0))↵  (functions↵    (fn fn0 "bad_size" (sig (cc fast) (params i64) (rets i64))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (ret v2)))))»
+        let string bad_align ← «(lir (schema 1) (name "align_mismatch")↵  (entries (entry export "bad_align" fn0))↵  (functions↵    (fn fn0 "bad_align" (sig (cc fast) (params i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 4)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (ret v2)))))»
+        assert_refused_at_lower(bad_size, 1)
+        assert_refused_at_lower(bad_align, 1)
+    }
+
+    test "storing a slot address into another slot bars both slots and refuses at lower" {
+        let string sexp ← «(lir (schema 1) (name "escape_store")↵  (entries (entry export "store_addr" fn0))↵  (functions↵    (fn fn0 "store_addr" (sig (cc fast) (params i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 ptr)) (stack.addr s1))↵        (inst (res) (store v2 +0 v0 natural))↵        (inst (res) (store v2 +0 v1 natural))↵        (inst (res (v3 i64)) (load i64 v1 +0 natural))↵        (inst (res (v4 i64)) (load i64 v2 +0 natural))↵        (inst (res (v5 i64)) (int add v3 v4))↵        (ret v5)))))»
+        assert_refused_at_lower(sexp, 2)
     }
 
     test "encoder fails closed on stale proof, corrupted plan, and non-stack profile" {
