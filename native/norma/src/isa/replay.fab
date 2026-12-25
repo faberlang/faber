@@ -5,11 +5,11 @@ locale = "en"
 \subsection*{Overview}
 \texttt{norma:isa/replay} is a strictly test-only replay reader for the
 internal \texttt{isa-dump v1} text format produced by \texttt{norma:isa/dump}.
-It decodes target profiles, scalar virtual ISA functions, modules, and
-legalized function snapshots back into in-memory \texttt{norma:isa/*} records
-and runs independent validation (\texttt{profile.validate\_profile},
-\texttt{validate.verify\_func}, and \texttt{validate.verify\_module}) before
-returning any decoded value.
+It decodes target profiles, full-LIR virtual ISA functions, modules (including
+data objects, imports, and entry points), and legalized function snapshots back
+into in-memory \texttt{norma:isa/*} records and runs independent validation
+(\texttt{profile.validate\_profile}, \texttt{validate.verify\_func}, and
+\texttt{validate.verify\_module}) before returning any decoded value.
 
 \subsection*{Test-Only Scope Boundary}
 \begin{itemize}
@@ -30,17 +30,19 @@ returning any decoded value.
         headers, other versions, and extra header tokens fail with
         \texttt{ReplayErrorKind.UnsupportedVersion} or
         \texttt{ReplayErrorKind.TrailingInput}.
-  \item \textbf{String unescaping reuse:} quoted names, profile IDs, rules,
-        symbols, error kinds, and messages are sliced as raw UTF-8 byte windows
-        and decoded with \texttt{norma:json.parse}, matching
+  \item \textbf{String unescaping reuse:} quoted names, profile IDs, linker
+        sections, rules, symbols, error kinds, and messages are sliced as raw
+        UTF-8 byte windows and decoded with \texttt{norma:json.parse}, matching
         \texttt{norma:isa/dump}'s \texttt{norma:json.stringify} escaping with
         zero custom string unescaping.
   \item \textbf{Strict line grammar:} indentation, delimiters, single-space
-        separators, strict signed decimal integers, exact collection counts
-        (\texttt{funcs}, \texttt{exports}, \texttt{decisions},
-        \texttt{requirements}, \texttt{refusals}), and end-of-line/end-of-input
-        bounds are enforced strictly; trailing tokens, garbage lines, and
-        unknown tags fail closed with structured \texttt{ReplayError} values.
+        separators, strict signed decimal integers, exact \texttt{i128} and
+        float raw spellings, exact collection counts (\texttt{data},
+        \texttt{imports}, \texttt{funcs}, \texttt{exports}, \texttt{entries},
+        \texttt{slots}, \texttt{decisions}, \texttt{requirements},
+        \texttt{refusals}), and end-of-line/end-of-input bounds are enforced
+        strictly; trailing tokens, garbage lines, and unknown tags fail closed
+        with structured \texttt{ReplayError} values.
   \item \textbf{Independent verification:} \texttt{replay\_profile} calls
         \texttt{profile.validate\_profile}; \texttt{replay\_func} calls
         \texttt{validate.verify\_func}; \texttt{replay\_module} calls
@@ -52,21 +54,19 @@ returning any decoded value.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar slice only:} mirrors \texttt{norma:isa/dump} and
-        supports \texttt{profile}, \texttt{ir.Func}, \texttt{ir.Module}, and
-        \texttt{legalize.LegalizedFunc} only. Storage, call, copy, register,
-        and stack plans are not part of \texttt{isa-dump v1}.
-  \item \textbf{No \texttt{Term.Switch} variant:} \texttt{norma:isa/ir} models
-        \texttt{Jump}, \texttt{Branch}, \texttt{Return}, and \texttt{Trap};
-        multi-way switches appear as chained \texttt{Branch} trees in dumped
-        fixtures.
+  \item \textbf{Core IR and legalization coverage:} mirrors
+        \texttt{norma:isa/dump} and supports \texttt{profile}, full-LIR
+        \texttt{ir.Func}, full-LIR \texttt{ir.Module}, and
+        \texttt{legalize.LegalizedFunc} only. Storage, call, copy, register, and
+        stack plans are not part of \texttt{isa-dump v1}.
   \item \textbf{Exact line endings:} expects Unix LF (\texttt{\textbackslash n})
         separators with no trailing newline, matching
         \texttt{lines.join("\textbackslash n")} in \texttt{norma:isa/dump}.
   \item \textbf{No constant payload range check:} inherits
         \texttt{norma:isa/validate}'s behavior of verifying that
         \texttt{ScalarConst} width matches \texttt{Inst.ty} without checking
-        whether the signed integer payload fits that bit width.
+        whether an \texttt{I8}--\texttt{I64} integer payload fits that bit
+        width.
 \end{itemize}
 
 +++ faber
@@ -124,6 +124,12 @@ class ParsedParam {
     let ir.Origin origin
 }
 
+class InstResSpec {
+    let bool is_legacy_void
+    let ir.ScalarTy legacy_ty
+    let list<ir.ValBinding> bindings
+}
+
 class LegalizeHeader {
     let string target_id
     let signed source_revision
@@ -134,6 +140,9 @@ class ModuleHeader {
     let signed revision
     let signed func_count
     let signed export_count
+    let signed data_count
+    let signed import_count
+    let signed entry_count
 }
 
 @ public
@@ -433,8 +442,8 @@ fn read_feature_list(mut LineCursor c) → list<profile.Feature> ⇥ ReplayError
 
 fn map_profile_error_kind(profile.ProfileError err) → ReplayErrorKind {
     match err {
-        case profile.ArchPtrBytesMismatch let ?, ? then return ReplayErrorKind.InvalidWidth
-        case profile.UnknownFeatureTag let ? then return ReplayErrorKind.UnknownTag
+        case profile.ProfileError.ArchPtrBytesMismatch let ?, ? then return ReplayErrorKind.InvalidWidth
+        case profile.ProfileError.UnknownFeatureTag let ? then return ReplayErrorKind.UnknownTag
         case _ then return ReplayErrorKind.ConstraintViolation
     }
 }
@@ -513,6 +522,38 @@ fn parse_int_bin_op(string name, signed line_no) → ir.IntBinOp ⇥ ReplayError
     }
 }
 
+fn parse_int_ovf_op(string name, signed line_no) → ir.IntOvfOp ⇥ ReplayError {
+    switch name {
+        case "sadd_ovf" then return ir.IntOvfOp.SAddOvf
+        case "ssub_ovf" then return ir.IntOvfOp.SSubOvf
+        case "smul_ovf" then return ir.IntOvfOp.SMulOvf
+        case "uadd_ovf" then return ir.IntOvfOp.UAddOvf
+        case "usub_ovf" then return ir.IntOvfOp.USubOvf
+        case "umul_ovf" then return ir.IntOvfOp.UMulOvf
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown intbin.ovf op `§`"(name))
+    }
+}
+
+fn parse_int_sat_op(string name, signed line_no) → ir.IntSatOp ⇥ ReplayError {
+    switch name {
+        case "sadd_sat" then return ir.IntSatOp.SAddSat
+        case "ssub_sat" then return ir.IntSatOp.SSubSat
+        case "uadd_sat" then return ir.IntSatOp.UAddSat
+        case "usub_sat" then return ir.IntSatOp.USubSat
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown intbin.sat op `§`"(name))
+    }
+}
+
+fn parse_float_bin_op(string name, signed line_no) → ir.FloatBinOp ⇥ ReplayError {
+    switch name {
+        case "add" then return ir.FloatBinOp.Add
+        case "sub" then return ir.FloatBinOp.Sub
+        case "mul" then return ir.FloatBinOp.Mul
+        case "div" then return ir.FloatBinOp.Div
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown floatbin op `§`"(name))
+    }
+}
+
 fn parse_bit_op(string name, signed line_no) → ir.BitOp ⇥ ReplayError {
     switch name {
         case "and" then return ir.BitOp.And
@@ -537,16 +578,92 @@ fn parse_cmp_op(string name, signed line_no) → ir.CmpOp ⇥ ReplayError {
         case "ule" then return ir.CmpOp.ULe
         case "ugt" then return ir.CmpOp.UGt
         case "uge" then return ir.CmpOp.UGe
+        case "feq" then return ir.CmpOp.FEq
+        case "fne" then return ir.CmpOp.FNe
+        case "flt" then return ir.CmpOp.FLt
+        case "fle" then return ir.CmpOp.FLe
+        case "fgt" then return ir.CmpOp.FGt
+        case "fge" then return ir.CmpOp.FGe
         default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown cmp op `§`"(name))
     }
 }
 
+fn parse_rounding_strict(string name, signed line_no) → types.RoundingMode ⇥ ReplayError {
+    let types.RoundingMode ∪ none mode ← types.parse_rounding(name)
+
+    if mode ⊨ none then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown rounding mode `§`"(name))
+
+    return mode
+}
+
 fn parse_convert_op(string name, signed line_no) → ir.ConvertOp ⇥ ReplayError {
+    if name.starts_with("fptosi.") {
+        let string mname ← name.slice(7, name.length()) ⊥ ""
+        return variant ir.ConvertOp.FloatToSInt { mode ← parse_rounding_strict(mname, line_no) }
+    }
+
+    if name.starts_with("fptoui.") {
+        let string mname ← name.slice(7, name.length()) ⊥ ""
+        return variant ir.ConvertOp.FloatToUInt { mode ← parse_rounding_strict(mname, line_no) }
+    }
+
     switch name {
         case "sext" then return ir.ConvertOp.SExt
         case "zext" then return ir.ConvertOp.ZExt
         case "trunc" then return ir.ConvertOp.Trunc
+        case "sitofp" then return ir.ConvertOp.SIntToFloat
+        case "uitofp" then return ir.ConvertOp.UIntToFloat
+        case "fpromote" then return ir.ConvertOp.FloatPromote
+        case "fdemote" then return ir.ConvertOp.FloatDemote
+        case "bitcast" then return ir.ConvertOp.Bitcast
         default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown convert op `§`"(name))
+    }
+}
+
+fn parse_ordering(string name, signed line_no) → ir.Ordering ⇥ ReplayError {
+    switch name {
+        case "relaxed" then return ir.Ordering.Relaxed
+        case "acquire" then return ir.Ordering.Acquire
+        case "release" then return ir.Ordering.Release
+        case "acq-rel" then return ir.Ordering.AcqRel
+        case "seq-cst" then return ir.Ordering.SeqCst
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown ordering `§`"(name))
+    }
+}
+
+fn parse_atomic_op(string name, signed line_no) → ir.AtomicOp ⇥ ReplayError {
+    switch name {
+        case "load" then return ir.AtomicOp.Load
+        case "store" then return ir.AtomicOp.Store
+        case "add" then return ir.AtomicOp.Add
+        case "xchg" then return ir.AtomicOp.Exchange
+        case "cmpxchg" then return ir.AtomicOp.CompareExchange
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown atomic op `§`"(name))
+    }
+}
+
+fn parse_slot_kind(string name, signed line_no) → ir.SlotKind ⇥ ReplayError {
+    switch name {
+        case "local" then return ir.SlotKind.Local
+        case "out-param" then return ir.SlotKind.OutParam
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown stack slot kind `§`"(name))
+    }
+}
+
+fn parse_cc_strict(string name, signed line_no) → types.CallConv ⇥ ReplayError {
+    let types.CallConv ∪ none cc ← types.parse_cc(name)
+
+    if cc ⊨ none then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown calling convention `§`"(name))
+
+    return cc
+}
+
+fn parse_entry_kind_strict(string name, signed line_no) → ir.EntryKind ⇥ ReplayError {
+    switch name {
+        case "main" then return ir.EntryKind.Main
+        case "test" then return ir.EntryKind.Test
+        case "export" then return ir.EntryKind.Export
+        default then throw rerr(ReplayErrorKind.UnknownTag, line_no, "unknown entry kind `§`"(name))
     }
 }
 
@@ -608,7 +725,7 @@ fn read_param_list(mut LineCursor c) → list<ParsedParam> ⇥ ReplayError {
     }
 }
 
-fn read_rets_list(mut LineCursor c) → list<ir.ScalarTy> ⇥ ReplayError {
+fn read_ty_list(mut LineCursor c) → list<ir.ScalarTy> ⇥ ReplayError {
     expect_lit(mut c, "[")
     mut list<ir.ScalarTy> out ← empty
 
@@ -629,23 +746,234 @@ fn read_rets_list(mut LineCursor c) → list<ir.ScalarTy> ⇥ ReplayError {
     }
 }
 
-fn make_const(ir.ScalarTy ty, signed value, signed line_no) → ir.ScalarConst ⇥ ReplayError {
+fn check_i128_bounds(string mag, bool negative, signed line_no) → void ⇥ ReplayError {
+    let string min_mag ← "170141183460469231731687303715884105728"
+    let string umax_mag ← "340282366920938463463374607431768211455"
+    let string limit ← when negative then min_mag else umax_mag
+
+    if mag.length() ≻ 39 or (mag.length() ≡ 39 and mag ≻ limit) {
+        throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "i128 integer out of range `§`"(mag))
+    }
+}
+
+fn parse_i128_token(string token, signed line_no) → string ⇥ ReplayError {
+    let list<b8> raw ↤ token
+    reject raw.is_empty() throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected i128 integer, got empty token")
+    mut signed i ← 0
+    mut bool negative ← false
+    let signed first ← byte_val(raw, 0)
+
+    if first ≡ 45 or first ≡ 43 {
+        reject raw.length() ≡ 1 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected i128 integer, got `§`"(token))
+        negative ← first ≡ 45
+        i ← 1
+    }
+
+    reject raw.length() - i ≻ 1 and byte_val(raw, i) ≡ 48 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "leading zero in i128 `§`"(token))
+    reject negative and raw.length() ≡ 2 and byte_val(raw, 1) ≡ 48 throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "negative zero is not canonical `§`"(token))
+
+    for range i ‥ raw.length() let k {
+        require is_ascii_digit(byte_val(raw, k)) throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "invalid i128 integer `§`"(token))
+    }
+
+    let string mag ← token.slice(i, token.length()) ⊥ ""
+    check_i128_bounds(mag, negative, line_no)
+    return token
+}
+
+fn is_hex_digit(signed b) → bool {
+    return b ∈ 48 … 57 or b ∈ 65 … 70 or b ∈ 97 … 102
+}
+
+fn has_nonzero_tail(list<b8> bytes, signed start) → bool {
+    for range start ‥ bytes.length() let i {
+        if byte_val(bytes, i) ≢ 48 then return true
+    }
+
+    return false
+}
+
+fn is_nan_hex_payload(string token) → bool {
+    let string hex ← token.slice(7, token.length()) ⊥ ""
+    let list<b8> bytes ↤ hex
+    let signed n ← bytes.length()
+
+    if n ≺ 1 or n ≻ 16 {
+        return false
+    }
+
+    for exclusive n let i {
+        if ¬ is_hex_digit(byte_val(bytes, i)) then return false
+    }
+
+    if ¬ has_nonzero_tail(bytes, 0) then return false
+
+    if n ≡ 16 and byte_val(bytes, 0) ∈ [55, 70, 102] and byte_val(bytes, 1) ∈ [70, 102] and byte_val(bytes, 2) ∈ [70, 102] {
+        return has_nonzero_tail(bytes, 3)
+    }
+
+    if n ≡ 8 and byte_val(bytes, 0) ∈ [55, 70, 102] and byte_val(bytes, 1) ∈ [70, 102] and byte_val(bytes, 2) ≡ 56 {
+        return has_nonzero_tail(bytes, 3)
+    }
+
+    return true
+}
+
+fn scan_hex_digits(list<b8> bytes, signed start) → signed {
+    mut signed i ← start
+
+    for ∞ while i ≺ bytes.length() and is_hex_digit(byte_val(bytes, i)) {
+        i ↑
+    }
+
+    return i
+}
+
+fn scan_dec_digits(list<b8> bytes, signed start) → signed {
+    mut signed i ← start
+
+    for ∞ while i ≺ bytes.length() and is_ascii_digit(byte_val(bytes, i)) {
+        i ↑
+    }
+
+    return i
+}
+
+fn skip_sign(list<b8> bytes, signed start) → signed {
+    if start ≺ bytes.length() and byte_val(bytes, start) ∈ [43, 45] {
+        return start + 1
+    }
+
+    return start
+}
+
+fn scan_exponent(list<b8> bytes, signed start, list<signed> markers) → signed {
+    if start ≽ bytes.length() or byte_val(bytes, start) ∉ markers {
+        return -1
+    }
+
+    let signed s ← skip_sign(bytes, start + 1)
+    let signed end ← scan_dec_digits(bytes, s)
+
+    if end ≡ s then return -1
+
+    return end
+}
+
+fn is_finite_f64(string token) → bool {
+    do {
+        let f64 v ↤ token
+        return v.finite()
+    }
+    catch err {
+        return false
+    }
+}
+
+fn is_hex_float(list<b8> bytes) → bool {
+    let signed n ← bytes.length()
+    mut signed i ← skip_sign(bytes, 0)
+
+    if i + 2 ≻ n or byte_val(bytes, i) ≢ 48 or byte_val(bytes, i + 1) ∉ [88, 120] {
+        return false
+    }
+
+    i ← i + 2
+    let signed hi_end ← scan_hex_digits(bytes, i)
+    mut signed mant ← hi_end - i
+    i ← hi_end
+
+    if i ≺ n and byte_val(bytes, i) ≡ 46 {
+        i ← scan_hex_digits(bytes, i + 1)
+        mant ← mant + (i - hi_end - 1)
+    }
+
+    if mant ≡ 0 then return false
+
+    return scan_exponent(bytes, i, [80, 112]) ≡ n
+}
+
+fn is_dec_float(list<b8> bytes, string token) → bool {
+    let signed n ← bytes.length()
+    let signed start ← skip_sign(bytes, 0)
+    mut signed i ← scan_dec_digits(bytes, start)
+
+    if i ≡ start then return false
+
+    mut bool has_marker ← false
+
+    if i ≺ n and byte_val(bytes, i) ≡ 46 {
+        has_marker ← true
+        i ← scan_dec_digits(bytes, i + 1)
+    }
+
+    if i ≺ n {
+        has_marker ← true
+        i ← scan_exponent(bytes, i, [69, 101])
+    }
+
+    return has_marker and i ≡ n and is_finite_f64(token)
+}
+
+fn parse_float_raw(string token, signed line_no) → string ⇥ ReplayError {
+    reject token.is_empty() throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "expected float literal, got empty token")
+
+    if token ∈ ["+inf.0", "-inf.0", "+nan.0", "-nan.0"] then return token
+
+    if token.starts_with("+nan.0x") or token.starts_with("-nan.0x") {
+        require is_nan_hex_payload(token) throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "invalid NaN payload `§`"(token))
+        return token
+    }
+
+    let list<b8> bytes ↤ token
+
+    if is_hex_float(bytes) or is_dec_float(bytes, token) {
+        return token
+    }
+
+    throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "invalid float literal `§`"(token))
+}
+
+fn make_signed_const(ir.ScalarTy ty, signed value, signed line_no) → ir.ScalarConst ⇥ ReplayError {
     match ty {
         case ir.ScalarTy.I8 then return variant ir.ScalarConst.I8 { value ← value }
         case ir.ScalarTy.I16 then return variant ir.ScalarConst.I16 { value ← value }
         case ir.ScalarTy.I32 then return variant ir.ScalarConst.I32 { value ← value }
         case ir.ScalarTy.I64 then return variant ir.ScalarConst.I64 { value ← value }
-        case _ then throw rerr(ReplayErrorKind.InvalidWidth, line_no, "unsupported const type `§` in scalar isa-dump v1"(ir.scalar_ty_name(ty)))
+        case _ then throw rerr(ReplayErrorKind.InvalidWidth, line_no, "unsupported const type `§`"(ir.scalar_ty_name(ty)))
     }
 }
 
 fn read_const_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
     expect_lit(mut c, "const ")
+
+    if starts_lit(c, "null-ptr") {
+        expect_lit(mut c, "null-ptr")
+        return variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.NullPtr }
+    }
+
     let string wname ← read_until_stops(mut c, [58, 32])
     let ir.ScalarTy ty ← parse_scalar_ty_strict(wname, c.line_no)
     expect_lit(mut c, ":")
-    let signed value ← read_signed(mut c, [32])
-    return variant ir.ScalarOp.Const { value ← make_const(ty, value, c.line_no) }
+
+    match ty {
+        case ir.ScalarTy.I128 {
+            let string raw ← parse_i128_token(read_until_stops(mut c, [32]), c.line_no)
+            return variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← raw } }
+        }
+        case ir.ScalarTy.F32 {
+            let string raw ← parse_float_raw(read_until_stops(mut c, [32]), c.line_no)
+            return variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← raw } }
+        }
+        case ir.ScalarTy.F64 {
+            let string raw ← parse_float_raw(read_until_stops(mut c, [32]), c.line_no)
+            return variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← raw } }
+        }
+        case _ {
+            let signed value ← read_signed(mut c, [32])
+            return variant ir.ScalarOp.Const { value ← make_signed_const(ty, value, c.line_no) }
+        }
+    }
 }
 
 fn read_intbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
@@ -658,6 +986,46 @@ fn read_intbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
     return variant ir.ScalarOp.IntBin { op ← op, lhs ← lhs, rhs ← rhs }
 }
 
+fn read_int_ovf_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "intbin.ovf.")
+    let ir.IntOvfOp op ← parse_int_ovf_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.IntBinOvf { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_int_sat_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "intbin.sat.")
+    let ir.IntSatOp op ← parse_int_sat_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.IntBinSat { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_floatbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "floatbin.")
+    let ir.FloatBinOp op ← parse_float_bin_op(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed lhs ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed rhs ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.FloatBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_fma_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "fma ")
+    let signed a ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed b ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed cv ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.Fma { a ← a, b ← b, c ← cv }
+}
+
 fn read_bitbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
     expect_lit(mut c, "bitbin.")
     let ir.BitOp op ← parse_bit_op(read_until_stops(mut c, [32]), c.line_no)
@@ -666,6 +1034,12 @@ fn read_bitbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
     expect_lit(mut c, " ")
     let signed rhs ← read_prefixed_id(mut c, "v", [32])
     return variant ir.ScalarOp.BitBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+fn read_bitnot_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "bitnot ")
+    let signed val ← read_prefixed_id(mut c, "v", [32])
+    return variant ir.ScalarOp.BitNot { val ← val }
 }
 
 fn read_cmp_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
@@ -721,12 +1095,193 @@ fn read_memory_op(mut LineCursor c, bool store) → ir.ScalarOp ⇥ ReplayError 
     return variant ir.ScalarOp.Memory { addr ← address, offset ← offset, alignment ← align, stored ← stored }
 }
 
-fn read_scalar_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+fn read_align_fact(mut LineCursor c) → types.AlignFact ⇥ ReplayError {
+    if starts_lit(c, "bytes:") {
+        expect_lit(mut c, "bytes:")
+        let signed n ← read_signed(mut c, [32])
+        return variant types.AlignFact.Bytes { n ← n }
+    }
+
+    let string tag ← read_until_stops(mut c, [32])
+
+    switch tag {
+        case "unaligned" then return variant types.AlignFact.Unaligned
+        case "natural" then return variant types.AlignFact.Natural
+        default then throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown alignment fact `§`"(tag))
+    }
+}
+
+fn read_mem_flags(mut LineCursor c) → types.MemFlags ⇥ ReplayError {
+    expect_lit(mut c, "align=")
+    let types.AlignFact align ← read_align_fact(mut c)
+    expect_lit(mut c, " volatile=")
+    let bool vol ← parse_bool_word(read_until_stops(mut c, [32]), c.line_no)
+    return types.MemFlags { align ← align, volatile ← vol }
+}
+
+fn read_load_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "mem.load")
+    expect_lit(mut c, " ")
+    let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " ")
+    let signed addr ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " offset=")
+    let signed offset ← read_signed(mut c, [32])
+    expect_lit(mut c, " ")
+    let types.MemFlags flags ← read_mem_flags(mut c)
+    return variant ir.ScalarOp.Load { addr ← addr, offset ← offset, ty ← ty, flags ← flags }
+}
+
+fn read_store_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    expect_lit(mut c, "mem.store ")
+    let signed addr ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " ")
+    let signed val ← read_prefixed_id(mut c, "v", [32])
+    expect_lit(mut c, " offset=")
+    let signed offset ← read_signed(mut c, [32])
+    expect_lit(mut c, " ")
+    let types.MemFlags flags ← read_mem_flags(mut c)
+    return variant ir.ScalarOp.Store { addr ← addr, offset ← offset, val ← val, flags ← flags }
+}
+
+fn read_addr_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
+    if starts_lit(c, "stack.addr ") {
+        expect_lit(mut c, "stack.addr ")
+        return variant ir.ScalarOp.StackAddr { slot ← read_prefixed_id(mut c, "s", [32]) }
+    }
+
+    if starts_lit(c, "data.addr ") {
+        expect_lit(mut c, "data.addr ")
+        return variant ir.ScalarOp.DataAddr { data ← read_prefixed_id(mut c, "data", [32]) }
+    }
+
+    if starts_lit(c, "func.addr ") {
+        expect_lit(mut c, "func.addr ")
+        return variant ir.ScalarOp.FuncAddr { func ← read_prefixed_id(mut c, "fn", [32]) }
+    }
+
+    if starts_lit(c, "ptr.add ") {
+        expect_lit(mut c, "ptr.add ")
+        let signed base ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " ")
+        let signed offset ← read_prefixed_id(mut c, "v", [32])
+        return variant ir.ScalarOp.PtrAdd { base ← base, offset ← offset }
+    }
+
+    return null
+}
+
+fn read_bulk_mem_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
+    if starts_lit(c, "mem.load") then return read_load_op(mut c)
+
+    if starts_lit(c, "mem.store ") then return read_store_op(mut c)
+
+    if starts_lit(c, "load v") then return read_memory_op(mut c, false)
+
+    if starts_lit(c, "store v") then return read_memory_op(mut c, true)
+
+    if starts_lit(c, "fence ") {
+        expect_lit(mut c, "fence ")
+        return variant ir.ScalarOp.Fence { ordering ← parse_ordering(read_until_stops(mut c, [32]), c.line_no) }
+    }
+
+    if starts_lit(c, "memcpy ") {
+        expect_lit(mut c, "memcpy ")
+        let signed dst ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " ")
+        let signed src ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " ")
+        let signed len ← read_prefixed_id(mut c, "v", [32])
+        return variant ir.ScalarOp.MemCopy { dst ← dst, src ← src, len ← len }
+    }
+
+    if starts_lit(c, "memzero ") {
+        expect_lit(mut c, "memzero ")
+        let signed dst ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " ")
+        let signed len ← read_prefixed_id(mut c, "v", [32])
+        return variant ir.ScalarOp.MemZero { dst ← dst, len ← len }
+    }
+
+    return null
+}
+
+fn read_func_sig(mut LineCursor c) → ir.FuncSig ⇥ ReplayError {
+    expect_lit(mut c, "cc=")
+    let types.CallConv cc ← parse_cc_strict(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " params=")
+    let list<ir.ScalarTy> params ← read_ty_list(mut c)
+    expect_lit(mut c, " rets=")
+    let list<ir.ScalarTy> rets ← read_ty_list(mut c)
+    return ir.FuncSig { params ← params, rets ← rets, cc ← cc }
+}
+
+fn read_opt_val(mut LineCursor c) → signed ∪ none ⇥ ReplayError {
+    if starts_lit(c, "none") {
+        expect_lit(mut c, "none")
+        return null
+    }
+
+    return read_prefixed_id(mut c, "v", [32])
+}
+
+fn read_call_or_atomic_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
+    if starts_lit(c, "call ") {
+        expect_lit(mut c, "call ")
+        let signed func ← read_prefixed_id(mut c, "fn", [40])
+        let list<signed> args ← read_val_list(mut c, "(", ")", 41)
+        return variant ir.ScalarOp.Call { func ← func, args ← args }
+    }
+
+    if starts_lit(c, "call.import ") {
+        expect_lit(mut c, "call.import ")
+        let signed imp ← read_prefixed_id(mut c, "imp", [40])
+        let list<signed> args ← read_val_list(mut c, "(", ")", 41)
+        return variant ir.ScalarOp.CallImport { import_id ← imp, args ← args }
+    }
+
+    if starts_lit(c, "call.indirect ") {
+        expect_lit(mut c, "call.indirect ")
+        let signed callee ← read_prefixed_id(mut c, "v", [40])
+        let list<signed> args ← read_val_list(mut c, "(", ")", 41)
+        expect_lit(mut c, " ")
+        let ir.FuncSig sig ← read_func_sig(mut c)
+        return variant ir.ScalarOp.CallIndirect { callee ← callee, sig ← sig, args ← args }
+    }
+
+    if starts_lit(c, "atomic.") {
+        expect_lit(mut c, "atomic.")
+        let ir.AtomicOp aop ← parse_atomic_op(read_until_stops(mut c, [32]), c.line_no)
+        expect_lit(mut c, " ")
+        let ir.Ordering ord ← parse_ordering(read_until_stops(mut c, [32]), c.line_no)
+        expect_lit(mut c, " ")
+        let signed addr ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " val=")
+        let signed ∪ none val ← read_opt_val(mut c)
+        expect_lit(mut c, " expected=")
+        let signed ∪ none expected ← read_opt_val(mut c)
+        return variant ir.ScalarOp.Atomic { op ← aop, addr ← addr, val ← val, expected ← expected, ordering ← ord }
+    }
+
+    return null
+}
+
+fn read_arith_op(mut LineCursor c) → ir.ScalarOp ∪ none ⇥ ReplayError {
     if starts_lit(c, "const ") then return read_const_op(mut c)
+
+    if starts_lit(c, "intbin.ovf.") then return read_int_ovf_op(mut c)
+
+    if starts_lit(c, "intbin.sat.") then return read_int_sat_op(mut c)
 
     if starts_lit(c, "intbin.") then return read_intbin_op(mut c)
 
+    if starts_lit(c, "floatbin.") then return read_floatbin_op(mut c)
+
+    if starts_lit(c, "fma ") then return read_fma_op(mut c)
+
     if starts_lit(c, "bitbin.") then return read_bitbin_op(mut c)
+
+    if starts_lit(c, "bitnot ") then return read_bitnot_op(mut c)
 
     if starts_lit(c, "cmp.") then return read_cmp_op(mut c)
 
@@ -736,9 +1291,25 @@ fn read_scalar_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
 
     if starts_lit(c, "convert.") then return read_convert_op(mut c)
 
-    if starts_lit(c, "load v") then return read_memory_op(mut c, false)
+    return null
+}
 
-    if starts_lit(c, "store v") then return read_memory_op(mut c, true)
+fn read_scalar_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
+    let ir.ScalarOp ∪ none arith ← read_arith_op(mut c)
+
+    if arith ⊭ none then return arith
+
+    let ir.ScalarOp ∪ none addr ← read_addr_op(mut c)
+
+    if addr ⊭ none then return addr
+
+    let ir.ScalarOp ∪ none mem ← read_bulk_mem_op(mut c)
+
+    if mem ⊭ none then return mem
+
+    let ir.ScalarOp ∪ none call_or_atom ← read_call_or_atomic_op(mut c)
+
+    if call_or_atom ⊭ none then return call_or_atom
 
     let string tag ← read_until_stops(mut c, [32])
     throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown op tag `§`"(tag))
@@ -750,6 +1321,30 @@ fn read_edge(mut LineCursor c) → ir.Edge ⇥ ReplayError {
     let signed target ← read_prefixed_id(mut c, "bb", [40])
     let list<signed> args ← read_val_list(mut c, "(", ")", 41)
     return ir.Edge { id ← id, target ← target, args ← args }
+}
+
+fn read_switch_cases(mut LineCursor c) → list<ir.SwitchCase> ⇥ ReplayError {
+    expect_lit(mut c, "[")
+    mut list<ir.SwitchCase> out ← empty
+
+    if starts_lit(c, "]") {
+        expect_lit(mut c, "]")
+        return out
+    }
+
+    for ∞ {
+        let signed key ← read_signed(mut c, [61])
+        expect_lit(mut c, "=>")
+        let ir.Edge edge ← read_edge(mut c)
+        out.append(ir.SwitchCase { value ← key, edge ← edge })
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
 }
 
 fn read_term_body(mut LineCursor c) → ir.Term ⇥ ReplayError {
@@ -766,6 +1361,16 @@ fn read_term_body(mut LineCursor c) → ir.Term ⇥ ReplayError {
         expect_lit(mut c, " else ")
         let ir.Edge else_edge ← read_edge(mut c)
         return variant ir.Term.Branch { cond ← cond, then_edge ← then_edge, else_edge ← else_edge }
+    }
+
+    if starts_lit(c, "switch v") {
+        expect_lit(mut c, "switch ")
+        let signed val ← read_prefixed_id(mut c, "v", [32])
+        expect_lit(mut c, " cases=")
+        let list<ir.SwitchCase> cases ← read_switch_cases(mut c)
+        expect_lit(mut c, " default ")
+        let ir.Edge def_edge ← read_edge(mut c)
+        return variant ir.Term.Switch { val ← val, cases ← cases, default_edge ← def_edge }
     }
 
     if starts_lit(c, "return ") {
@@ -785,23 +1390,89 @@ fn read_term_body(mut LineCursor c) → ir.Term ⇥ ReplayError {
         return variant ir.Term.Trap { kind ← kind, code ← code }
     }
 
+    if starts_lit(c, "unreachable ") {
+        expect_lit(mut c, "unreachable")
+        return variant ir.Term.Unreachable
+    }
+
     let string tag ← read_until_stops(mut c, [32])
     throw rerr(ReplayErrorKind.UnknownTag, c.line_no, "unknown terminator tag `§`"(tag))
+}
+
+fn read_val_binding(mut LineCursor c, list<signed> stops) → ir.ValBinding ⇥ ReplayError {
+    let signed val ← read_prefixed_id(mut c, "v", [58])
+    expect_lit(mut c, ":")
+    let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, stops), c.line_no)
+    return ir.ValBinding { val ← val, ty ← ty }
+}
+
+fn read_inst_results(mut LineCursor c) → InstResSpec ⇥ ReplayError {
+    if starts_lit(c, "[") {
+        expect_lit(mut c, "[")
+        mut list<ir.ValBinding> out ← empty
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return InstResSpec { is_legacy_void ← false, legacy_ty ← ir.ScalarTy.I8, bindings ← out }
+        }
+
+        for ∞ {
+            out.append(read_val_binding(mut c, [32, 93]))
+
+            if starts_lit(c, "]") {
+                expect_lit(mut c, "]")
+                reject out.length() ≡ 1 throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "single instruction result must not use bracket list")
+                return InstResSpec { is_legacy_void ← false, legacy_ty ← ir.ScalarTy.I8, bindings ← out }
+            }
+
+            expect_lit(mut c, " ")
+        }
+    }
+
+    let ir.ValBinding vb ← read_val_binding(mut c, [32])
+
+    if vb.val ≡ -1 then return InstResSpec { is_legacy_void ← true, legacy_ty ← vb.ty, bindings ← empty }
+
+    return InstResSpec { is_legacy_void ← false, legacy_ty ← vb.ty, bindings ← [vb] }
+}
+
+fn build_replayed_inst(signed id, InstResSpec spec, ir.ScalarOp op, ir.Origin orig, signed line_no) → ir.Inst ⇥ ReplayError {
+    if spec.is_legacy_void {
+        match op {
+            case ir.ScalarOp.Memory let ?, ?, ?, stored {
+                if stored ⊭ none then return ir.Inst { id ← id, result ← -1, ty ← spec.legacy_ty, results ← empty, op ← op, origin ← orig }
+            }
+            case _ {}
+        }
+
+        return ir.make_scalar_inst(id, -1, spec.legacy_ty, op, orig)
+    }
+
+    if spec.bindings.is_empty() {
+        match op {
+            case ir.ScalarOp.Memory let ?, ?, ?, stored {
+                if stored ⊭ none then throw rerr(ReplayErrorKind.InvalidSyntax, line_no, "linear memory store must carry result slot `v-1:<ty>`")
+            }
+            case _ {}
+        }
+
+        return ir.make_void_inst(id, op, orig)
+    }
+
+    return ir.make_inst(id, spec.bindings, op, orig)
 }
 
 fn parse_inst_line(mut LineCursor c) → ir.Inst ⇥ ReplayError {
     expect_lit(mut c, "    ")
     let signed id ← read_prefixed_id(mut c, "i", [32])
     expect_lit(mut c, " ")
-    let signed res ← read_prefixed_id(mut c, "v", [58])
-    expect_lit(mut c, ":")
-    let ir.ScalarTy ty ← parse_scalar_ty_strict(read_until_stops(mut c, [32]), c.line_no)
+    let InstResSpec spec ← read_inst_results(mut c)
     expect_lit(mut c, " = ")
     let ir.ScalarOp op ← read_scalar_op(mut c)
     expect_lit(mut c, " @")
     let ir.Origin orig ← read_origin(mut c, [32])
     line_expect_eof(c)
-    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+    return build_replayed_inst(id, spec, op, orig, c.line_no)
 }
 
 fn parse_block(mut DocCursor doc) → ir.Block ⇥ ReplayError {
@@ -840,6 +1511,19 @@ fn parse_block(mut DocCursor doc) → ir.Block ⇥ ReplayError {
     }
 }
 
+fn parse_slot_line(mut LineCursor c) → ir.StackSlot ⇥ ReplayError {
+    expect_lit(mut c, "  slot ")
+    let signed sid ← read_prefixed_id(mut c, "s", [32])
+    expect_lit(mut c, " ")
+    let ir.SlotKind kind ← parse_slot_kind(read_until_stops(mut c, [32]), c.line_no)
+    expect_lit(mut c, " size=")
+    let signed size ← read_signed(mut c, [32])
+    expect_lit(mut c, " align=")
+    let signed align ← read_signed(mut c, [32])
+    line_expect_eof(c)
+    return ir.StackSlot { id ← sid, size ← size, align ← align, kind ← kind }
+}
+
 fn parse_func_unchecked(mut DocCursor doc) → ir.Func ⇥ ReplayError {
     mut LineCursor c ← doc_next(mut doc, "func header")
     expect_lit(mut c, "func ")
@@ -853,8 +1537,35 @@ fn parse_func_unchecked(mut DocCursor doc) → ir.Func ⇥ ReplayError {
     expect_lit(mut c, " params=")
     let list<ParsedParam> raw_params ← read_param_list(mut c)
     expect_lit(mut c, " rets=")
-    let list<ir.ScalarTy> rets ← read_rets_list(mut c)
+    let list<ir.ScalarTy> rets ← read_ty_list(mut c)
+    mut types.CallConv ∪ none cc ← null
+    mut string ∪ none section ← null
+    mut signed slot_count ← 0
+
+    if starts_lit(c, " cc=") {
+        expect_lit(mut c, " cc=")
+        cc ← parse_cc_strict(read_until_stops(mut c, [32]), c.line_no)
+    }
+
+    if starts_lit(c, " section=") {
+        expect_lit(mut c, " section=")
+        section ← read_json_string(mut c)
+    }
+
+    if starts_lit(c, " slots=") {
+        expect_lit(mut c, " slots=")
+        slot_count ← read_signed(mut c, [32])
+        reject slot_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "func slot count cannot be negative: §"(slot_count))
+    }
+
     line_expect_eof(c)
+    mut list<ir.StackSlot> slots ← empty
+
+    for exclusive slot_count {
+        mut LineCursor sc ← doc_next(mut doc, "slot line")
+        slots.append(parse_slot_line(mut sc))
+    }
+
     let list<ir.FuncParam> params ← raw_params.map(fn (ParsedParam p) capture ∴ ir.FuncParam { val ← p.val, ty ← p.ty, origin ← p.origin })
     mut list<ir.Block> blocks ← empty
 
@@ -868,7 +1579,7 @@ fn parse_func_unchecked(mut DocCursor doc) → ir.Func ⇥ ReplayError {
         blocks.append(parse_block(mut doc))
     }
 
-    return ir.Func { id ← fid, name ← name, revision ← rev, params ← params, rets ← rets, entry_block ← entry, blocks ← blocks }
+    return ir.Func { id ← fid, name ← name, revision ← rev, params ← params, rets ← rets, cc ← cc, section ← section, slots ← slots, entry_block ← entry, blocks ← blocks }
 }
 
 fn classify_verify_error(validate.VerifyError err) → ReplayErrorKind {
@@ -906,10 +1617,83 @@ fn parse_module_header(mut LineCursor c) → ModuleHeader ⇥ ReplayError {
     let signed func_count ← read_signed(mut c, [32])
     expect_lit(mut c, " exports=")
     let signed export_count ← read_signed(mut c, [32])
+    mut signed data_count ← 0
+    mut signed import_count ← 0
+    mut signed entry_count ← 0
+
+    if starts_lit(c, " data=") {
+        expect_lit(mut c, " data=")
+        data_count ← read_signed(mut c, [32])
+        expect_lit(mut c, " imports=")
+        import_count ← read_signed(mut c, [32])
+        expect_lit(mut c, " entries=")
+        entry_count ← read_signed(mut c, [32])
+    }
+
     line_expect_eof(c)
     reject func_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module func count cannot be negative: §"(func_count))
     reject export_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module export count cannot be negative: §"(export_count))
-    return ModuleHeader { name ← name, revision ← rev, func_count ← func_count, export_count ← export_count }
+    reject data_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module data count cannot be negative: §"(data_count))
+    reject import_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module import count cannot be negative: §"(import_count))
+    reject entry_count ≺ 0 throw rerr(ReplayErrorKind.ConstraintViolation, c.line_no, "module entry count cannot be negative: §"(entry_count))
+    return ModuleHeader { name ← name, revision ← rev, func_count ← func_count, export_count ← export_count, data_count ← data_count, import_count ← import_count, entry_count ← entry_count }
+}
+
+fn read_byte_list(mut LineCursor c) → list<b8> ⇥ ReplayError {
+    expect_lit(mut c, "[")
+    mut list<b8> out ← empty
+
+    if starts_lit(c, "]") {
+        expect_lit(mut c, "]")
+        return out
+    }
+
+    for ∞ {
+        let signed bv ← read_signed(mut c, [32, 93])
+        require bv ∈ 0 … 255 throw rerr(ReplayErrorKind.InvalidSyntax, c.line_no, "byte out of range: §"(bv))
+        let u8 uv ↤ bv ⊥ 0
+        out.append(uv ↦ b8)
+
+        if starts_lit(c, "]") {
+            expect_lit(mut c, "]")
+            return out
+        }
+
+        expect_lit(mut c, " ")
+    }
+}
+
+fn parse_data_line(mut LineCursor c) → ir.DataObject ⇥ ReplayError {
+    expect_lit(mut c, "data ")
+    let signed id ← read_prefixed_id(mut c, "data", [32])
+    expect_lit(mut c, " ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " align=")
+    let signed align ← read_signed(mut c, [32])
+    expect_lit(mut c, " readonly=")
+    let bool ro ← parse_bool_word(read_until_stops(mut c, [32]), c.line_no)
+    mut string ∪ none sec ← null
+
+    if starts_lit(c, " section=") {
+        expect_lit(mut c, " section=")
+        sec ← read_json_string(mut c)
+    }
+
+    expect_lit(mut c, " bytes=")
+    let list<b8> bytes ← read_byte_list(mut c)
+    line_expect_eof(c)
+    return ir.DataObject { id ← id, name ← name, align ← align, readonly ← ro, section ← sec, bytes ← bytes }
+}
+
+fn parse_import_line(mut LineCursor c) → ir.Import ⇥ ReplayError {
+    expect_lit(mut c, "import ")
+    let signed id ← read_prefixed_id(mut c, "imp", [32])
+    expect_lit(mut c, " ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " ")
+    let ir.FuncSig sig ← read_func_sig(mut c)
+    line_expect_eof(c)
+    return ir.Import { id ← id, name ← name, sig ← sig }
 }
 
 fn parse_export_line(mut LineCursor c) → ir.ExportEntry ⇥ ReplayError {
@@ -917,8 +1701,32 @@ fn parse_export_line(mut LineCursor c) → ir.ExportEntry ⇥ ReplayError {
     let string name ← read_json_string(mut c)
     expect_lit(mut c, " -> ")
     let signed func_id ← read_prefixed_id(mut c, "fn", [32])
+    mut ir.EntryKind ∪ none kind ← null
+
+    if starts_lit(c, " kind=") {
+        expect_lit(mut c, " kind=")
+        kind ← parse_entry_kind_strict(read_until_stops(mut c, [32]), c.line_no)
+    }
+
     line_expect_eof(c)
-    return ir.ExportEntry { name ← name, func_id ← func_id }
+    return ir.ExportEntry { name ← name, func_id ← func_id, kind ← kind }
+}
+
+fn parse_entry_line(mut LineCursor c) → ir.ExportEntry ⇥ ReplayError {
+    expect_lit(mut c, "entry ")
+    let string kname ← read_until_stops(mut c, [32])
+    mut ir.EntryKind ∪ none kind ← null
+
+    if kname ≢ "none" {
+        kind ← parse_entry_kind_strict(kname, c.line_no)
+    }
+
+    expect_lit(mut c, " ")
+    let string name ← read_json_string(mut c)
+    expect_lit(mut c, " -> ")
+    let signed func_id ← read_prefixed_id(mut c, "fn", [32])
+    line_expect_eof(c)
+    return ir.ExportEntry { name ← name, func_id ← func_id, kind ← kind }
 }
 
 fn parse_legalize_header(mut LineCursor c) → LegalizeHeader ⇥ ReplayError {
@@ -1070,6 +1878,20 @@ fn replay_module(string text) → ir.Module ⇥ ReplayError {
     check_dump_header(mut doc)
     mut LineCursor hline ← doc_next(mut doc, "module header")
     let ModuleHeader mh ← parse_module_header(mut hline)
+    mut list<ir.DataObject> data ← empty
+
+    for exclusive mh.data_count {
+        mut LineCursor dc ← doc_next(mut doc, "data line")
+        data.append(parse_data_line(mut dc))
+    }
+
+    mut list<ir.Import> imports ← empty
+
+    for exclusive mh.import_count {
+        mut LineCursor ic ← doc_next(mut doc, "import line")
+        imports.append(parse_import_line(mut ic))
+    }
+
     mut list<ir.Func> funcs ← empty
 
     for exclusive mh.func_count {
@@ -1083,8 +1905,15 @@ fn replay_module(string text) → ir.Module ⇥ ReplayError {
         exports.append(parse_export_line(mut ec))
     }
 
+    mut list<ir.ExportEntry> entries ← empty
+
+    for exclusive mh.entry_count {
+        mut LineCursor enc ← doc_next(mut doc, "entry line")
+        entries.append(parse_entry_line(mut enc))
+    }
+
     doc_expect_eof(doc)
-    let _ m ← ir.Module { name ← mh.name, revision ← mh.revision, functions ← funcs, exports ← exports }
+    let _ m ← ir.Module { name ← mh.name, revision ← mh.revision, functions ← funcs, exports ← exports, data ← data, imports ← imports, entries ← entries }
     check_verify_errors(validate.verify_module(m), 2)
     return m
 }
@@ -1107,3 +1936,210 @@ fn replay_legalized_func(string text) → ReplayedLegalized ⇥ ReplayError {
     let _ lf ← legalize.LegalizedFunc { func ← f, target_id ← lh.target_id, source_revision ← lh.source_revision, decisions ← decisions, requirements ← requirements, refusals ← refusals }
     return ReplayedLegalized { profile ← p, legalized ← lf }
 }
+
++++ faber test
+import from "norma:isa/dump" let dump
+import from "norma:isa/ir" let ir
+import from "norma:isa/legalize" let legalize
+import from "norma:isa/profile" let profile
+import from "norma:isa/replay" let replay
+import from "norma:isa/validate" let validate
+import from "norma:lir/types" let types
+
+fn orig(signed f, signed b, signed i, signed step) → ir.Origin {
+    return ir.origin(f, b, i, step)
+}
+
+fn roundtrip_func(ir.Func f) → void {
+    let string d1 ← dump.dump_func(f)
+
+    do {
+        let ir.Func r ← replay.replay_func(d1)
+        let string d2 ← dump.dump_func(r)
+        assert d2 ≡ d1
+    }
+    catch err {
+        panic "unexpected func replay error: §"(replay.format_replay_error(err))
+    }
+}
+
+fn roundtrip_module(ir.Module m) → void {
+    let string d1 ← dump.dump_module(m)
+
+    do {
+        let ir.Module r ← replay.replay_module(d1)
+        let string d2 ← dump.dump_module(r)
+        assert d2 ≡ d1
+    }
+    catch err {
+        panic "unexpected module replay error: §"(replay.format_replay_error(err))
+    }
+}
+
+fn expect_func_fail(string label, string text, replay.ReplayErrorKind want) → void {
+    do {
+        let ir.Func ? ← replay.replay_func(text)
+        panic "expected func replay failure: §"(label)
+    }
+    catch err {
+        assert err.kind ≡ want
+    }
+}
+
+fn expect_mod_fail(string label, string text, replay.ReplayErrorKind want) → void {
+    do {
+        let ir.Module ? ← replay.replay_module(text)
+        panic "expected module replay failure: §"(label)
+    }
+    catch err {
+        assert err.kind ≡ want
+    }
+}
+
+describe "norma:isa/replay full LIR" {
+    test "round-trips all 9 types, all V128 lanes, exact float/i128 constants, and arithmetic/convert ops" {
+        let ir.Origin o ← orig(1, 0, 0, 2)
+        let ir.ScalarTy v128_i8 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }
+        let ir.ScalarTy v128_i16 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I16 }
+        let ir.ScalarTy v128_i32 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let ir.ScalarTy v128_i64 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I64 }
+        let ir.ScalarTy v128_f32 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }
+        let ir.ScalarTy v128_f64 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.F64 }
+        let list<ir.FuncParam> params ← [
+            ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← o },
+            ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I16, origin ← o },
+            ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← o },
+            ir.FuncParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← o },
+            ir.FuncParam { val ← 4, ty ← ir.ScalarTy.I128, origin ← o },
+            ir.FuncParam { val ← 5, ty ← ir.ScalarTy.F32, origin ← o },
+            ir.FuncParam { val ← 6, ty ← ir.ScalarTy.F64, origin ← o },
+            ir.FuncParam { val ← 7, ty ← ir.ScalarTy.Ptr, origin ← o },
+            ir.FuncParam { val ← 8, ty ← v128_i8, origin ← o },
+            ir.FuncParam { val ← 9, ty ← v128_f64, origin ← o },
+            ir.FuncParam { val ← 40, ty ← v128_i16, origin ← o },
+            ir.FuncParam { val ← 41, ty ← v128_i32, origin ← o },
+            ir.FuncParam { val ← 42, ty ← v128_i64, origin ← o },
+            ir.FuncParam { val ← 43, ty ← v128_f32, origin ← o }
+        ]
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I128, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "-170141183460469231731687303715884105728" } }, orig(1, 0, 0, 0)),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.I128, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "+170141183460469231731687303715884105727" } }, orig(1, 0, 1, 0)),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "-0.0" } }, orig(1, 0, 2, 0)),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "+nan.0x7fc00001" } }, orig(1, 0, 3, 0)),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "+nan.0xfff8000000000001" } }, orig(1, 0, 4, 0)),
+            ir.make_scalar_inst(5, 15, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "0x1.921fb54442d18p+1" } }, orig(1, 0, 5, 0)),
+            ir.make_scalar_inst(6, 16, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "5e-324" } }, orig(1, 0, 6, 0)),
+            ir.make_scalar_inst(7, 17, ir.ScalarTy.Ptr, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.NullPtr }, orig(1, 0, 7, 0)),
+            ir.make_inst(8, [ir.ValBinding { val ← 18, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 19, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 10, rhs ← 11 }, orig(1, 0, 8, 1)),
+            ir.make_scalar_inst(9, 20, ir.ScalarTy.I128, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SSubSat, lhs ← 18, rhs ← 4 }, orig(1, 0, 9, 0)),
+            ir.make_scalar_inst(10, 21, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Div, lhs ← 15, rhs ← 6 }, orig(1, 0, 10, 0)),
+            ir.make_scalar_inst(11, 22, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 6, b ← 15, c ← 21 }, orig(1, 0, 11, 0)),
+            ir.make_scalar_inst(12, 23, ir.ScalarTy.I128, variant ir.ScalarOp.BitNot { val ← 20 }, orig(1, 0, 12, 0)),
+            ir.make_scalar_inst(13, 24, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FLe, lhs ← 21, rhs ← 22 }, orig(1, 0, 13, 0)),
+            ir.make_scalar_inst(14, 25, v128_i8, variant ir.ScalarOp.Select { cond ← 24, then_val ← 8, else_val ← 8 }, orig(1, 0, 14, 0)),
+            ir.make_scalar_inst(15, 26, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatPromote, src ← 5, dst_ty ← ir.ScalarTy.F64 }, orig(1, 0, 15, 0)),
+            ir.make_scalar_inst(16, 27, ir.ScalarTy.F32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatDemote, src ← 26, dst_ty ← ir.ScalarTy.F32 }, orig(1, 0, 16, 0)),
+            ir.make_scalar_inst(17, 28, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 27, dst_ty ← ir.ScalarTy.I32 }, orig(1, 0, 17, 0)),
+            ir.make_scalar_inst(18, 29, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.Ceil }, src ← 22, dst_ty ← ir.ScalarTy.I64 }, orig(1, 0, 18, 0)),
+            ir.make_scalar_inst(19, 30, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SIntToFloat, src ← 28, dst_ty ← ir.ScalarTy.F64 }, orig(1, 0, 19, 0)),
+            ir.make_scalar_inst(20, 31, ir.ScalarTy.F32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.UIntToFloat, src ← 29, dst_ty ← ir.ScalarTy.F32 }, orig(1, 0, 20, 0)),
+            ir.make_scalar_inst(21, 32, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Bitcast, src ← 30, dst_ty ← ir.ScalarTy.I64 }, orig(1, 0, 21, 0)),
+            ir.make_scalar_inst(22, 33, v128_f64, variant ir.ScalarOp.Copy { src ← 9 }, orig(1, 0, 22, 0)),
+            ir.make_scalar_inst(23, 34, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "+inf.0" } }, orig(1, 0, 23, 0)),
+            ir.make_scalar_inst(24, 35, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "-inf.0" } }, orig(1, 0, 24, 0)),
+            ir.make_scalar_inst(25, 36, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "+nan.0" } }, orig(1, 0, 25, 0)),
+            ir.make_scalar_inst(26, 37, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.HalfEven }, src ← 35, dst_ty ← ir.ScalarTy.I32 }, orig(1, 0, 26, 0)),
+            ir.make_scalar_inst(27, 38, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.Floor }, src ← 36, dst_ty ← ir.ScalarTy.I32 }, orig(1, 0, 27, 0)),
+            ir.make_scalar_inst(28, 39, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FGt, lhs ← 34, rhs ← 13 }, orig(1, 0, 28, 0))
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Return { values ← [32, 39] }, term_origin ← orig(1, 0, 29, 0) }
+        let ir.Func f ← ir.Func { id ← 1, name ← "arith_all", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast, section ← null, slots ← empty, entry_block ← 0, blocks ← [b0] }
+        roundtrip_func(f)
+    }
+
+    test "round-trips full module, memory, legalized full-LIR func, and legacy linear memory" {
+        let ir.Origin o ← orig(0, 0, 0, 0)
+        let types.MemFlags mf_unal ← types.MemFlags { align ← variant types.AlignFact.Unaligned, volatile ← false }
+        let types.MemFlags mf_vol ← types.MemFlags { align ← variant types.AlignFact.Bytes { n ← 8 }, volatile ← true }
+        let ir.FuncSig c_sig ← ir.FuncSig { params ← [ir.ScalarTy.Ptr, ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+        let ir.FuncSig fast_sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+
+        let ir.Inst c_zero ← ir.make_scalar_inst(0, 1, ir.ScalarTy.I8, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0 } }, o)
+        let ir.Block cb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c_zero], term ← variant ir.Term.Return { values ← [0, 1] }, term_origin ← o }
+        let ir.Func callee ← ir.Func { id ← 1, name ← "callee", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast, entry_block ← 0, blocks ← [cb0] }
+
+        let list<ir.StackSlot> slots ← [
+            ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.OutParam },
+            ir.StackSlot { id ← 0, size ← 16, align ← 16, kind ← ir.SlotKind.Local }
+        ]
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 1 }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 10, offset ← 1 }, o),
+            ir.make_scalar_inst(4, 14, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 13, offset ← -8, ty ← ir.ScalarTy.I64, flags ← mf_unal }, o),
+            ir.make_void_inst(5, variant ir.ScalarOp.Store { addr ← 13, offset ← 8, val ← 14, flags ← mf_vol }, o),
+            ir.make_void_inst(6, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_void_inst(7, variant ir.ScalarOp.MemCopy { dst ← 10, src ← 11, len ← 1 }, o),
+            ir.make_void_inst(8, variant ir.ScalarOp.MemZero { dst ← 10, len ← 1 }, o),
+            ir.make_scalar_inst(9, 15, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 13, val ← null, expected ← null, ordering ← ir.Ordering.Acquire }, o),
+            ir.make_void_inst(10, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 13, val ← 15, expected ← null, ordering ← ir.Ordering.Release }, o),
+            ir.make_scalar_inst(11, 16, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 13, val ← 1, expected ← null, ordering ← ir.Ordering.AcqRel }, o),
+            ir.make_scalar_inst(12, 17, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Exchange, addr ← 13, val ← 16, expected ← null, ordering ← ir.Ordering.Relaxed }, o),
+            ir.make_scalar_inst(13, 18, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 13, val ← 17, expected ← 16, ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_scalar_inst(14, 19, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [11, 18] }, o),
+            ir.make_inst(15, [ir.ValBinding { val ← 20, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 21, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.Call { func ← 1, args ← [19] }, o),
+            ir.make_inst(16, [ir.ValBinding { val ← 22, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 23, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 12, sig ← fast_sig, args ← [20] }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Switch { val ← 23, cases ← [ir.SwitchCase { value ← -1, edge ← ir.Edge { id ← 0, target ← 1, args ← [22] } }, ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 1, target ← 1, args ← [20] } }], default_edge ← ir.Edge { id ← 2, target ← 2, args ← [] } }, term_origin ← o }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 30, ty ← ir.ScalarTy.I64, origin ← o }], insts ← [], term ← variant ir.Term.Return { values ← [30] }, term_origin ← o }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable, term_origin ← o }
+        let ir.Func caller ← ir.Func { id ← 0, name ← "caller", revision ← 3, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o }], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC, section ← ".text.hot", slots ← slots, entry_block ← 0, blocks ← [b2, b0, b1] }
+
+        let ir.DataObject d0 ← ir.DataObject { id ← 0, name ← "msg", align ← 4, readonly ← true, section ← ".rodata", bytes ← [0x00, 0x7f, 0xff] }
+        let ir.Import imp ← ir.Import { id ← 0, name ← "ext_hook", sig ← c_sig }
+        let ir.ExportEntry ex ← ir.ExportEntry { name ← "caller", func_id ← 0, kind ← ir.EntryKind.Export }
+        let ir.ExportEntry en_main ← ir.ExportEntry { name ← "main", func_id ← 0, kind ← ir.EntryKind.Main }
+        let ir.ExportEntry en_test ← ir.ExportEntry { name ← "smoke", func_id ← 0, kind ← ir.EntryKind.Test }
+        let ir.Module m ← ir.Module { name ← "full_mod", revision ← 5, functions ← [caller, callee], exports ← [ex], data ← [d0], imports ← [imp], entries ← [en_main, en_test, ex] }
+        roundtrip_module(m)
+
+        let ir.Inst lin_st ← ir.Inst { id ← 0, result ← -1, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Memory { addr ← 0, offset ← -4, alignment ← 4, stored ← 1 }, origin ← o }
+        let ir.Inst lin_ld ← ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Memory { addr ← 0, offset ← -4, alignment ← 4, stored ← null }, o)
+        let ir.Block mb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [lin_st, lin_ld], term ← variant ir.Term.Return { values ← [2] }, term_origin ← o }
+        let ir.Func lin_fn ← ir.Func { id ← 2, name ← "lin_mem", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [mb0] }
+        roundtrip_func(lin_fn)
+
+        let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+        let legalize.LegalizedFunc lf ← legalize.LegalizedFunc { func ← caller, target_id ← mac.id, source_revision ← 3, decisions ← [legalize.OpRecord { inst_id ← 0, origin ← o, decision ← variant legalize.Decision.Direct }], requirements ← empty, refusals ← empty }
+        let string leg_d1 ← dump.dump_legalized_func(mac, lf)
+
+        do {
+            let replay.ReplayedLegalized rl ← replay.replay_legalized_func(leg_d1)
+            assert dump.dump_legalized_func(rl.profile, rl.legalized) ≡ leg_d1
+        }
+        catch err {
+            panic "unexpected legalized replay error: §"(replay.format_replay_error(err))
+        }
+    }
+
+    test "rejects malformed full-LIR syntax, invalid literals, missing targets, and constraint violations" {
+        expect_func_fail("bad-i128-alpha", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[i128]↵  block bb0 hint=normal params=[]↵    i0 v0:i128 = const i128:12abc @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-i128-neg-zero", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[i128]↵  block bb0 hint=normal params=[]↵    i0 v0:i128 = const i128:-0 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-i128-range", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[i128]↵  block bb0 hint=normal params=[]↵    i0 v0:i128 = const i128:340282366920938463463374607431768211456 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-float-bare-int", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[f64]↵  block bb0 hint=normal params=[]↵    i0 v0:f64 = const f64:1 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-float-nan-inf-bits", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[f64]↵  block bb0 hint=normal params=[]↵    i0 v0:f64 = const f64:+nan.0x7ff0000000000000 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-float-overflow", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[f64]↵  block bb0 hint=normal params=[]↵    i0 v0:f64 = const f64:1.0e309 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("single-res-in-brackets", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[i32]↵  block bb0 hint=normal params=[]↵    i0 [v0:i32] = const i32:1 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-lin-store-void", «func fn0 "f" rev=1 entry=bb0 params=[v0:i32@0:0:-1+0 v1:i32@0:0:-1+0] rets=[]↵  block bb0 hint=normal params=[]↵    i0 [] = store v0 v1 offset=0 align=4 @0:0:0+0↵    term return [] @0:0:1+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("unknown-atomic-ord", «func fn0 "f" rev=1 entry=bb0 params=[v0:ptr@0:0:-1+0] rets=[]↵  block bb0 hint=normal params=[]↵    i0 [] = fence bogus @0:0:0+0↵    term unreachable @0:0:1+0», replay.ReplayErrorKind.UnknownTag)
+        expect_func_fail("bad-atomic-load-ord", «func fn0 "f" rev=1 entry=bb0 params=[v0:ptr@0:0:-1+0] rets=[i64]↵  block bb0 hint=normal params=[]↵    i0 v1:i64 = atomic.load release v0 val=none expected=none @0:0:0+0↵    term return [v1] @0:0:1+0», replay.ReplayErrorKind.ConstraintViolation)
+        expect_func_fail("missing-slot-ref", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[ptr]↵  block bb0 hint=normal params=[]↵    i0 v0:ptr = stack.addr s99 @0:0:0+0↵    term return [v0] @0:0:1+0», replay.ReplayErrorKind.InvalidReference)
+        expect_func_fail("bad-switch-syntax", «func fn0 "f" rev=1 entry=bb0 params=[v0:i32@0:0:-1+0] rets=[]↵  block bb0 hint=normal params=[]↵    term switch v0 cases=[bad] default e0->bb0() @0:0:0+0», replay.ReplayErrorKind.InvalidSyntax)
+        expect_func_fail("bad-slot-align", «func fn0 "f" rev=1 entry=bb0 params=[] rets=[] slots=1↵  slot s0 local size=8 align=3↵  block bb0 hint=normal params=[]↵    term unreachable @0:0:0+0», replay.ReplayErrorKind.ConstraintViolation)
+        expect_mod_fail("bad-data-byte", "isa-dump v1\nmodule \"m\" rev=1 funcs=0 exports=0 data=1 imports=0 entries=0\ndata data0 \"d\" align=1 readonly=true bytes=[256]", replay.ReplayErrorKind.InvalidSyntax)
+        expect_mod_fail("missing-import-ref", "isa-dump v1\nmodule \"m\" rev=1 funcs=1 exports=0 data=0 imports=0 entries=0\nfunc fn0 \"f\" rev=1 entry=bb0 params=[] rets=[]\n  block bb0 hint=normal params=[]\n    i0 [] = call.import imp7() @0:0:0+0\n    term return [] @0:0:1+0", replay.ReplayErrorKind.InvalidReference)
+    }
+}
+
+
