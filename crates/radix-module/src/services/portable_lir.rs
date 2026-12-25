@@ -89,6 +89,8 @@ pub struct PortableLirProfile {
     pub features: Vec<&'static str>,
     /// Mirrors `radix_lir_lower::LowerConfig::thread_arena`.
     pub thread_arena: bool,
+    /// Mirrors `radix_lir_lower::LowerConfig::inline_host_rt`.
+    pub inline_host_rt: bool,
     /// Mirrors `crate::mir::MirLoweringOptions::infer_kernel_helpers`.
     pub infer_kernel_helpers: bool,
 }
@@ -116,15 +118,16 @@ impl PortableLirProfile {
             layout_version: PORTABLE_LIR_LAYOUT_VERSION,
             features,
             thread_arena: lower_config.thread_arena,
+            inline_host_rt: lower_config.inline_host_rt,
             infer_kernel_helpers,
         }
     }
 
-    /// Fixed default `clif-host` profile matching the service's canonical lowering settings.
+    /// Fixed default `clif-host` profile matching the service's native host lowering settings.
     #[must_use]
     pub fn clif_host() -> Self {
         Self::clif_host_with_options(
-            LowerConfig::canonical(),
+            LowerConfig::native_host(),
             crate::driver::DeviceMode::default().infers_local_kernel_helpers(),
         )
     }
@@ -183,6 +186,7 @@ pub fn portable_lir_freshness_stamp_for_profile(
         bytes.extend_from_slice(feature.as_bytes());
     }
     bytes.push(u8::from(profile.thread_arena));
+    bytes.push(u8::from(profile.inline_host_rt));
     bytes.push(u8::from(profile.infer_kernel_helpers));
     bytes.extend_from_slice(&(body.len() as u64).to_be_bytes());
     bytes.extend_from_slice(body.as_bytes());
@@ -294,7 +298,7 @@ pub fn emit_portable_lir_document_with_diagnostics(
     canonical: bool,
 ) -> Result<PortableLirOutput, PortableLirError> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
-    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::native_host(), analyzed.infer_kernel_helpers);
     let expected_family = if canonical {
         radix_lir::sexp::WireFamily::Canonical
     } else {
@@ -334,7 +338,7 @@ pub fn emit_portable_lir_program_with_diagnostics(
     canonical: bool,
 ) -> Result<PortableLirProgramOutput, PortableLirError> {
     let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
-    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::native_host(), analyzed.infer_kernel_helpers);
     let expected_family = if canonical {
         radix_lir::sexp::WireFamily::Canonical
     } else {
@@ -404,7 +408,7 @@ pub fn refresh_portable_lir_cache(
             "error: `{name}` cannot compute a portable LIR freshness stamp for imports outside the portable contract"
         )]);
     };
-    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::native_host(), analyzed.infer_kernel_helpers);
     if try_reuse_fresh_lir_section(&split, &profile, Some(digests.as_slice()), radix_lir::sexp::WireFamily::Legacy)
         .is_some()
     {
@@ -538,7 +542,7 @@ pub fn lower_validated_mir_to_lir_program_with_options(
     cli_help: Option<&str>,
     prune_unreachable: bool,
 ) -> Result<radix_lir::Program, Vec<String>> {
-    let options = radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help, prune_unreachable };
+    let options = radix_lir_lower::LowerOptions { config: LowerConfig::native_host(), cli_help, prune_unreachable };
     let program = match radix_lir_lower::lower_program_with_options(validated, options) {
         Ok(program) => program,
         Err(error) => return Err(vec![format!("error: {error}")]),

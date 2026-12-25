@@ -1531,3 +1531,473 @@ fn child_arena_promotes_option_text_and_refuses_closure_return() {
         "unexpected error: {err:?}"
     );
 }
+
+#[test]
+fn canonical_config_keeps_call_enter_and_leave_imports_for_recursive_fn() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    let rec_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: i64_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, i64_t)],
+        temps: vec![tmp(0, bool_t), tmp(1, i64_t), tmp(2, i64_t)],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::LtEq,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Constant(MirConstant::Int(0)),
+                            },
+                            ty: bool_t,
+                            span: sp(),
+                        },
+                    },
+                    span: sp(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: sp(),
+                },
+                span: sp(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span: sp(),
+                },
+                span: sp(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Sub,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                ty: i64_t,
+                                span: sp(),
+                            },
+                        },
+                        span: sp(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::temp(MirTempId(2))),
+                            callee: MirCallee::Function(MirFunctionId(0)),
+                            args: vec![MirOperand::Temp(MirTempId(1))],
+                        },
+                        span: sp(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(2)))),
+                    span: sp(),
+                },
+                span: sp(),
+            },
+        ],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![rec_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical()).expect("lower");
+    assert!(!LowerConfig::canonical().inline_host_rt);
+    assert!(lir.imports.iter().any(|i| i.name == SYMBOL_CALL_ENTER));
+    assert!(lir.imports.iter().any(|i| i.name == SYMBOL_CALL_LEAVE));
+    validate(&lir).expect("valid LIR");
+}
+
+#[test]
+fn native_host_inlines_call_depth_balances_fib_and_traps_at_limit() {
+    use radix_abi::{SYMBOL_TRAP, TRAP_KIND_PROGRAM_LOGIC};
+    use radix_lir::{
+        Block, BlockHint, BlockId, CallConv, Function, ImportId, Inst, Sig, Term, Ty, ValId,
+    };
+    use radix_runtime_contract::clif_shapes::{ARENA_CALL_DEPTH_OFFSET, CALL_DEPTH_LIMIT};
+    use radix_runtime_contract::trap::text::CALL_DEPTH_LIMIT_EXCEEDED;
+
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+
+    // Self-recursive fib(n): if n <= 1 return n else return fib(n - 1) + fib(n - 2).
+    let fib_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: i64_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, i64_t)],
+        temps: vec![
+            tmp(0, bool_t),
+            tmp(1, i64_t),
+            tmp(2, i64_t),
+            tmp(3, i64_t),
+            tmp(4, i64_t),
+            tmp(5, i64_t),
+        ],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::LtEq,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                            ty: bool_t,
+                            span: sp(),
+                        },
+                    },
+                    span: sp(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span: sp(),
+                },
+                span: sp(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: sp(),
+                },
+                span: sp(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Sub,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                ty: i64_t,
+                                span: sp(),
+                            },
+                        },
+                        span: sp(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::temp(MirTempId(2))),
+                            callee: MirCallee::Function(MirFunctionId(0)),
+                            args: vec![MirOperand::Temp(MirTempId(1))],
+                        },
+                        span: sp(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(3)),
+                            value: MirValue {
+                                id: MirValueId(2),
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Sub,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(2)),
+                                },
+                                ty: i64_t,
+                                span: sp(),
+                            },
+                        },
+                        span: sp(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::temp(MirTempId(4))),
+                            callee: MirCallee::Function(MirFunctionId(0)),
+                            args: vec![MirOperand::Temp(MirTempId(3))],
+                        },
+                        span: sp(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(5)),
+                            value: MirValue {
+                                id: MirValueId(3),
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Temp(MirTempId(2)),
+                                    rhs: MirOperand::Temp(MirTempId(4)),
+                                },
+                                ty: i64_t,
+                                span: sp(),
+                            },
+                        },
+                        span: sp(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(5)))),
+                    span: sp(),
+                },
+                span: sp(),
+            },
+        ],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![fib_fn],
+        },
+        ctx,
+    )
+    .expect("valid MIR");
+
+    let mut lir = lower_program_with_config(&validated, LowerConfig::native_host()).expect("lower");
+    assert!(LowerConfig::native_host().inline_host_rt);
+    assert!(
+        lir.imports.iter().all(|i| i.name != SYMBOL_CALL_ENTER),
+        "native_host must not emit call_enter import"
+    );
+    assert!(
+        lir.imports.iter().all(|i| i.name != SYMBOL_CALL_LEAVE),
+        "native_host must not emit call_leave import"
+    );
+    assert!(
+        lir.imports.iter().any(|i| i.name == SYMBOL_TRAP),
+        "native_host inline depth guard must trap via SYMBOL_TRAP"
+    );
+    validate(&lir).expect("valid native_host LIR");
+
+    // Append a tiny driver function backed by a real 8-byte arena cell in OracleMemory.
+    let alloc_imp = ImportId(u32::try_from(lir.imports.len()).expect("import id"));
+    lir.imports.push(Import {
+        id: alloc_imp,
+        name: "__test_alloc_arena".to_owned(),
+        sig: Sig {
+            params: vec![],
+            rets: vec![Ty::Ptr],
+            cc: CallConv::PlatformC,
+        },
+    });
+    let record_imp = ImportId(u32::try_from(lir.imports.len()).expect("import id"));
+    lir.imports.push(Import {
+        id: record_imp,
+        name: "__test_record_depth".to_owned(),
+        sig: Sig {
+            params: vec![Ty::Ptr],
+            rets: vec![],
+            cc: CallConv::PlatformC,
+        },
+    });
+    let driver_id = FuncId(u32::try_from(lir.functions.len()).expect("func id"));
+    lir.functions.push(Function {
+        id: driver_id,
+        name: "__test_driver".to_owned(),
+        sig: Sig {
+            params: vec![Ty::I64],
+            rets: vec![Ty::I64],
+            cc: CallConv::FaberFast,
+        },
+        section: None,
+        slots: vec![],
+        blocks: vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(1), Ty::Ptr)],
+                    op: Op::CallImport {
+                        import: alloc_imp,
+                        args: vec![],
+                    },
+                },
+                Inst {
+                    results: vec![(ValId(2), Ty::I64)],
+                    op: Op::Call {
+                        func: FuncId(0),
+                        args: vec![ValId(1), ValId(0)],
+                    },
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::CallImport {
+                        import: record_imp,
+                        args: vec![ValId(1)],
+                    },
+                },
+            ],
+            term: Term::Return {
+                vals: vec![ValId(2)],
+            },
+        }],
+    });
+    let checked = validate(&lir).expect("valid LIR with driver");
+
+    struct ArenaHost {
+        initial_depth: i64,
+        final_depth: Option<i64>,
+        traps: Vec<(String, i32)>,
+    }
+
+    impl RuntimeHost for ArenaHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            args: &[Scalar],
+            memory: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            match import.name.as_str() {
+                "__test_alloc_arena" => {
+                    let offset = usize::try_from(ARENA_CALL_DEPTH_OFFSET).expect("offset");
+                    let ptr = memory.alloc_bytes(offset + 8, 8);
+                    memory
+                        .write(ptr + offset as u64, &self.initial_depth.to_le_bytes())
+                        .expect("write initial depth");
+                    Ok(Some(Scalar::Ptr(ptr)))
+                }
+                "__test_record_depth" => {
+                    let Scalar::Ptr(ptr) = args[0] else {
+                        return Err(TrapKind::ProgramLogic);
+                    };
+                    let offset = usize::try_from(ARENA_CALL_DEPTH_OFFSET).expect("offset");
+                    let raw = memory.read(ptr + offset as u64, 8).expect("read depth");
+                    self.final_depth =
+                        Some(i64::from_le_bytes(raw.try_into().expect("8-byte depth")));
+                    Ok(None)
+                }
+                SYMBOL_TRAP => {
+                    let (Scalar::Ptr(msg_ptr), Scalar::I32(kind)) = (args[1], args[2]) else {
+                        return Err(TrapKind::ProgramLogic);
+                    };
+                    let len_bytes = memory.read(msg_ptr, 8).expect("msg len");
+                    let len = usize::try_from(i64::from_le_bytes(
+                        len_bytes.try_into().expect("len header"),
+                    ))
+                    .expect("non-negative len");
+                    let text_bytes = memory.read(msg_ptr + 8, len).expect("msg bytes");
+                    let msg = String::from_utf8(text_bytes.to_vec()).expect("utf8 msg");
+                    self.traps.push((msg, kind));
+                    Ok(None)
+                }
+                _ => Err(TrapKind::ProgramLogic),
+            }
+        }
+    }
+
+    // Normal recursion: fib(10) == 55 and call_depth returns cleanly to 0.
+    let mut ok_host = ArenaHost {
+        initial_depth: 0,
+        final_depth: None,
+        traps: vec![],
+    };
+    assert_eq!(
+        run(&checked, driver_id, &[Scalar::I64(10)], &mut ok_host).expect("fib(10)"),
+        Outcome::Returned(vec![Scalar::I64(55)])
+    );
+    assert_eq!(ok_host.final_depth, Some(0));
+    assert!(ok_host.traps.is_empty());
+
+    // Exact boundary: depth = CALL_DEPTH_LIMIT - 1 allows one frame (fib(1)).
+    let mut edge_ok_host = ArenaHost {
+        initial_depth: CALL_DEPTH_LIMIT - 1,
+        final_depth: None,
+        traps: vec![],
+    };
+    assert_eq!(
+        run(&checked, driver_id, &[Scalar::I64(1)], &mut edge_ok_host).expect("fib(1) at edge"),
+        Outcome::Returned(vec![Scalar::I64(1)])
+    );
+    assert_eq!(edge_ok_host.final_depth, Some(CALL_DEPTH_LIMIT - 1));
+    assert!(edge_ok_host.traps.is_empty());
+
+    // Exceeding boundary by 1 frame (fib(2) at CALL_DEPTH_LIMIT - 1) traps with exact message/kind.
+    let mut trap_host = ArenaHost {
+        initial_depth: CALL_DEPTH_LIMIT - 1,
+        final_depth: None,
+        traps: vec![],
+    };
+    assert_eq!(
+        run(&checked, driver_id, &[Scalar::I64(2)], &mut trap_host).expect("fib(2) traps"),
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0
+        }
+    );
+    assert_eq!(
+        trap_host.traps,
+        vec![(
+            CALL_DEPTH_LIMIT_EXCEEDED.to_owned(),
+            TRAP_KIND_PROGRAM_LOGIC
+        )]
+    );
+}

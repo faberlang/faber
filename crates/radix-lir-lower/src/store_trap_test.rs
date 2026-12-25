@@ -430,7 +430,15 @@ fn store_trap_import_respects_thread_arena_config() {
         MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8)));
     let mut interner = Interner::new();
     let prog = store_convert_program(&mut interner, int_ty, u8_ty, "cell");
-    let lir = lower_and_validate(&types, &interner, prog, LowerConfig { thread_arena: true });
+    let lir = lower_and_validate(
+        &types,
+        &interner,
+        prog,
+        LowerConfig {
+            thread_arena: true,
+            ..LowerConfig::default()
+        },
+    );
 
     let import = lir
         .imports

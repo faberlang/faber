@@ -347,6 +347,13 @@ fn portable_lir_freshness_stamp_covers_schema_target_body_and_digests() {
     arena.thread_arena = !arena.thread_arena;
     assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&arena, "main {}\n", &a));
 
+    let mut inline_rt = default_profile.clone();
+    inline_rt.inline_host_rt = !inline_rt.inline_host_rt;
+    assert_ne!(
+        base,
+        super::portable_lir_freshness_stamp_for_profile(&inline_rt, "main {}\n", &a)
+    );
+
     let mut helpers = default_profile;
     helpers.infer_kernel_helpers = !helpers.infer_kernel_helpers;
     assert_ne!(base, super::portable_lir_freshness_stamp_for_profile(&helpers, "main {}\n", &a));

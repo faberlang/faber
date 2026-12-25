@@ -25,8 +25,8 @@ use radix_abi::{
 use radix_hir::DefId;
 use radix_lir::{
     AtomicOp, BlockHint, BlockId, CANONICAL_PTR_BYTES, CallConv, CmpOp, Constant, ConvertOp,
-    FuncId, Function, Inst, MemFlags, Op, Ordering, Sig, SlotId, SlotKind, StackSlot, Term,
-    TrapKind, Ty, ValId,
+    FuncId, Function, Inst, IntBinOp, MemFlags, Op, Ordering, Sig, SlotId, SlotKind, StackSlot,
+    Term, TrapKind, Ty, ValId,
 };
 use radix_mir::visit::{MirVisitor, walk_operand, walk_place};
 use radix_mir::{
@@ -371,17 +371,71 @@ impl FnLowerer<'_> {
         &mut self,
         func: &MirFunction,
         cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
         if self.thread_arena && self.lifecycle.is_recursive {
-            let import = self.imports.call_enter();
             let arena = self.require_arena_val()?;
-            cursor.insts.push(Inst {
-                results: vec![],
-                op: Op::CallImport {
-                    import,
-                    args: vec![arena],
-                },
-            });
+            if self.inline_host_rt {
+                let depth = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(depth, Ty::I64)],
+                    op: Op::Load {
+                        addr: arena,
+                        offset: radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+                        ty: Ty::I64,
+                        flags: MemFlags::natural(),
+                    },
+                });
+                let limit = self.emit_const(
+                    &mut cursor.insts,
+                    Constant::I64(radix_runtime_contract::clif_shapes::CALL_DEPTH_LIMIT),
+                );
+                let exceeded = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(exceeded, Ty::I8)],
+                    op: Op::Cmp {
+                        op: CmpOp::UGe,
+                        lhs: depth,
+                        rhs: limit,
+                    },
+                });
+                self.emit_message_trap_branch(
+                    cursor,
+                    completed_blocks,
+                    exceeded,
+                    radix_runtime_contract::trap::text::CALL_DEPTH_LIMIT_EXCEEDED,
+                    radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+                    TrapKind::ProgramLogic,
+                );
+                let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
+                let next = self.alloc_val();
+                cursor.insts.push(Inst {
+                    results: vec![(next, Ty::I64)],
+                    op: Op::IntBin {
+                        op: IntBinOp::Add,
+                        lhs: depth,
+                        rhs: one,
+                    },
+                });
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: arena,
+                        offset: radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+                        val: next,
+                        flags: MemFlags::natural(),
+                    },
+                });
+            } else {
+                let import = self.imports.call_enter();
+                cursor.insts.push(Inst {
+                    results: vec![],
+                    op: Op::CallImport {
+                        import,
+                        args: vec![arena],
+                    },
+                });
+            }
         }
 
         if self.thread_arena && func.is_arena {
@@ -643,14 +697,46 @@ impl FnLowerer<'_> {
             return Ok(());
         }
         let arena = self.require_arena_val()?;
-        let import = self.imports.call_leave();
-        insts.push(Inst {
-            results: vec![],
-            op: Op::CallImport {
-                import,
-                args: vec![arena],
-            },
-        });
+        if self.inline_host_rt {
+            let depth = self.alloc_val();
+            insts.push(Inst {
+                results: vec![(depth, Ty::I64)],
+                op: Op::Load {
+                    addr: arena,
+                    offset: radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+                    ty: Ty::I64,
+                    flags: MemFlags::natural(),
+                },
+            });
+            let one = self.emit_const(insts, Constant::I64(1));
+            let prev = self.alloc_val();
+            insts.push(Inst {
+                results: vec![(prev, Ty::I64)],
+                op: Op::IntBin {
+                    op: IntBinOp::Sub,
+                    lhs: depth,
+                    rhs: one,
+                },
+            });
+            insts.push(Inst {
+                results: vec![],
+                op: Op::Store {
+                    addr: arena,
+                    offset: radix_runtime_contract::clif_shapes::ARENA_CALL_DEPTH_OFFSET,
+                    val: prev,
+                    flags: MemFlags::natural(),
+                },
+            });
+        } else {
+            let import = self.imports.call_leave();
+            insts.push(Inst {
+                results: vec![],
+                op: Op::CallImport {
+                    import,
+                    args: vec![arena],
+                },
+            });
+        }
         Ok(())
     }
 

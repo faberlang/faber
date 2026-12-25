@@ -2003,6 +2003,7 @@ pub(crate) fn build_deep_copy_helper(
         err_out: false,
         is_generator: false,
         thread_arena: with_arena,
+        inline_host_rt: config.inline_host_rt,
         channel_handles,
         handler_targets,
         handler_routes,

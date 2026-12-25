@@ -1470,6 +1470,7 @@ fn duplicate_boxed_struct_works_with_thread_arena_false() {
     let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
     let cfg = LowerConfig {
         thread_arena: false,
+        ..LowerConfig::default()
     };
     let lir = lower_program_with_config(&validated, cfg).expect("LIR lowers without arena");
     let helper = lir
