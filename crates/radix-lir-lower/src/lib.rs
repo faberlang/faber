@@ -1182,13 +1182,44 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout: layout.clone(),
-                        base_place: aggregate::PhysicalOrigin::Unknown,
+                        base_place: aggregate::PhysicalOrigin::FreshSlot(wb.cell_slot),
                     }
                 }
             };
             self.write_resolved_place(wb.dest.clone(), final_val, cursor, completed)?;
         }
         Ok(())
+    }
+
+    /// Return `destination`'s slot when a direct non-fallible call can safely write its
+    /// physical return value straight into it without an intermediate `OutParam` copy.
+    fn direct_ret_out_slot(
+        &self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        writebacks: &[MutRefWriteback],
+        ret_layout: &layout::PhysicalLayout,
+    ) -> Option<SlotId> {
+        let dest = destination?;
+        if !dest.projections.is_empty() || ret_layout.size == 0 {
+            return None;
+        }
+        let LocalStorage::Physical { slot, layout } = self.base_storage(&dest.base).ok()? else {
+            return None;
+        };
+        if layout != ret_layout
+            || args
+                .iter()
+                .any(|a| aggregate::operand_uses_base(a, &dest.base))
+        {
+            return None;
+        }
+        if writebacks.iter().any(
+            |wb| matches!(&wb.dest, ResolvedPlace::Physical { base, .. } if base == &dest.base),
+        ) {
+            return None;
+        }
+        Some(*slot)
     }
 
     fn resolve_block(&self, id: MirBlockId) -> Result<BlockId, LowerError> {
@@ -3374,10 +3405,21 @@ fn lower_function(
                     )?;
                     let out_slot = match &callee_sig.ret_repr {
                         ValueRepr::Physical(layout) => {
-                            let slot = lowerer.alloc_out_layout_slot(layout.size, layout.align);
-                            let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
-                            lir_args.push(addr);
-                            Some((slot, layout.clone()))
+                            if let Some(slot) = lowerer.direct_ret_out_slot(
+                                destination.as_ref(),
+                                args,
+                                &writebacks,
+                                layout,
+                            ) {
+                                let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                                lir_args.push(addr);
+                                None
+                            } else {
+                                let slot = lowerer.alloc_out_layout_slot(layout.size, layout.align);
+                                let addr = lowerer.emit_stack_addr(&mut cursor.insts, slot);
+                                lir_args.push(addr);
+                                Some((slot, layout.clone()))
+                            }
                         }
                         _ => None,
                     };
@@ -3613,7 +3655,7 @@ fn lower_function(
                                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
                                     lowerer.write_option_into_addr(
                                         out_ptr,
-                                        aggregate::PhysicalOrigin::Unknown,
+                                        aggregate::PhysicalOrigin::OutParam,
                                         layout,
                                         raw,
                                         &mut cursor,
@@ -3622,7 +3664,7 @@ fn lower_function(
                                 } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
                                     lowerer.write_union_into_addr(
                                         out_ptr,
-                                        aggregate::PhysicalOrigin::Unknown,
+                                        aggregate::PhysicalOrigin::OutParam,
                                         layout,
                                         raw,
                                         &mut cursor,
