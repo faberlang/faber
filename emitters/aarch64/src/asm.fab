@@ -1,0 +1,980 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/asm.fab} renders deterministic AArch64 assembly
+listings directly from \texttt{encode.ObjectUnit} (the exact patched
+instruction words, symbol definitions, data sections, and relocations consumed by
+\texttt{norma:object/macho} and \texttt{norma:object/elf}).
+
+\subsection*{Disassembly and OS Formatting}
+\begin{itemize}
+  \item \textbf{Single source of truth:} every instruction word emitted by
+        \texttt{encode.CodeBuf} (GPR, frame, integer arithmetic, scalar FP,
+        atomics/barriers, and NEON \texttt{v128}) decodes to its canonical ARM64
+        mnemonic; unrecognized words fall back to \texttt{.long <word>} without
+        inventing mnemonics or dropping bits.
+  \item \textbf{Synthetic local labels:} local branch targets (\texttt{b},
+        \texttt{b.cc}, \texttt{cbz}, \texttt{cbnz}) receive \texttt{L\_<off>:}
+        labels only at targeted byte offsets, skipping relocated branch words.
+  \item \textbf{Darwin vs.\ Linux syntax:} formats \texttt{@PAGE}/\texttt{@PAGEOFF},
+        \texttt{\_\_TEXT,\_\_const}, and \texttt{.zerofill \_\_DATA,\_\_bss}
+        for \texttt{TargetOs.Darwin}, and \texttt{:lo12:},
+        \texttt{.section .rodata}, \texttt{.type ... @function}, and
+        \texttt{.bss}/\texttt{.zero} for \texttt{TargetOs.Linux}.
+\end{itemize}
+
++++ faber
+# Pure-Faber AArch64 assembly listing renderer over encode.ObjectUnit.
+import from "./encode"
+
+const signed RELOC_NONE = 0
+const signed RELOC_BRANCH26 = 1
+const signed RELOC_PAGE21 = 2
+const signed RELOC_PAGEOFF12 = 3
+
+fn gpr(signed n, bool wide, bool stack) → string {
+    if n ≡ 31 {
+        if stack then return when wide then "sp" else "wsp"
+
+        return when wide then "xzr" else "wzr"
+    }
+
+    return when wide then "x§"(n) else "w§"(n)
+}
+
+fn fp_reg(signed n, bool wide) → string {
+    return when wide then "d§"(n) else "s§"(n)
+}
+
+fn cond_name(signed n) → string {
+    let list<string> names ← ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"]
+    return names[n ∧ 15]
+}
+
+fn atomic_suffix(signed size) → string {
+    if size ≡ 0 then return "b"
+
+    if size ≡ 1 then return "h"
+
+    return ""
+}
+
+fn neon_arr(signed size) → string {
+    if size ≡ 0 then return "16b"
+
+    if size ≡ 1 then return "8h"
+
+    if size ≡ 2 then return "4s"
+
+    return "2d"
+}
+
+fn neon_elem_width_char(signed imm5) → string {
+    if imm5 ∧ 1 ≢ 0 then return "b"
+
+    if imm5 ∧ 3 ≡ 2 then return "h"
+
+    if imm5 ∧ 7 ≡ 4 then return "s"
+
+    return "d"
+}
+
+fn neon_elem_lane(signed imm5) → signed {
+    if imm5 ∧ 1 ≢ 0 then return (imm5 ⇒ 1) ∧ 15
+
+    if imm5 ∧ 3 ≡ 2 then return (imm5 ⇒ 2) ∧ 7
+
+    if imm5 ∧ 7 ≡ 4 then return (imm5 ⇒ 3) ∧ 3
+
+    return (imm5 ⇒ 4) ∧ 1
+}
+
+fn neon_elem_src_lane(signed imm5, signed imm4) → signed {
+    if imm5 ∧ 1 ≢ 0 then return imm4 ∧ 15
+
+    if imm5 ∧ 3 ≡ 2 then return (imm4 ⇒ 1) ∧ 7
+
+    if imm5 ∧ 7 ≡ 4 then return (imm4 ⇒ 2) ∧ 3
+
+    return (imm4 ⇒ 3) ∧ 1
+}
+
+fn displacement(signed n, signed bits) → signed {
+    let signed sign ← 1 ⇐ (bits - 1)
+    return when n ∧ sign ≢ 0 then n - (1 ⇐ bits) else n
+}
+
+fn target_offset(signed offset, signed imm, signed bits) → signed {
+    return offset + displacement(imm, bits) * 4
+}
+
+fn target_label(signed offset, signed imm, signed bits) → string {
+    return "L_§"(target_offset(offset, imm, bits))
+}
+
+fn branch_target(signed w, signed off, signed reloc) → signed ∪ none {
+    if reloc ≢ RELOC_NONE then return null
+
+    if w ∧ 0xfc000000 ≡ 0x14000000 then return target_offset(off, w ∧ 0x3ffffff, 26)
+
+    if w ∧ 0xff000010 ≡ 0x54000000 then return target_offset(off, (w ⇒ 5) ∧ 0x7ffff, 19)
+
+    if w ∧ 0x7e000000 ≡ 0x34000000 then return target_offset(off, (w ⇒ 5) ∧ 0x7ffff, 19)
+
+    return null
+}
+
+fn reloc_code(encode.TextRelocKind kind) → signed {
+    let signed code ← encode.text_reloc_kind_code(kind)
+
+    if code ≡ 4 then return RELOC_NONE
+
+    return code
+}
+
+fn decode_reloc_inst(signed w, string symbol, signed reloc, encode.TargetOs os) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+
+    if reloc ≡ RELOC_BRANCH26 {
+        let string op ← when w ∧ 0x80000000 ≢ 0 then "bl" else "b"
+        return "§ §"(op, symbol)
+    }
+
+    if reloc ≡ RELOC_PAGE21 {
+        if encode.is_darwin_os(os) then return "adrp §, §@PAGE"(gpr(rd, true, false), symbol)
+
+        return "adrp §, §"(gpr(rd, true, false), symbol)
+    }
+
+    if reloc ≡ RELOC_PAGEOFF12 {
+        if encode.is_darwin_os(os) then return "add §, §, §@PAGEOFF"(gpr(rd, true, true), gpr(rn, true, true), symbol)
+
+        return "add §, §, :lo12:§"(gpr(rd, true, true), gpr(rn, true, true), symbol)
+    }
+
+    return ""
+}
+
+fn decode_branch_or_sys(signed w, signed off) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let bool wide ← w ∧ 0x80000000 ≢ 0
+
+    if w ≡ 0xd65f03c0 then return "ret"
+
+    if w ≡ 0xd503201f then return "nop"
+
+    if w ≡ 0xd5033bbf then return "dmb ish"
+
+    if w ≡ 0xd50339bf then return "dmb ishld"
+
+    if w ≡ 0xd5033abf then return "dmb ishst"
+
+    if w ∧ 0xfc000000 ≡ 0x14000000 then return "b §"(target_label(off, w ∧ 0x3ffffff, 26))
+
+    if w ∧ 0xff000010 ≡ 0x54000000 then return "b.§ §"(cond_name(w ∧ 15), target_label(off, (w ⇒ 5) ∧ 0x7ffff, 19))
+
+    if w ∧ 0x7e000000 ≡ 0x34000000 {
+        let string op ← when w ∧ 0x01000000 ≢ 0 then "cbnz" else "cbz"
+        return "§ §, §"(op, gpr(rd, wide, false), target_label(off, (w ⇒ 5) ∧ 0x7ffff, 19))
+    }
+
+    if w ∧ 0xfffffc1f ≡ 0xd63f0000 then return "blr §"(gpr(rn, true, false))
+
+    if w ∧ 0xffe0001f ≡ 0xd4200000 then return "brk #§"((w ⇒ 5) ∧ 0xffff)
+
+    return ""
+}
+
+fn decode_pair_offset(signed w, signed rd, signed rn, signed ra) → string {
+    let signed op_bits ← w ∧ 0xff800000
+    let string op ← when w ∧ 0x00400000 ≢ 0 then "ldp" else "stp"
+    let signed imm7 ← displacement((w ⇒ 15) ∧ 0x7f, 7)
+
+    if op_bits ≡ 0xa9000000 then return "§ §, §, [§, #§]"(op, gpr(rd, true, false), gpr(ra, true, false), gpr(rn, true, true), imm7 * 8)
+
+    if op_bits ≡ 0x6d000000 then return "§ d§, d§, [§, #§]"(op, rd, ra, gpr(rn, true, true), imm7 * 8)
+
+    if op_bits ≡ 0xad000000 then return "§ q§, q§, [§, #§]"(op, rd, ra, gpr(rn, true, true), imm7 * 16)
+
+    return ""
+}
+
+fn decode_pair(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed ra ← (w ⇒ 10) ∧ 31
+
+    if w ≡ 0xa9bf7bfd then return "stp x29, x30, [sp, #-16]!"
+
+    if w ≡ 0xa8c17bfd then return "ldp x29, x30, [sp], #16"
+
+    if w ∧ 0xffc003e0 ≡ 0xa98003e0 then return "stp §, §, [sp, #-16]!"(gpr(rd, true, false), gpr(ra, true, false))
+
+    if w ∧ 0xffc003e0 ≡ 0xa8c003e0 then return "ldp §, §, [sp], #16"(gpr(rd, true, false), gpr(ra, true, false))
+
+    return decode_pair_offset(w, rd, rn, ra)
+}
+
+fn decode_mem(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+
+    if w ∧ 0x3f000000 ≡ 0x39000000 {
+        let signed size ← (w ⇒ 30) ∧ 3
+        let bool load ← w ∧ 0x00400000 ≢ 0
+        mut string op ← when load then "ldr" else "str"
+
+        if size ≡ 0 {
+            op ← op + "b"
+        }
+
+        if size ≡ 1 {
+            op ← op + "h"
+        }
+
+        let signed imm ← ((w ⇒ 10) ∧ 0xfff) * (1 ⇐ size)
+        return "§ §, [§, #§]"(op, gpr(rd, size ≡ 3, false), gpr(rn, true, true), imm)
+    }
+
+    if w ∧ 0xfffffc00 ≡ 0x38401400 then return "ldrb §, [§], #1"(gpr(rd, false, false), gpr(rn, true, true))
+
+    if w ∧ 0xfffffc00 ≡ 0x38001400 then return "strb §, [§], #1"(gpr(rd, false, false), gpr(rn, true, true))
+
+    return ""
+}
+
+fn decode_pair_and_mem(signed w) → string {
+    let string pair ← decode_pair(w)
+
+    if pair.length() ≻ 0 then return pair
+
+    return decode_mem(w)
+}
+
+fn decode_add_sub_imm(signed w, signed rd, signed rn, bool wide) → string {
+    let bool sub ← w ∧ 0x40000000 ≢ 0
+    let bool flags ← w ∧ 0x20000000 ≢ 0
+    mut string op ← when sub then "sub" else "add"
+
+    if flags {
+        op ← op + "s"
+    }
+
+    let signed scale ← when w ∧ 0x400000 ≢ 0 then 4096 else 1
+    let signed imm ← ((w ⇒ 10) ∧ 0xfff) * scale
+    return "§ §, §, #§"(op, gpr(rd, wide, ¬ flags), gpr(rn, wide, true), imm)
+}
+
+fn decode_add_sub_reg(signed w, signed rd, signed rn, signed rm, bool wide) → string {
+    let bool sub ← w ∧ 0x40000000 ≢ 0
+    let bool flags ← w ∧ 0x20000000 ≢ 0
+    mut string op ← when sub then "sub" else "add"
+
+    if flags {
+        op ← op + "s"
+    }
+
+    return "§ §, §, §"(op, gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+}
+
+fn decode_mov_imm(signed w, signed rd, bool wide) → string {
+    let signed opc ← (w ⇒ 29) ∧ 3
+    mut string op ← "movn"
+
+    if opc ≡ 2 {
+        op ← "movz"
+    }
+
+    if opc ≡ 3 {
+        op ← "movk"
+    }
+
+    return "§ §, #§, lsl #§"(op, gpr(rd, wide, false), (w ⇒ 5) ∧ 0xffff, ((w ⇒ 21) ∧ 3) * 16)
+}
+
+fn decode_int_arith(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let bool wide ← w ∧ 0x80000000 ≢ 0
+
+    if w ∧ 0x1f000000 ≡ 0x11000000 then return decode_add_sub_imm(w, rd, rn, wide)
+
+    if w ∧ 0x3fe0fc00 ≡ 0x0b206000 {
+        let string op ← when w ∧ 0x40000000 ≢ 0 then "sub" else "add"
+        return "§ §, §, §, uxtx"(op, gpr(rd, wide, true), gpr(rn, wide, true), gpr(rm, wide, false))
+    }
+
+    if w ∧ 0x1f200000 ≡ 0x0b000000 then return decode_add_sub_reg(w, rd, rn, rm, wide)
+
+    if w ∧ 0x1f800000 ≡ 0x12800000 then return decode_mov_imm(w, rd, wide)
+
+    return ""
+}
+
+fn decode_int_logic_mul(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let signed ra ← (w ⇒ 10) ∧ 31
+    let bool wide ← w ∧ 0x80000000 ≢ 0
+
+    if w ∧ 0x1f200000 ≡ 0x0a000000 {
+        let signed opc ← (w ⇒ 29) ∧ 3
+        let list<string> ops ← ["and", "orr", "eor", "ands"]
+        return "§ §, §, §"(ops[opc], gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+    }
+
+    if w ∧ 0x7fe0ffe0 ≡ 0x2a2003e0 then return "mvn §, §"(gpr(rd, wide, false), gpr(rm, wide, false))
+
+    if w ∧ 0xfffffc1f ≡ 0x72001c1f then return "tst §, #0xff"(gpr(rn, false, false))
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1b007c00 then return "mul §, §, §"(gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1ac00c00 then return "sdiv §, §, §"(gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1ac00800 then return "udiv §, §, §"(gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+
+    if w ∧ 0x7fe00000 ≡ 0x1b000000 {
+        let string op ← when w ∧ 0x8000 ≢ 0 then "msub" else "madd"
+        return "§ §, §, §, §"(op, gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false), gpr(ra, wide, false))
+    }
+
+    return ""
+}
+
+fn decode_int_alu(signed w) → string {
+    let string arith ← decode_int_arith(w)
+
+    if arith.length() ≻ 0 then return arith
+
+    return decode_int_logic_mul(w)
+}
+
+fn decode_int_extra(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let bool wide ← w ∧ 0x80000000 ≢ 0
+    let signed base ← w ∧ 0x7fe0fc00
+    mut string op ← ""
+
+    if base ≡ 0x1a000000 {
+        op ← "adc"
+    }
+    elif base ≡ 0x3a000000 {
+        op ← "adcs"
+    }
+    elif base ≡ 0x5a000000 {
+        op ← "sbc"
+    }
+    elif base ≡ 0x7a000000 {
+        op ← "sbcs"
+    }
+    elif base ≡ 0x1ac02000 {
+        op ← "lslv"
+    }
+    elif base ≡ 0x1ac02400 {
+        op ← "lsrv"
+    }
+    elif base ≡ 0x1ac02800 {
+        op ← "asrv"
+    }
+    elif base ≡ 0x1b407c00 {
+        op ← "smulh"
+    }
+    elif base ≡ 0x1bc07c00 {
+        op ← "umulh"
+    }
+
+    if op.length() ≻ 0 then return "§ §, §, §"(op, gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false))
+
+    if w ∧ 0x7fe00c00 ≡ 0x1a800000 then return "csel §, §, §, §"(gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false), cond_name((w ⇒ 12) ∧ 15))
+
+    if w ∧ 0x7fe00c00 ≡ 0x1a800400 then return "csinc §, §, §, §"(gpr(rd, wide, false), gpr(rn, wide, false), gpr(rm, wide, false), cond_name((w ⇒ 12) ∧ 15))
+
+    if w ∧ 0x1f800000 ≡ 0x13000000 {
+        let signed opc ← (w ⇒ 29) ∧ 3
+        let list<string> names ← ["sbfm", "bfm", "ubfm", "unknown"]
+        return "§ §, §, #§, #§"(names[opc], gpr(rd, wide, false), gpr(rn, wide, false), (w ⇒ 16) ∧ 63, (w ⇒ 10) ∧ 63)
+    }
+
+    return ""
+}
+
+fn decode_float(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let signed ra ← (w ⇒ 10) ∧ 31
+    let bool wide ← w ∧ 0x00400000 ≢ 0
+    let bool xwide ← w ∧ 0x80000000 ≢ 0
+
+    if w ∧ 0xffc00000 ≡ 0xfd400000 then return "ldr d§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 8)
+
+    if w ∧ 0xffc00000 ≡ 0xfd000000 then return "str d§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 8)
+
+    if w ∧ 0xffc00000 ≡ 0xbd400000 then return "ldr s§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 4)
+
+    if w ∧ 0xffc00000 ≡ 0xbd000000 then return "str s§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 4)
+
+    let signed two ← w ∧ 0xffa0fc00
+    mut string op ← ""
+
+    if two ≡ 0x1e202800 {
+        op ← "fadd"
+    }
+    elif two ≡ 0x1e203800 {
+        op ← "fsub"
+    }
+    elif two ≡ 0x1e200800 {
+        op ← "fmul"
+    }
+    elif two ≡ 0x1e201800 {
+        op ← "fdiv"
+    }
+
+    if op.length() ≻ 0 then return "§ §, §, §"(op, fp_reg(rd, wide), fp_reg(rn, wide), fp_reg(rm, wide))
+
+    if w ∧ 0xffa0fc1f ≡ 0x1e202000 then return "fcmp §, §"(fp_reg(rn, wide), fp_reg(rm, wide))
+
+    if w ∧ 0xffa08000 ≡ 0x1f000000 then return "fmadd §, §, §, §"(fp_reg(rd, wide), fp_reg(rn, wide), fp_reg(rm, wide), fp_reg(ra, wide))
+
+    let signed one ← w ∧ 0xfffffc00
+
+    if one ≡ 0x1e22c000 then return "fcvt §, §"(fp_reg(rd, true), fp_reg(rn, false))
+
+    if one ≡ 0x1e624000 then return "fcvt §, §"(fp_reg(rd, false), fp_reg(rn, true))
+
+    let signed unary ← w ∧ 0xffbffc00
+
+    if unary ≡ 0x1e204000 {
+        op ← "fmov"
+    }
+    elif unary ≡ 0x1e20c000 {
+        op ← "fabs"
+    }
+    elif unary ≡ 0x1e214000 {
+        op ← "fneg"
+    }
+    elif unary ≡ 0x1e21c000 {
+        op ← "fsqrt"
+    }
+    elif unary ≡ 0x1e244000 {
+        op ← "frintn"
+    }
+    elif unary ≡ 0x1e24c000 {
+        op ← "frintp"
+    }
+    elif unary ≡ 0x1e254000 {
+        op ← "frintm"
+    }
+    elif unary ≡ 0x1e25c000 {
+        op ← "frintz"
+    }
+
+    if op.length() ≻ 0 then return "§ §, §"(op, fp_reg(rd, wide), fp_reg(rn, wide))
+
+    let signed conv ← w ∧ 0x7fbffc00
+
+    if conv ≡ 0x1e220000 then return "scvtf §, §"(fp_reg(rd, wide), gpr(rn, xwide, false))
+
+    if conv ≡ 0x1e230000 then return "ucvtf §, §"(fp_reg(rd, wide), gpr(rn, xwide, false))
+
+    if conv ≡ 0x1e380000 then return "fcvtzs §, §"(gpr(rd, xwide, false), fp_reg(rn, wide))
+
+    if conv ≡ 0x1e390000 then return "fcvtzu §, §"(gpr(rd, xwide, false), fp_reg(rn, wide))
+
+    if conv ≡ 0x1e270000 then return "fmov §, §"(fp_reg(rd, wide), gpr(rn, xwide, false))
+
+    if conv ≡ 0x1e260000 then return "fmov §, §"(gpr(rd, xwide, false), fp_reg(rn, wide))
+
+    return ""
+}
+
+fn decode_cas_atomic(signed w, signed rd, signed rn, signed rs, signed size) → string {
+    mut string op ← "cas"
+
+    if w ∧ 0x00400000 ≢ 0 {
+        op ← op + "a"
+    }
+
+    if w ∧ 0x00008000 ≢ 0 {
+        op ← op + "l"
+    }
+
+    return "§§ §, §, [§]"(op, atomic_suffix(size), gpr(rs, size ≡ 3, false), gpr(rd, size ≡ 3, false), gpr(rn, true, true))
+}
+
+fn decode_lse_atomic(signed w, signed rd, signed rn, signed rs, signed size) → string {
+    let signed lse ← w ∧ 0x3f20fc00
+
+    if lse ≡ 0x38200000 or lse ≡ 0x38208000 {
+        mut string op ← when lse ≡ 0x38200000 then "ldadd" else "swp"
+
+        if w ∧ 0x00800000 ≢ 0 {
+            op ← op + "a"
+        }
+
+        if w ∧ 0x00400000 ≢ 0 {
+            op ← op + "l"
+        }
+
+        return "§§ §, §, [§]"(op, atomic_suffix(size), gpr(rs, size ≡ 3, false), gpr(rd, size ≡ 3, false), gpr(rn, true, true))
+    }
+
+    if w ∧ 0x3fa07c00 ≡ 0x08a07c00 then return decode_cas_atomic(w, rd, rn, rs, size)
+
+    return ""
+}
+
+fn decode_atomic(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rs ← (w ⇒ 16) ∧ 31
+    let signed size ← (w ⇒ 30) ∧ 3
+
+    if w ∧ 0xffc00000 ≡ 0x3dc00000 then return "ldr q§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 16)
+
+    if w ∧ 0xffc00000 ≡ 0x3d800000 then return "str q§, [§, #§]"(rd, gpr(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 16)
+
+    let signed ord ← w ∧ 0x3ffffc00
+
+    if ord ≡ 0x08dffc00 then return "ldar§ §, [§]"(atomic_suffix(size), gpr(rd, size ≡ 3, false), gpr(rn, true, true))
+
+    if ord ≡ 0x089ffc00 then return "stlr§ §, [§]"(atomic_suffix(size), gpr(rd, size ≡ 3, false), gpr(rn, true, true))
+
+    return decode_lse_atomic(w, rd, rn, rs, size)
+}
+
+fn neon_arr_from_char(string wc) → string {
+    switch wc {
+        case "b" then return "16b"
+        case "h" then return "8h"
+        case "s" then return "4s"
+        default then return "2d"
+    }
+}
+
+fn decode_neon_lane(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed imm5 ← (w ⇒ 16) ∧ 31
+    let string wc ← neon_elem_width_char(imm5)
+    let signed lane ← neon_elem_lane(imm5)
+
+    if w ∧ 0xffe0fc00 ≡ 0x4e000c00 {
+        let string arr ← neon_arr_from_char(wc)
+        return "dup v§.§, §"(rd, arr, gpr(rn, wc ≡ "d", false))
+    }
+
+    if w ∧ 0xffe0fc00 ≡ 0x4e000400 {
+        let string arr ← when wc ≡ "s" then "4s" else "2d"
+        return "dup v§.§, v§.§[0]"(rd, arr, rn, wc)
+    }
+
+    if w ∧ 0xffe0fc00 ≡ 0x4e001c00 then return "ins v§.§[§], §"(rd, wc, lane, gpr(rn, wc ≡ "d", false))
+
+    if w ∧ 0xbfe0fc00 ≡ 0x0e003c00 then return "umov §, v§.§[§]"(gpr(rd, wc ≡ "d", false), rn, wc, lane)
+
+    if w ∧ 0xffe08400 ≡ 0x6e000400 {
+        let signed src_lane ← neon_elem_src_lane(imm5, (w ⇒ 11) ∧ 15)
+        return "ins v§.§[§], v§.§[§]"(rd, wc, lane, rn, wc, src_lane)
+    }
+
+    return ""
+}
+
+fn decode_neon(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let signed size ← (w ⇒ 22) ∧ 3
+    let signed logic ← w ∧ 0xffe0fc00
+
+    if logic ≡ 0x4ea01c00 {
+        if rn ≡ rm then return "mov v§.16b, v§.16b"(rd, rn)
+
+        return "orr v§.16b, v§.16b, v§.16b"(rd, rn, rm)
+    }
+
+    if logic ≡ 0x4e201c00 then return "and v§.16b, v§.16b, v§.16b"(rd, rn, rm)
+
+    if logic ≡ 0x6e201c00 then return "eor v§.16b, v§.16b, v§.16b"(rd, rn, rm)
+
+    if logic ≡ 0x6e601c00 then return "bsl v§.16b, v§.16b, v§.16b"(rd, rn, rm)
+
+    let signed arith ← w ∧ 0xff20fc00
+
+    if arith ≡ 0x4e208400 then return "add v§.§, v§.§, v§.§"(rd, neon_arr(size), rn, neon_arr(size), rm, neon_arr(size))
+
+    if arith ≡ 0x6e208400 then return "sub v§.§, v§.§, v§.§"(rd, neon_arr(size), rn, neon_arr(size), rm, neon_arr(size))
+
+    if arith ≡ 0x4e209c00 then return "mul v§.§, v§.§, v§.§"(rd, neon_arr(size), rn, neon_arr(size), rm, neon_arr(size))
+
+    let signed fp_vec ← w ∧ 0xffa0fc00
+    let string farr ← when w ∧ 0x00400000 ≢ 0 then "2d" else "4s"
+
+    if fp_vec ≡ 0x4e20d400 then return "fadd v§.§, v§.§, v§.§"(rd, farr, rn, farr, rm, farr)
+
+    if fp_vec ≡ 0x4ea0d400 then return "fsub v§.§, v§.§, v§.§"(rd, farr, rn, farr, rm, farr)
+
+    if fp_vec ≡ 0x6e20dc00 then return "fmul v§.§, v§.§, v§.§"(rd, farr, rn, farr, rm, farr)
+
+    if fp_vec ≡ 0x6e20fc00 then return "fdiv v§.§, v§.§, v§.§"(rd, farr, rn, farr, rm, farr)
+
+    return decode_neon_lane(w)
+}
+
+@ public
+fn instruction(signed w, signed off, string symbol, signed reloc, encode.TargetOs os) → string {
+    if reloc ≢ RELOC_NONE {
+        let string rel ← decode_reloc_inst(w, symbol, reloc, os)
+
+        if rel.length() ≻ 0 then return rel
+    }
+
+    let string sys ← decode_branch_or_sys(w, off)
+
+    if sys.length() ≻ 0 then return sys
+
+    let string mem ← decode_pair_and_mem(w)
+
+    if mem.length() ≻ 0 then return mem
+
+    let string alu ← decode_int_alu(w)
+
+    if alu.length() ≻ 0 then return alu
+
+    let string f ← decode_float(w)
+
+    if f.length() ≻ 0 then return f
+
+    let string a ← decode_atomic(w)
+
+    if a.length() ≻ 0 then return a
+
+    let string n ← decode_neon(w)
+
+    if n.length() ≻ 0 then return n
+
+    let string i ← decode_int_extra(w)
+
+    if i.length() ≻ 0 then return i
+
+    return ".long §"(w)
+}
+
+fn align_log2(signed align) → signed {
+    mut signed n ← 3
+
+    for ∞ while 1 ⇐ n ≺ align {
+        n ↑
+    }
+
+    return n
+}
+
+fn has_section_symbol(encode.ObjSection kind, list<encode.ObjSym> symbols) → bool {
+    for from symbols let sym {
+        if sym.section ≡ kind then return true
+    }
+
+    return false
+}
+
+fn append_section_syms(mut list<string> parts, encode.ObjSection kind, list<encode.ObjSym> symbols, signed offset) → void {
+    for from symbols let sym {
+        if sym.section ≡ kind and sym.offset ≡ offset {
+            parts.append("§:\n"(sym.name))
+        }
+    }
+}
+
+fn section_data(string heading, list<signed> data, signed align, encode.ObjSection kind, list<encode.ObjSym> symbols) → string {
+    if data.length() ≡ 0 and ¬ has_section_symbol(kind, symbols) {
+        return ""
+    }
+
+    mut list<string> parts ← ["§\n.p2align §\n"(heading, align_log2(align))]
+
+    for range 0 ‥ data.length() let i {
+        append_section_syms(mut parts, kind, symbols, i)
+        parts.append("    .byte §\n"(data[i]))
+    }
+
+    append_section_syms(mut parts, kind, symbols, data.length())
+    return parts.join("")
+}
+
+fn bss_sym_end(encode.ObjectUnit unit, signed idx, encode.ObjSym sym) → signed {
+    mut signed end ← unit.bss_size
+
+    for from unit.defined let other {
+        if encode.is_bss_section(other.section) and other.offset ≻ sym.offset and other.offset ≺ end {
+            end ← other.offset
+        }
+    }
+
+    for range idx + 1 ‥ unit.defined.length() let j {
+        let encode.ObjSym other ← unit.defined[j]
+
+        if encode.is_bss_section(other.section) and other.offset ≡ sym.offset {
+            end ← sym.offset
+        }
+    }
+
+    return end
+}
+
+fn append_bss_entry(mut list<string> parts, encode.ObjectUnit unit, encode.ObjSym sym, signed size, bool first) → void {
+    if encode.is_darwin_os(unit.os) {
+        let signed align ← when first then align_log2(unit.bss_align) else 0
+        parts.append(".zerofill __DATA,__bss,§,§,§\n"(sym.name, size, align))
+        return
+    }
+
+    if first {
+        parts.append(".bss\n.p2align §\n"(align_log2(unit.bss_align)))
+    }
+
+    if sym.global {
+        parts.append(".globl §\n"(sym.name))
+    }
+
+    parts.append("§:\n    .zero §\n"(sym.name, size))
+}
+
+fn bss_data(encode.ObjectUnit unit) → string {
+    mut list<string> parts ← empty
+    mut bool first ← true
+
+    for range 0 ‥ unit.defined.length() let idx {
+        let encode.ObjSym sym ← unit.defined[idx]
+
+        if ¬ encode.is_bss_section(sym.section) then continue
+
+        let signed size ← bss_sym_end(unit, idx, sym) - sym.offset
+        append_bss_entry(mut parts, unit, sym, size, first)
+        first ← false
+    }
+
+    return parts.join("")
+}
+
+fn append_text_sym_defs(mut list<string> parts, list<encode.ObjSym> defined, signed off, encode.TargetOs os) → void {
+    for from defined let sym {
+        if encode.is_text_section(sym.section) and sym.offset ≡ off {
+            if sym.global {
+                parts.append(".globl §\n"(sym.name))
+            }
+
+            if encode.is_linux_os(os) {
+                parts.append(".type §, @function\n"(sym.name))
+            }
+
+            parts.append("§:\n"(sym.name))
+        }
+    }
+}
+
+@ public
+fn render(encode.ObjectUnit unit) → string {
+    mut map<signed, signed> reloc_codes ← empty
+    mut map<signed, string> reloc_symbols ← empty
+
+    for from unit.text_relocs let r {
+        reloc_symbols[r.offset] ← r.symbol
+        let signed code ← reloc_code(r.kind)
+
+        if code ≢ RELOC_NONE {
+            reloc_codes[r.offset] ← code
+        }
+    }
+
+    mut set<signed> targets ← empty
+
+    for range 0 ‥ unit.text_words.length() let i {
+        let signed off ← i * 4
+        let signed reloc ← reloc_codes.get(off) ⁇ RELOC_NONE
+        let signed ∪ none dst ← branch_target(unit.text_words[i], off, reloc)
+
+        if dst ≢ null {
+            targets.add(dst)
+        }
+    }
+
+    mut list<string> parts ← [".text\n"]
+
+    for range 0 ‥ unit.text_words.length() let i {
+        let signed off ← i * 4
+        append_text_sym_defs(mut parts, unit.defined, off, unit.os)
+
+        if targets.has(off) {
+            parts.append("L_§:\n"(off))
+        }
+
+        let signed reloc ← reloc_codes.get(off) ⁇ RELOC_NONE
+        let string symbol ← reloc_symbols.get(off) ⁇ ""
+        parts.append("    §\n"(instruction(unit.text_words[i], off, symbol, reloc, unit.os)))
+    }
+
+    let signed text_end ← unit.text_words.length() * 4
+    append_text_sym_defs(mut parts, unit.defined, text_end, unit.os)
+
+    if targets.has(text_end) {
+        parts.append("L_§:\n"(text_end))
+    }
+
+    let string ro_heading ← when encode.is_darwin_os(unit.os) then ".section __TEXT,__const" else ".section .rodata"
+    parts.append(section_data(ro_heading, unit.rodata, unit.rodata_align, encode.section_rodata(), unit.defined))
+    parts.append(section_data(".data", unit.rw_data, unit.rw_data_align, encode.section_data(), unit.defined))
+    parts.append(bss_data(unit))
+    return parts.join("")
+}
+
++++ faber test
+import from "./asm"
+import from "./encode"
+
+fn make_unit(encode.TargetOs os, list<signed> words, list<encode.ObjTextReloc> relocs) → encode.ObjectUnit {
+    let string sym_name ← when encode.is_darwin_os(os) then "_example" else "example"
+    return encode.ObjectUnit {
+        os ← os,
+        text_words ← words,
+        rodata ← empty,
+        rw_data ← empty,
+        defined ← [encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← words.length() * 4, global ← true }],
+        text_relocs ← relocs,
+        data_relocs ← empty
+    }
+}
+
+fn check_labels_defined(string listing) → bool {
+    mut set<string> defined ← empty
+    let list<string> lines ← listing.split("\n")
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with("L_") and trimmed.ends_with(":") {
+            defined.add(trimmed.slice(0, trimmed.length() - 1) ⊥ "")
+        }
+    }
+
+    for from lines let line {
+        if ¬ line.starts_with("    ") then continue
+
+        let list<string> parts ← line.trim().split(" ")
+
+        for from parts let part {
+            let string tok ← when part.ends_with(",") then part.slice(0, part.length() - 1) ⊥ "" else part
+
+            if tok.starts_with("L_") and ¬ defined.has(tok) then return false
+        }
+    }
+
+    return true
+}
+
+describe "aarch64 assembly disassembly" {
+    test "decodes GPR, FP, atomic, NEON, and relocation words without .long fallback" {
+        mut encode.CodeBuf cb ← encode.new_code_buf()
+        cb.stp_fp_lr_pre()
+        cb.mov_fp_sp()
+        cb.add_imm(0, 1, 16)
+        cb.fadd(true, 0, 1, 2)
+        cb.fabs(false, 0, 1)
+        cb.fsqrt(true, 0, 1)
+        cb.ldar(8, 0, 1)
+        cb.ldadd(8, true, true, 2, 0, 1)
+        cb.cas(8, true, true, 2, 0, 1)
+        cb.vec_orr(0, 1, 2)
+        cb.vec_mov(0, 1)
+        cb.vec_add(4, 0, 1, 2)
+        cb.vec_fadd(false, 0, 1, 2)
+        cb.vec_dup_gpr(4, 0, 1)
+        cb.vec_ins_gpr(8, 0, 1, 1)
+        cb.vec_umov_gpr(4, 0, 1, 2)
+        cb.vec_ins_elem(4, 0, 1, 1, 0)
+        cb.stp_d_off(8, 9, 16)
+        cb.ldp_q_off(8, 9, 32)
+        cb.ldp_fp_lr_post()
+        cb.ret()
+        let encode.ObjectUnit unit ← make_unit(encode.target_os_darwin(), cb.words, empty)
+        let string listing ← asm.render(unit)
+        assert ¬ listing.contains(".long")
+        assert listing.contains("stp x29, x30, [sp, #-16]!")
+        assert listing.contains("fadd d0, d1, d2")
+        assert listing.contains("fabs s0, s1")
+        assert listing.contains("fsqrt d0, d1")
+        assert listing.contains("ldar x0, [x1]")
+        assert listing.contains("ldaddal x2, x0, [x1]")
+        assert listing.contains("casal x2, x0, [x1]")
+        assert listing.contains("orr v0.16b, v1.16b, v2.16b")
+        assert listing.contains("mov v0.16b, v1.16b")
+        assert listing.contains("add v0.4s, v1.4s, v2.4s")
+        assert listing.contains("fadd v0.4s, v1.4s, v2.4s")
+        assert listing.contains("dup v0.4s, w1")
+        assert listing.contains("ins v0.d[1], x1")
+        assert listing.contains("umov w0, v1.s[2]")
+        assert listing.contains("ins v0.s[1], v1.s[0]")
+        assert listing.contains("stp d8, d9, [sp, #16]")
+        assert listing.contains("ldp q8, q9, [sp, #32]")
+    }
+
+    test "renders Darwin vs Linux relocations and synthetic branch labels" {
+        mut encode.CodeBuf cb ← encode.new_code_buf()
+        cb.bind("L_top")
+        cb.cbz(1, 0, "L_end")
+        cb.b_cond_label(encode.COND_NE, "L_top")
+        cb.bl_symbol(0, "callee")
+        cb.adrp_add_symbol(0, 0, "sym_ro")
+        cb.bind("L_end")
+        cb.ret()
+        do {
+            cb.patch_labels()
+        }
+        catch err {
+            panic err
+        }
+        let encode.ObjectUnit darwin ← encode.ObjectUnit {
+            os ← encode.target_os_darwin(),
+            text_words ← cb.words,
+            rodata ← [1, 2, 3, 4],
+            rw_data ← empty,
+            bss_size ← 16,
+            defined ← [
+                encode.ObjSym { name ← "_example", section ← encode.section_text(), offset ← 0, global ← true },
+                encode.ObjSym { name ← "sym_ro", section ← encode.section_rodata(), offset ← 0, global ← false },
+                encode.ObjSym { name ← "_bss_slot", section ← encode.section_bss(), offset ← 0, global ← true }
+            ],
+            text_relocs ← cb.relocs,
+            data_relocs ← empty
+        }
+        let string dasm ← asm.render(darwin)
+        assert dasm.contains(".globl _example\n_example:\n")
+        assert dasm.contains("L_0:\n    cbz x0, L_20\n")
+        assert dasm.contains("L_20:\n    ret\n")
+        assert dasm.contains("bl callee")
+        assert dasm.contains("adrp x0, sym_ro@PAGE")
+        assert dasm.contains("add x0, x0, sym_ro@PAGEOFF")
+        assert dasm.contains(".section __TEXT,__const")
+        assert dasm.contains(".zerofill __DATA,__bss,_bss_slot,16,3")
+        assert ¬ dasm.contains("L_4:")
+        assert check_labels_defined(dasm)
+
+        let encode.ObjectUnit linux ← encode.ObjectUnit { os ← encode.target_os_linux() } from darwin
+        let string lasm ← asm.render(linux)
+        assert lasm.contains(".type _example, @function")
+        assert lasm.contains("adrp x0, sym_ro\n")
+        assert lasm.contains("add x0, x0, :lo12:sym_ro")
+        assert lasm.contains(".section .rodata")
+        assert lasm.contains(".bss\n.p2align 3\n.globl _bss_slot\n_bss_slot:\n    .zero 16\n")
+        assert check_labels_defined(lasm)
+    }
+}

@@ -1,0 +1,152 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/select\_int.fab} is the scalar integer code-selection
+boundary for AArch64 (\texttt{i8}, \texttt{i16}, \texttt{i32}, \texttt{i64}
+arithmetic, comparisons, bitwise operations, conditional selection, parallel
+edge copies, traps, and control-flow terminators).
+
+\subsection*{Wave 4b Ownership Boundary}
+In Wave 4a (\texttt{\#2695}), this module defines and freezes the public
+\texttt{IntSelectContext} contract and fail-closed selector entry points so
+Wave 4b (\texttt{\#2697}) can implement scalar integer selection solely inside
+\texttt{select\_int.fab} without touching \texttt{encode.fab}, \texttt{asm.fab},
+\texttt{pipeline.fab}, or the sibling Wave 4b selector modules.
+
++++ faber
+# Frozen scalar integer code selector boundary (implemented in Wave 4b #2697).
+import from "./encode"
+import from "norma:isa/copies"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+
+@ public
+class IntSelectContext {
+    let validate.VerifiedFunc verified_func
+    let profile.TargetProfile target_profile
+    let signed profile_revision
+    let legalize.LegalizedFunc legalized
+    let reg_validate.VerifiedRegPlan verified_reg_plan
+    let list<copies.EdgeCopyPlan> edge_copy_plans
+    let bool enable_peephole
+    let list<effects.SelectTrace> select_traces
+    let signed source_revision
+}
+
+@ public
+fn verify_int_select_ready(IntSelectContext ctx) → void ⇥ string {
+    throw "aarch64 [not-yet]: scalar integer selector verification for `§` is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id)
+}
+
+@ public
+fn try_select_peephole(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, ir.Inst inst, signed inst_idx) → bool ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: peephole selection for `§` bb§ inst#§ (id=§) is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, blk.id, inst_idx, inst.id)
+}
+
+@ public
+fn try_select_fused_branch(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, signed cmp_idx) → bool ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: fused branch selection for `§` bb§ cmp#§ is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, blk.id, cmp_idx)
+}
+
+@ public
+fn select_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: scalar integer instruction#§ selection for `§` is not yet implemented (Wave 4b #2697)"(inst.id, ctx.target_profile.id)
+}
+
+@ public
+fn select_term(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Block blk, signed func_idx, signed block_idx) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: terminator selection for `§` fn#§ bb#§ (id=§) is not yet implemented (Wave 4b #2697)"(ctx.target_profile.id, func_idx, block_idx, blk.id)
+}
+
+@ public
+fn select_func(IntSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ string {
+    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
+    throw "aarch64 [not-yet]: scalar integer function selection for `§` (`§` § fn#§ rev=§) is not yet implemented (Wave 4b #2697)"(sym_name, ctx.target_profile.id, os_name, func_idx, ctx.source_revision)
+}
+
++++ faber test
+import from "./encode"
+import from "./select_int"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+
+fn make_stub_context() → select_int.IntSelectContext {
+    let ir.Origin orig ← ir.origin(0, 0, 0, 0)
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
+    let ir.Func f ← ir.Func { id ← 0, name ← "id_i64", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+    let profile.TargetProfile prof ← profile.aarch64_apple_darwin()
+
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(prof, vf)
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, prof, 1, reg_plan.AllocMode.Baseline)
+        let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, prof, 1)
+        return select_int.IntSelectContext {
+            verified_func ← vf,
+            target_profile ← prof,
+            profile_revision ← 1,
+            legalized ← lf,
+            verified_reg_plan ← vrp,
+            edge_copy_plans ← empty,
+            enable_peephole ← false,
+            select_traces ← empty,
+            source_revision ← 1
+        }
+    }
+    catch err {
+        panic "failed to build IntSelectContext"
+    }
+}
+
+describe "aarch64 select_int frozen stub" {
+    test "fails closed until Wave 4b #2697 is implemented" {
+        let select_int.IntSelectContext ctx ← make_stub_context()
+        mut string verify_err ← ""
+
+        do {
+            select_int.verify_int_select_ready(ctx)
+        }
+        catch err {
+            verify_err ← err
+        }
+        assert verify_err.contains("Wave 4b #2697")
+
+        mut string select_err ← ""
+
+        do {
+            let encode.ObjectUnit ? ← select_int.select_func(ctx, encode.target_os_darwin(), "_id_i64", 0)
+        }
+        catch err {
+            select_err ← err
+        }
+        assert select_err.contains("Wave 4b #2697")
+        assert select_err.contains("_id_i64")
+    }
+}

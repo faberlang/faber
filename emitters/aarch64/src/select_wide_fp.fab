@@ -1,0 +1,147 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/aarch64/src/select\_wide\_fp.fab} is the AArch64 code-selection
+boundary for 128-bit wide integers (\texttt{i128}), IEEE-754 scalar
+floating-point (\texttt{f32}, \texttt{f64}), 128-bit NEON (\texttt{v128})
+vectors, and atomic memory operations and barriers.
+
+\subsection*{Wave 4b Ownership Boundary}
+In Wave 4a (\texttt{\#2695}), this module defines and freezes the public
+\texttt{WideFpSelectContext} contract and fail-closed selector entry points so
+Wave 4b (\texttt{\#2698}) can implement wide, floating-point, NEON, and atomic
+selection solely inside \texttt{select\_wide\_fp.fab} without editing any other
+file in \texttt{emitters/aarch64/src/}.
+
++++ faber
+# Frozen i128 / FP / NEON v128 / atomic selector boundary (implemented in Wave 4b #2698).
+import from "./encode"
+import from "norma:isa/float_ops"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/simd_atomic"
+import from "norma:isa/validate"
+import from "norma:isa/wide"
+
+@ public
+class WideFpSelectContext {
+    let validate.VerifiedFunc verified_func
+    let profile.TargetProfile target_profile
+    let signed profile_revision
+    let reg_validate.VerifiedRegPlan verified_reg_plan
+    let list<wide.VerifiedWideConstraint> wide_constraints
+    let list<float_ops.VerifiedFloatConstraint> float_constraints
+    let simd_atomic.VerifiedCapabilityPlan ∪ none capability_plan
+    let bool enable_fma
+}
+
+@ public
+fn verify_wide_fp_select_ready(WideFpSelectContext ctx) → void ⇥ string {
+    throw "aarch64 [not-yet]: wide/fp/simd/atomic selector verification for `§` is not yet implemented (Wave 4b #2698)"(ctx.target_profile.id)
+}
+
+@ public
+fn select_wide_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, wide.VerifiedWideConstraint item, signed dst_lo, signed dst_hi, signed flag_reg) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: i128 wide constraint#§ for `§` (regs §,§ flag=§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, dst_lo, dst_hi, flag_reg)
+}
+
+@ public
+fn select_float_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: scalar float constraint#§ for `§` (regs §,§,§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, dst_reg, lhs_reg, rhs_reg)
+}
+
+@ public
+fn select_vector_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, simd_atomic.VerifiedSimdConstraint item, signed vd, signed vn, signed vm) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: NEON v128 constraint#§ for `§` (v§,v§,v§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, vd, vn, vm)
+}
+
+@ public
+fn select_atomic_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, simd_atomic.VerifiedAtomicConstraint item, signed rt, signed rn, signed rs) → void ⇥ string {
+    if buf.words.length() ≺ 0 {
+        buf.nop()
+    }
+
+    throw "aarch64 [not-yet]: atomic constraint#§ for `§` (regs §,§,§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, rt, rn, rs)
+}
+
+@ public
+fn select_func(WideFpSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ string {
+    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
+    throw "aarch64 [not-yet]: wide/fp/simd/atomic function selection for `§` (`§` § fn#§) is not yet implemented (Wave 4b #2698)"(sym_name, ctx.target_profile.id, os_name, func_idx)
+}
+
++++ faber test
+import from "./encode"
+import from "./select_wide_fp"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+
+fn make_stub_context() → select_wide_fp.WideFpSelectContext {
+    let ir.Origin orig ← ir.origin(0, 0, 0, 0)
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
+    let ir.Func f ← ir.Func { id ← 0, name ← "wide_fp_stub", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+    let profile.TargetProfile prof ← profile.aarch64_apple_darwin()
+
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, prof, 1, reg_plan.AllocMode.Baseline)
+        let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, prof, 1)
+        return select_wide_fp.WideFpSelectContext {
+            verified_func ← vf,
+            target_profile ← prof,
+            profile_revision ← 1,
+            verified_reg_plan ← vrp,
+            wide_constraints ← empty,
+            float_constraints ← empty,
+            capability_plan ← null,
+            enable_fma ← true
+        }
+    }
+    catch err {
+        panic "failed to build WideFpSelectContext"
+    }
+}
+
+describe "aarch64 select_wide_fp frozen stub" {
+    test "fails closed until Wave 4b #2698 is implemented" {
+        let select_wide_fp.WideFpSelectContext ctx ← make_stub_context()
+        mut string verify_err ← ""
+
+        do {
+            select_wide_fp.verify_wide_fp_select_ready(ctx)
+        }
+        catch err {
+            verify_err ← err
+        }
+        assert verify_err.contains("Wave 4b #2698")
+
+        mut string select_err ← ""
+
+        do {
+            let encode.ObjectUnit ? ← select_wide_fp.select_func(ctx, encode.target_os_linux(), "wide_fp_stub", 0)
+        }
+        catch err {
+            select_err ← err
+        }
+        assert select_err.contains("Wave 4b #2698")
+        assert select_err.contains("wide_fp_stub")
+    }
+}
