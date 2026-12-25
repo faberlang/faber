@@ -35,6 +35,15 @@ class ManifestUnit {
     let bool is_entry
     let bool cacheable
     let string cache_key
+    let bool reused
+}
+
+class ManifestSummary {
+    let signed compiled_count
+    let signed reused_count
+    let signed compiled_cacheable
+    let signed reused_cacheable
+    let list<ManifestUnit> units
 }
 
 fn say(string line) → void {
@@ -328,7 +337,7 @@ fn verify_bc_file(string scratch, string bc_path, string bcanalyzer) → void {
     }
 }
 
-fn read_manifest_units(string scratch, string manifest_path) → list<ManifestUnit> {
+fn read_manifest(string scratch, string manifest_path) → ManifestSummary {
     mut string raw ← ""
 
     do {
@@ -345,6 +354,10 @@ fn read_manifest_units(string scratch, string manifest_path) → list<ManifestUn
     }
 
     let value root ↤ maybe_parsed
+    let signed compiled_count ↤ (value.get(root, "compiled_count")) ⊥ -1
+    let signed reused_count ↤ (value.get(root, "reused_count")) ⊥ -1
+    let signed compiled_cacheable ↤ (value.get(root, "compiled_cacheable")) ⊥ -1
+    let signed reused_cacheable ↤ (value.get(root, "reused_cacheable")) ⊥ -1
     let value units_val ← value.get(root, "units")
     let list<value> items ↤ units_val ⊥ empty
     mut list<ManifestUnit> out ← empty
@@ -355,10 +368,11 @@ fn read_manifest_units(string scratch, string manifest_path) → list<ManifestUn
         let bool is_entry ↤ (value.get(item, "is_entry")) ⊥ false
         let bool cacheable ↤ (value.get(item, "cacheable")) ⊥ false
         let string cache_key ↤ (value.get(item, "cache_key")) ⊥ ""
-        out.append(ManifestUnit { name ← name, file ← file, is_entry ← is_entry, cacheable ← cacheable, cache_key ← cache_key })
+        let bool reused ↤ (value.get(item, "reused")) ⊥ false
+        out.append(ManifestUnit { name ← name, file ← file, is_entry ← is_entry, cacheable ← cacheable, cache_key ← cache_key, reused ← reused })
     }
 
-    return out
+    return ManifestSummary { compiled_count ← compiled_count, reused_count ← reused_count, compiled_cacheable ← compiled_cacheable, reused_cacheable ← reused_cacheable, units ← out }
 }
 
 fn list_cache_files(string scratch, string cache_dir) → list<string> {
@@ -388,12 +402,6 @@ fn count_shared_entries(list<string> before, list<string> after) → signed {
     }
 
     return shared
-}
-
-fn stem_of_bc(string file_name) → string {
-    if file_name.ends_with(".bc") then return file_name.slice(0, file_name.length() - 3) ⊥ file_name
-
-    return file_name
 }
 
 main {
@@ -430,32 +438,34 @@ main {
     fs.write_file(warm_lir, thinlto_demo_lir(117)) ⊥ pass
 
     let string base_o ← fs.join([scratch, "baseline.o"])
+    let string bc_cache_dir ← fs.join([scratch, "bc_cache"])
     let string cold_bc_dir ← fs.join([scratch, "cold_bc"])
     let string warm_bc_dir ← fs.join([scratch, "warm_bc"])
-    let string warm_ll_dir ← fs.join([scratch, "warm_ll"])
     let string lto_cache_dir ← fs.join([scratch, "lto_cache"])
-    let string inc_bc_dir ← fs.join([scratch, "inc_bc"])
-    fs.create_dir(inc_bc_dir) ⊥ pass
 
-    # Spawn entry.c, baseline K=1 -O3, cold K=4 ThinLTO bc, warm K=4 bc + ll in parallel.
-    wait_all(scratch, [spawn_step(scratch, [clang_bin, "-c", "--target=§"(triple), entry_c, "-o", entry_o], "cc entry.c"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "o", "--llvm-dir", llvm_bin, "-o", base_o, cold_lir], "emit baseline K=1 .o"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", cold_bc_dir, cold_lir], "emit cold K=4 ThinLTO .bc"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", warm_bc_dir, warm_lir], "emit warm K=4 ThinLTO .bc"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--emit", "ll", "--cgu-count", "4", "--cgu-policy", "modulo", "--out-dir", warm_ll_dir, warm_lir], "emit warm K=4 .ll")])
+    # Spawn entry.c, baseline K=1 -O3, and cold K=4 ThinLTO bc (populating bc_cache_dir).
+    wait_all(scratch, [spawn_step(scratch, [clang_bin, "-c", "--target=§"(triple), entry_c, "-o", entry_o], "cc entry.c"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "o", "--llvm-dir", llvm_bin, "-o", base_o, cold_lir], "emit baseline K=1 .o"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--thinlto-cache-dir", bc_cache_dir, "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", cold_bc_dir, cold_lir], "emit cold K=4 ThinLTO .bc")])
 
-    let list<ManifestUnit> cold_units ← read_manifest_units(scratch, fs.join([cold_bc_dir, "manifest.json"]))
-    let list<ManifestUnit> warm_units ← read_manifest_units(scratch, fs.join([warm_bc_dir, "manifest.json"]))
+    let ManifestSummary cold_manifest ← read_manifest(scratch, fs.join([cold_bc_dir, "manifest.json"]))
 
-    if cold_units.length() ≢ 5 or warm_units.length() ≢ 5 {
-        fail_with(scratch, "EXPECTED 5 CGU units (4 code + 1 entry), got cold=§ warm=§"(cold_units.length(), warm_units.length()))
+    if cold_manifest.units.length() ≢ 5 {
+        fail_with(scratch, "EXPECTED 5 cold CGU units (4 code + 1 entry), got §"(cold_manifest.units.length()))
+    }
+
+    if cold_manifest.compiled_cacheable ≢ 4 or cold_manifest.reused_cacheable ≢ 0 or cold_manifest.compiled_count ≢ 5 or cold_manifest.reused_count ≢ 0 {
+        fail_with(scratch, "UNEXPECTED cold manifest counts: compiled=§ reused=§ compiled_cacheable=§ reused_cacheable=§"(cold_manifest.compiled_count, cold_manifest.reused_count, cold_manifest.compiled_cacheable, cold_manifest.reused_cacheable))
     }
 
     mut list<string> cold_bc_paths ← empty
 
-    for from cold_units let u {
+    for from cold_manifest.units let u {
         let string bc_path ← fs.join([cold_bc_dir, u.file])
         verify_bc_file(scratch, bc_path, bcanalyzer)
         cold_bc_paths.append(bc_path)
     }
 
-    # 1. Link & run K=1 baseline and cold K=4 ThinLTO binary.
+    # 1. Link & run K=1 baseline and cold K=4 ThinLTO binary, and emit warm K=4
+    #    reusing the SAME --thinlto-cache-dir populated by the cold emit.
     let list<string> link_base ← base_link_flags(triple)
     let list<string> lto_flags ← thinlto_link_flags(triple, lto_cache_dir)
     let string base_bin ← fs.join([scratch, "baseline_bin"])
@@ -470,7 +480,7 @@ main {
     cold_link_cmd.append(archive)
     cold_link_cmd.extend(link_base)
     cold_link_cmd.extend(["-o", cold_bin])
-    wait_all(scratch, [spawn_step(scratch, base_link_cmd, "link baseline"), spawn_step(scratch, cold_link_cmd, "link cold ThinLTO")])
+    wait_all(scratch, [spawn_step(scratch, base_link_cmd, "link baseline"), spawn_step(scratch, cold_link_cmd, "link cold ThinLTO"), spawn_step(scratch, ["fsh", "--library-home", "native", MAIN_FAB, "emit", "--arch", triple, "--opt", "O3", "--emit", "bc", "--thinlto", "--thinlto-cache-dir", bc_cache_dir, "--cgu-count", "4", "--cgu-policy", "modulo", "--llvm-dir", llvm_bin, "--out-dir", warm_bc_dir, warm_lir], "emit warm K=4 ThinLTO .bc")])
 
     let RunResult base_run ← run_capture([base_bin])
     let RunResult cold_run ← run_capture([cold_bin])
@@ -492,44 +502,59 @@ main {
     say("ok baseline K=1 -O3 non-LTO (status=0, stdout=§)"(base_run.stdout.trim()))
     say("ok cold K=4 ThinLTO (5/5 bc magic+summary verified, parity match, lto_cache_entries=§)"(cold_lto_entries.length()))
 
-    # 2. Warm 1-body-edit check: exactly 1 cacheable CGU changed cache_key.
-    mut signed compiled_cacheable ← 0
-    mut signed reused_cacheable ← 0
-    mut list<PendingProc> inc_compiles ← empty
-    mut list<string> inc_bc_paths ← empty
+    # 2. Verify warm manifest directly from emitter's compile_cgus_parallel cache reuse.
+    let ManifestSummary warm_manifest ← read_manifest(scratch, fs.join([warm_bc_dir, "manifest.json"]))
 
-    for range 0 ‥ warm_units.length() let i {
-        let ManifestUnit cu ← cold_units[i]
-        let ManifestUnit wu ← warm_units[i]
-        let string dst_bc ← fs.join([inc_bc_dir, wu.file])
+    if warm_manifest.units.length() ≢ 5 {
+        fail_with(scratch, "EXPECTED 5 warm CGU units (4 code + 1 entry), got §"(warm_manifest.units.length()))
+    }
 
-        if wu.cacheable and wu.cache_key ≡ cu.cache_key and ¬ wu.cache_key.is_empty() {
-            fs.copy(fs.join([cold_bc_dir, cu.file]), dst_bc) ⊥ pass
-            reused_cacheable ↑
-            inc_bc_paths.append(dst_bc)
+    if warm_manifest.compiled_cacheable ≢ 1 or warm_manifest.reused_cacheable ≢ 3 or warm_manifest.compiled_count ≢ 2 or warm_manifest.reused_count ≢ 3 {
+        fail_with(scratch, "WARM EMITTER CACHE COUNTS FAILED: compiled=§ reused=§ compiled_cacheable=§ reused_cacheable=§ (expected 2, 3, 1, 3)"(warm_manifest.compiled_count, warm_manifest.reused_count, warm_manifest.compiled_cacheable, warm_manifest.reused_cacheable))
+    }
+
+    mut list<string> warm_bc_paths ← empty
+    mut signed key_changed ← 0
+    mut signed key_reused ← 0
+
+    for range 0 ‥ warm_manifest.units.length() let i {
+        let ManifestUnit cu ← cold_manifest.units[i]
+        let ManifestUnit wu ← warm_manifest.units[i]
+        warm_bc_paths.append(fs.join([warm_bc_dir, wu.file]))
+
+        if wu.is_entry {
+            if wu.reused or wu.cacheable {
+                fail_with(scratch, "EXPECTED entry CGU to always compile fresh (is_entry=true, reused=§, cacheable=§)"(wu.reused, wu.cacheable))
+            }
+
             continue
         }
 
-        if wu.cacheable {
-            compiled_cacheable ↑
+        if wu.cache_key ≡ cu.cache_key {
+            if ¬ wu.reused {
+                fail_with(scratch, "EXPECTED unchanged CGU § to hit emitter .bc cache"(wu.name))
+            }
+
+            key_reused ↑
         }
+        else {
+            if wu.reused {
+                fail_with(scratch, "EXPECTED dirty CGU § to miss emitter .bc cache"(wu.name))
+            }
 
-        let string ll_path ← fs.join([warm_ll_dir, "§.ll"(stem_of_bc(wu.file))])
-        inc_compiles.append(spawn_step(scratch, [clang_bin, "-x", "ir", "-O3", "-flto=thin", "-c", "--target=§"(triple), "-Wno-override-module", "-fno-ident", "-o", dst_bc, ll_path], "recompile dirty §"(wu.name)))
-        inc_bc_paths.append(dst_bc)
+            key_changed ↑
+        }
     }
 
-    if compiled_cacheable ≢ 1 or reused_cacheable ≢ 3 {
-        fail_with(scratch, "WARM KEY ISOLATION FAILED: compiled_cacheable=§ reused_cacheable=§ (expected 1 and 3)"(compiled_cacheable, reused_cacheable))
+    if key_changed ≢ 1 or key_reused ≢ 3 {
+        fail_with(scratch, "WARM KEY ISOLATION FAILED: changed=§ reused=§ (expected 1 and 3)"(key_changed, key_reused))
     }
-
-    wait_all(scratch, inc_compiles)
 
     let string warm_bin ← fs.join([scratch, "thinlto_warm_bin"])
     mut list<string> warm_link_cmd ← [clang_bin, "--target=§"(triple), "-flto=thin"]
     warm_link_cmd.extend(lto_flags)
     warm_link_cmd.append(entry_o)
-    warm_link_cmd.extend(inc_bc_paths)
+    warm_link_cmd.extend(warm_bc_paths)
     warm_link_cmd.append(archive)
     warm_link_cmd.extend(link_base)
     warm_link_cmd.extend(["-o", warm_bin])
@@ -547,7 +572,7 @@ main {
         fail_with(scratch, "ThinLTO backend cache entries were not preserved (cold=§, warm=§)"(cold_lto_entries.length(), warm_lto_entries.length()))
     }
 
-    say("ok warm 1-body-edit K=4 ThinLTO (compiled_cacheable=§, reused_cacheable=§, compiled_entry=1, reused_lto_entries=§/§, stdout=§)"(compiled_cacheable, reused_cacheable, reused_lto, cold_lto_entries.length(), warm_run.stdout.trim()))
+    say("ok warm 1-body-edit K=4 ThinLTO (compiled_cacheable=§, reused_cacheable=§, reused_count=§, compiled_entry=1, reused_lto_entries=§/§, stdout=§)"(warm_manifest.compiled_cacheable, warm_manifest.reused_cacheable, warm_manifest.reused_count, reused_lto, cold_lto_entries.length(), warm_run.stdout.trim()))
     cleanup_scratch(scratch)
     let signed elapsed_ms ← (time.monotonic() - t0) / 1000000
     console.write_line("verify_thinlto: ok (§, llvm_bin=§, archive=§, elapsed=§ms)"(triple, llvm_bin, fs.file_name(archive), elapsed_ms))

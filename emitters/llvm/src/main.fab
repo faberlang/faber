@@ -380,10 +380,22 @@ fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
     return state.args
 }
 
+# Resolves a deterministic producer build identity for CGU caching:
+# 1. Explicit `FABER_LLVM_PRODUCER_ID` environment variable (trimmed).
+# 2. SHA-256 digest of the running script (`process.script_path()`, e.g. under `fsh`).
+# 3. SHA-256 digest of `/proc/self/exe` (Linux compiled-plugin binaries).
+# Returns "" when unavailable so cache consumers fail closed with
+# `llvm_missing_cache_identity` rather than reusing across unknown producers.
 fn resolve_producer_identity() → string {
     let string ∪ none env_id ← process.read_env("FABER_LLVM_PRODUCER_ID")
 
-    if env_id ≢ null and ¬ env_id.trim().is_empty() then return env_id.trim()
+    if env_id ≢ null {
+        let string trimmed ← env_id.trim()
+
+        if trimmed.is_empty() or trimmed ≡ "unknown" then return ""
+
+        return trimmed
+    }
 
     let string ∪ none self_path ← process.script_path()
 
@@ -391,6 +403,12 @@ fn resolve_producer_identity() → string {
         let string digest ← fs.digest_file(self_path) ⊥ ""
 
         if ¬ digest.is_empty() then return digest
+    }
+
+    if fs.is_regular("/proc/self/exe") {
+        let string exe_digest ← fs.digest_file("/proc/self/exe") ⊥ ""
+
+        if ¬ exe_digest.is_empty() then return exe_digest
     }
 
     return ""
@@ -485,7 +503,7 @@ fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) →
     mut compile.CguCompileResult res ← compile.CguCompileResult { units ← empty, bc_paths ← empty, compiled_count ← 0, reused_count ← 0, compiled_cacheable ← 0, reused_cacheable ← 0 }
 
     do {
-        res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, "", cfg)
+        res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, opts.thinlto_cache_dir, cfg)
     }
     catch err {
         protocol.write_refusal(compile.to_refusal(err))
