@@ -23,6 +23,8 @@ import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./ops_checked"
+import from "./ops_float"
 import from "./ops_int"
 import from "./symbols"
 
@@ -69,8 +71,7 @@ class LowerCtx {
     mut map<string, string> edge_dest = empty
     mut list<Trampoline> trampolines = empty
     mut list<ops_int.SplitBlock> split_blocks = empty
-    mut list<string> metadata = empty
-    mut signed next_meta = 0
+    mut ops_checked.ProfState prof
     mut bool needs_trap = false
 }
 
@@ -209,12 +210,41 @@ fn term_targets_block(ir.Term term, signed bid) → bool {
     return false
 }
 
-fn entry_has_predecessor(program.Function func) → bool {
+fn compute_reachable(program.Function func) → set<signed> {
+    mut set<signed> seen ← empty
+
+    if func.blocks.is_empty() then return seen
+
+    mut list<signed> queue ← [func.blocks[0].id]
+    seen.add(func.blocks[0].id)
+    mut signed head ← 0
+
+    for ∞ while head ≺ queue.length() {
+        let signed bid ← queue[head]
+        head ↑
+        let ir.Block ∪ none found ← program.find_block(func, bid)
+
+        if found ≡ null then continue
+
+        for from enumerate_edges(found.term) let e {
+            if ¬ seen.has(e.target) {
+                seen.add(e.target)
+                queue.append(e.target)
+            }
+        }
+    }
+
+    return seen
+}
+
+fn entry_has_predecessor(program.Function func, set<signed> reachable) → bool {
     if func.blocks.is_empty() then return false
 
     let signed entry_id ← func.blocks[0].id
 
     for from func.blocks let bb {
+        if ¬ reachable.has(bb.id) then continue
+
         if term_targets_block(bb.term, entry_id) then return true
     }
 
@@ -293,8 +323,10 @@ fn plan_block_edges(mut LowerCtx ctx, program.Function func, ir.Block bb) → vo
     }
 }
 
-fn plan_duplicate_edges(mut LowerCtx ctx, program.Function func) → void ⇥ CfgError {
+fn plan_duplicate_edges(mut LowerCtx ctx, program.Function func, set<signed> reachable) → void ⇥ CfgError {
     for from func.blocks let bb {
+        if ¬ reachable.has(bb.id) then continue
+
         plan_block_edges(mut ctx, func, bb)
     }
 }
@@ -319,71 +351,43 @@ fn hint_of(program.Function func, signed bid) → ir.BlockHint ⇥ CfgError {
     return bb.hint
 }
 
-fn mixed_hints(ir.BlockHint a, ir.BlockHint b) → bool {
-    return a ≢ b
-}
-
-fn attach_prof(mut LowerCtx ctx, signed then_w, signed else_w) → string {
-    let signed id ← ctx.next_meta
-    ctx.next_meta ← id + 1
-    ctx.metadata.append(«!§ = !{!"branch_weights", i32 §, i32 §}»(id, then_w, else_w))
-    return ", !prof !§"(id)
-}
-
 fn branch_prof(mut LowerCtx ctx, program.Function func, signed then_bb, signed else_bb) → string ⇥ CfgError {
-    let ir.BlockHint th ← hint_of(func, then_bb)
-    let ir.BlockHint eh ← hint_of(func, else_bb)
-
-    if ¬ mixed_hints(th, eh) then return ""
-
-    let signed tw ← when th ≡ ir.BlockHint.Cold then 1 else 2000
-    let signed ew ← when eh ≡ ir.BlockHint.Cold then 1 else 2000
-    return attach_prof(mut ctx, tw, ew)
+    return ops_checked.branch_prof(mut ctx.prof, hint_of(func, then_bb), hint_of(func, else_bb))
 }
 
 fn switch_prof(mut LowerCtx ctx, program.Function func, list<ir.SwitchCase> cases, signed default_bb) → string ⇥ CfgError {
-    mut bool any_cold ← hint_of(func, default_bb) ≡ ir.BlockHint.Cold
-    mut bool any_normal ← hint_of(func, default_bb) ≡ ir.BlockHint.Normal
+    let ir.BlockHint default_hint ← hint_of(func, default_bb)
+    mut list<ir.BlockHint> case_hints ← empty
 
     for from cases let c {
-        let ir.BlockHint h ← hint_of(func, c.target)
-
-        if h ≡ ir.BlockHint.Cold {
-            any_cold ← true
-        }
-        else {
-            any_normal ← true
-        }
+        case_hints.append(hint_of(func, c.target))
     }
 
-    if ¬ any_cold or ¬ any_normal {
-        return ""
-    }
-
-    let signed id ← ctx.next_meta
-    ctx.next_meta ← id + 1
-    mut list<string> weights ← empty
-    let signed dw ← when hint_of(func, default_bb) ≡ ir.BlockHint.Cold then 1 else 2000
-    weights.append("i32 §"(dw))
-
-    for from cases let c {
-        let signed w ← when hint_of(func, c.target) ≡ ir.BlockHint.Cold then 1 else 2000
-        weights.append("i32 §"(w))
-    }
-
-    ctx.metadata.append(«!§ = !{!"branch_weights", §}»(id, weights.join(", ")))
-    return ", !prof !§"(id)
+    return ops_checked.switch_prof(mut ctx.prof, default_hint, case_hints)
 }
 
 fn map_int_error(ops_int.IntError err) → CfgError {
     return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
 }
 
-fn caught_int_error(ops_int.IntError err) → CfgError {
-    return map_int_error(err)
+fn map_checked_error(ops_checked.CheckedError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+fn map_float_error(ops_float.FloatError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
 }
 
 fn emit_const_repr(ir.Constant c) → string ⇥ CfgError {
+    if ops_float.is_float_const(c) {
+        do {
+            return ops_float.emit_float_const(c)
+        }
+        catch err {
+            throw map_float_error(err)
+        }
+    }
+
     do {
         return ops_int.const_repr(c)
     }
@@ -397,7 +401,7 @@ fn dest_name(ir.Inst inst) → string {
 }
 
 fn take_cursor_meta(mut LowerCtx ctx, ops_int.IntCursor cur) → void {
-    ctx.metadata.extend(cur.metadata)
+    ctx.prof.metadata.extend(cur.metadata)
 
     if cur.needs_trap {
         ctx.needs_trap ← true
@@ -433,7 +437,108 @@ fn emit_int_bin(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.In
         }
     }
     catch err {
-        throw caught_int_error(err)
+        throw map_int_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_int_ovf_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, ir.IntOvfOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding val_res ← inst.results[0]
+    let ir.ValBinding ovf_res ← inst.results[1]
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+    let string val_name ← "%v§"(val_res.val)
+    let string ovf_name ← "%v§"(ovf_res.val)
+
+    do {
+        ops_checked.emit_int_ovf(mut cur, mut decls, op, val_res.ty, l, r, val_name, ovf_name)
+    }
+    catch err {
+        throw map_checked_error(err)
+    }
+
+    bind_val(mut ctx, val_res.val, val_name, val_res.ty)
+    bind_val(mut ctx, ovf_res.val, ovf_name, ovf_res.ty)
+}
+
+fn emit_int_sat_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, ir.IntSatOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+    let string name ← dest_name(inst)
+
+    do {
+        ops_checked.emit_int_sat(mut cur, mut decls, op, res.ty, l, r, name)
+    }
+    catch err {
+        throw map_checked_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_float_bin_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.FloatBinOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+    let string name ← dest_name(inst)
+
+    do {
+        ops_float.emit_float_bin(mut cur, op, res.ty, l, r, name)
+    }
+    catch err {
+        throw map_float_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_fma_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, signed a, signed b, signed c) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string av ← lookup_repr(ctx, a)
+    let string bv ← lookup_repr(ctx, b)
+    let string cv ← lookup_repr(ctx, c)
+    let string name ← dest_name(inst)
+
+    do {
+        ops_float.emit_fma(mut cur, mut decls, res.ty, av, bv, cv, name)
+    }
+    catch err {
+        throw map_float_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_cmp_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.CmpOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let types.Ty lhs_ty ← lookup_ty(ctx, lhs)
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+    let string name ← dest_name(inst)
+
+    do {
+        ops_float.emit_cmp(mut cur, op, lhs_ty, l, r, name)
+    }
+    catch err {
+        throw map_float_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_convert_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, ir.Inst inst, ir.ConvertOp op, signed src, types.Ty dst) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let types.Ty src_ty ← lookup_ty(ctx, src)
+    let string s ← lookup_repr(ctx, src)
+    let string name ← dest_name(inst)
+
+    do {
+        ops_float.emit_convert(mut cur, mut decls, op, src_ty, dst, s, name)
+    }
+    catch err {
+        throw map_float_error(err)
     }
 
     bind_val(mut ctx, res.val, name, res.ty)
@@ -449,7 +554,7 @@ fn emit_bit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.B
         ops_int.emit_bit(mut cur, op, res.ty, l, r, name)
     }
     catch err {
-        throw caught_int_error(err)
+        throw map_int_error(err)
     }
 
     bind_val(mut ctx, res.val, name, res.ty)
@@ -464,7 +569,7 @@ fn emit_bitnot_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, s
         ops_int.emit_bitnot(mut cur, res.ty, v, name)
     }
     catch err {
-        throw caught_int_error(err)
+        throw map_int_error(err)
     }
 
     bind_val(mut ctx, res.val, name, res.ty)
@@ -481,7 +586,7 @@ fn emit_select_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, s
         ops_int.emit_select(mut cur, res.ty, c, t, f, name)
     }
     catch err {
-        throw caught_int_error(err)
+        throw map_int_error(err)
     }
 
     bind_val(mut ctx, res.val, name, res.ty)
@@ -506,7 +611,7 @@ fn emit_store_inst(LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, signed
     cur.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
 }
 
-fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
     cur.inst_idx ← inst_idx
 
     match inst.op {
@@ -520,12 +625,18 @@ fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, ir.Inst 
             bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
         }
         case IntBin let op, lhs, rhs then emit_int_bin(mut ctx, mut cur, inst, op, lhs, rhs)
+        case IntBinOvf let op, lhs, rhs then emit_int_ovf_inst(mut ctx, mut cur, mut decls, inst, op, lhs, rhs)
+        case IntBinSat let op, lhs, rhs then emit_int_sat_inst(mut ctx, mut cur, mut decls, inst, op, lhs, rhs)
+        case FloatBin let op, lhs, rhs then emit_float_bin_inst(mut ctx, mut cur, inst, op, lhs, rhs)
+        case Fma let a, b, c then emit_fma_inst(mut ctx, mut cur, mut decls, inst, a, b, c)
+        case Cmp let op, lhs, rhs then emit_cmp_inst(mut ctx, mut cur, inst, op, lhs, rhs)
+        case Convert let op, src, dst then emit_convert_inst(mut ctx, mut cur, mut decls, inst, op, src, dst)
         case Bit let op, lhs, rhs then emit_bit_inst(mut ctx, mut cur, inst, op, lhs, rhs)
         case BitNot let val then emit_bitnot_inst(mut ctx, mut cur, inst, val)
         case Select let cond, when_true, when_false then emit_select_inst(mut ctx, mut cur, inst, cond, when_true, when_false)
         case ir.Op.Load let addr, offset, ty, flags then emit_load_inst(mut ctx, mut cur, bb_id, inst_idx, inst, addr, offset, ty, flags)
         case ir.Op.Store let addr, offset, val, flags then emit_store_inst(ctx, mut cur, bb_id, inst_idx, addr, offset, val, flags)
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 1a CFG lowering", protocol.EXIT_UNSUPPORTED)
+        case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 1 scalar lowering", protocol.EXIT_UNSUPPORTED)
     }
 }
 
@@ -539,7 +650,7 @@ fn resolve_args(LowerCtx ctx, list<signed> args) → list<string> ⇥ CfgError {
     return vals
 }
 
-fn emit_return(LowerCtx ctx, mut list<string> lines, list<signed> vals, types.Sig sig) → void ⇥ CfgError {
+fn emit_return(LowerCtx ctx, mut list<string> lines, signed bb_id, list<signed> vals, types.Sig sig) → void ⇥ CfgError {
     if vals.length() ≡ 0 {
         lines.append("  ret void")
         return
@@ -556,9 +667,11 @@ fn emit_return(LowerCtx ctx, mut list<string> lines, list<signed> vals, types.Si
         let string r1 ← lookup_repr(ctx, vals[1])
         let string t0 ← llvm_ty(sig.rets[0])
         let string t1 ← llvm_ty(sig.rets[1])
-        lines.append("  %__ret_pack0 = insertvalue { §, § } poison, § §, 0"(t0, t1, t0, r0))
-        lines.append("  %__ret_pack1 = insertvalue { §, § } %__ret_pack0, § §, 1"(t0, t1, t1, r1))
-        lines.append("  ret { §, § } %__ret_pack1"(t0, t1))
+        let string p0 ← "%__ret_pack0_bb§"(bb_id)
+        let string p1 ← "%__ret_pack1_bb§"(bb_id)
+        lines.append("  § = insertvalue { §, § } poison, § §, 0"(p0, t0, t1, t0, r0))
+        lines.append("  § = insertvalue { §, § } §, § §, 1"(p1, t0, t1, p0, t1, r1))
+        lines.append("  ret { §, § } §"(t0, t1, p1))
         return
     }
 
@@ -589,7 +702,7 @@ fn emit_term(mut LowerCtx ctx, mut list<string> lines, program.Function func, ir
 
             lines.append("  ]§"(prof))
         }
-        case Return let vals then emit_return(ctx, mut lines, vals, func.sig)
+        case Return let vals then emit_return(ctx, mut lines, bb.id, vals, func.sig)
         case Trap let kind, site {
             ctx.needs_trap ← true
             lines.append("  call ccc void §(ptr null, i32 §, i32 §) noreturn"(symbols.trap_helper_symbol(), trap_kind_code(kind), site))
@@ -607,16 +720,45 @@ fn bind_block_params(mut LowerCtx ctx, ir.Block bb, bool as_args) → void {
     }
 }
 
-fn lower_block_body(mut LowerCtx ctx, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
-    mut ops_int.IntCursor cur ← ops_int.new_cursor(bb.id, default_exit_label(bb.id), ctx.next_meta)
+fn prebind_reachable(mut LowerCtx ctx, program.Function func, set<signed> reachable, bool looping_entry) → void ⇥ CfgError {
+    for range 0 ‥ func.blocks.length() let i {
+        let ir.Block bb ← func.blocks[i]
+
+        if ¬ reachable.has(bb.id) then continue
+
+        let bool as_args ← i ≡ 0 and ¬ looping_entry
+        bind_block_params(mut ctx, bb, as_args)
+
+        for from bb.insts let inst {
+            match inst.op {
+                case Const let value {
+                    let ir.ValBinding res ← inst.results[0]
+                    bind_val(mut ctx, res.val, emit_const_repr(value), res.ty)
+                }
+                case StackAddr let slot {
+                    let ir.ValBinding res ← inst.results[0]
+                    bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
+                }
+                case _ {
+                    for from inst.results let res {
+                        bind_val(mut ctx, res.val, "%v§"(res.val), res.ty)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn lower_block_body(mut LowerCtx ctx, mut symbols.DeclareRegistry decls, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
+    mut ops_int.IntCursor cur ← ops_int.new_cursor(bb.id, default_exit_label(bb.id), ctx.prof.next_meta)
     note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
 
     for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, mut cur, bb.id, bb.insts[idx], idx)
+        emit_inst(mut ctx, mut cur, mut decls, bb.id, bb.insts[idx], idx)
     }
 
-    ctx.next_meta ← cur.next_meta
-    ctx.metadata.extend(cur.metadata)
+    ctx.prof.next_meta ← cur.next_meta
+    ctx.prof.metadata.extend(cur.metadata)
     cur.metadata ← empty
 
     if split_exit ≢ null {
@@ -645,10 +787,23 @@ fn lower_block_body(mut LowerCtx ctx, program.Function func, ir.Block bb, string
     return BlockBody { id ← bb.id, lines ← ops_int.body_lines(cur) }
 }
 
-fn collect_incoming(LowerCtx ctx, program.Function func, bool looping_entry) → map<signed, list<Incoming>> ⇥ CfgError {
+fn record_block_incoming(LowerCtx ctx, mut map<signed, list<Incoming>> incoming, ir.Block bb) → void ⇥ CfgError {
+    for from enumerate_edges(bb.term) let e {
+        let string dest ← dest_label(ctx, bb.id, e.slot, e.target)
+        let string pred ← when dest.starts_with("%__edge_") then dest else exit_of(ctx, bb.id)
+        let list<string> vals ← resolve_args(ctx, e.args)
+        mut list<Incoming> cur ← incoming[e.target]
+        cur.append(Incoming { pred ← pred, vals ← vals })
+        incoming[e.target] ← cur
+    }
+}
+
+fn collect_incoming(LowerCtx ctx, program.Function func, set<signed> reachable, bool looping_entry) → map<signed, list<Incoming>> ⇥ CfgError {
     mut map<signed, list<Incoming>> incoming ← empty
 
     for from func.blocks let bb {
+        if ¬ reachable.has(bb.id) then continue
+
         incoming[bb.id] ← empty
     }
 
@@ -666,16 +821,9 @@ fn collect_incoming(LowerCtx ctx, program.Function func, bool looping_entry) →
     }
 
     for from func.blocks let bb {
-        let list<CfgEdge> edges ← enumerate_edges(bb.term)
+        if ¬ reachable.has(bb.id) then continue
 
-        for from edges let e {
-            let string dest ← dest_label(ctx, bb.id, e.slot, e.target)
-            let string pred ← when dest.starts_with("%__edge_") then dest else exit_of(ctx, bb.id)
-            let list<string> vals ← resolve_args(ctx, e.args)
-            mut list<Incoming> cur ← incoming[e.target]
-            cur.append(Incoming { pred ← pred, vals ← vals })
-            incoming[e.target] ← cur
-        }
+        record_block_incoming(ctx, mut incoming, bb)
     }
 
     return incoming
@@ -706,6 +854,7 @@ fn format_param_list(list<types.Ty> params) → string {
     return out.join(", ")
 }
 
+@ public
 fn ret_ty_of(types.Sig sig) → string {
     if sig.rets.length() ≡ 0 then return "void"
 
@@ -720,21 +869,40 @@ fn emit_allocas(mut list<string> lines, list<program.StackSlot> slots) → void 
     }
 }
 
+fn op_needs_trap(ir.Op op) → bool {
+    match op {
+        case IntBin let bop, ?, ? then return ops_int.is_guarded_div(bop)
+        case Convert let cop, ?, ? {
+            match cop {
+                case ir.ConvertOp.FloatToSInt let ? then return true
+                case ir.ConvertOp.FloatToUInt let ? then return true
+                case _ then return false
+            }
+        }
+        case _ then return false
+    }
+}
+
+fn block_needs_trap(ir.Block bb) → bool {
+    match bb.term {
+        case Trap let ?, ? then return true
+        case _ {}
+    }
+
+    for from bb.insts let inst {
+        if op_needs_trap(inst.op) then return true
+    }
+
+    return false
+}
+
 @ public
 fn function_needs_trap(program.Function func) → bool {
-    for from func.blocks let bb {
-        match bb.term {
-            case Trap let ?, ? then return true
-            case _ {}
-        }
+    let set<signed> reachable ← compute_reachable(func)
 
-        for from bb.insts let inst {
-            match inst.op {
-                case IntBin let op, ?, ? {
-                    if ops_int.is_guarded_div(op) then return true
-                }
-                case _ {}
-            }
+    for from func.blocks let bb {
+        if reachable.has(bb.id) and block_needs_trap(bb) {
+            return true
         }
     }
 
@@ -743,25 +911,25 @@ fn function_needs_trap(program.Function func) → bool {
 
 @ public
 fn emit_function(program.Function func) → string ⇥ CfgError {
-    let EmittedFunction emitted ← emit_function_from(func, 0)
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+    let EmittedFunction emitted ← emit_function_from(func, mut decls, 0)
     return emitted.text
 }
 
 @ public
-fn emit_function_from(program.Function func, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_from(program.Function func, mut symbols.DeclareRegistry decls, signed meta_start) → EmittedFunction ⇥ CfgError {
     let map<signed, string> none_splits ← empty
-    return emit_function_with_splits_from(func, none_splits, meta_start)
+    return emit_function_with_splits_from(func, mut decls, none_splits, meta_start)
 }
 
-fn lower_all_bodies(mut LowerCtx ctx, program.Function func, map<signed, string> splits, bool looping_entry) → list<BlockBody> ⇥ CfgError {
-    mut list<BlockBody> bodies ← empty
+fn lower_all_bodies(mut LowerCtx ctx, mut symbols.DeclareRegistry decls, program.Function func, set<signed> reachable, map<signed, string> splits) → map<signed, BlockBody> ⇥ CfgError {
+    mut map<signed, BlockBody> bodies ← empty
 
-    for range 0 ‥ func.blocks.length() let i {
-        let ir.Block bb ← func.blocks[i]
-        let bool as_args ← i ≡ 0 and ¬ looping_entry
-        bind_block_params(mut ctx, bb, as_args)
+    for from func.blocks let bb {
+        if ¬ reachable.has(bb.id) then continue
+
         let string ∪ none split ← splits.get(bb.id)
-        bodies.append(lower_block_body(mut ctx, func, bb, split))
+        bodies[bb.id] ← lower_block_body(mut ctx, mut decls, func, bb, split)
     }
 
     return bodies
@@ -781,7 +949,7 @@ fn emit_trampolines(mut list<string> lines, LowerCtx ctx) → void {
     }
 }
 
-fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string {
+fn assemble_function(LowerCtx ctx, program.Function func, set<signed> reachable, map<signed, BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string {
     mut list<string> lines ← empty
     let ir.Block entry ← func.blocks[0]
     lines.append("define § § § §(§) {"(symbols.single_cgu_fn_linkage(), llvm_cc(func.sig.cc), ret_ty_of(func.sig), symbols.fn_symbol(func.id), format_param_list(func.sig.params)))
@@ -794,6 +962,9 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
 
     for range 0 ‥ func.blocks.length() let i {
         let ir.Block bb ← func.blocks[i]
+
+        if ¬ reachable.has(bb.id) then continue
+
         let list<Incoming> preds ← incoming[bb.id]
         let bool is_llvm_entry ← i ≡ 0 and ¬ looping_entry
 
@@ -811,7 +982,7 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
             emit_phis(mut lines, bb, preds)
         }
 
-        lines.extend(bodies[i].lines)
+        lines.extend(bodies[bb.id].lines)
     }
 
     emit_split_blocks(mut lines, ctx)
@@ -819,7 +990,7 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
 
     lines.append("}")
 
-    for from ctx.metadata let m {
+    for from ctx.prof.metadata let m {
         lines.append(m)
     }
 
@@ -828,21 +999,28 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
 
 @ public
 fn emit_function_with_splits(program.Function func, map<signed, string> splits) → string ⇥ CfgError {
-    let EmittedFunction emitted ← emit_function_with_splits_from(func, splits, 0)
+    mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
+    let EmittedFunction emitted ← emit_function_with_splits_from(func, mut decls, splits, 0)
     return emitted.text
 }
 
-fn emit_function_with_splits_from(program.Function func, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
+fn emit_function_with_splits_from(program.Function func, mut symbols.DeclareRegistry decls, map<signed, string> splits, signed meta_start) → EmittedFunction ⇥ CfgError {
     if func.blocks.length() ≡ 0 then throw make_error("validation", "llvm_validation_failed", "empty-function", "function has no blocks", protocol.EXIT_DATA_ERROR)
 
-    mut LowerCtx ctx ← LowerCtx {}
-    ctx.next_meta ← meta_start
+    mut LowerCtx ctx ← LowerCtx { prof ← ops_checked.new_prof_state(meta_start) }
     ctx.split_blocks ← empty
-    plan_duplicate_edges(mut ctx, func)
-    let bool looping_entry ← entry_has_predecessor(func)
-    let list<BlockBody> bodies ← lower_all_bodies(mut ctx, func, splits, looping_entry)
-    let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, looping_entry)
-    return EmittedFunction { text ← assemble_function(ctx, func, bodies, incoming, looping_entry), next_meta ← ctx.next_meta }
+    let set<signed> reachable ← compute_reachable(func)
+    plan_duplicate_edges(mut ctx, func, reachable)
+    let bool looping_entry ← entry_has_predecessor(func, reachable)
+    prebind_reachable(mut ctx, func, reachable, looping_entry)
+    let map<signed, BlockBody> bodies ← lower_all_bodies(mut ctx, mut decls, func, reachable, splits)
+    let map<signed, list<Incoming>> incoming ← collect_incoming(ctx, func, reachable, looping_entry)
+
+    if ctx.needs_trap {
+        symbols.note_trap_helper(mut decls)
+    }
+
+    return EmittedFunction { text ← assemble_function(ctx, func, reachable, bodies, incoming, looping_entry), next_meta ← ctx.prof.next_meta }
 }
 
 +++ faber test
@@ -997,12 +1175,34 @@ describe "multi-block CFG and phi lowering" {
 }
 
 describe "terminators, traps, and refusals" {
-    test "packs 2-value FaberFast returns from poison" {
+    test "packs 2-value FaberFast returns from poison with unique names per block" {
         let string ll ← emit_fn(pair_ret_lir())
         assert ll.contains("define internal fastcc { i32, i8 } @__faber_fn_0(i32 %arg0, i8 %arg1)")
-        assert ll.contains("%__ret_pack0 = insertvalue { i32, i8 } poison, i32 %arg0, 0")
-        assert ll.contains("%__ret_pack1 = insertvalue { i32, i8 } %__ret_pack0, i8 %arg1, 1")
-        assert ll.contains("ret { i32, i8 } %__ret_pack1")
+        assert ll.contains("%__ret_pack0_bb0 = insertvalue { i32, i8 } poison, i32 %arg0, 0")
+        assert ll.contains("%__ret_pack1_bb0 = insertvalue { i32, i8 } %__ret_pack0_bb0, i8 %arg1, 1")
+        assert ll.contains("ret { i32, i8 } %__ret_pack1_bb0")
+        let string two_ret ← «(lir (schema 1) (name "pr2") (functions (fn fn0 "pr2" (sig (cc fast) (params i8 i32 i8) (rets i32 i8)) (block bb0 (params (v0 i8) (v1 i32) (v2 i8)) (br v0 (bb1) (bb2))) (block bb1 (ret v1 v2)) (block bb2 (ret v1 v2)))))»
+        let string ll2 ← emit_fn(two_ret)
+        assert ll2.contains("%__ret_pack0_bb1 = insertvalue")
+        assert ll2.contains("%__ret_pack1_bb1 = insertvalue")
+        assert ll2.contains("%__ret_pack0_bb2 = insertvalue")
+        assert ll2.contains("%__ret_pack1_bb2 = insertvalue")
+    }
+
+    test "prunes unreachable block with guarded sdiv.floor without dangling splits" {
+        let string dead_div ← «(lir (schema 1) (name "dd") (functions (fn fn0 "dd" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (ret v0)) (block bb1 (params (v1 i32)) (inst (res (v2 i32)) (int sdiv.floor v1 v1)) (ret v2)))))»
+        let string ll ← emit_fn(dead_div)
+        assert ll.contains("ret i32 %arg0")
+        assert ¬ ll.contains("bb1:")
+        assert ¬ ll.contains("sdiv")
+        assert ¬ ll.contains("__faber_rt_v1_trap_kind_site")
+        assert ¬ cfg.function_needs_trap(decode_fn(dead_div))
+    }
+
+    test "handles non-RPO block ordering where bb1 uses a value defined in bb2" {
+        let string non_rpo ← «(lir (schema 1) (name "rpo") (functions (fn fn0 "rpo" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (jmp (bb2 v0))) (block bb1 (params (v1 i32)) (inst (res (v3 i32)) (int add v1 v2)) (ret v3)) (block bb2 (params (v2 i32)) (jmp (bb1 v2))))))»
+        let string ll ← emit_fn(non_rpo)
+        assert ll.contains("%v3 = add i32 %v1, %v2")
     }
 
     test "emits trap helper calls with contract discriminants" {
