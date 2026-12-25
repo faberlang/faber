@@ -844,7 +844,16 @@ impl FunctionBuilder<'_> {
                 Some((binding.name, MirType::semantic(ty)))
             })
             .collect();
-        radix_mir::instantiate_existing_generic_type(self.types, error, &bindings, span).unwrap_or(error)
+        let index = self.existing_type_index();
+        radix_mir::generic::instantiate_existing_generic_type_with_index(
+            self.types,
+            error,
+            &bindings,
+            &radix_mir::generic::MirShapeBindings::default(),
+            span,
+            index,
+        )
+        .unwrap_or(error)
     }
 
     /// Read a function signature's explicit error type through aliases.

@@ -1381,8 +1381,17 @@ pub fn instantiate_generic_type_with_policies(
 pub struct ExistingTypeIndex {
     // Preserve all hash collisions and verify candidates against the accompanying table.
     by_fingerprint: RefCell<FxHashMap<u64, Vec<TypeId>>>,
+    // Secondary bucket keyed only by outer discriminant, lengths, exact non-TypeId fields, and
+    // structural IndexExpr hashes. Avoids full-table scans when a candidate differs only in child
+    // TypeId aliases or non-hash-consed IndexIds.
+    by_structural: RefCell<FxHashMap<u64, Vec<TypeId>>>,
     // Length of the arena prefix already published to `by_fingerprint`.
     indexed_len: Cell<usize>,
+    // Structural hash bucket for IndexExpr arena entries, avoiding linear scans in
+    // `find_existing_index`.
+    by_index_hash: RefCell<FxHashMap<u64, Vec<IndexId>>>,
+    // Length of the index arena prefix already published to `by_index_hash`.
+    indexed_index_len: Cell<usize>,
     // Candidate to first accepted match. A hit stays valid while the arena only grows through the
     // indexed interning path, because new entries are appended after every earlier match.
     resolved: RefCell<FxHashMap<Type, TypeId>>,
@@ -1409,25 +1418,52 @@ impl ExistingTypeIndex {
     fn publish_appended(&self, types: &TypeTable) -> bool {
         let end = types.type_count();
         let mut start = self.indexed_len.get();
-        if end < start {
+        let index_end = types.index_count();
+        let mut index_start = self.indexed_index_len.get();
+        let mut changed = false;
+        if end < start || index_end < index_start {
             self.by_fingerprint.borrow_mut().clear();
+            self.by_structural.borrow_mut().clear();
+            self.by_index_hash.borrow_mut().clear();
             self.resolved.borrow_mut().clear();
             self.missed.borrow_mut().clear();
             start = 0;
+            index_start = 0;
         }
-        if start == end {
-            return false;
+        if start < end {
+            let mut by_fingerprint = self.by_fingerprint.borrow_mut();
+            let mut by_structural = self.by_structural.borrow_mut();
+            // PERF: pre-reserve for appended arena entries to avoid repeated rehashes on large tables.
+            by_fingerprint.reserve(end - start);
+            by_structural.reserve(end - start);
+            for index in start..end {
+                let id = type_id_at(index);
+                let ty = types.get(id);
+                by_fingerprint
+                    .entry(type_fingerprint(ty))
+                    .or_default()
+                    .push(id);
+                if let Some(structural_key) = structural_type_bucket(types, ty) {
+                    by_structural.entry(structural_key).or_default().push(id);
+                }
+            }
+            self.indexed_len.set(end);
+            changed = true;
         }
-        let mut by_fingerprint = self.by_fingerprint.borrow_mut();
-        for index in start..end {
-            let id = type_id_at(index);
-            by_fingerprint
-                .entry(type_fingerprint(types.get(id)))
-                .or_default()
-                .push(id);
+        if index_start < index_end {
+            let mut by_index_hash = self.by_index_hash.borrow_mut();
+            by_index_hash.reserve(index_end - index_start);
+            for index in index_start..index_end {
+                let id = index_id_at(index);
+                by_index_hash
+                    .entry(index_structural_fingerprint(types, types.get_index(id)))
+                    .or_default()
+                    .push(id);
+            }
+            self.indexed_index_len.set(index_end);
+            changed = true;
         }
-        self.indexed_len.set(end);
-        true
+        changed
     }
 
     /// Catch up with the table before a lookup. An entry appended outside the indexed interning
@@ -1460,12 +1496,17 @@ impl ExistingTypeIndex {
             .flatten()
             .find_map(|&id| type_matches_candidate(types, id, candidate).then_some(id))
             .or_else(|| {
-                // Equals-based matches can differ in child TypeId identity from
-                // the fingerprint key; preserve prior semantics with a full scan.
-                (0..types.type_count()).find_map(|index| {
-                    let id = type_id_at(index);
-                    type_matches_candidate(types, id, candidate).then_some(id)
-                })
+                // Equals-based matches can differ in child TypeId identity or
+                // non-hash-consed IndexId from the fingerprint key; restrict
+                // the fallback scan to candidates sharing the structural bucket.
+                let structural_key = structural_type_bucket(types, candidate)?;
+                self.by_structural
+                    .borrow()
+                    .get(&structural_key)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .find(|&id| type_matches_candidate(types, id, candidate))
             });
         if let Some(id) = resolution {
             self.resolved.borrow_mut().insert(candidate.clone(), id);
@@ -1473,6 +1514,19 @@ impl ExistingTypeIndex {
             self.missed.borrow_mut().insert(candidate.clone());
         }
         resolution
+    }
+
+    /// Find an existing index entry matching `candidate` structurally in arena order.
+    fn find_index(&self, types: &TypeTable, candidate: &IndexExpr) -> Option<IndexId> {
+        self.sync(types);
+        let key = index_structural_fingerprint(types, candidate);
+        self.by_index_hash
+            .borrow()
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&id| index_expr_matches(types, id, candidate))
     }
 
     /// Publish an interned candidate and invalidate misses that growth may have made obsolete.
@@ -1502,6 +1556,218 @@ fn type_fingerprint(ty: &Type) -> u64 {
     hasher.finish()
 }
 
+/// Secondary structural bucket key consistent with `type_matches_candidate`.
+///
+/// Hashes only outer discriminant, lengths, exact `==` leaves, and structural `IndexExpr`
+/// contents (never raw `TypeId` or `IndexId` handles). Returns `None` for variants that either
+/// cannot match across different `type_fingerprint`s (no child `TypeId`/`IndexId`) or are not
+/// supported by `type_matches_candidate`.
+fn structural_type_bucket(types: &TypeTable, ty: &Type) -> Option<u64> {
+    let mut hasher = FxHasher::default();
+    std::mem::discriminant(ty).hash(&mut hasher);
+    match ty {
+        // Leaves without child TypeId/IndexId: a fingerprint miss proves no match exists.
+        Type::Primitive(_)
+        | Type::SizedNumeric(_, _)
+        | Type::SizedInstant(_)
+        | Type::Struct(_)
+        | Type::Enum(_)
+        | Type::Interface(_)
+        | Type::Param(_)
+        | Type::Infer(_)
+        | Type::Error => return None,
+        // Variants not accepted by `type_matches_candidate`.
+        Type::InferUnion(_)
+        | Type::MarkerHole { .. }
+        | Type::TensorEdgePolicy(_)
+        | Type::Bits(_)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_)
+        | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
+        | Type::PolicyFloat(_, _)
+        | Type::RangedFloat { .. }
+        | Type::SymbolicFloat { .. }
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. }
+        | Type::Rational => return None,
+        Type::Map(_, _)
+        | Type::Ledger(_, _)
+        | Type::Array(_)
+        | Type::Set(_)
+        | Type::Promise(_)
+        | Type::Cursor(_)
+        | Type::Queue(_)
+        | Type::Stack(_)
+        | Type::Range(_, _)
+        | Type::Option(_)
+        | Type::Atomic(_)
+        | Type::Complex(_)
+        | Type::AsyncCursor(_, _)
+        | Type::PromiseFailable(_, _) => {}
+        Type::Record(fields) => {
+            fields.len().hash(&mut hasher);
+        }
+        Type::Heap {
+            element: _,
+            capacity,
+            direction,
+        } => {
+            direction.hash(&mut hasher);
+            capacity.is_some().hash(&mut hasher);
+            if let Some(cap) = capacity {
+                hash_index_expr(types, *cap, &mut hasher);
+            }
+        }
+        Type::Tensor(_, shape)
+        | Type::Vector(_, shape)
+        | Type::Matrix(_, shape)
+        | Type::Sparse(_, shape) => {
+            hash_index_expr(types, *shape, &mut hasher);
+        }
+        Type::RangedArray {
+            element: _,
+            min,
+            max,
+        } => {
+            min.hash(&mut hasher);
+            max.hash(&mut hasher);
+        }
+        Type::BoundedArray {
+            element: _,
+            capacity,
+        }
+        | Type::BoundedQueue {
+            element: _,
+            capacity,
+        }
+        | Type::BoundedStack {
+            element: _,
+            capacity,
+        }
+        | Type::BoundedString { capacity }
+        | Type::BoundedAscii { capacity }
+        | Type::BoundedBytes { capacity }
+        | Type::Pages { count: capacity } => {
+            hash_index_expr(types, *capacity, &mut hasher);
+        }
+        Type::Ref(mode, _) => {
+            mode.hash(&mut hasher);
+        }
+        Type::Alias(def, _) => {
+            def.hash(&mut hasher);
+        }
+        Type::Func(sig) => {
+            sig.params.len().hash(&mut hasher);
+            sig.err.is_some().hash(&mut hasher);
+            sig.is_async.hash(&mut hasher);
+            sig.is_generator.hash(&mut hasher);
+            for param in &sig.params {
+                param.mode.hash(&mut hasher);
+                param.optional.hash(&mut hasher);
+                param.sponte.hash(&mut hasher);
+            }
+        }
+        Type::Applied(_, args) => {
+            args.len().hash(&mut hasher);
+            for arg in args {
+                match arg {
+                    radix_types::AppliedArg::Type(_) => 0u8.hash(&mut hasher),
+                    radix_types::AppliedArg::Size(index) => {
+                        1u8.hash(&mut hasher);
+                        hash_index_expr(types, *index, &mut hasher);
+                    }
+                    radix_types::AppliedArg::Policy(policy) => {
+                        2u8.hash(&mut hasher);
+                        policy.hash(&mut hasher);
+                    }
+                }
+            }
+        }
+        Type::Union(members) | Type::Intersection(members) => {
+            members.len().hash(&mut hasher);
+        }
+        Type::Tuple(elems) => {
+            elems.len().hash(&mut hasher);
+        }
+    }
+    Some(hasher.finish())
+}
+
+/// Hash an `IndexExpr` structurally so terms accepted by `TypeTable::index_equals` always collide.
+fn index_structural_fingerprint(types: &TypeTable, expr: &IndexExpr) -> u64 {
+    let mut hasher = FxHasher::default();
+    hash_index_expr_value(types, expr, &mut hasher);
+    hasher.finish()
+}
+
+/// Hash an `IndexExpr` by ID so terms accepted by `TypeTable::index_equals` always collide.
+fn hash_index_expr(types: &TypeTable, id: IndexId, hasher: &mut FxHasher) {
+    hash_index_expr_value(types, types.get_index(id), hasher);
+}
+
+/// Hash an `IndexExpr` value structurally.
+fn hash_index_expr_value(types: &TypeTable, expr: &IndexExpr, hasher: &mut FxHasher) {
+    match expr {
+        IndexExpr::Literal(value) => {
+            0u8.hash(hasher);
+            value.hash(hasher);
+        }
+        IndexExpr::Param(sym) => {
+            1u8.hash(hasher);
+            sym.hash(hasher);
+        }
+        IndexExpr::Runtime(origin) => {
+            2u8.hash(hasher);
+            origin.hash(hasher);
+        }
+        IndexExpr::Affine { base, offset } => {
+            3u8.hash(hasher);
+            offset.hash(hasher);
+            hash_index_expr(types, *base, hasher);
+        }
+        IndexExpr::Divide { numerator, divisor } => {
+            4u8.hash(hasher);
+            divisor.hash(hasher);
+            hash_index_expr(types, *numerator, hasher);
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            5u8.hash(hasher);
+            hash_index_expr(types, *lhs, hasher);
+            hash_index_expr(types, *rhs, hasher);
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            6u8.hash(hasher);
+            hash_index_expr(types, *lhs, hasher);
+            hash_index_expr(types, *rhs, hasher);
+        }
+        IndexExpr::Scale { base, factor } => {
+            7u8.hash(hasher);
+            factor.hash(hasher);
+            hash_index_expr(types, *base, hasher);
+        }
+        IndexExpr::Infer(var) => {
+            8u8.hash(hasher);
+            var.hash(hasher);
+        }
+        IndexExpr::Unspecified => {
+            9u8.hash(hasher);
+        }
+        IndexExpr::Tuple(dims) => {
+            10u8.hash(hasher);
+            dims.len().hash(hasher);
+            for dim in dims {
+                hash_index_expr(types, *dim, hasher);
+            }
+        }
+        IndexExpr::LengthRange { .. } => {
+            11u8.hash(hasher);
+        }
+    }
+}
+
 /// Separate traversal policy from arena access so read-only and mutable walks share coverage.
 ///
 /// Owned node reads avoid keeping arena borrows across recursive interning. Resolution either
@@ -1529,6 +1795,7 @@ trait InstantiateWalk {
         index_id: IndexId,
         shape_bindings: &MirShapeBindings,
         span: Span,
+        index: &ExistingTypeIndex,
     ) -> Result<IndexId, MirGenericError>;
 }
 
@@ -1559,8 +1826,9 @@ impl InstantiateWalk for &TypeTable {
         index_id: IndexId,
         shape_bindings: &MirShapeBindings,
         span: Span,
+        index: &ExistingTypeIndex,
     ) -> Result<IndexId, MirGenericError> {
-        substitute_existing_index_params(self, index_id, shape_bindings, span)
+        substitute_existing_index_params(self, index_id, shape_bindings, span, index)
     }
 }
 
@@ -1591,6 +1859,7 @@ impl InstantiateWalk for TypeTable {
         index_id: IndexId,
         shape_bindings: &MirShapeBindings,
         _span: Span,
+        _index: &ExistingTypeIndex,
     ) -> Result<IndexId, MirGenericError> {
         Ok(substitute_index_params(self, index_id, shape_bindings))
     }
@@ -1695,7 +1964,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         } => {
             let element = instantiate_type_id(types, element, env, span, index)?;
             let capacity = capacity
-                .map(|capacity| types.substitute_index(capacity, env.shape, span))
+                .map(|capacity| types.substitute_index(capacity, env.shape, span, index))
                 .transpose()?;
             resolve_type(
                 types,
@@ -1715,7 +1984,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         }
         Type::Range(inner, step) => {
             let inner = instantiate_type_id(types, inner, env, span, index)?;
-            let step = types.substitute_index(step, env.shape, span)?;
+            let step = types.substitute_index(step, env.shape, span, index)?;
             resolve_type(types, &Type::Range(inner, step), span, index)
         }
         Type::Option(inner) => {
@@ -1753,7 +2022,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         }
         Type::BoundedArray { element, capacity } => {
             let element = instantiate_type_id(types, element, env, span, index)?;
-            let capacity = types.substitute_index(capacity, env.shape, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span, index)?;
             let mut carrier_element = element;
             let mut seen = FxHashSet::default();
             while seen.insert(carrier_element) {
@@ -1788,25 +2057,25 @@ fn instantiate_type_id<W: InstantiateWalk>(
             |element, capacity| Type::BoundedStack { element, capacity },
         ),
         Type::BoundedString { capacity } => {
-            let capacity = types.substitute_index(capacity, env.shape, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span, index)?;
             resolve_type(types, &Type::BoundedString { capacity }, span, index)
         }
         Type::BoundedAscii { capacity } => {
-            let capacity = types.substitute_index(capacity, env.shape, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span, index)?;
             resolve_type(types, &Type::BoundedAscii { capacity }, span, index)
         }
         Type::BoundedBytes { capacity } => {
-            let capacity = types.substitute_index(capacity, env.shape, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span, index)?;
             resolve_type(types, &Type::BoundedBytes { capacity }, span, index)
         }
         Type::Pages { count } => {
-            let count = types.substitute_index(count, env.shape, span)?;
+            let count = types.substitute_index(count, env.shape, span, index)?;
             resolve_type(types, &Type::Pages { count }, span, index)
         }
         Type::SymbolicFloat { sign, exp, mant } => {
-            let sign = types.substitute_index(sign, env.shape, span)?;
-            let exp = types.substitute_index(exp, env.shape, span)?;
-            let mant = types.substitute_index(mant, env.shape, span)?;
+            let sign = types.substitute_index(sign, env.shape, span, index)?;
+            let exp = types.substitute_index(exp, env.shape, span, index)?;
+            let mant = types.substitute_index(mant, env.shape, span, index)?;
             let concrete = match (
                 types.get_index(sign),
                 types.get_index(exp),
@@ -1839,7 +2108,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     index,
                 );
             }
-            let width = types.substitute_index(width, env.shape, span)?;
+            let width = types.substitute_index(width, env.shape, span, index)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
@@ -1863,7 +2132,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     index,
                 );
             }
-            let width = types.substitute_index(width, env.shape, span)?;
+            let width = types.substitute_index(width, env.shape, span, index)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
@@ -1882,7 +2151,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             {
                 return resolve_type(types, &Type::Bits(bits), span, index);
             }
-            let width = types.substitute_index(width, env.shape, span)?;
+            let width = types.substitute_index(width, env.shape, span, index)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
@@ -1910,8 +2179,8 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     index,
                 );
             }
-            let width = types.substitute_index(width, env.shape, span)?;
-            let scale = types.substitute_index(scale, env.shape, span)?;
+            let width = types.substitute_index(width, env.shape, span, index)?;
+            let scale = types.substitute_index(scale, env.shape, span, index)?;
             let concrete = match (types.get_index(width), types.get_index(scale)) {
                 (IndexExpr::Literal(bits), IndexExpr::Literal(scale_val)) => {
                     match (u8::try_from(bits), u8::try_from(scale_val)) {
@@ -1940,7 +2209,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                             .map(radix_types::AppliedArg::Type)
                     }
                     radix_types::AppliedArg::Size(id) => types
-                        .substitute_index(*id, env.shape, span)
+                        .substitute_index(*id, env.shape, span, index)
                         .map(radix_types::AppliedArg::Size),
                     radix_types::AppliedArg::Policy(policy) => {
                         let substituted = match policy {
@@ -2059,7 +2328,7 @@ fn instantiate_indexed_type<W: InstantiateWalk>(
     build: impl FnOnce(TypeId, IndexId) -> Type,
 ) -> Result<TypeId, MirGenericError> {
     let inner = instantiate_type_id(types, inner, env, span, index)?;
-    let shape = types.substitute_index(index_id, env.shape, span)?;
+    let shape = types.substitute_index(index_id, env.shape, span, index)?;
     resolve_type(types, &build(inner, shape), span, index)
 }
 
@@ -2090,21 +2359,25 @@ fn substitute_existing_index_params(
     index_id: IndexId,
     shape_bindings: &MirShapeBindings,
     span: Span,
+    index: &ExistingTypeIndex,
 ) -> Result<IndexId, MirGenericError> {
     match types.get_index(index_id).clone() {
         IndexExpr::Param(sym) => Ok(shape_bindings.get(&sym).copied().unwrap_or(index_id)),
         IndexExpr::Tuple(dims) => {
             let substituted = dims
                 .iter()
-                .map(|dim| substitute_existing_index_params(types, *dim, shape_bindings, span))
+                .map(|dim| {
+                    substitute_existing_index_params(types, *dim, shape_bindings, span, index)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             if substituted.iter().zip(dims.iter()).all(|(a, b)| a == b) {
                 return Ok(index_id);
             }
-            find_existing_index(types, &IndexExpr::Tuple(substituted), span)
+            find_existing_index(types, index, &IndexExpr::Tuple(substituted), span)
         }
         IndexExpr::Affine { base, offset } => {
-            let substituted = substitute_existing_index_params(types, base, shape_bindings, span)?;
+            let substituted =
+                substitute_existing_index_params(types, base, shape_bindings, span, index)?;
             if substituted == base {
                 return Ok(index_id);
             }
@@ -2132,10 +2405,11 @@ fn substitute_existing_index_params(
                     ));
                 }
             };
-            find_existing_index(types, &candidate, span)
+            find_existing_index(types, index, &candidate, span)
         }
         IndexExpr::Scale { base, factor } => {
-            let substituted = substitute_existing_index_params(types, base, shape_bindings, span)?;
+            let substituted =
+                substitute_existing_index_params(types, base, shape_bindings, span, index)?;
             if substituted == base {
                 return Ok(index_id);
             }
@@ -2161,11 +2435,11 @@ fn substitute_existing_index_params(
                     factor,
                 },
             };
-            find_existing_index(types, &candidate, span)
+            find_existing_index(types, index, &candidate, span)
         }
         IndexExpr::Divide { numerator, divisor } => {
             let substituted =
-                substitute_existing_index_params(types, numerator, shape_bindings, span)?;
+                substitute_existing_index_params(types, numerator, shape_bindings, span, index)?;
             if substituted == numerator {
                 return Ok(index_id);
             }
@@ -2185,14 +2459,16 @@ fn substitute_existing_index_params(
                     divisor,
                 },
             };
-            find_existing_index(types, &candidate, span)
+            find_existing_index(types, index, &candidate, span)
         }
         IndexExpr::Add { lhs, rhs } => {
             if let Some(sum) = eval_index_with_bindings(types, index_id, shape_bindings) {
-                return find_existing_index(types, &IndexExpr::Literal(sum), span);
+                return find_existing_index(types, index, &IndexExpr::Literal(sum), span);
             }
-            let new_lhs = substitute_existing_index_params(types, lhs, shape_bindings, span)?;
-            let new_rhs = substitute_existing_index_params(types, rhs, shape_bindings, span)?;
+            let new_lhs =
+                substitute_existing_index_params(types, lhs, shape_bindings, span, index)?;
+            let new_rhs =
+                substitute_existing_index_params(types, rhs, shape_bindings, span, index)?;
             if new_lhs == lhs && new_rhs == rhs {
                 return Ok(index_id);
             }
@@ -2220,14 +2496,16 @@ fn substitute_existing_index_params(
                     rhs: new_rhs,
                 },
             };
-            find_existing_index(types, &candidate, span)
+            find_existing_index(types, index, &candidate, span)
         }
         IndexExpr::Subtract { lhs, rhs } => {
             if let Some(diff) = eval_index_with_bindings(types, index_id, shape_bindings) {
-                return find_existing_index(types, &IndexExpr::Literal(diff), span);
+                return find_existing_index(types, index, &IndexExpr::Literal(diff), span);
             }
-            let new_lhs = substitute_existing_index_params(types, lhs, shape_bindings, span)?;
-            let new_rhs = substitute_existing_index_params(types, rhs, shape_bindings, span)?;
+            let new_lhs =
+                substitute_existing_index_params(types, lhs, shape_bindings, span, index)?;
+            let new_rhs =
+                substitute_existing_index_params(types, rhs, shape_bindings, span, index)?;
             if new_lhs == lhs && new_rhs == rhs {
                 return Ok(index_id);
             }
@@ -2255,7 +2533,7 @@ fn substitute_existing_index_params(
                     rhs: new_rhs,
                 },
             };
-            find_existing_index(types, &candidate, span)
+            find_existing_index(types, index, &candidate, span)
         }
         IndexExpr::Literal(_)
         | IndexExpr::LengthRange { .. }
@@ -2268,12 +2546,12 @@ fn substitute_existing_index_params(
 /// Find an existing index by structure, or report the same metadata miss as type lookup.
 fn find_existing_index(
     types: &TypeTable,
+    index: &ExistingTypeIndex,
     candidate: &IndexExpr,
     span: Span,
 ) -> Result<IndexId, MirGenericError> {
-    (0..types.index_count())
-        .map(index_id_at)
-        .find(|id| index_expr_matches(types, *id, candidate))
+    index
+        .find_index(types, candidate)
         .ok_or_else(|| MirGenericError::new(span, MISSING_SEMANTIC_METADATA))
 }
 

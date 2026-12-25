@@ -1241,6 +1241,8 @@ struct ModuleState<'a> {
     patterns: PatternFacts,
     /// The same proof gates lowering, including the low-level unclassified entry point.
     opaque_maps_safe: bool,
+    /// Shared lazily built lookup index for read-only generic type instantiation against `input.types`.
+    existing_type_index: std::cell::OnceCell<radix_mir::generic::ExistingTypeIndex>,
 }
 
 /// Define entry-reachable bodies/value shims, then entry wrappers; return the incipit ID. Requires
@@ -1288,6 +1290,7 @@ fn build_module_state<'a>(
                         .contains_key(&(function.id, index))
             })
         }),
+        existing_type_index: std::cell::OnceCell::new(),
     }
 }
 

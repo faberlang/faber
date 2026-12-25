@@ -3,7 +3,7 @@
 
 use super::{
     DefId, FunctionBuilder, FxHashSet, HandlerContext, MirGenericBindings, MirIntrinsic, MirOperand, MirPlace,
-    MirTempId, MirType, Primitive, ResourceScope, Span, Symbol, Type, TypeId, instantiate_existing_generic_type,
+    MirTempId, MirType, Primitive, ResourceScope, Span, Symbol, Type, TypeId,
 };
 
 impl FunctionBuilder<'_> {
@@ -308,15 +308,31 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
 
+        let empty_shapes = radix_mir::generic::MirShapeBindings::default();
         fields.into_iter().any(|field| {
             let Some(bindings) = bindings.as_ref() else {
                 return true;
             };
-            let Ok(instantiated) = instantiate_existing_generic_type(self.types, field, bindings, Span::default())
-            else {
-                return true;
-            };
-            self.type_id_bears_resource(instantiated.semantic_id(), visiting)
+            // PERF: skip generic instantiation when no type substitution is needed and the field
+            // contains no type/size parameter that could trigger an unbound-parameter error.
+            let field_ty =
+                if bindings.is_empty() && !radix_mir::generic::type_contains_param(self.types, field.semantic_id()) {
+                    field.semantic_id()
+                } else {
+                    let index = self.existing_type_index();
+                    let Ok(instantiated) = radix_mir::generic::instantiate_existing_generic_type_with_index(
+                        self.types,
+                        field,
+                        bindings,
+                        &empty_shapes,
+                        Span::default(),
+                        index,
+                    ) else {
+                        return true;
+                    };
+                    instantiated.semantic_id()
+                };
+            self.type_id_bears_resource(field_ty, visiting)
         })
     }
 

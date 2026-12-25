@@ -924,7 +924,14 @@ impl Validator<'_, '_> {
                 // A refused device struct layout need not invalidate an
                 // ordinary field read. Device admission owns that refusal;
                 // semantic field metadata has already been checked separately.
-                let Ok(struct_layout) = crate::resolve_struct_layout(base_ty, self.context) else {
+                let index = self.existing_type_index.get_or_init(|| {
+                    crate::generic::ExistingTypeIndex::build(self.context.types.as_table())
+                });
+                let Ok(struct_layout) = crate::struct_layout::resolve_struct_layout_with_index(
+                    base_ty,
+                    self.context,
+                    index,
+                ) else {
                     return;
                 };
                 let Some(field) = struct_layout

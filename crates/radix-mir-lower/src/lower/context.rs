@@ -262,6 +262,8 @@ pub struct LoweringContextMaps<'a> {
     /// Declaration metadata for MIR validation, not yet a complete execution context.
     /// The caller supplies final types, layouts, symbols, closures, and display facts.
     pub(super) validation: MirValidationContext<'a>,
+    /// Shared lazily built lookup index for read-only generic type instantiation across all bodies.
+    existing_type_index: Arc<std::cell::OnceCell<radix_mir::generic::ExistingTypeIndex>>,
 }
 
 impl<'a> LoweringContextMaps<'a> {
@@ -345,6 +347,7 @@ impl<'a> LoweringContextMaps<'a> {
             tensor_edges,
             cli,
             kernel_lowering,
+            existing_type_index: Arc::clone(&self.existing_type_index),
         }
     }
 }
@@ -543,7 +546,12 @@ impl<'a> LoweringContextCollector<'a> {
             channels: self.channels,
             served_ad_routes: self.served_ad_routes,
         });
-        LoweringContextMaps { frozen, imported_device_routes: self.imported_device_routes, validation: self.validation }
+        LoweringContextMaps {
+            frozen,
+            imported_device_routes: self.imported_device_routes,
+            validation: self.validation,
+            existing_type_index: Arc::new(std::cell::OnceCell::new()),
+        }
     }
 
     /// Record local callable posture, plus a signature when a return type exists.
