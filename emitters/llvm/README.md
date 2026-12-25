@@ -10,13 +10,18 @@ for the normative lowering contract and fail-closed refusal taxonomy.
 
 ```text
 faber-emit-llvm capabilities
-faber-emit-llvm emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [path|-]
+faber-emit-llvm emit [-o|--output <path>] [--out-dir <dir>] [--arch <triple>] [--target-cpu <cpu>] [--target-features <feats>] [--tune-cpu <cpu>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--thinlto] [--thinlto-cache-dir <dir>] [--cgu-count <K>] [--cgu-policy <balanced|modulo>] [path|-]
 ```
 
 - Default output is textual LLVM IR (`output_extension: "ll"`), requiring no
   host LLVM tools on `PATH`.
-- Non-`ll` `--emit` modes (`bc`, `o`, `asm`) fail closed with
-  `llvm_unsupported_emit_mode` until toolchain compilation is wired.
+- `--emit=o|bc|asm` invokes discovered LLVM 18+ `clang`; `--emit=bc --thinlto`
+  emits summary-bearing ThinLTO bitcode (`GLOBALVAL_SUMMARY_BLOCK` +
+  `STRTAB_BLOCK`).
+- `--target-cpu <cpu>`, `--target-features <feats>`, and `--tune-cpu <cpu>`
+  attach matching `attributes #0 = { "target-cpu"="..." "target-features"="..." "tune-cpu"="..." }`
+  to emitted function definitions and participate in `cgu_cache_key` (omitted by
+  default).
 - All errors emit structured protocol-v1 JSON refusals on `stderr` via
   `norma:emitter/protocol` and never publish partial output.
 
@@ -99,3 +104,55 @@ Companion verification scripts under `emitters/llvm/tests/`:
 - `verify_longtail.fab` — Cross-target object, relocation, symbol-visibility,
   and disassembly checks for `riscv64-unknown-linux-gnu` and
   `x86_64-pc-windows-msvc`.
+- `verify_thinlto.fab` — Multi-CGU (`K=4`) ThinLTO bitcode emission,
+  1-body-edit CGU cache-key isolation, and platform linker ThinLTO cache reuse.
+- `verify_dist_thinlto.fab` — 3-step distributed ThinLTO index hygiene
+  (`*.thinlto.bc`, `*.imports`, `thinlto.rsp`), cross-directory SHA-256
+  identity, host-path leak scan, minimum-input sandboxes, and 1-body-edit churn.
+- `polyglot/verify_polyglot_thinlto.fab` — Cross-language ThinLTO importing,
+  `-Rpass=inline` backend inlining, `llvm-objdump -dr` zero-call checks, and
+  non-LTO runtime parity for Faber ↔ C (and Faber ↔ Rust when host `rustc`
+  matches `clang`'s LLVM major).
+
+## Polyglot ThinLTO & Hermetic Build Graphs (Bazel / `hermetic-llvm`)
+
+Run the cross-language ThinLTO verification suite:
+
+```sh
+fsh --library-home native emitters/llvm/tests/polyglot/verify_polyglot_thinlto.fab [--llvm-dir <bin-dir>] [--lld-dir <bin-dir>]
+```
+
+Bitcode and toolchain contract (`docs/design/llvm-incremental-thinlto.md` §4.3–§4.4):
+
+- **Emission:** `faber-emit-llvm emit --emit=bc --thinlto --opt O3 --arch <triple>`
+  emits LLVM 18+ opaque-pointer bitcode with `GLOBALVAL_SUMMARY_BLOCK` and
+  `STRTAB_BLOCK` and without host temp paths in `ModuleID` / `source_filename`.
+- **ABI & semantics:** Cross-language calls use `ccc` (`extern "C"` /
+  `PlatformC` / `CallImport`). Faber omits `nsw`, `nuw`, `exact`, `inbounds`,
+  and fast-math flags so strict wrapping, masked shifts, floored signed
+  division, and traps survive inlining into `-O3` C callers without flag
+  pollution.
+- **Single pinned LLVM major:** All producers (`clang`, `rustc
+  -Clinker-plugin-lto`, `faber-emit-llvm`), `lld` ThinLink, and distributed
+  backend workers must share one pinned LLVM major version (and identical
+  `target triple` + `target datalayout`). `verify_polyglot_thinlto.fab` skips
+  the live Rust leg gracefully if `rustc`'s LLVM major differs from `clang`'s.
+- **Matching `target-cpu`, `target-features`, and `tune-cpu`:** LLVM's
+  `areInlineCompatible` rejects cross-language inlining with
+  `NeverInline: conflicting target features` when these function attributes
+  differ across caller and callee (including `tune-cpu` on LLVM 23!).
+  - `clang` always attaches `"target-cpu"` and `"target-features"` (and
+    `"tune-cpu"` on defaults such as Apple Silicon LLVM 23 `apple-m5` or
+    x86-64 `generic`); pass matching `--target-cpu`, `--target-features`, and
+    `--tune-cpu` to `faber-emit-llvm` for C/C++ ↔ Faber ThinLTO.
+  - Default `rustc` attaches `"target-cpu"` without explicit
+    `"target-features"`, matching `faber-emit-llvm`'s default output directly.
+    For three-way C/C++ + Rust + Faber ThinLTO inlining, pin matching
+    target-feature sets across all three producers (e.g. via `-C target-feature`
+    for `rustc` and `--target-features` for `faber-emit-llvm`).
+- **ThinLink hygiene:** Pass lexicographically sorted workspace-relative paths
+  with `--thinlto-index-only`, `--thinlto-emit-imports-files`,
+  `--thinlto-prefix-replace=bc/;idx/`, and `--threads=1 --thinlto-jobs=1`, and
+  omit `--thinlto-object-suffix-replace` when feeding `.bc`-named inputs.
+  Inspect unlinked Mach-O call sites with `llvm-objdump -dr` (bare `-d` hides
+  target symbols inside `ARM64_RELOC_BRANCH26` relocations).

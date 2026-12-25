@@ -1,0 +1,14 @@
+(lir (format 1) (requires (int-64-v1)) (name "polyglot_faber_calls_c")
+  (imports
+    (import imp0 "polyglot_c_step" (sig (cc c) (params i64 i64) (rets i64)))
+    (import imp1 "polyglot_c_fold" (sig (cc c) (params i64) (rets i64))))
+  (entries
+    (entry export "faber_calls_c_compute" fn0))
+  (functions
+    (fn fn0 "compute_with_c" (sig (cc c) (params i64 i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64) (v2 i64))
+        (inst (res (v3 i64)) (call.import imp0 v0 v1))
+        (inst (res (v4 i64)) (call.import imp1 v2))
+        (inst (res (v5 i64)) (int add v3 v4))
+        (inst (res (v6 i64)) (call.import imp0 v5 v0))
+        (ret v6)))))

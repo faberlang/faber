@@ -210,6 +210,69 @@ fn note_trap_helper(mut DeclareRegistry reg) → void {
     note_declare(mut reg, trap_helper_symbol(), trap_helper_declare())
 }
 
+# Formats an LLVM attribute group carrying optional `target-cpu`,
+# `target-features`, and `tune-cpu` string attributes (matching Clang's
+# per-function attributes so cross-language ThinLTO inlining passes
+# `areInlineCompatible` — LLVM 23 also checks `tune-cpu`).
+@ public
+fn format_target_attrs(string target_cpu, string target_features, string tune_cpu coalesce "") → string {
+    let string cpu ← target_cpu.trim()
+    let string feats ← target_features.trim()
+    let string tune ← tune_cpu.trim()
+
+    if cpu.is_empty() and feats.is_empty() and tune.is_empty() {
+        return ""
+    }
+
+    mut list<string> parts ← empty
+
+    if ¬ cpu.is_empty() {
+        parts.append(«"target-cpu"="§"»(llvm_escape_string(cpu)))
+    }
+
+    if ¬ feats.is_empty() {
+        parts.append(«"target-features"="§"»(llvm_escape_string(feats)))
+    }
+
+    if ¬ tune.is_empty() {
+        parts.append(«"tune-cpu"="§"»(llvm_escape_string(tune)))
+    }
+
+    return "attributes #0 = { § }"(parts.join(" "))
+}
+
+# Attaches `attributes #0` to every function `define ... {` line in a rendered
+# LLVM IR module or CGU. Returns `ll_text` byte-for-byte unchanged when all
+# three target-attribute options are empty or when no `define` header exists.
+@ public
+fn attach_fn_attrs(string ll_text, string target_cpu, string target_features, string tune_cpu coalesce "") → string {
+    let string attrs ← format_target_attrs(target_cpu, target_features, tune_cpu)
+
+    if attrs.is_empty() then return ll_text
+
+    mut list<string> out ← empty
+    mut bool attached ← false
+
+    for from ll_text.split("\n") let line {
+        if line.starts_with("define ") and line.ends_with(" {") {
+            let string prefix ← line.slice(0, line.length() - 2) ⊥ line
+            out.append("§ #0 {"(prefix))
+            attached ← true
+        }
+        else {
+            out.append(line)
+        }
+    }
+
+    if ¬ attached then return ll_text
+
+    let string body ← out.join("\n")
+
+    if body.ends_with("\n") then return "§\n§\n"(body, attrs)
+
+    return "§\n\n§\n"(body, attrs)
+}
+
 +++ faber test
 import from "./symbols" let sym
 import from "./target" let tgt
@@ -287,5 +350,32 @@ describe "deterministic declare registry" {
         assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_float_store_message")
         assert ¬ sym.is_noreturn_trap_symbol("printf")
         assert ¬ sym.is_noreturn_trap_symbol("__faber_rt_v1_trap_extra")
+    }
+}
+
+describe "target-cpu, target-features, and tune-cpu attribute group" {
+    test "leaves IR byte-for-byte unchanged when options are empty or no define exists" {
+        let string ir ← "define internal fastcc i64 @__faber_fn_0(i64 %arg0) {\n  ret i64 %arg0\n}\n"
+        assert sym.format_target_attrs("", "") ≡ ""
+        assert sym.format_target_attrs("   ", "\t", "  ") ≡ ""
+        assert sym.attach_fn_attrs(ir, "", "") ≡ ir
+        assert sym.attach_fn_attrs(ir, " ", " ", " ") ≡ ir
+        let string decl_only ← "declare ccc i64 @ext(i64)\n"
+        assert sym.attach_fn_attrs(decl_only, "apple-m1", "+neon", "apple-m5") ≡ decl_only
+    }
+
+    test "attaches #0 only to define headers and emits escaped attributes #0 block" {
+        let string ir ← "declare ccc i64 @ext(i64)\ndefine internal fastcc i64 @__faber_fn_0(i64 %arg0) {\n  ret i64 %arg0\n}\ndefine ccc i64 @\"exp\"() section \".text.e\" {\n  ret i64 0\n}\n"
+        let string out ← sym.attach_fn_attrs(ir, "apple-m1", "+neon,+v8a", "apple-m5")
+        assert out.contains("declare ccc i64 @ext(i64)\n")
+        assert out.contains("define internal fastcc i64 @__faber_fn_0(i64 %arg0) #0 {\n")
+        assert out.contains(«define ccc i64 @"exp"() section ".text.e" #0 {» + "\n")
+        assert out.contains(«attributes #0 = { "target-cpu"="apple-m1" "target-features"="+neon,+v8a" "tune-cpu"="apple-m5" }»)
+        let string cpu_only ← sym.format_target_attrs("x86-64", "")
+        assert cpu_only ≡ «attributes #0 = { "target-cpu"="x86-64" }»
+        let string feats_only ← sym.format_target_attrs("", "+sse2")
+        assert feats_only ≡ «attributes #0 = { "target-features"="+sse2" }»
+        let string tune_only ← sym.format_target_attrs("", "", "generic")
+        assert tune_only ≡ «attributes #0 = { "tune-cpu"="generic" }»
     }
 }
