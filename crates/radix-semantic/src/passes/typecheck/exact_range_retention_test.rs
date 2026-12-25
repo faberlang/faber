@@ -94,7 +94,6 @@ incipit {
     let i64_min = i128::from(i64::MIN);
     let i64_max = i128::from(i64::MAX);
     let expected_mul3 = exact_range(i64_min * 3, i64_max * 3);
-    let expected_sum = exact_range(i64_min * 8, i64_max * 8);
 
     for target in [Target::MirClif, Target::HirRust] {
         let fixture = test_support::analyze_source_for_target_la(source, target);
@@ -110,7 +109,7 @@ incipit {
 
         assert_eq!(
             table.exact_host_exprs.get(&t_init_id),
-            Some(&expected_mul3),
+            Some(&exact_range(3, 3)),
             "target={target:?}"
         );
         assert_eq!(
@@ -120,7 +119,7 @@ incipit {
         );
         assert_eq!(
             table.exact_host_exprs.get(&s_init_id),
-            Some(&expected_sum),
+            Some(&exact_range(13, 13)),
             "target={target:?}"
         );
     }
@@ -186,10 +185,381 @@ incipit {
     let (entry_y_def, entry_y_init) = find_local(&fixture, None, "y");
     assert_eq!(
         table.exact_host_exprs.get(&entry_y_init),
-        Some(&expected_mul7)
+        Some(&exact_range(7, 7))
     );
     assert_eq!(
         table.exact_host_locals.get(&entry_y_def),
         Some(&expected_mul7)
+    );
+}
+
+fn find_fn<'a>(
+    fixture: &'a test_support::AnalyzedFixture,
+    name: &str,
+) -> (DefId, &'a radix_hir::HirFunction) {
+    let hir = fixture.result.hir.as_ref().expect("typed HIR");
+    hir.items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if fixture.interner.resolve(f.name) == name => {
+                Some((item.def_id, f.as_ref()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("function `{name}` not found"))
+}
+
+fn path_reads_in_fn(
+    fixture: &test_support::AnalyzedFixture,
+    fn_name: &str,
+    binding: &str,
+) -> Vec<HirId> {
+    let (_, func) = find_fn(fixture, fn_name);
+    let mut target_defs = handroll::FxHashSet::default();
+    for param in &func.params {
+        if fixture.interner.resolve(param.name) == binding {
+            target_defs.insert(param.def_id);
+        }
+    }
+    path_reads_in_body(
+        fixture,
+        func.body.as_ref().expect("function body"),
+        binding,
+        &mut target_defs,
+    )
+}
+
+fn path_reads_in_body(
+    fixture: &test_support::AnalyzedFixture,
+    body: &radix_hir::HirBlock,
+    binding: &str,
+    target_defs: &mut handroll::FxHashSet<DefId>,
+) -> Vec<HirId> {
+    use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
+    struct Reads<'a> {
+        fixture: &'a test_support::AnalyzedFixture,
+        binding: &'a str,
+        target_defs: &'a mut handroll::FxHashSet<DefId>,
+        ids: Vec<HirId>,
+    }
+    impl HirVisitor for Reads<'_> {
+        fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+            if let HirStatementKind::Local(local) = &stmt.kind
+                && self.fixture.interner.resolve(local.name) == self.binding
+            {
+                self.target_defs.insert(local.def_id);
+            }
+            walk_stmt(self, stmt);
+        }
+
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::For {
+                    binding,
+                    binding_name,
+                    coordinates,
+                    ..
+                } => {
+                    if self.fixture.interner.resolve(*binding_name) == self.binding {
+                        self.target_defs.insert(*binding);
+                    }
+                    for (def_id, sym) in coordinates {
+                        if self.fixture.interner.resolve(*sym) == self.binding {
+                            self.target_defs.insert(*def_id);
+                        }
+                    }
+                }
+                HirExpressionKind::Path(def_id) if self.target_defs.contains(def_id) => {
+                    self.ids.push(expr.id);
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut scan = Reads {
+        fixture,
+        binding,
+        target_defs,
+        ids: Vec::new(),
+    };
+    scan.visit_block(body);
+    scan.ids
+}
+
+#[test]
+fn flow_refined_div_guard_scopes_lower_bound_to_branch() {
+    let source = r#"
+functio safe_div(signatus x, signatus d) → signatus {
+    varia signatus out ← d
+    si d ≻ 0 {
+        out ← x / d
+    }
+    redde out + d
+}
+"#;
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let table = &fixture.result.shape_obligations;
+    let d_reads = path_reads_in_fn(&fixture, "safe_div", "d");
+    // Read order: (0) `out ← d`, (1) guard `d ≻ 0`, (2) `x / d`, (3) `out + d`.
+    assert_eq!(d_reads.len(), 4, "unexpected reads of `d`: {d_reads:?}");
+    let expected = exact_range(1, i128::from(i64::MAX));
+    assert_eq!(table.exact_host_exprs.get(&d_reads[0]), None);
+    assert_eq!(table.exact_host_exprs.get(&d_reads[1]), None);
+    assert_eq!(table.exact_host_exprs.get(&d_reads[2]), Some(&expected));
+    assert_eq!(table.exact_host_exprs.get(&d_reads[3]), None);
+}
+
+#[test]
+fn flow_refined_shift_guard_records_closed_interval() {
+    let source = r#"
+functio bounded_shift(signatus x, signatus k) → signatus {
+    varia signatus out ← 0
+    si k ≽ 0 et k ≺ 32 {
+        out ← x ⇒ k
+    }
+    redde out + k
+}
+"#;
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let table = &fixture.result.shape_obligations;
+    let k_reads = path_reads_in_fn(&fixture, "bounded_shift", "k");
+    // Read order: (0) `k ≽ 0`, (1) `k ≺ 32`, (2) `x ≫ k`, (3) `out + k`.
+    assert_eq!(k_reads.len(), 4, "unexpected reads of `k`: {k_reads:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&k_reads[2]),
+        Some(&exact_range(0, 31))
+    );
+    assert_eq!(table.exact_host_exprs.get(&k_reads[3]), None);
+}
+
+#[test]
+fn flow_refined_mutable_guard_does_not_leak_past_mutation() {
+    let source = r#"
+functio guarded_mut(signatus x, signatus init) → signatus {
+    varia signatus d ← init
+    varia signatus q ← 0
+    si d ≻ 0 {
+        q ← x / d
+        d ← 0
+        q ← q + d
+        d ← init
+        q ← q + d
+    }
+    redde q
+}
+"#;
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let table = &fixture.result.shape_obligations;
+    let d_reads = path_reads_in_fn(&fixture, "guarded_mut", "d");
+    // Read/path order: (0) guard `d ≻ 0`, (1) `x / d`, (2) LHS of `d ← 0`,
+    // (3) `q + d` after `d ← 0`, (4) LHS of `d ← init`, (5) `q + d` after `d ← init`.
+    assert_eq!(d_reads.len(), 6, "unexpected reads of `d`: {d_reads:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&d_reads[1]),
+        Some(&exact_range(1, i128::from(i64::MAX)))
+    );
+    assert_ne!(
+        table.exact_host_exprs.get(&d_reads[3]),
+        Some(&exact_range(1, i128::from(i64::MAX)))
+    );
+    assert_eq!(table.exact_host_exprs.get(&d_reads[5]), None);
+}
+
+#[test]
+fn flow_refined_bounded_range_loop_counter_records_interval() {
+    let source = r#"
+functio sum_16() → signatus {
+    varia signatus total ← 0
+    itera ab 0‥16 sit i {
+        total ← total + i
+    }
+    redde total
+}
+"#;
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let table = &fixture.result.shape_obligations;
+    let i_reads = path_reads_in_fn(&fixture, "sum_16", "i");
+    assert_eq!(i_reads.len(), 1, "unexpected reads of `i`: {i_reads:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&i_reads[0]),
+        Some(&exact_range(0, 15))
+    );
+}
+
+#[test]
+fn flow_refined_fails_closed_on_contradiction_and_unbounded_inf() {
+    let source = r#"
+functio contradictory(signatus d) → signatus {
+    si d ≻ 10 et d ≺ 5 {
+        redde d
+    }
+    redde 0
+}
+
+functio unbounded(inf n) → inf {
+    si n ≻ 0 {
+        redde n
+    }
+    redde 0
+}
+"#;
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let table = &fixture.result.shape_obligations;
+    let d_reads = path_reads_in_fn(&fixture, "contradictory", "d");
+    assert_eq!(d_reads.len(), 3, "unexpected reads of `d`: {d_reads:?}");
+    assert_eq!(table.exact_host_exprs.get(&d_reads[2]), None);
+
+    let n_reads = path_reads_in_fn(&fixture, "unbounded", "n");
+    assert_eq!(n_reads.len(), 2, "unexpected reads of `n`: {n_reads:?}");
+    assert_eq!(table.exact_host_exprs.get(&n_reads[1]), None);
+}
+
+#[test]
+fn device_helper_specialization_remaps_exact_host_exprs() {
+    use crate::passes::device_helper_specialize::{
+        SpecializeContext, SpecializeTables, specialize_for_host_widen,
+    };
+    use handroll::FxHashSet;
+
+    let source = r#"
+functio shared(f32 hi) → f32 ∴ (hi * hi) / hi
+
+@ publica
+nucleum k(tf32[1] xs, varia tf32[1] o) → vacuum {
+    itera ex xs apud [i] filum lane sit x { o[[i]] ← shared(x) }
+}
+
+incipit {
+    sit f32 hi ← 1.0e20
+    sit f32 h ← shared(hi)
+    sit tf32[1] xs ↤ [hi]
+    varia tf32[1] o ← tf32[1] {}
+    k(xs, varia o)
+    nota h
+}
+"#;
+    let mut config = crate::PassConfig::base();
+    config.infer_kernel_helpers = true;
+    let mut fixture = test_support::analyze_source_with_config_la(source, config);
+    assert!(
+        fixture.result.success(),
+        "analysis failed: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let (helper_id, _) = find_fn(&fixture, "shared");
+    let orig_hi_reads = path_reads_in_fn(&fixture, "shared", "hi");
+    assert_eq!(
+        orig_hi_reads.len(),
+        3,
+        "unexpected reads of `hi`: {orig_hi_reads:?}"
+    );
+    let orig_expr_id = orig_hi_reads[2];
+    let expected = exact_range(1, i128::from(i64::MAX));
+    fixture
+        .result
+        .shape_obligations
+        .exact_host_exprs
+        .insert(orig_expr_id, expected.clone());
+
+    let empty = FxHashSet::default();
+    let eligible_helpers = fixture.result.kernel_eligibility.eligible_helpers();
+    let hir = fixture.result.hir.as_mut().expect("typed HIR");
+    let spec = specialize_for_host_widen(
+        &mut SpecializeTables {
+            hir,
+            types: &fixture.result.types,
+            interner: &mut fixture.interner,
+            kernel_eligibility: &mut fixture.result.kernel_eligibility,
+            shape_obligations: Some(&mut fixture.result.shape_obligations),
+            tensor_edge_policies: Some(&mut fixture.result.tensor_edge_policies),
+            provenance: None,
+        },
+        &SpecializeContext {
+            device_roots: &empty,
+            external_device_helpers: &empty,
+            eligible_helpers: &eligible_helpers,
+            external_host_roots: &empty,
+            force_clone_seeds: &empty,
+            preserve_entryless_helpers: true,
+        },
+    );
+
+    let dev_helper_id = spec
+        .clones
+        .iter()
+        .find_map(|&(orig, dev)| (orig == helper_id).then_some(dev))
+        .expect("expected cloned device helper");
+    assert_ne!(dev_helper_id, helper_id);
+
+    let dev_fn = fixture
+        .result
+        .hir
+        .as_ref()
+        .expect("typed HIR")
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if item.def_id == dev_helper_id => Some(f.as_ref()),
+            _ => None,
+        })
+        .expect("cloned device helper");
+    let mut dev_defs = FxHashSet::default();
+    for param in &dev_fn.params {
+        if fixture.interner.resolve(param.name) == "hi" {
+            dev_defs.insert(param.def_id);
+        }
+    }
+    let dev_hi_reads = path_reads_in_body(
+        &fixture,
+        dev_fn.body.as_ref().expect("cloned device helper body"),
+        "hi",
+        &mut dev_defs,
+    );
+    assert_eq!(
+        dev_hi_reads.len(),
+        3,
+        "unexpected device reads: {dev_hi_reads:?}"
+    );
+    let dev_expr_id = dev_hi_reads[2];
+    assert_ne!(dev_expr_id, orig_expr_id);
+    assert_eq!(
+        fixture
+            .result
+            .shape_obligations
+            .exact_host_exprs
+            .get(&dev_expr_id),
+        Some(&expected)
     );
 }

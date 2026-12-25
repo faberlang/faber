@@ -447,7 +447,69 @@ impl TypeChecker<'_> {
         Self::operand_range(&self.classify_operand(expr, expr.ty?))
     }
 
-    pub(super) fn record_exact_host_expr(&mut self, expr: &HirExpression, ty: TypeId) {
+    /// Record flow-refined constant integer bounds for `expr.id` without altering
+    /// `exact_host_exprs` or typechecking width inference.
+    ///
+    /// Intersects normalized finite constant endpoints from `range_of_expr` with
+    /// the declared integer type's finite `[min, max]` bounds, failing closed on
+    /// empty/contradictory intervals or unbounded (`inf`) widths. Keyed strictly
+    /// by per-read expression `HirId` (never `DefId`) so mutable bindings refined
+    /// inside guards stay sound and never leak past mutations or out of branches.
+    fn record_flow_expr_range(&mut self, expr: &mut HirExpression, synthesized: TypeId) {
+        let resolved_ty = self.resolve_inferred_type(synthesized);
+        if !self.is_integer(resolved_ty) {
+            return;
+        }
+        let Some(shape) = self.numeric_shape(resolved_ty) else {
+            return;
+        };
+        let Some(width) = shape.width.filter(|w| !w.is_decimal()) else {
+            return;
+        };
+        let Some((decl_lo, decl_hi)) = width.integer_bounds_magnus() else {
+            return;
+        };
+        // `finish_expr_check` has not annotated `expr.ty` yet so `expr.id` is still
+        // the authored node (before implicit store conversions wrap it).
+        let saved_ty = expr.ty.replace(resolved_ty);
+        let range = self.range_of_expr(expr);
+        expr.ty = saved_ty;
+        let flow_lo = super::flow_range_produce::lo_const(&range).map(Magnus::from_i128);
+        let flow_hi = range
+            .ceilings()
+            .filter_map(|endpoint| match endpoint.key {
+                super::flow_range::BoundKey::Const(value) => Some(value),
+                _ => None,
+            })
+            .min()
+            .map(Magnus::from_i128);
+        if flow_lo.is_none() && flow_hi.is_none() {
+            return;
+        }
+        let lo = match flow_lo {
+            Some(bound) if bound > decl_lo => bound,
+            _ => decl_lo.clone(),
+        };
+        let hi = match flow_hi {
+            Some(bound) if bound < decl_hi => bound,
+            _ => decl_hi.clone(),
+        };
+        // Fail closed on contradictory/empty intervals (e.g. unreachable branches).
+        if lo > hi {
+            return;
+        }
+        let is_tighter = lo > decl_lo || hi < decl_hi;
+        let is_ranged_cell = matches!(expr.kind, HirExpressionKind::Path(_))
+            && self.declared_cell_bounds(resolved_ty).is_some();
+        if is_tighter || is_ranged_cell {
+            self.store_state
+                .flow_expr_ranges
+                .insert(expr.id, ExactRange { lo, hi });
+        }
+    }
+
+    pub(super) fn record_exact_host_expr(&mut self, expr: &mut HirExpression, ty: TypeId) {
+        self.record_flow_expr_range(expr, ty);
         if !self.exact_host_intervals() {
             return;
         }
