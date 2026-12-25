@@ -408,6 +408,8 @@ pub fn decode_dense_slice(kind: DenseKind, bytes: &[u8], endian: EndianHint) -> 
     match kind {
         DenseKind::U8 => DenseStorage::U8(bytes.to_vec()),
         DenseKind::Bool => DenseStorage::Bool(bytes.iter().map(|&byte| byte != 0).collect()),
+        DenseKind::F16 => DenseStorage::F16(decode_vec!(u16, bytes, endian)),
+        DenseKind::BF16 => DenseStorage::BF16(decode_vec!(u16, bytes, endian)),
         DenseKind::F32 => DenseStorage::F32(decode_vec!(f32, bytes, endian)),
         DenseKind::F64 => DenseStorage::F64(decode_vec!(f64, bytes, endian)),
         DenseKind::I32 => DenseStorage::I32(decode_vec!(i32, bytes, endian)),
