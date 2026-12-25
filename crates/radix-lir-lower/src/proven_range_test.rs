@@ -1,8 +1,8 @@
 //! Unit tests for proven integer interval propagation and elision in `radix-lir-lower`.
 
 use crate::{LowerConfig, lower_program_with_config};
-use radix_lexer::{Interner, Span};
-use radix_lir::{ConvertOp, IntBinOp, Op, Program, Term, TrapKind, Ty};
+use radix_lexer::Span;
+use radix_lir::{BitOp, Constant, ConvertOp, IntBinOp, Op, Program, Term, TrapKind, Ty};
 use radix_mir::{
     MirBinOp, MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
     MirFunctionId, MirFunctionIntRanges, MirIntRange, MirIntrinsic, MirLocal, MirLocalId,
@@ -20,12 +20,20 @@ fn i64_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64))
 }
 
-fn u64_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64))
-}
-
 fn i128_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)))
+}
+
+fn s13_ty(types: &mut TypeTable) -> MirType {
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(13)))
+}
+
+fn u13_ty(types: &mut TypeTable) -> MirType {
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(13)))
+}
+
+fn u24_ty(types: &mut TypeTable) -> MirType {
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(24)))
 }
 
 fn wrap_i64_ty(types: &mut TypeTable) -> MirType {
@@ -512,83 +520,6 @@ fn narrowing_conversion_elides_range_trap_when_proven_in_range() {
 }
 
 #[test]
-fn uint_constant_out_of_narrow_expected_falls_back_to_u64() {
-    let mut types = TypeTable::new();
-    let i8_m = i8_ty(&mut types);
-    let u64_m = u64_ty(&mut types);
-    let span = Span::default();
-
-    let func = MirFunction {
-        id: MirFunctionId(0),
-        source: None,
-        name: None,
-        params: vec![MirParam {
-            local: MirLocalId(0),
-            name: None,
-            ty: i8_m,
-            mode: MirParamMode::Owned,
-            span,
-        }],
-        locals: vec![MirLocal {
-            id: MirLocalId(0),
-            name: None,
-            ty: i8_m,
-            mutable: false,
-            span,
-        }],
-        temps: vec![MirTemp {
-            id: MirTempId(0),
-            ty: u64_m,
-            span,
-        }],
-        blocks: vec![MirBlock {
-            id: MirBlockId(0),
-            statements: vec![MirStatement {
-                kind: MirStatementKind::Assign {
-                    place: MirPlace::temp(MirTempId(0)),
-                    value: MirValue {
-                        id: MirValueId(0),
-                        kind: MirValueKind::Binary {
-                            op: MirBinOp::Add,
-                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                            rhs: MirOperand::Constant(MirConstant::UInt(u64::MAX)),
-                        },
-                        ty: u64_m,
-                        span,
-                    },
-                },
-                span,
-            }],
-            terminator: MirTerminator {
-                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
-                span,
-            },
-            span,
-        }],
-        return_ty: u64_m,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-        is_arena: false,
-        shader_stage: None,
-        span,
-    };
-
-    // Direct check of lower_constant with narrow expected i8 and UInt(300).
-    let mut ctx = MirValidationContext::new(&types);
-    let mut interner = Interner::new();
-    let _ = interner.intern("probe");
-    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
-    let program = MirProgram {
-        functions: vec![func],
-    };
-    let validated = ValidatedMir::new(program, ctx).expect("MIR should validate");
-    let lir = lower_program_with_config(&validated, LowerConfig::default())
-        .expect("u64::MAX constant should lower cleanly");
-    assert!(has_op(&lir, |op| matches!(op, Op::Const(_))));
-}
-
-#[test]
 fn lower_constant_uint_overflowing_narrow_i8_falls_back_to_u64() {
     let mut types = TypeTable::new();
     let i8_m = i8_ty(&mut types);
@@ -653,6 +584,192 @@ fn lower_constant_uint_overflowing_narrow_i8_falls_back_to_u64() {
     let lir = lower_with_ranges(types, func, None);
     assert!(has_op(&lir, |op| matches!(
         op,
-        Op::Const(radix_lir::Constant::I64(300))
+        Op::Const(Constant::I64(300))
+    )));
+}
+
+fn operand_copy_fn(src_ty: MirType, dst_ty: MirType) -> MirFunction {
+    let span = Span::default();
+    MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: src_ty,
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: src_ty,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: dst_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                            MirLocalId(0),
+                        ))),
+                        ty: dst_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: dst_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    }
+}
+
+fn has_canonicalize_op(program: &Program) -> bool {
+    has_op(program, |op| {
+        matches!(
+            op,
+            Op::Bit {
+                op: BitOp::Shl | BitOp::AShr | BitOp::And,
+                ..
+            }
+        )
+    })
+}
+
+#[test]
+fn same_type_subcarrier_operand_copy_skips_range_trap_and_canonicalize() {
+    let mut types = TypeTable::new();
+    let s13 = s13_ty(&mut types);
+    let u24 = u24_ty(&mut types);
+
+    let s13_lir = lower_with_ranges(types.clone(), operand_copy_fn(s13, s13), None);
+    assert!(!has_trap(&s13_lir, TrapKind::StoreOverflow));
+    assert!(!has_canonicalize_op(&s13_lir));
+
+    let u24_lir = lower_with_ranges(types, operand_copy_fn(u24, u24), None);
+    assert!(!has_trap(&u24_lir, TrapKind::StoreOverflow));
+    assert!(!has_canonicalize_op(&u24_lir));
+}
+
+#[test]
+fn widening_subcarrier_operand_copy_skips_range_trap() {
+    let mut types = TypeTable::new();
+    let u13 = u13_ty(&mut types);
+    let u24 = u24_ty(&mut types);
+
+    let lir = lower_with_ranges(types, operand_copy_fn(u13, u24), None);
+    assert!(!has_trap(&lir, TrapKind::StoreOverflow));
+}
+
+#[test]
+fn subcarrier_signed_add_preserves_range_overflow_trap() {
+    let mut types = TypeTable::new();
+    let s13 = s13_ty(&mut types);
+    let span = Span::default();
+
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: s13,
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: s13,
+                mode: MirParamMode::Owned,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: s13,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: s13,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: s13,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::temp(MirTempId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        },
+                        ty: s13,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                span,
+            },
+            span,
+        }],
+        return_ty: s13,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let lir = lower_with_ranges(types, func, None);
+    assert!(has_trap(&lir, TrapKind::StoreOverflow));
+    assert!(has_op(&lir, |op| matches!(
+        op,
+        Op::Const(Constant::I16(-4096))
+    )));
+    assert!(has_op(&lir, |op| matches!(
+        op,
+        Op::Const(Constant::I16(4095))
     )));
 }

@@ -4,8 +4,11 @@
 //! for unprojected `Temp` and `Local` operands so provably safe arithmetic, division, shifts,
 //! and narrowing conversions skip redundant traps and software overflow checks.
 
-use super::{BlockCursor, FnLowerer, ScalarInfo, ScalarOverflowTrap, ScalarPolicy};
-use radix_lir::{Block, ConvertOp, ValId};
+use super::{
+    BlockCursor, FnLowerer, LowerError, LoweredValue, ResolvedPlace, ScalarInfo,
+    ScalarOverflowTrap, ScalarPolicy,
+};
+use radix_lir::{Block, ConvertOp, Inst, MemFlags, Op, ValId};
 use radix_mir::{MirBinOp, MirIntRange, MirOperand, MirPlaceBase};
 
 /// Intersect a carrier interval with a proven interval, failing closed to `carrier` if
@@ -141,6 +144,75 @@ impl FnLowerer<'_> {
         )
     }
 
+    /// Lower a scalar [`MirValueKind::Operand`] copy to `dst_info`.
+    ///
+    /// WHY: An already-typed MIR operand satisfies its carrier's range and canonical
+    /// representation invariant (unlike an unchecked arithmetic result). Same-type
+    /// copies skip range traps and redundant canonicalization shifts/masks; cross-type
+    /// copies intersect `src_proven` with `src_info.int_range()` so widening copies
+    /// also skip impossible traps.
+    pub(super) fn finish_operand_copy(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        val: ValId,
+        src_info: ScalarInfo,
+        dst_info: ScalarInfo,
+        src_proven: Option<MirIntRange>,
+    ) -> ValId {
+        if src_info == dst_info {
+            return val;
+        }
+        let effective_proven = intersect_i128(src_info.int_range(), src_proven)
+            .map(|(min, max)| MirIntRange { min, max });
+        self.finish_scalar_to_dst_with_proven(
+            cursor,
+            completed,
+            val,
+            src_info,
+            dst_info,
+            ScalarOverflowTrap::Bare,
+            effective_proven,
+        )
+    }
+
+    /// Write an assigned value to `dest`, skipping the store-side re-check in
+    /// `write_resolved_place` when the value came from an already-checked
+    /// [`MirValueKind::Operand`] copy.
+    ///
+    /// WHY: `write_resolved_place` unconditionally calls `finish_scalar_to_dst`,
+    /// which would re-emit a redundant sub-carrier range trap and canonicalization
+    /// shift/mask even after `finish_operand_copy` already satisfied `info`.
+    /// Non-copy expressions keep the existing `write_resolved_place` path intact.
+    pub(super) fn write_assigned_place(
+        &mut self,
+        dest: ResolvedPlace,
+        value: LoweredValue,
+        is_operand_copy: bool,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<(), LowerError> {
+        if is_operand_copy
+            && let (
+                ResolvedPlace::Scalar { addr, offset, info },
+                LoweredValue::Scalar(val, val_info),
+            ) = (&dest, &value)
+        {
+            let val = self.finish_operand_copy(cursor, completed, *val, *val_info, *info, None);
+            cursor.insts.push(Inst {
+                results: vec![],
+                op: Op::Store {
+                    addr: *addr,
+                    offset: *offset,
+                    val,
+                    flags: MemFlags::natural(),
+                },
+            });
+            return Ok(());
+        }
+        self.write_resolved_place(dest, value, cursor, completed)
+    }
+
     /// Like `finish_scalar_to_dst_with_store`, but consults `src_proven` to elide
     /// impossible sign checks, narrow-width range traps, and narrowing store checks.
     #[allow(clippy::too_many_arguments)]
@@ -189,9 +261,8 @@ impl FnLowerer<'_> {
 
         if let (Some(op_bits), Some(dst_bits)) = (op_info.ty.int_bits(), dst_info.ty.int_bits()) {
             if op_bits < dst_bits
-                && op_info.is_signed_int()
-                && dst_info.is_unsigned()
-                && proven_non_negative(Some(range))
+                && (!(op_info.is_signed_int() && dst_info.is_unsigned())
+                    || proven_non_negative(Some(range)))
             {
                 let widened = self.widen_scalar(&mut cursor.insts, val, op_info, dst_info.ty);
                 return self.finish_scalar_to_dst_with_proven(
