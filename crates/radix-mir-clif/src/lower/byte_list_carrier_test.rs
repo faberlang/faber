@@ -2055,6 +2055,7 @@ fn byte_list_carrier_scalar_payload_sinks_decline() {
         sermo_handles: Default::default(),
         patterns: PatternFacts::of_program(&types, &program),
         opaque_maps_safe: false,
+        existing_type_index: std::cell::OnceCell::new(),
     };
     let mut context = state.module.make_context();
     let mut builder_context = FunctionBuilderContext::new();
