@@ -897,7 +897,8 @@ impl TypeChecker<'_> {
         runtime_symbols
     }
 
-    /// Publish call relations with the same solved operands as the final HIR.
+    /// Publish call relations with the same solved operands as the final HIR,
+    /// and retain in-memory exact host integer intervals on the obligation table.
     /// An inner call can record a relation against an enclosing call's still
     /// open size parameter. By this point later arguments have solved that
     /// hole; handing out the original `Infer` term would lose its witness.
@@ -908,6 +909,10 @@ impl TypeChecker<'_> {
             row.right = self.canonicalize_index(row.right);
         }
         self.shape_obligations.calls = calls;
+        self.shape_obligations.exact_host_exprs =
+            std::mem::take(&mut self.store_state.exact_host_exprs);
+        self.shape_obligations.exact_host_locals =
+            std::mem::take(&mut self.store_state.exact_host_locals);
     }
 
     /// Whether a raw index tree contains a runtime-origin leaf.

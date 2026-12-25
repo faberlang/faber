@@ -1880,3 +1880,7 @@ impl TypeChecker<'_> {
                 })
     }
 }
+
+#[cfg(test)]
+#[path = "exact_range_retention_test.rs"]
+mod exact_range_retention_test;

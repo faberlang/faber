@@ -537,6 +537,8 @@ pub fn map_shape_obligations(
         proven_slices: wire.proven_slices.into_iter().collect(),
         proven_ats: wire.proven_ats.into_iter().collect(),
         suffix_slices: wire.suffix_slices.into_iter().collect(),
+        exact_host_exprs: Default::default(),
+        exact_host_locals: Default::default(),
     }
 }
 
