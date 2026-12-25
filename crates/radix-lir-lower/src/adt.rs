@@ -130,7 +130,15 @@ impl FnLowerer<'_> {
             None => dst_addr,
         };
 
-        self.emit_mem_zero(&mut cursor.insts, target_addr, enum_layout.size);
+        match enum_variant_gap_zero_stores(&enum_layout, &variant, &aggregate.fields) {
+            Some(gaps) => {
+                for (offset, zero) in gaps {
+                    let zero_val = self.emit_const(&mut cursor.insts, zero);
+                    self.emit_store_at(&mut cursor.insts, target_addr, offset, zero_val);
+                }
+            }
+            None => self.emit_mem_zero(&mut cursor.insts, target_addr, enum_layout.size),
+        }
         self.store_i32_tag(&mut cursor.insts, target_addr, variant.tag);
 
         match &aggregate.fields {
@@ -1841,6 +1849,114 @@ enum TargetAtom {
     Primitive(Primitive),
     StructDef(DefId),
 }
+
+const MAX_ENUM_GAP_ZERO_STORES: usize = 2;
+
+/// Compute up to `MAX_ENUM_GAP_ZERO_STORES` aligned zero stores for bytes of
+/// `[0, enum_layout.size)` not covered by the `i32` tag at `[0, 4)` or `variant`'s
+/// initialized fields. Returns `None` when full `memzero` is required.
+fn enum_variant_gap_zero_stores(
+    enum_layout: &PhysicalLayout,
+    variant: &VariantLayout,
+    fields: &MirAggregateFields,
+) -> Option<Vec<(u32, Constant)>> {
+    if enum_layout.size < 4 || !enum_layout.align.is_power_of_two() {
+        return None;
+    }
+    let mut covered: Vec<(u32, u32)> = Vec::with_capacity(variant.fields.len() + 1);
+    covered.push((0, 4));
+    match fields {
+        MirAggregateFields::Named(named) => {
+            if named.len() != variant.fields.len() {
+                return None;
+            }
+            let mut seen = std::collections::HashSet::with_capacity(named.len());
+            for item in named {
+                if !seen.insert(item.name) {
+                    return None;
+                }
+                let field = variant.fields.iter().find(|f| f.name == item.name)?;
+                push_covered_field(&mut covered, field)?;
+            }
+        }
+        MirAggregateFields::Ordered(items) => {
+            if items.len() != variant.fields.len() {
+                return None;
+            }
+            for (item, field) in items.iter().zip(&variant.fields) {
+                if !matches!(item, MirAggregateItem::Operand(_)) {
+                    return None;
+                }
+                push_covered_field(&mut covered, field)?;
+            }
+        }
+        MirAggregateFields::Keyed(_) => return None,
+    }
+    covered.sort_unstable();
+    let mut stores = Vec::with_capacity(MAX_ENUM_GAP_ZERO_STORES);
+    let mut cursor: u32 = 0;
+    for (start, end) in covered {
+        if start < cursor || end > enum_layout.size {
+            return None;
+        }
+        if start > cursor
+            && !push_aligned_zero_stores(&mut stores, cursor, start, enum_layout.align)
+        {
+            return None;
+        }
+        cursor = end;
+    }
+    if cursor < enum_layout.size
+        && !push_aligned_zero_stores(&mut stores, cursor, enum_layout.size, enum_layout.align)
+    {
+        return None;
+    }
+    Some(stores)
+}
+
+fn push_covered_field(
+    covered: &mut Vec<(u32, u32)>,
+    field: &crate::layout::FieldLayout,
+) -> Option<()> {
+    if !crate::deep_copy::repr_fully_covers_bytes(&field.repr) {
+        return None;
+    }
+    let end = field.offset.checked_add(field.repr.storage_size())?;
+    if end > field.offset {
+        covered.push((field.offset, end));
+    }
+    Some(())
+}
+
+fn push_aligned_zero_stores(
+    stores: &mut Vec<(u32, Constant)>,
+    mut offset: u32,
+    end: u32,
+    slot_align: u32,
+) -> bool {
+    while offset < end {
+        if stores.len() >= MAX_ENUM_GAP_ZERO_STORES {
+            return false;
+        }
+        let rem = end - offset;
+        let (width, val) = if slot_align >= 8 && rem >= 8 && offset % 8 == 0 {
+            (8, Constant::I64(0))
+        } else if slot_align >= 4 && rem >= 4 && offset % 4 == 0 {
+            (4, Constant::I32(0))
+        } else if slot_align >= 2 && rem >= 2 && offset % 2 == 0 {
+            (2, Constant::I16(0))
+        } else {
+            (1, Constant::I8(0))
+        };
+        stores.push((offset, val));
+        offset += width;
+    }
+    true
+}
+
+#[cfg(test)]
+#[path = "enum_memzero_test.rs"]
+mod enum_memzero_test;
 
 #[cfg(test)]
 #[path = "adt_test.rs"]
