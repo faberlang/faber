@@ -145,9 +145,11 @@ fn fail_with(string scratch, string line) → never {
 fn record_divergence(mut RunnerStats stats, string fixture, string backend, string opt_tier, string detail, string expected, string observed, string repro) → void {
     stats.divergences ← stats.divergences + 1
     warn("DIVERGENCE [§] backend=§ opt=§"(fixture, backend, opt_tier))
+
     if ¬ detail.is_empty() {
         warn("  case:     §"(detail))
     }
+
     warn("  expected: §"(expected))
     warn("  observed: §"(observed))
     warn("  repro:    §"(repro))
@@ -1028,9 +1030,11 @@ fn append_isa_drv_links(string scratch, string d, string drv_o, string stem, boo
 
     for from ["none", "basic"] let iopt {
         mut list<string> cmd ← ["cc", drv_o, fs.join([d, "§_§.o"(stem, iopt)])]
+
         if link_m {
             cmd.append("-lm")
         }
+
         cmd.extend(["-o", fs.join([d, "bin_isa_§"(iopt)])])
         links.append(spawn_logged(scratch, cmd, fs.join([d, "l_§_§.log"(stem, iopt)]), "link isa_§ §"(iopt, stem)))
     }
@@ -1101,6 +1105,7 @@ fn run_lir_oracle_batch(string oracle_bin, string lir_path, list<ScalarCall> cal
         }
         elif r.status ≡ 0 {
             let string trimmed ← r.stdout.trim()
+
             if trimmed.starts_with("returned ") {
                 out.append(trimmed.slice(9, trimmed.length()) ⊥ trimmed)
             }
@@ -1163,9 +1168,11 @@ fn compare_scalar_isa_legs(string d, PluginInfo plugin_info, string triple, list
     for from ["none", "basic"] let iopt {
         let RunResult ri ← run_capture([fs.join([d, "bin_isa_§"(iopt)])])
         let list<string> i_lines ← ri.stdout.trim().split("\n")
+
         if ¬ compare_scalar_lines(calls, ref_lines, i_lines, "isa", iopt, "§ emit --arch § --opt § scalar_oracle_cc.lir #"(plugin_info.isa_bin, triple, iopt), mut stats) {
             ok ← false
         }
+
         legs.append("isa_§"(iopt))
     }
 
