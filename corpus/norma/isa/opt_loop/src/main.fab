@@ -1,0 +1,477 @@
++++ toml
+locale = "en"
+
++++ faber
+# Differential and structural proof suite for norma:isa/opt_loop passes.
+import from "norma:lir/types"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/opt_loop"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+
+union EvalResult {
+    Returned {
+        list<signed> values
+    },
+    Trapped {
+        types.TrapKind kind
+        signed code
+    }
+}
+
+fn orig(signed b, signed i) → ir.Origin {
+    return ir.origin(0, b, i, 0)
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "expected valid module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn mask_u32(signed v) → signed {
+    return v ∧ 4294967295
+}
+
+fn sext_i32(signed v) → signed {
+    let signed u ← mask_u32(v)
+    return (u ⊻ 2147483648) - 2147483648
+}
+
+fn wrap_ty_val(ir.ScalarTy ty, signed v) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return ((v ∧ 255) ⊻ 128) - 128
+        case ir.ScalarTy.I16 then return ((v ∧ 65535) ⊻ 32768) - 32768
+        case ir.ScalarTy.I32 then return sext_i32(v)
+        case _ then return v
+    }
+}
+
+fn u_val_for_ty(ir.ScalarTy ty, signed v) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return v ∧ 255
+        case ir.ScalarTy.I16 then return v ∧ 65535
+        case ir.ScalarTy.I32 then return mask_u32(v)
+        case _ then return v
+    }
+}
+
+fn eval_const(ir.ScalarConst c) → signed {
+    match c {
+        case ir.ScalarConst.I8 let v then return v
+        case ir.ScalarConst.I16 let v then return v
+        case ir.ScalarConst.I32 let v then return sext_i32(v)
+        case ir.ScalarConst.I64 let v then return v
+        case _ then panic "unsupported const in interpreter"
+    }
+}
+
+fn eval_div_rem(ir.IntBinOp op, ir.ScalarTy ty, signed lhs, signed rhs) → signed ⇥ EvalResult {
+    let signed ul ← u_val_for_ty(ty, lhs)
+    let signed ur ← u_val_for_ty(ty, rhs)
+
+    match op {
+        case ir.IntBinOp.UDiv {
+            reject ur ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return wrap_ty_val(ty, ul / ur)
+        }
+        case ir.IntBinOp.URem {
+            reject ur ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return wrap_ty_val(ty, ul % ur)
+        }
+        case ir.IntBinOp.SDivFloor {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return wrap_ty_val(ty, lhs / rhs)
+        }
+        case ir.IntBinOp.SRemFloor {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return wrap_ty_val(ty, lhs % rhs)
+        }
+        case _ then panic "unexpected div/rem op"
+    }
+}
+
+fn eval_int_bin(ir.IntBinOp op, ir.ScalarTy ty, signed lhs, signed rhs) → signed ⇥ EvalResult {
+    match op {
+        case ir.IntBinOp.Add then return wrap_ty_val(ty, lhs + rhs)
+        case ir.IntBinOp.Sub then return wrap_ty_val(ty, lhs - rhs)
+        case ir.IntBinOp.Mul then return wrap_ty_val(ty, lhs * rhs)
+        case _ then return eval_div_rem(op, ty, lhs, rhs)
+    }
+}
+
+fn eval_bit_bin(ir.BitOp op, ir.ScalarTy ty, signed lhs, signed rhs) → signed {
+    match op {
+        case ir.BitOp.And then return wrap_ty_val(ty, lhs ∧ rhs)
+        case ir.BitOp.Or then return wrap_ty_val(ty, lhs ∨ rhs)
+        case ir.BitOp.Xor then return wrap_ty_val(ty, lhs ⊻ rhs)
+        case _ then panic "unsupported bit op in interpreter"
+    }
+}
+
+fn eval_cmp(ir.CmpOp op, ir.ScalarTy ty, signed lhs, signed rhs) → signed {
+    let signed sl ← wrap_ty_val(ty, lhs)
+    let signed sr ← wrap_ty_val(ty, rhs)
+    let signed ul ← u_val_for_ty(ty, lhs)
+    let signed ur ← u_val_for_ty(ty, rhs)
+    mut bool cond ← false
+
+    match op {
+        case ir.CmpOp.Eq then cond ← sl ≡ sr
+        case ir.CmpOp.Ne then cond ← sl ≢ sr
+        case ir.CmpOp.SLt then cond ← sl ≺ sr
+        case ir.CmpOp.SLe then cond ← sl ≼ sr
+        case ir.CmpOp.SGt then cond ← sl ≻ sr
+        case ir.CmpOp.SGe then cond ← sl ≽ sr
+        case ir.CmpOp.ULt then cond ← ul ≺ ur
+        case ir.CmpOp.ULe then cond ← ul ≼ ur
+        case ir.CmpOp.UGt then cond ← ul ≻ ur
+        case ir.CmpOp.UGe then cond ← ul ≽ ur
+        case _ then panic "unsupported cmp op in interpreter"
+    }
+
+    return when cond then 1 else 0
+}
+
+fn lookup_env(map<signed, signed> env, signed val) → signed {
+    let signed ∪ none found ← env.get(val)
+
+    if found ⊨ none {
+        panic "missing value v§"(val)
+    }
+
+    return found
+}
+
+fn infer_val_types(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> tys ← empty
+
+    for from f.params let fp {
+        tys[fp.val] ← fp.ty
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            tys[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            if inst.result ≽ 0 {
+                tys[inst.result] ← inst.ty
+            }
+
+            for from inst.results let res {
+                tys[res.val] ← res.ty
+            }
+        }
+    }
+
+    return tys
+}
+
+fn eval_uadd_ovf(ir.Inst inst, map<signed, signed> env, mut map<signed, signed> out_env) → void {
+    match inst.op {
+        case ir.ScalarOp.IntBinOvf let op, lhs, rhs {
+            if op ≢ ir.IntOvfOp.UAddOvf {
+                panic "unsupported ovf op in interpreter"
+            }
+
+            let ir.ScalarTy ty ← inst.results[0].ty
+            let signed sum ← u_val_for_ty(ty, lookup_env(env, lhs)) + u_val_for_ty(ty, lookup_env(env, rhs))
+            out_env[inst.results[0].val] ← wrap_ty_val(ty, sum)
+            let signed limit ← when ty ≡ ir.ScalarTy.I32 then 4294967296 else 256
+            out_env[inst.results[1].val] ← when sum ≽ limit then 1 else 0
+        }
+        case _ then panic "expected IntBinOvf"
+    }
+}
+
+fn eval_single_inst(ir.Inst inst, map<signed, signed> env, map<signed, ir.ScalarTy> val_tys) → signed ⇥ EvalResult {
+    match inst.op {
+        case ir.ScalarOp.Const let c then return eval_const(c)
+        case ir.ScalarOp.IntBin let op, lhs, rhs then return eval_int_bin(op, inst.ty, lookup_env(env, lhs), lookup_env(env, rhs))
+        case ir.ScalarOp.BitBin let op, lhs, rhs then return eval_bit_bin(op, inst.ty, lookup_env(env, lhs), lookup_env(env, rhs))
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let ir.ScalarTy op_ty ← val_tys.get(lhs) ⁇ ir.ScalarTy.I32
+            return eval_cmp(op, op_ty, lookup_env(env, lhs), lookup_env(env, rhs))
+        }
+        case ir.ScalarOp.Select let cond, tv, ev then return when lookup_env(env, cond) ≢ 0 then lookup_env(env, tv) else lookup_env(env, ev)
+        case ir.ScalarOp.Copy let src then return lookup_env(env, src)
+        case _ then panic "unsupported scalar op in interpreter"
+    }
+}
+
+fn bind_edge_args(ir.Func f, ir.Edge edge, mut map<signed, signed> env) → void {
+    let ir.Block ∪ none target ← ir.find_block(f, edge.target)
+
+    if target ⊨ none {
+        panic "missing target block bb§"(edge.target)
+    }
+
+    mut list<signed> vals ← empty
+
+    for from edge.args let arg {
+        vals.append(lookup_env(env, arg))
+    }
+
+    for from target.params at [i] let param {
+        env[param.val] ← vals[i]
+    }
+}
+
+fn eval_block_insts(ir.Block b, map<signed, ir.ScalarTy> val_tys, mut map<signed, signed> env) → void ⇥ EvalResult {
+    for from b.insts let inst {
+        match inst.op {
+            case ir.ScalarOp.IntBinOvf let ?, ?, ? then eval_uadd_ovf(inst, env, mut env)
+            case _ then env[ir.inst_result_val(inst)] ← eval_single_inst(inst, env, val_tys)
+        }
+    }
+}
+
+fn eval_return_vals(list<signed> values, map<signed, signed> env) → EvalResult {
+    mut list<signed> out ← empty
+
+    for from values let v {
+        out.append(lookup_env(env, v))
+    }
+
+    return variant EvalResult.Returned { values ← out }
+}
+
+fn eval_func_loop(ir.Func f, map<signed, ir.ScalarTy> val_tys, mut map<signed, signed> env) → EvalResult ⇥ EvalResult {
+    mut signed cur_id ← f.entry_block
+    mut signed steps ← 0
+
+    for ∞ {
+        if steps ≻ 100000 {
+            panic "interpreter step budget exceeded"
+        }
+
+        steps ↑
+        let ir.Block ∪ none cur ← ir.find_block(f, cur_id)
+
+        if cur ⊨ none {
+            panic "missing block bb§"(cur_id)
+        }
+
+        eval_block_insts(cur, val_tys, mut env)
+
+        match cur.term {
+            case ir.Term.Jump let edge {
+                bind_edge_args(f, edge, mut env)
+                cur_id ← edge.target
+            }
+            case ir.Term.Branch let cond, te, ee {
+                let ir.Edge edge ← when lookup_env(env, cond) ≢ 0 then te else ee
+                bind_edge_args(f, edge, mut env)
+                cur_id ← edge.target
+            }
+            case ir.Term.Return let vals then return eval_return_vals(vals, env)
+            case ir.Term.Trap let kind, code then return variant EvalResult.Trapped { kind ← kind, code ← code }
+            case _ then panic "unsupported terminator in interpreter"
+        }
+    }
+}
+
+fn eval_func(ir.Func f, list<signed> args) → EvalResult {
+    mut map<signed, signed> env ← empty
+    let map<signed, ir.ScalarTy> val_tys ← infer_val_types(f)
+
+    for from f.params at [i] let param {
+        env[param.val] ← args[i]
+    }
+
+    do {
+        return eval_func_loop(f, val_tys, mut env)
+    }
+    catch trapped {
+        return trapped
+    }
+}
+
+fn assert_returned(EvalResult res, signed expected) → void {
+    match res {
+        case EvalResult.Returned let vals {
+            assert vals.length() ≡ 1
+            assert vals[0] ≡ expected
+        }
+        case EvalResult.Trapped let ?, ? then assert false
+    }
+}
+
+fn assert_trapped_div_zero(EvalResult res) → void {
+    match res {
+        case EvalResult.Returned let ? then assert false
+        case EvalResult.Trapped let kind, ? then assert kind ≡ types.TrapKind.DivisionByZero
+    }
+}
+
+fn build_header_sum_loop(signed id, string name) → ir.Func {
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 1] } }, term_origin ← orig(0, -1) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(1, 4, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 2, rhs ← 0 }, orig(1, 0))], term ← variant ir.Term.Branch { cond ← 4, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← orig(1, -1) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, orig(2, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(2, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 6 }, orig(2, 2))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [7, 5] } }, term_origin ← orig(2, -1) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 8, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [8] }, term_origin ← orig(3, -1) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn build_fib_mod_loop(signed id, string name, signed a0, signed b0, signed modulus) → ir.Func {
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← a0 } }, o), ir.make_scalar_inst(2, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← b0 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2, 3] } }, term_origin ← orig(0, -1) }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 5, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(3, 7, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 4, rhs ← 0 }, orig(1, 0))], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [5] } }, term_origin ← orig(1, -1) }
+    let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(4, 8, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 5, rhs ← 6 }, orig(2, 0)), ir.make_scalar_inst(5, 9, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← modulus } }, orig(2, 1)), ir.make_scalar_inst(6, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.UGe, lhs ← 8, rhs ← 9 }, orig(2, 2)), ir.make_scalar_inst(7, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 8, rhs ← 9 }, orig(2, 3)), ir.make_scalar_inst(8, 12, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 10, then_val ← 11, else_val ← 8 }, orig(2, 4)), ir.make_scalar_inst(9, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(2, 5)), ir.make_scalar_inst(10, 14, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 13 }, orig(2, 6))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [14, 6, 12] } }, term_origin ← orig(2, -1) }
+    let ir.Block bb3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 15, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [15] }, term_origin ← orig(3, -1) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [bb0, bb1, bb2, bb3] }
+}
+
+fn check_rotation_and_unroll() → void {
+    let validate.VerifiedFunc vf ← must_verify(build_header_sum_loop(0, "sum_loop"))
+    let opt_loop.LoopOptResult rot ← opt_loop.rotate_loops(vf)
+    assert rot.changed
+    assert rot.source_revision ≡ 1
+    assert rot.verified.func.revision ≡ 2
+    assert rot.stats.rotated_loops ≡ 1
+    assert validate.is_func_proof_current(rot.verified, rot.verified.func)
+
+    let opt_loop.LoopOptResult unr ← opt_loop.unroll_counted_loops(rot.verified)
+    assert unr.changed
+    assert unr.stats.unrolled_loops ≡ 1
+    assert unr.verified.func.blocks.length() ≡ 8
+    assert validate.is_func_proof_current(unr.verified, unr.verified.func)
+
+    for from [0, 1, 3, 4, 5, 7, 8, 9, 10, 17] let n {
+        let signed expected ← n * (n - 1) / 2
+        assert_returned(eval_func(vf.func, [n]), expected)
+        assert_returned(eval_func(rot.verified.func, [n]), expected)
+        assert_returned(eval_func(unr.verified.func, [n]), expected)
+    }
+
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_x ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block c0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 3 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 0] } }, term_origin ← orig(0, -1) }
+    let ir.Block c1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(1, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 5 }, orig(1, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 5 }, orig(1, 2)), ir.make_scalar_inst(5, 8, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 7, rhs ← 2 }, orig(1, 3))], term ← variant ir.Term.Branch { cond ← 8, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [7, 6] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [6] } }, term_origin ← orig(1, -1) }
+    let ir.Block c2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 9, ty ← ir.ScalarTy.I32, origin ← orig(2, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [9] }, term_origin ← orig(2, -1) }
+    let validate.VerifiedFunc cvf ← must_verify(ir.Func { id ← 1, name ← "const_trips_3", revision ← 1, params ← [p_x], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [c0, c1, c2] })
+    let opt_loop.LoopOptResult cunr ← opt_loop.unroll_counted_loops(cvf)
+    assert cunr.changed
+    assert cunr.stats.unrolled_loops ≡ 1
+    assert cunr.verified.func.blocks.length() ≡ 3
+    let opt_loop.LoopOptResult folded ← opt_loop.fold_chained_const_adds(cunr.verified)
+    assert folded.changed
+    assert folded.stats.folded_const_adds ≡ 4
+
+    for from [-10, 0, 42, 2147483647] let x {
+        assert_returned(eval_func(cvf.func, [x]), sext_i32(x + 3))
+        assert_returned(eval_func(cunr.verified.func, [x]), sext_i32(x + 3))
+        assert_returned(eval_func(folded.verified.func, [x]), sext_i32(x + 3))
+    }
+}
+
+fn check_mod_add_rewriting() → void {
+    let validate.VerifiedFunc vf ← must_verify(build_fib_mod_loop(2, "fib_mod", 0, 1, 1000000))
+    let opt_loop.LoopOptResult opt ← opt_loop.optimize_func(vf, true)
+    assert opt.changed
+    assert opt.stats.rotated_loops ≡ 1
+    assert opt.stats.unrolled_loops ≡ 1
+    assert opt.stats.rewritten_mod_loops ≽ 1
+    assert validate.is_func_proof_current(opt.verified, opt.verified.func)
+
+    for from [0, 1, 2, 3, 4, 5, 8, 9, 10, 25] let n {
+        assert eval_func(opt.verified.func, [n]) ≡ eval_func(vf.func, [n])
+    }
+
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block u0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 17 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 1] } }, term_origin ← orig(0, -1) }
+    let ir.Block u1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 2 }, orig(1, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 100 } }, orig(1, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.URem, lhs ← 5, rhs ← 6 }, orig(1, 2)), ir.make_scalar_inst(5, 8, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(1, 3)), ir.make_scalar_inst(6, 9, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 8 }, orig(1, 4)), ir.make_scalar_inst(7, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 9, rhs ← 0 }, orig(1, 5))], term ← variant ir.Term.Branch { cond ← 10, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [9, 7] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [7] } }, term_origin ← orig(1, -1) }
+    let ir.Block u2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 11, ty ← ir.ScalarTy.I32, origin ← orig(2, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [11] }, term_origin ← orig(2, -1) }
+    let validate.VerifiedFunc uvf ← must_verify(ir.Func { id ← 3, name ← "urem_mod", revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [u0, u1, u2] })
+    let opt_loop.LoopOptResult ures ← opt_loop.rewrite_bounded_mod_add_loops(uvf)
+    assert ures.changed
+    assert ures.stats.rewritten_mod_loops ≡ 1
+
+    for from [1, 2, 5, 11] let n {
+        assert eval_func(ures.verified.func, [n]) ≡ eval_func(uvf.func, [n])
+    }
+
+    let validate.VerifiedFunc vf_bad ← must_verify(build_fib_mod_loop(4, "fib_unbounded", 1500000, 1, 1000000))
+    let opt_loop.LoopOptResult bad_res ← opt_loop.rewrite_bounded_mod_add_loops(vf_bad)
+    assert ¬ bad_res.changed
+    assert bad_res.stats.rewritten_mod_loops ≡ 0
+}
+
+fn check_diamond_sink_and_module() → void {
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block h ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 1 }, o)], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+    let ir.Block tb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(1, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, o), ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 3 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← orig(1, -1) }
+    let ir.Block eb ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 5 } }, o), ir.make_scalar_inst(4, 6, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 1, rhs ← 5 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [6] } }, term_origin ← orig(2, -1) }
+    let ir.Block jb ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 7, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [7] }, term_origin ← orig(3, -1) }
+    let validate.VerifiedFunc choose_vf ← must_verify(ir.Func { id ← 0, name ← "choose_pure", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [h, tb, eb, jb] })
+    let effects.SelectResult sel ← effects.if_convert_diamonds(choose_vf, profile.aarch64_apple_darwin(), true)
+    assert sel.changed
+    let opt_loop.LoopOptResult snk ← opt_loop.sink_cmp_to_select(sel.verified)
+    assert snk.changed
+    assert snk.stats.sunk_cmps ≡ 1
+    assert_returned(eval_func(snk.verified.func, [2, 9]), 12)
+    assert_returned(eval_func(snk.verified.func, [9, 2]), -3)
+
+    let ir.Block trap_b ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Ne, lhs ← 1, rhs ← 0 }, o), ir.make_scalar_inst(1, 3, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, o), ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 2, then_val ← 3, else_val ← 0 }, o)], term ← variant ir.Term.Return { values ← [4] }, term_origin ← orig(0, -1) }
+    let validate.VerifiedFunc trap_vf ← must_verify(ir.Func { id ← 1, name ← "trap_sink", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [trap_b] })
+    let opt_loop.LoopOptResult trap_res ← opt_loop.sink_cmp_to_select(trap_vf)
+    assert ¬ trap_res.changed
+    assert_trapped_div_zero(eval_func(trap_res.verified.func, [10, 0]))
+
+    let ir.Func mod_f ← build_header_sum_loop(0, "sum_mod")
+    let ir.ExportEntry ex ← ir.ExportEntry { name ← "sum_mod", func_id ← 0, kind ← ir.EntryKind.Export }
+    let validate.VerifiedModule vm ← must_verify_mod(ir.Module { name ← "opt_loop_proof_mod", revision ← 1, functions ← [mod_f], exports ← [ex], entries ← [ex] })
+    let opt_loop.LoopOptModuleResult m_off ← opt_loop.optimize_module(vm, false)
+    assert ¬ m_off.changed
+    let opt_loop.LoopOptModuleResult m_on ← opt_loop.optimize_module(vm, true)
+    assert m_on.changed
+    assert m_on.source_revision ≡ 1
+    assert m_on.verified.module.revision ≡ 2
+    assert validate.is_module_proof_current(m_on.verified, m_on.verified.module)
+    let opt_loop.LoopOptStats total_stats ← m_on.stats
+    assert total_stats.rotated_loops ≡ 1
+    assert total_stats.unrolled_loops ≡ 1
+    assert_returned(eval_func(m_on.verified.module.functions[0], [10]), 45)
+}
+
+main {
+    check_rotation_and_unroll()
+    check_mod_add_rewriting()
+    check_diamond_sink_and_module()
+}
+
++++ faber test
+import from "norma:isa/opt_loop"
+
+describe "corpus opt_loop proof smoke" {
+    test "LoopOptStats default fields are zero" {
+        let opt_loop.LoopOptStats s ← opt_loop.LoopOptStats {}
+        assert s.rotated_loops ≡ 0
+        assert s.unrolled_loops ≡ 0
+        assert s.folded_const_adds ≡ 0
+        assert s.rewritten_mod_loops ≡ 0
+        assert s.sunk_cmps ≡ 0
+    }
+}
+
++++ text stdout
