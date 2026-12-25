@@ -107,7 +107,9 @@ enum RegVerifyErrorKind {
     FixedConstraintViolation,
     LiveOverlapConflict,
     InvalidSpill,
-    MissingCalleeSaved
+    MissingCalleeSaved,
+    InvalidPair,
+    CallClobberConflict
 }
 
 @ public
@@ -136,12 +138,14 @@ class BlockTimeline {
     let list<map<signed, bool>> blk_use
     let list<map<signed, bool>> blk_def
     let list<reg_plan.LiveRange> raw_ranges
+    let list<signed> call_positions
     let signed program_points
 }
 
 class TrueLiveness {
     let list<reg_plan.LiveRange> ranges
     let map<signed, reg_plan.LiveRange> by_val
+    let list<signed> call_positions
     let signed program_points
 }
 
@@ -163,6 +167,8 @@ fn error_kind_name(RegVerifyErrorKind kind) → string {
         case RegVerifyErrorKind.LiveOverlapConflict then return "live-overlap-conflict"
         case RegVerifyErrorKind.InvalidSpill then return "invalid-spill"
         case RegVerifyErrorKind.MissingCalleeSaved then return "missing-callee-saved"
+        case RegVerifyErrorKind.InvalidPair then return "invalid-pair"
+        case RegVerifyErrorKind.CallClobberConflict then return "call-clobber-conflict"
     }
 }
 
@@ -175,8 +181,23 @@ fn emit(mut list<RegVerifyError> errors, RegVerifyErrorKind kind, signed func_id
     errors.append(RegVerifyError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message })
 }
 
+fn reg_bank_kind(reg_plan.RegClass rc) → signed {
+    match rc {
+        case reg_plan.RegClass.Gpr then return 0
+        case reg_plan.RegClass.GprPair then return 0
+        case reg_plan.RegClass.Fp then return 1
+        case reg_plan.RegClass.Vec then return 1
+    }
+}
+
+fn expected_phys_class(reg_plan.RegClass val_class) → reg_plan.RegClass {
+    if val_class ≡ reg_plan.RegClass.GprPair then return reg_plan.RegClass.Gpr
+
+    return val_class
+}
+
 fn same_phys_reg(reg_plan.PhysReg a, reg_plan.PhysReg b) → bool {
-    return a.reg_class ≡ b.reg_class and a.id ≡ b.id
+    return reg_bank_kind(a.reg_class) ≡ reg_bank_kind(b.reg_class) and a.id ≡ b.id
 }
 
 fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
@@ -184,15 +205,41 @@ fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
 }
 
 fn phys_reg_id_valid(reg_plan.TargetRegBank bank, reg_plan.PhysReg reg) → bool {
-    if reg.reg_class ≢ reg_plan.RegClass.Gpr or reg.id ≺ 0 {
+    if reg.id ≺ 0 or reg.reg_class ≡ reg_plan.RegClass.GprPair {
         return false
     }
 
     match bank.arch {
-        case profile.Arch.AArch64 then return reg.id ≼ 30
+        case profile.Arch.AArch64 {
+            if reg.reg_class ≡ reg_plan.RegClass.Gpr then return reg.id ≼ 30
+
+            return reg.id ≼ 31
+        }
         case profile.Arch.X86_64 then return reg.id ≼ 15
         case profile.Arch.Wasm32 then return false
     }
+}
+
+fn is_callee_saved_for_class(reg_plan.TargetRegBank bank, reg_plan.RegClass val_class, reg_plan.PhysReg reg) → bool {
+    match val_class {
+        case reg_plan.RegClass.Gpr then return reg_in_list(bank.callee_saved_regs, reg)
+        case reg_plan.RegClass.GprPair then return reg_in_list(bank.callee_saved_regs, reg)
+        case reg_plan.RegClass.Fp then return reg_in_list(bank.callee_saved_fp_regs, reg)
+        case reg_plan.RegClass.Vec then return bank.allocatable_vec_regs.any(fn (reg_plan.PhysReg v) capture ∴ v.callee_saved and same_phys_reg(v, reg))
+    }
+}
+
+fn is_call_inst(ir.Inst inst) → bool {
+    match inst.op {
+        case ir.ScalarOp.Call let ?, ? then return true
+        case ir.ScalarOp.CallImport let ?, ? then return true
+        case ir.ScalarOp.CallIndirect let ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn range_spans_call(reg_plan.LiveRange lr, list<signed> call_positions) → bool {
+    return call_positions.any(fn (signed cp) capture ∴ lr.start_pos ≺ cp and lr.end_pos ≻ cp)
 }
 
 fn record_def(signed val, ir.ScalarTy ty, signed def_block, ir.Origin orig, signed pos, mut map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges) → void {
@@ -200,7 +247,7 @@ fn record_def(signed val, ir.ScalarTy ty, signed def_block, ir.Origin orig, sign
 
     if existing ⊨ none {
         idx_by_val[val] ← ranges.length()
-        ranges.append(reg_plan.LiveRange { val ← val, ty ← ty, reg_class ← reg_plan.RegClass.Gpr, start_pos ← pos, end_pos ← pos, def_block ← def_block, origin ← orig })
+        ranges.append(reg_plan.LiveRange { val ← val, ty ← ty, reg_class ← reg_plan.reg_class_for_scalar_ty(ty), start_pos ← pos, end_pos ← pos, def_block ← def_block, origin ← orig })
         return
     }
 
@@ -221,7 +268,7 @@ fn record_use(signed val, signed pos, map<signed, signed> idx_by_val, mut list<r
     }
 }
 
-fn scan_block_timeline(ir.Block b, signed start_pos, mut map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges, mut map<signed, bool> def_set, mut map<signed, bool> use_set) → signed {
+fn scan_block_timeline(ir.Block b, signed start_pos, mut map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges, mut map<signed, bool> def_set, mut map<signed, bool> use_set, mut list<signed> call_positions) → signed {
     mut signed pos ← start_pos
 
     for from b.params let bp {
@@ -232,12 +279,19 @@ fn scan_block_timeline(ir.Block b, signed start_pos, mut map<signed, signed> idx
     pos ↑
 
     for from b.insts let inst {
+        if is_call_inst(inst) {
+            call_positions.append(pos)
+        }
+
         for from ir.inst_used_vals(inst) let u {
             record_use(u, pos, idx_by_val, mut ranges, def_set, mut use_set)
         }
 
-        record_def(inst.result, inst.ty, b.id, inst.origin, pos, mut idx_by_val, mut ranges)
-        def_set[inst.result] ← true
+        for from ir.inst_results(inst) let res {
+            record_def(res.val, res.ty, b.id, inst.origin, pos, mut idx_by_val, mut ranges)
+            def_set[res.val] ← true
+        }
+
         pos ↑
     }
 
@@ -257,6 +311,7 @@ fn build_block_timeline(ir.Func f) → BlockTimeline {
     mut list<map<signed, bool>> blk_def ← empty
     mut map<signed, signed> idx_by_val ← empty
     mut list<reg_plan.LiveRange> ranges ← empty
+    mut list<signed> call_positions ← empty
     mut signed pos ← 0
 
     for from f.params let p {
@@ -271,7 +326,7 @@ fn build_block_timeline(ir.Func f) → BlockTimeline {
         let ir.Block ∪ none b ← ir.find_block(f, bid)
 
         if b ⊭ none {
-            pos ← scan_block_timeline(b, pos, mut idx_by_val, mut ranges, mut d_set, mut u_set)
+            pos ← scan_block_timeline(b, pos, mut idx_by_val, mut ranges, mut d_set, mut u_set, mut call_positions)
         }
 
         blk_end.append(pos)
@@ -280,7 +335,7 @@ fn build_block_timeline(ir.Func f) → BlockTimeline {
         pos ↑
     }
 
-    return BlockTimeline { rpo ← rpo, ord_idx ← ord_idx, blk_start ← blk_start, blk_end ← blk_end, blk_use ← blk_use, blk_def ← blk_def, raw_ranges ← ranges, program_points ← pos }
+    return BlockTimeline { rpo ← rpo, ord_idx ← ord_idx, blk_start ← blk_start, blk_end ← blk_end, blk_use ← blk_use, blk_def ← blk_def, raw_ranges ← ranges, call_positions ← call_positions, program_points ← pos }
 }
 
 fn propagate_block_liveness(list<signed> succs, map<signed, bool> d_set, list<map<signed, bool>> live_in, mut map<signed, bool> in_s, mut map<signed, bool> out_s) → bool {
@@ -393,8 +448,8 @@ fn compute_true_liveness(ir.Func f) → TrueLiveness {
         mut bool changed ← false
 
         for reverse 0 ‥ nblocks let oi {
-            mut map<signed, bool> in_s ← live_in[oi]
-            mut map<signed, bool> out_s ← live_out[oi]
+            mut map<signed, bool> in_s ← copy live_in[oi]
+            mut map<signed, bool> out_s ← copy live_out[oi]
 
             if propagate_block_liveness(blk_succs[oi], tl.blk_def[oi], live_in, mut in_s, mut out_s) {
                 live_in[oi] ← in_s
@@ -413,7 +468,7 @@ fn compute_true_liveness(ir.Func f) → TrueLiveness {
         by_val[lr.val] ← lr
     }
 
-    return TrueLiveness { ranges ← ranges, by_val ← by_val, program_points ← tl.program_points }
+    return TrueLiveness { ranges ← ranges, by_val ← by_val, call_positions ← tl.call_positions, program_points ← tl.program_points }
 }
 
 fn range_covers(reg_plan.LiveRange declared, reg_plan.LiveRange truth, signed program_points) → bool {
@@ -556,23 +611,88 @@ fn check_plan_live_ranges(ir.Func f, reg_plan.RegPlan plan, TrueLiveness truth, 
     }
 }
 
-fn check_assigned_phys_reg(signed func_id, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, reg_plan.PhysReg reg, mut list<RegVerifyError> errors) → void {
-    if reg.reg_class ≢ tlr.reg_class {
-        emit(mut errors, RegVerifyErrorKind.RegClassMismatch, func_id, tlr.def_block, -1, a.origin, "assigned register `§{name}` class §{got} does not match value v§{val} class §{want}"(name: reg.name, got: reg_plan.reg_class_name(reg.reg_class), val: a.val, want: reg_plan.reg_class_name(tlr.reg_class)))
+fn assignment_regs(reg_plan.RegAssignment a) → list<reg_plan.PhysReg> {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+
+            if hi ⊭ none then return [reg, hi]
+
+            return [reg]
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return empty
+    }
+}
+
+fn constraint_regs(reg_plan.FixedConstraint c) → list<reg_plan.PhysReg> {
+    let reg_plan.PhysReg ∪ none hi ← c.pair_hi
+
+    if hi ⊭ none then return [c.reg, hi]
+
+    return [c.reg]
+}
+
+fn regs_collide(list<reg_plan.PhysReg> a, list<reg_plan.PhysReg> b) → reg_plan.PhysReg ∪ none {
+    for from a let ra {
+        for from b let rb {
+            if same_phys_reg(ra, rb) then return rb
+        }
+    }
+
+    return null
+}
+
+fn check_single_assigned_reg(signed func_id, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, reg_plan.PhysReg reg, list<signed> call_positions, mut list<RegVerifyError> errors) → bool {
+    let reg_plan.RegClass want_class ← expected_phys_class(tlr.reg_class)
+
+    if reg.reg_class ≢ want_class {
+        emit(mut errors, RegVerifyErrorKind.RegClassMismatch, func_id, tlr.def_block, -1, a.origin, "assigned register `§{name}` class §{got} does not match value v§{val} class §{want}"(name: reg.name, got: reg_plan.reg_class_name(reg.reg_class), val: a.val, want: reg_plan.reg_class_name(want_class)))
     }
 
     if reg_plan.is_reserved_reg(bank, reg) or reg.reserved {
         emit(mut errors, RegVerifyErrorKind.ReservedRegViolation, func_id, tlr.def_block, -1, a.origin, "value v§{val} assigned to reserved register `§{reg}`"(val: a.val, reg: reg.name))
-        return
+        return false
     }
 
-    if reg.reg_class ≡ reg_plan.RegClass.Gpr and ¬ phys_reg_id_valid(bank, reg) {
+    if ¬ phys_reg_id_valid(bank, reg) {
         emit(mut errors, RegVerifyErrorKind.InvalidPhysReg, func_id, tlr.def_block, -1, a.origin, "value v§{val} assigned invalid physical register `§{reg}` (id §{id}) for target §{tid}"(val: a.val, reg: reg.name, id: reg.id, tid: bank.target_id))
-        return
+        return false
     }
 
-    if reg_in_list(bank.callee_saved_regs, reg) and ¬ reg_in_list(plan.callee_saved_used, reg) {
+    if range_spans_call(tlr, call_positions) and ¬ is_callee_saved_for_class(bank, tlr.reg_class, reg) {
+        emit(mut errors, RegVerifyErrorKind.CallClobberConflict, func_id, tlr.def_block, -1, a.origin, "value v§{val} live across call [§{lo}‥§{hi}] assigned caller-saved register `§{reg}`"(val: a.val, lo: tlr.start_pos, hi: tlr.end_pos, reg: reg.name))
+    }
+
+    let reg_plan.PhysReg ∪ none hi_check ← when reg_bank_kind(tlr.reg_class) ≡ 0 then reg else null
+
+    if hi_check ⊭ none and reg_in_list(bank.callee_saved_regs, reg) and ¬ reg_in_list(plan.callee_saved_used, reg) {
         emit(mut errors, RegVerifyErrorKind.MissingCalleeSaved, func_id, tlr.def_block, -1, a.origin, "callee-saved register `§{reg}` used by v§{val} is missing from plan.callee_saved_used"(reg: reg.name, val: a.val))
+    }
+    elif reg_bank_kind(tlr.reg_class) ≡ 1 and is_callee_saved_for_class(bank, tlr.reg_class, reg) and ¬ reg_in_list(plan.callee_saved_fp_used, reg) {
+        emit(mut errors, RegVerifyErrorKind.MissingCalleeSaved, func_id, tlr.def_block, -1, a.origin, "callee-saved register `§{reg}` used by v§{val} is missing from plan.callee_saved_fp_used"(reg: reg.name, val: a.val))
+    }
+
+    return true
+}
+
+fn check_assigned_phys_reg(signed func_id, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, reg_plan.PhysReg reg, list<signed> call_positions, mut list<RegVerifyError> errors) → void {
+    let bool lo_ok ← check_single_assigned_reg(func_id, bank, plan, tlr, a, reg, call_positions, mut errors)
+    let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+
+    if tlr.reg_class ≡ reg_plan.RegClass.GprPair {
+        if hi ⊨ none {
+            emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, a.origin, "i128 assignment for v§ is missing pair_hi register"(a.val))
+            return
+        }
+
+        let bool hi_ok ← check_single_assigned_reg(func_id, bank, plan, tlr, a, hi, call_positions, mut errors)
+
+        if lo_ok and hi_ok and same_phys_reg(reg, hi) {
+            emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, a.origin, "i128 pair assignment for v§{val} reuses `§{reg}` for both lo and hi"(val: a.val, reg: reg.name))
+        }
+    }
+    elif hi ⊭ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, a.origin, "non-i128 assignment for v§ unexpectedly sets pair_hi"(a.val))
     }
 }
 
@@ -605,7 +725,7 @@ fn check_assignments(ir.Func f, reg_plan.TargetRegBank bank, reg_plan.RegPlan pl
         check_declared_range(f.id, a.range, tlr, truth.program_points, "assignment.range", mut errors)
 
         match a.location {
-            case reg_plan.ValueLocation.Reg let reg then check_assigned_phys_reg(f.id, bank, plan, tlr, a, reg, mut errors)
+            case reg_plan.ValueLocation.Reg let reg then check_assigned_phys_reg(f.id, bank, plan, tlr, a, reg, truth.call_positions, mut errors)
             case reg_plan.ValueLocation.Spill let ?, ?, ? {}
         }
     }
@@ -617,6 +737,59 @@ fn check_assignments(ir.Func f, reg_plan.TargetRegBank bank, reg_plan.RegPlan pl
     }
 
     return by_val
+}
+
+fn check_constraint_reg_props(signed func_id, reg_plan.TargetRegBank bank, reg_plan.LiveRange tlr, reg_plan.PhysReg reg, ir.Origin orig, mut list<RegVerifyError> errors) → void {
+    let reg_plan.RegClass want_class ← expected_phys_class(tlr.reg_class)
+
+    if reg.reg_class ≢ want_class {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, orig, "fixed constraint reg class §{got} does not match value v§{val} class §{want}"(got: reg_plan.reg_class_name(reg.reg_class), val: tlr.val, want: reg_plan.reg_class_name(want_class)))
+    }
+
+    if reg_plan.is_reserved_reg(bank, reg) or reg.reserved {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, orig, "fixed constraint cannot target reserved register `§`"(reg.name))
+    }
+    elif ¬ phys_reg_id_valid(bank, reg) {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, orig, "fixed constraint register `§{name}` (id §{id}) invalid for target §{tid}"(name: reg.name, id: reg.id, tid: bank.target_id))
+    }
+}
+
+fn check_constraint_pair_shape(signed func_id, reg_plan.TargetRegBank bank, reg_plan.LiveRange tlr, reg_plan.FixedConstraint c, mut list<RegVerifyError> errors) → void {
+    let reg_plan.PhysReg ∪ none hi ← c.pair_hi
+
+    if tlr.reg_class ≡ reg_plan.RegClass.GprPair {
+        if hi ⊨ none {
+            emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, c.origin, "i128 fixed constraint for v§ is missing pair_hi register"(c.val))
+            return
+        }
+
+        check_constraint_reg_props(func_id, bank, tlr, hi, c.origin, mut errors)
+
+        if same_phys_reg(c.reg, hi) {
+            emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, c.origin, "i128 fixed constraint for v§{val} reuses `§{reg}` for lo and hi"(val: c.val, reg: c.reg.name))
+        }
+    }
+    elif hi ⊭ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidPair, func_id, tlr.def_block, -1, c.origin, "non-i128 fixed constraint for v§ unexpectedly sets pair_hi"(c.val))
+    }
+}
+
+fn check_constraint_matches_assignment(signed func_id, reg_plan.LiveRange tlr, reg_plan.FixedConstraint c, reg_plan.RegAssignment a, mut list<RegVerifyError> errors) → void {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let assigned {
+            if ¬ same_phys_reg(assigned, c.reg) {
+                emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} assigned `§{got}` but fixed constraint requires `§{want}`"(val: c.val, got: assigned.name, want: c.reg.name))
+            }
+
+            let reg_plan.PhysReg ∪ none want_hi ← c.pair_hi
+            let reg_plan.PhysReg ∪ none got_hi ← a.pair_hi
+
+            if want_hi ⊭ none and (got_hi ⊨ none or ¬ same_phys_reg(got_hi, want_hi)) {
+                emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "i128 value v§{val} pair_hi does not satisfy fixed constraint `§{want}`"(val: c.val, want: want_hi.name))
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} was spilled but fixed constraint requires `§{want}`"(val: c.val, want: c.reg.name))
+    }
 }
 
 fn check_one_constraint(signed func_id, reg_plan.TargetRegBank bank, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, reg_plan.FixedConstraint c, mut list<RegVerifyError> errors) → void {
@@ -631,47 +804,50 @@ fn check_one_constraint(signed func_id, reg_plan.TargetRegBank bank, TrueLivenes
         emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint pos §{pos} out of true live range [§{lo}‥§{hi}] for v§{val}"(pos: c.pos, lo: tlr.start_pos, hi: tlr.end_pos, val: c.val))
     }
 
-    if c.reg.reg_class ≢ tlr.reg_class {
-        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint reg class §{got} does not match value v§{val} class §{want}"(got: reg_plan.reg_class_name(c.reg.reg_class), val: c.val, want: reg_plan.reg_class_name(tlr.reg_class)))
-    }
-
-    if reg_plan.is_reserved_reg(bank, c.reg) or c.reg.reserved {
-        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint cannot target reserved register `§`"(c.reg.name))
-    }
-    elif ¬ phys_reg_id_valid(bank, c.reg) {
-        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint register `§{name}` (id §{id}) invalid for target §{tid}"(name: c.reg.name, id: c.reg.id, tid: bank.target_id))
-    }
-
+    check_constraint_reg_props(func_id, bank, tlr, c.reg, c.origin, mut errors)
+    check_constraint_pair_shape(func_id, bank, tlr, c, mut errors)
     let reg_plan.RegAssignment ∪ none a ← assign_by_val.get(c.val)
 
-    if a ⊨ none then return
-
-    match a.location {
-        case reg_plan.ValueLocation.Reg let assigned {
-            if ¬ same_phys_reg(assigned, c.reg) {
-                emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} assigned `§{got}` but fixed constraint requires `§{want}`"(val: c.val, got: assigned.name, want: c.reg.name))
-            }
-        }
-        case reg_plan.ValueLocation.Spill let ?, ?, ? then emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} was spilled but fixed constraint requires `§{want}`"(val: c.val, want: c.reg.name))
+    if a ⊭ none {
+        check_constraint_matches_assignment(func_id, tlr, c, a, mut errors)
     }
+}
+
+fn constraints_agree_same_val(reg_plan.FixedConstraint a, reg_plan.FixedConstraint b) → bool {
+    if ¬ same_phys_reg(a.reg, b.reg) then return false
+
+    let reg_plan.PhysReg ∪ none ahi ← a.pair_hi
+    let reg_plan.PhysReg ∪ none bhi ← b.pair_hi
+
+    if ahi ⊨ none and bhi ⊨ none {
+        return true
+    }
+
+    if ahi ⊨ none or bhi ⊨ none {
+        return false
+    }
+
+    return same_phys_reg(ahi, bhi)
 }
 
 fn check_constraint_pair(signed func_id, TrueLiveness truth, reg_plan.FixedConstraint a, reg_plan.FixedConstraint b, mut list<RegVerifyError> errors) → void {
     if a.val ≡ b.val {
-        if ¬ same_phys_reg(a.reg, b.reg) {
+        if ¬ constraints_agree_same_val(a, b) {
             emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, -1, -1, b.origin, "conflicting fixed constraints for v§{val}: `§{r1}` vs `§{r2}`"(val: b.val, r1: a.reg.name, r2: b.reg.name))
         }
 
         return
     }
 
-    if ¬ same_phys_reg(a.reg, b.reg) then return
+    let reg_plan.PhysReg ∪ none clash ← regs_collide(constraint_regs(a), constraint_regs(b))
+
+    if clash ⊨ none then return
 
     let reg_plan.LiveRange ∪ none la ← truth.by_val.get(a.val)
     let reg_plan.LiveRange ∪ none lb ← truth.by_val.get(b.val)
 
     if la ⊭ none and lb ⊭ none and reg_plan.live_ranges_overlap(la, lb) {
-        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, lb.def_block, -1, b.origin, "overlapping fixed constraints for v§{v1} and v§{v2} both require `§{reg}`"(v1: a.val, v2: b.val, reg: b.reg.name))
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, lb.def_block, -1, b.origin, "overlapping fixed constraints for v§{v1} and v§{v2} both require `§{reg}`"(v1: a.val, v2: b.val, reg: clash.name))
     }
 }
 
@@ -690,20 +866,22 @@ fn check_fixed_constraints(signed func_id, reg_plan.TargetRegBank bank, reg_plan
 fn check_assignment_pair(signed func_id, TrueLiveness truth, reg_plan.RegAssignment ai, reg_plan.RegAssignment aj, mut list<RegVerifyError> errors) → void {
     if ai.val ≡ aj.val then return
 
-    let reg_plan.PhysReg ∪ none ri ← assigned_phys_reg(ai)
-    let reg_plan.PhysReg ∪ none rj ← assigned_phys_reg(aj)
+    let list<reg_plan.PhysReg> ra ← assignment_regs(ai)
+    let list<reg_plan.PhysReg> rb ← assignment_regs(aj)
 
-    if ri ⊨ none or rj ⊨ none {
+    if ra.is_empty() or rb.is_empty() {
         return
     }
 
-    if ¬ same_phys_reg(ri, rj) then return
+    let reg_plan.PhysReg ∪ none clash ← regs_collide(ra, rb)
+
+    if clash ⊨ none then return
 
     let reg_plan.LiveRange ∪ none ta ← truth.by_val.get(ai.val)
     let reg_plan.LiveRange ∪ none tb ← truth.by_val.get(aj.val)
 
     if ta ⊭ none and tb ⊭ none and reg_plan.live_ranges_overlap(ta, tb) {
-        emit(mut errors, RegVerifyErrorKind.LiveOverlapConflict, func_id, tb.def_block, -1, aj.origin, "live values v§{v1} [§{lo1}‥§{hi1}] and v§{v2} [§{lo2}‥§{hi2}] both assigned `§{reg}`"(v1: ai.val, lo1: ta.start_pos, hi1: ta.end_pos, v2: aj.val, lo2: tb.start_pos, hi2: tb.end_pos, reg: rj.name))
+        emit(mut errors, RegVerifyErrorKind.LiveOverlapConflict, func_id, tb.def_block, -1, aj.origin, "live values v§{v1} [§{lo1}‥§{hi1}] and v§{v2} [§{lo2}‥§{hi2}] both assigned `§{reg}`"(v1: ai.val, lo1: ta.start_pos, hi1: ta.end_pos, v2: aj.val, lo2: tb.start_pos, hi2: tb.end_pos, reg: clash.name))
     }
 }
 
@@ -770,6 +948,10 @@ fn check_one_spill_request(signed func_id, TrueLiveness truth, map<signed, reg_p
 fn check_one_spill_assignment(signed func_id, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, signed slot_index, signed byte_size, signed align_bytes, map<signed, reg_plan.SpillRequest> req_by_val, mut list<RegVerifyError> errors) → void {
     let signed min_bytes ← ir.scalar_ty_bytes(tlr.ty)
 
+    if a.pair_hi ⊭ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, a.origin, "spilled value v§ must not carry a pair_hi register"(a.val))
+    }
+
     if slot_index ≺ 0 or byte_size ≺ min_bytes or align_bytes ≺ min_bytes or ¬ profile.is_power_of_two(align_bytes) {
         emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, a.origin, "invalid spill location for v§{val}: slot=§{slot}, bytes=§{bytes} (min §{min}), align=§{align}"(val: a.val, slot: slot_index, bytes: byte_size, min: min_bytes, align: align_bytes))
     }
@@ -830,4 +1012,218 @@ fn is_verified_reg_plan_current(VerifiedRegPlan proof, ir.Func current, profile.
     if proof.verified_graph_revision ≢ current.revision then return false
 
     return proof.verified_target_id ≡ p.id and proof.verified_profile_revision ≡ profile_revision
+}
+
++++ faber test
+import from "norma:isa/ir" let ir
+import from "norma:isa/profile" let profile
+import from "norma:isa/validate" let validate
+import from "norma:isa/reg_plan" let reg_plan
+import from "norma:isa/reg_validate" let reg_validate
+import from "norma:lir/types" let types
+
+fn tv_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn tv_inst(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn tv_must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn tv_must_plan(ir.Func f, profile.TargetProfile p, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(tv_must_verify(f), p, 1, mode)
+    }
+    catch errs {
+        panic "expected plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn tv_has_error(list<reg_validate.RegVerifyError> errs, reg_validate.RegVerifyErrorKind want) → bool {
+    return errs.any(fn (reg_validate.RegVerifyError e) capture ∴ e.kind ≡ want)
+}
+
+fn tv_replace_assignment(reg_plan.RegPlan plan, signed val, reg_plan.RegAssignment replacement) → reg_plan.RegPlan {
+    mut list<reg_plan.RegAssignment> out ← copy plan.assignments
+
+    for from out at [i] let a {
+        if a.val ≡ val {
+            out[i] ← replacement
+        }
+    }
+
+    return reg_plan.RegPlan { assignments ← out } from plan
+}
+
+fn tv_assignment_index(list<reg_plan.RegAssignment> xs, signed val) → signed {
+    for from xs at [i] let a {
+        if a.val ≡ val then return i
+    }
+
+    return -1
+}
+
+fn tv_make_multibank_func() → ir.Func {
+    let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+    let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+    let list<ir.FuncParam> params ← [tv_param(0, ir.ScalarTy.I64, 200, 0), tv_param(1, ir.ScalarTy.F64, 200, 0), tv_param(2, v128, 200, 0), tv_param(3, ir.ScalarTy.I128, 200, 0), tv_param(7, ir.ScalarTy.Ptr, 200, 0)]
+    let list<ir.Inst> insts ← [tv_inst(0, 4, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "1.5" } }, ir.origin(200, 0, 0, 0)), ir.make_inst(1, [ir.ValBinding { val ← 5, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 6, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 0 }, ir.origin(200, 0, 1, 0)), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 7, offset ← 0, val ← 4, flags ← mf }, ir.origin(200, 0, 2, 0)), ir.make_void_inst(3, variant ir.ScalarOp.Store { addr ← 7, offset ← 8, val ← 5, flags ← mf }, ir.origin(200, 0, 3, 0)), ir.make_void_inst(4, variant ir.ScalarOp.Store { addr ← 7, offset ← 16, val ← 6, flags ← mf }, ir.origin(200, 0, 4, 0)), ir.make_void_inst(5, variant ir.ScalarOp.Store { addr ← 7, offset ← 32, val ← 2, flags ← mf }, ir.origin(200, 0, 5, 0))]
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [3, 1] }, term_origin ← ir.origin(200, 0, -1, 0) }
+    return ir.Func { id ← 200, name ← "mv", revision ← 1, params ← params, rets ← [ir.ScalarTy.I128, ir.ScalarTy.F64], entry_block ← 0, blocks ← [bb] }
+}
+
+fn tv_make_call_func() → ir.Func {
+    let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+    let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+    let list<ir.FuncParam> params ← [tv_param(0, ir.ScalarTy.I64, 201, 0), tv_param(1, ir.ScalarTy.F64, 201, 0), tv_param(2, v128, 201, 0), tv_param(3, ir.ScalarTy.Ptr, 201, 0)]
+    let ir.FuncSig sig ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+    let list<ir.Inst> insts ← [ir.make_scalar_inst(0, 4, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [0] }, ir.origin(201, 0, 0, 0)), ir.make_scalar_inst(1, 5, ir.ScalarTy.I64, variant ir.ScalarOp.CallIndirect { callee ← 3, sig ← sig, args ← [4] }, ir.origin(201, 0, 1, 0)), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 3, offset ← 0, val ← 1, flags ← mf }, ir.origin(201, 0, 2, 0)), ir.make_void_inst(3, variant ir.ScalarOp.Store { addr ← 3, offset ← 16, val ← 2, flags ← mf }, ir.origin(201, 0, 3, 0))]
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [0, 5] }, term_origin ← ir.origin(201, 0, -1, 0) }
+    return ir.Func { id ← 201, name ← "calls", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+}
+
+describe "norma:isa/reg_validate" {
+    test "accepts valid multi-bank, multi-result, call-clobber, and AllSpill plans" {
+        let ir.Func mf ← tv_make_multibank_func()
+        let ir.Func cf ← tv_make_call_func()
+
+        for from [profile.aarch64_apple_darwin(), profile.aarch64_unknown_linux_gnu(), profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan m_opt ← tv_must_plan(mf, p, reg_plan.AllocMode.Optimized)
+            let reg_plan.RegPlan m_spill ← tv_must_plan(mf, p, reg_plan.AllocMode.AllSpill)
+            let reg_plan.RegPlan c_opt ← tv_must_plan(cf, p, reg_plan.AllocMode.Optimized)
+            assert reg_validate.verify_reg_plan(m_opt, mf, p, 1).is_empty()
+            assert reg_validate.verify_reg_plan(m_spill, mf, p, 1).is_empty()
+            assert reg_validate.verify_reg_plan(c_opt, cf, p, 1).is_empty()
+        }
+    }
+
+    test "rejects missing, aliased, and unexpected i128 pair_hi with InvalidPair" {
+        let ir.Func f ← tv_make_multibank_func()
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let reg_plan.RegPlan valid ← tv_must_plan(f, darwin, reg_plan.AllocMode.Optimized)
+        let reg_plan.RegAssignment ∪ none a_pair ← reg_plan.assignment_for_val(valid, 3)
+        let reg_plan.RegAssignment ∪ none a_gpr ← reg_plan.assignment_for_val(valid, 0)
+        assert a_pair ⊭ none and a_gpr ⊭ none
+
+        match a_pair.location {
+            case reg_plan.ValueLocation.Reg let lo {
+                let reg_plan.RegPlan drop_hi ← tv_replace_assignment(valid, 3, reg_plan.RegAssignment { pair_hi ← null } from a_pair)
+                let reg_plan.RegPlan same_hi ← tv_replace_assignment(valid, 3, reg_plan.RegAssignment { pair_hi ← lo } from a_pair)
+                let reg_plan.RegPlan extra_hi ← tv_replace_assignment(valid, 0, reg_plan.RegAssignment { pair_hi ← lo } from a_gpr)
+                assert tv_has_error(reg_validate.verify_reg_plan(drop_hi, f, darwin, 1), reg_validate.RegVerifyErrorKind.InvalidPair)
+                assert tv_has_error(reg_validate.verify_reg_plan(same_hi, f, darwin, 1), reg_validate.RegVerifyErrorKind.InvalidPair)
+                assert tv_has_error(reg_validate.verify_reg_plan(extra_hi, f, darwin, 1), reg_validate.RegVerifyErrorKind.InvalidPair)
+            }
+            case reg_plan.ValueLocation.Spill let ?, ?, ? then assert false
+        }
+    }
+
+    test "rejects caller-saved GPR, FP, and Vec live across calls with CallClobberConflict" {
+        let ir.Func f ← tv_make_call_func()
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let reg_plan.RegPlan valid ← tv_must_plan(f, darwin, reg_plan.AllocMode.Optimized)
+        let reg_plan.PhysReg x9 ← reg_plan.PhysReg { id ← 9, reg_class ← reg_plan.RegClass.Gpr, name ← "x9", callee_saved ← false, reserved ← false }
+        let reg_plan.PhysReg v0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Fp, name ← "v0", callee_saved ← false, reserved ← false }
+        let reg_plan.PhysReg q8 ← reg_plan.PhysReg { id ← 8, reg_class ← reg_plan.RegClass.Vec, name ← "v8", callee_saved ← false, reserved ← false }
+        let reg_plan.RegAssignment ∪ none ag ← reg_plan.assignment_for_val(valid, 0)
+        let reg_plan.RegAssignment ∪ none af ← reg_plan.assignment_for_val(valid, 1)
+        let reg_plan.RegAssignment ∪ none av ← reg_plan.assignment_for_val(valid, 2)
+        assert ag ⊭ none and af ⊭ none and av ⊭ none
+        let reg_plan.RegPlan bad_gpr ← tv_replace_assignment(valid, 0, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← x9 } } from ag)
+        let reg_plan.RegPlan bad_fp ← tv_replace_assignment(valid, 1, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← v0 } } from af)
+        let reg_plan.RegPlan bad_vec ← reg_plan.RegPlan { spill_requests ← empty } from tv_replace_assignment(valid, 2, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← q8 } } from av)
+        assert tv_has_error(reg_validate.verify_reg_plan(bad_gpr, f, darwin, 1), reg_validate.RegVerifyErrorKind.CallClobberConflict)
+        assert tv_has_error(reg_validate.verify_reg_plan(bad_fp, f, darwin, 1), reg_validate.RegVerifyErrorKind.CallClobberConflict)
+        assert tv_has_error(reg_validate.verify_reg_plan(bad_vec, f, darwin, 1), reg_validate.RegVerifyErrorKind.CallClobberConflict)
+    }
+
+    test "rejects Fp/Vec same-id overlap and i128 pair_hi overlap with LiveOverlapConflict" {
+        let ir.Func f ← tv_make_multibank_func()
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let reg_plan.RegPlan valid ← tv_must_plan(f, darwin, reg_plan.AllocMode.Optimized)
+        let reg_plan.RegAssignment ∪ none af ← reg_plan.assignment_for_val(valid, 1)
+        let reg_plan.RegAssignment ∪ none av ← reg_plan.assignment_for_val(valid, 2)
+        let reg_plan.RegAssignment ∪ none ap ← reg_plan.assignment_for_val(valid, 3)
+        let reg_plan.RegAssignment ∪ none ag ← reg_plan.assignment_for_val(valid, 0)
+        assert af ⊭ none and av ⊭ none and ap ⊭ none and ag ⊭ none
+
+        match af.location {
+            case reg_plan.ValueLocation.Reg let fr {
+                let reg_plan.PhysReg clash_vec ← reg_plan.PhysReg { id ← fr.id, reg_class ← reg_plan.RegClass.Vec, name ← fr.name, callee_saved ← false, reserved ← false }
+                let reg_plan.RegPlan fp_vec_clash ← tv_replace_assignment(valid, 2, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← clash_vec } } from av)
+                assert tv_has_error(reg_validate.verify_reg_plan(fp_vec_clash, f, darwin, 1), reg_validate.RegVerifyErrorKind.LiveOverlapConflict)
+            }
+            case reg_plan.ValueLocation.Spill let ?, ?, ? then assert false
+        }
+
+        let reg_plan.PhysReg ∪ none hi ← ap.pair_hi
+        assert hi ⊭ none
+        let reg_plan.RegPlan pair_gpr_clash ← tv_replace_assignment(valid, 0, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← hi } } from ag)
+        assert tv_has_error(reg_validate.verify_reg_plan(pair_gpr_clash, f, darwin, 1), reg_validate.RegVerifyErrorKind.LiveOverlapConflict)
+    }
+
+    test "rejects class mismatch and missing callee_saved_fp_used" {
+        let ir.Func f ← tv_make_call_func()
+        let profile.TargetProfile win ← profile.x86_64_pc_windows_msvc()
+        let reg_plan.RegPlan valid ← tv_must_plan(f, win, reg_plan.AllocMode.Optimized)
+        let reg_plan.RegAssignment ∪ none ag ← reg_plan.assignment_for_val(valid, 0)
+        assert ag ⊭ none
+        let reg_plan.PhysReg bad_fp ← reg_plan.PhysReg { id ← 6, reg_class ← reg_plan.RegClass.Fp, name ← "xmm6", callee_saved ← true, reserved ← false }
+        let reg_plan.RegPlan wrong_class ← tv_replace_assignment(valid, 0, reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Reg { reg ← bad_fp } } from ag)
+        assert tv_has_error(reg_validate.verify_reg_plan(wrong_class, f, win, 1), reg_validate.RegVerifyErrorKind.RegClassMismatch)
+        let reg_plan.RegPlan dropped_fp_cs ← reg_plan.RegPlan { callee_saved_fp_used ← empty } from valid
+        assert tv_has_error(reg_validate.verify_reg_plan(dropped_fp_cs, f, win, 1), reg_validate.RegVerifyErrorKind.MissingCalleeSaved)
+    }
+
+    test "rejects undersized/unaligned i128 spill and tampered fixed pair constraints" {
+        let ir.Func f ← tv_make_multibank_func()
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let reg_plan.RegPlan all_sp ← tv_must_plan(f, darwin, reg_plan.AllocMode.AllSpill)
+        let reg_plan.RegAssignment ∪ none a_pair ← reg_plan.assignment_for_val(all_sp, 3)
+        assert a_pair ⊭ none
+        mut list<reg_plan.SpillRequest> bad_reqs ← copy all_sp.spill_requests
+
+        for from bad_reqs at [i] let sr {
+            if sr.val ≡ 3 {
+                bad_reqs[i] ← reg_plan.SpillRequest { byte_size ← 8, align_bytes ← 8 } from sr
+            }
+        }
+
+        mut list<reg_plan.RegAssignment> bad_assigns ← copy all_sp.assignments
+        let signed pair_idx ← tv_assignment_index(bad_assigns, 3)
+        assert pair_idx ≽ 0
+
+        match a_pair.location {
+            case reg_plan.ValueLocation.Spill let slot, ?, ? {
+                bad_assigns[pair_idx] ← reg_plan.RegAssignment { location ← variant reg_plan.ValueLocation.Spill { slot_index ← slot, byte_size ← 8, align_bytes ← 8 } } from a_pair
+            }
+            case reg_plan.ValueLocation.Reg let ? then assert false
+        }
+
+        let list<reg_validate.RegVerifyError> sp_errs ← reg_validate.verify_reg_plan(reg_plan.RegPlan { spill_requests ← bad_reqs, assignments ← bad_assigns } from all_sp, f, darwin, 1)
+        assert tv_has_error(sp_errs, reg_validate.RegVerifyErrorKind.InvalidSpill)
+        let reg_plan.PhysReg x0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "x0", callee_saved ← false, reserved ← false }
+        let reg_plan.PhysReg x1 ← reg_plan.PhysReg { id ← 1, reg_class ← reg_plan.RegClass.Gpr, name ← "x1", callee_saved ← false, reserved ← false }
+        let reg_plan.FixedConstraint missing_hi_fc ← reg_plan.FixedConstraint { val ← 3, pos ← 0, reg ← x0, origin ← ir.origin(200, 0, -1, 0) }
+        let reg_plan.RegPlan opt ← tv_must_plan(f, darwin, reg_plan.AllocMode.Optimized)
+        assert tv_has_error(reg_validate.verify_reg_plan(reg_plan.RegPlan { fixed_constraints ← [missing_hi_fc] } from opt, f, darwin, 1), reg_validate.RegVerifyErrorKind.InvalidPair)
+        let reg_plan.FixedConstraint pair_fc ← reg_plan.FixedConstraint { val ← 3, pos ← 0, reg ← x0, origin ← ir.origin(200, 0, -1, 0), pair_hi ← x1 }
+
+        do {
+            let reg_plan.RegPlan constrained ← reg_plan.plan_func_regs_with_constraints(tv_must_verify(f), darwin, 1, reg_plan.AllocMode.Optimized, [pair_fc])
+            assert reg_validate.verify_reg_plan(constrained, f, darwin, 1).is_empty()
+        }
+        catch err {
+            assert false
+        }
+    }
 }

@@ -205,8 +205,13 @@ fn check_labels_and_banks() → void {
     assert reg_plan.reg_class_name(reg_plan.RegClass.Gpr) ≡ "gpr"
     assert reg_plan.reg_class_name(reg_plan.RegClass.Fp) ≡ "fp"
     assert reg_plan.reg_class_name(reg_plan.RegClass.Vec) ≡ "vec"
+    assert reg_plan.reg_class_name(reg_plan.RegClass.GprPair) ≡ "gpr-pair"
+    assert reg_plan.reg_class_for_scalar_ty(ir.ScalarTy.I64) ≡ reg_plan.RegClass.Gpr
+    assert reg_plan.reg_class_for_scalar_ty(ir.ScalarTy.F64) ≡ reg_plan.RegClass.Fp
+    assert reg_plan.reg_class_for_scalar_ty(ir.ScalarTy.I128) ≡ reg_plan.RegClass.GprPair
     assert reg_plan.alloc_mode_name(reg_plan.AllocMode.Baseline) ≡ "baseline"
     assert reg_plan.alloc_mode_name(reg_plan.AllocMode.Optimized) ≡ "optimized"
+    assert reg_plan.alloc_mode_name(reg_plan.AllocMode.AllSpill) ≡ "all-spill"
     assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.StackProfileForbidden) ≡ "stack-profile-forbidden"
     assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.InvalidProfile) ≡ "invalid-profile"
     assert reg_plan.error_kind_name(reg_plan.RegPlanErrorKind.UnverifiedGraph) ≡ "unverified-graph"
@@ -242,8 +247,10 @@ fn check_low_and_disjoint_pressure(profile.TargetProfile p) → void {
     let ir.Func low ← make_low_pressure_func()
     let reg_plan.RegPlan low_base ← must_plan(low, p, 1, reg_plan.AllocMode.Baseline)
     let reg_plan.RegPlan low_opt ← must_plan(low, p, 1, reg_plan.AllocMode.Optimized)
+    let reg_plan.RegPlan low_all_spill ← must_plan(low, p, 1, reg_plan.AllocMode.AllSpill)
     assert low_base.spill_requests.is_empty()
     assert low_opt.spill_requests.is_empty()
+    assert low_all_spill.spill_requests.length() ≡ low_all_spill.live_ranges.length()
     assert ¬ low_opt.callee_saved_used.is_empty()
     assert_no_overlapping_reg_conflicts(low_base, bank)
     assert_no_overlapping_reg_conflicts(low_opt, bank)
@@ -348,6 +355,16 @@ fn check_constraints() → void {
     assert d1 ⊭ none and d1.id ≡ 0 and d2 ⊭ none and d2.id ≡ 0
     let reg_plan.FixedConstraint bad_pos ← reg_plan.FixedConstraint { val ← 1, pos ← 6, reg ← x0, origin ← ir.origin(2, 0, 0, 7) }
     assert_plan_fails(must_verify(chain), darwin, 1, reg_plan.AllocMode.Optimized, [bad_pos], reg_plan.RegPlanErrorKind.InvalidConstraint, "2:0:0+7")
+
+    do {
+        let list<reg_plan.FixedConstraint> derived ← reg_plan.derive_abi_and_op_constraints(low, profile.x86_64_unknown_linux_gnu())
+        assert ¬ derived.is_empty()
+        let reg_plan.RegPlan dp ← must_plan_constrained(low, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Optimized, derived)
+        assert dp.spill_requests.is_empty()
+    }
+    catch err {
+        panic reg_plan.format_error(err)
+    }
 }
 
 fn assert_plan_fails(validate.VerifiedFunc vf, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode, list<reg_plan.FixedConstraint> cs, reg_plan.RegPlanErrorKind expected, string origin_sub) → void {
