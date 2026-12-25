@@ -1,0 +1,156 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/select\_wide\_fp.fab} defines the frozen
+interface for x86-64 128-bit wide integer (\texttt{i128}), IEEE-754 scalar
+floating-point (\texttt{f32}/\texttt{f64}, FMA, rounding), 128-bit SIMD vector
+(\texttt{v128}), and atomic instruction selection over \texttt{encode.CodeBuf}
+and verified \texttt{norma:isa} constraint plans.
+
+\subsection*{Wave 4a Stub Contract}
+In Wave 4a (\texttt{\#2696}), all wide, float, vector, and atomic selector
+entry points fail closed with an explicit error identifying follow-up issue
+\texttt{\#2701}. Freezing this surface allows Wave 4b to implement wide and FP
+instruction selection in parallel without merge conflicts.
+
++++ faber
+# Frozen x86-64 wide i128, float/FMA, SIMD, and atomic selector stub (Wave 4b #2701).
+
+import from "norma:isa/float_ops"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/simd_atomic"
+import from "norma:isa/validate"
+import from "norma:isa/wide"
+import from "./encode"
+
+const string STUB_ISSUE = "#2701"
+
+@ public
+fn supports_wide_op(wide.WideOp op) → bool {
+    match op {
+        case wide.WideOp.Const let ? then return false
+        case _ then return false
+    }
+}
+
+@ public
+fn select_wide_constraint(mut encode.CodeBuf buf, ir.Func func, wide.VerifiedWideConstraint wc, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 wide integer selector not yet implemented (§): fn § constraint §"(STUB_ISSUE, func.name, wc.constraint.id)
+}
+
+@ public
+fn select_float_constraint(mut encode.CodeBuf buf, ir.Func func, float_ops.VerifiedFloatConstraint fc, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 float selector not yet implemented (§): fn § constraint §"(STUB_ISSUE, func.name, fc.constraint.id)
+}
+
+@ public
+fn select_simd_constraint(mut encode.CodeBuf buf, ir.Func func, simd_atomic.VerifiedSimdConstraint vc, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 SIMD selector not yet implemented (§): fn § constraint §"(STUB_ISSUE, func.name, vc.constraint.id)
+}
+
+@ public
+fn select_atomic_constraint(mut encode.CodeBuf buf, ir.Func func, simd_atomic.VerifiedAtomicConstraint ac, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 atomic selector not yet implemented (§): fn § constraint §"(STUB_ISSUE, func.name, ac.constraint.id)
+}
+
+@ public
+fn select_wide_fp_func(mut encode.CodeBuf buf, validate.VerifiedFunc vf, legalize.LegalizedFunc lf, list<wide.VerifiedWideConstraint> wide_ops, list<float_ops.VerifiedFloatConstraint> float_list, simd_atomic.VerifiedCapabilityPlan ∪ none cap_plan, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← lf.source_revision
+    let signed ? ← wide_ops.length()
+    let signed ? ← float_list.length()
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+
+    if cap_plan ≢ null {
+        let signed ? ← cap_plan.verified_func_id
+    }
+
+    throw "x86_64 wide/fp selector not yet implemented (§): fn §"(STUB_ISSUE, vf.func.name)
+}
+
++++ faber test
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "norma:isa/wide"
+import from "./encode"
+import from "./select_wide_fp"
+
+fn sample_vf() → validate.VerifiedFunc {
+    let ir.Origin orig ← ir.Origin { lir_func ← 0, lir_block ← 0, lir_inst ← 0, derived_step ← 0 }
+    let ir.Inst inst ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← orig }
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [inst], term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
+    let ir.Func f ← ir.Func { id ← 0, name ← "fp_stub", revision ← 0, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch err {
+        panic "sample_vf failed: §"(err.length())
+    }
+}
+
+describe "x86_64 select_wide_fp stub" {
+    test "fails closed with #2701 refusal and leaves CodeBuf empty" {
+        assert ¬ select_wide_fp.supports_wide_op(variant wide.WideOp.BitNot)
+
+        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+        let validate.VerifiedFunc vf ← sample_vf()
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+        mut reg_validate.VerifiedRegPlan ∪ none vrp ← null
+        mut frame.VerifiedFramePlan ∪ none vfp ← null
+
+        do {
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
+            vrp ← reg_validate.verify_reg_plan_proof(rp, vf.func, p, 0)
+            let frame.FramePlan fp ← frame.build_frame_plan(vf.func, rp, null, 0, p, 0)
+            vfp ← frame.verify_frame_plan_proof(fp, vf.func, rp, null, p, 0)
+        }
+        catch err {
+            panic "plan failed"
+        }
+
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut string msg ← ""
+
+        if vrp ⊭ none and vfp ⊭ none {
+            do {
+                select_wide_fp.select_wide_fp_func(mut buf, vf, lf, empty, empty, null, vrp, vfp, p)
+            }
+            catch err {
+                msg ← err
+            }
+        }
+
+        assert msg.contains("#2701")
+        assert buf.bytes.is_empty()
+    }
+}

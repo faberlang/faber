@@ -1,0 +1,576 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/pipeline.fab} composes the pure-Faber x86-64
+compilation pipeline from LIR documents or verified \texttt{norma:isa} modules
+into relocatable ELF64 objects (\texttt{norma:object/elf}) and synchronized
+Intel-syntax assembly listings (\texttt{./asm}):
+\begin{enumerate}
+  \item Extract \texttt{+++ sexp lir} payloads and decode with
+        \texttt{norma:lir.decode\_bounded\_with\_header}.
+  \item Validate wire format versions, required feature tags against
+        \texttt{norma:isa/profile}, and structural LIR invariants via
+        \texttt{norma:lir.validate\_proof}.
+  \item Lower and legalize via \texttt{norma:isa/lower},
+        \texttt{norma:isa/effects}, \texttt{norma:isa/legalize},
+        \texttt{norma:isa/reg\_plan}/\texttt{reg\_validate}, and
+        \texttt{norma:isa/frame}.
+  \item Dispatch instruction selection to \texttt{./select\_int},
+        \texttt{./select\_wide\_fp}, and \texttt{./select\_abi}, then assemble
+        or disassemble the resulting \texttt{elf.ElfInput} through a clean
+        container switch (\texttt{Container.Elf} $\to$
+        \texttt{elf.emit\_x86\_64\_object}; \texttt{Container.Coff} reserved for
+        \texttt{\#1569}).
+\end{enumerate}
+
++++ faber
+# Pure-Faber x86-64 compilation pipeline over norma:isa, norma:lir, and norma:object/elf.
+
+import from "./encode"
+import from "./asm"
+import from "./select_int"
+import from "./select_wide_fp"
+import from "./select_abi"
+import from "norma:emitter/protocol"
+import from "norma:isa/effects"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/lower"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "norma:lir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+import from "norma:lir/validate" let validator
+import from "norma:object/elf"
+
+const string TARGET_NAME = "x86_64"
+
+@ public
+class PipelineError {
+    let string stage
+    let string message
+}
+
+@ public
+class DisplayTokens {
+    mut string true_token = "true"
+    mut string false_token = "false"
+    mut string none_token = "none"
+    mut string tuple_token = "tuple"
+}
+
+@ public
+fn default_display_tokens() → DisplayTokens {
+    return DisplayTokens {}
+}
+
+@ public
+fn format_pipeline_error(PipelineError err) → string {
+    return "x86_64 pipeline error [§{stage}]: §{msg}"(stage: err.stage, msg: err.message)
+}
+
+fn pipe_err(string stage, string message) → PipelineError {
+    return PipelineError { stage ← stage, message ← message }
+}
+
+@ public
+fn refusal_from_error(PipelineError err) → protocol.Refusal {
+    if err.stage ∈ ["extract", "decode", "lir-validate"] then return protocol.target_refusal(TARGET_NAME, "input", "x86_64_input_error", err.stage, err.message)
+
+    if err.stage ∈ ["select-int", "select-wide-fp", "select-abi", "container"] then return protocol.not_yet(TARGET_NAME, err.stage, err.message)
+
+    return protocol.target_refusal(TARGET_NAME, "codegen", "x86_64_§_error"(err.stage), err.stage, err.message)
+}
+
+@ public
+fn supports_arch(string arch) → bool {
+    return arch ∈ ["", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64", "x86-64", "amd64"]
+}
+
+@ public
+fn resolve_profile(string arch) → profile.TargetProfile ⇥ PipelineError {
+    let string normalized ← arch.trim()
+
+    if normalized.is_empty() or normalized ∈ ["x86_64-unknown-linux-gnu", "x86_64", "x86-64", "amd64"] {
+        return profile.x86_64_unknown_linux_gnu()
+    }
+
+    if normalized ≡ "x86_64-pc-windows-msvc" then return profile.x86_64_pc_windows_msvc()
+
+    throw pipe_err("arch", "unsupported target architecture `§`"(normalized))
+}
+
+@ public
+fn extract_lir_sexp(string document) → string ⇥ PipelineError {
+    let string trimmed ← document.trim()
+
+    if trimmed.starts_with("(") then return trimmed
+
+    let list<string> lines ← document.split("\n")
+    mut bool in_lir ← false
+    mut bool found ← false
+    mut list<string> out ← empty
+
+    for from lines let raw_line {
+        let string line ← raw_line.replace("\r", "")
+
+        if line.starts_with("+++ ") {
+            let string header ← line.slice(4, line.length()).trim()
+
+            if header ≡ "sexp lir" or header.starts_with("sexp lir ") {
+                reject found throw pipe_err("extract", "duplicate `+++ sexp lir` sections")
+                in_lir ← true
+                found ← true
+                continue
+            }
+
+            in_lir ← false
+            continue
+        }
+
+        if in_lir {
+            out.append(line)
+        }
+    }
+
+    require found throw pipe_err("extract", "document contains no `+++ sexp lir` section")
+    let string payload ← out.join("\n").trim()
+    reject payload.is_empty() throw pipe_err("extract", "empty `+++ sexp lir` section")
+    return payload
+}
+
+fn decode_lir_header(string payload) → types.LirHeader ⇥ PipelineError {
+    do {
+        return lir.decode_header(payload)
+    }
+    catch err {
+        throw pipe_err("decode", lir.format_codec_error(err))
+    }
+}
+
+fn check_lir_header(string payload, program.Program prog, profile.TargetProfile p) → void ⇥ PipelineError {
+    let types.LirHeader hdr ← decode_lir_header(payload)
+
+    if hdr.family ≡ types.WireFamily.Canonical {
+        if hdr.version ≢ lir.CANONICAL_FORMAT_VERSION then throw pipe_err("decode", "unsupported canonical LIR format §"(hdr.version))
+    }
+    elif hdr.version ≢ lir.SCHEMA_VERSION {
+        throw pipe_err("decode", "unsupported LIR schema §"(hdr.version))
+    }
+
+    let list<string> tags ← when hdr.requires.is_empty() then lir.required_feature_tags(prog) else hdr.requires
+    let list<profile.ProfileError> errs ← profile.check_required_tags(p, tags)
+
+    if ¬ errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(errs[0]))
+}
+
+fn decode_lir_bounded(string payload) → program.Program ⇥ PipelineError {
+    do {
+        return lir.decode_bounded(payload ↦ list<b8>, lir.default_limits())
+    }
+    catch err {
+        throw pipe_err("decode", lir.format_codec_error(err))
+    }
+}
+
+fn validate_lir_program(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
+    do {
+        return lir.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("lir-validate", lir.format_error(errs[0]))
+    }
+}
+
+fn check_target_profile(profile.TargetProfile p) → void ⇥ PipelineError {
+    let list<profile.ProfileError> errs ← profile.validate_profile(p)
+
+    if ¬ errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(errs[0]))
+
+    if p.arch ≢ profile.Arch.X86_64 then throw pipe_err("profile", "expected x86_64 target profile, got `§`"(p.id))
+}
+
+fn lower_to_isa(validator.ValidatedLir valid_lir, profile.TargetProfile p) → lower.LoweredModule ⇥ PipelineError {
+    do {
+        return lower.lower_for_profile(valid_lir, p)
+    }
+    catch err {
+        throw pipe_err("lower", lower.format_lower_error(err))
+    }
+}
+
+fn verify_isa_func(ir.Func f) → validate.VerifiedFunc ⇥ PipelineError {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw pipe_err("validate", validate.format_error(errs[0]))
+    }
+}
+
+fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p) → reg_validate.VerifiedRegPlan ⇥ PipelineError {
+    do {
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
+        let _ ? ← reg_plan.assignment_for_val(rp, 0)
+        let _ ? ← reg_plan.spill_for_val(rp, 0)
+        return reg_validate.verify_reg_plan_proof(rp, vf.func, p, 0)
+    }
+    catch errs {
+        throw pipe_err("reg-plan", "register planning/verification failed for fn `§`"(vf.func.name))
+    }
+}
+
+fn build_and_verify_frame(ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p) → frame.VerifiedFramePlan ⇥ PipelineError {
+    do {
+        let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 0)
+        return frame.verify_frame_plan_proof(fp, f, rp, null, p, 0)
+    }
+    catch errs {
+        throw pipe_err("frame", "frame planning/verification failed for fn `§`"(f.name))
+    }
+}
+
+fn lower_func_to_code(mut encode.CodeBuf buf, validate.VerifiedFunc vf_in, profile.TargetProfile p, bool opt_basic) → void ⇥ PipelineError {
+    buf.align_to(1)
+    let effects.SelectResult sr ← effects.if_convert_diamonds(vf_in, p, opt_basic)
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)
+    let list<legalize.LegalizeError> gate_errs ← legalize.check_encoding_ready(lf)
+
+    if ¬ gate_errs.is_empty() then throw pipe_err("legalize", legalize.format_legalize_error(gate_errs[0]))
+
+    let validate.VerifiedFunc vf ← verify_isa_func(lf.func)
+    let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_regs(vf, p)
+    let frame.VerifiedFramePlan vfp ← build_and_verify_frame(vf.func, vrp.plan, p)
+
+    do {
+        select_int.select_int_func(mut buf, vf, lf, vrp, vfp, empty, p)
+    }
+    catch msg {
+        throw pipe_err("select-int", msg)
+    }
+}
+
+fn check_wide_fp_stub_ready(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan vrp, frame.VerifiedFramePlan vfp, profile.TargetProfile p) → void ⇥ PipelineError {
+    mut encode.CodeBuf scratch ← encode.new_code_buf()
+
+    do {
+        select_wide_fp.select_wide_fp_func(mut scratch, vf, lf, empty, empty, null, vrp, vfp, p)
+    }
+    catch msg {
+        throw pipe_err("select-wide-fp", msg)
+    }
+}
+
+fn check_abi_stub_ready(ir.Func f, profile.TargetProfile p) → select_abi.DataLayoutResult ⇥ PipelineError {
+    mut encode.CodeBuf scratch ← encode.new_code_buf()
+
+    do {
+        select_abi.emit_entry_adapter(mut scratch, f, 0, p)
+        return select_abi.layout_module_data(empty, p)
+    }
+    catch msg {
+        throw pipe_err("select-abi", msg)
+    }
+}
+
+@ public
+fn build_elf_input_from_code(mut encode.CodeBuf buf, select_abi.DataLayoutResult data, list<elf.DefinedSym> text_syms) → elf.ElfInput ⇥ PipelineError {
+    do {
+        buf.patch_labels()
+    }
+    catch err {
+        throw pipe_err("encode", encode.format_encode_error(err))
+    }
+
+    mut list<elf.DefinedSym> all_syms ← empty
+    all_syms.extend(text_syms)
+    all_syms.extend(data.defined)
+    return elf.ElfInput { text_bytes ← buf.bytes, rodata ← data.rodata, rodata_align ← data.rodata_align, rw_data ← data.rw_data, rw_data_align ← data.rw_data_align, bss_size ← data.bss_size, bss_align ← data.bss_align, defined ← all_syms, text_relocs ← buf.relocs, data_relocs ← data.data_relocs }
+}
+
+@ public
+fn emit_container_bytes(profile.TargetProfile p, elf.ElfInput input) → list<b8> ⇥ PipelineError {
+    match p.container {
+        case profile.Container.Elf {
+            do {
+                return elf.emit_x86_64_object(input)
+            }
+            catch err {
+                throw pipe_err("elf", elf.format_elf_error(err))
+            }
+        }
+        case profile.Container.Coff then throw pipe_err("container", "COFF object emission for target `§` is not yet implemented (#1569)"(p.id))
+        case _ then throw pipe_err("container", "unsupported container `§` for x86_64 target `§`"(profile.container_name(p.container), p.id))
+    }
+}
+
+@ public
+fn assemble_elf_object(elf.ElfInput input) → list<b8> ⇥ PipelineError {
+    return emit_container_bytes(profile.x86_64_unknown_linux_gnu(), input)
+}
+
+@ public
+fn render_elf_assembly(elf.ElfInput input) → string ⇥ PipelineError {
+    do {
+        return asm.render(input)
+    }
+    catch msg {
+        throw pipe_err("asm", msg)
+    }
+}
+
+fn compile_verified_module_to_elf_input(validate.VerifiedModule vm, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
+    let string ? ← tokens.true_token
+    check_target_profile(p)
+    require vm.module.functions.length() ≻ 0 throw pipe_err("validate", "module contains no functions")
+
+    if p.container ≡ profile.Container.Coff then throw pipe_err("container", "COFF object emission for target `§` is not yet implemented (#1569)"(p.id))
+
+    mut encode.CodeBuf buf ← encode.new_code_buf()
+    mut list<elf.DefinedSym> text_syms ← empty
+    let ir.Func first_fn ← vm.module.functions[0]
+    let _ ? ← ir.find_func(vm.module, first_fn.id)
+    let _ ? ← ir.block_ids(first_fn)
+    let select_abi.DataLayoutResult data ← check_abi_stub_ready(first_fn, p)
+
+    for from vm.module.functions let f {
+        let validate.VerifiedFunc vf ← verify_isa_func(f)
+        let signed fn_off ← buf.offset()
+        lower_func_to_code(mut buf, vf, p, opt_basic)
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+        let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_regs(vf, p)
+        let frame.VerifiedFramePlan vfp ← build_and_verify_frame(vf.func, vrp.plan, p)
+        check_wide_fp_stub_ready(vf, lf, vrp, vfp, p)
+        text_syms.append(elf.DefinedSym { name ← f.name, section ← elf.SectionKind.Text, offset ← fn_off, size ← buf.offset() - fn_off, global ← true })
+    }
+
+    return build_elf_input_from_code(mut buf, data, text_syms)
+}
+
+fn compile_program_to_elf_input(program.Program prog, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
+    check_target_profile(p)
+    let list<profile.ProfileError> tag_errs ← profile.check_required_tags(p, lir.required_feature_tags(prog))
+
+    if ¬ tag_errs.is_empty() then throw pipe_err("profile", profile.format_profile_error(tag_errs[0]))
+
+    let validator.ValidatedLir valid_lir ← validate_lir_program(prog)
+    let lower.LoweredModule lowered ← lower_to_isa(valid_lir, p)
+    return compile_verified_module_to_elf_input(lowered.verified, p, opt_basic, tokens)
+}
+
+fn compile_payload_to_elf_input(string payload, profile.TargetProfile p, bool opt_basic, DisplayTokens tokens) → elf.ElfInput ⇥ PipelineError {
+    check_target_profile(p)
+    let program.Program prog ← decode_lir_bounded(payload)
+    check_lir_header(payload, prog, p)
+    return compile_program_to_elf_input(prog, p, opt_basic, tokens)
+}
+
+@ public
+fn emit_object_from_module(validate.VerifiedModule vm, string arch, bool opt_basic) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile p ← resolve_profile(arch)
+    let elf.ElfInput input ← compile_verified_module_to_elf_input(vm, p, opt_basic, default_display_tokens())
+    return emit_container_bytes(p, input)
+}
+
+@ public
+fn emit_payload(string payload, string arch, bool opt_basic, DisplayTokens tokens) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile p ← resolve_profile(arch)
+    let elf.ElfInput input ← compile_payload_to_elf_input(payload, p, opt_basic, tokens)
+    return emit_container_bytes(p, input)
+}
+
+@ public
+fn emit_document(string document, string arch, bool opt_basic, DisplayTokens tokens) → list<b8> ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_payload(payload, arch, opt_basic, tokens)
+}
+
+@ public
+fn emit_program(program.Program prog, string arch, bool opt_basic, DisplayTokens tokens) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile p ← resolve_profile(arch)
+    let elf.ElfInput input ← compile_program_to_elf_input(prog, p, opt_basic, tokens)
+    return emit_container_bytes(p, input)
+}
+
+@ public
+fn emit_assembly_payload(string payload, string arch, bool opt_basic, DisplayTokens tokens) → string ⇥ PipelineError {
+    let profile.TargetProfile p ← resolve_profile(arch)
+    let elf.ElfInput input ← compile_payload_to_elf_input(payload, p, opt_basic, tokens)
+    return render_elf_assembly(input)
+}
+
+@ public
+fn emit_assembly_document(string document, string arch, bool opt_basic, DisplayTokens tokens) → string ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_assembly_payload(payload, arch, opt_basic, tokens)
+}
+
+@ public
+fn emit_assembly_program(program.Program prog, string arch, bool opt_basic, DisplayTokens tokens) → string ⇥ PipelineError {
+    let profile.TargetProfile p ← resolve_profile(arch)
+    let elf.ElfInput input ← compile_program_to_elf_input(prog, p, opt_basic, tokens)
+    return render_elf_assembly(input)
+}
+
++++ faber test
+import from "./asm"
+import from "./encode"
+import from "./pipeline"
+import from "./select_abi"
+import from "norma:emitter/protocol"
+import from "norma:isa/profile"
+import from "norma:object/elf"
+
+fn u16_le(list<b8> raw, signed off) → signed {
+    let signed lo ← raw[off] ↦ signed
+    let signed hi ← raw[off + 1] ↦ signed
+    return lo ∨ (hi ⇐ 8)
+}
+
+describe "x86_64 pipeline ELF and assembly integration" {
+    test "assembles valid ELF64 EM_X86_64 objects and matching Intel assembly from CodeBuf" {
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        buf.push(encode.RBP)
+        buf.mov_reg(true, encode.RBP, encode.RSP)
+        buf.lea_rip_symbol(0, encode.RAX, "msg_ro")
+        buf.call_symbol(0, "callee")
+        buf.pop(encode.RBP)
+        buf.ret()
+
+        let select_abi.DataLayoutResult data ← select_abi.DataLayoutResult { rodata ← elf.bytes_from_signed([0x48, 0x69]) ⊥ empty, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 16, bss_align ← 8, defined ← [elf.DefinedSym { name ← "msg_ro", section ← elf.SectionKind.Rodata, offset ← 0, size ← 2, global ← false }], data_relocs ← empty, sym_names ← empty }
+        let list<elf.DefinedSym> text_syms ← [elf.DefinedSym { name ← "main", section ← elf.SectionKind.Text, offset ← 0, size ← buf.bytes.length(), global ← true }]
+
+        mut list<b8> obj ← empty
+        mut string listing ← ""
+
+        do {
+            let elf.ElfInput input ← pipeline.build_elf_input_from_code(mut buf, data, text_syms)
+            obj ← pipeline.assemble_elf_object(input)
+            listing ← pipeline.render_elf_assembly(input)
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+
+        assert obj.length() ≻ 64
+        assert (obj[0] ↦ signed) ≡ 0x7F
+        assert (obj[1] ↦ signed) ≡ 0x45
+        assert (obj[2] ↦ signed) ≡ 0x4C
+        assert (obj[3] ↦ signed) ≡ 0x46
+        assert u16_le(obj, 16) ≡ 1
+        assert u16_le(obj, 18) ≡ 62
+
+        assert listing.contains(".globl main")
+        assert listing.contains("lea rax, [rip + msg_ro]")
+        assert listing.contains("call callee")
+        assert listing.contains("msg_ro:\n    .byte 72")
+    }
+
+    test "fails closed on COFF container until #1569" {
+        let select_abi.DataLayoutResult empty_data ← select_abi.empty_data_layout()
+        let elf.ElfInput input ← elf.ElfInput { text_bytes ← empty, rodata ← empty_data.rodata, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← empty, text_relocs ← empty, data_relocs ← empty }
+        mut string stage ← ""
+        mut string msg ← ""
+
+        do {
+            let _ ? ← pipeline.emit_container_bytes(profile.x86_64_pc_windows_msvc(), input)
+        }
+        catch err {
+            stage ← err.stage
+            msg ← err.message
+        }
+
+        assert stage ≡ "container"
+        assert msg.contains("#1569")
+    }
+}
+
+describe "x86_64 pipeline fail-closed front-end and stub boundaries" {
+    test "extracts +++ sexp lir sections and rejects missing or duplicate sections" {
+        let string doc ← "+++ toml\n+++ sexp lir\n(lir (format 1) (requires ()) (name \"ex\"))\n+++ faber\n"
+
+        do {
+            let string extracted ← pipeline.extract_lir_sexp(doc)
+            assert extracted.starts_with("(lir")
+        }
+        catch err {
+            panic pipeline.format_pipeline_error(err)
+        }
+
+        mut string err_stage ← ""
+
+        do {
+            let _ ? ← pipeline.extract_lir_sexp(«+++ toml
+locale = "en"
+»)
+        }
+        catch err {
+            err_stage ← err.stage
+        }
+
+        assert err_stage ≡ "extract"
+    }
+
+    test "routes valid LIR documents through lower/reg/frame and fails closed on selector stubs" {
+        let string doc ← «+++ sexp lir
+(lir (format 1) (requires ()) (name "ret42") (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 42))) (ret v0)))))»
+        mut string stage_obj ← ""
+        mut string msg_obj ← ""
+
+        do {
+            let _ ? ← pipeline.emit_document(doc, "x86_64-unknown-linux-gnu", true, pipeline.default_display_tokens())
+        }
+        catch err {
+            stage_obj ← err.stage
+            msg_obj ← err.message
+            let protocol.Refusal r ← pipeline.refusal_from_error(err)
+            assert r.target ≡ "x86_64"
+            assert r.category ≡ "not_yet"
+        }
+
+        assert stage_obj ∈ ["select-abi", "select-int", "select-wide-fp"]
+        assert msg_obj.contains("#270")
+
+        mut string stage_asm ← ""
+
+        do {
+            let _ ? ← pipeline.emit_assembly_document(doc, "", false, pipeline.default_display_tokens())
+        }
+        catch err {
+            stage_asm ← err.stage
+        }
+
+        assert stage_asm ∈ ["select-abi", "select-int", "select-wide-fp"]
+    }
+
+    test "rejects unsupported arch and unknown LIR feature tags cleanly" {
+        mut string arch_stage ← ""
+
+        do {
+            let _ ? ← pipeline.resolve_profile("aarch64-apple-darwin")
+        }
+        catch err {
+            arch_stage ← err.stage
+        }
+
+        assert arch_stage ≡ "arch"
+
+        let string bad_req ← «(lir (format 1) (requires (unknown-tag-v9)) (name "bad") (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 1))) (ret v0)))))»
+        mut string req_stage ← ""
+
+        do {
+            let _ ? ← pipeline.emit_payload(bad_req, "x86_64", false, pipeline.default_display_tokens())
+        }
+        catch err {
+            req_stage ← err.stage
+        }
+
+        assert req_stage ∈ ["decode", "profile"]
+    }
+}

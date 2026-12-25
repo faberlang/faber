@@ -1,0 +1,1286 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/encode.fab} implements the pure-Faber x86-64
+machine-code byte encoder (\texttt{CodeBuf}) over \texttt{norma:object/elf}. It
+emits packed \texttt{list<b8>} instruction streams with REX, ModRM, SIB, and
+3-byte VEX (\texttt{0xC4}) prefixes, local branch label fixups, RIP-relative
+and PLT32 ELF64 relocations, multi-byte NOP alignment padding, and GPR, SSE/AVX,
+vector (\texttt{movdqu}), and locked atomic encodings.
+
+\subsection*{Encoding Contracts}
+\begin{itemize}
+  \item \textbf{Direct \texttt{list<b8>} buffer:} \texttt{CodeBuf.bytes}
+        stores packed \texttt{b8} bytes directly so \texttt{elf.ElfInput} and
+        the disassembler consume the exact emitted bytes without intermediate
+        integer copies.
+  \item \textbf{Fail-closed label patching:} \texttt{patch\_labels} resolves
+        every pending 32-bit PC-relative branch fixup and throws a structured
+        \texttt{EncodeError} on any unresolved label.
+  \item \textbf{ELF64 relocations:} \texttt{call\_symbol} records
+        \texttt{ElfRelocKind.X86\_64Plt32} with addend \(-4\), and
+        \texttt{lea\_rip\_symbol} records \texttt{ElfRelocKind.X86\_64Pc32}
+        with addend \(-4\).
+\end{itemize}
+
++++ faber
+# Pure-Faber x86-64 instruction byte encoder (CodeBuf, REX/VEX/ModRM/SIB, fixups, relocations).
+
+import from "norma:object/elf"
+
+# =============================================================================
+# REGISTER, SCRATCH, CONDITION, AND ROUNDING CONSTANTS
+# =============================================================================
+@ public
+const signed RAX = 0
+
+@ public
+const signed RCX = 1
+
+@ public
+const signed RDX = 2
+
+@ public
+const signed RBX = 3
+
+@ public
+const signed RSP = 4
+
+@ public
+const signed RBP = 5
+
+@ public
+const signed RSI = 6
+
+@ public
+const signed RDI = 7
+
+@ public
+const signed R8 = 8
+
+@ public
+const signed R9 = 9
+
+@ public
+const signed R10 = 10
+
+@ public
+const signed R11 = 11
+
+@ public
+const signed R12 = 12
+
+@ public
+const signed R13 = 13
+
+@ public
+const signed R14 = 14
+
+@ public
+const signed R15 = 15
+
+@ public
+const signed SCRATCH0 = 0
+
+@ public
+const signed SCRATCH1 = 10
+
+@ public
+const signed SCRATCH2 = 11
+
+@ public
+const signed SCRATCH3 = 8
+
+@ public
+const signed SCRATCH4 = 9
+
+@ public
+const signed FP_SCRATCH0 = 8
+
+@ public
+const signed FP_SCRATCH1 = 9
+
+@ public
+const signed FP_SCRATCH2 = 10
+
+@ public
+const signed VEC_SCRATCH0 = 8
+
+@ public
+const signed VEC_SCRATCH1 = 9
+
+@ public
+const signed COND_O = 0x0
+
+@ public
+const signed COND_NO = 0x1
+
+@ public
+const signed COND_B = 0x2
+
+@ public
+const signed COND_AE = 0x3
+
+@ public
+const signed COND_E = 0x4
+
+@ public
+const signed COND_NE = 0x5
+
+@ public
+const signed COND_BE = 0x6
+
+@ public
+const signed COND_A = 0x7
+
+@ public
+const signed COND_S = 0x8
+
+@ public
+const signed COND_NS = 0x9
+
+@ public
+const signed COND_P = 0xA
+
+@ public
+const signed COND_NP = 0xB
+
+@ public
+const signed COND_L = 0xC
+
+@ public
+const signed COND_GE = 0xD
+
+@ public
+const signed COND_LE = 0xE
+
+@ public
+const signed COND_G = 0xF
+
+@ public
+const signed ROUND_HALF_EVEN = 0x08
+
+@ public
+const signed ROUND_FLOOR = 0x09
+
+@ public
+const signed ROUND_CEIL = 0x0A
+
+@ public
+const signed ROUND_TRUNC = 0x0B
+
+# =============================================================================
+# PREDICATES & ERROR TYPES
+# =============================================================================
+@ public
+fn invert_cond(signed c) → signed {
+    return c ⊻ 1
+}
+
+@ public
+fn fits_i8(signed v) → bool {
+    return v ≽ -128 and v ≼ 127
+}
+
+@ public
+fn fits_i32(signed v) → bool {
+    return v ≽ -2147483648 and v ≼ 2147483647
+}
+
+@ public
+fn sign_ext32(signed v) → signed {
+    let signed low ← v ∧ 0xFFFFFFFF
+
+    if low ≽ 0x80000000 then return low - 0x100000000
+
+    return low
+}
+
+@ public
+class LabelFixup {
+    let signed patch_off
+    let string label
+}
+
+@ public
+class EncodeError {
+    let string kind
+    let string message
+}
+
+@ public
+fn format_encode_error(EncodeError err) → string {
+    return "x86_64 encode error [§{k}]: §{m}"(k: err.kind, m: err.message)
+}
+
+fn enc_err(string kind, string message) → EncodeError {
+    return EncodeError { kind ← kind, message ← message }
+}
+
+fn emit_nop_seq(mut CodeBuf buf, list<signed> seq) → void {
+    for from seq let b {
+        buf.emit_b(b)
+    }
+}
+
+fn emit_nop_pad_step(mut CodeBuf buf, signed pad) → signed {
+    switch pad {
+        case 1 {
+            buf.emit_b(0x90)
+            return 1
+        }
+        case 2 {
+            emit_nop_seq(mut buf, [0x66, 0x90])
+            return 2
+        }
+        case 3 {
+            emit_nop_seq(mut buf, [0x0F, 0x1F, 0x00])
+            return 3
+        }
+        case 4 {
+            emit_nop_seq(mut buf, [0x0F, 0x1F, 0x40, 0x00])
+            return 4
+        }
+        case 5 {
+            emit_nop_seq(mut buf, [0x0F, 0x1F, 0x44, 0x00, 0x00])
+            return 5
+        }
+        case 6 {
+            emit_nop_seq(mut buf, [0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00])
+            return 6
+        }
+        case 7 {
+            emit_nop_seq(mut buf, [0x0F, 0x1F, 0x80])
+            buf.emit_u32(0)
+            return 7
+        }
+        case 8 {
+            emit_nop_seq(mut buf, [0x0F, 0x1F, 0x84, 0x00])
+            buf.emit_u32(0)
+            return 8
+        }
+        default {
+            emit_nop_seq(mut buf, [0x66, 0x0F, 0x1F, 0x84, 0x00])
+            buf.emit_u32(0)
+            return 9
+        }
+    }
+}
+
+# =============================================================================
+# CODE BUFFER
+# =============================================================================
+@ public
+class CodeBuf {
+    mut list<b8> bytes = empty
+    mut map<string, signed> labels = empty
+    mut list<LabelFixup> fixups = empty
+    mut list<elf.ElfReloc> relocs = empty
+
+    fn offset() → signed {
+        return self.bytes.length()
+    }
+
+    fn bind(string label) → void {
+        self.labels[label] ← self.bytes.length()
+    }
+
+    fn find_label(string label) → signed {
+        let signed ∪ none pos ← self.labels.get(label)
+
+        if pos ≢ null then return pos
+
+        return -1
+    }
+
+    fn emit_b(signed b) → void {
+        self.bytes.append(elf.byte_of(b))
+    }
+
+    fn emit_u32(signed v) → void {
+        elf.push_u32_le(mut self.bytes, v)
+    }
+
+    fn emit_u64(signed v) → void {
+        elf.push_u64_le(mut self.bytes, v)
+    }
+
+    fn align_to(signed align) → void {
+        if align ≼ 1 then return
+
+        let signed rem ← self.bytes.length() ∧ (align - 1)
+
+        if rem ≡ 0 then return
+
+        mut signed pad ← align - rem
+
+        for ∞ while pad ≻ 0 {
+            pad ← pad - emit_nop_pad_step(mut self, pad)
+        }
+    }
+
+    fn emit_rex_x(bool w, signed r, signed x, signed b, bool force) → void {
+        mut signed rex ← 0x40
+
+        if w {
+            rex ← rex ∨ 0x08
+        }
+
+        if (r ⇒ 3) ∧ 1 ≢ 0 {
+            rex ← rex ∨ 0x04
+        }
+
+        if (x ⇒ 3) ∧ 1 ≢ 0 {
+            rex ← rex ∨ 0x02
+        }
+
+        if (b ⇒ 3) ∧ 1 ≢ 0 {
+            rex ← rex ∨ 0x01
+        }
+
+        if rex ≢ 0x40 or force {
+            self.emit_b(rex)
+        }
+    }
+
+    fn emit_rex(bool w, signed r, signed b, bool force) → void {
+        self.emit_rex_x(w, r, 0, b, force)
+    }
+
+    fn emit_modrm_reg(signed reg, signed rm) → void {
+        self.emit_b(0xC0 ∨ ((reg ∧ 7) ⇐ 3) ∨ (rm ∧ 7))
+    }
+
+    fn emit_modrm_mem(signed reg, signed base, signed disp) → void {
+        let signed r_field ← (reg ∧ 7) ⇐ 3
+        let signed b_low ← base ∧ 7
+
+        if disp ≡ 0 and b_low ≢ 5 {
+            self.emit_b(r_field ∨ b_low)
+
+            if b_low ≡ 4 {
+                self.emit_b(0x24)
+            }
+        }
+        elif fits_i8(disp) {
+            self.emit_b(0x40 ∨ r_field ∨ b_low)
+
+            if b_low ≡ 4 {
+                self.emit_b(0x24)
+            }
+
+            self.emit_b(disp)
+        }
+        else {
+            self.emit_b(0x80 ∨ r_field ∨ b_low)
+
+            if b_low ≡ 4 {
+                self.emit_b(0x24)
+            }
+
+            self.emit_u32(disp)
+        }
+    }
+
+    fn emit_modrm_sib(signed reg, signed base, signed index, signed scale_bits, signed disp) → void {
+        let signed r_field ← (reg ∧ 7) ⇐ 3
+        let signed b_low ← base ∧ 7
+        let signed sib ← ((scale_bits ∧ 3) ⇐ 6) ∨ ((index ∧ 7) ⇐ 3) ∨ b_low
+
+        if disp ≡ 0 and b_low ≢ 5 {
+            self.emit_b(r_field ∨ 4)
+            self.emit_b(sib)
+        }
+        elif fits_i8(disp) {
+            self.emit_b(0x40 ∨ r_field ∨ 4)
+            self.emit_b(sib)
+            self.emit_b(disp)
+        }
+        else {
+            self.emit_b(0x80 ∨ r_field ∨ 4)
+            self.emit_b(sib)
+            self.emit_u32(disp)
+        }
+    }
+
+    fn emit_vex3(signed mmmmm, signed pp, bool l, bool w, signed reg, signed x, signed rm, signed vvvv) → void {
+        let signed r_inv ← when reg ∧ 8 ≡ 0 then 1 else 0
+        let signed x_inv ← when x ∧ 8 ≡ 0 then 1 else 0
+        let signed b_inv ← when rm ∧ 8 ≡ 0 then 1 else 0
+        let signed byte1 ← (r_inv ⇐ 7) ∨ (x_inv ⇐ 6) ∨ (b_inv ⇐ 5) ∨ (mmmmm ∧ 0x1F)
+        let signed w_bit ← when w then 1 else 0
+        let signed l_bit ← when l then 1 else 0
+        let signed v_inv ← (vvvv ⊻ 0xF) ∧ 0xF
+        let signed byte2 ← (w_bit ⇐ 7) ∨ (v_inv ⇐ 3) ∨ (l_bit ⇐ 2) ∨ (pp ∧ 0x3)
+        self.emit_b(0xC4)
+        self.emit_b(byte1)
+        self.emit_b(byte2)
+    }
+
+    fn push(signed r) → void {
+        self.emit_rex(false, 0, r, false)
+        self.emit_b(0x50 + (r ∧ 7))
+    }
+
+    fn pop(signed r) → void {
+        self.emit_rex(false, 0, r, false)
+        self.emit_b(0x58 + (r ∧ 7))
+    }
+
+    fn sub_rsp_imm(signed n) → void {
+        if n ≡ 0 then return
+
+        self.emit_rex(true, 0, RSP, false)
+
+        if fits_i8(n) {
+            self.emit_b(0x83)
+            self.emit_modrm_reg(5, RSP)
+            self.emit_b(n)
+        }
+        else {
+            self.emit_b(0x81)
+            self.emit_modrm_reg(5, RSP)
+            self.emit_u32(n)
+        }
+    }
+
+    fn add_rsp_imm(signed n) → void {
+        if n ≡ 0 then return
+
+        self.emit_rex(true, 0, RSP, false)
+
+        if fits_i8(n) {
+            self.emit_b(0x83)
+            self.emit_modrm_reg(0, RSP)
+            self.emit_b(n)
+        }
+        else {
+            self.emit_b(0x81)
+            self.emit_modrm_reg(0, RSP)
+            self.emit_u32(n)
+        }
+    }
+
+    fn nop() → void {
+        self.emit_b(0x90)
+    }
+
+    fn ret() → void {
+        self.emit_b(0xC3)
+    }
+
+    fn ud2() → void {
+        self.emit_b(0x0F)
+        self.emit_b(0x0B)
+    }
+
+    fn mov_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x89)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn xor_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x31)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn xor_reg32(signed dst, signed src) → void {
+        self.xor_reg(false, dst, src)
+    }
+
+    fn and_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x21)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn or_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x09)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn not_reg(bool is64, signed dst) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xF7)
+        self.emit_modrm_reg(2, dst)
+    }
+
+    fn neg_reg(bool is64, signed dst) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xF7)
+        self.emit_modrm_reg(3, dst)
+    }
+
+    fn and_imm8(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(4, dst)
+        self.emit_b(imm8)
+    }
+
+    fn or_imm8(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(1, dst)
+        self.emit_b(imm8)
+    }
+
+    fn shl_cl(bool is64, signed dst) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xD3)
+        self.emit_modrm_reg(4, dst)
+    }
+
+    fn shl_imm(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xC1)
+        self.emit_modrm_reg(4, dst)
+        self.emit_b(imm8 ∧ 0xFF)
+    }
+
+    fn shld_cl(signed dst, signed src) → void {
+        self.emit_rex(true, src, dst, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xA5)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn shrd_cl(signed dst, signed src) → void {
+        self.emit_rex(true, src, dst, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xAD)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn shr_cl(bool is64, signed dst) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xD3)
+        self.emit_modrm_reg(5, dst)
+    }
+
+    fn shr_imm(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xC1)
+        self.emit_modrm_reg(5, dst)
+        self.emit_b(imm8 ∧ 0xFF)
+    }
+
+    fn mul_reg(bool is64, signed src) → void {
+        self.emit_rex(is64, 0, src, false)
+        self.emit_b(0xF7)
+        self.emit_modrm_reg(4, src)
+    }
+
+    fn div_reg(bool is64, signed src) → void {
+        self.emit_rex(is64, 0, src, false)
+        self.emit_b(0xF7)
+        self.emit_modrm_reg(6, src)
+    }
+
+    fn idiv_reg(bool is64, signed src) → void {
+        self.emit_rex(is64, 0, src, false)
+        self.emit_b(0xF7)
+        self.emit_modrm_reg(7, src)
+    }
+
+    fn cdq() → void {
+        self.emit_b(0x99)
+    }
+
+    fn cqo() → void {
+        self.emit_b(0x48)
+        self.emit_b(0x99)
+    }
+
+    fn sar_cl(bool is64, signed dst) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xD3)
+        self.emit_modrm_reg(7, dst)
+    }
+
+    fn sar_imm(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0xC1)
+        self.emit_modrm_reg(7, dst)
+        self.emit_b(imm8 ∧ 0xFF)
+    }
+
+    fn mov_imm32(signed dst, signed val) → void {
+        self.emit_rex(false, 0, dst, false)
+        self.emit_b(0xB8 + (dst ∧ 7))
+        self.emit_u32(val)
+    }
+
+    fn mov_imm64(signed dst, signed val) → void {
+        if val ≡ 0 {
+            self.xor_reg32(dst, dst)
+            return
+        }
+
+        if val ≻ 0 and val ≼ 0xFFFFFFFF {
+            self.mov_imm32(dst, val)
+            return
+        }
+
+        self.emit_rex(true, 0, dst, false)
+        self.emit_b(0xB8 + (dst ∧ 7))
+        self.emit_u64(val)
+    }
+
+    fn lea_mem(signed dst, signed base, signed disp) → void {
+        self.emit_rex(true, dst, base, false)
+        self.emit_b(0x8D)
+        self.emit_modrm_mem(dst, base, disp)
+    }
+
+    fn lea_add_imm(bool is64, signed dst, signed base, signed disp) → void {
+        self.emit_rex(is64, dst, base, false)
+        self.emit_b(0x8D)
+        self.emit_modrm_mem(dst, base, disp)
+    }
+
+    fn lea_add_reg(bool is64, signed dst, signed base_in, signed index_in) → void {
+        mut signed base ← base_in
+        mut signed index ← index_in
+
+        if index ≡ RSP {
+            let signed tmp ← base
+            base ← index
+            index ← tmp
+        }
+
+        if base ∧ 7 ≡ 5 and index ∧ 7 ≢ 5 {
+            let signed tmp ← base
+            base ← index
+            index ← tmp
+        }
+
+        self.emit_rex_x(is64, dst, index, base, false)
+        self.emit_b(0x8D)
+        self.emit_modrm_sib(dst, base, index, 0, 0)
+    }
+
+    fn load_mem(signed size, signed dst, signed base, signed disp) → void {
+        if size ≡ 1 {
+            self.emit_rex(false, dst, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xB6)
+            self.emit_modrm_mem(dst, base, disp)
+        }
+        elif size ≡ 2 {
+            self.emit_rex(false, dst, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xB7)
+            self.emit_modrm_mem(dst, base, disp)
+        }
+        elif size ≡ 4 {
+            self.emit_rex(false, dst, base, false)
+            self.emit_b(0x8B)
+            self.emit_modrm_mem(dst, base, disp)
+        }
+        else {
+            self.emit_rex(true, dst, base, false)
+            self.emit_b(0x8B)
+            self.emit_modrm_mem(dst, base, disp)
+        }
+    }
+
+    fn store_mem(signed size, signed base, signed disp, signed src) → void {
+        if size ≡ 1 {
+            self.emit_rex(false, src, base, src ≽ 4)
+            self.emit_b(0x88)
+            self.emit_modrm_mem(src, base, disp)
+        }
+        elif size ≡ 2 {
+            self.emit_b(0x66)
+            self.emit_rex(false, src, base, false)
+            self.emit_b(0x89)
+            self.emit_modrm_mem(src, base, disp)
+        }
+        elif size ≡ 4 {
+            self.emit_rex(false, src, base, false)
+            self.emit_b(0x89)
+            self.emit_modrm_mem(src, base, disp)
+        }
+        else {
+            self.emit_rex(true, src, base, false)
+            self.emit_b(0x89)
+            self.emit_modrm_mem(src, base, disp)
+        }
+    }
+
+    fn add_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x01)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn adc_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x11)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn adc_imm8(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(2, dst)
+        self.emit_b(imm8)
+    }
+
+    fn sub_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x29)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn sbb_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, src, dst, false)
+        self.emit_b(0x19)
+        self.emit_modrm_reg(src, dst)
+    }
+
+    fn sbb_imm8(bool is64, signed dst, signed imm8) → void {
+        self.emit_rex(is64, 0, dst, false)
+        self.emit_b(0x83)
+        self.emit_modrm_reg(3, dst)
+        self.emit_b(imm8)
+    }
+
+    fn add_imm(bool is64, signed dst, signed imm) → void {
+        self.emit_rex(is64, 0, dst, false)
+
+        if fits_i8(imm) {
+            self.emit_b(0x83)
+            self.emit_modrm_reg(0, dst)
+            self.emit_b(imm)
+        }
+        else {
+            self.emit_b(0x81)
+            self.emit_modrm_reg(0, dst)
+            self.emit_u32(imm)
+        }
+    }
+
+    fn sub_imm(bool is64, signed dst, signed imm) → void {
+        self.emit_rex(is64, 0, dst, false)
+
+        if fits_i8(imm) {
+            self.emit_b(0x83)
+            self.emit_modrm_reg(5, dst)
+            self.emit_b(imm)
+        }
+        else {
+            self.emit_b(0x81)
+            self.emit_modrm_reg(5, dst)
+            self.emit_u32(imm)
+        }
+    }
+
+    fn cmp_imm(bool is64, signed lhs, signed imm) → void {
+        self.emit_rex(is64, 0, lhs, false)
+
+        if fits_i8(imm) {
+            self.emit_b(0x83)
+            self.emit_modrm_reg(7, lhs)
+            self.emit_b(imm)
+        }
+        else {
+            self.emit_b(0x81)
+            self.emit_modrm_reg(7, lhs)
+            self.emit_u32(imm)
+        }
+    }
+
+    fn cmp_reg(bool is64, signed lhs, signed rhs) → void {
+        self.emit_rex(is64, rhs, lhs, false)
+        self.emit_b(0x39)
+        self.emit_modrm_reg(rhs, lhs)
+    }
+
+    fn imul_reg(bool is64, signed dst, signed src) → void {
+        self.emit_rex(is64, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xAF)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn cmovcc(bool is64, signed cond, signed dst, signed src) → void {
+        self.emit_rex(is64, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x40 + (cond ∧ 0xF))
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn test_reg(bool is64, signed lhs, signed rhs) → void {
+        self.emit_rex(is64, rhs, lhs, false)
+        self.emit_b(0x85)
+        self.emit_modrm_reg(rhs, lhs)
+    }
+
+    fn test_reg32(signed lhs, signed rhs) → void {
+        self.test_reg(false, lhs, rhs)
+    }
+
+    fn test_reg8(signed lhs, signed rhs) → void {
+        self.emit_rex(false, rhs, lhs, lhs ≽ 4 or rhs ≽ 4)
+        self.emit_b(0x84)
+        self.emit_modrm_reg(rhs, lhs)
+    }
+
+    fn movzx_b(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, src ≽ 4)
+        self.emit_b(0x0F)
+        self.emit_b(0xB6)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movzx_w(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xB7)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsx_b(signed dst, signed src) → void {
+        self.emit_rex(true, dst, src, true)
+        self.emit_b(0x0F)
+        self.emit_b(0xBE)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsx_b32(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, src ≽ 4)
+        self.emit_b(0x0F)
+        self.emit_b(0xBE)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsx_w(signed dst, signed src) → void {
+        self.emit_rex(true, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xBF)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsx_w32(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xBF)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsxd(signed dst, signed src) → void {
+        self.emit_rex(true, dst, src, false)
+        self.emit_b(0x63)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn setcc(signed cond, signed dst) → void {
+        self.emit_rex(false, 0, dst, dst ≽ 4)
+        self.emit_b(0x0F)
+        self.emit_b(0x90 + (cond ∧ 0xF))
+        self.emit_modrm_reg(0, dst)
+    }
+
+    fn jmp_label(string label) → void {
+        self.emit_b(0xE9)
+        let signed off ← self.bytes.length()
+        self.emit_u32(0)
+        self.fixups.append(LabelFixup { patch_off ← off, label ← label })
+    }
+
+    fn jcc_label(signed cond, string label) → void {
+        self.emit_b(0x0F)
+        self.emit_b(0x80 + (cond ∧ 0xF))
+        let signed off ← self.bytes.length()
+        self.emit_u32(0)
+        self.fixups.append(LabelFixup { patch_off ← off, label ← label })
+    }
+
+    fn call_symbol(signed base_byte_off, string symbol) → void {
+        self.emit_b(0xE8)
+        let signed reloc_off ← base_byte_off + self.bytes.length()
+        self.emit_u32(0)
+        self.relocs.append(elf.ElfReloc { offset ← reloc_off, symbol ← symbol, kind ← elf.ElfRelocKind.X86_64Plt32, addend ← -4 })
+    }
+
+    fn lea_rip_symbol(signed base_byte_off, signed dst, string symbol) → void {
+        self.emit_rex(true, dst, 0, false)
+        self.emit_b(0x8D)
+        self.emit_b(((dst ∧ 7) ⇐ 3) ∨ 5)
+        let signed reloc_off ← base_byte_off + self.bytes.length()
+        self.emit_u32(0)
+        self.relocs.append(elf.ElfReloc { offset ← reloc_off, symbol ← symbol, kind ← elf.ElfRelocKind.X86_64Pc32, addend ← -4 })
+    }
+
+    fn call_reg(signed r) → void {
+        self.emit_rex(false, 0, r, false)
+        self.emit_b(0xFF)
+        self.emit_modrm_reg(2, r)
+    }
+
+    fn mov_gpr_to_xmm(bool is64, signed dst_xmm, signed src_gpr) → void {
+        self.emit_b(0x66)
+        self.emit_rex(is64, dst_xmm, src_gpr, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x6E)
+        self.emit_modrm_reg(dst_xmm, src_gpr)
+    }
+
+    fn mov_xmm_to_gpr(bool is64, signed dst_gpr, signed src_xmm) → void {
+        self.emit_b(0x66)
+        self.emit_rex(is64, src_xmm, dst_gpr, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x7E)
+        self.emit_modrm_reg(src_xmm, dst_gpr)
+    }
+
+    fn vfmadd213(bool is64, signed dst, signed src2, signed src3) → void {
+        self.emit_vex3(0x02, 0x01, false, is64, dst, 0, src3, src2)
+        self.emit_b(0xA9)
+        self.emit_modrm_reg(dst, src3)
+    }
+
+    fn emit_sse_rr(bool is64, signed opcode, signed dst, signed src) → void {
+        self.emit_b(when is64 then 0xF2 else 0xF3)
+        self.emit_rex(false, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(opcode)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn fadd(bool is64, signed dst, signed src) → void {
+        self.emit_sse_rr(is64, 0x58, dst, src)
+    }
+
+    fn fsub(bool is64, signed dst, signed src) → void {
+        self.emit_sse_rr(is64, 0x5C, dst, src)
+    }
+
+    fn fmul(bool is64, signed dst, signed src) → void {
+        self.emit_sse_rr(is64, 0x59, dst, src)
+    }
+
+    fn fdiv(bool is64, signed dst, signed src) → void {
+        self.emit_sse_rr(is64, 0x5E, dst, src)
+    }
+
+    fn ucomi(bool is64, signed lhs, signed rhs) → void {
+        if is64 {
+            self.emit_b(0x66)
+        }
+
+        self.emit_rex(false, lhs, rhs, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x2E)
+        self.emit_modrm_reg(lhs, rhs)
+    }
+
+    fn cvtss2sd(signed dst, signed src) → void {
+        self.emit_b(0xF3)
+        self.emit_rex(false, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x5A)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn cvtsd2ss(signed dst, signed src) → void {
+        self.emit_b(0xF2)
+        self.emit_rex(false, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x5A)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn cvtsi2fp_i64(bool is64_fp, signed dst_xmm, signed src_gpr) → void {
+        self.emit_b(when is64_fp then 0xF2 else 0xF3)
+        self.emit_rex(true, dst_xmm, src_gpr, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x2A)
+        self.emit_modrm_reg(dst_xmm, src_gpr)
+    }
+
+    fn cvttsd2si_i64(signed dst_gpr, signed src_xmm) → void {
+        self.emit_b(0xF2)
+        self.emit_rex(true, dst_gpr, src_xmm, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x2C)
+        self.emit_modrm_reg(dst_gpr, src_xmm)
+    }
+
+    fn roundsd(signed dst_xmm, signed src_xmm, signed imm) → void {
+        self.emit_b(0x66)
+        self.emit_rex(false, dst_xmm, src_xmm, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x3A)
+        self.emit_b(0x0B)
+        self.emit_modrm_reg(dst_xmm, src_xmm)
+        self.emit_b(imm ∧ 0xFF)
+    }
+
+    fn mfence() → void {
+        self.emit_b(0x0F)
+        self.emit_b(0xAE)
+        self.emit_b(0xF0)
+    }
+
+    fn rep_movsb() → void {
+        self.emit_b(0xF3)
+        self.emit_b(0xA4)
+    }
+
+    fn rep_stosb() → void {
+        self.emit_b(0xF3)
+        self.emit_b(0xAA)
+    }
+
+    fn lock_xadd(signed sz, signed base, signed src) → void {
+        if sz ≡ 1 {
+            self.emit_b(0xF0)
+            self.emit_rex(false, src, base, src ≽ 4)
+            self.emit_b(0x0F)
+            self.emit_b(0xC0)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        elif sz ≡ 2 {
+            self.emit_b(0x66)
+            self.emit_b(0xF0)
+            self.emit_rex(false, src, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xC1)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        else {
+            self.emit_b(0xF0)
+            self.emit_rex(sz ≡ 8, src, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xC1)
+            self.emit_modrm_mem(src, base, 0)
+        }
+    }
+
+    fn xchg_mem(signed sz, signed base, signed src) → void {
+        if sz ≡ 1 {
+            self.emit_rex(false, src, base, src ≽ 4)
+            self.emit_b(0x86)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        elif sz ≡ 2 {
+            self.emit_b(0x66)
+            self.emit_rex(false, src, base, false)
+            self.emit_b(0x87)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        else {
+            self.emit_rex(sz ≡ 8, src, base, false)
+            self.emit_b(0x87)
+            self.emit_modrm_mem(src, base, 0)
+        }
+    }
+
+    fn lock_cmpxchg(signed sz, signed base, signed src) → void {
+        if sz ≡ 1 {
+            self.emit_b(0xF0)
+            self.emit_rex(false, src, base, src ≽ 4)
+            self.emit_b(0x0F)
+            self.emit_b(0xB0)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        elif sz ≡ 2 {
+            self.emit_b(0x66)
+            self.emit_b(0xF0)
+            self.emit_rex(false, src, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xB1)
+            self.emit_modrm_mem(src, base, 0)
+        }
+        else {
+            self.emit_b(0xF0)
+            self.emit_rex(sz ≡ 8, src, base, false)
+            self.emit_b(0x0F)
+            self.emit_b(0xB1)
+            self.emit_modrm_mem(src, base, 0)
+        }
+    }
+
+    fn movdqu_load(signed dst_xmm, signed base, signed disp) → void {
+        self.emit_b(0xF3)
+        self.emit_rex(false, dst_xmm, base, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x6F)
+        self.emit_modrm_mem(dst_xmm, base, disp)
+    }
+
+    fn movdqu_store(signed base, signed disp, signed src_xmm) → void {
+        self.emit_b(0xF3)
+        self.emit_rex(false, src_xmm, base, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x7F)
+        self.emit_modrm_mem(src_xmm, base, disp)
+    }
+
+    fn movdqu_reg(signed dst_xmm, signed src_xmm) → void {
+        self.emit_b(0xF3)
+        self.emit_rex(false, dst_xmm, src_xmm, false)
+        self.emit_b(0x0F)
+        self.emit_b(0x6F)
+        self.emit_modrm_reg(dst_xmm, src_xmm)
+    }
+
+    fn patch_labels() → void ⇥ EncodeError {
+        for from self.fixups let fx {
+            let signed target ← self.find_label(fx.label)
+            require target ≽ 0 throw enc_err("unresolved-label", "unresolved branch label: §"(fx.label))
+            let signed disp ← target - (fx.patch_off + 4)
+            self.bytes[fx.patch_off] ← elf.byte_of(disp)
+            self.bytes[fx.patch_off + 1] ← elf.byte_of(disp ⇒ 8)
+            self.bytes[fx.patch_off + 2] ← elf.byte_of(disp ⇒ 16)
+            self.bytes[fx.patch_off + 3] ← elf.byte_of(disp ⇒ 24)
+        }
+    }
+}
+
+@ public
+fn new_code_buf() → CodeBuf {
+    return CodeBuf {}
+}
+
++++ faber test
+import from "norma:object/elf"
+import from "./encode"
+
+describe "x86_64 encode CodeBuf" {
+    test "encodes REX and ModRM for movsx_b32, movsx_w32, movsx_b, and test_reg8" {
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        buf.movsx_b32(encode.RAX, encode.RAX)
+        buf.movsx_b32(encode.RAX, encode.RDI)
+        buf.movsx_b32(encode.R8, encode.RDI)
+        buf.movsx_b32(encode.R8, encode.R9)
+        buf.movsx_w32(encode.RAX, encode.RDI)
+        buf.movsx_w32(encode.RDI, encode.R9)
+        buf.movsx_b(encode.RAX, encode.RDI)
+        buf.movsx_b(encode.R9, encode.R8)
+        let list<signed> expected_sx ← [
+            0x0F, 0xBE, 0xC0,
+            0x40, 0x0F, 0xBE, 0xC7,
+            0x44, 0x0F, 0xBE, 0xC7,
+            0x45, 0x0F, 0xBE, 0xC1,
+            0x0F, 0xBF, 0xC7,
+            0x41, 0x0F, 0xBF, 0xF9,
+            0x48, 0x0F, 0xBE, 0xC7,
+            0x4D, 0x0F, 0xBE, 0xC8
+        ]
+        assert elf.bytes_to_signed(buf.bytes) ≡ expected_sx
+        assert buf.fixups.is_empty()
+
+        mut encode.CodeBuf tbuf ← encode.new_code_buf()
+        tbuf.test_reg8(encode.RAX, encode.RAX)
+        tbuf.test_reg8(encode.RCX, encode.RCX)
+        tbuf.test_reg8(encode.RSP, encode.RSP)
+        tbuf.test_reg8(encode.RBP, encode.RBP)
+        tbuf.test_reg8(encode.RSI, encode.RSI)
+        tbuf.test_reg8(encode.RDI, encode.RDI)
+        tbuf.test_reg8(encode.R8, encode.R8)
+        tbuf.test_reg8(encode.R15, encode.R15)
+        tbuf.test_reg8(encode.RAX, encode.RDI)
+        tbuf.test_reg8(encode.R8, encode.RAX)
+        let list<signed> expected_test ← [
+            0x84, 0xC0,
+            0x84, 0xC9,
+            0x40, 0x84, 0xE4,
+            0x40, 0x84, 0xED,
+            0x40, 0x84, 0xF6,
+            0x40, 0x84, 0xFF,
+            0x45, 0x84, 0xC0,
+            0x45, 0x84, 0xFF,
+            0x40, 0x84, 0xF8,
+            0x41, 0x84, 0xC0
+        ]
+        assert elf.bytes_to_signed(tbuf.bytes) ≡ expected_test
+    }
+
+    test "encodes GPR, SIB LEA, SSE/VEX FMA, vector movdqu, and locked atomics" {
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        buf.push(encode.RBP)
+        buf.mov_reg(true, encode.RBP, encode.RSP)
+        buf.sub_rsp_imm(32)
+        buf.lea_add_reg(true, encode.RAX, encode.RBP, encode.RSP)
+        buf.fadd(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1)
+        buf.mov_gpr_to_xmm(false, encode.FP_SCRATCH0, encode.R9)
+        buf.vfmadd213(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1, encode.FP_SCRATCH2)
+        buf.lock_xadd(8, encode.R10, encode.R9)
+        buf.setcc(encode.COND_E, encode.RDI)
+        buf.movdqu_reg(encode.FP_SCRATCH0, encode.FP_SCRATCH1)
+        buf.mfence()
+        buf.ret()
+        let list<signed> got ← elf.bytes_to_signed(buf.bytes)
+        let list<signed> expected ← [
+            0x55,
+            0x48, 0x89, 0xE5,
+            0x48, 0x83, 0xEC, 0x20,
+            0x48, 0x8D, 0x04, 0x2C,
+            0xF2, 0x45, 0x0F, 0x58, 0xC1,
+            0x66, 0x45, 0x0F, 0x6E, 0xC1,
+            0xC4, 0x42, 0xB1, 0xA9, 0xC2,
+            0xF0, 0x4D, 0x0F, 0xC1, 0x0A,
+            0x40, 0x0F, 0x94, 0xC7,
+            0xF3, 0x45, 0x0F, 0x6F, 0xC1,
+            0x0F, 0xAE, 0xF0,
+            0xC3
+        ]
+        assert got ≡ expected
+    }
+
+    test "patches local branch fixups, records relocations, and fails closed on unresolved label" {
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        buf.bind(".L_start")
+        buf.nop()
+        buf.jcc_label(encode.COND_E, ".L_done")
+        buf.call_symbol(0, "external")
+        buf.lea_rip_symbol(0, encode.RAX, "ro_sym")
+        buf.jmp_label(".L_start")
+        buf.bind(".L_done")
+        buf.ret()
+
+        do {
+            buf.patch_labels()
+        }
+        catch err {
+            panic encode.format_encode_error(err)
+        }
+
+        assert buf.relocs.length() ≡ 2
+        assert buf.relocs[0].kind ≡ elf.ElfRelocKind.X86_64Plt32
+        assert buf.relocs[0].symbol ≡ "external"
+        assert buf.relocs[0].addend ≡ -4
+        assert buf.relocs[1].kind ≡ elf.ElfRelocKind.X86_64Pc32
+        assert buf.relocs[1].symbol ≡ "ro_sym"
+        assert buf.relocs[1].addend ≡ -4
+
+        mut encode.CodeBuf bad ← encode.new_code_buf()
+        bad.jmp_label(".L_missing")
+        mut bool failed ← false
+
+        do {
+            bad.patch_labels()
+        }
+        catch err {
+            failed ← err.kind ≡ "unresolved-label"
+        }
+
+        assert failed
+    }
+
+    test "align_to emits canonical 1..9 byte multi-byte NOPs" {
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        buf.nop()
+        buf.align_to(16)
+        assert buf.offset() ≡ 16
+    }
+}

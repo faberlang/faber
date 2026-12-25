@@ -1,0 +1,153 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/select\_int.fab} defines the frozen interface for
+x86-64 scalar integer, width-conversion, conditional-move, and CFG branch/edge
+instruction selection over \texttt{encode.CodeBuf} and verified
+\texttt{norma:isa} plans (\texttt{validate.VerifiedFunc},
+\texttt{legalize.LegalizedFunc}, \texttt{reg\_validate.VerifiedRegPlan},
+\texttt{frame.VerifiedFramePlan}, \texttt{copies.EdgeCopyPlan}).
+
+\subsection*{Wave 4a Stub Contract}
+In Wave 4a (\texttt{\#2696}), all selector entry points fail closed with an
+explicit error identifying follow-up issue \texttt{\#2700}. Freezing the public
+types, imports, and function signatures here lets Wave 4b implement scalar
+integer instruction selection in parallel without touching
+\texttt{pipeline.fab} or sibling selector modules.
+
++++ faber
+# Frozen x86-64 integer scalar, conversion, and control-flow selector stub (Wave 4b #2700).
+
+import from "norma:isa/copies"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "./encode"
+
+const string STUB_ISSUE = "#2700"
+
+@ public
+fn block_label(signed func_id, signed block_id) → string {
+    return ".L_fn§_bb§"(func_id, block_id)
+}
+
+@ public
+fn supports_int_inst(ir.Inst inst) → bool {
+    let signed ? ← inst.id
+    return false
+}
+
+@ public
+fn select_int_inst(mut encode.CodeBuf buf, ir.Func func, ir.Inst inst, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 integer scalar instruction selector not yet implemented (§): fn § inst §"(STUB_ISSUE, func.name, inst.id)
+}
+
+@ public
+fn select_int_term(mut encode.CodeBuf buf, ir.Func func, ir.Block block, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, list<copies.EdgeCopyPlan> edge_copies, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← edge_copies.length()
+    let string ? ← p.id
+    throw "x86_64 integer terminator selector not yet implemented (§): fn § bb§"(STUB_ISSUE, func.name, block.id)
+}
+
+@ public
+fn select_int_block(mut encode.CodeBuf buf, validate.VerifiedFunc vf, legalize.LegalizedFunc lf, ir.Block block, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, list<copies.EdgeCopyPlan> edge_copies, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← lf.source_revision
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← edge_copies.length()
+    let string ? ← p.id
+    throw "x86_64 integer block selector not yet implemented (§): fn § bb§"(STUB_ISSUE, vf.func.name, block.id)
+}
+
+@ public
+fn select_int_func(mut encode.CodeBuf buf, validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, list<copies.EdgeCopyPlan> edge_copies, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← lf.source_revision
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← edge_copies.length()
+    let string ? ← p.id
+    throw "x86_64 integer function selector not yet implemented (§): fn §"(STUB_ISSUE, vf.func.name)
+}
+
++++ faber test
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "./encode"
+import from "./select_int"
+
+fn sample_origin() → ir.Origin {
+    return ir.Origin { lir_func ← 0, lir_block ← 0, lir_inst ← 0, derived_step ← 0 }
+}
+
+fn sample_func() → validate.VerifiedFunc {
+    let ir.Inst inst ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, origin ← sample_origin() }
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [inst], term ← variant ir.Term.Return { values ← [0] }, term_origin ← sample_origin() }
+    let ir.Func f ← ir.Func { id ← 0, name ← "main", revision ← 0, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch err {
+        panic "sample func failed: §"(err.length())
+    }
+}
+
+describe "x86_64 select_int stub" {
+    test "formats canonical block labels and fails closed across all selector entry points" {
+        assert select_int.block_label(1, 3) ≡ ".L_fn1_bb3"
+
+        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+        let validate.VerifiedFunc vf ← sample_func()
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+        mut reg_validate.VerifiedRegPlan ∪ none vrp ← null
+        mut frame.VerifiedFramePlan ∪ none vfp ← null
+
+        do {
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
+            vrp ← reg_validate.verify_reg_plan_proof(rp, vf.func, p, 0)
+            let frame.FramePlan fp ← frame.build_frame_plan(vf.func, rp, null, 0, p, 0)
+            vfp ← frame.verify_frame_plan_proof(fp, vf.func, rp, null, p, 0)
+        }
+        catch err {
+            panic "sample reg/frame plan failed"
+        }
+
+        let ir.Block bb ← vf.func.blocks[0]
+        let ir.Inst inst ← bb.insts[0]
+        assert ¬ select_int.supports_int_inst(inst)
+
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut string err_func ← ""
+
+        if vrp ⊭ none and vfp ⊭ none {
+            do {
+                select_int.select_int_func(mut buf, vf, lf, vrp, vfp, empty, p)
+            }
+            catch msg {
+                err_func ← msg
+            }
+        }
+
+        assert err_func.contains("#2700")
+        assert buf.bytes.is_empty()
+    }
+}

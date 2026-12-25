@@ -20,19 +20,22 @@ canonical \texttt{+++ sexp lir} input.
         (\texttt{x86\_64-unknown-linux-gnu}, \texttt{x86\_64-pc-windows-msvc},
         \texttt{x86\_64}, \texttt{x86-64}, \texttt{amd64}), and input readability
         via \texttt{norma:emitter/cli}.
-  \item \textbf{Fail-closed refusals:} until Wave 4 wires x86-64 instruction
-        encoding and \texttt{norma:object/elf} emission, \texttt{emit} emits a
-        structured \texttt{target\_refusal} JSON record via
-        \texttt{norma:emitter/protocol} and exits with
+  \item \textbf{Fail-closed refusals:} routes \texttt{emit} through
+        \texttt{./pipeline} (\texttt{emit\_assembly\_document} /
+        \texttt{emit\_document}) and emits structured \texttt{target\_refusal}
+        JSON envelopes via \texttt{norma:emitter/protocol} whenever input
+        extraction, validation, or an unimplemented Wave 4b selector stub
+        (\texttt{\#2700}--\texttt{\#2702}) refuses compilation, exiting with
         \texttt{protocol.EXIT\_REFUSAL} (65) without writing partial output.
 \end{itemize}
 
 +++ faber
-# Pure-Faber x86_64 external emitter plugin scaffold over norma:emitter/protocol and norma:emitter/cli.
+# Pure-Faber x86_64 external emitter plugin over norma:emitter/protocol, norma:emitter/cli, and ./pipeline.
 import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
 import from "norma:process"
+import from "./pipeline"
 
 const string TARGET_NAME = "x86_64"
 
@@ -247,6 +250,64 @@ fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
     return out
 }
 
+@ public
+fn display_tokens_from_opts(EmitArgs opts) → pipeline.DisplayTokens {
+    return pipeline.DisplayTokens { true_token ← opts.token_true, false_token ← opts.token_false, none_token ← opts.token_none, tuple_token ← opts.token_tuple }
+}
+
+fn write_assembly(EmitArgs opts, string asm_text) → i32 {
+    do {
+        cli.write_output(opts.output_path, asm_text)
+        return protocol.EXIT_OK
+    }
+    catch msg {
+        protocol.write_refusal(io_refusal(msg))
+        return protocol.EXIT_CANT_CREATE
+    }
+}
+
+fn write_object(EmitArgs opts, list<b8> obj_bytes) → i32 {
+    do {
+        cli.write_output_bytes(opts.output_path, obj_bytes)
+        return protocol.EXIT_OK
+    }
+    catch msg {
+        protocol.write_refusal(io_refusal(msg))
+        return protocol.EXIT_CANT_CREATE
+    }
+}
+
+fn run_emit(EmitArgs opts, string doc) → i32 {
+    let bool opt_basic ← opts.opt_level ≢ "none"
+    let pipeline.DisplayTokens tokens ← display_tokens_from_opts(opts)
+
+    if opts.assembly {
+        mut string asm_text ← ""
+
+        do {
+            asm_text ← pipeline.emit_assembly_document(doc, opts.arch, opt_basic, tokens)
+        }
+        catch err {
+            protocol.write_refusal(pipeline.refusal_from_error(err))
+            return protocol.EXIT_REFUSAL
+        }
+
+        return write_assembly(opts, asm_text)
+    }
+
+    mut list<b8> obj_bytes ← []
+
+    do {
+        obj_bytes ← pipeline.emit_document(doc, opts.arch, opt_basic, tokens)
+    }
+    catch err {
+        protocol.write_refusal(pipeline.refusal_from_error(err))
+        return protocol.EXIT_REFUSAL
+    }
+
+    return write_object(opts, obj_bytes)
+}
+
 main {
     let list<string> args ← process.argv()
 
@@ -302,21 +363,23 @@ main {
         process.exit_process(protocol.EXIT_USAGE)
     }
 
+    mut string doc ← ""
+
     do {
-        let string ? ← cli.read_input(opts.input_path)
+        doc ← cli.read_input(opts.input_path)
     }
     catch msg {
         protocol.write_refusal(io_refusal(msg))
         process.exit_process(protocol.EXIT_NO_INPUT)
     }
 
-    protocol.write_refusal(codegen_refusal(opts))
-    process.exit_process(protocol.EXIT_REFUSAL)
+    process.exit_process(run_emit(opts, doc))
 }
 
 +++ faber test
 import from "norma:emitter/protocol"
 import from "./main" let cli_main
+import from "./pipeline"
 
 fn parse_err(list<string> args) → string {
     do {
@@ -433,5 +496,27 @@ describe "x86_64 fail-closed refusal formatting" {
         assert io_json.contains(«"category":"io"»)
         assert io_json.contains(«"issue":"x86_64_io_error"»)
         assert io_json.contains(«"shape":"io"»)
+    }
+
+    test "maps emit args display tokens and formats pipeline refusals" {
+        let cli_main.EmitArgs opts ← cli_main.parse_emit_args(["emit", "--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "par"]) ⊥ cli_main.EmitArgs {}
+        let pipeline.DisplayTokens tokens ← cli_main.display_tokens_from_opts(opts)
+        assert tokens.true_token ≡ "verum"
+        assert tokens.false_token ≡ "falsum"
+        assert tokens.none_token ≡ "nihil"
+        assert tokens.tuple_token ≡ "par"
+
+        mut string err_json ← ""
+
+        do {
+            let string ? ← pipeline.emit_assembly_document("bad", "x86_64-unknown-linux-gnu", true, tokens)
+        }
+        catch err {
+            err_json ← protocol.refusal_json(pipeline.refusal_from_error(err)) ⊥ ""
+        }
+
+        assert err_json.contains(«"kind":"target_refusal"»)
+        assert err_json.contains(«"category":"input"»)
+        assert err_json.contains(«"issue":"x86_64_input_error"»)
     }
 }
