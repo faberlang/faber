@@ -1,0 +1,184 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/select\_abi.fab} defines the frozen interface for
+x86-64 System V AMD64 and Win64 calling-convention prologues, epilogues,
+parameter homing, return emission, parallel edge-copy lowering, call sites,
+runtime/entry adapters, and static data/BSS section layout over
+\texttt{encode.CodeBuf} and \texttt{norma:object/elf}.
+
+\subsection*{Wave 4a Stub Contract}
+In Wave 4a (\texttt{\#2696}), all ABI/frame/data lowering entry points fail
+closed with an explicit error identifying follow-up issue \texttt{\#2702}.
+Freezing \texttt{DataLayoutResult} and the public signatures here allows Wave 4b
+to implement ABI and data lowering in parallel with zero merge conflicts.
+
++++ faber
+# Frozen x86-64 SysV/Win64 ABI, prologue/epilogue, calls, and data layout stub (Wave 4b #2702).
+
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/copies"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:object/elf"
+import from "./encode"
+
+const string STUB_ISSUE = "#2702"
+
+@ public
+class DataLayoutResult {
+    let list<b8> rodata = empty
+    let signed rodata_align = 8
+    let list<b8> rw_data = empty
+    let signed rw_data_align = 8
+    let signed bss_size = 0
+    let signed bss_align = 8
+    let list<elf.DefinedSym> defined = empty
+    let list<elf.ElfReloc> data_relocs = empty
+    let map<signed, string> sym_names = empty
+}
+
+@ public
+fn empty_data_layout() → DataLayoutResult {
+    return DataLayoutResult {}
+}
+
+@ public
+fn emit_prologue(mut encode.CodeBuf buf, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← abi_plan.verified_func_id
+    let string ? ← p.id
+    throw "x86_64 ABI prologue emitter not yet implemented (§)"(STUB_ISSUE)
+}
+
+@ public
+fn emit_epilogue(mut encode.CodeBuf buf, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← abi_plan.verified_func_id
+    let string ? ← p.id
+    throw "x86_64 ABI epilogue emitter not yet implemented (§)"(STUB_ISSUE)
+}
+
+@ public
+fn emit_entry_params(mut encode.CodeBuf buf, ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 ABI entry-param emitter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+}
+
+@ public
+fn emit_return(mut encode.CodeBuf buf, ir.Func func, list<signed> ret_vals, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← ret_vals.length()
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← abi_plan.verified_func_id
+    let string ? ← p.id
+    throw "x86_64 ABI return emitter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+}
+
+@ public
+fn emit_edge_copies(mut encode.CodeBuf buf, copies.EdgeCopyPlan edge_plan, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← edge_plan.edge_id
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let string ? ← p.id
+    throw "x86_64 ABI edge-copy emitter not yet implemented (§): edge §"(STUB_ISSUE, edge_plan.edge_id)
+}
+
+@ public
+fn select_call_site(mut encode.CodeBuf buf, ir.Func func, calls.CallSite site, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← site.id
+    let signed ? ← regs.verified_graph_revision
+    let signed ? ← frame_plan.verified_func_revision
+    let signed ? ← abi_plan.verified_func_id
+    let signed ? ← base_byte_off
+    let string ? ← p.id
+    throw "x86_64 ABI call-site selector not yet implemented (§): fn § call §"(STUB_ISSUE, func.name, site.id)
+}
+
+@ public
+fn emit_entry_adapter(mut encode.CodeBuf buf, ir.Func func, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    buf.align_to(1)
+    let signed ? ← base_byte_off
+    let string ? ← p.id
+    throw "x86_64 ABI entry adapter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+}
+
+@ public
+fn layout_module_data(list<storage.DataSymbolDecl> decls, profile.TargetProfile p) → DataLayoutResult ⇥ string {
+    let signed ? ← decls.length()
+    let string ? ← p.id
+    throw "x86_64 static data layout not yet implemented (§)"(STUB_ISSUE)
+}
+
++++ faber test
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/validate"
+import from "./encode"
+import from "./select_abi"
+
+fn sample_abi_vf() → validate.VerifiedFunc {
+    let ir.Origin orig ← ir.Origin { lir_func ← 0, lir_block ← 0, lir_inst ← 0, derived_step ← 0 }
+    let ir.Inst inst ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← orig }
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [inst], term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
+    let ir.Func f ← ir.Func { id ← 0, name ← "abi_stub", revision ← 0, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch err {
+        panic "sample_abi_vf failed: §"(err.length())
+    }
+}
+
+describe "x86_64 select_abi stub" {
+    test "fails closed with #2702 refusal and preserves empty DataLayoutResult defaults" {
+        let select_abi.DataLayoutResult empty_data ← select_abi.empty_data_layout()
+        assert empty_data.rodata.is_empty()
+        assert empty_data.rodata_align ≡ 8
+        assert empty_data.bss_size ≡ 0
+
+        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+        let validate.VerifiedFunc vf ← sample_abi_vf()
+        mut frame.VerifiedFramePlan ∪ none vfp ← null
+
+        do {
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
+            let frame.FramePlan fp ← frame.build_frame_plan(vf.func, rp, null, 0, p, 0)
+            vfp ← frame.verify_frame_plan_proof(fp, vf.func, rp, null, p, 0)
+        }
+        catch err {
+            panic "abi frame plan failed"
+        }
+
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut string msg ← ""
+
+        do {
+            select_abi.emit_entry_adapter(mut buf, vf.func, 0, p)
+        }
+        catch err {
+            msg ← err
+        }
+
+        assert msg.contains("#2702")
+        assert buf.bytes.is_empty()
+        assert vfp ⊭ none and vfp.plan.stack_align ≡ 16
+    }
+}
