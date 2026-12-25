@@ -168,7 +168,7 @@ fn is_table_array(list<value> items) → bool {
     # but an empty list is not a table array here.
     if items.is_empty() then return false
 
-    return items.all(fn (value item) ∴ item ⊨ map<string, value>)
+    return items.all(fn (value item) capture ∴ item ⊨ map<string, value>)
 }
 
 fn encode_value(value node) → string ⇥ string {
@@ -205,6 +205,17 @@ fn encode_members(map<string, value> fields) → string ⇥ string {
     return "§\n"(members.join("\n"))
 }
 
+fn encode_table_array(string key, list<value> items) → string ⇥ string {
+    mut list<string> tables ← empty
+
+    for from items let entry {
+        let map<string, value> inner ↤ entry ⊥ empty
+        tables.append("[[§]]\n§\n"(emit_key(key), encode_members(inner)))
+    }
+
+    return tables.join("")
+}
+
 fn encode_document(value document) → string ⇥ string {
     let map<string, value> fields ↤ document ⊥ empty
     mut list<string> keys ← fields.keys()
@@ -223,10 +234,7 @@ fn encode_document(value document) → string ⇥ string {
             let list<value> items ↤ item ⊥ empty
 
             if is_table_array(items) {
-                for from items let entry {
-                    let map<string, value> inner ↤ entry ⊥ empty
-                    tables.append("[[§]]\n§\n"(emit_key(key), encode_members(inner)))
-                }
+                tables.append(encode_table_array(key, items))
             }
             else {
                 members.append("§ = §"(emit_key(key), encode_value(item)))
@@ -238,4 +246,40 @@ fn encode_document(value document) → string ⇥ string {
     }
 
     return "§\n§"(members.join("\n"), tables.join(""))
+}
+
++++ faber test
+fn wire(value document) → string {
+    do {
+        return stringify(document)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn wire_error(value document) → string {
+    do {
+        stringify(document)
+        return "no error"
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "TOML document serialization" {
+    test "sorts members and tables while preserving table array order" {
+        let json document ← {"z": {"v": 3}, "items": [{"id": 2}, {"id": 1}], "empty": [], "a": 1, "b": {"x": true}}
+        assert wire(document ↦ value) ≡ "a = 1\nempty = []\n[b]\nx = true\n\n[[items]]\nid = 2\n\n[[items]]\nid = 1\n\n[z]\nv = 3\n\n"
+    }
+
+    test "preserves errors for null and mixed table arrays" {
+        let json null_member ← {"a": null}
+        let json mixed ← {"a": [1, {"x": 2}]}
+        let json table_null ← {"a": [{"x": null}]}
+        assert wire_error(null_member ↦ value) ≡ "norma:toml.stringify: TOML has no null"
+        assert wire_error(table_null ↦ value) ≡ "norma:toml.stringify: TOML has no null"
+        assert wire_error(mixed ↦ value) ≡ "norma:toml.stringify: table arrays must be top-level [[tables]]"
+    }
 }
