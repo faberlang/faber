@@ -1,0 +1,1646 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+# Post-merge PR auditor workflow script.
+#
+# Finds recently merged PRs without the `audited` label, gathers each PR's
+# diff, reviews, and linked issue context, asks a read-only Legatus agent to
+# audit the landed code on live `main`, files substantive findings as triage
+# issues, and marks the merged PR audited.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:http" let { send_request }
+import from "norma:http/response"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+const string AUDIT_LABEL = "audited"
+const string TRIAGE_LABEL = "am:triage"
+const string OPT_IN_LABEL = "airmada"
+const string DEFAULT_MODEL = "airmada/pr-audit"
+const signed WINDOW_H = 48
+const signed INLINE_DIFF_CAP = 50000
+const signed MAX_FINDINGS = 4
+const signed DEFAULT_MAX_PRS = 5
+const signed DEFAULT_MAX_HEAD_LAG = 25
+const signed PULL_PAGE_SIZE = 30
+const signed ISSUE_PAGE_SIZE = 30
+const signed REVIEW_PAGE_SIZE = 50
+const signed OPEN_ISSUE_MAX_PAGES = 6
+
+class CheckoutState {
+    mut string default_branch = ""
+    mut string head_sha = ""
+    mut string live_sha = ""
+}
+
+class CompareResult {
+    mut string status = ""
+    mut signed ahead_by = 0
+    mut signed behind_by = 0
+}
+
+class GhResponse {
+    mut signed status = 0
+    mut string body = ""
+}
+
+class GhCfg {
+    mut string base = ""
+    mut string repo = ""
+    mut string token = ""
+}
+
+class AuditEnv {
+    mut string workspace = ""
+    mut string tmp_dir = ""
+    mut string legatus_bin = ""
+    mut string gateway = ""
+    mut string api_key = ""
+    mut string model = ""
+    mut string job_id = ""
+    mut signed max_prs = DEFAULT_MAX_PRS
+    mut signed max_steps = 24
+    mut bool dry_run = false
+}
+
+class PrItem {
+    mut signed number = 0
+    mut string title = ""
+    mut string merged_at = ""
+    mut signed merged_epoch = 0
+    mut string merge_commit_sha = ""
+}
+
+@ public
+class Finding {
+    mut string title = ""
+    mut string body = ""
+}
+
+class PrResult {
+    mut signed number = 0
+    mut string label = "error"
+    mut string summary = ""
+}
+
+fn env_or(list<string> keys, string fallback) → string {
+    for from keys let k {
+        let string ∪ none v ← process.read_env(k)
+
+        if v ≢ null and v.trim() ≢ "" then return v.trim()
+    }
+
+    return fallback
+}
+
+fn clip(string s, signed n) → string {
+    if n ≼ 0 or s.length() ≼ n then return s
+
+    return s.slice(0, n) ⊥ s
+}
+
+fn trim_trailing_slash(string raw) → string {
+    mut string s ← raw.trim()
+
+    for ∞ while s.ends_with("/") {
+        s ← s.slice(0, s.length() - 1) ⊥ ""
+    }
+
+    return s
+}
+
+fn json_quote(string s) → string {
+    mut string out ← «"»
+
+    for range 0 ‥ s.length() let i {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ «"» {
+            out ← out + "\\\""
+        }
+        elif ch ≡ "\\" {
+            out ← out + "\\\\"
+        }
+        elif ch ≡ "\n" {
+            out ← out + "\\n"
+        }
+        elif ch ≡ "\r" {
+            out ← out + "\\r"
+        }
+        elif ch ≡ "\t" {
+            out ← out + "\\t"
+        }
+        else {
+            out ← out + ch
+        }
+    }
+
+    return out + «"»
+}
+
+fn is_digit(string ch) → bool {
+    return ch ≽ "0" and ch ≼ "9"
+}
+
+fn is_hex_char(string ch) → bool {
+    return is_digit(ch) or (ch ≽ "a" and ch ≼ "f") or (ch ≽ "A" and ch ≼ "F")
+}
+
+@ public
+fn is_hex_sha(string s) → bool {
+    let string trimmed ← s.trim()
+
+    if trimmed.length() ≢ 40 {
+        return false
+    }
+
+    for range 0 ‥ 40 let i {
+        if ¬ is_hex_char(trimmed.slice(i, i + 1) ⊥ "") {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public
+fn validate_head_vs_default(string status, signed ahead_by, signed behind_by, signed max_lag) → string {
+    if status ≡ "identical" and ahead_by ≡ 0 and behind_by ≡ 0 {
+        return ""
+    }
+
+    if status ≡ "ahead" and behind_by ≡ 0 and ahead_by ≽ 0 {
+        if ahead_by ≼ max_lag {
+            return ""
+        }
+
+        return "checkout HEAD is stale (§ commits behind default branch; max §)"(ahead_by, max_lag)
+    }
+
+    return "checkout HEAD is not on the default branch (status=§, ahead_by=§, behind_by=§)"(status, ahead_by, behind_by)
+}
+
+@ public
+fn is_ancestor_compare(string status, signed ahead_by, signed behind_by) → bool {
+    if status ∉ ["identical", "ahead"] {
+        return false
+    }
+
+    return behind_by ≡ 0 and ahead_by ≽ 0
+}
+
+fn is_word_char(string ch) → bool {
+    return (ch ≽ "a" and ch ≼ "z") or (ch ≽ "A" and ch ≼ "Z") or is_digit(ch)
+}
+
+fn is_mention_char(string ch) → bool {
+    return is_word_char(ch) or ch ≡ "-"
+}
+
+fn contains_signed(list<signed> xs, signed needle) → bool {
+    for from xs let x {
+        if x ≡ needle {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn has_label(value item, string label) → bool {
+    let value labels_v ← value.get(item, "labels")
+
+    if ¬ value.is_list(labels_v) {
+        return false
+    }
+
+    let list<value> labs ↤ labels_v ⊥ empty
+    let string want ← label.trim().lowercase()
+
+    for from labs let l {
+        let value nm ← value.get(l, "name")
+        let string name ← nm ↦ string ⊥ ""
+
+        if name.trim().lowercase() ≡ want {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn label_names_csv(value item) → string {
+    let value labels_v ← value.get(item, "labels")
+
+    if ¬ value.is_list(labels_v) {
+        return ""
+    }
+
+    let list<value> labs ↤ labels_v ⊥ empty
+    mut list<string> names ← empty
+
+    for from labs let l {
+        let value nm ← value.get(l, "name")
+        let string name ← nm ↦ string ⊥ ""
+
+        if name.trim() ≢ "" {
+            names.append(name.trim())
+        }
+    }
+
+    return names.join(", ")
+}
+
+fn parse_signed(string raw) → signed {
+    let string s ← raw.trim()
+    let list<b8> bs ↤ s
+
+    if bs.length() ≡ 0 {
+        return 0
+    }
+
+    mut signed i ← 0
+    mut signed sign ← 1
+    let signed b0 ← (bs[0] ↦ u8) ↦ signed
+
+    if b0 ≡ 45 {
+        sign ← -1
+        i ← 1
+    }
+    elif b0 ≡ 43 {
+        i ← 1
+    }
+
+    mut signed out ← 0
+
+    for range i ‥ bs.length() let idx {
+        let signed delta ← ((bs[idx] ↦ u8) ↦ signed) - 48
+
+        if delta ≽ 0 and delta ≼ 9 {
+            out ← out * 10 + delta
+        }
+    }
+
+    return out * sign
+}
+
+# Convert a UTC ISO timestamp (YYYY-MM-DDTHH:MM:SSZ) to Unix seconds.
+fn iso_epoch(string raw) → signed {
+    let string iso ← raw.trim()
+
+    if iso.length() ≺ 19 {
+        return 0
+    }
+
+    let signed y ← parse_signed(iso.slice(0, 4) ⊥ "")
+    let signed mo ← parse_signed(iso.slice(5, 7) ⊥ "")
+    let signed d ← parse_signed(iso.slice(8, 10) ⊥ "")
+    let signed h ← parse_signed(iso.slice(11, 13) ⊥ "")
+    let signed mi ← parse_signed(iso.slice(14, 16) ⊥ "")
+    let signed se ← parse_signed(iso.slice(17, 19) ⊥ "")
+    mut signed yy ← y
+
+    if mo ≼ 2 {
+        yy ← yy - 1
+    }
+
+    let signed era ← yy / 400
+    let signed yoe ← yy - era * 400
+    let signed mp ← when mo ≻ 2 then mo - 3 else mo + 9
+    let signed doy ← (153 * mp + 2) / 5 + d - 1
+    let signed doe ← yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let signed days ← era * 146097 + doe - 719468
+    return days * 86400 + h * 3600 + mi * 60 + se
+}
+
+fn now_epoch() → signed ⇥ string {
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture(["date", "-u", "+%s"])
+        cap ← c
+    }
+    catch err {
+        throw "date failed: §"(err)
+    }
+
+    let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+
+    if st ≢ 0 {
+        throw "date failed with status §"(st)
+    }
+
+    let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+    return parse_signed(out)
+}
+
+fn git_head_sha(string workspace) → string ⇥ string {
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture(["git", "-C", workspace, "rev-parse", "HEAD"])
+        cap ← c
+    }
+    catch err {
+        throw "git rev-parse failed: §"(err)
+    }
+
+    let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+
+    if st ≢ 0 {
+        throw "git rev-parse HEAD exited §"(st)
+    }
+
+    let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+    let string trimmed ← out.trim()
+
+    if ¬ is_hex_sha(trimmed) {
+        throw "git rev-parse HEAD returned invalid SHA '§'"(clip(trimmed, 64))
+    }
+
+    return trimmed
+}
+
+fn git_is_shallow(string workspace) → bool {
+    do {
+        let value cap ← process.capture(["git", "-C", workspace, "rev-parse", "--is-shallow-repository"])
+        let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+        let string out ← (value.get(cap, "stdout") ↦ string ⊥ "").trim().lowercase()
+        return st ≡ 0 and out ≡ "true"
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return true
+    }
+}
+
+fn git_local_is_ancestor(string workspace, string ancestor_sha) → signed {
+    do {
+        let value cap ← process.capture(["git", "-C", workspace, "merge-base", "--is-ancestor", ancestor_sha, "HEAD"])
+        return value.get(cap, "status") ↦ signed ⊥ -1
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return -1
+    }
+}
+
+fn parse_compare_result(value data, string base_sha, string head_sha) → CompareResult ⇥ string {
+    if data ≡ null or ¬ value.is_map(data) {
+        throw "GitHub compare §...§ returned non-object"(clip(base_sha, 10), clip(head_sha, 10))
+    }
+
+    let string status ← (value.get(data, "status") ↦ string ⊥ "").trim().lowercase()
+    let signed ahead_by ← value.get(data, "ahead_by") ↦ signed ⊥ -1
+    let signed behind_by ← value.get(data, "behind_by") ↦ signed ⊥ -1
+    return CompareResult { status ← status, ahead_by ← ahead_by, behind_by ← behind_by }
+}
+
+fn fetch_compare_summary(GhCfg cfg, string base_sha, string head_sha) async → CompareResult ⇥ string {
+    let string path ← "/repos/§/compare/§...§?per_page=1&page=2"(cfg.repo, base_sha, head_sha)
+    let value data ↢ gh_json(cfg, "GET", path, "")
+    return parse_compare_result(data, base_sha, head_sha)
+}
+
+fn verify_checkout_on_default_branch(GhCfg cfg, string workspace, signed max_lag) async → CheckoutState ⇥ string {
+    let string head_sha ← git_head_sha(workspace)
+    let value repo_info ↢ gh_json(cfg, "GET", "/repos/§"(cfg.repo), "")
+    let string default_branch ← (value.get(repo_info, "default_branch") ↦ string ⊥ "").trim()
+
+    if default_branch ≡ "" {
+        throw "could not determine default_branch for §"(cfg.repo)
+    }
+
+    let value ref_info ↢ gh_json(cfg, "GET", "/repos/§/git/ref/heads/§"(cfg.repo, default_branch), "")
+    let string live_sha ← (value.find(ref_info, "object.sha") ↦ string ⊥ "").trim()
+
+    if ¬ is_hex_sha(live_sha) {
+        throw "invalid tip SHA for default branch '§': '§'"(default_branch, clip(live_sha, 64))
+    }
+
+    if head_sha ≡ live_sha {
+        return CheckoutState { default_branch ← default_branch, head_sha ← head_sha, live_sha ← live_sha }
+    }
+
+    let CompareResult cmp ↢ fetch_compare_summary(cfg, head_sha, live_sha)
+    let string problem ← validate_head_vs_default(cmp.status, cmp.ahead_by, cmp.behind_by, max_lag)
+
+    if problem ≢ "" {
+        throw "refusing to audit: § (head=§, default_branch=§@§)"(problem, clip(head_sha, 10), default_branch, clip(live_sha, 10))
+    }
+
+    return CheckoutState { default_branch ← default_branch, head_sha ← head_sha, live_sha ← live_sha }
+}
+
+fn is_commit_in_head_remote(GhCfg cfg, string merge_sha, string head_sha) async → bool ⇥ string {
+    let string path ← "/repos/§/compare/§...§?per_page=1&page=2"(cfg.repo, merge_sha, head_sha)
+    let GhResponse resp ↢ gh_call(cfg, "GET", path, "", "application/vnd.github+json")
+
+    if resp.status ≡ 404 {
+        return false
+    }
+
+    if resp.status ≺ 200 or resp.status ≽ 300 {
+        throw "GitHub compare §...§ failed (HTTP §): §"(clip(merge_sha, 10), clip(head_sha, 10), resp.status, clip(resp.body.trim(), 200))
+    }
+
+    mut value data ← null
+
+    do {
+        let json doc ← json.parse(resp.body)
+        data ← doc ↦ value
+    }
+    catch err {
+        throw "GitHub compare §...§ returned invalid JSON: §"(clip(merge_sha, 10), clip(head_sha, 10), err)
+    }
+
+    let CompareResult cmp ← parse_compare_result(data, merge_sha, head_sha)
+    return is_ancestor_compare(cmp.status, cmp.ahead_by, cmp.behind_by)
+}
+
+fn is_commit_in_head(GhCfg cfg, string workspace, string merge_sha, string head_sha) async → bool ⇥ string {
+    if ¬ is_hex_sha(merge_sha) {
+        return false
+    }
+
+    if merge_sha ≡ head_sha {
+        return true
+    }
+
+    let signed local_st ← git_local_is_ancestor(workspace, merge_sha)
+
+    if local_st ≡ 0 {
+        return true
+    }
+
+    if local_st ≡ 1 and ¬ git_is_shallow(workspace) {
+        return false
+    }
+
+    let bool ok ↢ is_commit_in_head_remote(cfg, merge_sha, head_sha)
+    return ok
+}
+
+fn gh_call(GhCfg cfg, string method, string path, string body, string accept) async → GhResponse ⇥ string {
+    let string url ← when path.starts_with("http") then path else cfg.base + path
+    mut map<string, string> headers ← empty
+    headers["Accept"] ← accept
+    headers["Authorization"] ← "Bearer §"(cfg.token)
+    headers["User-Agent"] ← "airmada-pr-audit"
+    headers["X-GitHub-Api-Version"] ← "2022-11-28"
+
+    if body ≢ "" {
+        headers["Content-Type"] ← "application/json"
+    }
+
+    mut response.Response resp ← response.Response {}
+
+    do {
+        let response.Response r ↢ send_request(method, url, headers, body)
+        resp ← r
+    }
+    catch err {
+        throw "GitHub § § transport error: §"(method, path, err)
+    }
+
+    return GhResponse { status ← resp.status, body ← resp.body }
+}
+
+fn gh_json(GhCfg cfg, string method, string path, string body) async → value ⇥ string {
+    let GhResponse r ↢ gh_call(cfg, method, path, body, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "GitHub § § HTTP §: §"(method, path, r.status, clip(r.body.trim(), 300))
+    }
+
+    let string trimmed ← r.body.trim()
+
+    if trimmed ≡ "" {
+        return null
+    }
+
+    mut value parsed ← null
+
+    do {
+        let json doc ← json.parse(trimmed)
+        parsed ← doc ↦ value
+    }
+    catch err {
+        throw "GitHub § § returned invalid JSON: §"(method, path, err)
+    }
+
+    return parsed
+}
+
+fn fetch_open_issues_index(GhCfg cfg, string out_path) async → void ⇥ string {
+    mut list<string> lines ← empty
+    lines.append("# Open issues on § (grep before filing to avoid duplicates)"(cfg.repo))
+    lines.append("")
+    mut signed count ← 0
+    let signed max_issues ← ISSUE_PAGE_SIZE * OPEN_ISSUE_MAX_PAGES
+
+    for range 1 ‥ OPEN_ISSUE_MAX_PAGES + 1 let page {
+        if count ≽ max_issues {
+            break
+        }
+
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/issues?state=open&per_page=§&page=§"(cfg.repo, ISSUE_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) {
+            break
+        }
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 {
+            break
+        }
+
+        for from items let it {
+            if ¬ value.is_null(value.get(it, "pull_request")) {
+                continue
+            }
+
+            let signed num ← value.get(it, "number") ↦ signed ⊥ 0
+            let string title ← value.get(it, "title") ↦ string ⊥ ""
+            let string labels ← label_names_csv(it)
+            lines.append("- #§ [§]: §"(num, labels, title))
+            count ← count + 1
+
+            if count ≽ max_issues {
+                break
+            }
+        }
+
+        if items.length() ≺ ISSUE_PAGE_SIZE {
+            break
+        }
+    }
+
+    do {
+        fs.write_file(out_path, lines.join("\n") + "\n")
+    }
+    catch err {
+        throw "cannot write open issues index: §"(err)
+    }
+}
+
+fn maybe_append_pr_item(value pr, signed cutoff, string default_branch, mut list<PrItem> all) → void {
+    let string merged ← value.get(pr, "merged_at") ↦ string ⊥ ""
+
+    if merged ≡ "" {
+        return
+    }
+
+    let signed m_epoch ← iso_epoch(merged)
+
+    if m_epoch ≺ cutoff or has_label(pr, AUDIT_LABEL) {
+        return
+    }
+
+    let string base_ref ← (value.find(pr, "base.ref") ↦ string ⊥ "").trim()
+
+    if base_ref ≢ default_branch {
+        return
+    }
+
+    let signed num ← value.get(pr, "number") ↦ signed ⊥ 0
+    let string msha ← (value.get(pr, "merge_commit_sha") ↦ string ⊥ "").trim()
+
+    if num ≼ 0 or ¬ is_hex_sha(msha) {
+        return
+    }
+
+    let string title ← value.get(pr, "title") ↦ string ⊥ ""
+    all.append(PrItem { number ← num, title ← title, merged_at ← merged, merged_epoch ← m_epoch, merge_commit_sha ← msha })
+}
+
+fn collect_merged_prs_page(list<value> items, signed cutoff, string default_branch, mut list<PrItem> all) → bool {
+    for from items let pr {
+        let string updated ← value.get(pr, "updated_at") ↦ string ⊥ ""
+        let signed upd_epoch ← iso_epoch(updated)
+
+        if upd_epoch ≻ 0 and upd_epoch ≺ cutoff {
+            return true
+        }
+
+        maybe_append_pr_item(pr, cutoff, default_branch, mut all)
+    }
+
+    return false
+}
+
+fn sort_prs_newest_first(mut list<PrItem> all) → void {
+    for range 1 ‥ all.length() let i {
+        let PrItem cur ← all[i]
+        mut signed k ← i
+
+        for ∞ while k ≻ 0 and all[k - 1].merged_epoch ≺ cur.merged_epoch {
+            all[k] ← all[k - 1]
+            k ← k - 1
+        }
+
+        all[k] ← cur
+    }
+}
+
+fn find_merged_prs(GhCfg cfg, signed cutoff, string default_branch) async → list<PrItem> ⇥ string {
+    mut list<PrItem> all ← empty
+
+    for range 1 ‥ 10 let page {
+        let value arr ↢ gh_json(cfg, "GET", "/repos/§/pulls?state=closed&sort=updated&direction=desc&per_page=§&page=§"(cfg.repo, PULL_PAGE_SIZE, page), "")
+
+        if ¬ value.is_list(arr) {
+            break
+        }
+
+        let list<value> items ↤ arr ⊥ empty
+
+        if items.length() ≡ 0 {
+            break
+        }
+
+        let bool stop ← collect_merged_prs_page(items, cutoff, default_branch, mut all)
+
+        if stop or items.length() ≺ PULL_PAGE_SIZE {
+            break
+        }
+    }
+
+    sort_prs_newest_first(mut all)
+    return all
+}
+
+fn select_auditable_prs(GhCfg cfg, string workspace, list<PrItem> candidates, string head_sha, signed max_prs) async → list<PrItem> ⇥ string {
+    mut list<PrItem> selected ← empty
+
+    for from candidates let item {
+        if selected.length() ≽ max_prs {
+            break
+        }
+
+        let bool in_head ↢ is_commit_in_head(cfg, workspace, item.merge_commit_sha, head_sha)
+
+        if in_head {
+            selected.append(item)
+        }
+        else {
+            console.out ⇇ "  skip PR #§: merge commit § is not in checkout HEAD § (leaving unlabeled)\n"(item.number, clip(item.merge_commit_sha, 10), clip(head_sha, 10))
+        }
+    }
+
+    return selected
+}
+
+fn scan_issue_digits(string text, signed start, signed n) → string {
+    mut string digits ← ""
+
+    for range start ‥ n let j {
+        let string d ← text.slice(j, j + 1) ⊥ ""
+
+        if ¬ is_digit(d) {
+            break
+        }
+
+        digits ← digits + d
+    }
+
+    return digits
+}
+
+fn maybe_append_issue_num(string digits, signed pr_num, mut list<signed> out) → void {
+    if digits.length() ≡ 0 or digits.length() ≻ 6 {
+        return
+    }
+
+    let signed num ← parse_signed(digits)
+
+    if num ≻ 0 and num ≢ pr_num and ¬ contains_signed(out, num) {
+        out.append(num)
+    }
+}
+
+@ public
+fn extract_issue_nums(string text, signed pr_num) → list<signed> {
+    mut list<signed> out ← empty
+    let signed n ← text.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n and out.length() ≺ 6 {
+        let string ch ← text.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ "#" {
+            let string digits ← scan_issue_digits(text, i + 1, n)
+            maybe_append_issue_num(digits, pr_num, mut out)
+            i ← i + 1 + digits.length()
+            continue
+        }
+
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn strip_lockfile_diff(string diff) → string {
+    let list<string> lines ← diff.split("\n")
+    mut list<string> kept ← empty
+    mut bool skipping ← false
+
+    for from lines let line {
+        if line.starts_with("diff --git ") {
+            skipping ← line.starts_with("diff --git a/Cargo.lock ")
+        }
+
+        if ¬ skipping {
+            kept.append(line)
+        }
+    }
+
+    return kept.join("\n")
+}
+
+fn git_merge_diff(string workspace, string merge_sha) → string {
+    if merge_sha ≡ "" {
+        return ""
+    }
+
+    do {
+        let value cap ← process.capture(["git", "-C", workspace, "diff", merge_sha + "^1", merge_sha])
+        let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+        let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+
+        if st ≡ 0 and out.trim() ≢ "" {
+            return out
+        }
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    do {
+        let value cap ← process.capture(["git", "-C", workspace, "show", "--format=", merge_sha])
+        let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+        let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+
+        if st ≡ 0 and out.trim() ≢ "" {
+            return out
+        }
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    return ""
+}
+
+fn fetch_pr_diff(GhCfg cfg, string workspace, signed pr_num, string merge_sha) async → string ⇥ string {
+    let string local_diff ← git_merge_diff(workspace, merge_sha)
+
+    if local_diff.trim() ≢ "" {
+        return local_diff
+    }
+
+    mut GhResponse resp ← GhResponse {}
+
+    do {
+        let GhResponse r ↢ gh_call(cfg, "GET", "/repos/§/pulls/§"(cfg.repo, pr_num), "", "application/vnd.github.diff")
+        resp ← r
+    }
+    catch err {
+        throw "PR #§ diff unavailable: §"(pr_num, err)
+    }
+
+    if resp.status ≽ 200 and resp.status ≺ 300 and resp.body.trim() ≢ "" {
+        return resp.body
+    }
+
+    throw "PR diff unavailable (HTTP §)"(resp.status)
+}
+
+fn append_issue_comments(GhCfg cfg, signed inum, mut list<string> lines) async → void {
+    mut value comments ← null
+
+    do {
+        let value c ↢ gh_json(cfg, "GET", "/repos/§/issues/§/comments?per_page=§"(cfg.repo, inum, REVIEW_PAGE_SIZE), "")
+        comments ← c
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    if comments ≡ null or ¬ value.is_list(comments) {
+        return
+    }
+
+    let list<value> cs ↤ comments ⊥ empty
+    let signed total ← cs.length()
+    let signed start ← when total ≻ 12 then total - 12 else 0
+
+    for range start ‥ total let idx {
+        let value c ← cs[idx]
+        let string trimmed ← (value.get(c, "body") ↦ string ⊥ "").trim()
+
+        if trimmed ≡ "" or (trimmed.contains("<!-- reconciler ") and ¬ trimmed.contains("**Ruling:**")) {
+            continue
+        }
+
+        let string author ← value.find(c, "user.login") ↦ string ⊥ "?"
+        let string created ← value.get(c, "created_at") ↦ string ⊥ ""
+        lines.append("")
+        lines.append("### Comment by § (§):"(author, created))
+        lines.append(clip(trimmed, 2500))
+    }
+}
+
+fn build_one_issue_block(GhCfg cfg, signed inum) async → string {
+    mut value iss ← null
+
+    do {
+        let value v ↢ gh_json(cfg, "GET", "/repos/§/issues/§"(cfg.repo, inum), "")
+        iss ← v
+    }
+    catch err {
+        let string ? ← "§"(err)
+        return ""
+    }
+
+    if iss ≡ null or value.is_null(iss) {
+        return ""
+    }
+
+    let string title ← value.get(iss, "title") ↦ string ⊥ ""
+    let string state ← value.get(iss, "state") ↦ string ⊥ ""
+    let string body ← value.get(iss, "body") ↦ string ⊥ ""
+    let string labels ← label_names_csv(iss)
+    mut list<string> lines ← empty
+    lines.append("## Issue #§ (§; §): §"(inum, state, labels, title))
+    lines.append("")
+    lines.append(clip(body, 6000))
+    let void ? ↢ append_issue_comments(cfg, inum, mut lines)
+    return lines.join("\n")
+}
+
+fn build_issues_context(GhCfg cfg, list<signed> nums) async → string ⇥ string {
+    mut list<string> blocks ← empty
+
+    for from nums let inum {
+        let string block ↢ build_one_issue_block(cfg, inum)
+
+        if block ≢ "" {
+            blocks.append(block)
+        }
+    }
+
+    return blocks.join("\n\n")
+}
+
+fn append_pr_reviews(GhCfg cfg, signed pr_num, mut list<string> lines) async → void {
+    mut value reviews ← null
+
+    do {
+        let value r ↢ gh_json(cfg, "GET", "/repos/§/pulls/§/reviews?per_page=§"(cfg.repo, pr_num, REVIEW_PAGE_SIZE), "")
+        reviews ← r
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    if reviews ≡ null or ¬ value.is_list(reviews) {
+        return
+    }
+
+    let list<value> rs ↤ reviews ⊥ empty
+    let signed total ← rs.length()
+    let signed start ← when total ≻ 6 then total - 6 else 0
+
+    for range start ‥ total let idx {
+        let value r ← rs[idx]
+        let string trimmed ← (value.get(r, "body") ↦ string ⊥ "").trim()
+
+        if trimmed ≢ "" {
+            let string author ← value.find(r, "user.login") ↦ string ⊥ "?"
+            let string state ← value.get(r, "state") ↦ string ⊥ ""
+            lines.append("- **§** (§): §"(author, state, clip(trimmed, 2000)))
+        }
+    }
+}
+
+fn append_pr_inline_comments(GhCfg cfg, signed pr_num, mut list<string> lines) async → void {
+    mut value comments ← null
+
+    do {
+        let value c ↢ gh_json(cfg, "GET", "/repos/§/pulls/§/comments?per_page=§"(cfg.repo, pr_num, REVIEW_PAGE_SIZE), "")
+        comments ← c
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+
+    if comments ≡ null or ¬ value.is_list(comments) {
+        return
+    }
+
+    let list<value> cs ↤ comments ⊥ empty
+    let signed total ← cs.length()
+    let signed start ← when total ≻ 20 then total - 20 else 0
+
+    for range start ‥ total let idx {
+        let value c ← cs[idx]
+        let string trimmed ← (value.get(c, "body") ↦ string ⊥ "").trim()
+
+        if trimmed ≢ "" {
+            let string author ← value.find(c, "user.login") ↦ string ⊥ "?"
+            let string path ← value.get(c, "path") ↦ string ⊥ ""
+            let signed line ← value.get(c, "line") ↦ signed ⊥ 0
+            let signed orig ← value.get(c, "original_line") ↦ signed ⊥ 0
+            let signed ln ← when line ≻ 0 then line else orig
+            lines.append("- Inline `§:§` by §: §"(path, ln, author, clip(trimmed, 800)))
+        }
+    }
+}
+
+fn build_reviews_context(GhCfg cfg, signed pr_num) async → string ⇥ string {
+    mut list<string> lines ← empty
+    let void ? ↢ append_pr_reviews(cfg, pr_num, mut lines)
+    let void ? ↢ append_pr_inline_comments(cfg, pr_num, mut lines)
+    return lines.join("\n")
+}
+
+fn system_prompt_text(string default_branch) → string {
+    mut list<string> lines ← empty
+    lines.append("You are the Post-Merge PR Auditor. You have read-only tools (`read_file`, `list_dir`, `grep`); you cannot modify files or run shell commands.")
+    lines.append("Your job is a holistic second-opinion audit of a pull request that has already been merged into live `§`."(default_branch))
+    lines.append("")
+    lines.append("Output ONLY a single valid JSON object with this exact shape:")
+    lines.append(«{"verdict":"clean"|"findings","summary":"one concise line","findings":[{"title":"...","body":"..."}]}»)
+    lines.append("- `clean` requires `findings: []`.")
+    lines.append("- `findings` requires 1 to 4 substantive findings, each with a concise title and an actionable Markdown body.")
+    lines.append("- Audit bar: ZERO nits. Only report substantive correctness/soundness bugs, cross-PR interaction bugs in live `§`, or spec/ruling drift. Do not report style, naming, or tracked open issues."(default_branch))
+    lines.append("- Cite merged PR numbers, linked issues, exact file paths and line numbers in live `§`, concrete impact/repro, and `### Done when` acceptance criteria."(default_branch))
+    lines.append("- Do not include anything before or after the JSON object.")
+    return lines.join("\n")
+}
+
+fn build_pr_prompt(GhCfg cfg, value pr, PrItem item, string diff_clean, string diff_path, string issues_md, string reviews_md, string open_issues_path, CheckoutState checkout) → string {
+    let signed num ← item.number
+    let string title ← value.get(pr, "title") ↦ string ⊥ item.title
+    let string body ← value.get(pr, "body") ↦ string ⊥ ""
+    let string author ← value.find(pr, "user.login") ↦ string ⊥ "?"
+    let string merged_at ← value.get(pr, "merged_at") ↦ string ⊥ item.merged_at
+    let string msha ← value.get(pr, "merge_commit_sha") ↦ string ⊥ item.merge_commit_sha
+    let string shown ← clip(diff_clean, INLINE_DIFF_CAP)
+    let string trunc ← when diff_clean.length() ≻ INLINE_DIFF_CAP then "\n[TRUNCATED at ~50 KB of § bytes — read the remainder in §]"(diff_clean.length(), diff_path) else ""
+    let string msha_short ← clip(msha, 10)
+    let string sha_short ← clip(checkout.head_sha, 10)
+    let string br ← checkout.default_branch
+
+    mut list<string> lines ← empty
+    lines.append("You are the Post-Merge PR Auditor for `§` (checked out read-only at live `§` commit `§`)."(cfg.repo, br, sha_short))
+    lines.append("")
+    lines.append("Your job is a holistic second-opinion audit of merged PR #§."(num))
+    lines.append("")
+    lines.append("# Merged PR #§: §"(num, title))
+    lines.append("- Author: §"(author))
+    lines.append("- Merged at: §"(merged_at))
+    lines.append("- Merge commit: §"(msha_short))
+    lines.append("")
+    lines.append(clip(body, 6000))
+    lines.append("")
+    lines.append("# Reviews & inline threads")
+    lines.append(when reviews_md.trim() ≢ "" then reviews_md else "(none)")
+    lines.append("")
+    lines.append("# Linked issues & comments (check carefully for **Ruling:** or mid-thread changes)")
+    lines.append(when issues_md.trim() ≢ "" then issues_md else "(no linked issues)")
+    lines.append("")
+    lines.append("# PR diff (Cargo.lock omitted; full diff at §)"(diff_path))
+    lines.append("```diff")
+    lines.append(shown)
+    lines.append("```§"(trunc))
+    lines.append("")
+    lines.append("# Audit instructions")
+    lines.append("1. Inspect the landed code in live `§` for the modified files and their immediate neighboring callers/phases to spot cross-PR integration bugs (bugs that only appear when multiple merged PRs interact in `§`)."(br, br))
+    lines.append("2. Check whether blocking review items, linked issue requirements, and any `**Ruling:**` comments were actually satisfied in live `§`."(br))
+    lines.append("3. Audit bar — ZERO nits. Only flag substantive findings:")
+    lines.append("   - Uncaught correctness/soundness bugs, silent fallbacks, missing bounds/refusal checks, or wrong-phase fixes.")
+    lines.append("   - Cross-PR interaction bugs in live `§` (broken callers, conflicting invariants, missing exhaustive wiring with sibling PRs)."(br))
+    lines.append("   - Spec / ruling drift: implementation contradicts the linked issue, a later comment/`**Ruling:**`, or a review commitment.")
+    lines.append("4. Do NOT file issues for style, naming preferences, minor refactors, or anything already tracked by an open issue (grep `§` first to check for duplicates!)."(open_issues_path))
+    lines.append("5. Keep your exploration focused on the changed files and their immediate callers/phases.")
+    lines.append(«6. If clean, return `verdict: "clean"` and `findings: []`. For each substantive finding (at most 4, prioritizing highest impact), cite merged PR #§, linked issue(s), exact file paths & line numbers in live `§`, concrete impact/repro, and a `### Done when` section with verifiable in-lane code/test acceptance criteria.»(num, br))
+    return lines.join("\n")
+}
+
+fn extract_json_object(string raw) → string {
+    let string s ← raw.trim()
+
+    if s.starts_with("{") and s.ends_with("}") {
+        return s
+    }
+
+    mut signed first ← -1
+
+    for range 0 ‥ s.length() let i {
+        if (s.slice(i, i + 1) ⊥ "") ≡ "{" {
+            first ← i
+            break
+        }
+    }
+
+    mut signed last ← -1
+
+    for range 0 ‥ s.length() let j {
+        let signed idx ← s.length() - 1 - j
+
+        if (s.slice(idx, idx + 1) ⊥ "") ≡ "}" {
+            last ← idx
+            break
+        }
+    }
+
+    if first ≽ 0 and last ≻ first {
+        return s.slice(first, last + 1) ⊥ ""
+    }
+
+    return ""
+}
+
+fn sanitize_mentions(string s) → string {
+    mut string out ← ""
+    let signed n ← s.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n {
+        let string ch ← s.slice(i, i + 1) ⊥ ""
+
+        if ch ≡ "@" and (i ≡ 0 or (s.slice(i - 1, i) ⊥ "") ≢ "`") {
+            mut signed j ← i + 1
+
+            for ∞ while j ≺ n and is_mention_char(s.slice(j, j + 1) ⊥ "") {
+                j ← j + 1
+            }
+
+            if j ≻ i + 1 {
+                let string mention ← s.slice(i, j) ⊥ ""
+                out ← out + "`§`"(mention)
+                i ← j
+                continue
+            }
+        }
+
+        out ← out + ch
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn closing_keyword_len(string low, signed i) → signed {
+    for from ["closes", "closed", "close", "fixes", "fixed", "fix", "resolves", "resolved", "resolve"] let kw {
+        let signed n ← kw.length()
+
+        if i + n ≼ low.length() and (low.slice(i, i + n) ⊥ "") ≡ kw {
+            return n
+        }
+    }
+
+    return 0
+}
+
+fn has_closing_issue_target(string low, signed start, signed n) → bool {
+    mut signed j ← start
+    mut signed spaces ← 0
+
+    for ∞ while j ≺ n and (low.slice(j, j + 1) ⊥ "") ≡ " " {
+        j ← j + 1
+        spaces ← spaces + 1
+    }
+
+    if spaces ≡ 0 or j + 1 ≽ n {
+        return false
+    }
+
+    return (low.slice(j, j + 1) ⊥ "") ≡ "#" and is_digit(low.slice(j + 1, j + 2) ⊥ "")
+}
+
+@ public
+fn sanitize_closing_keywords(string s) → string {
+    let string low ← s.lowercase()
+    mut string out ← ""
+    let signed n ← s.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ n {
+        let signed kl ← closing_keyword_len(low, i)
+        let string prev ← when i ≻ 0 then (s.slice(i - 1, i) ⊥ "") else ""
+        let bool boundary ← i ≡ 0 or (¬ is_word_char(prev) and prev ≢ "_")
+
+        if kl ≻ 0 and boundary and has_closing_issue_target(low, i + kl, n) {
+            out ← out + "relates to"
+            i ← i + kl
+            continue
+        }
+
+        out ← out + (s.slice(i, i + 1) ⊥ "")
+        i ← i + 1
+    }
+
+    return out
+}
+
+fn sanitize_body(string s) → string {
+    let string cleaned ← s.replace("\r\n", "\n").replace("\r", "\n")
+    return sanitize_closing_keywords(sanitize_mentions(cleaned)).trim()
+}
+
+@ public
+fn parse_verdict(string raw, mut list<Finding> findings) → string ⇥ string {
+    let string json_text ← extract_json_object(raw)
+
+    if json_text ≡ "" {
+        throw "auditor output contained no JSON object"
+    }
+
+    mut value root ← null
+
+    do {
+        let json doc ← json.parse(json_text)
+        root ← doc ↦ value
+    }
+    catch err {
+        throw "auditor returned malformed JSON: §"(err)
+    }
+
+    if root ≡ null or ¬ value.is_map(root) {
+        throw "auditor JSON is not an object"
+    }
+
+    let string verdict ← (value.get(root, "verdict") ↦ string ⊥ "").trim().lowercase()
+
+    if verdict ∉ ["clean", "findings"] {
+        throw "invalid verdict '§'"(verdict)
+    }
+
+    let value fv ← value.get(root, "findings")
+
+    if ¬ value.is_list(fv) {
+        throw "auditor findings is not an array"
+    }
+
+    let list<value> items ↤ fv ⊥ empty
+
+    if verdict ≡ "clean" {
+        if items.length() ≻ 0 {
+            throw "verdict=clean but § finding(s) present"(items.length())
+        }
+
+        return "clean"
+    }
+
+    if items.length() ≡ 0 {
+        throw "verdict=findings with empty findings list"
+    }
+
+    if items.length() ≻ MAX_FINDINGS {
+        throw "verdict=findings has § items (max §)"(items.length(), MAX_FINDINGS)
+    }
+
+    for range 0 ‥ items.length() let i {
+        let value item ← items[i]
+        let string title ← (value.get(item, "title") ↦ string ⊥ "").trim()
+        let string body ← value.get(item, "body") ↦ string ⊥ ""
+        let string clean_body ← sanitize_body(body)
+
+        if title ≡ "" {
+            throw "finding[§] has empty title"(i)
+        }
+
+        if clean_body ≡ "" {
+            throw "finding[§] has empty body"(i)
+        }
+
+        findings.append(Finding { title ← clip(title, 120), body ← clean_body })
+    }
+
+    return "findings"
+}
+
+fn ensure_audit_label(GhCfg cfg) async → void ⇥ string {
+    let string body ← «{"name":§,"color":"0e8a16","description":"Post-merge PR audit completed"}»(json_quote(AUDIT_LABEL))
+
+    do {
+        let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/labels"(cfg.repo), body, "application/vnd.github+json")
+        let string ? ← "§"(r.status)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn add_audited_label(GhCfg cfg, signed pr_num) async → void ⇥ string {
+    let string body ← «{"labels":[§]}»(json_quote(AUDIT_LABEL))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/labels"(cfg.repo, pr_num), body, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "label § failed on PR #§ (HTTP §): §"(AUDIT_LABEL, pr_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn create_triage_issue(GhCfg cfg, Finding f, signed pr_num, string job_id) async → signed ⇥ string {
+    let string footer ← when job_id ≢ "" then "\n\n---\nFiled by post-merge PR auditor (PR #§; Airmada job `§`)."(pr_num, job_id) else "\n\n---\nFiled by post-merge PR auditor (PR #§)."(pr_num)
+    let string body_s ← f.body + footer
+    let string req ← «{"title":§,"labels":[§,§],"body":§}»(json_quote(f.title), json_quote(OPT_IN_LABEL), json_quote(TRIAGE_LABEL), json_quote(body_s))
+    let value created ↢ gh_json(cfg, "POST", "/repos/§/issues"(cfg.repo), req)
+    let signed num ← value.get(created, "number") ↦ signed ⊥ 0
+
+    if num ≼ 0 {
+        throw "issue creation returned no number"
+    }
+
+    return num
+}
+
+fn comment_on_pr(GhCfg cfg, signed pr_num, string comment_body) async → void ⇥ string {
+    let string req ← «{"body":§}»(json_quote(comment_body))
+    let GhResponse r ↢ gh_call(cfg, "POST", "/repos/§/issues/§/comments"(cfg.repo, pr_num), req, "application/vnd.github+json")
+
+    if r.status ≺ 200 or r.status ≽ 300 {
+        throw "comment on PR #§ failed (HTTP §): §"(pr_num, r.status, clip(r.body.trim(), 200))
+    }
+}
+
+fn legatus_bin_path() → string {
+    let string explicit ← env_or(["AIRMADA_LEGATUS_BIN"], "")
+
+    if explicit ≢ "" {
+        return explicit
+    }
+
+    let string home ← env_or(["HOME"], "")
+
+    if home ≢ "" {
+        let string candidate ← "§/.local/bin/legatus"(home)
+
+        if fs.is_regular(candidate) {
+            return candidate
+        }
+    }
+
+    return "legatus"
+}
+
+fn run_legatus(AuditEnv env, string sys_path, string prompt_path) → string ⇥ string {
+    let list<string> argv ← [env.legatus_bin, "--system-file", sys_path, "--prompt-file", prompt_path, "--gateway", env.gateway, "--model", env.model, "--api-key", env.api_key, "--max-steps", "§"(env.max_steps), "--read-only"]
+    let list<string> scrub ← ["GH_TOKEN", "GITHUB_TOKEN", "AIRMADA_FORGE_TOKEN", "AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"]
+    let process.CaptureOptions opts ← process.CaptureOptions { cwd ← env.workspace, env_remove ← scrub }
+    mut value cap ← null
+
+    do {
+        let value c ← process.capture_with(argv, opts)
+        cap ← c
+    }
+    catch err {
+        throw "legatus failed to launch: §"(err)
+    }
+
+    let signed st ← value.get(cap, "status") ↦ signed ⊥ -1
+    let string out ← value.get(cap, "stdout") ↦ string ⊥ ""
+    let string err_out ← value.get(cap, "stderr") ↦ string ⊥ ""
+
+    if st ≢ 0 {
+        throw "legatus exited §: §"(st, clip(err_out.trim(), 300))
+    }
+
+    return out
+}
+
+fn try_add_audited_label(GhCfg cfg, signed pr_num) async → void {
+    do {
+        let void ? ↢ add_audited_label(cfg, pr_num)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn try_comment_on_pr(GhCfg cfg, signed pr_num, string comment) async → void {
+    do {
+        let void ? ↢ comment_on_pr(cfg, pr_num, comment)
+    }
+    catch err {
+        let string ? ← "§"(err)
+    }
+}
+
+fn file_all_findings(GhCfg cfg, AuditEnv env, PrItem item, list<Finding> findings) async → list<signed> ⇥ string {
+    mut list<signed> filed ← empty
+
+    for from findings let f {
+        do {
+            let signed inum ↢ create_triage_issue(cfg, f, item.number, env.job_id)
+            filed.append(inum)
+        }
+        catch err {
+            if filed.length() ≻ 0 {
+                let void ? ↢ try_add_audited_label(cfg, item.number)
+                throw "partial (§ labeled): §"(joined_nums(filed), err)
+            }
+
+            throw err
+        }
+    }
+
+    return filed
+}
+
+fn writeout_result(GhCfg cfg, AuditEnv env, PrItem item, string verdict, string summary, list<Finding> findings, string default_branch) async → PrResult ⇥ string {
+    if env.dry_run {
+        let string label ← when verdict ≡ "clean" then "dry:clean" else "dry:findings(§)"(findings.length())
+        return PrResult { number ← item.number, label ← label, summary ← summary }
+    }
+
+    let void ? ↢ ensure_audit_label(cfg)
+
+    if verdict ≢ "findings" {
+        let void ? ↢ add_audited_label(cfg, item.number)
+        return PrResult { number ← item.number, label ← "clean", summary ← summary }
+    }
+
+    let list<signed> filed ↢ file_all_findings(cfg, env, item, findings)
+    let string listed ← joined_nums(filed)
+    let string note ← when env.job_id ≢ "" then " (Airmada job `§`)"(env.job_id) else ""
+    let string comment ← "Post-merge audit found substantive issue(s) in live `§`: §.§"(default_branch, listed, note)
+    let void ? ↢ try_comment_on_pr(cfg, item.number, comment)
+    let void ? ↢ add_audited_label(cfg, item.number)
+    return PrResult { number ← item.number, label ← "filed §"(listed), summary ← summary }
+}
+
+fn joined_nums(list<signed> nums) → string {
+    mut list<string> parts ← empty
+
+    for from nums let n {
+        parts.append("#§"(n))
+    }
+
+    return parts.join(", ")
+}
+
+fn audit_one_pr(GhCfg cfg, AuditEnv env, PrItem item, CheckoutState checkout, string open_issues_path) async → PrResult ⇥ string {
+    let string pr_path ← "/repos/§/pulls/§"(cfg.repo, item.number)
+    let value pr ↢ gh_json(cfg, "GET", pr_path, "")
+
+    if pr ≡ null or ¬ value.is_map(pr) {
+        throw "PR #§ detail unavailable"(item.number)
+    }
+
+    let string title ← value.get(pr, "title") ↦ string ⊥ item.title
+    let string body ← value.get(pr, "body") ↦ string ⊥ ""
+    let string merge_sha ← (value.get(pr, "merge_commit_sha") ↦ string ⊥ item.merge_commit_sha).trim()
+    let bool in_head ↢ is_commit_in_head(cfg, env.workspace, merge_sha, checkout.head_sha)
+
+    if ¬ in_head {
+        return PrResult { number ← item.number, label ← "skipped (not in HEAD)", summary ← "merge commit not in checkout" }
+    }
+
+    let string reviews_md ↢ build_reviews_context(cfg, item.number)
+    let list<signed> inums ← extract_issue_nums("§\n§"(title, body), item.number)
+    let string issues_md ↢ build_issues_context(cfg, inums)
+    let string raw_diff ↢ fetch_pr_diff(cfg, env.workspace, item.number, merge_sha)
+    let string diff_clean ← strip_lockfile_diff(raw_diff)
+    let string diff_path ← "§/pr-§.diff"(env.tmp_dir, item.number)
+
+    do {
+        fs.write_file(diff_path, diff_clean)
+    }
+    catch err {
+        throw "cannot write PR diff: §"(err)
+    }
+
+    let string prompt_text ← build_pr_prompt(cfg, pr, item, diff_clean, diff_path, issues_md, reviews_md, open_issues_path, checkout)
+    let string prompt_path ← "§/prompt-§.md"(env.tmp_dir, item.number)
+    let string sys_path ← "§/system.md"(env.tmp_dir)
+
+    do {
+        fs.write_file(prompt_path, prompt_text)
+        fs.write_file(sys_path, system_prompt_text(checkout.default_branch))
+    }
+    catch err {
+        throw "cannot write prompt files: §"(err)
+    }
+
+    if env.dry_run {
+        console.out ⇇ "  dry-run: PR #§ diff=§ bytes prompt=§ bytes issues=[§]\n"(item.number, diff_clean.length(), prompt_text.length(), joined_nums(inums))
+        return PrResult { number ← item.number, label ← "dry:clean", summary ← "dry-run" }
+    }
+
+    let string out ← run_legatus(env, sys_path, prompt_path)
+    mut list<Finding> findings ← empty
+    let string verdict ← parse_verdict(out, mut findings)
+    let string summary ← summary_from_verdict(out)
+    let PrResult result ↢ writeout_result(cfg, env, item, verdict, summary, findings, checkout.default_branch)
+    return result
+}
+
+fn summary_from_verdict(string raw) → string {
+    let string json_text ← extract_json_object(raw)
+
+    if json_text ≡ "" {
+        return ""
+    }
+
+    do {
+        let json doc ← json.parse(json_text)
+        let value root ← doc ↦ value
+        let string summary ← (value.get(root, "summary") ↦ string ⊥ "").trim()
+        let string one_line ← summary.replace("\r", " ").replace("\n", " ")
+        return clip(one_line, 200)
+    }
+    catch err {
+        return ""
+    }
+}
+
+main async {
+    let string dry_env ← env_or(["PR_AUDIT_DRY_RUN"], "")
+    let bool dry_run ← dry_env ≡ "1" or dry_env.lowercase() ≡ "true"
+    let string repo ← env_or(["GITHUB_REPOSITORY"], "")
+    let string token ← env_or(["GH_TOKEN", "GITHUB_TOKEN"], "")
+    let string workspace ← env_or(["GITHUB_WORKSPACE", "REPO_DIR"], "")
+    mut string workspace_abs ← workspace
+
+    if workspace_abs ≡ "" {
+        workspace_abs ← "."
+    }
+
+    let string tmp_root ← env_or(["RUNNER_TEMP", "TMPDIR"], "/tmp")
+    let string job_id ← env_or(["AIRMADA_JOB_ID"], "")
+    let string suffix ← when job_id ≢ "" then job_id else "§"(process.pid())
+    let string tmp_dir ← "§/pr-audit-§"(tmp_root, suffix)
+    let string max_prs_raw ← env_or(["MAX_PRS", "PR_AUDIT_MAX_PRS"], "")
+    let signed max_prs_raw_n ← parse_signed(max_prs_raw)
+    let list<string> argv ← process.argv()
+    mut signed max_prs ← when max_prs_raw_n ≻ 0 then max_prs_raw_n else DEFAULT_MAX_PRS
+
+    if argv.length() ≻ 0 {
+        let string a0 ← argv[0].trim()
+        let signed av ← parse_signed(a0)
+
+        if av ≻ 0 {
+            max_prs ← av
+        }
+    }
+
+    let string win_raw ← env_or(["PR_AUDIT_WINDOW_HOURS"], "§"(WINDOW_H))
+    mut signed window_h ← parse_signed(win_raw)
+
+    if window_h ≼ 0 {
+        window_h ← WINDOW_H
+    }
+
+    let string model ← env_or(["PR_AUDIT_MODEL"], DEFAULT_MODEL)
+    let string max_steps_raw ← env_or(["PR_AUDIT_MAX_STEPS"], "24")
+    let signed max_steps_n ← parse_signed(max_steps_raw)
+    let signed max_steps ← when max_steps_n ≻ 0 then max_steps_n else 24
+
+    do {
+        if repo ≡ "" {
+            throw "GITHUB_REPOSITORY is required"
+        }
+
+        if token ≡ "" {
+            throw "GH_TOKEN is required"
+        }
+
+        do {
+            fs.create_dir(tmp_dir)
+        }
+        catch err {
+            throw "cannot create temp dir '§': §"(tmp_dir, err)
+        }
+
+        let string base ← trim_trailing_slash(env_or(["GITHUB_API_URL", "AIRMADA_FORGE_API_URL"], "https://api.github.com"))
+        let GhCfg cfg ← GhCfg { base ← base, repo ← repo, token ← token }
+        let string gateway ← env_or(["AIRMADA_MANAGED_LLM_GATEWAY", "AIRMADA_LLM_GATEWAY"], "")
+        let string api_key ← env_or(["AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"], "")
+        let AuditEnv env ← AuditEnv { workspace ← workspace_abs, tmp_dir ← tmp_dir, legatus_bin ← legatus_bin_path(), gateway ← gateway, api_key ← api_key, model ← model, job_id ← job_id, max_prs ← max_prs, max_steps ← max_steps, dry_run ← dry_run }
+
+        if ¬ dry_run and (gateway ≡ "" or api_key ≡ "") {
+            throw "AIRMADA_LLM_GATEWAY and AIRMADA_LLM_API_KEY are required"
+        }
+
+        let signed now_s ← now_epoch()
+        let signed cutoff ← now_s - window_h * 3600
+        let string lag_raw ← env_or(["PR_AUDIT_MAX_HEAD_LAG"], "§"(DEFAULT_MAX_HEAD_LAG))
+        let signed lag_n ← parse_signed(lag_raw)
+        let signed max_lag ← when lag_n ≻ 0 then lag_n else DEFAULT_MAX_HEAD_LAG
+        let CheckoutState checkout ↢ verify_checkout_on_default_branch(cfg, env.workspace, max_lag)
+        console.out ⇇ "PR audit: repo=§ branch=§ head=§ live=§ window=§h max_prs=§\n"(repo, checkout.default_branch, clip(checkout.head_sha, 10), clip(checkout.live_sha, 10), window_h, max_prs)
+
+        let list<PrItem> candidates ↢ find_merged_prs(cfg, cutoff, checkout.default_branch)
+        let list<PrItem> selected ↢ select_auditable_prs(cfg, env.workspace, candidates, checkout.head_sha, max_prs)
+
+        if selected.length() ≡ 0 {
+            console.out ⇇ "No unaudited merged PRs in checkout HEAD in the last §h window.\n"(window_h)
+        }
+        else {
+            let string open_issues_path ← "§/open-issues.md"(tmp_dir)
+            let void ? ↢ fetch_open_issues_index(cfg, open_issues_path)
+
+            mut list<PrResult> rows ← empty
+
+            for from selected let item {
+                console.out ⇇ "=== Auditing PR #§: § ===\n"(item.number, item.title)
+
+                do {
+                    let PrResult r ↢ audit_one_pr(cfg, env, item, checkout, open_issues_path)
+                    rows.append(r)
+                }
+                catch err {
+                    console.out ⇇ "PR #§: error (not labeled): §\n"(item.number, clip("§"(err), 400))
+                    rows.append(PrResult { number ← item.number, label ← "error (not labeled)", summary ← clip("§"(err), 160) })
+                }
+            }
+
+            console.out ⇇ "\n| PR | Verdict | Summary |\n|---|---|---|\n"
+
+            for from rows let r {
+                console.out ⇇ "| #§ | § | § |\n"(r.number, r.label, r.summary)
+            }
+
+            let string remaining_lbl ← when selected.length() ≡ max_prs then "more may remain (page cap §)"(max_prs) else "none selected beyond this batch"
+            console.out ⇇ "\nRemaining unaudited in window: §\n"(remaining_lbl)
+        }
+    }
+    catch err {
+        console.err ⇇ "pr-audit error: §\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+
+describe "checkout and ancestry guards" {
+    test "is_hex_sha validates 40-char hex SHAs only" {
+        assert is_hex_sha("93ae9b44364bcad6eec50a7590ec869546167440")
+        assert is_hex_sha("93AE9B44364BCAD6EEC50A7590EC869546167440")
+        assert ¬ is_hex_sha("HEAD")
+        assert ¬ is_hex_sha("93ae9b4436")
+        assert ¬ is_hex_sha("93ae9b44364bcad6eec50a7590ec86954616744g")
+        assert ¬ is_hex_sha("")
+    }
+
+    test "validate_head_vs_default accepts tip or small lag and refuses diverged or stale checkouts" {
+        assert validate_head_vs_default("identical", 0, 0, 25) ≡ ""
+        assert validate_head_vs_default("ahead", 3, 0, 25) ≡ ""
+        assert validate_head_vs_default("ahead", 25, 0, 25) ≡ ""
+        assert validate_head_vs_default("ahead", 26, 0, 25) ≢ ""
+        assert validate_head_vs_default("diverged", 147, 1, 25) ≢ ""
+        assert validate_head_vs_default("behind", 0, 1, 25) ≢ ""
+        assert validate_head_vs_default("ahead", 1, 1, 25) ≢ ""
+    }
+
+    test "is_ancestor_compare accepts identical or ahead with zero behind_by" {
+        assert is_ancestor_compare("identical", 0, 0)
+        assert is_ancestor_compare("ahead", 18, 0)
+        assert ¬ is_ancestor_compare("behind", 0, 1)
+        assert ¬ is_ancestor_compare("diverged", 147, 1)
+        assert ¬ is_ancestor_compare("ahead", 2, 1)
+        assert ¬ is_ancestor_compare("", 0, 0)
+    }
+}
+
+describe "issue extraction and body sanitization" {
+    test "extract_issue_nums deduplicates and excludes self PR number" {
+        let list<signed> nums ← extract_issue_nums("Fix #100 and #200, relates to #100 and #999", 999)
+        assert nums.length() ≡ 2
+        assert nums[0] ≡ 100
+        assert nums[1] ≡ 200
+    }
+
+    test "sanitize_closing_keywords rewrites GitHub closing keywords before issue refs" {
+        assert sanitize_closing_keywords("Closes #42 and fixes #7") ≡ "relates to #42 and relates to #7"
+        assert sanitize_closing_keywords("prefix_closes #42 stays") ≡ "prefix_closes #42 stays"
+    }
+
+    test "parse_verdict validates clean and findings payloads" {
+        do {
+            mut list<Finding> findings ← empty
+            let string v1 ← parse_verdict(«{"verdict":"clean","summary":"ok","findings":[]}», mut findings)
+            assert v1 ≡ "clean"
+            assert findings.length() ≡ 0
+            let string v2 ← parse_verdict(«{"verdict":"findings","summary":"bug","findings":[{"title":"Bug","body":"Fixes #12 by @alice"}]}», mut findings)
+            assert v2 ≡ "findings"
+            assert findings.length() ≡ 1
+            assert findings[0].body ≡ "relates to #12 by `@alice`"
+        }
+        catch err {
+            let string ? ← "§"(err)
+            assert false
+        }
+    }
+}
