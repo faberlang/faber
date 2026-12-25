@@ -791,7 +791,10 @@ fn verify_frame_ready(PreparedAArch64AbiFunc prep) → void ⇥ string {
     require find_frame_slot_by_kind(fp, frame.FrameSlotKind.FrameRecord) ⊭ none throw "aarch64-isa-abi [invalid-frame-plan]: missing FrameRecord slot"
 
     for from rp.spill_requests let req {
-        require frame.slot_for_spill_val(fp, req.val) ⊭ none throw "aarch64-isa-abi [missing-spill-slot]: missing frame slot for spilled v§"(req.val)
+        let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, req.val)
+        require slot ⊭ none throw "aarch64-isa-abi [missing-spill-slot]: missing frame slot for spilled v§"(req.val)
+        let signed access_bytes ← ir.scalar_ty_bytes(req.ty)
+        require slot.size_bytes ≽ access_bytes throw "aarch64-isa-abi [spill-slot-too-small]: spill slot for v§ has § bytes, smaller than access width §"(req.val, slot.size_bytes, access_bytes)
     }
 
     for from prep.storage_plan.slots let slot {
@@ -1134,9 +1137,11 @@ fn validate_module_symbols(AbiModuleInput mod_in) → ResolvedDataLayout ⇥ str
     return validate_data_objects(mod_in, decl_by_id, mut used_syms)
 }
 
-fn spill_offset_for(frame.FramePlan fp, signed val) → signed ⇥ string {
+fn spill_offset_for(frame.FramePlan fp, signed val, signed access_bytes) → signed ⇥ string {
+    require access_bytes ∈ [1, 2, 4, 8] throw "aarch64-isa-abi [invalid-spill-width]: unsupported spill access width § for v§"(access_bytes, val)
     let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, val)
     require slot ⊭ none throw "aarch64-isa-abi [missing-spill-slot]: missing verified frame spill slot for v§"(val)
+    require slot.size_bytes ≽ access_bytes throw "aarch64-isa-abi [spill-slot-too-small]: spill slot for v§ has § bytes, smaller than access width §"(val, slot.size_bytes, access_bytes)
     return slot.offset_bytes
 }
 
@@ -1155,8 +1160,9 @@ fn load_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.F
             if reg.id ≢ dst then cb.mov_x64(dst, reg.id)
         }
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
-            let signed off ← spill_offset_for(fp, val)
-            cb.load_sized(8, dst, SP, off)
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.load_sized(width, dst, SP, off)
         }
     }
 }
@@ -1168,8 +1174,9 @@ fn val_in_reg(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame
     match a.location {
         case reg_plan.ValueLocation.Reg let reg then return reg.id
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
-            let signed off ← spill_offset_for(fp, val)
-            cb.load_sized(8, scratch, SP, off)
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.load_sized(width, scratch, SP, off)
             return scratch
         }
     }
@@ -1194,8 +1201,9 @@ fn store_if_spilled(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns,
     match a.location {
         case reg_plan.ValueLocation.Reg let ? {}
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
-            let signed off ← spill_offset_for(fp, val)
-            cb.store_sized(8, src, SP, off)
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.store_sized(width, src, SP, off)
         }
     }
 }
@@ -1209,15 +1217,16 @@ fn store_val(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, frame.
             if reg.id ≢ src then cb.mov_x64(reg.id, src)
         }
         case reg_plan.ValueLocation.Spill let ?, ?, ? {
-            let signed off ← spill_offset_for(fp, val)
-            cb.store_sized(8, src, SP, off)
+            let signed width ← ir.scalar_ty_bytes(a.ty)
+            let signed off ← spill_offset_for(fp, val, width)
+            cb.store_sized(width, src, SP, off)
         }
     }
 }
 
-fn copy_loc_frame_off(frame.FramePlan fp, reg_plan.RegPlan rp, signed slot_index) → signed ⇥ string {
+fn copy_loc_frame_off(frame.FramePlan fp, reg_plan.RegPlan rp, signed slot_index, signed access_bytes) → signed ⇥ string {
     for from rp.spill_requests let req {
-        if req.slot_index ≡ slot_index then return spill_offset_for(fp, req.val)
+        if req.slot_index ≡ slot_index then return spill_offset_for(fp, req.val, access_bytes)
     }
 
     throw "aarch64-isa-abi [missing-spill-slot]: no spill request for slot_index §"(slot_index)
@@ -1231,21 +1240,24 @@ fn emit_copy_step(mut CodeBuf cb, frame.FramePlan fp, reg_plan.RegPlan rp, copie
             match step.dst.kind {
                 case copies.LocationKind.Register then cb.mov_x64(step.dst.index, step.src.index)
                 case copies.LocationKind.StackSlot {
-                    let signed off ← copy_loc_frame_off(fp, rp, step.dst.index)
-                    cb.store_sized(8, step.src.index, SP, off)
+                    let signed dst_bytes ← ir.scalar_ty_bytes(step.dst.ty)
+                    let signed off ← copy_loc_frame_off(fp, rp, step.dst.index, dst_bytes)
+                    cb.store_sized(dst_bytes, step.src.index, SP, off)
                 }
                 case copies.LocationKind.WasmLocal then throw "aarch64-isa-abi [internal]: unexpected WasmLocal destination"
             }
         }
         case copies.LocationKind.StackSlot {
-            let signed src_off ← copy_loc_frame_off(fp, rp, step.src.index)
+            let signed src_bytes ← ir.scalar_ty_bytes(step.src.ty)
+            let signed src_off ← copy_loc_frame_off(fp, rp, step.src.index, src_bytes)
 
             match step.dst.kind {
-                case copies.LocationKind.Register then cb.load_sized(8, step.dst.index, SP, src_off)
+                case copies.LocationKind.Register then cb.load_sized(src_bytes, step.dst.index, SP, src_off)
                 case copies.LocationKind.StackSlot {
-                    let signed dst_off ← copy_loc_frame_off(fp, rp, step.dst.index)
-                    cb.load_sized(8, SCRATCH0, SP, src_off)
-                    cb.store_sized(8, SCRATCH0, SP, dst_off)
+                    let signed dst_bytes ← ir.scalar_ty_bytes(step.dst.ty)
+                    let signed dst_off ← copy_loc_frame_off(fp, rp, step.dst.index, dst_bytes)
+                    cb.load_sized(src_bytes, SCRATCH0, SP, src_off)
+                    cb.store_sized(dst_bytes, SCRATCH0, SP, dst_off)
                 }
                 case copies.LocationKind.WasmLocal then throw "aarch64-isa-abi [internal]: unexpected WasmLocal destination"
             }
@@ -2131,6 +2143,74 @@ fn build_data_and_direct_call_module() → abi.AbiModuleInput {
     }
 }
 
+fn build_narrow_spills_case() → abi.PreparedAArch64AbiFunc {
+    let list<ir.FuncParam> params ← [
+        ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← orig(3, 0, 0) },
+        ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I16, origin ← orig(3, 0, 1) },
+        ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← orig(3, 0, 2) },
+        ir.FuncParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← orig(3, 0, 3) }
+    ]
+    let ir.Inst c_i8 ← ir.Inst { id ← 0, result ← 4, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0xA5 } }, origin ← orig(3, 0, 4) }
+    let ir.Inst c_i16 ← ir.Inst { id ← 1, result ← 5, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I16 { value ← 0x1234 } }, origin ← orig(3, 0, 5) }
+    let ir.Inst c_i32 ← ir.Inst { id ← 2, result ← 6, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0x13579BDF } }, origin ← orig(3, 0, 6) }
+    let ir.Inst c_i64 ← c64(3, 7, 0x0102030405060708, 3, 0, 7)
+    let ir.Inst k_i8 ← ir.Inst { id ← 4, result ← 8, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 0xFF } }, origin ← orig(3, 0, 8) }
+    let ir.Inst k_i16 ← ir.Inst { id ← 5, result ← 9, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I16 { value ← 0xBEEF } }, origin ← orig(3, 0, 9) }
+    let ir.Inst k_i32 ← ir.Inst { id ← 6, result ← 10, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0xDEADBEEF } }, origin ← orig(3, 0, 10) }
+    # Pass all narrow and wide spilled values across a CFG edge so emit_copy_step also uses typed widths.
+    let list<ir.BlockParam> bb1_params ← [
+        ir.BlockParam { val ← 11, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 0) },
+        ir.BlockParam { val ← 12, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 1) },
+        ir.BlockParam { val ← 13, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 2) },
+        ir.BlockParam { val ← 14, ty ← ir.ScalarTy.I64, origin ← orig(3, 1, 3) },
+        ir.BlockParam { val ← 15, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 4) },
+        ir.BlockParam { val ← 16, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 5) },
+        ir.BlockParam { val ← 17, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 6) },
+        ir.BlockParam { val ← 18, ty ← ir.ScalarTy.I64, origin ← orig(3, 1, 7) },
+        ir.BlockParam { val ← 19, ty ← ir.ScalarTy.I8, origin ← orig(3, 1, 8) },
+        ir.BlockParam { val ← 20, ty ← ir.ScalarTy.I16, origin ← orig(3, 1, 9) },
+        ir.BlockParam { val ← 21, ty ← ir.ScalarTy.I32, origin ← orig(3, 1, 10) }
+    ]
+    let ir.Edge e01 ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c_i8, c_i16, c_i32, c_i64, k_i8, k_i16, k_i32], term ← variant ir.Term.Jump { edge ← e01 }, term_origin ← orig(3, 0, 11) }
+    # Re-materialize every spilled value via arithmetic/XOR folding into an i64 checksum
+    # so any clobber between adjacent 1/2/4/8-byte spill slots changes the return value.
+    let list<ir.Inst> bb1_insts ← [
+        ir.Inst { id ← 7, result ← 22, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 11, rhs ← 15 }, origin ← orig(3, 1, 11) },
+        ir.Inst { id ← 8, result ← 23, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 22, rhs ← 19 }, origin ← orig(3, 1, 12) },
+        ir.Inst { id ← 9, result ← 24, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 12, rhs ← 16 }, origin ← orig(3, 1, 13) },
+        ir.Inst { id ← 10, result ← 25, ty ← ir.ScalarTy.I16, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 24, rhs ← 20 }, origin ← orig(3, 1, 14) },
+        ir.Inst { id ← 11, result ← 26, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 13, rhs ← 17 }, origin ← orig(3, 1, 15) },
+        ir.Inst { id ← 12, result ← 27, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 26, rhs ← 21 }, origin ← orig(3, 1, 16) },
+        ir.Inst { id ← 13, result ← 28, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 14, rhs ← 18 }, origin ← orig(3, 1, 17) },
+        ir.Inst { id ← 14, result ← 29, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 23, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 18) },
+        ir.Inst { id ← 15, result ← 30, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 25, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 19) },
+        ir.Inst { id ← 16, result ← 31, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 27, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 20) },
+        c64(17, 32, 8, 3, 1, 21),
+        c64(18, 33, 24, 3, 1, 22),
+        ir.Inst { id ← 19, result ← 34, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Shl, lhs ← 30, rhs ← 32 }, origin ← orig(3, 1, 23) },
+        ir.Inst { id ← 20, result ← 35, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Shl, lhs ← 31, rhs ← 33 }, origin ← orig(3, 1, 24) },
+        ir.Inst { id ← 21, result ← 36, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Or, lhs ← 29, rhs ← 34 }, origin ← orig(3, 1, 25) },
+        ir.Inst { id ← 22, result ← 37, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Or, lhs ← 36, rhs ← 35 }, origin ← orig(3, 1, 26) },
+        ir.Inst { id ← 23, result ← 38, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 37, rhs ← 28 }, origin ← orig(3, 1, 27) },
+        ir.Inst { id ← 24, result ← 39, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← 10, dst_ty ← ir.ScalarTy.I64 }, origin ← orig(3, 1, 28) },
+        ir.Inst { id ← 25, result ← 40, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 38, rhs ← 39 }, origin ← orig(3, 1, 29) }
+    ]
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← bb1_params, insts ← bb1_insts, term ← variant ir.Term.Return { values ← [40] }, term_origin ← orig(3, 1, 30) }
+    let ir.Func f ← ir.Func { id ← 3, name ← "narrow_spills_mix", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1] }
+    let validate.VerifiedFunc vf ← verify_ok(f)
+    let ir.Module ir_mod ← module_ok("narrow_spills_mod", [f])
+    let storage.StoragePlan empty_sp ← storage.StoragePlan { func_id ← 3, func_revision ← 1, slots ← empty, symbols ← empty, accesses ← empty }
+    let calls.CallPlan empty_cp ← calls.CallPlan { func_id ← 3, func_revision ← 1, imports ← empty, sites ← empty }
+
+    do {
+        return abi.prepare_abi_func(vf, ir_mod, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Baseline, empty_sp, empty_cp, empty, empty, empty, empty)
+    }
+    catch err {
+        panic err
+    }
+}
+
 describe "aarch64_isa_abi verified calls, frames, and storage" {
     test "spills, 8KiB frame, callee-saved preservation, and 9-arg foreign call emit valid Mach-O" {
         let abi.PreparedAArch64AbiFunc prep ← build_spill_and_foreign_case(false)
@@ -2241,5 +2321,51 @@ describe "aarch64_isa_abi verified calls, frames, and storage" {
 
         # Sanity: original unmodified plan still succeeds
         assert emit_mod_err(good_mod) ≡ ""
+    }
+
+    test "narrow spills emit typed strb/ldrb/strh/ldrh/str w/ldr w/str x/ldr x and reject undersized forged slots" {
+        let abi.PreparedAArch64AbiFunc prep ← build_narrow_spills_case()
+        let list<reg_plan.SpillRequest> reqs ← prep.verified_reg_plan.plan.spill_requests
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I8)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I16)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I32)
+        assert reqs.any(fn (reg_plan.SpillRequest r) capture ∴ r.ty ≡ ir.ScalarTy.I64)
+
+        do {
+            let list<signed> obj ← abi.emit_abi_func_macho(prep)
+            let string asm ← abi.emit_abi_func_asm(prep)
+            assert obj[0] ≡ 0xcf and obj[1] ≡ 0xfa and obj[2] ≡ 0xed and obj[3] ≡ 0xfe
+            assert asm.contains("strb w")
+            assert asm.contains("ldrb w")
+            assert asm.contains("strh w")
+            assert asm.contains("ldrh w")
+            assert asm.contains("str w")
+            assert asm.contains("ldr w")
+            assert asm.contains("str x")
+            assert asm.contains("ldr x")
+        }
+        catch err {
+            panic err
+        }
+
+        # Forge a spill slot smaller than its scalar width and confirm fail-closed rejection (zero bytes).
+        mut list<frame.FrameSlot> bad_slots ← copy prep.verified_frame_plan.plan.slots
+        mut bool shrunk ← false
+
+        for range 0 ‥ bad_slots.length() let idx {
+            let frame.FrameSlot s ← bad_slots[idx]
+
+            if s.kind ≡ frame.FrameSlotKind.Spill and s.size_bytes ≻ 1 {
+                bad_slots[idx] ← frame.FrameSlot { size_bytes ← s.size_bytes - 1 } from s
+                shrunk ← true
+                break
+            }
+        }
+
+        assert shrunk
+        let frame.FramePlan bad_fp ← frame.FramePlan { slots ← bad_slots } from prep.verified_frame_plan.plan
+        let frame.VerifiedFramePlan bad_vfp ← frame.VerifiedFramePlan { plan ← bad_fp } from prep.verified_frame_plan
+        let abi.PreparedAArch64AbiFunc bad_p ← abi.PreparedAArch64AbiFunc { verified_frame_plan ← bad_vfp } from prep
+        require_err(abi.AbiModuleInput { funcs ← [bad_p], data_objects ← empty, extern_data ← empty, data_relocs ← empty }, "invalid-frame-plan", "undersized-spill-slot")
     }
 }
