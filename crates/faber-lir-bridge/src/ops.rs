@@ -1,24 +1,110 @@
-//! Exhaustive instruction projection; no wire-format round trip is involved.
-use super::{types, vals};
-use crate::constant::{EncodedConstant, encode as encode_constant};
+//! Exhaustive instruction and constant projection; no wire-format round trip is involved.
+
+#[cfg(faber_generated_norma)]
+use crate::{types, vals};
+#[cfg(faber_generated_norma)]
 use faber_gen_norma::lir::ir as d;
 use radix_lir as s;
-macro_rules! simple { ($fn:ident, $kind:ident, $($v:ident),+ $(,)?) => { fn $fn(v: s::$kind) -> d::$kind { match v { $(s::$kind::$v => d::$kind::$v),+ } } }; }
+
+/// Bridge-encoded representation of a `radix_lir::Constant`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum EncodedConstant {
+    I8(i64),
+    I16(i64),
+    I32(i64),
+    I64(i64),
+    I128(String),
+    F32(String),
+    F64(String),
+    NullPtr,
+}
+
+/// Encode a `radix_lir::Constant` into its Norma-bridge representation.
+///
+/// # Errors
+///
+/// Returns an error when given a signalling `f32` `NaN`, because the generated
+/// `f32` consumer quiets `NaN`s and would alter its payload bits.
+pub fn encode_constant(v: s::Constant) -> Result<EncodedConstant, String> {
+    Ok(match v {
+        s::Constant::I8(value) => EncodedConstant::I8(value.into()),
+        s::Constant::I16(value) => EncodedConstant::I16(value.into()),
+        s::Constant::I32(value) => EncodedConstant::I32(value.into()),
+        s::Constant::I64(value) => EncodedConstant::I64(value),
+        s::Constant::I128(value) => EncodedConstant::I128(value.to_string()),
+        s::Constant::F32(value) => {
+            let bits = value.to_bits();
+            // The generated f32 consumer quiets NaNs, so refuse signalling NaNs.
+            if value.is_nan() && bits & 0x0040_0000 == 0 {
+                return Err("signalling f32 NaN cannot be represented losslessly".into());
+            }
+            let raw = if value.is_nan() {
+                let widened = ((u64::from(bits & 0x8000_0000)) << 32)
+                    | 0x7ff8_0000_0000_0000
+                    | (u64::from(bits & 0x003f_ffff) << 29);
+                format!("+nan.0x{widened:016x}")
+            } else if value.is_infinite() {
+                if value.is_sign_negative() {
+                    "-inf.0"
+                } else {
+                    "+inf.0"
+                }
+                .into()
+            } else {
+                format!("{value:?}")
+            };
+            EncodedConstant::F32(raw)
+        }
+        s::Constant::F64(value) => EncodedConstant::F64(if value.is_nan() {
+            format!("+nan.0x{:016x}", value.to_bits())
+        } else if value.is_infinite() {
+            if value.is_sign_negative() {
+                "-inf.0"
+            } else {
+                "+inf.0"
+            }
+            .into()
+        } else {
+            format!("{value:?}")
+        }),
+        s::Constant::NullPtr => EncodedConstant::NullPtr,
+    })
+}
+
+#[cfg(faber_generated_norma)]
+macro_rules! simple {
+    ($fn:ident, $kind:ident, $($v:ident),+ $(,)?) => {
+        fn $fn(v: s::$kind) -> d::$kind {
+            match v {
+                $(s::$kind::$v => d::$kind::$v),+
+            }
+        }
+    };
+}
+
+#[cfg(faber_generated_norma)]
 simple!(
     int_bin, IntBinOp, Add, Sub, Mul, SDivFloor, SRemFloor, UDiv, URem
 );
+#[cfg(faber_generated_norma)]
 simple!(
     int_ovf, IntOvfOp, SAddOvf, SSubOvf, SMulOvf, UAddOvf, USubOvf, UMulOvf
 );
+#[cfg(faber_generated_norma)]
 simple!(int_sat, IntSatOp, SAddSat, SSubSat, UAddSat, USubSat);
+#[cfg(faber_generated_norma)]
 simple!(float_bin, FloatBinOp, Add, Sub, Mul, Div);
+#[cfg(faber_generated_norma)]
 simple!(bit, BitOp, And, Or, Xor, Shl, LShr, AShr);
+#[cfg(faber_generated_norma)]
 simple!(
     cmp, CmpOp, Eq, Ne, SLt, SLe, SGt, SGe, ULt, ULe, UGt, UGe, FEq, FNe, FLt, FLe, FGt, FGe
 );
+#[cfg(faber_generated_norma)]
 simple!(
     ordering, Ordering, Relaxed, Acquire, Release, AcqRel, SeqCst
 );
+#[cfg(faber_generated_norma)]
 simple!(
     atomic,
     AtomicOp,
@@ -28,7 +114,9 @@ simple!(
     Exchange,
     CompareExchange
 );
-fn convert(v: s::ConvertOp) -> d::ConvertOp {
+
+#[cfg(faber_generated_norma)]
+fn convert_op(v: s::ConvertOp) -> d::ConvertOp {
     match v {
         s::ConvertOp::SExt => d::ConvertOp::SExt,
         s::ConvertOp::ZExt => d::ConvertOp::ZExt,
@@ -46,6 +134,8 @@ fn convert(v: s::ConvertOp) -> d::ConvertOp {
         s::ConvertOp::Bitcast => d::ConvertOp::Bitcast,
     }
 }
+
+#[cfg(faber_generated_norma)]
 fn constant(v: s::Constant) -> Result<d::Constant, String> {
     Ok(match encode_constant(v)? {
         EncodedConstant::I8(value) => d::Constant::I8 { value },
@@ -58,7 +148,9 @@ fn constant(v: s::Constant) -> Result<d::Constant, String> {
         EncodedConstant::NullPtr => d::Constant::NullPtr,
     })
 }
-pub(super) fn op(v: &s::Op) -> Result<d::Op, String> {
+
+#[cfg(faber_generated_norma)]
+pub(crate) fn op(v: &s::Op) -> Result<d::Op, String> {
     Ok(match v {
         s::Op::Const(v) => d::Op::Const {
             value: constant(*v)?,
@@ -109,7 +201,7 @@ pub(super) fn op(v: &s::Op) -> Result<d::Op, String> {
             when_false: when_false.0.into(),
         },
         s::Op::Convert { op, src, dst } => d::Op::Convert {
-            op: convert(*op),
+            op: convert_op(*op),
             src: src.0.into(),
             dst: types::ty(*dst),
         },

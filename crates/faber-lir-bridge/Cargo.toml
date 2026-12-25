@@ -1,0 +1,14 @@
+[package]
+name = "faber-lir-bridge"
+version = "1.42.0"
+edition = "2024"
+description = "Direct, zero-serialization projection from compiler LIR to generated Norma LIR"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+faber-gen-norma = { path = "../faber-gen-norma" }
+radix-lir = { path = "../radix-lir" }
+
+[lints]
+workspace = true

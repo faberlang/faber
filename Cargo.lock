@@ -1016,6 +1016,7 @@ version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
+ "faber-lir-bridge",
  "faber-rt-rust",
  "radix-lir",
 ]
@@ -1075,6 +1076,14 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "webpki-roots",
+]
+
+[[package]]
+name = "faber-lir-bridge"
+version = "1.42.0"
+dependencies = [
+ "faber-gen-norma",
+ "radix-lir",
 ]
 
 [[package]]
