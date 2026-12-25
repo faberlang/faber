@@ -3,20 +3,63 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{emitters/x86\_64/src/select\_abi.fab} defines the frozen interface for
-x86-64 System V AMD64 and Win64 calling-convention prologues, epilogues,
-parameter homing, return emission, parallel edge-copy lowering, call sites,
-runtime/entry adapters, and static data/BSS section layout over
-\texttt{encode.CodeBuf} and \texttt{norma:object/elf}.
+\texttt{emitters/x86\_64/src/select\_abi.fab} implements x86-64 System V AMD64
+prologue/epilogue generation, parameter homing, direct/indirect/runtime-import
+call lowering, multi-return and hidden out-pointer handling, cycle-safe
+parallel register/edge-copy lowering, stack/data/function addressing, memory and
+bulk memory operations, static data/BSS section layout with ELF64 relocations,
+and program/export entry adapters over \texttt{encode.CodeBuf} and
+\texttt{norma:object/elf}.
 
-\subsection*{Wave 4a Stub Contract}
-In Wave 4a (\texttt{\#2696}), all ABI/frame/data lowering entry points fail
-closed with an explicit error identifying follow-up issue \texttt{\#2702}.
-Freezing \texttt{DataLayoutResult} and the public signatures here allows Wave 4b
-to implement ABI and data lowering in parallel with zero merge conflicts.
+\subsection*{Frame and Calling-Convention Contracts}
+\begin{itemize}
+  \item \textbf{Frame layout:} \texttt{emit\_prologue} establishes a standard
+        frame record (\texttt{push rbp; mov rbp, rsp}), pushes callee-saved
+        GPRs from \texttt{abi\_plan.plan.saved\_regs}, and subtracts a 16-byte
+        aligned body size covering \texttt{OutgoingArgs}, \texttt{LocalStorage},
+        and \texttt{Spill} slots from \texttt{frame\_plan} plus parity padding
+        so \texttt{rsp} is 16-byte aligned at every \texttt{call}. Frames
+        exceeding signed 32-bit displacements fall back to \texttt{r11}
+        materialization without disturbing incoming arguments or return
+        registers.
+  \item \textbf{SysV AMD64 calls and returns:} both \texttt{FaberFast} and
+        \texttt{PlatformC} route up to six integer arguments via
+        \texttt{rdi}/\texttt{rsi}/\texttt{rdx}/\texttt{rcx}/\texttt{r8}/\texttt{r9},
+        up to eight FP/Vec arguments via \texttt{xmm0}--\texttt{xmm7}, overflow
+        arguments on the outgoing stack at \texttt{[rsp + offset]}, and incoming
+        stack arguments at \texttt{[rbp + 16 + offset]}. \texttt{FaberFast}
+        returns up to four GPRs (\texttt{rax}/\texttt{rdx}/\texttt{rcx}/\texttt{r8})
+        and two XMM registers (\texttt{xmm0}/\texttt{xmm1}); oversized return
+        lists route through the SysV hidden out-pointer (\texttt{rdi}) when
+        backed by an \texttt{OutParam} slot.
+  \item \textbf{Win64 boundary:} targets configured with \texttt{Abi.Win64}
+        fail closed cleanly until \texttt{\#1569} adds Windows x64 ABI tables
+        and shadow-space lowering.
+\end{itemize}
+
+\subsection*{Memory, Relocations, Data Layout, and Entry Adapters}
+\begin{itemize}
+  \item \textbf{Addressing and relocations:} \texttt{StackAddr} and
+        \texttt{PtrAdd} use \texttt{lea}/\texttt{add}; \texttt{DataAddr} and
+        \texttt{FuncAddr} emit RIP-relative \texttt{lea} with
+        \texttt{R\_X86\_64\_PC32} (\texttt{addend = -4}); direct and runtime
+        import calls emit \texttt{call rel32} with \texttt{R\_X86\_64\_PLT32}.
+  \item \textbf{Memops:} constant \texttt{MemCopy}/\texttt{MemZero} lengths
+        $0\dots 64$ unroll into 8/4/2/1-byte moves/stores; larger or dynamic
+        lengths lower to \texttt{rep movsb}/\texttt{rep stosb}.
+  \item \textbf{Data layout:} \texttt{layout\_module\_data} and
+        \texttt{layout\_module\_data\_objects} pack \texttt{.rodata},
+        \texttt{.data}, and \texttt{.bss} with power-of-two alignment and shift
+        \texttt{R\_X86\_64\_64}/\texttt{R\_X86\_64\_PC32} data relocations.
+  \item \textbf{Entry adapter:} \texttt{emit\_entry\_adapter} and
+        \texttt{emit\_entry\_adapter\_with\_tokens} populate display tokens via
+        \texttt{\_\_faber\_clif\_v1\_set\_display\_tokens}, preserve the arena
+        pointer in \texttt{rbx}, invoke the entry target, and trap on exit codes
+        outside $0\dots 255$.
+\end{itemize}
 
 +++ faber
-# Frozen x86-64 SysV/Win64 ABI, prologue/epilogue, calls, and data layout stub (Wave 4b #2702).
+# x86-64 SysV ABI, frame prologue/epilogue, calls, memops, and data layout (#2702).
 
 import from "norma:isa/call_abi"
 import from "norma:isa/calls"
@@ -24,12 +67,19 @@ import from "norma:isa/copies"
 import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
 import from "norma:isa/storage"
+import from "norma:lir/types"
 import from "norma:object/elf"
 import from "./encode"
 
-const string STUB_ISSUE = "#2702"
+const signed SYSV_RDI = 7
+const signed SYSV_RSI = 6
+const signed SYSV_RDX = 2
+const signed SYSV_RCX = 1
+const signed SYSV_R8 = 8
+const signed SYSV_R9 = 9
 
 @ public
 class DataLayoutResult {
@@ -45,140 +95,2461 @@ class DataLayoutResult {
 }
 
 @ public
+class DataObjectDecl {
+    let signed id
+    let string name
+    let signed align_bytes
+    let bool readonly
+    let string ∪ none section = null
+    let list<b8> bytes = empty
+    let list<elf.ElfReloc> relocs = empty
+}
+
+class RegMove {
+    let signed dst
+    mut signed src
+    let ir.ScalarTy ty
+}
+
+class FrameDims {
+    let signed body_end
+    let signed aligned_body
+    let signed fp_save_bytes
+    let signed alloc_bytes
+}
+
+class MemHome {
+    let bool is_reg
+    let signed reg
+    let signed pair_hi
+    let signed stack_off
+    let ir.ScalarTy ty
+}
+
+class RepTarget {
+    let signed dst_reg
+    let MemHome home
+}
+
+class EntrySig {
+    let bool takes_arena
+    let signed ret_kind
+}
+
+class ParallelMoveState {
+    mut list<RegMove> pending
+    let bool is_xmm
+    let bool reserve_r11
+}
+
+class EntryMovePlan {
+    mut list<RegMove> gpr_moves = empty
+    mut list<RegMove> xmm_moves = empty
+    mut list<signed> narrow_gprs = empty
+    mut list<ir.ScalarTy> narrow_tys = empty
+}
+
+class DirectRetPlan {
+    mut list<RegMove> gpr_moves = empty
+    mut list<RegMove> xmm_moves = empty
+    mut list<signed> spill_indices = empty
+}
+
+class CallArgSetupPlan {
+    mut list<RegMove> gpr_moves = empty
+    mut list<RegMove> xmm_moves = empty
+    mut list<signed> spill_indices = empty
+    mut signed fp_reg_count = 0
+}
+
+class CallResultPlan {
+    mut list<RegMove> gpr_moves = empty
+    mut list<RegMove> xmm_moves = empty
+    mut list<signed> spill_indices = empty
+}
+
+class DataLayoutState {
+    mut list<b8> rodata = empty
+    mut signed rodata_align = 8
+    mut list<b8> rw_data = empty
+    mut signed rw_data_align = 8
+    mut signed bss_size = 0
+    mut signed bss_align = 8
+    mut list<elf.DefinedSym> defined = empty
+    mut list<elf.ElfReloc> data_relocs = empty
+    mut map<signed, string> sym_names = empty
+    mut set<signed> seen_ids = empty
+    mut set<string> seen_names = empty
+}
+
+@ public
 fn empty_data_layout() → DataLayoutResult {
     return DataLayoutResult {}
 }
 
+fn align_up(signed value, signed align) → signed {
+    if align ≼ 1 then return value
+
+    let signed rem ← value % align
+
+    if rem ≡ 0 then return value
+
+    return value + (align - rem)
+}
+
+fn validate_x86_64_sysv(profile.TargetProfile p) → void ⇥ string {
+    require p.arch ≡ profile.Arch.X86_64 throw "target `§` is not x86_64"(p.id)
+
+    match p.abi {
+        case profile.Abi.SysVAmd64 then return
+        case profile.Abi.Win64 then throw "Win64 ABI lowering is deferred to #1569 (target `§`)"(p.id)
+        case _ then throw "unsupported x86_64 ABI on target `§`"(p.id)
+    }
+}
+
+fn validate_plan_pair(frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    require frame_plan.plan.func_id ≡ abi_plan.plan.func_id throw "frame plan fn§{f} does not match call ABI plan fn§{a}"(f: frame_plan.plan.func_id, a: abi_plan.plan.func_id)
+    require frame_plan.plan.target_id ≡ p.id and abi_plan.plan.target_id ≡ p.id throw "plan target mismatch for `§`"(p.id)
+    require abi_plan.plan.saved_fp_regs.is_empty() throw "SysV AMD64 does not support callee-saved FP/Vec registers"
+}
+
+fn is_body_slot_kind(frame.FrameSlotKind kind) → bool {
+    return kind ∈ [frame.FrameSlotKind.OutgoingArgs, frame.FrameSlotKind.LocalStorage, frame.FrameSlotKind.Spill]
+}
+
+fn compute_frame_dims(frame.FramePlan fp, call_abi.NativeCallAbiPlan ap) → FrameDims {
+    mut signed body_end ← fp.outgoing_args_bytes
+
+    for from fp.slots let slot {
+        if is_body_slot_kind(slot.kind) {
+            let signed end_off ← slot.offset_bytes + slot.size_bytes
+
+            if end_off ≻ body_end {
+                body_end ← end_off
+            }
+        }
+    }
+
+    let signed aligned_body ← align_up(body_end, 16)
+    let signed fp_save_bytes ← ap.saved_fp_regs.length() * 16
+    let signed parity_pad ← when ap.saved_regs.length() % 2 ≡ 1 then 8 else 0
+    let signed alloc_bytes ← aligned_body + fp_save_bytes + parity_pad
+    return FrameDims { body_end ← body_end, aligned_body ← aligned_body, fp_save_bytes ← fp_save_bytes, alloc_bytes ← alloc_bytes }
+}
+
+fn sub_rsp_checked(mut encode.CodeBuf buf, signed amount) → void {
+    if amount ≼ 0 then return
+
+    if encode.fits_i32(amount) {
+        buf.sub_rsp_imm(amount)
+    }
+    else {
+        buf.mov_imm64(encode.SCRATCH2, amount)
+        buf.sub_reg(true, encode.RSP, encode.SCRATCH2)
+    }
+}
+
+fn add_rsp_checked(mut encode.CodeBuf buf, signed amount) → void {
+    if amount ≼ 0 then return
+
+    if encode.fits_i32(amount) {
+        buf.add_rsp_imm(amount)
+    }
+    else {
+        buf.mov_imm64(encode.SCRATCH2, amount)
+        buf.add_reg(true, encode.RSP, encode.SCRATCH2)
+    }
+}
+
+fn mov_mem_to_xmm(mut encode.CodeBuf buf, bool is64, signed xmm, signed base, signed disp) → void {
+    buf.emit_b(0x66)
+    buf.emit_rex(is64, xmm, base, false)
+    buf.emit_b(0x0F)
+    buf.emit_b(0x6E)
+    buf.emit_modrm_mem(xmm, base, disp)
+}
+
+fn mov_xmm_to_mem(mut encode.CodeBuf buf, bool is64, signed base, signed disp, signed xmm) → void {
+    buf.emit_b(0x66)
+    buf.emit_rex(is64, xmm, base, false)
+    buf.emit_b(0x0F)
+    buf.emit_b(0x7E)
+    buf.emit_modrm_mem(xmm, base, disp)
+}
+
+fn lea_mem_disp(mut encode.CodeBuf buf, signed dst, signed base, signed disp, signed scratch) → void {
+    if encode.fits_i32(disp) {
+        buf.lea_mem(dst, base, disp)
+        return
+    }
+
+    buf.mov_imm64(scratch, disp)
+    buf.lea_add_reg(true, dst, base, scratch)
+}
+
+fn load_mem_disp(mut encode.CodeBuf buf, signed size, signed dst, signed base, signed disp, signed scratch) → void {
+    if encode.fits_i32(disp) {
+        buf.load_mem(size, dst, base, disp)
+        return
+    }
+
+    buf.mov_imm64(scratch, disp)
+    buf.add_reg(true, scratch, base)
+    buf.load_mem(size, dst, scratch, 0)
+}
+
+fn store_mem_disp(mut encode.CodeBuf buf, signed size, signed base, signed disp, signed src, signed scratch) → void {
+    if encode.fits_i32(disp) {
+        buf.store_mem(size, base, disp, src)
+        return
+    }
+
+    buf.mov_imm64(scratch, disp)
+    buf.add_reg(true, scratch, base)
+    buf.store_mem(size, scratch, 0, src)
+}
+
+fn load_xmm_disp(mut encode.CodeBuf buf, ir.ScalarTy ty, signed dst_xmm, signed base, signed disp, signed gpr_scratch) → void {
+    mut signed ptr_reg ← base
+    mut signed ptr_disp ← disp
+
+    if ¬ encode.fits_i32(disp) {
+        buf.mov_imm64(gpr_scratch, disp)
+        buf.add_reg(true, gpr_scratch, base)
+        ptr_reg ← gpr_scratch
+        ptr_disp ← 0
+    }
+
+    match ty {
+        case ir.ScalarTy.F32 then mov_mem_to_xmm(mut buf, false, dst_xmm, ptr_reg, ptr_disp)
+        case ir.ScalarTy.F64 then mov_mem_to_xmm(mut buf, true, dst_xmm, ptr_reg, ptr_disp)
+        case _ then buf.movdqu_load(dst_xmm, ptr_reg, ptr_disp)
+    }
+}
+
+fn store_xmm_disp(mut encode.CodeBuf buf, ir.ScalarTy ty, signed base, signed disp, signed src_xmm, signed gpr_scratch) → void {
+    mut signed ptr_reg ← base
+    mut signed ptr_disp ← disp
+
+    if ¬ encode.fits_i32(disp) {
+        buf.mov_imm64(gpr_scratch, disp)
+        buf.add_reg(true, gpr_scratch, base)
+        ptr_reg ← gpr_scratch
+        ptr_disp ← 0
+    }
+
+    match ty {
+        case ir.ScalarTy.F32 then mov_xmm_to_mem(mut buf, false, ptr_reg, ptr_disp, src_xmm)
+        case ir.ScalarTy.F64 then mov_xmm_to_mem(mut buf, true, ptr_reg, ptr_disp, src_xmm)
+        case _ then buf.movdqu_store(ptr_reg, ptr_disp, src_xmm)
+    }
+}
+
+fn store_v128_disp(mut encode.CodeBuf buf, signed base, signed disp, signed src_xmm, signed gpr_scratch) → void {
+    if encode.fits_i32(disp) {
+        buf.movdqu_store(base, disp, src_xmm)
+        return
+    }
+
+    buf.mov_imm64(gpr_scratch, disp)
+    buf.add_reg(true, gpr_scratch, base)
+    buf.movdqu_store(gpr_scratch, 0, src_xmm)
+}
+
+fn load_v128_disp(mut encode.CodeBuf buf, signed dst_xmm, signed base, signed disp, signed gpr_scratch) → void {
+    if encode.fits_i32(disp) {
+        buf.movdqu_load(dst_xmm, base, disp)
+        return
+    }
+
+    buf.mov_imm64(gpr_scratch, disp)
+    buf.add_reg(true, gpr_scratch, base)
+    buf.movdqu_load(dst_xmm, gpr_scratch, 0)
+}
+
+fn is_i128_ty(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I128 then return true
+        case _ then return false
+    }
+}
+
+fn is_fp_or_vec_ty(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.F32 then return true
+        case ir.ScalarTy.F64 then return true
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
 @ public
 fn emit_prologue(mut encode.CodeBuf buf, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← frame_plan.verified_func_revision
-    let signed ? ← abi_plan.verified_func_id
-    let string ? ← p.id
-    throw "x86_64 ABI prologue emitter not yet implemented (§)"(STUB_ISSUE)
+    validate_plan_pair(frame_plan, abi_plan, p)
+    let FrameDims dims ← compute_frame_dims(frame_plan.plan, abi_plan.plan)
+    buf.push(encode.RBP)
+    buf.mov_reg(true, encode.RBP, encode.RSP)
+
+    for from abi_plan.plan.saved_regs let r {
+        buf.push(r.id)
+    }
+
+    sub_rsp_checked(mut buf, dims.alloc_bytes)
+
+    for from abi_plan.plan.saved_fp_regs at [i] let xr {
+        store_v128_disp(mut buf, encode.RSP, dims.aligned_body + i * 16, xr.id, encode.SCRATCH2)
+    }
 }
 
 @ public
 fn emit_epilogue(mut encode.CodeBuf buf, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← frame_plan.verified_func_revision
-    let signed ? ← abi_plan.verified_func_id
-    let string ? ← p.id
-    throw "x86_64 ABI epilogue emitter not yet implemented (§)"(STUB_ISSUE)
+    validate_plan_pair(frame_plan, abi_plan, p)
+    let FrameDims dims ← compute_frame_dims(frame_plan.plan, abi_plan.plan)
+
+    for from abi_plan.plan.saved_fp_regs at [i] let xr {
+        load_v128_disp(mut buf, xr.id, encode.RSP, dims.aligned_body + i * 16, encode.SCRATCH2)
+    }
+
+    add_rsp_checked(mut buf, dims.alloc_bytes)
+    let signed saved_len ← abi_plan.plan.saved_regs.length()
+    mut signed idx ← saved_len - 1
+
+    for ∞ while idx ≽ 0 {
+        buf.pop(abi_plan.plan.saved_regs[idx].id)
+        idx ↓
+    }
+
+    buf.pop(encode.RBP)
+    buf.ret()
+}
+
+fn pair_hi_id(reg_plan.PhysReg ∪ none hi, string ctx) → signed ⇥ string {
+    require hi ⊭ none throw "missing i128 pair_hi register for §"(ctx)
+    return hi.id
+}
+
+fn resolve_val_home(signed val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → MemHome ⇥ string {
+    let reg_plan.RegAssignment ∪ none assign ← reg_plan.assignment_for_val(regs.plan, val)
+    require assign ⊭ none throw "missing register assignment for v§"(val)
+
+    match assign.location {
+        case reg_plan.ValueLocation.Reg let r {
+            let signed hi ← when is_i128_ty(assign.ty) then pair_hi_id(assign.pair_hi, "v§"(val)) else -1
+            return MemHome { is_reg ← true, reg ← r.id, pair_hi ← hi, stack_off ← -1, ty ← assign.ty }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(frame_plan.plan, val)
+            require slot ⊭ none throw "missing spill frame slot for v§"(val)
+            return MemHome { is_reg ← false, reg ← -1, pair_hi ← -1, stack_off ← slot.offset_bytes, ty ← assign.ty }
+        }
+    }
+}
+
+fn find_free_gpr(list<RegMove> pending, bool reserve_r11) → signed ⇥ string {
+    let list<signed> candidates ← when reserve_r11 then [encode.SCRATCH1, encode.SCRATCH0, encode.SCRATCH4, encode.SCRATCH3, encode.RCX, encode.RDX, encode.RSI, encode.RDI, encode.RBX, encode.R12, encode.R13, encode.R14, encode.R15] else [encode.SCRATCH2, encode.SCRATCH1, encode.SCRATCH0, encode.SCRATCH4, encode.SCRATCH3, encode.RCX, encode.RDX, encode.RSI, encode.RDI, encode.RBX, encode.R12, encode.R13, encode.R14, encode.R15]
+
+    for from candidates let cand {
+        let bool busy ← pending.any(fn (RegMove m) capture ∴ m.src ≡ cand or m.dst ≡ cand)
+
+        if ¬ busy then return cand
+    }
+
+    throw "no scratch GPR available to break register transfer cycle"
+}
+
+fn find_free_xmm(list<RegMove> pending) → signed ⇥ string {
+    for exclusive 16 let idx {
+        let signed xmm ← 15 - idx
+        let bool busy ← pending.any(fn (RegMove m) capture ∴ m.src ≡ xmm or m.dst ≡ xmm)
+
+        if ¬ busy then return xmm
+    }
+
+    throw "no scratch XMM register available to break register transfer cycle"
+}
+
+fn rewrite_pending_src(mut list<RegMove> pending, signed old_src, signed new_src) → void {
+    for exclusive pending.length() let i {
+        if pending[i].src ≡ old_src {
+            pending[i].src ← new_src
+        }
+    }
+}
+
+fn drop_move_at(list<RegMove> items, signed skip_idx) → list<RegMove> {
+    mut list<RegMove> out ← empty
+
+    for from items at [i] let m {
+        if i ≢ skip_idx {
+            out.append(m)
+        }
+    }
+
+    return out
+}
+
+fn emit_single_reg_move(mut encode.CodeBuf buf, bool is_xmm, signed dst, signed src) → void {
+    if dst ≡ src then return
+
+    if is_xmm {
+        buf.movdqu_reg(dst, src)
+    }
+    else {
+        buf.mov_reg(true, dst, src)
+    }
+}
+
+fn find_ready_move_index(list<RegMove> pending) → signed {
+    for from pending at [i] let m {
+        if ¬ pending.any(fn (RegMove other) capture ∴ other.src ≡ m.dst) then return i
+    }
+
+    return -1
+}
+
+fn step_parallel_move_round(mut encode.CodeBuf buf, mut ParallelMoveState st) → void ⇥ string {
+    let signed ready_idx ← find_ready_move_index(st.pending)
+
+    if ready_idx ≽ 0 {
+        let RegMove chosen ← copy st.pending[ready_idx]
+        emit_single_reg_move(mut buf, st.is_xmm, chosen.dst, chosen.src)
+        st.pending ← drop_move_at(st.pending, ready_idx)
+        return
+    }
+
+    let signed scratch ← when st.is_xmm then find_free_xmm(st.pending) else find_free_gpr(st.pending, st.reserve_r11)
+    let signed saved_src ← st.pending[0].src
+    emit_single_reg_move(mut buf, st.is_xmm, scratch, saved_src)
+    rewrite_pending_src(mut st.pending, saved_src, scratch)
+}
+
+fn emit_parallel_reg_moves(mut encode.CodeBuf buf, list<RegMove> moves, bool is_xmm, bool reserve_r11) → void ⇥ string {
+    mut list<RegMove> filtered ← empty
+
+    for from moves let m {
+        if m.dst ≢ m.src {
+            filtered.append(copy m)
+        }
+    }
+
+    mut ParallelMoveState st ← ParallelMoveState { pending ← filtered, is_xmm ← is_xmm, reserve_r11 ← reserve_r11 }
+
+    for ∞ while ¬ st.pending.is_empty() {
+        step_parallel_move_round(mut buf, mut st)
+    }
+}
+
+fn normalize_narrow_gpr(mut encode.CodeBuf buf, signed reg, ir.ScalarTy ty) → void {
+    match ty {
+        case ir.ScalarTy.I8 then buf.movzx_b(reg, reg)
+        case ir.ScalarTy.I16 then buf.movzx_w(reg, reg)
+        case ir.ScalarTy.I32 then buf.mov_reg(false, reg, reg)
+        case _ then return
+    }
+}
+
+fn store_incoming_gpr_to_home(mut encode.CodeBuf buf, signed src_gpr, ir.ScalarTy ty, MemHome home) → void {
+    if home.is_reg {
+        if home.reg ≢ src_gpr {
+            buf.mov_reg(true, home.reg, src_gpr)
+        }
+
+        normalize_narrow_gpr(mut buf, home.reg, ty)
+        return
+    }
+
+    store_mem_disp(mut buf, ir.scalar_ty_bytes(ty), encode.RSP, home.stack_off, src_gpr, encode.SCRATCH2)
+}
+
+fn store_incoming_xmm_to_home(mut encode.CodeBuf buf, signed src_xmm, ir.ScalarTy ty, MemHome home) → void {
+    if home.is_reg {
+        if home.reg ≢ src_xmm {
+            buf.movdqu_reg(home.reg, src_xmm)
+        }
+
+        return
+    }
+
+    store_xmm_disp(mut buf, ty, encode.RSP, home.stack_off, src_xmm, encode.SCRATCH2)
+}
+
+fn load_mem_arg_to_home(mut encode.CodeBuf buf, signed base_reg, signed disp, ir.ScalarTy ty, MemHome home) → void {
+    if is_fp_or_vec_ty(ty) {
+        if home.is_reg {
+            load_xmm_disp(mut buf, ty, home.reg, base_reg, disp, encode.SCRATCH2)
+        }
+        else {
+            load_xmm_disp(mut buf, ty, encode.FP_SCRATCH0, base_reg, disp, encode.SCRATCH2)
+            store_xmm_disp(mut buf, ty, encode.RSP, home.stack_off, encode.FP_SCRATCH0, encode.SCRATCH2)
+        }
+
+        return
+    }
+
+    if is_i128_ty(ty) {
+        if home.is_reg {
+            load_mem_disp(mut buf, 8, home.reg, base_reg, disp, encode.SCRATCH2)
+            load_mem_disp(mut buf, 8, home.pair_hi, base_reg, disp + 8, encode.SCRATCH2)
+        }
+        else {
+            load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, disp, encode.SCRATCH2)
+            store_mem_disp(mut buf, 8, encode.RSP, home.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+            load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, disp + 8, encode.SCRATCH2)
+            store_mem_disp(mut buf, 8, encode.RSP, home.stack_off + 8, encode.SCRATCH0, encode.SCRATCH2)
+        }
+
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+
+    if home.is_reg {
+        load_mem_disp(mut buf, sz, home.reg, base_reg, disp, encode.SCRATCH2)
+    }
+    else {
+        load_mem_disp(mut buf, sz, encode.SCRATCH0, base_reg, disp, encode.SCRATCH2)
+        store_mem_disp(mut buf, sz, encode.RSP, home.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+    }
+}
+
+fn find_out_param_slot_offset(ir.Func func, frame.VerifiedFramePlan frame_plan) → signed ∪ none {
+    for from func.slots let slot {
+        if slot.kind ≡ ir.SlotKind.OutParam {
+            let frame.FrameSlot ∪ none fs ← frame.slot_for_storage(frame_plan.plan, slot.id)
+
+            if fs ⊭ none and fs.size_bytes ≽ 8 {
+                return fs.offset_bytes
+            }
+        }
+    }
+
+    return null
+}
+
+fn entry_abi_layout(ir.Func func, profile.TargetProfile p) → call_abi.CallSignatureLayout ⇥ string {
+    let types.CallConv cc ← func.cc ⁇ types.CallConv.FaberFast
+    let list<call_abi.AbiArgTy> arg_tys ← func.params.map(fn (ir.FuncParam pm) capture ∴ call_abi.abi_arg_ty_from_scalar(pm.ty))
+    let list<call_abi.AbiArgTy> ret_tys ← func.rets.map(fn (ir.ScalarTy ty) capture ∴ call_abi.abi_arg_ty_from_scalar(ty))
+    let ir.Origin orig ← when func.params.is_empty() then ir.Origin { lir_func ← func.id, lir_block ← func.entry_block, lir_inst ← -1, derived_step ← 0 } else func.params[0].origin
+
+    do {
+        return call_abi.assign_call_layout(arg_tys, ret_tys, cc, p, orig)
+    }
+    catch err {
+        throw err.message
+    }
+}
+
+fn plan_entry_gpr_param(mut encode.CodeBuf buf, ir.FuncParam param, signed in_gpr, reg_plan.PhysReg ∪ none hi_reg, MemHome home, mut EntryMovePlan plan) → void ⇥ string {
+    if ¬ home.is_reg {
+        if is_i128_ty(param.ty) {
+            let signed hi_in ← pair_hi_id(hi_reg, "entry param v§"(param.val))
+            store_mem_disp(mut buf, 8, encode.RSP, home.stack_off, in_gpr, encode.SCRATCH2)
+            store_mem_disp(mut buf, 8, encode.RSP, home.stack_off + 8, hi_in, encode.SCRATCH2)
+        }
+        else {
+            store_incoming_gpr_to_home(mut buf, in_gpr, param.ty, home)
+        }
+
+        return
+    }
+
+    if is_i128_ty(param.ty) {
+        let signed hi_in ← pair_hi_id(hi_reg, "entry param v§"(param.val))
+        plan.gpr_moves.append(RegMove { dst ← home.reg, src ← in_gpr, ty ← ir.ScalarTy.I64 })
+        plan.gpr_moves.append(RegMove { dst ← home.pair_hi, src ← hi_in, ty ← ir.ScalarTy.I64 })
+    }
+    else {
+        plan.gpr_moves.append(RegMove { dst ← home.reg, src ← in_gpr, ty ← param.ty })
+        plan.narrow_gprs.append(home.reg)
+        plan.narrow_tys.append(param.ty)
+    }
+}
+
+fn plan_entry_reg_params(mut encode.CodeBuf buf, ir.Func func, call_abi.CallSignatureLayout layout, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → EntryMovePlan ⇥ string {
+    mut EntryMovePlan plan ← EntryMovePlan {}
+
+    for from func.params at [i] let param {
+        let MemHome home ← resolve_val_home(param.val, regs, frame_plan)
+        let call_abi.AbiLocation loc ← layout.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let r then plan_entry_gpr_param(mut buf, param, r.id, layout.arg_pair_his[i], home, mut plan)
+            case call_abi.AbiLocation.Fp let index, ? {
+                if home.is_reg {
+                    plan.xmm_moves.append(RegMove { dst ← home.reg, src ← index, ty ← param.ty })
+                }
+                else {
+                    store_incoming_xmm_to_home(mut buf, index, param.ty, home)
+                }
+            }
+            case call_abi.AbiLocation.Stack let ?, ?, ? then continue
+            case call_abi.AbiLocation.HiddenOutPtr let ? then throw "unexpected HiddenOutPtr in parameter list"
+        }
+    }
+
+    return plan
+}
+
+fn emit_entry_stack_params(mut encode.CodeBuf buf, ir.Func func, call_abi.CallSignatureLayout layout, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    for from func.params at [i] let param {
+        let call_abi.AbiLocation loc ← layout.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Stack let offset_bytes, ?, ? {
+                let MemHome home ← resolve_val_home(param.val, regs, frame_plan)
+                load_mem_arg_to_home(mut buf, encode.RBP, 16 + offset_bytes, param.ty, home)
+            }
+            case _ then continue
+        }
+    }
 }
 
 @ public
 fn emit_entry_params(mut encode.CodeBuf buf, ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← regs.verified_graph_revision
-    let signed ? ← frame_plan.verified_func_revision
-    let string ? ← p.id
-    throw "x86_64 ABI entry-param emitter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+    validate_x86_64_sysv(p)
+    let call_abi.CallSignatureLayout layout ← entry_abi_layout(func, p)
+    let reg_plan.PhysReg ∪ none out_ptr ← layout.hidden_out_ptr
+
+    if out_ptr ⊭ none {
+        let signed ∪ none out_slot_off ← find_out_param_slot_offset(func, frame_plan)
+        require out_slot_off ⊭ none throw "fn§ hidden out-pointer requires an OutParam stack slot >= 8 bytes"(func.id)
+        store_mem_disp(mut buf, 8, encode.RSP, out_slot_off, out_ptr.id, encode.SCRATCH2)
+    }
+
+    let EntryMovePlan plan ← plan_entry_reg_params(mut buf, func, layout, regs, frame_plan)
+    emit_parallel_reg_moves(mut buf, plan.gpr_moves, false, false)
+
+    for from plan.narrow_gprs at [i] let dst_reg {
+        normalize_narrow_gpr(mut buf, dst_reg, plan.narrow_tys[i])
+    }
+
+    emit_parallel_reg_moves(mut buf, plan.xmm_moves, true, false)
+    emit_entry_stack_params(mut buf, func, layout, regs, frame_plan)
+}
+
+fn load_home_to_gpr(mut encode.CodeBuf buf, MemHome home, signed dst_gpr, signed scratch) → void {
+    if home.is_reg {
+        if home.reg ≢ dst_gpr {
+            buf.mov_reg(true, dst_gpr, home.reg)
+        }
+
+        return
+    }
+
+    load_mem_disp(mut buf, ir.scalar_ty_bytes(home.ty), dst_gpr, encode.RSP, home.stack_off, scratch)
+}
+
+fn load_home_to_xmm(mut encode.CodeBuf buf, MemHome home, signed dst_xmm, signed gpr_scratch) → void {
+    if home.is_reg {
+        if home.reg ≢ dst_xmm {
+            buf.movdqu_reg(dst_xmm, home.reg)
+        }
+
+        return
+    }
+
+    load_xmm_disp(mut buf, home.ty, dst_xmm, encode.RSP, home.stack_off, gpr_scratch)
+}
+
+fn store_val_to_out_ptr(mut encode.CodeBuf buf, signed ptr_reg, signed disp, MemHome home, signed scratch) → void {
+    if is_fp_or_vec_ty(home.ty) {
+        if home.is_reg {
+            store_xmm_disp(mut buf, home.ty, ptr_reg, disp, home.reg, scratch)
+        }
+        else {
+            load_xmm_disp(mut buf, home.ty, encode.FP_SCRATCH0, encode.RSP, home.stack_off, scratch)
+            store_xmm_disp(mut buf, home.ty, ptr_reg, disp, encode.FP_SCRATCH0, scratch)
+        }
+
+        return
+    }
+
+    if is_i128_ty(home.ty) {
+        if home.is_reg {
+            store_mem_disp(mut buf, 8, ptr_reg, disp, home.reg, scratch)
+            store_mem_disp(mut buf, 8, ptr_reg, disp + 8, home.pair_hi, scratch)
+        }
+        else {
+            load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, home.stack_off, scratch)
+            store_mem_disp(mut buf, 8, ptr_reg, disp, encode.SCRATCH0, scratch)
+            load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, home.stack_off + 8, scratch)
+            store_mem_disp(mut buf, 8, ptr_reg, disp + 8, encode.SCRATCH0, scratch)
+        }
+
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(home.ty)
+
+    if home.is_reg {
+        store_mem_disp(mut buf, sz, ptr_reg, disp, home.reg, scratch)
+    }
+    else {
+        load_mem_disp(mut buf, sz, encode.SCRATCH0, encode.RSP, home.stack_off, scratch)
+        store_mem_disp(mut buf, sz, ptr_reg, disp, encode.SCRATCH0, scratch)
+    }
+}
+
+fn ret_field_stride(ir.ScalarTy ty) → signed {
+    if is_i128_ty(ty) or (is_fp_or_vec_ty(ty) and ir.scalar_ty_bytes(ty) ≡ 16) {
+        return 16
+    }
+
+    return 8
+}
+
+fn emit_hidden_out_return(mut encode.CodeBuf buf, ir.Func func, list<signed> ret_vals, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    let signed ∪ none out_slot_off ← find_out_param_slot_offset(func, frame_plan)
+    require out_slot_off ⊭ none throw "fn§ hidden out-pointer return requires an OutParam stack slot"(func.id)
+    load_mem_disp(mut buf, 8, encode.SCRATCH1, encode.RSP, out_slot_off, encode.SCRATCH2)
+    mut signed byte_off ← 0
+
+    for from ret_vals at [i] let val {
+        let MemHome home ← resolve_val_home(val, regs, frame_plan)
+        let ir.ScalarTy ty ← func.rets[i]
+        byte_off ← align_up(byte_off, ret_field_stride(ty))
+        store_val_to_out_ptr(mut buf, encode.SCRATCH1, byte_off, home, encode.SCRATCH2)
+        byte_off ← byte_off + ret_field_stride(ty)
+    }
+
+    buf.mov_reg(true, encode.RAX, encode.SCRATCH1)
+}
+
+fn plan_direct_returns(ir.Func func, list<signed> ret_vals, call_abi.CallSignatureLayout layout, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → DirectRetPlan ⇥ string {
+    mut DirectRetPlan plan ← DirectRetPlan {}
+
+    for from ret_vals at [i] let val {
+        let MemHome home ← resolve_val_home(val, regs, frame_plan)
+        let call_abi.AbiLocation loc ← layout.ret_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let r {
+                if ¬ home.is_reg {
+                    plan.spill_indices.append(i)
+                }
+                elif is_i128_ty(func.rets[i]) {
+                    let signed hi_out ← pair_hi_id(layout.ret_pair_his[i], "return §"(i))
+                    plan.gpr_moves.append(RegMove { dst ← r.id, src ← home.reg, ty ← ir.ScalarTy.I64 })
+                    plan.gpr_moves.append(RegMove { dst ← hi_out, src ← home.pair_hi, ty ← ir.ScalarTy.I64 })
+                }
+                else {
+                    plan.gpr_moves.append(RegMove { dst ← r.id, src ← home.reg, ty ← func.rets[i] })
+                }
+            }
+            case call_abi.AbiLocation.Fp let index, ? {
+                if home.is_reg {
+                    plan.xmm_moves.append(RegMove { dst ← index, src ← home.reg, ty ← func.rets[i] })
+                }
+                else {
+                    plan.spill_indices.append(i)
+                }
+            }
+            case _ then throw "unsupported return location in direct return"
+        }
+    }
+
+    return plan
+}
+
+fn emit_spill_return_slot(mut encode.CodeBuf buf, ir.ScalarTy ty, MemHome home, call_abi.AbiLocation rloc, reg_plan.PhysReg ∪ none hi_reg) → void ⇥ string {
+    match rloc {
+        case call_abi.AbiLocation.Gpr let r {
+            if is_i128_ty(ty) {
+                let signed hi_out ← pair_hi_id(hi_reg, "spill return")
+                load_mem_disp(mut buf, 8, r.id, encode.RSP, home.stack_off, encode.SCRATCH2)
+                load_mem_disp(mut buf, 8, hi_out, encode.RSP, home.stack_off + 8, encode.SCRATCH2)
+            }
+            else {
+                load_home_to_gpr(mut buf, home, r.id, encode.SCRATCH2)
+            }
+        }
+        case call_abi.AbiLocation.Fp let index, ? then load_home_to_xmm(mut buf, home, index, encode.SCRATCH2)
+        case _ then throw "unexpected return spill location"
+    }
 }
 
 @ public
 fn emit_return(mut encode.CodeBuf buf, ir.Func func, list<signed> ret_vals, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← ret_vals.length()
-    let signed ? ← regs.verified_graph_revision
-    let signed ? ← frame_plan.verified_func_revision
-    let signed ? ← abi_plan.verified_func_id
-    let string ? ← p.id
-    throw "x86_64 ABI return emitter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+    validate_plan_pair(frame_plan, abi_plan, p)
+    require ret_vals.length() ≡ func.rets.length() throw "return value count §{got} does not match signature count §{want}"(got: ret_vals.length(), want: func.rets.length())
+    let call_abi.CallSignatureLayout layout ← entry_abi_layout(func, p)
+
+    if layout.hidden_out_ptr ⊭ none {
+        emit_hidden_out_return(mut buf, func, ret_vals, regs, frame_plan)
+        emit_epilogue(mut buf, frame_plan, abi_plan, p)
+        return
+    }
+
+    let DirectRetPlan plan ← plan_direct_returns(func, ret_vals, layout, regs, frame_plan)
+    emit_parallel_reg_moves(mut buf, plan.gpr_moves, false, false)
+    emit_parallel_reg_moves(mut buf, plan.xmm_moves, true, false)
+
+    for from plan.spill_indices let idx {
+        let MemHome home ← resolve_val_home(ret_vals[idx], regs, frame_plan)
+        emit_spill_return_slot(mut buf, func.rets[idx], home, layout.ret_locs[idx], layout.ret_pair_his[idx])
+    }
+
+    emit_epilogue(mut buf, frame_plan, abi_plan, p)
+}
+
+fn resolve_stack_slot_offset(signed idx, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → signed ⇥ string {
+    for from regs.plan.spill_requests let req {
+        if req.slot_index ≡ idx {
+            let frame.FrameSlot ∪ none fs ← frame.slot_for_spill_val(frame_plan.plan, req.val)
+
+            if fs ⊭ none then return fs.offset_bytes
+        }
+    }
+
+    for from frame_plan.plan.slots let slot {
+        if is_body_slot_kind(slot.kind) and slot.offset_bytes ≡ idx {
+            return slot.offset_bytes
+        }
+    }
+
+    throw "unknown edge-copy stack slot index §"(idx)
+}
+
+fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    let ir.ScalarTy ty ← step.src.ty
+    let bool is_fp ← is_fp_or_vec_ty(ty)
+
+    match step.dst.kind {
+        case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
+        case copies.LocationKind.Register then emit_single_reg_move(mut buf, is_fp, step.dst.index, step.src.index)
+        case copies.LocationKind.StackSlot {
+            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, regs, frame_plan)
+
+            if is_fp {
+                store_xmm_disp(mut buf, ty, encode.RSP, dst_off, step.src.index, encode.SCRATCH2)
+            }
+            else {
+                store_mem_disp(mut buf, ir.scalar_ty_bytes(ty), encode.RSP, dst_off, step.src.index, encode.SCRATCH2)
+            }
+        }
+    }
+}
+
+fn emit_copy_stack_to_stack(mut encode.CodeBuf buf, signed src_off, signed dst_off, ir.ScalarTy ty) → void {
+    if is_fp_or_vec_ty(ty) {
+        load_xmm_disp(mut buf, ty, encode.FP_SCRATCH0, encode.RSP, src_off, encode.SCRATCH2)
+        store_xmm_disp(mut buf, ty, encode.RSP, dst_off, encode.FP_SCRATCH0, encode.SCRATCH2)
+        return
+    }
+
+    if is_i128_ty(ty) {
+        load_mem_disp(mut buf, 8, encode.SCRATCH1, encode.RSP, src_off, encode.SCRATCH2)
+        store_mem_disp(mut buf, 8, encode.RSP, dst_off, encode.SCRATCH1, encode.SCRATCH2)
+        load_mem_disp(mut buf, 8, encode.SCRATCH1, encode.RSP, src_off + 8, encode.SCRATCH2)
+        store_mem_disp(mut buf, 8, encode.RSP, dst_off + 8, encode.SCRATCH1, encode.SCRATCH2)
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+    load_mem_disp(mut buf, sz, encode.SCRATCH1, encode.RSP, src_off, encode.SCRATCH2)
+    store_mem_disp(mut buf, sz, encode.RSP, dst_off, encode.SCRATCH1, encode.SCRATCH2)
+}
+
+fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    let ir.ScalarTy ty ← step.src.ty
+    let bool is_fp ← is_fp_or_vec_ty(ty)
+    let signed src_off ← resolve_stack_slot_offset(step.src.index, regs, frame_plan)
+
+    match step.dst.kind {
+        case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
+        case copies.LocationKind.Register {
+            if is_fp {
+                load_xmm_disp(mut buf, ty, step.dst.index, encode.RSP, src_off, encode.SCRATCH2)
+            }
+            else {
+                load_mem_disp(mut buf, ir.scalar_ty_bytes(ty), step.dst.index, encode.RSP, src_off, encode.SCRATCH2)
+            }
+        }
+        case copies.LocationKind.StackSlot {
+            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, regs, frame_plan)
+            emit_copy_stack_to_stack(mut buf, src_off, dst_off, ty)
+        }
+    }
+}
+
+fn emit_scalar_copy_step(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    require step.src.ty ≡ step.dst.ty throw "edge copy width mismatch between source and destination"
+
+    match step.src.kind {
+        case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
+        case copies.LocationKind.Register then emit_copy_from_reg(mut buf, step, regs, frame_plan)
+        case copies.LocationKind.StackSlot then emit_copy_from_stack(mut buf, step, regs, frame_plan)
+    }
 }
 
 @ public
 fn emit_edge_copies(mut encode.CodeBuf buf, copies.EdgeCopyPlan edge_plan, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← edge_plan.edge_id
-    let signed ? ← regs.verified_graph_revision
-    let signed ? ← frame_plan.verified_func_revision
-    let string ? ← p.id
-    throw "x86_64 ABI edge-copy emitter not yet implemented (§): edge §"(STUB_ISSUE, edge_plan.edge_id)
+    validate_x86_64_sysv(p)
+
+    for from edge_plan.steps let step {
+        emit_scalar_copy_step(mut buf, step, regs, frame_plan)
+    }
+}
+
+fn find_call_site_abi(call_abi.VerifiedNativeCallAbiPlan abi_plan, signed site_id) → call_abi.NativeCallSiteAbi ⇥ string {
+    for from abi_plan.plan.sites let s {
+        if s.call_site_id ≡ site_id then return s
+    }
+
+    throw "missing call ABI plan entry for site §"(site_id)
+}
+
+fn pick_stack_copy_scratch(MemHome home, bool reserve_r11) → signed {
+    if home.is_reg and home.reg ≡ encode.SCRATCH0 {
+        return encode.SCRATCH1
+    }
+
+    if home.is_reg and home.reg ≡ encode.SCRATCH1 {
+        return encode.SCRATCH0
+    }
+
+    if ¬ reserve_r11 and (¬ home.is_reg or (home.reg ≢ encode.SCRATCH2 and home.pair_hi ≢ encode.SCRATCH2)) {
+        return encode.SCRATCH2
+    }
+
+    return encode.SCRATCH0
+}
+
+fn emit_call_stack_arg(mut encode.CodeBuf buf, signed rsp_off, ir.ScalarTy ty, MemHome home, bool reserve_r11) → void {
+    let signed copy_reg ← pick_stack_copy_scratch(home, reserve_r11)
+    let signed disp_reg ← when reserve_r11 then encode.SCRATCH1 else encode.SCRATCH2
+
+    if is_fp_or_vec_ty(ty) {
+        if home.is_reg {
+            store_xmm_disp(mut buf, ty, encode.RSP, rsp_off, home.reg, disp_reg)
+        }
+        else {
+            load_xmm_disp(mut buf, ty, encode.FP_SCRATCH0, encode.RSP, home.stack_off, disp_reg)
+            store_xmm_disp(mut buf, ty, encode.RSP, rsp_off, encode.FP_SCRATCH0, disp_reg)
+        }
+
+        return
+    }
+
+    if is_i128_ty(ty) {
+        if home.is_reg {
+            store_mem_disp(mut buf, 8, encode.RSP, rsp_off, home.reg, disp_reg)
+            store_mem_disp(mut buf, 8, encode.RSP, rsp_off + 8, home.pair_hi, disp_reg)
+        }
+        else {
+            load_mem_disp(mut buf, 8, copy_reg, encode.RSP, home.stack_off, disp_reg)
+            store_mem_disp(mut buf, 8, encode.RSP, rsp_off, copy_reg, disp_reg)
+            load_mem_disp(mut buf, 8, copy_reg, encode.RSP, home.stack_off + 8, disp_reg)
+            store_mem_disp(mut buf, 8, encode.RSP, rsp_off + 8, copy_reg, disp_reg)
+        }
+
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+
+    if home.is_reg {
+        store_mem_disp(mut buf, sz, encode.RSP, rsp_off, home.reg, disp_reg)
+    }
+    else {
+        load_mem_disp(mut buf, sz, copy_reg, encode.RSP, home.stack_off, disp_reg)
+        store_mem_disp(mut buf, sz, encode.RSP, rsp_off, copy_reg, disp_reg)
+    }
+}
+
+fn find_sret_buffer_offset(call_abi.NativeCallSiteAbi site_abi, frame.VerifiedFramePlan frame_plan) → signed ∪ none {
+    mut signed need ← 0
+
+    for from site_abi.ret_types let rty {
+        let signed stride ← when rty ∈ [call_abi.AbiArgTy.I128, call_abi.AbiArgTy.V128] then 16 else 8
+        need ← align_up(need, stride) + stride
+    }
+
+    for from frame_plan.plan.slots let slot {
+        if slot.kind ≡ frame.FrameSlotKind.LocalStorage and slot.size_bytes ≽ need {
+            return slot.offset_bytes
+        }
+    }
+
+    return null
+}
+
+fn collect_call_arg_plan(mut encode.CodeBuf buf, calls.CallSite site, call_abi.NativeCallSiteAbi site_abi, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, bool reserve_r11) → CallArgSetupPlan ⇥ string {
+    mut CallArgSetupPlan plan ← CallArgSetupPlan {}
+
+    for from site.arg_vals at [i] let val {
+        let MemHome home ← resolve_val_home(val, regs, frame_plan)
+        let call_abi.AbiLocation loc ← site_abi.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Stack let offset_bytes, ?, ? then emit_call_stack_arg(mut buf, offset_bytes, site.arg_tys[i], home, reserve_r11)
+            case call_abi.AbiLocation.Gpr let r {
+                if ¬ home.is_reg {
+                    plan.spill_indices.append(i)
+                }
+                elif is_i128_ty(site.arg_tys[i]) {
+                    let signed hi_dst ← pair_hi_id(site_abi.arg_pair_his[i], "call arg §"(i))
+                    plan.gpr_moves.append(RegMove { dst ← r.id, src ← home.reg, ty ← ir.ScalarTy.I64 })
+                    plan.gpr_moves.append(RegMove { dst ← hi_dst, src ← home.pair_hi, ty ← ir.ScalarTy.I64 })
+                }
+                else {
+                    plan.gpr_moves.append(RegMove { dst ← r.id, src ← home.reg, ty ← site.arg_tys[i] })
+                }
+            }
+            case call_abi.AbiLocation.Fp let index, ? {
+                plan.fp_reg_count ↑
+
+                if home.is_reg {
+                    plan.xmm_moves.append(RegMove { dst ← index, src ← home.reg, ty ← site.arg_tys[i] })
+                }
+                else {
+                    plan.spill_indices.append(i)
+                }
+            }
+            case call_abi.AbiLocation.HiddenOutPtr let ? then throw "unexpected HiddenOutPtr in call arg_locs"
+        }
+    }
+
+    return plan
+}
+
+fn emit_call_spill_arg(mut encode.CodeBuf buf, ir.ScalarTy ty, MemHome home, call_abi.AbiLocation aloc, reg_plan.PhysReg ∪ none hi_reg, signed disp_reg) → void ⇥ string {
+    match aloc {
+        case call_abi.AbiLocation.Gpr let r {
+            if is_i128_ty(ty) {
+                let signed hi_dst ← pair_hi_id(hi_reg, "spill call arg")
+                load_mem_disp(mut buf, 8, r.id, encode.RSP, home.stack_off, disp_reg)
+                load_mem_disp(mut buf, 8, hi_dst, encode.RSP, home.stack_off + 8, disp_reg)
+            }
+            else {
+                load_home_to_gpr(mut buf, home, r.id, disp_reg)
+            }
+        }
+        case call_abi.AbiLocation.Fp let index, ? then load_home_to_xmm(mut buf, home, index, disp_reg)
+        case _ then return
+    }
+}
+
+fn emit_call_arg_setup(mut encode.CodeBuf buf, calls.CallSite site, call_abi.NativeCallSiteAbi site_abi, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, signed ∪ none sret_off, bool reserve_r11) → signed ⇥ string {
+    if sret_off ⊭ none {
+        lea_mem_disp(mut buf, SYSV_RDI, encode.RSP, sret_off, encode.SCRATCH1)
+    }
+
+    let CallArgSetupPlan plan ← collect_call_arg_plan(mut buf, site, site_abi, regs, frame_plan, reserve_r11)
+    emit_parallel_reg_moves(mut buf, plan.gpr_moves, false, reserve_r11)
+    emit_parallel_reg_moves(mut buf, plan.xmm_moves, true, reserve_r11)
+    let signed disp_reg ← when reserve_r11 then encode.SCRATCH1 else encode.SCRATCH2
+
+    for from plan.spill_indices let idx {
+        let MemHome home ← resolve_val_home(site.arg_vals[idx], regs, frame_plan)
+        emit_call_spill_arg(mut buf, site.arg_tys[idx], home, site_abi.arg_locs[idx], site_abi.arg_pair_his[idx], disp_reg)
+    }
+
+    return plan.fp_reg_count
+}
+
+fn emit_sret_call_results(mut encode.CodeBuf buf, calls.CallSite site, signed sret_off, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+    mut signed byte_off ← 0
+
+    for from site.result_vals at [i] let val {
+        let MemHome home ← resolve_val_home(val, regs, frame_plan)
+        let ir.ScalarTy ty ← site.result_tys[i]
+        byte_off ← align_up(byte_off, ret_field_stride(ty))
+        load_mem_arg_to_home(mut buf, encode.RSP, sret_off + byte_off, ty, home)
+        byte_off ← byte_off + ret_field_stride(ty)
+    }
+}
+
+fn collect_call_result_plan(calls.CallSite site, call_abi.NativeCallSiteAbi site_abi, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → CallResultPlan ⇥ string {
+    mut CallResultPlan plan ← CallResultPlan {}
+
+    for from site.result_vals at [i] let val {
+        let MemHome home ← resolve_val_home(val, regs, frame_plan)
+        let call_abi.AbiLocation loc ← site_abi.ret_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let r {
+                if ¬ home.is_reg {
+                    plan.spill_indices.append(i)
+                }
+                elif is_i128_ty(site.result_tys[i]) {
+                    let signed hi_src ← pair_hi_id(site_abi.ret_pair_his[i], "call result §"(i))
+                    plan.gpr_moves.append(RegMove { dst ← home.reg, src ← r.id, ty ← ir.ScalarTy.I64 })
+                    plan.gpr_moves.append(RegMove { dst ← home.pair_hi, src ← hi_src, ty ← ir.ScalarTy.I64 })
+                }
+                else {
+                    plan.gpr_moves.append(RegMove { dst ← home.reg, src ← r.id, ty ← site.result_tys[i] })
+                }
+            }
+            case call_abi.AbiLocation.Fp let index, ? {
+                if home.is_reg {
+                    plan.xmm_moves.append(RegMove { dst ← home.reg, src ← index, ty ← site.result_tys[i] })
+                }
+                else {
+                    plan.spill_indices.append(i)
+                }
+            }
+            case _ then throw "unexpected HiddenOutPtr in call result homing"
+        }
+    }
+
+    return plan
+}
+
+fn emit_call_spill_result(mut encode.CodeBuf buf, ir.ScalarTy ty, MemHome home, call_abi.AbiLocation rloc, reg_plan.PhysReg ∪ none hi_reg) → void ⇥ string {
+    match rloc {
+        case call_abi.AbiLocation.Gpr let r {
+            if is_i128_ty(ty) {
+                let signed hi_src ← pair_hi_id(hi_reg, "spill call result")
+                store_mem_disp(mut buf, 8, encode.RSP, home.stack_off, r.id, encode.SCRATCH2)
+                store_mem_disp(mut buf, 8, encode.RSP, home.stack_off + 8, hi_src, encode.SCRATCH2)
+            }
+            else {
+                store_mem_disp(mut buf, ir.scalar_ty_bytes(ty), encode.RSP, home.stack_off, r.id, encode.SCRATCH2)
+            }
+        }
+        case call_abi.AbiLocation.Fp let index, ? then store_xmm_disp(mut buf, ty, encode.RSP, home.stack_off, index, encode.SCRATCH2)
+        case _ then return
+    }
+}
+
+fn emit_call_results(mut encode.CodeBuf buf, calls.CallSite site, call_abi.NativeCallSiteAbi site_abi, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, signed ∪ none sret_off) → void ⇥ string {
+    if sret_off ⊭ none {
+        emit_sret_call_results(mut buf, site, sret_off, regs, frame_plan)
+        return
+    }
+
+    let CallResultPlan plan ← collect_call_result_plan(site, site_abi, regs, frame_plan)
+    emit_parallel_reg_moves(mut buf, plan.gpr_moves, false, false)
+    emit_parallel_reg_moves(mut buf, plan.xmm_moves, true, false)
+
+    for from plan.spill_indices let idx {
+        let MemHome home ← resolve_val_home(site.result_vals[idx], regs, frame_plan)
+        emit_call_spill_result(mut buf, site.result_tys[idx], home, site_abi.ret_locs[idx], site_abi.ret_pair_his[idx])
+    }
+}
+
+fn default_call_symbol(ir.Func func, calls.CallSite site) → string ⇥ string {
+    match site.kind {
+        case calls.CallKind.Direct {
+            if site.target_id ≡ func.id then return func.name
+
+            return "__faber_fn_§"(site.target_id)
+        }
+        case calls.CallKind.RuntimeImport then return "__faber_import_§"(site.target_id)
+        case calls.CallKind.Indirect then return ""
+    }
+}
+
+fn resolve_module_call_symbol(ir.Module mod, calls.CallSite site) → string ⇥ string {
+    match site.kind {
+        case calls.CallKind.Direct {
+            let ir.Func ∪ none target ← ir.find_func(mod, site.target_id)
+            require target ⊭ none throw "unknown direct call target fn§"(site.target_id)
+            return func_elf_symbol(mod, target)
+        }
+        case calls.CallKind.RuntimeImport {
+            let ir.Import ∪ none imp ← ir.find_import(mod, site.target_id)
+            require imp ⊭ none throw "unknown runtime import §"(site.target_id)
+            return imp.name
+        }
+        case calls.CallKind.Indirect then return ""
+    }
+}
+
+@ public
+fn select_call_site_with_symbol(mut encode.CodeBuf buf, ir.Func func, calls.CallSite site, string ∪ none target_symbol, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    validate_plan_pair(frame_plan, abi_plan, p)
+    let call_abi.NativeCallSiteAbi site_abi ← find_call_site_abi(abi_plan, site.id)
+    let bool is_indirect ← site.kind ≡ calls.CallKind.Indirect
+    mut signed ∪ none sret_off ← null
+
+    if ¬ site_abi.ret_locs.is_empty() {
+        let call_abi.AbiLocation rloc0 ← site_abi.ret_locs[0]
+
+        match rloc0 {
+            case call_abi.AbiLocation.HiddenOutPtr let ? {
+                sret_off ← find_sret_buffer_offset(site_abi, frame_plan)
+                require sret_off ⊭ none throw "call site § requires LocalStorage sret buffer for hidden out pointer"(site.id)
+            }
+            case _ {}
+        }
+    }
+
+    if is_indirect {
+        let MemHome callee_home ← resolve_val_home(site.callee_val, regs, frame_plan)
+        load_home_to_gpr(mut buf, callee_home, encode.SCRATCH2, encode.SCRATCH1)
+    }
+
+    let signed fp_count ← emit_call_arg_setup(mut buf, site, site_abi, regs, frame_plan, sret_off, is_indirect)
+    buf.mov_imm64(encode.RAX, fp_count)
+
+    match site.kind {
+        case calls.CallKind.Direct {
+            let string sym ← target_symbol ⁇ default_call_symbol(func, site)
+            buf.call_symbol(base_byte_off, sym)
+        }
+        case calls.CallKind.RuntimeImport {
+            let string sym ← target_symbol ⁇ default_call_symbol(func, site)
+            buf.call_symbol(base_byte_off, sym)
+        }
+        case calls.CallKind.Indirect then buf.call_reg(encode.SCRATCH2)
+    }
+
+    emit_call_results(mut buf, site, site_abi, regs, frame_plan, sret_off)
+}
+
+@ public
+fn select_call_site_in_module(mut encode.CodeBuf buf, ir.Module mod, ir.Func func, calls.CallSite site, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    let string sym ← resolve_module_call_symbol(mod, site)
+    select_call_site_with_symbol(mut buf, func, site, sym, regs, frame_plan, abi_plan, base_byte_off, p)
 }
 
 @ public
 fn select_call_site(mut encode.CodeBuf buf, ir.Func func, calls.CallSite site, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, call_abi.VerifiedNativeCallAbiPlan abi_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← site.id
-    let signed ? ← regs.verified_graph_revision
-    let signed ? ← frame_plan.verified_func_revision
-    let signed ? ← abi_plan.verified_func_id
-    let signed ? ← base_byte_off
-    let string ? ← p.id
-    throw "x86_64 ABI call-site selector not yet implemented (§): fn § call §"(STUB_ISSUE, func.name, site.id)
+    select_call_site_with_symbol(mut buf, func, site, null, regs, frame_plan, abi_plan, base_byte_off, p)
 }
 
 @ public
-fn emit_entry_adapter(mut encode.CodeBuf buf, ir.Func func, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
-    buf.align_to(1)
-    let signed ? ← base_byte_off
-    let string ? ← p.id
-    throw "x86_64 ABI entry adapter not yet implemented (§): fn §"(STUB_ISSUE, func.name)
+fn select_stack_addr(mut encode.CodeBuf buf, signed slot_id, signed dst_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let frame.FrameSlot ∪ none slot ← frame.slot_for_storage(frame_plan.plan, slot_id)
+    require slot ⊭ none throw "unknown stack slot §"(slot_id)
+    let MemHome dst ← resolve_val_home(dst_val, regs, frame_plan)
+
+    if dst.is_reg {
+        lea_mem_disp(mut buf, dst.reg, encode.RSP, slot.offset_bytes, encode.SCRATCH2)
+    }
+    else {
+        lea_mem_disp(mut buf, encode.SCRATCH0, encode.RSP, slot.offset_bytes, encode.SCRATCH2)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+    }
+}
+
+@ public
+fn select_data_addr(mut encode.CodeBuf buf, string symbol, signed dst_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    require ¬ symbol.is_empty() throw "data symbol name cannot be empty"
+    let MemHome dst ← resolve_val_home(dst_val, regs, frame_plan)
+
+    if dst.is_reg {
+        buf.lea_rip_symbol(base_byte_off, dst.reg, symbol)
+    }
+    else {
+        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH0, symbol)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+    }
+}
+
+@ public
+fn select_func_addr(mut encode.CodeBuf buf, string symbol, signed dst_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    require ¬ symbol.is_empty() throw "function symbol name cannot be empty"
+    let MemHome dst ← resolve_val_home(dst_val, regs, frame_plan)
+
+    if dst.is_reg {
+        buf.lea_rip_symbol(base_byte_off, dst.reg, symbol)
+    }
+    else {
+        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH0, symbol)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+    }
+}
+
+@ public
+fn select_ptr_add(mut encode.CodeBuf buf, signed ptr_val, signed off_val, signed dst_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let MemHome ptr_h ← resolve_val_home(ptr_val, regs, frame_plan)
+    let MemHome off_h ← resolve_val_home(off_val, regs, frame_plan)
+    let MemHome dst_h ← resolve_val_home(dst_val, regs, frame_plan)
+    load_home_to_gpr(mut buf, ptr_h, encode.SCRATCH0, encode.SCRATCH2)
+    load_home_to_gpr(mut buf, off_h, encode.SCRATCH1, encode.SCRATCH2)
+    let signed target_reg ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH0
+    buf.lea_add_reg(true, target_reg, encode.SCRATCH0, encode.SCRATCH1)
+
+    if ¬ dst_h.is_reg {
+        store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off, target_reg, encode.SCRATCH2)
+    }
+}
+
+fn load_i128_from_base(mut encode.CodeBuf buf, signed base_reg, signed offset_bytes, MemHome dst_h) → void {
+    if dst_h.is_reg {
+        load_mem_disp(mut buf, 8, dst_h.reg, base_reg, offset_bytes, encode.SCRATCH2)
+        load_mem_disp(mut buf, 8, dst_h.pair_hi, base_reg, offset_bytes + 8, encode.SCRATCH2)
+        return
+    }
+
+    load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, offset_bytes, encode.SCRATCH2)
+    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+    load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, offset_bytes + 8, encode.SCRATCH2)
+    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off + 8, encode.SCRATCH0, encode.SCRATCH2)
+}
+
+@ public
+fn select_load(mut encode.CodeBuf buf, signed addr_val, signed offset_bytes, ir.ScalarTy ty, signed dst_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let MemHome addr_h ← resolve_val_home(addr_val, regs, frame_plan)
+    let MemHome dst_h ← resolve_val_home(dst_val, regs, frame_plan)
+    load_home_to_gpr(mut buf, addr_h, encode.SCRATCH1, encode.SCRATCH2)
+
+    if is_fp_or_vec_ty(ty) {
+        let signed xdst ← when dst_h.is_reg then dst_h.reg else encode.FP_SCRATCH0
+        load_xmm_disp(mut buf, ty, xdst, encode.SCRATCH1, offset_bytes, encode.SCRATCH2)
+
+        if ¬ dst_h.is_reg {
+            store_xmm_disp(mut buf, ty, encode.RSP, dst_h.stack_off, xdst, encode.SCRATCH2)
+        }
+
+        return
+    }
+
+    if is_i128_ty(ty) {
+        load_i128_from_base(mut buf, encode.SCRATCH1, offset_bytes, dst_h)
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+    let signed gdst ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH0
+    load_mem_disp(mut buf, sz, gdst, encode.SCRATCH1, offset_bytes, encode.SCRATCH2)
+
+    if ¬ dst_h.is_reg {
+        store_mem_disp(mut buf, sz, encode.RSP, dst_h.stack_off, gdst, encode.SCRATCH2)
+    }
+}
+
+fn store_i128_to_base(mut encode.CodeBuf buf, signed base_reg, signed offset_bytes, MemHome src_h) → void {
+    if src_h.is_reg {
+        store_mem_disp(mut buf, 8, base_reg, offset_bytes, src_h.reg, encode.SCRATCH2)
+        store_mem_disp(mut buf, 8, base_reg, offset_bytes + 8, src_h.pair_hi, encode.SCRATCH2)
+        return
+    }
+
+    load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, src_h.stack_off, encode.SCRATCH2)
+    store_mem_disp(mut buf, 8, base_reg, offset_bytes, encode.SCRATCH0, encode.SCRATCH2)
+    load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, src_h.stack_off + 8, encode.SCRATCH2)
+    store_mem_disp(mut buf, 8, base_reg, offset_bytes + 8, encode.SCRATCH0, encode.SCRATCH2)
+}
+
+@ public
+fn select_store(mut encode.CodeBuf buf, signed addr_val, signed offset_bytes, ir.ScalarTy ty, signed src_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let MemHome addr_h ← resolve_val_home(addr_val, regs, frame_plan)
+    let MemHome src_h ← resolve_val_home(src_val, regs, frame_plan)
+    load_home_to_gpr(mut buf, addr_h, encode.SCRATCH1, encode.SCRATCH2)
+
+    if is_fp_or_vec_ty(ty) {
+        let signed xsrc ← when src_h.is_reg then src_h.reg else encode.FP_SCRATCH0
+
+        if ¬ src_h.is_reg {
+            load_xmm_disp(mut buf, ty, encode.FP_SCRATCH0, encode.RSP, src_h.stack_off, encode.SCRATCH2)
+        }
+
+        store_xmm_disp(mut buf, ty, encode.SCRATCH1, offset_bytes, xsrc, encode.SCRATCH2)
+        return
+    }
+
+    if is_i128_ty(ty) {
+        store_i128_to_base(mut buf, encode.SCRATCH1, offset_bytes, src_h)
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+
+    if src_h.is_reg {
+        store_mem_disp(mut buf, sz, encode.SCRATCH1, offset_bytes, src_h.reg, encode.SCRATCH2)
+    }
+    else {
+        load_mem_disp(mut buf, sz, encode.SCRATCH0, encode.RSP, src_h.stack_off, encode.SCRATCH2)
+        store_mem_disp(mut buf, sz, encode.SCRATCH1, offset_bytes, encode.SCRATCH0, encode.SCRATCH2)
+    }
+}
+
+@ public
+fn select_mem_access(mut encode.CodeBuf buf, storage.MemAccess access, ir.ScalarTy ty, signed addr_val, signed val_ssa, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    require access.space ≢ storage.AddressSpace.OpaqueHandle throw "cannot dereference OpaqueHandle directly"
+
+    match access.kind {
+        case storage.AccessKind.Load then select_load(mut buf, addr_val, access.offset_bytes, ty, val_ssa, regs, frame_plan, p)
+        case storage.AccessKind.Store then select_store(mut buf, addr_val, access.offset_bytes, ty, val_ssa, regs, frame_plan, p)
+    }
+}
+
+fn emit_unrolled_memcopy(mut encode.CodeBuf buf, signed dst_base, signed src_base, signed len_bytes) → void {
+    mut signed pos ← 0
+
+    for ∞ while pos + 8 ≼ len_bytes {
+        buf.load_mem(8, encode.SCRATCH0, src_base, pos)
+        buf.store_mem(8, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 8
+    }
+
+    if pos + 4 ≼ len_bytes {
+        buf.load_mem(4, encode.SCRATCH0, src_base, pos)
+        buf.store_mem(4, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 4
+    }
+
+    if pos + 2 ≼ len_bytes {
+        buf.load_mem(2, encode.SCRATCH0, src_base, pos)
+        buf.store_mem(2, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 2
+    }
+
+    if pos + 1 ≼ len_bytes {
+        buf.load_mem(1, encode.SCRATCH0, src_base, pos)
+        buf.store_mem(1, dst_base, pos, encode.SCRATCH0)
+    }
+}
+
+fn emit_unrolled_memzero(mut encode.CodeBuf buf, signed dst_base, signed len_bytes) → void {
+    buf.xor_reg32(encode.SCRATCH0, encode.SCRATCH0)
+    mut signed pos ← 0
+
+    for ∞ while pos + 8 ≼ len_bytes {
+        buf.store_mem(8, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 8
+    }
+
+    if pos + 4 ≼ len_bytes {
+        buf.store_mem(4, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 4
+    }
+
+    if pos + 2 ≼ len_bytes {
+        buf.store_mem(2, dst_base, pos, encode.SCRATCH0)
+        pos ← pos + 2
+    }
+
+    if pos + 1 ≼ len_bytes {
+        buf.store_mem(1, dst_base, pos, encode.SCRATCH0)
+    }
+}
+
+fn setup_rep_regs(mut encode.CodeBuf buf, list<RepTarget> targets) → void ⇥ string {
+    mut list<RegMove> moves ← empty
+    mut list<signed> spill_targets ← empty
+
+    for from targets at [i] let target {
+        if target.home.is_reg {
+            moves.append(RegMove { dst ← target.dst_reg, src ← target.home.reg, ty ← ir.ScalarTy.I64 })
+        }
+        else {
+            spill_targets.append(i)
+        }
+    }
+
+    emit_parallel_reg_moves(mut buf, moves, false, false)
+
+    for from spill_targets let idx {
+        let RepTarget target ← targets[idx]
+        load_home_to_gpr(mut buf, target.home, target.dst_reg, encode.SCRATCH2)
+    }
+}
+
+@ public
+fn select_memcopy(mut encode.CodeBuf buf, signed dst_val, signed src_val, signed ∪ none static_len_bytes, signed ∪ none len_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let MemHome dst_h ← resolve_val_home(dst_val, regs, frame_plan)
+    let MemHome src_h ← resolve_val_home(src_val, regs, frame_plan)
+
+    if static_len_bytes ⊭ none {
+        require static_len_bytes ≽ 0 throw "negative static memcopy length §"(static_len_bytes)
+
+        if static_len_bytes ≡ 0 then return
+
+        if static_len_bytes ≼ 64 {
+            setup_rep_regs(mut buf, [RepTarget { dst_reg ← encode.SCRATCH1, home ← dst_h }, RepTarget { dst_reg ← encode.SCRATCH2, home ← src_h }])
+            emit_unrolled_memcopy(mut buf, encode.SCRATCH1, encode.SCRATCH2, static_len_bytes)
+            return
+        }
+
+        setup_rep_regs(mut buf, [RepTarget { dst_reg ← SYSV_RDI, home ← dst_h }, RepTarget { dst_reg ← SYSV_RSI, home ← src_h }])
+        buf.mov_imm64(SYSV_RCX, static_len_bytes)
+        buf.rep_movsb()
+        return
+    }
+
+    require len_val ⊭ none throw "dynamic memcopy requires length value"
+    let MemHome len_h ← resolve_val_home(len_val, regs, frame_plan)
+    setup_rep_regs(mut buf, [RepTarget { dst_reg ← SYSV_RDI, home ← dst_h }, RepTarget { dst_reg ← SYSV_RSI, home ← src_h }, RepTarget { dst_reg ← SYSV_RCX, home ← len_h }])
+    buf.rep_movsb()
+}
+
+@ public
+fn select_memzero(mut encode.CodeBuf buf, signed dst_val, signed ∪ none static_len_bytes, signed ∪ none len_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    let MemHome dst_h ← resolve_val_home(dst_val, regs, frame_plan)
+
+    if static_len_bytes ⊭ none {
+        require static_len_bytes ≽ 0 throw "negative static memzero length §"(static_len_bytes)
+
+        if static_len_bytes ≡ 0 then return
+
+        if static_len_bytes ≼ 64 {
+            load_home_to_gpr(mut buf, dst_h, encode.SCRATCH1, encode.SCRATCH2)
+            emit_unrolled_memzero(mut buf, encode.SCRATCH1, static_len_bytes)
+            return
+        }
+
+        load_home_to_gpr(mut buf, dst_h, SYSV_RDI, encode.SCRATCH2)
+        buf.mov_imm64(SYSV_RCX, static_len_bytes)
+        buf.xor_reg32(encode.RAX, encode.RAX)
+        buf.rep_stosb()
+        return
+    }
+
+    require len_val ⊭ none throw "dynamic memzero requires length value"
+    let MemHome len_h ← resolve_val_home(len_val, regs, frame_plan)
+    setup_rep_regs(mut buf, [RepTarget { dst_reg ← SYSV_RDI, home ← dst_h }, RepTarget { dst_reg ← SYSV_RCX, home ← len_h }])
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.rep_stosb()
+}
+
+@ public
+fn select_bulk_mem_op(mut encode.CodeBuf buf, storage.BulkMemOp op, signed dst_val, signed src_val, signed ∪ none len_val, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    require op.dst_space ≢ storage.AddressSpace.OpaqueHandle throw "cannot execute bulk memop on OpaqueHandle"
+
+    match op.kind {
+        case storage.BulkMemKind.MemCopy then select_memcopy(mut buf, dst_val, src_val, op.static_len_bytes, len_val, regs, frame_plan, p)
+        case storage.BulkMemKind.MemZero then select_memzero(mut buf, dst_val, op.static_len_bytes, len_val, regs, frame_plan, p)
+    }
+}
+
+fn pad_zero_bytes(mut list<b8> out, signed count) → void {
+    for range 0 ‥ count {
+        out.append(elf.byte_of(0))
+    }
+}
+
+fn pad_buf_to_align(mut list<b8> out, signed align) → void {
+    if align ≼ 1 then return
+
+    let signed rem ← out.length() % align
+
+    if rem ≢ 0 {
+        pad_zero_bytes(mut out, align - rem)
+    }
+}
+
+fn is_all_zero_bytes(list<b8> bytes) → bool {
+    for from bytes let b {
+        if (b ↦ u8) ↦ signed ≢ 0 then return false
+    }
+
+    return true
+}
+
+fn register_data_symbol(mut DataLayoutState st, signed id, string name, signed align) → void ⇥ string {
+    require id ≽ 0 throw "negative data object id §"(id)
+    require ¬ name.is_empty() throw "data symbol name cannot be empty"
+    require align ≻ 0 and profile.is_power_of_two(align) throw "data symbol `§` requires power-of-two alignment, got §"(name, align)
+    require ¬ st.seen_ids.has(id) throw "duplicate data object id §"(id)
+    require ¬ st.seen_names.has(name) throw "duplicate data symbol name `§`"(name)
+    st.seen_ids.add(id)
+    st.seen_names.add(name)
+    st.sym_names[id] ← name
+}
+
+fn append_rodata_bytes(mut DataLayoutState st, string name, signed align, list<b8> bytes) → void {
+    if align ≻ st.rodata_align {
+        st.rodata_align ← align
+    }
+
+    pad_buf_to_align(mut st.rodata, align)
+    let signed off ← st.rodata.length()
+    st.rodata.extend(bytes)
+    st.defined.append(elf.DefinedSym { name ← name, section ← elf.SectionKind.Rodata, offset ← off, size ← bytes.length(), global ← true })
+}
+
+fn append_rw_bytes(mut DataLayoutState st, string name, signed align, list<b8> bytes, list<elf.ElfReloc> relocs) → void {
+    if align ≻ st.rw_data_align {
+        st.rw_data_align ← align
+    }
+
+    pad_buf_to_align(mut st.rw_data, align)
+    let signed off ← st.rw_data.length()
+    st.rw_data.extend(bytes)
+    st.defined.append(elf.DefinedSym { name ← name, section ← elf.SectionKind.Data, offset ← off, size ← bytes.length(), global ← true })
+
+    for from relocs let rel {
+        st.data_relocs.append(elf.ElfReloc { offset ← off + rel.offset, symbol ← rel.symbol, kind ← rel.kind, addend ← rel.addend })
+    }
+}
+
+fn append_bss_sym(mut DataLayoutState st, string name, signed align, signed size_bytes) → void {
+    if align ≻ st.bss_align {
+        st.bss_align ← align
+    }
+
+    let signed off ← align_up(st.bss_size, align)
+    st.bss_size ← off + size_bytes
+    st.defined.append(elf.DefinedSym { name ← name, section ← elf.SectionKind.Bss, offset ← off, size ← size_bytes, global ← true })
+}
+
+fn place_data_object(mut DataLayoutState st, DataObjectDecl obj) → void ⇥ string {
+    register_data_symbol(mut st, obj.id, obj.name, obj.align_bytes)
+    let string sec ← obj.section ⁇ ""
+    let bool has_relocs ← ¬ obj.relocs.is_empty()
+
+    if obj.readonly and ¬ has_relocs {
+        append_rodata_bytes(mut st, obj.name, obj.align_bytes, obj.bytes)
+        return
+    }
+
+    if ¬ obj.readonly and ¬ has_relocs and sec ≢ ".data" and (sec ≡ ".bss" or is_all_zero_bytes(obj.bytes)) {
+        append_bss_sym(mut st, obj.name, obj.align_bytes, obj.bytes.length())
+        return
+    }
+
+    require ¬ (sec ≡ ".rodata" and has_relocs) throw "readonly .rodata object `§` cannot carry relocations"(obj.name)
+    append_rw_bytes(mut st, obj.name, obj.align_bytes, obj.bytes, obj.relocs)
+}
+
+fn finish_data_layout(DataLayoutState st) → DataLayoutResult {
+    return DataLayoutResult { rodata ← st.rodata, rodata_align ← st.rodata_align, rw_data ← st.rw_data, rw_data_align ← st.rw_data_align, bss_size ← st.bss_size, bss_align ← st.bss_align, defined ← st.defined, data_relocs ← st.data_relocs, sym_names ← st.sym_names }
+}
+
+@ public
+fn layout_module_data_objects(list<DataObjectDecl> objects, profile.TargetProfile p) → DataLayoutResult ⇥ string {
+    validate_x86_64_sysv(p)
+
+    if objects.is_empty() then return empty_data_layout()
+
+    mut DataLayoutState st ← DataLayoutState {}
+
+    for from objects let obj {
+        place_data_object(mut st, obj)
+    }
+
+    return finish_data_layout(st)
+}
+
+@ public
+fn layout_ir_data_objects(list<ir.DataObject> objects, profile.TargetProfile p) → DataLayoutResult ⇥ string {
+    let list<DataObjectDecl> mapped ← objects.map(fn (ir.DataObject d) capture ∴ DataObjectDecl { id ← d.id, name ← d.name, align_bytes ← d.align, readonly ← d.readonly, section ← d.section, bytes ← d.bytes })
+    return layout_module_data_objects(mapped, p)
+}
+
+fn place_data_decl(mut DataLayoutState st, storage.DataSymbolDecl decl) → void ⇥ string {
+    register_data_symbol(mut st, decl.id, decl.name, decl.align_bytes)
+    require decl.size_bytes ≻ 0 throw "data symbol `§` size must be positive"(decl.name)
+    let string sec ← decl.section ⁇ ""
+
+    if decl.readonly {
+        mut list<b8> zeros ← empty
+        pad_zero_bytes(mut zeros, decl.size_bytes)
+        append_rodata_bytes(mut st, decl.name, decl.align_bytes, zeros)
+    }
+    elif sec ≡ ".data" {
+        mut list<b8> zeros ← empty
+        pad_zero_bytes(mut zeros, decl.size_bytes)
+        append_rw_bytes(mut st, decl.name, decl.align_bytes, zeros, empty)
+    }
+    else {
+        append_bss_sym(mut st, decl.name, decl.align_bytes, decl.size_bytes)
+    }
 }
 
 @ public
 fn layout_module_data(list<storage.DataSymbolDecl> decls, profile.TargetProfile p) → DataLayoutResult ⇥ string {
-    let signed ? ← decls.length()
-    let string ? ← p.id
-    throw "x86_64 static data layout not yet implemented (§)"(STUB_ISSUE)
+    validate_x86_64_sysv(p)
+
+    if decls.is_empty() then return empty_data_layout()
+
+    mut DataLayoutState st ← DataLayoutState {}
+
+    for from decls let decl {
+        place_data_decl(mut st, decl)
+    }
+
+    return finish_data_layout(st)
+}
+
+fn is_main_export(ir.ExportEntry ex) → bool {
+    let ir.EntryKind ∪ none k ← ex.kind
+    return k ⊭ none and k ≡ ir.EntryKind.Main
+}
+
+@ public
+fn func_elf_symbol(ir.Module mod, ir.Func func) → string {
+    for from mod.exports let ex {
+        if ex.func_id ≡ func.id {
+            if is_main_export(ex) then return "__faber_entry_body"
+
+            return ex.name
+        }
+    }
+
+    for from mod.entries let ex {
+        if ex.func_id ≡ func.id {
+            if is_main_export(ex) then return "__faber_entry_body"
+
+            return ex.name
+        }
+    }
+
+    return func.name
+}
+
+@ public
+fn entry_export_aliases(ir.Module mod) → list<ir.ExportEntry> {
+    mut list<ir.ExportEntry> out ← empty
+
+    for from mod.exports let ex {
+        out.append(ex)
+    }
+
+    for from mod.entries let ex {
+        out.append(ex)
+    }
+
+    return out
+}
+
+fn validate_entry_signature(ir.Func func) → EntrySig ⇥ string {
+    mut bool takes_arena ← false
+
+    if func.params.length() ≡ 1 and func.params[0].ty ≡ ir.ScalarTy.Ptr {
+        takes_arena ← true
+    }
+    elif ¬ func.params.is_empty() {
+        throw "entry function `§` must take 0 parameters or 1 Ptr arena parameter"(func.name)
+    }
+
+    mut signed ret_kind ← 0
+
+    if func.rets.is_empty() {
+        ret_kind ← 0
+    }
+    elif func.rets.length() ≡ 1 and func.rets[0] ≡ ir.ScalarTy.I32 {
+        ret_kind ← 1
+    }
+    elif func.rets.length() ≡ 1 and func.rets[0] ≡ ir.ScalarTy.I64 {
+        ret_kind ← 2
+    }
+    else {
+        throw "entry function `§` must return void, i32, or i64"(func.name)
+    }
+
+    return EntrySig { takes_arena ← takes_arena, ret_kind ← ret_kind }
+}
+
+fn pack_u32_le_chunk(list<b8> bytes, signed start, signed width) → signed {
+    mut signed acc ← 0
+
+    for exclusive width let i {
+        let signed byte_val ↤ bytes[start + i] ↦ u8
+        acc ← acc ∨ (byte_val ⇐ (i * 8))
+    }
+
+    return acc
+}
+
+fn pack_u64_le_chunk(list<b8> bytes, signed start) → signed {
+    let signed lo ← pack_u32_le_chunk(bytes, start, 4)
+    let signed hi ← pack_u32_le_chunk(bytes, start + 4, 4)
+    return lo ∨ (hi ⇐ 32)
+}
+
+fn emit_stack_utf8_bytes(mut encode.CodeBuf buf, signed rsp_base, string tok) → void {
+    let list<b8> raw ↤ tok
+    let signed len ← raw.length()
+    mut signed pos ← 0
+
+    for ∞ while pos + 8 ≼ len {
+        buf.mov_imm64(encode.SCRATCH0, pack_u64_le_chunk(raw, pos))
+        buf.store_mem(8, encode.RSP, rsp_base + pos, encode.SCRATCH0)
+        pos ← pos + 8
+    }
+
+    if pos + 4 ≼ len {
+        buf.mov_imm32(encode.SCRATCH0, pack_u32_le_chunk(raw, pos, 4))
+        buf.store_mem(4, encode.RSP, rsp_base + pos, encode.SCRATCH0)
+        pos ← pos + 4
+    }
+
+    if pos + 2 ≼ len {
+        buf.mov_imm32(encode.SCRATCH0, pack_u32_le_chunk(raw, pos, 2))
+        buf.store_mem(2, encode.RSP, rsp_base + pos, encode.SCRATCH0)
+        pos ← pos + 2
+    }
+
+    if pos + 1 ≼ len {
+        buf.mov_imm32(encode.SCRATCH0, (raw[pos] ↦ u8) ↦ signed)
+        buf.store_mem(1, encode.RSP, rsp_base + pos, encode.SCRATCH0)
+    }
+}
+
+fn patch_fixup_range(mut encode.CodeBuf buf, signed start_idx) → void ⇥ string {
+    mut signed idx ← start_idx
+
+    for ∞ while idx ≺ buf.fixups.length() {
+        let encode.LabelFixup fx ← buf.fixups[idx]
+        let signed target ← buf.find_label(fx.label)
+        require target ≽ 0 throw "unresolved entry adapter label `§`"(fx.label)
+        let signed disp ← target - (fx.patch_off + 4)
+        buf.bytes[fx.patch_off] ← elf.byte_of(disp)
+        buf.bytes[fx.patch_off + 1] ← elf.byte_of(disp ⇒ 8)
+        buf.bytes[fx.patch_off + 2] ← elf.byte_of(disp ⇒ 16)
+        buf.bytes[fx.patch_off + 3] ← elf.byte_of(disp ⇒ 24)
+        idx ↑
+    }
+}
+
+@ public
+fn emit_entry_adapter_with_tokens(mut encode.CodeBuf buf, ir.Func func, string target_symbol, list<string> tokens, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    validate_x86_64_sysv(p)
+    require tokens.length() ≡ 4 throw "entry adapter requires exactly 4 display tokens, got §"(tokens.length())
+    require ¬ target_symbol.is_empty() throw "entry target symbol cannot be empty"
+    let EntrySig sig ← validate_entry_signature(func)
+    let list<b8> b0 ↤ tokens[0]
+    let list<b8> b1 ↤ tokens[1]
+    let list<b8> b2 ↤ tokens[2]
+    let list<b8> b3 ↤ tokens[3]
+    let signed off0 ← 32
+    let signed off1 ← off0 + b0.length()
+    let signed off2 ← off1 + b1.length()
+    let signed off3 ← off2 + b2.length()
+    let signed frame_size ← align_up(off3 + b3.length(), 16)
+    let signed start_off ← buf.offset()
+    let signed fixup_start ← buf.fixups.length()
+    let string trap_lbl ← ".L_entry_trap_§_§"(func.id, start_off)
+    let string done_lbl ← ".L_entry_done_§_§"(func.id, start_off)
+
+    buf.push(encode.RBP)
+    buf.mov_reg(true, encode.RBP, encode.RSP)
+    buf.push(encode.RBX)
+    buf.push(encode.R12)
+    sub_rsp_checked(mut buf, frame_size)
+
+    if sig.takes_arena {
+        buf.mov_reg(true, encode.RBX, SYSV_RDI)
+    }
+
+    emit_stack_utf8_bytes(mut buf, off0, tokens[0])
+    emit_stack_utf8_bytes(mut buf, off1, tokens[1])
+    emit_stack_utf8_bytes(mut buf, off2, tokens[2])
+    emit_stack_utf8_bytes(mut buf, off3, tokens[3])
+    buf.lea_mem(SYSV_RDI, encode.RSP, off0)
+    buf.mov_imm64(SYSV_RSI, b0.length())
+    buf.lea_mem(SYSV_RDX, encode.RSP, off1)
+    buf.mov_imm64(SYSV_RCX, b1.length())
+    buf.lea_mem(SYSV_R8, encode.RSP, off2)
+    buf.mov_imm64(SYSV_R9, b2.length())
+    buf.lea_mem(encode.RAX, encode.RSP, off3)
+    buf.store_mem(8, encode.RSP, 0, encode.RAX)
+    buf.mov_imm64(encode.RAX, b3.length())
+    buf.store_mem(8, encode.RSP, 8, encode.RAX)
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.call_symbol(base_byte_off, "__faber_clif_v1_set_display_tokens")
+
+    if sig.takes_arena {
+        buf.mov_reg(true, SYSV_RDI, encode.RBX)
+    }
+
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.call_symbol(base_byte_off, target_symbol)
+
+    if sig.ret_kind ≡ 0 {
+        buf.xor_reg32(encode.RAX, encode.RAX)
+        buf.jmp_label(done_lbl)
+    }
+    else {
+        if sig.ret_kind ≡ 1 {
+            buf.movsxd(encode.RAX, encode.RAX)
+        }
+
+        buf.cmp_imm(true, encode.RAX, 255)
+        buf.jcc_label(encode.COND_A, trap_lbl)
+        buf.jmp_label(done_lbl)
+    }
+
+    buf.bind(trap_lbl)
+    buf.xor_reg32(encode.RAX, encode.RAX)
+    buf.call_symbol(base_byte_off, "__faber_clif_v1_trap")
+    buf.ud2()
+    buf.bind(done_lbl)
+    add_rsp_checked(mut buf, frame_size)
+    buf.pop(encode.R12)
+    buf.pop(encode.RBX)
+    buf.pop(encode.RBP)
+    buf.ret()
+    patch_fixup_range(mut buf, fixup_start)
+}
+
+@ public
+fn emit_entry_adapter(mut encode.CodeBuf buf, ir.Func func, signed base_byte_off, profile.TargetProfile p) → void ⇥ string {
+    emit_entry_adapter_with_tokens(mut buf, func, "__faber_entry_body", ["true", "false", "none", "tuple"], base_byte_off, p)
 }
 
 +++ faber test
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/copies"
 import from "norma:isa/frame"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
-import from "norma:isa/validate"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:lir/types"
+import from "norma:object/elf"
+import from "./asm"
 import from "./encode"
 import from "./select_abi"
 
-fn sample_abi_vf() → validate.VerifiedFunc {
-    let ir.Origin orig ← ir.Origin { lir_func ← 0, lir_block ← 0, lir_inst ← 0, derived_step ← 0 }
-    let ir.Inst inst ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← orig }
-    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [inst], term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
-    let ir.Func f ← ir.Func { id ← 0, name ← "abi_stub", revision ← 0, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+fn sysv_profile() → profile.TargetProfile {
+    return profile.x86_64_unknown_linux_gnu()
+}
 
+fn win64_profile() → profile.TargetProfile {
+    return profile.x86_64_pc_windows_msvc()
+}
+
+fn orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.Origin { lir_func ← f, lir_block ← b, lir_inst ← i, derived_step ← 0 }
+}
+
+fn make_gpr(signed id, string name, bool cs) → reg_plan.PhysReg {
+    return reg_plan.PhysReg { id ← id, reg_class ← reg_plan.RegClass.Gpr, name ← name, callee_saved ← cs, reserved ← false }
+}
+
+fn make_xmm(signed id, string name) → reg_plan.PhysReg {
+    return reg_plan.PhysReg { id ← id, reg_class ← reg_plan.RegClass.Fp, name ← name, callee_saved ← false, reserved ← false }
+}
+
+fn make_reg_assign(signed val, ir.ScalarTy ty, reg_plan.RegClass rc, reg_plan.PhysReg reg, reg_plan.PhysReg ∪ none hi) → reg_plan.RegAssignment {
+    let reg_plan.LiveRange lr ← reg_plan.LiveRange { val ← val, ty ← ty, reg_class ← rc, start_pos ← 0, end_pos ← 10, def_block ← 0, origin ← orig(1, 0, val) }
+    return reg_plan.RegAssignment { val ← val, ty ← ty, reg_class ← rc, location ← variant reg_plan.ValueLocation.Reg { reg ← reg }, range ← lr, origin ← orig(1, 0, val), pair_hi ← hi }
+}
+
+fn make_spill_assign(signed val, ir.ScalarTy ty, signed slot_index) → reg_plan.RegAssignment {
+    let signed sz ← ir.scalar_ty_bytes(ty)
+    let reg_plan.LiveRange lr ← reg_plan.LiveRange { val ← val, ty ← ty, reg_class ← reg_plan.RegClass.Gpr, start_pos ← 0, end_pos ← 10, def_block ← 0, origin ← orig(1, 0, val) }
+    return reg_plan.RegAssignment { val ← val, ty ← ty, reg_class ← reg_plan.RegClass.Gpr, location ← variant reg_plan.ValueLocation.Spill { slot_index ← slot_index, byte_size ← sz, align_bytes ← sz }, range ← lr, origin ← orig(1, 0, val) }
+}
+
+fn make_vregs(signed func_id, list<reg_plan.RegAssignment> assigns, list<reg_plan.SpillRequest> spills, list<reg_plan.PhysReg> cs, profile.TargetProfile p) → reg_validate.VerifiedRegPlan {
+    let reg_plan.RegPlan rp ← reg_plan.RegPlan { func_id ← func_id, func_name ← "f", graph_revision ← 1, target_id ← p.id, profile_revision ← 1, alloc_mode ← reg_plan.AllocMode.Optimized, reserved_regs ← empty, live_ranges ← empty, fixed_constraints ← empty, assignments ← assigns, spill_requests ← spills, callee_saved_used ← cs, program_points ← 20 }
+    return reg_validate.VerifiedRegPlan { plan ← rp, verified_graph_revision ← 1, verified_target_id ← p.id, verified_profile_revision ← 1 }
+}
+
+fn align_up_test(signed v, signed a) → signed {
+    let signed rem ← v % a
+    return when rem ≡ 0 then v else v + (a - rem)
+}
+
+fn make_vframe(signed func_id, signed outgoing, list<frame.FrameSlot> slots, profile.TargetProfile p) → frame.VerifiedFramePlan {
+    let frame.FramePlan fp ← frame.FramePlan { func_id ← func_id, func_revision ← 1, target_id ← p.id, profile_revision ← 1, stack_align ← 16, saved_regs_bytes ← 0, locals_bytes ← 0, spills_bytes ← 0, outgoing_args_bytes ← outgoing, total_frame_bytes ← align_up_test(outgoing, 16), red_zone_used_bytes ← 0, uses_frame_pointer ← true, slots ← slots }
+    return frame.VerifiedFramePlan { plan ← fp, verified_func_revision ← 1, verified_target_id ← p.id, verified_profile_revision ← 1 }
+}
+
+fn make_vabi(signed func_id, list<reg_plan.PhysReg> saved, list<call_abi.NativeCallSiteAbi> sites, profile.TargetProfile p) → call_abi.VerifiedNativeCallAbiPlan {
+    let call_abi.NativeCallAbiPlan ap ← call_abi.NativeCallAbiPlan { func_id ← func_id, func_revision ← 1, target_id ← p.id, profile_revision ← 1, saved_regs ← saved, sites ← sites }
+    return call_abi.VerifiedNativeCallAbiPlan { plan ← ap, verified_func_id ← func_id, verified_func_revision ← 1, verified_target_id ← p.id, verified_profile_revision ← 1 }
+}
+
+fn make_func(signed id, string name, list<ir.FuncParam> params, list<ir.ScalarTy> rets, types.CallConv ∪ none cc, list<ir.StackSlot> slots) → ir.Func {
+    let ir.Block blk ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← empty }, term_origin ← orig(id, 0, -1) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← params, rets ← rets, cc ← cc, slots ← slots, entry_block ← 0, blocks ← [blk] }
+}
+
+fn must_call_layout(list<call_abi.AbiArgTy> args, list<call_abi.AbiArgTy> rets, types.CallConv cc, profile.TargetProfile p, ir.Origin o) → call_abi.CallSignatureLayout {
     do {
-        return validate.verify_func_proof(f)
+        return call_abi.assign_call_layout(args, rets, cc, p, o)
     }
     catch err {
-        panic "sample_abi_vf failed: §"(err.length())
+        return call_abi.CallSignatureLayout { arg_locs ← empty, ret_locs ← empty, outgoing_stack_raw_bytes ← 0, outgoing_stack_aligned_bytes ← 0, hidden_out_ptr ← null }
     }
 }
 
-describe "x86_64 select_abi stub" {
-    test "fails closed with #2702 refusal and preserves empty DataLayoutResult defaults" {
-        let select_abi.DataLayoutResult empty_data ← select_abi.empty_data_layout()
-        assert empty_data.rodata.is_empty()
-        assert empty_data.rodata_align ≡ 8
-        assert empty_data.bss_size ≡ 0
+fn must_plan_edge(signed edge_id, signed target_blk, list<copies.ParallelCopy> transfers, copies.Location ∪ none scratch, profile.TargetProfile p) → copies.EdgeCopyPlan {
+    do {
+        return copies.plan_edge_copies(edge_id, target_blk, transfers, scratch, p)
+    }
+    catch errs {
+        return copies.EdgeCopyPlan { edge_id ← edge_id, target_block ← target_blk, scratch ← scratch, steps ← empty }
+    }
+}
 
-        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
-        let validate.VerifiedFunc vf ← sample_abi_vf()
-        mut frame.VerifiedFramePlan ∪ none vfp ← null
+fn must_emit_elf(elf.ElfInput inp) → list<b8> {
+    do {
+        return elf.emit_x86_64_object(inp)
+    }
+    catch err {
+        return empty
+    }
+}
+
+fn disasm_text(encode.CodeBuf buf) → string {
+    let elf.ElfInput inp ← elf.ElfInput { text_bytes ← buf.bytes, rodata ← empty, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← [elf.DefinedSym { name ← "fn0", section ← elf.SectionKind.Text, offset ← 0, size ← buf.bytes.length(), global ← true }], text_relocs ← buf.relocs, data_relocs ← empty }
+    let string listing ↤ asm.render(inp) ⊥ ""
+    return listing
+}
+
+describe "x86_64 select_abi prologues, epilogues, and Win64 boundary" {
+    test "emits 16-byte aligned prologue and reverse-order epilogue for odd and even saved GPR counts" {
+        let profile.TargetProfile p ← sysv_profile()
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let reg_plan.PhysReg r13 ← make_gpr(encode.R13, "r13", true)
+        let frame.FrameSlot local0 ← frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.LocalStorage, offset_bytes ← 0, size_bytes ← 16, align_bytes ← 16, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← -1, storage_slot_id ← 0, origin ← orig(1, 0, -1) }
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, [local0], p)
+        let call_abi.VerifiedNativeCallAbiPlan va_odd ← make_vabi(1, [rbx, r12, r13], empty, p)
+        mut encode.CodeBuf odd_buf ← encode.new_code_buf()
+        let call_abi.VerifiedNativeCallAbiPlan va_even ← make_vabi(1, [rbx, r12], empty, p)
+        mut encode.CodeBuf even_buf ← encode.new_code_buf()
 
         do {
-            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 0, reg_plan.AllocMode.Baseline)
-            let frame.FramePlan fp ← frame.build_frame_plan(vf.func, rp, null, 0, p, 0)
-            vfp ← frame.verify_frame_plan_proof(fp, vf.func, rp, null, p, 0)
+            select_abi.emit_prologue(mut odd_buf, vf, va_odd, p)
+            select_abi.emit_epilogue(mut odd_buf, vf, va_odd, p)
+            select_abi.emit_prologue(mut even_buf, vf, va_even, p)
+            select_abi.emit_epilogue(mut even_buf, vf, va_even, p)
         }
-        catch err {
-            panic "abi frame plan failed"
+        catch msg {
+            assert msg ≡ ""
         }
 
+        let string odd_asm ← disasm_text(odd_buf)
+        assert odd_asm.contains("push rbp")
+        assert odd_asm.contains("mov rbp, rsp")
+        assert odd_asm.contains("push r13")
+        assert odd_asm.contains("sub rsp, 24")
+        assert odd_asm.contains("add rsp, 24")
+        assert odd_asm.contains("pop r13")
+        assert odd_asm.contains("pop r12")
+        assert odd_asm.contains("pop rbx")
+        assert odd_asm.contains("ret")
+        let string even_asm ← disasm_text(even_buf)
+        assert even_asm.contains("sub rsp, 16")
+        assert even_asm.contains("add rsp, 16")
+    }
+
+    test "emits large-frame sub/add rsp via r11 when allocation exceeds signed i32" {
+        let profile.TargetProfile p ← sysv_profile()
+        let frame.FrameSlot huge ← frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.LocalStorage, offset_bytes ← 0, size_bytes ← 5000000000, align_bytes ← 16, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← -1, storage_slot_id ← 0, origin ← orig(1, 0, -1) }
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, [huge], p)
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, empty, empty, p)
         mut encode.CodeBuf buf ← encode.new_code_buf()
-        mut string msg ← ""
 
         do {
-            select_abi.emit_entry_adapter(mut buf, vf.func, 0, p)
+            select_abi.emit_prologue(mut buf, vf, va, p)
+            select_abi.emit_epilogue(mut buf, vf, va, p)
         }
-        catch err {
-            msg ← err
+        catch msg {
+            assert msg ≡ ""
         }
 
-        assert msg.contains("#2702")
+        let string text ← disasm_text(buf)
+        assert text.contains("mov r11,")
+        assert text.contains("sub rsp, r11")
+        assert text.contains("add rsp, r11")
+    }
+
+    test "fails closed on Win64 profile until #1569" {
+        let profile.TargetProfile wp ← win64_profile()
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, empty, wp)
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, empty, empty, wp)
+        mut bool rejected ← false
+
+        do {
+            select_abi.emit_prologue(mut buf, vf, va, wp)
+        }
+        catch msg {
+            rejected ← msg.contains("#1569")
+        }
+
+        assert rejected
         assert buf.bytes.is_empty()
-        assert vfp ⊭ none and vfp.plan.stack_align ≡ 16
     }
 }
+
+describe "x86_64 select_abi SysV params, returns, and edge copies" {
+    test "homes >6 GPR args, >8 XMM args, cyclic fixed GPRs, and multi-returns" {
+        let profile.TargetProfile p ← sysv_profile()
+        mut list<ir.FuncParam> params ← empty
+
+        for exclusive 8 let i {
+            params.append(ir.FuncParam { val ← i, ty ← ir.ScalarTy.I64, origin ← orig(1, 0, i) })
+        }
+
+        for exclusive 9 let j {
+            params.append(ir.FuncParam { val ← 10 + j, ty ← ir.ScalarTy.F64, origin ← orig(1, 0, 10 + j) })
+        }
+
+        let ir.Func f ← make_func(1, "many_args", params, [ir.ScalarTy.I64, ir.ScalarTy.F64], types.CallConv.FaberFast, empty)
+        let reg_plan.PhysReg rsi ← make_gpr(encode.RSI, "rsi", false)
+        let reg_plan.PhysReg rdi ← make_gpr(encode.RDI, "rdi", false)
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let reg_plan.PhysReg r13 ← make_gpr(encode.R13, "r13", true)
+        let reg_plan.PhysReg r14 ← make_gpr(encode.R14, "r14", true)
+        let reg_plan.PhysReg r15 ← make_gpr(encode.R15, "r15", true)
+        mut list<reg_plan.RegAssignment> assigns ← [
+            make_reg_assign(0, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, rsi, null),
+            make_reg_assign(1, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, rdi, null),
+            make_reg_assign(2, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, rbx, null),
+            make_reg_assign(3, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r12, null),
+            make_reg_assign(4, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r13, null),
+            make_reg_assign(5, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r14, null),
+            make_reg_assign(6, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r15, null),
+            make_spill_assign(7, ir.ScalarTy.I64, 0)
+        ]
+
+        for exclusive 8 let k {
+            assigns.append(make_reg_assign(10 + k, ir.ScalarTy.F64, reg_plan.RegClass.Fp, make_xmm(k, "xmm§"(k)), null))
+        }
+
+        assigns.append(make_spill_assign(18, ir.ScalarTy.F64, 1))
+        let list<reg_plan.SpillRequest> spills ← [
+            reg_plan.SpillRequest { slot_index ← 0, val ← 7, ty ← ir.ScalarTy.I64, byte_size ← 8, align_bytes ← 8, origin ← orig(1, 0, 7) },
+            reg_plan.SpillRequest { slot_index ← 1, val ← 18, ty ← ir.ScalarTy.F64, byte_size ← 8, align_bytes ← 8, origin ← orig(1, 0, 18) }
+        ]
+        let list<frame.FrameSlot> slots ← [
+            frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.Spill, offset_bytes ← 0, size_bytes ← 8, align_bytes ← 8, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← 7, storage_slot_id ← -1, origin ← orig(1, 0, 7) },
+            frame.FrameSlot { id ← 1, kind ← frame.FrameSlotKind.Spill, offset_bytes ← 8, size_bytes ← 8, align_bytes ← 8, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← 18, storage_slot_id ← -1, origin ← orig(1, 0, 18) }
+        ]
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, assigns, spills, [rbx, r12, r13, r14, r15], p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, slots, p)
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, [rbx, r12, r13, r14, r15], empty, p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.emit_entry_params(mut buf, f, vr, vf, p)
+            select_abi.emit_return(mut buf, f, [0, 18], vr, vf, va, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov r15, [rbp + 16]")
+        assert text.contains("mov [rsp], rax")
+        assert text.contains("movq xmm8, [rbp + 32]")
+        assert text.contains("mov rax, rsi")
+        assert text.contains("movq xmm0, [rsp + 8]")
+        assert text.contains("ret")
+    }
+
+    test "executes cycle-safe EdgeCopyPlan across GPR and Spill slots" {
+        let profile.TargetProfile p ← sysv_profile()
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let copies.Location a ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.RBX, ty ← ir.ScalarTy.I64 }
+        let copies.Location b ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.R12, ty ← ir.ScalarTy.I64 }
+        let copies.Location sp ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← 0, ty ← ir.ScalarTy.I64 }
+        let copies.Location scr ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.SCRATCH1, ty ← ir.ScalarTy.I64 }
+        let copies.EdgeCopyPlan plan ← must_plan_edge(0, 1, [copies.ParallelCopy { src ← a, dst ← b, origin ← orig(1, 0, 0) }, copies.ParallelCopy { src ← b, dst ← a, origin ← orig(1, 0, 1) }, copies.ParallelCopy { src ← a, dst ← sp, origin ← orig(1, 0, 2) }], scr, p)
+        assert ¬ plan.steps.is_empty()
+        let list<reg_plan.SpillRequest> spills ← [reg_plan.SpillRequest { slot_index ← 0, val ← 99, ty ← ir.ScalarTy.I64, byte_size ← 8, align_bytes ← 8, origin ← orig(1, 0, 2) }]
+        let list<frame.FrameSlot> slots ← [frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.Spill, offset_bytes ← 8, size_bytes ← 8, align_bytes ← 8, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← 99, storage_slot_id ← -1, origin ← orig(1, 0, 2) }]
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, [make_reg_assign(0, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, rbx, null), make_reg_assign(1, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r12, null), make_spill_assign(99, ir.ScalarTy.I64, 0)], spills, [rbx, r12], p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, slots, p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.emit_edge_copies(mut buf, plan, vr, vf, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov [rsp + 8], rbx")
+        assert text.contains("mov r10, rbx")
+        assert text.contains("mov rbx, r12")
+        assert text.contains("mov r12, r10")
+    }
+}
+
+describe "x86_64 select_abi SysV direct, runtime import, and indirect calls" {
+    test "lowers >6 args direct call with cyclic reg swap and PLT32 relocation" {
+        let profile.TargetProfile p ← sysv_profile()
+        mut list<signed> arg_vals ← empty
+        mut list<ir.ScalarTy> arg_tys ← empty
+        mut list<reg_plan.RegAssignment> assigns ← empty
+        let list<reg_plan.PhysReg> gprs ← [
+            make_gpr(encode.RSI, "rsi", false),
+            make_gpr(encode.RDI, "rdi", false),
+            make_gpr(encode.RDX, "rdx", false),
+            make_gpr(encode.RCX, "rcx", false),
+            make_gpr(encode.R8, "r8", false),
+            make_gpr(encode.R9, "r9", false),
+            make_gpr(encode.RBX, "rbx", true),
+            make_gpr(encode.R12, "r12", true)
+        ]
+
+        for exclusive 8 let i {
+            arg_vals.append(i)
+            arg_tys.append(ir.ScalarTy.I64)
+            assigns.append(make_reg_assign(i, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, gprs[i], null))
+        }
+
+        assigns.append(make_reg_assign(20, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, make_gpr(encode.R13, "r13", true), null))
+        let list<call_abi.AbiArgTy> abi_args ← arg_tys.map(fn (ir.ScalarTy t) capture ∴ call_abi.abi_arg_ty_from_scalar(t))
+        let call_abi.CallSignatureLayout sig_layout ← must_call_layout(abi_args, [call_abi.AbiArgTy.I64], types.CallConv.FaberFast, p, orig(1, 0, 5))
+        let call_abi.NativeCallSiteAbi site_abi ← call_abi.NativeCallSiteAbi { call_site_id ← 1, call_pos ← 1, cc ← types.CallConv.FaberFast, arg_types ← abi_args, ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← sig_layout.arg_locs, ret_locs ← sig_layout.ret_locs, clobbered_gprs ← empty, outgoing_stack_bytes ← sig_layout.outgoing_stack_aligned_bytes, call_stack_align ← 16, origin ← orig(1, 0, 5), arg_pair_his ← sig_layout.arg_pair_his, ret_pair_his ← sig_layout.ret_pair_his }
+        let calls.CallSite site ← calls.CallSite { id ← 1, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 2, callee_val ← -1, sig ← null, arg_vals ← arg_vals, arg_tys ← arg_tys, result_vals ← [20], result_tys ← [ir.ScalarTy.I64], effects ← empty, origin ← orig(1, 0, 5) }
+        let ir.Func caller ← make_func(1, "caller", empty, empty, types.CallConv.FaberFast, empty)
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, assigns, empty, empty, p)
+        let frame.FrameSlot out_slot ← frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.OutgoingArgs, offset_bytes ← 0, size_bytes ← 16, align_bytes ← 16, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← -1, storage_slot_id ← -1, origin ← orig(1, 0, 5) }
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 16, [out_slot], p)
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, empty, [site_abi], p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.select_call_site_with_symbol(mut buf, caller, site, "callee_fn", vr, vf, va, 0, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov [rsp], rbx")
+        assert text.contains("mov [rsp + 8], r12")
+        assert text.contains("call callee_fn")
+        assert text.contains("mov r13, rax")
+        assert buf.relocs.length() ≡ 1
+        assert buf.relocs[0].kind ≡ elf.ElfRelocKind.X86_64Plt32
+        assert buf.relocs[0].addend ≡ -4
+    }
+
+    test "lowers runtime import and indirect calls via r11 with PlatformC FP al count" {
+        let profile.TargetProfile p ← sysv_profile()
+        let call_abi.CallSignatureLayout sig_layout ← must_call_layout([call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.F64], types.CallConv.PlatformC, p, orig(1, 0, 2))
+        let call_abi.NativeCallSiteAbi site_abi ← call_abi.NativeCallSiteAbi { call_site_id ← 7, call_pos ← 1, cc ← types.CallConv.PlatformC, arg_types ← [call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.F64], arg_locs ← sig_layout.arg_locs, ret_locs ← sig_layout.ret_locs, clobbered_gprs ← empty, outgoing_stack_bytes ← 0, call_stack_align ← 16, origin ← orig(1, 0, 2) }
+        let calls.CallSite ind_site ← calls.CallSite { id ← 7, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← 0, sig ← null, arg_vals ← [1, 2], arg_tys ← [ir.ScalarTy.F64, ir.ScalarTy.I64], result_vals ← [3], result_tys ← [ir.ScalarTy.F64], effects ← empty, origin ← orig(1, 0, 2) }
+        let calls.CallSite imp_site ← calls.CallSite { id ← 7, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← 3, callee_val ← -1, sig ← null, arg_vals ← [1, 2], arg_tys ← [ir.ScalarTy.F64, ir.ScalarTy.I64], result_vals ← [3], result_tys ← [ir.ScalarTy.F64], effects ← empty, origin ← orig(1, 0, 2) }
+        let ir.Func caller ← make_func(1, "ind", empty, empty, types.CallConv.FaberFast, empty)
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, [make_reg_assign(0, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, make_gpr(encode.RBX, "rbx", true), null), make_reg_assign(1, ir.ScalarTy.F64, reg_plan.RegClass.Fp, make_xmm(1, "xmm1"), null), make_reg_assign(2, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, make_gpr(encode.R12, "r12", true), null), make_reg_assign(3, ir.ScalarTy.F64, reg_plan.RegClass.Fp, make_xmm(2, "xmm2"), null)], empty, empty, p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, empty, p)
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, empty, [site_abi], p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut encode.CodeBuf imp_buf ← encode.new_code_buf()
+
+        do {
+            select_abi.select_call_site(mut buf, caller, ind_site, vr, vf, va, 0, p)
+            select_abi.select_call_site(mut imp_buf, caller, imp_site, vr, vf, va, 0, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov r11, rbx")
+        assert text.contains("mov rdi, r12")
+        assert text.contains("movdqu xmm0, xmm1")
+        assert text.contains("mov eax, 1")
+        assert text.contains("call r11")
+        assert text.contains("movdqu xmm2, xmm0")
+        assert buf.relocs.is_empty()
+        let string imp_text ← disasm_text(imp_buf)
+        assert imp_text.contains("call __faber_import_3")
+        assert imp_buf.relocs.length() ≡ 1
+        assert imp_buf.relocs[0].kind ≡ elf.ElfRelocKind.X86_64Plt32
+    }
+}
+
+describe "x86_64 select_abi addressing, memops, data layout, and entry adapters" {
+    test "emits StackAddr, DataAddr, FuncAddr, PtrAdd, Load/Store, and MemZero/MemCopy" {
+        let profile.TargetProfile p ← sysv_profile()
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let reg_plan.PhysReg r13 ← make_gpr(encode.R13, "r13", true)
+        let reg_plan.PhysReg r14 ← make_gpr(encode.R14, "r14", true)
+        let frame.FrameSlot local0 ← frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.LocalStorage, offset_bytes ← 16, size_bytes ← 32, align_bytes ← 16, live_start ← 0, live_end ← 10, address_taken ← true, ssa_val ← -1, storage_slot_id ← 0, origin ← orig(1, 0, 0) }
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, [
+            make_reg_assign(0, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, rbx, null),
+            make_reg_assign(1, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, r12, null),
+            make_reg_assign(2, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, r13, null),
+            make_reg_assign(3, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r14, null)
+        ], empty, [rbx, r12, r13, r14], p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, [local0], p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.select_stack_addr(mut buf, 0, 0, vr, vf, p)
+            select_abi.select_data_addr(mut buf, "ro_msg", 1, vr, vf, 0, p)
+            select_abi.select_func_addr(mut buf, "helper_fn", 2, vr, vf, 0, p)
+            select_abi.select_ptr_add(mut buf, 0, 3, 0, vr, vf, p)
+            select_abi.select_store(mut buf, 0, 8, ir.ScalarTy.I64, 3, vr, vf, p)
+            select_abi.select_load(mut buf, 0, 8, ir.ScalarTy.I64, 3, vr, vf, p)
+            select_abi.select_memzero(mut buf, 0, 12, null, vr, vf, p)
+            select_abi.select_memcopy(mut buf, 0, 1, 96, null, vr, vf, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("lea rbx, [rsp + 16]")
+        assert text.contains("lea r12, [rip + ro_msg]")
+        assert text.contains("lea r13, [rip + helper_fn]")
+        assert text.contains("mov [r10 + 8], r14")
+        assert text.contains("mov r14, [r10 + 8]")
+        assert text.contains("xor eax, eax")
+        assert text.contains("mov [r10], rax")
+        assert text.contains("mov [r10 + 8], eax")
+        assert text.contains("rep movsb")
+        assert buf.relocs.length() ≡ 2
+        assert buf.relocs[0].kind ≡ elf.ElfRelocKind.X86_64Pc32
+        assert buf.relocs[1].kind ≡ elf.ElfRelocKind.X86_64Pc32
+    }
+
+    test "lays out DataSymbolDecl and DataObjectDecl with ELF64 R_X86_64_64 relocations" {
+        let profile.TargetProfile p ← sysv_profile()
+        let list<b8> hi_bytes ↤ "hello"
+        let list<select_abi.DataObjectDecl> objs ← [
+            select_abi.DataObjectDecl { id ← 0, name ← "str_ro", align_bytes ← 4, readonly ← true, bytes ← hi_bytes },
+            select_abi.DataObjectDecl { id ← 1, name ← "ptr_rw", align_bytes ← 16, readonly ← false, section ← ".data", bytes ← [elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0)], relocs ← [elf.ElfReloc { offset ← 0, symbol ← "str_ro", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 }] },
+            select_abi.DataObjectDecl { id ← 2, name ← "zero_bss", align_bytes ← 32, readonly ← false, bytes ← [elf.byte_of(0), elf.byte_of(0), elf.byte_of(0), elf.byte_of(0)] }
+        ]
+        mut select_abi.DataLayoutResult lay ← select_abi.empty_data_layout()
+        mut select_abi.DataLayoutResult decl_lay ← select_abi.empty_data_layout()
+
+        do {
+            lay ← select_abi.layout_module_data_objects(objs, p)
+            decl_lay ← select_abi.layout_module_data([storage.DataSymbolDecl { id ← 0, name ← "g_buf", size_bytes ← 24, align_bytes ← 16, readonly ← false, origin ← orig(1, 0, 0) }], p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        assert lay.rodata.length() ≡ 5
+        assert lay.rw_data.length() ≡ 8
+        assert lay.rw_data_align ≡ 16
+        assert lay.bss_size ≡ 4
+        assert lay.bss_align ≡ 32
+        assert lay.defined.length() ≡ 3
+        assert lay.data_relocs.length() ≡ 1
+        assert lay.data_relocs[0].kind ≡ elf.ElfRelocKind.X86_64Abs64
+        assert decl_lay.bss_size ≡ 24
+        assert decl_lay.bss_align ≡ 16
+
+        let elf.ElfInput obj_in ← elf.ElfInput { text_bytes ← [elf.byte_of(0xC3)], rodata ← lay.rodata, rodata_align ← lay.rodata_align, rw_data ← lay.rw_data, rw_data_align ← lay.rw_data_align, bss_size ← lay.bss_size, bss_align ← lay.bss_align, defined ← lay.defined, text_relocs ← empty, data_relocs ← lay.data_relocs }
+        let list<b8> elf_bytes ← must_emit_elf(obj_in)
+        assert elf_bytes.length() ≻ 64
+    }
+
+    test "emits ELF entry adapter with custom display tokens, arena forwarding, and 0..255 exit trap" {
+        let profile.TargetProfile p ← sysv_profile()
+        let ir.Func entry_fn ← make_func(10, "main", [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← orig(10, 0, 0) }], [ir.ScalarTy.I32], types.CallConv.FaberFast, empty)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.emit_entry_adapter_with_tokens(mut buf, entry_fn, "__faber_entry_body", ["verum", "falsum", "nihil", "par"], 0, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov rbx, rdi")
+        assert text.contains("call __faber_clif_v1_set_display_tokens")
+        assert text.contains("mov rdi, rbx")
+        assert text.contains("call __faber_entry_body")
+        assert text.contains("movsxd rax, eax")
+        assert text.contains("cmp rax, 255")
+        assert text.contains("call __faber_clif_v1_trap")
+        assert text.contains("ud2")
+        assert buf.relocs.length() ≡ 3
+    }
+
+    test "handles I128, F32, V128 memops, unrolled MemCopy, rep stosb MemZero, and OpaqueHandle refusal" {
+        let profile.TargetProfile p ← sysv_profile()
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let reg_plan.PhysReg r13 ← make_gpr(encode.R13, "r13", true)
+        let reg_plan.PhysReg xmm1 ← make_xmm(1, "xmm1")
+        let reg_plan.PhysReg xmm2 ← make_xmm(2, "xmm2")
+        let ir.ScalarTy vty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, [
+            make_reg_assign(0, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, rbx, null),
+            make_reg_assign(1, ir.ScalarTy.I128, reg_plan.RegClass.GprPair, r12, r13),
+            make_reg_assign(2, ir.ScalarTy.F32, reg_plan.RegClass.Fp, xmm1, null),
+            make_reg_assign(3, vty, reg_plan.RegClass.Vec, xmm2, null),
+            make_reg_assign(4, ir.ScalarTy.Ptr, reg_plan.RegClass.Gpr, make_gpr(encode.R14, "r14", true), null)
+        ], empty, [rbx, r12, r13], p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, empty, p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_abi.select_store(mut buf, 0, 0, ir.ScalarTy.I128, 1, vr, vf, p)
+            select_abi.select_load(mut buf, 0, 0, ir.ScalarTy.I128, 1, vr, vf, p)
+            select_abi.select_store(mut buf, 0, 16, ir.ScalarTy.F32, 2, vr, vf, p)
+            select_abi.select_load(mut buf, 0, 16, vty, 3, vr, vf, p)
+            select_abi.select_memcopy(mut buf, 0, 4, 13, null, vr, vf, p)
+            select_abi.select_memzero(mut buf, 0, 128, null, vr, vf, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string text ← disasm_text(buf)
+        assert text.contains("mov [r10], r12")
+        assert text.contains("mov [r10 + 8], r13")
+        assert text.contains("movd [r10 + 16], xmm1")
+        assert text.contains("movdqu xmm2, [r10 + 16]")
+        assert text.contains("rep stosb")
+
+        let storage.MemAccess bad_acc ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.OpaqueHandle, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig(1, 0, 0) }
+        mut bool opaque_refused ← false
+
+        do {
+            select_abi.select_mem_access(mut buf, bad_acc, ir.ScalarTy.I64, 0, 1, vr, vf, p)
+        }
+        catch msg {
+            opaque_refused ← msg.contains("OpaqueHandle")
+        }
+
+        assert opaque_refused
+    }
+
+    test "routes >2 FaberFast returns through SysV HiddenOutPtr and sret LocalStorage buffer" {
+        let profile.TargetProfile p ← sysv_profile()
+        let reg_plan.PhysReg rbx ← make_gpr(encode.RBX, "rbx", true)
+        let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
+        let reg_plan.PhysReg r13 ← make_gpr(encode.R13, "r13", true)
+        let ir.StackSlot out_slot_decl ← ir.StackSlot { id ← 0, size ← 24, align ← 8, kind ← ir.SlotKind.OutParam }
+        let frame.FrameSlot sret_slot ← frame.FrameSlot { id ← 0, kind ← frame.FrameSlotKind.LocalStorage, offset_bytes ← 16, size_bytes ← 24, align_bytes ← 8, live_start ← 0, live_end ← 10, address_taken ← false, ssa_val ← -1, storage_slot_id ← 0, origin ← orig(1, 0, 0) }
+        let ir.Func callee ← make_func(1, "ret3", [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig(1, 0, 0) }], [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64], types.CallConv.FaberFast, [out_slot_decl])
+        let reg_validate.VerifiedRegPlan vr ← make_vregs(1, [
+            make_reg_assign(0, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, rbx, null),
+            make_reg_assign(1, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r12, null),
+            make_reg_assign(2, ir.ScalarTy.I64, reg_plan.RegClass.Gpr, r13, null)
+        ], empty, [rbx, r12, r13], p)
+        let frame.VerifiedFramePlan vf ← make_vframe(1, 0, [sret_slot], p)
+        let call_abi.CallSignatureLayout sig_layout ← must_call_layout([call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.FaberFast, p, orig(1, 0, 1))
+        let call_abi.NativeCallSiteAbi site_abi ← call_abi.NativeCallSiteAbi { call_site_id ← 1, call_pos ← 1, cc ← types.CallConv.FaberFast, arg_types ← [call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], arg_locs ← sig_layout.arg_locs, ret_locs ← sig_layout.ret_locs, clobbered_gprs ← empty, outgoing_stack_bytes ← 0, call_stack_align ← 16, origin ← orig(1, 0, 1) }
+        let calls.CallSite site ← calls.CallSite { id ← 1, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 1, callee_val ← -1, sig ← null, arg_vals ← [0], arg_tys ← [ir.ScalarTy.I64], result_vals ← [0, 1, 2], result_tys ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64], effects ← empty, origin ← orig(1, 0, 1) }
+        let call_abi.VerifiedNativeCallAbiPlan va ← make_vabi(1, [rbx, r12, r13], [site_abi], p)
+        mut encode.CodeBuf callee_buf ← encode.new_code_buf()
+        mut encode.CodeBuf caller_buf ← encode.new_code_buf()
+
+        do {
+            select_abi.emit_entry_params(mut callee_buf, callee, vr, vf, p)
+            select_abi.emit_return(mut callee_buf, callee, [0, 1, 2], vr, vf, va, p)
+            select_abi.select_call_site_with_symbol(mut caller_buf, callee, site, "ret3", vr, vf, va, 0, p)
+        }
+        catch msg {
+            assert msg ≡ ""
+        }
+
+        let string callee_text ← disasm_text(callee_buf)
+        assert callee_text.contains("mov [rsp + 16], rdi")
+        assert callee_text.contains("mov rbx, rsi")
+        assert callee_text.contains("mov r10, [rsp + 16]")
+        assert callee_text.contains("mov [r10 + 16], r13")
+        assert callee_text.contains("mov rax, r10")
+        let string caller_text ← disasm_text(caller_buf)
+        assert caller_text.contains("lea rdi, [rsp + 16]")
+        assert caller_text.contains("mov rsi, rbx")
+        assert caller_text.contains("call ret3")
+        assert caller_text.contains("mov r13, [rsp + 32]")
+    }
+}
+
+
