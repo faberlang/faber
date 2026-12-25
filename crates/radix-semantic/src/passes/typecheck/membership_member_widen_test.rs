@@ -123,3 +123,68 @@ fn narrowing_member_is_still_diagnosed() {
         "a non-lossless member crossing keeps its diagnosis: {ids:?}"
     );
 }
+
+#[test]
+fn mut_string_member_in_list_analyzes_clean() {
+    // Mirrors native/norma/src/hir/body.fab:1325: a reassigned `mut string`
+    // parameter tested against a string-literal list peels its access marker.
+    let source = r#"fn check_mode(mut string detail) → bool {
+    detail ← "from"
+    return detail ∉ ["from", "ref", "range"]
+}"#;
+    let fixture = analyze_en(source);
+    assert!(
+        fixture.success(),
+        "mut string membership against list<string> should analyze clean: {:?}",
+        fixture.err().map(<[_]>::to_vec)
+    );
+}
+
+#[test]
+fn mut_string_member_in_map_analyzes_clean() {
+    let source = r#"fn has_key(mut string key, map<string, signed> index) → bool {
+    key ← "alpha"
+    return key ∈ index
+}"#;
+    let fixture = analyze_en(source);
+    assert!(
+        fixture.success(),
+        "mut string membership against map<string, signed> should analyze clean: {:?}",
+        fixture.err().map(<[_]>::to_vec)
+    );
+}
+
+#[test]
+fn mut_member_payload_mismatch_and_narrowing_still_diagnosed() {
+    let mismatch_source = r#"fn bad_set(mut string s) → bool {
+    let set<signed> nums ← [1, 2, 3]
+    return s ∈ nums
+}"#;
+    let mismatch_fixture = analyze_en(mismatch_source);
+    let mismatch_ids: Vec<DiagnosticId> = mismatch_fixture
+        .err()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
+        .collect();
+    assert!(
+        mismatch_ids.contains(&DiagnosticId::MembershipOperandTypeMismatch),
+        "mut string ∈ set<signed> must still emit E0962: {mismatch_ids:?}"
+    );
+
+    let narrowing_source = r#"fn bad_narrow(mut signed x) → bool {
+    let set<i32> nums ← [1, 2, 3]
+    return x ∈ nums
+}"#;
+    let narrowing_fixture = analyze_en(narrowing_source);
+    let narrowing_ids: Vec<DiagnosticId> = narrowing_fixture
+        .err()
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
+        .collect();
+    assert!(
+        narrowing_ids.contains(&DiagnosticId::MembershipOperandTypeMismatch),
+        "mut signed ∈ set<i32> narrowing must still emit E0962: {narrowing_ids:?}"
+    );
+}

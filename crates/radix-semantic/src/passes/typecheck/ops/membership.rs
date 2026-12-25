@@ -69,9 +69,10 @@ impl TypeChecker<'_> {
     ///
     /// IDs and spans belong to this analysis. After resolving aliases/substitutions
     /// and peeling an access marker, lists (including bounded/ranged forms), sets,
-    /// maps, and ledgers are admitted. Maps and ledgers test keys, not values. The
-    /// left type is assignment-unified with that element/key and diagnosed at the
-    /// left span on mismatch.
+    /// maps, and ledgers are admitted. Maps and ledgers test keys, not values. Both
+    /// the left operand and element/key slot have at most one access marker peeled
+    /// (`unify_carrier_assign`) and their payloads are assignment-unified, diagnosed
+    /// at the left span on mismatch.
     ///
     /// Probe the right carrier or its immediate element/key before unification so a
     /// left operand cannot supply the missing type of an empty collection. Inference,
@@ -132,7 +133,7 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
                 let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, elem);
-                self.unify_assign_issue(
+                self.unify_carrier_assign(
                     lhs_ty,
                     elem,
                     lhs_span,
@@ -141,7 +142,7 @@ impl TypeChecker<'_> {
             }
             Type::Map(key, _) | Type::Ledger(key, _) => {
                 let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
-                self.unify_assign_issue(
+                self.unify_carrier_assign(
                     lhs_ty,
                     key,
                     lhs_span,
