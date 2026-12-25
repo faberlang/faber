@@ -599,7 +599,8 @@ fn failed_link_probe_keeps_published_topology_and_retry_probes_in_order() {
     let (mut runtime, _, rig) = open(3, one_way);
     let before = runtime.links.clone();
     let before_host = runtime.any_host_staged;
-    runtime.link_counters[0][1] = (7, 9);
+    runtime.links.set_counter(0, 1, (7, 9));
+    let before_with_counter = runtime.links.clone();
     rig.probe_calls.lock().unwrap().clear();
     *rig.probe_failure.lock().unwrap() = Some((1, 2));
     assert!(runtime.probe_links().is_err());
@@ -607,9 +608,9 @@ fn failed_link_probe_keeps_published_topology_and_retry_probes_in_order() {
         *rig.probe_calls.lock().unwrap(),
         [(0, 1), (0, 2), (1, 0), (1, 2)]
     );
-    assert_eq!(runtime.links, before);
+    assert_eq!(runtime.links, before_with_counter);
     assert_eq!(runtime.any_host_staged, before_host);
-    assert_eq!(runtime.link_counters[0][1], (7, 9));
+    assert_eq!(runtime.links.counter(0, 1), (7, 9));
     *rig.probe_failure.lock().unwrap() = None;
     rig.probe_calls.lock().unwrap().clear();
     runtime.probe_links().unwrap();
@@ -618,5 +619,137 @@ fn failed_link_probe_keeps_published_topology_and_retry_probes_in_order() {
         [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)]
     );
     assert_eq!(runtime.links, before);
-    assert_eq!(runtime.link_counters[0][1], (0, 0));
+    assert_eq!(runtime.links.counter(0, 1), (0, 0));
+}
+
+#[test]
+fn sparse_link_matrix_probes_same_context_and_one_cross_context_pair() {
+    struct NoopFabric;
+    impl ClusterFabric for NoopFabric {
+        fn transfer_batch(&mut self, _transfers: &[ClusterTransfer]) -> HostResult<()> {
+            Ok(())
+        }
+    }
+
+    struct GroupedToy {
+        index: u32,
+        context: u64,
+        probes: Arc<Mutex<Vec<(u32, u32)>>>,
+    }
+
+    impl DeviceRuntime for GroupedToy {
+        fn class(&self) -> DeviceClass {
+            DeviceClass::Cpu
+        }
+        fn discover(&mut self) -> HostResult<DeviceDiscoverySnapshot> {
+            Ok(DeviceDiscoverySnapshot::from_enumerated(0, Vec::new()))
+        }
+        fn open_partition(&mut self, _partition: &VirtualDevice) -> HostResult<()> {
+            Ok(())
+        }
+        fn compile(&mut self, _source: &ModuleSource) -> HostResult<ModuleId> {
+            Ok(ModuleId::new(1))
+        }
+        fn alloc(&mut self, _len_bytes: u64) -> HostResult<DeviceHandle> {
+            Err(HostError::device_unsupported("unused"))
+        }
+        fn wrap_mapped(&mut self, _region: &MappedRegion) -> HostResult<DeviceHandle> {
+            Err(HostError::device_unsupported("unused"))
+        }
+        fn write(&mut self, _buffer: DeviceHandle, _offset: u64, _bytes: &[u8]) -> HostResult<()> {
+            Ok(())
+        }
+        fn read(&mut self, _buffer: DeviceHandle, _offset: u64, _len: u64) -> HostResult<Vec<u8>> {
+            Ok(Vec::new())
+        }
+        fn launch(
+            &mut self,
+            _module: ModuleId,
+            _entry: &str,
+            _args: &[Arg<'_>],
+            _geometry: LaunchGeometry,
+        ) -> HostResult<LaunchId> {
+            Ok(LaunchId::new(1))
+        }
+        fn sync(&mut self) -> HostResult<()> {
+            Ok(())
+        }
+        fn release(&mut self, _handle: DeviceHandle) -> HostResult<()> {
+            Ok(())
+        }
+        fn peer_endpoint(&self) -> Option<PeerEndpoint> {
+            Some(PeerEndpoint {
+                device: self.index,
+                context: self.context,
+            })
+        }
+        fn link_to(&mut self, peer: PeerEndpoint) -> HostResult<PeerLinkClass> {
+            self.probes.lock().unwrap().push((peer.device, self.index));
+            if peer.context == self.context {
+                Ok(PeerLinkClass::Peer)
+            } else {
+                Ok(PeerLinkClass::ClusterPeer)
+            }
+        }
+        fn stats(&self) -> RuntimeStats {
+            RuntimeStats::default()
+        }
+    }
+
+    // 20 partitions across 4 contexts (5 per context) exceeds SPARSE_LINKS_PARTITION_THRESHOLD (16).
+    let probes = Arc::new(Mutex::new(Vec::new()));
+    let mut children: Vec<Box<dyn DeviceRuntime>> = Vec::new();
+    let mut vdevs = Vec::new();
+    for index in 0..20u32 {
+        let context = u64::from(index / 5);
+        children.push(Box::new(GroupedToy {
+            index,
+            context,
+            probes: probes.clone(),
+        }));
+        vdevs.push(
+            VirtualDevice::implicit_local(
+                VirtualDevicePartitionId::new(u64::from(index)),
+                DeviceClass::Cpu,
+                DeviceBinding::Physical(PhysicalDeviceId::cpu(format!("g-{index}"))),
+                DeviceCapabilities {
+                    compute_capability: ComputeCapability { major: 0, minor: 0 },
+                    sm_count: 1,
+                    dtype_surface: DtypeSurface::empty(),
+                    max_threads_per_workgroup: 64,
+                    workgroup_shared_memory_min_bytes: 0,
+                    workgroup_shared_memory_max_bytes: 0,
+                    collective_width: 1,
+                    unified_memory: false,
+                },
+                MemoryBudget::new(1 << 20),
+                SafePhysicalLimit::new(1 << 20),
+            )
+            .unwrap(),
+        );
+    }
+    let mut runtime = SpanningRuntime::from_children(children, Some(Box::new(NoopFabric))).unwrap();
+    runtime.open_partitions(&vdevs).unwrap();
+
+    // 4 contexts * (5 * 4 intra-context pairs) + 1 representative cross-context probe = 81,
+    // strictly smaller than the dense O(P^2) probe count of 20 * 19 = 380.
+    assert_eq!(probes.lock().unwrap().len(), 81);
+    assert!(!runtime.any_host_staged);
+    assert_eq!(runtime.link_class(0, 1), PeerLinkClass::Peer);
+    assert_eq!(runtime.link_class(0, 5), PeerLinkClass::ClusterPeer);
+    assert_eq!(runtime.link_class(12, 19), PeerLinkClass::ClusterPeer);
+    assert!(runtime.stats().span.unwrap().links.is_empty());
+
+    runtime.links.record(0, 5, 4096);
+    runtime.links.record(10, 11, 256);
+    let links = runtime.stats().span.unwrap().links;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].from, 0);
+    assert_eq!(links[0].to, 5);
+    assert_eq!(links[0].class, PeerLinkClass::ClusterPeer);
+    assert_eq!(links[0].bytes, 4096);
+    assert_eq!(links[1].from, 10);
+    assert_eq!(links[1].to, 11);
+    assert_eq!(links[1].class, PeerLinkClass::Peer);
+    assert_eq!(links[1].bytes, 256);
 }

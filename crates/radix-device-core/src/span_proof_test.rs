@@ -2642,3 +2642,145 @@ fn replicated_launch_rejects_a_stale_completion() {
     assert!(entries.is_empty());
     assert_eq!(stats.replicated_launches, 0);
 }
+
+#[test]
+fn residency_sorted_slab_written_and_replica_written_batch_match_naive_semantics() {
+    // Part 1: 16 sorted overlapping slab extents (each owns 8 bytes + 4-byte halos).
+    let count = 16usize;
+    let total = (count as u64) * 8;
+    let slab_extents: Vec<(u64, u64)> = (0..count)
+        .map(|p| {
+            let lo = (p as u64) * 8;
+            let hi = lo + 8;
+            (lo.saturating_sub(4), (hi + 4).min(total))
+        })
+        .collect();
+    let mut slab = Residency::new(slab_extents.clone());
+    let mut expected: Vec<Vec<bool>> = slab_extents
+        .iter()
+        .map(|&(lo, hi)| (0..total).map(|b| lo <= b && b < hi).collect())
+        .collect();
+
+    for writer in 0..count {
+        let lo = (writer as u64) * 8;
+        slab.written(writer, lo, 8).unwrap();
+        for (p, &(ext_lo, ext_hi)) in slab_extents.iter().enumerate() {
+            for b in lo..(lo + 8) {
+                expected[p][b as usize] = p == writer && ext_lo <= b && b < ext_hi;
+            }
+        }
+    }
+    for p in 0..count {
+        for b in 0..total {
+            assert_eq!(
+                slab.valid[p].covers(b, b + 1),
+                expected[p][b as usize],
+                "slab residency mismatch at partition {p} byte {b}"
+            );
+        }
+    }
+
+    // Part 2: 16 replica partitions updated via `written_batch` match sequential `written`.
+    let replica_extents = vec![(0, total); count];
+    let mut batched = Residency::new(replica_extents.clone());
+    let mut sequential = Residency::new(replica_extents);
+    let writes: Vec<(usize, u64, u64)> = (0..count).map(|p| (p, (p as u64) * 8, 8)).collect();
+    batched.written_batch(&writes).unwrap();
+    for &(writer, offset, len) in &writes {
+        sequential.written(writer, offset, len).unwrap();
+    }
+    assert_eq!(batched.version, sequential.version);
+    assert_eq!(batched.valid, sequential.valid);
+}
+
+#[test]
+fn split_slab_halo_preflight_binary_searches_sorted_owners_for_64_partitions() {
+    use super::{Logical, SpanMemory, preflight::Preflight};
+    use crate::backend::DeviceClass;
+    use crate::cluster_plan::JobId;
+    use crate::runtime::{Arg, InlineWord, Layout, SlabBinding, SlabReadWindow, SlabSpec};
+    use std::collections::BTreeMap;
+
+    let count = 64usize;
+    let total = (count as u64) * 16;
+    let owned: Vec<(u64, u64)> = (0..count)
+        .map(|p| ((p as u64) * 16, ((p + 1) as u64) * 16))
+        .collect();
+    let extent: Vec<(u64, u64)> = owned
+        .iter()
+        .map(|&(lo, hi)| (lo.saturating_sub(4), (hi + 4).min(total)))
+        .collect();
+    let mut residency = Residency::new(extent);
+    for (p, &(lo, hi)) in owned.iter().enumerate() {
+        residency.written(p, lo, hi - lo).unwrap();
+    }
+    let handles: Vec<Option<u64>> = (0..count).map(|p| Some(1000 + p as u64)).collect();
+    let buffers = BTreeMap::from([(
+        1,
+        Logical {
+            handles: handles.into(),
+            len_bytes: total,
+            layout: Layout::Slab(SlabSpec {
+                row_bytes: 4,
+                align_rows: 1,
+                halo_bytes: 4,
+            }),
+            residency,
+            owned: owned.clone(),
+        },
+    )]);
+    let planner = Preflight {
+        children: count,
+        memory: SpanMemory::Private,
+        class: DeviceClass::Cpu,
+        planner_job: JobId::new([0; 16]),
+        buffers: &buffers,
+    };
+    let shares: Vec<(u64, u64)> = (0..count)
+        .map(|p| ((p as u64) * 4, ((p + 1) as u64) * 4))
+        .collect();
+    let range_bytes = [0_u8; 8];
+    let origin_bytes = [0_u8; 16];
+    let args = [
+        Arg::Buffer {
+            id: 1,
+            offset_bytes: 0,
+            span_bytes: total,
+        },
+        Arg::Bytes(&range_bytes),
+        Arg::Bytes(&origin_bytes),
+    ];
+    let binding = SlabBinding {
+        argument: 0,
+        origin_argument: InlineWord {
+            argument: 2,
+            offset_bytes: 0,
+        },
+        element_bytes: 4,
+        local_stride: 0,
+        read_window: Some(SlabReadWindow::LocalHalo {
+            bytes_per_unit: 4,
+            before_bytes: 4,
+            after_bytes: 4,
+            align_units: 1,
+        }),
+    };
+    let plan = planner
+        .split_slabs(
+            &args,
+            InlineWord {
+                argument: 1,
+                offset_bytes: 0,
+            },
+            &[],
+            &[binding],
+            &shares,
+        )
+        .expect("64-partition halo plan");
+    // Interior partitions each need 2 neighbor transfers (left + right); endpoints need 1 each.
+    assert_eq!(plan.halo_transfers.len(), 2 * (count - 1));
+    for transfer in &plan.halo_transfers {
+        assert_eq!(transfer.len, 4);
+        assert_eq!(transfer.from.abs_diff(transfer.to), 1);
+    }
+}
