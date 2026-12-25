@@ -84,6 +84,14 @@ pub(crate) fn analyze_seeded_variants(
             | MirTerminatorKind::ReturnError(_)
             | MirTerminatorKind::Unreachable => {}
         }
+        for stmt in &block.statements {
+            if let MirStatementKind::RuntimeCall { call, .. } = &stmt.kind
+                && let MirIntrinsic::Convert(conv) = &call.intrinsic
+                && let Some(target) = conv.recovery_block
+            {
+                *pred_counts.entry(target).or_default() += 1;
+            }
+        }
     }
 
     let entry_block = func.blocks.first().map(|b| b.id);
