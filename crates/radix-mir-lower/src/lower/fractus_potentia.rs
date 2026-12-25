@@ -3,7 +3,13 @@
 //! Numeric method dispatch in `runtime.rs` selects this path for float-family receivers;
 //! integer powers are lowered there separately. Input is a typed receiver, one typed
 //! exponent argument, and the result expression, using the builder's coherent type arena.
-//! The receiver is lowered before the exponent, once each, before any special-case branch.
+//! The receiver is lowered before the exponent, once each, before any special-case branch
+//! or helper call.
+//!
+//! Host functions outline the power CFG into a cached infallible synthetic helper keyed by
+//! float `MirType` (`SyntheticHelperKey::FloatPow`), keeping callers small when `power()` is
+//! invoked repeatedly. Device/kernel functions expand inline so GPU/device executors retain
+//! in-kernel semantics without emitting helper calls.
 //!
 //! MIR has no scalar `pow` operation. This module emits IEEE-style special cases for NaN,
 //! infinities, signed zero, and negative bases, then uses repeated squaring for small
@@ -77,13 +83,13 @@ fn float(value: f64) -> MirOperand {
 }
 
 impl FunctionBuilder<'_> {
-    /// Expand a scalar floating power and return the result temp at its join block.
+    /// Lower a scalar floating power, outlining host calls into a cached synthetic helper.
     ///
     /// Requires an open insertion block, one exponent argument, and the analyzed floating
     /// result type on `expr`; operand compatibility is the caller's responsibility. On success,
-    /// both operands are lowered once and every completing branch assigns the shared result.
-    /// Floating special cases are handled before entering the finite positive-base core;
-    /// no claim of correctly-rounded general powers is made.
+    /// both operands are lowered once in source order before any branch or call. Host bodies
+    /// (`self.device.role.is_none()`) emit a single call to the cached `(ty, ty) -> ty` helper;
+    /// device/kernel bodies expand inline at the call site.
     ///
     /// # Errors
     ///
@@ -103,6 +109,88 @@ impl FunctionBuilder<'_> {
         let x = self.lower_expr_value(receiver)?;
         let y = self.lower_expr_value(&arg.expr)?;
         let span = expr.span;
+        if self.device.role.is_none() {
+            let helper = self.push_float_pow_helper(ty, span);
+            return self.emit_call(MirCallee::Function(helper), vec![x, y], ty, span);
+        }
+        Some(self.lower_fractus_potentia_body(x, y, ty, span))
+    }
+
+    /// Cache an infallible host floating-point power helper `(ty, ty) -> ty`.
+    fn push_float_pow_helper(&mut self, ty: MirType, span: Span) -> MirFunctionId {
+        let key = SyntheticHelperKey::FloatPow { ty };
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
+            return id;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            None,
+            Self::clone_context(&self.context),
+            id,
+            self.device.role,
+            None,
+        );
+        let lhs_local = nested.next_local_id();
+        nested
+            .storage
+            .params
+            .push(MirParam { local: lhs_local, name: None, ty, mode: MirParamMode::Owned, span });
+        nested
+            .storage
+            .locals
+            .push(MirLocalDecl { id: lhs_local, name: None, ty, mutable: false, span });
+        let rhs_local = nested.next_local_id();
+        nested
+            .storage
+            .params
+            .push(MirParam { local: rhs_local, name: None, ty, mode: MirParamMode::Owned, span });
+        nested
+            .storage
+            .locals
+            .push(MirLocalDecl { id: rhs_local, name: None, ty, mutable: false, span });
+        let lhs = MirOperand::Place(MirPlace::local(lhs_local));
+        let rhs = MirOperand::Place(MirPlace::local(rhs_local));
+
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+        let result = nested.lower_fractus_potentia_body(lhs, rhs, ty, span);
+        nested.terminate_current(MirTerminatorKind::Return(Some(result)), span);
+
+        debug_assert!(nested.synthetics.functions.is_empty());
+        debug_assert!(nested.closures.environments.is_empty());
+        let blocks = nested.finish_blocks();
+        self.errors.extend(nested.errors);
+        self.synthetics.functions.push(MirFunction {
+            id,
+            source: None,
+            name: None,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
+            temps: nested.temps,
+            blocks,
+            return_ty: ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span,
+        });
+        self.synthetics.helpers.insert(key, id);
+        id
+    }
+
+    /// Expand a scalar floating power body for already-lowered operands and return its result temp.
+    ///
+    /// Every completing branch assigns the shared result temp before jumping to `frame.join`,
+    /// which is left open. Floating special cases are handled before entering the finite
+    /// positive-base core; no claim of correctly-rounded general powers is made.
+    fn lower_fractus_potentia_body(&mut self, x: MirOperand, y: MirOperand, ty: MirType, span: Span) -> MirOperand {
         let frame = PowFrame {
             ty,
             bool_ty: MirType::semantic(self.types.primitive(Primitive::Bool)),
@@ -128,7 +216,7 @@ impl FunctionBuilder<'_> {
         // y = ±∞: (-1)^±∞ = 1; otherwise ∞ or 0 by |x| > 1 against the sign of y.
         let y_pos_inf = self.pow_bool(MirBinOp::Eq, y.clone(), float(f64::INFINITY), frame);
         let y_neg_inf = self.pow_bool(MirBinOp::Eq, y.clone(), float(f64::NEG_INFINITY), frame);
-        let y_inf = self.pow_bool(MirBinOp::Or, y_pos_inf.clone(), y_neg_inf, frame);
+        let y_inf = self.pow_bool(MirBinOp::Or, y_pos_inf.clone(), y_neg_inf.clone(), frame);
         let x_minus_one = self.pow_bool(MirBinOp::Eq, x.clone(), float(-1.0), frame);
         let unit_inf = self.pow_bool(MirBinOp::And, y_inf, x_minus_one, frame);
         self.pow_when(unit_inf, frame, |this, _| this.pow_return(float(1.0), frame));
@@ -138,7 +226,6 @@ impl FunctionBuilder<'_> {
         self.pow_when(y_pos_inf, frame, |this, _| {
             this.pow_select(x_big.clone(), float(f64::INFINITY), float(0.0), frame);
         });
-        let y_neg_inf = self.pow_bool(MirBinOp::Eq, y.clone(), float(f64::NEG_INFINITY), frame);
         self.pow_when(y_neg_inf, frame, |this, _| {
             this.pow_select(x_big, float(0.0), float(f64::INFINITY), frame);
         });
@@ -192,7 +279,7 @@ impl FunctionBuilder<'_> {
         self.pow_return(magnitude, frame);
 
         self.switch_to(frame.join);
-        Some(MirOperand::Temp(frame.result))
+        MirOperand::Temp(frame.result)
     }
 
     /// Compute the magnitude `a^y` for finite `a > 0` and finite nonzero `y`.
@@ -499,3 +586,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(next);
     }
 }
+
+#[cfg(test)]
+#[path = "fractus_potentia_test.rs"]
+mod tests;
