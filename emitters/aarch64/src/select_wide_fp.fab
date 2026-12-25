@@ -3,27 +3,39 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{emitters/aarch64/src/select\_wide\_fp.fab} is the AArch64 code-selection
-boundary for 128-bit wide integers (\texttt{i128}), IEEE-754 scalar
-floating-point (\texttt{f32}, \texttt{f64}), 128-bit NEON (\texttt{v128})
-vectors, and atomic memory operations and barriers.
+\texttt{emitters/aarch64/src/select\_wide\_fp.fab} implements fail-closed AArch64
+instruction selection for \texttt{i128} register pairs, IEEE-754 \texttt{f32}/\texttt{f64}
+arithmetic, single-rounded \texttt{fmadd}, trapping float-to-integer conversions,
+NEON \texttt{v128} vector operations, and \texttt{i8}--\texttt{i64} atomics and barriers.
 
-\subsection*{Wave 4b Ownership Boundary}
-In Wave 4a (\texttt{\#2695}), this module defines and freezes the public
-\texttt{WideFpSelectContext} contract and fail-closed selector entry points so
-Wave 4b (\texttt{\#2698}) can implement wide, floating-point, NEON, and atomic
-selection solely inside \texttt{select\_wide\_fp.fab} without editing any other
-file in \texttt{emitters/aarch64/src/}.
+\subsection*{Proof Verification and Lowering}
+Every selector entry point re-verifies target profile compatibility, IR validity,
+register-plan currency, wide/float constraint proofs, and SIMD/atomic capability
+proofs before emitting instructions through \texttt{encode.CodeBuf}. Direct
+\texttt{i128} division and remainder use guarded native 64-bit fast paths with
+external runtime helper relocations (\texttt{\_\_faber\_isa\_i128\_*}). Floating-point
+operations preserve exact bit patterns, NaN orderings, and contraction policy.
 
 +++ faber
-# Frozen i128 / FP / NEON v128 / atomic selector boundary (implemented in Wave 4b #2698).
+# Verified i128, FP, NEON v128, and atomic AArch64 selector.
 import from "./encode"
 import from "norma:isa/float_ops"
+import from "norma:isa/ir"
 import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
 import from "norma:isa/simd_atomic"
 import from "norma:isa/validate"
 import from "norma:isa/wide"
+import from "norma:lir/types"
+
+const signed SIGN_BIT_I64 = -9223372036854775807 - 1
+const signed MAX_I64_VAL = 9223372036854775807
+const signed F32_QNAN_BITS = 0x7FC00000
+const signed F32_INF_BITS = 0x7F800000
+const signed F64_QNAN_BITS = 0x7FF8000000000000
+const signed F64_INF_BITS = 0x7FF0000000000000
+const signed U128_LIMB_MASK = 0xFFFFFFFF
 
 @ public
 class WideFpSelectContext {
@@ -37,111 +49,3720 @@ class WideFpSelectContext {
     let bool enable_fma
 }
 
+class I128Pair {
+    let signed lo
+    let signed hi
+}
+
+class FloatIntBounds {
+    let signed min_bits
+    let signed max_bits
+    let bool upper_excl
+}
+
+class FrameLayout {
+    let map<signed, signed> slot_offsets
+    let map<signed, signed> spill_offsets
+    let signed fp_save_off
+    let signed frame_bytes
+    let bool has_slots
+    let signed slots_start_off
+    let signed slots_bytes
+}
+
+class ScalarMove {
+    let bool dst_is_reg
+    let signed dst_reg
+    let signed dst_off
+    let bool src_is_reg
+    let signed src_reg
+    let signed src_off
+}
+
+fn align_up(signed v, signed align) → signed {
+    if align ≼ 1 then return v
+
+    let signed rem ← v % align
+
+    if rem ≡ 0 then return v
+
+    return v + (align - rem)
+}
+
+fn pack_u32_pair_to_i64(signed lo32, signed hi32) → signed {
+    let signed lo ← lo32 ∧ U128_LIMB_MASK
+    let signed hi ← hi32 ∧ U128_LIMB_MASK
+
+    if hi ≽ 0x80000000 then return ((hi - 0x80000000) ⇐ 32) ∨ SIGN_BIT_I64 ∨ lo
+
+    return (hi ⇐ 32) ∨ lo
+}
+
+fn inf_to_i128_pair(inf value) → I128Pair {
+    let inf u128_mod ← 340282366920938463463374607431768211456
+    mut inf bits ← value % u128_mod
+
+    if bits ≺ 0 {
+        bits ← bits + u128_mod
+    }
+
+    let signed l0 ↤ bits ∧ U128_LIMB_MASK ⊥ 0
+    let signed l1 ↤ (bits ⇒ 32) ∧ U128_LIMB_MASK ⊥ 0
+    let signed l2 ↤ (bits ⇒ 64) ∧ U128_LIMB_MASK ⊥ 0
+    let signed l3 ↤ (bits ⇒ 96) ∧ U128_LIMB_MASK ⊥ 0
+    return I128Pair { lo ← pack_u32_pair_to_i64(l0, l1), hi ← pack_u32_pair_to_i64(l2, l3) }
+}
+
+fn ascii_code(string ch) → signed {
+    let list<b8> bs ↤ ch
+    let u8 u ↤ bs[0]
+    let signed v ↤ u ⊥ 0
+    return v
+}
+
+fn hex_digit_value(string ch) → signed ⇥ string {
+    let signed v ← ascii_code(ch)
+
+    if ch ≽ "0" and ch ≼ "9" {
+        return v - 48
+    }
+
+    if ch ≽ "a" and ch ≼ "f" {
+        return v - 87
+    }
+
+    if ch ≽ "A" and ch ≼ "F" {
+        return v - 55
+    }
+
+    throw "select-wide-fp [const]: invalid hex digit: " + ch
+}
+
+fn parse_hex_u64(string hex) → signed ⇥ string {
+    let signed n ← hex.length()
+    require n ≻ 0 and n ≼ 16 throw "select-wide-fp [const]: invalid hex float bits: " + hex
+    mut signed acc ← 0
+
+    for range 0 ‥ n let i {
+        let string ch ← hex.slice(i, i + 1) ⊥ ""
+        let signed digit ← hex_digit_value(ch)
+        let signed nib ← n - 1 - i
+
+        if nib ≡ 15 and digit ≽ 8 {
+            acc ← acc ∨ ((digit - 8) ⇐ 60) ∨ SIGN_BIT_I64
+        }
+        else {
+            acc ← acc ∨ (digit ⇐ (nib * 4))
+        }
+    }
+
+    return acc
+}
+
+fn parse_i128_hex(string hex, bool neg) → I128Pair ⇥ string {
+    let signed hn ← hex.length()
+    require hn ≻ 0 and hn ≼ 32 throw "select-wide-fp [const]: invalid hex i128 constant: " + hex
+    let string hi_hex ← when hn ≻ 16 then hex.slice(0, hn - 16) ⊥ "" else "0"
+    let string lo_hex ← when hn ≻ 16 then hex.slice(hn - 16, hn) ⊥ "" else hex
+    let signed lo_u ← parse_hex_u64(lo_hex)
+    let signed hi_u ← parse_hex_u64(hi_hex)
+
+    if ¬ neg then return I128Pair { lo ← lo_u, hi ← hi_u }
+
+    let signed lo_neg ← 0 - lo_u
+    let signed borrow ← when lo_u ≢ 0 then 1 else 0
+    return I128Pair { lo ← lo_neg, hi ← 0 - hi_u - borrow }
+}
+
+fn negate_i128_limbs(mut list<signed> limbs) → void {
+    mut signed carry ← 1
+
+    for range 0 ‥ 4 let k {
+        let signed inv ← U128_LIMB_MASK - limbs[k] + carry
+        limbs[k] ← inv ∧ U128_LIMB_MASK
+        carry ← inv ⇒ 32
+    }
+}
+
+fn parse_i128_dec(string raw, signed start, bool neg) → I128Pair ⇥ string {
+    let signed n ← raw.length()
+    mut list<signed> limbs ← [0, 0, 0, 0]
+
+    for range start ‥ n let i {
+        let string ch ← raw.slice(i, i + 1) ⊥ ""
+        require ch ≽ "0" and ch ≼ "9" throw "select-wide-fp [const]: invalid i128 constant: " + raw
+        mut signed carry ← ascii_code(ch) - 48
+
+        for range 0 ‥ 4 let k {
+            let signed cur ← limbs[k] * 10 + carry
+            limbs[k] ← cur ∧ U128_LIMB_MASK
+            carry ← cur ⇒ 32
+        }
+
+        require carry ≡ 0 throw "select-wide-fp [const]: i128 constant out of range: " + raw
+    }
+
+    let bool nonzero_low ← limbs[0] ≢ 0 or limbs[1] ≢ 0 or limbs[2] ≢ 0
+
+    if neg {
+        require limbs[3] ≺ 0x80000000 or (limbs[3] ≡ 0x80000000 and ¬ nonzero_low) throw "select-wide-fp [const]: i128 constant out of range: " + raw
+        negate_i128_limbs(mut limbs)
+    }
+    elif limbs[3] ≽ 0x80000000 {
+        throw "select-wide-fp [const]: i128 constant out of range: " + raw
+    }
+
+    return I128Pair { lo ← pack_u32_pair_to_i64(limbs[0], limbs[1]), hi ← pack_u32_pair_to_i64(limbs[2], limbs[3]) }
+}
+
+fn parse_i128_str(string raw) → I128Pair ⇥ string {
+    let signed n ← raw.length()
+    require n ≻ 0 throw "select-wide-fp [const]: empty i128 constant"
+    mut signed start ← 0
+    mut bool neg ← false
+    let string first ← raw.slice(0, 1) ⊥ ""
+
+    if first ≡ "+" {
+        start ← 1
+    }
+    elif first ≡ "-" {
+        neg ← true
+        start ← 1
+    }
+
+    require start ≺ n throw "select-wide-fp [const]: invalid i128 constant: " + raw
+    let string body ← raw.slice(start, n) ⊥ ""
+
+    if body.starts_with("0x") or body.starts_with("0X") {
+        return parse_i128_hex(raw.slice(start + 2, n) ⊥ "", neg)
+    }
+
+    return parse_i128_dec(raw, start, neg)
+}
+
+fn f32_raw_to_bits(string raw) → signed ⇥ string {
+    if raw ∈ ["+inf.0", "inf"] then return F32_INF_BITS
+
+    if raw ∈ ["-inf.0", "-inf"] then return 0xFF800000
+
+    if raw ∈ ["+nan.0", "nan"] then return F32_QNAN_BITS
+
+    if raw ∈ ["-nan.0", "-nan"] then return 0xFFC00000
+
+    if raw.starts_with("+nan.0x") {
+        let signed f64_bits ← parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+        let signed sign ← (f64_bits ⇒ 32) ∧ 0x80000000
+        let signed payload ← (f64_bits ⇒ 29) ∧ 0x003FFFFF
+        return sign ∨ F32_QNAN_BITS ∨ payload
+    }
+
+    if raw.starts_with("-nan.0x") {
+        let signed f64_bits ← parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+        return 0xFFC00000 ∨ ((f64_bits ⇒ 29) ∧ 0x003FFFFF)
+    }
+
+    if raw.starts_with("0x") or raw.starts_with("0X") {
+        return parse_hex_u64(raw.slice(2, raw.length()) ⊥ "") ∧ U128_LIMB_MASK
+    }
+
+    mut f32 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "select-wide-fp [const]: invalid f32 constant: " + raw
+    }
+
+    let list<b8, [4]> bytes ↤ fv via le
+    mut signed bits ← 0
+
+    for range 0 ‥ 4 let i {
+        let u8 u ↤ bytes[i]
+        let signed v ↤ u ⊥ 0
+        bits ← bits ∨ (v ⇐ (i * 8))
+    }
+
+    return bits
+}
+
+fn f64_raw_to_bits(string raw) → signed ⇥ string {
+    if raw ∈ ["+inf.0", "inf"] then return F64_INF_BITS
+
+    if raw ∈ ["-inf.0", "-inf"] then return F64_INF_BITS ∨ SIGN_BIT_I64
+
+    if raw ∈ ["+nan.0", "nan"] then return F64_QNAN_BITS
+
+    if raw ∈ ["-nan.0", "-nan"] then return F64_QNAN_BITS ∨ SIGN_BIT_I64
+
+    if raw.starts_with("+nan.0x") then return parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+
+    if raw.starts_with("-nan.0x") then return parse_hex_u64(raw.slice(7, raw.length()) ⊥ "") ∨ SIGN_BIT_I64
+
+    if raw.starts_with("0x") or raw.starts_with("0X") {
+        return parse_hex_u64(raw.slice(2, raw.length()) ⊥ "")
+    }
+
+    mut f64 fv ← 0.0
+
+    do {
+        fv ↤ raw
+    }
+    catch err {
+        throw "select-wide-fp [const]: invalid f64 constant: " + raw
+    }
+
+    let list<b8, [8]> bytes ↤ fv via le
+    mut signed bits ← 0
+
+    for range 0 ‥ 8 let i {
+        let u8 u ↤ bytes[i]
+        let signed v ↤ u ⊥ 0
+
+        if i ≡ 7 and v ≽ 128 {
+            bits ← bits ∨ ((v - 128) ⇐ 56) ∨ SIGN_BIT_I64
+        }
+        else {
+            bits ← bits ∨ (v ⇐ (i * 8))
+        }
+    }
+
+    return bits
+}
+
+fn runtime_helper_sym(profile.TargetProfile p, string base_sym) → string {
+    if p.abi ≡ profile.Abi.DarwinAapcs64 then return "_" + base_sym
+
+    return base_sym
+}
+
+fn is_valid_gpr(signed r) → bool {
+    return r ≽ 0 and r ≺ 31
+}
+
+fn is_valid_vreg(signed r) → bool {
+    return r ≽ 0 and r ≺ 32
+}
+
+fn verify_aarch64_profile(profile.TargetProfile p, signed rev) → void ⇥ string {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw "select-wide-fp [profile]: " + profile.format_profile_error(perrs[0])
+    require p.arch ≡ profile.Arch.AArch64 and profile.is_register(p) throw "select-wide-fp [profile]: unsupported target `§`"(p.id)
+    require p.abi ∈ [profile.Abi.DarwinAapcs64, profile.Abi.LinuxAapcs64] throw "select-wide-fp [profile]: unsupported AArch64 ABI in `§`"(p.id)
+    require rev ≽ 0 throw "select-wide-fp [profile]: negative profile revision §"(rev)
+}
+
+fn verify_wide_item(profile.TargetProfile p, wide.VerifiedWideConstraint wc) → void ⇥ string {
+    require wc.profile_id ≡ p.id throw "select-wide-fp [stale-wide]: wide proof targets `§`, expected `§`"(wc.profile_id, p.id)
+    let wide.WideLoweringMode live_mode ← wide.classify_wide_op(p, wc.constraint.op)
+    require live_mode ≢ wide.WideLoweringMode.Refused throw "select-wide-fp [wide]: refused wide constraint §"(wc.constraint.id)
+    require wc.lowering_mode ≡ live_mode throw "select-wide-fp [stale-wide]: wide lowering mode mismatch on constraint §"(wc.constraint.id)
+    let list<wide.WideError> werrs ← wide.verify_wide_constraint(wc.constraint, p)
+    require werrs.is_empty() throw "select-wide-fp [wide]: " + wide.format_wide_error(werrs[0])
+}
+
+fn verify_float_item(WideFpSelectContext ctx, float_ops.VerifiedFloatConstraint fc) → void ⇥ string {
+    let profile.TargetProfile p ← ctx.target_profile
+    let ir.Func f ← ctx.verified_func.func
+    require float_ops.is_float_proof_current(fc, p, f) throw "select-wide-fp [stale-float]: float proof does not match function or profile"
+    let list<float_ops.FloatError> ferrs ← float_ops.verify_float_constraint(fc.constraint, p)
+    require ferrs.is_empty() throw "select-wide-fp [float]: " + float_ops.format_float_error(ferrs[0])
+
+    if fc.decision ≡ float_ops.FloatDecision.DirectFused {
+        require ctx.enable_fma and profile.supports(p, profile.Feature.Fma) throw "select-wide-fp [fma]: fused FMA proof is disabled by selector configuration"
+    }
+
+    match fc.constraint.op {
+        case float_ops.FloatOp.Fma let ?, ?, ?, ?, contraction, ?, ?, ?, ? {
+            if contraction ≡ float_ops.ContractionPolicy.FusedRequired {
+                require ctx.enable_fma throw "select-wide-fp [fma]: fused FMA required while enable_fma is false"
+            }
+        }
+        case _ {}
+    }
+}
+
 @ public
 fn verify_wide_fp_select_ready(WideFpSelectContext ctx) → void ⇥ string {
-    throw "aarch64 [not-yet]: wide/fp/simd/atomic selector verification for `§` is not yet implemented (Wave 4b #2698)"(ctx.target_profile.id)
+    let profile.TargetProfile p ← ctx.target_profile
+    let ir.Func f ← ctx.verified_func.func
+    verify_aarch64_profile(p, ctx.profile_revision)
+    require validate.is_func_proof_current(ctx.verified_func, f) throw "select-wide-fp [stale-func]: function proof revision mismatch"
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+    require verrs.is_empty() throw "select-wide-fp [func]: " + validate.format_error(verrs[0])
+    require reg_validate.is_verified_reg_plan_current(ctx.verified_reg_plan, f, p, ctx.profile_revision) throw "select-wide-fp [stale-reg-plan]: register plan proof mismatch"
+    let list<reg_validate.RegVerifyError> rerrs ← reg_validate.verify_reg_plan(ctx.verified_reg_plan.plan, f, p, ctx.profile_revision)
+    require rerrs.is_empty() throw "select-wide-fp [reg-plan]: " + reg_validate.format_error(rerrs[0])
+
+    for from ctx.wide_constraints let wc {
+        verify_wide_item(p, wc)
+    }
+
+    for from ctx.float_constraints let fc {
+        verify_float_item(ctx, fc)
+    }
+
+    let simd_atomic.VerifiedCapabilityPlan ∪ none cp ← ctx.capability_plan
+
+    if cp ⊭ none {
+        require simd_atomic.is_capability_plan_proof_current(cp, f, p) throw "select-wide-fp [stale-capability]: capability plan proof mismatch"
+        let list<simd_atomic.ConstraintError> cerrs ← simd_atomic.verify_capability_plan(cp.plan, f, p)
+        require cerrs.is_empty() throw "select-wide-fp [capability]: " + simd_atomic.format_constraint_error(cerrs[0])
+    }
+}
+
+fn emit_mov_pair(mut encode.CodeBuf cb, signed dst_lo, signed dst_hi, signed src_lo, signed src_hi) → void {
+    if dst_lo ≡ src_lo and dst_hi ≡ src_hi {
+        return
+    }
+
+    if dst_lo ≡ src_hi and dst_hi ≡ src_lo {
+        cb.mov_x64(encode.IP0, src_lo)
+        cb.mov_x64(dst_lo, src_hi)
+        cb.mov_x64(dst_hi, encode.IP0)
+        return
+    }
+
+    if dst_lo ≡ src_hi {
+        cb.mov_x64(dst_hi, src_hi)
+        cb.mov_x64(dst_lo, src_lo)
+        return
+    }
+
+    if dst_lo ≢ src_lo {
+        cb.mov_x64(dst_lo, src_lo)
+    }
+
+    if dst_hi ≢ src_hi {
+        cb.mov_x64(dst_hi, src_hi)
+    }
+}
+
+fn emit_load_abi_i128_pair(mut encode.CodeBuf cb) → void {
+    cb.mov_x64(encode.SCRATCH0, 0)
+    cb.mov_x64(encode.SCRATCH1, 1)
+    cb.mov_x64(encode.SCRATCH2, 2)
+    cb.mov_x64(encode.SCRATCH3, 3)
+}
+
+fn i128_div_helper_sym(ir.IntBinOp op) → string ⇥ string {
+    match op {
+        case ir.IntBinOp.SDivFloor then return "__faber_isa_i128_sdiv_floor"
+        case ir.IntBinOp.SRemFloor then return "__faber_isa_i128_srem_floor"
+        case ir.IntBinOp.UDiv then return "__faber_isa_i128_udiv"
+        case ir.IntBinOp.URem then return "__faber_isa_i128_urem"
+        case _ then throw "select-wide-fp [wide]: invalid i128 div/rem op"
+    }
+}
+
+fn emit_i128_signed_div_fast(mut encode.CodeBuf cb, bool is_rem, string pfx, string l_fallback, string l_done) → void {
+    cb.asr_imm64(encode.IP0, encode.SCRATCH0, 63)
+    cb.cmp_reg(1, encode.SCRATCH1, encode.IP0)
+    cb.b_cond_label(encode.COND_NE, l_fallback)
+    cb.asr_imm64(encode.IP0, encode.SCRATCH2, 63)
+    cb.cmp_reg(1, encode.SCRATCH3, encode.IP0)
+    cb.b_cond_label(encode.COND_NE, l_fallback)
+
+    if ¬ is_rem {
+        let string l_ok ← pfx + "_min_ok"
+        cb.add_imm(encode.IP0, encode.SCRATCH2, 1)
+        cb.cbnz(1, encode.IP0, l_ok)
+        cb.mov_imm64(encode.IP0, SIGN_BIT_I64)
+        cb.cmp_reg(1, encode.SCRATCH0, encode.IP0)
+        cb.b_cond_label(encode.COND_EQ, l_fallback)
+        cb.bind(l_ok)
+    }
+
+    let string l_nat_done ← pfx + "_nat_done"
+    cb.sdiv(1, encode.IP0, encode.SCRATCH0, encode.SCRATCH2)
+    cb.msub(1, encode.IP1, encode.IP0, encode.SCRATCH2, encode.SCRATCH0)
+    cb.cbz(1, encode.IP1, l_nat_done)
+    cb.eor_reg(1, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH2)
+    cb.cmp_reg(1, encode.SCRATCH4, encode.XZR)
+    cb.b_cond_label(encode.COND_GE, l_nat_done)
+
+    if is_rem {
+        cb.add_reg(1, encode.IP1, encode.IP1, encode.SCRATCH2)
+    }
+    else {
+        cb.sub_imm(encode.IP0, encode.IP0, 1)
+    }
+
+    cb.bind(l_nat_done)
+    cb.mov_x64(encode.SCRATCH0, when is_rem then encode.IP1 else encode.IP0)
+    cb.asr_imm64(encode.SCRATCH1, encode.SCRATCH0, 63)
+    cb.b_label(l_done)
+}
+
+fn emit_i128_unsigned_div_fast(mut encode.CodeBuf cb, bool is_rem, string l_fallback, string l_done) → void {
+    cb.cbnz(1, encode.SCRATCH1, l_fallback)
+    cb.cbnz(1, encode.SCRATCH3, l_fallback)
+    cb.udiv(1, encode.IP0, encode.SCRATCH0, encode.SCRATCH2)
+
+    if is_rem {
+        cb.msub(1, encode.SCRATCH0, encode.IP0, encode.SCRATCH2, encode.SCRATCH0)
+    }
+    else {
+        cb.mov_x64(encode.SCRATCH0, encode.IP0)
+    }
+
+    cb.movz(encode.SCRATCH1, 0, 0)
+    cb.b_label(l_done)
+}
+
+fn emit_i128_div_rem_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.IntBinOp op, string pfx) → void ⇥ string {
+    let bool is_signed ← op ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor]
+    let bool is_rem ← op ∈ [ir.IntBinOp.SRemFloor, ir.IntBinOp.URem]
+    let string l_nz ← pfx + "_nz"
+    let string l_fallback ← pfx + "_fallback"
+    let string l_done ← pfx + "_done"
+    cb.orr_reg(1, encode.IP0, encode.SCRATCH2, encode.SCRATCH3)
+    cb.cbnz(1, encode.IP0, l_nz)
+    cb.brk(4)
+    cb.bind(l_nz)
+
+    if is_signed {
+        emit_i128_signed_div_fast(mut cb, is_rem, pfx, l_fallback, l_done)
+    }
+    else {
+        emit_i128_unsigned_div_fast(mut cb, is_rem, l_fallback, l_done)
+    }
+
+    cb.bind(l_fallback)
+    cb.mov_x64(0, encode.SCRATCH0)
+    cb.mov_x64(1, encode.SCRATCH1)
+    cb.mov_x64(2, encode.SCRATCH2)
+    cb.mov_x64(3, encode.SCRATCH3)
+    cb.bl_symbol(0, runtime_helper_sym(p, i128_div_helper_sym(op)))
+    cb.mov_x64(encode.SCRATCH0, 0)
+    cb.mov_x64(encode.SCRATCH1, 1)
+    cb.bind(l_done)
+}
+
+fn emit_i128_int_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.IntBinOp op, string label_prefix) → void ⇥ string {
+    match op {
+        case ir.IntBinOp.Add {
+            cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.adc_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        }
+        case ir.IntBinOp.Sub {
+            cb.subs_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.sbc_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        }
+        case ir.IntBinOp.Mul {
+            cb.mul_reg(1, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH2)
+            cb.umulh(encode.IP0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.madd64(encode.IP0, encode.SCRATCH0, encode.SCRATCH3, encode.IP0)
+            cb.madd64(encode.IP0, encode.SCRATCH1, encode.SCRATCH2, encode.IP0)
+            cb.mov_x64(encode.SCRATCH0, encode.SCRATCH4)
+            cb.mov_x64(encode.SCRATCH1, encode.IP0)
+        }
+        case ir.IntBinOp.SDivFloor then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
+        case ir.IntBinOp.SRemFloor then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
+        case ir.IntBinOp.UDiv then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
+        case ir.IntBinOp.URem then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
+    }
+}
+
+fn emit_i128_umul_ovf_core(mut encode.CodeBuf cb) → void {
+    cb.mul_reg(1, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH2)
+    cb.umulh(encode.ADDR_SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+    cb.mul_reg(1, encode.ADDR_SCRATCH1, encode.SCRATCH0, encode.SCRATCH3)
+    cb.umulh(encode.IP0, encode.SCRATCH0, encode.SCRATCH3)
+    cb.adds_reg(1, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH1)
+    cb.cset(encode.IP1, encode.COND_CS)
+    cb.orr_reg(1, encode.IP1, encode.IP1, encode.IP0)
+    cb.mul_reg(1, encode.ADDR_SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+    cb.umulh(encode.IP0, encode.SCRATCH1, encode.SCRATCH2)
+    cb.adds_reg(1, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH1)
+    cb.cset(encode.ADDR_SCRATCH1, encode.COND_CS)
+    cb.orr_reg(1, encode.IP1, encode.IP1, encode.ADDR_SCRATCH1)
+    cb.orr_reg(1, encode.IP1, encode.IP1, encode.IP0)
+    cb.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+    cb.cset(encode.ADDR_SCRATCH1, encode.COND_NE)
+    cb.cmp_reg(1, encode.SCRATCH3, encode.XZR)
+    cb.cset(encode.IP0, encode.COND_NE)
+    cb.and_reg(1, encode.ADDR_SCRATCH1, encode.ADDR_SCRATCH1, encode.IP0)
+    cb.orr_reg(1, encode.IP1, encode.IP1, encode.ADDR_SCRATCH1)
+    cb.cmp_reg(1, encode.IP1, encode.XZR)
+    cb.cset(encode.IP1, encode.COND_NE)
+    cb.mov_x64(encode.SCRATCH0, encode.SCRATCH4)
+    cb.mov_x64(encode.SCRATCH1, encode.ADDR_SCRATCH0)
+}
+
+fn emit_i128_smul_ovf_core(mut encode.CodeBuf cb, string label_prefix) → void {
+    let string l_sa ← label_prefix + "_sa"
+    let string l_sb ← label_prefix + "_sb"
+    cb.mul_reg(1, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH2)
+    cb.umulh(encode.ADDR_SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+    cb.mul_reg(1, encode.IP0, encode.SCRATCH1, encode.SCRATCH3)
+    cb.umulh(encode.IP1, encode.SCRATCH1, encode.SCRATCH3)
+    cb.mul_reg(1, encode.ADDR_SCRATCH1, encode.SCRATCH0, encode.SCRATCH3)
+    cb.adds_reg(1, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH1)
+    cb.umulh(encode.ADDR_SCRATCH1, encode.SCRATCH0, encode.SCRATCH3)
+    cb.adcs_reg(encode.IP0, encode.IP0, encode.ADDR_SCRATCH1)
+    cb.adc_reg(encode.IP1, encode.IP1, encode.XZR)
+    cb.mul_reg(1, encode.ADDR_SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+    cb.adds_reg(1, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH0, encode.ADDR_SCRATCH1)
+    cb.umulh(encode.ADDR_SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+    cb.adcs_reg(encode.IP0, encode.IP0, encode.ADDR_SCRATCH1)
+    cb.adc_reg(encode.IP1, encode.IP1, encode.XZR)
+    cb.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+    cb.b_cond_label(encode.COND_GE, l_sa)
+    cb.subs_reg(1, encode.IP0, encode.IP0, encode.SCRATCH2)
+    cb.sbc_reg(encode.IP1, encode.IP1, encode.SCRATCH3)
+    cb.bind(l_sa)
+    cb.cmp_reg(1, encode.SCRATCH3, encode.XZR)
+    cb.b_cond_label(encode.COND_GE, l_sb)
+    cb.subs_reg(1, encode.IP0, encode.IP0, encode.SCRATCH0)
+    cb.sbc_reg(encode.IP1, encode.IP1, encode.SCRATCH1)
+    cb.bind(l_sb)
+    cb.asr_imm64(encode.ADDR_SCRATCH1, encode.ADDR_SCRATCH0, 63)
+    cb.eor_reg(1, encode.IP0, encode.IP0, encode.ADDR_SCRATCH1)
+    cb.eor_reg(1, encode.IP1, encode.IP1, encode.ADDR_SCRATCH1)
+    cb.orr_reg(1, encode.IP0, encode.IP0, encode.IP1)
+    cb.cmp_reg(1, encode.IP0, encode.XZR)
+    cb.cset(encode.IP1, encode.COND_NE)
+    cb.mov_x64(encode.SCRATCH0, encode.SCRATCH4)
+    cb.mov_x64(encode.SCRATCH1, encode.ADDR_SCRATCH0)
+}
+
+fn emit_i128_ovf_core(mut encode.CodeBuf cb, ir.IntOvfOp op, string label_prefix) → void {
+    match op {
+        case ir.IntOvfOp.SAddOvf {
+            cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.adcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.cset(encode.IP1, encode.COND_VS)
+        }
+        case ir.IntOvfOp.UAddOvf {
+            cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.adcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.cset(encode.IP1, encode.COND_CS)
+        }
+        case ir.IntOvfOp.SSubOvf {
+            cb.subs_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.sbcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.cset(encode.IP1, encode.COND_VS)
+        }
+        case ir.IntOvfOp.USubOvf {
+            cb.subs_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.sbcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.cset(encode.IP1, encode.COND_CC)
+        }
+        case ir.IntOvfOp.UMulOvf then emit_i128_umul_ovf_core(mut cb)
+        case ir.IntOvfOp.SMulOvf then emit_i128_smul_ovf_core(mut cb, label_prefix)
+    }
+}
+
+fn emit_i128_sat_core(mut encode.CodeBuf cb, ir.IntSatOp op, string label_prefix) → void {
+    let string l_done ← label_prefix + "_done"
+    let string l_min ← label_prefix + "_min"
+
+    match op {
+        case ir.IntSatOp.SAddSat {
+            cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.adcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.b_cond_label(encode.COND_VC, l_done)
+            cb.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+            cb.b_cond_label(encode.COND_GE, l_min)
+            cb.mov_imm64(encode.SCRATCH0, -1)
+            cb.mov_imm64(encode.SCRATCH1, MAX_I64_VAL)
+            cb.b_label(l_done)
+            cb.bind(l_min)
+            cb.movz(encode.SCRATCH0, 0, 0)
+            cb.mov_imm64(encode.SCRATCH1, SIGN_BIT_I64)
+            cb.bind(l_done)
+        }
+        case ir.IntSatOp.SSubSat {
+            cb.subs_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.sbcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.b_cond_label(encode.COND_VC, l_done)
+            cb.cmp_reg(1, encode.SCRATCH1, encode.XZR)
+            cb.b_cond_label(encode.COND_GE, l_min)
+            cb.mov_imm64(encode.SCRATCH0, -1)
+            cb.mov_imm64(encode.SCRATCH1, MAX_I64_VAL)
+            cb.b_label(l_done)
+            cb.bind(l_min)
+            cb.movz(encode.SCRATCH0, 0, 0)
+            cb.mov_imm64(encode.SCRATCH1, SIGN_BIT_I64)
+            cb.bind(l_done)
+        }
+        case ir.IntSatOp.UAddSat {
+            cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.adcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.b_cond_label(encode.COND_CC, l_done)
+            cb.mov_imm64(encode.SCRATCH0, -1)
+            cb.mov_imm64(encode.SCRATCH1, -1)
+            cb.bind(l_done)
+        }
+        case ir.IntSatOp.USubSat {
+            cb.subs_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.sbcs_reg(encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+            cb.b_cond_label(encode.COND_CS, l_done)
+            cb.movz(encode.SCRATCH0, 0, 0)
+            cb.movz(encode.SCRATCH1, 0, 0)
+            cb.bind(l_done)
+        }
+    }
+}
+
+fn emit_i128_shift_core(mut encode.CodeBuf cb, ir.BitOp op, string label_prefix) → void {
+    let string l_ge64 ← label_prefix + "_ge64"
+    let string l_done ← label_prefix + "_done"
+    cb.movz(encode.SCRATCH3, 127, 0)
+    cb.and_reg(1, encode.SCRATCH2, encode.SCRATCH2, encode.SCRATCH3)
+    cb.cbz(1, encode.SCRATCH2, l_done)
+    cb.cmp_imm(1, encode.SCRATCH2, 64, false)
+    cb.b_cond_label(encode.COND_GE, l_ge64)
+    cb.movz(encode.SCRATCH3, 64, 0)
+    cb.sub_reg(1, encode.SCRATCH3, encode.SCRATCH3, encode.SCRATCH2)
+
+    match op {
+        case ir.BitOp.Shl {
+            cb.lslv(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+            cb.lsrv(1, encode.SCRATCH4, encode.SCRATCH0, encode.SCRATCH3)
+            cb.orr_reg(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH4)
+            cb.lslv(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.b_label(l_done)
+            cb.bind(l_ge64)
+            cb.sub_imm(encode.SCRATCH2, encode.SCRATCH2, 64)
+            cb.lslv(1, encode.SCRATCH1, encode.SCRATCH0, encode.SCRATCH2)
+            cb.movz(encode.SCRATCH0, 0, 0)
+        }
+        case ir.BitOp.LShr {
+            cb.lsrv(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.lslv(1, encode.SCRATCH4, encode.SCRATCH1, encode.SCRATCH3)
+            cb.orr_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH4)
+            cb.lsrv(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+            cb.b_label(l_done)
+            cb.bind(l_ge64)
+            cb.sub_imm(encode.SCRATCH2, encode.SCRATCH2, 64)
+            cb.lsrv(1, encode.SCRATCH0, encode.SCRATCH1, encode.SCRATCH2)
+            cb.movz(encode.SCRATCH1, 0, 0)
+        }
+        case ir.BitOp.AShr {
+            cb.lsrv(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.lslv(1, encode.SCRATCH4, encode.SCRATCH1, encode.SCRATCH3)
+            cb.orr_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH4)
+            cb.asrv(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH2)
+            cb.b_label(l_done)
+            cb.bind(l_ge64)
+            cb.sub_imm(encode.SCRATCH2, encode.SCRATCH2, 64)
+            cb.asrv(1, encode.SCRATCH0, encode.SCRATCH1, encode.SCRATCH2)
+            cb.asr_imm64(encode.SCRATCH1, encode.SCRATCH1, 63)
+        }
+        case _ {}
+    }
+
+    cb.bind(l_done)
+}
+
+fn emit_i128_bit_core(mut encode.CodeBuf cb, ir.BitOp op, string label_prefix) → void {
+    match op {
+        case ir.BitOp.And {
+            cb.and_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.and_reg(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        }
+        case ir.BitOp.Or {
+            cb.orr_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.orr_reg(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        }
+        case ir.BitOp.Xor {
+            cb.eor_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+            cb.eor_reg(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        }
+        case _ then emit_i128_shift_core(mut cb, op, label_prefix)
+    }
+}
+
+fn i128_cmp_cond_hi(ir.CmpOp op) → signed ⇥ string {
+    match op {
+        case ir.CmpOp.SLt then return encode.COND_LT
+        case ir.CmpOp.SLe then return encode.COND_LT
+        case ir.CmpOp.SGt then return encode.COND_GT
+        case ir.CmpOp.SGe then return encode.COND_GT
+        case ir.CmpOp.ULt then return encode.COND_CC
+        case ir.CmpOp.ULe then return encode.COND_CC
+        case ir.CmpOp.UGt then return encode.COND_HI
+        case ir.CmpOp.UGe then return encode.COND_HI
+        case _ then throw "select-wide-fp [cmp]: unsupported i128 cmp op"
+    }
+}
+
+fn i128_cmp_cond_lo(ir.CmpOp op) → signed ⇥ string {
+    match op {
+        case ir.CmpOp.SLt then return encode.COND_CC
+        case ir.CmpOp.SLe then return encode.COND_LS
+        case ir.CmpOp.SGt then return encode.COND_HI
+        case ir.CmpOp.SGe then return encode.COND_CS
+        case ir.CmpOp.ULt then return encode.COND_CC
+        case ir.CmpOp.ULe then return encode.COND_LS
+        case ir.CmpOp.UGt then return encode.COND_HI
+        case ir.CmpOp.UGe then return encode.COND_CS
+        case _ then throw "select-wide-fp [cmp]: unsupported i128 cmp op"
+    }
+}
+
+fn emit_i128_cmp_core(mut encode.CodeBuf cb, ir.CmpOp op, signed dst, string label_prefix) → void ⇥ string {
+    if op ∈ [ir.CmpOp.Eq, ir.CmpOp.Ne] {
+        cb.eor_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
+        cb.eor_reg(1, encode.SCRATCH1, encode.SCRATCH1, encode.SCRATCH3)
+        cb.orr_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH1)
+        cb.cmp_reg(1, encode.SCRATCH0, encode.XZR)
+        cb.cset(dst, when op ≡ ir.CmpOp.Eq then encode.COND_EQ else encode.COND_NE)
+        return
+    }
+
+    let signed hi_cond ← i128_cmp_cond_hi(op)
+    let signed lo_cond ← i128_cmp_cond_lo(op)
+    let string l_lo ← label_prefix + "_lo"
+    let string l_done ← label_prefix + "_done"
+    cb.cmp_reg(1, encode.SCRATCH1, encode.SCRATCH3)
+    cb.b_cond_label(encode.COND_EQ, l_lo)
+    cb.cset(dst, hi_cond)
+    cb.b_label(l_done)
+    cb.bind(l_lo)
+    cb.cmp_reg(1, encode.SCRATCH0, encode.SCRATCH2)
+    cb.cset(dst, lo_cond)
+    cb.bind(l_done)
+}
+
+fn map_wide_ovf_op(wide.WideOvfOp op) → ir.IntOvfOp {
+    match op {
+        case wide.WideOvfOp.SAdd then return ir.IntOvfOp.SAddOvf
+        case wide.WideOvfOp.SSub then return ir.IntOvfOp.SSubOvf
+        case wide.WideOvfOp.SMul then return ir.IntOvfOp.SMulOvf
+        case wide.WideOvfOp.UAdd then return ir.IntOvfOp.UAddOvf
+        case wide.WideOvfOp.USub then return ir.IntOvfOp.USubOvf
+        case wide.WideOvfOp.UMul then return ir.IntOvfOp.UMulOvf
+    }
+}
+
+fn map_wide_sat_op(wide.WideSatOp op) → ir.IntSatOp {
+    match op {
+        case wide.WideSatOp.SAdd then return ir.IntSatOp.SAddSat
+        case wide.WideSatOp.SSub then return ir.IntSatOp.SSubSat
+        case wide.WideSatOp.UAdd then return ir.IntSatOp.UAddSat
+        case wide.WideSatOp.USub then return ir.IntSatOp.USubSat
+    }
+}
+
+fn rounding_tag(types.RoundingMode ∪ none rounding) → string {
+    let types.RoundingMode mode ← rounding ⁇ types.RoundingMode.Trunc
+
+    match mode {
+        case types.RoundingMode.HalfEven then return "half_even"
+        case types.RoundingMode.Floor then return "floor"
+        case types.RoundingMode.Ceil then return "ceil"
+        case types.RoundingMode.Trunc then return "trunc"
+    }
+}
+
+fn wide_convert_helper(wide.WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, types.RoundingMode ∪ none rounding) → string ⇥ string {
+    let string rm ← rounding_tag(rounding)
+
+    match op {
+        case wide.WideConvertOp.SiToFp then return "__faber_isa_sitofp_i128_§"(types.ty_name(dst_ty))
+        case wide.WideConvertOp.UiToFp then return "__faber_isa_uitofp_i128_§"(types.ty_name(dst_ty))
+        case wide.WideConvertOp.FpToSi then return "__faber_isa_fptosi_§{s}_i128_§{r}"(s: types.ty_name(src_ty), r: rm)
+        case wide.WideConvertOp.FpToUi then return "__faber_isa_fptoui_§{s}_i128_§{r}"(s: types.ty_name(src_ty), r: rm)
+        case _ then throw "select-wide-fp [wide]: unexpected helper convert op"
+    }
+}
+
+fn emit_narrow_extend_to_64(mut encode.CodeBuf cb, types.Ty ty, bool is_signed, signed rd, signed rs) → void ⇥ string {
+    match ty {
+        case types.Ty.I8 {
+            if is_signed {
+                cb.sxtb(rd, rs)
+            }
+            else {
+                cb.uxtb(rd, rs)
+            }
+        }
+        case types.Ty.I16 {
+            if is_signed {
+                cb.sxth(rd, rs)
+            }
+            else {
+                cb.uxth(rd, rs)
+            }
+        }
+        case types.Ty.I32 {
+            if is_signed {
+                cb.sxtw(rd, rs)
+            }
+            else {
+                cb.mov_w32(rd, rs)
+            }
+        }
+        case types.Ty.I64 {
+            if rd ≢ rs {
+                cb.mov_x64(rd, rs)
+            }
+        }
+        case _ then throw "select-wide-fp [wide]: unsupported narrow integer type `§`"(types.ty_name(ty))
+    }
+}
+
+fn emit_narrow_mask(mut encode.CodeBuf cb, types.Ty ty, signed rd, signed rs) → void {
+    match ty {
+        case types.Ty.I8 then cb.uxtb(rd, rs)
+        case types.Ty.I16 then cb.uxth(rd, rs)
+        case types.Ty.I32 then cb.mov_w32(rd, rs)
+        case _ {
+            if rd ≢ rs {
+                cb.mov_x64(rd, rs)
+            }
+        }
+    }
+}
+
+fn require_gpr_pair(signed dst_lo, signed dst_hi) → void ⇥ string {
+    require is_valid_gpr(dst_lo) and is_valid_gpr(dst_hi) and dst_lo ≢ dst_hi throw "select-wide-fp [wide]: invalid i128 destination pair"
+}
+
+fn select_wide_fp_convert(mut encode.CodeBuf buf, profile.TargetProfile p, wide.WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, types.RoundingMode ∪ none rounding, signed dst_lo, signed dst_hi) → void ⇥ string {
+    let string sym ← wide_convert_helper(op, src_ty, dst_ty, rounding)
+
+    if op ∈ [wide.WideConvertOp.SiToFp, wide.WideConvertOp.UiToFp] {
+        require is_valid_vreg(dst_lo) throw "select-wide-fp [wide]: invalid FP destination register"
+        buf.bl_symbol(0, runtime_helper_sym(p, sym))
+
+        if dst_lo ≢ 0 {
+            buf.fmov_fp(types.ty_eq(dst_ty, variant types.Ty.F64), dst_lo, 0)
+        }
+
+        return
+    }
+
+    require_gpr_pair(dst_lo, dst_hi)
+    buf.bl_symbol(0, runtime_helper_sym(p, sym))
+    emit_mov_pair(mut buf, dst_lo, dst_hi, 0, 1)
+}
+
+fn select_wide_convert_constraint(mut encode.CodeBuf buf, profile.TargetProfile p, wide.WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, types.RoundingMode ∪ none rounding, signed dst_lo, signed dst_hi) → void ⇥ string {
+    match op {
+        case wide.WideConvertOp.SExt {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_narrow_extend_to_64(mut buf, src_ty, true, dst_lo, 0)
+            buf.asr_imm64(dst_hi, dst_lo, 63)
+        }
+        case wide.WideConvertOp.ZExt {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_narrow_extend_to_64(mut buf, src_ty, false, dst_lo, 0)
+            buf.movz(dst_hi, 0, 0)
+        }
+        case wide.WideConvertOp.Trunc {
+            require is_valid_gpr(dst_lo) throw "select-wide-fp [wide]: invalid narrow destination register"
+            emit_narrow_mask(mut buf, dst_ty, dst_lo, 0)
+        }
+        case _ then select_wide_fp_convert(mut buf, p, op, src_ty, dst_ty, rounding, dst_lo, dst_hi)
+    }
+}
+
+fn select_wide_alu_constraint(mut encode.CodeBuf buf, profile.TargetProfile p, wide.WideOp wop, signed dst_lo, signed dst_hi, signed flag_reg, string pfx) → void ⇥ string {
+    match wop {
+        case wide.WideOp.Int let op {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_load_abi_i128_pair(mut buf)
+            emit_i128_int_core(mut buf, p, op, pfx)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, encode.SCRATCH0, encode.SCRATCH1)
+        }
+        case wide.WideOp.IntOvf let op {
+            require_gpr_pair(dst_lo, dst_hi)
+            require is_valid_gpr(flag_reg) throw "select-wide-fp [wide]: invalid i128 overflow flag register"
+            emit_load_abi_i128_pair(mut buf)
+            emit_i128_ovf_core(mut buf, map_wide_ovf_op(op), pfx)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, encode.SCRATCH0, encode.SCRATCH1)
+
+            if flag_reg ≢ encode.IP1 {
+                buf.mov_x64(flag_reg, encode.IP1)
+            }
+        }
+        case wide.WideOp.IntSat let op {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_load_abi_i128_pair(mut buf)
+            emit_i128_sat_core(mut buf, map_wide_sat_op(op), pfx)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, encode.SCRATCH0, encode.SCRATCH1)
+        }
+        case wide.WideOp.Bit let op {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_load_abi_i128_pair(mut buf)
+            emit_i128_bit_core(mut buf, op, pfx)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, encode.SCRATCH0, encode.SCRATCH1)
+        }
+        case wide.WideOp.BitNot {
+            require_gpr_pair(dst_lo, dst_hi)
+            buf.mov_x64(encode.SCRATCH0, 0)
+            buf.mov_x64(encode.SCRATCH1, 1)
+            buf.mvn_reg(1, dst_lo, encode.SCRATCH0)
+            buf.mvn_reg(1, dst_hi, encode.SCRATCH1)
+        }
+        case _ {}
+    }
 }
 
 @ public
 fn select_wide_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, wide.VerifiedWideConstraint item, signed dst_lo, signed dst_hi, signed flag_reg) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    verify_wide_fp_select_ready(ctx)
+    verify_wide_item(ctx.target_profile, item)
+    let string pfx ← "Lw_§"(buf.words.length())
+
+    match item.constraint.op {
+        case wide.WideOp.Const let value {
+            require_gpr_pair(dst_lo, dst_hi)
+            let I128Pair pair ← inf_to_i128_pair(value)
+            buf.mov_imm64(dst_lo, pair.lo)
+            buf.mov_imm64(dst_hi, pair.hi)
+        }
+        case wide.WideOp.Cmp let op {
+            let signed out_reg ← when is_valid_gpr(flag_reg) then flag_reg else dst_lo
+            require is_valid_gpr(out_reg) throw "select-wide-fp [wide]: invalid comparison destination register"
+            emit_load_abi_i128_pair(mut buf)
+            emit_i128_cmp_core(mut buf, op, out_reg, pfx)
+        }
+        case wide.WideOp.Select {
+            require_gpr_pair(dst_lo, dst_hi)
+            let signed cond_reg ← when is_valid_gpr(flag_reg) then flag_reg else 4
+            buf.mov_x64(encode.SCRATCH4, cond_reg)
+            emit_load_abi_i128_pair(mut buf)
+            buf.tst_imm_u8(encode.SCRATCH4)
+            buf.csel(1, encode.IP0, encode.SCRATCH0, encode.SCRATCH2, encode.COND_NE)
+            buf.csel(1, encode.IP1, encode.SCRATCH1, encode.SCRATCH3, encode.COND_NE)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, encode.IP0, encode.IP1)
+        }
+        case wide.WideOp.Convert let op, src_ty, dst_ty, rounding then select_wide_convert_constraint(mut buf, ctx.target_profile, op, src_ty, dst_ty, rounding, dst_lo, dst_hi)
+        case wide.WideOp.LoopArg {
+            require_gpr_pair(dst_lo, dst_hi)
+            emit_mov_pair(mut buf, dst_lo, dst_hi, 0, 1)
+        }
+        case wide.WideOp.SpillArg let prior {
+            require_gpr_pair(dst_lo, dst_hi)
+            let signed caller_off ← 16 + align_up(prior * 8, 8)
+            buf.load_mem(8, dst_lo, encode.FP, caller_off)
+            buf.load_mem(8, dst_hi, encode.FP, caller_off + 8)
+        }
+        case _ then select_wide_alu_constraint(mut buf, ctx.target_profile, item.constraint.op, dst_lo, dst_hi, flag_reg, pfx)
     }
 
-    throw "aarch64 [not-yet]: i128 wide constraint#§ for `§` (regs §,§ flag=§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, dst_lo, dst_hi, flag_reg)
+    buf.patch_labels()
+}
+
+fn float_cmp_cond(float_ops.FloatCmpOp op) → signed {
+    match op {
+        case float_ops.FloatCmpOp.FEq then return encode.COND_EQ
+        case float_ops.FloatCmpOp.FNe then return encode.COND_NE
+        case float_ops.FloatCmpOp.FLt then return encode.COND_MI
+        case float_ops.FloatCmpOp.FLe then return encode.COND_LS
+        case float_ops.FloatCmpOp.FGt then return encode.COND_GT
+        case float_ops.FloatCmpOp.FGe then return encode.COND_GE
+    }
+}
+
+fn ir_float_cmp_cond(ir.CmpOp op) → signed ⇥ string {
+    match op {
+        case ir.CmpOp.FEq then return encode.COND_EQ
+        case ir.CmpOp.FNe then return encode.COND_NE
+        case ir.CmpOp.FLt then return encode.COND_MI
+        case ir.CmpOp.FLe then return encode.COND_LS
+        case ir.CmpOp.FGt then return encode.COND_GT
+        case ir.CmpOp.FGe then return encode.COND_GE
+        case _ then throw "select-wide-fp [cmp]: unsupported float comparison op"
+    }
+}
+
+fn emit_frint(mut encode.CodeBuf cb, bool is64, types.RoundingMode mode, signed fd, signed fn_reg) → void {
+    match mode {
+        case types.RoundingMode.HalfEven then cb.frintn(is64, fd, fn_reg)
+        case types.RoundingMode.Floor then cb.frintm(is64, fd, fn_reg)
+        case types.RoundingMode.Ceil then cb.frintp(is64, fd, fn_reg)
+        case types.RoundingMode.Trunc then cb.frintz(is64, fd, fn_reg)
+    }
+}
+
+fn float_int_bounds_for_dest(float_ops.IntDestTy dst) → FloatIntBounds {
+    match dst {
+        case float_ops.IntDestTy.S8 then return FloatIntBounds { min_bits ← -4584664420663164928, max_bits ← 0x405fc00000000000, upper_excl ← false }
+        case float_ops.IntDestTy.S16 then return FloatIntBounds { min_bits ← -4548635623644200960, max_bits ← 0x40dfffc000000000, upper_excl ← false }
+        case float_ops.IntDestTy.S32 then return FloatIntBounds { min_bits ← -4476578029606273024, max_bits ← 0x41dfffffffc00000, upper_excl ← false }
+        case float_ops.IntDestTy.S64 then return FloatIntBounds { min_bits ← -4332462841530417152, max_bits ← 0x43e0000000000000, upper_excl ← true }
+        case float_ops.IntDestTy.U8 then return FloatIntBounds { min_bits ← 0, max_bits ← 0x406fe00000000000, upper_excl ← false }
+        case float_ops.IntDestTy.U16 then return FloatIntBounds { min_bits ← 0, max_bits ← 0x40efffe000000000, upper_excl ← false }
+        case float_ops.IntDestTy.U32 then return FloatIntBounds { min_bits ← 0, max_bits ← 0x41efffffffe00000, upper_excl ← false }
+        case float_ops.IntDestTy.U64 then return FloatIntBounds { min_bits ← 0, max_bits ← 0x43f0000000000000, upper_excl ← true }
+    }
+}
+
+fn scalar_int_bounds_signed(ir.ScalarTy ty) → FloatIntBounds ⇥ string {
+    match ty {
+        case ir.ScalarTy.I8 then return float_int_bounds_for_dest(float_ops.IntDestTy.S8)
+        case ir.ScalarTy.I16 then return float_int_bounds_for_dest(float_ops.IntDestTy.S16)
+        case ir.ScalarTy.I32 then return float_int_bounds_for_dest(float_ops.IntDestTy.S32)
+        case ir.ScalarTy.I64 then return float_int_bounds_for_dest(float_ops.IntDestTy.S64)
+        case _ then throw "select-wide-fp [float]: unsupported integer destination type in float-to-int"
+    }
+}
+
+fn scalar_int_bounds_unsigned(ir.ScalarTy ty) → FloatIntBounds ⇥ string {
+    match ty {
+        case ir.ScalarTy.I8 then return float_int_bounds_for_dest(float_ops.IntDestTy.U8)
+        case ir.ScalarTy.I16 then return float_int_bounds_for_dest(float_ops.IntDestTy.U16)
+        case ir.ScalarTy.I32 then return float_int_bounds_for_dest(float_ops.IntDestTy.U32)
+        case ir.ScalarTy.I64 then return float_int_bounds_for_dest(float_ops.IntDestTy.U64)
+        case _ then throw "select-wide-fp [float]: unsupported integer destination type in float-to-int"
+    }
+}
+
+fn scalar_int_bounds_for_ty(ir.ScalarTy ty, bool is_signed) → FloatIntBounds ⇥ string {
+    if is_signed then return scalar_int_bounds_signed(ty)
+
+    return scalar_int_bounds_unsigned(ty)
+}
+
+fn emit_fp_to_int_from_vreg(mut encode.CodeBuf cb, bool src_is64, ir.ScalarTy dst_ty, bool is_signed, types.RoundingMode mode, signed dst_gpr, signed src_vreg, string label_prefix) → void ⇥ string {
+    if src_is64 {
+        cb.fmov_fp(true, encode.FP_SCRATCH0, src_vreg)
+    }
+    else {
+        cb.fcvt_s_to_d(encode.FP_SCRATCH0, src_vreg)
+    }
+
+    emit_frint(mut cb, true, mode, encode.FP_SCRATCH0, encode.FP_SCRATCH0)
+    let FloatIntBounds bounds ← scalar_int_bounds_for_ty(dst_ty, is_signed)
+    let string l_ok_lo ← label_prefix + "_lo"
+    let string l_ok_hi ← label_prefix + "_hi"
+    let string l_trap ← label_prefix + "_trap"
+    cb.mov_imm64(encode.SCRATCH1, bounds.min_bits)
+    cb.fmov_from_gpr(true, encode.FP_SCRATCH1, encode.SCRATCH1)
+    cb.fcmp(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1)
+    cb.b_cond_label(encode.COND_GE, l_ok_lo)
+    cb.b_label(l_trap)
+    cb.bind(l_ok_lo)
+    cb.mov_imm64(encode.SCRATCH1, bounds.max_bits)
+    cb.fmov_from_gpr(true, encode.FP_SCRATCH1, encode.SCRATCH1)
+    cb.fcmp(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1)
+    let signed upper_cond ← when bounds.upper_excl then encode.COND_MI else encode.COND_LS
+    cb.b_cond_label(upper_cond, l_ok_hi)
+    cb.bind(l_trap)
+    cb.brk(1)
+    cb.bind(l_ok_hi)
+
+    if is_signed {
+        cb.fcvtzs(1, true, dst_gpr, encode.FP_SCRATCH0)
+    }
+    else {
+        cb.fcvtzu(1, true, dst_gpr, encode.FP_SCRATCH0)
+    }
+
+    match dst_ty {
+        case ir.ScalarTy.I8 then cb.uxtb(dst_gpr, dst_gpr)
+        case ir.ScalarTy.I16 then cb.uxth(dst_gpr, dst_gpr)
+        case ir.ScalarTy.I32 then cb.mov_w32(dst_gpr, dst_gpr)
+        case _ {}
+    }
+}
+
+fn int_dest_to_scalar_ty(float_ops.IntDestTy ty) → ir.ScalarTy {
+    match ty {
+        case float_ops.IntDestTy.S8 then return variant ir.ScalarTy.I8
+        case float_ops.IntDestTy.U8 then return variant ir.ScalarTy.I8
+        case float_ops.IntDestTy.S16 then return variant ir.ScalarTy.I16
+        case float_ops.IntDestTy.U16 then return variant ir.ScalarTy.I16
+        case float_ops.IntDestTy.S32 then return variant ir.ScalarTy.I32
+        case float_ops.IntDestTy.U32 then return variant ir.ScalarTy.I32
+        case float_ops.IntDestTy.S64 then return variant ir.ScalarTy.I64
+        case float_ops.IntDestTy.U64 then return variant ir.ScalarTy.I64
+    }
+}
+
+fn select_float_bin_op(mut encode.CodeBuf buf, float_ops.FloatBinOp op, float_ops.FloatTy dst_ty, signed dst_reg, signed lhs_reg, signed rhs_reg) → void ⇥ string {
+    require is_valid_vreg(dst_reg) and is_valid_vreg(lhs_reg) and is_valid_vreg(rhs_reg) throw "select-wide-fp [float]: invalid FP register"
+    let bool is64 ← dst_ty ≡ float_ops.FloatTy.F64
+
+    match op {
+        case float_ops.FloatBinOp.FAdd then buf.fadd(is64, dst_reg, lhs_reg, rhs_reg)
+        case float_ops.FloatBinOp.FSub then buf.fsub(is64, dst_reg, lhs_reg, rhs_reg)
+        case float_ops.FloatBinOp.FMul then buf.fmul(is64, dst_reg, lhs_reg, rhs_reg)
+        case float_ops.FloatBinOp.FDiv then buf.fdiv(is64, dst_reg, lhs_reg, rhs_reg)
+    }
+}
+
+fn select_float_fma_op(mut encode.CodeBuf buf, bool enable_fma, float_ops.FloatDecision decision, float_ops.FloatTy dst_ty, signed dst_reg, signed lhs_reg, signed rhs_reg) → void ⇥ string {
+    require is_valid_vreg(dst_reg) and is_valid_vreg(lhs_reg) and is_valid_vreg(rhs_reg) throw "select-wide-fp [fma]: invalid FP register"
+    let bool is64 ← dst_ty ≡ float_ops.FloatTy.F64
+    let signed fa ← when lhs_reg ≢ 2 and rhs_reg ≢ 2 then 2 else 3
+
+    if decision ≡ float_ops.FloatDecision.DirectFused and enable_fma {
+        buf.fmadd(is64, dst_reg, lhs_reg, rhs_reg, fa)
+    }
+    else {
+        buf.fmul(is64, encode.FP_SCRATCH0, lhs_reg, rhs_reg)
+        buf.fadd(is64, dst_reg, encode.FP_SCRATCH0, fa)
+    }
+}
+
+fn select_float_arith(mut encode.CodeBuf buf, bool enable_fma, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg) → void ⇥ string {
+    match item.constraint.op {
+        case float_ops.FloatOp.Bin let op, ?, ?, dst_ty, ?, ?, ? then select_float_bin_op(mut buf, op, dst_ty, dst_reg, lhs_reg, rhs_reg)
+        case float_ops.FloatOp.Fma let ?, ?, ?, dst_ty, ?, ?, ?, ?, ? then select_float_fma_op(mut buf, enable_fma, item.decision, dst_ty, dst_reg, lhs_reg, rhs_reg)
+        case float_ops.FloatOp.FpCast let src_ty, dst_ty, ?, ? {
+            require is_valid_vreg(dst_reg) and is_valid_vreg(lhs_reg) throw "select-wide-fp [float]: invalid fpcast register"
+
+            if src_ty ≡ float_ops.FloatTy.F32 and dst_ty ≡ float_ops.FloatTy.F64 {
+                buf.fcvt_s_to_d(dst_reg, lhs_reg)
+            }
+            else {
+                buf.fcvt_d_to_s(dst_reg, lhs_reg)
+            }
+        }
+        case float_ops.FloatOp.Round let src_ty, ?, rounding, ?, ? {
+            require is_valid_vreg(dst_reg) and is_valid_vreg(lhs_reg) throw "select-wide-fp [float]: invalid round register"
+            let types.RoundingMode rm ← rounding ⁇ types.RoundingMode.HalfEven
+            emit_frint(mut buf, src_ty ≡ float_ops.FloatTy.F64, rm, dst_reg, lhs_reg)
+        }
+        case _ {}
+    }
+}
+
+fn select_float_conv_cmp(mut encode.CodeBuf buf, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg, string pfx) → void ⇥ string {
+    match item.constraint.op {
+        case float_ops.FloatOp.Cmp let op, lhs_ty, ?, ?, ?, ?, ? {
+            require is_valid_gpr(dst_reg) and is_valid_vreg(lhs_reg) and is_valid_vreg(rhs_reg) throw "select-wide-fp [float]: invalid FP cmp register"
+            buf.fcmp(lhs_ty ≡ float_ops.FloatTy.F64, lhs_reg, rhs_reg)
+            buf.cset(dst_reg, float_cmp_cond(op))
+        }
+        case float_ops.FloatOp.FpToInt let is_signed, src_ty, dst_ty, rounding, ?, ?, ? {
+            require is_valid_gpr(dst_reg) and is_valid_vreg(lhs_reg) throw "select-wide-fp [float]: invalid fp-to-int register"
+            let types.RoundingMode rm ← rounding ⁇ types.RoundingMode.Trunc
+            emit_fp_to_int_from_vreg(mut buf, src_ty ≡ float_ops.FloatTy.F64, int_dest_to_scalar_ty(dst_ty), is_signed, rm, dst_reg, lhs_reg, pfx)
+        }
+        case float_ops.FloatOp.IntToFp let is_signed, src_ty, dst_ty, ?, ? {
+            require is_valid_vreg(dst_reg) and is_valid_gpr(lhs_reg) throw "select-wide-fp [float]: invalid int-to-fp register"
+            let types.Ty sty ← ir_scalar_to_types_ty(int_dest_to_scalar_ty(src_ty))
+            emit_narrow_extend_to_64(mut buf, sty, is_signed, encode.SCRATCH0, lhs_reg)
+
+            if is_signed {
+                buf.scvtf(dst_ty ≡ float_ops.FloatTy.F64, 1, dst_reg, encode.SCRATCH0)
+            }
+            else {
+                buf.ucvtf(dst_ty ≡ float_ops.FloatTy.F64, 1, dst_reg, encode.SCRATCH0)
+            }
+        }
+        case _ {}
+    }
 }
 
 @ public
 fn select_float_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    verify_wide_fp_select_ready(ctx)
+    verify_float_item(ctx, item)
+    let string pfx ← "Lf_§"(buf.words.length())
+
+    match item.constraint.op {
+        case float_ops.FloatOp.Cmp let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case float_ops.FloatOp.FpToInt let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case float_ops.FloatOp.IntToFp let ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case _ then select_float_arith(mut buf, ctx.enable_fma, item, dst_reg, lhs_reg, rhs_reg)
     }
 
-    throw "aarch64 [not-yet]: scalar float constraint#§ for `§` (regs §,§,§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, dst_reg, lhs_reg, rhs_reg)
+    buf.patch_labels()
+}
+
+fn lane_byte_width(types.LaneTy lane) → signed {
+    match lane {
+        case types.LaneTy.I8 then return 1
+        case types.LaneTy.I16 then return 2
+        case types.LaneTy.I32 then return 4
+        case types.LaneTy.F32 then return 4
+        case types.LaneTy.I64 then return 8
+        case types.LaneTy.F64 then return 8
+    }
+}
+
+fn is_float_lane(types.LaneTy lane) → bool {
+    return lane ∈ [types.LaneTy.F32, types.LaneTy.F64]
+}
+
+fn select_vec_splat(mut encode.CodeBuf buf, bool fp_lane, bool is64_lane, signed lbytes, signed vd, signed vn) → void ⇥ string {
+    require is_valid_vreg(vd) throw "select-wide-fp [simd]: invalid vector splat destination"
+
+    if fp_lane {
+        require is_valid_vreg(vn) throw "select-wide-fp [simd]: invalid float splat source"
+        buf.vec_dup_elem0(is64_lane, vd, vn)
+        return
+    }
+
+    require is_valid_gpr(vn) throw "select-wide-fp [simd]: invalid integer splat source"
+    buf.vec_dup_gpr(lbytes, vd, vn)
+}
+
+fn select_vec_extract(mut encode.CodeBuf buf, bool fp_lane, bool is64_lane, signed lbytes, signed lane_idx, signed vd, signed vn) → void ⇥ string {
+    require is_valid_vreg(vn) throw "select-wide-fp [simd]: invalid vector extract source"
+
+    if fp_lane {
+        require is_valid_vreg(vd) throw "select-wide-fp [simd]: invalid float extract destination"
+
+        if lane_idx ≡ 0 and vd ≢ vn {
+            buf.fmov_fp(is64_lane, vd, vn)
+        }
+        elif lane_idx ≢ 0 {
+            buf.vec_umov_gpr(lbytes, encode.SCRATCH0, vn, lane_idx)
+            buf.fmov_from_gpr(is64_lane, vd, encode.SCRATCH0)
+        }
+
+        return
+    }
+
+    require is_valid_gpr(vd) throw "select-wide-fp [simd]: invalid GPR extract destination"
+    buf.vec_umov_gpr(lbytes, vd, vn, lane_idx)
+}
+
+fn select_vec_replace(mut encode.CodeBuf buf, bool fp_lane, signed lbytes, signed lane_idx, signed vd, signed vn, signed vm) → void ⇥ string {
+    require is_valid_vreg(vd) and is_valid_vreg(vn) throw "select-wide-fp [simd]: invalid vector replace register"
+
+    if vd ≢ vn {
+        buf.vec_mov(vd, vn)
+    }
+
+    if fp_lane {
+        require is_valid_vreg(vm) throw "select-wide-fp [simd]: invalid float replace element"
+        buf.vec_ins_elem(lbytes, vd, lane_idx, vm, 0)
+        return
+    }
+
+    require is_valid_gpr(vm) throw "select-wide-fp [simd]: invalid GPR replace element"
+    buf.vec_ins_gpr(lbytes, vd, lane_idx, vm)
+}
+
+fn select_vec_lane_op(mut encode.CodeBuf buf, simd_atomic.VectorConstraint vc, signed vd, signed vn, signed vm) → void ⇥ string {
+    let signed lbytes ← lane_byte_width(vc.shape.lane)
+    let bool fp_lane ← is_float_lane(vc.shape.lane)
+    let bool is64_lane ← vc.shape.lane ∈ [types.LaneTy.F64, types.LaneTy.I64]
+    let signed lane_idx ← vc.lane_index ⁇ 0
+
+    match vc.op {
+        case simd_atomic.VectorOp.Splat then select_vec_splat(mut buf, fp_lane, is64_lane, lbytes, vd, vn)
+        case simd_atomic.VectorOp.ExtractLane then select_vec_extract(mut buf, fp_lane, is64_lane, lbytes, lane_idx, vd, vn)
+        case simd_atomic.VectorOp.ReplaceLane then select_vec_replace(mut buf, fp_lane, lbytes, lane_idx, vd, vn, vm)
+        case _ {}
+    }
+}
+
+fn select_vec_mul(mut encode.CodeBuf buf, bool fp_lane, bool is64_lane, signed lbytes, signed vd, signed vn, signed vm) → void {
+    if fp_lane {
+        buf.vec_fmul(is64_lane, vd, vn, vm)
+        return
+    }
+
+    if lbytes ≡ 8 {
+        buf.vec_umov_gpr(8, encode.SCRATCH0, vn, 0)
+        buf.vec_umov_gpr(8, encode.SCRATCH1, vm, 0)
+        buf.mul_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH1)
+        buf.vec_umov_gpr(8, encode.SCRATCH2, vn, 1)
+        buf.vec_umov_gpr(8, encode.SCRATCH3, vm, 1)
+        buf.mul_reg(1, encode.SCRATCH2, encode.SCRATCH2, encode.SCRATCH3)
+        buf.vec_ins_gpr(8, vd, 0, encode.SCRATCH0)
+        buf.vec_ins_gpr(8, vd, 1, encode.SCRATCH2)
+        return
+    }
+
+    buf.vec_mul(lbytes, vd, vn, vm)
+}
+
+fn select_vec_alu_op(mut encode.CodeBuf buf, simd_atomic.VectorConstraint vc, signed vd, signed vn, signed vm) → void ⇥ string {
+    require is_valid_vreg(vd) and is_valid_vreg(vn) and is_valid_vreg(vm) throw "select-wide-fp [simd]: invalid vector register"
+    let signed lbytes ← lane_byte_width(vc.shape.lane)
+    let bool fp_lane ← is_float_lane(vc.shape.lane)
+    let bool is64_lane ← vc.shape.lane ∈ [types.LaneTy.F64, types.LaneTy.I64]
+
+    match vc.op {
+        case simd_atomic.VectorOp.Select then buf.vec_bsl(vd, vn, vm)
+        case simd_atomic.VectorOp.BitAnd then buf.vec_and(vd, vn, vm)
+        case simd_atomic.VectorOp.BitOr then buf.vec_orr(vd, vn, vm)
+        case simd_atomic.VectorOp.BitXor then buf.vec_eor(vd, vn, vm)
+        case simd_atomic.VectorOp.Add {
+            if fp_lane {
+                buf.vec_fadd(is64_lane, vd, vn, vm)
+            }
+            else {
+                buf.vec_add(lbytes, vd, vn, vm)
+            }
+        }
+        case simd_atomic.VectorOp.Sub {
+            if fp_lane {
+                buf.vec_fsub(is64_lane, vd, vn, vm)
+            }
+            else {
+                buf.vec_sub(lbytes, vd, vn, vm)
+            }
+        }
+        case simd_atomic.VectorOp.Mul then select_vec_mul(mut buf, fp_lane, is64_lane, lbytes, vd, vn, vm)
+        case _ {}
+    }
 }
 
 @ public
 fn select_vector_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, simd_atomic.VerifiedSimdConstraint item, signed vd, signed vn, signed vm) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
-    }
+    verify_wide_fp_select_ready(ctx)
+    let profile.TargetProfile p ← ctx.target_profile
+    require simd_atomic.is_simd_proof_current(item, p) throw "select-wide-fp [stale-simd]: vector constraint proof is stale"
+    require item.constraint.func_id ≡ ctx.verified_func.func.id throw "select-wide-fp [simd]: vector constraint func_id mismatch"
+    let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_simd_constraint(item.constraint, p)
+    require errs.is_empty() throw "select-wide-fp [simd]: " + simd_atomic.format_constraint_error(errs[0])
+    let simd_atomic.VectorConstraint vc ← item.constraint
 
-    throw "aarch64 [not-yet]: NEON v128 constraint#§ for `§` (v§,v§,v§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, vd, vn, vm)
+    match vc.op {
+        case simd_atomic.VectorOp.Load {
+            require is_valid_vreg(vd) and is_valid_gpr(vn) throw "select-wide-fp [simd]: invalid vector load register"
+            buf.load_mem_q(vd, vn, vc.offset_bytes)
+        }
+        case simd_atomic.VectorOp.Store {
+            require is_valid_vreg(vd) and is_valid_gpr(vn) throw "select-wide-fp [simd]: invalid vector store register"
+            buf.store_mem_q(vd, vn, vc.offset_bytes)
+        }
+        case simd_atomic.VectorOp.Splat then select_vec_lane_op(mut buf, vc, vd, vn, vm)
+        case simd_atomic.VectorOp.ExtractLane then select_vec_lane_op(mut buf, vc, vd, vn, vm)
+        case simd_atomic.VectorOp.ReplaceLane then select_vec_lane_op(mut buf, vc, vd, vn, vm)
+        case _ then select_vec_alu_op(mut buf, vc, vd, vn, vm)
+    }
+}
+
+fn atomic_byte_width(types.Ty ty) → signed ⇥ string {
+    match ty {
+        case types.Ty.I8 then return 1
+        case types.Ty.I16 then return 2
+        case types.Ty.I32 then return 4
+        case types.Ty.I64 then return 8
+        case _ then throw "select-wide-fp [atomic]: unsupported atomic width `§`"(types.ty_name(ty))
+    }
+}
+
+fn scalar_atomic_width(ir.ScalarTy ty) → signed ⇥ string {
+    match ty {
+        case ir.ScalarTy.I8 then return 1
+        case ir.ScalarTy.I16 then return 2
+        case ir.ScalarTy.I32 then return 4
+        case ir.ScalarTy.I64 then return 8
+        case ir.ScalarTy.Ptr then return 8
+        case _ then throw "select-wide-fp [atomic]: unsupported scalar atomic width"
+    }
+}
+
+fn ordering_acq(ir.Ordering ord) → bool {
+    return ord ∈ [ir.Ordering.Acquire, ir.Ordering.AcqRel, ir.Ordering.SeqCst]
+}
+
+fn ordering_rel(ir.Ordering ord) → bool {
+    return ord ∈ [ir.Ordering.Release, ir.Ordering.AcqRel, ir.Ordering.SeqCst]
+}
+
+fn emit_fence(mut encode.CodeBuf cb, ir.Ordering ord) → void {
+    match ord {
+        case ir.Ordering.Relaxed {}
+        case ir.Ordering.Acquire then cb.dmb_ishld()
+        case ir.Ordering.Release then cb.dmb_ishst()
+        case ir.Ordering.AcqRel then cb.dmb_ish()
+        case ir.Ordering.SeqCst then cb.dmb_ish()
+    }
 }
 
 @ public
 fn select_atomic_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, simd_atomic.VerifiedAtomicConstraint item, signed rt, signed rn, signed rs) → void ⇥ string {
-    if buf.words.length() ≺ 0 {
-        buf.nop()
+    verify_wide_fp_select_ready(ctx)
+    let profile.TargetProfile p ← ctx.target_profile
+    require simd_atomic.is_atomic_proof_current(item, p) throw "select-wide-fp [stale-atomic]: atomic constraint proof is stale"
+    require item.constraint.func_id ≡ ctx.verified_func.func.id throw "select-wide-fp [atomic]: atomic constraint func_id mismatch"
+    let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_atomic_constraint(item.constraint, p)
+    require errs.is_empty() throw "select-wide-fp [atomic]: " + simd_atomic.format_constraint_error(errs[0])
+    let simd_atomic.AtomicConstraint ac ← item.constraint
+    let signed sz ← atomic_byte_width(ac.width_ty)
+    require is_valid_gpr(rt) and is_valid_gpr(rn) throw "select-wide-fp [atomic]: invalid atomic GPR"
+    mut signed base_reg ← rn
+
+    if ac.offset_bytes ≢ 0 {
+        buf.add_offset(encode.ADDR_SCRATCH0, rn, ac.offset_bytes, encode.ADDR_SCRATCH1)
+        base_reg ← encode.ADDR_SCRATCH0
     }
 
-    throw "aarch64 [not-yet]: atomic constraint#§ for `§` (regs §,§,§) is not yet implemented (Wave 4b #2698)"(item.constraint.id, ctx.target_profile.id, rt, rn, rs)
+    let bool acq ← ordering_acq(ac.ordering)
+    let bool rel ← ordering_rel(ac.ordering)
+
+    match ac.op {
+        case ir.AtomicOp.Load {
+            if ac.ordering ≡ ir.Ordering.Relaxed {
+                buf.ldr_uoff(sz, rt, base_reg, 0)
+            }
+            else {
+                buf.ldar(sz, rt, base_reg)
+            }
+        }
+        case ir.AtomicOp.Store {
+            if ac.ordering ≡ ir.Ordering.Relaxed {
+                buf.str_uoff(sz, rt, base_reg, 0)
+            }
+            else {
+                buf.stlr(sz, rt, base_reg)
+            }
+        }
+        case ir.AtomicOp.Add {
+            require is_valid_gpr(rs) throw "select-wide-fp [atomic]: invalid atomic add source register"
+            buf.ldadd(sz, acq, rel, rs, rt, base_reg)
+        }
+        case ir.AtomicOp.Exchange {
+            require is_valid_gpr(rs) throw "select-wide-fp [atomic]: invalid atomic exchange source register"
+            buf.swp(sz, acq, rel, rs, rt, base_reg)
+        }
+        case ir.AtomicOp.CompareExchange {
+            require is_valid_gpr(rs) throw "select-wide-fp [atomic]: invalid atomic cas expected register"
+            buf.cas(sz, acq, rel, rs, rt, base_reg)
+        }
+    }
+}
+
+fn scalar_ty_bytes(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I8 then return 1
+        case ir.ScalarTy.I16 then return 2
+        case ir.ScalarTy.I32 then return 4
+        case ir.ScalarTy.F32 then return 4
+        case ir.ScalarTy.I64 then return 8
+        case ir.ScalarTy.F64 then return 8
+        case ir.ScalarTy.Ptr then return 8
+        case ir.ScalarTy.I128 then return 16
+        case ir.ScalarTy.V128 let ? then return 16
+    }
+}
+
+fn is_i128_scalar(ir.ScalarTy ty) → bool {
+    return ty ≡ variant ir.ScalarTy.I128
+}
+
+fn is_float_scalar(ir.ScalarTy ty) → bool {
+    return ty ≡ variant ir.ScalarTy.F32 or ty ≡ variant ir.ScalarTy.F64
+}
+
+fn is_v128_scalar(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+fn build_frame_layout(ir.Func f, reg_plan.RegPlan rp) → FrameLayout {
+    mut map<signed, signed> slot_offsets ← empty
+    mut map<signed, signed> spill_offsets ← empty
+    mut signed cur_off ← 0
+    let bool has_slots ← ¬ f.slots.is_empty()
+    let signed slots_start_off ← cur_off
+
+    for from f.slots let sl {
+        cur_off ← align_up(cur_off, when sl.align ≻ 8 then sl.align else 8)
+        slot_offsets[sl.id] ← cur_off
+        cur_off ← cur_off + align_up(sl.size, 8)
+    }
+
+    let signed slots_bytes ← cur_off - slots_start_off
+    mut list<reg_plan.SpillRequest> sorted_spills ← empty
+
+    for from rp.spill_requests let req {
+        sorted_spills.append(req)
+    }
+
+    mut signed i ← 1
+
+    for ∞ while i ≺ sorted_spills.length() {
+        let reg_plan.SpillRequest key ← copy sorted_spills[i]
+        mut signed j ← i - 1
+
+        for ∞ while j ≽ 0 and sorted_spills[j].slot_index ≻ key.slot_index {
+            sorted_spills[j + 1] ← copy sorted_spills[j]
+            j ↓
+        }
+
+        sorted_spills[j + 1] ← key
+        i ↑
+    }
+
+    for from sorted_spills let req {
+        cur_off ← align_up(cur_off, req.align_bytes)
+        spill_offsets[req.slot_index] ← cur_off
+        cur_off ← cur_off + req.byte_size
+    }
+
+    cur_off ← align_up(cur_off, 16)
+    let signed fp_save_off ← cur_off
+    let signed fp_pairs ← (rp.callee_saved_fp_used.length() + 1) / 2
+    cur_off ← cur_off + fp_pairs * 16
+    let signed frame_bytes ← align_up(cur_off, 16)
+    return FrameLayout { slot_offsets ← slot_offsets, spill_offsets ← spill_offsets, fp_save_off ← fp_save_off, frame_bytes ← frame_bytes, has_slots ← has_slots, slots_start_off ← slots_start_off, slots_bytes ← slots_bytes }
+}
+
+fn index_assignments(reg_plan.RegPlan rp) → map<signed, reg_plan.RegAssignment> {
+    mut map<signed, reg_plan.RegAssignment> out ← empty
+
+    for from rp.assignments let a {
+        out[a.val] ← a
+    }
+
+    return out
+}
+
+fn require_assign(map<signed, reg_plan.RegAssignment> assigns, signed val) → reg_plan.RegAssignment ⇥ string {
+    let reg_plan.RegAssignment ∪ none a ← assigns.get(val)
+    require a ⊭ none throw "select-wide-fp [reg-plan]: missing assignment for v§"(val)
+    return a
+}
+
+fn val_spill_offset(FrameLayout lay, reg_plan.RegAssignment a) → signed ⇥ string {
+    match a.location {
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+            let signed ∪ none off ← lay.spill_offsets.get(slot_index)
+            require off ⊭ none throw "select-wide-fp [frame]: missing spill offset for slot §"(slot_index)
+            return off
+        }
+        case reg_plan.ValueLocation.Reg let ? then throw "select-wide-fp [frame]: expected spill location for v§"(a.val)
+    }
+}
+
+fn load_gpr_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed dst) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if dst ≢ reg.id {
+                cb.mov_x64(dst, reg.id)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.load_frame_u64(dst, off)
+        }
+    }
+}
+
+fn gpr_in_reg(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed scratch) → signed ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.load_frame_u64(scratch, off)
+            return scratch
+        }
+    }
+}
+
+fn dst_gpr_or(map<signed, reg_plan.RegAssignment> assigns, signed val, signed scratch) → signed ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return scratch
+    }
+}
+
+fn store_gpr_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed src) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ src {
+                cb.mov_x64(reg.id, src)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.store_frame_u64(src, off)
+        }
+    }
+}
+
+fn load_i128_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed r_lo, signed r_hi) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+            require hi ⊭ none throw "select-wide-fp [reg-plan]: missing pair_hi for i128 v§"(val)
+            emit_mov_pair(mut cb, r_lo, r_hi, reg.id, hi.id)
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.load_frame_u64(r_lo, off)
+            cb.load_frame_u64(r_hi, off + 8)
+        }
+    }
+}
+
+fn store_i128_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed r_lo, signed r_hi) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+            require hi ⊭ none throw "select-wide-fp [reg-plan]: missing pair_hi for i128 v§"(val)
+            emit_mov_pair(mut cb, reg.id, hi.id, r_lo, r_hi)
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.store_frame_u64(r_lo, off)
+            cb.store_frame_u64(r_hi, off + 8)
+        }
+    }
+}
+
+fn load_fp_spill(mut encode.CodeBuf cb, signed off, bool is64, signed scratch_vreg) → signed {
+    let signed sz ← when is64 then 8 else 4
+
+    if off ≽ 0 and off ≺ 4096 * sz and off % sz ≡ 0 {
+        if is64 {
+            cb.ldr_d_uoff(scratch_vreg, encode.SP, off)
+        }
+        else {
+            cb.ldr_s_uoff(scratch_vreg, encode.SP, off)
+        }
+    }
+    else {
+        cb.load_frame_u64(encode.SCRATCH4, off)
+        cb.fmov_from_gpr(is64, scratch_vreg, encode.SCRATCH4)
+    }
+
+    return scratch_vreg
+}
+
+fn load_fp_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, bool is64, signed scratch_vreg) → signed ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return load_fp_spill(mut cb, val_spill_offset(lay, a), is64, scratch_vreg)
+    }
+}
+
+fn dst_vreg_or(map<signed, reg_plan.RegAssignment> assigns, signed val, signed scratch) → signed ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return scratch
+    }
+}
+
+fn store_fp_spill(mut encode.CodeBuf cb, signed off, bool is64, signed src_vreg) → void {
+    let signed sz ← when is64 then 8 else 4
+
+    if off ≽ 0 and off ≺ 4096 * sz and off % sz ≡ 0 {
+        if is64 {
+            cb.str_d_uoff(src_vreg, encode.SP, off)
+        }
+        else {
+            cb.str_s_uoff(src_vreg, encode.SP, off)
+        }
+    }
+    else {
+        cb.fmov_to_gpr(is64, encode.SCRATCH4, src_vreg)
+        cb.store_frame_u64(encode.SCRATCH4, off)
+    }
+}
+
+fn store_fp_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, bool is64, signed src_vreg) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ src_vreg {
+                cb.fmov_fp(is64, reg.id, src_vreg)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then store_fp_spill(mut cb, val_spill_offset(lay, a), is64, src_vreg)
+    }
+}
+
+fn load_v128_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed scratch_vreg) → signed ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.load_frame_q(scratch_vreg, off)
+            return scratch_vreg
+        }
+    }
+}
+
+fn store_v128_val(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed src_vreg) → void ⇥ string {
+    let reg_plan.RegAssignment a ← require_assign(assigns, val)
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            if reg.id ≢ src_vreg {
+                cb.vec_mov(reg.id, src_vreg)
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? {
+            let signed off ← val_spill_offset(lay, a)
+            cb.store_frame_q(src_vreg, off)
+        }
+    }
+}
+
+fn emit_gpr_scalar_move(mut encode.CodeBuf cb, ScalarMove mv) → void {
+    mut signed src_r ← mv.src_reg
+
+    if ¬ mv.src_is_reg {
+        src_r ← encode.SCRATCH0
+        cb.load_frame_u64(src_r, mv.src_off)
+    }
+
+    if mv.dst_is_reg {
+        if mv.dst_reg ≢ src_r {
+            cb.mov_x64(mv.dst_reg, src_r)
+        }
+    }
+    else {
+        cb.store_frame_u64(src_r, mv.dst_off)
+    }
+}
+
+fn emit_fp_scalar_move(mut encode.CodeBuf cb, ScalarMove mv) → void {
+    mut signed src_r ← mv.src_reg
+
+    if ¬ mv.src_is_reg {
+        src_r ← encode.FP_SCRATCH0
+        cb.load_frame_u64(encode.SCRATCH0, mv.src_off)
+        cb.fmov_from_gpr(true, src_r, encode.SCRATCH0)
+    }
+
+    if mv.dst_is_reg {
+        if mv.dst_reg ≢ src_r {
+            cb.fmov_fp(true, mv.dst_reg, src_r)
+        }
+    }
+    else {
+        cb.fmov_to_gpr(true, encode.SCRATCH0, src_r)
+        cb.store_frame_u64(encode.SCRATCH0, mv.dst_off)
+    }
+}
+
+fn emit_vec_scalar_move(mut encode.CodeBuf cb, ScalarMove mv) → void {
+    mut signed src_r ← mv.src_reg
+
+    if ¬ mv.src_is_reg {
+        src_r ← encode.VEC_SCRATCH0
+        cb.load_frame_q(src_r, mv.src_off)
+    }
+
+    if mv.dst_is_reg {
+        if mv.dst_reg ≢ src_r {
+            cb.vec_mov(mv.dst_reg, src_r)
+        }
+    }
+    else {
+        cb.store_frame_q(src_r, mv.dst_off)
+    }
+}
+
+fn emit_scalar_move(mut encode.CodeBuf cb, signed bank_kind, ScalarMove mv) → void {
+    if bank_kind ≡ 0 {
+        emit_gpr_scalar_move(mut cb, mv)
+    }
+    elif bank_kind ≡ 1 {
+        emit_fp_scalar_move(mut cb, mv)
+    }
+    else {
+        emit_vec_scalar_move(mut cb, mv)
+    }
+}
+
+fn move_same_loc(ScalarMove a) → bool {
+    if a.dst_is_reg ≢ a.src_is_reg then return false
+
+    if a.dst_is_reg then return a.dst_reg ≡ a.src_reg
+
+    return a.dst_off ≡ a.src_off
+}
+
+fn move_dst_read_by_other(list<ScalarMove> rem, signed idx) → bool {
+    let ScalarMove cur ← rem[idx]
+
+    for exclusive rem.length() let j {
+        if j ≡ idx then continue
+
+        let ScalarMove other ← rem[j]
+
+        if cur.dst_is_reg and other.src_is_reg and cur.dst_reg ≡ other.src_reg {
+            return true
+        }
+
+        if ¬ cur.dst_is_reg and ¬ other.src_is_reg and cur.dst_off ≡ other.src_off {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn find_ready_move(list<ScalarMove> rem) → signed {
+    for exclusive rem.length() let i {
+        if ¬ move_dst_read_by_other(rem, i) then return i
+    }
+
+    return -1
+}
+
+fn remove_move_at(list<ScalarMove> rem, signed skip) → list<ScalarMove> {
+    mut list<ScalarMove> out ← empty
+
+    for exclusive rem.length() let i {
+        if i ≢ skip {
+            out.append(copy rem[i])
+        }
+    }
+
+    return out
+}
+
+fn rewrite_cycle_src(list<ScalarMove> rem, ScalarMove head, signed scratch_reg) → list<ScalarMove> {
+    mut list<ScalarMove> updated ← empty
+
+    for from rem let mv {
+        let bool reg_hit ← mv.src_is_reg and head.src_is_reg and mv.src_reg ≡ head.src_reg
+        let bool mem_hit ← ¬ mv.src_is_reg and ¬ head.src_is_reg and mv.src_off ≡ head.src_off
+
+        if reg_hit or mem_hit {
+            updated.append(ScalarMove { dst_is_reg ← mv.dst_is_reg, dst_reg ← mv.dst_reg, dst_off ← mv.dst_off, src_is_reg ← true, src_reg ← scratch_reg, src_off ← 0 })
+        }
+        else {
+            updated.append(copy mv)
+        }
+    }
+
+    return updated
+}
+
+fn run_parallel_moves(mut encode.CodeBuf cb, signed bank_kind, signed scratch_reg, list<ScalarMove> raw_moves) → void {
+    mut list<ScalarMove> rem ← empty
+
+    for from raw_moves let mv {
+        if ¬ move_same_loc(mv) {
+            rem.append(copy mv)
+        }
+    }
+
+    for ∞ while ¬ rem.is_empty() {
+        let signed ready ← find_ready_move(rem)
+
+        if ready ≽ 0 {
+            let ScalarMove mv ← copy rem[ready]
+            emit_scalar_move(mut cb, bank_kind, mv)
+            rem ← remove_move_at(rem, ready)
+            continue
+        }
+
+        let ScalarMove head ← copy rem[0]
+        let ScalarMove save_mv ← ScalarMove { dst_is_reg ← true, dst_reg ← scratch_reg, dst_off ← 0, src_is_reg ← head.src_is_reg, src_reg ← head.src_reg, src_off ← head.src_off }
+        emit_scalar_move(mut cb, bank_kind, save_mv)
+        rem ← rewrite_cycle_src(rem, head, scratch_reg)
+    }
+}
+
+fn extract_i128_loc_regs(FrameLayout lay, reg_plan.RegAssignment a) → list<signed> ⇥ string {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg {
+            let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+            require hi ⊭ none throw "select-wide-fp [reg-plan]: missing pair_hi on edge i128 v§"(a.val)
+            return [1, reg.id, hi.id, 0]
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return [0, -1, -1, val_spill_offset(lay, a)]
+    }
+}
+
+fn append_val_move(map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed dst_val, signed src_val, mut list<ScalarMove> gpr_moves, mut list<ScalarMove> fp_moves, mut list<ScalarMove> vec_moves) → void ⇥ string {
+    let reg_plan.RegAssignment da ← require_assign(assigns, dst_val)
+    let reg_plan.RegAssignment sa ← require_assign(assigns, src_val)
+
+    if is_i128_scalar(da.ty) {
+        let list<signed> dl ← extract_i128_loc_regs(lay, da)
+        let list<signed> sl ← extract_i128_loc_regs(lay, sa)
+        gpr_moves.append(ScalarMove { dst_is_reg ← dl[0] ≡ 1, dst_reg ← dl[1], dst_off ← dl[3], src_is_reg ← sl[0] ≡ 1, src_reg ← sl[1], src_off ← sl[3] })
+        gpr_moves.append(ScalarMove { dst_is_reg ← dl[0] ≡ 1, dst_reg ← dl[2], dst_off ← dl[3] + 8, src_is_reg ← sl[0] ≡ 1, src_reg ← sl[2], src_off ← sl[3] + 8 })
+        return
+    }
+
+    let bool d_is_reg ← da.location ⊨ reg_plan.ValueLocation.Reg
+    mut signed d_reg ← -1
+    mut signed d_off ← 0
+
+    match da.location {
+        case reg_plan.ValueLocation.Reg let reg then d_reg ← reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then d_off ← val_spill_offset(lay, da)
+    }
+
+    let bool s_is_reg ← sa.location ⊨ reg_plan.ValueLocation.Reg
+    mut signed s_reg ← -1
+    mut signed s_off ← 0
+
+    match sa.location {
+        case reg_plan.ValueLocation.Reg let reg then s_reg ← reg.id
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then s_off ← val_spill_offset(lay, sa)
+    }
+
+    let ScalarMove mv ← ScalarMove { dst_is_reg ← d_is_reg, dst_reg ← d_reg, dst_off ← d_off, src_is_reg ← s_is_reg, src_reg ← s_reg, src_off ← s_off }
+
+    if is_v128_scalar(da.ty) {
+        vec_moves.append(mv)
+    }
+    elif is_float_scalar(da.ty) {
+        fp_moves.append(mv)
+    }
+    else {
+        gpr_moves.append(mv)
+    }
+}
+
+fn emit_edge_copies(mut encode.CodeBuf cb, ir.Func f, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Edge edge) → void ⇥ string {
+    if edge.args.is_empty() then return
+
+    let ir.Block ∪ none dst_blk ← ir.find_block(f, edge.target)
+    require dst_blk ⊭ none throw "select-wide-fp [edge]: missing target block bb§"(edge.target)
+    require edge.args.length() ≡ dst_blk.params.length() throw "select-wide-fp [edge]: edge arity mismatch"
+    mut list<ScalarMove> gpr_moves ← empty
+    mut list<ScalarMove> fp_moves ← empty
+    mut list<ScalarMove> vec_moves ← empty
+
+    for exclusive edge.args.length() let i {
+        append_val_move(assigns, lay, dst_blk.params[i].val, edge.args[i], mut gpr_moves, mut fp_moves, mut vec_moves)
+    }
+
+    run_parallel_moves(mut cb, 0, encode.SCRATCH0, gpr_moves)
+    run_parallel_moves(mut cb, 1, encode.FP_SCRATCH0, fp_moves)
+    run_parallel_moves(mut cb, 2, encode.VEC_SCRATCH0, vec_moves)
+}
+
+fn save_callee_regs(mut encode.CodeBuf cb, reg_plan.RegPlan rp, FrameLayout lay) → void {
+    mut signed ci ← 0
+
+    for ∞ while ci ≺ rp.callee_saved_used.length() {
+        let signed r1 ← rp.callee_saved_used[ci].id
+        let signed r2 ← when ci + 1 ≺ rp.callee_saved_used.length() then rp.callee_saved_used[ci + 1].id else encode.XZR
+        cb.stp_pair_pre(r1, r2)
+        ci ← ci + 2
+    }
+
+    if lay.frame_bytes ≻ 0 {
+        cb.sub_sp(lay.frame_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    mut signed fi ← 0
+
+    for ∞ while fi + 1 ≺ rp.callee_saved_fp_used.length() {
+        let signed d1 ← rp.callee_saved_fp_used[fi].id
+        let signed d2 ← rp.callee_saved_fp_used[fi + 1].id
+        cb.stp_d_off(d1, d2, lay.fp_save_off + fi / 2 * 16)
+        fi ← fi + 2
+    }
+
+    if fi ≺ rp.callee_saved_fp_used.length() {
+        let signed off ← lay.fp_save_off + fi / 2 * 16
+        let signed d1 ← rp.callee_saved_fp_used[fi].id
+
+        if off ≺ 4096 * 8 {
+            cb.str_d_uoff(d1, encode.SP, off)
+        }
+        else {
+            cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+            cb.str_d_uoff(d1, encode.ADDR_SCRATCH1, 0)
+        }
+    }
+}
+
+fn store_entry_fp_or_vec_param(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.FuncParam param, mut signed next_fp, mut signed stack_off) → void ⇥ string {
+    if is_v128_scalar(param.ty) {
+        if next_fp ≺ 8 {
+            store_v128_val(mut cb, assigns, lay, param.val, next_fp)
+            next_fp ↑
+        }
+        else {
+            stack_off ← align_up(stack_off, 16)
+            cb.load_mem_q(encode.VEC_SCRATCH0, encode.FP, 16 + stack_off)
+            store_v128_val(mut cb, assigns, lay, param.val, encode.VEC_SCRATCH0)
+            stack_off ← stack_off + 16
+        }
+
+        return
+    }
+
+    let bool is64 ← param.ty ≡ variant ir.ScalarTy.F64
+
+    if next_fp ≺ 8 {
+        store_fp_val(mut cb, assigns, lay, param.val, is64, next_fp)
+        next_fp ↑
+        return
+    }
+
+    cb.load_mem(8, encode.SCRATCH0, encode.FP, 16 + stack_off)
+    cb.fmov_from_gpr(is64, encode.FP_SCRATCH0, encode.SCRATCH0)
+    store_fp_val(mut cb, assigns, lay, param.val, is64, encode.FP_SCRATCH0)
+    stack_off ← stack_off + 8
+}
+
+fn store_entry_gpr_param(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.FuncParam param, mut signed next_gpr, mut signed stack_off) → void ⇥ string {
+    if is_i128_scalar(param.ty) {
+        if next_gpr + 2 ≼ 8 {
+            store_i128_val(mut cb, assigns, lay, param.val, next_gpr, next_gpr + 1)
+            next_gpr ← next_gpr + 2
+        }
+        else {
+            cb.load_mem(8, encode.SCRATCH0, encode.FP, 16 + stack_off)
+            cb.load_mem(8, encode.SCRATCH1, encode.FP, 24 + stack_off)
+            store_i128_val(mut cb, assigns, lay, param.val, encode.SCRATCH0, encode.SCRATCH1)
+            stack_off ← stack_off + 16
+        }
+
+        return
+    }
+
+    if next_gpr ≺ 8 {
+        store_gpr_val(mut cb, assigns, lay, param.val, next_gpr)
+        next_gpr ↑
+        return
+    }
+
+    cb.load_mem(scalar_ty_bytes(param.ty), encode.SCRATCH0, encode.FP, 16 + stack_off)
+    store_gpr_val(mut cb, assigns, lay, param.val, encode.SCRATCH0)
+    stack_off ← stack_off + 8
+}
+
+fn emit_prologue(mut encode.CodeBuf cb, ir.Func f, reg_plan.RegPlan rp, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay) → void ⇥ string {
+    cb.stp_fp_lr_pre()
+    cb.mov_fp_sp()
+    save_callee_regs(mut cb, rp, lay)
+
+    if lay.has_slots {
+        mut signed zoff ← 0
+
+        for ∞ while zoff ≺ lay.slots_bytes {
+            cb.store_frame_u64(encode.XZR, lay.slots_start_off + zoff)
+            zoff ← zoff + 8
+        }
+    }
+
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+    mut signed stack_off ← 0
+
+    for from f.params let param {
+        if is_v128_scalar(param.ty) or is_float_scalar(param.ty) {
+            store_entry_fp_or_vec_param(mut cb, assigns, lay, param, mut next_fp, mut stack_off)
+        }
+        else {
+            store_entry_gpr_param(mut cb, assigns, lay, param, mut next_gpr, mut stack_off)
+        }
+    }
+}
+
+fn emit_epilogue(mut encode.CodeBuf cb, reg_plan.RegPlan rp, FrameLayout lay) → void {
+    mut signed fi ← 0
+
+    for ∞ while fi + 1 ≺ rp.callee_saved_fp_used.length() {
+        let signed d1 ← rp.callee_saved_fp_used[fi].id
+        let signed d2 ← rp.callee_saved_fp_used[fi + 1].id
+        cb.ldp_d_off(d1, d2, lay.fp_save_off + fi / 2 * 16)
+        fi ← fi + 2
+    }
+
+    if fi ≺ rp.callee_saved_fp_used.length() {
+        let signed off ← lay.fp_save_off + fi / 2 * 16
+        let signed d1 ← rp.callee_saved_fp_used[fi].id
+
+        if off ≺ 4096 * 8 {
+            cb.ldr_d_uoff(d1, encode.SP, off)
+        }
+        else {
+            cb.add_offset(encode.ADDR_SCRATCH1, encode.SP, off, encode.ADDR_SCRATCH0)
+            cb.ldr_d_uoff(d1, encode.ADDR_SCRATCH1, 0)
+        }
+    }
+
+    if lay.frame_bytes ≻ 0 {
+        cb.add_sp(lay.frame_bytes, encode.ADDR_SCRATCH0)
+    }
+
+    let signed gpr_pairs ← (rp.callee_saved_used.length() + 1) / 2
+    mut signed pi ← gpr_pairs - 1
+
+    for ∞ while pi ≽ 0 {
+        let signed r1 ← rp.callee_saved_used[pi * 2].id
+        let signed r2 ← when pi * 2 + 1 ≺ rp.callee_saved_used.length() then rp.callee_saved_used[pi * 2 + 1].id else encode.XZR
+        cb.ldp_pair_post(r1, r2)
+        pi ↓
+    }
+
+    cb.ldp_fp_lr_post()
+    cb.ret()
+}
+
+fn emit_const_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.ScalarConst val) → void ⇥ string {
+    match val {
+        case ir.ScalarConst.I8 let v {
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.mov_imm64(dst, v ∧ 0xFF)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarConst.I16 let v {
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.mov_imm64(dst, v ∧ 0xFFFF)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarConst.I32 let v {
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.mov_imm64(dst, v ∧ U128_LIMB_MASK)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarConst.I64 let v {
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.mov_imm64(dst, v)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarConst.NullPtr {
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.movz(dst, 0, 0)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarConst.I128 let raw {
+            let I128Pair pair ← parse_i128_str(raw)
+            let reg_plan.RegAssignment a ← require_assign(assigns, inst.result)
+
+            match a.location {
+                case reg_plan.ValueLocation.Reg let reg {
+                    let reg_plan.PhysReg ∪ none hi ← a.pair_hi
+                    require hi ⊭ none throw "select-wide-fp [reg-plan]: missing pair_hi for i128 v§"(inst.result)
+                    cb.mov_imm64(reg.id, pair.lo)
+                    cb.mov_imm64(hi.id, pair.hi)
+                }
+                case reg_plan.ValueLocation.Spill let ?, ?, ? {
+                    cb.mov_imm64(encode.SCRATCH0, pair.lo)
+                    cb.mov_imm64(encode.SCRATCH1, pair.hi)
+                    store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+                }
+            }
+        }
+        case ir.ScalarConst.F32 let raw {
+            let signed bits ← f32_raw_to_bits(raw)
+            let signed dst ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+            cb.mov_imm64(encode.SCRATCH0, bits)
+            cb.fmov_from_gpr(false, dst, encode.SCRATCH0)
+            store_fp_val(mut cb, assigns, lay, inst.result, false, dst)
+        }
+        case ir.ScalarConst.F64 let raw {
+            let signed bits ← f64_raw_to_bits(raw)
+            let signed dst ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+            cb.mov_imm64(encode.SCRATCH0, bits)
+            cb.fmov_from_gpr(true, dst, encode.SCRATCH0)
+            store_fp_val(mut cb, assigns, lay, inst.result, true, dst)
+        }
+    }
+}
+
+fn emit_scalar_div_rem(mut encode.CodeBuf cb, ir.IntBinOp op, signed sf, signed dst, signed r_lhs, signed r_rhs, string pfx) → void {
+    let string l_nz ← pfx + "_nz"
+    cb.cbnz(sf, r_rhs, l_nz)
+    cb.brk(4)
+    cb.bind(l_nz)
+
+    if op ≡ ir.IntBinOp.UDiv {
+        cb.udiv(sf, dst, r_lhs, r_rhs)
+        return
+    }
+
+    if op ≡ ir.IntBinOp.URem {
+        cb.udiv(sf, encode.SCRATCH3, r_lhs, r_rhs)
+        cb.msub(sf, dst, encode.SCRATCH3, r_rhs, r_lhs)
+        return
+    }
+
+    let bool is_rem ← op ≡ ir.IntBinOp.SRemFloor
+    let string l_done ← pfx + "_fdone"
+    cb.sdiv(sf, encode.SCRATCH3, r_lhs, r_rhs)
+    cb.msub(sf, encode.SCRATCH4, encode.SCRATCH3, r_rhs, r_lhs)
+    cb.cbz(sf, encode.SCRATCH4, l_done)
+    cb.eor_reg(sf, encode.IP0, r_lhs, r_rhs)
+    cb.cmp_reg(sf, encode.IP0, encode.XZR)
+    cb.b_cond_label(encode.COND_GE, l_done)
+
+    if is_rem {
+        cb.add_reg(sf, encode.SCRATCH4, encode.SCRATCH4, r_rhs)
+    }
+    else {
+        cb.sub_imm(encode.SCRATCH3, encode.SCRATCH3, 1)
+    }
+
+    cb.bind(l_done)
+
+    if is_rem {
+        cb.mov_x64(dst, encode.SCRATCH4)
+    }
+    else {
+        cb.mov_x64(dst, encode.SCRATCH3)
+    }
+}
+
+fn emit_scalar_int_bin(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← when scalar_ty_bytes(inst.ty) ≡ 8 then 1 else 0
+    let signed r_lhs ← gpr_in_reg(mut cb, assigns, lay, lhs, encode.SCRATCH0)
+    let signed r_rhs ← gpr_in_reg(mut cb, assigns, lay, rhs, encode.SCRATCH1)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH2)
+    let string pfx ← "Ls_§"(cb.words.length())
+
+    match op {
+        case ir.IntBinOp.Add then cb.add_reg(sf, dst, r_lhs, r_rhs)
+        case ir.IntBinOp.Sub then cb.sub_reg(sf, dst, r_lhs, r_rhs)
+        case ir.IntBinOp.Mul then cb.mul_reg(sf, dst, r_lhs, r_rhs)
+        case _ then emit_scalar_div_rem(mut cb, op, sf, dst, r_lhs, r_rhs, pfx)
+    }
+
+    if inst.ty ≡ variant ir.ScalarTy.I8 {
+        cb.uxtb(dst, dst)
+    }
+    elif inst.ty ≡ variant ir.ScalarTy.I16 {
+        cb.uxth(dst, dst)
+    }
+
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn emit_scalar_int_ovf(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.IntOvfOp op, signed lhs, signed rhs) → void ⇥ string {
+    require inst.results.length() ≡ 2 throw "select-wide-fp [int-ovf]: expected 2 result bindings"
+    let signed r0 ← inst.results[0].val
+    let signed r1 ← inst.results[1].val
+    let signed sf ← when scalar_ty_bytes(inst.results[0].ty) ≡ 8 then 1 else 0
+    let signed r_lhs ← gpr_in_reg(mut cb, assigns, lay, lhs, encode.SCRATCH0)
+    let signed r_rhs ← gpr_in_reg(mut cb, assigns, lay, rhs, encode.SCRATCH1)
+    let signed dst ← dst_gpr_or(assigns, r0, encode.SCRATCH2)
+
+    match op {
+        case ir.IntOvfOp.SAddOvf {
+            cb.adds_reg(sf, dst, r_lhs, r_rhs)
+            cb.cset(encode.SCRATCH3, encode.COND_VS)
+        }
+        case ir.IntOvfOp.UAddOvf {
+            cb.adds_reg(sf, dst, r_lhs, r_rhs)
+            cb.cset(encode.SCRATCH3, encode.COND_CS)
+        }
+        case ir.IntOvfOp.SSubOvf {
+            cb.subs_reg(sf, dst, r_lhs, r_rhs)
+            cb.cset(encode.SCRATCH3, encode.COND_VS)
+        }
+        case ir.IntOvfOp.USubOvf {
+            cb.subs_reg(sf, dst, r_lhs, r_rhs)
+            cb.cset(encode.SCRATCH3, encode.COND_CC)
+        }
+        case ir.IntOvfOp.UMulOvf {
+            if sf ≡ 1 {
+                cb.mul_reg(1, encode.SCRATCH4, r_lhs, r_rhs)
+                cb.umulh(encode.IP0, r_lhs, r_rhs)
+                cb.cmp_reg(1, encode.IP0, encode.XZR)
+                cb.cset(encode.SCRATCH3, encode.COND_NE)
+                cb.mov_x64(dst, encode.SCRATCH4)
+            }
+            else {
+                cb.mov_w32(encode.SCRATCH4, r_lhs)
+                cb.mov_w32(encode.IP0, r_rhs)
+                cb.mul_reg(1, encode.SCRATCH4, encode.SCRATCH4, encode.IP0)
+                cb.lsr_imm64(encode.IP0, encode.SCRATCH4, 32)
+                cb.cmp_reg(1, encode.IP0, encode.XZR)
+                cb.cset(encode.SCRATCH3, encode.COND_NE)
+                cb.mov_w32(dst, encode.SCRATCH4)
+            }
+        }
+        case ir.IntOvfOp.SMulOvf {
+            if sf ≡ 1 {
+                cb.mul_reg(1, encode.SCRATCH4, r_lhs, r_rhs)
+                cb.smulh(encode.IP0, r_lhs, r_rhs)
+                cb.asr_imm64(encode.IP1, encode.SCRATCH4, 63)
+                cb.cmp_reg(1, encode.IP0, encode.IP1)
+                cb.cset(encode.SCRATCH3, encode.COND_NE)
+                cb.mov_x64(dst, encode.SCRATCH4)
+            }
+            else {
+                cb.sxtw(encode.SCRATCH4, r_lhs)
+                cb.sxtw(encode.IP0, r_rhs)
+                cb.mul_reg(1, encode.SCRATCH4, encode.SCRATCH4, encode.IP0)
+                cb.sxtw(encode.IP0, encode.SCRATCH4)
+                cb.cmp_reg(1, encode.SCRATCH4, encode.IP0)
+                cb.cset(encode.SCRATCH3, encode.COND_NE)
+                cb.mov_w32(dst, encode.SCRATCH4)
+            }
+        }
+    }
+
+    store_gpr_val(mut cb, assigns, lay, r0, dst)
+    store_gpr_val(mut cb, assigns, lay, r1, encode.SCRATCH3)
+}
+
+fn emit_scalar_sat_signed(mut encode.CodeBuf cb, bool is_sub, signed sf, signed r_lhs, signed r_rhs, string pfx) → void {
+    let string l_done ← pfx + "_done"
+    let string l_min ← pfx + "_min"
+
+    if is_sub {
+        cb.subs_reg(sf, encode.SCRATCH3, r_lhs, r_rhs)
+    }
+    else {
+        cb.adds_reg(sf, encode.SCRATCH3, r_lhs, r_rhs)
+    }
+
+    cb.b_cond_label(encode.COND_VC, l_done)
+    cb.cmp_reg(sf, encode.SCRATCH3, encode.XZR)
+    cb.b_cond_label(encode.COND_GE, l_min)
+    cb.mov_imm64(encode.SCRATCH3, when sf ≡ 1 then MAX_I64_VAL else 0x7FFFFFFF)
+    cb.b_label(l_done)
+    cb.bind(l_min)
+    cb.mov_imm64(encode.SCRATCH3, when sf ≡ 1 then SIGN_BIT_I64 else 0x80000000)
+    cb.bind(l_done)
+}
+
+fn emit_scalar_sat_unsigned(mut encode.CodeBuf cb, bool is_sub, signed sf, signed r_lhs, signed r_rhs, string pfx) → void {
+    let string l_done ← pfx + "_done"
+
+    if is_sub {
+        cb.subs_reg(sf, encode.SCRATCH3, r_lhs, r_rhs)
+        cb.b_cond_label(encode.COND_CS, l_done)
+        cb.movz(encode.SCRATCH3, 0, 0)
+    }
+    else {
+        cb.adds_reg(sf, encode.SCRATCH3, r_lhs, r_rhs)
+        cb.b_cond_label(encode.COND_CC, l_done)
+        cb.mov_imm64(encode.SCRATCH3, when sf ≡ 1 then -1 else U128_LIMB_MASK)
+    }
+
+    cb.bind(l_done)
+}
+
+fn emit_scalar_int_sat(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.IntSatOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← when scalar_ty_bytes(inst.ty) ≡ 8 then 1 else 0
+    let signed r_lhs ← gpr_in_reg(mut cb, assigns, lay, lhs, encode.SCRATCH0)
+    let signed r_rhs ← gpr_in_reg(mut cb, assigns, lay, rhs, encode.SCRATCH1)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH2)
+    let string pfx ← "Lssat_§"(cb.words.length())
+
+    match op {
+        case ir.IntSatOp.SAddSat then emit_scalar_sat_signed(mut cb, false, sf, r_lhs, r_rhs, pfx)
+        case ir.IntSatOp.SSubSat then emit_scalar_sat_signed(mut cb, true, sf, r_lhs, r_rhs, pfx)
+        case ir.IntSatOp.UAddSat then emit_scalar_sat_unsigned(mut cb, false, sf, r_lhs, r_rhs, pfx)
+        case ir.IntSatOp.USubSat then emit_scalar_sat_unsigned(mut cb, true, sf, r_lhs, r_rhs, pfx)
+    }
+
+    if dst ≢ encode.SCRATCH3 {
+        cb.mov_x64(dst, encode.SCRATCH3)
+    }
+
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn prep_shift_lhs(mut encode.CodeBuf cb, ir.ScalarTy ty, bool signed_ext, signed sf, signed r_lhs) → void {
+    if ty ≡ variant ir.ScalarTy.I8 {
+        if signed_ext {
+            cb.sxtb(encode.SCRATCH3, r_lhs)
+        }
+        else {
+            cb.uxtb(encode.SCRATCH3, r_lhs)
+        }
+    }
+    elif ty ≡ variant ir.ScalarTy.I16 {
+        if signed_ext {
+            cb.sxth(encode.SCRATCH3, r_lhs)
+        }
+        else {
+            cb.uxth(encode.SCRATCH3, r_lhs)
+        }
+    }
+    elif sf ≡ 0 {
+        cb.mov_w32(encode.SCRATCH3, r_lhs)
+    }
+    else {
+        cb.mov_x64(encode.SCRATCH3, r_lhs)
+    }
+}
+
+fn emit_scalar_bit_bin(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.BitOp op, signed lhs, signed rhs) → void ⇥ string {
+    let signed sf ← when scalar_ty_bytes(inst.ty) ≡ 8 then 1 else 0
+    let signed r_lhs ← gpr_in_reg(mut cb, assigns, lay, lhs, encode.SCRATCH0)
+    let signed r_rhs ← gpr_in_reg(mut cb, assigns, lay, rhs, encode.SCRATCH1)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH2)
+
+    match op {
+        case ir.BitOp.And then cb.and_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Or then cb.orr_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Xor then cb.eor_reg(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.Shl then cb.lslv(sf, dst, r_lhs, r_rhs)
+        case ir.BitOp.LShr {
+            prep_shift_lhs(mut cb, inst.ty, false, sf, r_lhs)
+            cb.lsrv(sf, dst, encode.SCRATCH3, r_rhs)
+        }
+        case ir.BitOp.AShr {
+            prep_shift_lhs(mut cb, inst.ty, true, sf, r_lhs)
+            cb.asrv(sf, dst, encode.SCRATCH3, r_rhs)
+        }
+    }
+
+    if inst.ty ≡ variant ir.ScalarTy.I8 {
+        cb.uxtb(dst, dst)
+    }
+    elif inst.ty ≡ variant ir.ScalarTy.I16 {
+        cb.uxth(dst, dst)
+    }
+
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn scalar_cmp_cond(ir.CmpOp op) → signed ⇥ string {
+    match op {
+        case ir.CmpOp.Eq then return encode.COND_EQ
+        case ir.CmpOp.Ne then return encode.COND_NE
+        case ir.CmpOp.SLt then return encode.COND_LT
+        case ir.CmpOp.SLe then return encode.COND_LE
+        case ir.CmpOp.SGt then return encode.COND_GT
+        case ir.CmpOp.SGe then return encode.COND_GE
+        case ir.CmpOp.ULt then return encode.COND_CC
+        case ir.CmpOp.ULe then return encode.COND_LS
+        case ir.CmpOp.UGt then return encode.COND_HI
+        case ir.CmpOp.UGe then return encode.COND_CS
+        case _ then throw "select-wide-fp [cmp]: unsupported integer cmp op"
+    }
+}
+
+fn emit_scalar_cmp(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.CmpOp op, signed lhs, signed rhs) → void ⇥ string {
+    let reg_plan.RegAssignment la ← require_assign(assigns, lhs)
+
+    if is_float_scalar(la.ty) {
+        let bool is64 ← la.ty ≡ variant ir.ScalarTy.F64
+        let signed fl ← load_fp_val(mut cb, assigns, lay, lhs, is64, encode.FP_SCRATCH0)
+        let signed fr ← load_fp_val(mut cb, assigns, lay, rhs, is64, encode.FP_SCRATCH1)
+        cb.fcmp(is64, fl, fr)
+        let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+        cb.cset(dst, ir_float_cmp_cond(op))
+        store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        return
+    }
+
+    if is_i128_scalar(la.ty) {
+        load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
+        load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
+        let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH4)
+        let string pfx ← "Licmp_§"(cb.words.length())
+        emit_i128_cmp_core(mut cb, op, dst, pfx)
+        store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        return
+    }
+
+    let signed sf ← when scalar_ty_bytes(la.ty) ≡ 8 then 1 else 0
+    let bool is_signed ← op ∈ [ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe]
+    mut signed r_lhs ← gpr_in_reg(mut cb, assigns, lay, lhs, encode.SCRATCH0)
+    mut signed r_rhs ← gpr_in_reg(mut cb, assigns, lay, rhs, encode.SCRATCH1)
+
+    if la.ty ∈ [variant ir.ScalarTy.I8, variant ir.ScalarTy.I16] {
+        let types.Ty nty ← when la.ty ≡ variant ir.ScalarTy.I8 then variant types.Ty.I8 else variant types.Ty.I16
+        emit_narrow_extend_to_64(mut cb, nty, is_signed, encode.SCRATCH0, r_lhs)
+        emit_narrow_extend_to_64(mut cb, nty, is_signed, encode.SCRATCH1, r_rhs)
+        r_lhs ← encode.SCRATCH0
+        r_rhs ← encode.SCRATCH1
+    }
+
+    cb.cmp_reg(sf, r_lhs, r_rhs)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH2)
+    cb.cset(dst, scalar_cmp_cond(op))
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn find_fma_constraint(WideFpSelectContext ctx, ir.Origin orig) → float_ops.VerifiedFloatConstraint ∪ none {
+    for from ctx.float_constraints let fc {
+        if fc.constraint.origin.lir_block ≡ orig.lir_block and fc.constraint.origin.lir_inst ≡ orig.lir_inst {
+            match fc.constraint.op {
+                case float_ops.FloatOp.Fma let ?, ?, ?, ?, ?, ?, ?, ?, ? then return fc
+                case _ {}
+            }
+        }
+    }
+
+    return null
+}
+
+fn emit_float_bin_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.FloatBinOp op, signed lhs, signed rhs) → void ⇥ string {
+    let bool is64 ← inst.ty ≡ variant ir.ScalarTy.F64
+    let signed fl ← load_fp_val(mut cb, assigns, lay, lhs, is64, encode.FP_SCRATCH0)
+    let signed fr ← load_fp_val(mut cb, assigns, lay, rhs, is64, encode.FP_SCRATCH1)
+    let signed dst ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH2)
+
+    match op {
+        case ir.FloatBinOp.Add then cb.fadd(is64, dst, fl, fr)
+        case ir.FloatBinOp.Sub then cb.fsub(is64, dst, fl, fr)
+        case ir.FloatBinOp.Mul then cb.fmul(is64, dst, fl, fr)
+        case ir.FloatBinOp.Div then cb.fdiv(is64, dst, fl, fr)
+    }
+
+    store_fp_val(mut cb, assigns, lay, inst.result, is64, dst)
+}
+
+fn emit_fma_inst(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed a, signed b, signed c) → void ⇥ string {
+    let bool is64 ← inst.ty ≡ variant ir.ScalarTy.F64
+    let signed fa ← load_fp_val(mut cb, assigns, lay, a, is64, encode.FP_SCRATCH0)
+    let signed fb ← load_fp_val(mut cb, assigns, lay, b, is64, encode.FP_SCRATCH1)
+    let signed fc ← load_fp_val(mut cb, assigns, lay, c, is64, encode.FP_SCRATCH2)
+    let signed dst ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+    let float_ops.VerifiedFloatConstraint ∪ none fcon ← find_fma_constraint(ctx, inst.origin)
+    mut bool use_fused ← ctx.enable_fma
+
+    if fcon ⊭ none {
+        use_fused ← fcon.decision ≡ float_ops.FloatDecision.DirectFused and ctx.enable_fma
+    }
+
+    if use_fused {
+        cb.fmadd(is64, dst, fa, fb, fc)
+    }
+    else {
+        cb.fmul(is64, encode.FP_SCRATCH0, fa, fb)
+        cb.fadd(is64, dst, encode.FP_SCRATCH0, fc)
+    }
+
+    store_fp_val(mut cb, assigns, lay, inst.result, is64, dst)
+}
+
+fn emit_select_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed cond, signed then_val, signed else_val) → void ⇥ string {
+    let signed rc ← gpr_in_reg(mut cb, assigns, lay, cond, encode.SCRATCH0)
+
+    if is_i128_scalar(inst.ty) {
+        cb.mov_x64(encode.SCRATCH4, rc)
+        load_i128_val(mut cb, assigns, lay, then_val, encode.SCRATCH0, encode.SCRATCH1)
+        load_i128_val(mut cb, assigns, lay, else_val, encode.SCRATCH2, encode.SCRATCH3)
+        cb.tst_imm_u8(encode.SCRATCH4)
+        cb.csel(1, encode.IP0, encode.SCRATCH0, encode.SCRATCH2, encode.COND_NE)
+        cb.csel(1, encode.IP1, encode.SCRATCH1, encode.SCRATCH3, encode.COND_NE)
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.IP0, encode.IP1)
+        return
+    }
+
+    if is_float_scalar(inst.ty) {
+        let bool is64 ← inst.ty ≡ variant ir.ScalarTy.F64
+        let string l_false ← "Lfsel_f_§"(cb.words.length())
+        let string l_done ← "Lfsel_d_§"(cb.words.length())
+        let signed dst ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH2)
+        cb.tst_imm_u8(rc)
+        cb.b_cond_label(encode.COND_EQ, l_false)
+        let signed vt ← load_fp_val(mut cb, assigns, lay, then_val, is64, encode.FP_SCRATCH0)
+
+        if dst ≢ vt {
+            cb.fmov_fp(is64, dst, vt)
+        }
+
+        cb.b_label(l_done)
+        cb.bind(l_false)
+        let signed vf ← load_fp_val(mut cb, assigns, lay, else_val, is64, encode.FP_SCRATCH1)
+
+        if dst ≢ vf {
+            cb.fmov_fp(is64, dst, vf)
+        }
+
+        cb.bind(l_done)
+        store_fp_val(mut cb, assigns, lay, inst.result, is64, dst)
+        return
+    }
+
+    if is_v128_scalar(inst.ty) {
+        let string l_false ← "Lvsel_f_§"(cb.words.length())
+        let string l_done ← "Lvsel_d_§"(cb.words.length())
+        let signed dst ← dst_vreg_or(assigns, inst.result, encode.VEC_SCRATCH2)
+        cb.tst_imm_u8(rc)
+        cb.b_cond_label(encode.COND_EQ, l_false)
+        let signed vt ← load_v128_val(mut cb, assigns, lay, then_val, encode.VEC_SCRATCH0)
+
+        if dst ≢ vt {
+            cb.vec_mov(dst, vt)
+        }
+
+        cb.b_label(l_done)
+        cb.bind(l_false)
+        let signed vf ← load_v128_val(mut cb, assigns, lay, else_val, encode.VEC_SCRATCH1)
+
+        if dst ≢ vf {
+            cb.vec_mov(dst, vf)
+        }
+
+        cb.bind(l_done)
+        store_v128_val(mut cb, assigns, lay, inst.result, dst)
+        return
+    }
+
+    let signed sf ← when scalar_ty_bytes(inst.ty) ≡ 8 then 1 else 0
+    let signed rt ← gpr_in_reg(mut cb, assigns, lay, then_val, encode.SCRATCH1)
+    let signed rf ← gpr_in_reg(mut cb, assigns, lay, else_val, encode.SCRATCH2)
+    cb.tst_imm_u8(rc)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH3)
+    cb.csel(sf, dst, rt, rf, encode.COND_NE)
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn emit_copy_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed src) → void ⇥ string {
+    if is_i128_scalar(inst.ty) {
+        load_i128_val(mut cb, assigns, lay, src, encode.SCRATCH0, encode.SCRATCH1)
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
+    if is_float_scalar(inst.ty) {
+        let bool is64 ← inst.ty ≡ variant ir.ScalarTy.F64
+        let signed vs ← load_fp_val(mut cb, assigns, lay, src, is64, encode.FP_SCRATCH0)
+        store_fp_val(mut cb, assigns, lay, inst.result, is64, vs)
+        return
+    }
+
+    if is_v128_scalar(inst.ty) {
+        let signed vs ← load_v128_val(mut cb, assigns, lay, src, encode.VEC_SCRATCH0)
+        store_v128_val(mut cb, assigns, lay, inst.result, vs)
+        return
+    }
+
+    let signed rs ← gpr_in_reg(mut cb, assigns, lay, src, encode.SCRATCH0)
+    store_gpr_val(mut cb, assigns, lay, inst.result, rs)
+}
+
+fn ir_scalar_to_types_ty(ir.ScalarTy ty) → types.Ty ⇥ string {
+    match ty {
+        case ir.ScalarTy.I8 then return variant types.Ty.I8
+        case ir.ScalarTy.I16 then return variant types.Ty.I16
+        case ir.ScalarTy.I32 then return variant types.Ty.I32
+        case ir.ScalarTy.I64 then return variant types.Ty.I64
+        case ir.ScalarTy.F32 then return variant types.Ty.F32
+        case ir.ScalarTy.F64 then return variant types.Ty.F64
+        case _ then throw "select-wide-fp [convert]: unexpected scalar type"
+    }
+}
+
+fn emit_convert_int_width(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    let bool is_signed ← op ≡ variant ir.ConvertOp.SExt
+
+    if is_i128_scalar(dst_ty) {
+        let signed rs ← gpr_in_reg(mut cb, assigns, lay, src, encode.SCRATCH0)
+        emit_narrow_extend_to_64(mut cb, ir_scalar_to_types_ty(src_ty), is_signed, encode.SCRATCH0, rs)
+
+        if is_signed {
+            cb.asr_imm64(encode.SCRATCH1, encode.SCRATCH0, 63)
+        }
+        else {
+            cb.movz(encode.SCRATCH1, 0, 0)
+        }
+
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
+    if is_i128_scalar(src_ty) {
+        load_i128_val(mut cb, assigns, lay, src, encode.SCRATCH0, encode.SCRATCH1)
+        emit_narrow_mask(mut cb, ir_scalar_to_types_ty(dst_ty), encode.SCRATCH0, encode.SCRATCH0)
+        store_gpr_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0)
+        return
+    }
+
+    let signed rs ← gpr_in_reg(mut cb, assigns, lay, src, encode.SCRATCH0)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH1)
+
+    if op ≡ variant ir.ConvertOp.Trunc {
+        emit_narrow_mask(mut cb, ir_scalar_to_types_ty(dst_ty), dst, rs)
+    }
+    else {
+        emit_narrow_extend_to_64(mut cb, ir_scalar_to_types_ty(src_ty), is_signed, dst, rs)
+        emit_narrow_mask(mut cb, ir_scalar_to_types_ty(dst_ty), dst, dst)
+    }
+
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn emit_convert_bitcast(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    if is_i128_scalar(src_ty) and is_v128_scalar(dst_ty) {
+        load_i128_val(mut cb, assigns, lay, src, encode.SCRATCH0, encode.SCRATCH1)
+        let signed vd ← dst_vreg_or(assigns, inst.result, encode.VEC_SCRATCH0)
+        cb.vec_ins_gpr(8, vd, 0, encode.SCRATCH0)
+        cb.vec_ins_gpr(8, vd, 1, encode.SCRATCH1)
+        store_v128_val(mut cb, assigns, lay, inst.result, vd)
+        return
+    }
+
+    if is_v128_scalar(src_ty) and is_i128_scalar(dst_ty) {
+        let signed vs ← load_v128_val(mut cb, assigns, lay, src, encode.VEC_SCRATCH0)
+        cb.vec_umov_gpr(8, encode.SCRATCH0, vs, 0)
+        cb.vec_umov_gpr(8, encode.SCRATCH1, vs, 1)
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
+    if is_float_scalar(src_ty) and ¬ is_float_scalar(dst_ty) {
+        let bool is64 ← src_ty ≡ variant ir.ScalarTy.F64
+        let signed vs ← load_fp_val(mut cb, assigns, lay, src, is64, encode.FP_SCRATCH0)
+        let signed rd ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+        cb.fmov_to_gpr(is64, rd, vs)
+        store_gpr_val(mut cb, assigns, lay, inst.result, rd)
+        return
+    }
+
+    if ¬ is_float_scalar(src_ty) and is_float_scalar(dst_ty) {
+        let bool is64 ← dst_ty ≡ variant ir.ScalarTy.F64
+        let signed rs ← gpr_in_reg(mut cb, assigns, lay, src, encode.SCRATCH0)
+        let signed vd ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+        cb.fmov_from_gpr(is64, vd, rs)
+        store_fp_val(mut cb, assigns, lay, inst.result, is64, vd)
+        return
+    }
+
+    emit_copy_inst(mut cb, assigns, lay, inst, src)
+}
+
+fn emit_convert_int_to_fp(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, bool is_signed, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    let bool dst64 ← dst_ty ≡ variant ir.ScalarTy.F64
+
+    if is_i128_scalar(src_ty) {
+        load_i128_val(mut cb, assigns, lay, src, 0, 1)
+        let wide.WideConvertOp wop ← when is_signed then wide.WideConvertOp.SiToFp else wide.WideConvertOp.UiToFp
+        let string sym ← wide_convert_helper(wop, variant types.Ty.I64, ir_scalar_to_types_ty(dst_ty), null)
+        cb.bl_symbol(0, runtime_helper_sym(p, sym))
+        store_fp_val(mut cb, assigns, lay, inst.result, dst64, 0)
+        return
+    }
+
+    let signed rs ← gpr_in_reg(mut cb, assigns, lay, src, encode.SCRATCH0)
+    emit_narrow_extend_to_64(mut cb, ir_scalar_to_types_ty(src_ty), is_signed, encode.SCRATCH0, rs)
+    let signed vd ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+
+    if is_signed {
+        cb.scvtf(dst64, 1, vd, encode.SCRATCH0)
+    }
+    else {
+        cb.ucvtf(dst64, 1, vd, encode.SCRATCH0)
+    }
+
+    store_fp_val(mut cb, assigns, lay, inst.result, dst64, vd)
+}
+
+fn emit_convert_fp_to_int(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, bool is_signed, types.RoundingMode mode, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    let bool src64 ← src_ty ≡ variant ir.ScalarTy.F64
+
+    if is_i128_scalar(dst_ty) {
+        let signed vs ← load_fp_val(mut cb, assigns, lay, src, src64, 0)
+
+        if vs ≢ 0 {
+            cb.fmov_fp(src64, 0, vs)
+        }
+
+        let wide.WideConvertOp wop ← when is_signed then wide.WideConvertOp.FpToSi else wide.WideConvertOp.FpToUi
+        let string sym ← wide_convert_helper(wop, ir_scalar_to_types_ty(src_ty), variant types.Ty.I64, mode)
+        cb.bl_symbol(0, runtime_helper_sym(p, sym))
+        store_i128_val(mut cb, assigns, lay, inst.result, 0, 1)
+        return
+    }
+
+    let signed vs ← load_fp_val(mut cb, assigns, lay, src, src64, encode.FP_SCRATCH1)
+    let signed rd ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+    let string pfx ← when is_signed then "Lf2i_§"(cb.words.length()) else "Lf2u_§"(cb.words.length())
+    emit_fp_to_int_from_vreg(mut cb, src64, dst_ty, is_signed, mode, rd, vs, pfx)
+    store_gpr_val(mut cb, assigns, lay, inst.result, rd)
+}
+
+fn emit_convert_inst(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+    let reg_plan.RegAssignment sa ← require_assign(assigns, src)
+    let ir.ScalarTy src_ty ← sa.ty
+
+    match op {
+        case ir.ConvertOp.SExt then emit_convert_int_width(mut cb, assigns, lay, inst, op, src, src_ty, dst_ty)
+        case ir.ConvertOp.ZExt then emit_convert_int_width(mut cb, assigns, lay, inst, op, src, src_ty, dst_ty)
+        case ir.ConvertOp.Trunc then emit_convert_int_width(mut cb, assigns, lay, inst, op, src, src_ty, dst_ty)
+        case ir.ConvertOp.FloatPromote {
+            let signed vs ← load_fp_val(mut cb, assigns, lay, src, false, encode.FP_SCRATCH0)
+            let signed vd ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH1)
+            cb.fcvt_s_to_d(vd, vs)
+            store_fp_val(mut cb, assigns, lay, inst.result, true, vd)
+        }
+        case ir.ConvertOp.FloatDemote {
+            let signed vs ← load_fp_val(mut cb, assigns, lay, src, true, encode.FP_SCRATCH0)
+            let signed vd ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH1)
+            cb.fcvt_d_to_s(vd, vs)
+            store_fp_val(mut cb, assigns, lay, inst.result, false, vd)
+        }
+        case ir.ConvertOp.Bitcast then emit_convert_bitcast(mut cb, assigns, lay, inst, src, src_ty, dst_ty)
+        case ir.ConvertOp.SIntToFloat then emit_convert_int_to_fp(mut cb, p, assigns, lay, inst, true, src, src_ty, dst_ty)
+        case ir.ConvertOp.UIntToFloat then emit_convert_int_to_fp(mut cb, p, assigns, lay, inst, false, src, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToSInt let mode then emit_convert_fp_to_int(mut cb, p, assigns, lay, inst, true, mode, src, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToUInt let mode then emit_convert_fp_to_int(mut cb, p, assigns, lay, inst, false, mode, src, src_ty, dst_ty)
+    }
+}
+
+fn emit_load_fp(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed r_addr, signed offset, bool is64) → void ⇥ string {
+    let signed vd ← dst_vreg_or(assigns, inst.result, encode.FP_SCRATCH0)
+    let signed sz ← when is64 then 8 else 4
+    mut signed base ← r_addr
+    mut signed disp ← offset
+
+    if offset ≺ 0 or offset ≽ 4096 * sz or offset % sz ≢ 0 {
+        cb.add_offset(encode.ADDR_SCRATCH1, r_addr, offset, encode.ADDR_SCRATCH0)
+        base ← encode.ADDR_SCRATCH1
+        disp ← 0
+    }
+
+    if is64 {
+        cb.ldr_d_uoff(vd, base, disp)
+    }
+    else {
+        cb.ldr_s_uoff(vd, base, disp)
+    }
+
+    store_fp_val(mut cb, assigns, lay, inst.result, is64, vd)
+}
+
+fn emit_load_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed addr, signed offset, ir.ScalarTy ty) → void ⇥ string {
+    let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+
+    if is_i128_scalar(ty) {
+        cb.load_mem(8, encode.SCRATCH0, r_addr, offset)
+        cb.load_mem(8, encode.SCRATCH1, r_addr, offset + 8)
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
+    if is_v128_scalar(ty) {
+        let signed vd ← dst_vreg_or(assigns, inst.result, encode.VEC_SCRATCH0)
+        cb.load_mem_q(vd, r_addr, offset)
+        store_v128_val(mut cb, assigns, lay, inst.result, vd)
+        return
+    }
+
+    if is_float_scalar(ty) {
+        emit_load_fp(mut cb, assigns, lay, inst, r_addr, offset, ty ≡ variant ir.ScalarTy.F64)
+        return
+    }
+
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+    cb.load_mem(scalar_ty_bytes(ty), dst, r_addr, offset)
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn emit_store_fp(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed val, signed r_addr, signed offset, bool is64) → void ⇥ string {
+    let signed vs ← load_fp_val(mut cb, assigns, lay, val, is64, encode.FP_SCRATCH0)
+    let signed sz ← when is64 then 8 else 4
+    mut signed base ← r_addr
+    mut signed disp ← offset
+
+    if offset ≺ 0 or offset ≽ 4096 * sz or offset % sz ≢ 0 {
+        cb.add_offset(encode.ADDR_SCRATCH1, r_addr, offset, encode.ADDR_SCRATCH0)
+        base ← encode.ADDR_SCRATCH1
+        disp ← 0
+    }
+
+    if is64 {
+        cb.str_d_uoff(vs, base, disp)
+    }
+    else {
+        cb.str_s_uoff(vs, base, disp)
+    }
+}
+
+fn emit_store_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, signed addr, signed offset, signed val) → void ⇥ string {
+    let reg_plan.RegAssignment va ← require_assign(assigns, val)
+    let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+
+    if is_i128_scalar(va.ty) {
+        load_i128_val(mut cb, assigns, lay, val, encode.SCRATCH0, encode.SCRATCH1)
+        cb.store_mem(8, encode.SCRATCH0, r_addr, offset)
+        cb.store_mem(8, encode.SCRATCH1, r_addr, offset + 8)
+        return
+    }
+
+    if is_v128_scalar(va.ty) {
+        let signed vs ← load_v128_val(mut cb, assigns, lay, val, encode.VEC_SCRATCH0)
+        cb.store_mem_q(vs, r_addr, offset)
+        return
+    }
+
+    if is_float_scalar(va.ty) {
+        emit_store_fp(mut cb, assigns, lay, val, r_addr, offset, va.ty ≡ variant ir.ScalarTy.F64)
+        return
+    }
+
+    let signed rv ← gpr_in_reg(mut cb, assigns, lay, val, encode.SCRATCH0)
+    cb.store_mem(scalar_ty_bytes(va.ty), rv, r_addr, offset)
+}
+
+fn emit_atomic_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.AtomicOp op, signed addr, signed ∪ none val, signed ∪ none expected, ir.Ordering ord) → void ⇥ string {
+    let bool acq ← ordering_acq(ord)
+    let bool rel ← ordering_rel(ord)
+
+    match op {
+        case ir.AtomicOp.Load {
+            let signed sz ← scalar_atomic_width(inst.ty)
+            let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+
+            if ord ≡ ir.Ordering.Relaxed {
+                cb.ldr_uoff(sz, dst, r_addr, 0)
+            }
+            else {
+                cb.ldar(sz, dst, r_addr)
+            }
+
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.AtomicOp.Store {
+            let signed v ← val ⁇ (-1)
+            require v ≽ 0 throw "select-wide-fp [atomic]: missing value operand for atomic store"
+            let reg_plan.RegAssignment va ← require_assign(assigns, v)
+            let signed sz ← scalar_atomic_width(va.ty)
+            let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+            let signed rv ← gpr_in_reg(mut cb, assigns, lay, v, encode.SCRATCH0)
+
+            if ord ≡ ir.Ordering.Relaxed {
+                cb.str_uoff(sz, rv, r_addr, 0)
+            }
+            else {
+                cb.stlr(sz, rv, r_addr)
+            }
+        }
+        case ir.AtomicOp.Add {
+            let signed v ← val ⁇ (-1)
+            require v ≽ 0 throw "select-wide-fp [atomic]: missing value operand for atomic add"
+            let signed sz ← scalar_atomic_width(inst.ty)
+            let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+            let signed rv ← gpr_in_reg(mut cb, assigns, lay, v, encode.SCRATCH1)
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.ldadd(sz, acq, rel, rv, dst, r_addr)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.AtomicOp.Exchange {
+            let signed v ← val ⁇ (-1)
+            require v ≽ 0 throw "select-wide-fp [atomic]: missing value operand for atomic exchange"
+            let signed sz ← scalar_atomic_width(inst.ty)
+            let signed r_addr ← gpr_in_reg(mut cb, assigns, lay, addr, encode.SCRATCH2)
+            let signed rv ← gpr_in_reg(mut cb, assigns, lay, v, encode.SCRATCH1)
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.swp(sz, acq, rel, rv, dst, r_addr)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.AtomicOp.CompareExchange {
+            let signed v ← val ⁇ (-1)
+            let signed exp ← expected ⁇ (-1)
+            require v ≽ 0 and exp ≽ 0 throw "select-wide-fp [atomic]: missing operand(s) for atomic cmpxchg"
+            let signed sz ← scalar_atomic_width(inst.ty)
+            load_gpr_val(mut cb, assigns, lay, exp, encode.SCRATCH0)
+            load_gpr_val(mut cb, assigns, lay, v, encode.SCRATCH1)
+            load_gpr_val(mut cb, assigns, lay, addr, encode.SCRATCH2)
+            cb.cas(sz, acq, rel, encode.SCRATCH0, encode.SCRATCH1, encode.SCRATCH2)
+            store_gpr_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0)
+        }
+    }
+}
+
+fn emit_bitnot_inst(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, signed val) → void ⇥ string {
+    if is_i128_scalar(inst.ty) {
+        load_i128_val(mut cb, assigns, lay, val, encode.SCRATCH0, encode.SCRATCH1)
+        cb.mvn_reg(1, encode.SCRATCH0, encode.SCRATCH0)
+        cb.mvn_reg(1, encode.SCRATCH1, encode.SCRATCH1)
+        store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+        return
+    }
+
+    let signed sf ← when scalar_ty_bytes(inst.ty) ≡ 8 then 1 else 0
+    let signed rs ← gpr_in_reg(mut cb, assigns, lay, val, encode.SCRATCH0)
+    let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH1)
+    cb.mvn_reg(sf, dst, rs)
+
+    if inst.ty ≡ variant ir.ScalarTy.I8 {
+        cb.uxtb(dst, dst)
+    }
+    elif inst.ty ≡ variant ir.ScalarTy.I16 {
+        cb.uxth(dst, dst)
+    }
+
+    store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+}
+
+fn emit_wide_arith_or_ovf(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.IntBin let op, lhs, rhs {
+            if is_i128_scalar(inst.ty) {
+                load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
+                load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
+                let string pfx ← "Li128bin_§"(cb.words.length())
+                emit_i128_int_core(mut cb, ctx.target_profile, op, pfx)
+                store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+            }
+            else {
+                emit_scalar_int_bin(mut cb, assigns, lay, inst, op, lhs, rhs)
+            }
+        }
+        case ir.ScalarOp.IntBinOvf let op, lhs, rhs {
+            if ¬ inst.results.is_empty() and is_i128_scalar(inst.results[0].ty) {
+                require inst.results.length() ≡ 2 throw "select-wide-fp [int-ovf]: expected 2 results"
+                load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
+                load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
+                let string pfx ← "Li128ovf_§"(cb.words.length())
+                emit_i128_ovf_core(mut cb, op, pfx)
+                store_i128_val(mut cb, assigns, lay, inst.results[0].val, encode.SCRATCH0, encode.SCRATCH1)
+                store_gpr_val(mut cb, assigns, lay, inst.results[1].val, encode.IP1)
+            }
+            else {
+                emit_scalar_int_ovf(mut cb, assigns, lay, inst, op, lhs, rhs)
+            }
+        }
+        case _ {}
+    }
+}
+
+fn emit_wide_sat_or_bit(mut encode.CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.IntBinSat let op, lhs, rhs {
+            if is_i128_scalar(inst.ty) {
+                load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
+                load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
+                let string pfx ← "Li128sat_§"(cb.words.length())
+                emit_i128_sat_core(mut cb, op, pfx)
+                store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+            }
+            else {
+                emit_scalar_int_sat(mut cb, assigns, lay, inst, op, lhs, rhs)
+            }
+        }
+        case ir.ScalarOp.BitBin let op, lhs, rhs {
+            if is_i128_scalar(inst.ty) {
+                load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
+                load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
+                let string pfx ← "Li128bit_§"(cb.words.length())
+                emit_i128_bit_core(mut cb, op, pfx)
+                store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
+            }
+            else {
+                emit_scalar_bit_bin(mut cb, assigns, lay, inst, op, lhs, rhs)
+            }
+        }
+        case ir.ScalarOp.BitNot let val then emit_bitnot_inst(mut cb, assigns, lay, inst, val)
+        case _ {}
+    }
+}
+
+fn emit_wide_or_int_inst(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.IntBin let ?, ?, ? then emit_wide_arith_or_ovf(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.IntBinOvf let ?, ?, ? then emit_wide_arith_or_ovf(mut cb, ctx, assigns, lay, inst)
+        case _ then emit_wide_sat_or_bit(mut cb, assigns, lay, inst)
+    }
+}
+
+fn emit_inst(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst) → void ⇥ string {
+    match inst.op {
+        case ir.ScalarOp.Const let value then emit_const_inst(mut cb, assigns, lay, inst, value)
+        case ir.ScalarOp.IntBin let ?, ?, ? then emit_wide_or_int_inst(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.IntBinOvf let ?, ?, ? then emit_wide_or_int_inst(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.IntBinSat let ?, ?, ? then emit_wide_or_int_inst(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.BitBin let ?, ?, ? then emit_wide_or_int_inst(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.BitNot let ? then emit_wide_or_int_inst(mut cb, ctx, assigns, lay, inst)
+        case ir.ScalarOp.FloatBin let op, lhs, rhs then emit_float_bin_inst(mut cb, assigns, lay, inst, op, lhs, rhs)
+        case ir.ScalarOp.Fma let a, b, c then emit_fma_inst(mut cb, ctx, assigns, lay, inst, a, b, c)
+        case ir.ScalarOp.Cmp let op, lhs, rhs then emit_scalar_cmp(mut cb, assigns, lay, inst, op, lhs, rhs)
+        case ir.ScalarOp.Select let cond, then_val, else_val then emit_select_inst(mut cb, assigns, lay, inst, cond, then_val, else_val)
+        case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_inst(mut cb, ctx.target_profile, assigns, lay, inst, op, src, dst_ty)
+        case ir.ScalarOp.Copy let src then emit_copy_inst(mut cb, assigns, lay, inst, src)
+        case ir.ScalarOp.StackAddr let slot {
+            let signed ∪ none off ← lay.slot_offsets.get(slot)
+            require off ⊭ none throw "select-wide-fp [frame]: unknown stack slot s§"(slot)
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
+            cb.add_offset(dst, encode.SP, off, encode.ADDR_SCRATCH0)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarOp.PtrAdd let base, offset {
+            let signed rb ← gpr_in_reg(mut cb, assigns, lay, base, encode.SCRATCH0)
+            let signed ro ← gpr_in_reg(mut cb, assigns, lay, offset, encode.SCRATCH1)
+            let signed dst ← dst_gpr_or(assigns, inst.result, encode.SCRATCH2)
+            cb.add_reg(1, dst, rb, ro)
+            store_gpr_val(mut cb, assigns, lay, inst.result, dst)
+        }
+        case ir.ScalarOp.Load let addr, offset, ty, ? then emit_load_inst(mut cb, assigns, lay, inst, addr, offset, ty)
+        case ir.ScalarOp.Store let addr, offset, val, ? then emit_store_inst(mut cb, assigns, lay, addr, offset, val)
+        case ir.ScalarOp.Fence let ord then emit_fence(mut cb, ord)
+        case ir.ScalarOp.Atomic let op, addr, val, expected, ord then emit_atomic_inst(mut cb, assigns, lay, inst, op, addr, val, expected, ord)
+        case _ then throw "select-wide-fp [inst]: unsupported instruction in select_func"
+    }
+}
+
+fn emit_return_term(mut encode.CodeBuf cb, reg_plan.RegPlan rp, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, list<signed> values) → void ⇥ string {
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+
+    for from values let rv {
+        let reg_plan.RegAssignment a ← require_assign(assigns, rv)
+
+        if is_v128_scalar(a.ty) {
+            let signed vs ← load_v128_val(mut cb, assigns, lay, rv, next_fp)
+
+            if vs ≢ next_fp {
+                cb.vec_mov(next_fp, vs)
+            }
+
+            next_fp ↑
+        }
+        elif is_float_scalar(a.ty) {
+            let bool is64 ← a.ty ≡ variant ir.ScalarTy.F64
+            let signed vs ← load_fp_val(mut cb, assigns, lay, rv, is64, next_fp)
+
+            if vs ≢ next_fp {
+                cb.fmov_fp(is64, next_fp, vs)
+            }
+
+            next_fp ↑
+        }
+        elif is_i128_scalar(a.ty) {
+            load_i128_val(mut cb, assigns, lay, rv, next_gpr, next_gpr + 1)
+            next_gpr ← next_gpr + 2
+        }
+        else {
+            load_gpr_val(mut cb, assigns, lay, rv, next_gpr)
+            next_gpr ↑
+        }
+    }
+
+    emit_epilogue(mut cb, rp, lay)
+}
+
+fn emit_term(mut encode.CodeBuf cb, ir.Func f, reg_plan.RegPlan rp, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Block blk, mut signed edge_seq) → void ⇥ string {
+    match blk.term {
+        case ir.Term.Jump let edge {
+            emit_edge_copies(mut cb, f, assigns, lay, edge)
+            cb.b_label("L_bb§"(edge.target))
+        }
+        case ir.Term.Branch let cond, then_edge, else_edge {
+            load_gpr_val(mut cb, assigns, lay, cond, encode.SCRATCH0)
+            cb.uxtb(encode.SCRATCH0, encode.SCRATCH0)
+            let string edge_lbl ← "L_edge_§"(edge_seq)
+            edge_seq ↑
+            cb.cbnz(0, encode.SCRATCH0, edge_lbl)
+            emit_edge_copies(mut cb, f, assigns, lay, else_edge)
+            cb.b_label("L_bb§"(else_edge.target))
+            cb.bind(edge_lbl)
+            emit_edge_copies(mut cb, f, assigns, lay, then_edge)
+            cb.b_label("L_bb§"(then_edge.target))
+        }
+        case ir.Term.Switch let val, cases, default_edge {
+            let signed rv ← gpr_in_reg(mut cb, assigns, lay, val, encode.SCRATCH0)
+            mut list<string> case_lbls ← empty
+
+            for from cases let sc {
+                let string clbl ← "L_sw_§"(edge_seq)
+                edge_seq ↑
+                case_lbls.append(clbl)
+                cb.mov_imm64(encode.SCRATCH1, sc.value)
+                cb.cmp_reg(1, rv, encode.SCRATCH1)
+                cb.b_cond_label(encode.COND_EQ, clbl)
+            }
+
+            emit_edge_copies(mut cb, f, assigns, lay, default_edge)
+            cb.b_label("L_bb§"(default_edge.target))
+
+            for exclusive cases.length() let ci {
+                cb.bind(case_lbls[ci])
+                emit_edge_copies(mut cb, f, assigns, lay, cases[ci].edge)
+                cb.b_label("L_bb§"(cases[ci].edge.target))
+            }
+        }
+        case ir.Term.Return let values then emit_return_term(mut cb, rp, assigns, lay, values)
+        case ir.Term.Trap let ?, code then cb.brk(code)
+        case ir.Term.Unreachable then cb.brk(2)
+    }
 }
 
 @ public
 fn select_func(WideFpSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ string {
-    let string os_name ← when encode.is_darwin_os(os) then "darwin" else "linux"
-    throw "aarch64 [not-yet]: wide/fp/simd/atomic function selection for `§` (`§` § fn#§) is not yet implemented (Wave 4b #2698)"(sym_name, ctx.target_profile.id, os_name, func_idx)
+    verify_wide_fp_select_ready(ctx)
+    require func_idx ≽ 0 throw "select-wide-fp [func]: negative func_idx §"(func_idx)
+    require ¬ sym_name.is_empty() throw "select-wide-fp [func]: empty symbol name"
+    let bool is_darwin ← encode.is_darwin_os(os)
+    let bool matches_os ← (is_darwin and ctx.target_profile.abi ≡ profile.Abi.DarwinAapcs64) or (encode.is_linux_os(os) and ctx.target_profile.abi ≡ profile.Abi.LinuxAapcs64)
+    require matches_os throw "select-wide-fp [os]: TargetOs does not match TargetProfile ABI"
+    let ir.Func f ← ctx.verified_func.func
+    let reg_plan.RegPlan rp ← ctx.verified_reg_plan.plan
+    let FrameLayout lay ← build_frame_layout(f, rp)
+    let map<signed, reg_plan.RegAssignment> assigns ← index_assignments(rp)
+    mut encode.CodeBuf cb ← encode.new_code_buf()
+    emit_prologue(mut cb, f, rp, assigns, lay)
+    mut signed edge_seq ← 0
+    let ir.Block ∪ none entry_blk ← ir.find_block(f, f.entry_block)
+    require entry_blk ⊭ none throw "select-wide-fp [func]: missing entry block bb§"(f.entry_block)
+    cb.bind("L_bb§"(entry_blk.id))
+
+    for from entry_blk.insts let inst {
+        emit_inst(mut cb, ctx, assigns, lay, inst)
+    }
+
+    emit_term(mut cb, f, rp, assigns, lay, entry_blk, mut edge_seq)
+
+    for from f.blocks let blk {
+        if blk.id ≡ f.entry_block then continue
+
+        cb.bind("L_bb§"(blk.id))
+
+        for from blk.insts let inst {
+            emit_inst(mut cb, ctx, assigns, lay, inst)
+        }
+
+        emit_term(mut cb, f, rp, assigns, lay, blk, mut edge_seq)
+    }
+
+    cb.patch_labels()
+    let encode.ObjSym sym ← encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← cb.words.length() * 4, global ← true }
+    return encode.ObjectUnit { os ← os, text_words ← cb.words, rodata ← empty, rw_data ← empty, defined ← [sym], text_relocs ← cb.relocs, data_relocs ← empty }
 }
 
 +++ faber test
+import from "./asm"
 import from "./encode"
+import from "./pipeline"
 import from "./select_wide_fp"
+import from "norma:isa/float_ops"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
 import from "norma:isa/reg_validate"
+import from "norma:isa/simd_atomic"
 import from "norma:isa/validate"
+import from "norma:isa/wide"
+import from "norma:lir/types"
 
-fn make_stub_context() → select_wide_fp.WideFpSelectContext {
-    let ir.Origin orig ← ir.origin(0, 0, 0, 0)
-    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }
-    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
-    let ir.Func f ← ir.Func { id ← 0, name ← "wide_fp_stub", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
-    let profile.TargetProfile prof ← profile.aarch64_apple_darwin()
+fn mk_orig(signed func_id, signed blk_id, signed inst_id) → ir.Origin {
+    return ir.Origin { lir_func ← func_id, lir_block ← blk_id, lir_inst ← inst_id, derived_step ← 1 }
+}
 
+fn must_func_proof(ir.Func f) → validate.VerifiedFunc {
     do {
-        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
-        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, prof, 1, reg_plan.AllocMode.Baseline)
-        let reg_validate.VerifiedRegPlan vrp ← reg_validate.verify_reg_plan_proof(rp, f, prof, 1)
-        return select_wide_fp.WideFpSelectContext {
-            verified_func ← vf,
-            target_profile ← prof,
-            profile_revision ← 1,
-            verified_reg_plan ← vrp,
-            wide_constraints ← empty,
-            float_constraints ← empty,
-            capability_plan ← null,
-            enable_fma ← true
-        }
+        return validate.verify_func_proof(f)
     }
     catch err {
-        panic "failed to build WideFpSelectContext"
+        panic "valid func proof expected"
     }
 }
 
-describe "aarch64 select_wide_fp frozen stub" {
-    test "fails closed until Wave 4b #2698 is implemented" {
-        let select_wide_fp.WideFpSelectContext ctx ← make_stub_context()
-        mut string verify_err ← ""
-
-        do {
-            select_wide_fp.verify_wide_fp_select_ready(ctx)
-        }
-        catch err {
-            verify_err ← err
-        }
-        assert verify_err.contains("Wave 4b #2698")
-
-        mut string select_err ← ""
-
-        do {
-            let encode.ObjectUnit ? ← select_wide_fp.select_func(ctx, encode.target_os_linux(), "wide_fp_stub", 0)
-        }
-        catch err {
-            select_err ← err
-        }
-        assert select_err.contains("Wave 4b #2698")
-        assert select_err.contains("wide_fp_stub")
+fn must_reg_plan(validate.VerifiedFunc vf, profile.TargetProfile p, signed rev, reg_plan.AllocMode mode) → reg_validate.VerifiedRegPlan {
+    do {
+        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, rev, mode)
+        return reg_validate.verify_reg_plan_proof(rp, vf.func, p, rev)
     }
+    catch err {
+        panic "valid reg plan expected"
+    }
+}
+
+fn must_emit_obj(select_wide_fp.WideFpSelectContext ctx, string sym_name, signed func_idx) → list<b8> {
+    do {
+        return pipeline.emit_wide_fp_object(ctx, sym_name, func_idx)
+    }
+    catch err {
+        panic pipeline.format_pipeline_error(err)
+    }
+}
+
+fn must_emit_asm(select_wide_fp.WideFpSelectContext ctx, string sym_name, signed func_idx) → string {
+    do {
+        return pipeline.emit_wide_fp_assembly(ctx, sym_name, func_idx)
+    }
+    catch err {
+        panic pipeline.format_pipeline_error(err)
+    }
+}
+
+fn mk_trivial_ctx(profile.TargetProfile p, reg_plan.AllocMode mode, bool enable_fma) → select_wide_fp.WideFpSelectContext {
+    let ir.Origin o0 ← mk_orig(0, 0, -1)
+    let ir.FuncParam pa ← ir.FuncParam { val ← 0, ty ← variant ir.ScalarTy.I64, origin ← o0 }
+    let ir.Inst c0 ← ir.Inst { id ← 0, result ← 1, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← mk_orig(0, 0, 0) }
+    let ir.Inst add0 ← ir.Inst { id ← 1, result ← 2, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← mk_orig(0, 0, 1) }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, add0], term ← variant ir.Term.Return { values ← [2] }, term_origin ← o0 }
+    let ir.Func f ← ir.Func { id ← 0, name ← "trivial", revision ← 1, params ← [pa], rets ← [variant ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0] }
+    let validate.VerifiedFunc vf ← must_func_proof(f)
+    let reg_validate.VerifiedRegPlan vrp ← must_reg_plan(vf, p, 1, mode)
+    return select_wide_fp.WideFpSelectContext { verified_func ← vf, target_profile ← p, profile_revision ← 1, verified_reg_plan ← vrp, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← enable_fma }
+}
+
+fn verify_wide_ok(wide.WideConstraint c, profile.TargetProfile p) → wide.VerifiedWideConstraint {
+    do {
+        return wide.verify_wide_constraint_proof(c, p)
+    }
+    catch err {
+        panic "expected valid wide constraint"
+    }
+}
+
+fn verify_float_ok(float_ops.FloatConstraint c, profile.TargetProfile p) → float_ops.VerifiedFloatConstraint {
+    do {
+        return float_ops.verify_float_constraint_proof(c, p)
+    }
+    catch err {
+        panic "expected valid float constraint"
+    }
+}
+
+fn verify_simd_ok(simd_atomic.VectorConstraint c, profile.TargetProfile p) → simd_atomic.VerifiedSimdConstraint {
+    do {
+        return simd_atomic.verify_simd_constraint_proof(c, p)
+    }
+    catch err {
+        panic "expected valid simd constraint"
+    }
+}
+
+fn verify_atomic_ok(simd_atomic.AtomicConstraint c, profile.TargetProfile p) → simd_atomic.VerifiedAtomicConstraint {
+    do {
+        return simd_atomic.verify_atomic_constraint_proof(c, p)
+    }
+    catch err {
+        panic "expected valid atomic constraint"
+    }
+}
+
+fn must_select_wide(mut encode.CodeBuf cb, select_wide_fp.WideFpSelectContext ctx, wide.VerifiedWideConstraint item, signed dlo, signed dhi, signed flag_reg) → void {
+    do {
+        select_wide_fp.select_wide_constraint(mut cb, ctx, item, dlo, dhi, flag_reg)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_select_float(mut encode.CodeBuf cb, select_wide_fp.WideFpSelectContext ctx, float_ops.VerifiedFloatConstraint item, signed dst, signed lhs, signed rhs) → void {
+    do {
+        select_wide_fp.select_float_constraint(mut cb, ctx, item, dst, lhs, rhs)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_select_vec(mut encode.CodeBuf cb, select_wide_fp.WideFpSelectContext ctx, simd_atomic.VerifiedSimdConstraint item, signed vd, signed vn, signed vm) → void {
+    do {
+        select_wide_fp.select_vector_constraint(mut cb, ctx, item, vd, vn, vm)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn must_select_atomic(mut encode.CodeBuf cb, select_wide_fp.WideFpSelectContext ctx, simd_atomic.VerifiedAtomicConstraint item, signed rt, signed rn, signed rs) → void {
+    do {
+        select_wide_fp.select_atomic_constraint(mut cb, ctx, item, rt, rn, rs)
+    }
+    catch err {
+        panic err
+    }
+}
+
+test "verify_wide_fp_select_ready enforces proof currency and target limits fail-closed" {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let select_wide_fp.WideFpSelectContext ctx ← mk_trivial_ctx(darwin, reg_plan.AllocMode.Optimized, true)
+    mut bool ready_ok ← false
+
+    do {
+        select_wide_fp.verify_wide_fp_select_ready(ctx)
+        ready_ok ← true
+    }
+    catch err {
+        ready_ok ← false
+    }
+
+    assert ready_ok
+
+    # Stale reg plan revision must fail closed.
+    let select_wide_fp.WideFpSelectContext stale_rev ← select_wide_fp.WideFpSelectContext { verified_func ← ctx.verified_func, target_profile ← darwin, profile_revision ← 99, verified_reg_plan ← ctx.verified_reg_plan, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← true }
+    mut bool stale_failed ← false
+
+    do {
+        select_wide_fp.verify_wide_fp_select_ready(stale_rev)
+    }
+    catch err {
+        stale_failed ← err.contains("stale-reg-plan")
+    }
+
+    assert stale_failed
+
+    # OS mismatch with TargetProfile must fail closed in select_func.
+    mut bool os_failed ← false
+
+    do {
+        let _ ? ← select_wide_fp.select_func(ctx, encode.target_os_linux(), "_trivial", 0)
+    }
+    catch err {
+        os_failed ← err.contains("TargetOs")
+    }
+
+    assert os_failed
+
+    # Stack wasm32 profile must fail closed.
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let select_wide_fp.WideFpSelectContext bad_target ← select_wide_fp.WideFpSelectContext { verified_func ← ctx.verified_func, target_profile ← wasm, profile_revision ← 1, verified_reg_plan ← ctx.verified_reg_plan, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← true }
+    mut bool target_failed ← false
+
+    do {
+        select_wide_fp.verify_wide_fp_select_ready(bad_target)
+    }
+    catch err {
+        target_failed ← err.contains("profile")
+    }
+
+    assert target_failed
+}
+
+test "select_wide_constraint lowers i128 constants, ovf/sat, shifts, cmp, and guarded fast-path div/rem with helper reloc" {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let select_wide_fp.WideFpSelectContext ctx ← mk_trivial_ctx(darwin, reg_plan.AllocMode.Optimized, true)
+    let ir.Origin orig ← mk_orig(0, 0, 1)
+
+    # Guarded SDivFloor emits native sdiv fast path AND external __faber_isa_i128_sdiv_floor relocation.
+    let wide.WideConstraint wc_div ← wide.build_constraint(1, orig, darwin, variant wide.WideOp.Int { op ← ir.IntBinOp.SDivFloor }, null)
+    let wide.VerifiedWideConstraint v_div ← verify_wide_ok(wc_div, darwin)
+    mut encode.CodeBuf cb_div ← encode.new_code_buf()
+    must_select_wide(mut cb_div, ctx, v_div, 19, 20, -1)
+    assert cb_div.relocs.length() ≡ 1
+    assert cb_div.relocs[0].symbol ≡ "___faber_isa_i128_sdiv_floor"
+    assert cb_div.relocs[0].kind ≡ encode.TextRelocKind.Branch26
+    let string div_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_darwin(), text_words ← cb_div.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "_wdiv", section ← encode.section_text(), offset ← 0, size ← cb_div.words.length() * 4, global ← true }], text_relocs ← cb_div.relocs, data_relocs ← empty })
+    assert div_asm.contains("sdiv")
+    assert div_asm.contains("bl ___faber_isa_i128_sdiv_floor")
+    assert ¬ div_asm.contains(".long")
+
+    # Overflowing SMul and Saturating UAdd, Shifts, Compare, and Const.
+    let wide.WideConstraint wc_ovf ← wide.build_constraint(2, orig, darwin, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SMul }, null)
+    let wide.WideConstraint wc_sat ← wide.build_constraint(3, orig, darwin, variant wide.WideOp.IntSat { op ← wide.WideSatOp.UAdd }, null)
+    let wide.WideConstraint wc_shl ← wide.build_constraint(4, orig, darwin, variant wide.WideOp.Bit { op ← ir.BitOp.Shl }, null)
+    let wide.WideConstraint wc_cmp ← wide.build_constraint(5, orig, darwin, variant wide.WideOp.Cmp { op ← ir.CmpOp.SLt }, null)
+    let wide.WideConstraint wc_const ← wide.build_constraint(6, orig, darwin, variant wide.WideOp.Const { value ← -170141183460469231731687303715884105728 }, null)
+    mut encode.CodeBuf cb_ops ← encode.new_code_buf()
+    must_select_wide(mut cb_ops, ctx, verify_wide_ok(wc_ovf, darwin), 19, 20, 21)
+    must_select_wide(mut cb_ops, ctx, verify_wide_ok(wc_sat, darwin), 19, 20, -1)
+    must_select_wide(mut cb_ops, ctx, verify_wide_ok(wc_shl, darwin), 19, 20, -1)
+    must_select_wide(mut cb_ops, ctx, verify_wide_ok(wc_cmp, darwin), -1, -1, 22)
+    must_select_wide(mut cb_ops, ctx, verify_wide_ok(wc_const, darwin), 23, 24, -1)
+    let string ops_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_darwin(), text_words ← cb_ops.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "_wops", section ← encode.section_text(), offset ← 0, size ← cb_ops.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert ops_asm.contains("umulh")
+    assert ops_asm.contains("lslv")
+    assert ¬ ops_asm.contains(".long")
+}
+
+test "select_float_constraint handles FMA contraction, IEEE NaN compare, and trapping rounded FpToInt" {
+    let profile.TargetProfile linux ← profile.aarch64_unknown_linux_gnu()
+    let ir.Origin orig ← mk_orig(0, 0, 1)
+    let select_wide_fp.WideFpSelectContext ctx_fused ← mk_trivial_ctx(linux, reg_plan.AllocMode.Optimized, true)
+    let select_wide_fp.WideFpSelectContext ctx_unfused ← mk_trivial_ctx(linux, reg_plan.AllocMode.Optimized, false)
+
+    # Fused FMA emits fmadd.
+    let float_ops.FloatConstraint fc_fma_req ← float_ops.FloatConstraint { id ← 1, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.FloatReg, b ← float_ops.OperandClass.FloatReg, c ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, contraction_policy ← float_ops.ContractionPolicy.FusedRequired, origin ← orig }
+    let float_ops.VerifiedFloatConstraint v_fma ← verify_float_ok(fc_fma_req, linux)
+    mut encode.CodeBuf cb_fma ← encode.new_code_buf()
+    must_select_float(mut cb_fma, ctx_fused, v_fma, 0, 1, 3)
+    let string fma_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_fma.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "fma", section ← encode.section_text(), offset ← 0, size ← cb_fma.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert fma_asm.contains("fmadd d0, d1, d3, d2")
+
+    # DirectFused proof must fail closed when enable_fma is false.
+    mut bool fma_refused ← false
+
+    do {
+        mut encode.CodeBuf bad_cb ← encode.new_code_buf()
+        select_wide_fp.select_float_constraint(mut bad_cb, ctx_unfused, v_fma, 0, 1, 3)
+    }
+    catch err {
+        fma_refused ← err.contains("fma")
+    }
+
+    assert fma_refused
+
+    # Unfused contraction emits fmul + fadd cleanly.
+    let float_ops.FloatConstraint fc_unfused ← float_ops.FloatConstraint { id ← 2, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F32, b_ty ← float_ops.FloatTy.F32, c_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F32, contraction ← float_ops.ContractionPolicy.UnfusedRequired, a ← float_ops.OperandClass.FloatReg, b ← float_ops.OperandClass.FloatReg, c ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, contraction_policy ← float_ops.ContractionPolicy.UnfusedRequired, origin ← orig }
+    mut encode.CodeBuf cb_uf ← encode.new_code_buf()
+    must_select_float(mut cb_uf, ctx_unfused, verify_float_ok(fc_unfused, linux), 0, 1, 3)
+    let string uf_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_uf.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "uf", section ← encode.section_text(), offset ← 0, size ← cb_uf.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert uf_asm.contains("fmul s")
+    assert uf_asm.contains("fadd s")
+
+    # IEEE-754 FLt + trapping FpToInt.
+    let float_ops.FloatConstraint fc_cmp ← float_ops.FloatConstraint { id ← 3, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.Cmp { op ← float_ops.FloatCmpOp.FLt, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, rule ← float_ops.default_cmp_rule(float_ops.FloatCmpOp.FLt), lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    let float_ops.FloatConstraint fc_f2i ← float_ops.FloatConstraint { id ← 4, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S32, rounding ← types.RoundingMode.HalfEven, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_fc ← encode.new_code_buf()
+    must_select_float(mut cb_fc, ctx_fused, verify_float_ok(fc_cmp, linux), 19, 0, 1)
+    must_select_float(mut cb_fc, ctx_fused, verify_float_ok(fc_f2i, linux), 20, 0, -1)
+    let string fc_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_fc.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "fconv", section ← encode.section_text(), offset ← 0, size ← cb_fc.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert fc_asm.contains("fcmp d0, d1")
+    assert fc_asm.contains("fmov d16, d0")
+    assert fc_asm.contains("frintn d16, d16")
+    assert fc_asm.contains("brk #1")
+    assert fc_asm.contains("fcvtzs x20, d16")
+    assert ¬ fc_asm.contains(".long")
+}
+
+test "select_float_constraint emits exact IEEE-754 f64 bounds for S8, S16, S32, S64, and unsigned FpToInt" {
+    let profile.TargetProfile linux ← profile.aarch64_unknown_linux_gnu()
+    let ir.Origin orig ← mk_orig(0, 0, 1)
+    let select_wide_fp.WideFpSelectContext ctx ← mk_trivial_ctx(linux, reg_plan.AllocMode.Optimized, true)
+
+    # S8 bounds: [-128.0 = 0xC060000000000000, 127.0 = 0x405FC00000000000]
+    let float_ops.FloatConstraint fc_s8 ← float_ops.FloatConstraint { id ← 10, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S8, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s8 ← encode.new_code_buf()
+    must_select_float(mut cb_s8, ctx, verify_float_ok(fc_s8, linux), 19, 0, -1)
+    let string s8_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s8.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s8", section ← encode.section_text(), offset ← 0, size ← cb_s8.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s8_asm.contains("movz x10, #49248, lsl #48")
+    assert s8_asm.contains("movz x10, #49152, lsl #32")
+    assert s8_asm.contains("movk x10, #16479, lsl #48")
+    assert s8_asm.contains("brk #1")
+    assert s8_asm.contains("fcvtzs x19, d16")
+    assert s8_asm.contains("ubfm w19, w19, #0, #7")
+    assert ¬ s8_asm.contains(".long")
+
+    # S16 bounds: [-32768.0 = 0xC0E0000000000000, 32767.0 = 0x40DFFFC000000000]
+    let float_ops.FloatConstraint fc_s16 ← float_ops.FloatConstraint { id ← 11, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S16, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s16 ← encode.new_code_buf()
+    must_select_float(mut cb_s16, ctx, verify_float_ok(fc_s16, linux), 19, 0, -1)
+    let string s16_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s16.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s16", section ← encode.section_text(), offset ← 0, size ← cb_s16.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s16_asm.contains("movz x10, #49376, lsl #48")
+    assert s16_asm.contains("movz x10, #65472, lsl #32")
+    assert s16_asm.contains("movk x10, #16607, lsl #48")
+    assert s16_asm.contains("brk #1")
+    assert s16_asm.contains("fcvtzs x19, d16")
+    assert s16_asm.contains("ubfm w19, w19, #0, #15")
+    assert ¬ s16_asm.contains(".long")
+
+    # S64 bounds: [-2^63 = 0xC3E0000000000000, +2^63 excl = 0x43E0000000000000]
+    let float_ops.FloatConstraint fc_s64 ← float_ops.FloatConstraint { id ← 12, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S64, rounding ← types.RoundingMode.HalfEven, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s64 ← encode.new_code_buf()
+    must_select_float(mut cb_s64, ctx, verify_float_ok(fc_s64, linux), 19, 0, -1)
+    let string s64_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s64.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s64", section ← encode.section_text(), offset ← 0, size ← cb_s64.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s64_asm.contains("movz x10, #50144, lsl #48")
+    assert s64_asm.contains("movz x10, #17376, lsl #48")
+    assert s64_asm.contains("b.mi")
+    assert s64_asm.contains("fcvtzs x19, d16")
+
+    # U8 and U64 bounds: min 0.0, max 255.0 (0x406FE0...) and +2^64 excl (0x43F0...)
+    let float_ops.FloatConstraint fc_u8 ← float_ops.FloatConstraint { id ← 13, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← false, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.U8, rounding ← types.RoundingMode.Floor, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_u8 ← encode.new_code_buf()
+    must_select_float(mut cb_u8, ctx, verify_float_ok(fc_u8, linux), 19, 0, -1)
+    let string u8_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_u8.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2u8", section ← encode.section_text(), offset ← 0, size ← cb_u8.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert u8_asm.contains("movz x10, #0, lsl #0")
+    assert u8_asm.contains("movz x10, #57344, lsl #32")
+    assert u8_asm.contains("movk x10, #16495, lsl #48")
+    assert u8_asm.contains("fcvtzu x19, d16")
+
+    let float_ops.FloatConstraint fc_u64 ← float_ops.FloatConstraint { id ← 14, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← false, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.U64, rounding ← types.RoundingMode.Ceil, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_u64 ← encode.new_code_buf()
+    must_select_float(mut cb_u64, ctx, verify_float_ok(fc_u64, linux), 19, 0, -1)
+    let string u64_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_u64.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2u64", section ← encode.section_text(), offset ← 0, size ← cb_u64.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert u64_asm.contains("movz x10, #0, lsl #0")
+    assert u64_asm.contains("movz x10, #17392, lsl #48")
+    assert u64_asm.contains("b.mi")
+    assert u64_asm.contains("fcvtzu x19, d16")
+}
+
+test "select_vector_constraint and select_atomic_constraint lower NEON v128, atomics, and refuse i128 atomics" {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let select_wide_fp.WideFpSelectContext ctx ← mk_trivial_ctx(darwin, reg_plan.AllocMode.Optimized, true)
+    let ir.Origin orig ← mk_orig(0, 0, 1)
+    let simd_atomic.VectorShape sh_f32 ← simd_atomic.VectorShape { lane ← types.LaneTy.F32, lane_count ← 4, total_bits ← 128 }
+    let simd_atomic.VectorShape sh_i64 ← simd_atomic.VectorShape { lane ← types.LaneTy.I64, lane_count ← 2, total_bits ← 128 }
+    let types.AlignFact al16 ← variant types.AlignFact.Natural
+    let simd_atomic.VectorConstraint vc_load ← simd_atomic.VectorConstraint { id ← 1, func_id ← 0, op ← simd_atomic.VectorOp.Load, shape ← sh_f32, lane_index ← null, align ← al16, offset_bytes ← 0, allow_unaligned ← false, mem_access_id ← null, origin ← orig }
+    let simd_atomic.VectorConstraint vc_add ← simd_atomic.VectorConstraint { id ← 2, func_id ← 0, op ← simd_atomic.VectorOp.Add, shape ← sh_f32, lane_index ← null, align ← al16, offset_bytes ← 0, allow_unaligned ← false, mem_access_id ← null, origin ← orig }
+    let simd_atomic.VectorConstraint vc_mul64 ← simd_atomic.VectorConstraint { id ← 3, func_id ← 0, op ← simd_atomic.VectorOp.Mul, shape ← sh_i64, lane_index ← null, align ← al16, offset_bytes ← 0, allow_unaligned ← false, mem_access_id ← null, origin ← orig }
+    let simd_atomic.VectorConstraint vc_bsl ← simd_atomic.VectorConstraint { id ← 4, func_id ← 0, op ← simd_atomic.VectorOp.Select, shape ← sh_i64, lane_index ← null, align ← al16, offset_bytes ← 0, allow_unaligned ← false, mem_access_id ← null, origin ← orig }
+    mut encode.CodeBuf cb_vec ← encode.new_code_buf()
+    must_select_vec(mut cb_vec, ctx, verify_simd_ok(vc_load, darwin), 0, 19, -1)
+    must_select_vec(mut cb_vec, ctx, verify_simd_ok(vc_add, darwin), 0, 0, 1)
+    must_select_vec(mut cb_vec, ctx, verify_simd_ok(vc_mul64, darwin), 2, 0, 1)
+    must_select_vec(mut cb_vec, ctx, verify_simd_ok(vc_bsl, darwin), 0, 1, 2)
+    let string vec_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_darwin(), text_words ← cb_vec.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "_neon", section ← encode.section_text(), offset ← 0, size ← cb_vec.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert vec_asm.contains("fadd v0.4s, v0.4s, v1.4s")
+    assert vec_asm.contains("bsl v0.16b, v1.16b, v2.16b")
+    assert ¬ vec_asm.contains(".long")
+
+    # Atomics across widths and orderings.
+    let simd_atomic.AtomicConstraint ac_add ← simd_atomic.AtomicConstraint { id ← 1, func_id ← 0, op ← ir.AtomicOp.Add, width_ty ← variant types.Ty.I64, ordering ← ir.Ordering.SeqCst, failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 8, mem_access_id ← null, origin ← orig }
+    let simd_atomic.AtomicConstraint ac_cas ← simd_atomic.AtomicConstraint { id ← 2, func_id ← 0, op ← ir.AtomicOp.CompareExchange, width_ty ← variant types.Ty.I32, ordering ← ir.Ordering.AcqRel, failure_ordering ← ir.Ordering.Acquire, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← orig }
+    mut encode.CodeBuf cb_at ← encode.new_code_buf()
+    must_select_atomic(mut cb_at, ctx, verify_atomic_ok(ac_add, darwin), 19, 20, 21)
+    must_select_atomic(mut cb_at, ctx, verify_atomic_ok(ac_cas, darwin), 22, 20, 23)
+    let string at_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_darwin(), text_words ← cb_at.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "_atom", section ← encode.section_text(), offset ← 0, size ← cb_at.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert at_asm.contains("ldaddal x21, x19")
+    assert at_asm.contains("casal w23, w22, [x20]")
+    assert ¬ at_asm.contains(".long")
+
+    # i128 atomic must be refused by capability verification.
+    let simd_atomic.AtomicConstraint ac_128 ← simd_atomic.AtomicConstraint { id ← 3, func_id ← 0, op ← ir.AtomicOp.Load, width_ty ← variant types.Ty.I128, ordering ← ir.Ordering.SeqCst, failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← orig }
+    let list<simd_atomic.ConstraintError> err128 ← simd_atomic.verify_atomic_constraint(ac_128, darwin)
+    assert ¬ err128.is_empty()
+}
+
+test "end-to-end select_func lowers i128 spill, -0.0/FMA, fence, atomic, and builds Mach-O & ELF cleanly" {
+    let profile.TargetProfile linux ← profile.aarch64_unknown_linux_gnu()
+    let ir.Origin o0 ← mk_orig(1, 0, -1)
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← variant ir.ScalarTy.I128, origin ← o0 }
+    let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← variant ir.ScalarTy.F64, origin ← o0 }
+    let ir.FuncParam p2 ← ir.FuncParam { val ← 2, ty ← variant ir.ScalarTy.Ptr, origin ← o0 }
+    let ir.Inst i0 ← ir.Inst { id ← 0, result ← 3, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "7" } }, origin ← mk_orig(1, 0, 0) }
+    let ir.Inst i1 ← ir.Inst { id ← 1, result ← 4, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 3 }, origin ← mk_orig(1, 0, 1) }
+    let ir.Inst i2 ← ir.Inst { id ← 2, result ← 5, ty ← variant ir.ScalarTy.F64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "-0.0" } }, origin ← mk_orig(1, 0, 2) }
+    let ir.Inst i3 ← ir.Inst { id ← 3, result ← 6, ty ← variant ir.ScalarTy.F64, op ← variant ir.ScalarOp.Fma { a ← 1, b ← 1, c ← 5 }, origin ← mk_orig(1, 0, 3) }
+    let ir.Inst i4 ← ir.Inst { id ← 4, result ← -1, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, origin ← mk_orig(1, 0, 4) }
+    let ir.Inst i5 ← ir.Inst { id ← 5, result ← 7, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← mk_orig(1, 0, 5) }
+    let ir.Inst i6 ← ir.Inst { id ← 6, result ← 8, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 2, val ← 7, expected ← null, ordering ← ir.Ordering.AcqRel }, origin ← mk_orig(1, 0, 6) }
+    let ir.Inst i7 ← ir.Inst { id ← 7, result ← 9, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 3 }, origin ← mk_orig(1, 0, 7) }
+    let ir.Inst i8 ← ir.Inst { id ← 8, result ← 10, ty ← variant ir.ScalarTy.I64, op ← variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.Bitcast, src ← 6, dst_ty ← variant ir.ScalarTy.I64 }, origin ← mk_orig(1, 0, 8) }
+    let ir.Inst i9 ← ir.Inst { id ← 9, result ← 11, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 9, rhs ← 3 }, origin ← mk_orig(1, 0, 9) }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [i0, i1, i2, i3, i4, i5, i6, i7, i8, i9], term ← variant ir.Term.Return { values ← [11, 6] }, term_origin ← o0 }
+    let ir.Func f ← ir.Func { id ← 1, name ← "wide_fp_mix", revision ← 1, params ← [p0, p1, p2], rets ← [variant ir.ScalarTy.I128, variant ir.ScalarTy.F64], entry_block ← 0, blocks ← [bb0] }
+    let validate.VerifiedFunc vf ← must_func_proof(f)
+    let reg_validate.VerifiedRegPlan vrp ← must_reg_plan(vf, linux, 1, reg_plan.AllocMode.AllSpill)
+    let select_wide_fp.WideFpSelectContext ctx ← select_wide_fp.WideFpSelectContext { verified_func ← vf, target_profile ← linux, profile_revision ← 1, verified_reg_plan ← vrp, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← true }
+    let list<b8> elf_bytes ← must_emit_obj(ctx, "wide_fp_mix", 0)
+    assert elf_bytes.length() ≻ 64
+    let string text_asm ← must_emit_asm(ctx, "wide_fp_mix", 0)
+    assert text_asm.contains("bl __faber_isa_i128_sdiv_floor")
+    assert text_asm.contains("fmadd")
+    assert text_asm.contains("dmb ish")
+    assert text_asm.contains("ldaddal")
+    assert ¬ text_asm.contains(".long")
+
+    # Verify Darwin Mach-O emission with register-allocated i128/f64 too.
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let reg_validate.VerifiedRegPlan vrp_dar ← must_reg_plan(vf, darwin, 1, reg_plan.AllocMode.Optimized)
+    let select_wide_fp.WideFpSelectContext ctx_dar ← select_wide_fp.WideFpSelectContext { verified_func ← vf, target_profile ← darwin, profile_revision ← 1, verified_reg_plan ← vrp_dar, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← true }
+    let list<b8> macho_bytes ← must_emit_obj(ctx_dar, "_wide_fp_mix", 0)
+    assert macho_bytes.length() ≻ 64
+    let string dar_asm ← must_emit_asm(ctx_dar, "_wide_fp_mix", 0)
+    assert dar_asm.contains("bl ___faber_isa_i128_sdiv_floor")
+    assert ¬ dar_asm.contains(".long")
+}
+
+test "select_func handles multi-block i128 swap edge copies, v128 load/store, and trapping FloatToSInt" {
+    let profile.TargetProfile linux ← profile.aarch64_unknown_linux_gnu()
+    let ir.Origin o0 ← mk_orig(2, 0, -1)
+    let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← variant ir.ScalarTy.I128, origin ← o0 }
+    let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← variant ir.ScalarTy.I128, origin ← o0 }
+    let ir.FuncParam p2 ← ir.FuncParam { val ← 2, ty ← variant ir.ScalarTy.F64, origin ← o0 }
+    let ir.FuncParam p3 ← ir.FuncParam { val ← 3, ty ← variant ir.ScalarTy.Ptr, origin ← o0 }
+    let ir.FuncParam p4 ← ir.FuncParam { val ← 4, ty ← variant ir.ScalarTy.I8, origin ← o0 }
+    let ir.Inst ld_vec ← ir.Inst { id ← 0, result ← 5, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }, op ← variant ir.ScalarOp.Load { addr ← 3, offset ← 16, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }, flags ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false } }, origin ← mk_orig(2, 0, 0) }
+    let ir.Inst st_vec ← ir.Inst { id ← 1, result ← -1, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }, op ← variant ir.ScalarOp.Store { addr ← 3, offset ← 32, val ← 5, flags ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false } }, origin ← mk_orig(2, 0, 1) }
+    let ir.Inst f2i ← ir.Inst { id ← 2, result ← 6, ty ← variant ir.ScalarTy.I32, op ← variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 2, dst_ty ← variant ir.ScalarTy.I32 }, origin ← mk_orig(2, 0, 2) }
+    let ir.Inst ext_i ← ir.Inst { id ← 3, result ← 7, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.SExt, src ← 6, dst_ty ← variant ir.ScalarTy.I128 }, origin ← mk_orig(2, 0, 3) }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ld_vec, st_vec, f2i, ext_i], term ← variant ir.Term.Branch { cond ← 4, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 0] }, else_edge ← ir.Edge { id ← 1, target ← 1, args ← [7, 1] } }, term_origin ← o0 }
+    let ir.BlockParam bp0 ← ir.BlockParam { val ← 8, ty ← variant ir.ScalarTy.I128, origin ← mk_orig(2, 1, -1) }
+    let ir.BlockParam bp1 ← ir.BlockParam { val ← 9, ty ← variant ir.ScalarTy.I128, origin ← mk_orig(2, 1, -1) }
+    let ir.Inst udiv ← ir.Inst { id ← 4, result ← 10, ty ← variant ir.ScalarTy.I128, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 8, rhs ← 9 }, origin ← mk_orig(2, 1, 0) }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [bp0, bp1], insts ← [udiv], term ← variant ir.Term.Return { values ← [10] }, term_origin ← mk_orig(2, 1, -1) }
+    let ir.Func f ← ir.Func { id ← 2, name ← "wide_branch_swap", revision ← 1, params ← [p0, p1, p2, p3, p4], rets ← [variant ir.ScalarTy.I128], entry_block ← 0, blocks ← [bb0, bb1] }
+    let validate.VerifiedFunc vf ← must_func_proof(f)
+    let reg_validate.VerifiedRegPlan vrp ← must_reg_plan(vf, linux, 1, reg_plan.AllocMode.Optimized)
+    let select_wide_fp.WideFpSelectContext ctx ← select_wide_fp.WideFpSelectContext { verified_func ← vf, target_profile ← linux, profile_revision ← 1, verified_reg_plan ← vrp, wide_constraints ← empty, float_constraints ← empty, capability_plan ← null, enable_fma ← true }
+    let string text_asm ← must_emit_asm(ctx, "wide_branch_swap", 0)
+    assert text_asm.contains("frintz")
+    assert text_asm.contains("brk #1")
+    assert text_asm.contains("udiv")
+    assert text_asm.contains("bl __faber_isa_i128_udiv")
+    assert ¬ text_asm.contains(".long")
 }
