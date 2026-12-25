@@ -813,3 +813,174 @@ fn const_divisor_elides_impossible_dst_range_checks() {
         Outcome::Returned(vec![Scalar::I8(1)])
     );
 }
+
+#[test]
+fn u64_pow2_uint_const_narrowing_and_signed_dst() {
+    let mut types = TypeTable::new();
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+
+    // u64 / (1u64 << 32) -> u32 with MirConstant::UInt: LShr + Trunc, 0 Cmp, 0 Trap.
+    let div_lir = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u32_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::UInt(1_u64 << 32)),
+    );
+    let (divs, _, _, _, _, lshrs) = count_ops(&div_lir);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&div_lir);
+    assert_eq!((divs, lshrs, cmps, traps, truncs), (0, 1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(
+            &div_lir,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I32(u32::MAX.cast_signed())])
+    );
+    assert_eq!(
+        run_lir_scalar(&div_lir, &[Scalar::Ptr(0), Scalar::I64(0)]),
+        Outcome::Returned(vec![Scalar::I32(0)])
+    );
+
+    // u64 % (1u64 << 32) -> u32 with MirConstant::UInt: And + Trunc, 0 Cmp, 0 Trap.
+    let mod_lir = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u32_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::UInt(1_u64 << 32)),
+    );
+    let (divs, _, _, ands, _, _) = count_ops(&mod_lir);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&mod_lir);
+    assert_eq!((divs, ands, cmps, traps, truncs), (0, 1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(
+            &mod_lir,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I32(u32::MAX.cast_signed())])
+    );
+    assert_eq!(
+        run_lir_scalar(&mod_lir, &[Scalar::Ptr(0), Scalar::I64(0)]),
+        Outcome::Returned(vec![Scalar::I32(0)])
+    );
+
+    // u64 / (1u64 << 63) -> i64 with MirConstant::UInt exceeding i64::MAX.
+    let wide_lir = make_param_binop_lir(
+        types,
+        u64_ty,
+        i64_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::UInt(1_u64 << 63)),
+    );
+    let (divs, _, _, _, ashrs, _) = count_ops(&wide_lir);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&wide_lir);
+    assert_eq!((divs, ashrs, cmps, traps, truncs), (0, 1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(
+            &wide_lir,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I64(1)])
+    );
+    assert_eq!(
+        run_lir_scalar(&wide_lir, &[Scalar::Ptr(0), Scalar::I64(0)]),
+        Outcome::Returned(vec![Scalar::I64(0)])
+    );
+}
+
+#[test]
+fn try_lower_pow2_div_mod_rejects_non_div_mod_ops() {
+    use super::ConstInt;
+    use crate::layout::{DataTable, ImportTable, ValueRepr};
+    use crate::lifecycle::LifecycleState;
+    use crate::structural_eq_helper::AuxFuncs;
+    use crate::{BlockCursor, FnLowerer, ScalarPolicy, scalar};
+    use radix_lir::{BlockId, Ty, ValId};
+    use std::collections::{HashMap, HashSet};
+
+    let types = TypeTable::new();
+    let mir_ctx = MirValidationContext::new(&types);
+    let fn_map = HashMap::new();
+    let def_index = HashMap::new();
+    let closure_envs = HashMap::new();
+    let channel_handles = HashSet::new();
+    let handler_targets = HashMap::new();
+    let handler_routes = HashSet::new();
+    let mut aux = AuxFuncs::new(0);
+    let mut data = DataTable::new();
+    let mut imports = ImportTable::new(false);
+    let i64_info = scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64);
+
+    let mut lowerer = FnLowerer {
+        name: "test".into(),
+        mir_ctx: &mir_ctx,
+        types: &types,
+        fn_map: &fn_map,
+        def_index: &def_index,
+        closure_envs: &closure_envs,
+        aux: &mut aux,
+        lifecycle: LifecycleState::default(),
+        lifecycle_has_error: false,
+        lifecycle_err_reg_ty: None,
+        ret_repr: ValueRepr::Scalar(i64_info),
+        err_repr: None,
+        err_ty: None,
+        err_out: false,
+        is_generator: false,
+        thread_arena: false,
+        inline_host_rt: false,
+        channel_handles: &channel_handles,
+        handler_targets: &handler_targets,
+        handler_routes: &handler_routes,
+        channel_handlers: HashMap::new(),
+        cur_channel_site: None,
+        interner: None,
+        data: &mut data,
+        imports: &mut imports,
+        arena_val: None,
+        ret_out_ptr: None,
+        err_ptr: None,
+        mut_ref_out_slots: vec![],
+        next_val: 1,
+        next_block: 1,
+        slots: vec![],
+        local_storage: HashMap::new(),
+        temp_storage: HashMap::new(),
+        local_tys: HashMap::new(),
+        temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
+        record_field_orders: HashMap::new(),
+        val_reprs: HashMap::new(),
+        block_val_tys: HashMap::new(),
+        block_map: HashMap::new(),
+        extra_blocks: vec![],
+        known_variants: HashMap::new(),
+    };
+    let mut cursor = BlockCursor {
+        cur_bb_id: BlockId(0),
+        cur_bb_params: vec![],
+        insts: vec![],
+        block_vals: HashMap::new(),
+    };
+    let mut completed_blocks = vec![];
+    let rhs_op = MirOperand::Constant(MirConstant::Int(4));
+    for op in [MirBinOp::Shr, MirBinOp::Shl, MirBinOp::Add, MirBinOp::Sub] {
+        let res = lowerer.try_lower_pow2_div_mod(
+            op,
+            ValId(0),
+            i64_info,
+            &rhs_op,
+            Some(ConstInt::Pos(4)),
+            Some(i64_info),
+            i64_info,
+            &mut cursor,
+            &mut completed_blocks,
+        );
+        assert!(res.is_none(), "expected None for non-div/mod op {op:?}");
+        assert!(cursor.insts.is_empty());
+        assert!(completed_blocks.is_empty());
+    }
+}
