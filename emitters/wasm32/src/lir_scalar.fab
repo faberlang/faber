@@ -530,14 +530,40 @@ fn resolve_list(map<signed, signed> alias, list<signed> vals) → list<signed> {
     return out
 }
 
+fn resolve_opt_val(map<signed, signed> alias, signed ∪ none v) → signed ∪ none {
+    if v ⊨ none then return null
+
+    return resolve_val(alias, v)
+}
+
+fn rewrite_op_mem_call(ir.Op op, map<signed, signed> alias) → ir.Op {
+    match op {
+        case ir.Op.PtrAdd let base, offset then return variant ir.Op.PtrAdd { base ← resolve_val(alias, base), offset ← resolve_val(alias, offset) }
+        case ir.Op.Load let addr, offset, ty, flags then return variant ir.Op.Load { addr ← resolve_val(alias, addr), offset ← offset, ty ← ty, flags ← flags }
+        case ir.Op.Store let addr, offset, val, flags then return variant ir.Op.Store { addr ← resolve_val(alias, addr), offset ← offset, val ← resolve_val(alias, val), flags ← flags }
+        case ir.Op.MemCopy let dst, src, len then return variant ir.Op.MemCopy { dst ← resolve_val(alias, dst), src ← resolve_val(alias, src), len ← resolve_val(alias, len) }
+        case ir.Op.MemZero let dst, len then return variant ir.Op.MemZero { dst ← resolve_val(alias, dst), len ← resolve_val(alias, len) }
+        case ir.Op.Call let func, args then return variant ir.Op.Call { func ← func, args ← resolve_list(alias, args) }
+        case ir.Op.CallImport let import_id, args then return variant ir.Op.CallImport { import_id ← import_id, args ← resolve_list(alias, args) }
+        case ir.Op.CallIndirect let callee, sig, args then return variant ir.Op.CallIndirect { callee ← resolve_val(alias, callee), sig ← sig, args ← resolve_list(alias, args) }
+        case ir.Op.Atomic let aop, addr, val, expected, ordering then return variant ir.Op.Atomic { op ← aop, addr ← resolve_val(alias, addr), val ← resolve_opt_val(alias, val), expected ← resolve_opt_val(alias, expected), ordering ← ordering }
+        case _ then return op
+    }
+}
+
 fn rewrite_op(ir.Op op, map<signed, signed> alias) → ir.Op {
     match op {
         case ir.Op.IntBin let bop, lhs, rhs then return variant ir.Op.IntBin { op ← bop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
+        case ir.Op.IntBinOvf let oop, lhs, rhs then return variant ir.Op.IntBinOvf { op ← oop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
+        case ir.Op.IntBinSat let sop, lhs, rhs then return variant ir.Op.IntBinSat { op ← sop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
+        case ir.Op.FloatBin let fop, lhs, rhs then return variant ir.Op.FloatBin { op ← fop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
+        case ir.Op.Fma let a, b, c then return variant ir.Op.Fma { a ← resolve_val(alias, a), b ← resolve_val(alias, b), c ← resolve_val(alias, c) }
         case ir.Op.Bit let bop, lhs, rhs then return variant ir.Op.Bit { op ← bop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
+        case ir.Op.BitNot let val then return variant ir.Op.BitNot { val ← resolve_val(alias, val) }
         case ir.Op.Cmp let cop, lhs, rhs then return variant ir.Op.Cmp { op ← cop, lhs ← resolve_val(alias, lhs), rhs ← resolve_val(alias, rhs) }
         case ir.Op.Select let c, t, f then return variant ir.Op.Select { cond ← resolve_val(alias, c), when_true ← resolve_val(alias, t), when_false ← resolve_val(alias, f) }
         case ir.Op.Convert let cop, src, dst then return variant ir.Op.Convert { op ← cop, src ← resolve_val(alias, src), dst ← dst }
-        case _ then return op
+        case _ then return rewrite_op_mem_call(op, alias)
     }
 }
 
@@ -711,4 +737,177 @@ fn promote_program(program.Program prog) → program.Program {
     }
 
     return program.Program { functions ← new_funcs } from prog
+}
+
++++ faber test
+import from "norma:lir"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+import from "./lir_scalar"
+
+fn promote_and_validate(string sexp) → program.Program {
+    do {
+        let program.Program raw ← lir.decode(sexp)
+        let list<validator.ValidationError> raw_errs ← lir.validate(raw)
+
+        if ¬ raw_errs.is_empty() then panic "invalid input LIR: §"(lir.format_error(raw_errs[0]))
+
+        let program.Program promoted ← lir_scalar.promote_program(raw)
+        let list<validator.ValidationError> errs ← lir.validate(promoted)
+
+        if ¬ errs.is_empty() then panic "invalid promoted LIR: §"(lir.format_error(errs[0]))
+
+        return promoted
+    }
+    catch err {
+        panic "unexpected decode error: §"(lir.format_codec_error(err))
+    }
+}
+
+describe "wasm32 lir_scalar slot promotion operand rewriting" {
+    test "IntBinOvf across blocks remaps loaded slot operands" {
+        let string sexp ← «(lir (schema 1) (name "abs_diff_mod")↵  (entries (entry export "abs_diff" fn0))↵  (functions↵    (fn fn0 "abs_diff" (sig (cc fast) (params i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res) (store v2 +0 v0 natural))↵        (inst (res (v3 ptr)) (stack.addr s1))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s0))↵        (inst (res (v5 i64)) (load i64 v4 +0 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res (v7 i64)) (load i64 v6 +0 natural))↵        (inst (res (v8 i8)) (cmp slt v5 v7))↵        (br v8 (bb1) (bb2)))↵      (block bb1 (params)↵        (inst (res (v10 ptr)) (stack.addr s1))↵        (inst (res (v11 i64)) (load i64 v10 +0 natural))↵        (inst (res (v12 ptr)) (stack.addr s0))↵        (inst (res (v13 i64)) (load i64 v12 +0 natural))↵        (inst (res (v14 i64) (v15 i8)) (int.ovf ssub.ovf v11 v13))↵        (ret v14))↵      (block bb2 (params)↵        (inst (res (v20 ptr)) (stack.addr s0))↵        (inst (res (v21 i64)) (load i64 v20 +0 natural))↵        (inst (res (v22 ptr)) (stack.addr s1))↵        (inst (res (v23 i64)) (load i64 v22 +0 natural))↵        (inst (res (v24 i64) (v25 i8)) (int.ovf ssub.ovf v21 v23))↵        (ret v24)))))»
+        let program.Program promoted ← promote_and_validate(sexp)
+        assert promoted.functions[0].slots.is_empty()
+        let ir.Block bb1 ← promoted.functions[0].blocks[1]
+        assert bb1.params.length() ≡ 2
+        assert bb1.insts.length() ≡ 1
+        let ir.Op bb1_op ← bb1.insts[0].op
+        match bb1_op {
+            case ir.Op.IntBinOvf let oop, lhs, rhs {
+                assert oop ≡ ir.IntOvfOp.SSubOvf
+                assert lhs ≡ bb1.params[1].val
+                assert rhs ≡ bb1.params[0].val
+            }
+            case _ then assert false
+        }
+        let ir.Block bb2 ← promoted.functions[0].blocks[2]
+        assert bb2.params.length() ≡ 2
+        assert bb2.insts.length() ≡ 1
+        let ir.Op bb2_op ← bb2.insts[0].op
+        match bb2_op {
+            case ir.Op.IntBinOvf let oop, lhs, rhs {
+                assert oop ≡ ir.IntOvfOp.SSubOvf
+                assert lhs ≡ bb2.params[0].val
+                assert rhs ≡ bb2.params[1].val
+            }
+            case _ then assert false
+        }
+    }
+
+    test "BitNot, IntBinSat, Call, and unpromoted Store remap loaded slot operands" {
+        let string sexp ← «(lir (schema 1) (name "ops_mod")↵  (entries (entry export "use_ops" fn0))↵  (functions↵    (fn fn0 "use_ops" (sig (cc fast) (params ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵        (inst (res (v3 ptr)) (stack.addr s0))↵        (inst (res) (store v3 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s1))↵        (inst (res) (store v4 +0 v2 natural))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res (v6 i64)) (load i64 v5 +0 natural))↵        (inst (res (v7 ptr)) (stack.addr s1))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 i64)) (bitnot v6))↵        (inst (res (v10 i64)) (int.sat sadd.sat v9 v8))↵        (inst (res (v11 i64)) (call fn1 v6 v10))↵        (inst (res) (store v0 +0 v11 natural))↵        (ret v11)))↵    (fn fn1 "helper" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))))»
+        let program.Program promoted ← promote_and_validate(sexp)
+        assert promoted.functions[0].slots.is_empty()
+        let list<ir.Inst> insts ← promoted.functions[0].blocks[0].insts
+        assert insts.length() ≡ 4
+        let ir.Op op0 ← insts[0].op
+        match op0 {
+            case ir.Op.BitNot let val then assert val ≡ 1
+            case _ then assert false
+        }
+        let ir.Op op1 ← insts[1].op
+        match op1 {
+            case ir.Op.IntBinSat let sop, lhs, rhs {
+                assert sop ≡ ir.IntSatOp.SAddSat
+                assert lhs ≡ 9
+                assert rhs ≡ 2
+            }
+            case _ then assert false
+        }
+        let ir.Op op2 ← insts[2].op
+        match op2 {
+            case ir.Op.Call let func, args {
+                assert func ≡ 1
+                assert args.length() ≡ 2
+                assert args[0] ≡ 1
+                assert args[1] ≡ 10
+            }
+            case _ then assert false
+        }
+        let ir.Op op3 ← insts[3].op
+        match op3 {
+            case ir.Op.Store let addr, offset, val, ? {
+                assert addr ≡ 0
+                assert offset ≡ 0
+                assert val ≡ 11
+            }
+            case _ then assert false
+        }
+    }
+
+    test "memory, call.import, call.indirect, and atomic ops remap loaded slot operands" {
+        let string sexp ← «(lir (schema 1) (name "mem_ops_mod")↵  (imports (import imp0 "ext_sink" (sig (cc fast) (params i64) (rets))))↵  (entries (entry export "mem_ops" fn0))↵  (functions↵    (fn fn0 "mem_ops" (sig (cc fast) (params ptr ptr ptr i64 i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 i64) (v4 i64))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res) (store v5 +0 v3 natural))↵        (inst (res (v6 ptr)) (stack.addr s1))↵        (inst (res) (store v6 +0 v4 natural))↵        (inst (res (v7 ptr)) (stack.addr s0))↵        (inst (res (v8 i64)) (load i64 v7 +0 natural))↵        (inst (res (v9 ptr)) (stack.addr s1))↵        (inst (res (v10 i64)) (load i64 v9 +0 natural))↵        (inst (res (v11 ptr)) (ptr.add v0 v8))↵        (inst (res) (memcpy v0 v1 v8))↵        (inst (res) (memzero v11 v10))↵        (inst (res) (call.import imp0 v8))↵        (inst (res) (call.indirect (sig (cc fast) (params i64 i64) (rets)) v2 v8 v10))↵        (inst (res (v12 i64)) (atomic cmpxchg seq-cst v0 v8 v10))↵        (ret v12)))))»
+        let program.Program promoted ← promote_and_validate(sexp)
+        assert promoted.functions[0].slots.is_empty()
+        let list<ir.Inst> insts ← promoted.functions[0].blocks[0].insts
+        assert insts.length() ≡ 6
+        let ir.Op op0 ← insts[0].op
+        match op0 {
+            case ir.Op.PtrAdd let base, offset {
+                assert base ≡ 0
+                assert offset ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.Op op1 ← insts[1].op
+        match op1 {
+            case ir.Op.MemCopy let dst, src, len {
+                assert dst ≡ 0
+                assert src ≡ 1
+                assert len ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.Op op2 ← insts[2].op
+        match op2 {
+            case ir.Op.MemZero let dst, len {
+                assert dst ≡ 11
+                assert len ≡ 4
+            }
+            case _ then assert false
+        }
+        let ir.Op op3 ← insts[3].op
+        match op3 {
+            case ir.Op.CallImport let import_id, args {
+                assert import_id ≡ 0
+                assert args.length() ≡ 1
+                assert args[0] ≡ 3
+            }
+            case _ then assert false
+        }
+        let ir.Op op4 ← insts[4].op
+        match op4 {
+            case ir.Op.CallIndirect let callee, ?, args {
+                assert callee ≡ 2
+                assert args.length() ≡ 2
+                assert args[0] ≡ 3
+                assert args[1] ≡ 4
+            }
+            case _ then assert false
+        }
+        let ir.Op op5 ← insts[5].op
+        match op5 {
+            case ir.Op.Atomic let aop, addr, val, expected, ? {
+                assert aop ≡ ir.AtomicOp.CompareExchange
+                assert addr ≡ 0
+
+                if val ⊨ none {
+                    assert false
+                }
+                else {
+                    assert val ≡ 3
+                }
+
+                if expected ⊨ none {
+                    assert false
+                }
+                else {
+                    assert expected ≡ 4
+                }
+            }
+            case _ then assert false
+        }
+    }
 }
