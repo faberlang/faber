@@ -6,7 +6,8 @@ The listing is decoded from the same bytes and relocation records used by the
 object writer, after instruction selection, allocation, and optional lowering
 optimizations. It uses Intel operand order and emits sections, symbol labels,
 branches, and relocation targets. Local branch destinations use text offsets,
-which remain stable across function boundaries and include alignment padding.
+which remain stable across function boundaries and include alignment padding;
+synthetic labels are emitted only at offsets targeted by a local branch.
 Data bytes and BSS storage follow the object layout and alignment. Unknown
 encodings are rejected rather than presented as misleading instructions.
 
@@ -22,6 +23,12 @@ import from "./elf"
 
 class Instruction {
     let signed size
+    let string text
+    let signed ∪ none branch_target = null
+}
+
+class DecodedInstruction {
+    let signed offset
     let string text
 }
 
@@ -153,7 +160,8 @@ fn decode_two(list<signed> bytes, signed start, signed after_opcode, signed rex,
 
     if op2 ≽ 0x80 and op2 ≼ 0x8F {
         let signed disp ← number(bytes, p, 4)
-        return Instruction { size ← p + 4 - start, text ← "j" + condition(op2 ∧ 15) + " " + target(p + 4 + disp) }
+        let signed dst ← p + 4 + disp
+        return Instruction { size ← p + 4 - start, text ← "j" + condition(op2 ∧ 15) + " " + target(dst), branch_target ← dst }
     }
 
     if op2 ≡ 0x3A {
@@ -323,8 +331,11 @@ fn decode(list<signed> bytes, signed start, list<elf.TextReloc> relocs) → Inst
     if op ≡ 0xE8 or op ≡ 0xE9 {
         let signed disp ← number(bytes, p, 4)
         let string symbol ← relocation(relocs, p)
-        let string dst ← when symbol.length() ≻ 0 then symbol else target(p + 4 + disp)
-        return Instruction { size ← p + 4 - start, text ← (when op ≡ 0xE8 then "call " else "jmp ") + dst }
+        let bool is_local ← symbol.length() ≡ 0
+        let signed dst_off ← p + 4 + disp
+        let string dst ← when is_local then target(dst_off) else symbol
+        let signed ∪ none local_target ← when is_local then dst_off else null
+        return Instruction { size ← p + 4 - start, text ← (when op ≡ 0xE8 then "call " else "jmp ") + dst, branch_target ← local_target }
     }
 
     if op ≽ 0xB8 and op ≼ 0xBF {
@@ -434,25 +445,36 @@ fn emit_data(list<signed> bytes, elf.SectionKind section, list<elf.DefinedSym> s
 
 @ public
 fn render(elf.ElfInput input) → string ⇥ string {
-    mut string out ← ".intel_syntax noprefix\n.text\n"
+    mut list<DecodedInstruction> decoded ← empty
+    mut set<signed> targets ← empty
     mut signed off ← 0
 
     for ∞ while off ≺ input.text_bytes.length() {
+        let Instruction ins ← decode(input.text_bytes, off, input.text_relocs)
+        decoded.append(DecodedInstruction { offset ← off, text ← ins.text })
+
+        if ins.branch_target ≢ null then targets.add(ins.branch_target)
+
+        off ← off + ins.size
+    }
+
+    mut string out ← ".intel_syntax noprefix\n.text\n"
+
+    for from decoded let d {
         for from input.defined let s {
-            if s.section ≡ elf.SectionKind.Text and s.offset ≡ off {
+            if s.section ≡ elf.SectionKind.Text and s.offset ≡ d.offset {
                 if s.global then out ← out + ".globl " + s.name + "\n"
 
                 out ← out + s.name + ":\n"
             }
         }
 
-        out ← out + target(off) + ":\n"
-        let Instruction ins ← decode(input.text_bytes, off, input.text_relocs)
-        out ← out + "    " + ins.text + "\n"
-        off ← off + ins.size
+        if targets.has(d.offset) then out ← out + target(d.offset) + ":\n"
+
+        out ← out + "    " + d.text + "\n"
     }
 
-    out ← out + target(off) + ":\n"
+    if targets.has(off) then out ← out + target(off) + ":\n"
     out ← out + ".section .rodata\n.balign §\n"(input.rodata_align) + emit_data(input.rodata, elf.SectionKind.Rodata, input.defined)
     out ← out + ".data\n.balign §\n"(input.rw_data_align) + emit_data(input.rw_data, elf.SectionKind.Data, input.defined)
     out ← out + ".bss\n.balign §\n"(input.bss_align)
@@ -483,6 +505,32 @@ fn listing(list<signed> text, list<elf.TextReloc> relocs) → string {
     return asm_x86.render(input) ⊥ "error"
 }
 
+fn check_labels_defined(string asm) → bool {
+    mut set<string> defined ← empty
+    let list<string> lines ← asm.split("\n")
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with(".L_x86_") and trimmed.ends_with(":") {
+            defined.add(trimmed.slice(0, trimmed.length() - 1) ⊥ "")
+        }
+    }
+
+    for from lines let line {
+        if ¬ line.starts_with("    ") then continue
+
+        let string trimmed ← line.trim()
+        let list<string> parts ← trimmed.split(" ")
+
+        for from parts let part {
+            if part.starts_with(".L_x86_") and ¬ defined.has(part) then return false
+        }
+    }
+
+    return true
+}
+
 describe "x86 assembly listing" {
     test "renders registers memory branches and relocation names" {
         let string s ← listing([0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0, 0, 0, 0, 0xE9, 0, 0, 0, 0, 0xC3], [elf.TextReloc { offset ← 9, symbol ← "external", kind ← elf.X86_64RelocKind.Plt32, addend ← -4 }])
@@ -493,6 +541,34 @@ describe "x86 assembly listing" {
         assert s.contains("call external")
         assert s.contains("jmp .L_x86_18")
         assert s.contains(".L_x86_18:\n    ret")
+        assert ¬ s.contains(".L_x86_0:")
+        assert ¬ s.contains(".L_x86_1:")
+        assert ¬ s.contains(".L_x86_4:")
+        assert ¬ s.contains(".L_x86_8:")
+        assert ¬ s.contains(".L_x86_13:")
+        assert ¬ s.contains(".L_x86_19:")
+        assert check_labels_defined(s)
+    }
+
+    test "emits labels for jcc local call and end-of-text targets only" {
+        # 0: nop, 1: je .L_x86_12 (disp=+5), 7: call .L_x86_0 (disp=-12), 12: jmp .L_x86_18 (disp=+1), 17: ret
+        let string s ← listing([0x90, 0x0F, 0x84, 0x05, 0x00, 0x00, 0x00, 0xE8, 0xF4, 0xFF, 0xFF, 0xFF, 0xE9, 0x01, 0x00, 0x00, 0x00, 0xC3], [])
+        assert s.contains(".L_x86_0:\n    nop")
+        assert s.contains("je .L_x86_12")
+        assert s.contains(".L_x86_12:\n    jmp .L_x86_18")
+        assert s.contains("call .L_x86_0")
+        assert s.contains(".L_x86_18:\n")
+        assert ¬ s.contains(".L_x86_1:")
+        assert ¬ s.contains(".L_x86_7:")
+        assert ¬ s.contains(".L_x86_17:")
+        assert check_labels_defined(s)
+    }
+
+    test "omits all synthetic labels for straight-line code" {
+        let string s ← listing([0x90, 0x90, 0xC3], [])
+        assert s.contains(".globl example\nexample:\n    nop")
+        assert ¬ s.contains(".L_x86_")
+        assert check_labels_defined(s)
     }
 
     test "renders vector and atomic instructions" {
