@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:object/macho"
+
+fn read_u32_le(list<b8> bytes, signed off) → signed {
+    let signed b0 ↤ bytes[off] ↦ u8
+    let signed b1 ↤ bytes[off + 1] ↦ u8
+    let signed b2 ↤ bytes[off + 2] ↦ u8
+    let signed b3 ↤ bytes[off + 3] ↦ u8
+    return b0 + (b1 ⇐ 8) + (b2 ⇐ 16) + (b3 ⇐ 24)
+}
+
+fn empty_input() → macho.MachOInput {
+    return macho.MachOInput { text_words ← empty, const_data ← empty, const_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← empty, text_relocs ← empty, data_relocs ← empty }
+}
+
+fn check_helpers() → void {
+    mut list<b8> buf ← empty
+    buf.append(macho.byte_of(0x7f))
+    macho.push_u16_le(mut buf, 0x1234)
+    macho.push_u32_le(mut buf, 0x89abcdef)
+    macho.push_u64_le(mut buf, 0x0102030405060708)
+    let list<signed> signed_bytes ← macho.to_signed_list(buf)
+    let list<signed> expected_signed ← [0x7f, 0x34, 0x12, 0xef, 0xcd, 0xab, 0x89, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]
+    assert signed_bytes ≡ expected_signed
+    assert macho.to_b8_list(signed_bytes) ≡ buf
+}
+
+fn check_emit_and_fail_closed() → void {
+    let macho.MachOInput input ← macho.MachOInput { text_words ← [0x90000000, 0x91000000, 0xd65f03c0], const_data ← [0x11, 0x22, 0x33], const_align ← 16, rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], rw_data_align ← 8, bss_size ← 16, bss_align ← 16, defined ← [macho.DefinedSym { name ← "_main", section ← macho.SectionKind.Text, offset ← 0, global ← true }, macho.DefinedSym { name ← "L_ro", section ← macho.SectionKind.Const, offset ← 0, global ← false }, macho.DefinedSym { name ← "_rw", section ← macho.SectionKind.Data, offset ← 0, global ← true }, macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }], text_relocs ← [macho.TextReloc { offset ← 0, symbol ← "L_ro", kind ← macho.Arm64RelocKind.Page21 }, macho.TextReloc { offset ← 4, symbol ← "L_ro", kind ← macho.Arm64RelocKind.PageOff12 }], data_relocs ← [macho.DataReloc { offset ← 0, symbol ← "_ext_fn" }] }
+    let list<b8> obj ← macho.emit_arm64_object(input) ⊥ empty
+    let list<signed> obj_signed ← macho.emit_arm64_object_signed(input) ⊥ empty
+    assert obj.length() ≡ 648
+    assert read_u32_le(obj, 0) ≡ macho.MH_MAGIC_64
+    assert read_u32_le(obj, 4) ≡ macho.CPU_TYPE_ARM64
+    assert read_u32_le(obj, 12) ≡ macho.MH_OBJECT
+    assert obj_signed ≡ macho.to_signed_list(obj)
+
+    mut bool rejected ← false
+
+    do {
+        let list<b8> ? ← macho.emit_arm64_object(macho.MachOInput { const_align ← 3 } from empty_input())
+    }
+    catch err {
+        rejected ← err.contains("const_align")
+    }
+
+    assert rejected
+}
+
+main {
+    check_helpers()
+    check_emit_and_fail_closed()
+    console.out ⇇ "macho ok\n"
+}
+
++++ text stdout
+macho ok
