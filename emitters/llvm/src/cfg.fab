@@ -23,6 +23,7 @@ import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./ops_int"
 import from "./symbols"
 
 @ public
@@ -67,6 +68,7 @@ class LowerCtx {
     mut map<signed, string> exit_label = empty
     mut map<string, string> edge_dest = empty
     mut list<Trampoline> trampolines = empty
+    mut list<ops_int.SplitBlock> split_blocks = empty
     mut list<string> metadata = empty
     mut signed next_meta = 0
     mut bool needs_trap = false
@@ -373,14 +375,36 @@ fn switch_prof(mut LowerCtx ctx, program.Function func, list<ir.SwitchCase> case
     return ", !prof !§"(id)
 }
 
+fn map_int_error(ops_int.IntError err) → CfgError {
+    return make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
+}
+
+fn caught_int_error(ops_int.IntError err) → CfgError {
+    return map_int_error(err)
+}
+
 fn emit_const_repr(ir.Constant c) → string ⇥ CfgError {
-    match c {
-        case ir.Constant.I8 let v then return "§"(v)
-        case ir.Constant.I16 let v then return "§"(v)
-        case ir.Constant.I32 let v then return "§"(v)
-        case ir.Constant.I64 let v then return "§"(v)
-        case ir.Constant.NullPtr then return "null"
-        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "constant variant is not yet implemented in Phase 1a CFG lowering", protocol.EXIT_UNSUPPORTED)
+    do {
+        return ops_int.const_repr(c)
+    }
+    catch err {
+        throw map_int_error(err)
+    }
+}
+
+fn dest_name(ir.Inst inst) → string {
+    return "%v§"(inst.results[0].val)
+}
+
+fn take_cursor_meta(mut LowerCtx ctx, ops_int.IntCursor cur) → void {
+    ctx.metadata.extend(cur.metadata)
+
+    if cur.needs_trap {
+        ctx.needs_trap ← true
+    }
+
+    for from ops_int.finish_cursor(cur) let b {
+        ctx.split_blocks.append(b)
     }
 }
 
@@ -394,7 +418,97 @@ fn emit_mem_ptr(LowerCtx ctx, mut list<string> lines, signed bb_id, signed inst_
     return ptr_name
 }
 
-fn emit_inst(mut LowerCtx ctx, mut list<string> lines, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+fn emit_int_bin(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+    let string name ← dest_name(inst)
+
+    do {
+        if ops_int.is_guarded_div(op) {
+            ops_int.emit_guarded_div(mut cur, op, res.ty, l, r, name)
+        }
+        else {
+            ops_int.emit_add_sub_mul(mut cur, op, llvm_ty(res.ty), l, r, name)
+        }
+    }
+    catch err {
+        throw caught_int_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_bit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, ir.BitOp op, signed lhs, signed rhs) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string name ← dest_name(inst)
+    let string l ← lookup_repr(ctx, lhs)
+    let string r ← lookup_repr(ctx, rhs)
+
+    do {
+        ops_int.emit_bit(mut cur, op, res.ty, l, r, name)
+    }
+    catch err {
+        throw caught_int_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_bitnot_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, signed val) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string name ← dest_name(inst)
+    let string v ← lookup_repr(ctx, val)
+
+    do {
+        ops_int.emit_bitnot(mut cur, res.ty, v, name)
+    }
+    catch err {
+        throw caught_int_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_select_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, ir.Inst inst, signed cond, signed when_true, signed when_false) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string name ← dest_name(inst)
+    let string c ← lookup_repr(ctx, cond)
+    let string t ← lookup_repr(ctx, when_true)
+    let string f ← lookup_repr(ctx, when_false)
+
+    do {
+        ops_int.emit_select(mut cur, res.ty, c, t, f, name)
+    }
+    catch err {
+        throw caught_int_error(err)
+    }
+
+    bind_val(mut ctx, res.val, name, res.ty)
+}
+
+fn emit_load_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, signed inst_idx, ir.Inst inst, signed addr, signed offset, types.Ty ty, types.MemFlags flags) → void ⇥ CfgError {
+    let ir.ValBinding res ← inst.results[0]
+    let string ptr_repr ← emit_mem_ptr(ctx, mut cur.lines, bb_id, inst_idx, addr, offset)
+    let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
+    let string vol ← when flags.volatile then "volatile " else ""
+    let string name ← dest_name(inst)
+    cur.lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
+    bind_val(mut ctx, res.val, name, ty)
+}
+
+fn emit_store_inst(LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, signed inst_idx, signed addr, signed offset, signed val, types.MemFlags flags) → void ⇥ CfgError {
+    let string ptr_repr ← emit_mem_ptr(ctx, mut cur.lines, bb_id, inst_idx, addr, offset)
+    let string val_repr ← lookup_repr(ctx, val)
+    let types.Ty vty ← lookup_ty(ctx, val)
+    let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
+    let string vol ← when flags.volatile then "volatile " else ""
+    cur.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
+}
+
+fn emit_inst(mut LowerCtx ctx, mut ops_int.IntCursor cur, signed bb_id, ir.Inst inst, signed inst_idx) → void ⇥ CfgError {
+    cur.inst_idx ← inst_idx
+
     match inst.op {
         case Const let value {
             let ir.ValBinding res ← inst.results[0]
@@ -405,36 +519,12 @@ fn emit_inst(mut LowerCtx ctx, mut list<string> lines, signed bb_id, ir.Inst ins
             let ir.ValBinding res ← inst.results[0]
             bind_val(mut ctx, res.val, "%slot_s§"(slot), res.ty)
         }
-        case IntBin let op, lhs, rhs {
-            match op {
-                case ir.IntBinOp.Add {
-                    let ir.ValBinding res ← inst.results[0]
-                    let string l ← lookup_repr(ctx, lhs)
-                    let string r ← lookup_repr(ctx, rhs)
-                    let string name ← "%v§"(res.val)
-                    lines.append("  § = add § §, §"(name, llvm_ty(res.ty), l, r))
-                    bind_val(mut ctx, res.val, name, res.ty)
-                }
-                case _ then throw make_error("not_yet", "llvm_unsupported_op", "int." + ir.int_bin_name(op), "integer op `§` is not yet implemented in Phase 1a CFG lowering"(ir.int_bin_name(op)), protocol.EXIT_UNSUPPORTED)
-            }
-        }
-        case ir.Op.Load let addr, offset, ty, flags {
-            let ir.ValBinding res ← inst.results[0]
-            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
-            let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            let string name ← "%v§"(res.val)
-            lines.append("  § = load §§, ptr §, align §"(name, vol, llvm_ty(ty), ptr_repr, align))
-            bind_val(mut ctx, res.val, name, ty)
-        }
-        case ir.Op.Store let addr, offset, val, flags {
-            let string ptr_repr ← emit_mem_ptr(ctx, mut lines, bb_id, inst_idx, addr, offset)
-            let string val_repr ← lookup_repr(ctx, val)
-            let types.Ty vty ← lookup_ty(ctx, val)
-            let signed align ← types.align_effective_bytes(flags.align, vty, types.CANONICAL_PTR_BYTES)
-            let string vol ← when flags.volatile then "volatile " else ""
-            lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(vty), val_repr, ptr_repr, align))
-        }
+        case IntBin let op, lhs, rhs then emit_int_bin(mut ctx, mut cur, inst, op, lhs, rhs)
+        case Bit let op, lhs, rhs then emit_bit_inst(mut ctx, mut cur, inst, op, lhs, rhs)
+        case BitNot let val then emit_bitnot_inst(mut ctx, mut cur, inst, val)
+        case Select let cond, when_true, when_false then emit_select_inst(mut ctx, mut cur, inst, cond, when_true, when_false)
+        case ir.Op.Load let addr, offset, ty, flags then emit_load_inst(mut ctx, mut cur, bb_id, inst_idx, inst, addr, offset, ty, flags)
+        case ir.Op.Store let addr, offset, val, flags then emit_store_inst(ctx, mut cur, bb_id, inst_idx, addr, offset, val, flags)
         case _ then throw make_error("not_yet", "llvm_unsupported_op", "op", "operation is not yet implemented in Phase 1a CFG lowering", protocol.EXIT_UNSUPPORTED)
     }
 }
@@ -518,26 +608,41 @@ fn bind_block_params(mut LowerCtx ctx, ir.Block bb, bool as_args) → void {
 }
 
 fn lower_block_body(mut LowerCtx ctx, program.Function func, ir.Block bb, string ∪ none split_exit) → BlockBody ⇥ CfgError {
-    mut list<string> lines ← empty
+    mut ops_int.IntCursor cur ← ops_int.new_cursor(bb.id, default_exit_label(bb.id), ctx.next_meta)
     note_exit_label(mut ctx, bb.id, default_exit_label(bb.id))
 
     for range 0 ‥ bb.insts.length() let idx {
-        emit_inst(mut ctx, mut lines, bb.id, bb.insts[idx], idx)
+        emit_inst(mut ctx, mut cur, bb.id, bb.insts[idx], idx)
     }
+
+    ctx.next_meta ← cur.next_meta
+    ctx.metadata.extend(cur.metadata)
+    cur.metadata ← empty
 
     if split_exit ≢ null {
         let string cont ← split_exit
-        lines.append("  br label §"(cont))
-        mut list<string> cont_lines ← empty
-        cont_lines.append("§:"(cont.slice(1, cont.length()) ⊥ cont))
+        cur.lines.append("  br label §"(cont))
+
+        if ¬ cur.left_head {
+            cur.head_lines ← cur.lines
+            cur.left_head ← true
+        }
+        else {
+            cur.extras.append(ops_int.SplitBlock { label ← cur.label, lines ← cur.lines })
+        }
+
+        cur.label ← cont
+        cur.lines ← empty
+        emit_term(mut ctx, mut cur.lines, func, bb)
         note_exit_label(mut ctx, bb.id, cont)
-        emit_term(mut ctx, mut cont_lines, func, bb)
-        lines.extend(cont_lines)
-        return BlockBody { id ← bb.id, lines ← lines }
+        take_cursor_meta(mut ctx, cur)
+        return BlockBody { id ← bb.id, lines ← ops_int.body_lines(cur) }
     }
 
-    emit_term(mut ctx, mut lines, func, bb)
-    return BlockBody { id ← bb.id, lines ← lines }
+    emit_term(mut ctx, mut cur.lines, func, bb)
+    note_exit_label(mut ctx, bb.id, cur.label)
+    take_cursor_meta(mut ctx, cur)
+    return BlockBody { id ← bb.id, lines ← ops_int.body_lines(cur) }
 }
 
 fn collect_incoming(LowerCtx ctx, program.Function func, bool looping_entry) → map<signed, list<Incoming>> ⇥ CfgError {
@@ -622,6 +727,15 @@ fn function_needs_trap(program.Function func) → bool {
             case Trap let ?, ? then return true
             case _ {}
         }
+
+        for from bb.insts let inst {
+            match inst.op {
+                case IntBin let op, ?, ? {
+                    if ops_int.is_guarded_div(op) then return true
+                }
+                case _ {}
+            }
+        }
     }
 
     return false
@@ -651,6 +765,20 @@ fn lower_all_bodies(mut LowerCtx ctx, program.Function func, map<signed, string>
     }
 
     return bodies
+}
+
+fn emit_split_blocks(mut list<string> lines, LowerCtx ctx) → void {
+    for from ctx.split_blocks let b {
+        lines.append("§:"(b.label.slice(1, b.label.length()) ⊥ b.label))
+        lines.extend(b.lines)
+    }
+}
+
+fn emit_trampolines(mut list<string> lines, LowerCtx ctx) → void {
+    for from ctx.trampolines let t {
+        lines.append("§:"(t.label.slice(1, t.label.length()) ⊥ t.label))
+        lines.append("  br label §"(block_label(t.target)))
+    }
 }
 
 fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies, map<signed, list<Incoming>> incoming, bool looping_entry) → string {
@@ -686,10 +814,8 @@ fn assemble_function(LowerCtx ctx, program.Function func, list<BlockBody> bodies
         lines.extend(bodies[i].lines)
     }
 
-    for from ctx.trampolines let t {
-        lines.append("§:"(t.label.slice(1, t.label.length()) ⊥ t.label))
-        lines.append("  br label §"(block_label(t.target)))
-    }
+    emit_split_blocks(mut lines, ctx)
+    emit_trampolines(mut lines, ctx)
 
     lines.append("}")
 
@@ -711,6 +837,7 @@ fn emit_function_with_splits_from(program.Function func, map<signed, string> spl
 
     mut LowerCtx ctx ← LowerCtx {}
     ctx.next_meta ← meta_start
+    ctx.split_blocks ← empty
     plan_duplicate_edges(mut ctx, func)
     let bool looping_entry ← entry_has_predecessor(func)
     let list<BlockBody> bodies ← lower_all_bodies(mut ctx, func, splits, looping_entry)

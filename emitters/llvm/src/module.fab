@@ -414,8 +414,8 @@ describe "fail-closed refusals" {
     }
 
     test "refuses unimplemented ops and reserved entry symbols" {
-        let string sub_lir ← «(lir (schema 1) (name "sub") (functions (fn fn0 "f" (sig (cc fast) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int sub v0 v1)) (ret v2)))))»
-        assert expect_error(sub_lir, "") ≡ "llvm_unsupported_op"
+        let string float_lir ← «(lir (schema 1) (name "fadd") (functions (fn fn0 "f" (sig (cc fast) (params f32 f32) (rets f32)) (block bb0 (params (v0 f32) (v1 f32)) (inst (res (v2 f32)) (float fadd v0 v1)) (ret v2)))))»
+        assert expect_error(float_lir, "") ≡ "llvm_unsupported_op"
         let string reserved_lir ← «(lir (schema 1) (name "res") (entries (entry export "main" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
         assert expect_error(reserved_lir, "") ≡ "llvm_reserved_entry_symbol"
         let string main_lir ← «(lir (schema 1) (name "m") (entries (entry main "main" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
