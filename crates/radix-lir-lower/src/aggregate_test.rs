@@ -542,9 +542,8 @@ fn aggregate_nominal_struct_declaration_order() {
         &mut host,
         Scalar::I64(42),
     );
-    // BoxedStruct handle slot is 8 bytes, align 8.
-    assert_eq!(decoded.functions[0].slots[0].size, 8);
-    assert_eq!(decoded.functions[0].slots[0].align, 8);
+    // BoxedStruct handle local slot is forwarded and pruned by cleanup.
+    assert!(decoded.functions[0].slots.is_empty());
 }
 
 #[test]
@@ -1792,16 +1791,18 @@ fn void_param_erasure_and_preserved_effects() {
         Scalar::I64(44),
     );
 
-    // Void parameter in fn1 must be erased (leading arena + 2 LIR params, not 3; 3 slots, not 4).
+    // Void parameter in fn1 must be erased (leading arena + 2 LIR params, not 3).
+    // Cleanup forwards and prunes the 2 scalar param slots, leaving only the list slot.
     assert_eq!(
         decoded.functions[1].sig.params,
         vec![Ty::Ptr, Ty::I64, Ty::I64]
     );
-    assert_eq!(decoded.functions[1].slots.len(), 3);
+    assert_eq!(decoded.functions[1].slots.len(), 1);
     // Void return in fn2 must produce zero return lanes.
     assert!(decoded.functions[2].sig.rets.is_empty());
-    // Void local and temp in fn0 must contribute zero slots (only list + 2 i64 locals = 3 slots).
-    assert_eq!(decoded.functions[0].slots.len(), 3);
+    // Void local and temp in fn0 contribute zero slots; cleanup also forwards
+    // and prunes the remaining scalar/handle local slots.
+    assert!(decoded.functions[0].slots.is_empty());
 }
 
 #[test]

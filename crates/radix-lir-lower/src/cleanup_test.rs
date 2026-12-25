@@ -587,6 +587,14 @@ fn make_fn_with_slots(
     }
 }
 
+fn count_stores(func: &Function) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter(|i| matches!(i.op, Op::Store { .. }))
+        .count()
+}
+
 fn count_loads(func: &Function) -> usize {
     func.blocks
         .iter()
@@ -660,7 +668,9 @@ fn forwards_intra_block_store_to_load_and_cross_block_use() {
     cleanup_function(&mut func);
 
     assert_eq!(count_loads(&func), 0);
-    assert_eq!(count_stack_addrs(&func), 1);
+    assert_eq!(count_stores(&func), 0);
+    assert_eq!(count_stack_addrs(&func), 0);
+    assert!(func.slots.is_empty());
     assert_eq!(
         func.blocks[1].term,
         Term::Return {
@@ -755,6 +765,9 @@ fn forwards_chained_store_load_across_non_overlapping_offsets() {
     cleanup_function(&mut func);
 
     assert_eq!(count_loads(&func), 0);
+    assert_eq!(count_stores(&func), 0);
+    assert_eq!(count_stack_addrs(&func), 0);
+    assert!(func.slots.is_empty());
     let add_inst = func.blocks[0]
         .insts
         .iter()
@@ -1402,4 +1415,785 @@ fn does_not_forward_across_basic_block_boundary() {
         run(&validated, FuncId(0), &[Scalar::I64(55)], &mut host),
         Ok(Outcome::Returned(vec![Scalar::I64(55)]))
     );
+}
+
+#[test]
+fn drops_overwritten_intra_block_store_before_remaining_load() {
+    let mut func = make_fn_with_slots(
+        vec![Ty::I64, Ty::I64],
+        vec![Ty::I32],
+        vec![local_slot(0, 8, 8)],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64), (ValId(1), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(2), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                // Overwritten by the next i64 store at +0 with no intervening load.
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(2),
+                        offset: 0,
+                        val: ValId(0),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(2),
+                        offset: 0,
+                        val: ValId(1),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                // Mismatched type (i32 vs i64) prevents forwarding, so the live store & slot stay.
+                Inst {
+                    results: vec![(ValId(3), Ty::I32)],
+                    op: Op::Load {
+                        addr: ValId(2),
+                        offset: 0,
+                        ty: Ty::I32,
+                        flags: MemFlags::natural(),
+                    },
+                },
+            ],
+            term: Term::Return {
+                vals: vec![ValId(3)],
+            },
+        }],
+    );
+
+    cleanup_function(&mut func);
+
+    assert_eq!(count_stores(&func), 1);
+    assert_eq!(count_loads(&func), 1);
+    assert_eq!(count_stack_addrs(&func), 1);
+    assert_eq!(func.slots.len(), 1);
+    let kept_store = func.blocks[0]
+        .insts
+        .iter()
+        .find_map(|i| match i.op {
+            Op::Store { val, .. } => Some(val),
+            _ => None,
+        })
+        .expect("second store kept");
+    assert_eq!(kept_store, ValId(1));
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::I64(0x1111), Scalar::I64(0x0000_0001_2222_3333)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(vec![Scalar::I32(0x2222_3333)]))
+    );
+}
+
+#[test]
+fn drops_store_fully_covered_by_adjacent_sub_stores() {
+    let mut func = make_fn_with_slots(
+        vec![],
+        vec![Ty::I64],
+        vec![local_slot(0, 8, 8)],
+        vec![
+            Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I64)],
+                        op: Op::Const(Constant::I64(0x7777_7777_7777_7777)),
+                    },
+                    // Fully covered by the two i32 stores at +0 and +4 below.
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(1),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(2), Ty::I32)],
+                        op: Op::Const(Constant::I32(0x1234_5678)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(2),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(3), Ty::I32)],
+                        op: Op::Const(Constant::I32(0x0000_0009)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 4,
+                            val: ValId(3),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                ],
+                term: jump(1),
+            },
+            Block {
+                id: BlockId(1),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![Inst {
+                    results: vec![(ValId(4), Ty::I64)],
+                    op: Op::Load {
+                        addr: ValId(0),
+                        offset: 0,
+                        ty: Ty::I64,
+                        flags: MemFlags::natural(),
+                    },
+                }],
+                term: Term::Return {
+                    vals: vec![ValId(4)],
+                },
+            },
+        ],
+    );
+
+    cleanup_function(&mut func);
+
+    assert_eq!(count_stores(&func), 2);
+    assert_eq!(count_loads(&func), 1);
+    assert_eq!(func.slots.len(), 1);
+    let stored_vals: Vec<ValId> = func.blocks[0]
+        .insts
+        .iter()
+        .filter_map(|i| match i.op {
+            Op::Store { val, .. } => Some(val),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stored_vals, vec![ValId(2), ValId(3)]);
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[], &mut host),
+        Ok(Outcome::Returned(vec![Scalar::I64(0x0000_0009_1234_5678)]))
+    );
+}
+
+#[test]
+fn intervening_overlapping_load_keeps_earlier_store() {
+    let mut func = make_fn_with_slots(
+        vec![Ty::I64, Ty::I64],
+        vec![Ty::I64],
+        vec![local_slot(0, 8, 8)],
+        vec![
+            Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I64), (ValId(1), Ty::I64)],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(2), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(0)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(2),
+                            offset: 0,
+                            val: ValId(0),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    // Intervening load observes bytes [0, 4) of ValId(0).
+                    Inst {
+                        results: vec![(ValId(3), Ty::I32)],
+                        op: Op::Load {
+                            addr: ValId(2),
+                            offset: 0,
+                            ty: Ty::I32,
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(2),
+                            offset: 0,
+                            val: ValId(1),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                ],
+                term: jump(1),
+            },
+            Block {
+                id: BlockId(1),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(4), Ty::I64)],
+                        op: Op::Load {
+                            addr: ValId(2),
+                            offset: 0,
+                            ty: Ty::I64,
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(5), Ty::I64)],
+                        op: Op::Convert {
+                            op: radix_lir::ConvertOp::SExt,
+                            src: ValId(3),
+                            dst: Ty::I64,
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(6), Ty::I64)],
+                        op: Op::IntBin {
+                            op: IntBinOp::Add,
+                            lhs: ValId(4),
+                            rhs: ValId(5),
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(6)],
+                },
+            },
+        ],
+    );
+
+    cleanup_function(&mut func);
+
+    assert_eq!(count_stores(&func), 2);
+    assert_eq!(count_loads(&func), 2);
+    assert_eq!(func.slots.len(), 1);
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::I64(10), Scalar::I64(32)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(vec![Scalar::I64(42)]))
+    );
+}
+
+#[test]
+fn partial_offset_overwrite_keeps_wider_store_when_tail_is_read() {
+    // store i64 at +0, store i32 at +0, then read i32 at +4:
+    // bytes [4, 8) are still live from the wider i64 store, so it must stay.
+    let mut func = make_fn_with_slots(
+        vec![],
+        vec![Ty::I32],
+        vec![local_slot(0, 8, 8)],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(0), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                Inst {
+                    results: vec![(ValId(1), Ty::I64)],
+                    op: Op::Const(Constant::I64(0x0000_002A_1122_3344)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(0),
+                        offset: 0,
+                        val: ValId(1),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                Inst {
+                    results: vec![(ValId(2), Ty::I32)],
+                    op: Op::Const(Constant::I32(0x0000_00FF)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(0),
+                        offset: 0,
+                        val: ValId(2),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                Inst {
+                    results: vec![(ValId(3), Ty::I32)],
+                    op: Op::Load {
+                        addr: ValId(0),
+                        offset: 4,
+                        ty: Ty::I32,
+                        flags: MemFlags::natural(),
+                    },
+                },
+            ],
+            term: Term::Return {
+                vals: vec![ValId(3)],
+            },
+        }],
+    );
+
+    cleanup_function(&mut func);
+
+    assert_eq!(count_stores(&func), 2);
+    assert_eq!(count_loads(&func), 1);
+    assert_eq!(func.slots.len(), 1);
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[], &mut host),
+        Ok(Outcome::Returned(vec![Scalar::I32(0x2A)]))
+    );
+}
+
+#[test]
+fn partial_load_subtracts_only_read_range_from_covered_intervals() {
+    // store i64 v1 at +0; store i32 v2 at +0; load i32 at +4; store i64 v3 at +0;
+    // bb1 loads i64 at +0. v2 ([0, 4)) is dead and dropped; v1 ([4, 8)) stays.
+    let mut func = make_fn_with_slots(
+        vec![],
+        vec![Ty::I64],
+        vec![local_slot(0, 8, 8)],
+        vec![
+            Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(0), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(0)),
+                    },
+                    Inst {
+                        results: vec![(ValId(1), Ty::I64)],
+                        op: Op::Const(Constant::I64(0x0000_000A_1111_1111)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(1),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(2), Ty::I32)],
+                        op: Op::Const(Constant::I32(0x2222_2222)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(2),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(3), Ty::I32)],
+                        op: Op::Load {
+                            addr: ValId(0),
+                            offset: 4,
+                            ty: Ty::I32,
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(4), Ty::I64)],
+                        op: Op::Const(Constant::I64(32)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(0),
+                            offset: 0,
+                            val: ValId(4),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                ],
+                term: jump(1),
+            },
+            Block {
+                id: BlockId(1),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![(ValId(5), Ty::I64)],
+                        op: Op::Load {
+                            addr: ValId(0),
+                            offset: 0,
+                            ty: Ty::I64,
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(6), Ty::I64)],
+                        op: Op::Convert {
+                            op: radix_lir::ConvertOp::SExt,
+                            src: ValId(3),
+                            dst: Ty::I64,
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(7), Ty::I64)],
+                        op: Op::IntBin {
+                            op: IntBinOp::Add,
+                            lhs: ValId(5),
+                            rhs: ValId(6),
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(7)],
+                },
+            },
+        ],
+    );
+
+    cleanup_function(&mut func);
+
+    let stored_vals: Vec<ValId> = func.blocks[0]
+        .insts
+        .iter()
+        .filter_map(|i| match i.op {
+            Op::Store { val, .. } => Some(val),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stored_vals, vec![ValId(1), ValId(4)]);
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[], &mut host),
+        Ok(Outcome::Returned(vec![Scalar::I64(42)]))
+    );
+}
+
+#[test]
+fn forwarded_load_between_stores_drops_both_dead_stores_and_slot() {
+    let mut func = make_fn_with_slots(
+        vec![Ty::I64, Ty::I64],
+        vec![Ty::I64],
+        vec![local_slot(0, 8, 8)],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64), (ValId(1), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(2), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(2),
+                        offset: 0,
+                        val: ValId(0),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                Inst {
+                    results: vec![(ValId(3), Ty::I64)],
+                    op: Op::Load {
+                        addr: ValId(2),
+                        offset: 0,
+                        ty: Ty::I64,
+                        flags: MemFlags::natural(),
+                    },
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(2),
+                        offset: 0,
+                        val: ValId(1),
+                        flags: MemFlags::natural(),
+                    },
+                },
+            ],
+            term: Term::Return {
+                vals: vec![ValId(3)],
+            },
+        }],
+    );
+
+    cleanup_function(&mut func);
+
+    assert_eq!(count_loads(&func), 0);
+    assert_eq!(count_stores(&func), 0);
+    assert_eq!(count_stack_addrs(&func), 0);
+    assert!(func.slots.is_empty());
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("valid lir");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(
+            &validated,
+            FuncId(0),
+            &[Scalar::I64(42), Scalar::I64(99)],
+            &mut host
+        ),
+        Ok(Outcome::Returned(vec![Scalar::I64(42)]))
+    );
+}
+
+#[test]
+fn eliminates_write_only_local_slots_leaving_sparse_slot_ids() {
+    let mut func = make_fn_with_slots(
+        vec![Ty::I64],
+        vec![Ty::I64],
+        vec![
+            local_slot(0, 8, 8),
+            local_slot(1, 8, 8),
+            local_slot(2, 8, 8),
+        ],
+        vec![
+            Block {
+                id: BlockId(0),
+                hint: BlockHint::Normal,
+                params: vec![(ValId(0), Ty::I64)],
+                insts: vec![
+                    // s0 is write-only across bb0 and bb1.
+                    Inst {
+                        results: vec![(ValId(1), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(0)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(1),
+                            offset: 0,
+                            val: ValId(0),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    // s1 is written in bb0 and read in bb1 (must remain).
+                    Inst {
+                        results: vec![(ValId(2), Ty::Ptr)],
+                        op: Op::StackAddr(SlotId(1)),
+                    },
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(2),
+                            offset: 0,
+                            val: ValId(0),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    // s2 is completely unreferenced (must be pruned).
+                ],
+                term: jump(1),
+            },
+            Block {
+                id: BlockId(1),
+                hint: BlockHint::Normal,
+                params: vec![],
+                insts: vec![
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(1),
+                            offset: 0,
+                            val: ValId(0),
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                    Inst {
+                        results: vec![(ValId(3), Ty::I64)],
+                        op: Op::Load {
+                            addr: ValId(2),
+                            offset: 0,
+                            ty: Ty::I64,
+                            flags: MemFlags::natural(),
+                        },
+                    },
+                ],
+                term: Term::Return {
+                    vals: vec![ValId(3)],
+                },
+            },
+        ],
+    );
+
+    cleanup_function(&mut func);
+
+    let remaining: Vec<SlotId> = func.slots.iter().map(|s| s.id).collect();
+    assert_eq!(remaining, vec![SlotId(1)]);
+    assert_eq!(count_stores(&func), 1);
+    assert_eq!(count_loads(&func), 1);
+    assert_eq!(count_stack_addrs(&func), 1);
+
+    let program = wrap_program(func);
+    let validated = validate(&program).expect("sparse SlotId validates");
+    let mut host = NoopHost;
+    assert_eq!(
+        run(&validated, FuncId(0), &[Scalar::I64(77)], &mut host),
+        Ok(Outcome::Returned(vec![Scalar::I64(77)]))
+    );
+}
+
+#[test]
+fn preserves_escaping_out_param_and_volatile_write_only_slots() {
+    // 1. Escaping local slot stored as a pointer value into another slot.
+    let mut escaping = make_fn_with_slots(
+        vec![Ty::I64],
+        vec![],
+        vec![local_slot(0, 8, 8), local_slot(1, 8, 8)],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(1), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                Inst {
+                    results: vec![(ValId(2), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(1)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(1),
+                        offset: 0,
+                        val: ValId(0),
+                        flags: MemFlags::natural(),
+                    },
+                },
+                // s0 escapes because its address is stored into s1; s1 itself is write-only.
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(2),
+                        offset: 0,
+                        val: ValId(1),
+                        flags: MemFlags::natural(),
+                    },
+                },
+            ],
+            term: Term::Return { vals: vec![] },
+        }],
+    );
+    cleanup_function(&mut escaping);
+    // s1 is non-escaping and write-only, so its store and slot are pruned.
+    // s0 was already marked escaping (its address was stored into s1), so it stays.
+    let remaining: Vec<SlotId> = escaping.slots.iter().map(|s| s.id).collect();
+    assert_eq!(remaining, vec![SlotId(0)]);
+    assert_eq!(count_stores(&escaping), 1);
+    assert_eq!(count_stack_addrs(&escaping), 1);
+    assert!(validate(&wrap_program(escaping)).is_ok());
+
+    // 2. Write-only OutParam slot is never dropped or pruned.
+    let mut out_param = make_fn_with_slots(
+        vec![Ty::I64],
+        vec![],
+        vec![StackSlot {
+            id: SlotId(0),
+            size: 8,
+            align: 8,
+            kind: SlotKind::OutParam,
+        }],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(1), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(1),
+                        offset: 0,
+                        val: ValId(0),
+                        flags: MemFlags::natural(),
+                    },
+                },
+            ],
+            term: Term::Return { vals: vec![] },
+        }],
+    );
+    cleanup_function(&mut out_param);
+    assert_eq!(out_param.slots.len(), 1);
+    assert_eq!(count_stores(&out_param), 1);
+    assert_eq!(count_stack_addrs(&out_param), 1);
+    assert!(validate(&wrap_program(out_param)).is_ok());
+
+    // 3. Volatile store to a local slot preserves the store, StackAddr, and slot.
+    let mut volatile = make_fn_with_slots(
+        vec![Ty::I64],
+        vec![],
+        vec![local_slot(0, 8, 8)],
+        vec![Block {
+            id: BlockId(0),
+            hint: BlockHint::Normal,
+            params: vec![(ValId(0), Ty::I64)],
+            insts: vec![
+                Inst {
+                    results: vec![(ValId(1), Ty::Ptr)],
+                    op: Op::StackAddr(SlotId(0)),
+                },
+                Inst {
+                    results: vec![],
+                    op: Op::Store {
+                        addr: ValId(1),
+                        offset: 0,
+                        val: ValId(0),
+                        flags: MemFlags::volatile(AlignFact::Natural),
+                    },
+                },
+            ],
+            term: Term::Return { vals: vec![] },
+        }],
+    );
+    cleanup_function(&mut volatile);
+    assert_eq!(volatile.slots.len(), 1);
+    assert_eq!(count_stores(&volatile), 1);
+    assert_eq!(count_stack_addrs(&volatile), 1);
+    assert!(validate(&wrap_program(volatile)).is_ok());
 }

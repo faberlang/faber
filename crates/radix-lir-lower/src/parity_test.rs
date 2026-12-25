@@ -2725,6 +2725,26 @@ fn stored_slot_ty(func: &Function, slot: SlotId) -> Ty {
             _ => None,
         })
         .collect();
+    if stored.len() == 1 {
+        return stored[0];
+    }
+    // After store-to-load forwarding and dead-store elimination, a single-use
+    // local slot may be pruned with its value returned directly.
+    if stored.is_empty() && !func.slots.iter().any(|s| s.id == slot) {
+        let ret_tys: Vec<Ty> = func
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.term {
+                Term::Return { vals } if vals.len() == 1 => val_tys.get(&vals[0]).copied(),
+                _ => None,
+            })
+            .collect();
+        if let Some(&ty) = ret_tys.first()
+            && ret_tys.iter().all(|&t| t == ty)
+        {
+            return ty;
+        }
+    }
     assert_eq!(
         stored.len(),
         1,

@@ -5,17 +5,26 @@
 //!    terminators, with cycle detection so empty loops terminate safely.
 //! 2. Prunes basic blocks unreachable from `bb0`, preserving relative order.
 //! 3. Forwards intra-block exact-match `store` → `load` pairs on non-escaping
-//!    `SlotKind::Local` stack slots and drops dead `StackAddr` instructions.
+//!    `SlotKind::Local` stack slots.
+//! 4. Eliminates overwritten intra-block dead stores and whole-function
+//!    write-only non-escaping `SlotKind::Local` stores, drops dead local
+//!    `StackAddr` instructions, and prunes unreferenced `SlotKind::Local` slots.
 
 use radix_lir::{BlockId, Function, Op, SlotId, SlotKind, Term, Ty, ValId};
 use std::collections::{HashMap, HashSet};
 
-/// Fold empty jump-only trampolines, prune unreachable blocks, and forward
-/// intra-block non-escaping local-slot `store` → `load` pairs.
+/// Fold empty jump-only trampolines, prune unreachable blocks, forward
+/// intra-block non-escaping local-slot `store` → `load` pairs, and eliminate
+/// dead stores and write-only non-escaping `SlotKind::Local` slots.
 pub(crate) fn cleanup_function(func: &mut Function) {
     thread_trampolines(func);
     prune_unreachable_blocks(func);
-    forward_local_stores(func);
+    let Some(analysis) = analyze_local_slots(func) else {
+        return;
+    };
+    forward_local_stores(func, &analysis);
+    eliminate_dead_local_stores(func, &analysis);
+    prune_dead_stack_addrs_and_local_slots(func, &analysis.local_slots);
 }
 
 fn thread_trampolines(func: &mut Function) {
@@ -156,11 +165,14 @@ struct TrackedStore {
     val: ValId,
 }
 
-/// Forward intra-block non-volatile `store` → `load` pairs on non-escaping
-/// `SlotKind::Local` stack slots, rewriting all downstream uses of the folded
-/// load result (including cross-block uses, since the stored value strictly
-/// dominates the removed load).
-fn forward_local_stores(func: &mut Function) {
+struct LocalSlotAnalysis {
+    local_slots: HashSet<SlotId>,
+    val_types: HashMap<ValId, Ty>,
+    stack_addrs: HashMap<ValId, SlotId>,
+    escaping: HashSet<SlotId>,
+}
+
+fn analyze_local_slots(func: &Function) -> Option<LocalSlotAnalysis> {
     let local_slots: HashSet<SlotId> = func
         .slots
         .iter()
@@ -168,7 +180,7 @@ fn forward_local_stores(func: &mut Function) {
         .map(|slot| slot.id)
         .collect();
     if local_slots.is_empty() {
-        return;
+        return None;
     }
 
     let mut val_types: HashMap<ValId, Ty> = HashMap::new();
@@ -195,12 +207,24 @@ fn forward_local_stores(func: &mut Function) {
         }
     }
 
-    if stack_addrs.is_empty() {
-        return;
+    if !stack_addrs.is_empty() {
+        mark_escaping_uses(func, &stack_addrs, &mut escaping);
     }
 
-    mark_escaping_uses(func, &stack_addrs, &mut escaping);
-    if escaping.len() == local_slots.len() {
+    Some(LocalSlotAnalysis {
+        local_slots,
+        val_types,
+        stack_addrs,
+        escaping,
+    })
+}
+
+/// Forward intra-block non-volatile `store` → `load` pairs on non-escaping
+/// `SlotKind::Local` stack slots, rewriting all downstream uses of the folded
+/// load result (including cross-block uses, since the stored value strictly
+/// dominates the removed load).
+fn forward_local_stores(func: &mut Function, analysis: &LocalSlotAnalysis) {
+    if analysis.stack_addrs.is_empty() || analysis.escaping.len() == analysis.local_slots.len() {
         return;
     }
 
@@ -216,11 +240,11 @@ fn forward_local_stores(func: &mut Function) {
                 val,
                 flags,
             } if !flags.volatile => {
-                if let Some(&slot) = stack_addrs.get(addr)
-                    && !escaping.contains(&slot)
+                if let Some(&slot) = analysis.stack_addrs.get(addr)
+                    && !analysis.escaping.contains(&slot)
                 {
                     let resolved = resolve_val(*val, &replacements);
-                    if let Some(&val_ty) = val_types.get(&resolved) {
+                    if let Some(&val_ty) = analysis.val_types.get(&resolved) {
                         let val_size = val_ty.canonical_byte_size();
                         let entries = tracked.entry(slot).or_default();
                         entries.retain(|entry| {
@@ -245,8 +269,8 @@ fn forward_local_stores(func: &mut Function) {
                 ty,
                 flags,
             } if !flags.volatile => {
-                if let Some(&slot) = stack_addrs.get(addr)
-                    && !escaping.contains(&slot)
+                if let Some(&slot) = analysis.stack_addrs.get(addr)
+                    && !analysis.escaping.contains(&slot)
                     && let [(load_res, _)] = inst.results.as_slice()
                     && let Some(entries) = tracked.get(&slot)
                     && let Some(entry) = entries
@@ -266,30 +290,191 @@ fn forward_local_stores(func: &mut Function) {
         return;
     }
 
-    let mut used_vals: HashSet<ValId> = HashSet::new();
     for block in &mut func.blocks {
         for inst in &mut block.insts {
             for_each_op_val_mut(&mut inst.op, |val| {
                 *val = resolve_val(*val, &replacements);
-                used_vals.insert(*val);
             });
         }
         for_each_term_val_mut(&mut block.term, |val| {
             *val = resolve_val(*val, &replacements);
-            used_vals.insert(*val);
         });
+    }
+}
+
+/// Drop intra-block overwritten non-volatile stores to non-escaping
+/// `SlotKind::Local` slots, then drop all non-volatile stores to any
+/// non-escaping `SlotKind::Local` slot with zero remaining loads in `func`.
+fn eliminate_dead_local_stores(func: &mut Function, analysis: &LocalSlotAnalysis) {
+    if analysis.stack_addrs.is_empty() || analysis.escaping.len() == analysis.local_slots.len() {
+        return;
+    }
+
+    let mut loaded_slots: HashSet<SlotId> = HashSet::new();
+    let mut stored_slots: HashSet<SlotId> = HashSet::new();
+    let mut covered: HashMap<SlotId, Vec<(i64, i64)>> = HashMap::new();
+
+    for block in &mut func.blocks {
+        covered.clear();
+        let mut keep = vec![true; block.insts.len()];
+
+        for idx in (0..block.insts.len()).rev() {
+            match &block.insts[idx].op {
+                Op::Store {
+                    addr,
+                    offset,
+                    val,
+                    flags,
+                } if !flags.volatile => {
+                    if let Some(&slot) = analysis.stack_addrs.get(addr)
+                        && !analysis.escaping.contains(&slot)
+                    {
+                        if let Some(&val_ty) = analysis.val_types.get(val) {
+                            let start = i64::from(*offset);
+                            let end = start + i64::from(val_ty.canonical_byte_size());
+                            let intervals = covered.entry(slot).or_default();
+                            if is_interval_covered(intervals, start, end) {
+                                keep[idx] = false;
+                            } else {
+                                insert_interval(intervals, start, end);
+                                stored_slots.insert(slot);
+                            }
+                        } else {
+                            // EDGE: unknown value type (malformed IR); retain store conservatively.
+                            stored_slots.insert(slot);
+                        }
+                    }
+                }
+                Op::Load {
+                    addr,
+                    offset,
+                    ty,
+                    flags,
+                } if !flags.volatile => {
+                    if let Some(&slot) = analysis.stack_addrs.get(addr)
+                        && !analysis.escaping.contains(&slot)
+                    {
+                        loaded_slots.insert(slot);
+                        let start = i64::from(*offset);
+                        let end = start + i64::from(ty.canonical_byte_size());
+                        if let Some(intervals) = covered.get_mut(&slot) {
+                            subtract_interval(intervals, start, end);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if keep.iter().any(|&k| !k) {
+            let mut keep_iter = keep.into_iter();
+            block.insts.retain(|_| keep_iter.next().unwrap_or(true));
+        }
+    }
+
+    if !stored_slots.iter().any(|slot| !loaded_slots.contains(slot)) {
+        return;
     }
 
     for block in &mut func.blocks {
         block.insts.retain(|inst| {
-            if matches!(inst.op, Op::StackAddr(_))
-                && let [(res, _)] = inst.results.as_slice()
+            if let Op::Store { addr, flags, .. } = &inst.op
+                && !flags.volatile
+                && let Some(&slot) = analysis.stack_addrs.get(addr)
+                && !analysis.escaping.contains(&slot)
+                && !loaded_slots.contains(&slot)
             {
-                return used_vals.contains(res);
+                return false;
             }
             true
         });
     }
+}
+
+/// Remove unused `Op::StackAddr` instructions for `SlotKind::Local` slots and
+/// prune `SlotKind::Local` declarations that are no longer referenced anywhere.
+/// Never touches `SlotKind::OutParam` slots or referenced/escaping local slots.
+fn prune_dead_stack_addrs_and_local_slots(func: &mut Function, local_slots: &HashSet<SlotId>) {
+    let mut used_vals: HashSet<ValId> = HashSet::new();
+    for block in &func.blocks {
+        for inst in &block.insts {
+            for_each_op_val(&inst.op, &mut |val| {
+                used_vals.insert(val);
+            });
+        }
+        for_each_term_val(&block.term, &mut |val| {
+            used_vals.insert(val);
+        });
+    }
+
+    let mut referenced_slots: HashSet<SlotId> = HashSet::new();
+    for block in &mut func.blocks {
+        block.insts.retain(|inst| {
+            if let Op::StackAddr(slot) = inst.op {
+                if local_slots.contains(&slot)
+                    && let [(res, _)] = inst.results.as_slice()
+                    && !used_vals.contains(res)
+                {
+                    return false;
+                }
+                referenced_slots.insert(slot);
+            }
+            true
+        });
+    }
+
+    func.slots
+        .retain(|slot| slot.kind != SlotKind::Local || referenced_slots.contains(&slot.id));
+}
+
+/// Insert `[start, end)` into a sorted, disjoint, coalesced interval list.
+fn insert_interval(intervals: &mut Vec<(i64, i64)>, start: i64, end: i64) {
+    if start >= end {
+        return;
+    }
+    let mut merged_start = start;
+    let mut merged_end = end;
+    let mut idx = 0;
+    while idx < intervals.len() && intervals[idx].1 < merged_start {
+        idx += 1;
+    }
+    let insert_at = idx;
+    while idx < intervals.len() && intervals[idx].0 <= merged_end {
+        merged_start = merged_start.min(intervals[idx].0);
+        merged_end = merged_end.max(intervals[idx].1);
+        idx += 1;
+    }
+    intervals.splice(insert_at..idx, std::iter::once((merged_start, merged_end)));
+}
+
+/// Remove `[start, end)` from a sorted, disjoint interval list.
+fn subtract_interval(intervals: &mut Vec<(i64, i64)>, start: i64, end: i64) {
+    if start >= end {
+        return;
+    }
+    let mut out = Vec::with_capacity(intervals.len() + 1);
+    for &(s, e) in intervals.iter() {
+        if e <= start || s >= end {
+            out.push((s, e));
+        } else {
+            if s < start {
+                out.push((s, start));
+            }
+            if end < e {
+                out.push((end, e));
+            }
+        }
+    }
+    *intervals = out;
+}
+
+/// Return true if `[start, end)` is completely covered by a sorted, disjoint
+/// coalesced interval list.
+fn is_interval_covered(intervals: &[(i64, i64)], start: i64, end: i64) -> bool {
+    if start >= end {
+        return false;
+    }
+    intervals.iter().any(|&(s, e)| s <= start && end <= e)
 }
 
 fn mark_escaping_uses(
