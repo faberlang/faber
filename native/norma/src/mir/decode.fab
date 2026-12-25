@@ -2638,6 +2638,7 @@ fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
 +++ faber test
 
 import from "norma:mir/arena"
+import from "norma:mir/ir"
 import from "norma:mir/types"
 
 describe "schema 4 arena decoding" {
@@ -2671,6 +2672,176 @@ describe "schema 4 arena decoding" {
         }
         catch err {
             panic "unexpected decode error: §"(types.format_codec_error(err))
+        }
+    }
+
+    test "construct aggregate kinds fields and rejections" {
+        let string dst ← "(destination ((base (Local (newtype 1))) (projections ())))"
+        let string s0_wire ← "((kind (Construct (struct (§ (aggregate ((kind Tuple) (ty ((layout ~nil) (semantic 1))) (fields (Ordered (newtype ((Operand (newtype (Temp (newtype 3)))) (Spread (newtype (Value (newtype 4)))))))))))))) (span ((start 0) (end 1))))"(dst)
+        let string s1_wire ← "((kind (Construct (struct (§ (aggregate ((kind (Struct (newtype 41))) (ty ((layout ~nil) (semantic 2))) (fields (Named (newtype (((name 10) (value (Temp (newtype 5)))) ((name 11) (value (Value (newtype 6)))))))))))))) (span ((start 1) (end 2))))"(dst)
+        let string s2_wire ← "((kind (Construct (struct (§ (aggregate ((kind Map) (ty ((layout ~nil) (semantic 3))) (fields (Keyed (newtype (((key (Temp (newtype 7))) (value (Value (newtype 8)))) ((key (Temp (newtype 9))) (value (Place (newtype ((base (Local (newtype 1))) (projections ())))))))))))))))) (span ((start 2) (end 3))))"(dst)
+        let string s3_wire ← "((kind (Construct (struct (§ (aggregate ((kind (Interval (struct ((inclusive ~true))))) (ty ((layout ~nil) (semantic 4))) (fields (Ordered (newtype ()))))))))) (span ((start 3) (end 4))))"(dst)
+        let string s4_wire ← "((kind (Construct (struct (§ (aggregate ((kind (EnumVariant (newtype 42))) (ty ((layout ~nil) (semantic 5))) (fields (Ordered (newtype ()))))))))) (span ((start 4) (end 5))))"(dst)
+        let string s5_wire ← "((kind (Construct (struct (§ (aggregate ((kind (ClosureEnvironment (newtype 43))) (ty ((layout ~nil) (semantic 6))) (fields (Ordered (newtype ()))))))))) (span ((start 5) (end 6))))"(dst)
+        let string stmts ← "(§ § § § § §)"(s0_wire, s1_wire, s2_wire, s3_wire, s4_wire, s5_wire)
+        let string func ← «(((id 0) (source ~nil) (name ~nil) (params ()) (locals ()) (temps ()) (blocks (((id 0) (statements §) (terminator ((kind Unreachable) (span ((start 0) (end 1))))) (span ((start 0) (end 6)))))) (return_ty ((layout ~nil) (semantic 1))) (error_ty ~nil) (is_async ~false) (is_generator ~false) (shader_stage ~nil) (span ((start 0) (end 6)))))»(stmts)
+        let string wire ← «(mir (schema 4) (program ((functions §))) (types ((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width ~false) (indices ()) (next_index_var 0) (types ()) (unspecified_shape ~nil))) (layouts ((by_type ()) (kinds ()))) (metadata ((ad_routes ()) (closing_contract ~nil) (closure_environments ()) (contract_method_defs ()) (conversion_faults ()) (conversion_policy_verdicts ()) (display_by_function ()) (display_names ()) (display_tokens ()) (enum_type_params ()) (enum_variants ()) (external_function_identities ()) (field_walk_instance_names ()) (field_walk_instance_templates ()) (functions ()) (json_struct_field_keys ()) (method_defs ()) (meus_def ~nil) (mutable_struct_fields ()) (nullable_struct_fields ()) (opaque_structs ()) (optional_struct_fields ()) (ordering_contract ~nil) (ordering_contract_bindings ()) (package_product ~nil) (resolved_generic_calls ()) (scalar_value_domains ()) (sermo_def ~nil) (sinking_contract ~nil) (sinking_contract_bindings ()) (struct_contracts ()) (struct_field_order ()) (struct_fields ()) (struct_type_params ()) (tuus_def ~nil) (type_variant_parent ()) (variant_field_order ()) (variant_fields ()) (variant_parents ()))) (symbols ()))»(func)
+        let string input ← wire.replace("~", "#")
+
+        do {
+            let arena.ArenaDocument doc ← decode_arena(input)
+            let list<ir.MirStatement> decoded ← doc.program.functions[0].blocks[0].statements
+            assert decoded.length() ≡ 6
+
+            let ir.MirStatementKind s0 ← decoded[0].kind
+
+            match s0 {
+                case ir.MirStatementKind.Construct let ?, agg {
+                    assert agg.kind_tag ≡ "Tuple" and agg.fields.length() ≡ 2
+                    let ir.MirAggregateEntry f0 ← agg.fields[0]
+                    let ir.MirAggregateEntry f1 ← agg.fields[1]
+
+                    match f0 {
+                        case ir.MirAggregateEntry.Ordered let val, spread {
+                            assert ¬ spread
+
+                            match val {
+                                case ir.MirOperand.Temp let tid then assert tid ≡ 3
+                                case _ then panic "expected Temp operand"
+                            }
+                        }
+                        case _ then panic "expected Ordered entry"
+                    }
+
+                    match f1 {
+                        case ir.MirAggregateEntry.Ordered let val, spread {
+                            assert spread
+
+                            match val {
+                                case ir.MirOperand.Value let vid then assert vid ≡ 4
+                                case _ then panic "expected Value operand"
+                            }
+                        }
+                        case _ then panic "expected Spread Ordered entry"
+                    }
+                }
+                case _ then panic "expected Construct statement"
+            }
+
+            let ir.MirStatementKind s1 ← decoded[1].kind
+
+            match s1 {
+                case ir.MirStatementKind.Construct let ?, agg {
+                    assert agg.kind_tag ≡ "Struct" and (agg.definition ⁇ -1) ≡ 41 and agg.fields.length() ≡ 2
+                    let ir.MirAggregateEntry f0 ← agg.fields[0]
+                    let ir.MirAggregateEntry f1 ← agg.fields[1]
+
+                    match f0 {
+                        case ir.MirAggregateEntry.Named let nm, ? then assert nm ≡ 10
+                        case _ then panic "expected Named entry"
+                    }
+
+                    match f1 {
+                        case ir.MirAggregateEntry.Named let nm, ? then assert nm ≡ 11
+                        case _ then panic "expected Named entry"
+                    }
+                }
+                case _ then panic "expected Struct Construct"
+            }
+
+            let ir.MirStatementKind s2 ← decoded[2].kind
+
+            match s2 {
+                case ir.MirStatementKind.Construct let ?, agg {
+                    assert agg.kind_tag ≡ "Map" and agg.fields.length() ≡ 2
+                    let ir.MirAggregateEntry f0 ← agg.fields[0]
+                    let ir.MirAggregateEntry f1 ← agg.fields[1]
+
+                    match f0 {
+                        case ir.MirAggregateEntry.Keyed let k, ? {
+                            match k {
+                                case ir.MirOperand.Temp let kid then assert kid ≡ 7
+                                case _ then panic "expected Temp key"
+                            }
+                        }
+                        case _ then panic "expected Keyed entry"
+                    }
+
+                    match f1 {
+                        case ir.MirAggregateEntry.Keyed let k, ? {
+                            match k {
+                                case ir.MirOperand.Temp let kid then assert kid ≡ 9
+                                case _ then panic "expected second Temp key"
+                            }
+                        }
+                        case _ then panic "expected second Keyed entry"
+                    }
+                }
+                case _ then panic "expected Map Construct"
+            }
+
+            let ir.MirStatementKind s3 ← decoded[3].kind
+
+            match s3 {
+                case ir.MirStatementKind.Construct let ?, agg then assert agg.kind_tag ≡ "Interval" and agg.interval_inclusive
+                case _ then panic "expected Interval Construct"
+            }
+
+            let ir.MirStatementKind s4 ← decoded[4].kind
+
+            match s4 {
+                case ir.MirStatementKind.Construct let ?, agg then assert agg.kind_tag ≡ "EnumVariant" and (agg.definition ⁇ -1) ≡ 42
+                case _ then panic "expected EnumVariant Construct"
+            }
+
+            let ir.MirStatementKind s5 ← decoded[5].kind
+
+            match s5 {
+                case ir.MirStatementKind.Construct let ?, agg then assert agg.kind_tag ≡ "ClosureEnvironment" and (agg.environment ⁇ -1) ≡ 43
+                case _ then panic "expected ClosureEnvironment Construct"
+            }
+
+            let list<string> bad_inputs ← [
+                input.replace("(kind Tuple)", "(kind BogusKind)"),
+                input.replace("(kind Tuple) (ty", "(kind Tuple) (bogus 1) (ty"),
+                input.replace("(fields (Ordered", "(fields (BogusFields"),
+                input.replace("(Operand (newtype (Temp (newtype 3))))", "(BogusItem (newtype (Temp (newtype 3))))")
+            ]
+            let list<string> expected ← ["invalid-variant", "unknown-field", "invalid-variant", "invalid-variant"]
+
+            for exclusive 4 let i {
+                do {
+                    let _ ? ← decode_arena(bad_inputs[i])
+                    panic "expected aggregate decode failure"
+                }
+                catch err {
+                    assert types.codec_error_name(err) ≡ expected[i]
+                }
+            }
+        }
+        catch err {
+            panic "unexpected aggregate decode error: §"(types.format_codec_error(err))
+        }
+    }
+
+    test "func sig refs retain order and tolerate unknown fields and variants" {
+        let string func_sig ← «(Func (newtype ((ret 10) (err 11) (params (((ty 12) (name 20) (extra_param 1)) ((ty 13) (name ~nil)))) (type_params (((name 21) (default (Type (newtype 14))) (constraint (OneOf (newtype (15 16))))) ((name 22) (default (IgnoredDefault (newtype 99))) (constraint (Implements (newtype (((args (17 18)) (extra_impl 1))))))) ((name 23) (default ~nil) (constraint IgnoredConstraint)))) (extra_func_field 42))))»
+        let string wire ← «(mir (schema 4) (program ((functions ()))) (types ((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width ~false) (indices ()) (next_index_var 0) (types (§)) (unspecified_shape ~nil))) (layouts ((by_type ()) (kinds ()))) (metadata ((ad_routes ()) (closing_contract ~nil) (closure_environments ()) (contract_method_defs ()) (conversion_faults ()) (conversion_policy_verdicts ()) (display_by_function ()) (display_names ()) (display_tokens ()) (enum_type_params ()) (enum_variants ()) (external_function_identities ()) (field_walk_instance_names ()) (field_walk_instance_templates ()) (functions ()) (json_struct_field_keys ()) (method_defs ()) (meus_def ~nil) (mutable_struct_fields ()) (nullable_struct_fields ()) (opaque_structs ()) (optional_struct_fields ()) (ordering_contract ~nil) (ordering_contract_bindings ()) (package_product ~nil) (resolved_generic_calls ()) (scalar_value_domains ()) (sermo_def ~nil) (sinking_contract ~nil) (sinking_contract_bindings ()) (struct_contracts ()) (struct_field_order ()) (struct_fields ()) (struct_type_params ()) (tuus_def ~nil) (type_variant_parent ()) (variant_field_order ()) (variant_fields ()) (variant_parents ()))) (symbols ()))»(func_sig)
+        let string input ← wire.replace("~", "#")
+
+        do {
+            let arena.ArenaDocument doc ← decode_arena(input)
+            let arena.TypeEntry entry ← doc.types.types[0]
+            assert entry.type_refs.length() ≡ 9
+            assert entry.type_refs[0] ≡ 10 and entry.type_refs[1] ≡ 11
+            assert entry.type_refs[2] ≡ 12 and entry.type_refs[3] ≡ 13
+            assert entry.type_refs[4] ≡ 14 and entry.type_refs[5] ≡ 15 and entry.type_refs[6] ≡ 16
+            assert entry.type_refs[7] ≡ 17 and entry.type_refs[8] ≡ 18
+            assert entry.symbol_refs.length() ≡ 4
+            assert entry.symbol_refs[0] ≡ 20 and entry.symbol_refs[1] ≡ 21 and entry.symbol_refs[2] ≡ 22 and entry.symbol_refs[3] ≡ 23
+        }
+        catch err {
+            panic "unexpected func sig decode error: §"(types.format_codec_error(err))
         }
     }
 }
