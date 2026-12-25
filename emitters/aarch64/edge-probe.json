@@ -1,0 +1,5 @@
+{
+  "tier": "experimental",
+  "source": "@ public\nfn add32(wrapping<i32> a, wrapping<i32> b) → wrapping<i32> {\n    return a + b\n}\n",
+  "contains": ""
+}

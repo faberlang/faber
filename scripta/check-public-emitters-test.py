@@ -29,6 +29,13 @@ class PublicEmitterTests(unittest.TestCase):
     def test_public_package(self):
         self.assertEqual(members(self.root, self.files), ["demo"])
 
+    def test_underscore_member_name_allowed(self):
+        self.put("faber.toml", '[workspace]\nmembers=["demo", "x86_64"]')
+        self.put("x86_64/faber.toml", '[package]\nname="faber-emit-x86_64"\n[paths]\nsource="src"\nentry="main.fab"\n[build]\nkind="bin"')
+        self.put("x86_64/edge-probe.json", '{"source":"main { }"}')
+        self.put("x86_64/src/main.fab", 'import from "norma:console"\nmain { }')
+        self.assertEqual(members(self.root, self.files), ["demo", "x86_64"])
+
     def test_faber_stdlib_imports_allowed(self):
         self.put("demo/src/main.fab", 'import from "faber:emitter/protocol"\nimport from "faber:emitter/cli"\nimport from "faber:emitter/writer"\nimport from "norma:console"')
         self.assertEqual(members(self.root, self.files), ["demo"])
