@@ -10,7 +10,11 @@ Document and typed LIR inputs pass the common header, validation, and ISA
 projection boundary before sharing the AArch64 object lowering. An internal
 \texttt{norma:isa} entry path (\texttt{aarch64\_isa}) also consumes verified
 scalar register plans and parallel edge-copy plans directly before emitting
-through the shared Mach-O writer.
+through the shared Mach-O writer. A companion verified ABI path
+(\texttt{aarch64\_isa\_abi}) routes calls, stack frames, spills, local storage,
+and data-symbol references through verified \texttt{norma:isa/storage},
+\texttt{norma:isa/calls}, \texttt{norma:isa/frame}, and
+\texttt{norma:isa/call\_abi} plans.
 
 +++ faber
 # Pure-Faber direct 32-bit AArch64 Mach-O encoder + scalar lowerer with `--opt=none` baseline
@@ -25,11 +29,15 @@ import from "./macho"
 import from "./asm_arm"
 
 import from "./aarch64_isa"
+import from "./aarch64_isa_abi"
 import from "./opt"
 import from "norma:lir/decode" let decoder
+import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/validate"
 import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+import from "norma:isa/calls"
 
 const signed SP = 31
 const signed XZR = 31
@@ -4092,6 +4100,26 @@ fn compile_isa_module_asm(list<aarch64_isa.PreparedAArch64Plan> plans) → strin
 fn compile_isa_func_to_macho(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, bool enable_if_convert) → list<signed> ⇥ string {
     let aarch64_isa.PreparedAArch64Plan prepared ← aarch64_isa.prepare_func(vf, p, profile_revision, alloc_mode, enable_if_convert)
     return aarch64_isa.emit_prepared_macho(prepared)
+}
+
+@ public
+fn prepare_isa_abi_func(validate.VerifiedFunc vf, ir.Module ir_mod, profile.TargetProfile p, signed profile_revision, reg_plan.AllocMode alloc_mode, storage.StoragePlan sp, calls.CallPlan cp, list<calls.RuntimeBinding> bindings, list<aarch64_isa_abi.CallLoweringSpec> call_specs, list<aarch64_isa_abi.MemLoweringSpec> mem_specs, list<aarch64_isa_abi.AddrLoweringSpec> addr_specs) → aarch64_isa_abi.PreparedAArch64AbiFunc ⇥ string {
+    return aarch64_isa_abi.prepare_abi_func(vf, ir_mod, p, profile_revision, alloc_mode, sp, cp, bindings, call_specs, mem_specs, addr_specs)
+}
+
+@ public
+fn compile_isa_abi_module_to_macho(aarch64_isa_abi.AbiModuleInput mod_in) → list<signed> ⇥ string {
+    return aarch64_isa_abi.emit_abi_module_macho(mod_in)
+}
+
+@ public
+fn compile_isa_abi_module_asm(aarch64_isa_abi.AbiModuleInput mod_in) → string ⇥ string {
+    return aarch64_isa_abi.emit_abi_module_asm(mod_in)
+}
+
+@ public
+fn compile_isa_abi_func_to_macho(aarch64_isa_abi.PreparedAArch64AbiFunc prepared) → list<signed> ⇥ string {
+    return aarch64_isa_abi.emit_abi_func_macho(prepared)
 }
 
 @ public
