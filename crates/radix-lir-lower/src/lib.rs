@@ -1790,13 +1790,12 @@ impl FnLowerer<'_> {
                 match lowered {
                     LoweredValue::Scalar(v, src_info) => {
                         let src_proven = self.proven_operand_range(op);
-                        let v = self.finish_scalar_to_dst_with_proven(
+                        let v = self.finish_operand_copy(
                             cursor,
                             completed_blocks,
                             v,
                             src_info,
                             dst_info,
-                            ScalarOverflowTrap::Bare,
                             src_proven,
                         );
                         (v, dst_info)
@@ -3000,9 +2999,10 @@ fn lower_function(
                     }
                     let dest =
                         lowerer.resolve_place_typed(place, &mut cursor, &mut completed_blocks)?;
-                    lowerer.write_resolved_place(
+                    lowerer.write_assigned_place(
                         dest,
                         lowered,
+                        matches!(value.kind, MirValueKind::Operand(_)),
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
