@@ -53,9 +53,9 @@ use crate::text::{
     __faber_clif_v1_text_from_i64, empty_text_handle, text_bytes, text_new, text_str,
 };
 use crate::values::{
-    __faber_clif_v1_text_from_opt, Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32, TAG_INF,
-    TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT, TAG_U64,
-    TAG_UNIT, TAG_WIDE_INT, is_bits_tag, is_float_tag,
+    __faber_clif_v1_text_from_opt, Present, Record, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_FLOAT32,
+    TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT,
+    TAG_U64, TAG_UNIT, TAG_WIDE_INT, is_bits_tag, is_float_tag,
 };
 use crate::{
     __faber_clif_v1_conversion_fault_text, __faber_clif_v1_float_store_message,
@@ -943,7 +943,16 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_is(
         VALOR_CLASS_LISTA => present.tag == TAG_LIST,
         VALOR_CLASS_TABULA => matches!(present.tag, TAG_MAP | TAG_LEDGER),
         VALOR_CLASS_INSTANS => present.tag == TAG_INS,
-        VALOR_CLASS_GENUS => present.tag == TAG_STRUCT,
+        VALOR_CLASS_GENUS => {
+            if present.tag != TAG_STRUCT {
+                false
+            } else {
+                let rec_ptr = std::ptr::with_exposed_provenance::<Record>(
+                    usize::try_from(present.bits).unwrap_or(0),
+                );
+                matches!(unsafe { rec_ptr.as_ref() }, Some(rec) if !rec.variant)
+            }
+        }
         _ => false,
     };
     i8::from(matches)
@@ -1077,6 +1086,77 @@ unsafe fn valor_extract_map(
     })
 }
 
+/// Materialize a nominal/record [`Record`] into an [`RtMap`] preserving field
+/// declaration/display order, normalizing non-`TAG_OPT` cells into `Present`
+/// handles when `normalize_opt` is set.
+///
+/// # Safety
+///
+/// `arena` is live and `rec` references a live [`Record`].
+pub(crate) unsafe fn record_to_rt_map(
+    arena: *const Arena,
+    rec: &Record,
+    default_key_tag: i32,
+    normalize_opt: bool,
+    ledger: bool,
+) -> *mut RtMap {
+    let mut entries = Vec::with_capacity(rec.fields.len());
+    let mut push_field = |idx: usize| {
+        let Some(entry) = rec.fields.get(idx) else {
+            return;
+        };
+        if entry.initialized == 0 || entry.name.is_null() {
+            return;
+        }
+        let (val_tag, val_bits) = if normalize_opt {
+            let boxed_bits = if entry.tag == TAG_OPT {
+                entry.bits
+            } else {
+                i64::try_from(
+                    arena
+                        .put(Present {
+                            tag: entry.tag,
+                            bits: entry.bits,
+                        })
+                        .addr(),
+                )
+                .unwrap_or(0)
+            };
+            (TAG_OPT, boxed_bits)
+        } else {
+            (entry.tag, entry.bits)
+        };
+        entries.push((
+            TAG_TEXT,
+            i64::try_from(entry.name.addr()).unwrap_or(0),
+            val_tag,
+            val_bits,
+        ));
+    };
+    if rec.display_order.is_empty() {
+        for idx in 0..rec.fields.len() {
+            push_field(idx);
+        }
+    } else {
+        for &idx in rec.display_order.as_slice() {
+            push_field(idx);
+        }
+    }
+    let key_tag = entries.first().map_or(default_key_tag, |&(kt, _, _, _)| kt);
+    let val_tag = if normalize_opt {
+        TAG_OPT
+    } else {
+        entries.first().map_or(TAG_OPT, |&(_, _, vt, _)| vt)
+    };
+    let map: *mut Map = map_new_from_entries(arena, false, ledger, &entries);
+    arena.put(RtMap {
+        key_tag,
+        val_tag,
+        map,
+        key_desc: std::ptr::null(),
+    })
+}
+
 /// Extract a map handle from `val` for declared `(key_kind, val_kind)` without
 /// requiring a pre-allocated fallback map, normalizing raw entries when
 /// `val_kind` maps to `TAG_OPT` (`VALUE_KIND_VALOR`). Returns null on null or
@@ -1095,17 +1175,30 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map(
     let Some(p) = (unsafe { val.as_ref() }) else {
         return std::ptr::null_mut();
     };
-    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
-        return std::ptr::null_mut();
-    }
-    let map_ptr =
-        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
-    if map_ptr.is_null() {
-        return std::ptr::null_mut();
-    }
     let default_key_tag = value_kind_to_tag(key_kind);
     let normalize_opt = value_kind_to_tag(val_kind) == TAG_OPT;
-    unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+    match p.tag {
+        TAG_MAP | TAG_LEDGER => {
+            let map_ptr =
+                std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
+            if map_ptr.is_null() {
+                return std::ptr::null_mut();
+            }
+            unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+        }
+        TAG_STRUCT => {
+            let rec_ptr =
+                std::ptr::with_exposed_provenance::<Record>(usize::try_from(p.bits).unwrap_or(0));
+            let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
+                return std::ptr::null_mut();
+            };
+            if rec.variant {
+                return std::ptr::null_mut();
+            }
+            unsafe { record_to_rt_map(arena, rec, default_key_tag, normalize_opt, false) }
+        }
+        _ => std::ptr::null_mut(),
+    }
 }
 
 /// Extract a map handle from `val`, or return `fallback` on null or mismatched tag.
@@ -1122,18 +1215,33 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_map_or(
     let Some(p) = (unsafe { val.as_ref() }) else {
         return fallback;
     };
-    if !matches!(p.tag, TAG_MAP | TAG_LEDGER) {
-        return fallback;
-    }
-    let map_ptr =
-        std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
-    if map_ptr.is_null() {
-        return fallback;
-    }
     let fallback_ref = unsafe { fallback.as_ref() };
     let default_key_tag = fallback_ref.map_or(TAG_TEXT, |fb| fb.key_tag);
     let normalize_opt = fallback_ref.is_some_and(|fb| fb.val_tag == TAG_OPT);
-    unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+    match p.tag {
+        TAG_MAP | TAG_LEDGER => {
+            let map_ptr =
+                std::ptr::with_exposed_provenance_mut::<Map>(usize::try_from(p.bits).unwrap_or(0));
+            if map_ptr.is_null() {
+                return fallback;
+            }
+            unsafe { valor_extract_map(arena, map_ptr, default_key_tag, normalize_opt) }
+        }
+        TAG_STRUCT => {
+            let rec_ptr =
+                std::ptr::with_exposed_provenance::<Record>(usize::try_from(p.bits).unwrap_or(0));
+            let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
+                return fallback;
+            };
+            if rec.variant {
+                return fallback;
+            }
+            let ledger =
+                fallback_ref.is_some_and(|fb| unsafe { fb.map.as_ref() }.is_some_and(|m| m.ledger));
+            unsafe { record_to_rt_map(arena, rec, default_key_tag, normalize_opt, ledger) }
+        }
+        _ => fallback,
+    }
 }
 
 // ---------------------------------------------------------------------------

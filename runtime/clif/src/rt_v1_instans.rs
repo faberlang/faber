@@ -12,7 +12,6 @@ use crate::ins::{
     __faber_clif_v1_ins_text, __faber_clif_v1_ins_unbox,
 };
 use crate::list::{List, list_new_from, list_ref};
-use crate::map::{Map, map_new_from_entries};
 use crate::packed_byte_list::{PackedByteList, packed_bytes};
 use crate::rt_v1::{RtArray, RtMap};
 use crate::rt_v1_collections::__faber_rt_v1_ascii_from_text;
@@ -433,7 +432,7 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_is_genus_or_map(
             let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
                 return 0;
             };
-            if rec.name.is_null() {
+            if rec.variant || rec.name.is_null() {
                 return 0;
             }
             i8::from(unsafe { text_bytes(rec.name) == text_bytes(expected_name) })
@@ -471,53 +470,13 @@ pub unsafe extern "C" fn __faber_rt_v1_valor_get_struct_map_or(
             let Some(rec) = (unsafe { rec_ptr.as_ref() }) else {
                 return fallback;
             };
-            if rec.name.is_null() || unsafe { text_bytes(rec.name) != text_bytes(expected_name) } {
+            if rec.variant
+                || rec.name.is_null()
+                || unsafe { text_bytes(rec.name) != text_bytes(expected_name) }
+            {
                 return fallback;
             }
-            let mut entries = Vec::with_capacity(rec.fields.len());
-            let mut push_field = |idx: usize| {
-                let Some(entry) = rec.fields.get(idx) else {
-                    return;
-                };
-                if entry.initialized == 0 || entry.name.is_null() {
-                    return;
-                }
-                let boxed_bits = if entry.tag == TAG_OPT {
-                    entry.bits
-                } else {
-                    i64::try_from(
-                        arena
-                            .put(Present {
-                                tag: entry.tag,
-                                bits: entry.bits,
-                            })
-                            .addr(),
-                    )
-                    .unwrap_or(0)
-                };
-                entries.push((
-                    TAG_TEXT,
-                    i64::try_from(entry.name.addr()).unwrap_or(0),
-                    TAG_OPT,
-                    boxed_bits,
-                ));
-            };
-            if rec.display_order.is_empty() {
-                for idx in 0..rec.fields.len() {
-                    push_field(idx);
-                }
-            } else {
-                for &idx in rec.display_order.as_slice() {
-                    push_field(idx);
-                }
-            }
-            let map: *mut Map = map_new_from_entries(arena, false, true, &entries);
-            arena.put(RtMap {
-                key_tag: TAG_TEXT,
-                val_tag: TAG_OPT,
-                map,
-                key_desc: std::ptr::null(),
-            })
+            unsafe { crate::rt_v1::record_to_rt_map(arena, rec, TAG_TEXT, true, true) }
         }
         TAG_MAP | TAG_LEDGER => unsafe {
             crate::rt_v1::__faber_rt_v1_valor_get_map_or(arena, val, fallback)
