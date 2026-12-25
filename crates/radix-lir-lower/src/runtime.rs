@@ -649,10 +649,13 @@ impl FnLowerer<'_> {
         if let LoweredValue::Physical { base_place, .. } = &mut val {
             match arg {
                 MirOperand::Place(p) if p.projections.is_empty() => {
-                    *base_place = Some(p.base.clone())
+                    *base_place = crate::aggregate::PhysicalOrigin::Place(p.base.clone())
                 }
-                MirOperand::Place(_) => *base_place = None,
-                MirOperand::Temp(t) => *base_place = Some(radix_mir::MirPlaceBase::Temp(*t)),
+                MirOperand::Place(_) => *base_place = crate::aggregate::PhysicalOrigin::Unknown,
+                MirOperand::Temp(t) => {
+                    *base_place =
+                        crate::aggregate::PhysicalOrigin::Place(radix_mir::MirPlaceBase::Temp(*t))
+                }
                 _ => {}
             }
         }
@@ -911,7 +914,7 @@ impl FnLowerer<'_> {
                 addr,
                 &layout,
                 opt_ty,
-                base_place.as_ref(),
+                base_place.as_place(),
                 ctx,
                 cursor,
                 completed,

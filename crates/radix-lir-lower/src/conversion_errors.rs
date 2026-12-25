@@ -249,7 +249,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr,
             layout: layout.clone(),
-            base_place: None,
+            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
         })
     }
 

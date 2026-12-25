@@ -477,7 +477,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                     },
                     cursor,
                     completed,
@@ -909,7 +909,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr,
             layout: opt_layout.clone(),
-            base_place: None,
+            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
         })
     }
 
@@ -1111,7 +1111,7 @@ impl FnLowerer<'_> {
             LoweredValue::Physical {
                 addr: opt_addr,
                 layout: opt_layout,
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::FreshSlot(opt_slot),
             },
             cursor,
             completed,

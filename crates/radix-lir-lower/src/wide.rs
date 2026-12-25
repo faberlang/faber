@@ -238,8 +238,17 @@ fn cmp_cc(op: MirBinOp) -> Option<CmpOp> {
 
 impl FnLowerer<'_> {
     fn alloc_wide_slot(&mut self, insts: &mut Vec<Inst>, layout: &PhysicalLayout) -> ValId {
+        self.alloc_wide_slot_val(insts, layout).0
+    }
+
+    fn alloc_wide_slot_val(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        layout: &PhysicalLayout,
+    ) -> (ValId, crate::aggregate::PhysicalOrigin) {
         let slot = self.alloc_layout_slot(layout.size, layout.align);
-        self.emit_stack_addr(insts, slot)
+        let addr = self.emit_stack_addr(insts, slot);
+        (addr, crate::aggregate::PhysicalOrigin::FreshSlot(slot))
     }
 
     fn wide_const_arg(&mut self, insts: &mut Vec<Inst>, v: i32) -> ValId {
@@ -270,7 +279,7 @@ impl FnLowerer<'_> {
         insts: &mut Vec<Inst>,
     ) -> Result<LoweredValue, LowerError> {
         let layout = spec.layout();
-        let out = self.alloc_wide_slot(insts, &layout);
+        let (out, origin) = self.alloc_wide_slot_val(insts, &layout);
         let bits_v = self.wide_const_arg(insts, i32::from(spec.bits));
         let signed_v = self.wide_const_arg(insts, i32::from(spec.signed));
         let is_bits_v = self.wide_const_arg(insts, i32::from(spec.is_bits));
@@ -300,7 +309,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out,
             layout,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -470,7 +479,7 @@ impl FnLowerer<'_> {
             dst_spec.is_bits,
             &mut cursor.insts,
         )?;
-        let out = self.alloc_wide_slot(&mut cursor.insts, &dst_layout);
+        let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &dst_layout);
         if dst_spec.is_bits {
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_spec.bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, 0);
@@ -499,7 +508,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out,
             layout: dst_layout,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -521,7 +530,7 @@ impl FnLowerer<'_> {
             &mut cursor.insts,
         )?;
         let out_layout = dst_spec.layout();
-        let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+        let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &out_layout);
         let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_spec.bits));
         if dst_spec.is_bits {
             if op != MirUnOp::BitNot {
@@ -547,7 +556,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out,
             layout: out_layout,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -570,7 +579,7 @@ impl FnLowerer<'_> {
         };
         let rhs_val = self.lower_typed_operand(rhs_op, cursor, completed, rhs_hint)?;
         let out_layout = dst_spec.layout();
-        let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+        let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &out_layout);
         let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_spec.bits));
 
         if dst_spec.is_bits {
@@ -614,7 +623,7 @@ impl FnLowerer<'_> {
             return Ok(LoweredValue::Physical {
                 addr: out,
                 layout: out_layout,
-                base_place: None,
+                base_place: origin,
             });
         }
 
@@ -682,7 +691,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out,
             layout: out_layout,
-            base_place: None,
+            base_place: origin,
         })
     }
 
@@ -1166,7 +1175,7 @@ impl FnLowerer<'_> {
             let src_ptr =
                 self.promote_to_wide_limbs(src_val, sw.bits_u16(), false, true, &mut cursor.insts)?;
             let out_layout = wide_limbs_layout(dst_bits, false, true, WideIntPolicy::Wrapping);
-            let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+            let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &out_layout);
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, 0);
             let is_bits_v = self.wide_const_arg(&mut cursor.insts, 1);
@@ -1182,7 +1191,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: out,
                         layout: out_layout,
-                        base_place: None,
+                        base_place: origin,
                     },
                     cursor,
                     completed,
@@ -1197,7 +1206,7 @@ impl FnLowerer<'_> {
                 self.promote_to_wide_limbs(src_val, sw.bits_u16(), false, true, &mut cursor.insts)?;
             let tmp_layout =
                 wide_limbs_layout(dw_bits, dw.is_signed_int(), false, WideIntPolicy::Trapping);
-            let out = self.alloc_wide_slot(&mut cursor.insts, &tmp_layout);
+            let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &tmp_layout);
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dw_bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, i32::from(dw.is_signed_int()));
             let is_bits_v = self.wide_const_arg(&mut cursor.insts, 0);
@@ -1214,7 +1223,7 @@ impl FnLowerer<'_> {
                         LoweredValue::Physical {
                             addr: out,
                             layout: tmp_layout,
-                            base_place: None,
+                            base_place: origin,
                         },
                         cursor,
                         completed,
@@ -1246,7 +1255,7 @@ impl FnLowerer<'_> {
             )?;
             let dst_bits = dw.bits_u16();
             let out_layout = wide_limbs_layout(dst_bits, false, true, WideIntPolicy::Wrapping);
-            let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+            let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &out_layout);
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, 0);
             let is_bits_v = self.wide_const_arg(&mut cursor.insts, 1);
@@ -1262,7 +1271,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: out,
                         layout: out_layout,
-                        base_place: None,
+                        base_place: origin,
                     },
                     cursor,
                     completed,
@@ -1352,13 +1361,13 @@ impl FnLowerer<'_> {
         // 5. Any source to wide integer (`signed[129..=65535]`, `unsigned[129..=65535]`).
         if let Some((policy, dst_bits, dst_signed)) = wide_int_target(&dst_ty) {
             let out_layout = wide_limbs_layout(dst_bits, dst_signed, false, policy);
-            let out = self.alloc_wide_slot(&mut cursor.insts, &out_layout);
+            let (out, origin) = self.alloc_wide_slot_val(&mut cursor.insts, &out_layout);
             let bits_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_bits));
             let signed_v = self.wide_const_arg(&mut cursor.insts, i32::from(dst_signed));
             let out_val = LoweredValue::Physical {
                 addr: out,
                 layout: out_layout.clone(),
-                base_place: None,
+                base_place: origin,
             };
             let dst_repr = ValueRepr::Physical(out_layout);
             match src_val {

@@ -38,6 +38,35 @@ pub(crate) enum LocalStorage {
     },
 }
 
+/// Aliasing provenance of a physical aggregate address.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PhysicalOrigin {
+    /// Address derived from a MIR local or temporary place.
+    Place(MirPlaceBase),
+    /// Address of a freshly allocated local stack slot never bound to a `MirPlaceBase`.
+    FreshSlot(SlotId),
+    /// Opaque or potentially aliasing address (always staged before copying).
+    Unknown,
+}
+
+impl PhysicalOrigin {
+    pub(crate) fn is_disjoint_from(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Place(d), Self::Place(s)) => d != s,
+            (Self::FreshSlot(a), Self::FreshSlot(b)) => a != b,
+            (Self::FreshSlot(_), Self::Place(_)) | (Self::Place(_), Self::FreshSlot(_)) => true,
+            (Self::Unknown, _) | (_, Self::Unknown) => false,
+        }
+    }
+
+    pub(crate) fn as_place(&self) -> Option<&MirPlaceBase> {
+        match self {
+            Self::Place(base) => Some(base),
+            Self::FreshSlot(_) | Self::Unknown => None,
+        }
+    }
+}
+
 /// Lowered representation of an evaluated MIR operand or value.
 #[derive(Debug, Clone)]
 pub(crate) enum LoweredValue {
@@ -47,7 +76,7 @@ pub(crate) enum LoweredValue {
     Physical {
         addr: ValId,
         layout: PhysicalLayout,
-        base_place: Option<MirPlaceBase>,
+        base_place: PhysicalOrigin,
     },
     RuntimeArray {
         handle: ValId,
@@ -333,16 +362,15 @@ impl FnLowerer<'_> {
         &mut self,
         insts: &mut Vec<Inst>,
         dst_addr: ValId,
-        dst_base: Option<MirPlaceBase>,
+        dst_base: &PhysicalOrigin,
         src_addr: ValId,
-        src_base: Option<MirPlaceBase>,
+        src_base: &PhysicalOrigin,
         layout: &PhysicalLayout,
     ) {
         if layout.size == 0 {
             return;
         }
-        let provably_disjoint = matches!((dst_base, src_base), (Some(d), Some(s)) if d != s);
-        if provably_disjoint {
+        if dst_base.is_disjoint_from(src_base) {
             self.emit_mem_copy(insts, dst_addr, src_addr, layout.size);
         } else {
             let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
@@ -350,6 +378,23 @@ impl FnLowerer<'_> {
             self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
             self.emit_mem_copy(insts, dst_addr, tmp_addr, layout.size);
         }
+    }
+
+    /// Snapshot an aggregate value into a fresh temporary stack slot and return its
+    /// address and provenance so later copies skip redundant staging.
+    pub(crate) fn snapshot_physical_val(
+        &mut self,
+        insts: &mut Vec<Inst>,
+        src_addr: ValId,
+        layout: &PhysicalLayout,
+    ) -> (ValId, PhysicalOrigin) {
+        if layout.size == 0 {
+            return (src_addr, PhysicalOrigin::Unknown);
+        }
+        let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
+        let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
+        self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
+        (tmp_addr, PhysicalOrigin::FreshSlot(tmp_slot))
     }
 
     /// Snapshot an aggregate value into a fresh temporary stack slot so later mutations
@@ -360,13 +405,7 @@ impl FnLowerer<'_> {
         src_addr: ValId,
         layout: &PhysicalLayout,
     ) -> ValId {
-        if layout.size == 0 {
-            return src_addr;
-        }
-        let tmp_slot = self.alloc_layout_slot(layout.size, layout.align);
-        let tmp_addr = self.emit_stack_addr(insts, tmp_slot);
-        self.emit_mem_copy(insts, tmp_addr, src_addr, layout.size);
-        tmp_addr
+        self.snapshot_physical_val(insts, src_addr, layout).0
     }
 
     fn resolve_map_value_repr(
@@ -997,7 +1036,7 @@ impl FnLowerer<'_> {
             ResolvedPlace::Physical { addr, layout, base } => LoweredValue::Physical {
                 addr,
                 layout,
-                base_place: Some(base),
+                base_place: PhysicalOrigin::Place(base),
             },
             ResolvedPlace::RuntimeArraySlot { addr, offset, .. } => {
                 let handle = self.alloc_val();
@@ -1107,7 +1146,7 @@ impl FnLowerer<'_> {
             ) if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) => self
                 .write_option_into_addr(
                     dst_addr,
-                    Some(dst_base),
+                    PhysicalOrigin::Place(dst_base),
                     &dst_layout,
                     val,
                     cursor,
@@ -1123,7 +1162,7 @@ impl FnLowerer<'_> {
             ) if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) => self
                 .write_union_into_addr(
                     dst_addr,
-                    Some(dst_base),
+                    PhysicalOrigin::Place(dst_base),
                     &dst_layout,
                     val,
                     cursor,
@@ -1180,9 +1219,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
-                    Some(dst_base),
+                    &PhysicalOrigin::Place(dst_base),
                     src_addr,
-                    src_base,
+                    &src_base,
                     &dst_layout,
                 );
                 Ok(())
@@ -1210,9 +1249,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
-                    Some(dst_base),
+                    &PhysicalOrigin::Place(dst_base),
                     src_addr,
-                    src_base,
+                    &src_base,
                     &dst_layout,
                 );
                 Ok(())
@@ -1911,13 +1950,27 @@ impl FnLowerer<'_> {
                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) =>
             {
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
-                self.write_option_into_addr(dst_addr, None, layout, val, cursor, completed)
+                self.write_option_into_addr(
+                    dst_addr,
+                    PhysicalOrigin::Unknown,
+                    layout,
+                    val,
+                    cursor,
+                    completed,
+                )
             }
             (ValueRepr::Physical(layout), val)
                 if matches!(layout.kind, AggregateLayoutKind::Union { .. }) =>
             {
                 let dst_addr = self.emit_ptr_offset(&mut cursor.insts, base_addr, offset);
-                self.write_union_into_addr(dst_addr, None, layout, val, cursor, completed)
+                self.write_union_into_addr(
+                    dst_addr,
+                    PhysicalOrigin::Unknown,
+                    layout,
+                    val,
+                    cursor,
+                    completed,
+                )
             }
             (
                 dst_repr,
@@ -2166,3 +2219,7 @@ fn constant_tuple_index(
 #[cfg(test)]
 #[path = "aggregate_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "copy_physical_test.rs"]
+mod copy_physical_test;

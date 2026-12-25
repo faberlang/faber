@@ -5,7 +5,7 @@ use crate::aggregate::{LocalStorage, LoweredValue};
 use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse, zero_constant};
 use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
-use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirPlaceBase, MirValueId};
+use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirValueId};
 use std::collections::HashMap;
 
 impl FnLowerer<'_> {
@@ -82,7 +82,7 @@ impl FnLowerer<'_> {
     pub(crate) fn write_option_into_addr(
         &mut self,
         dst_addr: ValId,
-        dst_base: Option<MirPlaceBase>,
+        dst_base: crate::aggregate::PhysicalOrigin,
         layout: &PhysicalLayout,
         value: LoweredValue,
         cursor: &mut BlockCursor,
@@ -108,9 +108,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut cursor.insts,
                     dst_addr,
-                    dst_base,
+                    &dst_base,
                     src_addr,
-                    src_base,
+                    &src_base,
                     layout,
                 );
                 Ok(())
@@ -278,13 +278,16 @@ impl FnLowerer<'_> {
                         addr: s_addr,
                         layout: s_layout,
                         base_place: s_base,
-                    } if !matches!((&dst_base, &s_base), (Some(d), Some(s)) if d != s) => {
-                        let snap =
-                            self.snapshot_physical(&mut present_cursor.insts, s_addr, &s_layout);
+                    } if !dst_base.is_disjoint_from(&s_base) => {
+                        let (snap, origin) = self.snapshot_physical_val(
+                            &mut present_cursor.insts,
+                            s_addr,
+                            &s_layout,
+                        );
                         LoweredValue::Physical {
                             addr: snap,
                             layout: s_layout,
-                            base_place: None,
+                            base_place: origin,
                         }
                     }
                     val => val,
@@ -343,12 +346,13 @@ impl FnLowerer<'_> {
                         addr: src_addr,
                         layout: src_layout,
                         base_place: src_base,
-                    } if !matches!((&dst_base, &src_base), (Some(d), Some(s)) if d != s) => {
-                        let snap = self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout);
+                    } if !dst_base.is_disjoint_from(&src_base) => {
+                        let (snap, origin) =
+                            self.snapshot_physical_val(&mut cursor.insts, src_addr, &src_layout);
                         LoweredValue::Physical {
                             addr: snap,
                             layout: src_layout,
-                            base_place: None,
+                            base_place: origin,
                         }
                     }
                     val => val,
@@ -446,7 +450,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: dst_layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             (ValueRepr::Physical(dst_layout), val)
@@ -467,11 +471,18 @@ impl FnLowerer<'_> {
                 }
                 let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
                 let addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                self.write_option_into_addr(addr, None, dst_layout, val, cursor, completed)?;
+                self.write_option_into_addr(
+                    addr,
+                    crate::aggregate::PhysicalOrigin::FreshSlot(slot),
+                    dst_layout,
+                    val,
+                    cursor,
+                    completed,
+                )?;
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: dst_layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             (ValueRepr::Physical(dst_layout), val)
@@ -492,11 +503,18 @@ impl FnLowerer<'_> {
                 }
                 let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
                 let addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                self.write_union_into_addr(addr, None, dst_layout, val, cursor, completed)?;
+                self.write_union_into_addr(
+                    addr,
+                    crate::aggregate::PhysicalOrigin::FreshSlot(slot),
+                    dst_layout,
+                    val,
+                    cursor,
+                    completed,
+                )?;
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: dst_layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             (ValueRepr::Handle(HandleKind::Value), other) => {
@@ -611,7 +629,7 @@ impl FnLowerer<'_> {
     pub(crate) fn read_option_payload(
         &mut self,
         opt_addr: ValId,
-        opt_base: Option<MirPlaceBase>,
+        opt_base: crate::aggregate::PhysicalOrigin,
         payload: &ValueRepr,
         payload_offset: u32,
         cursor: &mut BlockCursor,
@@ -775,7 +793,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             MirOptionOp::Some(operand) => {
@@ -788,11 +806,18 @@ impl FnLowerer<'_> {
                 let val = self.lower_typed_operand(operand, cursor, completed, Some(payload))?;
                 let slot = self.alloc_layout_slot(layout.size, layout.align);
                 let addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                self.write_option_into_addr(addr, None, layout, val, cursor, completed)?;
+                self.write_option_into_addr(
+                    addr,
+                    crate::aggregate::PhysicalOrigin::FreshSlot(slot),
+                    layout,
+                    val,
+                    cursor,
+                    completed,
+                )?;
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             MirOptionOp::IsNil(operand) => {
@@ -908,7 +933,7 @@ impl FnLowerer<'_> {
                     ValueRepr::Physical(dst_layout) => {
                         let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
                         let out_addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                        Some((out_addr, dst_layout.clone()))
+                        Some((slot, out_addr, dst_layout.clone()))
                     }
                     _ => None,
                 };
@@ -1025,13 +1050,13 @@ impl FnLowerer<'_> {
                     }
                     ValueRepr::Physical(_) => {
                         cursor.cur_bb_params = vec![];
-                        let Some((out_addr, dst_layout)) = phys_out else {
+                        let Some((out_slot, out_addr, dst_layout)) = phys_out else {
                             return Err(refuse("option-coalesce-dest-mismatch", &self.name));
                         };
                         Ok(LoweredValue::Physical {
                             addr: out_addr,
                             layout: dst_layout,
-                            base_place: None,
+                            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(out_slot),
                         })
                     }
                 }
@@ -1050,7 +1075,7 @@ impl FnLowerer<'_> {
                     ValueRepr::Physical(dst_layout) => {
                         let slot = self.alloc_layout_slot(dst_layout.size, dst_layout.align);
                         let out_addr = self.emit_stack_addr(&mut cursor.insts, slot);
-                        Some((out_addr, dst_layout.clone()))
+                        Some((slot, out_addr, dst_layout.clone()))
                     }
                     _ => None,
                 };
@@ -1167,13 +1192,13 @@ impl FnLowerer<'_> {
                     }
                     ValueRepr::Physical(_) => {
                         cursor.cur_bb_params = vec![];
-                        let Some((out_addr, dst_layout)) = phys_out else {
+                        let Some((out_slot, out_addr, dst_layout)) = phys_out else {
                             return Err(refuse("option-coalesce-dest-mismatch", &self.name));
                         };
                         Ok(LoweredValue::Physical {
                             addr: out_addr,
                             layout: dst_layout,
-                            base_place: None,
+                            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(out_slot),
                         })
                     }
                 }
@@ -1186,18 +1211,19 @@ impl FnLowerer<'_> {
         &mut self,
         arm_val: LoweredValue,
         dst_repr: &ValueRepr,
-        phys_out: Option<&(ValId, PhysicalLayout)>,
+        phys_out: Option<&(radix_lir::SlotId, ValId, PhysicalLayout)>,
         arm_cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<Vec<ValId>, LowerError> {
-        if let Some((out_addr, dst_layout)) = phys_out {
+        if let Some((out_slot, out_addr, dst_layout)) = phys_out {
+            let dst_origin = crate::aggregate::PhysicalOrigin::FreshSlot(*out_slot);
             if matches!(dst_layout.kind, AggregateLayoutKind::Option { .. }) {
                 self.write_option_into_addr(
-                    *out_addr, None, dst_layout, arm_val, arm_cursor, completed,
+                    *out_addr, dst_origin, dst_layout, arm_val, arm_cursor, completed,
                 )?;
             } else if matches!(dst_layout.kind, AggregateLayoutKind::Union { .. }) {
                 self.write_union_into_addr(
-                    *out_addr, None, dst_layout, arm_val, arm_cursor, completed,
+                    *out_addr, dst_origin, dst_layout, arm_val, arm_cursor, completed,
                 )?;
             } else {
                 let coerced = self.coerce_to_repr(arm_val, dst_repr, arm_cursor, completed)?;
@@ -1215,9 +1241,9 @@ impl FnLowerer<'_> {
                 self.copy_physical(
                     &mut arm_cursor.insts,
                     *out_addr,
-                    None,
+                    &dst_origin,
                     src_addr,
-                    src_base,
+                    &src_base,
                     dst_layout,
                 );
             }
@@ -1384,7 +1410,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
         }

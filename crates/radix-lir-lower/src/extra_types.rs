@@ -1166,7 +1166,7 @@ impl FnLowerer<'_> {
             LoweredValue::Physical {
                 addr: dst_addr,
                 layout: opt_layout.clone(),
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
             },
             cursor,
             completed,
@@ -1584,8 +1584,13 @@ impl FnLowerer<'_> {
                 insts: vec![],
                 block_vals: saved_vals.clone(),
             };
-            let payload =
-                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let payload = self.read_option_payload(
+                addr,
+                crate::aggregate::PhysicalOrigin::Unknown,
+                &m.repr,
+                payload_offset,
+                &mut hit_cursor,
+            )?;
             let text_ptr = match (kind, payload) {
                 (0, LoweredValue::Handle { ptr, .. }) => ptr,
                 (1, LoweredValue::Handle { ptr, .. }) => {

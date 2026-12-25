@@ -7,7 +7,7 @@
 //! `map_put` back an `src_ptr_i64 -> dst_ptr_i64` memo table stored through an 8-byte
 //! `memo_slot: Ptr` so resized map handles stay visible across recursive calls.
 
-use crate::aggregate::LoweredValue;
+use crate::aggregate::{LoweredValue, PhysicalOrigin};
 use crate::layout::{
     AggregateLayoutKind, DataTable, HandleKind, ImportTable, PhysicalLayout, RuntimeArrayInfo,
     ValueRepr, classify_enum_unboxed, classify_enum_unboxed_applied, classify_repr_with_channels,
@@ -647,11 +647,14 @@ impl FnLowerer<'_> {
     ) -> Result<LoweredValue, LowerError> {
         Ok(match val {
             LoweredValue::Void | LoweredValue::Nil | LoweredValue::Scalar(_, _) => val,
-            LoweredValue::Physical { addr, layout, .. } => LoweredValue::Physical {
-                addr: self.snapshot_physical(insts, addr, &layout),
-                layout,
-                base_place: None,
-            },
+            LoweredValue::Physical { addr, layout, .. } => {
+                let (addr, base_place) = self.snapshot_physical_val(insts, addr, &layout);
+                LoweredValue::Physical {
+                    addr,
+                    layout,
+                    base_place,
+                }
+            }
             LoweredValue::Handle {
                 ptr,
                 kind: HandleKind::Text,
@@ -1353,12 +1356,12 @@ impl FnLowerer<'_> {
                 ValueRepr::Physical(layout),
                 LoweredValue::Physical { addr, .. },
             ) => {
-                let dst = self.snapshot_physical(&mut cursor.insts, addr, layout);
+                let (dst, base_place) = self.snapshot_physical_val(&mut cursor.insts, addr, layout);
                 self.emit_graph_physical(op, dst, opt_ty, layout, memo_slot, cursor, completed)?;
                 Ok(LoweredValue::Physical {
                     addr: dst,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place,
                 })
             }
             (
@@ -1384,7 +1387,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr: dst,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: PhysicalOrigin::Unknown,
                 })
             }
             (_, _, other) => Ok(other),

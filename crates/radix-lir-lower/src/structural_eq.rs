@@ -360,7 +360,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: lp,
                         layout: unboxed,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     },
                     rhs,
                     lhs_ty,
@@ -391,7 +391,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: rp,
                         layout: unboxed,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     },
                     lhs_ty,
                     rhs_ty,
@@ -1267,12 +1267,12 @@ impl FnLowerer<'_> {
     fn emit_option_eq(
         &mut self,
         l_addr: ValId,
-        l_base: Option<radix_mir::MirPlaceBase>,
+        l_base: crate::aggregate::PhysicalOrigin,
         l_payload: &ValueRepr,
         l_pty: TypeId,
         l_off: u32,
         r_addr: ValId,
-        r_base: Option<radix_mir::MirPlaceBase>,
+        r_base: crate::aggregate::PhysicalOrigin,
         r_payload: &ValueRepr,
         r_pty: TypeId,
         r_off: u32,
@@ -1361,7 +1361,7 @@ impl FnLowerer<'_> {
     fn emit_option_vs_value_eq(
         &mut self,
         opt_addr: ValId,
-        opt_base: Option<radix_mir::MirPlaceBase>,
+        opt_base: crate::aggregate::PhysicalOrigin,
         payload: &ValueRepr,
         payload_ty: TypeId,
         payload_offset: u32,

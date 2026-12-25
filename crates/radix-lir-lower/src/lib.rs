@@ -1182,7 +1182,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout: layout.clone(),
-                        base_place: None,
+                        base_place: aggregate::PhysicalOrigin::Unknown,
                     }
                 }
             };
@@ -3299,14 +3299,14 @@ fn lower_function(
                             LoweredValue::Physical {
                                 addr,
                                 layout,
-                                base_place: Some(_),
+                                base_place: aggregate::PhysicalOrigin::Place(_),
                             } => {
-                                let snap =
-                                    lowerer.snapshot_physical(&mut cursor.insts, *addr, layout);
+                                let (snap, origin) =
+                                    lowerer.snapshot_physical_val(&mut cursor.insts, *addr, layout);
                                 LoweredValue::Physical {
                                     addr: snap,
                                     layout: layout.clone(),
-                                    base_place: None,
+                                    base_place: origin,
                                 }
                             }
                             _ => lowered.clone(),
@@ -3491,7 +3491,7 @@ fn lower_function(
                                     LoweredValue::Physical {
                                         addr: src_addr,
                                         layout,
-                                        base_place: None,
+                                        base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                                     },
                                     &mut cursor,
                                     &mut completed_blocks,
@@ -3642,7 +3642,7 @@ fn lower_function(
                                 if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
                                     lowerer.write_option_into_addr(
                                         out_ptr,
-                                        None,
+                                        aggregate::PhysicalOrigin::Unknown,
                                         layout,
                                         raw,
                                         &mut cursor,
@@ -3651,7 +3651,7 @@ fn lower_function(
                                 } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
                                     lowerer.write_union_into_addr(
                                         out_ptr,
-                                        None,
+                                        aggregate::PhysicalOrigin::Unknown,
                                         layout,
                                         raw,
                                         &mut cursor,
@@ -3965,7 +3965,7 @@ fn lower_function(
                                 LoweredValue::Physical {
                                     addr: src_addr,
                                     layout,
-                                    base_place: None,
+                                    base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                                 },
                                 &mut ok_cursor,
                                 &mut completed_blocks,
@@ -4028,7 +4028,7 @@ fn lower_function(
                         LoweredValue::Physical {
                             addr,
                             layout: layout.clone(),
-                            base_place: None,
+                            base_place: aggregate::PhysicalOrigin::FreshSlot(slot),
                         }
                     }
                     ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never => {
