@@ -84,6 +84,14 @@ fn const_int_scalar_info(op: &MirOperand, expected: Option<ScalarInfo>) -> Optio
             if info.is_unsigned() && info.bit_width == 128 {
                 return Some(info);
             }
+            if !info.ty.is_float()
+                && info.int_range().is_some_and(|(lo, hi)| {
+                    let v = i128::from(*n);
+                    v < lo || v > hi
+                })
+            {
+                return Some(scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64));
+            }
             let (lo, hi) = info.int_range()?;
             let v = i128::from(*n);
             (v >= lo && v <= hi).then_some(info)
@@ -279,6 +287,9 @@ impl FnLowerer<'_> {
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
     ) -> Option<(ValId, ScalarInfo)> {
+        if !matches!(base_op, MirBinOp::Div | MirBinOp::Mod) {
+            return None;
+        }
         let c = rhs_const?;
         let rhs_info = const_int_scalar_info(rhs_op, rhs_expected)?;
         let op_info = widest_int_op_info(lhs_info, rhs_info, dst_info);
