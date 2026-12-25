@@ -6,7 +6,7 @@
 
 use super::test_support::{self, entry_local_tys};
 use crate::types::{Primitive, Type};
-use radix_types::NumericWidth::{self, I8, I16, I32, I64, U8, U16, U32, U64};
+use radix_types::NumericWidth::{self, I8, I16, I32, I64, U8, U16, U64};
 use radix_types::numeric_width::numerus_integer_width;
 
 /// Analyze an `incipit` whose last local is `sit r ← <expr>` and return
@@ -14,6 +14,20 @@ use radix_types::numeric_width::numerus_integer_width;
 fn width_of(decls: &str, expr: &str) -> Option<NumericWidth> {
     let source = format!("incipit {{\n{decls}\nsit _ r ← {expr}\n}}\n");
     let result = test_support::analyze_ok_la(&source);
+    let tys = entry_local_tys(&result);
+    let ty = *tys.last().expect("locals");
+    numerus_integer_width(&result.types, ty)
+}
+
+/// Analyze an `incipit` for a specific target and return the last local's integer width.
+fn width_of_for_target(
+    target: radix_target::Target,
+    decls: &str,
+    expr: &str,
+) -> Option<NumericWidth> {
+    let source = format!("incipit {{\n{decls}\nsit _ r ← {expr}\n}}\n");
+    let result = test_support::analyze_source_for_target_la(&source, target);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
     let tys = entry_local_tys(&result);
     let ty = *tys.last().expect("locals");
     numerus_integer_width(&result.types, ty)
@@ -32,7 +46,7 @@ fn computed_matrix_index_preserves_widened_integer_width() {
     );
     assert_eq!(
         width_of(decls, "i * k + q"),
-        Some(NumericWidth::SignedBits(256))
+        Some(NumericWidth::SignedBits(128))
     );
 }
 
@@ -222,7 +236,7 @@ fn signed_negation_grows() {
     assert_eq!(width_of(I8S, "-a"), Some(I16));
     let decls = "sit i64 a ← 1";
     assert_eq!(width_of(decls, "-a"), Some(NumericWidth::SignedBits(128)));
-    assert_eq!(width_of(U8S, "a + b + a"), Some(U32));
+    assert_eq!(width_of(U8S, "a + b + a"), Some(U16));
 }
 
 #[test]
@@ -445,13 +459,13 @@ fn wide_mul_and_constant_power_past_the_bit_cap_widen_to_inf() {
 
 #[test]
 fn range_product_term_keeps_its_widened_width() {
-    // The term is i256, so this product is not subject to the i64/u64 exact cap.
+    // The term is i128, so this product is not subject to the i64/u64 exact cap.
     assert_eq!(
         width_of(
             "",
             "reducta via factum usque 2 sit k { redde 9223372036854775807 * (k + 1) }"
         ),
-        Some(NumericWidth::SignedBits(256))
+        Some(NumericWidth::SignedBits(128))
     );
     assert_eq!(
         width_of(
@@ -460,4 +474,116 @@ fn range_product_term_keeps_its_widened_width() {
         ),
         Some(I64)
     );
+}
+
+#[test]
+fn exact_host_intervals_prevent_exponential_widening() {
+    use radix_target::Target;
+
+    let decls = "sit signatus a ← 1\nsit signatus b ← 2\nsit signatus c ← 3\nsit signatus d ← 4\nsit signatus acc ← 0\nsit signatus i ← 0";
+    for target in [Target::MirClif, Target::HirFaber, Target::HirRust] {
+        // Issue #2512 reproducers fit strictly inside signed 128 bits.
+        assert_eq!(
+            width_of_for_target(target, decls, "a * 3 + b * 5 - c + d"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "acc + i * 3"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "acc + i + 1"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "i * 2 + 1"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        // Immutable inferred wide locals preserve their exact initializer interval.
+        assert_eq!(
+            width_of_for_target(
+                target,
+                &format!("{decls}\nsit _ t ← a * 3"),
+                "t + b * 5 - c + d"
+            ),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        // True mathematical intervals past 128 bits still widen beyond i128.
+        assert_eq!(
+            width_of_for_target(target, decls, "a * b * c"),
+            Some(NumericWidth::SignedBits(256)),
+            "target={target:?}"
+        );
+        // No legacy u128 -> i128 coercion on NativeAndWide / All / UpTo128AndInferredWide.
+        let u64s = "sit u64 x ← 1\nsit u64 y ← 2\nsit u64 z ← 3";
+        assert_eq!(
+            width_of_for_target(target, u64s, "x + y"),
+            Some(NumericWidth::UnsignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, u64s, "x + y + z"),
+            Some(NumericWidth::UnsignedBits(128)),
+            "target={target:?}"
+        );
+    }
+}
+
+#[test]
+fn exact_host_intervals_propagate_through_unary_bitwise_and_methods() {
+    use radix_target::Target;
+
+    let decls = "sit signatus a ← 1\nsit signatus b ← 2";
+    for target in [Target::MirClif, Target::HirRust] {
+        assert_eq!(
+            width_of_for_target(target, decls, "-(a * 3) + b"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(∼(a * 3)) + 1"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3).abs() + b"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3).divisa(2) + b"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3).sinistrata(1) + b"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3) ⇐ 1"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3) ∧ 255"),
+            Some(U8),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "(a * 3) ⇒ 4"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+        assert_eq!(
+            width_of_for_target(target, decls, "a.power(2) + b"),
+            Some(NumericWidth::SignedBits(128)),
+            "target={target:?}"
+        );
+    }
 }
