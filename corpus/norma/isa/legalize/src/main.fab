@@ -302,6 +302,33 @@ fn check_invalid_profile() → void {
     assert ¬ legalize.is_legalized_current(lf, profile.TargetProfile { features ← [profile.Feature.Int64] } from bad, src)
     assert_error_formatted(lf.refusals[0], "invalid-profile", 40, 0, -1)
     assert legalize.check_encoding_ready(lf).length() ≡ lf.refusals.length()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let profile.TargetProfile bad_layout ← profile.TargetProfile { stack_align ← 3 } from wasm
+    let legalize.LegalizedFunc lf_bad_layout ← legalize.legalize_func(bad_layout, must_verify(src))
+    assert lf_bad_layout.refusals.length() ≻ 0
+    assert legalize.is_legalized_current(lf_bad_layout, bad_layout, src)
+    assert ¬ legalize.is_legalized_current(lf_bad_layout, wasm, src)
+    assert_error_formatted(lf_bad_layout.refusals[0], "invalid-profile", 40, 0, -1)
+    let legalize.LegalizedFunc lf_wasm ← legalize.legalize_func(wasm, must_verify(src))
+    assert legalize.is_legalized_current(lf_wasm, wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, bad_layout, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { stack_align ← 32 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { simd_bytes ← 32 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { max_fast_returns ← 1 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { endian ← profile.Endian.Big } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { ptr_bytes ← 8 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { red_zone_bytes ← 128 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { arch ← profile.Arch.AArch64 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { abi ← profile.Abi.SysVAmd64 } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf_wasm, profile.TargetProfile { container ← profile.Container.Elf } from wasm, src)
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile mac_no_rz ← profile.TargetProfile { red_zone_bytes ← 0 } from mac
+    assert profile.validate_profile(mac_no_rz).is_empty()
+    let legalize.LegalizedFunc lf_mac ← legalize.legalize_func(mac, must_verify(src))
+    assert ¬ legalize.is_legalized_current(lf_mac, mac_no_rz, src)
+    let profile.TargetProfile wasm_wasi ← profile.TargetProfile { host_env ← profile.HostEnv.Wasi } from wasm
+    assert profile.validate_profile(wasm_wasi).is_empty()
+    assert ¬ legalize.is_legalized_current(lf_wasm, wasm_wasi, src)
 }
 
 main {

@@ -44,8 +44,11 @@ or \texttt{Refuse}, and target encoders must gate emission on
         \texttt{RuntimeRequired} so callers explicitly bind helpers instead of
         silently synthesizing trap semantics.
   \item \textbf{Revision freshness:} \texttt{is\_legalized\_current} checks
-        function identity and source revision alongside target ID, execution
-        model, select support, and the feature list.
+        function identity and source revision alongside target ID, profile
+        validity (\texttt{profile.validate\_profile}), architecture, execution
+        model, ABI, container, host environment, pointer width, endianness,
+        stack alignment, red-zone size, SIMD width, fast-return limit, select
+        support, and the ordered feature list.
 \end{itemize}
 
 +++ faber
@@ -333,9 +336,16 @@ fn finalize_func(ir.Func f, list<ir.Block> new_blocks, bool expanded, mut list<L
     return out_func
 }
 
-# Preserve feature order and duplicates, including for invalid profiles.
-fn profile_signature(profile.TargetProfile p) → string {
-    mut string signature ← "§/§/"(profile.exec_model_name(p.exec_model), p.has_select)
+fn endian_name(profile.Endian endian) → string {
+    match endian {
+        case profile.Endian.Little then return "little"
+        case profile.Endian.Big then return "big"
+    }
+}
+
+# Preserve feature order and duplicates, and include validity and all profile axes.
+fn profile_signature(profile.TargetProfile p, bool valid) → string {
+    mut string signature ← "§/§/§/§/§/§/§/§/§/§/§/§/§/"(valid, profile.arch_name(p.arch), profile.exec_model_name(p.exec_model), profile.abi_name(p.abi), profile.container_name(p.container), profile.host_env_name(p.host_env), p.ptr_bytes, endian_name(p.endian), p.stack_align, p.red_zone_bytes, p.simd_bytes, p.max_fast_returns, p.has_select)
 
     for from p.features let feature {
         signature ← "§§/"(signature, profile.feature_name(feature))
@@ -349,7 +359,7 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     let ir.Func f ← vf.func
     let list<profile.ProfileError> perrs ← profile.validate_profile(p)
 
-    if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, profile_signature ← profile_signature(p), source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
+    if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, profile_signature ← profile_signature(p, false), source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
 
     mut LegalizeState st ← init_state(f)
     let map<signed, ir.ScalarTy> types ← value_types(f)
@@ -365,7 +375,7 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     }
 
     let ir.Func out_func ← finalize_func(f, new_blocks, st.expanded, mut st.refusals)
-    return LegalizedFunc { func ← out_func, target_id ← p.id, profile_signature ← profile_signature(p), source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
+    return LegalizedFunc { func ← out_func, target_id ← p.id, profile_signature ← profile_signature(p, true), source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
 }
 
 fn find_inst_block_id(ir.Func f, signed inst_id) → signed {
@@ -393,7 +403,7 @@ fn check_encoding_ready(LegalizedFunc lf) → list<LegalizeError> {
 
 @ public
 fn is_legalized_current(LegalizedFunc lf, profile.TargetProfile p, ir.Func source) → bool {
-    return lf.target_id ≡ p.id and lf.profile_signature ≡ profile_signature(p) and lf.func.id ≡ source.id and lf.func.name ≡ source.name and lf.source_revision ≡ source.revision
+    return lf.target_id ≡ p.id and lf.profile_signature ≡ profile_signature(p, profile.validate_profile(p).is_empty()) and lf.func.id ≡ source.id and lf.func.name ≡ source.name and lf.source_revision ≡ source.revision
 }
 
 @ public
