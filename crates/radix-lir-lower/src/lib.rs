@@ -53,13 +53,31 @@ pub struct LowerConfig {
     /// When `true`, prepend an explicit `arena: Ptr` parameter to every lowered function
     /// and runtime import.
     pub thread_arena: bool,
+    /// When `true`, inline native 64-bit host `#[repr(C)]` runtime accesses (such as
+    /// `Arena.call_depth` loads/stores) instead of calling `__faber_rt_v1_*` imports.
+    /// Keep `false` for `wasm32` and opaque-handle oracle contexts.
+    pub inline_host_rt: bool,
 }
 
 impl LowerConfig {
-    /// Canonical native lowering configuration with explicit arena threading enabled.
+    /// Canonical lowering configuration with explicit arena threading and opaque-handle
+    /// runtime calls (safe for `wasm32` and oracle tests).
     #[must_use]
     pub const fn canonical() -> Self {
-        Self { thread_arena: true }
+        Self {
+            thread_arena: true,
+            inline_host_rt: false,
+        }
+    }
+
+    /// Native 64-bit host lowering configuration with explicit arena threading and inline
+    /// `#[repr(C)]` host runtime accesses.
+    #[must_use]
+    pub const fn native_host() -> Self {
+        Self {
+            thread_arena: true,
+            inline_host_rt: true,
+        }
     }
 }
 
@@ -979,6 +997,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) err_out: bool,
     pub(crate) is_generator: bool,
     pub(crate) thread_arena: bool,
+    pub(crate) inline_host_rt: bool,
     pub(crate) channel_handles: &'a HashSet<TypeId>,
     pub(crate) handler_targets: &'a HashMap<String, MirFunctionId>,
     pub(crate) handler_routes: &'a HashSet<String>,
@@ -3125,6 +3144,7 @@ fn lower_function(
         err_out: sig_info.err_out,
         is_generator: func.is_generator,
         thread_arena: config.thread_arena,
+        inline_host_rt: config.inline_host_rt,
         channel_handles,
         handler_targets,
         handler_routes,
@@ -3360,7 +3380,7 @@ fn lower_function(
             if prologue_bb.is_none() {
                 bind_entry_params(&mut lowerer, func, sig_info, config, &mut cursor);
             }
-            lowerer.emit_lifecycle_prologue(func, &mut cursor)?;
+            lowerer.emit_lifecycle_prologue(func, &mut cursor, &mut completed_blocks)?;
         }
 
         let mut stmt_idx = 0;

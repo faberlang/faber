@@ -472,8 +472,14 @@ fn static_data_dedup_escapes_and_console_parity() {
     let validated = ValidatedMir::new(program, ctx).expect("valid MIR");
 
     for thread_arena in [false, true] {
-        let lir =
-            lower_program_with_config(&validated, LowerConfig { thread_arena }).expect("LIR lower");
+        let lir = lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena,
+                ..LowerConfig::default()
+            },
+        )
+        .expect("LIR lower");
 
         // Three distinct original literals, the two shared routes, plus their two
         // route-unavailable trap messages; § has no literal part.

@@ -869,6 +869,7 @@ fn aggregate_runtime_array_via_abi_imports() {
         mir,
         LowerConfig {
             thread_arena: false,
+            ..LowerConfig::default()
         },
         &[],
         &mut host,
@@ -917,7 +918,10 @@ fn aggregate_runtime_array_via_abi_imports() {
     let mut arena_host = ArrayTestHost::new(Some(0x2000));
     let decoded_arena = assert_decoded_parity(
         mir2,
-        LowerConfig { thread_arena: true },
+        LowerConfig {
+            thread_arena: true,
+            ..LowerConfig::default()
+        },
         &[Scalar::Ptr(0x2000)],
         &mut arena_host,
         Scalar::I64(110),

@@ -332,7 +332,10 @@ fn local_ad_route_keeps_handler_reachable_and_dispatches_reply_and_error() {
     let lir = lower_program_with_options(
         &validated,
         LowerOptions {
-            config: LowerConfig { thread_arena: true },
+            config: LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
             prune_unreachable: true,
             cli_help: None,
         },
@@ -573,7 +576,13 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
             ctx,
         )
         .expect("valid handler fixture MIR");
-        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+        lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
     }
 
     for payload in [Payload::Text, Payload::BoxedText] {
@@ -776,8 +785,14 @@ fn sermo_fault_crossing_and_checked_integer_materialization() {
             functions.push(caller);
         }
         let validated = ValidatedMir::new(MirProgram { functions }, ctx).expect("valid MIR");
-        let lir = lower_program_with_config(&validated, LowerConfig { thread_arena: true })
-            .expect("lower sermo");
+        let lir = lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
+        .expect("lower sermo");
         validate(&lir).expect("valid LIR");
         lir
     };
@@ -956,7 +971,13 @@ fn ad_route_dynamic_and_cfg_handler_origin_checks() {
         let mut functions = vec![mk_handler(0, 200, h_a_sym), mk_handler(1, 201, h_b_sym)];
         functions.append(&mut extra_fns);
         let validated = ValidatedMir::new(MirProgram { functions }, ctx).expect("valid MIR");
-        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+        lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
     };
 
     // 1. Dynamic route string fails closed with `ad-route-dynamic`.
@@ -1322,7 +1343,13 @@ fn ad_route_alias_dispatch_invalidates_pending_copies() {
             ctx,
         )
         .expect("valid MIR");
-        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+        lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
     };
 
     // 1. Copy `b = a`, dispatch via `a`, then dispatch again via `b` -> must refuse `ad-handler-ambiguous`.
@@ -1759,8 +1786,14 @@ fn ad_route_ambiguous_channel_escape_is_refused() {
         ctx,
     )
     .expect("valid MIR");
-    let err = lower_program_with_config(&validated, LowerConfig { thread_arena: true })
-        .expect_err("ambiguous channel escape must refuse");
+    let err = lower_program_with_config(
+        &validated,
+        LowerConfig {
+            thread_arena: true,
+            ..LowerConfig::default()
+        },
+    )
+    .expect_err("ambiguous channel escape must refuse");
     assert!(
         matches!(
             err,
@@ -1984,8 +2017,14 @@ fn ad_route_loop_same_open_site_does_not_mark_earlier_copy_dispatched() {
         ctx,
     )
     .expect("valid MIR");
-    let err = lower_program_with_config(&validated, LowerConfig { thread_arena: true })
-        .expect_err("earlier-iteration pending copy must not escape as dispatched");
+    let err = lower_program_with_config(
+        &validated,
+        LowerConfig {
+            thread_arena: true,
+            ..LowerConfig::default()
+        },
+    )
+    .expect_err("earlier-iteration pending copy must not escape as dispatched");
     assert!(
         matches!(
             err,
@@ -2069,7 +2108,13 @@ fn ad_route_materialize_refuses_pending_and_ambiguous_allows_param() {
             ctx,
         )
         .expect("valid MIR");
-        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+        lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
     };
 
     // 1. Materializing a Pending 1-arg @answer channel without ChannelSetOpener must refuse.
@@ -2296,7 +2341,13 @@ fn ad_route_materialize_refuses_pending_and_ambiguous_allows_param() {
             ctx,
         )
         .expect("valid MIR");
-        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+        lower_program_with_config(
+            &validated,
+            LowerConfig {
+                thread_arena: true,
+                ..LowerConfig::default()
+            },
+        )
     };
     let param_mat = MirFunction {
         id: MirFunctionId(1),

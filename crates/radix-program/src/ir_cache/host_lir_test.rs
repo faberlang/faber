@@ -168,6 +168,10 @@ fn host_lir_key_changes_independently_for_every_profile_abi_input_and_schema_fie
     thread_arena.lowering.thread_arena = true;
     cases.push(("lowering.thread_arena", thread_arena));
 
+    let mut inline_host_rt = base_inputs.clone();
+    inline_host_rt.lowering.inline_host_rt = true;
+    cases.push(("lowering.inline_host_rt", inline_host_rt));
+
     let mut infer_helpers = base_inputs.clone();
     infer_helpers.lowering.infer_kernel_helpers = true;
     cases.push(("lowering.infer_kernel_helpers", infer_helpers));
