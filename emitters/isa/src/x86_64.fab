@@ -663,6 +663,12 @@ class X86Emitter {
 
     fn test_reg32(signed lhs, signed rhs) → void then self.test_reg(false, lhs, rhs)
 
+    fn test_reg8(signed lhs, signed rhs) → void {
+        self.emit_rex(false, rhs, lhs, lhs ≽ 4 or rhs ≽ 4)
+        self.emit_b(0x84)
+        self.emit_modrm_reg(rhs, lhs)
+    }
+
     fn movzx_b(signed dst, signed src) → void {
         self.emit_rex(false, dst, src, src ≽ 4)
         self.emit_b(0x0F)
@@ -684,8 +690,22 @@ class X86Emitter {
         self.emit_modrm_reg(dst, src)
     }
 
+    fn movsx_b32(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, src ≽ 4)
+        self.emit_b(0x0F)
+        self.emit_b(0xBE)
+        self.emit_modrm_reg(dst, src)
+    }
+
     fn movsx_w(signed dst, signed src) → void {
         self.emit_rex(true, dst, src, false)
+        self.emit_b(0x0F)
+        self.emit_b(0xBF)
+        self.emit_modrm_reg(dst, src)
+    }
+
+    fn movsx_w32(signed dst, signed src) → void {
+        self.emit_rex(false, dst, src, false)
         self.emit_b(0x0F)
         self.emit_b(0xBF)
         self.emit_modrm_reg(dst, src)
@@ -2729,6 +2749,73 @@ fn lower_i128_to_float(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_val(mut fe, plan, rv, RAX)
 }
 
+fn emit_zero_ext_reg(mut X86Emitter fe, string ty, signed dst, signed src) → void {
+    switch ty {
+        case "i8" then fe.movzx_b(dst, src)
+        case "i16" then fe.movzx_w(dst, src)
+        case "i32" then fe.mov_reg(false, dst, src)
+        default {
+            if dst ≢ src then fe.mov_reg(true, dst, src)
+        }
+    }
+}
+
+fn emit_sign_ext_reg32(mut X86Emitter fe, string src_ty, signed dst, signed src) → signed {
+    switch src_ty {
+        case "i8" then fe.movsx_b32(dst, src)
+        case "i16" then fe.movsx_w32(dst, src)
+        default then return src
+    }
+
+    return dst
+}
+
+fn emit_sign_ext_reg(mut X86Emitter fe, string src_ty, signed dst, signed src) → signed {
+    switch src_ty {
+        case "i8" then fe.movsx_b(dst, src)
+        case "i16" then fe.movsx_w(dst, src)
+        case "i32" then fe.movsxd(dst, src)
+        default then return src
+    }
+
+    return dst
+}
+
+fn emit_sign_ext_convert(mut X86Emitter fe, string src_ty, string dst_ty, signed dst, signed src) → void {
+    if dst_ty ∈ ["i8", "i16", "i32"] {
+        let signed cur ← emit_sign_ext_reg32(mut fe, src_ty, dst, src)
+
+        if dst_ty ≡ "i32" and src_ty ∈ ["i8", "i16"] then return
+
+        emit_zero_ext_reg(mut fe, dst_ty, dst, cur)
+        return
+    }
+
+    let signed cur ← emit_sign_ext_reg(mut fe, src_ty, dst, src)
+    emit_zero_ext_reg(mut fe, dst_ty, dst, cur)
+}
+
+fn emit_bitcast_reg(mut X86Emitter fe, string src_ty, string dst_ty, signed dst, signed src) → void {
+    let bool is_f32_pair ← (src_ty ≡ "f32" and dst_ty ≡ "i32") or (src_ty ≡ "i32" and dst_ty ≡ "f32")
+
+    if is_f32_pair then fe.mov_reg(false, dst, src)
+    elif dst ≢ src then fe.mov_reg(true, dst, src)
+}
+
+fn lower_int_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, string rv, string src_ty, string dst_ty) → void {
+    let signed r_src ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+
+    switch inst.subop {
+        case "trunc" then emit_zero_ext_reg(mut fe, dst_ty, dst, r_src)
+        case "zext" then emit_zero_ext_reg(mut fe, src_ty, dst, r_src)
+        case "sext" then emit_sign_ext_convert(mut fe, src_ty, dst_ty, dst, r_src)
+        case "bitcast" then emit_bitcast_reg(mut fe, src_ty, dst_ty, dst, r_src)
+    }
+
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
 fn lower_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
@@ -2794,6 +2881,11 @@ fn lower_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, s
         throw "unsupported convert from i128 in x86-64: " + inst.subop
     }
 
+    if inst.subop ∈ ["trunc", "sext", "zext", "bitcast"] {
+        lower_int_convert_inst(mut fe, plan, inst, rv, src_ty, dst_ty)
+        return
+    }
+
     load_val(mut fe, plan, inst.a, SCRATCH0)
 
     if inst.subop.starts_with("fptosi.") {
@@ -2806,29 +2898,6 @@ fn lower_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     }
     else {
         switch inst.subop {
-            case "trunc" {
-                switch dst_ty {
-                    case "i8" then fe.movzx_b(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.movzx_w(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
-                }
-            }
-            case "sext" {
-                switch src_ty {
-                    case "i8" then fe.movsx_b(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.movsx_w(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.movsxd(SCRATCH0, SCRATCH0)
-                }
-
-                if dst_ty ≡ "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
-            }
-            case "zext" {
-                switch src_ty {
-                    case "i8" then fe.movzx_b(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.movzx_w(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
-                }
-            }
             case "sitofp" {
                 if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in sitofp: " + dst_ty
 
@@ -2885,9 +2954,6 @@ fn lower_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, s
                 fe.mov_gpr_to_xmm(true, FP_SCRATCH0, SCRATCH0)
                 fe.cvtsd2ss(FP_SCRATCH0, FP_SCRATCH0)
                 fe.mov_xmm_to_gpr(false, SCRATCH0, FP_SCRATCH0)
-            }
-            case "bitcast" {
-                if (src_ty ≡ "f32" and dst_ty ≡ "i32") or (src_ty ≡ "i32" and dst_ty ≡ "f32") then fe.mov_reg(false, SCRATCH0, SCRATCH0)
             }
             default then throw "unsupported convert op: " + inst.subop
         }
@@ -2991,6 +3057,52 @@ fn lower_int_sat(mut X86Emitter fe, string subop, string ty) → void ⇥ string
     }
 
     throw "unsupported int.sat op in x86-64: " + subop + " (" + ty + ")"
+}
+
+fn lower_select_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void {
+    let string rv ← inst.res_names[0]
+    let string ty ← inst.res_tys[0]
+
+    if lir.is_wide128_ty(ty) {
+        let signed seq ← fe.bytes.length()
+        let string l_false ← ".Lvsel_false_§"(seq)
+        let string l_done ← ".Lvsel_done_§"(seq)
+        let signed r_c ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+        fe.test_reg8(r_c, r_c)
+        fe.jcc_label(COND_E, l_false)
+        fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[inst.b])
+        fe.jmp_label(l_done)
+        fe.bind(l_false)
+        fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[inst.c])
+        fe.bind(l_done)
+        fe.movdqu_store(RSP, plan.val_stack[rv], VEC_SCRATCH0)
+        return
+    }
+
+    let bool is64 ← lir.ty_is64(ty)
+    let signed r_c ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+    let signed r_true ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+
+    if rv ∈ plan.val_reg {
+        let signed rd ← plan.val_reg[rv]
+
+        if rd ≢ r_true {
+            fe.test_reg8(r_c, r_c)
+            load_val(mut fe, plan, inst.c, rd)
+            fe.cmovcc(is64, COND_NE, rd, r_true)
+        }
+        else {
+            let signed r_false ← val_in_reg(mut fe, plan, inst.c, SCRATCH0)
+            fe.test_reg8(r_c, r_c)
+            fe.cmovcc(is64, COND_E, rd, r_false)
+        }
+    }
+    else {
+        load_val(mut fe, plan, inst.c, SCRATCH0)
+        fe.test_reg8(r_c, r_c)
+        fe.cmovcc(is64, COND_NE, SCRATCH0, r_true)
+        store_if_spilled(mut fe, plan, rv, SCRATCH0)
+    }
 }
 
 fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
@@ -3655,36 +3767,7 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
                 default then throw "unsupported atomic op in x86-64: " + inst.subop
             }
         }
-        case "select" {
-            let string rv ← inst.res_names[0]
-            let string ty ← inst.res_tys[0]
-
-            if lir.is_wide128_ty(ty) {
-                let signed seq ← fe.bytes.length()
-                let string l_false ← ".Lvsel_false_§"(seq)
-                let string l_done ← ".Lvsel_done_§"(seq)
-                load_val(mut fe, plan, inst.a, SCRATCH0)
-                fe.movzx_b(SCRATCH0, SCRATCH0)
-                fe.test_reg32(SCRATCH0, SCRATCH0)
-                fe.jcc_label(COND_E, l_false)
-                fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[inst.b])
-                fe.jmp_label(l_done)
-                fe.bind(l_false)
-                fe.movdqu_load(VEC_SCRATCH0, RSP, plan.val_stack[inst.c])
-                fe.bind(l_done)
-                fe.movdqu_store(RSP, plan.val_stack[rv], VEC_SCRATCH0)
-                return
-            }
-
-            let bool is64 ← lir.ty_is64(ty)
-            load_val(mut fe, plan, inst.a, SCRATCH2)
-            fe.movzx_b(SCRATCH2, SCRATCH2)
-            load_val(mut fe, plan, inst.c, SCRATCH0)
-            let signed r_true ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-            fe.test_reg32(SCRATCH2, SCRATCH2)
-            fe.cmovcc(is64, COND_NE, SCRATCH0, r_true)
-            store_val(mut fe, plan, rv, SCRATCH0)
-        }
+        case "select" then lower_select_inst(mut fe, plan, inst)
         case "convert" then lower_convert_inst(mut fe, plan, inst, base_byte_off)
         case "call" {
             if ¬ (inst.a ∈ fn_sym_map) then throw "unknown callee: " + inst.a
@@ -4048,9 +4131,8 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
             emit_cond_branch_fallthrough(mut fe, cond, blk.term_t1, blk.term_t2, next_bb)
         }
         elif blk.term_op ≡ "br" {
-            load_val(mut fe, plan, blk.term_cond, SCRATCH0)
-            fe.movzx_b(SCRATCH0, SCRATCH0)
-            fe.test_reg32(SCRATCH0, SCRATCH0)
+            let signed r_c ← val_in_reg(mut fe, plan, blk.term_cond, SCRATCH0)
+            fe.test_reg8(r_c, r_c)
 
             if blk.term_a1.length() ≡ 0 and blk.term_a2.length() ≡ 0 {
                 if opt_basic then emit_cond_branch_fallthrough(mut fe, COND_NE, blk.term_t1, blk.term_t2, next_bb)
@@ -4939,9 +5021,8 @@ fn isa_emit_cmp(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_v
 fn isa_emit_select(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed dst_val, ir.ScalarTy ty, signed cond, signed then_val, signed else_val) → void ⇥ string {
     let bool is64 ← x86_64_isa.scalar_ty_is_64(ty)
     let string ty_name ← x86_64_isa.scalar_ty_name_str(ty)
-    isa_load_val(mut fe, prep, cond, SCRATCH0)
-    fe.movzx_b(SCRATCH0, SCRATCH0)
-    fe.test_reg32(SCRATCH0, SCRATCH0)
+    let signed r_c ← isa_loc_in_reg(mut fe, prep, cond, SCRATCH0)
+    fe.test_reg8(r_c, r_c)
     isa_load_val(mut fe, prep, then_val, SCRATCH2)
     let signed pref ← isa_dest_reg_or(prep, dst_val, SCRATCH1)
     let signed r_dst ← when pref ≢ SCRATCH2 then pref else SCRATCH1
@@ -5085,9 +5166,8 @@ fn isa_emit_return(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, list<sign
 }
 
 fn isa_emit_branch(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed cond, ir.Edge te, ir.Edge ee, signed next_bid) → void ⇥ string {
-    isa_load_val(mut fe, prep, cond, SCRATCH0)
-    fe.movzx_b(SCRATCH0, SCRATCH0)
-    fe.test_reg32(SCRATCH0, SCRATCH0)
+    let signed r_c ← isa_loc_in_reg(mut fe, prep, cond, SCRATCH0)
+    fe.test_reg8(r_c, r_c)
     let string then_lbl ← ".L_bb_§"(te.target)
     let string else_lbl ← ".L_bb_§"(ee.target)
 
@@ -6348,6 +6428,199 @@ describe "constant small memzero and memcpy lowering" {
             assert ¬ a_neg64.contains(".byte") and a_neg64.contains("rep stosb")
             assert ¬ a_neg32.contains(".byte") and a_neg32.contains("rep stosb")
             assert ¬ a_u8_16.contains(".byte") and ¬ a_u8_16.contains("rep stosb") and x86_count_substr(a_u8_16, "[rdi") ≡ 2
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "direct integer converts on x86-64" {
+    test "movsx_b32, movsx_w32, and movsx_b encode explicit REX for 8-bit regs >= 4" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.movsx_b32(0, 0)
+        e.movsx_b32(0, 7)
+        e.movsx_b32(8, 7)
+        e.movsx_b32(8, 9)
+        e.movsx_w32(0, 7)
+        e.movsx_w32(7, 9)
+        e.movsx_b(0, 7)
+        e.movsx_b(9, 8)
+        let list<signed> expected ← [
+            0x0F, 0xBE, 0xC0,
+            0x40, 0x0F, 0xBE, 0xC7,
+            0x44, 0x0F, 0xBE, 0xC7,
+            0x45, 0x0F, 0xBE, 0xC1,
+            0x0F, 0xBF, 0xC7,
+            0x41, 0x0F, 0xBF, 0xF9,
+            0x48, 0x0F, 0xBE, 0xC7,
+            0x4D, 0x0F, 0xBE, 0xC8
+        ]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+    }
+
+    test "register-allocated trunc, zext, sext, and bitcast emit direct converts without rax round-trips" {
+        let list<string> cases ← [
+            "(fn fn0 \"t_i8\" (sig (cc fast) (params i64) (rets i8)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i8)) (convert trunc v0 i8)) (ret v1)))",
+            "(fn fn0 \"t_i16\" (sig (cc fast) (params i64) (rets i16)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i16)) (convert trunc v0 i16)) (ret v1)))",
+            "(fn fn0 \"t_i32\" (sig (cc fast) (params i64) (rets i32)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i32)) (convert trunc v0 i32)) (ret v1)))",
+            "(fn fn0 \"z_i8\" (sig (cc fast) (params i8) (rets i64)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"z_i16\" (sig (cc fast) (params i16) (rets i64)) (slots) (block bb0 (params (v0 i16)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"z_i32\" (sig (cc fast) (params i32) (rets i64)) (slots) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i8\" (sig (cc fast) (params i8) (rets i64)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i16\" (sig (cc fast) (params i16) (rets i64)) (slots) (block bb0 (params (v0 i16)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i32\" (sig (cc fast) (params i32) (rets i64)) (slots) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i8_i32\" (sig (cc fast) (params i8) (rets i32)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i32)) (convert sext v0 i32)) (ret v1)))",
+            "(fn fn0 \"s_i16_i32\" (sig (cc fast) (params i16) (rets i32)) (slots) (block bb0 (params (v0 i16)) (inst (res (v1 i32)) (convert sext v0 i32)) (ret v1)))",
+            "(fn fn0 \"s_i8_i16\" (sig (cc fast) (params i8) (rets i16)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i16)) (convert sext v0 i16)) (ret v1)))",
+            "(fn fn0 \"bc_ptr\" (sig (cc fast) (params i64) (rets ptr)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 ptr)) (convert bitcast v0 ptr)) (ret v1)))"
+        ]
+        let list<list<signed>> expected_bytes ← [
+            [0x45, 0x0F, 0xB6, 0xC9],
+            [0x45, 0x0F, 0xB7, 0xC9],
+            [0x45, 0x89, 0xC9],
+            [0x45, 0x0F, 0xB6, 0xC9],
+            [0x45, 0x0F, 0xB7, 0xC9],
+            [0x45, 0x89, 0xC9],
+            [0x4D, 0x0F, 0xBE, 0xC9],
+            [0x4D, 0x0F, 0xBF, 0xC9],
+            [0x4D, 0x63, 0xC9],
+            [0x45, 0x0F, 0xBE, 0xC9],
+            [0x45, 0x0F, 0xBF, 0xC9],
+            [0x45, 0x0F, 0xBE, 0xC9, 0x45, 0x0F, 0xB7, 0xC9],
+            [0x49, 0x89, 0xF9, 0x4C, 0x89, 0xC8]
+        ]
+
+        do {
+            for range 0 ‥ cases.length() let idx {
+                let string input ← «(lir (schema 1) (name "cvt") (entries (entry export "cvt" fn0)) (functions §))»(cases[idx])
+                let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, true)
+                check_elf64_x86_64(elf_bytes)
+                let string disasm ← x86.compile_lir_asm(input, true, lir.default_display_tokens())
+                assert ¬ disasm.contains(".byte")
+                assert ¬ disasm.contains("eax")
+                assert x86_contains_bytes(elf_bytes, expected_bytes[idx])
+            }
+
+            # Live source across convert exercises distinct src != dst registers (r9 -> rcx).
+            let string distinct_src_dst ← «(lir (schema 1) (name "cvt_diff") (entries (entry export "cvt_diff" fn0)) (functions (fn fn0 "cvt_diff" (sig (cc fast) (params i8) (rets i64)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert sext v0 i64)) (inst (res (v2 i64)) (convert zext v0 i64)) (inst (res (v3 i64)) (int add v1 v2)) (ret v3)))))»
+            let list<signed> diff_elf ← x86.compile_lir_sexp_to_elf(distinct_src_dst, true)
+            check_elf64_x86_64(diff_elf)
+            let string diff_asm ← x86.compile_lir_asm(distinct_src_dst, true, lir.default_display_tokens())
+            assert ¬ diff_asm.contains(".byte")
+            assert diff_asm.contains("movsx rcx, r9b")
+            assert x86_contains_bytes(diff_elf, [0x49, 0x0F, 0xBE, 0xC9])
+
+            # Baseline spilled trunc i64 -> i8 emits a single movzx eax, al (not duplicated).
+            let string spill_trunc ← «(lir (schema 1) (name "cvt_spill") (entries (entry export "cvt_spill" fn0)) (functions (fn fn0 "cvt_spill" (sig (cc fast) (params i64) (rets i8)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i8)) (convert trunc v0 i8)) (ret v1)))))»
+            let string spill_asm ← x86.compile_lir_asm(spill_trunc, false, lir.default_display_tokens())
+            assert ¬ spill_asm.contains(".byte")
+            assert x86_count_substr(spill_asm, "movzx eax, al") ≡ 1
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "direct 8-bit test on select and br" {
+    test "test_reg8 encodes 0x84 with explicit REX for spl/bpl/sil/dil and high regs" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.test_reg8(0, 0)
+        e.test_reg8(1, 1)
+        e.test_reg8(4, 4)
+        e.test_reg8(5, 5)
+        e.test_reg8(6, 6)
+        e.test_reg8(7, 7)
+        e.test_reg8(8, 8)
+        e.test_reg8(15, 15)
+        e.test_reg8(0, 7)
+        e.test_reg8(8, 0)
+        let list<signed> expected ← [
+            0x84, 0xC0,
+            0x84, 0xC9,
+            0x40, 0x84, 0xE4,
+            0x40, 0x84, 0xED,
+            0x40, 0x84, 0xF6,
+            0x40, 0x84, 0xFF,
+            0x45, 0x84, 0xC0,
+            0x45, 0x84, 0xFF,
+            0x40, 0x84, 0xF8,
+            0x41, 0x84, 0xC0
+        ]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+    }
+
+    test "register-allocated and spilled select and br emit direct 8-bit test without movzx_b" {
+        let string sel32 ← «(lir (schema 1) (name "s32") (entries (entry export "s32" fn0)) (functions (fn fn0 "s32" (sig (cc fast) (params i8 i32 i32) (rets i32)) (slots) (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (inst (res (v3 i32)) (select v0 v1 v2)) (ret v3)))))»
+        let string sel64 ← «(lir (schema 1) (name "s64") (entries (entry export "s64" fn0)) (functions (fn fn0 "s64" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (inst (res (v3 i64)) (select v0 v1 v2)) (ret v3)))))»
+        let string sel128 ← «(lir (schema 1) (name "s128") (entries (entry export "s128" fn0)) (functions (fn fn0 "s128" (sig (cc fast) (params i8 i128 i128) (rets i128)) (slots) (block bb0 (params (v0 i8) (v1 i128) (v2 i128)) (inst (res (v3 i128)) (select v0 v1 v2)) (ret v3)))))»
+        let string sel_cond_live ← «(lir (schema 1) (name "scl") (entries (entry export "scl" fn0)) (functions (fn fn0 "scl" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (inst (res (v3 i64)) (select v0 v1 v2)) (inst (res (v4 i64)) (convert zext v0 i64)) (inst (res (v5 i64)) (int add v3 v4)) (ret v5)))))»
+        let string br_plain ← «(lir (schema 1) (name "brp") (entries (entry export "brp" fn0)) (functions (fn fn0 "brp" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (br v0 (bb1) (bb2))) (block bb1 (params) (ret v1)) (block bb2 (params) (ret v2)))))»
+        let string br_edge ← «(lir (schema 1) (name "bre") (entries (entry export "bre" fn0)) (functions (fn fn0 "bre" (sig (cc fast) (params i8 i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i8) (v1 i64) (v2 i64)) (br v0 (bb1 v1) (bb1 v2))) (block bb1 (params (v3 i64)) (ret v3)))))»
+
+        do {
+            for from [false, true] let basic {
+                for from [sel32, sel64] let input {
+                    let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, basic)
+                    check_elf64_x86_64(elf_bytes)
+                    let string disasm ← x86.compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ disasm.contains(".byte")
+                    assert disasm.contains("cmovne ")
+
+                    if basic {
+                        assert x86_count_substr(disasm, "movzx") ≡ 1
+                        assert ¬ disasm.contains("r11")
+                        assert ¬ disasm.contains("eax")
+                        assert disasm.contains("test r9b, r9b")
+                        assert x86_contains_bytes(elf_bytes, [0x45, 0x84, 0xC9])
+                    }
+                    else {
+                        assert disasm.contains("test r11b, r11b")
+                        assert x86_contains_bytes(elf_bytes, [0x45, 0x84, 0xDB])
+                    }
+                }
+
+                let list<signed> elf128 ← x86.compile_lir_sexp_to_elf(sel128, basic)
+                check_elf64_x86_64(elf128)
+                let string asm128 ← x86.compile_lir_asm(sel128, basic, lir.default_display_tokens())
+                assert ¬ asm128.contains(".byte")
+                assert asm128.contains("test al, al")
+                assert asm128.contains("je ")
+                assert x86_contains_bytes(elf128, [0x84, 0xC0])
+
+                if basic {
+                    assert x86_count_substr(asm128, "movzx") ≡ 1
+                }
+
+                for from [br_plain, br_edge] let br_input {
+                    let list<signed> elf_br ← x86.compile_lir_sexp_to_elf(br_input, basic)
+                    check_elf64_x86_64(elf_br)
+                    let string asm_br ← x86.compile_lir_asm(br_input, basic, lir.default_display_tokens())
+                    assert ¬ asm_br.contains(".byte")
+
+                    if basic {
+                        assert x86_count_substr(asm_br, "movzx") ≡ 1
+                        assert ¬ asm_br.contains("eax")
+                        assert asm_br.contains("test r9b, r9b")
+                        assert x86_contains_bytes(elf_br, [0x45, 0x84, 0xC9])
+                    }
+                    else {
+                        assert asm_br.contains("test al, al")
+                        assert x86_contains_bytes(elf_br, [0x84, 0xC0])
+                    }
+                }
+            }
+
+            # When rd == r_true (v3 reuses v1 = rcx while v0 stays live), select emits cmove without extra scratch.
+            let list<signed> elf_cl ← x86.compile_lir_sexp_to_elf(sel_cond_live, true)
+            check_elf64_x86_64(elf_cl)
+            let string asm_cl ← x86.compile_lir_asm(sel_cond_live, true, lir.default_display_tokens())
+            assert ¬ asm_cl.contains(".byte")
+            assert asm_cl.contains("test r9b, r9b")
+            assert asm_cl.contains("cmove rcx, rbx")
         }
         catch err {
             panic err

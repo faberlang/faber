@@ -346,12 +346,17 @@ fn decode(list<signed> bytes, signed start, list<elf.TextReloc> relocs) → Inst
 
     if op ≡ 0x0F then return decode_two(bytes, start, p, rex, prefix, locked, wide)
 
-    if op ≡ 0x88 or op ≡ 0x86 or op ≡ 0x87 {
+    if op ∈ [0x84, 0x86, 0x87, 0x88] {
         let Operand arg ← operand(bytes, p, rex, wide)
-        let bool byte ← op ≡ 0x88 or op ≡ 0x86
+        let bool byte ← op ∈ [0x84, 0x86, 0x88]
         let string src ← when byte or prefix ≡ 0x66 then narrow_reg(arg.field, byte) else reg(arg.field, wide)
         let string dst ← when byte or prefix ≡ 0x66 then narrow_operand(bytes, p, rex, arg, byte) else arg.text
-        return Instruction { size ← p + arg.size - start, text ← (when op ≡ 0x88 then "mov " else "xchg ") + dst + ", " + src }
+        mut string name ← "xchg "
+
+        if op ≡ 0x84 then name ← "test "
+        elif op ≡ 0x88 then name ← "mov "
+
+        return Instruction { size ← p + arg.size - start, text ← "§§, §"(name, dst, src) }
     }
 
     if op ≡ 0x63 {
@@ -578,6 +583,13 @@ describe "x86 assembly listing" {
         assert s.contains("movd xmm8, r9d")
         assert s.contains("lock xadd [r10], r9")
         assert s.contains("sete dil")
+    }
+
+    test "renders 8-bit register test instructions" {
+        let string s ← listing([0x84, 0xC0, 0x40, 0x84, 0xFF, 0x45, 0x84, 0xC0, 0xC3], [])
+        assert s.contains("test al, al")
+        assert s.contains("test dil, dil")
+        assert s.contains("test r8b, r8b")
     }
 
     test "renders wide signed immediate and indirect call" {
