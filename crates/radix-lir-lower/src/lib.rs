@@ -2343,6 +2343,7 @@ impl FnLowerer<'_> {
                 dst_info.policy,
                 ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
             );
+        let (orig_lhs_info, orig_rhs_info) = (lhs_info, rhs_info);
         let (lhs, rhs, lhs_info) = if matches!(base_op, MirBinOp::Shl | MirBinOp::Shr) {
             (lhs, rhs, lhs_info)
         } else {
@@ -2354,51 +2355,21 @@ impl FnLowerer<'_> {
 
         match base_op {
             MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul => match lhs_info.policy {
-                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => {
-                    let unsigned = lhs_info.is_unsigned();
-                    let ovf_op = match (base_op, unsigned) {
-                        (MirBinOp::Add, false) => IntOvfOp::SAddOvf,
-                        (MirBinOp::Sub, false) => IntOvfOp::SSubOvf,
-                        (MirBinOp::Mul, false) => IntOvfOp::SMulOvf,
-                        (MirBinOp::Add, true) => IntOvfOp::UAddOvf,
-                        (MirBinOp::Sub, true) => IntOvfOp::USubOvf,
-                        _ => IntOvfOp::UMulOvf,
-                    };
-                    let (res, ovf) = if matches!(ovf_op, IntOvfOp::SMulOvf | IntOvfOp::UMulOvf) {
-                        self.emit_mul_ovf(&mut cursor.insts, lhs_info.ty, lhs, rhs, unsigned)?
-                    } else {
-                        let res = self.alloc_val();
-                        let ovf = self.alloc_val();
-                        cursor.insts.push(Inst {
-                            results: vec![(res, lhs_info.ty), (ovf, Ty::I8)],
-                            op: Op::IntBinOvf {
-                                op: ovf_op,
-                                lhs,
-                                rhs,
-                            },
-                        });
-                        (res, ovf)
-                    };
-                    self.emit_fused_arith_store_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        ovf,
+                ScalarPolicy::TrappingSigned | ScalarPolicy::TrappingUnsigned => self
+                    .lower_trapping_add_sub_mul(
                         base_op,
+                        lhs_op,
+                        rhs_op,
                         lhs,
+                        orig_lhs_info,
                         rhs,
-                        lhs_info,
-                        store_trap,
-                    );
-                    let res = self.finish_scalar_to_dst_with_store(
-                        cursor,
-                        completed_blocks,
-                        res,
+                        orig_rhs_info,
                         lhs_info,
                         dst_info,
-                        store_trap.map_or(ScalarOverflowTrap::Bare, ScalarOverflowTrap::Store),
-                    );
-                    Ok((res, dst_info))
-                }
+                        store_trap,
+                        cursor,
+                        completed_blocks,
+                    ),
                 ScalarPolicy::SaturatingSigned | ScalarPolicy::SaturatingUnsigned => {
                     if base_op == MirBinOp::Mul {
                         let out = self.emit_sat_mul(&mut cursor.insts, lhs, rhs, lhs_info)?;
@@ -4359,6 +4330,7 @@ pub(crate) fn lower_call_args(
 mod ad_routes;
 mod adt;
 mod aggregate;
+mod arith_ovf;
 mod array_lifts;
 mod bounded_ops;
 mod closures;
