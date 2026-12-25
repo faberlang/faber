@@ -42,10 +42,14 @@ fn empty_shared_gemv_checks_encodings_without_submitting() {
             },
         ],
     });
+    let bf16_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::BF16));
+    let mut bf16_kernel = kernel.clone();
+    bf16_kernel.resources[1].version.element_ty = bf16_ty;
+    bf16_kernel.resources[3].version.element_ty = bf16_ty;
     let bad_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F64));
     let mut bad_kernel = kernel.clone();
     bad_kernel.resources[4].version.element_ty = bad_ty;
-    for (unit, valid) in [(kernel, true), (bad_kernel, false)] {
+    for (unit, valid) in [(kernel, true), (bf16_kernel, true), (bad_kernel, false)] {
         let dispatcher = SessionKernelDispatcher::new(
             session(),
             b"kernel void shared() {}".to_vec(),

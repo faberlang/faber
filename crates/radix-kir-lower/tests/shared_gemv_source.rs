@@ -889,3 +889,131 @@ main {}
         });
     }
 }
+
+/// BF16 and F16 shared-input GEMV (`qkv_proj_bf16`) fuses into one
+/// `SharedInputGemv` unit across Metal, NVPTX, AMDGCN, and Cranelift, and
+/// both direct and shared-input GEMV programs emit zero fault sites (no
+/// `kir_fault` record binding or per-thread checked-subtraction branches).
+#[test]
+fn bf16_shared_gemv_fuses_and_all_gemv_forms_emit_zero_fault_sites() {
+    let source = r#"
+@ public
+kernel qkv_proj_bf16<size NQ, size NK, size K>(tensor<bf16, [NQ, K]> wq, tensor<bf16, [NK, K]> wk, tensor<bf16, [NK, K]> wv, tensor<f32, [K]> x, mut tensor<f32, [NQ]> q, mut tensor<f32, [NK]> k, mut tensor<f32, [NK]> v) → void {
+    q ⇇ wq ⋅ x
+    k ⇇ wk ⋅ x
+    v ⇇ wv ⋅ x
+}
+
+main {
+    let tensor<bf16, [16, 16]> wq ← tbf16[16, 16] {}
+    let tensor<bf16, [8, 16]> wk ← tbf16[8, 16] {}
+    let tensor<bf16, [8, 16]> wv ← tbf16[8, 16] {}
+    let tensor<f32, [16]> x ← tf32[16] {}
+    mut tensor<f32, [16]> q ← tf32[16] {}
+    mut tensor<f32, [8]> k ← tf32[8] {}
+    mut tensor<f32, [8]> v ← tf32[8] {}
+    qkv_proj_bf16(wq, wk, wv, x, mut q, mut k, mut v)
+}
+"#;
+    with_lowered_source(source, |lowered| {
+        for target in [
+            KirTarget::metal(),
+            KirTarget::nvptx_sm80(),
+            KirTarget::amdgcn_gfx942(),
+            KirTarget::cranelift(),
+        ] {
+            let limit = SharedInputGemvGridLimit::for_target(&target).expect("GEMV-capable target");
+            let options = DeviceProgramBuildOptions {
+                shared_input_gemv: true,
+                shared_input_gemv_grid_limit: Some(limit),
+                split_recipes: true,
+                ..DeviceProgramBuildOptions::default()
+            };
+            let (device, _, emissions) = build_device_program_with_emissions(
+                &lowered.validated,
+                &lowered.interner,
+                &lowered.companions,
+                None,
+                DeviceProgramLifetime::SingleRun,
+                &lowered.device_function_metadata,
+                &options,
+                None,
+            )
+            .expect("fused bf16 device program");
+            let units = qkv_units(lowered, &device, &emissions);
+            assert_eq!(
+                units.len(),
+                1,
+                "{}: expected 1 fused bf16 QKV unit",
+                target.id
+            );
+            let (unit, _) = units[0];
+            assert!(
+                matches!(unit.plan, CollectionKernelPlan::SharedInputGemv(_)),
+                "{}: expected SharedInputGemv plan, got {:?}",
+                target.id,
+                unit.plan
+            );
+            let elems = resource_elems(unit, lowered.validated.validation().types.as_table());
+            let kir = lower_gemv_kernel(
+                &unit.entry,
+                &unit.plan,
+                None,
+                &elems,
+                &target,
+                KernelTier::Default,
+                Determinism::Bounded,
+            )
+            .expect("bf16 shared GEMV lowers");
+            validate(&kir, &target).expect("bf16 shared GEMV KIR validates");
+            for stage in &kir.stages {
+                assert!(
+                    !stage
+                        .kernel()
+                        .expect("kernel stage")
+                        .faults_with_scratch(&kir.scratch),
+                    "{}: shared bf16 GEMV stage must not bind kir_fault",
+                    target.id
+                );
+            }
+        }
+    });
+
+    // Direct single-product GEMV (with partition slab origins) must also have
+    // zero fault sites across f32/f16/bf16 and aligned/unaligned widths.
+    for target in [KirTarget::metal(), KirTarget::cranelift()] {
+        for weight_ty in [
+            radix_kir::ScalarType::F32,
+            radix_kir::ScalarType::F16,
+            radix_kir::ScalarType::Bf16,
+        ] {
+            for width in [16u64, 7u64] {
+                let spec = GemvSpec {
+                    name: format!("gemv_{weight_ty:?}_{width}"),
+                    input: ("x".to_owned(), radix_kir::ScalarType::F32),
+                    width: radix_kir::Size::lit(width),
+                    products: vec![GemvProduct {
+                        weight: ("w".to_owned(), weight_ty),
+                        output: ("y".to_owned(), radix_kir::ScalarType::F32),
+                        rows: radix_kir::Size::lit(32),
+                    }],
+                    cross_lane: CrossLaneFold::Defined,
+                    determinism: Determinism::Bounded,
+                    scaled: None,
+                };
+                let kir = build_gemv(&spec, &target, KernelTier::Default).expect("direct GEMV");
+                validate(&kir, &target).expect("direct GEMV KIR validates");
+                for stage in &kir.stages {
+                    assert!(
+                        !stage
+                            .kernel()
+                            .expect("kernel stage")
+                            .faults_with_scratch(&kir.scratch),
+                        "{}: direct {weight_ty:?} K={width} GEMV must not bind kir_fault",
+                        target.id
+                    );
+                }
+            }
+        }
+    }
+}

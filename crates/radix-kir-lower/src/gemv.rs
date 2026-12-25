@@ -48,7 +48,7 @@ use crate::LowerError;
 use crate::row_stats::{GROUP_LANES, ROW_FOLD_PARTIALS, ROW_WINDOW, min, size_expr};
 use radix_kir::build::expr::{
     add, convert, div, dot, ge, group_x, index, lit_u32, lit_u64, load_wide, lt, mul, rem, select,
-    sub, thread_x,
+    thread_x,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{ArithOp, CompareOp};
@@ -500,24 +500,32 @@ fn build_with_alignment(
             // exact — and the capability gate asks no wide carrier for it.
             let scaled = k.bind(Expr::arith(
                 ArithOp::WrapMul,
-                convert(sub(unit, start), ScalarType::U64),
+                convert(Expr::arith(ArithOp::WrapSub, unit, start), ScalarType::U64),
                 lit_u64(u64::from(rows_per_group)),
             ));
             let row = k.bind(index(add(scaled, convert(row_of_group, ScalarType::U64))));
             let live = k.bind(lt(row.clone(), rows.clone()));
             // A subgroup with no row folds row 0 and writes nothing.
             let row = k.bind(select(live.clone(), row, lit_u32(0)));
-            let base = mul(
+            // `row < rows` and `rows * width` stays inside the weight's index
+            // domain, so the 64-bit row base is exact in the ring word.
+            let base = Expr::arith(
+                ArithOp::WrapMul,
                 convert(row.clone(), ScalarType::U64),
                 convert(width.clone(), ScalarType::U64),
             );
             // Inactive subgroups still participate in the fold. Their weight
             // address must be in the local slab, not global row zero, which
-            // can precede the partition's origin.
+            // can precede the partition's origin. When `live`, `base >= origin`
+            // by partition slab coverage; when inactive, `origin - origin == 0`.
             let base = match &slab_origins {
                 Some((weight_origin, _)) => {
                     let origin = origin_of(weight_origin);
-                    sub(select(live.clone(), base, origin.clone()), origin)
+                    Expr::arith(
+                        ArithOp::WrapSub,
+                        select(live.clone(), base, origin.clone()),
+                        origin,
+                    )
                 }
                 None => base,
             };
@@ -557,8 +565,14 @@ fn build_with_alignment(
                     k.if_then(first_lane.clone(), |k| {
                         k.for_range(tail_start, width.clone(), Size::lit(1), |k, j| {
                             let at = convert(j.clone(), ScalarType::U64);
-                            let product =
-                                mul(weight.load(add(base.clone(), at.clone())), input.load(at));
+                            let product = mul(
+                                weight.load(Expr::arith(
+                                    ArithOp::WrapAdd,
+                                    base.clone(),
+                                    at.clone(),
+                                )),
+                                input.load(at),
+                            );
                             k.assign(total, add(total.get(), product));
                         });
                     });
@@ -729,9 +743,11 @@ fn build_with_alignment(
                 // The output's type applies at the store; its index is the
                 // partition-local row.
                 let at = match &slab_origins {
-                    Some((_, output_origin)) => {
-                        sub(convert(row, ScalarType::U64), origin_of(output_origin))
-                    }
+                    Some((_, output_origin)) => Expr::arith(
+                        ArithOp::WrapSub,
+                        convert(row, ScalarType::U64),
+                        origin_of(output_origin),
+                    ),
                     None => convert(row, ScalarType::U64),
                 };
                 k.store(output.at(at), total);

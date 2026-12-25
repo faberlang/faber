@@ -34,7 +34,8 @@ pub struct SharedGemvProduct {
     pub rows: u64,
 }
 
-/// Several rank-two F32 weights contracted against one rank-one F32 input.
+/// Several rank-two floating (`f32`, `f16`, or `bf16`) weights contracted
+/// against one rank-one floating input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedInputGemvPlan {
     /// Shared input binding, in original parameter order.
@@ -159,7 +160,9 @@ pub fn shared_input_gemv_plan(
             buffer_element_type(param.ty, validation, allow_host_owned_tensor_entry).ok()?;
         if !matches!(
             validation.layouts.layout_for_type(element).ok()?.kind,
-            MirLayoutKind::Scalar(MirScalarLayout::F32)
+            MirLayoutKind::Scalar(
+                MirScalarLayout::F32 | MirScalarLayout::F16 | MirScalarLayout::Bf16
+            )
         ) {
             return None;
         }

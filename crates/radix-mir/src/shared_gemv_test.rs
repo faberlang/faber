@@ -512,3 +512,44 @@ fn shared_gemv_refuses_unresolvable_generic_and_runtime_extents() {
         );
     }
 }
+
+#[test]
+fn shared_gemv_admits_f16_and_bf16_weights_and_rejects_integers() {
+    for (label, weight_prim, weight_width, expected_admitted) in [
+        ("f16 weights", Primitive::Float, NumericWidth::F16, true),
+        ("bf16 weights", Primitive::Float, NumericWidth::BF16, true),
+        ("i32 weights", Primitive::Int, NumericWidth::I32, false),
+    ] {
+        let mut types = TypeTable::new();
+        let w_elem = types.sized_numeric(weight_prim, weight_width);
+        let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let q = types.intern_index(IndexExpr::Literal(10));
+        let kv = types.intern_index(IndexExpr::Literal(4));
+        let d = types.intern_index(IndexExpr::Literal(16));
+        let mut function = qkv_shared_gemv_function(&mut types, q, kv, d, false);
+        let tensor_2d = |types: &mut TypeTable, r: IndexId, c: IndexId| {
+            let shape = types.intern_index(IndexExpr::Tuple(vec![r, c]));
+            MirType::semantic(types.intern(Type::Tensor(w_elem, shape)))
+        };
+        let wq_ty = tensor_2d(&mut types, q, d);
+        let wk_ty = tensor_2d(&mut types, kv, d);
+        let wv_ty = tensor_2d(&mut types, kv, d);
+        for (idx, ty) in [(0, wq_ty), (1, wk_ty), (2, wv_ty)] {
+            function.params[idx].ty = ty;
+            function.locals[idx].ty = ty;
+        }
+        let validation = MirValidationContext::new(&types);
+        let plan = shared_input_gemv_plan(&function, &validation, true);
+        assert_eq!(
+            plan.is_some(),
+            expected_admitted,
+            "{label}: unexpected shared_input_gemv_plan admission"
+        );
+        if expected_admitted {
+            let sig = crate::shared_gemv::signature(&function, &validation, None, true)
+                .expect("signature for admitted half/bf16 shared GEMV");
+            assert_eq!(sig.input.element_ty, MirType::semantic(w_elem));
+            assert_eq!(sig.output.element_ty, MirType::semantic(f32_id));
+        }
+    }
+}
