@@ -1713,3 +1713,317 @@ fn union_nil_into_option_and_option_unwrap_coercion_on_oracle() {
         (false, Some(99))
     );
 }
+
+fn assert_direct_message_traps(program: &Program, func: &Function, expected_trap_blocks: usize) {
+    let trap_idx = program
+        .imports
+        .iter()
+        .position(|imp| imp.name == radix_abi::SYMBOL_TRAP)
+        .expect("program must import SYMBOL_TRAP");
+    let trap_id = radix_lir::ImportId(u32::try_from(trap_idx).expect("import id fits in u32"));
+
+    let mut const_i8_ones = std::collections::HashSet::new();
+    let mut trap_blocks = 0;
+
+    for block in &func.blocks {
+        for inst in &block.insts {
+            if matches!(inst.op, Op::Const(Constant::I8(1))) {
+                const_i8_ones.extend(inst.results.iter().map(|(id, _)| *id));
+            }
+        }
+    }
+
+    for block in &func.blocks {
+        if let Term::Branch { cond, .. } = block.term {
+            assert!(
+                !const_i8_ones.contains(&cond),
+                "block {:?} must not branch on Constant::I8(1)",
+                block.id
+            );
+        }
+        let any_rt_trap = block
+            .insts
+            .iter()
+            .any(|inst| matches!(inst.op, Op::CallImport { import, .. } if import == trap_id));
+        if any_rt_trap {
+            trap_blocks += 1;
+            let last_is_rt_trap = block.insts.last().is_some_and(
+                |inst| matches!(inst.op, Op::CallImport { import, .. } if import == trap_id),
+            );
+            assert!(
+                last_is_rt_trap,
+                "__faber_rt_v1_trap must be the last instruction in block {:?}",
+                block.id
+            );
+            assert_eq!(
+                block.term,
+                Term::Trap {
+                    kind: TrapKind::ProgramLogic,
+                    site: 0,
+                },
+                "block {:?} must terminate directly with Term::Trap",
+                block.id
+            );
+        }
+    }
+
+    assert_eq!(
+        trap_blocks, expected_trap_blocks,
+        "unexpected number of direct trap blocks"
+    );
+}
+
+#[test]
+fn option_unwrap_nil_emits_direct_trap_without_branch() {
+    use crate::lifecycle::LifecycleState;
+    use crate::structural_eq_helper::AuxFuncs;
+    use crate::{BlockCursor, DataTable, FnLowerer, ImportTable, ScalarPolicy, scalar};
+    use radix_lir::{BlockId, Ty, ValId};
+    use radix_lir_oracle::RuntimeHost;
+    use std::collections::{HashMap, HashSet};
+
+    struct TrapHost(Vec<(String, i32)>);
+    impl RuntimeHost for TrapHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            mem: &mut radix_lir_oracle::OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            assert_eq!(import.name, radix_abi::SYMBOL_TRAP);
+            let [Scalar::Ptr(_), Scalar::Ptr(msg_ptr), Scalar::I32(kind)] = args else {
+                panic!("unexpected trap args: {args:?}");
+            };
+            let len_bytes = mem.read(*msg_ptr, 8).expect("read text len");
+            let len = i64::from_le_bytes(len_bytes.try_into().expect("8-byte len"));
+            let raw = mem
+                .read(
+                    *msg_ptr + 8,
+                    usize::try_from(len).expect("non-negative len"),
+                )
+                .expect("read text bytes");
+            self.0
+                .push((String::from_utf8(raw.to_vec()).expect("utf8 text"), *kind));
+            Ok(None)
+        }
+    }
+
+    let types = TypeTable::new();
+    let mir_ctx = MirValidationContext::new(&types);
+    let fn_map = HashMap::new();
+    let def_index = HashMap::new();
+    let closure_envs = HashMap::new();
+    let channel_handles = HashSet::new();
+    let handler_targets = HashMap::new();
+    let handler_routes = HashSet::new();
+    let mut aux = AuxFuncs::new(0);
+    let mut data = DataTable::new();
+    let mut imports = ImportTable::new(true);
+    let i64_info = scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64);
+
+    let mut lowerer = FnLowerer {
+        name: "unwrap_nil_test".into(),
+        mir_ctx: &mir_ctx,
+        types: &types,
+        fn_map: &fn_map,
+        def_index: &def_index,
+        closure_envs: &closure_envs,
+        aux: &mut aux,
+        lifecycle: LifecycleState::default(),
+        lifecycle_has_error: false,
+        lifecycle_err_reg_ty: None,
+        ret_repr: ValueRepr::Scalar(i64_info),
+        err_repr: None,
+        err_ty: None,
+        err_out: false,
+        is_generator: false,
+        thread_arena: true,
+        inline_host_rt: false,
+        channel_handles: &channel_handles,
+        handler_targets: &handler_targets,
+        handler_routes: &handler_routes,
+        channel_handlers: HashMap::new(),
+        cur_channel_site: None,
+        interner: None,
+        data: &mut data,
+        imports: &mut imports,
+        arena_val: Some(ValId(0)),
+        ret_out_ptr: None,
+        err_ptr: None,
+        mut_ref_out_slots: vec![],
+        next_val: 1,
+        next_block: 1,
+        slots: vec![],
+        local_storage: HashMap::new(),
+        temp_storage: HashMap::new(),
+        local_tys: HashMap::new(),
+        temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
+        record_field_orders: HashMap::new(),
+        val_reprs: HashMap::new(),
+        block_val_tys: HashMap::new(),
+        block_map: HashMap::new(),
+        extra_blocks: vec![],
+        known_variants: HashMap::new(),
+    };
+    let mut cursor = BlockCursor {
+        cur_bb_id: BlockId(0),
+        cur_bb_params: vec![(ValId(0), Ty::Ptr)],
+        insts: vec![],
+        block_vals: HashMap::new(),
+    };
+    let mut completed = vec![];
+
+    let op = MirOptionOp::Unwrap {
+        value: MirOperand::Constant(MirConstant::Nil),
+        mode: MirOptionUnwrapMode::Assert,
+    };
+    let dummy = lowerer
+        .lower_option_op(
+            &op,
+            &ValueRepr::Scalar(i64_info),
+            &mut cursor,
+            &mut completed,
+        )
+        .expect("lowering unwrap(nil) succeeds");
+    let LoweredValue::Scalar(dummy_val, _) = dummy else {
+        panic!("expected dummy scalar, got {dummy:?}");
+    };
+    assert_ne!(
+        cursor.cur_bb_id,
+        BlockId(0),
+        "cursor must advance to a fresh dead block after direct Term::Trap"
+    );
+    completed.push(Block {
+        id: cursor.cur_bb_id,
+        hint: BlockHint::Normal,
+        params: cursor.cur_bb_params,
+        insts: cursor.insts,
+        term: Term::Return {
+            vals: vec![dummy_val],
+        },
+    });
+    completed.extend(lowerer.extra_blocks);
+
+    let mut func = Function {
+        id: FuncId(0),
+        name: "unwrap_nil_test".into(),
+        sig: radix_lir::Sig {
+            cc: radix_lir::CallConv::FaberFast,
+            params: vec![Ty::Ptr],
+            rets: vec![Ty::I64],
+        },
+        section: None,
+        slots: lowerer.slots,
+        blocks: completed,
+    };
+    crate::cleanup::cleanup_function(&mut func);
+
+    let program = Program {
+        name: "unwrap_nil_test".into(),
+        imports: imports.into_vec(),
+        data: data.into_vec(),
+        functions: vec![func],
+        entries: vec![],
+    };
+    let encoded = sexp::encode(&program).to_string_pretty();
+    let decoded = sexp::decode(&encoded).expect("LIR decode");
+    let checked = validate(&decoded).expect("valid LIR");
+
+    assert_eq!(
+        checked.program().functions[0].blocks.len(),
+        1,
+        "dead block after direct unwrap(nil) trap must be pruned"
+    );
+    assert_direct_message_traps(checked.program(), &checked.program().functions[0], 1);
+
+    let mut host = TrapHost(Vec::new());
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+    assert_eq!(
+        out,
+        Outcome::Trapped {
+            kind: TrapKind::ProgramLogic,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        host.0,
+        vec![(
+            radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL.to_owned(),
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+}
+
+#[test]
+fn box_union_to_unknown_fallback_emits_direct_trap() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64t = i64_ty(&mut types);
+    let bt = bool_ty(&mut types);
+    let union_ty =
+        MirType::semantic(types.intern(Type::Union(vec![i64t.semantic_id(), bt.semantic_id()])));
+    let unknown_ty = MirType::semantic(types.primitive(Primitive::Unknown));
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: union_ty,
+                mode: MirParamMode::Owned,
+                span: span(),
+            }],
+            locals: vec![local(0, union_ty), local(1, unknown_ty)],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![assign(
+                    place(1),
+                    MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(place(0))),
+                        ty: unknown_ty,
+                        span: span(),
+                    },
+                )],
+                ret(1),
+            )],
+            return_ty: unknown_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(program, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("LIR lowering succeeds");
+    let encoded = sexp::encode(&lir).to_string_pretty();
+    let decoded = sexp::decode(&encoded).expect("LIR decode");
+    let checked = validate(&decoded).expect("valid LIR");
+
+    assert_direct_message_traps(checked.program(), &checked.program().functions[0], 1);
+    assert!(
+        !checked.program().functions[0].blocks.iter().any(|b| {
+            matches!(b.term, Term::Jump { .. })
+                && b.insts
+                    .iter()
+                    .any(|i| matches!(i.op, Op::Const(Constant::NullPtr)))
+        }),
+        "exhaustive fallback must not jump to done_bb with a dummy null_ptr"
+    );
+    assert!(
+        decoded.data.iter().any(|d| d.bytes.len() >= 8
+            && &d.bytes[8..]
+                == radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED.as_bytes()),
+        "expected MUT_UNION_MEMBER_CHANGED message in data section"
+    );
+}

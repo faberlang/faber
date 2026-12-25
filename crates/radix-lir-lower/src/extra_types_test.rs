@@ -2861,3 +2861,116 @@ fn stepped_failable_async_cursor_decodes_elem_not_runtime_array() {
         run(&checked, FuncId(1), &[Scalar::Ptr(0)], &mut err_host).expect("oracle run (err)");
     assert_eq!(err_out, Outcome::Returned(vec![Scalar::I64(-1)]));
 }
+
+#[test]
+fn direct_fault_union_nuntius_emits_direct_traps() {
+    use radix_lir::{Constant, Op, Term};
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let nuntius_sym = interner.intern("nuntius");
+    let fault_def = DefId(9160);
+    let neg_def = DefId(9161);
+    let oob_def = DefId(9162);
+    let fault_t = MirType::semantic(types.intern(Type::Enum(fault_def)));
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let union_t = MirType::semantic(types.intern(Type::Union(vec![
+        text_t.semantic_id(),
+        fault_t.semantic_id(),
+    ])));
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![param(0, union_t, MirParamMode::Owned)],
+            vec![local(0, union_t), local(1, text_t)],
+            text_t,
+            vec![blk(
+                0,
+                vec![assign(
+                    MirPlace::local(MirLocalId(1)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![radix_mir::MirProjection::Field(nuntius_sym)],
+                    })),
+                    text_t,
+                )],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(1)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_variants.insert(fault_def, vec![neg_def, oob_def]);
+    ctx.variant_parents.insert(neg_def, fault_def);
+    ctx.variant_parents.insert(oob_def, fault_def);
+    ctx.variant_field_order.insert(neg_def, vec![]);
+    ctx.variant_field_order.insert(oob_def, vec![]);
+    ctx.variant_fields.insert(neg_def, Default::default());
+    ctx.variant_fields.insert(oob_def, Default::default());
+    ctx.display_names.insert(fault_def, "IndexFault".to_owned());
+    ctx.display_names
+        .insert(neg_def, "IndexFault.NegativeIndex".to_owned());
+    ctx.display_names
+        .insert(oob_def, "IndexFault.ListWindowOutOfBounds".to_owned());
+
+    let validated = ValidatedMir::new(prog, ctx).expect("valid MIR");
+    let lir = lower_program(&validated).expect("LIR lowering succeeds");
+    let dec = sexp::decode(&sexp::encode(&lir).to_string_pretty()).expect("decode LIR");
+    let checked = validate(&dec).expect("validate LIR");
+    let program = checked.program();
+    let func = &program.functions[0];
+
+    let trap_idx = program
+        .imports
+        .iter()
+        .position(|imp| imp.name == SYMBOL_TRAP)
+        .expect("program must import SYMBOL_TRAP");
+    let trap_id = radix_lir::ImportId(u32::try_from(trap_idx).expect("import id fits in u32"));
+
+    let mut const_i8_ones = std::collections::HashSet::new();
+    let mut trap_blocks = 0;
+    for b in &func.blocks {
+        for inst in &b.insts {
+            if matches!(inst.op, Op::Const(Constant::I8(1))) {
+                const_i8_ones.extend(inst.results.iter().map(|(id, _)| *id));
+            }
+        }
+    }
+    for b in &func.blocks {
+        if let Term::Branch { cond, .. } = b.term {
+            assert!(
+                !const_i8_ones.contains(&cond),
+                "block {:?} must not branch on Constant::I8(1)",
+                b.id
+            );
+        }
+        if b.insts
+            .iter()
+            .any(|inst| matches!(inst.op, Op::CallImport { import, .. } if import == trap_id))
+        {
+            trap_blocks += 1;
+            assert!(
+                b.insts.last().is_some_and(
+                    |inst| matches!(inst.op, Op::CallImport { import, .. } if import == trap_id)
+                ),
+                "__faber_rt_v1_trap must be the last instruction in block {:?}",
+                b.id
+            );
+            assert_eq!(
+                b.term,
+                Term::Trap {
+                    kind: TrapKind::ProgramLogic,
+                    site: 0,
+                }
+            );
+        }
+    }
+    assert_eq!(
+        trap_blocks, 2,
+        "expected direct trap blocks for both direct fault union and nested fault enum fallbacks"
+    );
+}

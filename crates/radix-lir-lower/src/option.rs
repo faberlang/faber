@@ -4,7 +4,9 @@
 use crate::aggregate::{LocalStorage, LoweredValue};
 use crate::layout::{AggregateLayoutKind, HandleKind, PhysicalLayout, ValueRepr};
 use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, refuse, zero_constant};
-use radix_lir::{Block, BlockHint, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId};
+use radix_lir::{
+    Block, BlockHint, BlockId, CmpOp, Constant, Inst, MemFlags, Op, Term, TrapKind, Ty, ValId,
+};
 use radix_mir::{MirConstant, MirOperand, MirOptionOp, MirValueId};
 use std::collections::HashMap;
 
@@ -838,15 +840,14 @@ impl FnLowerer<'_> {
                 let val = self.lower_typed_operand(value, cursor, completed, None)?;
                 match val {
                     LoweredValue::Nil => {
-                        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-                        self.emit_message_trap_branch(
+                        self.emit_unconditional_message_trap(
                             cursor,
                             completed,
-                            always,
                             radix_runtime_contract::trap::text::UNWRAP_OF_NIHIL,
                             radix_abi::TRAP_KIND_PROGRAM_LOGIC,
                             TrapKind::ProgramLogic,
                         );
+                        cursor.cur_bb_id = self.alloc_block();
                         self.dummy_value_for_repr(dst_repr, &mut cursor.insts)
                     }
                     LoweredValue::Physical {
@@ -1347,29 +1348,13 @@ impl FnLowerer<'_> {
                 cursor.cur_bb_params = vec![];
                 cursor.insts = vec![];
             }
-            let never = self.emit_const(&mut cursor.insts, Constant::I8(1));
-            self.emit_message_trap_branch(
+            self.emit_unconditional_message_trap(
                 cursor,
                 completed,
-                never,
                 radix_runtime_contract::trap::text::MUT_UNION_MEMBER_CHANGED,
                 radix_abi::TRAP_KIND_PROGRAM_LOGIC,
                 TrapKind::ProgramLogic,
             );
-            let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-            let cur_bb = cursor.cur_bb_id;
-            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-            let cur_insts = std::mem::take(&mut cursor.insts);
-            completed.push(Block {
-                id: cur_bb,
-                hint: BlockHint::Normal,
-                params: cur_params,
-                insts: cur_insts,
-                term: Term::Jump {
-                    target: done_bb,
-                    args: vec![null_ptr],
-                },
-            });
             cursor.cur_bb_id = done_bb;
             cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
             cursor.insts = vec![];
@@ -1378,6 +1363,40 @@ impl FnLowerer<'_> {
         }
         self.box_to_value_typed(other, None, cursor, completed, 0)
             .map_err(|_| refuse("value-repr-mismatch", &self.name))
+    }
+
+    /// Emit `__faber_rt_v1_trap([arena: ptr], message: ptr, rt_kind)` directly
+    /// into `cursor.insts` and finalize the current block in `completed` with
+    /// `Term::Trap { kind: lir_kind, site: 0 }`.
+    pub(crate) fn emit_unconditional_message_trap(
+        &mut self,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+        msg: &str,
+        rt_kind: i32,
+        lir_kind: TrapKind,
+    ) {
+        let msg_id = self.data.intern_text(msg);
+        let msg_ptr = self.emit_data_addr(&mut cursor.insts, msg_id);
+        let kind_val = self.emit_const(&mut cursor.insts, Constant::I32(rt_kind));
+        let import = self.imports.trap();
+        self.call_rt_import_void(&mut cursor.insts, import, &[msg_ptr, kind_val]);
+        let id = cursor.cur_bb_id;
+        let hint = if id == BlockId(0) {
+            BlockHint::Normal
+        } else {
+            BlockHint::Cold
+        };
+        completed.push(Block {
+            id,
+            hint,
+            params: std::mem::take(&mut cursor.cur_bb_params),
+            insts: std::mem::take(&mut cursor.insts),
+            term: Term::Trap {
+                kind: lir_kind,
+                site: 0,
+            },
+        });
     }
 
     fn dummy_value_for_repr(
