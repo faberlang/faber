@@ -1639,26 +1639,13 @@ impl FnLowerer<'_> {
         if !matched_any {
             return Err(refuse("place-projection-unknown-field", &self.name));
         }
-        let always = self.emit_const(&mut cursor.insts, Constant::I8(1));
-        self.emit_message_trap_branch(
+        self.emit_unconditional_message_trap(
             cursor,
             completed,
-            always,
             "unknown fault carrier",
             TRAP_KIND_PROGRAM_LOGIC,
             TrapKind::ProgramLogic,
         );
-        let null_ptr = self.emit_const(&mut cursor.insts, Constant::NullPtr);
-        completed.push(Block {
-            id: cursor.cur_bb_id,
-            hint: BlockHint::Normal,
-            params: std::mem::take(&mut cursor.cur_bb_params),
-            insts: std::mem::take(&mut cursor.insts),
-            term: Term::Jump {
-                target: done_bb,
-                args: vec![null_ptr],
-            },
-        });
         cursor.cur_bb_id = done_bb;
         cursor.cur_bb_params = vec![(join_val, Ty::Ptr)];
         cursor.insts = vec![];
