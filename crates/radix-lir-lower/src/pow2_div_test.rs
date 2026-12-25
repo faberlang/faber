@@ -985,3 +985,517 @@ fn try_lower_pow2_div_mod_rejects_non_div_mod_ops() {
         assert!(completed_blocks.is_empty());
     }
 }
+
+fn make_param_binop_lir_with_ranges(
+    types: TypeTable,
+    lhs_ty: MirType,
+    rhs_ty: MirType,
+    dst_ty: MirType,
+    op: MirBinOp,
+    rhs: MirOperand,
+    rhs_range: Option<radix_mir::MirIntRange>,
+) -> radix_lir::Program {
+    let span = Span::default();
+    let mut params = vec![MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty: lhs_ty,
+        mode: MirParamMode::Owned,
+        span,
+    }];
+    let mut locals = vec![MirLocal {
+        id: MirLocalId(0),
+        name: None,
+        ty: lhs_ty,
+        mutable: false,
+        span,
+    }];
+    let rhs_op = match rhs {
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(1)),
+            ..
+        }) => {
+            params.push(MirParam {
+                local: MirLocalId(1),
+                name: None,
+                ty: rhs_ty,
+                mode: MirParamMode::Owned,
+                span,
+            });
+            locals.push(MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: rhs_ty,
+                mutable: false,
+                span,
+            });
+            rhs
+        }
+        other => other,
+    };
+    let out_id = MirLocalId(2);
+    locals.push(MirLocal {
+        id: out_id,
+        name: None,
+        ty: dst_ty,
+        mutable: true,
+        span,
+    });
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params,
+        locals,
+        temps: vec![],
+        return_ty: dst_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(out_id),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Binary {
+                            op,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            rhs: rhs_op,
+                        },
+                        ty: dst_ty,
+                        span,
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(out_id)))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    let program = MirProgram {
+        functions: vec![func],
+        ..MirProgram::default()
+    };
+    let interner = Interner::new();
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = radix_mir::MirInterner::Borrowed(&interner);
+    if let Some(range) = rhs_range {
+        let mut fn_ranges = radix_mir::MirFunctionIntRanges::default();
+        fn_ranges.locals.insert(MirLocalId(1), range);
+        ctx.proven_int_ranges.insert(MirFunctionId(0), fn_ranges);
+    }
+    let validated =
+        ValidatedMir::new(program, ctx).unwrap_or_else(|e| panic!("MIR validation failed: {e:?}"));
+    let lir = lower_program_with_config(&validated, LowerConfig::canonical())
+        .unwrap_or_else(|e| panic!("LIR lowering failed: {e}"));
+    validate(&lir).unwrap_or_else(|errs| panic!("LIR validation failed: {errs:?}"));
+    lir
+}
+
+fn collect_div_mod_inst_tys(lir: &radix_lir::Program) -> Vec<(IntBinOp, radix_lir::Ty)> {
+    lir.functions
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts)
+        .filter_map(|inst| match &inst.op {
+            Op::IntBin { op, .. }
+                if matches!(
+                    op,
+                    IntBinOp::SDivFloor | IntBinOp::SRemFloor | IntBinOp::UDiv | IntBinOp::URem
+                ) =>
+            {
+                inst.results.first().map(|(_, ty)| (*op, *ty))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn collect_converts(lir: &radix_lir::Program) -> Vec<(ConvertOp, radix_lir::Ty)> {
+    lir.functions
+        .iter()
+        .flat_map(|f| &f.blocks)
+        .flat_map(|b| &b.insts)
+        .filter_map(|inst| match &inst.op {
+            Op::Convert { op, .. } => inst.results.first().map(|(_, ty)| (*op, *ty)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn guarded_i64_and_u64_div_mod_execute_at_native_width() {
+    use radix_lir::Ty;
+    use radix_mir::MirIntRange;
+
+    let mut types = TypeTable::new();
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let wrap_i64_ty = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I64)));
+    let i128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let u128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128)));
+    let rhs_local = MirOperand::Place(MirPlace::local(MirLocalId(1)));
+    let pos_i64 = MirIntRange {
+        min: 1,
+        max: i128::from(i64::MAX),
+    };
+    let neg_le_neg2 = MirIntRange {
+        min: i128::from(i64::MIN),
+        max: -2,
+    };
+
+    // 1. i64 / i64 -> i128 with proven rhs in [1, i64::MAX]: native I64 SDivFloor + SExt -> I128.
+    let div_pos = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Div,
+        rhs_local.clone(),
+        Some(pos_i64),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&div_pos),
+        vec![(IntBinOp::SDivFloor, Ty::I64)]
+    );
+    assert_eq!(
+        collect_converts(&div_pos),
+        vec![(ConvertOp::SExt, Ty::I128)]
+    );
+    for (x, d) in [
+        (i64::MIN, 1_i64),
+        (i64::MIN, 2),
+        (i64::MIN, 3),
+        (-7, 3),
+        (7, 3),
+        (0, 5),
+    ] {
+        assert_eq!(
+            run_lir_scalar(&div_pos, &[Scalar::Ptr(0), Scalar::I64(x), Scalar::I64(d)]),
+            Outcome::Returned(vec![Scalar::I128(i128::from(x).div_euclid(i128::from(d)))]),
+            "{x} / {d}"
+        );
+    }
+
+    // 2. i64 / i64 -> i128 with proven rhs in [i64::MIN, -2]: native I64 SDivFloor + SExt -> I128.
+    let div_neg = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Div,
+        rhs_local.clone(),
+        Some(neg_le_neg2),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&div_neg),
+        vec![(IntBinOp::SDivFloor, Ty::I64)]
+    );
+    assert_eq!(
+        collect_converts(&div_neg),
+        vec![(ConvertOp::SExt, Ty::I128)]
+    );
+    for (x, d, expected) in [
+        (i64::MIN, -2_i64, 4_611_686_018_427_387_904_i128),
+        (i64::MIN, i64::MIN, 1),
+        (7, -3, -3),
+        (-7, -3, 2),
+    ] {
+        assert_eq!(
+            run_lir_scalar(&div_neg, &[Scalar::Ptr(0), Scalar::I64(x), Scalar::I64(d)]),
+            Outcome::Returned(vec![Scalar::I128(expected)]),
+            "{x} / {d}"
+        );
+    }
+
+    // 3. i64 / i64 -> i128 WITHOUT proven rhs != -1 (and with range including -1, and const -1):
+    // MUST stay widened to Ty::I128 so i64::MIN / -1 == +2^63 without trapping.
+    for range in [None, Some(MirIntRange { min: -5, max: 5 })] {
+        let div_unproven = make_param_binop_lir_with_ranges(
+            types.clone(),
+            i64_ty,
+            i64_ty,
+            i128_ty,
+            MirBinOp::Div,
+            rhs_local.clone(),
+            range,
+        );
+        assert_eq!(
+            collect_div_mod_inst_tys(&div_unproven),
+            vec![(IntBinOp::SDivFloor, Ty::I128)]
+        );
+        assert_eq!(
+            run_lir_scalar(
+                &div_unproven,
+                &[Scalar::Ptr(0), Scalar::I64(i64::MIN), Scalar::I64(-1)]
+            ),
+            Outcome::Returned(vec![Scalar::I128(9_223_372_036_854_775_808)])
+        );
+    }
+    let div_const_neg_one = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(-1)),
+        None,
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&div_const_neg_one),
+        vec![(IntBinOp::SDivFloor, Ty::I128)]
+    );
+    assert_eq!(
+        run_lir_scalar(&div_const_neg_one, &[Scalar::Ptr(0), Scalar::I64(i64::MIN)]),
+        Outcome::Returned(vec![Scalar::I128(9_223_372_036_854_775_808)])
+    );
+
+    // 4. i64 % i64 -> i128 with proven rhs in [1, i64::MAX]: native I64 SRemFloor, zero I128 rem.
+    let mod_pos = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Mod,
+        rhs_local.clone(),
+        Some(pos_i64),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&mod_pos),
+        vec![(IntBinOp::SRemFloor, Ty::I64)]
+    );
+    for (x, d) in [(-7_i64, 3_i64), (i64::MIN, 1), (i64::MIN, 3), (7, 3)] {
+        assert_eq!(
+            run_lir_scalar(&mod_pos, &[Scalar::Ptr(0), Scalar::I64(x), Scalar::I64(d)]),
+            Outcome::Returned(vec![Scalar::I128(i128::from(x).rem_euclid(i128::from(d)))]),
+            "{x} % {d}"
+        );
+    }
+
+    // 5. Non-power-of-two constant divisors on i64 -> i128 execute at I64 width.
+    let div_const_3 = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(3)),
+        None,
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&div_const_3),
+        vec![(IntBinOp::SDivFloor, Ty::I64)]
+    );
+    assert_eq!(
+        collect_converts(&div_const_3),
+        vec![(ConvertOp::SExt, Ty::I128)]
+    );
+    assert_eq!(
+        run_lir_scalar(&div_const_3, &[Scalar::Ptr(0), Scalar::I64(-7)]),
+        Outcome::Returned(vec![Scalar::I128(-3)])
+    );
+    let mod_const_3 = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        i128_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(3)),
+        None,
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&mod_const_3),
+        vec![(IntBinOp::SRemFloor, Ty::I64)]
+    );
+    assert_eq!(
+        run_lir_scalar(&mod_const_3, &[Scalar::Ptr(0), Scalar::I64(-7)]),
+        Outcome::Returned(vec![Scalar::I128(2)])
+    );
+
+    // 6. u64 / u64 -> u128 and u64 % u64 -> u128 execute at native I64 UDiv/URem + ZExt -> I128.
+    for (op, expected_iop) in [
+        (MirBinOp::Div, IntBinOp::UDiv),
+        (MirBinOp::Mod, IntBinOp::URem),
+    ] {
+        let u_lir = make_param_binop_lir_with_ranges(
+            types.clone(),
+            u64_ty,
+            u64_ty,
+            u128_ty,
+            op,
+            rhs_local.clone(),
+            None,
+        );
+        assert_eq!(
+            collect_div_mod_inst_tys(&u_lir),
+            vec![(expected_iop, Ty::I64)]
+        );
+        assert_eq!(collect_converts(&u_lir), vec![(ConvertOp::ZExt, Ty::I128)]);
+        for (x, d) in [(u64::MAX, 1_u64), (u64::MAX, 3), (0, 5)] {
+            let expected = if op == MirBinOp::Div { x / d } else { x % d };
+            assert_eq!(
+                run_lir_scalar(
+                    &u_lir,
+                    &[
+                        Scalar::Ptr(0),
+                        Scalar::I64(x.cast_signed()),
+                        Scalar::I64(d.cast_signed())
+                    ]
+                ),
+                Outcome::Returned(vec![Scalar::I128(i128::from(expected))]),
+                "{x} {op:?} {d}"
+            );
+        }
+        assert_eq!(
+            run_lir_scalar(&u_lir, &[Scalar::Ptr(0), Scalar::I64(10), Scalar::I64(0)]),
+            Outcome::Trapped {
+                kind: TrapKind::DivisionByZero,
+                site: 0,
+            }
+        );
+    }
+
+    // 7. Modular rhs with proven rhs in [0, i64::MAX] (not -1, may be 0) uses I64 SDivFloor
+    // and preserves the explicit div-by-zero trap.
+    let mod_rhs_zeroable = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        wrap_i64_ty,
+        i128_ty,
+        MirBinOp::Div,
+        rhs_local.clone(),
+        Some(MirIntRange {
+            min: 0,
+            max: i128::from(i64::MAX),
+        }),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&mod_rhs_zeroable),
+        vec![(IntBinOp::SDivFloor, Ty::I64)]
+    );
+    let (_, cmps, traps, _, _, _) = count_ops(&mod_rhs_zeroable);
+    assert_eq!((cmps, traps), (1, 1));
+    struct CaptureTrapHost {
+        traps: Vec<(String, i32)>,
+    }
+    impl radix_lir_oracle::RuntimeHost for CaptureTrapHost {
+        fn call_import(
+            &mut self,
+            import: &radix_lir::Import,
+            args: &[Scalar],
+            memory: &mut radix_lir_oracle::OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            if import.name == radix_abi::SYMBOL_TRAP
+                && let [_, Scalar::Ptr(ptr), Scalar::I32(kind)] = args
+            {
+                let len_bytes = memory.read(*ptr, 8).unwrap_or_else(|e| panic!("{e:?}"));
+                let len = i64::from_le_bytes(
+                    len_bytes
+                        .try_into()
+                        .unwrap_or_else(|e| panic!("8 bytes: {e:?}")),
+                );
+                let raw = memory
+                    .read(
+                        ptr + 8,
+                        usize::try_from(len).unwrap_or_else(|e| panic!("{e:?}")),
+                    )
+                    .unwrap_or_else(|e| panic!("{e:?}"));
+                let msg = String::from_utf8(raw.to_vec()).unwrap_or_else(|e| panic!("{e:?}"));
+                self.traps.push((msg, *kind));
+                return Ok(None);
+            }
+            Err(TrapKind::ProgramLogic)
+        }
+    }
+    let checked = validate(&mod_rhs_zeroable).unwrap_or_else(|e| panic!("LIR invalid: {e:?}"));
+    let mut host = CaptureTrapHost { traps: vec![] };
+    assert_eq!(
+        run(
+            &checked,
+            FuncId(0),
+            &[Scalar::Ptr(0), Scalar::I64(10), Scalar::I64(0)],
+            &mut host
+        )
+        .unwrap_or_else(|e| panic!("oracle run failed: {e:?}")),
+        Outcome::Trapped {
+            kind: TrapKind::DivisionByZero,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        host.traps,
+        vec![(
+            radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED.to_owned(),
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+        )]
+    );
+
+    // 8. Signed i64 / i64 -> u128 keeps negative-value trap; i64 % i64 -> u128 uses ZExt cleanly.
+    let sdiv_to_u128 = make_param_binop_lir_with_ranges(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        u128_ty,
+        MirBinOp::Div,
+        rhs_local.clone(),
+        Some(pos_i64),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&sdiv_to_u128),
+        vec![(IntBinOp::SDivFloor, Ty::I64)]
+    );
+    assert_eq!(
+        run_lir_scalar(
+            &sdiv_to_u128,
+            &[Scalar::Ptr(0), Scalar::I64(-7), Scalar::I64(3)]
+        ),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+    assert_eq!(
+        run_lir_scalar(
+            &sdiv_to_u128,
+            &[Scalar::Ptr(0), Scalar::I64(7), Scalar::I64(3)]
+        ),
+        Outcome::Returned(vec![Scalar::I128(2)])
+    );
+
+    let smod_to_u128 = make_param_binop_lir_with_ranges(
+        types,
+        i64_ty,
+        i64_ty,
+        u128_ty,
+        MirBinOp::Mod,
+        rhs_local,
+        Some(pos_i64),
+    );
+    assert_eq!(
+        collect_div_mod_inst_tys(&smod_to_u128),
+        vec![(IntBinOp::SRemFloor, Ty::I64)]
+    );
+    assert_eq!(
+        collect_converts(&smod_to_u128),
+        vec![(ConvertOp::ZExt, Ty::I128)]
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&smod_to_u128);
+    assert_eq!((cmps, traps), (0, 0));
+    assert_eq!(
+        run_lir_scalar(
+            &smod_to_u128,
+            &[Scalar::Ptr(0), Scalar::I64(-7), Scalar::I64(3)]
+        ),
+        Outcome::Returned(vec![Scalar::I128(2)])
+    );
+}
