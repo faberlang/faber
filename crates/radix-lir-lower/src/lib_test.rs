@@ -605,6 +605,21 @@ fn assert_slot_store_ty(func: &Function, target: SlotId, expected: Ty) {
             }
         }
     }
+    if checked_stores == 0 && !func.slots.iter().any(|s| s.id == target) {
+        let ret_tys: Vec<Ty> = func
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.term {
+                Term::Return { vals } if vals.len() == 1 => val_types.get(&vals[0]).copied(),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !ret_tys.is_empty() && ret_tys.iter().all(|&ty| ty == expected),
+            "expected eliminated {target:?} to return {expected:?}, got {ret_tys:?}"
+        );
+        return;
+    }
     assert!(
         checked_stores > 0,
         "expected at least one store to {target:?}"

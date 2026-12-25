@@ -229,9 +229,9 @@ fn wide_limbs_self_copy_keeps_staging_memcpy_and_cross_copy_skips_it() {
     };
 
     let self_copy = lower_and_validate(make_copy_fn(0, 0), &types, &interner);
-    // 1 prologue param copy + 2 staging copies (`x -> tmp -> x`).
+    // 1 prologue param copy + 2 staging copies (`x -> tmp -> x`); unused `local(1)` slot is pruned.
     assert_eq!(count_memcopies(&self_copy), 3);
-    assert_eq!(self_copy.functions[0].slots.len(), 3);
+    assert_eq!(self_copy.functions[0].slots.len(), 2);
 
     let cross_copy = lower_and_validate(make_copy_fn(1, 0), &types, &interner);
     // 1 prologue param copy + 1 direct copy (`x -> y`).
