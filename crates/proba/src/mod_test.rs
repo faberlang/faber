@@ -536,3 +536,42 @@ fn empty_inventory_is_not_success_but_source_skips_still_are() {
     };
     assert!(skipped.success());
 }
+
+#[test]
+fn inventory_parsed_cases_matches_hir_inventory_cases_order_and_modifiers() {
+    let source = r#"
+proba "root" tag "smoke" { adfirma 1 ≡ 1 }
+probandum "outer" tag "suite" solum {
+    praepara { sit x = 1 }
+    proba "direct" skip "reason" { adfirma 1 ≡ 1 }
+    probandum "inner" futurum "later" {
+        proba "leaf" temporis 5 erratur { adfirma 1 ≡ 2 }
+    }
+    proba "second direct" { adfirma 1 ≡ 1 }
+}
+"#;
+    let lex = radix::module::lexer::lex_with_options(
+        source,
+        None,
+        radix::module::lexer::LexOptions::default(),
+    );
+    assert!(lex.success(), "{:?}", lex.errors);
+    let parse = radix::module::parser::parse(lex);
+    assert!(parse.success(), "{:?}", parse.errors);
+    let program = parse.program.expect("program");
+    let parsed_cases = super::inventory_parsed_cases(&program, &parse.interner);
+
+    let session = Session::new(Config::default().with_latin_locale());
+    let analyzed =
+        radix::module::driver::analyze_source(&session, "parity.fab", source, Default::default())
+            .expect("analyzed");
+    let hir_cases = super::inventory_cases(&analyzed.hir, &analyzed.interner);
+
+    assert_eq!(parsed_cases.len(), hir_cases.len());
+    for (parsed, hir) in parsed_cases.iter().zip(&hir_cases) {
+        assert_eq!(parsed.name, hir.name);
+        assert_eq!(parsed.suite_path, hir.suite_path);
+        assert_eq!(parsed.modifiers, hir.modifiers);
+        assert_eq!(parsed.span, hir.span);
+    }
+}

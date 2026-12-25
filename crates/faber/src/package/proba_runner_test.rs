@@ -1314,3 +1314,75 @@ fn test_case_calling_a_kernel_is_refused_without_a_device_session() {
     assert_eq!(report.passed(), 0, "{report:?}");
     assert_eq!(report.failed(), 0, "{report:?}");
 }
+
+#[test]
+fn named_fab_under_manifest_scopes_to_own_test_section_and_resolves_package_providers() {
+    let dir = test_temp_dir("named-fab-single-scope");
+    write_minimal_lib_package(dir.path());
+    fs::write(
+        dir.join("src/helper.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+@ public
+fn seven() → signed { return 7 }
++++ faber test
+test "helper test must not load" {
+    assert 1 ≡ 2
+}
+"#,
+    )
+    .expect("helper.fab");
+    fs::write(
+        dir.join("src/target.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "minimal_proba_lib:helper" helper
+@ public
+fn value() → signed { return helper.seven() }
++++ faber test
+test "target self-provider import" {
+    assert value() ≡ 7
+}
+"#,
+    )
+    .expect("target.fab");
+    fs::write(
+        dir.join("src/broken_sibling.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber test\ntest \"broken\" { assert undefined_name ≡ 1 }\n",
+    )
+    .expect("broken_sibling.fab");
+
+    let target = dir.join("src/target.fab");
+    let spec = discover_package(&target).expect("discover");
+    assert!(spec.manifest_backed);
+    let package = radix::program::analyze::analyze_package_for_tests_with_scope(
+        &Config::default(),
+        &target,
+        None,
+        radix::program::analyze::TestDiscoveryScope::SingleFile,
+        &crate::package::faber_analysis_seams(),
+    )
+    .expect("single-file scoped analysis resolves provider and ignores broken sibling");
+    let node_names: Vec<_> = package
+        .nodes
+        .values()
+        .filter_map(|u| u.path.file_name()?.to_str().map(str::to_owned))
+        .collect();
+    assert!(
+        node_names.iter().any(|n| n == "target.fab::test"),
+        "{node_names:?}"
+    );
+    assert!(
+        !node_names.iter().any(|n| n == "helper.fab::test"),
+        "{node_names:?}"
+    );
+    assert!(
+        !node_names.iter().any(|n| n == "broken_sibling.fab::test"),
+        "{node_names:?}"
+    );
+    let report = linked_package_report(package);
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert_eq!(report.failed(), 0, "{report:?}");
+}

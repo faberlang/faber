@@ -25,6 +25,9 @@ mod tests;
 
 use radix::hir::{DefId, HirItemKind, HirModule, HirTestMetadata, HirTestModifier};
 use radix::lexer::Interner;
+use radix::module::syntax::{
+    DescribeDecl, Program, StmtKind, TestCase as AstTestCase, TestModifier,
+};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 /// Conjunctive, case-sensitive language-level filters supplied by the package or CLI layer.
@@ -353,6 +356,112 @@ fn resolve_modifier(modifier: &HirTestModifier, interner: &Interner) -> ProbaMod
         HirTestModifier::OnlyIn(env) => {
             ProbaModifierView::OnlyIn(interner.resolve(*env).to_owned())
         }
+    }
+}
+
+/// Copy test metadata directly from a parsed AST [`Program`] without HIR lowering or semantic analysis.
+///
+/// Matches [`inventory_cases`] in suite flattening, modifier inheritance, and case ordering:
+/// top-level `test` / `describe` statements in source order, with each `describe` emitting its
+/// direct tests before recursing into nested `describe` blocks. Because no HIR exists yet, every
+/// returned [`TestCase`] carries placeholder `DefId(0)` (unused by listing and selection).
+///
+/// # Panics
+///
+/// Panics if a referenced symbol is outside the supplied interner.
+#[must_use]
+pub fn inventory_parsed_cases(program: &Program, interner: &Interner) -> Vec<TestCase> {
+    let mut cases = Vec::new();
+    for stmt in &program.statements {
+        match &stmt.kind {
+            StmtKind::Test(case) => {
+                cases.push(proba_case_from_ast(case, &[], &[], interner));
+            }
+            StmtKind::Describe(suite) => {
+                collect_parsed_describe_cases(suite, &[], &[], interner, &mut cases);
+            }
+            _ => {}
+        }
+    }
+    cases
+}
+
+/// Flatten one parsed `describe` suite and its nested suites in the same order as HIR lowering.
+fn collect_parsed_describe_cases(
+    suite: &DescribeDecl,
+    inherited_modifiers: &[ProbaModifierView],
+    suite_path: &[String],
+    interner: &Interner,
+    out: &mut Vec<TestCase>,
+) {
+    let mut combined_suite_path = suite_path.to_vec();
+    combined_suite_path.push(interner.resolve(suite.name).to_owned());
+
+    let mut combined_modifiers = inherited_modifiers.to_vec();
+    combined_modifiers.extend(
+        suite
+            .modifiers
+            .iter()
+            .map(|modifier| resolve_ast_modifier(modifier, interner)),
+    );
+
+    for case in &suite.body.tests {
+        out.push(proba_case_from_ast(
+            case,
+            &combined_modifiers,
+            &combined_suite_path,
+            interner,
+        ));
+    }
+
+    for nested in &suite.body.nested {
+        collect_parsed_describe_cases(
+            nested,
+            &combined_modifiers,
+            &combined_suite_path,
+            interner,
+            out,
+        );
+    }
+}
+
+/// Build an owned [`TestCase`] from a parsed AST node and its inherited suite context.
+fn proba_case_from_ast(
+    case: &AstTestCase,
+    inherited_modifiers: &[ProbaModifierView],
+    suite_path: &[String],
+    interner: &Interner,
+) -> TestCase {
+    let mut modifiers = inherited_modifiers.to_vec();
+    modifiers.extend(
+        case.modifiers
+            .iter()
+            .map(|modifier| resolve_ast_modifier(modifier, interner)),
+    );
+    TestCase {
+        def_id: DefId(0),
+        name: interner.resolve(case.name).to_owned(),
+        suite_path: suite_path.join("/"),
+        span: case.span,
+        modifiers,
+    }
+}
+
+/// Detach AST modifier strings from their interner without validating or lowering.
+fn resolve_ast_modifier(modifier: &TestModifier, interner: &Interner) -> ProbaModifierView {
+    match modifier {
+        TestModifier::ExpectedFailure => ProbaModifierView::MustFail,
+        TestModifier::Skip(reason) => ProbaModifierView::Skip(interner.resolve(*reason).to_owned()),
+        TestModifier::Future(reason) => {
+            ProbaModifierView::Defer(interner.resolve(*reason).to_owned())
+        }
+        TestModifier::Only => ProbaModifierView::Only,
+        TestModifier::Tag(tag) => ProbaModifierView::Tag(interner.resolve(*tag).to_owned()),
+        TestModifier::Timeout(n) => ProbaModifierView::Timeout(*n),
+        TestModifier::Measure => ProbaModifierView::Benchmark,
+        TestModifier::Repeat(n) => ProbaModifierView::Repeat(*n),
+        TestModifier::Flaky(n) => ProbaModifierView::Flaky(*n),
+        TestModifier::OnlyIn(env) => ProbaModifierView::OnlyIn(interner.resolve(*env).to_owned()),
     }
 }
 

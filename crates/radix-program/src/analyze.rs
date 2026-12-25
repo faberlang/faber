@@ -573,7 +573,7 @@ enum SourceSelection {
 /// Redirect a staged inline/stdin entry's package and source roots to the caller's anchor
 /// directory so relative imports (`./helper`) resolve and contain against CWD even when CWD is
 /// read-only and the staged source lives in a temporary directory.
-fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
+pub(crate) fn apply_import_base_override(config: &Config, spec: &mut PackageSpec) {
     if let Some((staged, anchor_dir)) = &config.import_base_override
         && normalize_path(staged) == spec.entry
     {
@@ -653,6 +653,20 @@ pub fn check_package(config: &Config, input: &Path, seams: &AnalysisSeams) -> Ve
 /// available through the entry or local import closure. Test sources themselves
 /// may never be import targets.
 ///
+/// Controls whether `faber test` package analysis discovers all package test roots or scopes
+/// strictly to the named entry file and its transitive import closure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TestDiscoveryScope {
+    /// Discover and analyze every test source in the package (directory or `--package`).
+    #[default]
+    PackageWide,
+    /// Scope test discovery, `+++ faber test` synthesis, and analysis to the named file and its
+    /// transitive local/library imports without loading unrelated sibling test files.
+    SingleFile,
+}
+
+/// Analyze a package for tests with package-wide discovery.
+///
 /// The core has the cooperative [`PACKAGE_TEST_ANALYSIS_BUDGET`]. A successful
 /// graph can have no test roots; actual test selection/linking/execution happens
 /// later. This call may run compile-time initializers, not the test bodies.
@@ -666,8 +680,34 @@ pub fn analyze_package_for_tests(
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
 ) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
-    analyze_package_for_tests_retaining_library_cache(config, input, proba_filter, seams)
-        .map(|(package, _)| package)
+    analyze_package_for_tests_with_scope(
+        config,
+        input,
+        proba_filter,
+        TestDiscoveryScope::PackageWide,
+        seams,
+    )
+}
+
+/// Analyze a package for tests using the requested [`TestDiscoveryScope`].
+///
+/// # Errors
+/// Returns the same analysis/setup failures as [`analyze_package_for_tests`].
+pub fn analyze_package_for_tests_with_scope(
+    config: &Config,
+    input: &Path,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
+    analyze_package_for_tests_retaining_library_cache_with_scope(
+        config,
+        input,
+        proba_filter,
+        test_scope,
+        seams,
+    )
+    .map(|(package, _)| package)
 }
 
 /// Like [`analyze_package_for_tests`], retaining the analyzed library interface cache for
@@ -681,19 +721,44 @@ pub fn analyze_package_for_tests_retaining_library_cache(
     proba_filter: Option<&TestSourceFilter>,
     seams: &AnalysisSeams,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_for_tests_retaining_library_cache_with_scope(
+        config,
+        input,
+        proba_filter,
+        TestDiscoveryScope::PackageWide,
+        seams,
+    )
+}
+
+/// Like [`analyze_package_for_tests_retaining_library_cache`], honoring `test_scope`.
+///
+/// # Errors
+/// Returns the same analysis/setup failures as [`analyze_package_for_tests`].
+pub fn analyze_package_for_tests_retaining_library_cache_with_scope(
+    config: &Config,
+    input: &Path,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let config = effective_package_config(config, input, seams.locale_loader)?;
     let mut spec = discover_package(input).map_err(|diag| vec![*diag])?;
     apply_import_base_override(&config, &mut spec);
-    let owned_filter = explicit_proba_path_filter(&spec, input, proba_filter);
+    let owned_filter = if test_scope == TestDiscoveryScope::PackageWide {
+        explicit_proba_path_filter(&spec, input, proba_filter)
+    } else {
+        None
+    };
     let proba_filter = owned_filter.as_ref().or(proba_filter);
     let package_root = package_root_for_input(input);
     let library_resolver = (seams.resolver_for_package)(&config, &package_root)?;
-    analyze_package_spec_retaining_library_cache(
+    analyze_package_spec_retaining_library_cache_with_scope(
         &config,
         spec,
         &library_resolver,
         true,
         proba_filter,
+        test_scope,
         seams,
         SourceSelection::Automatic,
     )
@@ -708,7 +773,7 @@ pub fn analyze_package_for_tests_retaining_library_cache(
 /// Patterns are relative to a directory source root, or the entry's parent
 /// otherwise. The explicit file is a loader seed regardless of these patterns;
 /// the generated filter restricts additional discovered tests, not that seed.
-fn explicit_proba_path_filter(
+pub(crate) fn explicit_proba_path_filter(
     spec: &PackageSpec,
     input: &Path,
     existing: Option<&TestSourceFilter>,
@@ -834,6 +899,29 @@ fn analyze_package_spec_retaining_library_cache(
     seams: &AnalysisSeams,
     selection: SourceSelection,
 ) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
+    analyze_package_spec_retaining_library_cache_with_scope(
+        config,
+        spec,
+        library_resolver,
+        include_proba,
+        proba_filter,
+        TestDiscoveryScope::PackageWide,
+        seams,
+        selection,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_package_spec_retaining_library_cache_with_scope(
+    config: &Config,
+    spec: PackageSpec,
+    library_resolver: &LibraryResolver,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+    selection: SourceSelection,
+) -> Result<(AnalyzedProgram, LibraryInterfaceCache), Vec<Diagnostic>> {
     let deadline = include_proba.then(|| Instant::now() + PACKAGE_TEST_ANALYSIS_BUDGET);
     analyze_package_spec_with_optional_skip_capture(
         config,
@@ -841,6 +929,7 @@ fn analyze_package_spec_retaining_library_cache(
         library_resolver,
         include_proba,
         proba_filter,
+        test_scope,
         deadline,
         seams,
         selection,
@@ -866,6 +955,7 @@ fn analyze_package_spec_with_deadline(
         library_resolver,
         include_proba,
         proba_filter,
+        TestDiscoveryScope::PackageWide,
         deadline,
         seams,
         selection,
@@ -908,6 +998,7 @@ pub fn analyze_package_capturing_comptime_reads(
         &library_resolver,
         false,
         None,
+        TestDiscoveryScope::PackageWide,
         None,
         seams,
         SourceSelection::Automatic,
@@ -951,6 +1042,7 @@ pub fn analyze_package_capturing_skip_and_comptime_reads(
         &library_resolver,
         false,
         None,
+        TestDiscoveryScope::PackageWide,
         None,
         seams,
         SourceSelection::Automatic,
@@ -1002,6 +1094,7 @@ pub fn analyze_package_capturing_skip_comptime_and_template_deps(
         &library_resolver,
         false,
         None,
+        TestDiscoveryScope::PackageWide,
         None,
         seams,
         SourceSelection::Automatic,
@@ -1041,6 +1134,7 @@ fn analyze_package_spec_with_optional_skip_capture(
     library_resolver: &LibraryResolver,
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
     selection: SourceSelection,
@@ -1055,6 +1149,7 @@ fn analyze_package_spec_with_optional_skip_capture(
         library_resolver,
         include_proba,
         proba_filter,
+        test_scope,
         deadline,
         seams,
         selection,
@@ -1070,6 +1165,7 @@ fn analyze_package_spec_with_skip_mode(
     library_resolver: &LibraryResolver,
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
     selection: SourceSelection,
@@ -1085,6 +1181,7 @@ fn analyze_package_spec_with_skip_mode(
         library_resolver,
         include_proba,
         proba_filter,
+        test_scope,
         deadline,
         seams,
         selection,
@@ -1101,6 +1198,7 @@ fn analyze_package_spec_with_captures(
     library_resolver: &LibraryResolver,
     include_proba: bool,
     proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
     deadline: Option<Instant>,
     seams: &AnalysisSeams,
     selection: SourceSelection,
@@ -1118,12 +1216,13 @@ fn analyze_package_spec_with_captures(
     // Sharing one session's memo identity avoids repeating import-target parsing
     // and package-root discovery when loading and per-file analysis revisit paths.
     let session = Session::new(config.clone());
-    let (files, mut portable_standalone, mut library_cache) = load_package_with_session(
+    let (files, mut portable_standalone, mut library_cache) = load_package_with_session_and_scope(
         &spec,
         library_resolver,
         &session,
         include_proba,
         proba_filter,
+        test_scope,
         seams,
         matches!(selection, SourceSelection::Automatic),
     )?;
@@ -2416,6 +2515,36 @@ fn load_package_with_session(
     ),
     Vec<Diagnostic>,
 > {
+    load_package_with_session_and_scope(
+        spec,
+        library_resolver,
+        session,
+        include_proba,
+        proba_filter,
+        TestDiscoveryScope::PackageWide,
+        seams,
+        allow_portable_standalone,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_package_with_session_and_scope(
+    spec: &PackageSpec,
+    library_resolver: &LibraryResolver,
+    session: &Session,
+    include_proba: bool,
+    proba_filter: Option<&TestSourceFilter>,
+    test_scope: TestDiscoveryScope,
+    seams: &AnalysisSeams,
+    #[cfg_attr(not(feature = "hir-fhir"), allow(unused_variables))] allow_portable_standalone: bool,
+) -> Result<
+    (
+        Vec<PackageFile>,
+        BTreeMap<PathBuf, Option<AnalyzedModule>>,
+        LibraryInterfaceCache,
+    ),
+    Vec<Diagnostic>,
+> {
     // Revalidate at load time: discovery does not guarantee that a manifest is
     // still readable. Product-only field validation belongs to this callback.
     if let Err(diag) = (seams.manifest_validator)(spec) {
@@ -2435,6 +2564,7 @@ fn load_package_with_session(
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf()
     };
+    let normalized_entry = normalize_path(&spec.entry);
     let proba_allowed = |path: &Path| -> bool {
         if !is_proba_source_path(path) {
             return true;
@@ -2445,13 +2575,16 @@ fn load_package_with_session(
         }
     };
     let fab_test_section_allowed = |path: &Path| -> bool {
-        include_proba
-            && match proba_filter {
-                Some(filter) if !filter.is_empty() => {
-                    filter.allows_path(&source_root_for_filter, path)
-                }
-                _ => true,
-            }
+        if !include_proba {
+            return false;
+        }
+        if test_scope == TestDiscoveryScope::SingleFile && !spec.entry.is_dir() {
+            return normalize_path(path) == normalized_entry;
+        }
+        match proba_filter {
+            Some(filter) if !filter.is_empty() => filter.allows_path(&source_root_for_filter, path),
+            _ => true,
+        }
     };
 
     let initial_files = if spec.entry.is_dir() {
@@ -2491,15 +2624,16 @@ fn load_package_with_session(
                 .with_arg("issue", "proba_source_build_forbidden"),
             ]);
         }
-        // Product graph starts at the entry file. A standalone explicit file is
-        // its own run: seed only that file and follow its import closure, so an
-        // unrelated sibling tree cannot fail the load. For directory and
-        // manifest-backed inputs, `faber test` also walks `source_root` for
-        // `*.proba` and for `.fab` files carrying a `+++ faber test` section, so
-        // colocated tests are not orphaned when nothing imports them (test
-        // sources must not be importable).
+        // Product graph starts at the entry file. A standalone explicit file or a
+        // single-file-scoped test run seeds only that file and follows its
+        // transitive import closure, so unrelated sibling files never enter the
+        // graph. For directory and `--package` inputs, `faber test` also walks
+        // `source_root` for `*.proba` and `.fab` files carrying `+++ faber test`.
         let mut files = vec![spec.entry.clone()];
-        if include_proba && !spec.explicit_file_input {
+        if include_proba
+            && !spec.explicit_file_input
+            && test_scope == TestDiscoveryScope::PackageWide
+        {
             for path in package_source_files(&source_root_for_filter, true)? {
                 if is_proba_source_path(&path) && proba_allowed(&path) {
                     files.push(path);
@@ -2786,7 +2920,7 @@ fn load_package_with_session(
 ///
 /// A seeding probe for test discovery, not a validation: read and split failures
 /// count as `false` so loading owns their diagnostics. This reads the whole file.
-fn path_has_test_section(path: &Path) -> bool {
+pub(crate) fn path_has_test_section(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|raw| {
         radix_module::driver::split_frontmatter(&raw)
             .map(|split| split.test.is_some())
@@ -2826,7 +2960,7 @@ fn test_only_entry_diagnostic(path: &std::path::Path) -> Diagnostic {
 /// Module segments for a file's synthesized test-section unit: the file's own
 /// segments with `_test` appended to the last, keeping the unit's [`ModuleId`]
 /// distinct from the program's the way `stem.proba` becomes `stem_proba`.
-fn test_section_module_segments(
+pub(crate) fn test_section_module_segments(
     source_root: &std::path::Path,
     file: &std::path::Path,
     frontmatter: Option<&radix_module::driver::FileFrontmatter>,
