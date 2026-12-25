@@ -65,7 +65,18 @@ pub(crate) fn widest_int_op_info(lhs: ScalarInfo, rhs: ScalarInfo, dst: ScalarIn
     } else {
         widest
     };
-    if target_ty == dst.ty && !needs_signed_widen {
+    let fits_dst_width = dst.bit_width >= lhs.bit_width && dst.bit_width >= rhs.bit_width;
+    let signedness_ok = dst.is_raw_bits()
+        || dst.policy == ScalarPolicy::Bool
+        || if dst.is_unsigned() {
+            !lhs.is_signed_int() && !rhs.is_signed_int()
+        } else if dst.is_signed_int() {
+            (!lhs.is_unsigned() || dst.bit_width > lhs.bit_width)
+                && (!rhs.is_unsigned() || dst.bit_width > rhs.bit_width)
+        } else {
+            true
+        };
+    if target_ty == dst.ty && !needs_signed_widen && fits_dst_width && signedness_ok {
         return dst;
     }
     let unsigned = !needs_signed_widen && lhs.is_unsigned() && rhs.is_unsigned();

@@ -1419,3 +1419,179 @@ fn wide_constant_shl_and_ranged_u64_sum_temp_promote_to_i128() {
     );
     assert_eq!(host.sum_wide_modes, vec![1]);
 }
+
+#[test]
+fn widest_int_op_info_preserves_operand_width_and_signedness() {
+    use crate::wide_int_ops::widest_int_op_info;
+
+    let u5 = scalar(Ty::I8, ScalarPolicy::TrappingUnsigned, 5);
+    let u8_i = scalar(Ty::I8, ScalarPolicy::TrappingUnsigned, 8);
+    let i8_i = scalar(Ty::I8, ScalarPolicy::TrappingSigned, 8);
+    let u56 = scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 56);
+    let u64_i = scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64);
+    let i64_i = scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64);
+    let u128_i = scalar(Ty::I128, ScalarPolicy::TrappingUnsigned, 128);
+    let i128_i = scalar(Ty::I128, ScalarPolicy::TrappingSigned, 128);
+
+    // Sub-carrier dst narrower than operand in the same physical carrier must not truncate lhs/rhs.
+    assert_eq!(widest_int_op_info(u64_i, u64_i, u56), u64_i);
+    assert_eq!(widest_int_op_info(u64_i, u56, u56), u64_i);
+
+    // Same-signedness sub-carrier ops whose operands fit in dst keep dst.
+    assert_eq!(widest_int_op_info(u5, u5, u5), u5);
+
+    // Signed operands widened into unsigned destinations keep signed arithmetic policy.
+    assert_eq!(widest_int_op_info(i8_i, u8_i, u128_i), i128_i);
+    assert_eq!(widest_int_op_info(i8_i, i8_i, u64_i), i64_i);
+    assert_eq!(widest_int_op_info(i8_i, u8_i, u64_i), i64_i);
+
+    // Unsigned operands widened strictly into signed destinations stay signed so sub/neg don't trap.
+    assert_eq!(widest_int_op_info(u8_i, u8_i, i64_i), i64_i);
+    // Same-width u128 operands targeting i128 must keep unsigned policy so u128::MAX isn't read as -1.
+    assert_eq!(widest_int_op_info(u128_i, u128_i, i128_i), u128_i);
+}
+
+#[test]
+fn subcarrier_div_and_signed_to_unsigned_ops_execute_correctly() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let u64_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)));
+    let u56_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(56),
+    )));
+    let i8_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8)));
+    let u128_ty = MirType::semantic(types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::UnsignedBits(128),
+    )));
+
+    let make_const_rhs =
+        |lhs_ty: MirType, dst_ty: MirType, op: MirBinOp, rhs: MirConstant| MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![param(0, lhs_ty)],
+            locals: vec![local(0, lhs_ty), local(1, dst_ty)],
+            temps: vec![],
+            blocks: vec![block(
+                0,
+                vec![assign_place(
+                    MirPlace::local(MirLocalId(1)),
+                    0,
+                    dst_ty,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(rhs),
+                    },
+                )],
+                MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+            )],
+            return_ty: dst_ty,
+            error_ty: None,
+            is_async: false,
+            is_arena: false,
+            shader_stage: None,
+            is_generator: false,
+            span: span(),
+        };
+
+    // u64::MAX / 256 -> u56 yields (1 << 56) - 1, not truncated (1 << 48) - 1.
+    let (lir_div, _) = lower_decode_validate(
+        make_const_rhs(u64_ty, u56_ty, MirBinOp::Div, MirConstant::UInt(256)),
+        &types,
+        &interner,
+    );
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(
+            &lir_div,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::I64((1i64 << 56) - 1)])
+    );
+
+    // (-3i8) % 10 -> u128 yields 7 (floor rem), not 3 (unsigned rem of sign-extended -3).
+    let (lir_mod_u128, _) = lower_decode_validate(
+        make_const_rhs(i8_ty, u128_ty, MirBinOp::Mod, MirConstant::UInt(10)),
+        &types,
+        &interner,
+    );
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(&lir_mod_u128, &[Scalar::Ptr(0), Scalar::I8(-3)], &mut host),
+        Outcome::Returned(vec![Scalar::I128(7)])
+    );
+
+    // (-3i8) % 10 -> u64 yields 7 as well.
+    let (lir_mod_u64, _) = lower_decode_validate(
+        make_const_rhs(i8_ty, u64_ty, MirBinOp::Mod, MirConstant::UInt(10)),
+        &types,
+        &interner,
+    );
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(&lir_mod_u64, &[Scalar::Ptr(0), Scalar::I8(-3)], &mut host),
+        Outcome::Returned(vec![Scalar::I64(7)])
+    );
+
+    // i8 + i8 -> u64 executes signed addition first: (-5) + 10 == 5, (-5) + 2 traps StoreOverflow.
+    let add_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, i8_ty), param(1, i8_ty)],
+        locals: vec![local(0, i8_ty), local(1, i8_ty), local(2, u64_ty)],
+        temps: vec![],
+        blocks: vec![block(
+            0,
+            vec![assign_place(
+                MirPlace::local(MirLocalId(2)),
+                0,
+                u64_ty,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                },
+            )],
+            MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(2))))),
+        )],
+        return_ty: u64_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let (lir_add, _) = lower_decode_validate(add_fn, &types, &interner);
+    let mut host = WideOpsHost::default();
+    assert_eq!(
+        eval(
+            &lir_add,
+            &[Scalar::Ptr(0), Scalar::I8(-5), Scalar::I8(10)],
+            &mut host
+        ),
+        Outcome::Returned(vec![Scalar::I64(5)])
+    );
+    let mut host = WideOpsHost::default();
+    assert!(
+        matches!(
+            eval(
+                &lir_add,
+                &[Scalar::Ptr(0), Scalar::I8(-5), Scalar::I8(2)],
+                &mut host
+            ),
+            Outcome::Trapped {
+                kind: TrapKind::StoreOverflow,
+                ..
+            }
+        ),
+        "(-5i8) + 2i8 -> u64 must trap StoreOverflow"
+    );
+}
