@@ -2221,3 +2221,153 @@ fn numeric_scopes_restore_and_scale_with_bindings() {
     assert_eq!(measure(128) - baseline, 256);
     assert_eq!(measure(256) - baseline, 512);
 }
+
+fn wide_numeric_document(prefix_len: u32, sibling_count: u32) -> AirDocument {
+    let mut interner = Interner::new();
+    let doc = post_transform_fixture(&mut interner);
+    let original = &doc.program.functions[0].body.bindings;
+    let machine_template = original.iter().find(|b| b.value == AirValueId(2)).unwrap();
+    let exact_template = original.iter().find(|b| b.value == AirValueId(13)).unwrap();
+    let mat_template = original.iter().find(|b| b.value == AirValueId(10)).unwrap();
+
+    let mut next_id = 100_u32;
+    let mut next_value = || {
+        let id = AirValueId(next_id);
+        next_id += 1;
+        id
+    };
+
+    let make_exact = |value: AirValueId| {
+        let mut exact = exact_template.clone();
+        exact.value = value;
+        exact
+    };
+    let make_materialize = |value: AirValueId, operand: AirValueId| {
+        let mut mat = mat_template.clone();
+        mat.value = value;
+        mat.expr = AirExpr::Materialize {
+            width: radix_types::NumericWidth::F64,
+            value: operand,
+        };
+        mat
+    };
+    let make_nested_block = |exact_val: AirValueId, mat_val: AirValueId| {
+        AirBlock::new(
+            vec![make_exact(exact_val), make_materialize(mat_val, exact_val)],
+            Some(mat_val),
+            span(200, 210),
+        )
+    };
+
+    let mut bindings = Vec::new();
+    for _ in 0..prefix_len {
+        let mut prefix_binding = machine_template.clone();
+        prefix_binding.value = next_value();
+        bindings.push(prefix_binding);
+    }
+
+    let cond = AirValueId(0);
+    for _ in 0..sibling_count {
+        let b_exact = next_value();
+        let b_mat = next_value();
+        let mut block_binding = machine_template.clone();
+        block_binding.value = next_value();
+        block_binding.expr = AirExpr::Block(Box::new(make_nested_block(b_exact, b_mat)));
+        bindings.push(block_binding);
+
+        let t_exact = next_value();
+        let t_mat = next_value();
+        let e_exact = next_value();
+        let e_mat = next_value();
+        let mut if_binding = machine_template.clone();
+        if_binding.value = next_value();
+        if_binding.expr = AirExpr::If {
+            cond,
+            then_block: Box::new(make_nested_block(t_exact, t_mat)),
+            else_block: Some(Box::new(make_nested_block(e_exact, e_mat))),
+        };
+        bindings.push(if_binding);
+
+        let a0_exact = next_value();
+        let a0_mat = next_value();
+        let a1_exact = next_value();
+        let a1_mat = next_value();
+        let mut match_binding = machine_template.clone();
+        match_binding.value = next_value();
+        match_binding.expr = AirExpr::Match {
+            scrutinees: vec![cond],
+            arms: vec![
+                AirMatchArm {
+                    patterns: vec![AirPattern::Wildcard],
+                    body: make_nested_block(a0_exact, a0_mat),
+                    span: span(210, 220),
+                },
+                AirMatchArm {
+                    patterns: vec![AirPattern::Literal(AirLiteral::Int(0))],
+                    body: make_nested_block(a1_exact, a1_mat),
+                    span: span(220, 230),
+                },
+            ],
+        };
+        bindings.push(match_binding);
+    }
+
+    let mut program = doc.program;
+    program.functions[0].body.bindings.extend(bindings);
+    document_from_program(program, doc.types, doc.companions).expect("wide numeric document")
+}
+
+#[test]
+fn validate_numeric_block_allocations_do_not_scale_with_prefix_times_siblings() {
+    use super::FxHashMap;
+    use super::validate_numeric_block;
+    use crate::scope_allocations_test::measure_allocations;
+
+    let measure_block = |prefix_len: u32, sibling_count: u32| {
+        let doc = wide_numeric_document(prefix_len, sibling_count);
+        let mut visible = FxHashMap::default();
+        for param in &doc.program.functions[0].params {
+            visible.insert(param.value, param.ty);
+        }
+        let (result, stats) = measure_allocations(|| {
+            validate_numeric_block(&doc.program.functions[0].body, &doc.types, &mut visible)
+        });
+        result.expect("wide numeric block validates");
+        stats
+    };
+
+    let narrow_n = measure_block(16, 128);
+    let narrow_2n = measure_block(16, 256);
+    let wide_n = measure_block(1024, 128);
+    let wide_2n = measure_block(1024, 256);
+
+    let narrow_delta_bytes = narrow_2n.bytes.saturating_sub(narrow_n.bytes);
+    let wide_delta_bytes = wide_2n.bytes.saturating_sub(wide_n.bytes);
+    // Each of the 5*128 extra nested scopes allocates only a tiny undo buffer,
+    // never cloning the `prefix_len`-entry `visible` map (~16 KiB per clone at 1024).
+    assert!(
+        wide_delta_bytes <= narrow_delta_bytes.saturating_mul(2).saturating_add(16_384)
+            && wide_delta_bytes < 64 * 1024,
+        "validate_numeric_block 2N-N bytes ({wide_delta_bytes}) scaled with prefix*siblings (narrow {narrow_delta_bytes})"
+    );
+
+    let measure_doc = |prefix_len: u32, sibling_count: u32| {
+        let doc = wide_numeric_document(prefix_len, sibling_count);
+        let (result, stats) = measure_allocations(|| validate_document(&doc));
+        result.expect("wide numeric document validates");
+        stats
+    };
+
+    let doc_narrow_n = measure_doc(16, 128);
+    let doc_narrow_2n = measure_doc(16, 256);
+    let doc_wide_n = measure_doc(1024, 128);
+    let doc_wide_2n = measure_doc(1024, 256);
+
+    let doc_narrow_delta = doc_narrow_2n.bytes.saturating_sub(doc_narrow_n.bytes);
+    let doc_wide_delta = doc_wide_2n.bytes.saturating_sub(doc_wide_n.bytes);
+    assert!(
+        doc_wide_delta <= doc_narrow_delta.saturating_mul(2).saturating_add(131_072)
+            && doc_wide_delta < 512 * 1024,
+        "validate_document 2N-N bytes ({doc_wide_delta}) scaled with prefix*siblings (narrow {doc_narrow_delta})"
+    );
+}

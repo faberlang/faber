@@ -646,3 +646,333 @@ fn sexp_functions_round_trip_and_validate_device_posture() {
         );
     }
 }
+
+fn scope_test_program(interner: &mut Interner, body: AirBlock) -> AirProgram {
+    AirProgram {
+        functions: vec![AirFunction {
+            id: AirFunctionId(0),
+            source: DefId(100),
+            name: interner.intern("scope_test"),
+            params: vec![AirParam {
+                value: AirValueId(0),
+                source: DefId(101),
+                name: Some(interner.intern("p0")),
+                ty: TypeId(0),
+                mode: HirParamMode::Owned,
+                span: span(1, 2),
+            }],
+            body,
+            return_ty: TypeId(0),
+            span: span(1, 100),
+            device: false,
+            role: AirOriginRole::Primal,
+        }],
+    }
+}
+
+#[test]
+fn validate_function_scopes_isolates_nested_blocks_branches_and_match_arms() {
+    let mut interner = Interner::new();
+    let v0 = AirValueId(0);
+    let v1 = AirValueId(1);
+    let v2 = AirValueId(2);
+    let v3 = AirValueId(3);
+    let v4 = AirValueId(4);
+    let v5 = AirValueId(5);
+    let v6 = AirValueId(6);
+    let v7 = AirValueId(7);
+    let v8 = AirValueId(8);
+    let v9 = AirValueId(9);
+
+    let binding = |value: AirValueId, expr: AirExpr| AirBinding {
+        value,
+        expr,
+        ty: TypeId(0),
+        span: span(10, 20),
+        role: AirOriginRole::Primal,
+    };
+
+    let valid = scope_test_program(
+        &mut interner,
+        AirBlock::new(
+            vec![
+                binding(v1, AirExpr::Copy(v0)),
+                binding(
+                    v7,
+                    AirExpr::Block(Box::new(AirBlock::new(
+                        vec![binding(v2, AirExpr::Copy(v1))],
+                        Some(v2),
+                        span(20, 30),
+                    ))),
+                ),
+                binding(
+                    v8,
+                    AirExpr::If {
+                        cond: v1,
+                        then_block: Box::new(AirBlock::new(
+                            vec![binding(v3, AirExpr::Copy(v1))],
+                            Some(v3),
+                            span(30, 40),
+                        )),
+                        else_block: Some(Box::new(AirBlock::new(
+                            vec![binding(v4, AirExpr::Copy(v1))],
+                            Some(v4),
+                            span(40, 50),
+                        ))),
+                    },
+                ),
+                binding(
+                    v9,
+                    AirExpr::Match {
+                        scrutinees: vec![v1],
+                        arms: vec![
+                            AirMatchArm {
+                                patterns: vec![AirPattern::Wildcard],
+                                body: AirBlock::new(
+                                    vec![binding(v5, AirExpr::Copy(v1))],
+                                    Some(v5),
+                                    span(50, 60),
+                                ),
+                                span: span(50, 60),
+                            },
+                            AirMatchArm {
+                                patterns: vec![AirPattern::Literal(AirLiteral::Int(0))],
+                                body: AirBlock::new(
+                                    vec![binding(v6, AirExpr::Copy(v1))],
+                                    Some(v6),
+                                    span(60, 70),
+                                ),
+                                span: span(60, 70),
+                            },
+                        ],
+                    },
+                ),
+            ],
+            Some(v9),
+            span(5, 90),
+        ),
+    );
+    validate_function_scopes(&valid).expect("isolated nested scopes validate");
+
+    // Bindings from any nested block, branch, or arm must not escape to outer result.
+    for escaped in [v2, v3, v4, v5, v6] {
+        let mut leaking = valid.clone();
+        leaking.functions[0].body.result = Some(escaped);
+        assert!(
+            matches!(
+                validate_function_scopes(&leaking),
+                Err(FunctionCodecError::DanglingReference { .. })
+            ),
+            "expected dangling reference for escaped v{}",
+            escaped.0
+        );
+    }
+
+    // Sibling branch isolation: else_block cannot see then_block binding v3.
+    let mut sibling_branch_leak = valid.clone();
+    if let AirExpr::If {
+        else_block: Some(else_block),
+        ..
+    } = &mut sibling_branch_leak.functions[0].body.bindings[2].expr
+    {
+        else_block.bindings[0].expr = AirExpr::Copy(v3);
+    }
+    assert!(matches!(
+        validate_function_scopes(&sibling_branch_leak),
+        Err(FunctionCodecError::DanglingReference { .. })
+    ));
+
+    // Sibling arm isolation: arm 1 cannot see arm 0 binding v5.
+    let mut sibling_arm_leak = valid.clone();
+    if let AirExpr::Match { arms, .. } = &mut sibling_arm_leak.functions[0].body.bindings[3].expr {
+        arms[1].body.bindings[0].expr = AirExpr::Copy(v5);
+    }
+    assert!(matches!(
+        validate_function_scopes(&sibling_arm_leak),
+        Err(FunctionCodecError::DanglingReference { .. })
+    ));
+
+    // Duplicate value IDs across sibling arms are still rejected as Malformed.
+    let mut dup_arm = valid.clone();
+    if let AirExpr::Match { arms, .. } = &mut dup_arm.functions[0].body.bindings[3].expr {
+        arms[1].body.bindings[0].value = v5;
+        arms[1].body.result = Some(v5);
+    }
+    assert!(matches!(
+        validate_function_scopes(&dup_arm),
+        Err(FunctionCodecError::Malformed { ref detail }) if detail.contains("duplicate value v5")
+    ));
+
+    // Rebinding an outer value ID inside a nested block is rejected as Malformed.
+    let mut dup_outer = valid;
+    if let AirExpr::Block(inner) = &mut dup_outer.functions[0].body.bindings[1].expr {
+        inner.bindings[0].value = v1;
+        inner.result = Some(v1);
+    }
+    assert!(matches!(
+        validate_function_scopes(&dup_outer),
+        Err(FunctionCodecError::Malformed { ref detail }) if detail.contains("duplicate value v1")
+    ));
+}
+
+fn wide_scope_program(prefix_len: u32, sibling_count: u32) -> AirProgram {
+    let mut interner = Interner::new();
+    let param = AirValueId(0);
+    let mut next_id = 1_u32;
+    let mut next_value = || {
+        let id = AirValueId(next_id);
+        next_id += 1;
+        id
+    };
+
+    let mut bindings = Vec::with_capacity((prefix_len + sibling_count * 3) as usize);
+    for _ in 0..prefix_len {
+        let val = next_value();
+        bindings.push(AirBinding {
+            value: val,
+            expr: AirExpr::Literal(AirLiteral::Int(1)),
+            ty: TypeId(0),
+            span: span(10, 20),
+            role: AirOriginRole::Primal,
+        });
+    }
+
+    for _ in 0..sibling_count {
+        let inner_block_val = next_value();
+        let outer_block_val = next_value();
+        bindings.push(AirBinding {
+            value: outer_block_val,
+            expr: AirExpr::Block(Box::new(AirBlock::new(
+                vec![AirBinding {
+                    value: inner_block_val,
+                    expr: AirExpr::Copy(param),
+                    ty: TypeId(0),
+                    span: span(20, 30),
+                    role: AirOriginRole::Primal,
+                }],
+                Some(inner_block_val),
+                span(20, 30),
+            ))),
+            ty: TypeId(0),
+            span: span(20, 30),
+            role: AirOriginRole::Primal,
+        });
+
+        let then_val = next_value();
+        let else_val = next_value();
+        let if_val = next_value();
+        bindings.push(AirBinding {
+            value: if_val,
+            expr: AirExpr::If {
+                cond: param,
+                then_block: Box::new(AirBlock::new(
+                    vec![AirBinding {
+                        value: then_val,
+                        expr: AirExpr::Copy(param),
+                        ty: TypeId(0),
+                        span: span(30, 40),
+                        role: AirOriginRole::Primal,
+                    }],
+                    Some(then_val),
+                    span(30, 40),
+                )),
+                else_block: Some(Box::new(AirBlock::new(
+                    vec![AirBinding {
+                        value: else_val,
+                        expr: AirExpr::Copy(param),
+                        ty: TypeId(0),
+                        span: span(40, 50),
+                        role: AirOriginRole::Primal,
+                    }],
+                    Some(else_val),
+                    span(40, 50),
+                ))),
+            },
+            ty: TypeId(0),
+            span: span(30, 50),
+            role: AirOriginRole::Primal,
+        });
+
+        let arm0_val = next_value();
+        let arm1_val = next_value();
+        let match_val = next_value();
+        bindings.push(AirBinding {
+            value: match_val,
+            expr: AirExpr::Match {
+                scrutinees: vec![param],
+                arms: vec![
+                    AirMatchArm {
+                        patterns: vec![AirPattern::Wildcard],
+                        body: AirBlock::new(
+                            vec![AirBinding {
+                                value: arm0_val,
+                                expr: AirExpr::Copy(param),
+                                ty: TypeId(0),
+                                span: span(50, 60),
+                                role: AirOriginRole::Primal,
+                            }],
+                            Some(arm0_val),
+                            span(50, 60),
+                        ),
+                        span: span(50, 60),
+                    },
+                    AirMatchArm {
+                        patterns: vec![AirPattern::Literal(AirLiteral::Int(0))],
+                        body: AirBlock::new(
+                            vec![AirBinding {
+                                value: arm1_val,
+                                expr: AirExpr::Copy(param),
+                                ty: TypeId(0),
+                                span: span(60, 70),
+                                role: AirOriginRole::Primal,
+                            }],
+                            Some(arm1_val),
+                            span(60, 70),
+                        ),
+                        span: span(60, 70),
+                    },
+                ],
+            },
+            ty: TypeId(0),
+            span: span(50, 70),
+            role: AirOriginRole::Primal,
+        });
+    }
+
+    let result = bindings.last().map(|binding| binding.value);
+    scope_test_program(&mut interner, AirBlock::new(bindings, result, span(5, 90)))
+}
+
+#[test]
+fn validate_function_scopes_allocations_do_not_scale_with_prefix_times_siblings() {
+    use crate::scope_allocations_test::measure_allocations;
+
+    let measure = |prefix_len: u32, sibling_count: u32| {
+        let program = wide_scope_program(prefix_len, sibling_count);
+        let (result, stats) = measure_allocations(|| validate_function_scopes(&program));
+        result.expect("wide scope fixture validates");
+        stats
+    };
+
+    let narrow_n = measure(16, 128);
+    let narrow_2n = measure(16, 256);
+    let wide_n = measure(1024, 128);
+    let wide_2n = measure(1024, 256);
+
+    // 256 siblings * 5 nested scopes = 1,280 nested blocks/branches/arms.
+    // Sharing `visible` via the undo stack keeps total allocations logarithmic
+    // in total bindings rather than one snapshot per nested scope.
+    assert!(
+        wide_2n.count < 64,
+        "expected O(log(prefix + siblings)) allocations, got {} across 1,280 nested scopes",
+        wide_2n.count
+    );
+
+    let narrow_delta_bytes = narrow_2n.bytes.saturating_sub(narrow_n.bytes);
+    let wide_delta_bytes = wide_2n.bytes.saturating_sub(wide_n.bytes);
+    assert!(
+        wide_delta_bytes <= narrow_delta_bytes.saturating_mul(4).saturating_add(65_536)
+            && wide_delta_bytes < 256 * 1024,
+        "wide 2N-N byte delta ({wide_delta_bytes}) scaled with prefix*siblings (narrow delta {narrow_delta_bytes})"
+    );
+}

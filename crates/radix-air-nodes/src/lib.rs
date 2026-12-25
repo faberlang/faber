@@ -23,3 +23,7 @@ pub use nodes::{
 };
 pub use radix_hir::{DefId, HirParamMode};
 pub use radix_lexer::{Interner, Span};
+
+#[cfg(test)]
+#[path = "scope_allocations_test.rs"]
+pub(crate) mod scope_allocations_test;
