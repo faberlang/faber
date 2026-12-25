@@ -3139,6 +3139,7 @@ fn append_shifted_program<'merged>(
     let parts = LibraryMirParts {
         program,
         carried_ranges: std::mem::take(&mut incoming_context.carried_ranges),
+        proven_int_ranges: std::mem::take(&mut incoming_context.proven_int_ranges),
         environments: incoming.closure_environments,
         templates: incoming.generic_templates,
         generic_params: incoming.generic_params,
@@ -3214,6 +3215,10 @@ fn append_shifted_library_parts<'a>(
         }
     }
     context.carried_ranges.append(&mut library.carried_ranges);
+    for (function, ranges) in std::mem::take(&mut library.proven_int_ranges) {
+        let shifted = checked_shifted_function_id(function, offset, diagnostic_path)?;
+        context.proven_int_ranges.insert(shifted, ranges);
+    }
     merge_shifted_device_function_metadata(
         &mut merged.device_function_metadata,
         &library.device_function_metadata,

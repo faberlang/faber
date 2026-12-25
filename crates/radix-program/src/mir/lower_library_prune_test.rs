@@ -52,6 +52,7 @@ fn reachability_library(
         display_tokens: radix_mir::MirDisplayTokens::default(),
         monomorphizations: Vec::new(),
         carried_ranges: Vec::new(),
+        proven_int_ranges: handroll::FxHashMap::default(),
     }
 }
 
@@ -402,5 +403,42 @@ fn host_lane_launch_retains_and_compacts_body_and_function_capture() {
     assert_eq!(
         call.args[1],
         MirOperand::Constant(MirConstant::Function(MirFunctionId(2)))
+    );
+}
+
+#[test]
+fn library_pruning_drops_dead_and_reindexes_live_proven_int_ranges() {
+    use radix_mir::{MirFunctionIntRanges, MirIntRange, MirLocalId, MirTempId};
+
+    let mut lib = reachability_library(
+        vec![
+            reachability_function(0, 100, vec![]),
+            reachability_function(1, 101, vec![]),
+            reachability_function(2, 102, vec![]),
+        ],
+        vec![],
+    );
+    let mut dead_ranges = MirFunctionIntRanges::default();
+    dead_ranges
+        .locals
+        .insert(MirLocalId(0), MirIntRange { min: 1, max: 2 });
+    let mut live_ranges = MirFunctionIntRanges::default();
+    live_ranges
+        .temps
+        .insert(MirTempId(3), MirIntRange { min: 10, max: 20 });
+    lib.proven_int_ranges.insert(MirFunctionId(1), dead_ranges);
+    lib.proven_int_ranges.insert(MirFunctionId(2), live_ranges);
+
+    let mut libraries = vec![lib];
+    prune_unreachable_library_functions(&mut libraries, &mut HashSet::from([DefId(102)]));
+    let pruned = &libraries[0];
+    assert_eq!(pruned.program.functions.len(), 1);
+    assert_eq!(pruned.proven_int_ranges.len(), 1);
+    assert_eq!(
+        pruned
+            .proven_int_ranges
+            .get(&MirFunctionId(0))
+            .and_then(|r| r.temps.get(&MirTempId(3))),
+        Some(&MirIntRange { min: 10, max: 20 })
     );
 }

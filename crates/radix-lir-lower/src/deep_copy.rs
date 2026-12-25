@@ -2024,6 +2024,7 @@ pub(crate) fn build_deep_copy_helper(
         temp_storage: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: HashMap::new(),
+        proven_int_ranges: None,
         record_field_orders: HashMap::new(),
         val_reprs: HashMap::new(),
         block_val_tys: HashMap::new(),

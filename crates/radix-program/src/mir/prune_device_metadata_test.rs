@@ -89,6 +89,7 @@ fn library(
         display_tokens: radix_mir::MirDisplayTokens::default(),
         monomorphizations: Vec::new(),
         carried_ranges: Vec::new(),
+        proven_int_ranges: handroll::FxHashMap::default(),
     }
 }
 

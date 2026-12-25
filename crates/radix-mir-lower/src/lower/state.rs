@@ -758,6 +758,8 @@ pub(in crate::lower) struct LoweringAuxState {
     /// coordinate bindings while their bodies lower; range lowering reads them
     /// as bound facts.
     pub(in crate::lower) guard_ceilings: Vec<(DefId, i128)>,
+    /// Candidate proven finite `i128` intervals collected while lowering this body.
+    pub(in crate::lower) proven_int_ranges: super::proven_int_ranges::ProvenIntRangeCandidates,
 }
 
 #[cfg(test)]

@@ -296,10 +296,10 @@ pub use ty::{
 pub use validate::{
     APPLIED_STRUCT_FIELD_ARGUMENT_COUNT_MISMATCH, DEFERRED_VECTOR_OP_SURVIVED, DetachedMir,
     INTEGER_PAYLOAD_I64_SENTINEL, INTEGER_PAYLOAD_U8_SENTINEL, INTEGER_PAYLOAD_U64_SENTINEL,
-    MirEnumRepresentation, MirFunctionSignature, MirInterner, MirParamSignature,
-    MirScalarValueDomain, MirTypeTable, MirValidationContext, MirValidationError,
-    TENSOR_PERMUTE_MISMATCH, UNCONSUMED_PERMUTE_STAGING, ValidatedMir, validate_program,
-    validate_program_with_device_roles,
+    MirEnumRepresentation, MirFunctionIntRanges, MirFunctionSignature, MirIntRange, MirInterner,
+    MirParamSignature, MirScalarValueDomain, MirTypeTable, MirValidationContext,
+    MirValidationError, TENSOR_PERMUTE_MISMATCH, UNCONSUMED_PERMUTE_STAGING, ValidatedMir,
+    validate_program, validate_program_with_device_roles,
 };
 // Read-only visitors and CFG successor enumeration.
 pub use visit::{

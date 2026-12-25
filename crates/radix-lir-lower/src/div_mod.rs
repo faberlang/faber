@@ -1,6 +1,7 @@
 //! Integer division and remainder lowering, including constant power-of-two
 //! strength reduction and division-by-zero / `MIN / -1` guard elision.
 
+use super::proven_range::{proven_nonzero, proven_not_neg_one, proven_pos_div_mod_range};
 use super::wide_int_ops::widest_int_op_info;
 use super::{
     BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, emit, int_constant, scalar,
@@ -9,7 +10,7 @@ use super::{
 use radix_lir::{
     BitOp, Block, BlockHint, CmpOp, ConvertOp, Inst, IntBinOp, Op, Term, TrapKind, Ty, ValId,
 };
-use radix_mir::{MirBinOp, MirConstant, MirOperand};
+use radix_mir::{MirBinOp, MirConstant, MirIntRange, MirOperand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConstInt {
@@ -228,6 +229,7 @@ fn pos_const_div_mod_range(
 }
 
 impl FnLowerer<'_> {
+    #[allow(clippy::too_many_arguments)]
     fn try_finish_proven_div_mod(
         &mut self,
         cursor: &mut BlockCursor,
@@ -237,12 +239,21 @@ impl FnLowerer<'_> {
         op_info: ScalarInfo,
         dst_info: ScalarInfo,
         rhs_const: Option<ConstInt>,
+        lhs_proven: Option<MirIntRange>,
+        rhs_proven: Option<MirIntRange>,
     ) -> Option<ValId> {
-        let ConstInt::Pos(d) = rhs_const? else {
-            return None;
-        };
         let dst_range = scalar_int_range(dst_info)?;
-        let result_range = pos_const_div_mod_range(base_op, lhs_info, op_info, d)?;
+        let result_range = if let Some(ConstInt::Pos(d)) = rhs_const {
+            pos_const_div_mod_range(base_op, lhs_info, op_info, d)?
+        } else {
+            let (lo, hi) =
+                proven_pos_div_mod_range(base_op, lhs_info, op_info, lhs_proven, rhs_proven)?;
+            if lo >= 0 {
+                IntRange::Unsigned(lo.cast_unsigned(), hi.cast_unsigned())
+            } else {
+                IntRange::Signed(lo, hi)
+            }
+        };
         if !result_range.fits_in(dst_range) {
             return None;
         }
@@ -323,7 +334,17 @@ impl FnLowerer<'_> {
             self.emit_bit(&mut cursor.insts, shift_op, op_info.ty, lhs, shift_val)
         };
         let out = self
-            .try_finish_proven_div_mod(cursor, out, base_op, lhs_info, op_info, dst_info, Some(c))
+            .try_finish_proven_div_mod(
+                cursor,
+                out,
+                base_op,
+                lhs_info,
+                op_info,
+                dst_info,
+                Some(c),
+                None,
+                None,
+            )
             .unwrap_or_else(|| {
                 self.finish_scalar_to_dst(cursor, completed_blocks, out, op_info, dst_info)
             });
@@ -339,11 +360,14 @@ impl FnLowerer<'_> {
         lhs_info: ScalarInfo,
         dst_info: ScalarInfo,
         rhs_const: Option<ConstInt>,
+        lhs_proven: Option<MirIntRange>,
+        rhs_proven: Option<MirIntRange>,
         is_modular_div: bool,
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
     ) -> Result<(ValId, ScalarInfo), LowerError> {
-        let rhs_known_nonzero = matches!(rhs_const, Some(ConstInt::Pos(_) | ConstInt::Neg(_)));
+        let rhs_known_nonzero = matches!(rhs_const, Some(ConstInt::Pos(_) | ConstInt::Neg(_)))
+            || proven_nonzero(rhs_proven);
         // WHY: Non-modular divisions rely on the built-in `TrapKind::DivisionByZero`
         // contract of `SDivFloor`/`SRemFloor`/`UDiv`/`URem`; only modular divisions
         // with a possibly-zero divisor need an explicit pre-check to carry the
@@ -375,8 +399,14 @@ impl FnLowerer<'_> {
             (MirBinOp::Div, true) => IntBinOp::UDiv,
             _ => IntBinOp::URem,
         };
-        let rhs_may_be_neg_one = rhs_const.is_none_or(|c| matches!(c, ConstInt::Neg(-1)));
+        let rhs_may_be_neg_one = rhs_const.is_none_or(|c| matches!(c, ConstInt::Neg(-1)))
+            && !proven_not_neg_one(rhs_proven);
+        let lhs_may_be_min = match scalar_int_range(lhs_info) {
+            Some(IntRange::Signed(min, _)) => lhs_proven.is_none_or(|r| r.min <= min),
+            _ => true,
+        };
         if rhs_may_be_neg_one
+            && lhs_may_be_min
             && matches!(
                 dst_info.policy,
                 ScalarPolicy::WrappingSigned | ScalarPolicy::SaturatingSigned
@@ -481,7 +511,8 @@ impl FnLowerer<'_> {
             });
             let out = self
                 .try_finish_proven_div_mod(
-                    cursor, out, base_op, lhs_info, lhs_info, dst_info, rhs_const,
+                    cursor, out, base_op, lhs_info, lhs_info, dst_info, rhs_const, lhs_proven,
+                    rhs_proven,
                 )
                 .unwrap_or_else(|| {
                     self.finish_scalar_to_dst(cursor, completed_blocks, out, lhs_info, dst_info)
