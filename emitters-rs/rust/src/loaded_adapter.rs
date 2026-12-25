@@ -358,6 +358,11 @@ pub fn used_import_defs(resolved_uses: &[ResolvedUseWire]) -> FxHashSet<DefId> {
     resolved_uses.iter().filter_map(|row| row.local).collect()
 }
 
+/// Borrowed HIR + interner view for a resolved local sibling unit when local
+/// providers are omitted from `unit.provider_units`.
+pub(crate) type LocalImportLookup<'a> =
+    dyn Fn(&radix_hir::HirImport) -> Option<(&'a HirModule, &'a Interner)> + 'a;
+
 /// Adapter exposing `ResolverSnapshot` (and carried provider interfaces) through `NamespaceImportLookup`.
 pub struct ResolverSnapshotBridge<'a> {
     pub resolver: &'a ResolverSnapshot,
@@ -371,8 +376,23 @@ impl<'a> ResolverSnapshotBridge<'a> {
         hir: &HirModule,
         provider_units: &BTreeMap<String, LoadedProviderEntry>,
     ) -> Self {
-        let interface_methods =
-            collect_carried_interface_methods(resolver, interner, hir, provider_units);
+        Self::new_with_local_lookup(resolver, interner, hir, provider_units, None)
+    }
+
+    pub(crate) fn new_with_local_lookup<'u>(
+        resolver: &'a ResolverSnapshot,
+        interner: &Interner,
+        hir: &HirModule,
+        provider_units: &BTreeMap<String, LoadedProviderEntry>,
+        local_lookup: Option<&LocalImportLookup<'u>>,
+    ) -> Self {
+        let interface_methods = collect_carried_interface_methods(
+            resolver,
+            interner,
+            hir,
+            provider_units,
+            local_lookup,
+        );
         Self {
             resolver,
             interface_methods,
@@ -396,11 +416,12 @@ impl<'a> ResolverSnapshotBridge<'a> {
     }
 }
 
-fn collect_carried_interface_methods(
+fn collect_carried_interface_methods<'u>(
     resolver: &ResolverSnapshot,
     interner: &Interner,
     hir: &HirModule,
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
+    local_lookup: Option<&LocalImportLookup<'u>>,
 ) -> Vec<(DefId, Vec<Symbol>)> {
     let mut surfaces = Vec::new();
     let mut seen = FxHashSet::default();
@@ -409,17 +430,26 @@ fn collect_carried_interface_methods(
             continue;
         };
         let import_path = interner.resolve(import.path);
-        let Some(LoadedProviderEntry::Unit(provider)) = provider_units.get(import_path) else {
-            continue;
+        let (target_hir, target_interner) = match provider_units.get(import_path) {
+            Some(LoadedProviderEntry::Unit(provider)) => {
+                (&provider.artifact.hir, &provider.interner)
+            }
+            Some(LoadedProviderEntry::Failed { .. }) => continue,
+            None => {
+                let Some(found) = local_lookup.and_then(|lookup| lookup(import)) else {
+                    continue;
+                };
+                found
+            }
         };
         let mut provider_interfaces: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
-        for pitem in &provider.artifact.hir.items {
+        for pitem in &target_hir.items {
             if let HirItemKind::Interface(iface) = &pitem.kind {
-                let name = provider.interner.resolve(iface.name);
+                let name = target_interner.resolve(iface.name);
                 let methods: Vec<&str> = iface
                     .methods
                     .iter()
-                    .map(|m| provider.interner.resolve(m.name))
+                    .map(|m| target_interner.resolve(m.name))
                     .collect();
                 provider_interfaces.insert(name, methods);
             }
@@ -728,6 +758,18 @@ pub(crate) fn register_norma_sink_types(
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
+    let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
+    register_norma_sink_types_with_bridge(resolver, interner, hir, provider_units, &bridge, info);
+}
+
+pub(crate) fn register_norma_sink_types_with_bridge(
+    resolver: &ResolverSnapshot,
+    interner: &Interner,
+    hir: &HirModule,
+    provider_units: &BTreeMap<String, LoadedProviderEntry>,
+    bridge: &ResolverSnapshotBridge<'_>,
+    info: &mut ImportedNamespaceInfo<'_>,
+) {
     let provider =
         ["norma:sink", "faber:sink"]
             .iter()
@@ -735,7 +777,6 @@ pub(crate) fn register_norma_sink_types(
                 Some(LoadedProviderEntry::Unit(provider)) => Some(provider),
                 _ => None,
             });
-    let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
     let explicit_bindings = hir
         .items
         .iter()
@@ -781,7 +822,7 @@ pub(crate) fn register_norma_sink_types(
         if let Some(provider) = provider {
             crate::import_params::collect_sibling_mut_self_methods(
                 interner,
-                &bridge,
+                bridge,
                 binding,
                 &provider.artifact.hir,
                 &provider.interner,

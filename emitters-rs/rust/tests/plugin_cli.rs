@@ -60,6 +60,7 @@ fn capabilities_reports_protocol_v1_and_hir_schema() {
     #[cfg(not(windows))]
     assert_eq!(payload["output_extension"], "");
     assert_eq!(payload["supports_package"], true);
+    assert_eq!(payload["package_omit_local_providers"], true);
     assert_eq!(payload["supports_build"], true);
     assert_eq!(payload["distinct_build_verb"], true);
     assert_eq!(payload["supports_emit_library"], true);
