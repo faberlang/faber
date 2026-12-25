@@ -1083,8 +1083,8 @@ fn emit_frint(mut encode.CodeBuf cb, bool is64, types.RoundingMode mode, signed 
 
 fn float_int_bounds_for_dest(float_ops.IntDestTy dst) → FloatIntBounds {
     match dst {
-        case float_ops.IntDestTy.S8 then return FloatIntBounds { min_bits ← -4590163801831489536, max_bits ← 0x405fc00000000000, upper_excl ← false }
-        case float_ops.IntDestTy.S16 then return FloatIntBounds { min_bits ← -4562135379413237760, max_bits ← 0x40dfffc000000000, upper_excl ← false }
+        case float_ops.IntDestTy.S8 then return FloatIntBounds { min_bits ← -4584664420663164928, max_bits ← 0x405fc00000000000, upper_excl ← false }
+        case float_ops.IntDestTy.S16 then return FloatIntBounds { min_bits ← -4548635623644200960, max_bits ← 0x40dfffc000000000, upper_excl ← false }
         case float_ops.IntDestTy.S32 then return FloatIntBounds { min_bits ← -4476578029606273024, max_bits ← 0x41dfffffffc00000, upper_excl ← false }
         case float_ops.IntDestTy.S64 then return FloatIntBounds { min_bits ← -4332462841530417152, max_bits ← 0x43e0000000000000, upper_excl ← true }
         case float_ops.IntDestTy.U8 then return FloatIntBounds { min_bits ← 0, max_bits ← 0x406fe00000000000, upper_excl ← false }
@@ -3596,6 +3596,67 @@ test "select_float_constraint handles FMA contraction, IEEE NaN compare, and tra
     assert fc_asm.contains("brk #1")
     assert fc_asm.contains("fcvtzs x20, d16")
     assert ¬ fc_asm.contains(".long")
+}
+
+test "select_float_constraint emits exact IEEE-754 f64 bounds for S8, S16, S32, S64, and unsigned FpToInt" {
+    let profile.TargetProfile linux ← profile.aarch64_unknown_linux_gnu()
+    let ir.Origin orig ← mk_orig(0, 0, 1)
+    let select_wide_fp.WideFpSelectContext ctx ← mk_trivial_ctx(linux, reg_plan.AllocMode.Optimized, true)
+
+    # S8 bounds: [-128.0 = 0xC060000000000000, 127.0 = 0x405FC00000000000]
+    let float_ops.FloatConstraint fc_s8 ← float_ops.FloatConstraint { id ← 10, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S8, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s8 ← encode.new_code_buf()
+    must_select_float(mut cb_s8, ctx, verify_float_ok(fc_s8, linux), 19, 0, -1)
+    let string s8_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s8.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s8", section ← encode.section_text(), offset ← 0, size ← cb_s8.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s8_asm.contains("movz x10, #49248, lsl #48")
+    assert s8_asm.contains("movz x10, #49152, lsl #32")
+    assert s8_asm.contains("movk x10, #16479, lsl #48")
+    assert s8_asm.contains("brk #1")
+    assert s8_asm.contains("fcvtzs x19, d16")
+    assert s8_asm.contains("ubfm w19, w19, #0, #7")
+    assert ¬ s8_asm.contains(".long")
+
+    # S16 bounds: [-32768.0 = 0xC0E0000000000000, 32767.0 = 0x40DFFFC000000000]
+    let float_ops.FloatConstraint fc_s16 ← float_ops.FloatConstraint { id ← 11, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S16, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s16 ← encode.new_code_buf()
+    must_select_float(mut cb_s16, ctx, verify_float_ok(fc_s16, linux), 19, 0, -1)
+    let string s16_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s16.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s16", section ← encode.section_text(), offset ← 0, size ← cb_s16.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s16_asm.contains("movz x10, #49376, lsl #48")
+    assert s16_asm.contains("movz x10, #65472, lsl #32")
+    assert s16_asm.contains("movk x10, #16607, lsl #48")
+    assert s16_asm.contains("brk #1")
+    assert s16_asm.contains("fcvtzs x19, d16")
+    assert s16_asm.contains("ubfm w19, w19, #0, #15")
+    assert ¬ s16_asm.contains(".long")
+
+    # S64 bounds: [-2^63 = 0xC3E0000000000000, +2^63 excl = 0x43E0000000000000]
+    let float_ops.FloatConstraint fc_s64 ← float_ops.FloatConstraint { id ← 12, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S64, rounding ← types.RoundingMode.HalfEven, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_s64 ← encode.new_code_buf()
+    must_select_float(mut cb_s64, ctx, verify_float_ok(fc_s64, linux), 19, 0, -1)
+    let string s64_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_s64.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2s64", section ← encode.section_text(), offset ← 0, size ← cb_s64.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert s64_asm.contains("movz x10, #50144, lsl #48")
+    assert s64_asm.contains("movz x10, #17376, lsl #48")
+    assert s64_asm.contains("b.mi")
+    assert s64_asm.contains("fcvtzs x19, d16")
+
+    # U8 and U64 bounds: min 0.0, max 255.0 (0x406FE0...) and +2^64 excl (0x43F0...)
+    let float_ops.FloatConstraint fc_u8 ← float_ops.FloatConstraint { id ← 13, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← false, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.U8, rounding ← types.RoundingMode.Floor, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_u8 ← encode.new_code_buf()
+    must_select_float(mut cb_u8, ctx, verify_float_ok(fc_u8, linux), 19, 0, -1)
+    let string u8_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_u8.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2u8", section ← encode.section_text(), offset ← 0, size ← cb_u8.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert u8_asm.contains("movz x10, #0, lsl #0")
+    assert u8_asm.contains("movz x10, #57344, lsl #32")
+    assert u8_asm.contains("movk x10, #16495, lsl #48")
+    assert u8_asm.contains("fcvtzu x19, d16")
+
+    let float_ops.FloatConstraint fc_u64 ← float_ops.FloatConstraint { id ← 14, func_id ← 0, func_revision ← 1, op ← variant float_ops.FloatOp.FpToInt { is_signed ← false, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.U64, rounding ← types.RoundingMode.Ceil, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, contraction_policy ← float_ops.ContractionPolicy.ContractForbidden, origin ← orig }
+    mut encode.CodeBuf cb_u64 ← encode.new_code_buf()
+    must_select_float(mut cb_u64, ctx, verify_float_ok(fc_u64, linux), 19, 0, -1)
+    let string u64_asm ← asm.render(encode.ObjectUnit { os ← encode.target_os_linux(), text_words ← cb_u64.words, rodata ← empty, rw_data ← empty, defined ← [encode.ObjSym { name ← "f2u64", section ← encode.section_text(), offset ← 0, size ← cb_u64.words.length() * 4, global ← true }], text_relocs ← empty, data_relocs ← empty })
+    assert u64_asm.contains("movz x10, #0, lsl #0")
+    assert u64_asm.contains("movz x10, #17392, lsl #48")
+    assert u64_asm.contains("b.mi")
+    assert u64_asm.contains("fcvtzu x19, d16")
 }
 
 test "select_vector_constraint and select_atomic_constraint lower NEON v128, atomics, and refuse i128 atomics" {
