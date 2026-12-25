@@ -563,3 +563,262 @@ incipit {
         Some(&expected)
     );
 }
+
+fn find_binary_exprs_in_fn(
+    fixture: &test_support::AnalyzedFixture,
+    fn_name: &str,
+    target_op: HirBinOp,
+) -> Vec<HirId> {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    struct Scan {
+        target_op: HirBinOp,
+        ids: Vec<HirId>,
+    }
+    impl HirVisitor for Scan {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Binary(op, _, _) = &expr.kind
+                && *op == self.target_op
+            {
+                self.ids.push(expr.id);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let (_, func) = find_fn(fixture, fn_name);
+    let mut scan = Scan {
+        target_op,
+        ids: Vec::new(),
+    };
+    scan.visit_block(func.body.as_ref().expect("function body"));
+    scan.ids
+}
+
+#[test]
+fn flow_refined_div_mod_sub_add_retain_exact_binary_intervals() {
+    let source = r#"
+functio div_pos(signatus x, signatus d) → signatus {
+    si d ≻ 0 {
+        redde x / d
+    }
+    redde 0
+}
+
+functio mod_bounded(signatus x, signatus d) → signatus {
+    si d ≻ 0 et d ≼ 100 {
+        redde x % d
+    }
+    redde 0
+}
+
+functio sub_bounded(signatus a, signatus b) → signatus {
+    si a ≽ 0 et a ≼ 10 et b ≽ 0 et b ≼ 10 {
+        redde a - b
+    }
+    redde 0
+}
+
+functio add_partial(signatus a, signatus b) → signatus {
+    si a ≽ 0 et a ≼ 10 {
+        redde a + b
+    }
+    redde 0
+}
+
+functio nested_sub_div(signatus a, signatus b, signatus d) → signatus {
+    si a ≽ 0 et a ≼ 10 et b ≽ 0 et b ≼ 10 et d ≻ 0 {
+        redde (a - b) / d
+    }
+    redde 0
+}
+"#;
+    let i64_min = i128::from(i64::MIN);
+    let i64_max = i128::from(i64::MAX);
+
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    let table = &fixture.result.shape_obligations;
+
+    let divs = find_binary_exprs_in_fn(&fixture, "div_pos", HirBinOp::Div);
+    assert_eq!(divs.len(), 1, "expected one div in div_pos: {divs:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&divs[0]),
+        Some(&exact_range(i64_min, i64_max))
+    );
+
+    let mods = find_binary_exprs_in_fn(&fixture, "mod_bounded", HirBinOp::Mod);
+    assert_eq!(mods.len(), 1, "expected one mod in mod_bounded: {mods:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&mods[0]),
+        Some(&exact_range(0, 99))
+    );
+
+    let subs = find_binary_exprs_in_fn(&fixture, "sub_bounded", HirBinOp::Sub);
+    assert_eq!(subs.len(), 1, "expected one sub in sub_bounded: {subs:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&subs[0]),
+        Some(&exact_range(-10, 10))
+    );
+
+    let adds = find_binary_exprs_in_fn(&fixture, "add_partial", HirBinOp::Add);
+    assert_eq!(adds.len(), 1, "expected one add in add_partial: {adds:?}");
+    assert_eq!(
+        table.exact_host_exprs.get(&adds[0]),
+        Some(&exact_range(i64_min, i64_max + 10))
+    );
+
+    let nested_divs = find_binary_exprs_in_fn(&fixture, "nested_sub_div", HirBinOp::Div);
+    assert_eq!(nested_divs.len(), 1, "expected one div in nested_sub_div");
+    assert_eq!(
+        table.exact_host_exprs.get(&nested_divs[0]),
+        Some(&exact_range(-10, 10))
+    );
+}
+
+#[test]
+fn unguarded_div_and_policy_words_fail_closed() {
+    let source = r#"
+functio div_unguarded(signatus x, signatus d) → signatus {
+    redde x / d
+}
+
+functio wrap_sub(modulus<i8> a, modulus<i8> b) → modulus<i8> {
+    si a ≽ 0 et a ≼ 10 et b ≽ 0 et b ≼ 10 {
+        redde a - b
+    }
+    redde 0
+}
+
+functio wrap_div(modulus<i8> x, modulus<i8> d) → modulus<i8> {
+    si d ≻ 0 {
+        redde x / d
+    }
+    redde 0
+}
+
+functio wrap_mod(modulus<i8> x, modulus<i8> d) → modulus<i8> {
+    si d ≻ 0 et d ≼ 10 {
+        redde x % d
+    }
+    redde 0
+}
+
+functio sat_sub(saturatus<i8> a, saturatus<i8> b) → saturatus<i8> {
+    si a ≽ 0 et a ≼ 10 et b ≽ 0 et b ≼ 10 {
+        redde a - b
+    }
+    redde 0
+}
+
+functio sat_div(saturatus<i8> x, saturatus<i8> d) → saturatus<i8> {
+    si d ≻ 0 {
+        redde x / d
+    }
+    redde 0
+}
+"#;
+    let i64_min = i128::from(i64::MIN);
+    let i64_max = i128::from(i64::MAX);
+
+    let fixture = test_support::analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    let table = &fixture.result.shape_obligations;
+
+    // Unguarded `x / d` can evaluate `i64::MIN / -1` = `2^63`, so it must NOT
+    // retain a tightened `[i64::MIN, i64::MAX]` bound.
+    let unguarded = find_binary_exprs_in_fn(&fixture, "div_unguarded", HirBinOp::Div);
+    assert_eq!(unguarded.len(), 1);
+    if let Some(range) = table.exact_host_exprs.get(&unguarded[0]) {
+        assert!(
+            range.hi > Magnus::from(i64_max) || range.lo < Magnus::from(i64_min),
+            "unguarded div unexpectedly tightened to {range:?}"
+        );
+    }
+
+    // Policy-word arithmetic widens to a plain carrier where `exact_host_exprs`
+    // may still record unrefined operand-width estimates (`[-255, 255]` for
+    // `i8 - i8`, `[-128, 128]` for `i8 / i8`, `[-127, 126]` for `i8 % i8`).
+    // Verify `flow_expr_ranges` did NOT flow-tighten any of these operations.
+    for (fn_name, op, tight_lo, tight_hi) in [
+        ("wrap_sub", HirBinOp::Sub, -10_i128, 10_i128),
+        ("sat_sub", HirBinOp::Sub, -10_i128, 10_i128),
+        ("wrap_div", HirBinOp::Div, -128_i128, 127_i128),
+        ("sat_div", HirBinOp::Div, -128_i128, 127_i128),
+        ("wrap_mod", HirBinOp::Mod, 0_i128, 9_i128),
+    ] {
+        let ids = find_binary_exprs_in_fn(&fixture, fn_name, op);
+        assert_eq!(ids.len(), 1, "expected one op in {fn_name}");
+        if let Some(range) = table.exact_host_exprs.get(&ids[0]) {
+            assert!(
+                range.lo < Magnus::from(tight_lo) || range.hi > Magnus::from(tight_hi),
+                "{fn_name} unexpectedly flow-tightened to {range:?} (within [{tight_lo}, {tight_hi}])"
+            );
+        }
+    }
+}
+
+#[test]
+fn eval_binary_i128_interval_handles_signs_overflow_and_invalid_bounds() {
+    use super::flow_expr_range::eval_binary_i128_interval;
+
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Sub, 0, 10, 0, 10),
+        Some((-10, 10))
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Div, -7, -1, 2, 3),
+        Some((-4, -1))
+    );
+    assert_eq!(
+        eval_binary_i128_interval(
+            HirBinOp::Div,
+            i128::from(i64::MIN),
+            i128::from(i64::MAX),
+            1,
+            i128::from(i64::MAX)
+        ),
+        Some((i128::from(i64::MIN), i128::from(i64::MAX)))
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Mod, -100, 100, 1, 100),
+        Some((0, 99))
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Mod, 0, 10, 1, 1),
+        Some((0, 0))
+    );
+    // Non-positive divisors fail closed.
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Div, -10, 10, 0, 5),
+        None
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Div, -10, 10, -5, -1),
+        None
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Mod, -10, 10, 0, 5),
+        None
+    );
+    // Empty bounds and i128 overflow fail closed.
+    assert_eq!(eval_binary_i128_interval(HirBinOp::Sub, 5, 1, 0, 1), None);
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Sub, i128::MIN, 0, 1, 2),
+        None
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Add, i128::MAX, i128::MAX, 1, 2),
+        None
+    );
+    assert_eq!(
+        eval_binary_i128_interval(HirBinOp::Mul, i128::MAX, i128::MAX, 2, 2),
+        None
+    );
+}
