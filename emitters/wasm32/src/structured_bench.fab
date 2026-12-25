@@ -239,6 +239,19 @@ fn make_swap_loop_mod() → ir.Module {
     return ir.Module { name ← "swap_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "swap_n", func_id ← 0 }] }
 }
 
+fn make_self_loop_mod() → ir.Module {
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst dec ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 2, rhs ← 10 }, 0, 1)
+    let ir.Inst acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(2, ir.ScalarTy.I32, 0, 1), mk_bp(3, ir.ScalarTy.I32, 0, 1)], insts ← [c1, dec, acc, c0, gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [11, 12] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I32, 0, 2)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "self_sum", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I32, 0), mk_p(1, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2] }
+    return ir.Module { name ← "self_sum_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "self_sum", func_id ← 0 }] }
+}
+
 fn make_irred_mod() → ir.Module {
     let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
     let ir.Inst b1_sub ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 10 }, 0, 1)
@@ -310,6 +323,11 @@ fn verify_case_semantics(string name, string st_path, string dp_path) → void {
                 expect_invoke(p, "swap_n", ["11", "99", "0"], "11")
                 expect_invoke(p, "swap_n", ["11", "99", "1"], "99")
                 expect_invoke(p, "swap_n", ["11", "99", "5"], "99")
+            }
+            case "loop_self" {
+                expect_invoke(p, "self_sum", ["1", "0"], "1")
+                expect_invoke(p, "self_sum", ["10", "0"], "55")
+                expect_invoke(p, "self_sum", ["100", "5"], "5055")
             }
             case "irred" {
                 expect_invoke(p, "irred", ["1", "3", "0"], "12")
@@ -413,6 +431,7 @@ main {
         BenchCase { name ← "loop_sum", module ← make_sum_loop_mod(), export_name ← "sum_to", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["50000000"], bench_expect ← "1250000025000000" },
         BenchCase { name ← "loop_gcd", module ← make_gcd_mod(), export_name ← "gcd", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["1071", "462"], bench_expect ← "21" },
         BenchCase { name ← "loop_swap", module ← make_swap_loop_mod(), export_name ← "swap_n", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["11", "99", "50000000"], bench_expect ← "11" },
+        BenchCase { name ← "loop_self", module ← make_self_loop_mod(), export_name ← "self_sum", expect_kind ← stack_structured.StructuredKind.NaturalLoop, bench_args ← ["100", "0"], bench_expect ← "5050" },
         BenchCase { name ← "irred", module ← make_irred_mod(), export_name ← "irred", expect_kind ← stack_structured.StructuredKind.FallbackDispatcher, bench_args ← ["1", "1000000", "0"], bench_expect ← "5500000" }
     ]
     mut list<CaseStats> stats ← empty
@@ -423,5 +442,5 @@ main {
 
     print_report(stats)
     fs.remove_tree(work_dir) ⊥ pass
-    console.write_line("all 6 structured vs dispatcher validation + benchmark cases passed") ⊥ pass
+    console.write_line("all 7 structured vs dispatcher validation + benchmark cases passed") ⊥ pass
 }
