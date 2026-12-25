@@ -336,7 +336,9 @@ impl FnLowerer<'_> {
         found.ok_or_else(|| refuse("place-projection-unknown-field", &self.name))
     }
 
-    /// Project `MirProjection::VariantField { variant, field }` with a runtime tag guard.
+    /// Project `MirProjection::VariantField { variant, field }` with a runtime tag guard,
+    /// eliding the guard when `direct_key` already proves `variant_def`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn project_enum_variant_field(
         &mut self,
         addr: ValId,
@@ -344,6 +346,7 @@ impl FnLowerer<'_> {
         variants: &[VariantLayout],
         variant_def: DefId,
         field_sym: Symbol,
+        direct_key: Option<(crate::variant_tag::PlaceKey, u32)>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(u32, ValueRepr), LowerError> {
@@ -353,6 +356,10 @@ impl FnLowerer<'_> {
         let Some(field) = variant.fields.iter().find(|f| f.name == field_sym) else {
             return Err(refuse("place-projection-unknown-field", &self.name));
         };
+
+        if direct_key.is_some_and(|key| self.known_variants.get(&key) == Some(&variant_def)) {
+            return Ok((field.offset, field.repr.clone()));
+        }
 
         let (tag_addr, tag_off) = match i32::try_from(static_offset) {
             Ok(off) => (addr, off),
@@ -365,6 +372,9 @@ impl FnLowerer<'_> {
         let expected = self.emit_const(&mut cursor.insts, Constant::I32(variant.tag));
         let wrong = self.emit_cmp(&mut cursor.insts, CmpOp::Ne, tag, expected);
         self.emit_trap_branch(cursor, completed, wrong, TrapKind::ProgramLogic);
+        if let Some(key) = direct_key {
+            self.known_variants.insert(key, variant_def);
+        }
 
         Ok((field.offset, field.repr.clone()))
     }
@@ -1211,7 +1221,7 @@ impl FnLowerer<'_> {
             .then_some(args.as_slice())
     }
 
-    fn applied_args_match(&self, aa: &[AppliedArg], ab: &[AppliedArg]) -> bool {
+    pub(crate) fn applied_args_match(&self, aa: &[AppliedArg], ab: &[AppliedArg]) -> bool {
         aa.len() == ab.len()
             && aa.iter().zip(ab.iter()).all(|(xa, xb)| match (xa, xb) {
                 (AppliedArg::Type(ta), AppliedArg::Type(tb)) => self.types_match_erased(

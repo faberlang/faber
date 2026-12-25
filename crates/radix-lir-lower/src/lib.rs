@@ -1023,6 +1023,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) block_val_tys: HashMap<MirValueId, TypeId>,
     pub(crate) block_map: HashMap<MirBlockId, BlockId>,
     pub(crate) extra_blocks: Vec<Block>,
+    pub(crate) known_variants: variant_tag::KnownVariants,
 }
 
 /// Overflow trap policy for scalar range/store checks.
@@ -2678,6 +2679,7 @@ fn lower_function(
         block_map: HashMap::new(),
         val_reprs: HashMap::new(),
         extra_blocks: vec![],
+        known_variants: HashMap::new(),
     };
 
     // Pre-collect referenced MirValueIds per block and analyze fusable widened arithmetic pairs.
@@ -2765,6 +2767,8 @@ fn lower_function(
         };
         lowerer.temp_storage.insert(temp.id, storage);
     }
+
+    let seeded_variants = variant_tag::analyze_seeded_variants(func, &lowerer, &reachable_blocks);
 
     // Reserve LIR block IDs matching MIR blocks. When an explicit `main` needs a
     // display-token or `--help` prologue, place it in a synthetic `BlockId(0)` so
@@ -2873,6 +2877,10 @@ fn lower_function(
             continue;
         }
         lowerer.block_val_tys.clear();
+        lowerer.known_variants = seeded_variants
+            .get(&mir_block.id)
+            .cloned()
+            .unwrap_or_default();
         if let Some(states) = &channel_entry_states {
             lowerer.channel_handlers = states.get(&mir_block.id).cloned().unwrap_or_default();
         }
@@ -2902,6 +2910,11 @@ fn lower_function(
                     &mut cursor,
                     &mut completed_blocks,
                 )?;
+                for s in &mir_block.statements[stmt_idx..stmt_idx + 2] {
+                    if let MirStatementKind::Assign { place, .. } = &s.kind {
+                        lowerer.invalidate_variant_base(&place.base);
+                    }
+                }
                 stmt_idx += 2;
                 continue;
             }
@@ -2965,6 +2978,7 @@ fn lower_function(
                         &mut cursor,
                         &mut completed_blocks,
                     )? {
+                        lowerer.invalidate_variant_base(&place.base);
                         continue;
                     }
                     let dest =
@@ -2975,6 +2989,7 @@ fn lower_function(
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
+                    lowerer.invalidate_variant_base(&place.base);
                     lowerer.propagate_channel_handler_assign(place, value);
                 }
                 MirStatementKind::Call {
@@ -2991,6 +3006,7 @@ fn lower_function(
                                 &mut cursor,
                                 &mut completed_blocks,
                             )?;
+                            lowerer.known_variants.clear();
                             continue;
                         }
                         MirCallee::Value(callee_op) => {
@@ -3001,6 +3017,7 @@ fn lower_function(
                                 &mut cursor,
                                 &mut completed_blocks,
                             )?;
+                            lowerer.known_variants.clear();
                             continue;
                         }
                         MirCallee::Function(id) => *id,
@@ -3078,6 +3095,7 @@ fn lower_function(
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
+                    lowerer.invalidate_variant_mut_ref_args(args, &callee_sig.param_by_ref);
                     if let Some(dest_place) = destination {
                         match (&callee_sig.ret_repr, ret_val, out_slot) {
                             (ValueRepr::Void | ValueRepr::Nil | ValueRepr::Never, _, _) => {}
@@ -3143,6 +3161,7 @@ fn lower_function(
                             }
                             _ => {}
                         }
+                        lowerer.invalidate_variant_base(&dest_place.base);
                     }
                 }
                 MirStatementKind::RuntimeCall { destination, call } => {
@@ -3159,6 +3178,9 @@ fn lower_function(
                         early_term = Some(term);
                         break;
                     }
+                    if let Some(dst) = destination {
+                        lowerer.invalidate_variant_base(&dst.base);
+                    }
                 }
                 MirStatementKind::Construct {
                     destination,
@@ -3170,6 +3192,7 @@ fn lower_function(
                         &mut cursor,
                         &mut completed_blocks,
                     )?;
+                    lowerer.invalidate_variant_base(&destination.base);
                 }
             }
         }
@@ -3547,6 +3570,7 @@ fn lower_function(
                     &mut cursor,
                     &mut completed_blocks,
                 )?;
+                lowerer.known_variants.clear();
 
                 let zero_tag = lowerer.emit_const(&mut cursor.insts, Constant::I8(0));
                 let is_err = lowerer.alloc_val();
@@ -4047,6 +4071,7 @@ mod tensor;
 mod tensor_ops;
 mod text_windowing;
 mod valor_construct;
+mod variant_tag;
 mod wide;
 mod wide_int_ops;
 
@@ -4069,3 +4094,7 @@ mod panic_trap_test;
 #[cfg(test)]
 #[path = "valor_text_windowing_test.rs"]
 mod valor_text_windowing_test;
+
+#[cfg(test)]
+#[path = "variant_tag_check_test.rs"]
+mod variant_tag_check_test;
