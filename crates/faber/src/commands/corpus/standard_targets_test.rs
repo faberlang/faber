@@ -1,7 +1,7 @@
 use super::standard_targets::{
-    RecipeProfile, default_recipe_in, default_recipe_in_profile,
-    default_recipe_in_profile_with_clif, has_default, require_runtime_tool_in,
-    requires_external_emitter,
+    OPT_IN_TARGETS, RecipeProfile, STANDARD_TARGETS, default_recipe_in, default_recipe_in_profile,
+    default_recipe_in_profile_with_clif, has_default, has_opt_in, opt_in_recipe,
+    require_runtime_tool_in, requires_external_emitter,
 };
 use std::fs;
 
@@ -307,4 +307,78 @@ fn isa_default_is_a_plugin_product_recipe_without_runtime() {
         assert!(recipe.runtime.is_none() && recipe.build.is_empty());
         assert_eq!(recipe.release, expect_release);
     }
+}
+
+#[test]
+fn llvm_opt_in_recipe_stays_out_of_default_targets() {
+    assert!(!STANDARD_TARGETS.contains(&"llvm"));
+    assert!(!has_default("llvm"));
+    assert!(OPT_IN_TARGETS.contains(&"llvm"));
+    assert!(has_opt_in("llvm"));
+    assert!(requires_external_emitter("llvm"));
+    assert!(!has_opt_in("isa"));
+    assert!(opt_in_recipe("isa", RecipeProfile::Correctness).is_none());
+    assert!(opt_in_recipe("native", RecipeProfile::Correctness).is_none());
+
+    for (profile, expect_release) in [
+        (RecipeProfile::Correctness, false),
+        (RecipeProfile::Release, true),
+    ] {
+        assert!(
+            default_recipe_in_profile("llvm", None, None, profile)
+                .expect("no error")
+                .is_none(),
+            "llvm must not resolve through default_recipe"
+        );
+        let recipe = opt_in_recipe("llvm", profile).expect("llvm opt-in recipe");
+        assert_eq!(recipe.mode.as_deref(), Some("external"));
+        assert_eq!(recipe.emit.as_deref(), Some("llvm"));
+        assert_eq!(recipe.extension.as_deref(), Some("o"));
+        assert!(recipe.product);
+        assert_eq!(recipe.run, ["{artifact}"]);
+        assert!(recipe.runtime.is_none() && recipe.prepare.is_empty() && recipe.build.is_empty());
+        assert_eq!(recipe.release, expect_release);
+    }
+}
+
+#[test]
+fn load_suite_accepts_explicit_opt_in_llvm_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(
+        dir.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("write corpus.toml");
+    fs::write(
+        dir.path().join("smoke.fab"),
+        "+++ faber\nincipit {\n  scribe(\"ok\")\n}\n+++ text stdout\nok\n",
+    )
+    .expect("write smoke.fab");
+
+    let suite = match super::load_suite_with_profile(dir.path(), "llvm", RecipeProfile::Correctness)
+    {
+        Ok(suite) => suite,
+        Err(error) => panic!(
+            "explicit --target llvm must load without [targets.llvm]: {}",
+            error.message
+        ),
+    };
+    assert!(suite.from_default);
+    let recipe = suite.recipe.expect("llvm recipe");
+    assert_eq!(recipe.mode.as_deref(), Some("external"));
+    assert_eq!(recipe.emit.as_deref(), Some("llvm"));
+    assert_eq!(recipe.extension.as_deref(), Some("o"));
+    assert!(recipe.product);
+    assert!(!recipe.release);
+    assert_eq!(recipe.run, ["{artifact}"]);
+
+    let release_suite =
+        match super::load_suite_with_profile(dir.path(), "llvm", RecipeProfile::Release) {
+            Ok(suite) => suite,
+            Err(error) => panic!(
+                "explicit --target llvm --release must load: {}",
+                error.message
+            ),
+        };
+    assert!(release_suite.recipe.expect("llvm release recipe").release);
 }
