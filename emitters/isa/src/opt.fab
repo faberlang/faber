@@ -2546,8 +2546,15 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
 
     mut list<signed> eligible_slot_regs ← []
 
+    # Preserve caller-saved-first order on leaf functions even if `reg_pool` lists callee-saved first.
+    if ¬ has_call {
+        for from reg_pool let r {
+            if ¬ contains_int(callee_saved, r) then eligible_slot_regs.append(r)
+        }
+    }
+
     for from reg_pool let r {
-        if ¬ has_call or contains_int(callee_saved, r) then eligible_slot_regs.append(r)
+        if contains_int(callee_saved, r) then eligible_slot_regs.append(r)
     }
 
     mut signed max_promoted ← reg_pool.length() - min_ssa_regs
@@ -2976,13 +2983,30 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
             }
         }
 
+        # Freed caller-saved regs are appended behind untouched callee-saved regs; pick by explicit priority.
         mut signed pick_idx ← -1
+        mut signed pick_used_cs ← -1
+        mut signed pick_fresh_cs ← -1
 
         for range 0 ‥ free_regs.length() let fi {
-            if ¬ spans_call or contains_int(callee_saved, free_regs[fi]) {
+            let signed r ← free_regs[fi]
+            let bool is_cs ← contains_int(callee_saved, r)
+
+            if ¬ spans_call and ¬ is_cs {
                 pick_idx ← fi
                 break
             }
+
+            if is_cs {
+                if contains_int(used_regs, r) {
+                    if pick_used_cs ≺ 0 then pick_used_cs ← fi
+                }
+                elif pick_fresh_cs ≺ 0 then pick_fresh_cs ← fi
+            }
+        }
+
+        if pick_idx ≺ 0 {
+            pick_idx ← when pick_used_cs ≽ 0 then pick_used_cs else pick_fresh_cs
         }
 
         if pick_idx ≽ 0 {
@@ -3014,4 +3038,127 @@ fn allocate_optimized(lir.LirFunc f, list<signed> block_order, list<signed> reg_
     }
 
     return AllocPlan { slot_reg ← slot_reg, slot_stack ← slot_stack, val_reg ← val_reg, val_stack ← val_stack, val_types ← val_types, promoted_addr_of ← promoted_addr_of, slot_load_alias ← slot_load_alias, used_callee_saved ← used_cs, val_use_counts ← val_use_counts, slots_region_bytes ← slots_region, frame_size ← lir.align_up(cursor, 16) }
+}
+
++++ faber test
+import from "./isa_lir" let lir
+
+import from "./opt"
+
+fn mk_const(string name, signed imm) → lir.LirInst {
+    return lir.LirInst { res_names ← [name], res_tys ← ["i64"], op ← "const", subop ← "", a ← "", b ← "", c ← "", imm ← imm, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "i64", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
+}
+
+fn mk_add(string name, string a, string b) → lir.LirInst {
+    return lir.LirInst { res_names ← [name], res_tys ← ["i64"], op ← "int", subop ← "add", a ← a, b ← b, c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "i64", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
+}
+
+fn mk_call(string target, list<string> args) → lir.LirInst {
+    mut list<string> ptys ← []
+
+    for from args let ? {
+        ptys.append("i64")
+    }
+
+    return lir.LirInst { res_names ← [], res_tys ← [], op ← "call", subop ← "", a ← target, b ← "", c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "", call_args ← args, call_param_tys ← ptys, call_ret_tys ← [] }
+}
+
+fn mk_stack_addr(string name, string slot_id) → lir.LirInst {
+    return lir.LirInst { res_names ← [name], res_tys ← ["ptr"], op ← "stack.addr", subop ← "", a ← slot_id, b ← "", c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "ptr", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
+}
+
+fn mk_store(string addr, string val) → lir.LirInst {
+    return lir.LirInst { res_names ← [], res_tys ← [], op ← "store", subop ← "", a ← addr, b ← val, c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "i64", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
+}
+
+fn mk_load(string name, string addr) → lir.LirInst {
+    return lir.LirInst { res_names ← [name], res_tys ← ["i64"], op ← "load", subop ← "", a ← addr, b ← "", c ← "", imm ← 0, imm_hi ← 0, disp ← 0, volatile ← false, ty ← "i64", call_args ← [], call_param_tys ← [], call_ret_tys ← [] }
+}
+
+fn mk_func(string name, list<lir.LirSlot> slots, list<lir.LirInst> insts, list<string> ret_vals) → lir.LirFunc {
+    let lir.LirBlock entry ← lir.LirBlock { id ← "entry", is_cold ← false, param_names ← [], param_tys ← [], insts ← insts, term_op ← "ret", term_cond ← "", term_t1 ← "", term_a1 ← [], term_t2 ← "", term_a2 ← [], term_cases ← [], term_vals ← ret_vals, term_trap_kind ← "", term_trap_site ← 0 }
+    mut list<string> rtys ← []
+
+    for from ret_vals let ? {
+        rtys.append("i64")
+    }
+
+    return lir.LirFunc { id ← name, name ← name, section ← null, param_tys ← [], ret_tys ← rtys, slots ← slots, blocks ← [entry] }
+}
+
+describe "allocate_optimized register priority" {
+    test "leaf function reuses caller-saved registers without callee-saved saves" {
+        mut list<lir.LirInst> insts ← [mk_const("t0", 1)]
+
+        for range 1 ‥ 13 let i {
+            let string prev ← "t§"(i - 1)
+            let string cur ← "t§"(i)
+            insts.append(mk_add(cur, prev, prev))
+        }
+
+        let lir.LirFunc f ← mk_func("leaf_seq", [], insts, ["t12"])
+        let list<signed> caller_saved ← [8, 7, 6, 5]
+        let list<signed> callee_saved ← [19, 20, 21, 22]
+        let list<signed> reg_pool ← [8, 7, 6, 5, 19, 20, 21, 22]
+        do {
+            let opt.AllocPlan plan ← opt.allocate_optimized(f, [0], reg_pool, callee_saved, 4, {}, true)
+            assert plan.used_callee_saved.length() ≡ 0
+
+            for range 0 ‥ 13 let i {
+                let string name ← "t§"(i)
+                assert name ∈ plan.val_reg
+                assert plan.val_reg[name] ∈ caller_saved
+            }
+        }
+        catch err { panic err }
+    }
+
+    test "non-leaf function reuses already-used callee-saved registers across calls" {
+        let list<lir.LirInst> insts ← [mk_const("v0", 1), mk_call("callee", []), mk_call("sink", ["v0"]), mk_const("v1", 2), mk_call("callee", []), mk_call("sink", ["v1"]), mk_const("v2", 3), mk_call("callee", []), mk_call("sink", ["v2"]), mk_const("v3", 4), mk_call("callee", []), mk_call("sink", ["v3"])]
+        let lir.LirFunc f ← mk_func("nonleaf_seq", [], insts, [])
+        let list<signed> callee_saved ← [19, 20, 21, 22]
+        let list<signed> reg_pool ← [8, 7, 19, 20, 21, 22]
+        let list<signed> expected_cs ← [19]
+        do {
+            let opt.AllocPlan plan ← opt.allocate_optimized(f, [0], reg_pool, callee_saved, 4, {}, true)
+            assert plan.used_callee_saved ≡ expected_cs
+            assert plan.val_reg["v0"] ≡ 19
+            assert plan.val_reg["v1"] ≡ 19
+            assert plan.val_reg["v2"] ≡ 19
+            assert plan.val_reg["v3"] ≡ 19
+        }
+        catch err { panic err }
+    }
+
+    test "non-call value reuses already-used callee-saved before fresh callee-saved" {
+        let list<lir.LirInst> insts ← [mk_const("v0", 1), mk_call("callee", []), mk_call("sink", ["v0"]), mk_const("a0", 10), mk_const("a1", 20), mk_const("a2", 30)]
+        let lir.LirFunc f ← mk_func("reuse_cs_noncall", [], insts, ["a0", "a1", "a2"])
+        let list<signed> callee_saved ← [19, 20, 21, 22]
+        let list<signed> reg_pool ← [8, 7, 19, 20, 21, 22]
+        let list<signed> expected_cs ← [19]
+        do {
+            let opt.AllocPlan plan ← opt.allocate_optimized(f, [0], reg_pool, callee_saved, 4, {}, true)
+            assert plan.used_callee_saved ≡ expected_cs
+            assert plan.val_reg["v0"] ≡ 19
+            assert plan.val_reg["a0"] ∈ [8, 7]
+            assert plan.val_reg["a1"] ∈ [8, 7]
+            assert plan.val_reg["a2"] ≡ 19
+        }
+        catch err { panic err }
+    }
+
+    test "leaf promoted slot prefers caller-saved even when callee-saved leads reg_pool" {
+        let list<lir.LirSlot> slots ← [lir.LirSlot { id ← "s0", kind ← "local", size ← 8, align ← 8 }]
+        let list<lir.LirInst> insts ← [mk_stack_addr("p0", "s0"), mk_const("c0", 42), mk_store("p0", "c0"), mk_load("r0", "p0")]
+        let lir.LirFunc f ← mk_func("leaf_slot_order", slots, insts, ["r0"])
+        let list<signed> callee_saved ← [19, 20]
+        let list<signed> reg_pool ← [19, 20, 8, 7]
+        do {
+            let opt.AllocPlan plan ← opt.allocate_optimized(f, [0], reg_pool, callee_saved, 2, {}, true)
+            assert "s0" ∈ plan.slot_reg
+            assert plan.slot_reg["s0"] ≡ 8
+            assert plan.used_callee_saved.length() ≡ 0
+        }
+        catch err { panic err }
+    }
 }
