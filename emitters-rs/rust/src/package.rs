@@ -461,6 +461,18 @@ fn emit_emitter_package_inner(
                 &mut imported_namespace_info.enum_variants,
             );
         }
+        collect_carried_package_sibling_nominals(
+            idx,
+            package,
+            &unit.artifact.hir,
+            &unit.artifact.resolver,
+            &unit.interner,
+            &slots,
+            &source_to_index,
+            &siblings,
+            &mut unit.types,
+            &mut imported_namespace_info.imported_nominals,
+        );
         apply_package_borrow_plans(
             &unit,
             &siblings,
@@ -790,6 +802,14 @@ fn extend_provider_namespaces_for_unit(
             if let Some(binding_sym) = interner.lookup(&provider_spec.binding) {
                 register_provider_type_paths(binding_sym, &module_segments, interner, bridge, info);
                 if let Some(carried) = carried {
+                    crate::carried_nominals::collect_carried_provider_nominals_recursive(
+                        interner,
+                        resolver,
+                        binding_sym,
+                        carried,
+                        entry_types,
+                        &mut info.imported_nominals,
+                    );
                     let nominal_defs = collect_sibling_nominal_def_map(
                         interner,
                         bridge,
@@ -848,6 +868,14 @@ fn extend_provider_namespaces_for_unit(
             }
         }
         if let Some(carried) = carried {
+            crate::carried_nominals::collect_carried_provider_nominals_recursive(
+                interner,
+                resolver,
+                binding_sym,
+                carried,
+                entry_types,
+                &mut info.imported_nominals,
+            );
             // The installed file interface already expresses transitive
             // nominal errors in the consumer's type table. Remapping only
             // the provider's own declarations cannot resolve a third
@@ -1503,6 +1531,131 @@ fn apply_package_borrow_plans(
                 }
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_carried_package_sibling_nominals(
+    unit_idx: usize,
+    package: &EmitterPackage,
+    hir: &radix_hir::HirModule,
+    resolver: &radix_hir_fhir::artifact::ResolverSnapshot,
+    interner: &radix_lexer::Interner,
+    slots: &[Option<LoadedUnit>],
+    source_to_index: &FxHashMap<&str, usize>,
+    siblings: &[SiblingModuleExports<'_>],
+    entry_types: &mut radix_types::TypeTable,
+    imported_nominals: &mut FxHashMap<DefId, crate::carried_nominals::ImportedNominalDeclaration>,
+) {
+    let module = &package.modules[unit_idx];
+    let iface_for_binding = |binding: Symbol| {
+        resolver
+            .file_interfaces
+            .iter()
+            .find(|(ns, _)| *ns == binding)
+            .map(|(_, iface)| iface)
+    };
+    let consumer_iface_for_source =
+        |target_idx: usize| -> Option<&radix_hir_fhir::artifact::FileInterfaceSnapshot> {
+            let target_source = package.modules[target_idx].source.as_str();
+            for item in &hir.items {
+                let HirItemKind::Import(import) = &item.kind else {
+                    continue;
+                };
+                let Some(edge) = find_local_import_edge(module, import, interner) else {
+                    continue;
+                };
+                if source_to_index.get(edge.source.as_str()).copied() != Some(target_idx) {
+                    continue;
+                }
+                if import.selective {
+                    if let Some(iface) = iface_for_binding(import.path) {
+                        return Some(iface);
+                    }
+                } else {
+                    for entry in &import.items {
+                        if let Some(iface) = iface_for_binding(entry.alias.unwrap_or(entry.name)) {
+                            return Some(iface);
+                        }
+                    }
+                }
+            }
+            let target_segments = &package.modules[target_idx].segments;
+            siblings
+                .iter()
+                .filter(|sibling| {
+                    sibling.module_path == *target_segments
+                        || package.modules.get(target_idx).is_some_and(|m| {
+                            m.source == target_source && m.segments == sibling.module_path
+                        })
+                })
+                .find_map(|sibling| {
+                    let binding_name = sibling.producer_binding.as_deref()?;
+                    let binding = interner.lookup(binding_name)?;
+                    iface_for_binding(binding)
+                })
+        };
+
+    for sibling in siblings {
+        let Some(target_idx) = package
+            .modules
+            .iter()
+            .enumerate()
+            .find(|(idx, candidate)| *idx != unit_idx && candidate.segments == sibling.module_path)
+            .map(|(idx, _)| idx)
+        else {
+            continue;
+        };
+        let Some(target_unit) = slots.get(target_idx).and_then(Option::as_ref) else {
+            continue;
+        };
+        let Some(c_iface) = consumer_iface_for_source(target_idx) else {
+            continue;
+        };
+        let mut nominal_defs = crate::carried_nominals::build_provider_nominal_def_map(
+            interner,
+            resolver,
+            c_iface,
+            &target_unit.artifact.hir,
+            &target_unit.interner,
+            &target_unit.artifact.resolver,
+        );
+        for edge in &package.modules[target_idx].imports {
+            let Some(&dep_idx) = source_to_index.get(edge.source.as_str()) else {
+                continue;
+            };
+            let Some(p_binding) = target_unit.interner.lookup(&edge.binding) else {
+                continue;
+            };
+            let Some((_, p_iface)) = target_unit
+                .artifact
+                .resolver
+                .file_interfaces
+                .iter()
+                .find(|(ns, _)| *ns == p_binding)
+            else {
+                continue;
+            };
+            let Some(dep_c_iface) = consumer_iface_for_source(dep_idx) else {
+                continue;
+            };
+            crate::carried_nominals::map_interface_exports_by_name(
+                p_iface,
+                &target_unit.interner,
+                dep_c_iface,
+                interner,
+                &mut nominal_defs,
+            );
+        }
+        crate::carried_nominals::collect_carried_nominal_declarations(
+            &target_unit.artifact.hir,
+            &target_unit.interner,
+            &target_unit.types,
+            &nominal_defs,
+            entry_types,
+            interner,
+            imported_nominals,
+        );
     }
 }
 

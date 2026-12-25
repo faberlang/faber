@@ -24,6 +24,7 @@ mod target_import_test;
 #[path = "wasm_codegen_fixes_test.rs"]
 mod wasm_codegen_fixes_test;
 
+pub mod carried_nominals;
 pub mod codegen_helpers;
 #[cfg(test)]
 #[path = "codegen_helpers_test.rs"]

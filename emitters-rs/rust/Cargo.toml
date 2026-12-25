@@ -94,3 +94,7 @@ path = "tests/optional_coordinate.rs"
 [[test]]
 name = "handled_optional"
 path = "tests/handled_optional.rs"
+
+[[test]]
+name = "imported_partial_eq"
+path = "tests/imported_partial_eq.rs"

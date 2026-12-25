@@ -1071,27 +1071,46 @@ fn partial_eq_support(
             {
                 return false;
             }
-            let supports_local_struct = codegen.heritage().struct_item(*def_id).is_some();
-            supports_local_struct
-                && codegen
+            if codegen.heritage().struct_item(*def_id).is_some() {
+                codegen
                     .struct_instance_fields(*def_id)
                     .iter()
                     .all(|field| partial_eq_support(codegen, field.ty, types, seen))
+            } else {
+                codegen
+                    .imported_struct_decl_fields(*def_id)
+                    .is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .all(|field_ty| partial_eq_support(codegen, *field_ty, types, seen))
+                    })
+            }
         }
         // Explicit enums use the same declaration-level derive. Imported
-        // enums are conservative (their producer owns the declaration).
-        Type::Enum(def_id) => codegen.enum_item(*def_id).is_some_and(|enum_item| {
-            enum_item
-                .commune_fields
-                .iter()
-                .chain(
-                    enum_item
-                        .variants
-                        .iter()
-                        .flat_map(|variant| variant.fields.iter()),
-                )
-                .all(|field| partial_eq_support(codegen, field.ty, types, seen))
-        }),
+        // enums consult carried producer declarations and fail closed when
+        // uncarried or only partially snapshotted.
+        Type::Enum(def_id) => {
+            if let Some(enum_item) = codegen.enum_item(*def_id) {
+                enum_item
+                    .commune_fields
+                    .iter()
+                    .chain(
+                        enum_item
+                            .variants
+                            .iter()
+                            .flat_map(|variant| variant.fields.iter()),
+                    )
+                    .all(|field| partial_eq_support(codegen, field.ty, types, seen))
+            } else {
+                codegen
+                    .imported_enum_decl_fields(*def_id)
+                    .is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .all(|field_ty| partial_eq_support(codegen, *field_ty, types, seen))
+                    })
+            }
+        }
         Type::Alias(_, resolved) => partial_eq_support(codegen, *resolved, types, seen),
         Type::Applied(base, args) => {
             partial_eq_support(codegen, *base, types, seen)

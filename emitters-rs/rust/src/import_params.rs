@@ -8,6 +8,8 @@
 // Concrete Fx hash types are the leaf contract at this seam.
 // Long emitters stay single-scan by design.
 #![allow(clippy::implicit_hasher, clippy::too_many_lines)]
+pub use crate::carried_nominals::ImportedNominalDeclaration;
+use crate::carried_nominals::collect_carried_nominal_declarations;
 use crate::module::{CallableGenerics, FunctionParamInfo, ImportedDefaultLiteral, RustCodegen};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::NameCatalog;
@@ -55,6 +57,12 @@ pub struct ImportedNamespaceInfo<'a> {
     /// Consumer-locale surface → canonical export, keyed by import binding `DefId`.
     pub canonical_members: FxHashMap<DefId, FxHashMap<String, String>>,
     pub struct_fields: FxHashMap<DefId, Vec<ImportedStructFieldInfo>>,
+    /// Carried producer-side nominal declaration field types remapped into the
+    /// importer's `TypeTable` arena, keyed by importer-local nominal `DefId`.
+    ///
+    /// Snapshot-only metadata (`struct_fields`, `enum_variants`) never populates
+    /// this map.
+    pub imported_nominals: FxHashMap<DefId, ImportedNominalDeclaration>,
     /// Imported genus methods: (entry-unit type `DefId`, method name) → method `DefId`.
     pub struct_methods: FxHashMap<(DefId, String), DefId>,
     /// Receiver-qualified imported methods that declare an alternate-exit channel.
@@ -321,6 +329,7 @@ pub fn build_local_import_namespaces<'entry>(
     let mut type_paths = FxHashMap::default();
     let mut canonical_members = FxHashMap::default();
     let mut struct_fields = FxHashMap::default();
+    let mut imported_nominals = FxHashMap::default();
     let mut specialized_nominals = FxHashSet::default();
     let mut struct_methods = FxHashMap::default();
     let mut failable_method_defs = FxHashSet::default();
@@ -357,6 +366,15 @@ pub fn build_local_import_namespaces<'entry>(
                 );
                 specialized_nominals
                     .extend(specialized_sibling_nominals(sibling.hir, &nominal_defs));
+                collect_carried_nominal_declarations(
+                    sibling.hir,
+                    sibling.interner,
+                    sibling.types,
+                    &nominal_defs,
+                    entry_types,
+                    entry_interner,
+                    &mut imported_nominals,
+                );
                 collect_sibling_type_paths(
                     entry_interner,
                     resolver,
@@ -464,6 +482,15 @@ pub fn build_local_import_namespaces<'entry>(
                 sibling.interner,
             );
             specialized_nominals.extend(specialized_sibling_nominals(sibling.hir, &nominal_defs));
+            collect_carried_nominal_declarations(
+                sibling.hir,
+                sibling.interner,
+                sibling.types,
+                &nominal_defs,
+                entry_types,
+                entry_interner,
+                &mut imported_nominals,
+            );
             collect_namespace_function_params(
                 import_item.def_id,
                 sibling,
@@ -520,6 +547,7 @@ pub fn build_local_import_namespaces<'entry>(
         type_paths,
         canonical_members,
         struct_fields,
+        imported_nominals,
         interface_methods: resolver
             .imported_file_interface_methods()
             .into_iter()
@@ -1263,6 +1291,7 @@ pub fn build_file_import_namespaces(
         type_paths,
         canonical_members,
         struct_fields,
+        imported_nominals: FxHashMap::default(),
         interface_methods: resolver
             .imported_file_interface_methods()
             .into_iter()
