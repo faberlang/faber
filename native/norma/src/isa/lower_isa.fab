@@ -21,9 +21,11 @@ respective sub-packages. In Faber's current resolver:
         tagged-union variants collide with \texttt{norma:lir/ir}
         (\texttt{E0514}/\texttt{E0772}).
 \end{itemize}
-This helper isolates only those enum and union-variant constructors; class
-construction (\texttt{Inst}, \texttt{Edge}, \texttt{Block}, \texttt{Func},
-\texttt{Module}) and \texttt{origin} live directly in \texttt{norma:isa/lower}.
+This helper isolates only those enum and union-variant constructors across the
+full LIR virtual ISA surface; class construction (\texttt{Inst}, \texttt{Edge},
+\texttt{SwitchCase}, \texttt{Block}, \texttt{Func}, \texttt{FuncSig},
+\texttt{StackSlot}, \texttt{DataObject}, \texttt{Import}, \texttt{Module}) and
+\texttt{origin} live directly in \texttt{norma:isa/lower}.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
@@ -31,10 +33,10 @@ construction (\texttt{Inst}, \texttt{Edge}, \texttt{Block}, \texttt{Func},
         \texttt{E0514} module-alias interaction; it can be deleted once
         \texttt{radix-program} permits per-file aliases or selective enum
         value qualifiers across sibling library modules.
-  \item Covers only the scalar integer ISA slice (\texttt{ScalarTy},
-        \texttt{BlockHint}, \texttt{ScalarConst}, \texttt{IntBinOp},
-        \texttt{BitOp}, \texttt{CmpOp}, \texttt{ConvertOp}, \texttt{ScalarOp},
-        \texttt{Term}).
+  \item Covers all 9 \texttt{ScalarTy} types, all 8 \texttt{ScalarConst} forms,
+        all 24 LIR ops plus \texttt{Memory}, all 6 \texttt{Term} terminators,
+        and \texttt{SlotKind}/\texttt{EntryKind}/\texttt{Ordering}/\texttt{AtomicOp}
+        constructors in \texttt{norma:isa/ir}.
 \end{itemize}
 
 +++ faber
@@ -67,6 +69,31 @@ fn ty_i64() → ir.ScalarTy {
 }
 
 @ public
+fn ty_i128() → ir.ScalarTy {
+    return ir.ScalarTy.I128
+}
+
+@ public
+fn ty_f32() → ir.ScalarTy {
+    return ir.ScalarTy.F32
+}
+
+@ public
+fn ty_f64() → ir.ScalarTy {
+    return ir.ScalarTy.F64
+}
+
+@ public
+fn ty_ptr() → ir.ScalarTy {
+    return ir.ScalarTy.Ptr
+}
+
+@ public
+fn ty_v128(types.LaneTy lane) → ir.ScalarTy {
+    return variant ir.ScalarTy.V128 { lane ← lane }
+}
+
+@ public
 fn hint_normal() → ir.BlockHint {
     return ir.BlockHint.Normal
 }
@@ -94,6 +121,26 @@ fn const_i32(signed value) → ir.ScalarConst {
 @ public
 fn const_i64(signed value) → ir.ScalarConst {
     return variant ir.ScalarConst.I64 { value ← value }
+}
+
+@ public
+fn const_i128(string value) → ir.ScalarConst {
+    return variant ir.ScalarConst.I128 { value ← value }
+}
+
+@ public
+fn const_f32(string raw) → ir.ScalarConst {
+    return variant ir.ScalarConst.F32 { raw ← raw }
+}
+
+@ public
+fn const_f64(string raw) → ir.ScalarConst {
+    return variant ir.ScalarConst.F64 { raw ← raw }
+}
+
+@ public
+fn const_null_ptr() → ir.ScalarConst {
+    return variant ir.ScalarConst.NullPtr
 }
 
 @ public
@@ -129,6 +176,76 @@ fn int_udiv() → ir.IntBinOp {
 @ public
 fn int_urem() → ir.IntBinOp {
     return ir.IntBinOp.URem
+}
+
+@ public
+fn int_sadd_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.SAddOvf
+}
+
+@ public
+fn int_ssub_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.SSubOvf
+}
+
+@ public
+fn int_smul_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.SMulOvf
+}
+
+@ public
+fn int_uadd_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.UAddOvf
+}
+
+@ public
+fn int_usub_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.USubOvf
+}
+
+@ public
+fn int_umul_ovf() → ir.IntOvfOp {
+    return ir.IntOvfOp.UMulOvf
+}
+
+@ public
+fn int_sadd_sat() → ir.IntSatOp {
+    return ir.IntSatOp.SAddSat
+}
+
+@ public
+fn int_ssub_sat() → ir.IntSatOp {
+    return ir.IntSatOp.SSubSat
+}
+
+@ public
+fn int_uadd_sat() → ir.IntSatOp {
+    return ir.IntSatOp.UAddSat
+}
+
+@ public
+fn int_usub_sat() → ir.IntSatOp {
+    return ir.IntSatOp.USubSat
+}
+
+@ public
+fn float_add() → ir.FloatBinOp {
+    return ir.FloatBinOp.Add
+}
+
+@ public
+fn float_sub() → ir.FloatBinOp {
+    return ir.FloatBinOp.Sub
+}
+
+@ public
+fn float_mul() → ir.FloatBinOp {
+    return ir.FloatBinOp.Mul
+}
+
+@ public
+fn float_div() → ir.FloatBinOp {
+    return ir.FloatBinOp.Div
 }
 
 @ public
@@ -212,6 +329,36 @@ fn cmp_uge() → ir.CmpOp {
 }
 
 @ public
+fn cmp_feq() → ir.CmpOp {
+    return ir.CmpOp.FEq
+}
+
+@ public
+fn cmp_fne() → ir.CmpOp {
+    return ir.CmpOp.FNe
+}
+
+@ public
+fn cmp_flt() → ir.CmpOp {
+    return ir.CmpOp.FLt
+}
+
+@ public
+fn cmp_fle() → ir.CmpOp {
+    return ir.CmpOp.FLe
+}
+
+@ public
+fn cmp_fgt() → ir.CmpOp {
+    return ir.CmpOp.FGt
+}
+
+@ public
+fn cmp_fge() → ir.CmpOp {
+    return ir.CmpOp.FGe
+}
+
+@ public
 fn conv_sext() → ir.ConvertOp {
     return ir.ConvertOp.SExt
 }
@@ -227,6 +374,91 @@ fn conv_trunc() → ir.ConvertOp {
 }
 
 @ public
+fn conv_sint_to_float() → ir.ConvertOp {
+    return ir.ConvertOp.SIntToFloat
+}
+
+@ public
+fn conv_uint_to_float() → ir.ConvertOp {
+    return ir.ConvertOp.UIntToFloat
+}
+
+@ public
+fn conv_float_to_sint(types.RoundingMode mode) → ir.ConvertOp {
+    return variant ir.ConvertOp.FloatToSInt { mode ← mode }
+}
+
+@ public
+fn conv_float_to_uint(types.RoundingMode mode) → ir.ConvertOp {
+    return variant ir.ConvertOp.FloatToUInt { mode ← mode }
+}
+
+@ public
+fn conv_float_promote() → ir.ConvertOp {
+    return ir.ConvertOp.FloatPromote
+}
+
+@ public
+fn conv_float_demote() → ir.ConvertOp {
+    return ir.ConvertOp.FloatDemote
+}
+
+@ public
+fn conv_bitcast() → ir.ConvertOp {
+    return ir.ConvertOp.Bitcast
+}
+
+@ public
+fn ord_relaxed() → ir.Ordering {
+    return ir.Ordering.Relaxed
+}
+
+@ public
+fn ord_acquire() → ir.Ordering {
+    return ir.Ordering.Acquire
+}
+
+@ public
+fn ord_release() → ir.Ordering {
+    return ir.Ordering.Release
+}
+
+@ public
+fn ord_acq_rel() → ir.Ordering {
+    return ir.Ordering.AcqRel
+}
+
+@ public
+fn ord_seq_cst() → ir.Ordering {
+    return ir.Ordering.SeqCst
+}
+
+@ public
+fn atomic_load() → ir.AtomicOp {
+    return ir.AtomicOp.Load
+}
+
+@ public
+fn atomic_store() → ir.AtomicOp {
+    return ir.AtomicOp.Store
+}
+
+@ public
+fn atomic_add() → ir.AtomicOp {
+    return ir.AtomicOp.Add
+}
+
+@ public
+fn atomic_exchange() → ir.AtomicOp {
+    return ir.AtomicOp.Exchange
+}
+
+@ public
+fn atomic_compare_exchange() → ir.AtomicOp {
+    return ir.AtomicOp.CompareExchange
+}
+
+@ public
 fn op_const(ir.ScalarConst value) → ir.ScalarOp {
     return variant ir.ScalarOp.Const { value ← value }
 }
@@ -237,8 +469,33 @@ fn op_int_bin(ir.IntBinOp op, signed lhs, signed rhs) → ir.ScalarOp {
 }
 
 @ public
+fn op_int_bin_ovf(ir.IntOvfOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.IntBinOvf { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_int_bin_sat(ir.IntSatOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.IntBinSat { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_float_bin(ir.FloatBinOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.FloatBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_fma(signed a, signed b, signed c) → ir.ScalarOp {
+    return variant ir.ScalarOp.Fma { a ← a, b ← b, c ← c }
+}
+
+@ public
 fn op_bit_bin(ir.BitOp op, signed lhs, signed rhs) → ir.ScalarOp {
     return variant ir.ScalarOp.BitBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_bit_not(signed val) → ir.ScalarOp {
+    return variant ir.ScalarOp.BitNot { val ← val }
 }
 
 @ public
@@ -252,13 +509,78 @@ fn op_select(signed cond, signed then_val, signed else_val) → ir.ScalarOp {
 }
 
 @ public
+fn op_convert(ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → ir.ScalarOp {
+    return variant ir.ScalarOp.Convert { op ← op, src ← src, dst_ty ← dst_ty }
+}
+
+@ public
+fn op_stack_addr(signed slot) → ir.ScalarOp {
+    return variant ir.ScalarOp.StackAddr { slot ← slot }
+}
+
+@ public
+fn op_data_addr(signed data) → ir.ScalarOp {
+    return variant ir.ScalarOp.DataAddr { data ← data }
+}
+
+@ public
+fn op_func_addr(signed func) → ir.ScalarOp {
+    return variant ir.ScalarOp.FuncAddr { func ← func }
+}
+
+@ public
+fn op_ptr_add(signed base, signed offset) → ir.ScalarOp {
+    return variant ir.ScalarOp.PtrAdd { base ← base, offset ← offset }
+}
+
+@ public
+fn op_load(signed addr, signed offset, ir.ScalarTy ty, types.MemFlags flags) → ir.ScalarOp {
+    return variant ir.ScalarOp.Load { addr ← addr, offset ← offset, ty ← ty, flags ← flags }
+}
+
+@ public
+fn op_store(signed addr, signed offset, signed val, types.MemFlags flags) → ir.ScalarOp {
+    return variant ir.ScalarOp.Store { addr ← addr, offset ← offset, val ← val, flags ← flags }
+}
+
+@ public
 fn op_memory(signed addr, signed offset, signed alignment, signed ∪ none stored) → ir.ScalarOp {
     return variant ir.ScalarOp.Memory { addr ← addr, offset ← offset, alignment ← alignment, stored ← stored }
 }
 
 @ public
-fn op_convert(ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → ir.ScalarOp {
-    return variant ir.ScalarOp.Convert { op ← op, src ← src, dst_ty ← dst_ty }
+fn op_fence(ir.Ordering ordering) → ir.ScalarOp {
+    return variant ir.ScalarOp.Fence { ordering ← ordering }
+}
+
+@ public
+fn op_mem_copy(signed dst, signed src, signed len) → ir.ScalarOp {
+    return variant ir.ScalarOp.MemCopy { dst ← dst, src ← src, len ← len }
+}
+
+@ public
+fn op_mem_zero(signed dst, signed len) → ir.ScalarOp {
+    return variant ir.ScalarOp.MemZero { dst ← dst, len ← len }
+}
+
+@ public
+fn op_call(signed func, list<signed> args) → ir.ScalarOp {
+    return variant ir.ScalarOp.Call { func ← func, args ← args }
+}
+
+@ public
+fn op_call_import(signed import_id, list<signed> args) → ir.ScalarOp {
+    return variant ir.ScalarOp.CallImport { import_id ← import_id, args ← args }
+}
+
+@ public
+fn op_call_indirect(signed callee, ir.FuncSig sig, list<signed> args) → ir.ScalarOp {
+    return variant ir.ScalarOp.CallIndirect { callee ← callee, sig ← sig, args ← args }
+}
+
+@ public
+fn op_atomic(ir.AtomicOp op, signed addr, signed ∪ none val, signed ∪ none expected, ir.Ordering ordering) → ir.ScalarOp {
+    return variant ir.ScalarOp.Atomic { op ← op, addr ← addr, val ← val, expected ← expected, ordering ← ordering }
 }
 
 @ public
@@ -279,4 +601,74 @@ fn term_return(list<signed> values) → ir.Term {
 @ public
 fn term_trap(types.TrapKind kind, signed code) → ir.Term {
     return variant ir.Term.Trap { kind ← kind, code ← code }
+}
+
+@ public
+fn term_unreachable() → ir.Term {
+    return variant ir.Term.Unreachable
+}
+
+@ public
+fn make_inst_results(signed id, list<signed> vals, list<ir.ScalarTy> tys, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    mut list<ir.ValBinding> bindings ← empty
+
+    for range 0 ‥ vals.length() let i {
+        bindings.append(ir.ValBinding { val ← vals[i], ty ← tys[i] })
+    }
+
+    return ir.make_inst(id, bindings, op, orig)
+}
+
+@ public
+fn make_typed_void_inst(signed id, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← -1, ty ← ty, results ← empty, op ← op, origin ← orig }
+}
+
+@ public
+fn term_switch_cases(signed val, list<signed> case_vals, list<ir.Edge> case_edges, ir.Edge default_edge) → ir.Term {
+    mut list<ir.SwitchCase> cases ← empty
+
+    for range 0 ‥ case_vals.length() let i {
+        cases.append(ir.SwitchCase { value ← case_vals[i], edge ← case_edges[i] })
+    }
+
+    return variant ir.Term.Switch { val ← val, cases ← cases, default_edge ← default_edge }
+}
+
+@ public
+fn make_export_entry(string name, signed func_id, signed kind_code) → ir.ExportEntry {
+    switch kind_code {
+        case 0 then return ir.ExportEntry { name ← name, func_id ← func_id, kind ← ir.EntryKind.Main }
+        case 1 then return ir.ExportEntry { name ← name, func_id ← func_id, kind ← ir.EntryKind.Test }
+        default then return ir.ExportEntry { name ← name, func_id ← func_id, kind ← ir.EntryKind.Export }
+    }
+}
+
+@ public
+fn build_func_lowered(signed id, string name, signed revision, list<ir.FuncParam> params, list<ir.ScalarTy> rets, types.CallConv cc, string ∪ none section, list<signed> slot_ids, list<signed> slot_sizes, list<signed> slot_aligns, list<bool> slot_is_out, signed entry_block, list<ir.Block> blocks) → ir.Func ⇥ ir.BuildError {
+    mut list<ir.StackSlot> slots ← empty
+
+    for range 0 ‥ slot_ids.length() let i {
+        let ir.SlotKind kind ← when slot_is_out[i] then ir.SlotKind.OutParam else ir.SlotKind.Local
+        slots.append(ir.StackSlot { id ← slot_ids[i], size ← slot_sizes[i], align ← slot_aligns[i], kind ← kind })
+    }
+
+    return ir.build_func_full(id, name, revision, params, rets, cc, section, slots, entry_block, blocks)
+}
+
+@ public
+fn build_module_lowered(string name, signed revision, list<signed> data_ids, list<string> data_names, list<signed> data_aligns, list<bool> data_readonly, list<string ∪ none> data_sections, list<list<b8>> data_bytes, list<signed> imp_ids, list<string> imp_names, list<ir.FuncSig> imp_sigs, list<ir.Func> functions, list<ir.ExportEntry> exports, list<ir.ExportEntry> entries) → ir.Module ⇥ ir.BuildError {
+    mut list<ir.DataObject> data ← empty
+
+    for range 0 ‥ data_ids.length() let i {
+        data.append(ir.DataObject { id ← data_ids[i], name ← data_names[i], align ← data_aligns[i], readonly ← data_readonly[i], section ← data_sections[i], bytes ← data_bytes[i] })
+    }
+
+    mut list<ir.Import> imports ← empty
+
+    for range 0 ‥ imp_ids.length() let i {
+        imports.append(ir.Import { id ← imp_ids[i], name ← imp_names[i], sig ← imp_sigs[i] })
+    }
+
+    return ir.build_module_full(name, revision, data, imports, functions, exports, entries)
 }

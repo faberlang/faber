@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-# Proof suite for norma:isa/lower scalar LIR-to-virtual-ISA lowering.
+# Proof suite for norma:isa/lower full LIR-to-virtual-ISA lowering.
 import from "norma:lir"
 import from "norma:lir/types"
 import from "norma:lir/program"
@@ -20,6 +20,15 @@ fn must_validate_lir(program.Program prog) → validator.ValidatedLir {
     }
     catch errs {
         panic "expected valid LIR: §"(lir.format_error(errs[0]))
+    }
+}
+
+fn must_lower_module(validator.ValidatedLir valid) → ir.Module {
+    do {
+        return lower.lower_module(valid)
+    }
+    catch err {
+        panic "expected module lowering success: §"(lower.format_lower_error(err))
     }
 }
 
@@ -47,24 +56,6 @@ fn must_lower_sexp(string text, profile.TargetProfile p) → lower.LoweredModule
     }
     catch err {
         panic "expected sexp lowering success: §"(lower.format_lower_error(err))
-    }
-}
-
-fn assert_lower_refused(validator.ValidatedLir valid, string kind, signed func_id, signed block_id, signed inst_idx) → void {
-    do {
-        let validate.VerifiedModule ? ← lower.lower_validated(valid)
-        panic "expected refusal §"(kind)
-    }
-    catch err {
-        assert err.kind ≡ kind
-        assert err.func_id ≡ func_id
-        assert err.block_id ≡ block_id
-        assert err.inst_idx ≡ inst_idx
-        let string msg ← lower.format_lower_error(err)
-        assert msg.contains("[§]"(kind))
-        assert msg.contains("fn§"(func_id))
-        assert msg.contains("bb§"(block_id))
-        assert msg.contains("inst§"(inst_idx))
     }
 }
 
@@ -104,6 +95,7 @@ fn check_diamond() → void {
     assert validate.is_module_proof_current(vm, vm.module)
     assert vm.module.name ≡ "diamond"
     assert vm.module.exports.length() ≡ 2
+    assert vm.module.entries.length() ≡ 3
     let ir.Func f ← vm.module.functions[0]
     assert f.id ≡ 0
     assert f.entry_block ≡ 0
@@ -176,19 +168,38 @@ fn check_scalar_ops() → void {
     assert vm.module.functions[0].blocks[0].insts.length() ≡ 7
 }
 
-fn check_negative_ops_and_types() → void {
-    assert_lower_refused(must_validate_lir(fixtures.bad_f64_program()), "unsupported-type", 1, -1, -1)
-    assert_lower_refused(validator.ValidatedLir { program ← fixtures.bad_float_op_program() }, "unsupported-op", 3, 0, 0)
-    assert_lower_refused(must_validate_lir(fixtures.bad_ovf_program()), "unsupported-op", 4, 0, 0)
-    assert_lower_refused(must_validate_lir(fixtures.bad_unreachable_program()), "unsupported-term", 6, 0, -1)
-    assert_lower_refused(must_validate_lir(fixtures.bad_switch_program()), "unsupported-term", 7, 0, -1)
-    assert_lower_refused(must_validate_lir(fixtures.bad_ptr_program()), "unsupported-type", 8, 0, 0)
+fn check_full_lir_lowering() → void {
+    let validator.ValidatedLir valid ← must_validate_lir(fixtures.full_lir_program())
+    let ir.Module unverified ← must_lower_module(valid)
+    let validate.VerifiedModule vm ← must_lower(valid)
+    assert validate.is_module_proof_current(vm, vm.module)
+    let ir.Module m ← vm.module
+    assert unverified.name ≡ m.name
+    assert m.name ≡ "full_lir"
+    assert m.data.length() ≡ 1
+    assert m.data[0].readonly
+    assert m.data[0].section ⁇ "" ≡ ".rodata"
+    assert m.imports.length() ≡ 1
+    assert m.imports[0].sig.cc ≡ types.CallConv.PlatformC
+    assert m.exports.length() ≡ 2
+    assert m.entries.length() ≡ 3
+    assert ir.export_kind(m.entries[2]) ≡ ir.EntryKind.Test
+    assert m.functions.length() ≡ 2
+    let ir.Func f0 ← m.functions[0]
+    assert ir.func_cc(f0) ≡ types.CallConv.FaberFast
+    assert f0.section ⁇ "" ≡ ".text.hot"
+    assert f0.slots.length() ≡ 2
+    assert f0.slots[0].kind ≡ ir.SlotKind.Local
+    assert f0.slots[1].kind ≡ ir.SlotKind.OutParam
+    assert f0.params[1].ty ≡ variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }
+    assert ir.inst_result_count(f0.blocks[0].insts[4]) ≡ 2
+    assert ¬ ir.has_result(f0.blocks[0].insts[15])
+    assert ¬ ir.has_result(f0.blocks[0].insts[17])
+    assert f0.blocks[2].term ≡ variant ir.Term.Unreachable
+    assert ir.func_cc(m.functions[1]) ≡ types.CallConv.PlatformC
 }
 
 fn check_negative_program_and_profile() → void {
-    assert_lower_refused(must_validate_lir(fixtures.bad_data_program()), "unsupported-program", -1, -1, -1)
-    assert_lower_refused(must_validate_lir(fixtures.bad_slots_program()), "unsupported-program", 9, -1, -1)
-    assert_lower_refused(must_validate_lir(fixtures.bad_imports_program()), "unsupported-program", -1, -1, -1)
     let _ base ← profile.aarch64_apple_darwin()
     let _ no_i64 ← profile.TargetProfile { id ← "no-i64", has_select ← true, features ← [profile.Feature.IntDiv] } from base
     assert_sexp_refused(trapping_div_sexp(), no_i64, "profile-refusal")
@@ -203,11 +214,13 @@ main {
     check_trapping_div_and_loop()
     check_narrow_add_targets()
     check_scalar_ops()
-    check_negative_ops_and_types()
+    check_full_lir_lowering()
     check_negative_program_and_profile()
 }
 
 +++ faber test
+import from "norma:lir"
+import from "norma:lir/validate" let validator
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
 import from "norma:isa/profile"
@@ -235,7 +248,7 @@ describe "norma:isa/lower" {
         }
     }
 
-    test "lowers wasm32 address arithmetic, pointer casts, and memory ops" {
+    test "lowers wasm32 and native address arithmetic, pointer casts, and memory ops" {
         let string src ← «(lir (schema 1) (name "memops")
   (entries (entry export "memops" fn0))
   (functions
@@ -260,17 +273,14 @@ describe "norma:isa/lower" {
             assert f.blocks[0].insts[1].origin.derived_step ≡ 1
             assert f.blocks[0].insts[2].origin.lir_inst ≡ 1
             assert f.blocks[0].insts[2].origin.derived_step ≡ 0
-        }
-        catch err {
-            assert false
-        }
 
-        do {
-            let lower.LoweredModule ? ← lower.lower_sexp_for_profile(src, profile.aarch64_apple_darwin())
-            assert false
+            let validator.ValidatedLir valid ← lir.validate_proof(lir.decode(src))
+            let ir.Module native_m ← lower.lower_module(valid)
+            assert native_m.functions[0].params[0].ty ≡ ir.ScalarTy.Ptr
+            assert native_m.functions[0].blocks[0].insts.length() ≡ 7
         }
         catch err {
-            assert err.kind ≡ "unsupported-type"
+            assert false
         }
     }
 
