@@ -34,7 +34,8 @@ fn clear_frame(mut State st) → void {
 
 fn pop(mut State st, plan_ir.Width want) → void ⇥ string {
     require st.stack.length() ≻ base_height(st) throw "operand stack underflow"
-    let plan_ir.Width got ← st.stack.remove_last() coalesce want
+    let plan_ir.Width ∪ none got ← st.stack.remove_last()
+    require got ≢ null throw "operand stack underflow"
     require got ≡ want throw "operand stack type mismatch"
 }
 
@@ -217,6 +218,16 @@ fn rejects(plan_ir.VerifiedPlan p) → bool {
     }
 }
 
+fn reject_reason(plan_ir.VerifiedPlan p) → string {
+    do {
+        check(p)
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
 describe "sermo plan validation" {
     test "valid return and malformed indices" {
         let plan_ir.Step ret ← variant Finish { }
@@ -236,5 +247,15 @@ describe "sermo plan validation" {
         assert rejects(sample([end]))
         assert rejects(sample([one, ret, end]))
         assert rejects(sample([br, end]))
+    }
+
+    test "rejects empty-stack pop, frame underflow and width mismatch" {
+        let plan_ir.Step one ← variant ConstI32 { value ← 1 }
+        let plan_ir.Step if_step ← variant If { }
+        let plan_ir.Step wrap ← variant Wrap { }
+        let plan_ir.Step end ← variant End { }
+        assert reject_reason(sample([wrap, end])) ≡ "operand stack underflow"
+        assert reject_reason(sample([one, one, if_step, wrap, end, end])) ≡ "operand stack underflow"
+        assert reject_reason(sample([one, wrap, end])) ≡ "operand stack type mismatch"
     }
 }
