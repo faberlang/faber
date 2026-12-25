@@ -605,6 +605,70 @@ fn inf_limb_to_signed(inf limb) → signed {
     return bits
 }
 
+fn hex_digit_value(string ch) → signed ⇥ string {
+    let list<b8> bs ↤ ch
+    let signed v ↤ bs[0] ↦ u8
+
+    if ch ≽ "0" and ch ≼ "9" {
+        return v - 48
+    }
+
+    if ch ≽ "a" and ch ≼ "f" {
+        return v - 87
+    }
+
+    if ch ≽ "A" and ch ≼ "F" {
+        return v - 55
+    }
+
+    throw "invalid hex float digit: §"(ch)
+}
+
+fn parse_i128_hex_to_inf(string raw, string hex, bool neg) → inf ⇥ string {
+    if hex.is_empty() then throw "invalid i128 constant: §"(raw)
+
+    mut inf acc ← 0
+
+    for range 0 ‥ hex.length() let i {
+        let string ch ← hex.slice(i, i + 1) ⊥ ""
+        mut signed d ← 0
+
+        do {
+            d ← hex_digit_value(ch)
+        }
+        catch err {
+            throw "invalid i128 constant: §"(raw)
+        }
+
+        acc ← acc * 16 + (d ↦ inf)
+    }
+
+    if neg then return -acc
+
+    return acc
+}
+
+fn parse_i128_dec_to_inf(string raw, signed idx, bool neg) → inf ⇥ string {
+    mut inf acc ← 0
+
+    for range idx ‥ raw.length() let i {
+        let string ch ← raw.slice(i, i + 1) ⊥ ""
+
+        if ch ≺ "0" or ch ≻ "9" {
+            throw "invalid i128 constant: §"(raw)
+        }
+
+        let list<b8> bs ↤ ch
+        let u8 u ↤ bs[0]
+        let signed d ↤ u ⊥ 0
+        acc ← acc * 10 + ((d - 48) ↦ inf)
+    }
+
+    if neg then return -acc
+
+    return acc
+}
+
 fn parse_i128_string_to_inf(string raw) → inf ⇥ string {
     let signed n ← raw.length()
 
@@ -624,47 +688,13 @@ fn parse_i128_string_to_inf(string raw) → inf ⇥ string {
 
     if idx ≽ n then throw "invalid i128 constant: §"(raw)
 
-    mut inf acc ← 0
+    let string rest ← raw.slice(idx, n) ⊥ ""
 
-    for range idx ‥ n let i {
-        let string ch ← raw.slice(i, i + 1) ⊥ ""
-
-        if ch ≺ "0" or ch ≻ "9" {
-            throw "invalid i128 constant: §"(raw)
-        }
-
-        let list<b8> bs ↤ ch
-        let u8 u ↤ bs[0]
-        let signed d ↤ u ⊥ 0
-        acc ← acc * 10 + ((d - 48) ↦ inf)
+    if rest.starts_with("0x") or rest.starts_with("0X") {
+        return parse_i128_hex_to_inf(raw, rest.slice(2, rest.length()) ⊥ "", neg)
     }
 
-    if neg then return -acc
-
-    return acc
-}
-
-fn hex_digit_value(string ch) → signed ⇥ string {
-    if ch ≺ "0" and ch ≻ "9" {
-        return -1
-    }
-
-    let list<b8> bs ↤ ch
-    let signed v ↤ bs[0] ↦ u8
-
-    if ch ≽ "0" and ch ≼ "9" {
-        return v - 48
-    }
-
-    if ch ≽ "a" and ch ≼ "f" {
-        return v - 87
-    }
-
-    if ch ≽ "A" and ch ≼ "F" {
-        return v - 55
-    }
-
-    throw "invalid hex float digit: §"(ch)
+    return parse_i128_dec_to_inf(raw, idx, neg)
 }
 
 fn parse_hex_u64(string hex) → signed ⇥ string {
@@ -692,10 +722,21 @@ fn parse_hex_u64(string hex) → signed ⇥ string {
     return acc
 }
 
+fn f32_nan_payload_bits(string hex, bool force_neg) → signed ⇥ string {
+    let signed f64_bits ← parse_hex_u64(hex)
+    let signed sign ← when force_neg then 0x80000000 else (f64_bits ⇒ 32) ∧ 0x80000000
+    let signed payload ← (f64_bits ⇒ 29) ∧ 0x003FFFFF
+    return sign ∨ 0x7FC00000 ∨ payload
+}
+
 fn f32_raw_to_bits(string raw) → signed ⇥ string {
     if raw.starts_with("0x") or raw.starts_with("0X") {
         return parse_hex_u64(raw.slice(2, raw.length()) ⊥ "") ∧ 0xFFFFFFFF
     }
+
+    if raw.starts_with("+nan.0x") then return f32_nan_payload_bits(raw.slice(7, raw.length()) ⊥ "", false)
+
+    if raw.starts_with("-nan.0x") then return f32_nan_payload_bits(raw.slice(7, raw.length()) ⊥ "", true)
 
     if raw ∈ ["+inf.0", "inf"] then return 0x7F800000
 
@@ -729,6 +770,10 @@ fn f64_raw_to_bits(string raw) → signed ⇥ string {
     if raw.starts_with("0x") or raw.starts_with("0X") {
         return parse_hex_u64(raw.slice(2, raw.length()) ⊥ "")
     }
+
+    if raw.starts_with("+nan.0x") then return parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+
+    if raw.starts_with("-nan.0x") then return parse_hex_u64(raw.slice(7, raw.length()) ⊥ "") ∨ SIGN_BIT_I64
 
     if raw ∈ ["+inf.0", "inf"] then return 0x7FF0000000000000
 
@@ -2987,6 +3032,37 @@ describe "x86_64 select_wide_fp scalar float and FMA" {
         assert disasm.contains("addsd")
         assert disasm.contains("vfmadd213ss")
         assert disasm.contains("cvtsi2sd")
+    }
+
+    test "parses +nan.0x/-nan.0x float payloads and 0x i128 literals in IR constants" {
+        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+        let ir.Origin o0 ← ir.origin(12, 0, 0, 0)
+        let ir.Inst c32 ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.F32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "+nan.0x7ff8000000000000" } }, origin ← o0 }
+        let ir.Inst c64 ← ir.Inst { id ← 1, result ← 1, ty ← ir.ScalarTy.F64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "+nan.0xfff8000000000001" } }, origin ← o0 }
+        let ir.Inst c32n ← ir.Inst { id ← 2, result ← 2, ty ← ir.ScalarTy.F32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "-nan.0x7ff8000000000001" } }, origin ← o0 }
+        let ir.Inst c64n ← ir.Inst { id ← 3, result ← 3, ty ← ir.ScalarTy.F64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "-nan.0x7ff8000000000001" } }, origin ← o0 }
+        let ir.Inst ci128 ← ir.Inst { id ← 4, result ← 4, ty ← ir.ScalarTy.I128, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "0x123456789abcdef01122334455667788" } }, origin ← o0 }
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c32, c64, c32n, c64n, ci128], term ← variant ir.Term.Return { values ← [4] }, term_origin ← o0 }
+        let ir.Func f ← ir.Func { id ← 12, name ← "nan_consts", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I128], entry_block ← 0, blocks ← [bb] }
+        let validate.VerifiedFunc vf ← make_plans(f)
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+        let reg_validate.VerifiedRegPlan vrp ← build_reg_proof(vf, p, reg_plan.AllocMode.Optimized)
+        let frame.VerifiedFramePlan vfp ← build_frame_proof(f, vrp, p)
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+
+        do {
+            select_wide_fp.select_wide_fp_func(mut buf, vf, lf, empty, empty, null, vrp, vfp, p)
+        }
+        catch err {
+            panic "select_wide_fp_func nan consts failed: §"(err)
+        }
+
+        let list<signed> raw_bytes ← bytes_to_signed(buf.bytes)
+        assert contains_subseq(raw_bytes, [0xB8, 0x00, 0x00, 0xC0, 0x7F])
+        assert contains_subseq(raw_bytes, [0x48, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0xFF])
+        assert contains_subseq(raw_bytes, [0xB8, 0x00, 0x00, 0xC0, 0xFF])
+        assert contains_subseq(raw_bytes, [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11])
+        assert contains_subseq(raw_bytes, [0xF0, 0xDE, 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12])
     }
 }
 
