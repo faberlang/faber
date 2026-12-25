@@ -1706,24 +1706,8 @@ fn emit_with_artifact(
             "--asm requires ISA or LLVM emission to stdout or a file",
         ));
     }
-    let llvm_config = if target == "llvm" {
-        let cfg = faber_cli::package::resolve_llvm_target_config(Path::new(input));
-        if cfg.cgu_count.is_some_and(|n| n > 1) {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                "error: : [not_yet] [target.llvm].cgu_count > 1 is reserved for Phase 4 multi-CGU ThinLTO [llvm_cgu_count_not_yet]",
-            ));
-        }
-        if cfg.thinlto == Some(true) {
-            return Err(Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                "error: : [not_yet] [target.llvm].thinlto = true is reserved for Phase 4 ThinLTO [llvm_thinlto_not_yet]",
-            ));
-        }
-        Some(cfg)
-    } else {
-        None
-    };
+    let llvm_config = (target == "llvm")
+        .then(|| faber_cli::package::resolve_llvm_target_config(Path::new(input)));
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     phase_counts::record_plugin_capability_probe();
@@ -2744,6 +2728,61 @@ fn emit_with_artifact(
             )
             .map(|session| (emitter_sha256.clone(), session))
         });
+    let llvm_cgu_count = llvm_config
+        .as_ref()
+        .and_then(|cfg| cfg.cgu_count)
+        .unwrap_or(1);
+    let llvm_thinlto_enabled = build_dir.is_some()
+        && target == "llvm"
+        && host_isa_triple.is_some()
+        && (llvm_cgu_count > 1 || llvm_config.as_ref().and_then(|cfg| cfg.thinlto) == Some(true));
+    let llvm_work_out_dir = if llvm_thinlto_enabled {
+        Some(tempfile::tempdir().map_err(|error| {
+            Failure::new(
+                faber_cli::exit_status::CANT_CREATE,
+                format!("cannot create LLVM CGU bitcode staging directory: {error}"),
+            )
+        })?)
+    } else {
+        None
+    };
+    let llvm_fragment_session = if llvm_thinlto_enabled
+        && cache_mode != Some(radix::program::ir_cache::CacheControlMode::Bypass)
+        && input != "-"
+    {
+        (|| {
+            let emitter_sha256 = super::ir_cache_llvm_fragments::compute_file_sha256(&path).ok()?;
+            let input_path = faber_cli::package::absolutize_path(Path::new(input));
+            let spec = faber_cli::package::discover_package(&input_path).ok()?;
+            let cache_root = super::ir_cache_driver::cache_store_root(&spec.package_root);
+            let budget = faber_cli::package::ir_cache_control::resolve_storage_budget_from_env();
+            super::ir_cache_llvm_fragments::LlvmFragmentSession::open(
+                &cache_root,
+                &emitter_sha256,
+                budget,
+                radix::program::ir_cache::V2HeadRoute::llvm_build(),
+            )
+        })()
+    } else {
+        None
+    };
+    let llvm_thinlto_cache_dir = llvm_fragment_session
+        .as_ref()
+        .map(super::ir_cache_llvm_fragments::LlvmFragmentSession::thinlto_cache_dir);
+    let llvm_effective_opt = if release {
+        "O2".to_owned()
+    } else {
+        llvm_config
+            .as_ref()
+            .and_then(|cfg| cfg.opt.clone())
+            .unwrap_or_else(|| "none".to_owned())
+    };
+    let llvm_home_env_val = if target == "llvm" {
+        std::env::var_os("LLVM_HOME")
+    } else {
+        None
+    };
+    let llvm_home_set = llvm_home_env_val.is_some();
     let (exit_success, exit_code, status_display, stdout, stderr, write_result) =
         if let Some(emitter) = in_process_emitter(&path) {
             phase_counts::record_plugin_launch();
@@ -2850,21 +2889,20 @@ fn emit_with_artifact(
                 }
             }
             if target == "llvm" {
-                let llvm_home_set = std::env::var_os("LLVM_HOME").is_some();
                 if let Some(triple) = &host_isa_triple {
-                    plugin_args.push("--emit=o".to_owned());
+                    if let Some(work_dir) = &llvm_work_out_dir {
+                        plugin_args.push("--emit=bc".to_owned());
+                        plugin_args.push("--thinlto".to_owned());
+                        plugin_args.push(format!("--cgu-count={llvm_cgu_count}"));
+                        plugin_args.push("--out-dir".to_owned());
+                        plugin_args.push(work_dir.path().to_string_lossy().into_owned());
+                    } else {
+                        plugin_args.push("--emit=o".to_owned());
+                    }
                     plugin_args.push("--arch".to_owned());
                     plugin_args.push(triple.clone());
-                    let opt = if release {
-                        "O2"
-                    } else {
-                        llvm_config
-                            .as_ref()
-                            .and_then(|cfg| cfg.opt.as_deref())
-                            .unwrap_or("none")
-                    };
                     plugin_args.push("--opt".to_owned());
-                    plugin_args.push(opt.to_owned());
+                    plugin_args.push(llvm_effective_opt.clone());
                     let tokens = resolve_llvm_display_tokens(input, stdin, locale);
                     plugin_args.push(format!("--token-true={}", tokens.true_));
                     plugin_args.push(format!("--token-false={}", tokens.false_));
@@ -2928,6 +2966,30 @@ fn emit_with_artifact(
                 command
                     .env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV);
                 command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
+            }
+            if let Some(session) = &llvm_fragment_session {
+                command.env(
+                    super::ir_cache_llvm_fragments::LLVM_FRAGMENT_CACHE_DIR_ENV,
+                    session.read_dir(),
+                );
+                command.env(
+                    super::ir_cache_llvm_fragments::LLVM_FRAGMENT_STAGE_DIR_ENV,
+                    session.stage_dir(),
+                );
+                command.env(
+                    super::ir_cache_llvm_fragments::LLVM_FRAGMENT_MAX_STAGE_BYTES_ENV,
+                    session.max_stage_bytes().to_string(),
+                );
+                command.env(
+                    super::ir_cache_llvm_fragments::LLVM_PRODUCER_ID_ENV,
+                    session.emitter_sha256(),
+                );
+            } else {
+                command.env_remove(super::ir_cache_llvm_fragments::LLVM_FRAGMENT_CACHE_DIR_ENV);
+                command.env_remove(super::ir_cache_llvm_fragments::LLVM_FRAGMENT_STAGE_DIR_ENV);
+                command
+                    .env_remove(super::ir_cache_llvm_fragments::LLVM_FRAGMENT_MAX_STAGE_BYTES_ENV);
+                command.env_remove(super::ir_cache_llvm_fragments::LLVM_PRODUCER_ID_ENV);
             }
             command.args(&plugin_args);
             phase_counts::record_plugin_launch();
@@ -3010,6 +3072,10 @@ fn emit_with_artifact(
         } else {
             drop(session);
         }
+    }
+    if let Some(session) = llvm_fragment_session {
+        let current_sha = super::ir_cache_llvm_fragments::compute_file_sha256(&path).ok();
+        drop(session.finish_and_publish(current_sha.as_deref()));
     }
     if let Some(dir) = build_dir.filter(|_| files) {
         let manifest_allowlist = manifest_allowlist_for(&caps);
@@ -3100,14 +3166,66 @@ fn emit_with_artifact(
             } else {
                 super::experimental_bfab::isa_linker(input)
             };
-            let executable = faber_cli::package::link_isa_executable_with_entry_and_linker(
-                &stdout,
-                dir,
-                stem,
-                triple,
-                has_main_entry,
-                linker_override.as_deref(),
-            )
+            let executable = if let Some(work_dir) = &llvm_work_out_dir {
+                let mut bitcodes = std::fs::read_dir(work_dir.path())
+                    .map_err(|error| {
+                        Failure::new(
+                            faber_cli::exit_status::SOFTWARE,
+                            format!(
+                                "cannot read LLVM CGU bitcode directory `{}`: {error}",
+                                work_dir.path().display()
+                            ),
+                        )
+                    })?
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|p| p.is_file() && p.extension().and_then(OsStr::to_str) == Some("bc"))
+                    .collect::<Vec<_>>();
+                bitcodes.sort();
+                let clang_override = if !llvm_home_set {
+                    llvm_config
+                        .as_ref()
+                        .and_then(|cfg| cfg.clang.as_deref())
+                        .map(PathBuf::from)
+                } else {
+                    None
+                };
+                let llvm_dir_override = if !llvm_home_set {
+                    llvm_config
+                        .as_ref()
+                        .and_then(|cfg| cfg.llvm_dir.as_deref())
+                        .map(PathBuf::from)
+                } else {
+                    llvm_home_env_val
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .map(|v| Path::new(v).join("bin"))
+                };
+                faber_cli::package::link_llvm_thinlto_executable(
+                    &faber_cli::package::LlvmThinLtoLinkRequest {
+                        bitcodes: &bitcodes,
+                        out_dir: dir,
+                        stem,
+                        target_triple: triple,
+                        opt_level: &llvm_effective_opt,
+                        has_main_entry,
+                        thinlto_cache_dir: llvm_thinlto_cache_dir.as_deref(),
+                        clang_override: clang_override.as_deref(),
+                        llvm_dir_override: llvm_dir_override.as_deref(),
+                        linker_override: linker_override.as_deref(),
+                        runtime_archive_override: None,
+                    },
+                )
+            } else {
+                faber_cli::package::link_isa_executable_with_entry_and_linker(
+                    &stdout,
+                    dir,
+                    stem,
+                    triple,
+                    has_main_entry,
+                    linker_override.as_deref(),
+                )
+            }
             .map_err(|diag| {
                 let status = faber_cli::exit_status::status_for_diagnostic(&diag);
                 Failure::new(status, radix::module::diagnostics::render_plain(&diag))

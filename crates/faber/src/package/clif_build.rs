@@ -1203,6 +1203,306 @@ pub fn link_isa_executable_with_entry_and_linker(
     })
 }
 
+/// Parameters for ThinLTO-linking multiple LLVM CGU bitcode (`.bc`) files against `runtime/clif`.
+#[derive(Debug, Clone, Copy)]
+pub struct LlvmThinLtoLinkRequest<'a> {
+    pub bitcodes: &'a [PathBuf],
+    pub out_dir: &'a Path,
+    pub stem: &'a str,
+    pub target_triple: &'a str,
+    pub opt_level: &'a str,
+    pub has_main_entry: bool,
+    pub thinlto_cache_dir: Option<&'a Path>,
+    pub clang_override: Option<&'a Path>,
+    pub llvm_dir_override: Option<&'a Path>,
+    pub linker_override: Option<&'a Path>,
+    pub runtime_archive_override: Option<&'a Path>,
+}
+
+fn llvm_opt_flag(opt_level: &str) -> &'static str {
+    match opt_level {
+        "basic" => "-O1",
+        "O2" => "-O2",
+        "O3" => "-O3",
+        _ => "-O0",
+    }
+}
+
+fn thinlto_cache_args_for_triple(triple: &str, cache_dir: &Path) -> Vec<OsString> {
+    let dir_str = cache_dir.to_string_lossy();
+    if triple.contains("-apple-darwin") {
+        vec![OsString::from(format!("-Wl,-cache_path_lto,{dir_str}"))]
+    } else if is_windows_msvc(triple) {
+        vec![OsString::from(format!("-Wl,/lldltocache:{dir_str}"))]
+    } else {
+        vec![
+            OsString::from("-fuse-ld=lld"),
+            OsString::from(format!("-Wl,--thinlto-cache-dir={dir_str}")),
+        ]
+    }
+}
+
+fn select_llvm_thinlto_driver(
+    linker_override: Option<&Path>,
+    clang_override: Option<&Path>,
+    llvm_dir_override: Option<&Path>,
+) -> OsString {
+    if let Some(explicit) = linker_override
+        && !explicit.as_os_str().is_empty()
+    {
+        return explicit.as_os_str().to_owned();
+    }
+    if let Some(clang) = clang_override
+        && !clang.as_os_str().is_empty()
+    {
+        return clang.as_os_str().to_owned();
+    }
+    if let Some(bin_dir) = llvm_dir_override
+        && !bin_dir.as_os_str().is_empty()
+    {
+        let exe_name = if cfg!(windows) { "clang.exe" } else { "clang" };
+        return bin_dir.join(exe_name).into_os_string();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let brew_clang = Path::new("/opt/homebrew/opt/llvm/bin/clang");
+        if brew_clang.is_file() {
+            return brew_clang.as_os_str().to_owned();
+        }
+    }
+    let path_env = std::env::var_os("PATH");
+    for candidate in if cfg!(windows) {
+        &["clang.exe", "clang"][..]
+    } else {
+        &["clang"][..]
+    } {
+        if let Some(found) = crate::package::build_recipe::find_tool(candidate, path_env.as_deref())
+        {
+            return found.into_os_string();
+        }
+    }
+    OsString::from(if cfg!(windows) { "clang.exe" } else { "clang" })
+}
+
+fn has_bitcode_header(bytes: &[u8]) -> bool {
+    let Some(prefix) = bytes.get(..4) else {
+        return false;
+    };
+    prefix == [b'B', b'C', 0xC0, 0xDE] || prefix == [0xDE, 0xC0, 0x17, 0x0B]
+}
+
+/// ThinLTO-link sorted LLVM CGU bitcode (`.bc`) files against the matching embedded
+/// `runtime/clif` archive using the host-owned `faber-rt-v1` startup trampoline and
+/// optional managed ThinLTO linker cache directory.
+///
+/// # Errors
+///
+/// Returns `clif_runtime_archive_unavailable` when no matching runtime archive is available,
+/// or `clif_link_failed` for missing/corrupt bitcode inputs, output creation, driver spawn,
+/// or link failure.
+pub fn link_llvm_thinlto_executable(
+    req: &LlvmThinLtoLinkRequest<'_>,
+) -> Result<PathBuf, Diagnostic> {
+    if req.bitcodes.is_empty() {
+        return Err(issue(
+            "LLVM ThinLTO link requires at least one bitcode (.bc) input",
+            "clif_link_failed",
+        ));
+    }
+    let mut sorted_bitcodes: Vec<&Path> = req.bitcodes.iter().map(PathBuf::as_path).collect();
+    sorted_bitcodes.sort();
+    for bc in &sorted_bitcodes {
+        let mut header = [0u8; 4];
+        let mut file = File::open(bc).map_err(|error| {
+            issue(
+                format!("cannot open bitcode input '{}': {error}", bc.display()),
+                "clif_link_failed",
+            )
+        })?;
+        let read = file.read(&mut header).map_err(|error| {
+            issue(
+                format!("cannot read bitcode input '{}': {error}", bc.display()),
+                "clif_link_failed",
+            )
+        })?;
+        if read < 4 || !has_bitcode_header(&header) {
+            return Err(issue(
+                format!(
+                    "bitcode input '{}' is missing LLVM bitcode magic",
+                    bc.display()
+                ),
+                "clif_link_failed",
+            ));
+        }
+    }
+
+    fs::create_dir_all(req.out_dir).map_err(|error| {
+        issue(
+            format!("failed to create '{}': {error}", req.out_dir.display()),
+            "clif_link_failed",
+        )
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        )
+    })?;
+    let executable = req
+        .out_dir
+        .join(executable_file_name(req.target_triple, req.stem));
+    if executable.is_dir() {
+        return Err(issue(
+            format!(
+                "cannot write the linked executable '{}': that path is a directory; choose another destination with `--out-dir`",
+                executable.display()
+            ),
+            "clif_link_failed",
+        )
+        .with_arg("reason", "output_path_is_directory")
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_CANT_CREATE,
+        ));
+    }
+
+    let archive = match req.runtime_archive_override {
+        Some(path) if path.is_file() => path.to_path_buf(),
+        Some(path) => {
+            return Err(issue(
+                format!("runtime archive '{}' is missing", path.display()),
+                "clif_runtime_archive_unavailable",
+            ));
+        }
+        None => {
+            let (triple, bytes) =
+                embedded_runtime_for_host(PREBUILT_CLIF_RUNTIME, req.target_triple)?;
+            stage_runtime_archive(&super::embedded_runtime::cache_dir(), triple, bytes)?
+        }
+    };
+
+    let trampoline_src = if req.has_main_entry {
+        ISA_ENTRY_TRAMPOLINE_C
+    } else {
+        ISA_NO_ENTRY_TRAMPOLINE_C
+    };
+    let mut trampoline_file = tempfile::Builder::new()
+        .prefix(".faber-entry-")
+        .suffix(".c")
+        .tempfile_in(req.out_dir)
+        .map_err(|error| {
+            issue(
+                format!(
+                    "failed to create startup trampoline in '{}': {error}",
+                    req.out_dir.display()
+                ),
+                "clif_link_failed",
+            )
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            )
+        })?;
+    use std::io::Write as _;
+    trampoline_file
+        .write_all(trampoline_src.as_bytes())
+        .map_err(|error| {
+            issue(
+                format!(
+                    "failed to write startup trampoline '{}': {error}",
+                    trampoline_file.path().display()
+                ),
+                "clif_link_failed",
+            )
+            .with_arg(
+                crate::exit_status::CLASS_ARG,
+                crate::exit_status::CLASS_CANT_CREATE,
+            )
+        })?;
+
+    let mut link_args = vec![
+        OsString::from(format!("--target={}", req.target_triple)),
+        OsString::from(llvm_opt_flag(req.opt_level)),
+        OsString::from("-flto=thin"),
+    ];
+    if let Some(cache_dir) = req.thinlto_cache_dir {
+        fs::create_dir_all(cache_dir).map_err(|error| {
+            issue(
+                format!(
+                    "failed to create ThinLTO linker cache '{}': {error}",
+                    cache_dir.display()
+                ),
+                "clif_link_failed",
+            )
+        })?;
+        link_args.extend(thinlto_cache_args_for_triple(req.target_triple, cache_dir));
+    }
+    link_args.push(trampoline_file.path().as_os_str().to_owned());
+    for bc in &sorted_bitcodes {
+        link_args.push(bc.as_os_str().to_owned());
+    }
+    if req.runtime_archive_override.is_none()
+        && let Some((triple, bytes)) = super::clif_std::PREBUILT_CLIF_STD
+        && triple == req.target_triple
+    {
+        let standard = stage_clif_archive(
+            &super::embedded_runtime::cache_dir(),
+            triple,
+            bytes,
+            "faber_std_clif",
+        )?;
+        link_args.push(standard.into_os_string());
+    }
+    link_args.push(archive.into_os_string());
+    if req.target_triple.contains("-apple-darwin") {
+        link_args.extend(
+            [
+                "-Wl,-dead_strip",
+                "-framework",
+                "Security",
+                "-framework",
+                "CoreFoundation",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        );
+    } else if is_windows_msvc(req.target_triple) {
+        link_args.extend(WINDOWS_MSVC_LINK_LIBS.iter().map(OsString::from));
+    } else {
+        link_args.extend(
+            ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+                .into_iter()
+                .map(OsString::from),
+        );
+    }
+    link_args.push(OsString::from("-o"));
+    link_args.push(executable.as_os_str().to_owned());
+
+    let driver = select_llvm_thinlto_driver(
+        req.linker_override,
+        req.clang_override,
+        req.llvm_dir_override,
+    );
+    let driver_display = driver.to_string_lossy().into_owned();
+    let output = Command::new(&driver)
+        .args(&link_args)
+        .output()
+        .map_err(|error| {
+            issue(
+                format!("cannot run ThinLTO driver '{driver_display}': {error}"),
+                "clif_link_failed",
+            )
+        })?;
+    if !output.status.success() {
+        return Err(issue(
+            format!(
+                "ThinLTO linking with '{driver_display}' failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ),
+            "clif_link_failed",
+        ));
+    }
+    Ok(executable)
+}
+
 /// Materialize a runtime archive under `cache`, content addressed by its
 /// digest, and return its path. An existing entry is reused only after a byte
 /// comparison; a damaged entry is replaced. The embedded payload is copied into

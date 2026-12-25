@@ -30,6 +30,7 @@ use super::maintenance::{
 };
 use super::store_v2::{
     BUDGET_STATE_FILE_NAME, HEAD_EXTENSION, HEADS_DIR_NAME, HeadPointerV2, LIFETIME_LOCK_FILE_NAME,
+    LLVM_FRAG_STAGE_DIR_PREFIX, LLVM_FRAGMENTS_DIR_NAME, LLVM_THINLTO_CACHE_DIR_NAME,
     OUTPUTS_DIR_NAME, STORE_V2_SCHEMA_VERSION, V2HeadRoute, V2Store, V2StoreError,
     WASM_FRAG_STAGE_DIR_PREFIX, WASM_FRAGMENTS_DIR_NAME,
 };
@@ -42,6 +43,8 @@ const OUTPUT_INDEX_DIR_NAME: &str = "index";
 const OUTPUT_INDEX_EXTENSION: &str = "json";
 const WASM_FRAGMENT_EXTENSION: &str = "fwlf";
 const WASM_FRAGMENT_TMP_MARKER: &str = ".fwlf.tmp-";
+const LLVM_FRAGMENT_EXTENSION: &str = "bc";
+const LLVM_FRAGMENT_TMP_MARKER: &str = ".bc.tmp-";
 const SHA256_HEX_LEN: usize = 64;
 
 /// Maximum age of an uncommitted budget reservation before admission/GC treats it as abandoned
@@ -328,6 +331,11 @@ pub(super) struct V2StoreSnapshot {
     pub(super) fragments: Vec<FileEntry>,
     pub(super) fragment_emitter_dirs: Vec<PathBuf>,
     pub(super) fragments_root_dir: Option<PathBuf>,
+    pub(super) llvm_fragments: Vec<FileEntry>,
+    pub(super) llvm_fragment_emitter_dirs: Vec<PathBuf>,
+    pub(super) llvm_fragments_root_dir: Option<PathBuf>,
+    pub(super) llvm_thinlto_cache_files: Vec<FileEntry>,
+    pub(super) llvm_thinlto_cache_dirs: Vec<PathBuf>,
     pub(super) budget_state_bytes: u64,
     pub(super) lock_files_bytes: u64,
     pub(super) total_bytes: u64,
@@ -498,6 +506,18 @@ pub(super) fn scan_v2_store_entries(
         total_bytes = total_bytes.saturating_add(entry.byte_len);
     }
 
+    let (llvm_fragments, llvm_fragment_emitter_dirs, llvm_fragments_root_dir) =
+        scan_llvm_fragments_subtree(root, canonical_root)?;
+    for entry in &llvm_fragments {
+        total_bytes = total_bytes.saturating_add(entry.byte_len);
+    }
+
+    let (llvm_thinlto_cache_files, llvm_thinlto_cache_dirs) =
+        scan_llvm_thinlto_cache_subtree(root, canonical_root)?;
+    for entry in &llvm_thinlto_cache_files {
+        total_bytes = total_bytes.saturating_add(entry.byte_len);
+    }
+
     Ok(V2StoreSnapshot {
         heads,
         generations,
@@ -512,6 +532,11 @@ pub(super) fn scan_v2_store_entries(
         fragments,
         fragment_emitter_dirs,
         fragments_root_dir,
+        llvm_fragments,
+        llvm_fragment_emitter_dirs,
+        llvm_fragments_root_dir,
+        llvm_thinlto_cache_files,
+        llvm_thinlto_cache_dirs,
         budget_state_bytes,
         lock_files_bytes,
         total_bytes,
@@ -802,8 +827,34 @@ fn scan_wasm_fragments_subtree(
     root: &Path,
     canonical_root: &Path,
 ) -> Result<(Vec<FileEntry>, Vec<PathBuf>, Option<PathBuf>), V2StoreError> {
-    let frags_dir = root.join(WASM_FRAGMENTS_DIR_NAME);
-    let expected_frags = canonical_root.join(WASM_FRAGMENTS_DIR_NAME);
+    scan_emitter_fragments_subtree(
+        root,
+        canonical_root,
+        WASM_FRAGMENTS_DIR_NAME,
+        is_wasm_fragment_file_name,
+    )
+}
+
+fn scan_llvm_fragments_subtree(
+    root: &Path,
+    canonical_root: &Path,
+) -> Result<(Vec<FileEntry>, Vec<PathBuf>, Option<PathBuf>), V2StoreError> {
+    scan_emitter_fragments_subtree(
+        root,
+        canonical_root,
+        LLVM_FRAGMENTS_DIR_NAME,
+        is_llvm_fragment_file_name,
+    )
+}
+
+fn scan_emitter_fragments_subtree(
+    root: &Path,
+    canonical_root: &Path,
+    dir_name: &str,
+    accept_file: fn(&str) -> bool,
+) -> Result<(Vec<FileEntry>, Vec<PathBuf>, Option<PathBuf>), V2StoreError> {
+    let frags_dir = root.join(dir_name);
+    let expected_frags = canonical_root.join(dir_name);
     if !check_contained_dir(&frags_dir, canonical_root, &expected_frags)
         .map_err(V2StoreError::from_maintenance_error)?
     {
@@ -813,17 +864,13 @@ fn scan_wasm_fragments_subtree(
     let mut files = Vec::new();
     let mut emitter_dirs = Vec::new();
     let entries = fs::read_dir(&frags_dir)
-        .map_err(|error| V2StoreError::io(&frags_dir, "read wasm-fragments", &error))?;
+        .map_err(|error| V2StoreError::io(&frags_dir, "read fragments", &error))?;
     for emitter_res in entries {
         let emitter_entry = match emitter_res {
             Ok(entry) => entry,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => {
-                return Err(V2StoreError::io(
-                    &frags_dir,
-                    "iterate wasm-fragments",
-                    &error,
-                ));
+                return Err(V2StoreError::io(&frags_dir, "iterate fragments", &error));
             }
         };
         let emitter_name = emitter_entry.file_name();
@@ -842,7 +889,7 @@ fn scan_wasm_fragments_subtree(
         }
         emitter_dirs.push(emitter_dir.clone());
         let frag_entries = fs::read_dir(&emitter_dir).map_err(|error| {
-            V2StoreError::io(&emitter_dir, "read wasm-fragments emitter dir", &error)
+            V2StoreError::io(&emitter_dir, "read fragments emitter dir", &error)
         })?;
         for frag_res in frag_entries {
             let frag_entry = match frag_res {
@@ -851,7 +898,7 @@ fn scan_wasm_fragments_subtree(
                 Err(error) => {
                     return Err(V2StoreError::io(
                         &emitter_dir,
-                        "iterate wasm-fragments emitter dir",
+                        "iterate fragments emitter dir",
                         &error,
                     ));
                 }
@@ -860,7 +907,7 @@ fn scan_wasm_fragments_subtree(
             let Some(name_str) = file_name.to_str() else {
                 continue;
             };
-            if !is_wasm_fragment_file_name(name_str) {
+            if !accept_file(name_str) {
                 continue;
             }
             let path = emitter_dir.join(&file_name);
@@ -878,6 +925,96 @@ fn scan_wasm_fragments_subtree(
         }
     }
     Ok((files, emitter_dirs, Some(frags_dir)))
+}
+
+fn scan_llvm_thinlto_cache_subtree(
+    root: &Path,
+    canonical_root: &Path,
+) -> Result<(Vec<FileEntry>, Vec<PathBuf>), V2StoreError> {
+    let cache_dir = root.join(LLVM_THINLTO_CACHE_DIR_NAME);
+    let expected_cache = canonical_root.join(LLVM_THINLTO_CACHE_DIR_NAME);
+    if !check_contained_dir(&cache_dir, canonical_root, &expected_cache)
+        .map_err(V2StoreError::from_maintenance_error)?
+    {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    collect_contained_tree(
+        &cache_dir,
+        canonical_root,
+        &expected_cache,
+        &mut files,
+        &mut dirs,
+    )?;
+    Ok((files, dirs))
+}
+
+fn collect_contained_tree(
+    dir: &Path,
+    canonical_root: &Path,
+    expected_dir: &Path,
+    files: &mut Vec<FileEntry>,
+    dirs: &mut Vec<PathBuf>,
+) -> Result<(), V2StoreError> {
+    dirs.push(dir.to_path_buf());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(V2StoreError::io(dir, "read llvm-thinlto-cache", &error));
+        }
+    };
+    for entry_res in entries {
+        let entry = match entry_res {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(dir, "iterate llvm-thinlto-cache", &error));
+            }
+        };
+        let file_name = entry.file_name();
+        let path = dir.join(&file_name);
+        let expected_path = expected_dir.join(&file_name);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    &path,
+                    "lstat llvm-thinlto-cache entry",
+                    &error,
+                ));
+            }
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let canonical = match fs::canonicalize(&path) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(V2StoreError::io(
+                    &path,
+                    "canonicalize llvm-thinlto-cache entry",
+                    &error,
+                ));
+            }
+        };
+        if canonical != expected_path || !canonical.starts_with(canonical_root) {
+            continue;
+        }
+        if meta.file_type().is_file() {
+            files.push(FileEntry {
+                path,
+                byte_len: meta.len(),
+                modified: meta.modified().unwrap_or(UNIX_EPOCH),
+            });
+        } else if meta.file_type().is_dir() {
+            collect_contained_tree(&path, canonical_root, &expected_path, files, dirs)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn remove_dir_if_empty(dir: &Path) {
@@ -924,7 +1061,9 @@ fn scan_wasm_frag_stage_dirs(
         let Some(name_str) = file_name.to_str() else {
             continue;
         };
-        if !name_str.starts_with(WASM_FRAG_STAGE_DIR_PREFIX) {
+        if !name_str.starts_with(WASM_FRAG_STAGE_DIR_PREFIX)
+            && !name_str.starts_with(LLVM_FRAG_STAGE_DIR_PREFIX)
+        {
             continue;
         }
         let path = tmp_dir.join(&file_name);
@@ -1136,6 +1275,11 @@ fn is_wasm_fragment_file_name(name: &str) -> bool {
         || name.contains(WASM_FRAGMENT_TMP_MARKER)
 }
 
+fn is_llvm_fragment_file_name(name: &str) -> bool {
+    strip_extension(name, LLVM_FRAGMENT_EXTENSION).is_some()
+        || name.contains(LLVM_FRAGMENT_TMP_MARKER)
+}
+
 /// Measure regular non-symlink files inside `root` that are not accounted for in `snapshot`
 /// (excluding the stable lockfiles `lifetime.lock` and `commit.lock`). Never follows symlinks.
 pub(super) fn scan_other_regular_files(
@@ -1160,7 +1304,9 @@ pub(super) fn scan_other_regular_files(
         + snapshot.output_indexes.len()
         + snapshot.output_blobs.len()
         + snapshot.output_tmp_files.len()
-        + snapshot.fragments.len();
+        + snapshot.fragments.len()
+        + snapshot.llvm_fragments.len()
+        + snapshot.llvm_thinlto_cache_files.len();
     for stage in &snapshot.stage_dirs {
         let mut stage_bytes = 0u64;
         let mut stage_count = 0usize;
