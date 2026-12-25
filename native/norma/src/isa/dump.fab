@@ -5,24 +5,29 @@ locale = "en"
 \subsection*{Overview}
 \texttt{norma:isa/dump} renders deterministic, human-readable internal text
 snapshots (\texttt{isa-dump v1}) of \texttt{norma:isa/profile} target profiles,
-\texttt{norma:isa/ir} functions and modules, and \texttt{norma:isa/legalize}
-legalization results. It exists for compiler diagnostics, golden snapshot tests,
-and deterministic replay harnesses.
+full-LIR \texttt{norma:isa/ir} functions and modules, and
+\texttt{norma:isa/legalize} legalization results. It exists for compiler
+diagnostics, golden snapshot tests, and deterministic replay harnesses.
 
 \subsection*{Determinism and Canonical Ordering}
 \begin{itemize}
-  \item \textbf{String escaping:} all quoted names, symbols, rules, and
-        messages are escaped via \texttt{norma:json.stringify} (RFC 8259
-        escaping with UTF-8 preserved) rather than a custom escaper.
+  \item \textbf{String escaping:} all quoted names, symbols, linker sections,
+        rules, and messages are escaped via \texttt{norma:json.stringify} (RFC
+        8259 escaping with UTF-8 preserved) rather than a custom escaper.
   \item \textbf{Canonical block order:} \texttt{dump\_func} prints reachable
         blocks in \texttt{ir.rpo\_block\_ids} order followed by any unreachable
         blocks sorted by ascending block ID.
-  \item \textbf{Canonical collection order:} feature tags, module functions,
-        module exports, legalization decisions, runtime requirements, and
-        refusals are all sorted canonically using Faber's built-in stable
-        \texttt{sort via asc} / \texttt{.sorted()} so dumps are invariant to
-        input insertion order while remaining sensitive to widths, origins,
-        targets, and decisions.
+  \item \textbf{Canonical collection order:} feature tags, stack slots, data
+        objects, imports, module functions, module exports, module entries,
+        legalization decisions, runtime requirements, and refusals are all
+        sorted canonically using Faber's built-in stable \texttt{sort via asc} /
+        \texttt{.sorted()} so dumps are invariant to input insertion order while
+        remaining sensitive to widths, origins, targets, signatures, memory
+        flags, and decisions.
+  \item \textbf{Exact constant preservation:} \texttt{i128} decimal spellings and
+        \texttt{f32}/\texttt{f64} raw representations (including \texttt{-0.0},
+        subnormals, infinities, and explicit NaN bit payloads) are emitted
+        verbatim.
 \end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
@@ -31,14 +36,14 @@ and deterministic replay harnesses.
         public wire format or ABI contract; its version header
         (\texttt{DUMP\_VERSION = 1}) supports replay parsing in
         \texttt{norma:isa/replay} and test snapshots only.
-  \item \textbf{Scalar slice coverage:} dumps \texttt{norma:isa/profile},
-        \texttt{norma:isa/ir}, and \texttt{norma:isa/legalize} only; sibling
-        storage, call, copy, register, and stack plans are not yet rendered by
-        this module.
+  \item \textbf{Core IR and legalization coverage:} dumps
+        \texttt{norma:isa/profile}, full-LIR \texttt{norma:isa/ir}, and
+        \texttt{norma:isa/legalize} only; sibling storage, call, copy, register,
+        and stack plans are not rendered by this module.
 \end{itemize}
 
 +++ faber
-# Deterministic internal text dump (isa-dump v1) for virtual ISA IR,
+# Deterministic internal text dump (isa-dump v1) for full-LIR virtual ISA IR,
 # target profiles, and legalization results.
 #
 # Public import: import from "norma:isa/dump"
@@ -100,6 +105,35 @@ fn int_bin_name(ir.IntBinOp op) → string {
     }
 }
 
+fn int_ovf_name(ir.IntOvfOp op) → string {
+    match op {
+        case ir.IntOvfOp.SAddOvf then return "sadd_ovf"
+        case ir.IntOvfOp.SSubOvf then return "ssub_ovf"
+        case ir.IntOvfOp.SMulOvf then return "smul_ovf"
+        case ir.IntOvfOp.UAddOvf then return "uadd_ovf"
+        case ir.IntOvfOp.USubOvf then return "usub_ovf"
+        case ir.IntOvfOp.UMulOvf then return "umul_ovf"
+    }
+}
+
+fn int_sat_name(ir.IntSatOp op) → string {
+    match op {
+        case ir.IntSatOp.SAddSat then return "sadd_sat"
+        case ir.IntSatOp.SSubSat then return "ssub_sat"
+        case ir.IntSatOp.UAddSat then return "uadd_sat"
+        case ir.IntSatOp.USubSat then return "usub_sat"
+    }
+}
+
+fn float_bin_name(ir.FloatBinOp op) → string {
+    match op {
+        case ir.FloatBinOp.Add then return "add"
+        case ir.FloatBinOp.Sub then return "sub"
+        case ir.FloatBinOp.Mul then return "mul"
+        case ir.FloatBinOp.Div then return "div"
+    }
+}
+
 fn bit_op_name(ir.BitOp op) → string {
     match op {
         case ir.BitOp.And then return "and"
@@ -123,7 +157,12 @@ fn cmp_op_name(ir.CmpOp op) → string {
         case ir.CmpOp.ULe then return "ule"
         case ir.CmpOp.UGt then return "ugt"
         case ir.CmpOp.UGe then return "uge"
-        case _ then panic "unsupported full-LIR CmpOp in scalar isa-dump v1"
+        case ir.CmpOp.FEq then return "feq"
+        case ir.CmpOp.FNe then return "fne"
+        case ir.CmpOp.FLt then return "flt"
+        case ir.CmpOp.FLe then return "fle"
+        case ir.CmpOp.FGt then return "fgt"
+        case ir.CmpOp.FGe then return "fge"
     }
 }
 
@@ -132,8 +171,60 @@ fn convert_op_name(ir.ConvertOp op) → string {
         case ir.ConvertOp.SExt then return "sext"
         case ir.ConvertOp.ZExt then return "zext"
         case ir.ConvertOp.Trunc then return "trunc"
-        case _ then panic "unsupported full-LIR ConvertOp in scalar isa-dump v1"
+        case ir.ConvertOp.SIntToFloat then return "sitofp"
+        case ir.ConvertOp.UIntToFloat then return "uitofp"
+        case ir.ConvertOp.FloatToSInt let mode then return "fptosi.§"(types.rounding_name(mode))
+        case ir.ConvertOp.FloatToUInt let mode then return "fptoui.§"(types.rounding_name(mode))
+        case ir.ConvertOp.FloatPromote then return "fpromote"
+        case ir.ConvertOp.FloatDemote then return "fdemote"
+        case ir.ConvertOp.Bitcast then return "bitcast"
     }
+}
+
+fn ordering_name(ir.Ordering ord) → string {
+    match ord {
+        case ir.Ordering.Relaxed then return "relaxed"
+        case ir.Ordering.Acquire then return "acquire"
+        case ir.Ordering.Release then return "release"
+        case ir.Ordering.AcqRel then return "acq-rel"
+        case ir.Ordering.SeqCst then return "seq-cst"
+    }
+}
+
+fn atomic_op_name(ir.AtomicOp op) → string {
+    match op {
+        case ir.AtomicOp.Load then return "load"
+        case ir.AtomicOp.Store then return "store"
+        case ir.AtomicOp.Add then return "add"
+        case ir.AtomicOp.Exchange then return "xchg"
+        case ir.AtomicOp.CompareExchange then return "cmpxchg"
+    }
+}
+
+fn fmt_align_fact(types.AlignFact align) → string {
+    match align {
+        case types.AlignFact.Unaligned then return "unaligned"
+        case types.AlignFact.Natural then return "natural"
+        case types.AlignFact.Bytes let n then return "bytes:§"(n)
+    }
+}
+
+fn fmt_mem_flags(types.MemFlags flags) → string {
+    return "align=§{align} volatile=§{vol}"(align: fmt_align_fact(flags.align), vol: flags.volatile)
+}
+
+fn fmt_tys(list<ir.ScalarTy> tys) → string {
+    return tys.map(ir.scalar_ty_name).join(" ")
+}
+
+fn fmt_sig(ir.FuncSig sig) → string {
+    return "cc=§{cc} params=[§{params}] rets=[§{rets}]"(cc: types.cc_name(sig.cc), params: fmt_tys(sig.params), rets: fmt_tys(sig.rets))
+}
+
+fn fmt_opt_val(signed ∪ none v) → string {
+    if v ⊭ none then return "v§"(v)
+
+    return "none"
 }
 
 fn fmt_const(ir.ScalarConst c) → string {
@@ -142,25 +233,10 @@ fn fmt_const(ir.ScalarConst c) → string {
         case ir.ScalarConst.I16 let value then return "i16:§"(value)
         case ir.ScalarConst.I32 let value then return "i32:§"(value)
         case ir.ScalarConst.I64 let value then return "i64:§"(value)
-        case _ then panic "unsupported full-LIR ScalarConst in scalar isa-dump v1"
-    }
-}
-
-fn fmt_op(ir.ScalarOp op) → string {
-    match op {
-        case ir.ScalarOp.Const let value then return "const §"(fmt_const(value))
-        case ir.ScalarOp.IntBin let bop, lhs, rhs then return "intbin.§{op} v§{lhs} v§{rhs}"(op: int_bin_name(bop), lhs: lhs, rhs: rhs)
-        case ir.ScalarOp.BitBin let bop, lhs, rhs then return "bitbin.§{op} v§{lhs} v§{rhs}"(op: bit_op_name(bop), lhs: lhs, rhs: rhs)
-        case ir.ScalarOp.Cmp let cop, lhs, rhs then return "cmp.§{op} v§{lhs} v§{rhs}"(op: cmp_op_name(cop), lhs: lhs, rhs: rhs)
-        case ir.ScalarOp.Select let cond, then_val, else_val then return "select v§{cond} v§{tv} v§{fv}"(cond: cond, tv: then_val, fv: else_val)
-        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
-            if stored ⊭ none then return "store v§ v§ offset=§ align=§"(addr, stored, offset, alignment)
-
-            return "load v§ offset=§ align=§"(addr, offset, alignment)
-        }
-        case ir.ScalarOp.Copy let src then return "copy v§"(src)
-        case ir.ScalarOp.Convert let cop, src, dst_ty then return "convert.§{op} v§{src} -> §{dst}"(op: convert_op_name(cop), src: src, dst: ir.scalar_ty_name(dst_ty))
-        case _ then panic "unsupported full-LIR ScalarOp in scalar isa-dump v1"
+        case ir.ScalarConst.I128 let value then return "i128:§"(value)
+        case ir.ScalarConst.F32 let raw then return "f32:§"(raw)
+        case ir.ScalarConst.F64 let raw then return "f64:§"(raw)
+        case ir.ScalarConst.NullPtr then return "null-ptr"
     }
 }
 
@@ -168,8 +244,54 @@ fn fmt_val_list(list<signed> vals) → string {
     return vals.map(fn (signed v) capture ∴ "v§"(v)).join(" ")
 }
 
+fn fmt_op_arith_or_addr(ir.ScalarOp op) → string {
+    match op {
+        case ir.ScalarOp.Const let value then return "const §"(fmt_const(value))
+        case ir.ScalarOp.IntBin let bop, lhs, rhs then return "intbin.§{op} v§{lhs} v§{rhs}"(op: int_bin_name(bop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.IntBinOvf let bop, lhs, rhs then return "intbin.ovf.§{op} v§{lhs} v§{rhs}"(op: int_ovf_name(bop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.IntBinSat let bop, lhs, rhs then return "intbin.sat.§{op} v§{lhs} v§{rhs}"(op: int_sat_name(bop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.FloatBin let bop, lhs, rhs then return "floatbin.§{op} v§{lhs} v§{rhs}"(op: float_bin_name(bop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.Fma let a, b, c then return "fma v§{a} v§{b} v§{c}"(a: a, b: b, c: c)
+        case ir.ScalarOp.BitBin let bop, lhs, rhs then return "bitbin.§{op} v§{lhs} v§{rhs}"(op: bit_op_name(bop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.BitNot let val then return "bitnot v§"(val)
+        case ir.ScalarOp.Cmp let cop, lhs, rhs then return "cmp.§{op} v§{lhs} v§{rhs}"(op: cmp_op_name(cop), lhs: lhs, rhs: rhs)
+        case ir.ScalarOp.Select let cond, then_val, else_val then return "select v§{cond} v§{tv} v§{fv}"(cond: cond, tv: then_val, fv: else_val)
+        case ir.ScalarOp.Convert let cop, src, dst_ty then return "convert.§{op} v§{src} -> §{dst}"(op: convert_op_name(cop), src: src, dst: ir.scalar_ty_name(dst_ty))
+        case ir.ScalarOp.Copy let src then return "copy v§"(src)
+        case ir.ScalarOp.StackAddr let slot then return "stack.addr s§"(slot)
+        case ir.ScalarOp.DataAddr let data then return "data.addr data§"(data)
+        case ir.ScalarOp.FuncAddr let func then return "func.addr fn§"(func)
+        case ir.ScalarOp.PtrAdd let base, offset then return "ptr.add v§{base} v§{off}"(base: base, off: offset)
+        case _ then panic "unreachable non-arith op"
+    }
+}
+
+fn fmt_op(ir.ScalarOp op) → string {
+    match op {
+        case ir.ScalarOp.Load let addr, offset, ty, flags then return "mem.load §{ty} v§{addr} offset=§{off} §{flags}"(ty: ir.scalar_ty_name(ty), addr: addr, off: offset, flags: fmt_mem_flags(flags))
+        case ir.ScalarOp.Store let addr, offset, val, flags then return "mem.store v§{addr} v§{val} offset=§{off} §{flags}"(addr: addr, val: val, off: offset, flags: fmt_mem_flags(flags))
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored {
+            if stored ⊭ none then return "store v§ v§ offset=§ align=§"(addr, stored, offset, alignment)
+
+            return "load v§ offset=§ align=§"(addr, offset, alignment)
+        }
+        case ir.ScalarOp.Fence let ord then return "fence §"(ordering_name(ord))
+        case ir.ScalarOp.MemCopy let dst, src, len then return "memcpy v§{dst} v§{src} v§{len}"(dst: dst, src: src, len: len)
+        case ir.ScalarOp.MemZero let dst, len then return "memzero v§{dst} v§{len}"(dst: dst, len: len)
+        case ir.ScalarOp.Call let func, args then return "call fn§{func}(§{args})"(func: func, args: fmt_val_list(args))
+        case ir.ScalarOp.CallImport let import_id, args then return "call.import imp§{imp}(§{args})"(imp: import_id, args: fmt_val_list(args))
+        case ir.ScalarOp.CallIndirect let callee, sig, args then return "call.indirect v§{callee}(§{args}) §{sig}"(callee: callee, args: fmt_val_list(args), sig: fmt_sig(sig))
+        case ir.ScalarOp.Atomic let aop, addr, val, expected, ord then return "atomic.§{op} §{ord} v§{addr} val=§{val} expected=§{exp}"(op: atomic_op_name(aop), ord: ordering_name(ord), addr: addr, val: fmt_opt_val(val), exp: fmt_opt_val(expected))
+        case _ then return fmt_op_arith_or_addr(op)
+    }
+}
+
 fn fmt_edge(ir.Edge e) → string {
     return "e§{id}->bb§{target}(§{args})"(id: e.id, target: e.target, args: fmt_val_list(e.args))
+}
+
+fn fmt_switch_cases(list<ir.SwitchCase> cases) → string {
+    return cases.map(fn (ir.SwitchCase sc) capture ∴ "§{val}=>§{edge}"(val: sc.value, edge: fmt_edge(sc.edge))).join(" ")
 }
 
 fn fmt_term(ir.Term term, ir.Origin term_origin) → string {
@@ -178,9 +300,10 @@ fn fmt_term(ir.Term term, ir.Origin term_origin) → string {
     match term {
         case ir.Term.Jump let edge then return "jump §{edge} @§{orig}"(edge: fmt_edge(edge), orig: orig)
         case ir.Term.Branch let cond, then_edge, else_edge then return "branch v§{cond} then §{te} else §{ee} @§{orig}"(cond: cond, te: fmt_edge(then_edge), ee: fmt_edge(else_edge), orig: orig)
+        case ir.Term.Switch let val, cases, default_edge then return "switch v§{val} cases=[§{cases}] default §{def} @§{orig}"(val: val, cases: fmt_switch_cases(cases), def: fmt_edge(default_edge), orig: orig)
         case ir.Term.Return let values then return "return [§{vals}] @§{orig}"(vals: fmt_val_list(values), orig: orig)
         case ir.Term.Trap let kind, code then return "trap §{kind} code=§{code} @§{orig}"(kind: types.trap_name(kind), code: code, orig: orig)
-        case _ then panic "unsupported full-LIR Term in scalar isa-dump v1"
+        case ir.Term.Unreachable then return "unreachable @§{orig}"(orig: orig)
     }
 }
 
@@ -192,8 +315,23 @@ fn fmt_block_params(list<ir.BlockParam> params) → string {
     return params.map(fn (ir.BlockParam p) capture ∴ "v§{val}:§{ty}@§{orig}"(val: p.val, ty: ir.scalar_ty_name(p.ty), orig: ir.format_origin(p.origin))).join(" ")
 }
 
-fn fmt_rets(list<ir.ScalarTy> rets) → string {
-    return rets.map(ir.scalar_ty_name).join(" ")
+fn fmt_inst_results(ir.Inst inst) → string {
+    let list<ir.ValBinding> res ← ir.inst_results(inst)
+
+    if res.is_empty() {
+        match inst.op {
+            case ir.ScalarOp.Memory let ?, ?, ?, ? then return "v-1:§"(ir.scalar_ty_name(inst.ty))
+            case _ then return "[]"
+        }
+    }
+
+    if res.length() ≡ 1 {
+        let ir.ValBinding r ← res[0]
+        return "v§{val}:§{ty}"(val: r.val, ty: ir.scalar_ty_name(r.ty))
+    }
+
+    let string joined ← res.map(fn (ir.ValBinding r) capture ∴ "v§{val}:§{ty}"(val: r.val, ty: ir.scalar_ty_name(r.ty))).join(" ")
+    return "[§]"(joined)
 }
 
 fn canonical_block_order(ir.Func f) → list<signed> {
@@ -221,16 +359,46 @@ fn append_block_lines(ir.Block b, mut list<string> lines) → void {
     lines.append("  block bb§{id} hint=§{hint} params=[§{params}]"(id: b.id, hint: hint_name(b.hint), params: fmt_block_params(b.params)))
 
     for from b.insts let inst {
-        lines.append("    i§{id} v§{res}:§{ty} = §{op} @§{orig}"(id: inst.id, res: inst.result, ty: ir.scalar_ty_name(inst.ty), op: fmt_op(inst.op), orig: ir.format_origin(inst.origin)))
+        lines.append("    i§{id} §{res} = §{op} @§{orig}"(id: inst.id, res: fmt_inst_results(inst), op: fmt_op(inst.op), orig: ir.format_origin(inst.origin)))
     }
 
     lines.append("    term §"(fmt_term(b.term, b.term_origin)))
 }
 
+fn fmt_func_header(ir.Func f) → string {
+    mut string line ← "func fn§{id} §{name} rev=§{rev} entry=bb§{entry} params=[§{params}] rets=[§{rets}]"(id: f.id, name: quote_str(f.name), rev: f.revision, entry: f.entry_block, params: fmt_func_params(f.params), rets: fmt_tys(f.rets))
+
+    if f.cc ⊭ none {
+        line ← "§{base} cc=§{cc}"(base: line, cc: types.cc_name(f.cc))
+    }
+
+    if f.section ⊭ none {
+        line ← "§{base} section=§{sec}"(base: line, sec: quote_str(f.section))
+    }
+
+    if ¬ f.slots.is_empty() {
+        line ← "§{base} slots=§{slots}"(base: line, slots: f.slots.length())
+    }
+
+    return line
+}
+
+fn append_func_slots(list<ir.StackSlot> slots, mut list<string> lines) → void {
+    if slots.is_empty() then return
+
+    let _ sorted ← sort via asc from slots let s {
+        return tuple<signed, string, signed, signed> [s.id, ir.slot_kind_name(s.kind), s.size, s.align]
+    }
+
+    for from sorted let s {
+        lines.append("  slot s§{id} §{kind} size=§{size} align=§{align}"(id: s.id, kind: ir.slot_kind_name(s.kind), size: s.size, align: s.align))
+    }
+}
+
 @ public
 fn dump_func(ir.Func f) → string {
-    mut list<string> lines ← empty
-    lines.append("func fn§{id} §{name} rev=§{rev} entry=bb§{entry} params=[§{params}] rets=[§{rets}]"(id: f.id, name: quote_str(f.name), rev: f.revision, entry: f.entry_block, params: fmt_func_params(f.params), rets: fmt_rets(f.rets)))
+    mut list<string> lines ← [fmt_func_header(f)]
+    append_func_slots(f.slots, mut lines)
 
     for from canonical_block_order(f) let bid {
         let ir.Block ∪ none b ← ir.find_block(f, bid)
@@ -243,9 +411,64 @@ fn dump_func(ir.Func f) → string {
     return lines.join("\n")
 }
 
+fn fmt_byte_list(list<b8> bytes) → string {
+    return bytes.map(fn (b8 b) capture ∴ "§"((b ↦ u8) ↦ signed)).join(" ")
+}
+
+fn append_module_data(list<ir.DataObject> data, mut list<string> lines) → void {
+    let _ sorted ← sort via asc from data let d {
+        return tuple<signed, string, signed, signed, string> [d.id, d.name, d.align, when d.readonly then 1 else 0, d.section ⁇ ""]
+    }
+
+    for from sorted let d {
+        let string sec_part ← when d.section ⊭ none then " section=§"(quote_str(d.section)) else ""
+        lines.append("data data§{id} §{name} align=§{align} readonly=§{ro}§{sec} bytes=[§{bytes}]"(id: d.id, name: quote_str(d.name), align: d.align, ro: d.readonly, sec: sec_part, bytes: fmt_byte_list(d.bytes)))
+    }
+}
+
+fn append_module_imports(list<ir.Import> imports, mut list<string> lines) → void {
+    let _ sorted ← sort via asc from imports let imp {
+        return tuple<signed, string, string> [imp.id, imp.name, types.cc_name(imp.sig.cc)]
+    }
+
+    for from sorted let imp {
+        lines.append("import imp§{id} §{name} §{sig}"(id: imp.id, name: quote_str(imp.name), sig: fmt_sig(imp.sig)))
+    }
+}
+
+fn append_module_exports(list<ir.ExportEntry> exports, mut list<string> lines) → void {
+    let _ sorted ← sort via asc from exports let ex {
+        return tuple<string, signed, string> [ex.name, ex.func_id, when ex.kind ⊭ none then ir.entry_kind_name(ex.kind) else ""]
+    }
+
+    for from sorted let ex {
+        let string kind_part ← when ex.kind ⊭ none then " kind=§"(ir.entry_kind_name(ex.kind)) else ""
+        lines.append("export §{name} -> fn§{func}§{kind}"(name: quote_str(ex.name), func: ex.func_id, kind: kind_part))
+    }
+}
+
+fn append_module_entries(list<ir.ExportEntry> entries, mut list<string> lines) → void {
+    let _ sorted ← sort via asc from entries let en {
+        return tuple<string, string, signed> [when en.kind ⊭ none then ir.entry_kind_name(en.kind) else "", en.name, en.func_id]
+    }
+
+    for from sorted let en {
+        let string kname ← when en.kind ⊭ none then ir.entry_kind_name(en.kind) else "none"
+        lines.append("entry §{kind} §{name} -> fn§{func}"(kind: kname, name: quote_str(en.name), func: en.func_id))
+    }
+}
+
 @ public
 fn dump_module(ir.Module m) → string {
-    mut list<string> lines ← [header_line(), "module §{name} rev=§{rev} funcs=§{funcs} exports=§{exports}"(name: quote_str(m.name), rev: m.revision, funcs: m.functions.length(), exports: m.exports.length())]
+    mut string mod_line ← "module §{name} rev=§{rev} funcs=§{funcs} exports=§{exports}"(name: quote_str(m.name), rev: m.revision, funcs: m.functions.length(), exports: m.exports.length())
+
+    if ¬ m.data.is_empty() or ¬ m.imports.is_empty() or ¬ m.entries.is_empty() {
+        mod_line ← "§{base} data=§{data} imports=§{imports} entries=§{entries}"(base: mod_line, data: m.data.length(), imports: m.imports.length(), entries: m.entries.length())
+    }
+
+    mut list<string> lines ← [header_line(), mod_line]
+    append_module_data(m.data, mut lines)
+    append_module_imports(m.imports, mut lines)
     let _ funcs ← sort via asc from m.functions let f {
         return tuple<signed, string, signed> [f.id, f.name, f.revision]
     }
@@ -254,14 +477,8 @@ fn dump_module(ir.Module m) → string {
         lines.append(dump_func(f))
     }
 
-    let _ exports ← sort via asc from m.exports let ex {
-        return tuple<string, signed> [ex.name, ex.func_id]
-    }
-
-    for from exports let ex {
-        lines.append("export §{name} -> fn§{func}"(name: quote_str(ex.name), func: ex.func_id))
-    }
-
+    append_module_exports(m.exports, mut lines)
+    append_module_entries(m.entries, mut lines)
     return lines.join("\n")
 }
 
@@ -273,10 +490,10 @@ fn fmt_missing_feature(profile.Feature ∪ none missing) → string {
 
 fn fmt_decision(legalize.Decision d) → string {
     match d {
-        case legalize.Direct then return "direct"
-        case legalize.Expand let rule then return "expand rule=§"(quote_str(rule))
-        case legalize.RuntimeRequired let symbol, reason then return "runtime-required symbol=§{symbol} reason=§{reason}"(symbol: quote_str(symbol), reason: quote_str(reason))
-        case legalize.Refuse let reason, missing_feature then return "refuse reason=§{reason} missing=§{missing}"(reason: quote_str(reason), missing: fmt_missing_feature(missing_feature))
+        case legalize.Decision.Direct then return "direct"
+        case legalize.Decision.Expand let rule then return "expand rule=§"(quote_str(rule))
+        case legalize.Decision.RuntimeRequired let symbol, reason then return "runtime-required symbol=§{symbol} reason=§{reason}"(symbol: quote_str(symbol), reason: quote_str(reason))
+        case legalize.Decision.Refuse let reason, missing_feature then return "refuse reason=§{reason} missing=§{missing}"(reason: quote_str(reason), missing: fmt_missing_feature(missing_feature))
     }
 }
 
@@ -321,3 +538,92 @@ fn dump_legalized_func(profile.TargetProfile p, legalize.LegalizedFunc lf) → s
     append_refusals(lf.refusals, mut lines)
     return lines.join("\n")
 }
+
++++ faber test
+import from "norma:isa/dump" let dump
+import from "norma:isa/ir" let ir
+import from "norma:lir/types" let types
+
+fn test_orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.origin(f, b, i, 0)
+}
+
+describe "norma:isa/dump full LIR" {
+    test "dumps all 9 types, exact float/i128 constants, multi-result ops, atomics, calls, switch, and unreachable" {
+        let ir.Origin o ← test_orig(0, 0, 0)
+        let ir.ScalarTy v128_i32 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let ir.FuncSig sig_ind ← ir.FuncSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+        let types.MemFlags mf_vol ← types.MemFlags { align ← variant types.AlignFact.Bytes { n ← 16 }, volatile ← true }
+        let list<ir.StackSlot> slots ← [
+            ir.StackSlot { id ← 1, size ← 8, align ← 8, kind ← ir.SlotKind.OutParam },
+            ir.StackSlot { id ← 0, size ← 32, align ← 16, kind ← ir.SlotKind.Local }
+        ]
+        let list<ir.FuncParam> params ← [
+            ir.FuncParam { val ← 0, ty ← ir.ScalarTy.Ptr, origin ← o },
+            ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F32, origin ← o },
+            ir.FuncParam { val ← 2, ty ← ir.ScalarTy.F64, origin ← o },
+            ir.FuncParam { val ← 3, ty ← v128_i32, origin ← o }
+        ]
+        let list<ir.Inst> insts ← [
+            ir.make_scalar_inst(0, 10, ir.ScalarTy.I128, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I128 { value ← "-170141183460469231731687303715884105728" } }, o),
+            ir.make_scalar_inst(1, 11, ir.ScalarTy.F32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F32 { raw ← "-0.0" } }, o),
+            ir.make_scalar_inst(2, 12, ir.ScalarTy.F64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.F64 { raw ← "+nan.0xfff8000000000001" } }, o),
+            ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.NullPtr }, o),
+            ir.make_inst(4, [ir.ValBinding { val ← 14, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 15, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SMulOvf, lhs ← 10, rhs ← 10 }, o),
+            ir.make_scalar_inst(5, 16, ir.ScalarTy.I128, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.UAddSat, lhs ← 14, rhs ← 10 }, o),
+            ir.make_scalar_inst(6, 17, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 2, b ← 12, c ← 2 }, o),
+            ir.make_scalar_inst(7, 18, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.HalfEven }, src ← 17, dst_ty ← ir.ScalarTy.I64 }, o),
+            ir.make_scalar_inst(8, 19, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o),
+            ir.make_scalar_inst(9, 20, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o),
+            ir.make_scalar_inst(10, 21, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o),
+            ir.make_scalar_inst(11, 22, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 19, offset ← 18 }, o),
+            ir.make_scalar_inst(12, 23, v128_i32, variant ir.ScalarOp.Load { addr ← 22, offset ← 0, ty ← v128_i32, flags ← mf_vol }, o),
+            ir.make_void_inst(13, variant ir.ScalarOp.Store { addr ← 22, offset ← 16, val ← 3, flags ← mf_vol }, o),
+            ir.make_void_inst(14, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.AcqRel }, o),
+            ir.make_void_inst(15, variant ir.ScalarOp.MemCopy { dst ← 19, src ← 20, len ← 18 }, o),
+            ir.make_void_inst(16, variant ir.ScalarOp.MemZero { dst ← 19, len ← 18 }, o),
+            ir.make_scalar_inst(17, 24, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 0, val ← 18, expected ← 18, ordering ← ir.Ordering.SeqCst }, o),
+            ir.make_scalar_inst(18, 25, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [0] }, o),
+            ir.make_inst(19, [ir.ValBinding { val ← 26, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 27, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 21, sig ← sig_ind, args ← [25] }, o)
+        ]
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← insts, term ← variant ir.Term.Switch { val ← 27, cases ← [ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 0, target ← 1, args ← [26] } }], default_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← o }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 30, ty ← ir.ScalarTy.I64, origin ← o }], insts ← [], term ← variant ir.Term.Return { values ← [30] }, term_origin ← o }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Unreachable, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "full", revision ← 2, params ← params, rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC, section ← ".text.hot", slots ← slots, entry_block ← 0, blocks ← [b2, b1, b0] }
+        let string text ← dump.dump_func(f)
+        assert text.contains("cc=c section=\".text.hot\" slots=2")
+        assert text.contains("  slot s0 local size=32 align=16\n  slot s1 out-param size=8 align=8")
+        assert text.contains("const i128:-170141183460469231731687303715884105728")
+        assert text.contains("const f32:-0.0")
+        assert text.contains("const f64:+nan.0xfff8000000000001")
+        assert text.contains("const null-ptr")
+        assert text.contains("i4 [v14:i128 v15:i8] = intbin.ovf.smul_ovf v10 v10")
+        assert text.contains("i13 [] = mem.store v22 v3 offset=16 align=bytes:16 volatile=true")
+        assert text.contains("i17 v24:i64 = atomic.cmpxchg seq-cst v0 val=v18 expected=v18")
+        assert text.contains("i19 [v26:i64 v27:i8] = call.indirect v21(v25) cc=fast params=[i64] rets=[i64 i8]")
+        assert text.contains("term switch v27 cases=[1=>e0->bb1(v26)] default e1->bb2()")
+        assert text.contains("term unreachable @0:0:0+0")
+    }
+
+    test "module dump sorts data, imports, exports, and entries canonically" {
+        let ir.Origin o ← test_orig(0, 0, 0)
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← o }
+        let ir.Func f ← ir.Func { id ← 0, name ← "main", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+        let ir.DataObject d0 ← ir.DataObject { id ← 0, name ← "a", align ← 4, readonly ← true, section ← ".rodata", bytes ← [0x41, 0xff] }
+        let ir.DataObject d1 ← ir.DataObject { id ← 1, name ← "b", align ← 8, readonly ← false, section ← null, bytes ← empty }
+        let ir.FuncSig imp_sig ← ir.FuncSig { params ← [ir.ScalarTy.Ptr], rets ← [ir.ScalarTy.I32], cc ← types.CallConv.PlatformC }
+        let ir.Import i0 ← ir.Import { id ← 0, name ← "puts", sig ← imp_sig }
+        let ir.Import i1 ← ir.Import { id ← 1, name ← "abort", sig ← ir.FuncSig { params ← empty, rets ← empty, cc ← types.CallConv.PlatformC } }
+        let ir.ExportEntry e_exp ← ir.ExportEntry { name ← "exp", func_id ← 0, kind ← ir.EntryKind.Export }
+        let ir.ExportEntry e_main ← ir.ExportEntry { name ← "main", func_id ← 0, kind ← ir.EntryKind.Main }
+        let ir.Module m1 ← ir.Module { name ← "m", revision ← 1, functions ← [f], exports ← [e_exp], data ← [d1, d0], imports ← [i1, i0], entries ← [e_main, e_exp] }
+        let ir.Module m2 ← ir.Module { name ← "m", revision ← 1, functions ← [f], exports ← [e_exp], data ← [d0, d1], imports ← [i0, i1], entries ← [e_exp, e_main] }
+        assert dump.dump_module(m1) ≡ dump.dump_module(m2)
+        let string dumped ← dump.dump_module(m1)
+        assert dumped.contains("data=2 imports=2 entries=2")
+        assert dumped.contains("data data0 \"a\" align=4 readonly=true section=\".rodata\" bytes=[65 255]")
+        assert dumped.contains("import imp0 \"puts\" cc=c params=[ptr] rets=[i32]")
+        assert dumped.contains("entry main \"main\" -> fn0")
+    }
+}
+
