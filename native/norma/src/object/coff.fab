@@ -1,0 +1,1190 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:object/coff} is a pure-Faber, zero-dependency 64-bit x86-64
+PE/COFF (\texttt{IMAGE\_FILE\_MACHINE\_AMD64}) relocatable object
+(\texttt{.obj}) writer. It emits packed \texttt{list<b8>} object bytes ready
+for Windows COFF linkers (\texttt{lld-link}, \texttt{link.exe}) without shell
+tools or external libraries.
+
+\subsection*{Sections and Relocations}
+\begin{itemize}
+  \item \textbf{Header:} emits the 20-byte \texttt{IMAGE\_FILE\_HEADER} with
+        machine \texttt{0x8664} (\texttt{IMAGE\_FILE\_MACHINE\_AMD64}),
+        deterministic zero timestamp, section count, symbol table offset, and
+        symbol count.
+  \item \textbf{Sections:} emits 40-byte \texttt{IMAGE\_SECTION\_HEADER}
+        records for \texttt{.text}
+        (\texttt{CNT\_CODE | MEM\_EXECUTE | MEM\_READ | ALIGN\_16BYTES}),
+        optional \texttt{.rdata}
+        (\texttt{CNT\_INITIALIZED\_DATA | MEM\_READ | ALIGN\_16BYTES}),
+        optional \texttt{.data}
+        (\texttt{CNT\_INITIALIZED\_DATA | MEM\_READ | MEM\_WRITE | ALIGN\_16BYTES}),
+        and optional \texttt{.bss}
+        (\texttt{CNT\_UNINITIALIZED\_DATA | MEM\_READ | MEM\_WRITE | ALIGN\_16BYTES}).
+        Raw section payloads are 16-byte aligned (or larger power-of-two
+        alignment up to 8192 bytes) and relocation tables are 4-byte aligned.
+  \item \textbf{x86-64 Relocations:} emits 10-byte
+        \texttt{IMAGE\_RELOCATION} records supporting
+        \texttt{IMAGE\_REL\_AMD64\_ADDR64} (\texttt{0x0001}),
+        \texttt{IMAGE\_REL\_AMD64\_ADDR32NB} (\texttt{0x0003}),
+        \texttt{IMAGE\_REL\_AMD64\_REL32} (\texttt{0x0004}), and
+        \texttt{IMAGE\_REL\_AMD64\_REL32\_1..5} (\texttt{0x0005..0x0009}) on
+        \texttt{.text}, \texttt{.rdata}, and \texttt{.data}, including
+        \texttt{IMAGE\_SCN\_LNK\_NRELOC\_OVFL} overflow records when a section
+        exceeds 65535 relocations.
+\end{itemize}
+
+\subsection*{Symbol and String Tables}
+18-byte \texttt{IMAGE\_SYMBOL} entries are emitted deterministically in order:
+lexicographically sorted static defined symbols
+(\texttt{IMAGE\_SYM\_CLASS\_STATIC}), sorted external defined symbols
+(\texttt{IMAGE\_SYM\_CLASS\_EXTERNAL}), and sorted undefined external imports
+(\texttt{SectionNumber = 0}, \texttt{IMAGE\_SYM\_CLASS\_EXTERNAL}). Exact
+x64 COFF symbol names are preserved without a leading underscore; names of at
+most 8 UTF-8 bytes are zero-padded inline, and longer names reference the
+4-byte-length-prefixed COFF string table.
+
+\subsection*{Fail-Closed Validation}
+\texttt{emit\_object} validates all inputs before emitting bytes and rejects
+non-power-of-two, non-positive, or $>8192$ section alignments, negative
+\texttt{.bss} size, empty/NUL-containing/duplicate defined symbol names,
+out-of-bounds symbol offsets, empty/NUL-containing relocation symbols, and
+out-of-bounds relocation offsets via \texttt{CoffError}.
+
++++ faber
+# Pure-Faber zero-dependency 64-bit x86-64 PE/COFF relocatable object (`.obj`) writer.
+#
+# Public import: import from "norma:object/coff"
+
+@ public
+const signed IMAGE_FILE_MACHINE_AMD64 = 0x8664
+
+@ public
+const signed IMAGE_SCN_CNT_CODE = 0x00000020
+
+@ public
+const signed IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040
+
+@ public
+const signed IMAGE_SCN_CNT_UNINITIALIZED_DATA = 0x00000080
+
+@ public
+const signed IMAGE_SCN_LNK_NRELOC_OVFL = 0x01000000
+
+@ public
+const signed IMAGE_SCN_MEM_EXECUTE = 0x20000000
+
+@ public
+const signed IMAGE_SCN_MEM_READ = 0x40000000
+
+@ public
+const signed IMAGE_SCN_MEM_WRITE = 0x80000000
+
+@ public
+const signed IMAGE_SCN_ALIGN_1BYTES = 0x00100000
+
+@ public
+const signed IMAGE_SCN_ALIGN_2BYTES = 0x00200000
+
+@ public
+const signed IMAGE_SCN_ALIGN_4BYTES = 0x00300000
+
+@ public
+const signed IMAGE_SCN_ALIGN_8BYTES = 0x00400000
+
+@ public
+const signed IMAGE_SCN_ALIGN_16BYTES = 0x00500000
+
+@ public
+const signed IMAGE_SCN_ALIGN_32BYTES = 0x00600000
+
+@ public
+const signed IMAGE_SCN_ALIGN_64BYTES = 0x00700000
+
+@ public
+const signed IMAGE_SYM_UNDEFINED = 0
+
+@ public
+const signed IMAGE_SYM_TYPE_NULL = 0x0000
+
+@ public
+const signed IMAGE_SYM_DTYPE_FUNCTION = 0x0020
+
+@ public
+const signed IMAGE_SYM_CLASS_EXTERNAL = 2
+
+@ public
+const signed IMAGE_SYM_CLASS_STATIC = 3
+
+@ public
+const signed IMAGE_REL_AMD64_ADDR64 = 0x0001
+
+@ public
+const signed IMAGE_REL_AMD64_ADDR32NB = 0x0003
+
+@ public
+const signed IMAGE_REL_AMD64_REL32 = 0x0004
+
+@ public
+const signed IMAGE_REL_AMD64_REL32_1 = 0x0005
+
+@ public
+const signed IMAGE_REL_AMD64_REL32_2 = 0x0006
+
+@ public
+const signed IMAGE_REL_AMD64_REL32_3 = 0x0007
+
+@ public
+const signed IMAGE_REL_AMD64_REL32_4 = 0x0008
+
+@ public
+const signed IMAGE_REL_AMD64_REL32_5 = 0x0009
+
+const signed MAX_COFF_ALIGN = 8192
+const signed MAX_RELOC_U16 = 65535
+
+@ public
+enum SectionKind {
+    Text,
+    Rdata,
+    Data,
+    Bss
+}
+
+@ public
+enum CoffRelocKind {
+    Addr64,
+    Addr32Nb,
+    Rel32,
+    Rel32_1,
+    Rel32_2,
+    Rel32_3,
+    Rel32_4,
+    Rel32_5
+}
+
+@ public
+class DefinedSym {
+    let string name
+    let SectionKind section
+    let signed offset
+    let bool global
+}
+
+@ public
+class CoffReloc {
+    let signed offset
+    let string symbol
+    let CoffRelocKind kind
+}
+
+@ public
+class CoffInput {
+    let list<b8> text_bytes
+    let list<b8> rdata
+    let signed rdata_align
+    let list<b8> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
+    let list<DefinedSym> defined
+    let list<CoffReloc> text_relocs
+    let list<CoffReloc> rdata_relocs
+    let list<CoffReloc> data_relocs
+}
+
+@ public
+class CoffError {
+    let string kind
+    let string message
+}
+
+class SectionPlan {
+    let bool has_rdata
+    let bool has_data
+    let bool has_bss
+    let signed text_scnum
+    let signed rdata_scnum
+    let signed data_scnum
+    let signed bss_scnum
+    let signed nsects
+}
+
+class SymtabData {
+    let list<b8> symtab_bytes
+    let list<b8> strtab_bytes
+    let signed nsyms
+    let map<string, signed> sym_idx_by_name
+}
+
+class LayoutOffsets {
+    let signed off_text
+    let signed off_rdata
+    let signed rdata_eff_align
+    let signed off_data
+    let signed data_eff_align
+    let signed bss_eff_align
+    let signed off_rel_text
+    let signed off_rel_rdata
+    let signed off_rel_data
+    let signed off_symtab
+}
+
+fn coff_err(string kind, string message) → CoffError {
+    return CoffError { kind ← kind, message ← message }
+}
+
+@ public
+fn format_coff_error(CoffError err) → string {
+    return "coff64 error [§{k}]: §{m}"(k: err.kind, m: err.message)
+}
+
+@ public
+fn reloc_coff_type(CoffRelocKind kind) → signed {
+    match kind {
+        case CoffRelocKind.Addr64 then return IMAGE_REL_AMD64_ADDR64
+        case CoffRelocKind.Addr32Nb then return IMAGE_REL_AMD64_ADDR32NB
+        case CoffRelocKind.Rel32 then return IMAGE_REL_AMD64_REL32
+        case CoffRelocKind.Rel32_1 then return IMAGE_REL_AMD64_REL32_1
+        case CoffRelocKind.Rel32_2 then return IMAGE_REL_AMD64_REL32_2
+        case CoffRelocKind.Rel32_3 then return IMAGE_REL_AMD64_REL32_3
+        case CoffRelocKind.Rel32_4 then return IMAGE_REL_AMD64_REL32_4
+        case CoffRelocKind.Rel32_5 then return IMAGE_REL_AMD64_REL32_5
+    }
+}
+
+@ public
+fn byte_of(signed value) → b8 {
+    let u8 u ↤ value ∧ 0xFF ⊥ 0
+    return u ↦ b8
+}
+
+@ public
+fn bytes_from_signed(list<signed> values) → list<b8> ⇥ CoffError {
+    mut list<b8> out ← empty
+
+    for from values let v {
+        require v ≽ 0 and v ≼ 255 throw coff_err("byte-range", "byte value § out of [0‥255]"(v))
+        out.append(byte_of(v))
+    }
+
+    return out
+}
+
+@ public
+fn bytes_to_signed(list<b8> bytes) → list<signed> {
+    return bytes.map(fn (b8 b) capture → signed ∴ (b ↦ u8) ↦ signed)
+}
+
+@ public
+fn push_u16_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+}
+
+@ public
+fn push_u32_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+    out.append(byte_of(v ⇒ 16))
+    out.append(byte_of(v ⇒ 24))
+}
+
+@ public
+fn push_u64_le(mut list<b8> out, signed v) → void {
+    push_u32_le(mut out, v ∧ 0xFFFFFFFF)
+    push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
+}
+
+fn patch_u32_le(mut list<b8> out, signed off, signed v) → void {
+    out[off] ← byte_of(v)
+    out[off + 1] ← byte_of(v ⇒ 8)
+    out[off + 2] ← byte_of(v ⇒ 16)
+    out[off + 3] ← byte_of(v ⇒ 24)
+}
+
+fn push_fixed8(mut list<b8> out, string name) → void {
+    let list<b8> raw ↤ name
+    let signed n ← raw.length()
+
+    for exclusive 8 let i {
+        if i ≺ n {
+            out.append(raw[i])
+        }
+        else {
+            out.append(byte_of(0))
+        }
+    }
+}
+
+fn pad_align(mut list<b8> out, signed align) → void {
+    if align ≼ 1 then return
+
+    let signed rem ← out.length() % align
+
+    if rem ≢ 0 {
+        let signed need ← align - rem
+
+        for range 0 ‥ need {
+            out.append(byte_of(0))
+        }
+    }
+}
+
+fn align_log2(signed align) → signed {
+    if align ≼ 1 then return 0
+
+    mut signed p ← 1
+    mut signed shift ← 0
+
+    for ∞ while p ≺ align {
+        p ← p ⇐ 1
+        shift ↑
+    }
+
+    return shift
+}
+
+fn effective_section_align(signed align) → signed {
+    return when align ≻ 16 then align else 16
+}
+
+fn section_align_flag(signed align) → signed {
+    return (align_log2(align) + 1) ⇐ 20
+}
+
+fn has_nul_byte(string s) → bool {
+    let list<b8> raw ↤ s
+    return raw.any(fn (b8 b) capture ∴ (b ↦ u8) ↦ signed ≡ 0)
+}
+
+fn section_byte_length(SectionKind kind, CoffInput input) → signed {
+    match kind {
+        case SectionKind.Text then return input.text_bytes.length()
+        case SectionKind.Rdata then return input.rdata.length()
+        case SectionKind.Data then return input.rw_data.length()
+        case SectionKind.Bss then return input.bss_size
+    }
+}
+
+fn reloc_patch_width(CoffRelocKind kind) → signed {
+    match kind {
+        case CoffRelocKind.Addr64 then return 8
+        case _ then return 4
+    }
+}
+
+fn validate_align(string section, signed align) → void ⇥ CoffError {
+    require align ≽ 1 and align ∧ (align - 1) ≡ 0 and align ≼ MAX_COFF_ALIGN throw coff_err("invalid-section", "section `§{sec}` alignment §{a} must be a power of two in [1‥§{max}]"(sec: section, a: align, max: MAX_COFF_ALIGN))
+}
+
+fn validate_symbol_name(string context, string err_kind, string name) → void ⇥ CoffError {
+    reject name.is_empty() throw coff_err(err_kind, "§ symbol name must not be empty"(context))
+    reject has_nul_byte(name) throw coff_err(err_kind, "§ symbol name `§` must not contain NUL bytes"(context, name))
+}
+
+fn validate_defined_syms(CoffInput input) → void ⇥ CoffError {
+    mut set<string> seen ← empty
+
+    for from input.defined let s {
+        validate_symbol_name("defined", "invalid-symbol", s.name)
+        reject seen.has(s.name) throw coff_err("duplicate-symbol", "duplicate defined symbol `§`"(s.name))
+        seen.add(s.name)
+        let signed sec_len ← section_byte_length(s.section, input)
+        require s.offset ≽ 0 and s.offset ≼ sec_len throw coff_err("invalid-symbol", "symbol `§{sym}` offset §{off} exceeds section size §{len}"(sym: s.name, off: s.offset, len: sec_len))
+    }
+}
+
+fn validate_relocs(string section, list<CoffReloc> relocs, signed sec_len) → void ⇥ CoffError {
+    for from relocs let r {
+        validate_symbol_name("§ relocation"(section), "invalid-reloc", r.symbol)
+        let signed width ← reloc_patch_width(r.kind)
+        require r.offset ≽ 0 and r.offset + width ≼ sec_len throw coff_err("invalid-reloc", "relocation for `§{sym}` at [§{lo}‥§{hi}) exceeds `§{sec}` size §{len}"(sym: r.symbol, lo: r.offset, hi: r.offset + width, sec: section, len: sec_len))
+    }
+}
+
+fn validate_input(CoffInput input) → void ⇥ CoffError {
+    require input.bss_size ≽ 0 throw coff_err("invalid-section", "`.bss` size § must be non-negative"(input.bss_size))
+    validate_align(".rdata", input.rdata_align)
+    validate_align(".data", input.rw_data_align)
+    validate_align(".bss", input.bss_align)
+    validate_defined_syms(input)
+    validate_relocs(".text", input.text_relocs, input.text_bytes.length())
+    validate_relocs(".rdata", input.rdata_relocs, input.rdata.length())
+    validate_relocs(".data", input.data_relocs, input.rw_data.length())
+}
+
+fn has_sym_in_section(list<DefinedSym> syms, SectionKind target) → bool {
+    return syms.any(fn (DefinedSym s) capture ∴ s.section ≡ target)
+}
+
+fn plan_sections(CoffInput input) → SectionPlan {
+    let bool has_rdata ← input.rdata.length() ≻ 0 or input.rdata_relocs.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Rdata)
+    let bool has_data ← input.rw_data.length() ≻ 0 or input.data_relocs.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Data)
+    let bool has_bss ← input.bss_size ≻ 0 or has_sym_in_section(input.defined, SectionKind.Bss)
+
+    mut signed next_idx ← 1
+    let signed text_scnum ← next_idx
+    next_idx ↑
+
+    mut signed rdata_scnum ← 0
+
+    if has_rdata {
+        rdata_scnum ← next_idx
+        next_idx ↑
+    }
+
+    mut signed data_scnum ← 0
+
+    if has_data {
+        data_scnum ← next_idx
+        next_idx ↑
+    }
+
+    mut signed bss_scnum ← 0
+
+    if has_bss {
+        bss_scnum ← next_idx
+        next_idx ↑
+    }
+
+    return SectionPlan { has_rdata ← has_rdata, has_data ← has_data, has_bss ← has_bss, text_scnum ← text_scnum, rdata_scnum ← rdata_scnum, data_scnum ← data_scnum, bss_scnum ← bss_scnum, nsects ← next_idx - 1 }
+}
+
+fn resolve_sym_scnum(SectionKind section, SectionPlan plan) → signed {
+    match section {
+        case SectionKind.Text then return plan.text_scnum
+        case SectionKind.Rdata then return plan.rdata_scnum
+        case SectionKind.Data then return plan.data_scnum
+        case SectionKind.Bss then return plan.bss_scnum
+    }
+}
+
+fn resolve_sym_type(SectionKind section) → signed {
+    match section {
+        case SectionKind.Text then return IMAGE_SYM_DTYPE_FUNCTION
+        case _ then return IMAGE_SYM_TYPE_NULL
+    }
+}
+
+fn collect_undef_from(list<CoffReloc> relocs, map<string, DefinedSym> def_by_name, mut set<string> seen, mut list<string> names) → void {
+    for from relocs let r {
+        if ¬ def_by_name.has(r.symbol) and ¬ seen.has(r.symbol) {
+            seen.add(r.symbol)
+            names.append(r.symbol)
+        }
+    }
+}
+
+fn collect_undef_names(CoffInput input, map<string, DefinedSym> def_by_name) → list<string> {
+    mut set<string> seen ← empty
+    mut list<string> names ← empty
+    collect_undef_from(input.text_relocs, def_by_name, mut seen, mut names)
+    collect_undef_from(input.rdata_relocs, def_by_name, mut seen, mut names)
+    collect_undef_from(input.data_relocs, def_by_name, mut seen, mut names)
+    return names.sorted<via asc>()
+}
+
+fn append_coff_symbol(mut list<b8> symtab_bytes, mut list<b8> strtab_bytes, string name, signed value, signed scnum, signed sym_type, signed storage_class) → void {
+    let list<b8> raw ↤ name
+
+    if raw.length() ≼ 8 {
+        push_fixed8(mut symtab_bytes, name)
+    }
+    else {
+        let signed str_off ← strtab_bytes.length()
+        strtab_bytes.extend(raw)
+        strtab_bytes.append(byte_of(0))
+        push_u32_le(mut symtab_bytes, 0)
+        push_u32_le(mut symtab_bytes, str_off)
+    }
+
+    push_u32_le(mut symtab_bytes, value)
+    push_u16_le(mut symtab_bytes, scnum)
+    push_u16_le(mut symtab_bytes, sym_type)
+    symtab_bytes.append(byte_of(storage_class))
+    symtab_bytes.append(byte_of(0))
+}
+
+fn build_symtab(CoffInput input, SectionPlan plan) → SymtabData {
+    mut map<string, DefinedSym> def_by_name ← empty
+    mut list<string> def_names ← empty
+
+    for from input.defined let s {
+        def_by_name[s.name] ← s
+        def_names.append(s.name)
+    }
+
+    let list<string> sorted_defs ← def_names.sorted<via asc>()
+    let list<string> sorted_undefs ← collect_undef_names(input, def_by_name)
+
+    mut list<b8> strtab_bytes ← [byte_of(4), byte_of(0), byte_of(0), byte_of(0)]
+    mut list<b8> symtab_bytes ← empty
+    mut map<string, signed> sym_idx_by_name ← empty
+    mut signed next_sym_idx ← 0
+
+    # Static defined symbols first
+    for from sorted_defs let name {
+        let DefinedSym s ← def_by_name[name]
+
+        if ¬ s.global {
+            sym_idx_by_name[name] ← next_sym_idx
+            next_sym_idx ↑
+            let signed scnum ← resolve_sym_scnum(s.section, plan)
+            let signed sym_type ← resolve_sym_type(s.section)
+            append_coff_symbol(mut symtab_bytes, mut strtab_bytes, name, s.offset, scnum, sym_type, IMAGE_SYM_CLASS_STATIC)
+        }
+    }
+
+    # External defined symbols next
+    for from sorted_defs let name {
+        let DefinedSym s ← def_by_name[name]
+
+        if s.global {
+            sym_idx_by_name[name] ← next_sym_idx
+            next_sym_idx ↑
+            let signed scnum ← resolve_sym_scnum(s.section, plan)
+            let signed sym_type ← resolve_sym_type(s.section)
+            append_coff_symbol(mut symtab_bytes, mut strtab_bytes, name, s.offset, scnum, sym_type, IMAGE_SYM_CLASS_EXTERNAL)
+        }
+    }
+
+    # Undefined external imports last
+    for from sorted_undefs let name {
+        sym_idx_by_name[name] ← next_sym_idx
+        next_sym_idx ↑
+        append_coff_symbol(mut symtab_bytes, mut strtab_bytes, name, 0, IMAGE_SYM_UNDEFINED, IMAGE_SYM_TYPE_NULL, IMAGE_SYM_CLASS_EXTERNAL)
+    }
+
+    let signed strtab_len ← strtab_bytes.length()
+    patch_u32_le(mut strtab_bytes, 0, strtab_len)
+    return SymtabData { symtab_bytes ← symtab_bytes, strtab_bytes ← strtab_bytes, nsyms ← next_sym_idx, sym_idx_by_name ← sym_idx_by_name }
+}
+
+fn encode_relocs(list<CoffReloc> relocs, map<string, signed> sym_idx_by_name) → list<b8> ⇥ CoffError {
+    mut list<b8> out ← empty
+
+    if relocs.length() ≻ MAX_RELOC_U16 {
+        push_u32_le(mut out, relocs.length() + 1)
+        push_u32_le(mut out, 0)
+        push_u16_le(mut out, 0)
+    }
+
+    for from relocs let r {
+        let signed ∪ none sym_idx ← sym_idx_by_name.get(r.symbol)
+        require sym_idx ⊭ none throw coff_err("unknown-symbol", "unresolved relocation symbol `§`"(r.symbol))
+        push_u32_le(mut out, r.offset)
+        push_u32_le(mut out, sym_idx)
+        push_u16_le(mut out, reloc_coff_type(r.kind))
+    }
+
+    return out
+}
+
+fn write_payloads(mut list<b8> out, CoffInput input, SectionPlan plan, SymtabData symtab, list<b8> rel_text, list<b8> rel_rdata, list<b8> rel_data) → LayoutOffsets {
+    mut signed off_text ← 0
+
+    if input.text_bytes.length() ≻ 0 {
+        pad_align(mut out, 16)
+        off_text ← out.length()
+        out.extend(input.text_bytes)
+    }
+
+    let signed rdata_eff_align ← effective_section_align(input.rdata_align)
+    mut signed off_rdata ← 0
+
+    if plan.has_rdata and input.rdata.length() ≻ 0 {
+        pad_align(mut out, rdata_eff_align)
+        off_rdata ← out.length()
+        out.extend(input.rdata)
+    }
+
+    let signed data_eff_align ← effective_section_align(input.rw_data_align)
+    mut signed off_data ← 0
+
+    if plan.has_data and input.rw_data.length() ≻ 0 {
+        pad_align(mut out, data_eff_align)
+        off_data ← out.length()
+        out.extend(input.rw_data)
+    }
+
+    let signed bss_eff_align ← effective_section_align(input.bss_align)
+
+    mut signed off_rel_text ← 0
+
+    if rel_text.length() ≻ 0 {
+        pad_align(mut out, 4)
+        off_rel_text ← out.length()
+        out.extend(rel_text)
+    }
+
+    mut signed off_rel_rdata ← 0
+
+    if rel_rdata.length() ≻ 0 {
+        pad_align(mut out, 4)
+        off_rel_rdata ← out.length()
+        out.extend(rel_rdata)
+    }
+
+    mut signed off_rel_data ← 0
+
+    if rel_data.length() ≻ 0 {
+        pad_align(mut out, 4)
+        off_rel_data ← out.length()
+        out.extend(rel_data)
+    }
+
+    mut signed off_symtab ← 0
+
+    if symtab.nsyms ≻ 0 {
+        pad_align(mut out, 4)
+        off_symtab ← out.length()
+        out.extend(symtab.symtab_bytes)
+        out.extend(symtab.strtab_bytes)
+    }
+
+    return LayoutOffsets { off_text ← off_text, off_rdata ← off_rdata, rdata_eff_align ← rdata_eff_align, off_data ← off_data, data_eff_align ← data_eff_align, bss_eff_align ← bss_eff_align, off_rel_text ← off_rel_text, off_rel_rdata ← off_rel_rdata, off_rel_data ← off_rel_data, off_symtab ← off_symtab }
+}
+
+fn push_section_hdr(mut list<b8> out, string name, signed raw_size, signed raw_ptr, signed rel_ptr, signed nrelocs, signed base_flags) → void {
+    push_fixed8(mut out, name)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, 0)
+    push_u32_le(mut out, raw_size)
+    push_u32_le(mut out, raw_ptr)
+    push_u32_le(mut out, rel_ptr)
+    push_u32_le(mut out, 0)
+
+    if nrelocs ≻ MAX_RELOC_U16 {
+        push_u16_le(mut out, MAX_RELOC_U16)
+        push_u16_le(mut out, 0)
+        push_u32_le(mut out, base_flags ∨ IMAGE_SCN_LNK_NRELOC_OVFL)
+    }
+    else {
+        push_u16_le(mut out, nrelocs)
+        push_u16_le(mut out, 0)
+        push_u32_le(mut out, base_flags)
+    }
+}
+
+fn patch_headers(mut list<b8> out, CoffInput input, SectionPlan plan, SymtabData symtab, LayoutOffsets offs) → void {
+    mut list<b8> hdrs ← empty
+
+    # 20-byte IMAGE_FILE_HEADER
+    push_u16_le(mut hdrs, IMAGE_FILE_MACHINE_AMD64)
+    push_u16_le(mut hdrs, plan.nsects)
+    push_u32_le(mut hdrs, 0)
+    push_u32_le(mut hdrs, offs.off_symtab)
+    push_u32_le(mut hdrs, symtab.nsyms)
+    push_u16_le(mut hdrs, 0)
+    push_u16_le(mut hdrs, 0)
+
+    # 40-byte section headers
+    let signed text_flags ← IMAGE_SCN_CNT_CODE ∨ IMAGE_SCN_MEM_EXECUTE ∨ IMAGE_SCN_MEM_READ ∨ IMAGE_SCN_ALIGN_16BYTES
+    push_section_hdr(mut hdrs, ".text", input.text_bytes.length(), offs.off_text, offs.off_rel_text, input.text_relocs.length(), text_flags)
+
+    if plan.has_rdata {
+        let signed rdata_flags ← IMAGE_SCN_CNT_INITIALIZED_DATA ∨ IMAGE_SCN_MEM_READ ∨ section_align_flag(offs.rdata_eff_align)
+        push_section_hdr(mut hdrs, ".rdata", input.rdata.length(), offs.off_rdata, offs.off_rel_rdata, input.rdata_relocs.length(), rdata_flags)
+    }
+
+    if plan.has_data {
+        let signed data_flags ← IMAGE_SCN_CNT_INITIALIZED_DATA ∨ IMAGE_SCN_MEM_READ ∨ IMAGE_SCN_MEM_WRITE ∨ section_align_flag(offs.data_eff_align)
+        push_section_hdr(mut hdrs, ".data", input.rw_data.length(), offs.off_data, offs.off_rel_data, input.data_relocs.length(), data_flags)
+    }
+
+    if plan.has_bss {
+        let signed bss_flags ← IMAGE_SCN_CNT_UNINITIALIZED_DATA ∨ IMAGE_SCN_MEM_READ ∨ IMAGE_SCN_MEM_WRITE ∨ section_align_flag(offs.bss_eff_align)
+        push_section_hdr(mut hdrs, ".bss", input.bss_size, 0, 0, 0, bss_flags)
+    }
+
+    for range 0 ‥ hdrs.length() let i {
+        out[i] ← hdrs[i]
+    }
+}
+
+@ public
+fn emit_object(CoffInput input) → list<b8> ⇥ CoffError {
+    validate_input(input)
+
+    let SectionPlan plan ← plan_sections(input)
+    let SymtabData symtab ← build_symtab(input, plan)
+    let list<b8> rel_text ← encode_relocs(input.text_relocs, symtab.sym_idx_by_name)
+    let list<b8> rel_rdata ← encode_relocs(input.rdata_relocs, symtab.sym_idx_by_name)
+    let list<b8> rel_data ← encode_relocs(input.data_relocs, symtab.sym_idx_by_name)
+
+    let signed hdr_bytes ← 20 + 40 * plan.nsects
+    mut list<b8> out ← empty
+
+    for range 0 ‥ hdr_bytes {
+        out.append(byte_of(0))
+    }
+
+    let LayoutOffsets offs ← write_payloads(mut out, input, plan, symtab, rel_text, rel_rdata, rel_data)
+    patch_headers(mut out, input, plan, symtab, offs)
+    return out
+}
+
+@ public
+fn emit_x86_64_object(CoffInput input) → list<b8> ⇥ CoffError {
+    return emit_object(input)
+}
+
++++ faber test
+import from "./coff"
+
+fn rd_u8(list<b8> data, signed off) → signed {
+    return (data[off] ↦ u8) ↦ signed
+}
+
+fn rd_u16_le(list<b8> data, signed off) → signed {
+    return rd_u8(data, off) ∨ (rd_u8(data, off + 1) ⇐ 8)
+}
+
+fn rd_u32_le(list<b8> data, signed off) → signed {
+    return rd_u16_le(data, off) ∨ (rd_u16_le(data, off + 2) ⇐ 16)
+}
+
+fn rd_fixed8_name(list<b8> data, signed off) → string {
+    mut list<b8> raw ← empty
+
+    for range 0 ‥ 8 let i {
+        let b8 b ← data[off + i]
+
+        if (b ↦ u8) ↦ signed ≡ 0 then break
+
+        raw.append(b)
+    }
+
+    return raw ↦ string ⊥ ""
+}
+
+fn rd_cstr(list<b8> data, signed off) → string {
+    mut list<b8> raw ← empty
+    mut signed i ← off
+
+    for ∞ while i ≺ data.length() {
+        if rd_u8(data, i) ≡ 0 then break
+
+        raw.append(data[i])
+        i ↑
+    }
+
+    return raw ↦ string ⊥ ""
+}
+
+fn rd_coff_sym_name(list<b8> obj, signed sym_off, signed strtab_off) → string {
+    let signed zeroes ← rd_u32_le(obj, sym_off)
+
+    if zeroes ≡ 0 {
+        let signed str_off ← rd_u32_le(obj, sym_off + 4)
+        return rd_cstr(obj, strtab_off + str_off)
+    }
+
+    return rd_fixed8_name(obj, sym_off)
+}
+
+fn find_section_hdr(list<b8> obj, string name) → signed {
+    let signed nsects ← rd_u16_le(obj, 2)
+
+    for range 0 ‥ nsects let idx {
+        let signed sh ← 20 + idx * 40
+
+        if rd_fixed8_name(obj, sh) ≡ name then return sh
+    }
+
+    return -1
+}
+
+fn collect_relocs(list<b8> obj, string sec_name) → list<string> {
+    let signed sh ← find_section_hdr(obj, sec_name)
+
+    if sh ≺ 0 then return empty
+
+    let signed rel_ptr ← rd_u32_le(obj, sh + 24)
+    let signed nrel ← rd_u16_le(obj, sh + 32)
+    let signed sym_ptr ← rd_u32_le(obj, 8)
+    let signed nsyms ← rd_u32_le(obj, 12)
+    let signed strtab_off ← sym_ptr + nsyms * 18
+    mut list<string> out ← empty
+
+    for range 0 ‥ nrel let i {
+        let signed r ← rel_ptr + i * 10
+        let signed va ← rd_u32_le(obj, r)
+        let signed sym_idx ← rd_u32_le(obj, r + 4)
+        let signed rtype ← rd_u16_le(obj, r + 8)
+        let string sym_name ← rd_coff_sym_name(obj, sym_ptr + sym_idx * 18, strtab_off)
+        out.append("§:§:§:§"(va, sym_idx, sym_name, rtype))
+    }
+
+    return out
+}
+
+fn collect_syms(list<b8> obj) → list<string> {
+    let signed sym_ptr ← rd_u32_le(obj, 8)
+    let signed nsyms ← rd_u32_le(obj, 12)
+    let signed strtab_off ← sym_ptr + nsyms * 18
+    mut list<string> out ← empty
+
+    for range 0 ‥ nsyms let i {
+        let signed s ← sym_ptr + i * 18
+        let string name ← rd_coff_sym_name(obj, s, strtab_off)
+        let signed val ← rd_u32_le(obj, s + 8)
+        let signed scnum ← rd_u16_le(obj, s + 12)
+        let signed stype ← rd_u16_le(obj, s + 14)
+        let signed sclass ← rd_u8(obj, s + 16)
+        let signed naux ← rd_u8(obj, s + 17)
+        out.append("§:§:§:§:§:§"(name, val, scnum, stype, sclass, naux))
+    }
+
+    return out
+}
+
+fn emit_err_kind(coff.CoffInput input) → string {
+    do {
+        let _ ? ← coff.emit_object(input)
+        return ""
+    }
+    catch err {
+        return err.kind
+    }
+}
+
+fn must_emit(coff.CoffInput input) → list<b8> {
+    do {
+        return coff.emit_object(input)
+    }
+    catch err {
+        panic coff.format_coff_error(err)
+    }
+}
+
+fn base_input() → coff.CoffInput {
+    return coff.CoffInput {
+        text_bytes ← empty,
+        rdata ← empty,
+        rdata_align ← 16,
+        rw_data ← empty,
+        rw_data_align ← 16,
+        bss_size ← 0,
+        bss_align ← 16,
+        defined ← empty,
+        text_relocs ← empty,
+        rdata_relocs ← empty,
+        data_relocs ← empty
+    }
+}
+
+describe "norma:object/coff" {
+    test "minimal empty x86-64 COFF header and .text section" {
+        let list<b8> obj ← must_emit(base_input())
+        assert obj.length() ≡ 60
+        assert rd_u16_le(obj, 0) ≡ coff.IMAGE_FILE_MACHINE_AMD64
+        assert rd_u16_le(obj, 2) ≡ 1
+        assert rd_u32_le(obj, 4) ≡ 0
+        assert rd_u32_le(obj, 8) ≡ 0
+        assert rd_u32_le(obj, 12) ≡ 0
+        assert rd_u16_le(obj, 16) ≡ 0
+        assert rd_u16_le(obj, 18) ≡ 0
+
+        let signed text_sh ← find_section_hdr(obj, ".text")
+        assert text_sh ≡ 20
+        assert rd_u32_le(obj, text_sh + 16) ≡ 0
+        assert rd_u32_le(obj, text_sh + 20) ≡ 0
+        assert rd_u32_le(obj, text_sh + 24) ≡ 0
+        assert rd_u16_le(obj, text_sh + 32) ≡ 0
+        assert rd_u32_le(obj, text_sh + 36) ≡ coff.IMAGE_SCN_CNT_CODE ∨ coff.IMAGE_SCN_MEM_EXECUTE ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_ALIGN_16BYTES
+        assert find_section_hdr(obj, ".rdata") ≺ 0
+        assert find_section_hdr(obj, ".data") ≺ 0
+        assert find_section_hdr(obj, ".bss") ≺ 0
+    }
+
+    test "sections, payloads, short/long symbol names, string table, and relocations" {
+        let coff.CoffInput input ← coff.CoffInput {
+            text_bytes ← |48 8d 05 00 00 00 00 e8 00 00 00 00 c3|,
+            rdata ← |68 65 6c 6c 6f 00 00 00 00 00 00 00 00 00 00 00|,
+            rdata_align ← 16,
+            rw_data ← |00 00 00 00 00 00 00 00 2a 00 00 00|,
+            rw_data_align ← 16,
+            bss_size ← 32,
+            bss_align ← 16,
+            defined ← [
+                coff.DefinedSym { name ← "main", section ← coff.SectionKind.Text, offset ← 0, global ← true },
+                coff.DefinedSym { name ← "short8ch", section ← coff.SectionKind.Rdata, offset ← 0, global ← false },
+                coff.DefinedSym { name ← "very_long_rdata_table_name", section ← coff.SectionKind.Rdata, offset ← 8, global ← true },
+                coff.DefinedSym { name ← "rw_ptr", section ← coff.SectionKind.Data, offset ← 0, global ← true },
+                coff.DefinedSym { name ← "bss_buf", section ← coff.SectionKind.Bss, offset ← 0, global ← false }
+            ],
+            text_relocs ← [
+                coff.CoffReloc { offset ← 3, symbol ← "short8ch", kind ← coff.CoffRelocKind.Rel32 },
+                coff.CoffReloc { offset ← 8, symbol ← "external_long_callee", kind ← coff.CoffRelocKind.Rel32 }
+            ],
+            rdata_relocs ← [
+                coff.CoffReloc { offset ← 8, symbol ← "main", kind ← coff.CoffRelocKind.Addr64 }
+            ],
+            data_relocs ← [
+                coff.CoffReloc { offset ← 0, symbol ← "very_long_rdata_table_name", kind ← coff.CoffRelocKind.Addr64 }
+            ]
+        }
+        let list<b8> obj ← must_emit(input)
+
+        assert rd_u16_le(obj, 0) ≡ coff.IMAGE_FILE_MACHINE_AMD64
+        assert rd_u16_le(obj, 2) ≡ 4
+        let signed sym_ptr ← rd_u32_le(obj, 8)
+        let signed nsyms ← rd_u32_le(obj, 12)
+        assert sym_ptr ≻ 0
+        assert sym_ptr % 4 ≡ 0
+        assert nsyms ≡ 6
+
+        let signed text_sh ← find_section_hdr(obj, ".text")
+        let signed rdata_sh ← find_section_hdr(obj, ".rdata")
+        let signed data_sh ← find_section_hdr(obj, ".data")
+        let signed bss_sh ← find_section_hdr(obj, ".bss")
+
+        let signed text_off ← rd_u32_le(obj, text_sh + 20)
+        let signed rdata_off ← rd_u32_le(obj, rdata_sh + 20)
+        let signed data_off ← rd_u32_le(obj, data_sh + 20)
+
+        assert text_off % 16 ≡ 0
+        assert rdata_off % 16 ≡ 0
+        assert data_off % 16 ≡ 0
+        assert rd_u32_le(obj, text_sh + 16) ≡ 13
+        assert rd_u32_le(obj, rdata_sh + 16) ≡ 16
+        assert rd_u32_le(obj, data_sh + 16) ≡ 12
+        assert rd_u32_le(obj, bss_sh + 16) ≡ 32
+        assert rd_u32_le(obj, bss_sh + 20) ≡ 0
+
+        assert rd_u32_le(obj, text_sh + 36) ≡ coff.IMAGE_SCN_CNT_CODE ∨ coff.IMAGE_SCN_MEM_EXECUTE ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_ALIGN_16BYTES
+        assert rd_u32_le(obj, rdata_sh + 36) ≡ coff.IMAGE_SCN_CNT_INITIALIZED_DATA ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_ALIGN_16BYTES
+        assert rd_u32_le(obj, data_sh + 36) ≡ coff.IMAGE_SCN_CNT_INITIALIZED_DATA ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_MEM_WRITE ∨ coff.IMAGE_SCN_ALIGN_16BYTES
+        assert rd_u32_le(obj, bss_sh + 36) ≡ coff.IMAGE_SCN_CNT_UNINITIALIZED_DATA ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_MEM_WRITE ∨ coff.IMAGE_SCN_ALIGN_16BYTES
+
+        assert obj[text_off ‥ text_off + 13] ≅ input.text_bytes
+        assert obj[rdata_off ‥ rdata_off + 16] ≅ input.rdata
+        assert obj[data_off ‥ data_off + 12] ≅ input.rw_data
+
+        # Check short symbol inline zero-padding (index 1: short8ch) and long symbol string table offset (index 4: very_long_rdata_table_name)
+        let signed sym1 ← sym_ptr + 1 * 18
+        assert obj[sym1 ‥ sym1 + 8] ≅ |73 68 6f 72 74 38 63 68|
+        let signed sym4 ← sym_ptr + 4 * 18
+        assert rd_u32_le(obj, sym4) ≡ 0
+        assert rd_u32_le(obj, sym4 + 4) ≡ 4
+
+        # Check string table 4-byte total size prefix: 4 + "very_long_rdata_table_name\0"(27) + "external_long_callee\0"(21) = 52
+        let signed strtab_off ← sym_ptr + nsyms * 18
+        assert rd_u32_le(obj, strtab_off) ≡ 52
+        assert obj.length() ≡ strtab_off + 52
+
+        # Deterministic symbol ordering: static (bss_buf, short8ch) -> external (main, rw_ptr, very_long_rdata_table_name) -> undefined (external_long_callee)
+        assert collect_syms(obj) ≅ [
+            "bss_buf:0:4:0:3:0",
+            "short8ch:0:2:0:3:0",
+            "main:0:1:32:2:0",
+            "rw_ptr:0:3:0:2:0",
+            "very_long_rdata_table_name:8:2:0:2:0",
+            "external_long_callee:0:0:0:2:0"
+        ]
+
+        assert collect_relocs(obj, ".text") ≅ [
+            "3:1:short8ch:4",
+            "8:5:external_long_callee:4"
+        ]
+        assert collect_relocs(obj, ".rdata") ≅ [
+            "8:2:main:1"
+        ]
+        assert collect_relocs(obj, ".data") ≅ [
+            "0:4:very_long_rdata_table_name:1"
+        ]
+    }
+
+    test "all x86-64 COFF relocation kinds and section alignment flags" {
+        let coff.CoffInput input ← coff.CoffInput {
+            text_bytes ← |00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|,
+            rdata ← |01 02 03 04|,
+            rdata_align ← 32,
+            rw_data ← |05 06 07 08|,
+            rw_data_align ← 64,
+            bss_size ← 0,
+            bss_align ← 16,
+            defined ← empty,
+            text_relocs ← [
+                coff.CoffReloc { offset ← 0, symbol ← "s_addr64", kind ← coff.CoffRelocKind.Addr64 },
+                coff.CoffReloc { offset ← 8, symbol ← "s_nb", kind ← coff.CoffRelocKind.Addr32Nb },
+                coff.CoffReloc { offset ← 12, symbol ← "s_r0", kind ← coff.CoffRelocKind.Rel32 },
+                coff.CoffReloc { offset ← 16, symbol ← "s_r1", kind ← coff.CoffRelocKind.Rel32_1 },
+                coff.CoffReloc { offset ← 20, symbol ← "s_r2", kind ← coff.CoffRelocKind.Rel32_2 },
+                coff.CoffReloc { offset ← 24, symbol ← "s_r3", kind ← coff.CoffRelocKind.Rel32_3 },
+                coff.CoffReloc { offset ← 28, symbol ← "s_r4", kind ← coff.CoffRelocKind.Rel32_4 },
+                coff.CoffReloc { offset ← 32, symbol ← "s_r5", kind ← coff.CoffRelocKind.Rel32_5 }
+            ],
+            rdata_relocs ← empty,
+            data_relocs ← empty
+        }
+        let list<b8> obj ← must_emit(input)
+        let signed rdata_sh ← find_section_hdr(obj, ".rdata")
+        let signed data_sh ← find_section_hdr(obj, ".data")
+        assert rd_u32_le(obj, rdata_sh + 20) % 32 ≡ 0
+        assert rd_u32_le(obj, data_sh + 20) % 64 ≡ 0
+        assert rd_u32_le(obj, rdata_sh + 36) ≡ coff.IMAGE_SCN_CNT_INITIALIZED_DATA ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_ALIGN_32BYTES
+        assert rd_u32_le(obj, data_sh + 36) ≡ coff.IMAGE_SCN_CNT_INITIALIZED_DATA ∨ coff.IMAGE_SCN_MEM_READ ∨ coff.IMAGE_SCN_MEM_WRITE ∨ coff.IMAGE_SCN_ALIGN_64BYTES
+
+        let list<string> rels ← collect_relocs(obj, ".text")
+        assert rels.length() ≡ 8
+        assert rels[0].ends_with(":1")
+        assert rels[1].ends_with(":3")
+        assert rels[2].ends_with(":4")
+        assert rels[3].ends_with(":5")
+        assert rels[4].ends_with(":6")
+        assert rels[5].ends_with(":7")
+        assert rels[6].ends_with(":8")
+        assert rels[7].ends_with(":9")
+    }
+
+    test "overflow relocations emit IMAGE_SCN_LNK_NRELOC_OVFL sentinel" {
+        mut list<coff.CoffReloc> many ← empty
+
+        for range 0 ‥ 65536 let i {
+            many.append(coff.CoffReloc { offset ← 0, symbol ← "ext", kind ← coff.CoffRelocKind.Rel32 })
+        }
+
+        let coff.CoffInput input ← coff.CoffInput {
+            text_bytes ← |00 00 00 00|,
+            rdata ← empty,
+            rdata_align ← 16,
+            rw_data ← empty,
+            rw_data_align ← 16,
+            bss_size ← 0,
+            bss_align ← 16,
+            defined ← empty,
+            text_relocs ← many,
+            rdata_relocs ← empty,
+            data_relocs ← empty
+        }
+        let list<b8> obj ← must_emit(input)
+        let signed text_sh ← find_section_hdr(obj, ".text")
+        let signed rel_ptr ← rd_u32_le(obj, text_sh + 24)
+        assert rd_u16_le(obj, text_sh + 32) ≡ 65535
+        assert (rd_u32_le(obj, text_sh + 36) ∧ coff.IMAGE_SCN_LNK_NRELOC_OVFL) ≢ 0
+        assert rd_u32_le(obj, rel_ptr) ≡ 65537
+        assert rd_u32_le(obj, rel_ptr + 4) ≡ 0
+        assert rd_u16_le(obj, rel_ptr + 8) ≡ 0
+        assert rd_u32_le(obj, rel_ptr + 10) ≡ 0
+        assert rd_u32_le(obj, rel_ptr + 14) ≡ 0
+        assert rd_u16_le(obj, rel_ptr + 18) ≡ coff.IMAGE_REL_AMD64_REL32
+    }
+
+    test "fail-closed validation errors" {
+        let coff.CoffInput valid ← coff.CoffInput {
+            text_bytes ← |00 00 00 00 00 00 00 00|,
+            rdata ← |01 02 03 04|,
+            rdata_align ← 16,
+            rw_data ← |01 02 03 04 05 06 07 08|,
+            rw_data_align ← 16,
+            bss_size ← 8,
+            bss_align ← 16,
+            defined ← empty,
+            text_relocs ← empty,
+            rdata_relocs ← empty,
+            data_relocs ← empty
+        }
+
+        assert emit_err_kind(coff.CoffInput { bss_size ← -1 } from valid) ≡ "invalid-section"
+        assert emit_err_kind(coff.CoffInput { rdata_align ← 0 } from valid) ≡ "invalid-section"
+        assert emit_err_kind(coff.CoffInput { rw_data_align ← 3 } from valid) ≡ "invalid-section"
+        assert emit_err_kind(coff.CoffInput { bss_align ← 16384 } from valid) ≡ "invalid-section"
+
+        assert emit_err_kind(coff.CoffInput {
+            defined ← [coff.DefinedSym { name ← "", section ← coff.SectionKind.Text, offset ← 0, global ← true }]
+        } from valid) ≡ "invalid-symbol"
+
+        assert emit_err_kind(coff.CoffInput {
+            defined ← [coff.DefinedSym { name ← "a\u{0000}b", section ← coff.SectionKind.Text, offset ← 0, global ← true }]
+        } from valid) ≡ "invalid-symbol"
+
+        assert emit_err_kind(coff.CoffInput {
+            defined ← [
+                coff.DefinedSym { name ← "dup", section ← coff.SectionKind.Text, offset ← 0, global ← true },
+                coff.DefinedSym { name ← "dup", section ← coff.SectionKind.Data, offset ← 0, global ← false }
+            ]
+        } from valid) ≡ "duplicate-symbol"
+
+        assert emit_err_kind(coff.CoffInput {
+            defined ← [coff.DefinedSym { name ← "neg", section ← coff.SectionKind.Text, offset ← -1, global ← true }]
+        } from valid) ≡ "invalid-symbol"
+
+        assert emit_err_kind(coff.CoffInput {
+            defined ← [coff.DefinedSym { name ← "oob", section ← coff.SectionKind.Rdata, offset ← 5, global ← true }]
+        } from valid) ≡ "invalid-symbol"
+
+        assert emit_err_kind(coff.CoffInput {
+            text_relocs ← [coff.CoffReloc { offset ← 0, symbol ← "", kind ← coff.CoffRelocKind.Rel32 }]
+        } from valid) ≡ "invalid-reloc"
+
+        assert emit_err_kind(coff.CoffInput {
+            rdata_relocs ← [coff.CoffReloc { offset ← 0, symbol ← "bad\u{0000}sym", kind ← coff.CoffRelocKind.Rel32 }]
+        } from valid) ≡ "invalid-reloc"
+
+        assert emit_err_kind(coff.CoffInput {
+            text_relocs ← [coff.CoffReloc { offset ← -1, symbol ← "ext", kind ← coff.CoffRelocKind.Rel32 }]
+        } from valid) ≡ "invalid-reloc"
+
+        assert emit_err_kind(coff.CoffInput {
+            text_relocs ← [coff.CoffReloc { offset ← 5, symbol ← "ext", kind ← coff.CoffRelocKind.Rel32 }]
+        } from valid) ≡ "invalid-reloc"
+
+        assert emit_err_kind(coff.CoffInput {
+            rdata_relocs ← [coff.CoffReloc { offset ← 0, symbol ← "ext", kind ← coff.CoffRelocKind.Addr64 }]
+        } from valid) ≡ "invalid-reloc"
+
+        assert emit_err_kind(coff.CoffInput {
+            data_relocs ← [coff.CoffReloc { offset ← 4, symbol ← "ext", kind ← coff.CoffRelocKind.Addr64 }]
+        } from valid) ≡ "invalid-reloc"
+    }
+
+    test "byte helpers and emit_x86_64_object parity" {
+        do {
+            let list<b8> raw ← coff.bytes_from_signed([0x64, 0x86, 0x01, 0x00])
+            assert raw ≅ |64 86 01 00|
+            assert coff.bytes_to_signed(raw) ≅ [0x64, 0x86, 0x01, 0x00]
+        }
+        catch err {
+            panic coff.format_coff_error(err)
+        }
+
+        mut bool byte_oob ← false
+
+        do {
+            let _ ? ← coff.bytes_from_signed([256])
+        }
+        catch err {
+            byte_oob ← err.kind ≡ "byte-range"
+        }
+
+        assert byte_oob
+
+        let coff.CoffInput minimal ← coff.CoffInput {
+            text_bytes ← |c3|,
+            rdata ← empty,
+            rdata_align ← 16,
+            rw_data ← empty,
+            rw_data_align ← 16,
+            bss_size ← 0,
+            bss_align ← 16,
+            defined ← [coff.DefinedSym { name ← "ret0", section ← coff.SectionKind.Text, offset ← 0, global ← true }],
+            text_relocs ← empty,
+            rdata_relocs ← empty,
+            data_relocs ← empty
+        }
+        do {
+            let list<b8> a ← coff.emit_object(minimal)
+            let list<b8> b ← coff.emit_x86_64_object(minimal)
+            assert a ≅ b
+        }
+        catch err {
+            panic coff.format_coff_error(err)
+        }
+    }
+}

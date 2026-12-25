@@ -1,0 +1,91 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:object/coff x86-64 PE/COFF relocatable object writer.
+import from "norma:console"
+import from "norma:object/coff"
+
+fn expect_error(coff.CoffInput input) → string {
+    do {
+        let _ ? ← coff.emit_object(input)
+        panic "expected COFF validation failure"
+    }
+    catch err {
+        return coff.format_coff_error(err)
+    }
+}
+
+main {
+    assert coff.reloc_coff_type(coff.CoffRelocKind.Addr64) ≡ coff.IMAGE_REL_AMD64_ADDR64
+    assert coff.reloc_coff_type(coff.CoffRelocKind.Addr32Nb) ≡ coff.IMAGE_REL_AMD64_ADDR32NB
+    assert coff.reloc_coff_type(coff.CoffRelocKind.Rel32) ≡ coff.IMAGE_REL_AMD64_REL32
+    assert coff.reloc_coff_type(coff.CoffRelocKind.Rel32_5) ≡ coff.IMAGE_REL_AMD64_REL32_5
+
+    mut list<b8> buf ← empty
+    buf.append(coff.byte_of(0x64))
+    coff.push_u16_le(mut buf, 0x8664)
+    coff.push_u32_le(mut buf, 0x12345678)
+    coff.push_u64_le(mut buf, 0x0102030405060708)
+    assert buf.length() ≡ 15
+
+    do {
+        let list<b8> raw ← coff.bytes_from_signed([0x64, 0x86, 0x01, 0x00])
+        let list<signed> back ← coff.bytes_to_signed(raw)
+        assert back ≅ [0x64, 0x86, 0x01, 0x00]
+    }
+    catch err {
+        panic coff.format_coff_error(err)
+    }
+
+    let coff.CoffInput input ← coff.CoffInput { text_bytes ← |48 8d 05 00 00 00 00 e8 00 00 00 00 c3|, rdata ← |68 65 6c 6c 6f 00 00 00 00 00 00 00 00 00 00 00|, rdata_align ← 16, rw_data ← |00 00 00 00 00 00 00 00|, rw_data_align ← 16, bss_size ← 16, bss_align ← 16, defined ← [coff.DefinedSym { name ← "main", section ← coff.SectionKind.Text, offset ← 0, global ← true }, coff.DefinedSym { name ← "ro_label", section ← coff.SectionKind.Rdata, offset ← 0, global ← false }, coff.DefinedSym { name ← "very_long_coff_data_symbol", section ← coff.SectionKind.Data, offset ← 0, global ← true }], text_relocs ← [coff.CoffReloc { offset ← 3, symbol ← "ro_label", kind ← coff.CoffRelocKind.Rel32 }, coff.CoffReloc { offset ← 8, symbol ← "external_callee", kind ← coff.CoffRelocKind.Rel32 }], rdata_relocs ← [coff.CoffReloc { offset ← 8, symbol ← "main", kind ← coff.CoffRelocKind.Addr64 }], data_relocs ← [coff.CoffReloc { offset ← 0, symbol ← "ro_label", kind ← coff.CoffRelocKind.Addr64 }] }
+
+    mut signed obj_len ← 0
+
+    do {
+        let list<b8> obj_a ← coff.emit_object(input)
+        let list<b8> obj_b ← coff.emit_x86_64_object(input)
+        assert obj_a ≡ obj_b
+        obj_len ← obj_a.length()
+        assert obj_a[0 ‥ 2] ≡ |64 86|
+    }
+    catch err {
+        panic coff.format_coff_error(err)
+    }
+
+    let string err_msg ← expect_error(coff.CoffInput { bss_size ← -1 } from input)
+    assert err_msg.contains("invalid-section")
+    console.out ⇇ "ok: norma:object/coff x86_64=§\n"(obj_len)
+}
+
++++ faber test
+import from "norma:object/coff"
+
+describe "corpus object/coff" {
+    test "emits deterministic x86-64 COFF object and formats errors" {
+        let coff.CoffInput input ← coff.CoffInput {
+            text_bytes ← |c3|,
+            rdata ← empty,
+            rdata_align ← 16,
+            rw_data ← empty,
+            rw_data_align ← 16,
+            bss_size ← 0,
+            bss_align ← 16,
+            defined ← [coff.DefinedSym { name ← "ret0", section ← coff.SectionKind.Text, offset ← 0, global ← true }],
+            text_relocs ← empty,
+            rdata_relocs ← empty,
+            data_relocs ← empty
+        }
+        do {
+            let list<b8> obj ← coff.emit_x86_64_object(input)
+            assert obj[0 ‥ 2] ≡ |64 86|
+            assert obj.length() ≡ 90
+        }
+        catch err {
+            panic coff.format_coff_error(err)
+        }
+    }
+}
+
++++ text stdout
+ok: norma:object/coff x86_64=395
