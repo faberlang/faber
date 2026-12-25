@@ -3792,14 +3792,16 @@ fn lower_function(
 
     completed_blocks.extend(lowerer.extra_blocks);
 
-    Ok(Function {
+    let mut lir_func = Function {
         id: sig_info.lir_id,
         name,
         sig: sig_info.sig.clone(),
         section: None,
         slots: lowerer.slots,
         blocks: completed_blocks,
-    })
+    };
+    cleanup::cleanup_function(&mut lir_func);
+    Ok(lir_func)
 }
 
 pub(crate) fn alloc_storage(
@@ -4044,6 +4046,7 @@ mod aggregate;
 mod arith_ovf;
 mod array_lifts;
 mod bounded_ops;
+mod cleanup;
 mod closures;
 mod collections;
 mod containers;
