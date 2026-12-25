@@ -4121,3 +4121,7 @@ mod valor_text_windowing_test;
 #[cfg(test)]
 #[path = "variant_tag_check_test.rs"]
 mod variant_tag_check_test;
+
+#[cfg(test)]
+#[path = "reachability_parity_test.rs"]
+mod reachability_parity_test;

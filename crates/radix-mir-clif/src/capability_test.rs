@@ -3393,3 +3393,212 @@ fn rational_identity_has_named_clif_refusal() {
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "rational type");
 }
+
+#[test]
+fn shared_reachability_matches_clif_on_equivalent_inputs_and_records_conservative_superset() {
+    use radix_hir::DefId;
+    use radix_mir::{
+        ArtifactRoots, MirCallee, MirClosureValue, MirCursorStream, MirHostLaneCaptureMode,
+        MirHostLaneLaunch, MirIntrinsic, MirRuntimeCall, MirValue, MirValueId, MirValueKind,
+        ReachabilityReason, program_reachability,
+    };
+    use std::collections::BTreeSet;
+
+    let types = TypeTable::new();
+    let void_ty = ty(&types, Primitive::Void);
+    let span = sample_span();
+    let make_fn = |id: u32, source: Option<u32>, statements: Vec<MirStatement>| MirFunction {
+        id: MirFunctionId(id),
+        source: source.map(DefId),
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements,
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span,
+            },
+            span,
+        }],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    // Equivalent fixture: direct call, cycle (1 <-> 2), Definition call, function constant,
+    // HostLaneLaunch, CursorStream, and uncalled private helper (6).
+    let program = MirProgram {
+        functions: vec![
+            make_fn(
+                0,
+                None,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: None,
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: None,
+                            callee: MirCallee::Definition {
+                                source: DefId(300),
+                                type_args: Vec::new(),
+                            },
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                                    body: MirFunctionId(4),
+                                    captures: vec![MirHostLaneCaptureMode::Owned],
+                                    min_parallel_lanes: 1,
+                                }),
+                                args: vec![MirOperand::Constant(MirConstant::Function(
+                                    MirFunctionId(5),
+                                ))],
+                                return_ty: void_ty,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::CursorStream(MirCursorStream {
+                                    callee: DefId(301),
+                                    stepped: false,
+                                }),
+                                args: Vec::new(),
+                                return_ty: void_ty,
+                            },
+                        },
+                        span,
+                    },
+                ],
+            ),
+            make_fn(
+                1,
+                Some(101),
+                vec![MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: None,
+                        callee: MirCallee::Function(MirFunctionId(2)),
+                        args: Vec::new(),
+                    },
+                    span,
+                }],
+            ),
+            make_fn(
+                2,
+                Some(102),
+                vec![MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: None,
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: Vec::new(),
+                    },
+                    span,
+                }],
+            ),
+            make_fn(3, Some(300), Vec::new()),
+            make_fn(4, Some(304), Vec::new()),
+            make_fn(5, Some(305), Vec::new()),
+            make_fn(6, Some(306), Vec::new()), // uncalled private helper
+            make_fn(7, Some(301), Vec::new()),
+        ],
+    };
+
+    let clif_set: BTreeSet<MirFunctionId> =
+        crate::capability::reachable_from(&program, Some(MirFunctionId(0)))
+            .into_iter()
+            .collect();
+    let shared = program_reachability(&program, &ArtifactRoots::executable([MirFunctionId(0)]));
+    let shared_set: BTreeSet<MirFunctionId> = shared.reachable_ids().collect();
+    assert_eq!(shared_set, clif_set);
+    assert!(!shared.is_reachable(MirFunctionId(6)));
+    assert_eq!(
+        shared.reason(MirFunctionId(7)),
+        Some(ReachabilityReason::CursorStream {
+            caller: MirFunctionId(0),
+            callee: DefId(301),
+        })
+    );
+
+    // Multi-entry parity: SelectedTests matches reachable_from_entries_with_device.
+    let clif_multi: BTreeSet<MirFunctionId> =
+        crate::capability::reachable_from_entries_with_device(
+            &program,
+            &[MirFunctionId(1), MirFunctionId(3)],
+            None,
+        )
+        .into_iter()
+        .collect();
+    let shared_multi: BTreeSet<MirFunctionId> = program_reachability(
+        &program,
+        &ArtifactRoots::selected_tests([MirFunctionId(1), MirFunctionId(3)]),
+    )
+    .reachable_ids()
+    .collect();
+    assert_eq!(shared_multi, clif_multi);
+
+    // Conservative difference: CLIF's DirectCallees omits MirValueKind::Closure bodies and keeps
+    // only the last specialization per DefId, whereas program_reachability retains both.
+    let mut conservative_program = program;
+    conservative_program
+        .functions
+        .push(make_fn(8, Some(300), Vec::new()));
+    conservative_program
+        .functions
+        .push(make_fn(9, Some(309), Vec::new()));
+    conservative_program.functions[0].blocks[0]
+        .statements
+        .push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Closure(MirClosureValue {
+                        function: MirFunctionId(9),
+                        environment: MirOperand::Constant(MirConstant::Unit),
+                        environment_id: radix_mir::MirClosureEnvironmentId(0),
+                    }),
+                    ty: void_ty,
+                    span,
+                },
+            },
+            span,
+        });
+    let clif_conservative: BTreeSet<MirFunctionId> =
+        crate::capability::reachable_from(&conservative_program, Some(MirFunctionId(0)))
+            .into_iter()
+            .collect();
+    let shared_conservative: BTreeSet<MirFunctionId> = program_reachability(
+        &conservative_program,
+        &ArtifactRoots::executable([MirFunctionId(0)]),
+    )
+    .reachable_ids()
+    .collect();
+    assert!(clif_conservative.is_subset(&shared_conservative));
+    // CLIF keeps only the last DefId(300) (fn 8) and omits closure fn 9; shared keeps 3, 8, 9.
+    assert!(!clif_conservative.contains(&MirFunctionId(3)));
+    assert!(!clif_conservative.contains(&MirFunctionId(9)));
+    assert!(shared_conservative.contains(&MirFunctionId(3)));
+    assert!(shared_conservative.contains(&MirFunctionId(8)));
+    assert!(shared_conservative.contains(&MirFunctionId(9)));
+}

@@ -70,6 +70,8 @@ pub mod names;
 pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
+/// Deterministic, read-only MIR reachability query and artifact root policies.
+pub mod reachability;
 pub mod resident_transpose;
 pub mod resident_view;
 pub mod result_use;
@@ -240,6 +242,10 @@ pub use radix_types::{
 pub use rank2_reduction_readiness::{
     Rank2ReductionReadinessPath, Rank2ReductionReadinessRow, Rank2ReductionReadinessStatus,
     rank2_reduction_readiness_rows,
+};
+// Deterministic MIR reachability query and artifact root policies.
+pub use reachability::{
+    ArtifactRootKind, ArtifactRoots, MirReachability, ReachabilityReason, program_reachability,
 };
 // Shader contract records and code-to-contract converters.
 pub use shader_contract::{
