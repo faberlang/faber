@@ -398,21 +398,21 @@ fn decode_named_def(sexp.Tree tree, signed field_id, string ctx) → signed ⇥ 
     return decode_def_form(tree, w_child(tree, field_id, 1, ctx), ctx)
 }
 
+fn parse_bool_word(string word, string ctx) → bool ⇥ types.CodecError {
+    switch word {
+        case "true" then return true
+        case "false" then return false
+        default then throw malformed(ctx + " expects true or false")
+    }
+}
+
 fn decode_named_bool(sexp.Tree tree, signed field_id, string ctx) → bool ⇥ types.CodecError {
     let signed n ← w_arity(tree, field_id, ctx)
 
     if n ≢ 2 then throw malformed(ctx + " expects true or false")
 
     let string word ← w_bare_sym(tree, w_child(tree, field_id, 1, ctx), ctx)
-
-    do {
-        let bool value ↤ word
-        return value
-    }
-    catch err {
-        let _ ? ← err
-        throw malformed(ctx + " expects true or false")
-    }
+    return parse_bool_word(word, ctx)
 }
 
 fn decode_named_str(sexp.Tree tree, signed field_id, string ctx) → string ⇥ types.CodecError {
@@ -1033,15 +1033,7 @@ fn decode_literal_bool(sexp.Tree tree, signed id, signed n) → ir.AirLiteral �
     if n ≢ 2 then throw malformed("bool expects true or false")
 
     let string word ← w_bare_sym(tree, w_child(tree, id, 1, "bool"), "bool")
-
-    do {
-        let bool value ↤ word
-        return variant ir.AirLiteral.Bool { value ← value }
-    }
-    catch err {
-        let _ ? ← err
-        throw malformed("bool expects true or false")
-    }
+    return variant ir.AirLiteral.Bool { value ← parse_bool_word(word, "bool") }
 }
 
 fn decode_literal_nil(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
@@ -2219,6 +2211,7 @@ fn decode_bounded(list<b8> raw, types.AirLimits limits) → ir.AirDocument ⇥ t
 
 +++ faber test
 import from "./decode" let decoder
+import from "./ir" let ir
 import from "./types" let types
 
 fn document(string payload) → string {
@@ -2309,9 +2302,21 @@ fn literal_document(string literal) → string {
       (companions))»(literal)
 }
 
-fn expect_literal_error(string literal, string message) {
+fn device_document(string flag) → string {
+    return «(air (schema 1)
+      (types (t0 (bool)))
+      (origins (o0 (def 1) (span 0 1) (role primal)))
+      (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1)
+        (device §) (params) (ret t0)
+        (body (block (span 0 1)
+          (bind v0 (ty t0) (origin o0) (span 0 1) (literal (bool true)))
+          (result v0)))))
+      (companions))»(flag)
+}
+
+fn expect_malformed_doc(string doc, string message) {
     do {
-        let _ ? ← decoder.decode(literal_document(literal))
+        let _ ? ← decoder.decode(doc)
         assert false
     }
     catch err {
@@ -2320,11 +2325,16 @@ fn expect_literal_error(string literal, string message) {
     }
 }
 
+fn expect_literal_error(string literal, string message) {
+    expect_malformed_doc(literal_document(literal), message)
+}
+
 describe "air/decode/literal" {
     test "literal success and failures" {
         do {
             let _ ? ← decoder.decode(literal_document("(int 9223372036854775807)"))
             let _ ? ← decoder.decode(literal_document("(bool true)"))
+            let _ ? ← decoder.decode(literal_document("(bool false)"))
             let _ ? ← decoder.decode(literal_document("(nil)"))
             let _ ? ← decoder.decode(literal_document("(regex \"a\" (flags \"i\"))"))
         }
@@ -2334,5 +2344,49 @@ describe "air/decode/literal" {
         expect_literal_error("(bool maybe)", "bool expects true or false")
         expect_literal_error("(nil true)", "nil takes no operands")
         expect_literal_error("(exact_dec \"1.\")", "exact_dec text outside the v1 decimal grammar")
+    }
+}
+
+describe "air/decode/bool" {
+    test "literal and named booleans decode true false and reject malformed words" {
+        do {
+            let _ true_lit ← decoder.decode(literal_document("(bool true)"))
+            let _ true_expr ← true_lit.functions[0].exprs[0]
+
+            match true_expr {
+                case ir.AirExpr.Literal let lit {
+                    match lit {
+                        case ir.AirLiteral.Bool let value then assert value
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+
+            let _ false_lit ← decoder.decode(literal_document("(bool false)"))
+            let _ false_expr ← false_lit.functions[0].exprs[0]
+
+            match false_expr {
+                case ir.AirExpr.Literal let lit {
+                    match lit {
+                        case ir.AirLiteral.Bool let value then assert ¬ value
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+            let _ dev_true ← decoder.decode(device_document("true"))
+            assert dev_true.functions[0].device
+            let _ dev_false ← decoder.decode(device_document("false"))
+            assert ¬ dev_false.functions[0].device
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+        expect_literal_error("(bool maybe)", "bool expects true or false")
+        expect_literal_error("(bool TRUE)", "bool expects true or false")
+        expect_literal_error("(bool 1)", "bool expects true or false")
+        expect_malformed_doc(device_document("maybe"), "device expects true or false")
+        expect_malformed_doc(device_document("0"), "device expects true or false")
     }
 }
