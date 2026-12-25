@@ -71,6 +71,25 @@ Optional flags:
 
 Companion verification scripts under `emitters/llvm/tests/`:
 
+- `oracle_diff.fab` — Optimizing-oracle differential runner comparing
+  `llvm -O0`, `llvm -O3`, `clif` (`faber run`), host `emitters/isa`
+  (`--opt none` and `--opt basic`), and optionally `emitters/wasm32`
+  (`wasmtime`, when detected on `PATH`) and `radix-lir-oracle` (when
+  available). Pre-compiles emitter plugins once in parallel and covers both
+  shared fixtures (defaulting to `emitters/isa/tests/fixtures/`) and a built-in
+  optimizer-sensitive regression suite (checked overflow/cold traps,
+  `SDivFloor`/`SRemFloor` edge values, `FloatToSInt`/`FloatToUInt` rounding and
+  traps, wrapping shifts across `i8`–`i128`, `volatile` non-elision under
+  `-O3`, escaping stack slots, and `FaberFast` 2-value error propagation):
+
+  ```sh
+  fsh --library-home native emitters/llvm/tests/oracle_diff.fab [--fixtures <dir>] [--llvm-dir <bin-dir>] [--faber <path>]
+  ```
+
+  Supported flags: `--fixtures <dir>` (repeatable; overrides default
+  `emitters/isa/tests/fixtures`), `--no-builtin`, `--llvm-dir <dir>`,
+  `--faber <path>`, `--llvm-plugin <path>`, `--isa-plugin <path>`,
+  `--wasm32-plugin <path>`, `--rt-archive <path>`, and `--lir-oracle <path>`.
 - `verify_scalar.fab` — Phase 1 multi-triple scalar IR verification
   (`llvm-as` + `opt -passes=verify` across all 5 targets) and host `-O0`/`-O3`
   trap-capturing C harness.

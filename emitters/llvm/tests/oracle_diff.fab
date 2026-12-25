@@ -1,0 +1,1556 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Fast batched pure-Faber optimizing-oracle differential runner comparing
+\texttt{llvm -O0}, \texttt{llvm -O3}, \texttt{clif} (\texttt{faber run}),
+host \texttt{emitters/isa} (\texttt{--opt none} and \texttt{--opt basic}), and
+optionally \texttt{emitters/wasm32} (\texttt{wasmtime}) and
+\texttt{radix-lir-oracle} across shared LIR/Faber fixture directories and a
+built-in optimizer-sensitive regression suite.
+
+Built-in regression coverage specifically targets miscompilations in either
+direction under \texttt{-O3}:
+\begin{enumerate}
+  \item Exact-int overflow and cold trap blocks (\texttt{sadd.ovf},
+        \texttt{ssub.ovf}, \texttt{smul.ovf}, \texttt{uadd.ovf}, and
+        \texttt{i128} overflow/saturating ops).
+  \item \texttt{SDivFloor}/\texttt{SRemFloor} sign quadrants,
+        \texttt{INT\_MIN / -1} trap vs.\ \texttt{INT\_MIN \% -1 == 0}, and
+        divide-by-zero traps.
+  \item \texttt{FloatToSInt}/\texttt{FloatToUInt} rounding modes
+        (\texttt{trunc}, \texttt{floor}, \texttt{ceil}, \texttt{half\_even}),
+        half-way ties, \texttt{-0.0}, \texttt{NaN}/$\pm\infty$ traps, and
+        \texttt{i32}/\texttt{u32}/\texttt{i64}/\texttt{u64} boundaries.
+  \item Wrapping bit shifts (\texttt{shl}/\texttt{lshr}/\texttt{ashr}) with
+        zero, normal, negative, and $\ge W$ dynamic shift counts across
+        \texttt{i8}--\texttt{i128}.
+  \item \texttt{volatile} load/store ordering and non-elision under
+        \texttt{opt -O3}.
+  \item Aliasing and escaping stack slots (\texttt{stack.addr} across calls,
+        offset mutation, \texttt{memcpy}, and \texttt{memzero}).
+  \item \texttt{FaberFast} two-value error propagation across recursive and
+        conditional paths.
+\end{enumerate}
+
++++ faber
+# Optimizing-oracle differential runner: llvm -O0/-O3 vs clif vs emitters/isa (+ optional wasm32/wasmtime).
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+const string LLVM_MAIN_FAB = "emitters/llvm/src/main.fab"
+const string ISA_MAIN_FAB = "emitters/isa/src/main.fab"
+const string WASM32_MAIN_FAB = "emitters/wasm32/src/main.fab"
+const string CLIF_BUILD_RS = "crates/faber/src/package/clif_build.rs"
+const string DEFAULT_FIXTURES_DIR = "emitters/isa/tests/fixtures"
+const list<string> REQUIRED_LLVM_TOOLS = ["clang", "llvm-as", "opt"]
+
+class Config {
+    mut list<string> fixture_dirs = empty
+    mut bool no_builtin = false
+    mut string llvm_dir = ""
+    mut string faber_bin = ""
+    mut string llvm_plugin = ""
+    mut string isa_plugin = ""
+    mut string wasm32_plugin = ""
+    mut string rt_archive = ""
+    mut string lir_oracle = ""
+}
+
+class ToolSet {
+    let string bin_dir
+    let string llvm_home
+    let string clang
+    let string llvm_as
+    let string opt
+}
+
+class PluginInfo {
+    let string emit_dir
+    let string tc_dir
+    let string llvm_bin
+    let string isa_bin
+    let string wasm32_bin
+}
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class PendingProc {
+    let string label
+    let process.Subprocess child
+    let string log_path
+}
+
+class FaberCase {
+    let string name
+    let string locale
+    let string source
+    let bool expect_trap
+    let string origin_path
+}
+
+class DiscoveredFixture {
+    let string name
+    let string path
+    let string kind
+    let bool has_main
+    let bool needs_pthread
+}
+
+class ScalarCall {
+    let string name
+    let list<string> args
+    let bool expect_trap
+}
+
+class RunnerStats {
+    mut signed divergences = 0
+    mut signed checks_passed = 0
+    mut signed skipped = 0
+}
+
+fn say(string line) → void {
+    console.write_line(line) ⊥ pass
+}
+
+fn warn(string line) → void {
+    console.warn_line(line) ⊥ pass
+}
+
+fn cleanup_scratch(string scratch) → void {
+    if scratch.is_empty() then return
+
+    do {
+        fs.remove_tree(scratch)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string line) → never {
+    cleanup_scratch(scratch)
+    warn("FAIL: §"(line))
+    process.exit_process(1)
+}
+
+fn record_divergence(mut RunnerStats stats, string fixture, string backend, string opt_tier, string detail, string expected, string observed, string repro) → void {
+    stats.divergences ← stats.divergences + 1
+    warn("DIVERGENCE [§] backend=§ opt=§"(fixture, backend, opt_tier))
+    if ¬ detail.is_empty() {
+        warn("  case:     §"(detail))
+    }
+    warn("  expected: §"(expected))
+    warn("  observed: §"(observed))
+    warn("  repro:    §"(repro))
+}
+
+fn write_text(string scratch, string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail_with(scratch, "writing §: §"(path, err))
+    }
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "reading §: §"(path, err))
+    }
+}
+
+fn ensure_dir(string scratch, string path) → void {
+    if path.is_empty() or fs.is_directory(path) {
+        return
+    }
+
+    let string parent_dir ← fs.parent(path)
+
+    if ¬ parent_dir.is_empty() and parent_dir ≢ path and ¬ fs.is_directory(parent_dir) {
+        ensure_dir(scratch, parent_dir)
+    }
+
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) {
+            fail_with(scratch, "mkdir §: §"(path, err))
+        }
+    }
+}
+
+fn copy_file_bytes(string scratch, string src, string dst) → void {
+    do {
+        fs.copy(src, dst)
+    }
+    catch err {
+        fail_with(scratch, "copying § -> §: §"(src, dst, err))
+    }
+}
+
+fn sanitize_name(string raw) → string {
+    const list<string> bad_chars = ["/", "\\", ".", " ", ":", "-"]
+    mut list<string> parts ← empty
+    let signed n ← raw.length()
+
+    for exclusive n let i {
+        let string ch ↤ raw.slice(i, i + 1) ⊥ "_"
+
+        if ch ∈ bad_chars {
+            parts.append("_")
+        }
+        else {
+            parts.append(ch)
+        }
+    }
+
+    return parts.join("")
+}
+
+fn run_capture(list<string> args) → RunResult {
+    do {
+        let value res ← process.capture(args)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "§ (status §):\n§§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn spawn_step_env(string scratch, list<string> args, map<string, string> env, string label) → PendingProc {
+    do {
+        let process.Subprocess child ← process.spawn_with(args, process.SpawnOptions { env ← env })
+        return PendingProc { label ← label, child ← child, log_path ← "" }
+    }
+    catch err {
+        fail_with(scratch, "failed to spawn §: §"(label, err))
+    }
+}
+
+fn spawn_logged(string scratch, list<string> args, string log_path, string label) → PendingProc {
+    mut list<string> sh_cmd ← ["sh", "-c", «out="$1"; shift; "$@" > "$out" 2>&1», "sh-log", log_path]
+    sh_cmd.extend(args)
+
+    do {
+        let process.Subprocess child ← process.spawn(sh_cmd)
+        return PendingProc { label ← label, child ← child, log_path ← log_path }
+    }
+    catch err {
+        fail_with(scratch, "failed to spawn §: §"(label, err))
+    }
+}
+
+fn spawn_isa_emit(string scratch, string isa_bin, string triple, string iopt, string lir_path, string out_o, string log_path, string label) → PendingProc {
+    let list<string> sh_cmd ← ["sh", "-c", «out="$1"; err="$2"; shift 2; exec "$@" > "$out" 2> "$err"», "isa-emit", out_o, log_path, isa_bin, "emit", "--arch", triple, "--opt", iopt, lir_path]
+
+    do {
+        let process.Subprocess child ← process.spawn(sh_cmd)
+        return PendingProc { label ← label, child ← child, log_path ← log_path }
+    }
+    catch err {
+        fail_with(scratch, "failed to spawn §: §"(label, err))
+    }
+}
+
+fn read_log_if_exists(string path) → string {
+    if path.is_empty() or ¬ fs.is_regular(path) {
+        return ""
+    }
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn wait_all(string scratch, list<PendingProc> procs) → void {
+    mut signed failed ← 0
+
+    for from procs let p {
+        do {
+            let signed status ← process.wait(p.child)
+
+            if status ≢ 0 {
+                warn("FAILED § (status §)"(p.label, status))
+                let string log_txt ← read_log_if_exists(p.log_path)
+
+                if ¬ log_txt.is_empty() {
+                    warn(log_txt)
+                }
+
+                failed ← failed + 1
+            }
+        }
+        catch err {
+            warn("FAILED waiting for §: §"(p.label, err))
+            failed ← failed + 1
+        }
+    }
+
+    if failed ≻ 0 {
+        cleanup_scratch(scratch)
+        process.exit_process(1)
+    }
+}
+
+fn wait_statuses(list<PendingProc> procs) → map<string, signed> {
+    mut map<string, signed> out ← empty
+
+    for from procs let p {
+        do {
+            out[p.label] ← process.wait(p.child)
+        }
+        catch err {
+            let _ ? ← err
+            out[p.label] ← -1
+        }
+    }
+
+    return out
+}
+
+fn parse_flag_val(list<string> args, signed idx, string flag) → string ⇥ string {
+    if idx + 1 ≽ args.length() or args[idx + 1].is_empty() {
+        throw "§ requires a non-empty value"(flag)
+    }
+
+    return args[idx + 1]
+}
+
+fn parse_eq_val(string arg, signed prefix_len, string flag) → string ⇥ string {
+    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+
+    if val.is_empty() then throw "§ requires a non-empty value"(flag)
+
+    return val
+}
+
+fn set_config_flag(string flag, string val, mut Config cfg) → void {
+    switch flag {
+        case "--fixtures" then cfg.fixture_dirs.append(val)
+        case "--llvm-dir" then cfg.llvm_dir ← val
+        case "--faber" then cfg.faber_bin ← val
+        case "--llvm-plugin" then cfg.llvm_plugin ← val
+        case "--isa-plugin" then cfg.isa_plugin ← val
+        case "--wasm32-plugin" then cfg.wasm32_plugin ← val
+        case "--rt-archive" then cfg.rt_archive ← val
+        case "--lir-oracle" then cfg.lir_oracle ← val
+        default {}
+    }
+}
+
+fn apply_cli_flag(list<string> args, signed idx, string flag, mut Config cfg) → signed ∪ none ⇥ string {
+    let string a ← args[idx]
+    let string eq_prefix ← "§="(flag)
+
+    if a ≡ flag {
+        set_config_flag(flag, parse_flag_val(args, idx, a), mut cfg)
+        return idx + 2
+    }
+
+    if a.starts_with(eq_prefix) {
+        set_config_flag(flag, parse_eq_val(a, eq_prefix.length(), flag), mut cfg)
+        return idx + 1
+    }
+
+    return null
+}
+
+fn parse_args(list<string> args) → Config ⇥ string {
+    mut Config cfg ← Config {}
+    let list<string> flags ← ["--fixtures", "--llvm-dir", "--faber", "--llvm-plugin", "--isa-plugin", "--wasm32-plugin", "--rt-archive", "--lir-oracle"]
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string a ← args[i]
+
+        if a ≡ "--no-builtin" {
+            cfg.no_builtin ← true
+            i ← i + 1
+            continue
+        }
+
+        mut signed ∪ none next ← null
+
+        for from flags let flag {
+            if next ≡ null {
+                next ← apply_cli_flag(args, i, flag, mut cfg)
+            }
+        }
+
+        if next ≡ null then throw "unknown argument: §"(a)
+
+        i ← next
+    }
+
+    if cfg.fixture_dirs.is_empty() and fs.is_directory(DEFAULT_FIXTURES_DIR) {
+        cfg.fixture_dirs.append(DEFAULT_FIXTURES_DIR)
+    }
+
+    return cfg
+}
+
+fn has_all_tools(string dir) → bool {
+    if dir.is_empty() or ¬ fs.is_directory(dir) {
+        return false
+    }
+
+    for from REQUIRED_LLVM_TOOLS let name {
+        let string exe ← fs.join([dir, name])
+
+        if ¬ fs.is_regular(exe) and ¬ fs.is_regular(exe + ".exe") {
+            return false
+        }
+    }
+
+    return true
+}
+
+fn tool_path(string dir, string name) → string {
+    let string plain ← fs.join([dir, name])
+
+    if fs.is_regular(plain) then return plain
+
+    let string win ← plain + ".exe"
+
+    if fs.is_regular(win) then return win
+
+    return name
+}
+
+fn find_llvm_dir_on_path() → string {
+    let string ∪ none path_var ← process.read_env("PATH")
+
+    if path_var ≡ null or path_var.is_empty() {
+        return ""
+    }
+
+    let string sep ← when path_var.contains(";") then ";" else ":"
+
+    for from path_var.split(sep) let dir {
+        if has_all_tools(dir) then return dir
+    }
+
+    return ""
+}
+
+fn discover_llvm_tools(Config cfg) → ToolSet ⇥ string {
+    mut list<string> candidates ← empty
+
+    if ¬ cfg.llvm_dir.is_empty() {
+        candidates.append(cfg.llvm_dir)
+    }
+    else {
+        let string ∪ none home ← process.read_env("LLVM_HOME")
+
+        if home ≢ null and ¬ home.trim().is_empty() {
+            candidates.append(fs.join([home.trim(), "bin"]))
+        }
+
+        candidates.append("/opt/homebrew/opt/llvm/bin")
+        candidates.append("/usr/local/opt/llvm/bin")
+        let string from_path ← find_llvm_dir_on_path()
+
+        if ¬ from_path.is_empty() {
+            candidates.append(from_path)
+        }
+    }
+
+    for from candidates let dir {
+        if has_all_tools(dir) {
+            let string resolved ← fs.resolve(dir)
+            let string home_dir ← fs.parent(resolved)
+            return ToolSet { bin_dir ← resolved, llvm_home ← home_dir, clang ← tool_path(resolved, "clang"), llvm_as ← tool_path(resolved, "llvm-as"), opt ← tool_path(resolved, "opt") }
+        }
+    }
+
+    throw "no complete LLVM 18+ bin dir found (need clang, llvm-as, opt); pass --llvm-dir <dir> or set LLVM_HOME"
+}
+
+fn resolve_faber_bin(Config cfg) → string ⇥ string {
+    if ¬ cfg.faber_bin.is_empty() {
+        if ¬ fs.is_regular(cfg.faber_bin) then throw "--faber binary not found: §"(cfg.faber_bin)
+
+        return fs.resolve(cfg.faber_bin)
+    }
+
+    let string ∪ none env_bin ← process.read_env("FABER_BIN")
+
+    if env_bin ≢ null and ¬ env_bin.trim().is_empty() {
+        let string cand ← env_bin.trim()
+
+        if ¬ fs.is_regular(cand) then throw "FABER_BIN not found: §"(cand)
+
+        return fs.resolve(cand)
+    }
+
+    for from ["target/debug/faber", "target/release/faber"] let local_bin {
+        if fs.is_regular(local_bin) then return fs.resolve(local_bin)
+    }
+
+    return "faber"
+}
+
+fn detect_wasmtime() → bool {
+    let RunResult res ← run_capture(["wasmtime", "--version"])
+    return res.status ≡ 0 and res.stdout.contains("wasmtime")
+}
+
+fn detect_lir_oracle(Config cfg) → string {
+    mut list<string> candidates ← empty
+
+    if ¬ cfg.lir_oracle.is_empty() {
+        candidates.append(cfg.lir_oracle)
+    }
+    else {
+        candidates.append("radix-lir-oracle")
+        candidates.append("target/debug/radix-lir-oracle")
+        candidates.append("target/release/radix-lir-oracle")
+    }
+
+    for from candidates let cand {
+        let RunResult res ← run_capture([cand, "--version"])
+
+        if res.status ≡ 0 and res.stdout.trim() ≡ "radix-lir-oracle 1" {
+            return cand
+        }
+    }
+
+    return ""
+}
+
+fn detect_host_triple() → string {
+    let RunResult res ← run_capture(["uname", "-m"])
+    let string m ← res.stdout.trim()
+
+    if fs.exists("/proc/version") {
+        if m ∈ ["aarch64", "arm64"] then return "aarch64-unknown-linux-gnu"
+
+        return "x86_64-unknown-linux-gnu"
+    }
+
+    if m ∈ ["x86_64", "amd64"] then return "x86_64-apple-darwin"
+
+    return "aarch64-apple-darwin"
+}
+
+fn isa_supports_host(string triple) → bool {
+    return triple ∈ ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+}
+
+fn is_darwin(string triple) → bool {
+    return triple.contains("-apple-darwin")
+}
+
+fn base_link_flags(string triple) → list<string> {
+    if is_darwin(triple) then return ["-Wl,-dead_strip", "-framework", "Security", "-framework", "CoreFoundation"]
+
+    return ["-Wl,--gc-sections", "-lm", "-ldl", "-lpthread"]
+}
+
+fn pthread_link_flags(string triple) → list<string> {
+    mut list<string> flags ← base_link_flags(triple)
+
+    if is_darwin(triple) {
+        flags.append("-lpthread")
+    }
+
+    return flags
+}
+
+fn extract_trampoline(string source) → string ⇥ string {
+    let string marker ← «pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»
+    let list<string> pieces ← source.split(marker)
+
+    if pieces.length() ≢ 2 then throw "ISA_ENTRY_TRAMPOLINE_C marker missing or ambiguous"
+
+    let list<string> end ← pieces[1].split(«"#;»)
+
+    if end.length() ≺ 2 then throw "ISA_ENTRY_TRAMPOLINE_C terminator missing"
+
+    return end[0]
+}
+
+fn load_trampoline(string scratch) → string {
+    do {
+        return extract_trampoline(read_text(scratch, CLIF_BUILD_RS))
+    }
+    catch err {
+        fail_with(scratch, "extracting trampoline: §"(err))
+    }
+}
+
+fn find_cached_archive(string cache_dir, string triple) → string ∪ none {
+    if ¬ fs.is_directory(cache_dir) then return null
+
+    let string prefix ← "libfaber_rt_clif-§-"(triple)
+
+    do {
+        let list<string> raw_names ← fs.list_dir(cache_dir)
+        let list<string> names ← sort via desc from raw_names
+
+        for from names let name {
+            if name.starts_with(prefix) and name.ends_with(".a") {
+                let string full ← fs.join([cache_dir, name])
+
+                if fs.is_regular(full) then return full
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+
+    return null
+}
+
+fn find_archive_in_env_dir(string env_name, list<string> subdirs, string triple) → string ∪ none {
+    let string ∪ none base ← process.read_env(env_name)
+
+    if base ≡ null or base.is_empty() {
+        return null
+    }
+
+    mut list<string> parts ← [base]
+    parts.extend(subdirs)
+    return find_cached_archive(fs.join(parts), triple)
+}
+
+fn resolve_runtime_archive(Config cfg, string faber_bin, string triple, string scratch) → string ⇥ string {
+    if ¬ cfg.rt_archive.is_empty() {
+        if ¬ fs.is_regular(cfg.rt_archive) then throw "--rt-archive not found: §"(cfg.rt_archive)
+
+        return fs.resolve(cfg.rt_archive)
+    }
+
+    let string ∪ none env_path ← process.read_env("LLVM_RT_ARCHIVE")
+
+    if env_path ≢ null and ¬ env_path.is_empty() {
+        if ¬ fs.is_regular(env_path) then throw "LLVM_RT_ARCHIVE not found: §"(env_path)
+
+        return fs.resolve(env_path)
+    }
+
+    for from ["target/debug/libfaber_host_clif.a", "target/release/libfaber_host_clif.a"] let cand {
+        if fs.is_regular(cand) then return fs.resolve(cand)
+    }
+
+    let string ∪ none xdg_hit ← find_archive_in_env_dir("XDG_CACHE_HOME", ["faber", "clif"], triple)
+
+    if xdg_hit ≢ null then return xdg_hit
+
+    let string ∪ none home_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if home_hit ≢ null then return home_hit
+
+    let string seed_fab ← fs.join([scratch, "seed.fab"])
+    let string seed_out ← fs.join([scratch, "seed_bin"])
+    write_text(scratch, seed_fab, "main { }\n")
+    let RunResult built ← run_capture([faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", seed_out, seed_fab])
+
+    if built.status ≢ 0 then throw "failed to populate clif runtime cache:\n§§"(built.stdout, built.stderr)
+
+    let string ∪ none after_hit ← find_archive_in_env_dir("HOME", [".cache", "faber", "clif"], triple)
+
+    if after_hit ≢ null then return after_hit
+
+    throw "no matching libfaber_rt_clif-*.a found for § (pass --rt-archive or set LLVM_RT_ARCHIVE)"(triple)
+}
+
+fn stage_one_plugin(string scratch, string faber_bin, string emit_dir, string override_path, string src_fab, string bin_name, string flag_name, mut list<PendingProc> builds) → void {
+    if override_path.is_empty() {
+        let string log_path ← fs.join([scratch, "build_§.log"(bin_name)])
+        builds.append(spawn_logged(scratch, [faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", emit_dir, src_fab], log_path, "build §"(bin_name)))
+        return
+    }
+
+    if ¬ fs.is_regular(override_path) {
+        fail_with(scratch, "§ not found: §"(flag_name, override_path))
+    }
+
+    copy_file_bytes(scratch, override_path, fs.join([emit_dir, bin_name]))
+}
+
+fn stage_plugins(string scratch, Config cfg, string faber_bin, bool use_isa, bool use_wasm32) → PluginInfo {
+    let string tc_dir ← fs.join([scratch, "toolchain"])
+    let string emit_dir ← fs.join([tc_dir, "emitters"])
+    ensure_dir(scratch, emit_dir)
+
+    mut list<PendingProc> builds ← empty
+    stage_one_plugin(scratch, faber_bin, emit_dir, cfg.llvm_plugin, LLVM_MAIN_FAB, "faber-emit-llvm", "--llvm-plugin", mut builds)
+
+    if use_isa {
+        stage_one_plugin(scratch, faber_bin, emit_dir, cfg.isa_plugin, ISA_MAIN_FAB, "faber-emit-isa", "--isa-plugin", mut builds)
+    }
+
+    if use_wasm32 {
+        stage_one_plugin(scratch, faber_bin, emit_dir, cfg.wasm32_plugin, WASM32_MAIN_FAB, "faber-emit-wasm32", "--wasm32-plugin", mut builds)
+    }
+
+    wait_all(scratch, builds)
+    return PluginInfo { emit_dir ← emit_dir, tc_dir ← tc_dir, llvm_bin ← fs.join([emit_dir, "faber-emit-llvm"]), isa_bin ← fs.join([emit_dir, "faber-emit-isa"]), wasm32_bin ← fs.join([emit_dir, "faber-emit-wasm32"]) }
+}
+
+fn build_plugin_env(PluginInfo plugin_info, ToolSet tools) → map<string, string> {
+    let string ∪ none orig_path ← process.read_env("PATH")
+    let string sep ← when orig_path ≢ null and orig_path.contains(";") then ";" else ":"
+    let string new_path ← when orig_path ≡ null or orig_path.is_empty() then plugin_info.emit_dir else "§§§"(plugin_info.emit_dir, sep, orig_path)
+    mut map<string, string> env ← empty
+    env["FABER_TOOLCHAIN_DIR"] ← plugin_info.tc_dir
+    env["LLVM_HOME"] ← tools.llvm_home
+    env["PATH"] ← new_path
+    return env
+}
+
+fn manifest_toml(string pkg_name, string locale, string llvm_opt) → string {
+    return «[package]↵name = "§"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "§"↵↵[target.llvm]↵opt = "§"↵»(pkg_name, locale, llvm_opt)
+}
+
+fn first_diff_line(string a, string b) → string {
+    let list<string> la ← a.split("\n")
+    let list<string> lb ← b.split("\n")
+    let signed n ← when la.length() ≺ lb.length() then la.length() else lb.length()
+
+    for exclusive n let i {
+        if la[i] ≢ lb[i] then return "line §: «§» vs «§»"(i + 1, la[i], lb[i])
+    }
+
+    if la.length() ≢ lb.length() then return "line count § vs §"(la.length(), lb.length())
+
+    return ""
+}
+
+# =============================================================================
+# Layer 1 — Built-in Full-Faber optimizer-sensitive batch + cold trap cases
+# =============================================================================
+fn opt_oracle_batch_source() → string {
+    return «import from "norma:console"↵↵union ErrTag {↵    @ shared↵    string msg↵↵    Neg,↵    TooBig↵}↵↵fn checked_step(signed n, signed fail_at) → signed ⇥ ErrTag {↵    if n ≡ fail_at then throw variant Neg { msg ← "boom" }↵    if n ≼ 0 then return 10↵    let signed sub ← checked_step(n - 1, fail_at)↵    if sub ≻ 1000000 then throw variant TooBig { msg ← "big" }↵    return sub + n * 3↵}↵↵fn dyn_id(signed x) → signed {↵    return x↵}↵↵fn dyn_f64(f64 x) → f64 {↵    return x↵}↵↵fn dyn_f32(f32 x) → f32 {↵    return x↵}↵↵main {↵    # 1. Exact-int widening & checked/saturating/wrapping arithmetic↵    let u64 hi ← 18446744073709551615↵    let u64 two ← 2↵    let _ wide_sum ← hi + two↵    let _ wide_diff ← two - hi↵    mut wrapping<i64> w_acc ← 9223372036854775807↵    w_acc ← w_acc + 5↵    mut saturating<i64> s_hi ← 9223372036854775807↵    s_hi ← s_hi + 9↵    mut saturating<i64> s_lo ← -9223372036854775807 - 1↵    s_lo ← s_lo - 9↵    console.out ⇇ "ovf:§:§:§:§:§\n"(wide_sum, wide_diff, w_acc, s_hi, s_lo)↵↵    # 2. SDivFloor / SRemFloor sign combinations + INT_MIN % -1 across dynamic loop↵    let list<signed> nums ← [-7, 7, -6, 6, -1, 0, 1]↵    let list<signed> dens ← [-3, 3, -1, 1]↵    mut signed q_acc ← 0↵    mut signed r_acc ← 0↵    for from nums let a {↵        for from dens let b {↵            let signed da ← dyn_id(a)↵            let signed db ← dyn_id(b)↵            q_acc ← q_acc * 3 + (da / db)↵            r_acc ← r_acc * 5 + (da % db)↵        }↵    }↵    let signed imin ← -9223372036854775807 - 1↵    let signed neg1 ← dyn_id(-1)↵    let signed rem_min ← imin % neg1↵    console.out ⇇ "div:§:§:§:§:§:§:§\n"(q_acc, r_acc, rem_min, dyn_id(-7) / dyn_id(3), dyn_id(7) / dyn_id(-3), dyn_id(-7) % dyn_id(3), dyn_id(7) % dyn_id(-3))↵↵    # 3. FloatToSInt / FloatToUInt rounding modes, ties, -0.0, f32/f64 boundaries↵    let f64 f_p25 ← dyn_f64(2.5)↵    let f64 f_p35 ← dyn_f64(3.5)↵    let f64 f_n25 ← dyn_f64(-2.5)↵    let f64 f_n35 ← dyn_f64(-3.5)↵    let f64 f_n00 ← dyn_f64(-0.0)↵    let f64 f_n09 ← dyn_f64(-0.9)↵    let f64 f_n21 ← dyn_f64(-2.1)↵    let f64 f_p21 ← dyn_f64(2.1)↵    let f64 f_n29 ← dyn_f64(-2.9)↵    let f32 f32_35 ← dyn_f32(3.5)↵    let signed he1 ← f_p25 ↦ signed via half_even↵    let signed he2 ← f_p35 ↦ signed via half_even↵    let signed he3 ← f_n25 ↦ signed via half_even↵    let signed he4 ← f_n35 ↦ signed via half_even↵    let signed fl1 ← f_n21 ↦ signed via floor↵    let signed ce1 ← f_p21 ↦ signed via ceil↵    let signed tr1 ← f_n29 ↦ signed via trunc↵    let signed u_n00 ← f_n00 ↦ signed via trunc ⊥ 99↵    let signed u_n09 ← f_n09 ↦ signed via trunc ⊥ 99↵    let i32 i32_f ← f32_35 ↦ i32 via half_even↵    console.out ⇇ "cvt:§:§:§:§:§:§:§:§:§:§\n"(he1, he2, he3, he4, fl1, ce1, tr1, u_n00, u_n09, i32_f)↵↵    # 4. Shifts with zero, normal, negative, and >= W counts (checked & wrapping)↵    let signed base ← dyn_id(13)↵    let signed sh_const ← base.shifted_left(5) ⊥ -999↵    mut list<signed> sh_out ← [sh_const]↵    for from [0, 1, 5, 63, 64, 65, -1] let k {↵        let signed dk ← dyn_id(k)↵        let signed sr ← (-64).shifted_right(dk) ⊥ -999↵        sh_out.append(sr)↵    }↵    console.out ⇇ "sh:§\n"(sh_out)↵↵    # 5. FaberFast 2-value error propagation across recursion & conditional paths↵    let signed ok_r ← checked_step(6, -1) ⊥ -77↵    mut string err_r ← "none"↵    do {↵        let signed ? ← checked_step(6, 3)↵    }↵    catch err {↵        err_r ← err.msg↵    }↵    let signed def_r ← checked_step(5, 2) ⊥ -55↵    console.out ⇇ "err:§:§:§\n"(ok_r, err_r, def_r)↵}↵»
+}
+
+fn trap_sdiv_int_min_source() → string {
+    return «import from "norma:console"↵fn div_op(signed a, signed b) → signed { return a / b }↵main {↵    let signed imin ← -9223372036854775807 - 1↵    let signed neg1 ← -1↵    console.out ⇇ "§\n"(div_op(imin, neg1))↵}↵»
+}
+
+fn trap_sdiv_zero_source() → string {
+    return «import from "norma:console"↵fn div_op(signed a, signed b) → signed { return a / b }↵main {↵    let signed z ← 0↵    console.out ⇇ "§\n"(div_op(-7, z))↵}↵»
+}
+
+fn trap_srem_zero_source() → string {
+    return «import from "norma:console"↵fn rem_op(signed a, signed b) → signed { return a % b }↵main {↵    let signed z ← 0↵    console.out ⇇ "§\n"(rem_op(-7, z))↵}↵»
+}
+
+fn trap_fptosi_nan_source() → string {
+    return «import from "norma:console"↵main {↵    let f64 z ← 0.0↵    let f64 nan ← z / z↵    let signed v ← nan ↦ signed via half_even↵    console.out ⇇ "§\n"(v)↵}↵»
+}
+
+fn trap_fptosi_pos_inf_source() → string {
+    return «import from "norma:console"↵main {↵    let f64 z ← 0.0↵    let f64 pinf ← 1.0 / z↵    let signed v ← pinf ↦ signed via trunc↵    console.out ⇇ "§\n"(v)↵}↵»
+}
+
+fn trap_fptosi_neg_inf_source() → string {
+    return «import from "norma:console"↵main {↵    let f64 z ← 0.0↵    let f64 ninf ← -1.0 / z↵    let signed v ← ninf ↦ signed via floor↵    console.out ⇇ "§\n"(v)↵}↵»
+}
+
+fn trap_fptosi_overflow_source() → string {
+    return «import from "norma:console"↵main {↵    let f64 big ← 1.0e20↵    let signed v ← big ↦ signed via trunc↵    console.out ⇇ "§\n"(v)↵}↵»
+}
+
+fn builtin_faber_cases() → list<FaberCase> {
+    return [FaberCase { name ← "opt_oracle_batch", locale ← "en", source ← opt_oracle_batch_source(), expect_trap ← false, origin_path ← "builtin:opt_oracle_batch" }, FaberCase { name ← "trap_sdiv_int_min", locale ← "en", source ← trap_sdiv_int_min_source(), expect_trap ← true, origin_path ← "builtin:trap_sdiv_int_min" }, FaberCase { name ← "trap_sdiv_zero", locale ← "en", source ← trap_sdiv_zero_source(), expect_trap ← true, origin_path ← "builtin:trap_sdiv_zero" }, FaberCase { name ← "trap_srem_zero", locale ← "en", source ← trap_srem_zero_source(), expect_trap ← true, origin_path ← "builtin:trap_srem_zero" }, FaberCase { name ← "trap_fptosi_nan", locale ← "en", source ← trap_fptosi_nan_source(), expect_trap ← true, origin_path ← "builtin:trap_fptosi_nan" }, FaberCase { name ← "trap_fptosi_pos_inf", locale ← "en", source ← trap_fptosi_pos_inf_source(), expect_trap ← true, origin_path ← "builtin:trap_fptosi_pos_inf" }, FaberCase { name ← "trap_fptosi_neg_inf", locale ← "en", source ← trap_fptosi_neg_inf_source(), expect_trap ← true, origin_path ← "builtin:trap_fptosi_neg_inf" }, FaberCase { name ← "trap_fptosi_overflow", locale ← "en", source ← trap_fptosi_overflow_source(), expect_trap ← true, origin_path ← "builtin:trap_fptosi_overflow" }]
+}
+
+fn run_faber_cases(string scratch, string faber_bin, map<string, string> env, list<FaberCase> cases, bool use_isa, mut RunnerStats stats) → void {
+    if cases.is_empty() then return
+
+    mut list<PendingProc> builds ← empty
+
+    for from cases let c {
+        for from ["o0", "o3"] let leg {
+            let string opt ← when leg ≡ "o3" then "O3" else "none"
+            let string pkg_dir ← fs.join([scratch, "fab_pkgs", c.name, leg])
+            let string src_dir ← fs.join([pkg_dir, "src"])
+            let string out_dir ← fs.join([scratch, "fab_out", c.name, leg])
+            ensure_dir(scratch, src_dir)
+            ensure_dir(scratch, out_dir)
+            write_text(scratch, fs.join([pkg_dir, "faber.toml"]), manifest_toml("§_§"(c.name, leg), c.locale, opt))
+            write_text(scratch, fs.join([src_dir, "main.fab"]), c.source)
+            builds.append(spawn_step_env(scratch, [faber_bin, "build", "--library-home", "native", "-t", "llvm", "-o", out_dir, pkg_dir], env, "build llvm -§ §"(opt, c.name)))
+        }
+
+        if use_isa {
+            let string pkg_dir ← fs.join([scratch, "fab_pkgs", c.name, "o0"])
+            let string out_dir ← fs.join([scratch, "fab_out", c.name, "isa"])
+            ensure_dir(scratch, out_dir)
+            builds.append(spawn_step_env(scratch, [faber_bin, "build", "--library-home", "native", "-t", "isa", "-o", out_dir, pkg_dir], env, "build isa §"(c.name)))
+        }
+    }
+
+    wait_all(scratch, builds)
+
+    for from cases let c {
+        compare_one_faber_case(scratch, faber_bin, c, use_isa, mut stats)
+    }
+}
+
+fn compare_trap_faber(FaberCase c, string faber_bin, RunResult clif, RunResult o0, RunResult o3, RunResult isa, bool use_isa, mut RunnerStats stats) → bool {
+    mut bool ok ← true
+
+    if clif.status ≡ 0 {
+        record_divergence(mut stats, c.name, "clif", "jit", "expected trap", "non-zero exit", "status=0 stdout=§"(clif.stdout.trim()), "§ run --library-home native §"(faber_bin, c.origin_path))
+        ok ← false
+    }
+
+    if o0.status ≢ clif.status {
+        record_divergence(mut stats, c.name, "llvm", "O0", "trap exit mismatch", "status=§"(clif.status), "status=§ stderr=§"(o0.status, o0.stderr.trim()), "§ build --library-home native -t llvm §"(faber_bin, c.origin_path))
+        ok ← false
+    }
+
+    if o3.status ≢ clif.status {
+        record_divergence(mut stats, c.name, "llvm", "O3", "trap exit mismatch", "status=§"(clif.status), "status=§ stderr=§"(o3.status, o3.stderr.trim()), «§ build --library-home native -t llvm § (with [target.llvm] opt="O3")»(faber_bin, c.origin_path))
+        ok ← false
+    }
+
+    if use_isa and isa.status ≢ clif.status {
+        record_divergence(mut stats, c.name, "isa", "default", "trap exit mismatch", "status=§"(clif.status), "status=§ stderr=§"(isa.status, isa.stderr.trim()), "§ build --library-home native -t isa §"(faber_bin, c.origin_path))
+        ok ← false
+    }
+
+    return ok
+}
+
+fn check_faber_leg(FaberCase c, string backend, string opt_tier, RunResult ref_res, RunResult got_res, string repro, mut RunnerStats stats) → bool {
+    if got_res.status ≡ ref_res.status and got_res.stdout ≡ ref_res.stdout {
+        return true
+    }
+
+    record_divergence(mut stats, c.name, backend, opt_tier, first_diff_line(ref_res.stdout, got_res.stdout), "status=§ stdout=«§»"(ref_res.status, ref_res.stdout.trim()), "status=§ stdout=«§» stderr=§"(got_res.status, got_res.stdout.trim(), got_res.stderr.trim()), repro)
+    return false
+}
+
+fn report_faber_case_ok(FaberCase c, signed status, signed stdout_len, bool use_isa, mut RunnerStats stats) → void {
+    stats.checks_passed ← stats.checks_passed + 1
+    let string legs ← when use_isa then "clif=O0=O3=isa" else "clif=O0=O3"
+    let string tag ← when c.expect_trap then "trap status=§"(status) else "status=0 § bytes"(stdout_len)
+    say("ok faber § (§, §)"(c.name, legs, tag))
+}
+
+fn compare_value_faber(FaberCase c, string faber_bin, RunResult clif, RunResult o0, RunResult o3, RunResult isa, bool use_isa, mut RunnerStats stats) → bool {
+    mut bool ok ← check_faber_leg(c, "llvm", "O0", clif, o0, "§ build --library-home native -t llvm §"(faber_bin, c.origin_path), mut stats)
+    ok ← check_faber_leg(c, "llvm", "O3", clif, o3, «§ build --library-home native -t llvm § (with [target.llvm] opt="O3")»(faber_bin, c.origin_path), mut stats) and ok
+
+    if use_isa {
+        ok ← check_faber_leg(c, "isa", "default", clif, isa, "§ build --library-home native -t isa §"(faber_bin, c.origin_path), mut stats) and ok
+    }
+
+    return ok
+}
+
+fn compare_one_faber_case(string scratch, string faber_bin, FaberCase c, bool use_isa, mut RunnerStats stats) → void {
+    let string pkg_dir ← fs.join([scratch, "fab_pkgs", c.name, "o0"])
+    let RunResult clif ← run_capture([faber_bin, "run", "--library-home", "native", pkg_dir])
+    let RunResult o0 ← run_capture([fs.join([scratch, "fab_out", c.name, "o0", "o0"])])
+    let RunResult o3 ← run_capture([fs.join([scratch, "fab_out", c.name, "o3", "o3"])])
+    let RunResult isa ← when use_isa then run_capture([fs.join([scratch, "fab_out", c.name, "isa", "o0"])]) else clif
+    let bool ok ← when c.expect_trap then compare_trap_faber(c, faber_bin, clif, o0, o3, isa, use_isa, mut stats) else compare_value_faber(c, faber_bin, clif, o0, o3, isa, use_isa, mut stats)
+
+    if ok {
+        report_faber_case_ok(c, clif.status, clif.stdout.length(), use_isa, mut stats)
+    }
+}
+
+# =============================================================================
+# Layer 2 — Built-in LIR optimizer-sensitive regression suite (cc c wrappers)
+#           Runs identical C driver against llvm -O0, llvm -O3, isa none, isa basic
+# =============================================================================
+fn oracle_lir_regress_source() → string {
+    return «(lir (format 1)↵  (requires (float-32-v1 float-64-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))↵  (name "oracle_lir_regress")↵  (entries↵    (entry export "d_sadd_ovf_i64" fn0)↵    (entry export "d_ssub_ovf_i64" fn1)↵    (entry export "d_smul_ovf_i64" fn2)↵    (entry export "d_uadd_ovf_i64" fn3)↵    (entry export "d_sadd_ovf_i128" fn5)↵    (entry export "d_ssub_ovf_i128" fn7)↵    (entry export "d_smul_ovf_i128" fn9)↵    (entry export "d_uadd_ovf_i128" fn11)↵    (entry export "d_sadd_sat_i128" fn12)↵    (entry export "d_ssub_sat_i128" fn13)↵    (entry export "d_usub_sat_i128" fn14)↵    (entry export "d_sdiv_floor_i32" fn15)↵    (entry export "d_srem_floor_i32" fn16)↵    (entry export "d_sdiv_floor_i64" fn17)↵    (entry export "d_srem_floor_i64" fn18)↵    (entry export "d_f64_to_i32_he" fn19)↵    (entry export "d_f64_to_i32_fl" fn20)↵    (entry export "d_f64_to_i32_ce" fn21)↵    (entry export "d_f64_to_i32_tr" fn22)↵    (entry export "d_f64_to_u32_tr" fn23)↵    (entry export "d_f64_to_i64_he" fn24)↵    (entry export "d_f64_to_i64_fl" fn25)↵    (entry export "d_f64_to_i64_ce" fn26)↵    (entry export "d_f64_to_i64_tr" fn27)↵    (entry export "d_f64_to_u64_tr" fn28)↵    (entry export "d_f32_to_i64_he" fn29)↵    (entry export "d_shl_i8" fn30)↵    (entry export "d_lshr_i8" fn31)↵    (entry export "d_ashr_i8" fn32)↵    (entry export "d_shl_i16" fn33)↵    (entry export "d_shl_i32" fn34)↵    (entry export "d_lshr_i32" fn35)↵    (entry export "d_ashr_i32" fn36)↵    (entry export "d_shl_i64" fn37)↵    (entry export "d_lshr_i64" fn38)↵    (entry export "d_ashr_i64" fn39)↵    (entry export "d_shl_i128" fn40)↵    (entry export "d_lshr_i128" fn41)↵    (entry export "d_ashr_i128" fn42)↵    (entry export "d_volatile_order_i64" fn43)↵    (entry export "d_escape_stack" fn45)↵    (entry export "d_fast_err_recurse" fn47))↵  (functions↵    ;; 1. Exact-int overflow with cold trap blocks (must not hoist/fold under -O3)↵    (fn fn0 "d_sadd_ovf_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64) (v3 i8)) (int.ovf sadd.ovf v0 v1))↵        (br v3 (bb2) (bb1 v2)))↵      (block bb1 (params (v4 i64)) (ret v4))↵      (block bb2 (hint cold) (trap store-overflow 1)))↵    (fn fn1 "d_ssub_ovf_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64) (v3 i8)) (int.ovf ssub.ovf v0 v1))↵        (br v3 (bb2) (bb1 v2)))↵      (block bb1 (params (v4 i64)) (ret v4))↵      (block bb2 (hint cold) (trap store-overflow 2)))↵    (fn fn2 "d_smul_ovf_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64) (v3 i8)) (int.ovf smul.ovf v0 v1))↵        (br v3 (bb2) (bb1 v2)))↵      (block bb1 (params (v4 i64)) (ret v4))↵      (block bb2 (hint cold) (trap store-overflow 3)))↵    (fn fn3 "d_uadd_ovf_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64) (v3 i8)) (int.ovf uadd.ovf v0 v1))↵        (br v3 (bb2) (bb1 v2)))↵      (block bb1 (params (v4 i64)) (ret v4))↵      (block bb2 (hint cold) (trap store-overflow 4)))↵↵    ;; 1b. i128 overflow + saturating ops via ptr out-params (portable cc c)↵    (fn fn4 "sadd_ovf_i128_fast" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf sadd.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn5 "d_sadd_ovf_i128" (sig (cc c) (params ptr ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (load i128 v3 +0 natural))↵        (inst (res (v6 i128) (v7 i8)) (call fn4 v4 v5))↵        (inst (res) (store v0 +0 v6 natural))↵        (inst (res) (store v1 +0 v7 natural))↵        (ret)))↵    (fn fn6 "ssub_ovf_i128_fast" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf ssub.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn7 "d_ssub_ovf_i128" (sig (cc c) (params ptr ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (load i128 v3 +0 natural))↵        (inst (res (v6 i128) (v7 i8)) (call fn6 v4 v5))↵        (inst (res) (store v0 +0 v6 natural))↵        (inst (res) (store v1 +0 v7 natural))↵        (ret)))↵    (fn fn8 "smul_ovf_i128_fast" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf smul.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn9 "d_smul_ovf_i128" (sig (cc c) (params ptr ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (load i128 v3 +0 natural))↵        (inst (res (v6 i128) (v7 i8)) (call fn8 v4 v5))↵        (inst (res) (store v0 +0 v6 natural))↵        (inst (res) (store v1 +0 v7 natural))↵        (ret)))↵    (fn fn10 "uadd_ovf_i128_fast" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf uadd.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn11 "d_uadd_ovf_i128" (sig (cc c) (params ptr ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (load i128 v3 +0 natural))↵        (inst (res (v6 i128) (v7 i8)) (call fn10 v4 v5))↵        (inst (res) (store v0 +0 v6 natural))↵        (inst (res) (store v1 +0 v7 natural))↵        (ret)))↵    (fn fn12 "d_sadd_sat_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (int.sat sadd.sat v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵    (fn fn13 "d_ssub_sat_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (int.sat ssub.sat v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵    (fn fn14 "d_usub_sat_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (int.sat usub.sat v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵↵    ;; 2. SDivFloor / SRemFloor edge cases↵    (fn fn15 "d_sdiv_floor_i32" (sig (cc c) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn16 "d_srem_floor_i32" (sig (cc c) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn17 "d_sdiv_floor_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn18 "d_srem_floor_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int srem.floor v0 v1))↵        (ret v2)))↵↵    ;; 3. FloatToSInt / FloatToUInt rounding modes and traps↵    (fn fn19 "d_f64_to_i32_he" (sig (cc c) (params f64) (rets i32))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i32)) (convert (fptosi half-even) v0 i32)) (ret v1)))↵    (fn fn20 "d_f64_to_i32_fl" (sig (cc c) (params f64) (rets i32))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i32)) (convert (fptosi floor) v0 i32)) (ret v1)))↵    (fn fn21 "d_f64_to_i32_ce" (sig (cc c) (params f64) (rets i32))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i32)) (convert (fptosi ceil) v0 i32)) (ret v1)))↵    (fn fn22 "d_f64_to_i32_tr" (sig (cc c) (params f64) (rets i32))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i32)) (convert (fptosi trunc) v0 i32)) (ret v1)))↵    (fn fn23 "d_f64_to_u32_tr" (sig (cc c) (params f64) (rets i32))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i32)) (convert (fptoui trunc) v0 i32)) (ret v1)))↵    (fn fn24 "d_f64_to_i64_he" (sig (cc c) (params f64) (rets i64))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i64)) (convert (fptosi half-even) v0 i64)) (ret v1)))↵    (fn fn25 "d_f64_to_i64_fl" (sig (cc c) (params f64) (rets i64))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i64)) (convert (fptosi floor) v0 i64)) (ret v1)))↵    (fn fn26 "d_f64_to_i64_ce" (sig (cc c) (params f64) (rets i64))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i64)) (convert (fptosi ceil) v0 i64)) (ret v1)))↵    (fn fn27 "d_f64_to_i64_tr" (sig (cc c) (params f64) (rets i64))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i64)) (convert (fptosi trunc) v0 i64)) (ret v1)))↵    (fn fn28 "d_f64_to_u64_tr" (sig (cc c) (params f64) (rets i64))↵      (block bb0 (params (v0 f64)) (inst (res (v1 i64)) (convert (fptoui trunc) v0 i64)) (ret v1)))↵    (fn fn29 "d_f32_to_i64_he" (sig (cc c) (params f32) (rets i64))↵      (block bb0 (params (v0 f32)) (inst (res (v1 i64)) (convert (fptosi half-even) v0 i64)) (ret v1)))↵↵    ;; 4. Wrapping shifts across i8..i128 (catches unmasked LLVM poison under -O3)↵    (fn fn30 "d_shl_i8" (sig (cc c) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (bit shl v0 v1)) (ret v2)))↵    (fn fn31 "d_lshr_i8" (sig (cc c) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (bit lshr v0 v1)) (ret v2)))↵    (fn fn32 "d_ashr_i8" (sig (cc c) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (bit ashr v0 v1)) (ret v2)))↵    (fn fn33 "d_shl_i16" (sig (cc c) (params i16 i16) (rets i16))↵      (block bb0 (params (v0 i16) (v1 i16)) (inst (res (v2 i16)) (bit shl v0 v1)) (ret v2)))↵    (fn fn34 "d_shl_i32" (sig (cc c) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit shl v0 v1)) (ret v2)))↵    (fn fn35 "d_lshr_i32" (sig (cc c) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit lshr v0 v1)) (ret v2)))↵    (fn fn36 "d_ashr_i32" (sig (cc c) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit ashr v0 v1)) (ret v2)))↵    (fn fn37 "d_shl_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit shl v0 v1)) (ret v2)))↵    (fn fn38 "d_lshr_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit lshr v0 v1)) (ret v2)))↵    (fn fn39 "d_ashr_i64" (sig (cc c) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit ashr v0 v1)) (ret v2)))↵    (fn fn40 "d_shl_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (bit shl v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵    (fn fn41 "d_lshr_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (bit lshr v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵    (fn fn42 "d_ashr_i128" (sig (cc c) (params ptr ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr))↵        (inst (res (v3 i128)) (load i128 v1 +0 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (bit ashr v3 v4))↵        (inst (res) (store v0 +0 v5 natural))↵        (ret)))↵↵    ;; 5. volatile load/store ordering & non-elision under -O3↵    (fn fn43 "d_volatile_order_i64" (sig (cc c) (params ptr i64 i64 i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64) (v3 i64))↵        (inst (res) (store v0 +0 v1 (volatile natural)))↵        (inst (res) (store v0 +0 v2 (volatile natural)))↵        (inst (res (v4 i64)) (load i64 v0 +0 (volatile natural)))↵        (inst (res) (store v0 +0 v3 (volatile natural)))↵        (inst (res (v5 i64)) (load i64 v0 +0 (volatile natural)))↵        (inst (res (v6 i64)) (int add v4 v5))↵        (ret v6)))↵↵    ;; 6. Aliasing / escaping stack slots + memcpy + memzero↵    (fn fn44 "bump_ptr_slot" (sig (cc fast) (params ptr i64) (rets))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 i64)) (load i64 v0 +0 natural))↵        (inst (res (v3 i64)) (int add v2 v1))↵        (inst (res) (store v0 +0 v3 natural))↵        (inst (res (v4 i64)) (load i64 v0 +8 natural))↵        (inst (res (v5 i64)) (int add v4 v3))↵        (inst (res) (store v0 +8 v5 natural))↵        (ret)))↵    (fn fn45 "d_escape_stack" (sig (cc c) (params i64) (rets i64))↵      (slots↵        (slot s0 local (size 32) (align 16))↵        (slot s1 local (size 32) (align 16)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res (v2 ptr)) (stack.addr s1))↵        (inst (res (v3 i64)) (const (i64 +32)))↵        (inst (res) (memzero v1 v3))↵        (inst (res) (memzero v2 v3))↵        (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v4 i64)) (const (i64 +5)))↵        (inst (res) (store v1 +8 v4 natural))↵        (inst (res (v5 i64)) (const (i64 +17)))↵        (inst (res) (call fn44 v1 v5))↵        (inst (res) (memcpy v2 v1 v3))↵        (inst (res (v6 i64)) (load i64 v2 +0 natural))↵        (inst (res (v7 i64)) (load i64 v2 +8 natural))↵        (inst (res (v8 i64)) (int add v6 v7))↵        (ret v8)))↵↵    ;; 7. FaberFast 2-value error propagation across recursion & conditional paths↵    (fn fn46 "fast_err_rec" (sig (cc fast) (params i64 i64) (rets i64 i8))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i8)) (cmp eq v0 v1))↵        (br v2 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v3 i64)) (const (i64 +0)))↵        (inst (res (v4 i8)) (const (i8 +7)))↵        (ret v3 v4))↵      (block bb2↵        (inst (res (v5 i64)) (const (i64 +0)))↵        (inst (res (v6 i8)) (cmp sle v0 v5))↵        (br v6 (bb3) (bb4)))↵      (block bb3↵        (inst (res (v7 i64)) (const (i64 +10)))↵        (inst (res (v8 i8)) (const (i8 +0)))↵        (ret v7 v8))↵      (block bb4↵        (inst (res (v9 i64)) (const (i64 +1)))↵        (inst (res (v10 i64)) (int sub v0 v9))↵        (inst (res (v11 i64) (v12 i8)) (call fn46 v10 v1))↵        (inst (res (v13 i8)) (const (i8 +0)))↵        (inst (res (v14 i8)) (cmp ne v12 v13))↵        (br v14 (bb5) (bb6)))↵      (block bb5↵        (ret v11 v12))↵      (block bb6↵        (inst (res (v15 i64)) (const (i64 +3)))↵        (inst (res (v16 i64)) (int mul v0 v15))↵        (inst (res (v17 i64)) (int add v11 v16))↵        (ret v17 v13)))↵    (fn fn47 "d_fast_err_recurse" (sig (cc c) (params ptr ptr i64 i64) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i64) (v3 i64))↵        (inst (res (v4 i64) (v5 i8)) (call fn46 v2 v3))↵        (inst (res) (store v0 +0 v4 natural))↵        (inst (res) (store v1 +0 v5 natural))↵        (ret)))))»
+}
+
+fn oracle_lir_driver_c() → string {
+    return «#include <inttypes.h>↵#include <limits.h>↵#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵static jmp_buf g_trap_buf;↵static volatile int g_trapped = 0;↵static volatile int32_t g_trap_kind = -1;↵static volatile int32_t g_trap_site = -1;↵↵__attribute__((noreturn))↵void __faber_rt_v1_trap_kind_site(void *ctx, int32_t kind, int32_t site) {↵    (void)ctx;↵    g_trapped = 1;↵    g_trap_kind = kind;↵    g_trap_site = site;↵    longjmp(g_trap_buf, 1);↵}↵↵static void print_u128_hex(const char *label, unsigned __int128 v) {↵    uint64_t hi = (uint64_t)(v >> 64);↵    uint64_t lo = (uint64_t)v;↵    printf("%s=0x%016" PRIx64 "_%016" PRIx64 "\n", label, hi, lo);↵}↵↵#define RUN_I64(label, expr) do { \↵    g_trapped = 0; g_trap_kind = -1; g_trap_site = -1; \↵    if (setjmp(g_trap_buf) == 0) { \↵        int64_t _r = (expr); \↵        printf("%s=%" PRId64 "\n", label, _r); \↵    } else { \↵        printf("%s=TRAP:%d:%d\n", label, (int)g_trap_kind, (int)g_trap_site); \↵    } \↵} while (0)↵↵#define RUN_U64(label, expr) do { \↵    g_trapped = 0; g_trap_kind = -1; g_trap_site = -1; \↵    if (setjmp(g_trap_buf) == 0) { \↵        uint64_t _r = (expr); \↵        printf("%s=%" PRIu64 "\n", label, _r); \↵    } else { \↵        printf("%s=TRAP:%d:%d\n", label, (int)g_trap_kind, (int)g_trap_site); \↵    } \↵} while (0)↵↵#define RUN_I32(label, expr) do { \↵    g_trapped = 0; g_trap_kind = -1; g_trap_site = -1; \↵    if (setjmp(g_trap_buf) == 0) { \↵        int32_t _r = (expr); \↵        printf("%s=%" PRId32 "\n", label, _r); \↵    } else { \↵        printf("%s=TRAP:%d:%d\n", label, (int)g_trap_kind, (int)g_trap_site); \↵    } \↵} while (0)↵↵#define RUN_U32(label, expr) do { \↵    g_trapped = 0; g_trap_kind = -1; g_trap_site = -1; \↵    if (setjmp(g_trap_buf) == 0) { \↵        uint32_t _r = (expr); \↵        printf("%s=%" PRIu32 "\n", label, _r); \↵    } else { \↵        printf("%s=TRAP:%d:%d\n", label, (int)g_trap_kind, (int)g_trap_site); \↵    } \↵} while (0)↵↵extern int64_t d_sadd_ovf_i64(int64_t, int64_t);↵extern int64_t d_ssub_ovf_i64(int64_t, int64_t);↵extern int64_t d_smul_ovf_i64(int64_t, int64_t);↵extern uint64_t d_uadd_ovf_i64(uint64_t, uint64_t);↵extern void d_sadd_ovf_i128(__int128 *, int8_t *, const __int128 *, const __int128 *);↵extern void d_ssub_ovf_i128(__int128 *, int8_t *, const __int128 *, const __int128 *);↵extern void d_smul_ovf_i128(__int128 *, int8_t *, const __int128 *, const __int128 *);↵extern void d_uadd_ovf_i128(unsigned __int128 *, int8_t *, const unsigned __int128 *, const unsigned __int128 *);↵extern void d_sadd_sat_i128(__int128 *, const __int128 *, const __int128 *);↵extern void d_ssub_sat_i128(__int128 *, const __int128 *, const __int128 *);↵extern void d_usub_sat_i128(unsigned __int128 *, const unsigned __int128 *, const unsigned __int128 *);↵extern int32_t d_sdiv_floor_i32(int32_t, int32_t);↵extern int32_t d_srem_floor_i32(int32_t, int32_t);↵extern int64_t d_sdiv_floor_i64(int64_t, int64_t);↵extern int64_t d_srem_floor_i64(int64_t, int64_t);↵extern int32_t d_f64_to_i32_he(double);↵extern int32_t d_f64_to_i32_fl(double);↵extern int32_t d_f64_to_i32_ce(double);↵extern int32_t d_f64_to_i32_tr(double);↵extern uint32_t d_f64_to_u32_tr(double);↵extern int64_t d_f64_to_i64_he(double);↵extern int64_t d_f64_to_i64_fl(double);↵extern int64_t d_f64_to_i64_ce(double);↵extern int64_t d_f64_to_i64_tr(double);↵extern uint64_t d_f64_to_u64_tr(double);↵extern int64_t d_f32_to_i64_he(float);↵extern uint32_t d_shl_i8(int8_t, int8_t);↵extern uint32_t d_lshr_i8(uint8_t, uint8_t);↵extern uint32_t d_ashr_i8(int8_t, int8_t);↵extern uint32_t d_shl_i16(int16_t, int16_t);↵extern int32_t d_shl_i32(int32_t, int32_t);↵extern uint32_t d_lshr_i32(uint32_t, uint32_t);↵extern int32_t d_ashr_i32(int32_t, int32_t);↵extern int64_t d_shl_i64(int64_t, int64_t);↵extern uint64_t d_lshr_i64(uint64_t, uint64_t);↵extern int64_t d_ashr_i64(int64_t, int64_t);↵extern void d_shl_i128(unsigned __int128 *, const unsigned __int128 *, const unsigned __int128 *);↵extern void d_lshr_i128(unsigned __int128 *, const unsigned __int128 *, const unsigned __int128 *);↵extern void d_ashr_i128(__int128 *, const __int128 *, const __int128 *);↵extern int64_t d_volatile_order_i64(volatile int64_t *, int64_t, int64_t, int64_t);↵extern int64_t d_escape_stack(int64_t);↵extern void d_fast_err_recurse(int64_t *, int8_t *, int64_t, int64_t);↵↵int main(void) {↵    volatile int64_t i64_max = INT64_MAX;↵    volatile int64_t i64_min = INT64_MIN;↵    volatile uint64_t u64_max = UINT64_MAX;↵    volatile int32_t i32_min = INT32_MIN;↵    volatile double qnan = NAN;↵    volatile double pinf = INFINITY;↵    volatile double ninf = -INFINITY;↵    volatile double nzero = -0.0;↵↵    /* 1. Exact-int overflow & cold trap blocks */↵    RUN_I64("sadd_ovf_ok", d_sadd_ovf_i64(40, 2));↵    RUN_I64("sadd_ovf_hit", d_sadd_ovf_i64(i64_max, 1));↵    RUN_I64("ssub_ovf_ok", d_ssub_ovf_i64(40, 2));↵    RUN_I64("ssub_ovf_hit", d_ssub_ovf_i64(i64_min, 1));↵    RUN_I64("smul_ovf_ok", d_smul_ovf_i64(6, 7));↵    RUN_I64("smul_ovf_hit", d_smul_ovf_i64(i64_max, 2));↵    RUN_U64("uadd_ovf_ok", d_uadd_ovf_i64(10, 20));↵    RUN_U64("uadd_ovf_hit", d_uadd_ovf_i64(u64_max, 1));↵↵    __int128 i128_max = (__int128)(((unsigned __int128)1 << 127) - 1);↵    __int128 i128_min = -i128_max - 1;↵    unsigned __int128 u128_max = ~(unsigned __int128)0;↵    __int128 one = 1, two = 2, neg1 = -1, s_out = 0;↵    unsigned __int128 u_out = 0, u5 = 5, u10 = 10, u_one = 1;↵    int8_t ovf = 0;↵    d_sadd_ovf_i128(&s_out, &ovf, &i128_max, &one); printf("i128_sadd_ovf_flag=%d\n", (int)ovf); print_u128_hex("i128_sadd_ovf_val", (unsigned __int128)s_out);↵    d_ssub_ovf_i128(&s_out, &ovf, &i128_min, &one); printf("i128_ssub_ovf_flag=%d\n", (int)ovf); print_u128_hex("i128_ssub_ovf_val", (unsigned __int128)s_out);↵    d_smul_ovf_i128(&s_out, &ovf, &i128_max, &two); printf("i128_smul_ovf_flag=%d\n", (int)ovf); print_u128_hex("i128_smul_ovf_val", (unsigned __int128)s_out);↵    d_uadd_ovf_i128(&u_out, &ovf, &u128_max, &u_one); printf("i128_uadd_ovf_flag=%d\n", (int)ovf); print_u128_hex("i128_uadd_ovf_val", u_out);↵    d_sadd_sat_i128(&s_out, &i128_max, &one); print_u128_hex("i128_sadd_sat", (unsigned __int128)s_out);↵    d_ssub_sat_i128(&s_out, &i128_min, &one); print_u128_hex("i128_ssub_sat", (unsigned __int128)s_out);↵    d_usub_sat_i128(&u_out, &u5, &u10); print_u128_hex("i128_usub_sat", u_out);↵↵    /* 2. SDivFloor / SRemFloor edge values */↵    RUN_I32("sdiv32_n7_p3", d_sdiv_floor_i32(-7, 3));↵    RUN_I32("sdiv32_p7_n3", d_sdiv_floor_i32(7, -3));↵    RUN_I32("sdiv32_n7_n3", d_sdiv_floor_i32(-7, -3));↵    RUN_I32("sdiv32_n6_p3", d_sdiv_floor_i32(-6, 3));↵    RUN_I32("sdiv32_min_n1", d_sdiv_floor_i32(i32_min, -1));↵    RUN_I32("sdiv32_div0", d_sdiv_floor_i32(5, 0));↵    RUN_I32("srem32_n7_p3", d_srem_floor_i32(-7, 3));↵    RUN_I32("srem32_p7_n3", d_srem_floor_i32(7, -3));↵    RUN_I32("srem32_n7_n3", d_srem_floor_i32(-7, -3));↵    RUN_I32("srem32_min_n1", d_srem_floor_i32(i32_min, -1));↵    RUN_I32("srem32_rem0", d_srem_floor_i32(5, 0));↵    RUN_I64("sdiv64_n7_p3", d_sdiv_floor_i64(-7, 3));↵    RUN_I64("sdiv64_p7_n3", d_sdiv_floor_i64(7, -3));↵    RUN_I64("sdiv64_n7_n3", d_sdiv_floor_i64(-7, -3));↵    RUN_I64("sdiv64_min_n1", d_sdiv_floor_i64(i64_min, -1));↵    RUN_I64("sdiv64_div0", d_sdiv_floor_i64(5, 0));↵    RUN_I64("srem64_min_n1", d_srem_floor_i64(i64_min, -1));↵    RUN_I64("srem64_rem0", d_srem_floor_i64(5, 0));↵↵    /* 3. FloatToSInt / FloatToUInt rounding modes, -0.0, NaN/Inf, boundaries */↵    RUN_I32("f64_i32_he_2p5", d_f64_to_i32_he(2.5));↵    RUN_I32("f64_i32_he_3p5", d_f64_to_i32_he(3.5));↵    RUN_I32("f64_i32_he_n2p5", d_f64_to_i32_he(-2.5));↵    RUN_I32("f64_i32_he_n3p5", d_f64_to_i32_he(-3.5));↵    RUN_I32("f64_i32_fl_n2p1", d_f64_to_i32_fl(-2.1));↵    RUN_I32("f64_i32_ce_2p1", d_f64_to_i32_ce(2.1));↵    RUN_I32("f64_i32_tr_n2p9", d_f64_to_i32_tr(-2.9));↵    RUN_I32("f64_i32_max", d_f64_to_i32_tr(2147483647.0));↵    RUN_I32("f64_i32_min", d_f64_to_i32_tr(-2147483648.0));↵    RUN_I32("f64_i32_ovf", d_f64_to_i32_tr(2147483648.0));↵    RUN_I32("f64_i32_nan", d_f64_to_i32_he(qnan));↵    RUN_U32("f64_u32_n0", d_f64_to_u32_tr(nzero));↵    RUN_U32("f64_u32_n0p9", d_f64_to_u32_tr(-0.9));↵    RUN_U32("f64_u32_max", d_f64_to_u32_tr(4294967295.0));↵    RUN_U32("f64_u32_ovf", d_f64_to_u32_tr(4294967296.0));↵    RUN_U32("f64_u32_neg", d_f64_to_u32_tr(-1.0));↵    RUN_I64("f64_i64_he_0p5", d_f64_to_i64_he(0.5));↵    RUN_I64("f64_i64_he_n0p5", d_f64_to_i64_he(-0.5));↵    RUN_I64("f64_i64_he_2p5", d_f64_to_i64_he(2.5));↵    RUN_I64("f64_i64_he_3p5", d_f64_to_i64_he(3.5));↵    RUN_I64("f64_i64_fl_n2p1", d_f64_to_i64_fl(-2.1));↵    RUN_I64("f64_i64_ce_2p1", d_f64_to_i64_ce(2.1));↵    RUN_I64("f64_i64_tr_n2p9", d_f64_to_i64_tr(-2.9));↵    RUN_I64("f64_i64_nan", d_f64_to_i64_he(qnan));↵    RUN_I64("f64_i64_pinf", d_f64_to_i64_he(pinf));↵    RUN_I64("f64_i64_ninf", d_f64_to_i64_he(ninf));↵    RUN_I64("f64_i64_2e63", d_f64_to_i64_he(ldexp(1.0, 63)));↵    RUN_U64("f64_u64_n0", d_f64_to_u64_tr(nzero));↵    RUN_U64("f64_u64_n0p9", d_f64_to_u64_tr(-0.9));↵    RUN_U64("f64_u64_neg", d_f64_to_u64_tr(-1.0));↵    RUN_U64("f64_u64_2e64", d_f64_to_u64_tr(ldexp(1.0, 64)));↵    RUN_U64("f64_u64_nan", d_f64_to_u64_tr(qnan));↵    RUN_I64("f32_i64_he_2p5", d_f32_to_i64_he(2.5f));↵    RUN_I64("f32_i64_he_3p5", d_f32_to_i64_he(3.5f));↵    RUN_I64("f32_i64_2e63", d_f32_to_i64_he(ldexpf(1.0f, 63)));↵↵    /* 4. Wrapping shifts with zero, normal, negative, and >= W dynamic counts */↵    int sh_counts[] = {0, 1, 7, 8, 9, 31, 32, 33, 63, 64, 65, 127, 128, 129, -1, -7};↵    int n_sh = (int)(sizeof(sh_counts) / sizeof(sh_counts[0]));↵    unsigned __int128 w128 = ((unsigned __int128)0x8000000000000001ULL << 64) | 0xFEDCBA9876543210ULL;↵    __int128 s128 = (__int128)w128;↵    for (int i = 0; i < n_sh; i++) {↵        int c = sh_counts[i];↵        printf("sh8_%d=%d,%u,%d\n", c, (int)(int8_t)(uint8_t)(d_shl_i8(3, (int8_t)c) & 0xFFu), (unsigned)(uint8_t)(d_lshr_i8(0x81u, (uint8_t)c) & 0xFFu), (int)(int8_t)(uint8_t)(d_ashr_i8((int8_t)-16, (int8_t)c) & 0xFFu));↵        printf("sh16_%d=%d\n", c, (int)(int16_t)(uint16_t)(d_shl_i16(3, (int16_t)c) & 0xFFFFu));↵        printf("sh32_%d=%d,%u,%d\n", c, d_shl_i32(3, c), d_lshr_i32(0x80000001u, (uint32_t)c), d_ashr_i32(-16, c));↵        printf("sh64_%d=%" PRId64 ",%" PRIu64 ",%" PRId64 "\n", c, d_shl_i64(3, c), d_lshr_i64(0x8000000000000001ULL, (uint64_t)c), d_ashr_i64(-16, c));↵        unsigned __int128 shc = (unsigned __int128)(int64_t)c;↵        __int128 s_shc = (__int128)(int64_t)c;↵        d_shl_i128(&u_out, &w128, &shc); print_u128_hex("shl128", u_out);↵        d_lshr_i128(&u_out, &w128, &shc); print_u128_hex("lshr128", u_out);↵        d_ashr_i128(&s_out, &s128, &s_shc); print_u128_hex("ashr128", (unsigned __int128)s_out);↵    }↵↵    /* 5. volatile load/store ordering */↵    volatile int64_t vcell = 0;↵    int64_t vres = d_volatile_order_i64(&vcell, 111, 222, 333);↵    printf("volatile=%" PRId64 ",%" PRId64 "\n", vres, (int64_t)vcell);↵↵    /* 6. aliasing / escaping stack slots + memcpy + memzero */↵    printf("escape=%" PRId64 "\n", d_escape_stack(42));↵↵    /* 7. FaberFast 2-value error propagation across recursion */↵    int64_t rv = 0; int8_t rt = 0;↵    d_fast_err_recurse(&rv, &rt, 6, -1); printf("fast_ok=%" PRId64 ",%d\n", rv, (int)rt);↵    d_fast_err_recurse(&rv, &rt, 6, 3);  printf("fast_err=%" PRId64 ",%d\n", rv, (int)rt);↵    return 0;↵}↵»
+}
+
+fn extract_fn_body(string ir_text, string fn_name) → string {
+    let string quoted ← «@"§"»(fn_name)
+    let string plain ← "@§"(fn_name)
+    mut list<string> body ← empty
+    mut bool in_fn ← false
+
+    for from ir_text.split("\n") let line {
+        if line.contains(quoted) or line.contains(plain) {
+            in_fn ← true
+        }
+        elif in_fn and line ≡ "}" {
+            return body.join("\n")
+        }
+        elif in_fn {
+            body.append(line)
+        }
+    }
+
+    return body.join("\n")
+}
+
+fn count_lines_containing(string text, string needle) → signed {
+    mut signed count ← 0
+
+    for from text.split("\n") let line {
+        if line.contains(needle) {
+            count ← count + 1
+        }
+    }
+
+    return count
+}
+
+fn check_volatile_ir(string opt_o3_ir, mut RunnerStats stats) → void {
+    let string body ← extract_fn_body(opt_o3_ir, "d_volatile_order_i64")
+    let signed stores ← count_lines_containing(body, "store volatile i64")
+    let signed loads ← count_lines_containing(body, "load volatile i64")
+
+    if stores ≢ 3 or loads ≢ 2 {
+        record_divergence(mut stats, "oracle_lir_regress", "llvm", "O3", "d_volatile_order_i64 volatile ops elided", "3 volatile stores, 2 volatile loads", "§ volatile stores, § volatile loads"(stores, loads), "opt -O3 -S oracle_lir_regress.ll")
+        return
+    }
+
+    stats.checks_passed ← stats.checks_passed + 1
+    say("ok lir volatile_order_i64 (opt -O3 preserves 3 volatile stores + 2 volatile loads)")
+}
+
+fn compare_isa_run_pair(string fixture, string d, string bin_prefix, string isa_bin, string triple, string lir_ref, RunResult ref_res, bool use_isa, mut RunnerStats stats) → bool {
+    if ¬ use_isa then return true
+
+    mut bool ok ← true
+
+    for from ["none", "basic"] let iopt {
+        let RunResult ri ← run_capture([fs.join([d, "§_§"(bin_prefix, iopt)])])
+
+        if ri.status ≢ ref_res.status or ri.stdout ≢ ref_res.stdout {
+            record_divergence(mut stats, fixture, "isa", iopt, first_diff_line(ref_res.stdout, ri.stdout), "status=§ stdout=«§»"(ref_res.status, ref_res.stdout.trim()), "status=§ stdout=«§»"(ri.status, ri.stdout.trim()), "§ emit --arch § --opt § §"(isa_bin, triple, iopt, lir_ref))
+            ok ← false
+        }
+    }
+
+    return ok
+}
+
+fn compare_lir_regress_outputs(string d, PluginInfo plugin_info, string triple, bool use_isa, mut RunnerStats stats) → void {
+    let RunResult r_o0 ← run_capture([fs.join([d, "bin_o0"])])
+    let RunResult r_o3 ← run_capture([fs.join([d, "bin_o3"])])
+    mut bool ok ← true
+
+    if r_o0.status ≢ 0 {
+        record_divergence(mut stats, "oracle_lir_regress", "llvm", "O0", "non-zero exit", "status=0", "status=§ stderr=§"(r_o0.status, r_o0.stderr.trim()), "§ emit --arch § --opt none oracle_lir_regress.lir"(plugin_info.llvm_bin, triple))
+        ok ← false
+    }
+
+    if r_o3.status ≢ r_o0.status or r_o3.stdout ≢ r_o0.stdout {
+        record_divergence(mut stats, "oracle_lir_regress", "llvm", "O3", first_diff_line(r_o0.stdout, r_o3.stdout), "status=§ (llvm -O0)"(r_o0.status), "status=§ (llvm -O3)"(r_o3.status), "clang -O3 vs -O0 on oracle_lir_regress.ll")
+        ok ← false
+    }
+
+    ok ← compare_isa_run_pair("oracle_lir_regress", d, "bin_isa", plugin_info.isa_bin, triple, "oracle_lir_regress.lir", r_o0, use_isa, mut stats) and ok
+
+    if ok {
+        stats.checks_passed ← stats.checks_passed + 1
+        let string legs ← when use_isa then "O0=O3=isa_none=isa_basic" else "O0=O3"
+        let signed lines ← r_o0.stdout.split("\n").length()
+        say("ok lir oracle_lir_regress (§, § output lines)"(legs, lines))
+    }
+}
+
+fn run_builtin_lir_regress(string scratch, ToolSet tools, PluginInfo plugin_info, string triple, bool use_isa, mut RunnerStats stats) → void {
+    let string d ← fs.join([scratch, "lir_regress"])
+    ensure_dir(scratch, d)
+    let string lir_path ← fs.join([d, "oracle_lir_regress.lir"])
+    let string drv_c ← fs.join([d, "driver.c"])
+    let string drv_o ← fs.join([d, "driver.o"])
+    let string ll_o0 ← fs.join([d, "regress_o0.ll"])
+    let string ll_o3 ← fs.join([d, "regress_o3.ll"])
+    let string ll_opt_o3 ← fs.join([d, "regress_opt_o3.ll"])
+    write_text(scratch, lir_path, oracle_lir_regress_source())
+    write_text(scratch, drv_c, oracle_lir_driver_c())
+
+    mut list<PendingProc> emits ← [spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "--opt", "none", "-o", ll_o0, lir_path], fs.join([d, "emit_o0.log"]), "llvm emit -O0 oracle_lir_regress"), spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "--opt", "O3", "-o", ll_o3, lir_path], fs.join([d, "emit_o3.log"]), "llvm emit -O3 oracle_lir_regress"), spawn_logged(scratch, ["cc", "-c", "-O2", drv_c, "-o", drv_o], fs.join([d, "cc_drv.log"]), "cc driver.c")]
+    append_isa_emits(scratch, plugin_info, triple, use_isa, lir_path, d, "regress_isa", mut emits)
+    wait_all(scratch, emits)
+
+    let list<PendingProc> verifies ← [spawn_logged(scratch, [tools.opt, "-passes=verify", "-disable-output", ll_o0], fs.join([d, "ver_o0.log"]), "opt verify O0 oracle_lir_regress"), spawn_logged(scratch, [tools.opt, "-O3", "-S", ll_o3, "-o", ll_opt_o3], fs.join([d, "ver_o3.log"]), "opt -O3 oracle_lir_regress"), spawn_logged(scratch, [tools.clang, "-c", "-O0", "-Wno-override-module", ll_o0, "-o", fs.join([d, "regress_o0.o"])], fs.join([d, "c_o0.log"]), "clang -O0 oracle_lir_regress"), spawn_logged(scratch, [tools.clang, "-c", "-O3", "-Wno-override-module", ll_o3, "-o", fs.join([d, "regress_o3.o"])], fs.join([d, "c_o3.log"]), "clang -O3 oracle_lir_regress")]
+    wait_all(scratch, verifies)
+    check_volatile_ir(read_text(scratch, ll_opt_o3), mut stats)
+
+    mut list<PendingProc> links ← [spawn_logged(scratch, ["cc", drv_o, fs.join([d, "regress_o0.o"]), "-lm", "-o", fs.join([d, "bin_o0"])], fs.join([d, "l_o0.log"]), "link O0 oracle_lir_regress"), spawn_logged(scratch, ["cc", drv_o, fs.join([d, "regress_o3.o"]), "-lm", "-o", fs.join([d, "bin_o3"])], fs.join([d, "l_o3.log"]), "link O3 oracle_lir_regress")]
+    append_isa_drv_links(scratch, d, drv_o, "regress_isa", true, use_isa, mut links)
+    wait_all(scratch, links)
+    compare_lir_regress_outputs(d, plugin_info, triple, use_isa, mut stats)
+}
+
+fn append_isa_emits(string scratch, PluginInfo plugin_info, string triple, bool use_isa, string lir_path, string d, string stem, mut list<PendingProc> emits) → void {
+    if ¬ use_isa then return
+
+    for from ["none", "basic"] let iopt {
+        emits.append(spawn_isa_emit(scratch, plugin_info.isa_bin, triple, iopt, lir_path, fs.join([d, "§_§.o"(stem, iopt)]), fs.join([d, "§_§.log"(stem, iopt)]), "isa emit § §"(iopt, stem)))
+    }
+}
+
+fn append_isa_drv_links(string scratch, string d, string drv_o, string stem, bool link_m, bool use_isa, mut list<PendingProc> links) → void {
+    if ¬ use_isa then return
+
+    for from ["none", "basic"] let iopt {
+        mut list<string> cmd ← ["cc", drv_o, fs.join([d, "§_§.o"(stem, iopt)])]
+        if link_m {
+            cmd.append("-lm")
+        }
+        cmd.extend(["-o", fs.join([d, "bin_isa_§"(iopt)])])
+        links.append(spawn_logged(scratch, cmd, fs.join([d, "l_§_§.log"(stem, iopt)]), "link isa_§ §"(iopt, stem)))
+    }
+}
+
+# =============================================================================
+# Layer 3 — Shared pure-scalar suite (llvm -O0/-O3 vs isa vs wasm32 vs lir-oracle)
+# =============================================================================
+fn scalar_oracle_lir() → string {
+    return «(lir (schema 1) (name "scalar_oracle")↵  (entries↵    (entry export "sdiv64" fn0)↵    (entry export "srem64" fn1)↵    (entry export "sdiv32" fn2)↵    (entry export "srem32" fn3)↵    (entry export "shl_i32" fn4)↵    (entry export "lshr_i32" fn5)↵    (entry export "ashr_i32" fn6)↵    (entry export "shl_i64" fn7)↵    (entry export "lshr_i64" fn8)↵    (entry export "ashr_i64" fn9)↵    (entry export "sext_i8_i64" fn10)↵    (entry export "zext_i8_i64" fn11)↵    (entry export "trunc_i64_i16" fn12)↵    (entry export "safe_div" fn13)↵    (entry export "swap_n" fn14)↵    (entry export "gcd" fn15)↵    (entry export "irred" fn16))↵  (functions↵    (fn fn0 "sdiv64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int sdiv.floor v0 v1)) (ret v2)))↵    (fn fn1 "srem64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int srem.floor v0 v1)) (ret v2)))↵    (fn fn2 "sdiv32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int sdiv.floor v0 v1)) (ret v2)))↵    (fn fn3 "srem32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (int srem.floor v0 v1)) (ret v2)))↵    (fn fn4 "shl_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit shl v0 v1)) (ret v2)))↵    (fn fn5 "lshr_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit lshr v0 v1)) (ret v2)))↵    (fn fn6 "ashr_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (bit ashr v0 v1)) (ret v2)))↵    (fn fn7 "shl_i64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit shl v0 v1)) (ret v2)))↵    (fn fn8 "lshr_i64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit lshr v0 v1)) (ret v2)))↵    (fn fn9 "ashr_i64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (bit ashr v0 v1)) (ret v2)))↵    (fn fn10 "sext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))↵    (fn fn11 "zext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))↵    (fn fn12 "trunc_i64_i16" (sig (cc fast) (params i64) (rets i16))↵      (block bb0 (params (v0 i64)) (inst (res (v1 i16)) (convert trunc v0 i16)) (ret v1)))↵    (fn fn13 "safe_div" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64)) (br v0 (bb1) (bb2)))↵      (block bb1 (inst (res (v2 i64)) (const (i64 +100))) (inst (res (v3 i64)) (int sdiv.floor v2 v1)) (jmp (bb3 v3)))↵      (block bb2 (inst (res (v4 i64)) (const (i64 +42))) (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64)) (ret v5)))↵    (fn fn14 "swap_n" (sig (cc fast) (params i64 i64 i32) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64) (v2 i32)) (jmp (bb1 v0 v1 v2)))↵      (block bb1 (params (v3 i64) (v4 i64) (v5 i32)) (inst (res (v6 i32)) (const (i32 +0))) (inst (res (v7 i8)) (cmp sgt v5 v6)) (br v7 (bb2) (bb3)))↵      (block bb2 (inst (res (v8 i32)) (const (i32 +1))) (inst (res (v9 i32)) (int sub v5 v8)) (jmp (bb1 v4 v3 v9)))↵      (block bb3 (ret v3)))↵    (fn fn15 "gcd" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64)) (jmp (bb1 v0 v1)))↵      (block bb1 (params (v2 i64) (v3 i64)) (inst (res (v4 i64)) (const (i64 +0))) (inst (res (v5 i8)) (cmp ne v3 v4)) (br v5 (bb2) (bb3)))↵      (block bb2 (inst (res (v6 i64)) (int srem.floor v2 v3)) (jmp (bb1 v3 v6)))↵      (block bb3 (ret v2)))↵    (fn fn16 "irred" (sig (cc fast) (params i8 i32 i32) (rets i32))↵      (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (br v0 (bb1 v1 v2) (bb2 v1 v2)))↵      (block bb1 (params (v5 i32) (v6 i32)) (inst (res (v10 i32)) (const (i32 +1))) (inst (res (v11 i32)) (int sub v5 v10)) (inst (res (v12 i32)) (int add v6 v10)) (inst (res (v13 i32)) (const (i32 +0))) (inst (res (v14 i8)) (cmp sgt v11 v13)) (br v14 (bb2 v11 v12) (bb3 v12)))↵      (block bb2 (params (v7 i32) (v8 i32)) (inst (res (v20 i32)) (const (i32 +1))) (inst (res (v21 i32)) (int sub v7 v20)) (inst (res (v22 i32)) (const (i32 +10))) (inst (res (v23 i32)) (int add v8 v22)) (inst (res (v24 i32)) (const (i32 +0))) (inst (res (v25 i8)) (cmp sgt v21 v24)) (br v25 (bb1 v21 v23) (bb3 v23)))↵      (block bb3 (params (v30 i32)) (ret v30)))))»
+}
+
+fn scalar_oracle_calls() → list<ScalarCall> {
+    return [ScalarCall { name ← "sdiv64", args ← ["-7", "3"], expect_trap ← false }, ScalarCall { name ← "srem64", args ← ["-7", "3"], expect_trap ← false }, ScalarCall { name ← "sdiv64", args ← ["7", "-3"], expect_trap ← false }, ScalarCall { name ← "srem64", args ← ["7", "-3"], expect_trap ← false }, ScalarCall { name ← "sdiv64", args ← ["-7", "-3"], expect_trap ← false }, ScalarCall { name ← "srem64", args ← ["-7", "-3"], expect_trap ← false }, ScalarCall { name ← "sdiv64", args ← ["-6", "3"], expect_trap ← false }, ScalarCall { name ← "srem64", args ← ["-9223372036854775808", "-1"], expect_trap ← false }, ScalarCall { name ← "sdiv64", args ← ["10", "0"], expect_trap ← true }, ScalarCall { name ← "sdiv32", args ← ["-7", "2"], expect_trap ← false }, ScalarCall { name ← "srem32", args ← ["7", "-2"], expect_trap ← false }, ScalarCall { name ← "shl_i32", args ← ["3", "33"], expect_trap ← false }, ScalarCall { name ← "lshr_i32", args ← ["-2147483647", "32"], expect_trap ← false }, ScalarCall { name ← "ashr_i32", args ← ["-16", "33"], expect_trap ← false }, ScalarCall { name ← "shl_i64", args ← ["3", "65"], expect_trap ← false }, ScalarCall { name ← "lshr_i64", args ← ["-1", "65"], expect_trap ← false }, ScalarCall { name ← "ashr_i64", args ← ["-16", "65"], expect_trap ← false }, ScalarCall { name ← "sext_i8_i64", args ← ["255"], expect_trap ← false }, ScalarCall { name ← "zext_i8_i64", args ← ["255"], expect_trap ← false }, ScalarCall { name ← "trunc_i64_i16", args ← ["65540"], expect_trap ← false }, ScalarCall { name ← "safe_div", args ← ["0", "0"], expect_trap ← false }, ScalarCall { name ← "safe_div", args ← ["1", "4"], expect_trap ← false }, ScalarCall { name ← "safe_div", args ← ["1", "0"], expect_trap ← true }, ScalarCall { name ← "swap_n", args ← ["11", "99", "5"], expect_trap ← false }, ScalarCall { name ← "gcd", args ← ["1071", "462"], expect_trap ← false }, ScalarCall { name ← "irred", args ← ["1", "3", "0"], expect_trap ← false }, ScalarCall { name ← "irred", args ← ["0", "3", "0"], expect_trap ← false }]
+}
+
+fn scalar_llvm_native_wrappers_ll() → string {
+    return «define ccc i64 @c_sdiv64(i64 %a, i64 %b) { %r = call fastcc i64 @"sdiv64"(i64 %a, i64 %b) ret i64 %r }↵define ccc i64 @c_srem64(i64 %a, i64 %b) { %r = call fastcc i64 @"srem64"(i64 %a, i64 %b) ret i64 %r }↵define ccc i32 @c_sdiv32(i32 %a, i32 %b) { %r = call fastcc i32 @"sdiv32"(i32 %a, i32 %b) ret i32 %r }↵define ccc i32 @c_srem32(i32 %a, i32 %b) { %r = call fastcc i32 @"srem32"(i32 %a, i32 %b) ret i32 %r }↵define ccc i32 @c_shl_i32(i32 %a, i32 %b) { %r = call fastcc i32 @"shl_i32"(i32 %a, i32 %b) ret i32 %r }↵define ccc i32 @c_lshr_i32(i32 %a, i32 %b) { %r = call fastcc i32 @"lshr_i32"(i32 %a, i32 %b) ret i32 %r }↵define ccc i32 @c_ashr_i32(i32 %a, i32 %b) { %r = call fastcc i32 @"ashr_i32"(i32 %a, i32 %b) ret i32 %r }↵define ccc i64 @c_shl_i64(i64 %a, i64 %b) { %r = call fastcc i64 @"shl_i64"(i64 %a, i64 %b) ret i64 %r }↵define ccc i64 @c_lshr_i64(i64 %a, i64 %b) { %r = call fastcc i64 @"lshr_i64"(i64 %a, i64 %b) ret i64 %r }↵define ccc i64 @c_ashr_i64(i64 %a, i64 %b) { %r = call fastcc i64 @"ashr_i64"(i64 %a, i64 %b) ret i64 %r }↵define ccc i64 @c_sext_i8_i64(i8 %a) { %r = call fastcc i64 @"sext_i8_i64"(i8 %a) ret i64 %r }↵define ccc i64 @c_zext_i8_i64(i8 %a) { %r = call fastcc i64 @"zext_i8_i64"(i8 %a) ret i64 %r }↵define ccc i16 @c_trunc_i64_i16(i64 %a) { %r = call fastcc i16 @"trunc_i64_i16"(i64 %a) ret i16 %r }↵define ccc i64 @c_safe_div(i8 %a, i64 %b) { %r = call fastcc i64 @"safe_div"(i8 %a, i64 %b) ret i64 %r }↵define ccc i64 @c_swap_n(i64 %a, i64 %b, i32 %c) { %r = call fastcc i64 @"swap_n"(i64 %a, i64 %b, i32 %c) ret i64 %r }↵define ccc i64 @c_gcd(i64 %a, i64 %b) { %r = call fastcc i64 @"gcd"(i64 %a, i64 %b) ret i64 %r }↵define ccc i32 @c_irred(i8 %a, i32 %b, i32 %c) { %r = call fastcc i32 @"irred"(i8 %a, i32 %b, i32 %c) ret i32 %r }»
+}
+
+fn scalar_driver_c() → string {
+    return «#include <inttypes.h>↵#include <limits.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵static jmp_buf g_trap_buf;↵static volatile int g_trapped = 0;↵__attribute__((noreturn)) void __faber_rt_v1_trap_kind_site(void *ctx, int32_t k, int32_t s) { (void)ctx; (void)k; (void)s; g_trapped = 1; longjmp(g_trap_buf, 1); }↵extern int64_t c_sdiv64(int64_t, int64_t);↵extern int64_t c_srem64(int64_t, int64_t);↵extern int32_t c_sdiv32(int32_t, int32_t);↵extern int32_t c_srem32(int32_t, int32_t);↵extern int32_t c_shl_i32(int32_t, int32_t);↵extern int32_t c_lshr_i32(int32_t, int32_t);↵extern int32_t c_ashr_i32(int32_t, int32_t);↵extern int64_t c_shl_i64(int64_t, int64_t);↵extern int64_t c_lshr_i64(int64_t, int64_t);↵extern int64_t c_ashr_i64(int64_t, int64_t);↵extern int64_t c_sext_i8_i64(uint8_t);↵extern int64_t c_zext_i8_i64(uint8_t);↵extern uint32_t c_trunc_i64_i16(int64_t);↵extern int64_t c_safe_div(uint8_t, int64_t);↵extern int64_t c_swap_n(int64_t, int64_t, int32_t);↵extern int64_t c_gcd(int64_t, int64_t);↵extern int32_t c_irred(uint8_t, int32_t, int32_t);↵#define SC(expr) do { g_trapped = 0; if (setjmp(g_trap_buf) == 0) { int64_t _r = (int64_t)(expr); printf("%" PRId64 "\n", _r); } else { printf("TRAP\n"); } } while (0)↵int main(void) {↵    SC(c_sdiv64(-7, 3));↵    SC(c_srem64(-7, 3));↵    SC(c_sdiv64(7, -3));↵    SC(c_srem64(7, -3));↵    SC(c_sdiv64(-7, -3));↵    SC(c_srem64(-7, -3));↵    SC(c_sdiv64(-6, 3));↵    SC(c_srem64(INT64_MIN, -1));↵    SC(c_sdiv64(10, 0));↵    SC(c_sdiv32(-7, 2));↵    SC(c_srem32(7, -2));↵    SC(c_shl_i32(3, 33));↵    SC(c_lshr_i32(-2147483647, 32));↵    SC(c_ashr_i32(-16, 33));↵    SC(c_shl_i64(3, 65));↵    SC(c_lshr_i64(-1, 65));↵    SC(c_ashr_i64(-16, 65));↵    SC(c_sext_i8_i64(255));↵    SC(c_zext_i8_i64(255));↵    SC((int16_t)(uint16_t)(c_trunc_i64_i16(65540) & 0xFFFFu));↵    SC(c_safe_div(0, 0));↵    SC(c_safe_div(1, 4));↵    SC(c_safe_div(1, 0));↵    SC(c_swap_n(11, 99, 5));↵    SC(c_gcd(1071, 462));↵    SC(c_irred(1, 3, 0));↵    SC(c_irred(0, 3, 0));↵    return 0;↵}↵»
+}
+
+fn scalar_cc_c_adapter_lir() → string {
+    # Replace `(cc fast)` entries with a portable `(cc c)` companion file? No, append C-callable wrappers directly
+    # onto a separate copy of scalar_oracle.lir for emitters/isa (no LLVM .ll wrapper needed).
+    let string base ← scalar_oracle_lir()
+
+    # Keep identical semantics across llvm & wasm32 & lir-oracle using scalar_oracle.lir;
+    # for emitters/isa, compile a thin C-callable copy that forwards to the exact same fast functions.
+    let string tail ← «    (fn fn17 "c_sdiv64" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn0 v0 v1)) (ret v2)))↵    (fn fn18 "c_srem64" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn1 v0 v1)) (ret v2)))↵    (fn fn19 "c_sdiv32" (sig (cc c) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn2 v0 v1)) (ret v2)))↵    (fn fn20 "c_srem32" (sig (cc c) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn3 v0 v1)) (ret v2)))↵    (fn fn21 "c_shl_i32" (sig (cc c) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn4 v0 v1)) (ret v2)))↵    (fn fn22 "c_lshr_i32" (sig (cc c) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn5 v0 v1)) (ret v2)))↵    (fn fn23 "c_ashr_i32" (sig (cc c) (params i32 i32) (rets i32)) (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn6 v0 v1)) (ret v2)))↵    (fn fn24 "c_shl_i64" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn7 v0 v1)) (ret v2)))↵    (fn fn25 "c_lshr_i64" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn8 v0 v1)) (ret v2)))↵    (fn fn26 "c_ashr_i64" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn9 v0 v1)) (ret v2)))↵    (fn fn27 "c_sext_i8_i64" (sig (cc c) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (call fn10 v0)) (ret v1)))↵    (fn fn28 "c_zext_i8_i64" (sig (cc c) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (call fn11 v0)) (ret v1)))↵    (fn fn29 "c_trunc_i64_i16" (sig (cc c) (params i64) (rets i16)) (block bb0 (params (v0 i64)) (inst (res (v1 i16)) (call fn12 v0)) (ret v1)))↵    (fn fn30 "c_safe_div" (sig (cc c) (params i8 i64) (rets i64)) (block bb0 (params (v0 i8) (v1 i64)) (inst (res (v2 i64)) (call fn13 v0 v1)) (ret v2)))↵    (fn fn31 "c_swap_n" (sig (cc c) (params i64 i64 i32) (rets i64)) (block bb0 (params (v0 i64) (v1 i64) (v2 i32)) (inst (res (v3 i64)) (call fn14 v0 v1 v2)) (ret v3)))↵    (fn fn32 "c_gcd" (sig (cc c) (params i64 i64) (rets i64)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (call fn15 v0 v1)) (ret v2)))↵    (fn fn33 "c_irred" (sig (cc c) (params i8 i32 i32) (rets i32)) (block bb0 (params (v0 i8) (v1 i32) (v2 i32)) (inst (res (v3 i32)) (call fn16 v0 v1 v2)) (ret v3)))»
+    let string entries_extra ← «    (entry export "c_sdiv64" fn17)↵    (entry export "c_srem64" fn18)↵    (entry export "c_sdiv32" fn19)↵    (entry export "c_srem32" fn20)↵    (entry export "c_shl_i32" fn21)↵    (entry export "c_lshr_i32" fn22)↵    (entry export "c_ashr_i32" fn23)↵    (entry export "c_shl_i64" fn24)↵    (entry export "c_lshr_i64" fn25)↵    (entry export "c_ashr_i64" fn26)↵    (entry export "c_sext_i8_i64" fn27)↵    (entry export "c_zext_i8_i64" fn28)↵    (entry export "c_trunc_i64_i16" fn29)↵    (entry export "c_safe_div" fn30)↵    (entry export "c_swap_n" fn31)↵    (entry export "c_gcd" fn32)↵    (entry export "c_irred" fn33)»
+    let list<string> s1 ← base.split("  (functions\n")
+    let string with_entries ← "§\n§)\n  (functions\n§"(s1[0].slice(0, s1[0].length() - 2) ⊥ s1[0], entries_extra, s1[1])
+    return "§\n§))"(with_entries.slice(0, with_entries.length() - 2) ⊥ with_entries, tail)
+}
+
+fn run_wasm_batch(string wasm_path, list<ScalarCall> calls) → list<string> {
+    mut list<string> out ← empty
+
+    for from calls let sc {
+        mut list<string> cmd ← ["wasmtime", "--invoke", sc.name, "--", wasm_path]
+        cmd.extend(sc.args)
+        let RunResult r ← run_capture(cmd)
+
+        if r.status ≢ 0 {
+            out.append("TRAP")
+        }
+        else {
+            out.append(r.stdout.trim())
+        }
+    }
+
+    return out
+}
+
+fn run_lir_oracle_batch(string oracle_bin, string lir_path, list<ScalarCall> calls) → list<string> {
+    mut list<string> out ← empty
+
+    for from calls let sc {
+        mut list<string> cmd ← [oracle_bin, lir_path, sc.name]
+        cmd.extend(sc.args)
+        let RunResult r ← run_capture(cmd)
+
+        if r.status ≡ 3 {
+            out.append("TRAP")
+        }
+        elif r.status ≡ 0 {
+            let string trimmed ← r.stdout.trim()
+            if trimmed.starts_with("returned ") {
+                out.append(trimmed.slice(9, trimmed.length()) ⊥ trimmed)
+            }
+            else {
+                out.append(trimmed)
+            }
+        }
+        else {
+            out.append("ERR:§:§"(r.status, r.stderr.trim()))
+        }
+    }
+
+    return out
+}
+
+fn compare_scalar_lines(list<ScalarCall> calls, list<string> ref_lines, list<string> got_lines, string backend, string opt_tier, string repro_prefix, mut RunnerStats stats) → bool {
+    mut bool ok ← true
+    let signed n ← calls.length()
+
+    for exclusive n let i {
+        let ScalarCall sc ← calls[i]
+        let string want ← when i ≺ ref_lines.length() then ref_lines[i] else "<missing>"
+        let string got ← when i ≺ got_lines.length() then got_lines[i] else "<missing>"
+
+        if got ≢ want {
+            record_divergence(mut stats, "scalar_oracle", backend, opt_tier, "§(§)"(sc.name, sc.args.join(", ")), want, got, "§ § §"(repro_prefix, sc.name, sc.args.join(" ")))
+            ok ← false
+        }
+    }
+
+    return ok
+}
+
+fn compare_scalar_backends(string d, PluginInfo plugin_info, string triple, string wasm_basic, string wasm_none, string lir_oracle_bin, bool use_isa, bool use_wasm32, mut RunnerStats stats) → void {
+    let list<ScalarCall> calls ← scalar_oracle_calls()
+    let string lir_path ← fs.join([d, "scalar_oracle.lir"])
+    let RunResult r_o0 ← run_capture([fs.join([d, "bin_o0"])])
+    let RunResult r_o3 ← run_capture([fs.join([d, "bin_o3"])])
+    let list<string> ref_lines ← r_o0.stdout.trim().split("\n")
+    let list<string> o3_lines ← r_o3.stdout.trim().split("\n")
+    mut bool ok ← compare_scalar_lines(calls, ref_lines, o3_lines, "llvm", "O3", "clang -O3 scalar_wrap.ll && ./bin_o3 #", mut stats)
+    mut list<string> legs ← ["O0", "O3"]
+
+    if use_isa {
+        ok ← compare_scalar_isa_legs(d, plugin_info, triple, calls, ref_lines, mut legs, mut stats) and ok
+    }
+
+    ok ← compare_scalar_wasm_leg(wasm_basic, wasm_none, calls, ref_lines, use_wasm32, mut legs, mut stats) and ok
+    ok ← compare_scalar_oracle_leg(lir_oracle_bin, lir_path, calls, ref_lines, mut legs, mut stats) and ok
+
+    if ok {
+        stats.checks_passed ← stats.checks_passed + 1
+        say("ok scalar_oracle (§, § calls)"(legs.join("="), calls.length()))
+    }
+}
+
+fn compare_scalar_isa_legs(string d, PluginInfo plugin_info, string triple, list<ScalarCall> calls, list<string> ref_lines, mut list<string> legs, mut RunnerStats stats) → bool {
+    mut bool ok ← true
+
+    for from ["none", "basic"] let iopt {
+        let RunResult ri ← run_capture([fs.join([d, "bin_isa_§"(iopt)])])
+        let list<string> i_lines ← ri.stdout.trim().split("\n")
+        if ¬ compare_scalar_lines(calls, ref_lines, i_lines, "isa", iopt, "§ emit --arch § --opt § scalar_oracle_cc.lir #"(plugin_info.isa_bin, triple, iopt), mut stats) {
+            ok ← false
+        }
+        legs.append("isa_§"(iopt))
+    }
+
+    return ok
+}
+
+fn compare_scalar_wasm_leg(string wasm_basic, string wasm_none, list<ScalarCall> calls, list<string> ref_lines, bool use_wasm32, mut list<string> legs, mut RunnerStats stats) → bool {
+    if ¬ use_wasm32 {
+        say("wasm32: skipped (wasmtime not installed)")
+        stats.skipped ← stats.skipped + 1
+        return true
+    }
+
+    let bool b_ok ← compare_scalar_lines(calls, ref_lines, run_wasm_batch(wasm_basic, calls), "wasm32", "basic", "wasmtime --invoke", mut stats)
+    let bool n_ok ← compare_scalar_lines(calls, ref_lines, run_wasm_batch(wasm_none, calls), "wasm32", "none", "wasmtime --invoke", mut stats)
+    legs.append("wasm32_basic")
+    legs.append("wasm32_none")
+    return b_ok and n_ok
+}
+
+fn compare_scalar_oracle_leg(string lir_oracle_bin, string lir_path, list<ScalarCall> calls, list<string> ref_lines, mut list<string> legs, mut RunnerStats stats) → bool {
+    if lir_oracle_bin.is_empty() {
+        say("lir-oracle: skipped (radix-lir-oracle not installed)")
+        stats.skipped ← stats.skipped + 1
+        return true
+    }
+
+    let bool ok ← compare_scalar_lines(calls, ref_lines, run_lir_oracle_batch(lir_oracle_bin, lir_path, calls), "lir-oracle", "ref", "§ scalar_oracle.lir"(lir_oracle_bin), mut stats)
+    legs.append("lir-oracle")
+    return ok
+}
+
+fn run_scalar_oracle(string scratch, ToolSet tools, PluginInfo plugin_info, string triple, bool use_isa, bool use_wasm32, string lir_oracle_bin, mut RunnerStats stats) → void {
+    let string d ← fs.join([scratch, "scalar_oracle"])
+    ensure_dir(scratch, d)
+    let string lir_path ← fs.join([d, "scalar_oracle.lir"])
+    let string wrap_lir_path ← fs.join([d, "scalar_oracle_cc.lir"])
+    let string drv_c ← fs.join([d, "driver.c"])
+    let string drv_o ← fs.join([d, "driver.o"])
+    let string ll_raw ← fs.join([d, "scalar.ll"])
+    let string ll_wrap ← fs.join([d, "scalar_wrap.ll"])
+    let string wasm_basic ← fs.join([d, "scalar_basic.wasm"])
+    let string wasm_none ← fs.join([d, "scalar_none.wasm"])
+    write_text(scratch, lir_path, scalar_oracle_lir())
+    write_text(scratch, wrap_lir_path, scalar_cc_c_adapter_lir())
+    write_text(scratch, drv_c, scalar_driver_c())
+
+    mut list<PendingProc> emits ← [spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", ll_raw, lir_path], fs.join([d, "emit_llvm.log"]), "llvm emit scalar_oracle"), spawn_logged(scratch, ["cc", "-c", "-O2", drv_c, "-o", drv_o], fs.join([d, "cc_drv.log"]), "cc scalar driver.c")]
+    append_isa_emits(scratch, plugin_info, triple, use_isa, wrap_lir_path, d, "scalar_isa", mut emits)
+
+    if use_wasm32 {
+        emits.append(spawn_logged(scratch, [plugin_info.wasm32_bin, "emit", "--opt", "basic", "-o", wasm_basic, lir_path], fs.join([d, "w_basic.log"]), "wasm32 emit basic scalar_oracle"))
+        emits.append(spawn_logged(scratch, [plugin_info.wasm32_bin, "emit", "--opt", "none", "-o", wasm_none, lir_path], fs.join([d, "w_none.log"]), "wasm32 emit none scalar_oracle"))
+    }
+
+    wait_all(scratch, emits)
+    write_text(scratch, ll_wrap, "§\n§"(read_text(scratch, ll_raw), scalar_llvm_native_wrappers_ll()))
+
+    let list<PendingProc> compiles ← [spawn_logged(scratch, [tools.opt, "-passes=verify", "-disable-output", ll_wrap], fs.join([d, "ver.log"]), "opt verify scalar_wrap"), spawn_logged(scratch, [tools.clang, "-c", "-O0", "-Wno-override-module", ll_wrap, "-o", fs.join([d, "s_o0.o"])], fs.join([d, "c_o0.log"]), "clang -O0 scalar_oracle"), spawn_logged(scratch, [tools.clang, "-c", "-O3", "-Wno-override-module", ll_wrap, "-o", fs.join([d, "s_o3.o"])], fs.join([d, "c_o3.log"]), "clang -O3 scalar_oracle")]
+    wait_all(scratch, compiles)
+
+    mut list<PendingProc> links ← [spawn_logged(scratch, ["cc", drv_o, fs.join([d, "s_o0.o"]), "-o", fs.join([d, "bin_o0"])], fs.join([d, "l_o0.log"]), "link O0 scalar_oracle"), spawn_logged(scratch, ["cc", drv_o, fs.join([d, "s_o3.o"]), "-o", fs.join([d, "bin_o3"])], fs.join([d, "l_o3.log"]), "link O3 scalar_oracle")]
+    append_isa_drv_links(scratch, d, drv_o, "scalar_isa", false, use_isa, mut links)
+    wait_all(scratch, links)
+    compare_scalar_backends(d, plugin_info, triple, wasm_basic, wasm_none, lir_oracle_bin, use_isa, use_wasm32, mut stats)
+}
+
+# =============================================================================
+# Layer 4 — Flexible --fixtures <dir> discovery & differential verification
+# =============================================================================
+fn has_lir_main(string content) → bool {
+    return content.contains("(entry main ")
+}
+
+fn has_faber_main(string content) → bool {
+    return content.contains("\nmain {") or content.starts_with("main {") or content.contains("\nincipit {") or content.starts_with("incipit {")
+}
+
+fn classify_fixture_entry(string scratch, string entry, string full, string rel, mut list<DiscoveredFixture> out) → void {
+    if entry.ends_with(".lir") or entry.ends_with(".sexp") {
+        let string txt ← read_text(scratch, full)
+        out.append(DiscoveredFixture { name ← rel, path ← full, kind ← "lir", has_main ← has_lir_main(txt), needs_pthread ← txt.contains("pthread_create") })
+    }
+    elif entry.ends_with(".fab") {
+        let string txt ← read_text(scratch, full)
+        out.append(DiscoveredFixture { name ← rel, path ← full, kind ← "fab", has_main ← has_faber_main(txt), needs_pthread ← false })
+    }
+}
+
+fn collect_fixtures_in_dir(string scratch, string dir, string prefix, mut list<DiscoveredFixture> out) → void {
+    if ¬ fs.is_directory(dir) then return
+
+    mut list<string> names ← empty
+
+    do {
+        names ← sort via asc from fs.list_dir(dir)
+    }
+    catch err {
+        fail_with(scratch, "listing fixture dir §: §"(dir, err))
+    }
+
+    for from names let entry {
+        let string full ← fs.join([dir, entry])
+        let string rel ← when prefix.is_empty() then entry else "§/§"(prefix, entry)
+
+        if fs.is_directory(full) and prefix.is_empty() {
+            collect_fixtures_in_dir(scratch, full, rel, mut out)
+        }
+        elif ¬ fs.is_directory(full) {
+            classify_fixture_entry(scratch, entry, full, rel, mut out)
+        }
+    }
+}
+
+fn emit_discovered_lir_main(string scratch, string d, PluginInfo plugin_info, string triple, bool use_isa, DiscoveredFixture fx, mut list<PendingProc> emits) → void {
+    let string id ← sanitize_name(fx.name)
+    emits.append(spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "--opt", "none", "-o", fs.join([d, "§.o0.ll"(id)]), fx.path], fs.join([d, "§.eo0.log"(id)]), "emit o0 §"(fx.name)))
+    emits.append(spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "--opt", "O3", "-o", fs.join([d, "§.o3.ll"(id)]), fx.path], fs.join([d, "§.eo3.log"(id)]), "emit o3 §"(fx.name)))
+    append_isa_emits(scratch, plugin_info, triple, use_isa, fx.path, d, "§.isa"(id), mut emits)
+}
+
+fn link_discovered_lir_main(string scratch, string d, string entry_o, string archive, string triple, bool use_isa, DiscoveredFixture fx, mut list<PendingProc> links) → void {
+    let string id ← sanitize_name(fx.name)
+    let list<string> flags ← when fx.needs_pthread then pthread_link_flags(triple) else base_link_flags(triple)
+
+    for from ["o0", "o3"] let opt {
+        mut list<string> cmd ← ["cc", entry_o, fs.join([d, "§.§.o"(id, opt)]), archive]
+        cmd.extend(flags)
+        cmd.extend(["-o", fs.join([d, "§.§"(id, opt)])])
+        links.append(spawn_logged(scratch, cmd, fs.join([d, "§.l_§.log"(id, opt)]), "link § §"(opt, fx.name)))
+    }
+
+    if ¬ use_isa then return
+
+    for from ["none", "basic"] let iopt {
+        mut list<string> cmd ← ["cc", entry_o, fs.join([d, "§.isa_§.o"(id, iopt)]), archive]
+        cmd.extend(flags)
+        cmd.extend(["-o", fs.join([d, "§.isa_§"(id, iopt)])])
+        links.append(spawn_logged(scratch, cmd, fs.join([d, "§.li_§.log"(id, iopt)]), "link isa_§ §"(iopt, fx.name)))
+    }
+}
+
+fn compare_discovered_lir_main(string d, PluginInfo plugin_info, string triple, bool use_isa, DiscoveredFixture fx, mut RunnerStats stats) → void {
+    let string id ← sanitize_name(fx.name)
+    let RunResult o0 ← run_capture([fs.join([d, "§.o0"(id)])])
+    let RunResult o3 ← run_capture([fs.join([d, "§.o3"(id)])])
+    mut bool ok ← true
+
+    if o3.status ≢ o0.status or o3.stdout ≢ o0.stdout {
+        record_divergence(mut stats, fx.name, "llvm", "O3", first_diff_line(o0.stdout, o3.stdout), "status=§ stdout=«§»"(o0.status, o0.stdout.trim()), "status=§ stdout=«§»"(o3.status, o3.stdout.trim()), "§ emit --arch § --opt O3 §"(plugin_info.llvm_bin, triple, fx.path))
+        ok ← false
+    }
+
+    ok ← compare_isa_run_pair(fx.name, d, "§.isa"(id), plugin_info.isa_bin, triple, fx.path, o0, use_isa, mut stats) and ok
+
+    if ok {
+        stats.checks_passed ← stats.checks_passed + 1
+        let string legs ← when use_isa then "O0=O3=isa_none=isa_basic" else "O0=O3"
+        say("ok fixture-main § (§, status=§)"(fx.name, legs, o0.status))
+    }
+}
+
+fn run_discovered_lir_main(string scratch, ToolSet tools, PluginInfo plugin_info, string triple, string archive, string entry_o, bool use_isa, list<DiscoveredFixture> items, mut RunnerStats stats) → void {
+    if items.is_empty() then return
+
+    let string d ← fs.join([scratch, "ext_lir_main"])
+    ensure_dir(scratch, d)
+    mut list<PendingProc> emits ← empty
+
+    for from items let fx {
+        emit_discovered_lir_main(scratch, d, plugin_info, triple, use_isa, fx, mut emits)
+    }
+
+    wait_all(scratch, emits)
+    mut list<PendingProc> compiles ← empty
+
+    for from items let fx {
+        let string id ← sanitize_name(fx.name)
+        compiles.append(spawn_logged(scratch, [tools.opt, "-passes=verify", "-disable-output", fs.join([d, "§.o0.ll"(id)])], fs.join([d, "§.vo0.log"(id)]), "verify o0 §"(fx.name)))
+        compiles.append(spawn_logged(scratch, [tools.clang, "-c", "-O0", "-Wno-override-module", fs.join([d, "§.o0.ll"(id)]), "-o", fs.join([d, "§.o0.o"(id)])], fs.join([d, "§.co0.log"(id)]), "clang o0 §"(fx.name)))
+        compiles.append(spawn_logged(scratch, [tools.clang, "-c", "-O3", "-Wno-override-module", fs.join([d, "§.o3.ll"(id)]), "-o", fs.join([d, "§.o3.o"(id)])], fs.join([d, "§.co3.log"(id)]), "clang o3 §"(fx.name)))
+    }
+
+    wait_all(scratch, compiles)
+    mut list<PendingProc> links ← empty
+
+    for from items let fx {
+        link_discovered_lir_main(scratch, d, entry_o, archive, triple, use_isa, fx, mut links)
+    }
+
+    wait_all(scratch, links)
+
+    for from items let fx {
+        compare_discovered_lir_main(d, plugin_info, triple, use_isa, fx, mut stats)
+    }
+}
+
+fn queue_export_check(string scratch, string d, ToolSet tools, PluginInfo plugin_info, string triple, bool use_isa, map<string, signed> emit_st, DiscoveredFixture fx, mut list<DiscoveredFixture> llvm_ok, mut list<PendingProc> checks, mut RunnerStats stats) → void {
+    let string id ← sanitize_name(fx.name)
+    let signed st_l ← emit_st.get("llvm:§"(fx.name)) ⁇ (-1)
+    let signed st_i ← when use_isa then emit_st.get("isa:§"(fx.name)) ⁇ (-1) else st_l
+
+    if st_l ≡ 0 {
+        llvm_ok.append(fx)
+        checks.append(spawn_logged(scratch, [tools.opt, "-passes=verify", "-disable-output", fs.join([d, "§.ll"(id)])], fs.join([d, "§.vo0.log"(id)]), "verify:§"(fx.name)))
+        checks.append(spawn_logged(scratch, [tools.clang, "-c", "-O0", "-Wno-override-module", fs.join([d, "§.ll"(id)]), "-o", fs.join([d, "§.o0.o"(id)])], fs.join([d, "§.co0.log"(id)]), "c_o0:§"(fx.name)))
+        checks.append(spawn_logged(scratch, [tools.clang, "-c", "-O3", "-Wno-override-module", fs.join([d, "§.ll"(id)]), "-o", fs.join([d, "§.o3.o"(id)])], fs.join([d, "§.co3.log"(id)]), "c_o3:§"(fx.name)))
+    }
+    elif st_i ≡ 0 {
+        record_divergence(mut stats, fx.name, "llvm", "emit", "llvm refused/failed fixture accepted by isa", "exit=0", "exit=§ err=§"(st_l, read_log_if_exists(fs.join([d, "§.el.log"(id)])).trim()), "§ emit --arch § §"(plugin_info.llvm_bin, triple, fx.path))
+    }
+    else {
+        say("skip fixture-export § (refused by both llvm=§ and isa=§)"(fx.name, st_l, st_i))
+        stats.skipped ← stats.skipped + 1
+    }
+}
+
+fn report_export_result(PluginInfo plugin_info, string triple, bool use_isa, map<string, signed> emit_st, map<string, signed> chk_st, DiscoveredFixture fx, mut RunnerStats stats) → void {
+    let signed sv ← chk_st.get("verify:§"(fx.name)) ⁇ (-1)
+    let signed s0 ← chk_st.get("c_o0:§"(fx.name)) ⁇ (-1)
+    let signed s3 ← chk_st.get("c_o3:§"(fx.name)) ⁇ (-1)
+
+    if sv ≢ 0 or s0 ≢ 0 or s3 ≢ 0 {
+        record_divergence(mut stats, fx.name, "llvm", "O0/O3", "verify/compile failed", "verify=0 O0=0 O3=0", "verify=§ O0=§ O3=§"(sv, s0, s3), "§ emit --arch § §"(plugin_info.llvm_bin, triple, fx.path))
+        return
+    }
+
+    stats.checks_passed ← stats.checks_passed + 1
+    let signed si ← when use_isa then emit_st.get("isa:§"(fx.name)) ⁇ (-1) else 0
+    mut string isa_tag ← ""
+
+    if use_isa {
+        isa_tag ← when si ≡ 0 then "+isa" else " (isa refused=§)"(si)
+    }
+
+    say("ok fixture-export § (llvm verify+O0+O3§)"(fx.name, isa_tag))
+}
+
+fn run_discovered_lir_exports(string scratch, ToolSet tools, PluginInfo plugin_info, string triple, bool use_isa, list<DiscoveredFixture> items, mut RunnerStats stats) → void {
+    if items.is_empty() then return
+
+    let string d ← fs.join([scratch, "ext_lir_exp"])
+    ensure_dir(scratch, d)
+    mut list<PendingProc> emits ← empty
+
+    for from items let fx {
+        let string id ← sanitize_name(fx.name)
+        emits.append(spawn_logged(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([d, "§.ll"(id)]), fx.path], fs.join([d, "§.el.log"(id)]), "llvm:§"(fx.name)))
+
+        if use_isa {
+            emits.append(spawn_isa_emit(scratch, plugin_info.isa_bin, triple, "basic", fx.path, fs.join([d, "§.isa.o"(id)]), fs.join([d, "§.ei.log"(id)]), "isa:§"(fx.name)))
+        }
+    }
+
+    let map<string, signed> emit_st ← wait_statuses(emits)
+    mut list<PendingProc> checks ← empty
+    mut list<DiscoveredFixture> llvm_ok ← empty
+
+    for from items let fx {
+        queue_export_check(scratch, d, tools, plugin_info, triple, use_isa, emit_st, fx, mut llvm_ok, mut checks, mut stats)
+    }
+
+    let map<string, signed> chk_st ← wait_statuses(checks)
+
+    for from llvm_ok let fx {
+        report_export_result(plugin_info, triple, use_isa, emit_st, chk_st, fx, mut stats)
+    }
+}
+
+fn partition_discovered_fixture(string scratch, string faber_bin, DiscoveredFixture fx, mut list<DiscoveredFixture> lir_mains, mut list<DiscoveredFixture> lir_exports, mut list<FaberCase> fab_mains, mut RunnerStats stats) → void {
+    if fx.kind ≡ "lir" {
+        if fx.has_main {
+            lir_mains.append(fx)
+        }
+        else {
+            lir_exports.append(fx)
+        }
+
+        return
+    }
+
+    if fx.has_main {
+        fab_mains.append(FaberCase { name ← "fx_§"(sanitize_name(fx.name)), locale ← "en", source ← read_text(scratch, fx.path), expect_trap ← false, origin_path ← fx.path })
+        return
+    }
+
+    let string lir_out ← fs.join([scratch, "§.fab.lir"(sanitize_name(fx.name))])
+    let RunResult em ← run_capture([faber_bin, "emit", "--library-home", "native", "--target", "lir", "-o", lir_out, fx.path])
+
+    if em.status ≡ 0 {
+        lir_exports.append(DiscoveredFixture { name ← fx.name, path ← lir_out, kind ← "lir", has_main ← false, needs_pthread ← false })
+    }
+    else {
+        say("skip fixture-fab § (emit lir exit=§)"(fx.name, em.status))
+        stats.skipped ← stats.skipped + 1
+    }
+}
+
+fn run_discovered_fixtures(string scratch, string faber_bin, map<string, string> plugin_env, ToolSet tools, PluginInfo plugin_info, string triple, string archive, string entry_o, bool use_isa, list<string> dirs, mut RunnerStats stats) → void {
+    mut list<DiscoveredFixture> all ← empty
+
+    for from dirs let dir {
+        collect_fixtures_in_dir(scratch, dir, "", mut all)
+    }
+
+    if all.is_empty() then return
+
+    mut list<DiscoveredFixture> lir_mains ← empty
+    mut list<DiscoveredFixture> lir_exports ← empty
+    mut list<FaberCase> fab_mains ← empty
+
+    for from all let fx {
+        partition_discovered_fixture(scratch, faber_bin, fx, mut lir_mains, mut lir_exports, mut fab_mains, mut stats)
+    }
+
+    run_discovered_lir_main(scratch, tools, plugin_info, triple, archive, entry_o, use_isa, lir_mains, mut stats)
+    run_discovered_lir_exports(scratch, tools, plugin_info, triple, use_isa, lir_exports, mut stats)
+    run_faber_cases(scratch, faber_bin, plugin_env, fab_mains, use_isa, mut stats)
+}
+
+main {
+    let signed t0 ← time.monotonic()
+    mut Config cfg ← Config {}
+
+    do {
+        cfg ← parse_args(process.argv())
+    }
+    catch err {
+        warn("ERROR: §"(err))
+        process.exit_process(64)
+    }
+
+    mut ToolSet tools ← ToolSet { bin_dir ← "", llvm_home ← "", clang ← "", llvm_as ← "", opt ← "" }
+    mut string faber_bin ← ""
+
+    do {
+        tools ← discover_llvm_tools(cfg)
+        faber_bin ← resolve_faber_bin(cfg)
+    }
+    catch err {
+        warn("ERROR: §"(err))
+        process.exit_process(1)
+    }
+
+    let string triple ← detect_host_triple()
+    let bool use_isa ← isa_supports_host(triple)
+    let bool use_wasm32 ← detect_wasmtime()
+    let string lir_oracle_bin ← detect_lir_oracle(cfg)
+    let string scratch ← fs.create_temp_dir("", "faber-llvm-oracle-")
+
+    mut string archive ← ""
+
+    do {
+        archive ← resolve_runtime_archive(cfg, faber_bin, triple, scratch)
+    }
+    catch err {
+        fail_with(scratch, "§"(err))
+    }
+
+    let PluginInfo plugin_info ← stage_plugins(scratch, cfg, faber_bin, use_isa, use_wasm32)
+    let map<string, string> plugin_env ← build_plugin_env(plugin_info, tools)
+    let string entry_c ← fs.join([scratch, "entry.c"])
+    let string entry_o ← fs.join([scratch, "entry.o"])
+    write_text(scratch, entry_c, load_trampoline(scratch))
+    run_ok(scratch, ["cc", "-c", entry_c, "-o", entry_o], "cc entry.c")
+
+    mut RunnerStats stats ← RunnerStats {}
+
+    if ¬ cfg.no_builtin {
+        run_faber_cases(scratch, faber_bin, plugin_env, builtin_faber_cases(), use_isa, mut stats)
+        run_builtin_lir_regress(scratch, tools, plugin_info, triple, use_isa, mut stats)
+        run_scalar_oracle(scratch, tools, plugin_info, triple, use_isa, use_wasm32, lir_oracle_bin, mut stats)
+    }
+
+    run_discovered_fixtures(scratch, faber_bin, plugin_env, tools, plugin_info, triple, archive, entry_o, use_isa, cfg.fixture_dirs, mut stats)
+
+    cleanup_scratch(scratch)
+    let signed elapsed_ms ← (time.monotonic() - t0) / 1000000
+    let string isa_tag ← when use_isa then "+isa" else " (isa skipped)"
+    let string wasm_tag ← when use_wasm32 then "+wasm32" else " (wasm32 skipped)"
+
+    if stats.divergences ≻ 0 {
+        warn("oracle_diff: FAILED (§ divergences, § passed, § skipped, elapsed=§ms)"(stats.divergences, stats.checks_passed, stats.skipped, elapsed_ms))
+        process.exit_process(1)
+    }
+
+    say("oracle_diff: ok (§, llvm -O0/-O3 + clif §§, § passed, § skipped, elapsed=§ms)"(triple, isa_tag, wasm_tag, stats.checks_passed, stats.skipped, elapsed_ms))
+}
