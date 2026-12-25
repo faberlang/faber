@@ -46,7 +46,7 @@ class EmitArgs {
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "llvm",↵  "description": "Pure-Faber LLVM 18+ textual IR (.ll) emitter plugin over +++ sexp lir",↵  "output_extension": "ll",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": []↵    }↵  ]↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "llvm",↵  "description": "Pure-Faber LLVM 18+ textual IR (.ll) emitter plugin over +++ sexp lir",↵  "output_extension": "ll",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "i128-arith-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "mul-ovf-64-v1",↵        "multi-return-v1",↵        "saturating-arith-v1"↵      ]↵    }↵  ]↵}»
 }
 
 fn usage_text() → string {
@@ -267,6 +267,18 @@ describe "LLVM plugin capabilities" {
         assert json.contains(«"tier": "lir"»)
         assert json.contains(«"schema_version": 1»)
         assert json.contains(«"formats": [1]»)
+        assert json.contains(«"float-32-v1"»)
+        assert json.contains(«"float-64-v1"»)
+        assert json.contains(«"fma-v1"»)
+        assert json.contains(«"i128-arith-v1"»)
+        assert json.contains(«"int-64-v1"»)
+        assert json.contains(«"int-div-v1"»)
+        assert json.contains(«"mul-ovf-64-v1"»)
+        assert json.contains(«"multi-return-v1"»)
+        assert json.contains(«"saturating-arith-v1"»)
+        assert ¬ json.contains(«"atomics-v1"»)
+        assert ¬ json.contains(«"func-addr-v1"»)
+        assert ¬ json.contains(«"simd-128-v1"»)
     }
 }
 

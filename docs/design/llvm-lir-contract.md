@@ -48,6 +48,7 @@ Target profiles in `crates/radix-lir/src/target.rs`:
 | --- | --- | --- | --- | --- |
 | `aarch64-apple-darwin` | 8 | Little | 16 | Yes (LP64 / AAPCS64) |
 | `aarch64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / AAPCS64) |
+| `riscv64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / LP64D) |
 | `x86_64-unknown-linux-gnu` | 8 | Little | 16 | Yes (LP64 / SysV AMD64) |
 | `x86_64-pc-windows-msvc` | 8 | Little | 16 | Yes (LLP64 / Win64 COFF) |
 | `clif-host` | 8 | Little | 16 | Resolves to host 64-bit triple or refuses |
@@ -602,13 +603,16 @@ No partial `.ll` (or `.o`/`.bc`/`.s`) output is published on any refusal. Exit s
 | `capability` | `llvm_narrow_ptr_unsupported` | `2` (`EXIT_UNSUPPORTED`) | 4-byte pointer target profile (`wasm32`) |
 | `capability` | `llvm_missing_feature` | `2` (`EXIT_UNSUPPORTED`) | Program requires a `Feature` absent from the selected target profile |
 | `capability` | `llvm_unsupported_section` | `2` (`EXIT_UNSUPPORTED`) | Authored `section` placement incompatible with target object format |
+| `capability` | `llvm_unsupported_emit_mode` | `2` (`EXIT_UNSUPPORTED`) | Non-`ll` `--emit` mode requested before compiled artifact emission is implemented |
 | `lowering` | `llvm_unsupported_atomic_ordering` | `65` (`EXIT_DATA_ERROR`) | Illegal LLVM ordering (`release`/`acq_rel` on `AtomicOp::Load`, `acquire`/`acq_rel` on `AtomicOp::Store`) |
 | `lowering` | `llvm_duplicate_switch_case` | `65` (`EXIT_DATA_ERROR`) | Duplicate `SwitchCase.value` inside one `Term::Switch` |
 | `lowering` | `llvm_unsupported_mem_len_ty` | `65` (`EXIT_DATA_ERROR`) | `MemCopy`/`MemZero` length wider than `i64` (`i128`) |
 | `lowering` | `llvm_unsupported_entry_sig` | `65` (`EXIT_DATA_ERROR`) | `EntryKind::Main` signature outside `([] | [ptr]) -> ([] | [i32] | [i64])` |
 | `lowering` | `llvm_reserved_entry_symbol` | `65` (`EXIT_DATA_ERROR`) | `Export`/`Test` name collides with reserved runtime/entry symbol |
-| `toolchain` | `llvm_toolchain_unavailable` | `69` (`EXIT_UNAVAILABLE`) | Explicit `.o`/`.bc`/`.s` or `build` requested without required LLVM tool on `PATH` |
-| `toolchain` | `llvm_toolchain_failed` | `70` (`EXIT_SOFTWARE`) | `opt`, `llc`, or system linker exited nonzero |
+| `toolchain` | `llvm_toolchain_missing` | `69` (`EXIT_UNAVAILABLE`) | Required LLVM tool (`clang`, `llvm-as`, `opt`, or `lld`) not found at explicit override, `LLVM_HOME`, or `PATH` |
+| `toolchain` | `llvm_toolchain_version_unsupported` | `69` (`EXIT_UNAVAILABLE`) | Discovered `clang` major version below 18 or Apple Xcode Clang/LLVM banner |
+| `toolchain` | `llvm_toolchain_version_mismatch` | `69` (`EXIT_UNAVAILABLE`) | Companion tool (`llvm-as`, `opt`, or `lld`) major version does not match `clang` |
+| `toolchain` | `llvm_toolchain_probe_failed` | `70` (`EXIT_SOFTWARE`) | Executing `--version` failed, exited nonzero, or produced an unparseable banner |
 | `usage` | `llvm_invalid_option` | `64` (`EXIT_USAGE`) | Unknown CLI flag or missing argument |
 
 ## 7. Complete cross-check summary table
