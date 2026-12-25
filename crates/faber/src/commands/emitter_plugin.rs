@@ -2989,6 +2989,7 @@ fn emit_with_artifact(
                 command.env_remove(super::ir_cache_llvm_fragments::LLVM_FRAGMENT_STAGE_DIR_ENV);
                 command
                     .env_remove(super::ir_cache_llvm_fragments::LLVM_FRAGMENT_MAX_STAGE_BYTES_ENV);
+                command.env_remove(super::ir_cache_llvm_fragments::LLVM_PRODUCER_ID_ENV);
             }
             command.args(&plugin_args);
             phase_counts::record_plugin_launch();
