@@ -1,0 +1,1201 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:object/elf} is a pure-Faber, zero-dependency 64-bit little-endian
+relocatable ELF (\texttt{ET\_REL}) object writer parameterized over target
+machine architecture (\texttt{ElfMachine.X86\_64} and
+\texttt{ElfMachine.AArch64}). It emits packed \texttt{list<b8>} object bytes
+ready for the system linker without shell tools or external libraries.
+
+\subsection*{Machines and Relocations}
+\begin{itemize}
+  \item \textbf{x86-64 (\texttt{EM\_X86\_64 = 62}):} supports
+        \texttt{R\_X86\_64\_64} (\texttt{1}), \texttt{R\_X86\_64\_PC32}
+        (\texttt{2}), and \texttt{R\_X86\_64\_PLT32} (\texttt{4}).
+  \item \textbf{AArch64 (\texttt{EM\_AARCH64 = 183}):} supports
+        \texttt{R\_AARCH64\_ABS64} (\texttt{257}),
+        \texttt{R\_AARCH64\_ADR\_PREL\_PG\_HI21} (\texttt{275}),
+        \texttt{R\_AARCH64\_ADD\_ABS\_LO12\_NC} (\texttt{277}), and
+        \texttt{R\_AARCH64\_CALL26} (\texttt{283}).
+\end{itemize}
+
+\subsection*{Deterministic Layout and Ordering}
+\begin{itemize}
+  \item \textbf{Sections:} emits \texttt{SHT\_NULL}, \texttt{.text},
+        optional \texttt{.rodata}, optional \texttt{.data}, optional
+        \texttt{.bss} (\texttt{SHT\_NOBITS}), optional \texttt{.rela.text},
+        optional \texttt{.rela.data}, \texttt{.note.GNU-stack},
+        \texttt{.symtab}, \texttt{.strtab}, and \texttt{.shstrtab} in fixed
+        canonical order.
+  \item \textbf{Alignment:} \texttt{.text} is 16-byte aligned;
+        \texttt{.rodata}, \texttt{.data}, and \texttt{.bss} use
+        $\max(\text{align}, 8)$; relocation tables, \texttt{.symtab}, and the
+        section header table are 8-byte aligned.
+  \item \textbf{Symbols:} index 0 is \texttt{STN\_UNDEF}, followed by
+        lexicographically sorted local defined symbols, sorted global defined
+        symbols, and sorted undefined external symbols
+        (\texttt{STB\_GLOBAL} / \texttt{STT\_NOTYPE}).
+\end{itemize}
+
+\subsection*{Fail-Closed Validation}
+\texttt{emit\_object} validates all inputs before writing bytes and rejects
+non-power-of-two or non-positive section alignments, negative \texttt{.bss}
+size, empty or duplicate defined symbol names, negative or out-of-bounds symbol
+ranges, empty relocation symbol names, machine-incompatible relocation kinds,
+instruction-only relocations in \texttt{.data}, unaligned AArch64 instruction
+relocations, and out-of-bounds relocation offsets via \texttt{ElfError}.
+
++++ faber
+# Pure-Faber zero-dependency 64-bit little-endian ELF relocatable object (`.o`)
+# writer parameterized over machine architecture (`X86_64`, `AArch64`).
+#
+# Public import: import from "norma:object/elf"
+
+@ public
+const signed ELFCLASS64 = 2
+
+@ public
+const signed ELFDATA2LSB = 1
+
+@ public
+const signed EV_CURRENT = 1
+
+@ public
+const signed ET_REL = 1
+
+@ public
+const signed EM_X86_64 = 62
+
+@ public
+const signed EM_AARCH64 = 183
+
+@ public
+const signed SHT_PROGBITS = 1
+
+@ public
+const signed SHT_SYMTAB = 2
+
+@ public
+const signed SHT_STRTAB = 3
+
+@ public
+const signed SHT_RELA = 4
+
+@ public
+const signed SHT_NOBITS = 8
+
+@ public
+const signed SHF_WRITE = 0x1
+
+@ public
+const signed SHF_ALLOC = 0x2
+
+@ public
+const signed SHF_EXECINSTR = 0x4
+
+@ public
+const signed SHF_INFO_LINK = 0x40
+
+@ public
+const signed STB_LOCAL = 0
+
+@ public
+const signed STB_GLOBAL = 1
+
+@ public
+const signed STT_NOTYPE = 0
+
+@ public
+const signed STT_OBJECT = 1
+
+@ public
+const signed STT_FUNC = 2
+
+@ public
+const signed R_X86_64_64 = 1
+
+@ public
+const signed R_X86_64_PC32 = 2
+
+@ public
+const signed R_X86_64_PLT32 = 4
+
+@ public
+const signed R_AARCH64_ABS64 = 257
+
+@ public
+const signed R_AARCH64_ADR_PREL_PG_HI21 = 275
+
+@ public
+const signed R_AARCH64_ADD_ABS_LO12_NC = 277
+
+@ public
+const signed R_AARCH64_CALL26 = 283
+
+@ public
+enum ElfMachine {
+    X86_64,
+    AArch64
+}
+
+@ public
+enum SectionKind {
+    Text,
+    Rodata,
+    Data,
+    Bss
+}
+
+@ public
+enum ElfRelocKind {
+    X86_64Abs64,
+    X86_64Pc32,
+    X86_64Plt32,
+    AArch64Abs64,
+    AArch64Call26,
+    AArch64AdrPrelPgHi21,
+    AArch64AddAbsLo12Nc
+}
+
+@ public
+class DefinedSym {
+    let string name
+    let SectionKind section
+    let signed offset
+    let signed size
+    let bool global
+}
+
+@ public
+class ElfReloc {
+    let signed offset
+    let string symbol
+    let ElfRelocKind kind
+    let signed addend
+}
+
+@ public
+class ElfInput {
+    let list<b8> text_bytes
+    let list<b8> rodata
+    let signed rodata_align
+    let list<b8> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
+    let list<DefinedSym> defined
+    let list<ElfReloc> text_relocs
+    let list<ElfReloc> data_relocs
+}
+
+@ public
+class ElfError {
+    let string kind
+    let string message
+}
+
+class SectionPlan {
+    let bool has_rodata
+    let bool has_data
+    let bool has_bss
+    let bool has_text_relocs
+    let bool has_data_relocs
+    let signed text_shndx
+    let signed rodata_shndx
+    let signed data_shndx
+    let signed bss_shndx
+    let signed symtab_shndx
+    let signed strtab_shndx
+    let signed shstrtab_shndx
+    let signed shnum
+}
+
+class SymtabData {
+    let list<b8> symtab_bytes
+    let list<b8> strtab_bytes
+    let signed first_global_sym
+    let map<string, signed> sym_idx_by_name
+}
+
+class ShstrtabData {
+    let list<b8> bytes
+    let signed name_text
+    let signed name_rodata
+    let signed name_data
+    let signed name_bss
+    let signed name_rela_text
+    let signed name_rela_data
+    let signed name_note
+    let signed name_symtab
+    let signed name_strtab
+    let signed name_shstrtab
+}
+
+class SectionOffsets {
+    let signed off_text
+    let signed off_rodata
+    let signed rodata_eff_align
+    let signed off_data
+    let signed data_eff_align
+    let signed off_bss
+    let signed bss_eff_align
+    let signed off_rela_text
+    let signed off_rela_data
+    let signed off_note
+    let signed off_symtab
+    let signed off_strtab
+    let signed off_shstrtab
+    let signed e_shoff
+}
+
+fn elf_err(string kind, string message) → ElfError {
+    return ElfError { kind ← kind, message ← message }
+}
+
+@ public
+fn format_elf_error(ElfError err) → string {
+    return "elf64 error [§{k}]: §{m}"(k: err.kind, m: err.message)
+}
+
+@ public
+fn machine_code(ElfMachine machine) → signed {
+    match machine {
+        case ElfMachine.X86_64 then return EM_X86_64
+        case ElfMachine.AArch64 then return EM_AARCH64
+    }
+}
+
+@ public
+fn reloc_elf_type(ElfRelocKind kind) → signed {
+    match kind {
+        case ElfRelocKind.X86_64Abs64 then return R_X86_64_64
+        case ElfRelocKind.X86_64Pc32 then return R_X86_64_PC32
+        case ElfRelocKind.X86_64Plt32 then return R_X86_64_PLT32
+        case ElfRelocKind.AArch64Abs64 then return R_AARCH64_ABS64
+        case ElfRelocKind.AArch64Call26 then return R_AARCH64_CALL26
+        case ElfRelocKind.AArch64AdrPrelPgHi21 then return R_AARCH64_ADR_PREL_PG_HI21
+        case ElfRelocKind.AArch64AddAbsLo12Nc then return R_AARCH64_ADD_ABS_LO12_NC
+    }
+}
+
+@ public
+fn reloc_machine(ElfRelocKind kind) → ElfMachine {
+    match kind {
+        case ElfRelocKind.X86_64Abs64 then return ElfMachine.X86_64
+        case ElfRelocKind.X86_64Pc32 then return ElfMachine.X86_64
+        case ElfRelocKind.X86_64Plt32 then return ElfMachine.X86_64
+        case ElfRelocKind.AArch64Abs64 then return ElfMachine.AArch64
+        case ElfRelocKind.AArch64Call26 then return ElfMachine.AArch64
+        case ElfRelocKind.AArch64AdrPrelPgHi21 then return ElfMachine.AArch64
+        case ElfRelocKind.AArch64AddAbsLo12Nc then return ElfMachine.AArch64
+    }
+}
+
+@ public
+fn byte_of(signed value) → b8 {
+    let u8 u ↤ value ∧ 0xFF ⊥ 0
+    return u ↦ b8
+}
+
+@ public
+fn bytes_from_signed(list<signed> values) → list<b8> ⇥ ElfError {
+    mut list<b8> out ← empty
+
+    for from values let v {
+        require v ≽ 0 and v ≼ 255 throw elf_err("byte-range", "byte value § out of [0‥255]"(v))
+        out.append(byte_of(v))
+    }
+
+    return out
+}
+
+@ public
+fn bytes_to_signed(list<b8> bytes) → list<signed> {
+    return bytes.map(fn (b8 b) capture → signed ∴ (b ↦ u8) ↦ signed)
+}
+
+@ public
+fn push_u16_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+}
+
+@ public
+fn push_u32_le(mut list<b8> out, signed v) → void {
+    out.append(byte_of(v))
+    out.append(byte_of(v ⇒ 8))
+    out.append(byte_of(v ⇒ 16))
+    out.append(byte_of(v ⇒ 24))
+}
+
+@ public
+fn push_u64_le(mut list<b8> out, signed v) → void {
+    push_u32_le(mut out, v ∧ 0xFFFFFFFF)
+    push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
+}
+
+fn pad_align(mut list<b8> out, signed align) → void {
+    if align ≼ 1 then return
+
+    let signed rem ← out.length() % align
+
+    if rem ≢ 0 {
+        let signed need ← align - rem
+
+        for range 0 ‥ need {
+            out.append(byte_of(0))
+        }
+    }
+}
+
+fn effective_section_align(signed align) → signed {
+    return when align ≻ 8 then align else 8
+}
+
+fn append_cstr(mut list<b8> tab, string s) → signed {
+    let signed off ← tab.length()
+    let list<b8> raw ↤ s
+    tab.extend(raw)
+    tab.append(byte_of(0))
+    return off
+}
+
+fn section_byte_length(SectionKind kind, ElfInput input) → signed {
+    match kind {
+        case SectionKind.Text then return input.text_bytes.length()
+        case SectionKind.Rodata then return input.rodata.length()
+        case SectionKind.Data then return input.rw_data.length()
+        case SectionKind.Bss then return input.bss_size
+    }
+}
+
+fn reloc_patch_width(ElfRelocKind kind) → signed {
+    match kind {
+        case ElfRelocKind.X86_64Abs64 then return 8
+        case ElfRelocKind.AArch64Abs64 then return 8
+        case _ then return 4
+    }
+}
+
+fn is_data_reloc_kind(ElfRelocKind kind) → bool {
+    match kind {
+        case ElfRelocKind.X86_64Abs64 then return true
+        case ElfRelocKind.X86_64Pc32 then return true
+        case ElfRelocKind.AArch64Abs64 then return true
+        case _ then return false
+    }
+}
+
+fn is_aarch64_insn_reloc(ElfRelocKind kind) → bool {
+    match kind {
+        case ElfRelocKind.AArch64Call26 then return true
+        case ElfRelocKind.AArch64AdrPrelPgHi21 then return true
+        case ElfRelocKind.AArch64AddAbsLo12Nc then return true
+        case _ then return false
+    }
+}
+
+fn validate_align(string section, signed align) → void ⇥ ElfError {
+    require align ≽ 1 and align ∧ (align - 1) ≡ 0 throw elf_err("invalid-section", "section `§{sec}` alignment §{a} must be a positive power of two"(sec: section, a: align))
+}
+
+fn validate_defined_syms(ElfInput input) → void ⇥ ElfError {
+    mut set<string> seen ← empty
+
+    for from input.defined let s {
+        reject s.name.is_empty() throw elf_err("invalid-symbol", "defined symbol name must not be empty")
+        reject seen.has(s.name) throw elf_err("duplicate-symbol", "duplicate defined symbol `§`"(s.name))
+        seen.add(s.name)
+        require s.offset ≽ 0 and s.size ≽ 0 throw elf_err("invalid-symbol", "symbol `§` offset and size must be non-negative"(s.name))
+        let signed sec_len ← section_byte_length(s.section, input)
+        require s.offset + s.size ≼ sec_len throw elf_err("invalid-symbol", "symbol `§{sym}` range [§{lo}‥§{hi}) exceeds section size §{len}"(sym: s.name, lo: s.offset, hi: s.offset + s.size, len: sec_len))
+    }
+}
+
+fn validate_one_reloc(ElfMachine machine, string section, ElfReloc r, signed sec_len, bool is_data_sec) → void ⇥ ElfError {
+    reject r.symbol.is_empty() throw elf_err("invalid-reloc", "§ relocation symbol name must not be empty"(section))
+    require reloc_machine(r.kind) ≡ machine throw elf_err("incompatible-reloc", "relocation for `§` in `§` is incompatible with target machine"(r.symbol, section))
+
+    if is_data_sec {
+        require is_data_reloc_kind(r.kind) throw elf_err("invalid-reloc", "instruction relocation for `§` is invalid in `.data`"(r.symbol))
+    }
+
+    let signed width ← reloc_patch_width(r.kind)
+    require r.offset ≽ 0 and r.offset + width ≼ sec_len throw elf_err("invalid-reloc", "relocation for `§{sym}` at [§{lo}‥§{hi}) exceeds `§{sec}` size §{len}"(sym: r.symbol, lo: r.offset, hi: r.offset + width, sec: section, len: sec_len))
+
+    if is_aarch64_insn_reloc(r.kind) {
+        require r.offset % 4 ≡ 0 throw elf_err("invalid-reloc", "AArch64 instruction relocation for `§` at offset § must be 4-byte aligned"(r.symbol, r.offset))
+    }
+}
+
+fn validate_relocs(ElfMachine machine, string section, list<ElfReloc> relocs, signed sec_len, bool is_data_sec) → void ⇥ ElfError {
+    for from relocs let r {
+        validate_one_reloc(machine, section, r, sec_len, is_data_sec)
+    }
+}
+
+fn validate_input(ElfMachine machine, ElfInput input) → void ⇥ ElfError {
+    require input.bss_size ≽ 0 throw elf_err("invalid-section", "`.bss` size § must be non-negative"(input.bss_size))
+    validate_align(".rodata", input.rodata_align)
+    validate_align(".data", input.rw_data_align)
+    validate_align(".bss", input.bss_align)
+    validate_defined_syms(input)
+    validate_relocs(machine, ".text", input.text_relocs, input.text_bytes.length(), false)
+    validate_relocs(machine, ".data", input.data_relocs, input.rw_data.length(), true)
+}
+
+fn has_sym_in_section(list<DefinedSym> syms, SectionKind target) → bool {
+    return syms.any(fn (DefinedSym s) capture ∴ s.section ≡ target)
+}
+
+fn plan_sections(ElfInput input) → SectionPlan {
+    let bool has_rodata ← input.rodata.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Rodata)
+    let bool has_data_relocs ← input.data_relocs.length() ≻ 0
+    let bool has_data ← input.rw_data.length() ≻ 0 or has_data_relocs or has_sym_in_section(input.defined, SectionKind.Data)
+    let bool has_bss ← input.bss_size ≻ 0 or has_sym_in_section(input.defined, SectionKind.Bss)
+    let bool has_text_relocs ← input.text_relocs.length() ≻ 0
+
+    mut signed next_idx ← 1
+    let signed text_shndx ← next_idx
+    next_idx ↑
+
+    mut signed rodata_shndx ← 0
+
+    if has_rodata {
+        rodata_shndx ← next_idx
+        next_idx ↑
+    }
+
+    mut signed data_shndx ← 0
+
+    if has_data {
+        data_shndx ← next_idx
+        next_idx ↑
+    }
+
+    mut signed bss_shndx ← 0
+
+    if has_bss {
+        bss_shndx ← next_idx
+        next_idx ↑
+    }
+
+    if has_text_relocs {
+        next_idx ↑
+    }
+
+    if has_data_relocs {
+        next_idx ↑
+    }
+
+    # .note.GNU-stack
+    next_idx ↑
+
+    let signed symtab_shndx ← next_idx
+    next_idx ↑
+    let signed strtab_shndx ← next_idx
+    next_idx ↑
+    let signed shstrtab_shndx ← next_idx
+    let signed shnum ← shstrtab_shndx + 1
+
+    return SectionPlan { has_rodata ← has_rodata, has_data ← has_data, has_bss ← has_bss, has_text_relocs ← has_text_relocs, has_data_relocs ← has_data_relocs, text_shndx ← text_shndx, rodata_shndx ← rodata_shndx, data_shndx ← data_shndx, bss_shndx ← bss_shndx, symtab_shndx ← symtab_shndx, strtab_shndx ← strtab_shndx, shstrtab_shndx ← shstrtab_shndx, shnum ← shnum }
+}
+
+fn resolve_sym_shndx(SectionKind section, SectionPlan plan) → signed {
+    match section {
+        case SectionKind.Text then return plan.text_shndx
+        case SectionKind.Rodata then return plan.rodata_shndx
+        case SectionKind.Data then return plan.data_shndx
+        case SectionKind.Bss then return plan.bss_shndx
+    }
+}
+
+fn resolve_sym_stt(SectionKind section) → signed {
+    match section {
+        case SectionKind.Text then return STT_FUNC
+        case _ then return STT_OBJECT
+    }
+}
+
+fn append_sym_entry(mut list<b8> symtab_bytes, signed st_name, signed st_info, signed st_shndx, signed st_value, signed st_size) → void {
+    push_u32_le(mut symtab_bytes, st_name)
+    symtab_bytes.append(byte_of(st_info))
+    symtab_bytes.append(byte_of(0))
+    push_u16_le(mut symtab_bytes, st_shndx)
+    push_u64_le(mut symtab_bytes, st_value)
+    push_u64_le(mut symtab_bytes, st_size)
+}
+
+fn collect_undef_names(ElfInput input, map<string, DefinedSym> def_by_name) → list<string> {
+    mut set<string> seen ← empty
+    mut list<string> names ← empty
+
+    for from input.text_relocs let r {
+        if ¬ def_by_name.has(r.symbol) and ¬ seen.has(r.symbol) {
+            seen.add(r.symbol)
+            names.append(r.symbol)
+        }
+    }
+
+    for from input.data_relocs let r {
+        if ¬ def_by_name.has(r.symbol) and ¬ seen.has(r.symbol) {
+            seen.add(r.symbol)
+            names.append(r.symbol)
+        }
+    }
+
+    return names.sorted<via asc>()
+}
+
+fn build_symtab(ElfInput input, SectionPlan plan) → SymtabData {
+    mut map<string, DefinedSym> def_by_name ← empty
+    mut list<string> def_names ← empty
+
+    for from input.defined let s {
+        def_by_name[s.name] ← s
+        def_names.append(s.name)
+    }
+
+    let list<string> sorted_defs ← def_names.sorted<via asc>()
+    let list<string> sorted_undefs ← collect_undef_names(input, def_by_name)
+
+    mut list<b8> strtab ← [byte_of(0)]
+    mut list<b8> symtab_bytes ← empty
+    mut map<string, signed> sym_idx_by_name ← empty
+
+    # Index 0: STN_UNDEF
+    append_sym_entry(mut symtab_bytes, 0, 0, 0, 0, 0)
+    mut signed next_sym_idx ← 1
+
+    # Local defined symbols first
+    for from sorted_defs let name {
+        let DefinedSym s ← def_by_name[name]
+
+        if ¬ s.global {
+            sym_idx_by_name[name] ← next_sym_idx
+            next_sym_idx ↑
+            let signed name_off ← append_cstr(mut strtab, name)
+            let signed info ← (STB_LOCAL ⇐ 4) ∨ resolve_sym_stt(s.section)
+            let signed shndx ← resolve_sym_shndx(s.section, plan)
+            append_sym_entry(mut symtab_bytes, name_off, info, shndx, s.offset, s.size)
+        }
+    }
+
+    let signed first_global_sym ← next_sym_idx
+
+    # Global defined symbols next
+    for from sorted_defs let name {
+        let DefinedSym s ← def_by_name[name]
+
+        if s.global {
+            sym_idx_by_name[name] ← next_sym_idx
+            next_sym_idx ↑
+            let signed name_off ← append_cstr(mut strtab, name)
+            let signed info ← (STB_GLOBAL ⇐ 4) ∨ resolve_sym_stt(s.section)
+            let signed shndx ← resolve_sym_shndx(s.section, plan)
+            append_sym_entry(mut symtab_bytes, name_off, info, shndx, s.offset, s.size)
+        }
+    }
+
+    # Undefined external symbols last
+    for from sorted_undefs let name {
+        sym_idx_by_name[name] ← next_sym_idx
+        next_sym_idx ↑
+        let signed name_off ← append_cstr(mut strtab, name)
+        let signed info ← (STB_GLOBAL ⇐ 4) ∨ STT_NOTYPE
+        append_sym_entry(mut symtab_bytes, name_off, info, 0, 0, 0)
+    }
+
+    return SymtabData { symtab_bytes ← symtab_bytes, strtab_bytes ← strtab, first_global_sym ← first_global_sym, sym_idx_by_name ← sym_idx_by_name }
+}
+
+fn encode_rela_entries(list<ElfReloc> relocs, map<string, signed> sym_idx_by_name) → list<b8> {
+    mut list<b8> out ← empty
+
+    for from relocs let r {
+        let signed sym_idx ← sym_idx_by_name[r.symbol]
+        let signed r_info ← (sym_idx ⇐ 32) ∨ reloc_elf_type(r.kind)
+        push_u64_le(mut out, r.offset)
+        push_u64_le(mut out, r_info)
+        push_u64_le(mut out, r.addend)
+    }
+
+    return out
+}
+
+fn build_shstrtab(SectionPlan plan) → ShstrtabData {
+    mut list<b8> shstrtab ← [byte_of(0)]
+    let signed name_text ← append_cstr(mut shstrtab, ".text")
+    let signed name_rodata ← when plan.has_rodata then append_cstr(mut shstrtab, ".rodata") else 0
+    let signed name_data ← when plan.has_data then append_cstr(mut shstrtab, ".data") else 0
+    let signed name_bss ← when plan.has_bss then append_cstr(mut shstrtab, ".bss") else 0
+    let signed name_rela_text ← when plan.has_text_relocs then append_cstr(mut shstrtab, ".rela.text") else 0
+    let signed name_rela_data ← when plan.has_data_relocs then append_cstr(mut shstrtab, ".rela.data") else 0
+    let signed name_note ← append_cstr(mut shstrtab, ".note.GNU-stack")
+    let signed name_symtab ← append_cstr(mut shstrtab, ".symtab")
+    let signed name_strtab ← append_cstr(mut shstrtab, ".strtab")
+    let signed name_shstrtab ← append_cstr(mut shstrtab, ".shstrtab")
+
+    return ShstrtabData { bytes ← shstrtab, name_text ← name_text, name_rodata ← name_rodata, name_data ← name_data, name_bss ← name_bss, name_rela_text ← name_rela_text, name_rela_data ← name_rela_data, name_note ← name_note, name_symtab ← name_symtab, name_strtab ← name_strtab, name_shstrtab ← name_shstrtab }
+}
+
+fn write_payloads(mut list<b8> out, ElfInput input, SectionPlan plan, SymtabData symtab, ShstrtabData shstrtab, list<b8> rela_text_bytes, list<b8> rela_data_bytes) → SectionOffsets {
+    pad_align(mut out, 16)
+    let signed off_text ← out.length()
+    out.extend(input.text_bytes)
+
+    let signed rodata_eff_align ← effective_section_align(input.rodata_align)
+    mut signed off_rodata ← 0
+
+    if plan.has_rodata {
+        pad_align(mut out, rodata_eff_align)
+        off_rodata ← out.length()
+        out.extend(input.rodata)
+    }
+
+    let signed data_eff_align ← effective_section_align(input.rw_data_align)
+    mut signed off_data ← 0
+
+    if plan.has_data {
+        pad_align(mut out, data_eff_align)
+        off_data ← out.length()
+        out.extend(input.rw_data)
+    }
+
+    let signed bss_eff_align ← effective_section_align(input.bss_align)
+    mut signed off_bss ← 0
+
+    if plan.has_bss {
+        pad_align(mut out, bss_eff_align)
+        off_bss ← out.length()
+    }
+
+    mut signed off_rela_text ← 0
+
+    if plan.has_text_relocs {
+        pad_align(mut out, 8)
+        off_rela_text ← out.length()
+        out.extend(rela_text_bytes)
+    }
+
+    mut signed off_rela_data ← 0
+
+    if plan.has_data_relocs {
+        pad_align(mut out, 8)
+        off_rela_data ← out.length()
+        out.extend(rela_data_bytes)
+    }
+
+    let signed off_note ← out.length()
+    pad_align(mut out, 8)
+    let signed off_symtab ← out.length()
+    out.extend(symtab.symtab_bytes)
+
+    let signed off_strtab ← out.length()
+    out.extend(symtab.strtab_bytes)
+
+    let signed off_shstrtab ← out.length()
+    out.extend(shstrtab.bytes)
+
+    pad_align(mut out, 8)
+    let signed e_shoff ← out.length()
+
+    return SectionOffsets { off_text ← off_text, off_rodata ← off_rodata, rodata_eff_align ← rodata_eff_align, off_data ← off_data, data_eff_align ← data_eff_align, off_bss ← off_bss, bss_eff_align ← bss_eff_align, off_rela_text ← off_rela_text, off_rela_data ← off_rela_data, off_note ← off_note, off_symtab ← off_symtab, off_strtab ← off_strtab, off_shstrtab ← off_shstrtab, e_shoff ← e_shoff }
+}
+
+fn push_shdr(mut list<b8> out, signed sh_name, signed sh_type, signed sh_flags, signed sh_offset, signed sh_size, signed sh_link, signed sh_info, signed sh_addralign, signed sh_entsize) → void {
+    push_u32_le(mut out, sh_name)
+    push_u32_le(mut out, sh_type)
+    push_u64_le(mut out, sh_flags)
+    push_u64_le(mut out, 0)
+    push_u64_le(mut out, sh_offset)
+    push_u64_le(mut out, sh_size)
+    push_u32_le(mut out, sh_link)
+    push_u32_le(mut out, sh_info)
+    push_u64_le(mut out, sh_addralign)
+    push_u64_le(mut out, sh_entsize)
+}
+
+fn write_shdrs(mut list<b8> out, ElfInput input, SectionPlan plan, SymtabData symtab, ShstrtabData shstrtab, SectionOffsets offs, signed rela_text_len, signed rela_data_len) → void {
+    # Section header 0: SHT_NULL
+    push_shdr(mut out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    # Section header 1: .text
+    push_shdr(mut out, shstrtab.name_text, SHT_PROGBITS, SHF_ALLOC ∨ SHF_EXECINSTR, offs.off_text, input.text_bytes.length(), 0, 0, 16, 0)
+
+    if plan.has_rodata {
+        push_shdr(mut out, shstrtab.name_rodata, SHT_PROGBITS, SHF_ALLOC, offs.off_rodata, input.rodata.length(), 0, 0, offs.rodata_eff_align, 0)
+    }
+
+    if plan.has_data {
+        push_shdr(mut out, shstrtab.name_data, SHT_PROGBITS, SHF_ALLOC ∨ SHF_WRITE, offs.off_data, input.rw_data.length(), 0, 0, offs.data_eff_align, 0)
+    }
+
+    if plan.has_bss {
+        push_shdr(mut out, shstrtab.name_bss, SHT_NOBITS, SHF_ALLOC ∨ SHF_WRITE, offs.off_bss, input.bss_size, 0, 0, offs.bss_eff_align, 0)
+    }
+
+    if plan.has_text_relocs {
+        push_shdr(mut out, shstrtab.name_rela_text, SHT_RELA, SHF_INFO_LINK, offs.off_rela_text, rela_text_len, plan.symtab_shndx, plan.text_shndx, 8, 24)
+    }
+
+    if plan.has_data_relocs {
+        push_shdr(mut out, shstrtab.name_rela_data, SHT_RELA, SHF_INFO_LINK, offs.off_rela_data, rela_data_len, plan.symtab_shndx, plan.data_shndx, 8, 24)
+    }
+
+    push_shdr(mut out, shstrtab.name_note, SHT_PROGBITS, 0, offs.off_note, 0, 0, 0, 1, 0)
+    push_shdr(mut out, shstrtab.name_symtab, SHT_SYMTAB, 0, offs.off_symtab, symtab.symtab_bytes.length(), plan.strtab_shndx, symtab.first_global_sym, 8, 24)
+    push_shdr(mut out, shstrtab.name_strtab, SHT_STRTAB, 0, offs.off_strtab, symtab.strtab_bytes.length(), 0, 0, 1, 0)
+    push_shdr(mut out, shstrtab.name_shstrtab, SHT_STRTAB, 0, offs.off_shstrtab, shstrtab.bytes.length(), 0, 0, 1, 0)
+}
+
+fn patch_elf64_ehdr(mut list<b8> out, ElfMachine machine, signed e_shoff, signed shnum, signed shstrtab_shndx) → void {
+    mut list<b8> hdr ← |7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00|
+    push_u16_le(mut hdr, ET_REL)
+    push_u16_le(mut hdr, machine_code(machine))
+    push_u32_le(mut hdr, EV_CURRENT)
+    push_u64_le(mut hdr, 0)
+    push_u64_le(mut hdr, 0)
+    push_u64_le(mut hdr, e_shoff)
+    push_u32_le(mut hdr, 0)
+    push_u16_le(mut hdr, 64)
+    push_u16_le(mut hdr, 0)
+    push_u16_le(mut hdr, 0)
+    push_u16_le(mut hdr, 64)
+    push_u16_le(mut hdr, shnum)
+    push_u16_le(mut hdr, shstrtab_shndx)
+
+    for range 0 ‥ 64 let i {
+        out[i] ← hdr[i]
+    }
+}
+
+@ public
+fn emit_object(ElfMachine machine, ElfInput input) → list<b8> ⇥ ElfError {
+    validate_input(machine, input)
+
+    let SectionPlan plan ← plan_sections(input)
+    let SymtabData symtab ← build_symtab(input, plan)
+    let list<b8> rela_text_bytes ← encode_rela_entries(input.text_relocs, symtab.sym_idx_by_name)
+    let list<b8> rela_data_bytes ← encode_rela_entries(input.data_relocs, symtab.sym_idx_by_name)
+    let ShstrtabData shstrtab ← build_shstrtab(plan)
+
+    # Reserve 64-byte Elf64_Ehdr
+    mut list<b8> out ← empty
+
+    for range 0 ‥ 64 {
+        out.append(byte_of(0))
+    }
+
+    let SectionOffsets offs ← write_payloads(mut out, input, plan, symtab, shstrtab, rela_text_bytes, rela_data_bytes)
+    write_shdrs(mut out, input, plan, symtab, shstrtab, offs, rela_text_bytes.length(), rela_data_bytes.length())
+    patch_elf64_ehdr(mut out, machine, offs.e_shoff, plan.shnum, plan.shstrtab_shndx)
+
+    return out
+}
+
+@ public
+fn emit_x86_64_object(ElfInput input) → list<b8> ⇥ ElfError {
+    return emit_object(ElfMachine.X86_64, input)
+}
+
+@ public
+fn emit_aarch64_object(ElfInput input) → list<b8> ⇥ ElfError {
+    return emit_object(ElfMachine.AArch64, input)
+}
+
++++ faber test
+import from "./elf"
+
+fn rd_u8(list<b8> data, signed off) → signed {
+    return (data[off] ↦ u8) ↦ signed
+}
+
+fn rd_u16_le(list<b8> data, signed off) → signed {
+    return rd_u8(data, off) ∨ (rd_u8(data, off + 1) ⇐ 8)
+}
+
+fn rd_u32_le(list<b8> data, signed off) → signed {
+    return rd_u16_le(data, off) ∨ (rd_u16_le(data, off + 2) ⇐ 16)
+}
+
+fn rd_u64_le(list<b8> data, signed off) → signed {
+    return rd_u32_le(data, off) ∨ (rd_u32_le(data, off + 4) ⇐ 32)
+}
+
+fn rd_i64_le(list<b8> data, signed off) → signed {
+    let signed lo ← rd_u32_le(data, off)
+    let signed hi_u ← rd_u32_le(data, off + 4)
+    let signed hi ← when hi_u ≽ 2147483648 then hi_u - 4294967296 else hi_u
+    return lo ∨ (hi ⇐ 32)
+}
+
+fn rd_cstr(list<b8> data, signed off) → string {
+    mut list<b8> raw ← empty
+    mut signed i ← off
+
+    for ∞ while i ≺ data.length() {
+        let b8 b ← data[i]
+
+        if rd_u8(data, i) ≡ 0 then break
+
+        raw.append(b)
+        i ↑
+    }
+
+    return raw ↦ string ⊥ ""
+}
+
+fn find_section_shdr(list<b8> obj, string name) → signed {
+    let signed e_shoff ← rd_u64_le(obj, 40)
+    let signed e_shnum ← rd_u16_le(obj, 60)
+    let signed e_shstrndx ← rd_u16_le(obj, 62)
+    let signed shstr_hdr ← e_shoff + e_shstrndx * 64
+    let signed shstr_off ← rd_u64_le(obj, shstr_hdr + 24)
+
+    for range 0 ‥ e_shnum let idx {
+        let signed sh ← e_shoff + idx * 64
+        let signed sh_name ← rd_u32_le(obj, sh)
+
+        if rd_cstr(obj, shstr_off + sh_name) ≡ name then return sh
+    }
+
+    return -1
+}
+
+fn collect_rela_entries(list<b8> obj, string sec_name) → list<string> {
+    let signed rela_sh ← find_section_shdr(obj, sec_name)
+
+    if rela_sh ≺ 0 then return empty
+
+    let signed rela_off ← rd_u64_le(obj, rela_sh + 24)
+    let signed rela_size ← rd_u64_le(obj, rela_sh + 32)
+    let signed symtab_sh ← find_section_shdr(obj, ".symtab")
+    let signed symtab_off ← rd_u64_le(obj, symtab_sh + 24)
+    let signed strtab_sh ← find_section_shdr(obj, ".strtab")
+    let signed strtab_off ← rd_u64_le(obj, strtab_sh + 24)
+    mut list<string> out ← empty
+    mut signed pos ← 0
+
+    for ∞ while pos ≺ rela_size {
+        let signed r_off ← rd_u64_le(obj, rela_off + pos)
+        let signed r_info ← rd_u64_le(obj, rela_off + pos + 8)
+        let signed r_addend ← rd_i64_le(obj, rela_off + pos + 16)
+        let signed sym_idx ← (r_info ⇒ 32) ∧ 0xFFFFFFFF
+        let signed r_type ← r_info ∧ 0xFFFFFFFF
+        let signed sym_off ← symtab_off + sym_idx * 24
+        let signed st_name ← rd_u32_le(obj, sym_off)
+        let string sym_name ← rd_cstr(obj, strtab_off + st_name)
+        out.append("§:§:§:§"(r_off, sym_name, r_type, r_addend))
+        pos ← pos + 24
+    }
+
+    return out
+}
+
+fn collect_sym_summary(list<b8> obj) → list<string> {
+    let signed symtab_sh ← find_section_shdr(obj, ".symtab")
+    let signed symtab_off ← rd_u64_le(obj, symtab_sh + 24)
+    let signed symtab_size ← rd_u64_le(obj, symtab_sh + 32)
+    let signed strtab_sh ← find_section_shdr(obj, ".strtab")
+    let signed strtab_off ← rd_u64_le(obj, strtab_sh + 24)
+    mut list<string> out ← empty
+    mut signed pos ← 0
+
+    for ∞ while pos ≺ symtab_size {
+        let signed sym_off ← symtab_off + pos
+        let signed st_name ← rd_u32_le(obj, sym_off)
+        let signed st_info ← rd_u8(obj, sym_off + 4)
+        let signed st_shndx ← rd_u16_le(obj, sym_off + 6)
+        let signed st_value ← rd_u64_le(obj, sym_off + 8)
+        let signed st_size ← rd_u64_le(obj, sym_off + 16)
+        let string sym_name ← rd_cstr(obj, strtab_off + st_name)
+        out.append("§:§:§:§:§"(sym_name, st_info, st_shndx, st_value, st_size))
+        pos ← pos + 24
+    }
+
+    return out
+}
+
+fn emit_err_kind(elf.ElfMachine machine, elf.ElfInput input) → string {
+    do {
+        let _ ? ← elf.emit_object(machine, input)
+        return ""
+    }
+    catch err {
+        return err.kind
+    }
+}
+
+fn must_emit(elf.ElfMachine machine, elf.ElfInput input) → list<b8> {
+    do {
+        return elf.emit_object(machine, input)
+    }
+    catch err {
+        panic elf.format_elf_error(err)
+    }
+}
+
+describe "norma:object/elf" {
+    test "x86-64 empty minimal object matches canonical ELF64 layout" {
+        let elf.ElfInput input ← elf.ElfInput {
+            text_bytes ← empty,
+            rodata ← empty,
+            rodata_align ← 8,
+            rw_data ← empty,
+            rw_data_align ← 8,
+            bss_size ← 0,
+            bss_align ← 8,
+            defined ← empty,
+            text_relocs ← empty,
+            data_relocs ← empty
+        }
+        let list<b8> obj ← must_emit(elf.ElfMachine.X86_64, input)
+        assert obj[0 ‥ 6] ≅ |7f 45 4c 46 02 01|
+        assert rd_u16_le(obj, 16) ≡ elf.ET_REL
+        assert rd_u16_le(obj, 18) ≡ elf.EM_X86_64
+        assert rd_u32_le(obj, 20) ≡ elf.EV_CURRENT
+        assert rd_u16_le(obj, 52) ≡ 64
+        assert rd_u16_le(obj, 58) ≡ 64
+        assert rd_u16_le(obj, 60) ≡ 6
+        assert rd_u16_le(obj, 62) ≡ 5
+        assert find_section_shdr(obj, ".text") ≻ 0
+        assert find_section_shdr(obj, ".note.GNU-stack") ≻ 0
+        assert find_section_shdr(obj, ".symtab") ≻ 0
+        assert find_section_shdr(obj, ".strtab") ≻ 0
+        assert find_section_shdr(obj, ".shstrtab") ≻ 0
+        assert find_section_shdr(obj, ".rodata") ≺ 0
+        assert find_section_shdr(obj, ".data") ≺ 0
+        assert find_section_shdr(obj, ".bss") ≺ 0
+    }
+
+    test "x86-64 sections, symbol ordering, alignment, and relocations" {
+        let elf.ElfInput input ← elf.ElfInput {
+            text_bytes ← |b8 2a 00 00 00 e8 00 00 00 00 c3|,
+            rodata ← |88 77 66 55 44 33 22 11|,
+            rodata_align ← 16,
+            rw_data ← |00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00|,
+            rw_data_align ← 16,
+            bss_size ← 16,
+            bss_align ← 16,
+            defined ← [
+                elf.DefinedSym { name ← "answer", section ← elf.SectionKind.Text, offset ← 0, size ← 11, global ← true },
+                elf.DefinedSym { name ← ".Lro", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
+                elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true },
+                elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true },
+                elf.DefinedSym { name ← "helper", section ← elf.SectionKind.Text, offset ← 0, size ← 5, global ← false }
+            ],
+            text_relocs ← [
+                elf.ElfReloc { offset ← 1, symbol ← ".Lro", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← -4 },
+                elf.ElfReloc { offset ← 6, symbol ← "ext_fn", kind ← elf.ElfRelocKind.X86_64Plt32, addend ← -4 }
+            ],
+            data_relocs ← [
+                elf.ElfReloc { offset ← 0, symbol ← ".Lro", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 },
+                elf.ElfReloc { offset ← 8, symbol ← "answer", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 }
+            ]
+        }
+        let list<b8> obj ← must_emit(elf.ElfMachine.X86_64, input)
+        assert rd_u16_le(obj, 18) ≡ elf.EM_X86_64
+        assert rd_u16_le(obj, 60) ≡ 11
+        assert rd_u16_le(obj, 62) ≡ 10
+
+        let signed ro_sh ← find_section_shdr(obj, ".rodata")
+        let signed data_sh ← find_section_shdr(obj, ".data")
+        let signed bss_sh ← find_section_shdr(obj, ".bss")
+        let signed sym_sh ← find_section_shdr(obj, ".symtab")
+        assert rd_u64_le(obj, ro_sh + 24) % 16 ≡ 0
+        assert rd_u64_le(obj, ro_sh + 48) ≡ 16
+        assert rd_u64_le(obj, data_sh + 24) % 16 ≡ 0
+        assert rd_u64_le(obj, data_sh + 48) ≡ 16
+        assert rd_u32_le(obj, bss_sh + 4) ≡ elf.SHT_NOBITS
+        assert rd_u64_le(obj, bss_sh + 24) % 16 ≡ 0
+        assert rd_u64_le(obj, bss_sh + 48) ≡ 16
+
+        # sh_info on .symtab is first global symbol index (STN_UNDEF + 2 locals = 3)
+        assert rd_u32_le(obj, sym_sh + 44) ≡ 3
+        let list<string> syms ← collect_sym_summary(obj)
+        assert syms ≅ [
+            ":0:0:0:0",
+            ".Lro:1:2:0:8",
+            "helper:2:1:0:5",
+            "answer:18:1:0:11",
+            "bss_slot:17:4:0:16",
+            "ptr_table:17:3:0:16",
+            "ext_fn:16:0:0:0"
+        ]
+        assert collect_rela_entries(obj, ".rela.text") ≅ [
+            "1:.Lro:2:-4",
+            "6:ext_fn:4:-4"
+        ]
+        assert collect_rela_entries(obj, ".rela.data") ≅ [
+            "0:.Lro:1:0",
+            "8:answer:1:0"
+        ]
+    }
+
+    test "aarch64 machine header and all AArch64 relocation types" {
+        let elf.ElfInput input ← elf.ElfInput {
+            text_bytes ← |00 00 00 90 00 00 00 91 00 00 00 94 c0 03 5f d6|,
+            rodata ← |11 22 33 44 55 66 77 88|,
+            rodata_align ← 8,
+            rw_data ← |00 00 00 00 00 00 00 00|,
+            rw_data_align ← 8,
+            bss_size ← 0,
+            bss_align ← 8,
+            defined ← [
+                elf.DefinedSym { name ← "main", section ← elf.SectionKind.Text, offset ← 0, size ← 16, global ← true },
+                elf.DefinedSym { name ← ".Lro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
+                elf.DefinedSym { name ← "fn_ptr", section ← elf.SectionKind.Data, offset ← 0, size ← 8, global ← true }
+            ],
+            text_relocs ← [
+                elf.ElfReloc { offset ← 0, symbol ← ".Lro_val", kind ← elf.ElfRelocKind.AArch64AdrPrelPgHi21, addend ← 0 },
+                elf.ElfReloc { offset ← 4, symbol ← ".Lro_val", kind ← elf.ElfRelocKind.AArch64AddAbsLo12Nc, addend ← 0 },
+                elf.ElfReloc { offset ← 8, symbol ← "puts", kind ← elf.ElfRelocKind.AArch64Call26, addend ← 0 }
+            ],
+            data_relocs ← [
+                elf.ElfReloc { offset ← 0, symbol ← "main", kind ← elf.ElfRelocKind.AArch64Abs64, addend ← 4 }
+            ]
+        }
+        let list<b8> obj ← must_emit(elf.ElfMachine.AArch64, input)
+        assert obj[0 ‥ 6] ≅ |7f 45 4c 46 02 01|
+        assert rd_u16_le(obj, 16) ≡ elf.ET_REL
+        assert rd_u16_le(obj, 18) ≡ elf.EM_AARCH64
+        assert collect_rela_entries(obj, ".rela.text") ≅ [
+            "0:.Lro_val:275:0",
+            "4:.Lro_val:277:0",
+            "8:puts:283:0"
+        ]
+        assert collect_rela_entries(obj, ".rela.data") ≅ [
+            "0:main:257:4"
+        ]
+    }
+
+    test "fail-closed invalid section, symbol, and relocation inputs" {
+        let elf.ElfInput base ← elf.ElfInput {
+            text_bytes ← |00 00 00 00 00 00 00 00|,
+            rodata ← |01 02 03 04|,
+            rodata_align ← 8,
+            rw_data ← |01 02 03 04 05 06 07 08|,
+            rw_data_align ← 8,
+            bss_size ← 8,
+            bss_align ← 8,
+            defined ← empty,
+            text_relocs ← empty,
+            data_relocs ← empty
+        }
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput { bss_size ← -1 } from base) ≡ "invalid-section"
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput { rodata_align ← 0 } from base) ≡ "invalid-section"
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput { rw_data_align ← 3 } from base) ≡ "invalid-section"
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput { bss_align ← -8 } from base) ≡ "invalid-section"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [elf.DefinedSym { name ← "", section ← elf.SectionKind.Text, offset ← 0, size ← 4, global ← true }]
+        } from base) ≡ "invalid-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [
+                elf.DefinedSym { name ← "dup", section ← elf.SectionKind.Text, offset ← 0, size ← 4, global ← true },
+                elf.DefinedSym { name ← "dup", section ← elf.SectionKind.Text, offset ← 4, size ← 4, global ← false }
+            ]
+        } from base) ≡ "duplicate-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [elf.DefinedSym { name ← "oob", section ← elf.SectionKind.Rodata, offset ← 2, size ← 4, global ← true }]
+        } from base) ≡ "invalid-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← 0, symbol ← "foo", kind ← elf.ElfRelocKind.AArch64Call26, addend ← 0 }]
+        } from base) ≡ "incompatible-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.AArch64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← 0, symbol ← "foo", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← -4 }]
+        } from base) ≡ "incompatible-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.AArch64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← 2, symbol ← "foo", kind ← elf.ElfRelocKind.AArch64Call26, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← 6, symbol ← "foo", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.AArch64, elf.ElfInput {
+            data_relocs ← [elf.ElfReloc { offset ← 0, symbol ← "foo", kind ← elf.ElfRelocKind.AArch64Call26, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            data_relocs ← [elf.ElfReloc { offset ← 0, symbol ← "foo", kind ← elf.ElfRelocKind.X86_64Plt32, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [elf.DefinedSym { name ← "neg_off", section ← elf.SectionKind.Text, offset ← -1, size ← 2, global ← true }]
+        } from base) ≡ "invalid-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [elf.DefinedSym { name ← "neg_sz", section ← elf.SectionKind.Bss, offset ← 0, size ← -1, global ← true }]
+        } from base) ≡ "invalid-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            defined ← [elf.DefinedSym { name ← "bss_oob", section ← elf.SectionKind.Bss, offset ← 4, size ← 8, global ← true }]
+        } from base) ≡ "invalid-symbol"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← 0, symbol ← "", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+
+        assert emit_err_kind(elf.ElfMachine.X86_64, elf.ElfInput {
+            text_relocs ← [elf.ElfReloc { offset ← -1, symbol ← "foo", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← 0 }]
+        } from base) ≡ "invalid-reloc"
+    }
+
+    test "byte helpers and x86-64/aarch64 wrapper parity" {
+        do {
+            let list<b8> raw ← elf.bytes_from_signed([0x7f, 0x45, 0x4c, 0x46])
+            assert raw ≅ |7f 45 4c 46|
+            assert elf.bytes_to_signed(raw) ≅ [0x7f, 0x45, 0x4c, 0x46]
+        }
+        catch err {
+            panic elf.format_elf_error(err)
+        }
+
+        mut bool byte_oob ← false
+
+        do {
+            let _ ? ← elf.bytes_from_signed([256])
+        }
+        catch err {
+            byte_oob ← err.kind ≡ "byte-range"
+        }
+
+        assert byte_oob
+
+        let elf.ElfInput minimal ← elf.ElfInput {
+            text_bytes ← |c3|,
+            rodata ← empty,
+            rodata_align ← 8,
+            rw_data ← empty,
+            rw_data_align ← 8,
+            bss_size ← 0,
+            bss_align ← 8,
+            defined ← [elf.DefinedSym { name ← "ret0", section ← elf.SectionKind.Text, offset ← 0, size ← 1, global ← true }],
+            text_relocs ← empty,
+            data_relocs ← empty
+        }
+        do {
+            let list<b8> x86_a ← elf.emit_object(elf.ElfMachine.X86_64, minimal)
+            let list<b8> x86_b ← elf.emit_x86_64_object(minimal)
+            let list<b8> arm_a ← elf.emit_object(elf.ElfMachine.AArch64, minimal)
+            let list<b8> arm_b ← elf.emit_aarch64_object(minimal)
+            assert x86_a ≅ x86_b
+            assert arm_a ≅ arm_b
+            assert x86_a.length() ≡ 560
+            assert arm_a.length() ≡ 560
+        }
+        catch err {
+            panic elf.format_elf_error(err)
+        }
+    }
+}

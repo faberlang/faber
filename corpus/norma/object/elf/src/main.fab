@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:object/elf ELF64 relocatable object writer.
+import from "norma:console"
+import from "norma:object/elf"
+
+fn expect_error(elf.ElfMachine machine, elf.ElfInput input) → string {
+    do {
+        let _ ? ← elf.emit_object(machine, input)
+        panic "expected ELF validation failure"
+    }
+    catch err {
+        return elf.format_elf_error(err)
+    }
+}
+
+main {
+    assert elf.machine_code(elf.ElfMachine.X86_64) ≡ elf.EM_X86_64
+    assert elf.machine_code(elf.ElfMachine.AArch64) ≡ elf.EM_AARCH64
+    assert elf.reloc_elf_type(elf.ElfRelocKind.X86_64Pc32) ≡ elf.R_X86_64_PC32
+    assert elf.reloc_elf_type(elf.ElfRelocKind.AArch64Call26) ≡ elf.R_AARCH64_CALL26
+    assert elf.reloc_machine(elf.ElfRelocKind.X86_64Plt32) ≡ elf.ElfMachine.X86_64
+    assert elf.reloc_machine(elf.ElfRelocKind.AArch64AdrPrelPgHi21) ≡ elf.ElfMachine.AArch64
+
+    mut list<b8> buf ← empty
+    buf.append(elf.byte_of(0x7f))
+    elf.push_u16_le(mut buf, 0x1234)
+    elf.push_u32_le(mut buf, 0x12345678)
+    elf.push_u64_le(mut buf, 0x0102030405060708)
+    assert buf.length() ≡ 15
+
+    do {
+        let list<b8> raw ← elf.bytes_from_signed([0x7f, 0x45, 0x4c, 0x46])
+        let list<signed> back ← elf.bytes_to_signed(raw)
+        assert back ≅ [0x7f, 0x45, 0x4c, 0x46]
+    }
+    catch err {
+        panic elf.format_elf_error(err)
+    }
+
+    let elf.ElfInput x86_in ← elf.ElfInput { text_bytes ← |b8 2a 00 00 00 e8 00 00 00 00 c3|, rodata ← |88 77 66 55 44 33 22 11|, rodata_align ← 16, rw_data ← |00 00 00 00 00 00 00 00|, rw_data_align ← 8, bss_size ← 16, bss_align ← 16, defined ← [elf.DefinedSym { name ← "answer", section ← elf.SectionKind.Text, offset ← 0, size ← 11, global ← true }, elf.DefinedSym { name ← ".Lro", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false }], text_relocs ← [elf.ElfReloc { offset ← 6, symbol ← "ext_fn", kind ← elf.ElfRelocKind.X86_64Plt32, addend ← -4 }], data_relocs ← [elf.ElfReloc { offset ← 0, symbol ← ".Lro", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 }] }
+
+    let elf.ElfInput arm_in ← elf.ElfInput { text_bytes ← |00 00 00 90 00 00 00 91 00 00 00 94 c0 03 5f d6|, rodata ← |11 22 33 44 55 66 77 88|, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← [elf.DefinedSym { name ← "main", section ← elf.SectionKind.Text, offset ← 0, size ← 16, global ← true }, elf.DefinedSym { name ← ".Lro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false }], text_relocs ← [elf.ElfReloc { offset ← 0, symbol ← ".Lro_val", kind ← elf.ElfRelocKind.AArch64AdrPrelPgHi21, addend ← 0 }, elf.ElfReloc { offset ← 4, symbol ← ".Lro_val", kind ← elf.ElfRelocKind.AArch64AddAbsLo12Nc, addend ← 0 }, elf.ElfReloc { offset ← 8, symbol ← "puts", kind ← elf.ElfRelocKind.AArch64Call26, addend ← 0 }], data_relocs ← empty }
+
+    mut signed x86_len ← 0
+    mut signed arm_len ← 0
+
+    do {
+        let list<b8> x86_obj ← elf.emit_x86_64_object(x86_in)
+        let list<b8> arm_obj ← elf.emit_aarch64_object(arm_in)
+        x86_len ← x86_obj.length()
+        arm_len ← arm_obj.length()
+        assert x86_obj[0 ‥ 4] ≡ |7f 45 4c 46|
+        assert arm_obj[0 ‥ 4] ≡ |7f 45 4c 46|
+    }
+    catch err {
+        panic elf.format_elf_error(err)
+    }
+
+    let string err_msg ← expect_error(elf.ElfMachine.X86_64, elf.ElfInput { bss_size ← -1 } from x86_in)
+    assert err_msg.contains("invalid-section")
+    console.out ⇇ "ok: norma:object/elf x86_64=§ aarch64=§\n"(x86_len, arm_len)
+}
+
++++ text stdout
+ok: norma:object/elf x86_64=1056 aarch64=856
