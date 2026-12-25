@@ -361,52 +361,70 @@ fn require_origin_handle(
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    static NUMERIC_SCOPE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn validate_numeric_block(
     block: &AirBlock,
     types: &[AirType],
     visible: &mut FxHashMap<AirValueId, TypeId>,
 ) -> Result<(), DocumentCodecError> {
-    for binding in &block.bindings {
-        let ty = &types[binding.ty.0 as usize];
-        match &binding.expr {
-            AirExpr::Literal(literal) if literal.is_exact() && *ty != AirType::Exact => {
-                return Err(invalid_graph("widthless literal must have exact type"));
-            }
-            AirExpr::Literal(AirLiteral::Float(_)) if *ty == AirType::Exact => {
-                return Err(invalid_graph("machine float cannot have exact type"));
-            }
-            AirExpr::Materialize { width, value } => {
-                if visible.get(value).map(|id| &types[id.0 as usize]) != Some(&AirType::Exact) {
-                    return Err(invalid_graph("materialize operand must have exact type"));
+    let mut undo = Vec::with_capacity(block.bindings.len());
+    let result = (|| {
+        for binding in &block.bindings {
+            let ty = &types[binding.ty.0 as usize];
+            match &binding.expr {
+                AirExpr::Literal(literal) if literal.is_exact() && *ty != AirType::Exact => {
+                    return Err(invalid_graph("widthless literal must have exact type"));
                 }
-                if !matches!(ty, AirType::Width(result) | AirType::PolicyFloat { width: result, .. } | AirType::RangedFloat { width: result, .. } if result == width)
-                {
-                    return Err(invalid_graph(
-                        "materialize result type must match its width",
-                    ));
+                AirExpr::Literal(AirLiteral::Float(_)) if *ty == AirType::Exact => {
+                    return Err(invalid_graph("machine float cannot have exact type"));
                 }
-            }
-            AirExpr::Block(inner) => validate_numeric_block(inner, types, &mut visible.clone())?,
-            AirExpr::If {
-                then_block,
-                else_block,
-                ..
-            } => {
-                validate_numeric_block(then_block, types, &mut visible.clone())?;
-                if let Some(other) = else_block {
-                    validate_numeric_block(other, types, &mut visible.clone())?;
+                AirExpr::Materialize { width, value } => {
+                    if visible.get(value).map(|id| &types[id.0 as usize]) != Some(&AirType::Exact) {
+                        return Err(invalid_graph("materialize operand must have exact type"));
+                    }
+                    if !matches!(ty, AirType::Width(result) | AirType::PolicyFloat { width: result, .. } | AirType::RangedFloat { width: result, .. } if result == width)
+                    {
+                        return Err(invalid_graph(
+                            "materialize result type must match its width",
+                        ));
+                    }
                 }
-            }
-            AirExpr::Match { arms, .. } => {
-                for arm in arms {
-                    validate_numeric_block(&arm.body, types, &mut visible.clone())?;
+                AirExpr::Block(inner) => validate_numeric_block(inner, types, visible)?,
+                AirExpr::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    validate_numeric_block(then_block, types, visible)?;
+                    if let Some(other) = else_block {
+                        validate_numeric_block(other, types, visible)?;
+                    }
                 }
+                AirExpr::Match { arms, .. } => {
+                    for arm in arms {
+                        validate_numeric_block(&arm.body, types, visible)?;
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+            #[cfg(test)]
+            NUMERIC_SCOPE_WRITES.with(|count| count.set(count.get() + 1));
+            undo.push((binding.value, visible.insert(binding.value, binding.ty)));
         }
-        visible.insert(binding.value, binding.ty);
+        Ok(())
+    })();
+    for (value, previous) in undo.into_iter().rev() {
+        if let Some(ty) = previous {
+            visible.insert(value, ty);
+        } else {
+            visible.remove(&value);
+        }
     }
-    Ok(())
+    result
 }
 
 fn validate_type_handles(doc: &AirDocument) -> Result<(), DocumentCodecError> {
