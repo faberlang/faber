@@ -673,7 +673,7 @@ impl FnLowerer<'_> {
                     if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
                         self.write_option_into_addr(
                             err_ptr,
-                            PhysicalOrigin::Unknown,
+                            PhysicalOrigin::OutParam,
                             layout,
                             err_val,
                             cursor,
@@ -682,7 +682,7 @@ impl FnLowerer<'_> {
                     } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
                         self.write_union_into_addr(
                             err_ptr,
-                            PhysicalOrigin::Unknown,
+                            PhysicalOrigin::OutParam,
                             layout,
                             err_val,
                             cursor,

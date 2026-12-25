@@ -47,6 +47,9 @@ pub(crate) enum PhysicalOrigin {
     Place(MirPlaceBase),
     /// Address of a freshly allocated local stack slot never bound to a `MirPlaceBase`.
     FreshSlot(SlotId),
+    /// Caller-allocated out-parameter slot (`ret_out_ptr` or `err_ptr`), disjoint from
+    /// every callee `Place(_)` and `FreshSlot(_)`.
+    OutParam,
     /// Opaque or potentially aliasing address (always staged before copying).
     Unknown,
 }
@@ -57,14 +60,16 @@ impl PhysicalOrigin {
             (Self::Place(d), Self::Place(s)) => d != s,
             (Self::FreshSlot(a), Self::FreshSlot(b)) => a != b,
             (Self::FreshSlot(_), Self::Place(_)) | (Self::Place(_), Self::FreshSlot(_)) => true,
-            (Self::Unknown, _) | (_, Self::Unknown) => false,
+            (Self::OutParam, Self::Place(_) | Self::FreshSlot(_))
+            | (Self::Place(_) | Self::FreshSlot(_), Self::OutParam) => true,
+            (Self::OutParam, Self::OutParam) | (Self::Unknown, _) | (_, Self::Unknown) => false,
         }
     }
 
     pub(crate) fn as_place(&self) -> Option<&MirPlaceBase> {
         match self {
             Self::Place(base) => Some(base),
-            Self::FreshSlot(_) | Self::Unknown => None,
+            Self::FreshSlot(_) | Self::OutParam | Self::Unknown => None,
         }
     }
 }
@@ -267,7 +272,7 @@ fn collect_place_val_ids(place: &MirPlace, out: &mut HashSet<MirValueId>) {
     }
 }
 
-fn operand_uses_base(op: &MirOperand, base: &MirPlaceBase) -> bool {
+pub(crate) fn operand_uses_base(op: &MirOperand, base: &MirPlaceBase) -> bool {
     match op {
         MirOperand::Place(p) => {
             &p.base == base
