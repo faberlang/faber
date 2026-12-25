@@ -2915,3 +2915,79 @@ fn failed_later_stage_rolls_back_module() {
         .unwrap();
     assert_eq!(printed.stages[0].entry, "kir_dup_name_2");
 }
+
+#[test]
+fn narrow_integer_scalar_constants_print_typed_msl() {
+    use radix_kir::build::expr::lit_int;
+
+    let mut k = KernelBuilder::new("narrow_consts");
+    let out_i8 = k.buffer("out_i8", ScalarType::I8, Access::Write);
+    let out_u8 = k.buffer("out_u8", ScalarType::U8, Access::Write);
+    let out_i16 = k.buffer("out_i16", ScalarType::I16, Access::Write);
+    let out_u16 = k.buffer("out_u16", ScalarType::U16, Access::Write);
+
+    k.store(out_i8.at(lit_u32(0)), lit_int(ScalarType::I8, -128));
+    k.store(out_i8.at(lit_u32(1)), lit_int(ScalarType::I8, -1));
+    k.store(out_i8.at(lit_u32(2)), lit_int(ScalarType::I8, 0));
+    k.store(out_i8.at(lit_u32(3)), lit_int(ScalarType::I8, 127));
+    let zero_i8 = k.bind(lit_int(ScalarType::I8, 0));
+    k.store(out_i8.at(lit_u32(4)), zero_i8);
+    k.store(out_u8.at(lit_u32(0)), lit_int(ScalarType::U8, 0));
+    k.store(out_u8.at(lit_u32(1)), lit_int(ScalarType::U8, 255));
+    k.store(out_i16.at(lit_u32(0)), lit_int(ScalarType::I16, -32768));
+    k.store(out_i16.at(lit_u32(1)), lit_int(ScalarType::I16, -1));
+    k.store(out_i16.at(lit_u32(2)), lit_int(ScalarType::I16, 0));
+    k.store(out_i16.at(lit_u32(3)), lit_int(ScalarType::I16, 32767));
+    k.store(out_u16.at(lit_u32(0)), lit_int(ScalarType::U16, 0));
+    k.store(out_u16.at(lit_u32(1)), lit_int(ScalarType::U16, 65535));
+
+    let printed = print(&program_of(k.finish())).expect("narrow integer constants print");
+    let msl = text(&printed);
+    for needle in [
+        "b_out_i8[0u] = (char)char(-128);",
+        "b_out_i8[1u] = (char)char(-1);",
+        "b_out_i8[2u] = (char)char(0);",
+        "b_out_i8[3u] = (char)char(127);",
+        "const char v0 = char(0);",
+        "b_out_i8[4u] = (char)v0;",
+        "b_out_u8[0u] = (uchar)uchar(0u);",
+        "b_out_u8[1u] = (uchar)uchar(255u);",
+        "b_out_i16[0u] = (short)short(-32768);",
+        "b_out_i16[1u] = (short)short(-1);",
+        "b_out_i16[2u] = (short)short(0);",
+        "b_out_i16[3u] = (short)short(32767);",
+        "b_out_u16[0u] = (ushort)ushort(0u);",
+        "b_out_u16[1u] = (ushort)ushort(65535u);",
+    ] {
+        assert!(msl.contains(needle), "missing `{needle}`:\n{msl}");
+    }
+}
+
+#[test]
+fn narrow_integer_scalar_constants_reject_out_of_range() {
+    use radix_kir::build::expr::lit_int;
+
+    for (ty, bad) in [
+        (ScalarType::I8, 128),
+        (ScalarType::I8, -129),
+        (ScalarType::U8, 256),
+        (ScalarType::U8, -1),
+        (ScalarType::I16, 32768),
+        (ScalarType::I16, -32769),
+        (ScalarType::U16, 65536),
+        (ScalarType::U16, -1),
+    ] {
+        let mut k = KernelBuilder::new("bad_narrow_const");
+        let out = k.buffer("out", ty, Access::Write);
+        k.store(out.at(lit_u32(0)), lit_int(ty, bad));
+        let err = print(&program_of(k.finish())).expect_err("out of range must fail");
+        assert!(
+            matches!(
+                err,
+                PrintError::Invalid(ref errs)
+                    if errs.iter().any(|e| matches!(e, ValidationError::TypeChecking { .. }))
+            ),
+            "unexpected error for {ty} {bad}: {err:?}"
+        );
+    }
+}

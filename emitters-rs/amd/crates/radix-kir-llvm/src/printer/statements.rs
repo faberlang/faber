@@ -540,6 +540,40 @@ impl KernelPrinter<'_> {
         match constant {
             Constant::Bool(value) => Ok((value.to_string(), Ty::Bool)),
             Constant::Int {
+                ty: ScalarType::I8,
+                value,
+            } => {
+                let value =
+                    i8::try_from(*value).map_err(|_| internal("an i8 constant out of range"))?;
+                Ok((value.to_string(), Ty::I8))
+            }
+            Constant::Int {
+                ty: ScalarType::U8,
+                value,
+            } => {
+                let value =
+                    u8::try_from(*value).map_err(|_| internal("a u8 constant out of range"))?;
+                // LLVM integers are sign-agnostic: print the i8 bit pattern.
+                Ok((i8::from_ne_bytes(value.to_ne_bytes()).to_string(), Ty::U8))
+            }
+            Constant::Int {
+                ty: ScalarType::I16,
+                value,
+            } => {
+                let value =
+                    i16::try_from(*value).map_err(|_| internal("an i16 constant out of range"))?;
+                Ok((value.to_string(), Ty::I16))
+            }
+            Constant::Int {
+                ty: ScalarType::U16,
+                value,
+            } => {
+                let value =
+                    u16::try_from(*value).map_err(|_| internal("a u16 constant out of range"))?;
+                // LLVM integers are sign-agnostic: print the i16 bit pattern.
+                Ok((i16::from_ne_bytes(value.to_ne_bytes()).to_string(), Ty::U16))
+            }
+            Constant::Int {
                 ty: ScalarType::U32,
                 value,
             } => {
