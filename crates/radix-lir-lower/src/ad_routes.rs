@@ -1,7 +1,7 @@
 //! Local `@answer` / `@ad` route resolution, direct handler dispatch, `sermo` fault crossing,
 //! checked integer channel materialization, and shared failable error-return lowering.
 
-use crate::aggregate::LoweredValue;
+use crate::aggregate::{LoweredValue, PhysicalOrigin};
 use crate::layout::{AggregateLayoutKind, HandleKind, ValueRepr, peel_aliases};
 use crate::{
     BlockCursor, FnLowerer, FnSigInfo, LowerError, ScalarInfo, ScalarPolicy, lower_call_args,
@@ -672,11 +672,21 @@ impl FnLowerer<'_> {
                 if let Some(err_ptr) = self.err_ptr {
                     if matches!(layout.kind, AggregateLayoutKind::Option { .. }) {
                         self.write_option_into_addr(
-                            err_ptr, None, layout, err_val, cursor, completed,
+                            err_ptr,
+                            PhysicalOrigin::Unknown,
+                            layout,
+                            err_val,
+                            cursor,
+                            completed,
                         )?;
                     } else if matches!(layout.kind, AggregateLayoutKind::Union { .. }) {
                         self.write_union_into_addr(
-                            err_ptr, None, layout, err_val, cursor, completed,
+                            err_ptr,
+                            PhysicalOrigin::Unknown,
+                            layout,
+                            err_val,
+                            cursor,
+                            completed,
                         )?;
                     } else {
                         let coerced = self.coerce_to_repr(err_val, &err_repr, cursor, completed)?;
@@ -1310,7 +1320,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: PhysicalOrigin::Unknown,
                 },
                 None,
                 cursor,

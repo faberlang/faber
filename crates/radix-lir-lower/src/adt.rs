@@ -120,11 +120,14 @@ impl FnLowerer<'_> {
 
         let direct_enum = dst_layout == enum_layout;
         let needs_staging = !direct_enum || fields_use_base(&aggregate.fields, &dst_base);
-        let target_addr = if needs_staging && enum_layout.size > 0 {
-            let slot = self.alloc_layout_slot(enum_layout.size, enum_layout.align);
-            self.emit_stack_addr(&mut cursor.insts, slot)
+        let target_slot = if needs_staging && enum_layout.size > 0 {
+            Some(self.alloc_layout_slot(enum_layout.size, enum_layout.align))
         } else {
-            dst_addr
+            None
+        };
+        let target_addr = match target_slot {
+            Some(slot) => self.emit_stack_addr(&mut cursor.insts, slot),
+            None => dst_addr,
         };
 
         self.emit_mem_zero(&mut cursor.insts, target_addr, enum_layout.size);
@@ -279,12 +282,15 @@ impl FnLowerer<'_> {
         let built = LoweredValue::Physical {
             addr: target_addr,
             layout: enum_layout,
-            base_place: None,
+            base_place: match target_slot {
+                Some(slot) => crate::aggregate::PhysicalOrigin::FreshSlot(slot),
+                None => crate::aggregate::PhysicalOrigin::Place(dst_base.clone()),
+            },
         };
         match &dst_layout.kind {
             AggregateLayoutKind::Option { .. } => self.write_option_into_addr(
                 dst_addr,
-                Some(dst_base),
+                crate::aggregate::PhysicalOrigin::Place(dst_base),
                 &dst_layout,
                 built,
                 cursor,
@@ -292,7 +298,7 @@ impl FnLowerer<'_> {
             ),
             AggregateLayoutKind::Union { .. } => self.write_union_into_addr(
                 dst_addr,
-                Some(dst_base),
+                crate::aggregate::PhysicalOrigin::Place(dst_base),
                 &dst_layout,
                 built,
                 cursor,
@@ -677,7 +683,7 @@ impl FnLowerer<'_> {
     pub(crate) fn write_union_into_addr(
         &mut self,
         dst_addr: ValId,
-        dst_base: Option<MirPlaceBase>,
+        dst_base: crate::aggregate::PhysicalOrigin,
         layout: &PhysicalLayout,
         value: LoweredValue,
         cursor: &mut BlockCursor,
@@ -704,9 +710,9 @@ impl FnLowerer<'_> {
             self.copy_physical(
                 &mut cursor.insts,
                 dst_addr,
-                dst_base,
+                &dst_base,
                 *src_addr,
-                src_base.clone(),
+                src_base,
                 layout,
             );
             return Ok(());
@@ -727,7 +733,7 @@ impl FnLowerer<'_> {
             let src_payload_offset = *src_payload_offset;
             let src_members = src_members.clone();
             let src_layout = src_layout.clone();
-            let needs_staging = dst_base.is_some() && dst_base == *src_base;
+            let needs_staging = !dst_base.is_disjoint_from(src_base);
             let safe_src = if needs_staging {
                 self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout)
             } else {
@@ -804,7 +810,7 @@ impl FnLowerer<'_> {
                 self.store_i32_tag(&mut arm_cursor.insts, dst_addr, target_m.tag);
                 let payload_val = self.read_option_payload(
                     safe_src,
-                    None,
+                    crate::aggregate::PhysicalOrigin::Unknown,
                     &sm.repr,
                     src_payload_offset,
                     &mut arm_cursor,
@@ -851,7 +857,7 @@ impl FnLowerer<'_> {
             let target_m = self.find_union_member(&members, opt_payload)?.clone();
             let opt_payload = (**opt_payload).clone();
             let opt_payload_offset = *opt_payload_offset;
-            let needs_staging = dst_base.is_some() && dst_base == *src_base;
+            let needs_staging = !dst_base.is_disjoint_from(src_base);
             let safe_src = if needs_staging {
                 self.snapshot_physical(&mut cursor.insts, *src_addr, src_layout)
             } else {
@@ -893,7 +899,7 @@ impl FnLowerer<'_> {
             self.store_i32_tag(&mut some_cursor.insts, dst_addr, target_m.tag);
             let payload_val = self.read_option_payload(
                 safe_src,
-                None,
+                crate::aggregate::PhysicalOrigin::Unknown,
                 &opt_payload,
                 opt_payload_offset,
                 &mut some_cursor,
@@ -944,12 +950,13 @@ impl FnLowerer<'_> {
                 addr: src_addr,
                 layout: src_layout,
                 base_place: src_base,
-            } if dst_base.is_some() && dst_base == src_base => {
-                let snap = self.snapshot_physical(&mut cursor.insts, src_addr, &src_layout);
+            } if !dst_base.is_disjoint_from(&src_base) => {
+                let (snap, origin) =
+                    self.snapshot_physical_val(&mut cursor.insts, src_addr, &src_layout);
                 LoweredValue::Physical {
                     addr: snap,
                     layout: src_layout,
-                    base_place: None,
+                    base_place: origin,
                 }
             }
             other => other,
@@ -971,7 +978,7 @@ impl FnLowerer<'_> {
     pub(crate) fn extract_union_member(
         &mut self,
         src_addr: ValId,
-        src_base: Option<MirPlaceBase>,
+        src_base: crate::aggregate::PhysicalOrigin,
         src_layout: &PhysicalLayout,
         dst_repr: &ValueRepr,
         cursor: &mut BlockCursor,

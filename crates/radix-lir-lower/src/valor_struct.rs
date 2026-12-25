@@ -776,7 +776,7 @@ impl FnLowerer<'_> {
                     Ok(LoweredValue::Physical {
                         addr: ptr,
                         layout,
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     })
                 }
             },
@@ -1409,7 +1409,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr,
                         layout: l.clone(),
-                        base_place: None,
+                        base_place: crate::aggregate::PhysicalOrigin::Unknown,
                     },
                     bad,
                 )))
@@ -1425,7 +1425,8 @@ impl FnLowerer<'_> {
                     ..
                 },
             ) => {
-                let slot = self.slot_addr(&mut cur.insts, l.size.max(1), l.align.max(1));
+                let (slot, slot_origin) =
+                    self.slot_addr_origin(&mut cur.insts, l.size.max(1), l.align.max(1));
                 self.emit_mem_zero(&mut cur.insts, slot, l.size.max(1));
                 let fail_slot = self.slot_addr(&mut cur.insts, 1, 1);
                 self.st_u8(&mut cur.insts, fail_slot, 0, z8);
@@ -1459,7 +1460,7 @@ impl FnLowerer<'_> {
                     LoweredValue::Physical {
                         addr: slot,
                         layout: l.clone(),
-                        base_place: None,
+                        base_place: slot_origin,
                     },
                     self.ld_u8(&mut cur.insts, fail_slot, 0),
                 )))

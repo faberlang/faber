@@ -158,7 +158,7 @@ impl FnLowerer<'_> {
         Ok(LoweredValue::Physical {
             addr: out_addr,
             layout: dst_layout.clone(),
-            base_place: None,
+            base_place: crate::aggregate::PhysicalOrigin::FreshSlot(out_slot),
         })
     }
 
@@ -264,7 +264,7 @@ impl FnLowerer<'_> {
             )?;
             self.write_option_into_addr(
                 out_addr,
-                None,
+                crate::aggregate::PhysicalOrigin::Unknown,
                 dst_layout,
                 inner,
                 &mut some_cursor,
@@ -285,7 +285,14 @@ impl FnLowerer<'_> {
             cursor.cur_bb_params = vec![];
             return Ok(());
         }
-        self.write_option_into_addr(out_addr, None, dst_layout, value, cursor, completed)
+        self.write_option_into_addr(
+            out_addr,
+            crate::aggregate::PhysicalOrigin::Unknown,
+            dst_layout,
+            value,
+            cursor,
+            completed,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -490,8 +497,13 @@ impl FnLowerer<'_> {
                 insts: vec![],
                 block_vals: saved_vals.clone(),
             };
-            let payload =
-                self.read_option_payload(addr, None, &m.repr, payload_offset, &mut hit_cursor)?;
+            let payload = self.read_option_payload(
+                addr,
+                crate::aggregate::PhysicalOrigin::Unknown,
+                &m.repr,
+                payload_offset,
+                &mut hit_cursor,
+            )?;
             let text_ptr = match (kind, payload) {
                 (0, LoweredValue::Handle { ptr, .. }) => ptr,
                 (1, LoweredValue::Handle { ptr, .. }) => {
@@ -1477,7 +1489,7 @@ impl FnLowerer<'_> {
                 Ok(LoweredValue::Physical {
                     addr,
                     layout,
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 })
             }
             _ => Err(refuse("option-chain-call-result", &self.name)),

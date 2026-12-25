@@ -600,7 +600,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr: dst_addr,
                     layout: dst_layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::FreshSlot(slot),
                 },
                 cursor,
                 completed,

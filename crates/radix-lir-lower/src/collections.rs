@@ -127,7 +127,14 @@ impl FnLowerer<'_> {
             {
                 let slot =
                     self.emit_arena_alloc(&mut cursor.insts, dst_layout.size, dst_layout.align);
-                self.write_option_into_addr(slot, None, dst_layout, other, cursor, completed)?;
+                self.write_option_into_addr(
+                    slot,
+                    crate::aggregate::PhysicalOrigin::Unknown,
+                    dst_layout,
+                    other,
+                    cursor,
+                    completed,
+                )?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, slot, Ty::I64))
             }
             (ValueRepr::Physical(dst_layout), other)
@@ -135,7 +142,14 @@ impl FnLowerer<'_> {
             {
                 let slot =
                     self.emit_arena_alloc(&mut cursor.insts, dst_layout.size, dst_layout.align);
-                self.write_union_into_addr(slot, None, dst_layout, other, cursor, completed)?;
+                self.write_union_into_addr(
+                    slot,
+                    crate::aggregate::PhysicalOrigin::Unknown,
+                    dst_layout,
+                    other,
+                    cursor,
+                    completed,
+                )?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, slot, Ty::I64))
             }
             (ValueRepr::Physical(dst_layout), LoweredValue::Physical { addr: src_addr, .. }) => {
@@ -191,7 +205,7 @@ impl FnLowerer<'_> {
                 LoweredValue::Physical {
                     addr,
                     layout: layout.clone(),
-                    base_place: None,
+                    base_place: crate::aggregate::PhysicalOrigin::Unknown,
                 }
             }
         }
@@ -250,7 +264,7 @@ impl FnLowerer<'_> {
             ValueRepr::Physical(layout) => LoweredValue::Physical {
                 addr,
                 layout: layout.clone(),
-                base_place: None,
+                base_place: crate::aggregate::PhysicalOrigin::Unknown,
             },
         }
     }
