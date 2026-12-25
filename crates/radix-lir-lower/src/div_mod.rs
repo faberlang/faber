@@ -228,6 +228,39 @@ fn pos_const_div_mod_range(
     }
 }
 
+/// Choose a `<= 64`-bit signed/unsigned carrier for a non-zero, non-`-1` constant
+/// divisor so `i64 / 3 -> i128` avoids emitting a `Ty::I128` constant or division.
+fn narrow_div_const_info(c: ConstInt, lhs_info: ScalarInfo) -> Option<(ScalarInfo, i128)> {
+    let val = match c {
+        ConstInt::Zero | ConstInt::Neg(-1) => return None,
+        ConstInt::Pos(p) if lhs_info.is_unsigned() => i128::from(u64::try_from(p).ok()?),
+        ConstInt::Pos(p) => i128::from(i64::try_from(p).ok()?),
+        ConstInt::Neg(n) if lhs_info.is_signed_int() => i128::from(i64::try_from(n).ok()?),
+        ConstInt::Neg(_) => return None,
+    };
+    if lhs_info
+        .int_range()
+        .is_some_and(|(lo, hi)| val >= lo && val <= hi)
+    {
+        return Some((lhs_info, val));
+    }
+    let policy = if lhs_info.is_unsigned() {
+        ScalarPolicy::TrappingUnsigned
+    } else {
+        ScalarPolicy::TrappingSigned
+    };
+    Some((scalar(Ty::I64, policy, 64), val))
+}
+
+/// Return `true` when `info` is a non-raw, non-float, non-bool integer fitting in `<= 64` bits.
+fn is_narrow_int_info(info: ScalarInfo) -> bool {
+    !info.is_raw_bits()
+        && !info.ty.is_float()
+        && info.policy != ScalarPolicy::Bool
+        && (info.is_unsigned() || info.is_signed_int())
+        && info.ty.int_bits().is_some_and(|b| b <= 64)
+}
+
 impl FnLowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn try_finish_proven_div_mod(
@@ -301,6 +334,44 @@ impl FnLowerer<'_> {
         if !matches!(base_op, MirBinOp::Div | MirBinOp::Mod) {
             return None;
         }
+        if let Some(res) = self.try_lower_pow2_const_div_mod(
+            base_op,
+            lhs,
+            lhs_info,
+            rhs_op,
+            rhs_const,
+            rhs_expected,
+            dst_info,
+            cursor,
+            completed_blocks,
+        ) {
+            return Some(res);
+        }
+        self.try_lower_narrow_div_mod(
+            base_op,
+            lhs,
+            lhs_info,
+            rhs_op,
+            rhs_const,
+            dst_info,
+            cursor,
+            completed_blocks,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_lower_pow2_const_div_mod(
+        &mut self,
+        base_op: MirBinOp,
+        lhs: ValId,
+        lhs_info: ScalarInfo,
+        rhs_op: &MirOperand,
+        rhs_const: Option<ConstInt>,
+        rhs_expected: Option<ScalarInfo>,
+        dst_info: ScalarInfo,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+    ) -> Option<(ValId, ScalarInfo)> {
         let c = rhs_const?;
         let rhs_info = const_int_scalar_info(rhs_op, rhs_expected)?;
         let op_info = widest_int_op_info(lhs_info, rhs_info, dst_info);
@@ -351,6 +422,158 @@ impl FnLowerer<'_> {
         Some((out, dst_info))
     }
 
+    /// Execute widened `Div`/`Mod` (`dst_info.ty == Ty::I128`) directly at a native
+    /// `<= 64`-bit carrier width when both operands fit in that carrier and signed
+    /// `MIN / -1` (or `MIN % -1`) is mathematically impossible.
+    ///
+    /// PERF: Avoids widening guarded `i64 / d` or `u64 / d` into software 128-bit
+    /// `SDivFloor`/`SRemFloor`/`UDiv`/`URem` loops on targets without native `i128` div.
+    #[allow(clippy::too_many_arguments)]
+    fn try_lower_narrow_div_mod(
+        &mut self,
+        base_op: MirBinOp,
+        lhs: ValId,
+        lhs_info: ScalarInfo,
+        rhs_op: &MirOperand,
+        rhs_const: Option<ConstInt>,
+        dst_info: ScalarInfo,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+    ) -> Option<(ValId, ScalarInfo)> {
+        if dst_info.ty != Ty::I128
+            || dst_info.is_raw_bits()
+            || dst_info.ty.is_float()
+            || dst_info.policy == ScalarPolicy::Bool
+            || !is_narrow_int_info(lhs_info)
+        {
+            return None;
+        }
+        let rhs_proven = self.proven_operand_range(rhs_op);
+        let (rhs_info, const_val) = if let Some(c) = rhs_const {
+            let (info, val) = narrow_div_const_info(c, lhs_info)?;
+            (info, Some(val))
+        } else {
+            let info = self.peek_operand_info(rhs_op, &cursor.block_vals)?;
+            if !is_narrow_int_info(info) {
+                return None;
+            }
+            (info, None)
+        };
+        let narrow_info = widest_int_op_info(lhs_info, rhs_info, lhs_info);
+        if narrow_info.ty == Ty::I128 || narrow_info.ty.int_bits().is_none_or(|b| b > 64) {
+            return None;
+        }
+        let rhs_known_not_neg_one = matches!(rhs_const, Some(c) if c != ConstInt::Neg(-1))
+            || rhs_info.is_unsigned()
+            || proven_not_neg_one(rhs_proven);
+        if narrow_info.is_signed_int() && !rhs_known_not_neg_one {
+            return None;
+        }
+
+        let rhs = if let Some(val) = const_val {
+            self.emit_const(
+                &mut cursor.insts,
+                emit::encode_constant(narrow_info.ty, val),
+            )
+        } else {
+            let (raw_rhs, raw_info) = self
+                .lower_scalar_operand(rhs_op, cursor, completed_blocks, Some(narrow_info))
+                .ok()?;
+            let canon_rhs = self.canonicalize(&mut cursor.insts, raw_rhs, raw_info);
+            self.widen_scalar(&mut cursor.insts, canon_rhs, raw_info, narrow_info.ty)
+        };
+        let canon_lhs = self.canonicalize(&mut cursor.insts, lhs, lhs_info);
+        let lhs = self.widen_scalar(&mut cursor.insts, canon_lhs, lhs_info, narrow_info.ty);
+
+        let is_modular_div = [lhs_info.policy, rhs_info.policy, dst_info.policy]
+            .into_iter()
+            .any(|p| {
+                matches!(
+                    p,
+                    ScalarPolicy::WrappingSigned | ScalarPolicy::WrappingUnsigned
+                )
+            });
+        let rhs_known_nonzero = matches!(rhs_const, Some(ConstInt::Pos(_) | ConstInt::Neg(_)))
+            || proven_nonzero(rhs_proven);
+        self.emit_modular_div_zero_check(
+            is_modular_div && !rhs_known_nonzero,
+            rhs,
+            narrow_info.ty,
+            cursor,
+            completed_blocks,
+        );
+
+        let iop = match (base_op, narrow_info.is_unsigned()) {
+            (MirBinOp::Div, false) => IntBinOp::SDivFloor,
+            (MirBinOp::Mod, false) => IntBinOp::SRemFloor,
+            (MirBinOp::Div, true) => IntBinOp::UDiv,
+            _ => IntBinOp::URem,
+        };
+        let out = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(out, narrow_info.ty)],
+            op: Op::IntBin { op: iop, lhs, rhs },
+        });
+        let out = self
+            .try_finish_proven_div_mod(
+                cursor,
+                out,
+                base_op,
+                lhs_info,
+                narrow_info,
+                dst_info,
+                rhs_const,
+                None,
+                rhs_proven,
+            )
+            .unwrap_or_else(|| {
+                if dst_info.bit_width == 128
+                    && (narrow_info.is_unsigned() || dst_info.is_signed_int())
+                {
+                    let conv = if narrow_info.is_unsigned() {
+                        ConvertOp::ZExt
+                    } else {
+                        ConvertOp::SExt
+                    };
+                    self.emit_convert(&mut cursor.insts, conv, out, dst_info.ty)
+                } else {
+                    self.finish_scalar_to_dst(cursor, completed_blocks, out, narrow_info, dst_info)
+                }
+            });
+        Some((out, dst_info))
+    }
+
+    fn emit_modular_div_zero_check(
+        &mut self,
+        needed: bool,
+        rhs: ValId,
+        ty: Ty,
+        cursor: &mut BlockCursor,
+        completed_blocks: &mut Vec<Block>,
+    ) {
+        if !needed {
+            return;
+        }
+        let zero = self.emit_const(&mut cursor.insts, zero_constant(ty));
+        let is_zero = self.alloc_val();
+        cursor.insts.push(Inst {
+            results: vec![(is_zero, Ty::I8)],
+            op: Op::Cmp {
+                op: CmpOp::Eq,
+                lhs: rhs,
+                rhs: zero,
+            },
+        });
+        self.emit_message_trap_branch(
+            cursor,
+            completed_blocks,
+            is_zero,
+            radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
+            radix_abi::TRAP_KIND_PROGRAM_LOGIC,
+            TrapKind::DivisionByZero,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_int_div_mod(
         &mut self,
@@ -372,26 +595,13 @@ impl FnLowerer<'_> {
         // contract of `SDivFloor`/`SRemFloor`/`UDiv`/`URem`; only modular divisions
         // with a possibly-zero divisor need an explicit pre-check to carry the
         // `MODULUS_DIVISION_FAILED` diagnostic message.
-        if is_modular_div && !rhs_known_nonzero {
-            let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
-            let is_zero = self.alloc_val();
-            cursor.insts.push(Inst {
-                results: vec![(is_zero, Ty::I8)],
-                op: Op::Cmp {
-                    op: CmpOp::Eq,
-                    lhs: rhs,
-                    rhs: zero,
-                },
-            });
-            self.emit_message_trap_branch(
-                cursor,
-                completed_blocks,
-                is_zero,
-                radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
-                radix_abi::TRAP_KIND_PROGRAM_LOGIC,
-                TrapKind::DivisionByZero,
-            );
-        }
+        self.emit_modular_div_zero_check(
+            is_modular_div && !rhs_known_nonzero,
+            rhs,
+            lhs_info.ty,
+            cursor,
+            completed_blocks,
+        );
 
         let iop = match (base_op, lhs_info.is_unsigned()) {
             (MirBinOp::Div, false) => IntBinOp::SDivFloor,
