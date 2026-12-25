@@ -2259,6 +2259,25 @@ impl FnLowerer<'_> {
         } else {
             Some(dst_info)
         };
+        let rhs_const =
+            if matches!(base_op, MirBinOp::Div | MirBinOp::Mod) && !lhs_info.ty.is_float() {
+                div_mod::const_int_operand(rhs_op)
+            } else {
+                None
+            };
+        if let Some(res) = self.try_lower_pow2_div_mod(
+            base_op,
+            lhs,
+            lhs_info,
+            rhs_op,
+            rhs_const,
+            rhs_expected,
+            dst_info,
+            cursor,
+            completed_blocks,
+        ) {
+            return Ok(res);
+        }
         let (rhs, rhs_info) =
             self.lower_scalar_operand(rhs_op, cursor, completed_blocks, rhs_expected)?;
 
@@ -2479,160 +2498,17 @@ impl FnLowerer<'_> {
                     Ok((out, dst_info))
                 }
             },
-            MirBinOp::Div | MirBinOp::Mod => {
-                // Guard against division by zero with a cold trap block.
-                let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
-                let is_zero = self.alloc_val();
-                cursor.insts.push(Inst {
-                    results: vec![(is_zero, Ty::I8)],
-                    op: Op::Cmp {
-                        op: CmpOp::Eq,
-                        lhs: rhs,
-                        rhs: zero,
-                    },
-                });
-                if is_modular_div {
-                    self.emit_message_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        is_zero,
-                        radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED,
-                        radix_abi::TRAP_KIND_PROGRAM_LOGIC,
-                        TrapKind::DivisionByZero,
-                    );
-                } else {
-                    self.emit_trap_branch(
-                        cursor,
-                        completed_blocks,
-                        is_zero,
-                        TrapKind::DivisionByZero,
-                    );
-                }
-
-                let iop = match (base_op, lhs_info.is_unsigned()) {
-                    (MirBinOp::Div, false) => IntBinOp::SDivFloor,
-                    (MirBinOp::Mod, false) => IntBinOp::SRemFloor,
-                    (MirBinOp::Div, true) => IntBinOp::UDiv,
-                    _ => IntBinOp::URem,
-                };
-                if matches!(
-                    dst_info.policy,
-                    ScalarPolicy::WrappingSigned | ScalarPolicy::SaturatingSigned
-                ) {
-                    // Guard signed `MIN / -1` (and `MIN % -1`) so wrapping yields `MIN` / `0`
-                    // and saturating yields `MAX` / `0` instead of trapping in `SDivFloor`.
-                    let min_val =
-                        self.emit_const(&mut cursor.insts, signed_min_constant(lhs_info.ty));
-                    let neg_one =
-                        self.emit_const(&mut cursor.insts, signed_neg_one_constant(lhs_info.ty));
-                    let is_min = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_min, Ty::I8)],
-                        op: Op::Cmp {
-                            op: CmpOp::Eq,
-                            lhs,
-                            rhs: min_val,
-                        },
-                    });
-                    let is_neg_one = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_neg_one, Ty::I8)],
-                        op: Op::Cmp {
-                            op: CmpOp::Eq,
-                            lhs: rhs,
-                            rhs: neg_one,
-                        },
-                    });
-                    let is_overflow = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(is_overflow, Ty::I8)],
-                        op: Op::Bit {
-                            op: BitOp::And,
-                            lhs: is_min,
-                            rhs: is_neg_one,
-                        },
-                    });
-
-                    let ovf_bb = self.alloc_block();
-                    let normal_bb = self.alloc_block();
-                    let join_bb = self.alloc_block();
-
-                    let mut ovf_insts = Vec::new();
-                    let ovf_const = if base_op == MirBinOp::Mod {
-                        zero_constant(lhs_info.ty)
-                    } else if dst_info.policy == ScalarPolicy::WrappingSigned {
-                        signed_min_constant(lhs_info.ty)
-                    } else {
-                        signed_max_constant(lhs_info.ty)
-                    };
-                    let ovf_res = self.emit_const(&mut ovf_insts, ovf_const);
-                    self.extra_blocks.push(Block {
-                        id: ovf_bb,
-                        hint: BlockHint::Cold,
-                        params: vec![],
-                        insts: ovf_insts,
-                        term: Term::Jump {
-                            target: join_bb,
-                            args: vec![ovf_res],
-                        },
-                    });
-
-                    let norm_res = self.alloc_val();
-                    self.extra_blocks.push(Block {
-                        id: normal_bb,
-                        hint: BlockHint::Normal,
-                        params: vec![],
-                        insts: vec![Inst {
-                            results: vec![(norm_res, lhs_info.ty)],
-                            op: Op::IntBin { op: iop, lhs, rhs },
-                        }],
-                        term: Term::Jump {
-                            target: join_bb,
-                            args: vec![norm_res],
-                        },
-                    });
-
-                    completed_blocks.push(Block {
-                        id: cursor.cur_bb_id,
-                        hint: BlockHint::Normal,
-                        params: std::mem::take(&mut cursor.cur_bb_params),
-                        insts: std::mem::take(&mut cursor.insts),
-                        term: Term::Branch {
-                            cond: is_overflow,
-                            then_bb: ovf_bb,
-                            then_args: vec![],
-                            else_bb: normal_bb,
-                            else_args: vec![],
-                        },
-                    });
-
-                    let joined = self.alloc_val();
-                    cursor.cur_bb_id = join_bb;
-                    cursor.cur_bb_params = vec![(joined, lhs_info.ty)];
-                    let joined = self.finish_scalar_to_dst(
-                        cursor,
-                        completed_blocks,
-                        joined,
-                        lhs_info,
-                        dst_info,
-                    );
-                    Ok((joined, dst_info))
-                } else {
-                    let out = self.alloc_val();
-                    cursor.insts.push(Inst {
-                        results: vec![(out, lhs_info.ty)],
-                        op: Op::IntBin { op: iop, lhs, rhs },
-                    });
-                    let out = self.finish_scalar_to_dst(
-                        cursor,
-                        completed_blocks,
-                        out,
-                        lhs_info,
-                        dst_info,
-                    );
-                    Ok((out, dst_info))
-                }
-            }
+            MirBinOp::Div | MirBinOp::Mod => self.lower_int_div_mod(
+                base_op,
+                lhs,
+                rhs,
+                lhs_info,
+                dst_info,
+                rhs_const,
+                is_modular_div,
+                cursor,
+                completed_blocks,
+            ),
             MirBinOp::And | MirBinOp::BitAnd => {
                 let out = self.alloc_val();
                 cursor.insts.push(Inst {
@@ -4490,6 +4366,7 @@ mod collections;
 mod containers;
 mod conversion_errors;
 mod deep_copy;
+mod div_mod;
 mod emit;
 mod extra_converts;
 mod extra_types;
