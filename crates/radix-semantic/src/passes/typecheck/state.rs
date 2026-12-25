@@ -240,8 +240,7 @@ impl BodyPosture {
         }
     }
 
-    /// Whether the active body is a kernel whose `unsafe` tier drops unproven
-    /// index checks.
+    /// Whether the active body is a kernel whose `unsafe` tier drops unproven index checks.
     #[must_use]
     pub(crate) const fn allows_unchecked_indexing(self) -> bool {
         match self {
@@ -508,8 +507,7 @@ impl<T: Copy, V: Copy + PartialEq> BodyFrame<T, V> {
 /// Admission posture for interval expressions (`a ‥ b [per step]`).
 ///
 /// Couples dynamic `per` step admission with root unbounded `±∞` loop-head
-/// admission so an unbounded loop head without direct-step admission is
-/// unrepresentable.
+/// admission so an unbounded loop head without direct-step admission is unrepresentable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum IntervallumMode {
     /// Stored interval value: neither dynamic `per` steps nor unbounded `±∞` endpoints admitted.
@@ -1466,6 +1464,9 @@ pub(crate) struct StoreCheckState {
     pub(super) exact_host_exprs: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
     /// Immutable inferred locals retain the interval of their exact initializer.
     pub(super) exact_host_locals: FxHashMap<DefId, radix_types::numeric_range::ExactRange>,
+    /// Flow-refined constant integer bounds per expression `HirId`, kept separate
+    /// from `exact_host_exprs` during typechecking and merged at finalization.
+    pub(super) flow_expr_ranges: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
     /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
     pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
 }
@@ -1767,8 +1768,7 @@ pub(crate) struct ImportDecls {
     pub(crate) tensor_namespaces: FxHashSet<DefId>,
 
     /// Bindings introduced by target-native imports (`import python "math"
-    /// m`): trusted `ignotum` roots whose calls and member accesses are
-    /// admitted unchecked.
+    /// m`): trusted `ignotum` roots whose calls and member accesses are admitted unchecked.
     pub(crate) trusted_imports: FxHashSet<DefId>,
 
     /// Imported `genus` declarations defined in another module (excluding a

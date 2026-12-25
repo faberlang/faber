@@ -909,8 +909,34 @@ impl TypeChecker<'_> {
             row.right = self.canonicalize_index(row.right);
         }
         self.shape_obligations.calls = calls;
-        self.shape_obligations.exact_host_exprs =
-            std::mem::take(&mut self.store_state.exact_host_exprs);
+        let mut exact_host_exprs = std::mem::take(&mut self.store_state.exact_host_exprs);
+        for (hir_id, flow_range) in std::mem::take(&mut self.store_state.flow_expr_ranges) {
+            match exact_host_exprs.entry(hir_id) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(flow_range);
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    let existing = slot.get();
+                    let lo = if existing.lo >= flow_range.lo {
+                        existing.lo.clone()
+                    } else {
+                        flow_range.lo
+                    };
+                    let hi = if existing.hi <= flow_range.hi {
+                        existing.hi.clone()
+                    } else {
+                        flow_range.hi
+                    };
+                    // Fail closed when independent interval sources contradict.
+                    if lo > hi {
+                        slot.remove();
+                    } else {
+                        slot.insert(radix_types::numeric_range::ExactRange { lo, hi });
+                    }
+                }
+            }
+        }
+        self.shape_obligations.exact_host_exprs = exact_host_exprs;
         self.shape_obligations.exact_host_locals =
             std::mem::take(&mut self.store_state.exact_host_locals);
     }
