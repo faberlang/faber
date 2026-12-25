@@ -1,0 +1,192 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/lir\_arena.fab} performs narrow, semantics-preserving
+unused leading arena-pointer parameter pruning on target-free LIR
+(\texttt{norma:lir/program.Program}) before validation and lowering through
+\texttt{norma:isa/lower} and \texttt{norma:isa/opt\_scalar}.
+
+\subsection*{Contract}
+When a function's first parameter has type \texttt{ptr}, its entry block
+parameter has zero uses across all instructions and terminators, and the
+function is never targeted by a \texttt{Call} or \texttt{FuncAddr} in the
+module, that leading parameter is stripped from \texttt{Function.sig.params}
+and the entry block's parameter list. All other functions and programs pass
+through untouched.
+
++++ faber
+# Narrow unused leading arena-pointer pruning on target-free LIR.
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+
+fn lir_op_used_vals(ir.Op op) → list<signed> {
+    match op {
+        case ir.Op.IntBin let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.IntBinOvf let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.IntBinSat let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.FloatBin let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.Fma let a, b, c then return [a, b, c]
+        case ir.Op.Bit let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.BitNot let val then return [val]
+        case ir.Op.Cmp let ?, lhs, rhs then return [lhs, rhs]
+        case ir.Op.Select let c, t, f then return [c, t, f]
+        case ir.Op.Convert let ?, src, ? then return [src]
+        case ir.Op.PtrAdd let base, off then return [base, off]
+        case ir.Op.Load let addr, ?, ?, ? then return [addr]
+        case ir.Op.Store let addr, ?, val, ? then return [addr, val]
+        case ir.Op.MemCopy let dst, src, len then return [dst, src, len]
+        case ir.Op.MemZero let dst, len then return [dst, len]
+        case ir.Op.Call let ?, args then return args
+        case ir.Op.CallImport let ?, args then return args
+        case ir.Op.CallIndirect let callee, ?, args {
+            mut list<signed> out ← [callee]
+            out.extend(args)
+            return out
+        }
+        case ir.Op.Atomic let ?, addr, val, expected, ? {
+            mut list<signed> out ← [addr]
+
+            if val ⊭ none {
+                out.append(val)
+            }
+
+            if expected ⊭ none {
+                out.append(expected)
+            }
+
+            return out
+        }
+        case _ then return empty
+    }
+}
+
+fn lir_term_used_vals(ir.Term term) → list<signed> {
+    match term {
+        case ir.Term.Jump let ?, args then return args
+        case ir.Term.Branch let cond, ?, t_args, ?, e_args {
+            mut list<signed> out ← [cond]
+            out.extend(t_args)
+            out.extend(e_args)
+            return out
+        }
+        case ir.Term.Switch let val, cases, ?, d_args {
+            mut list<signed> out ← [val]
+
+            for from cases let c {
+                out.extend(c.args)
+            }
+
+            out.extend(d_args)
+            return out
+        }
+        case ir.Term.Return let vals then return vals
+        case _ then return empty
+    }
+}
+
+fn lir_val_is_used(program.Function f, signed target_val) → bool {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            if target_val ∈ lir_op_used_vals(inst.op) then return true
+        }
+
+        if target_val ∈ lir_term_used_vals(b.term) then return true
+    }
+
+    return false
+}
+
+fn collect_block_called_ids(ir.Block b, mut set<signed> ids) → void {
+    for from b.insts let inst {
+        match inst.op {
+            case ir.Op.Call let fid, ? then ids.add(fid)
+            case ir.Op.FuncAddr let fid then ids.add(fid)
+            case _ {}
+        }
+    }
+}
+
+fn collect_called_func_ids(program.Program prog) → set<signed> {
+    mut set<signed> ids ← empty
+
+    for from prog.functions let f {
+        for from f.blocks let b {
+            collect_block_called_ids(b, mut ids)
+        }
+    }
+
+    return ids
+}
+
+fn strip_unused_arena_ptr(program.Function f, set<signed> called_ids) → program.Function {
+    if called_ids.has(f.id) or f.sig.params.is_empty() or f.blocks.is_empty() {
+        return f
+    }
+
+    if f.sig.params[0] ≢ variant types.Ty.Ptr then return f
+
+    let ir.Block entry ← f.blocks[0]
+
+    if entry.params.is_empty() then return f
+
+    let signed arena_val ← entry.params[0].val
+
+    if lir_val_is_used(f, arena_val) then return f
+
+    let list<types.Ty> new_sig_params ← f.sig.params.drop(1) ⊥ f.sig.params
+    let list<ir.ValBinding> new_entry_params ← entry.params.drop(1) ⊥ entry.params
+    let types.Sig new_sig ← types.Sig { params ← new_sig_params } from f.sig
+    mut list<ir.Block> new_blocks ← copy f.blocks
+    new_blocks[0] ← ir.Block { params ← new_entry_params } from entry
+    return program.Function { sig ← new_sig, blocks ← new_blocks } from f
+}
+
+@ public
+fn strip_unused_arena_ptrs(program.Program prog) → program.Program {
+    let set<signed> called_ids ← collect_called_func_ids(prog)
+    mut list<program.Function> new_funcs ← empty
+
+    for from prog.functions let f {
+        new_funcs.append(strip_unused_arena_ptr(f, called_ids))
+    }
+
+    return program.Program { functions ← new_funcs } from prog
+}
+
++++ faber test
+import from "norma:lir"
+import from "norma:lir/program"
+import from "./lir_arena"
+
+fn must_decode(string sexp) → program.Program {
+    do {
+        return lir.decode(sexp)
+    }
+    catch err {
+        panic "unexpected decode error: §"(lir.format_codec_error(err))
+    }
+}
+
+describe "wasm32 unused arena pointer pruning" {
+    test "strips unused leading ptr on uncalled export while preserving used ptr" {
+        let string sexp ← «(lir (schema 1) (name "arena_strip")↵  (entries (entry export "unused_p" fn0) (entry export "used_p" fn1))↵  (functions↵    (fn fn0 "unused_p" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64)) (ret v1)))↵    (fn fn1 "used_p" (sig (cc fast) (params ptr i64) (rets ptr))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 ptr)) (ptr.add v0 v1))↵        (ret v2)))))»
+        let program.Program stripped ← lir_arena.strip_unused_arena_ptrs(must_decode(sexp))
+        assert stripped.functions[0].sig.params.length() ≡ 1
+        assert stripped.functions[0].blocks[0].params.length() ≡ 1
+        assert stripped.functions[0].blocks[0].params[0].val ≡ 1
+        assert stripped.functions[1].sig.params.length() ≡ 2
+        assert stripped.functions[1].blocks[0].params.length() ≡ 2
+    }
+
+    test "preserves unused leading ptr on functions targeted by Call or FuncAddr" {
+        let string sexp ← «(lir (schema 1) (name "arena_keep")↵  (entries (entry export "caller" fn0))↵  (functions↵    (fn fn0 "caller" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 i64)) (call fn1 v0 v1))↵        (inst (res (v3 ptr)) (func.addr fn2))↵        (ret v2)))↵    (fn fn1 "callee" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64)) (ret v1)))↵    (fn fn2 "indirect_target" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64)) (ret v1)))))»
+        let program.Program stripped ← lir_arena.strip_unused_arena_ptrs(must_decode(sexp))
+        assert stripped.functions[0].sig.params.length() ≡ 2
+        assert stripped.functions[1].sig.params.length() ≡ 2
+        assert stripped.functions[2].sig.params.length() ≡ 2
+    }
+}
+
