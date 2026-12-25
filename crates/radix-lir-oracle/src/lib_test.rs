@@ -1070,9 +1070,7 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
         src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
     }
 
-    let spilled_int = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/abi-spilled-int.lir"
-    ));
+    let spilled_int = strip_lir_header(include_str!("../../../fixtures/lir/abi-spilled-int.lir"));
     let spilled_int_prog = sexp::decode(spilled_int).expect("decode abi-spilled-int.lir");
     let spilled_int_valid = validate(&spilled_int_prog).expect("validate abi-spilled-int.lir");
     let mut host = NoopHost;
@@ -1098,9 +1096,8 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
         vec![Scalar::I64(expected_int), Scalar::I32(23_130)]
     );
 
-    let spilled_mixed = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/abi-spilled-mixed.lir"
-    ));
+    let spilled_mixed =
+        strip_lir_header(include_str!("../../../fixtures/lir/abi-spilled-mixed.lir"));
     let spilled_mixed_prog = sexp::decode(spilled_mixed).expect("decode abi-spilled-mixed.lir");
     let spilled_mixed_valid =
         validate(&spilled_mixed_prog).expect("validate abi-spilled-mixed.lir");
@@ -1125,9 +1122,7 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
         panic!("expected i64 first return");
     }
 
-    let large_frames = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/abi-large-frames.lir"
-    ));
+    let large_frames = strip_lir_header(include_str!("../../../fixtures/lir/abi-large-frames.lir"));
     let large_frames_prog = sexp::decode(large_frames).expect("decode abi-large-frames.lir");
     let large_frames_valid = validate(&large_frames_prog).expect("validate abi-large-frames.lir");
     let expected_frame = 42i64
@@ -1142,9 +1137,7 @@ fn abi_conformance_fixtures_decode_validate_and_run_in_oracle() {
         assert_eq!(vals, vec![Scalar::I64(expected_frame)]);
     }
 
-    let c_interop = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/abi-c-interop.lir"
-    ));
+    let c_interop = strip_lir_header(include_str!("../../../fixtures/lir/abi-c-interop.lir"));
     let c_interop_prog = sexp::decode(c_interop).expect("decode abi-c-interop.lir");
     assert!(validate(&c_interop_prog).is_ok());
 }
@@ -1155,9 +1148,7 @@ fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
         src.strip_prefix("+++ sexp lir\n").unwrap_or(src)
     }
 
-    let fa_src = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/func-addr-globals.lir"
-    ));
+    let fa_src = strip_lir_header(include_str!("../../../fixtures/lir/func-addr-globals.lir"));
     let fa_prog = sexp::decode(fa_src).expect("decode func-addr-globals.lir");
     assert_eq!(
         sexp::decode(&sexp::to_string_pretty(&fa_prog)).expect("re-decode func-addr-globals.lir"),
@@ -1171,9 +1162,7 @@ fn func_addr_globals_and_i128_fixtures_roundtrip_and_run_in_oracle() {
         Outcome::Returned(vec![Scalar::I64(45)])
     );
 
-    let i128_src = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/i128-ops.lir"
-    ));
+    let i128_src = strip_lir_header(include_str!("../../../fixtures/lir/i128-ops.lir"));
     let i128_prog = sexp::decode(i128_src).expect("decode i128-ops.lir");
     assert_eq!(
         sexp::decode(&sexp::to_string_pretty(&i128_prog)).expect("re-decode i128-ops.lir"),
@@ -1403,7 +1392,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
     let mut host = NoopHost;
 
     // 1. FMA: validate, round-trip, capability check, and single-rounding oracle semantics.
-    let fma_src = strip_lir_header(include_str!("../../../emitters/isa/tests/fixtures/fma.lir"));
+    let fma_src = strip_lir_header(include_str!("../../../fixtures/lir/fma.lir"));
     let fma_prog = sexp::decode(fma_src).expect("decode fma.lir");
     let fma_roundtrip =
         sexp::decode(&sexp::to_string_pretty(&fma_prog)).expect("re-decode fma.lir");
@@ -1444,9 +1433,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
     assert_eq!(r64, vec![Scalar::F64(a64.mul_add(b64, c64))]);
 
     // 2. Atomic: validate, round-trip, capability check, and expected oracle refusal.
-    let atomic_src = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/atomic.lir"
-    ));
+    let atomic_src = strip_lir_header(include_str!("../../../fixtures/lir/atomic.lir"));
     let atomic_prog = sexp::decode(atomic_src).expect("decode atomic.lir");
     let atomic_roundtrip =
         sexp::decode(&sexp::to_string_pretty(&atomic_prog)).expect("re-decode atomic.lir");
@@ -1461,9 +1448,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
     );
 
     // 3. v128: validate, round-trip, capability check, and direct oracle execution.
-    let v128_src = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/v128.lir"
-    ));
+    let v128_src = strip_lir_header(include_str!("../../../fixtures/lir/v128.lir"));
     let v128_prog = sexp::decode(v128_src).expect("decode v128.lir");
     let v128_roundtrip =
         sexp::decode(&sexp::to_string_pretty(&v128_prog)).expect("re-decode v128.lir");
@@ -1543,7 +1528,7 @@ fn m1_3b_conformance_fixtures_validate_and_check_oracle() {
 
     // 4. call.indirect: validate, round-trip, capability check, and oracle invalid-callee check.
     let ind_src = strip_lir_header(include_str!(
-        "../../../emitters/isa/tests/fixtures/call-indirect-matrix.lir"
+        "../../../fixtures/lir/call-indirect-matrix.lir"
     ));
     let ind_prog = sexp::decode(ind_src).expect("decode call-indirect-matrix.lir");
     let ind_roundtrip = sexp::decode(&sexp::to_string_pretty(&ind_prog))

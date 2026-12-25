@@ -1,0 +1,55 @@
++++ sexp lir
+(lir (schema 1) (name "atomic_matrix")
+  (entries
+    (entry export "at_load_i8_rlx" fn0)
+    (entry export "at_store_i16_rel" fn1)
+    (entry export "at_add_i32_acqrel" fn2)
+    (entry export "at_xchg_i64_seqcst" fn3)
+    (entry export "at_cas_i64_acq" fn4)
+    (entry export "at_cas_loop_i64" fn5))
+  (functions
+    (fn fn0 "at_load_i8_rlx"
+      (sig (cc fast) (params ptr) (rets i8))
+      (block bb0 (params (v0 ptr))
+        (inst (res (v1 i8)) (atomic load relaxed v0 #nil #nil))
+        (ret v1)))
+    (fn fn1 "at_store_i16_rel"
+      (sig (cc fast) (params ptr i16) (rets))
+      (block bb0 (params (v0 ptr) (v1 i16))
+        (inst (res) (atomic store release v0 v1 #nil))
+        (ret)))
+    (fn fn2 "at_add_i32_acqrel"
+      (sig (cc fast) (params ptr i32) (rets i32))
+      (block bb0 (params (v0 ptr) (v1 i32))
+        (inst (res (v2 i32)) (atomic add acq-rel v0 v1 #nil))
+        (ret v2)))
+    (fn fn3 "at_xchg_i64_seqcst"
+      (sig (cc fast) (params ptr i64) (rets i64))
+      (block bb0 (params (v0 ptr) (v1 i64))
+        (inst (res (v2 i64)) (atomic xchg seq-cst v0 v1 #nil))
+        (ret v2)))
+    (fn fn4 "at_cas_i64_acq"
+      (sig (cc fast) (params ptr i64 i64) (rets i64))
+      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))
+        (inst (res (v3 i64)) (atomic cmpxchg acquire v0 v1 v2))
+        (ret v3)))
+    (fn fn5 "at_cas_loop_i64"
+      (sig (cc fast) (params ptr i64) (rets))
+      (block bb0 (params (v0 ptr) (v1 i64))
+        (inst (res (v2 i64)) (const (i64 +0)))
+        (inst (res (v3 i64)) (const (i64 +1)))
+        (jmp (bb1 v2)))
+      (block bb1 (params (v4 i64))
+        (inst (res (v5 i8)) (cmp slt v4 v1))
+        (br v5 (bb2) (bb4)))
+      (block bb2
+        (inst (res (v6 i64)) (atomic load relaxed v0 #nil #nil))
+        (jmp (bb3 v6)))
+      (block bb3 (params (v7 i64))
+        (inst (res (v8 i64)) (int add v7 v3))
+        (inst (res (v9 i64)) (atomic cmpxchg acq-rel v0 v8 v7))
+        (inst (res (v10 i8)) (cmp eq v9 v7))
+        (inst (res (v11 i64)) (int add v4 v3))
+        (br v10 (bb1 v11) (bb3 v9)))
+      (block bb4
+        (ret)))))
