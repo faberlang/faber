@@ -781,24 +781,14 @@ pub(super) unsafe extern "C" fn tensor_from_bytes(
             radix_runtime_contract::trap::text::BYTES_ELEMENT_NOT_A_BYTE,
         )
     });
-    with_bridge(arena, move |state| {
-        collect_if_due(arena, state, &[]);
-        // `i8`, `i16` and `u16` decode into the widened `i64` backing: their stored width is a
-        // checked-store property, not a storage one.
-        let decoded = match small_kind {
-            device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
-                decode_small_tensor(image, small_kind, flags & 1 != 0, shape)
-            }
-            _ => decode_dense_tensor(image, kind, flags & 1 != 0, shape),
-        };
-        match decoded {
-            Ok(tensor) => tensor_handle(state, &Rc::new(RefCell::new(tensor))),
-            Err(DenseDecodeError::Length) => 0,
-            Err(DenseDecodeError::Strides) => {
-                trap(arena, "tensor shape has unrepresentable strides")
-            }
-        }
-    })
+    super::packed_bytes::decode_dense_image(
+        arena,
+        std::borrow::Cow::Owned(image),
+        shape,
+        small_kind,
+        kind,
+        flags,
+    )
 }
 
 /// Decode a view through the device bridge so the resulting handle belongs to the device registry.
@@ -818,27 +808,6 @@ pub(super) unsafe extern "C" fn byte_view_tensor(
     }
     // SAFETY: the view and its declared window are live for this call.
     let bytes = unsafe { faber_rt_clif::__faber_clif_v1_byte_view_bytes(arena, view, size) };
-    // SAFETY: the fresh list and caller's shape are live in the same arena.
-    unsafe { tensor_from_bytes(arena, bytes, shape, kind, flags) }
-}
-
-/// Decode a borrowed byte-list carrier through the device bridge so the resulting handle belongs
-/// to the device registry.
-///
-/// # Safety
-/// `carrier_kind` and `handle` identify a live immutable byte-list backing; `shape` is live.
-pub(super) unsafe extern "C" fn byte_list_tensor(
-    arena: *const Arena,
-    carrier_kind: i64,
-    handle: *const u8,
-    shape: *mut List,
-    kind: i64,
-    flags: i32,
-) -> i64 {
-    // SAFETY: `carrier_kind` and `handle` identify a live immutable byte-list backing.
-    let bytes = unsafe {
-        faber_rt_clif::__faber_clif_v1_byte_list_slice(arena, carrier_kind, handle, 0, i64::MAX)
-    };
     // SAFETY: the fresh list and caller's shape are live in the same arena.
     unsafe { tensor_from_bytes(arena, bytes, shape, kind, flags) }
 }
@@ -863,37 +832,12 @@ pub(super) unsafe extern "C" fn tensor_from_record_bytes(
             u8::try_from(bits).unwrap_or_else(|_| trap(arena, "list<b8> element is not a byte"))
         })
         .collect();
-    with_bridge(arena, move |state| {
-        let Ok(element_type) = u32::try_from(element_type) else {
-            return 0;
-        };
-        let Some(layout) = state
-            .value_specs
-            .record_layouts
-            .get(&radix_types::TypeId(element_type))
-            .cloned()
-        else {
-            trap(arena, "device bridge record tensor layout");
-        };
-        let size = layout.size();
-        let rows = shape.iter().try_fold(1_usize, |acc, dim| {
-            usize::try_from(*dim)
-                .ok()
-                .and_then(|dim| acc.checked_mul(dim))
-        });
-        let expected = rows.and_then(|rows| rows.checked_mul(size));
-        if size == 0 || !image.len().is_multiple_of(size) || expected != Some(image.len()) {
-            return 0;
-        }
-        collect_if_due(arena, state, &[]);
-        let Some(storage) = DenseStorage::from_record_bytes(layout, image) else {
-            return 0;
-        };
-        let Some(tensor) = TensorValue::try_contiguous_typed(storage, shape) else {
-            return 0;
-        };
-        tensor_handle(state, &Rc::new(RefCell::new(tensor)))
-    })
+    super::packed_bytes::decode_record_image(
+        arena,
+        std::borrow::Cow::Owned(image),
+        shape,
+        element_type,
+    )
 }
 
 /// Build row-backed record storage from a flat list of struct cells.
@@ -948,47 +892,6 @@ pub(super) unsafe extern "C" fn tensor_from_flat_record(
             .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
         tensor_handle(state, &Rc::new(RefCell::new(tensor)))
     })
-}
-
-/// Decode a byte image of `i8`, `i16` or `u16` elements into the widened `i64` backing.
-///
-/// A byte count that is not the shape's element count times the element width is a length error,
-/// the same as the dense decoder's.
-fn decode_small_tensor(
-    image: Vec<u8>,
-    code: i64,
-    big_endian: bool,
-    shape: Vec<i64>,
-) -> Result<TensorValue, DenseDecodeError> {
-    let width: usize = if code == device::TENSOR_KIND_I8 { 1 } else { 2 };
-    shape
-        .iter()
-        .try_fold(width, |acc, dim| {
-            usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
-        })
-        .filter(|expected| *expected == image.len())
-        .ok_or(DenseDecodeError::Length)?;
-    let values: Vec<i64> = image
-        .chunks_exact(width)
-        .map(|chunk| match code {
-            device::TENSOR_KIND_I8 => i64::from(i8::from_ne_bytes([chunk[0]])),
-            _ => {
-                let pair = [chunk[0], chunk[1]];
-                let bits = if big_endian {
-                    u16::from_be_bytes(pair)
-                } else {
-                    u16::from_le_bytes(pair)
-                };
-                if code == device::TENSOR_KIND_I16 {
-                    i64::from(bits.cast_signed())
-                } else {
-                    i64::from(bits)
-                }
-            }
-        })
-        .collect();
-    TensorValue::try_contiguous_typed(radix_mir_values::dense::DenseStorage::I64(values), shape)
-        .ok_or(DenseDecodeError::Strides)
 }
 
 /// Read a shape list as extents: every cell a nonnegative integer, or the run ends.

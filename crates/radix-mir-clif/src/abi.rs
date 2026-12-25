@@ -3522,51 +3522,7 @@ pub mod device {
         params: &[I64],
         ret: Some(Ptr),
     };
-    /// Build a packed tensor from a byte stream: (byte list, shape list of
-    /// `TAG_INT` cells, element width, signed flag, big-endian flag) -> handle.
-    /// The bridge returns the zero handle when the byte count is not
-    /// `4 * word_count`; a bad shape, a non-`b8` carrier or a shape with no
-    /// representable packed layout ends the run. Each word is decoded in the
-    /// hinted byte order and the row padding is zeroed on import.
-    pub const PACKED_TENSOR_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_from_bytes",
-        params: &[Ptr, Ptr, I64, I32, I32],
-        ret: Some(I64),
-    };
-    /// Copy a packed tensor's row-padded words into a fresh `list<b8>`, each
-    /// word encoded in the hinted byte order: (handle, big-endian flag) -> list
-    /// handle. The export has no failure mode: the handle names a packed tensor
-    /// and the bytes are taken at its snapshot shape.
-    pub const PACKED_TENSOR_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_to_bytes",
-        params: &[I64, I32],
-        ret: Some(Ptr),
-    };
-
-    /// Shared-backing packed reshape: (handle, shape list) -> handle.
-    pub const PACKED_TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_reshape",
-        params: &[I64, Ptr],
-        ret: Some(I64),
-    };
-    /// Packed axis-0 slice: (handle, start, end, step) -> handle.
-    pub const PACKED_TENSOR_SLICE: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_slice",
-        params: &[I64, I64, I64, I64],
-        ret: Some(I64),
-    };
-    /// Packed multi-axis slice: (handle, starts, ends, steps, keeps, inclusives) -> handle.
-    pub const PACKED_TENSOR_SLICE_ND: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_slice_nd",
-        params: &[I64, Ptr, Ptr, Ptr, Ptr, Ptr],
-        ret: Some(I64),
-    };
-    /// Packed transpose: (handle) -> handle, trapping when the layout cannot be viewed.
-    pub const PACKED_TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
-        name: "__faber_clif_v1_packed_tensor_transpose",
-        params: &[I64],
-        ret: Some(I64),
-    };
+    pub use crate::abi_device_packed::*;
 
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
@@ -4291,8 +4247,11 @@ pub mod device {
             TENSOR_FILL_ROW.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
+            TENSOR_FROM_PACKED_BYTES.name,
             PACKED_TENSOR_FROM_BYTES.name,
+            PACKED_TENSOR_FROM_PACKED_BYTES.name,
             TENSOR_FROM_RECORD_BYTES.name,
+            TENSOR_FROM_RECORD_PACKED_BYTES.name,
             TENSOR_FROM_FLAT_RECORD.name,
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
@@ -5103,6 +5062,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_STORE,
     device::TENSOR_FROM_BYTES,
+    device::TENSOR_FROM_PACKED_BYTES,
     device::BYTE_VIEW_TENSOR,
     device::BYTE_LIST_TENSOR,
     device::TENSOR_FILL,
@@ -5133,6 +5093,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::PACKED_TENSOR_FROM_WORDS,
     device::PACKED_TENSOR_TO_WORDS,
     device::PACKED_TENSOR_FROM_BYTES,
+    device::PACKED_TENSOR_FROM_PACKED_BYTES,
     device::PACKED_TENSOR_TO_BYTES,
     device::PACKED_TENSOR_RESHAPE,
     device::PACKED_TENSOR_SLICE,

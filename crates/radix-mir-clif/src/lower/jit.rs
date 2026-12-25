@@ -468,6 +468,7 @@ pub(crate) fn lower_library_for_target(
         if declaration.name.as_deref().is_some_and(|name| {
             name == crate::abi::device::TENSOR_FROM_FLAT_RECORD.name
                 || name == crate::abi::device::TENSOR_FROM_RECORD_BYTES.name
+                || name == crate::abi::device::TENSOR_FROM_RECORD_PACKED_BYTES.name
         }) {
             return Err(Decline::new("program-local type ID in library object"));
         }

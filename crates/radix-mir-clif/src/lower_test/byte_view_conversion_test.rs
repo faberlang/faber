@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "packed_bytes_tensor_test.rs"]
+mod packed_bytes_tensor_test;
+
 #[test]
 fn byte_view_conversion_decodes_a_scalar_off_the_view() {
     let mut types = TypeTable::new();

@@ -49,9 +49,9 @@ pub use radix_codegen_shared::hints::EndianHint;
 /// Host conversation-route adapter implemented in `routes.rs`.
 pub use routes::serve_route;
 pub use tensor_build::{
-    DenseDecodeError, decode_dense_tensor, decode_packed_tensor,
-    recoverable_shape_expression_value, shape_expr_uses_nil_carrier, tensor_value_filled,
-    tensor_value_kind,
+    DenseDecodeError, decode_dense_slice, decode_dense_tensor, decode_dense_tensor_slice,
+    decode_packed_tensor, decode_packed_tensor_slice, recoverable_shape_expression_value,
+    shape_expr_uses_nil_carrier, tensor_value_filled, tensor_value_kind,
 };
 /// Reset shared native-leaf state between independent program executions.
 pub fn reset_execution_state() {

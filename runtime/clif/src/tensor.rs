@@ -184,11 +184,11 @@ fn float_target_kind_and_format(code: i64) -> (DenseKind, i32) {
 
 /// Checked row-padded layout for a packed tensor allocation.
 #[derive(Clone, Copy)]
-struct PackedLayout {
+pub(crate) struct PackedLayout {
     len: usize,
     inner: usize,
     row_words: usize,
-    words: usize,
+    pub(crate) words: usize,
 }
 
 impl PackedLayout {
@@ -253,7 +253,7 @@ impl PackedStorage {
     /// backing. The image length must equal the layout's word count; the unused
     /// trailing padding bits of every inner row are zeroed so the pad-zero
     /// invariant holds from construction on.
-    fn from_image(
+    pub(crate) fn from_image(
         alloc: RegionAllocator,
         layout: PackedLayout,
         width: u8,
@@ -372,7 +372,7 @@ fn zero_row_padding(words: &mut [u32], layout: &PackedLayout, width: u8) {
 /// One packed host tensor: a shape over row-padded packed cells, reached only
 /// through the packed ABI entries.
 #[derive(Clone)]
-struct PackedView {
+pub(crate) struct PackedView {
     axes: Vec<(usize, usize)>,
     constant_rows: usize,
     outer_dims: Vec<usize>,
@@ -393,9 +393,9 @@ impl PackedView {
 }
 
 pub(crate) struct PackedTensor {
-    shape: RegionVec<i64>,
+    pub(crate) shape: RegionVec<i64>,
     pub(crate) storage: PackedStorage,
-    view: Option<PackedView>,
+    pub(crate) view: Option<PackedView>,
 }
 
 impl PackedTensor {
@@ -1769,7 +1769,7 @@ impl TensorHost {
     }
 
     /// Register a tensor slot and return its handle.
-    fn register(&mut self, slot: TensorSlot) -> i64 {
+    pub(crate) fn register(&mut self, slot: TensorSlot) -> i64 {
         let index = if let Some(index) = self.free.pop() {
             self.entries[index].tensor = Some(RegionBox::new_in(slot, self.alloc));
             self.entries[index].pinned = false;
@@ -1872,7 +1872,7 @@ impl TensorHost {
     /// registered since the last collection to pay for one. The handles the
     /// call in progress holds are extra roots: a tensor that is only an
     /// argument of that call is named nowhere else.
-    fn collect_if_due(&mut self, extra_roots: &[i64]) {
+    pub(crate) fn collect_if_due(&mut self, extra_roots: &[i64]) {
         if self.registered_since_collection < COLLECT_FLOOR.max(self.survivors) {
             return;
         }
@@ -2051,7 +2051,7 @@ pub(crate) unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
 /// (`TENSOR_KIND_I8/I16/U16`) name no dense kind of their own: they travel
 /// under widened `i64` backing, and their finished stores check the declared
 /// width through [`narrow_store`].
-fn kind_from_code(code: i64) -> DenseKind {
+pub(crate) fn kind_from_code(code: i64) -> DenseKind {
     match code {
         // `abi::device::TENSOR_KIND_BF16 / TENSOR_KIND_F16`
         8 | 15 => DenseKind::F64,
@@ -2217,7 +2217,7 @@ fn narrow_store(code: i64) -> Option<NarrowStore> {
 /// # Safety
 ///
 /// `list` is a live runtime list handle for the call.
-unsafe fn index_list(list: *mut List, invalid_error: &'static str) -> Vec<i64> {
+pub(crate) unsafe fn index_list(list: *mut List, invalid_error: &'static str) -> Vec<i64> {
     // SAFETY: live list handle for the call.
     unsafe { list_ref(list).items.as_slice() }
         .iter()
@@ -2555,7 +2555,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_transpose(arena: *const Arena, h
 /// # Safety
 ///
 /// `shape` is a live runtime list handle for the call.
-unsafe fn packed_shape(shape: *mut List) -> Vec<i64> {
+pub(crate) unsafe fn packed_shape(shape: *mut List) -> Vec<i64> {
     // SAFETY: live shape list handle for the call.
     let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
     if shape.is_empty() {
@@ -2566,7 +2566,7 @@ unsafe fn packed_shape(shape: *mut List) -> Vec<i64> {
 
 /// Decode a packed element width and signedness: unsigned widths 1..=64 and
 /// signed widths 2..=64, the packed creation contract.
-fn packed_width(signed: i32, width: i64) -> (bool, u8) {
+pub(crate) fn packed_width(signed: i32, width: i64) -> (bool, u8) {
     let signed = match signed {
         0 => false,
         1 => true,
@@ -2582,7 +2582,7 @@ fn packed_width(signed: i32, width: i64) -> (bool, u8) {
 
 /// The checked packed layout of a decoded shape: the run ends with the
 /// element-count overflow trap when no packed buffer can represent it.
-fn packed_layout(shape: &[i64], width: u8, signed: bool) -> PackedLayout {
+pub(crate) fn packed_layout(shape: &[i64], width: u8, signed: bool) -> PackedLayout {
     PackedLayout::new(shape, width, signed)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic))
 }
@@ -3744,7 +3744,7 @@ fn dense_element_width(kind: DenseKind) -> usize {
 }
 
 /// The encoded width can be narrower than the tensor's dense backing.
-fn encoded_element_width(code: Option<i64>, kind: DenseKind) -> usize {
+pub(crate) fn encoded_element_width(code: Option<i64>, kind: DenseKind) -> usize {
     match code {
         Some(10) => 1,
         Some(8 | 11 | 12 | 15) => 2,
@@ -3758,7 +3758,7 @@ fn encoded_element_width(code: Option<i64>, kind: DenseKind) -> usize {
 /// # Safety
 ///
 /// `arena` is a live arena for the call.
-unsafe fn tensor_from_image(
+pub(crate) unsafe fn tensor_from_image(
     arena: *const Arena,
     image_len: usize,
     image_at: impl Fn(usize) -> u8,

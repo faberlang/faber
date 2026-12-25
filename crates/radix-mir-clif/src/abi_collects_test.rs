@@ -11,7 +11,10 @@ use super::*;
 #[test]
 fn packed_exports_that_register_a_slot_report_collection() {
     for symbol in [
+        &device::TENSOR_FROM_PACKED_BYTES,
         &device::PACKED_TENSOR_FROM_BYTES,
+        &device::PACKED_TENSOR_FROM_PACKED_BYTES,
+        &device::TENSOR_FROM_RECORD_PACKED_BYTES,
         &device::PACKED_TENSOR_RESHAPE,
         &device::PACKED_TENSOR_SLICE,
         &device::PACKED_TENSOR_SLICE_ND,

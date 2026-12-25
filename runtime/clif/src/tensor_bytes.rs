@@ -1,9 +1,15 @@
-//! Direct dense `u32` and `f32` tensor byte serialization for CLIF executables.
+//! Direct dense `u32` and `f32` tensor byte serialization and packed-byte decoding for CLIF executables.
 
+use radix_runtime_contract::tensor::{
+    ERR_ACCIPE_INVALID_INDEX, ERR_ELEMENT_COUNT_OVERFLOW, tensor_shape_element_count,
+};
 use radix_runtime_contract::trap::TrapKind;
 
-use crate::tensor::{Cells, host};
-use crate::{Arena, List, exit_trap};
+use crate::tensor::{
+    Cells, PackedStorage, PackedTensor, TensorSlot, allocator, encoded_element_width, host,
+    index_list, kind_from_code, packed_layout, packed_shape, packed_width, tensor_from_image,
+};
+use crate::{Arena, List, PackedByteList, exit_trap};
 
 /// Encode a dense `u32` or `f32` tensor's logical cells directly into an exact-sized
 /// `list<b8>`, skipping intermediate value vectors, typed lists, and tagged byte vectors.
@@ -65,4 +71,99 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_to_bytes(
         }),
     )
     .unwrap_or_else(|| exit_trap("tensor byte list size overflow", TrapKind::ProgramLogic))
+}
+
+/// Decode a compact 1 B/byte [`PackedByteList`] directly into a dense tensor without
+/// expanding it through a polymorphic `List`.
+///
+/// # Safety
+///
+/// `bytes` and `shape` are live runtime handles for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_from_packed_bytes(
+    arena: *const Arena,
+    bytes: *const PackedByteList,
+    shape: *mut List,
+    kind: i64,
+    flags: i32,
+) -> i64 {
+    let encoded_kind = kind;
+    let kind = kind_from_code(kind);
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
+    let Some(count) = tensor_shape_element_count(&shape) else {
+        exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
+    };
+    // SAFETY: caller holds the packed byte list live for the call.
+    let image = unsafe { crate::packed_byte_list::packed_bytes(bytes) };
+    if count.checked_mul(encoded_element_width(Some(encoded_kind), kind)) != Some(image.len()) {
+        return 0;
+    }
+    // SAFETY: live arena for the call.
+    unsafe {
+        tensor_from_image(
+            arena,
+            image.len(),
+            |index| image[index],
+            shape,
+            kind,
+            Some(encoded_kind),
+            flags,
+        )
+    }
+}
+
+/// Decode a compact 1 B/byte [`PackedByteList`] directly into a packed integer tensor without
+/// expanding it through a polymorphic `List`.
+///
+/// # Safety
+///
+/// `bytes` and `shape` are live runtime handles for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_packed_tensor_from_packed_bytes(
+    arena: *const Arena,
+    bytes: *const PackedByteList,
+    shape: *mut List,
+    width: i64,
+    signed: i32,
+    big_endian: i32,
+) -> i64 {
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { packed_shape(shape) };
+    let (signed, width) = packed_width(signed, width);
+    let layout = packed_layout(&shape, width, signed);
+    // SAFETY: caller holds the packed byte list live for the call.
+    let raw = unsafe { crate::packed_byte_list::packed_bytes(bytes) };
+    let expected_bytes = layout
+        .words
+        .checked_mul(4)
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    if expected_bytes != raw.len() {
+        return 0;
+    }
+    let big_endian = big_endian != 0;
+    let (chunks, remainder) = raw.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return 0;
+    }
+    let words: Vec<u32> = chunks
+        .iter()
+        .map(|chunk| {
+            if big_endian {
+                u32::from_be_bytes(*chunk)
+            } else {
+                u32::from_le_bytes(*chunk)
+            }
+        })
+        .collect();
+    // SAFETY: live arena for the call.
+    let alloc = unsafe { allocator(arena) };
+    let packed = PackedTensor {
+        shape: crate::arena_region::collect(alloc, shape),
+        storage: PackedStorage::from_image(alloc, layout, width, signed, &words),
+        view: None,
+    };
+    // SAFETY: live arena for the call.
+    unsafe { host(arena) }.collect_if_due(&[]);
+    unsafe { host(arena) }.register(TensorSlot::Packed(packed))
 }
