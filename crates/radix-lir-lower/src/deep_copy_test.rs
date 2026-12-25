@@ -2151,12 +2151,16 @@ fn boxed_struct_padded_and_zst_keep_memzero() {
         "tail-padded struct must emit memzero"
     );
 
-    // 3. ZST: {} (layout.size == 0, allocated as 1 byte)
+    // 3. ZST: {} (layout.size == 0, uses static readonly 1-byte zero sentinel)
     let (lir, _) = lower_boxed_struct_fixture(&mut types, &[], &[], vec![], vec![], vec![]);
     assert_eq!(
         count_mem_zero(&lir),
-        1,
-        "ZST boxed struct must zero its 1-byte box"
+        0,
+        "ZST boxed struct uses a static zero sentinel and must not emit memzero"
+    );
+    assert!(
+        lir.data.iter().any(|d| d.readonly && d.bytes == [0]),
+        "ZST boxed struct must reference a readonly 1-byte zero sentinel"
     );
 }
 
@@ -2372,4 +2376,85 @@ fn layout_coverage_helper_checks_duplicates_missing_nested_structs_and_wide_limb
         },
     };
     assert!(!super::physical_fully_covers_bytes(&bounded_layout));
+}
+
+#[test]
+fn boxed_zero_field_struct_uses_static_sentinel_without_arena_alloc() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let unit_def = DefId(9099);
+    let unit_ty = MirType::semantic(types.intern(Type::Struct(unit_def)));
+    let bool_t = bool_ty(&mut types);
+
+    let main_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![local(1, unit_ty), local(2, unit_ty), local(3, bool_t)],
+        temps: vec![],
+        blocks: vec![blk(
+            0,
+            vec![
+                construct(
+                    place(1),
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(unit_def),
+                        ty: unit_ty,
+                        fields: MirAggregateFields::Named(vec![]),
+                    },
+                ),
+                construct(
+                    place(2),
+                    MirAggregate {
+                        kind: MirAggregateKind::Struct(unit_def),
+                        ty: unit_ty,
+                        fields: MirAggregateFields::Named(vec![]),
+                    },
+                ),
+                assign(
+                    place(3),
+                    2,
+                    MirValueKind::Binary {
+                        op: MirBinOp::Eq,
+                        lhs: MirOperand::Place(place(1)),
+                        rhs: MirOperand::Place(place(2)),
+                    },
+                    bool_t,
+                ),
+            ],
+            ret(3),
+        )],
+        return_ty: bool_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.struct_fields.entry(unit_def).or_default();
+    ctx.struct_field_order.insert(unit_def, vec![]);
+
+    let mut host = GraphHost::default();
+    let (lir, out) = roundtrip_and_run(
+        MirProgram {
+            functions: vec![main_fn],
+        },
+        ctx,
+        &[Scalar::Ptr(1)],
+        &mut host,
+    );
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+    assert_eq!(
+        host.arena_allocs, 0,
+        "zero-field boxed struct must not allocate 1-byte arena slot"
+    );
+    assert!(
+        lir.data.iter().any(|d| d.readonly && d.bytes == [0]),
+        "expected static readonly 1-byte zero sentinel in program data"
+    );
 }
