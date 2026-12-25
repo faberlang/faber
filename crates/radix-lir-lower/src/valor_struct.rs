@@ -436,8 +436,7 @@ impl FnLowerer<'_> {
         let fb = self.emit_array_new(&mut cur.insts, VALUE_KIND_VALOR);
         let get_imp = self.imports.value_get_array_or();
         let src_arr = self.call_rt_import_val(&mut cur.insts, get_imp, &[vp, fb], Ty::Ptr);
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[src_arr], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src_arr);
         let [head, body, fail_bb] = self.ab();
         if min_len > 0 || max_len.is_some() {
             let mut oob = if min_len > 0 {
@@ -661,8 +660,7 @@ impl FnLowerer<'_> {
         let vals_imp = self.imports.map_values();
         let keys = self.call_rt_import_val(&mut cur.insts, keys_imp, &[src_mp], Ty::Ptr);
         let vals = self.call_rt_import_val(&mut cur.insts, vals_imp, &[src_mp], Ty::Ptr);
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[vals], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, vals);
         let idx = self.i64_slot(&mut cur.insts, 0);
         let [head, body, fail_bb] = self.ab();
         seal_jmp(cur, comp, head, head, saved.clone());
@@ -1273,8 +1271,7 @@ impl FnLowerer<'_> {
                 let [ok_bb, done_bb, head, body] = self.ab();
                 let saved = cur.block_vals.clone();
                 seal_br(cur, comp, arr_bad, done_bb, ok_bb, ok_bb, saved.clone());
-                let len_imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cur.insts, len_imp, &[arr_h], Ty::I64);
+                let len = self.emit_array_length(&mut cur.insts, arr_h);
                 let idx = self.i64_slot(&mut cur.insts, 0);
                 seal_jmp(cur, comp, head, head, saved.clone());
                 let i = self.load_i64(&mut cur.insts, idx);

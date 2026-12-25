@@ -661,12 +661,10 @@ impl FnLowerer<'_> {
         } else {
             None
         };
-        let get_arr_imp = self.imports.array_get();
         let contains_imp = self.imports.map_contains();
         let get_map_imp = self.imports.map_get();
         self.emit_indexed_eq_loop(len_l, len_r, cursor, completed, |this, idx, cur, comp| {
-            let kl_word =
-                this.call_rt_import_val(&mut cur.insts, get_arr_imp, &[keys_l, idx], Ty::I64);
+            let kl_word = this.emit_array_get(&mut cur.insts, keys_l, idx);
             let compare_values = |this: &mut Self,
                                   visiting: &mut HashSet<DefId>,
                                   cur: &mut BlockCursor,
@@ -699,12 +697,7 @@ impl FnLowerer<'_> {
                 )
             };
             if let Some(keys_r_ptr) = keys_r {
-                let kr_word = this.call_rt_import_val(
-                    &mut cur.insts,
-                    get_arr_imp,
-                    &[keys_r_ptr, idx],
-                    Ty::I64,
-                );
+                let kr_word = this.emit_array_get(&mut cur.insts, keys_r_ptr, idx);
                 let kl = this.decode_array_elem_value(&mut cur.insts, kl_word, &l_key_repr);
                 let kr = this.decode_array_elem_value(&mut cur.insts, kr_word, &r_key_repr);
                 let keys_eq = this.emit_values_equal(
@@ -1867,13 +1860,11 @@ impl FnLowerer<'_> {
         }
         let l_elem_ty = self.child_array_elem_type_id(lhs_ty);
         let r_elem_ty = self.child_array_elem_type_id(rhs_ty);
-        let len_imp = self.imports.array_length();
-        let len_l = self.call_rt_import_val(&mut cursor.insts, len_imp, &[lh], Ty::I64);
-        let len_r = self.call_rt_import_val(&mut cursor.insts, len_imp, &[rh], Ty::I64);
-        let get_imp = self.imports.array_get();
+        let len_l = self.emit_array_length(&mut cursor.insts, lh);
+        let len_r = self.emit_array_length(&mut cursor.insts, rh);
         self.emit_indexed_eq_loop(len_l, len_r, cursor, completed, |this, idx, cur, comp| {
-            let raw_l = this.call_rt_import_val(&mut cur.insts, get_imp, &[lh, idx], Ty::I64);
-            let raw_r = this.call_rt_import_val(&mut cur.insts, get_imp, &[rh, idx], Ty::I64);
+            let raw_l = this.emit_array_get(&mut cur.insts, lh, idx);
+            let raw_r = this.emit_array_get(&mut cur.insts, rh, idx);
             let lv = this.decode_array_elem_value(&mut cur.insts, raw_l, &li.elem);
             let rv = this.decode_array_elem_value(&mut cur.insts, raw_r, &ri.elem);
             let l_arr = match li.elem.as_ref() {

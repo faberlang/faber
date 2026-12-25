@@ -1019,9 +1019,7 @@ impl FnLowerer<'_> {
                 };
                 let (idx_val, idx_info) =
                     self.lower_chain_array_index(idx_op, cursor, completed)?;
-                let len_imp = self.imports.array_length();
-                let live_len =
-                    self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                let live_len = self.emit_array_length(&mut cursor.insts, handle);
                 let in_bounds = self.emit_in_bounds(&mut cursor.insts, idx_val, idx_info, live_len);
                 self.branch_chain_index(
                     in_bounds,

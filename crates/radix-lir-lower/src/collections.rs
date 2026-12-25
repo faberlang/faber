@@ -402,13 +402,7 @@ impl FnLowerer<'_> {
                             )?;
                         }
                         LoweredValue::RuntimeArray { handle: src_handle } => {
-                            let len_imp = self.imports.array_length();
-                            let src_len = self.call_rt_import_val(
-                                &mut cursor.insts,
-                                len_imp,
-                                &[src_handle],
-                                Ty::I64,
-                            );
+                            let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
                             let idx_slot = self.alloc_layout_slot(8, 8);
                             let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
                             self.store_i64(&mut cursor.insts, idx_addr, zero);
@@ -494,9 +488,7 @@ impl FnLowerer<'_> {
                         Ty::Ptr,
                     ));
                 }
-                let len_imp = self.imports.array_length();
-                let src_len =
-                    self.call_rt_import_val(&mut cursor.insts, len_imp, &[src_handle], Ty::I64);
+                let src_len = self.emit_array_length(&mut cursor.insts, src_handle);
                 let idx_slot = self.alloc_layout_slot(8, 8);
                 let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
                 let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1000,6 +992,45 @@ impl FnLowerer<'_> {
         }
     }
 
+    /// Return the live element count of a `faber-rt-v1` array handle.
+    ///
+    /// On native 64-bit hosts (`inline_host_rt`), loads `handle->list->len`
+    /// directly so LICM and loop optimizers can hoist the length load; keeps
+    /// the `__faber_rt_v1_array_length` import call for `wasm32` and canonical
+    /// oracle contexts.
+    pub(crate) fn emit_array_length(&mut self, insts: &mut Vec<Inst>, handle: ValId) -> ValId {
+        if !self.inline_host_rt {
+            let import = self.imports.array_length();
+            return self.call_rt_import_val(insts, import, &[handle], Ty::I64);
+        }
+        use radix_runtime_contract::clif_shapes::{FaberClifListHeader, FaberRtV1ArrayHeader};
+        const _: () = {
+            assert!(std::mem::offset_of!(FaberRtV1ArrayHeader, list) <= i32::MAX as usize);
+            assert!(std::mem::offset_of!(FaberClifListHeader, len) <= i32::MAX as usize);
+        };
+        let list_ptr = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(list_ptr, Ty::Ptr)],
+            op: Op::Load {
+                addr: handle,
+                offset: std::mem::offset_of!(FaberRtV1ArrayHeader, list) as i32,
+                ty: Ty::Ptr,
+                flags: MemFlags::natural(),
+            },
+        });
+        let len = self.alloc_val();
+        insts.push(Inst {
+            results: vec![(len, Ty::I64)],
+            op: Op::Load {
+                addr: list_ptr,
+                offset: std::mem::offset_of!(FaberClifListHeader, len) as i32,
+                ty: Ty::I64,
+                flags: MemFlags::natural(),
+            },
+        });
+        len
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn lower_array_collection_op(
         &mut self,
@@ -1019,8 +1050,7 @@ impl FnLowerer<'_> {
         };
         match op {
             MirCollectionOp::Length => {
-                let imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cursor.insts, imp, &[handle], Ty::I64);
+                let len = self.emit_array_length(&mut cursor.insts, handle);
                 self.write_opt_dest(
                     destination,
                     LoweredValue::Scalar(len, i64_info()),
@@ -1344,9 +1374,7 @@ impl FnLowerer<'_> {
                     let idx = if matches!(op, MirCollectionOp::First) {
                         self.emit_const(&mut cursor.insts, Constant::I64(0))
                     } else {
-                        let len_imp = self.imports.array_length();
-                        let len =
-                            self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+                        let len = self.emit_array_length(&mut cursor.insts, handle);
                         let one = self.emit_const(&mut cursor.insts, Constant::I64(1));
                         let last = self.alloc_val();
                         cursor.insts.push(Inst {
@@ -1478,8 +1506,7 @@ impl FnLowerer<'_> {
             ValueRepr::RuntimeArray(info) => Some(info.clone()),
             _ => None,
         };
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, handle);
         let idx_addr = self.i64_slot(&mut cursor.insts, 0);
         let found_addr = self.slot_addr(&mut cursor.insts, 1, 1);
         let false_v = self.emit_const(&mut cursor.insts, Constant::I8(0));
@@ -3230,8 +3257,7 @@ impl FnLowerer<'_> {
             return Err(refuse("runtime-call-convert", &self.name));
         };
         let out_init = self.emit_array_new(&mut cursor.insts, dst_info.value_kind);
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[src_handle], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, src_handle);
         let idx_slot = self.alloc_layout_slot(8, 8);
         let idx_addr = self.emit_stack_addr(&mut cursor.insts, idx_slot);
         let zero = self.emit_const(&mut cursor.insts, Constant::I64(0));

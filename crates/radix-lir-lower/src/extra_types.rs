@@ -774,8 +774,7 @@ impl FnLowerer<'_> {
         };
         let bound = i64::try_from(*raw_cap)
             .map_err(|_| refuse("bounded-queue-stack-capacity-overflow", &self.name))?;
-        let len_imp = self.imports.array_length();
-        let live = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let live = self.emit_array_length(&mut cursor.insts, handle);
         let limit = self.emit_const(&mut cursor.insts, Constant::I64(bound));
         let full = self.emit_cmp(&mut cursor.insts, CmpOp::SGe, live, limit);
         self.emit_message_trap_branch(

@@ -364,8 +364,7 @@ impl FnLowerer<'_> {
             }
             SeqKind::Array { .. } => {
                 let handle = self.expect_array_handle(arg, src_r, cur, comp)?;
-                let imp = self.imports.array_length();
-                let len = self.call_rt_import_val(&mut cur.insts, imp, &[handle], Ty::I64);
+                let len = self.emit_array_length(&mut cur.insts, handle);
                 Ok((handle, len))
             }
             SeqKind::Bounded { .. } => {
@@ -1555,8 +1554,7 @@ impl FnLowerer<'_> {
             return Ok(false);
         };
         let src_h = self.expect_array_handle(arg, src_r, cur, comp)?;
-        let li = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cur.insts, li, &[src_h], Ty::I64);
+        let len = self.emit_array_length(&mut cur.insts, src_h);
         let mut bad = self.emit_const(&mut cur.insts, Constant::I8(0));
         let has_bounds = dmin > 0 || dmax.is_some();
         if dmin > 0 {

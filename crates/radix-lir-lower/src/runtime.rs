@@ -955,8 +955,7 @@ impl FnLowerer<'_> {
         ) else {
             return Err(refuse("runtime-call-format", &self.name));
         };
-        let len_imp = self.imports.array_length();
-        let len = self.call_rt_import_val(&mut cursor.insts, len_imp, &[handle], Ty::I64);
+        let len = self.emit_array_length(&mut cursor.insts, handle);
         let open_id = self.data.intern_text("[");
         let acc0 = self.emit_data_addr(&mut cursor.insts, open_id);
         let i0 = self.emit_const(&mut cursor.insts, Constant::I64(0));
@@ -1003,8 +1002,7 @@ impl FnLowerer<'_> {
         cursor.cur_bb_params = vec![];
         cursor.insts = vec![];
         let acc_sep = self.emit_comma_if_nonzero(acc_param, i_param, cursor, completed);
-        let get_imp = self.imports.array_get();
-        let raw = self.call_rt_import_val(&mut cursor.insts, get_imp, &[handle, i_param], Ty::I64);
+        let raw = self.emit_array_get(&mut cursor.insts, handle, i_param);
         let elem_val = self.decode_array_elem_value(&mut cursor.insts, raw, &info.elem);
         let elem_dyn = ctx.dynamic || elem_ty.is_some_and(|t| holds_dynamic_data(self.types, t, 0));
         let elem_ctx = DisplayCtx {

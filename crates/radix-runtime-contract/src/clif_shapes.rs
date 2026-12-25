@@ -190,6 +190,21 @@ pub struct FaberClifListHeader {
     pub wide_capacity: usize,
 }
 
+/// Wrapper header for a `faber-rt-v1` array handle (`RtArray` in `runtime/clif`).
+///
+/// Preserves the declared `VALUE_KIND_*` element tag alongside the underlying
+/// [`FaberClifListHeader`] pointer so native 64-bit generated code can load list
+/// length and cells inline without an FFI call.
+#[repr(C)]
+pub struct FaberRtV1ArrayHeader {
+    /// Declared `VALUE_KIND_*` element tag.
+    pub elem_tag: i32,
+    /// Reserved alignment padding.
+    pub _pad: i32,
+    /// Pointer to the underlying [`FaberClifListHeader`].
+    pub list: *mut FaberClifListHeader,
+}
+
 /// Header of a CLIF runtime packed byte list (`PackedByteList` in `runtime/clif`).
 ///
 /// Matches the 24-byte `#[repr(C)]` `ArenaBuf<u8>` header so generated Cranelift
