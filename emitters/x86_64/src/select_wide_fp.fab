@@ -810,13 +810,113 @@ fn f64_raw_to_bits(string raw) → signed ⇥ string {
 }
 
 # --- Wide i128 lowering ---
+fn shift_pair_loc(PairLoc loc, signed delta) → PairLoc {
+    if loc.is_spill then return PairLoc { is_spill ← true, lo_reg ← 0, hi_reg ← 0, spill_off ← loc.spill_off + delta }
+
+    return loc
+}
+
+fn shift_scalar_loc(ScalarLoc loc, signed delta) → ScalarLoc {
+    if loc.is_spill then return ScalarLoc { is_spill ← true, reg ← 0, spill_off ← loc.spill_off + delta }
+
+    return loc
+}
+
+fn saved_gpr_slot_off(signed reg) → signed {
+    if reg ≡ encode.R9 then return 0
+
+    if reg ≡ encode.R8 then return 8
+
+    if reg ≡ encode.RCX then return 16
+
+    if reg ≡ encode.RDX then return 24
+
+    if reg ≡ encode.RAX then return 32
+
+    return -1
+}
+
+fn store_scalar_through_save(mut encode.CodeBuf buf, ScalarLoc dst, signed src_reg, signed sz, signed push_delta) → void {
+    if dst.is_spill {
+        buf.store_mem(sz, encode.RSP, dst.spill_off + push_delta, src_reg)
+        return
+    }
+
+    let signed slot ← saved_gpr_slot_off(dst.reg)
+
+    if slot ≽ 0 {
+        buf.store_mem(8, encode.RSP, slot, src_reg)
+        return
+    }
+
+    buf.mov_reg(sz ≻ 4, dst.reg, src_reg)
+}
+
+fn store_pair_through_save(mut encode.CodeBuf buf, PairLoc dst, signed lo_src, signed hi_src, signed push_delta) → void {
+    if dst.is_spill {
+        buf.store_mem(8, encode.RSP, dst.spill_off + push_delta, lo_src)
+        buf.store_mem(8, encode.RSP, dst.spill_off + push_delta + 8, hi_src)
+        return
+    }
+
+    let ScalarLoc lo_loc ← ScalarLoc { is_spill ← false, reg ← dst.lo_reg, spill_off ← 0 }
+    let ScalarLoc hi_loc ← ScalarLoc { is_spill ← false, reg ← dst.hi_reg, spill_off ← 0 }
+    store_scalar_through_save(mut buf, lo_loc, lo_src, 8, push_delta)
+    store_scalar_through_save(mut buf, hi_loc, hi_src, 8, push_delta)
+}
+
+fn push_wide_scratch(mut encode.CodeBuf buf) → void {
+    buf.push(encode.RAX)
+    buf.push(encode.RDX)
+    buf.push(encode.RCX)
+    buf.push(encode.R8)
+    buf.push(encode.R9)
+}
+
+fn pop_wide_scratch(mut encode.CodeBuf buf) → void {
+    buf.pop(encode.R9)
+    buf.pop(encode.R8)
+    buf.pop(encode.RCX)
+    buf.pop(encode.RDX)
+    buf.pop(encode.RAX)
+}
+
+fn load_pair_half(mut encode.CodeBuf buf, PairLoc loc, bool hi, signed dst_reg) → void {
+    if loc.is_spill {
+        let signed off ← loc.spill_off + (when hi then 8 else 0)
+        buf.load_mem(8, dst_reg, encode.RSP, off)
+        return
+    }
+
+    let signed r ← when hi then loc.hi_reg else loc.lo_reg
+
+    if r ≢ dst_reg {
+        buf.mov_reg(true, dst_reg, r)
+    }
+}
+
+fn alu_pair_half(mut encode.CodeBuf buf, signed rr_op, signed rm_op, signed dst_reg, PairLoc rhs, bool hi) → void {
+    if rhs.is_spill {
+        let signed off ← rhs.spill_off + (when hi then 8 else 0)
+        buf.emit_rex(true, dst_reg, encode.RSP, false)
+        buf.emit_b(rm_op)
+        buf.emit_modrm_mem(dst_reg, encode.RSP, off)
+        return
+    }
+
+    let signed r ← when hi then rhs.hi_reg else rhs.lo_reg
+    buf.emit_rex(true, r, dst_reg, false)
+    buf.emit_b(rr_op)
+    buf.emit_modrm_reg(r, dst_reg)
+}
+
 fn emit_wide_const_val(mut encode.CodeBuf buf, PairLoc dst, inf value, profile.TargetProfile p) → void {
     let list<inf> limbs ← wide.split_i128_limbs(value, p.endian)
     let signed lo ← inf_limb_to_signed(limbs[0])
     let signed hi ← inf_limb_to_signed(limbs[1])
-    buf.mov_imm64(encode.SCRATCH0, lo)
-    buf.mov_imm64(encode.SCRATCH1, hi)
-    store_pair_from(mut buf, dst, encode.SCRATCH0, encode.SCRATCH1)
+    buf.mov_imm64(encode.SCRATCH1, lo)
+    buf.mov_imm64(encode.SCRATCH2, hi)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn wide_div_symbol(ir.IntBinOp op) → string ⇥ string {
@@ -843,6 +943,26 @@ fn emit_wide_runtime_div(mut encode.CodeBuf buf, ir.IntBinOp op, PairLoc dst, Pa
     store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
 }
 
+fn emit_wide_add_sub_scratch(mut encode.CodeBuf buf, bool is_sub, PairLoc lhs, PairLoc rhs) → void {
+    load_pair_half(mut buf, lhs, false, encode.SCRATCH1)
+
+    if is_sub {
+        alu_pair_half(mut buf, 0x29, 0x2B, encode.SCRATCH1, rhs, false)
+    }
+    else {
+        alu_pair_half(mut buf, 0x01, 0x03, encode.SCRATCH1, rhs, false)
+    }
+
+    load_pair_half(mut buf, lhs, true, encode.SCRATCH2)
+
+    if is_sub {
+        alu_pair_half(mut buf, 0x19, 0x1B, encode.SCRATCH2, rhs, true)
+    }
+    else {
+        alu_pair_half(mut buf, 0x11, 0x13, encode.SCRATCH2, rhs, true)
+    }
+}
+
 fn emit_wide_int(mut encode.CodeBuf buf, ir.IntBinOp op, PairLoc dst, PairLoc lhs, PairLoc rhs, profile.TargetProfile p) → void ⇥ string {
     if op ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor, ir.IntBinOp.UDiv, ir.IntBinOp.URem] {
         emit_wide_runtime_div(mut buf, op, dst, lhs, rhs, p)
@@ -851,26 +971,27 @@ fn emit_wide_int(mut encode.CodeBuf buf, ir.IntBinOp op, PairLoc dst, PairLoc lh
 
     match op {
         case ir.IntBinOp.Add {
-            load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
-            buf.add_reg(true, encode.RAX, encode.R8)
-            buf.adc_reg(true, encode.RDX, encode.R9)
-            store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+            emit_wide_add_sub_scratch(mut buf, false, lhs, rhs)
+            store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
         }
         case ir.IntBinOp.Sub {
-            load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
-            buf.sub_reg(true, encode.RAX, encode.R8)
-            buf.sbb_reg(true, encode.RDX, encode.R9)
-            store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+            emit_wide_add_sub_scratch(mut buf, true, lhs, rhs)
+            store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
         }
         case ir.IntBinOp.Mul {
-            load_two_pairs(mut buf, lhs, rhs, encode.R10, encode.R11, encode.R8, encode.R9)
-            buf.mov_reg(true, encode.RAX, encode.R10)
+            push_wide_scratch(mut buf)
+            load_two_pairs(mut buf, shift_pair_loc(lhs, 40), shift_pair_loc(rhs, 40), encode.RAX, encode.RDX, encode.R8, encode.R9)
+            buf.mov_reg(true, encode.R10, encode.RAX)
+            buf.mov_reg(true, encode.R11, encode.RDX)
             buf.mul_reg(true, encode.R8)
             buf.imul_reg(true, encode.R10, encode.R9)
             buf.add_reg(true, encode.RDX, encode.R10)
             buf.imul_reg(true, encode.R11, encode.R8)
             buf.add_reg(true, encode.RDX, encode.R11)
-            store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+            buf.mov_reg(true, encode.SCRATCH1, encode.RAX)
+            buf.mov_reg(true, encode.SCRATCH2, encode.RDX)
+            pop_wide_scratch(mut buf)
+            store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
         }
         case _ then throw "unexpected wide int op"
     }
@@ -921,7 +1042,8 @@ fn emit_wide_smul_sign_adjust(mut encode.CodeBuf buf, string l_sa, string l_sb) 
 }
 
 fn emit_wide_mul_ovf(mut encode.CodeBuf buf, bool is_signed, PairLoc dst, ScalarLoc flag_dst, PairLoc lhs, PairLoc rhs) → void {
-    load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
+    push_wide_scratch(mut buf)
+    load_two_pairs(mut buf, shift_pair_loc(lhs, 40), shift_pair_loc(rhs, 40), encode.RAX, encode.RDX, encode.R8, encode.R9)
     buf.push(encode.R9)
     buf.push(encode.R8)
     buf.push(encode.RDX)
@@ -943,8 +1065,9 @@ fn emit_wide_mul_ovf(mut encode.CodeBuf buf, bool is_signed, PairLoc dst, Scalar
     buf.setcc(encode.COND_NE, encode.RAX)
     buf.movzx_b(encode.RAX, encode.RAX)
     buf.lea_mem(encode.RSP, encode.RSP, 32)
-    store_pair_from(mut buf, dst, encode.R8, encode.R9)
-    store_scalar_gpr(mut buf, flag_dst, encode.RAX, 1)
+    store_scalar_through_save(mut buf, flag_dst, encode.RAX, 1, 40)
+    store_pair_through_save(mut buf, dst, encode.R8, encode.R9, 40)
+    pop_wide_scratch(mut buf)
 }
 
 fn emit_wide_ovf(mut encode.CodeBuf buf, wide.WideOvfOp op, PairLoc dst, ScalarLoc flag_dst, PairLoc lhs, PairLoc rhs) → void {
@@ -958,125 +1081,92 @@ fn emit_wide_ovf(mut encode.CodeBuf buf, wide.WideOvfOp op, PairLoc dst, ScalarL
         return
     }
 
-    load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
-    mut signed cond ← encode.COND_O
-
-    match op {
-        case wide.WideOvfOp.SAdd {
-            buf.add_reg(true, encode.RAX, encode.R8)
-            buf.adc_reg(true, encode.RDX, encode.R9)
-            cond ← encode.COND_O
-        }
-        case wide.WideOvfOp.UAdd {
-            buf.add_reg(true, encode.RAX, encode.R8)
-            buf.adc_reg(true, encode.RDX, encode.R9)
-            cond ← encode.COND_B
-        }
-        case wide.WideOvfOp.SSub {
-            buf.sub_reg(true, encode.RAX, encode.R8)
-            buf.sbb_reg(true, encode.RDX, encode.R9)
-            cond ← encode.COND_O
-        }
-        case wide.WideOvfOp.USub {
-            buf.sub_reg(true, encode.RAX, encode.R8)
-            buf.sbb_reg(true, encode.RDX, encode.R9)
-            cond ← encode.COND_B
-        }
-        case _ {}
-    }
-
-    buf.setcc(cond, encode.R10)
-    buf.movzx_b(encode.R10, encode.R10)
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
-    store_scalar_gpr(mut buf, flag_dst, encode.R10, 1)
+    let bool is_sub ← op ∈ [wide.WideOvfOp.SSub, wide.WideOvfOp.USub]
+    let bool is_signed ← op ∈ [wide.WideOvfOp.SAdd, wide.WideOvfOp.SSub]
+    let signed cond ← when is_signed then encode.COND_O else encode.COND_B
+    emit_wide_add_sub_scratch(mut buf, is_sub, lhs, rhs)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
+    buf.setcc(cond, encode.SCRATCH1)
+    buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
+    store_scalar_gpr(mut buf, flag_dst, encode.SCRATCH1, 1)
 }
 
 fn emit_wide_sat_clamp_signed(mut encode.CodeBuf buf, string l_done, string l_min) → void {
     buf.jcc_label(encode.COND_NO, l_done)
-    buf.test_reg(true, encode.RDX, encode.RDX)
+    buf.test_reg(true, encode.SCRATCH2, encode.SCRATCH2)
     buf.jcc_label(encode.COND_GE, l_min)
-    buf.mov_imm64(encode.RAX, -1)
-    buf.mov_imm64(encode.RDX, I64_MAX_VAL)
+    buf.mov_imm64(encode.SCRATCH1, -1)
+    buf.mov_imm64(encode.SCRATCH2, I64_MAX_VAL)
     buf.jmp_label(l_done)
     buf.bind(l_min)
-    buf.xor_reg32(encode.RAX, encode.RAX)
-    buf.mov_imm64(encode.RDX, SIGN_BIT_I64)
+    buf.xor_reg32(encode.SCRATCH1, encode.SCRATCH1)
+    buf.mov_imm64(encode.SCRATCH2, SIGN_BIT_I64)
     buf.bind(l_done)
 }
 
 fn emit_wide_sat(mut encode.CodeBuf buf, wide.WideSatOp op, PairLoc dst, PairLoc lhs, PairLoc rhs) → void {
     let string l_done ← next_label(buf, "wsat_done")
     let string l_min ← next_label(buf, "wsat_min")
-    load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
+    let bool is_sub ← op ∈ [wide.WideSatOp.SSub, wide.WideSatOp.USub]
+    emit_wide_add_sub_scratch(mut buf, is_sub, lhs, rhs)
 
     match op {
-        case wide.WideSatOp.SAdd {
-            buf.add_reg(true, encode.RAX, encode.R8)
-            buf.adc_reg(true, encode.RDX, encode.R9)
-            emit_wide_sat_clamp_signed(mut buf, l_done, l_min)
-        }
-        case wide.WideSatOp.SSub {
-            buf.sub_reg(true, encode.RAX, encode.R8)
-            buf.sbb_reg(true, encode.RDX, encode.R9)
-            emit_wide_sat_clamp_signed(mut buf, l_done, l_min)
-        }
+        case wide.WideSatOp.SAdd then emit_wide_sat_clamp_signed(mut buf, l_done, l_min)
+        case wide.WideSatOp.SSub then emit_wide_sat_clamp_signed(mut buf, l_done, l_min)
         case wide.WideSatOp.UAdd {
-            buf.add_reg(true, encode.RAX, encode.R8)
-            buf.adc_reg(true, encode.RDX, encode.R9)
             buf.jcc_label(encode.COND_AE, l_done)
-            buf.mov_imm64(encode.RAX, -1)
-            buf.mov_imm64(encode.RDX, -1)
+            buf.mov_imm64(encode.SCRATCH1, -1)
+            buf.mov_imm64(encode.SCRATCH2, -1)
             buf.bind(l_done)
         }
         case wide.WideSatOp.USub {
-            buf.sub_reg(true, encode.RAX, encode.R8)
-            buf.sbb_reg(true, encode.RDX, encode.R9)
             buf.jcc_label(encode.COND_AE, l_done)
-            buf.xor_reg32(encode.RAX, encode.RAX)
-            buf.xor_reg32(encode.RDX, encode.RDX)
+            buf.xor_reg32(encode.SCRATCH1, encode.SCRATCH1)
+            buf.xor_reg32(encode.SCRATCH2, encode.SCRATCH2)
             buf.bind(l_done)
         }
     }
 
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn emit_wide_logic(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs, PairLoc rhs) → void {
-    load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
+    mut signed rr_op ← 0x21
+    mut signed rm_op ← 0x23
 
-    match op {
-        case ir.BitOp.And {
-            buf.and_reg(true, encode.RAX, encode.R8)
-            buf.and_reg(true, encode.RDX, encode.R9)
-        }
-        case ir.BitOp.Or {
-            buf.or_reg(true, encode.RAX, encode.R8)
-            buf.or_reg(true, encode.RDX, encode.R9)
-        }
-        case ir.BitOp.Xor {
-            buf.xor_reg(true, encode.RAX, encode.R8)
-            buf.xor_reg(true, encode.RDX, encode.R9)
-        }
-        case _ {}
+    if op ≡ ir.BitOp.Or {
+        rr_op ← 0x09
+        rm_op ← 0x0B
+    }
+    elif op ≡ ir.BitOp.Xor {
+        rr_op ← 0x31
+        rm_op ← 0x33
     }
 
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    load_pair_half(mut buf, lhs, false, encode.SCRATCH1)
+    alu_pair_half(mut buf, rr_op, rm_op, encode.SCRATCH1, rhs, false)
+    load_pair_half(mut buf, lhs, true, encode.SCRATCH2)
+    alu_pair_half(mut buf, rr_op, rm_op, encode.SCRATCH2, rhs, true)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn emit_wide_shift(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs, PairLoc amt) → void {
     let string l_ge64 ← next_label(buf, "wsh_ge64")
     let string l_done ← next_label(buf, "wsh_done")
+    push_wide_scratch(mut buf)
+    let PairLoc s_lhs ← shift_pair_loc(lhs, 40)
+    let PairLoc s_amt ← shift_pair_loc(amt, 40)
 
-    if amt.is_spill {
-        load_pair_into(mut buf, lhs, encode.RAX, encode.RDX)
-        buf.load_mem(8, encode.RCX, encode.RSP, amt.spill_off)
+    if s_amt.is_spill {
+        load_pair_into(mut buf, s_lhs, encode.RAX, encode.RDX)
+        buf.load_mem(8, encode.RCX, encode.RSP, s_amt.spill_off)
     }
-    elif lhs.is_spill {
-        buf.mov_reg(true, encode.RCX, amt.lo_reg)
-        load_pair_into(mut buf, lhs, encode.RAX, encode.RDX)
+    elif s_lhs.is_spill {
+        buf.mov_reg(true, encode.RCX, s_amt.lo_reg)
+        load_pair_into(mut buf, s_lhs, encode.RAX, encode.RDX)
     }
     else {
-        move_pair_regs_ordered(mut buf, [lhs.lo_reg, lhs.hi_reg, amt.lo_reg], [encode.RAX, encode.RDX, encode.RCX], encode.SCRATCH2)
+        move_pair_regs_ordered(mut buf, [s_lhs.lo_reg, s_lhs.hi_reg, s_amt.lo_reg], [encode.RAX, encode.RDX, encode.RCX], encode.SCRATCH2)
     }
 
     buf.and_imm8(true, encode.RCX, 127)
@@ -1120,14 +1210,17 @@ fn emit_wide_shift(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs
     }
 
     buf.bind(l_done)
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    buf.mov_reg(true, encode.SCRATCH1, encode.RAX)
+    buf.mov_reg(true, encode.SCRATCH2, encode.RDX)
+    pop_wide_scratch(mut buf)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn emit_wide_bitnot(mut encode.CodeBuf buf, PairLoc dst, PairLoc src) → void {
-    load_pair_into(mut buf, src, encode.RAX, encode.RDX)
-    buf.not_reg(true, encode.RAX)
-    buf.not_reg(true, encode.RDX)
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    load_pair_into(mut buf, src, encode.SCRATCH1, encode.SCRATCH2)
+    buf.not_reg(true, encode.SCRATCH1)
+    buf.not_reg(true, encode.SCRATCH2)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn wide_cmp_hi_cond(ir.CmpOp op) → signed ⇥ string {
@@ -1159,16 +1252,16 @@ fn wide_cmp_lo_cond(ir.CmpOp op) → signed ⇥ string {
 }
 
 fn emit_wide_cmp(mut encode.CodeBuf buf, ir.CmpOp op, ScalarLoc dst, PairLoc lhs, PairLoc rhs) → void ⇥ string {
-    load_two_pairs(mut buf, lhs, rhs, encode.RAX, encode.RDX, encode.R8, encode.R9)
-
     if op ∈ [ir.CmpOp.Eq, ir.CmpOp.Ne] {
-        buf.xor_reg(true, encode.RAX, encode.R8)
-        buf.xor_reg(true, encode.RDX, encode.R9)
-        buf.or_reg(true, encode.RAX, encode.RDX)
-        buf.test_reg(true, encode.RAX, encode.RAX)
-        buf.setcc(when op ≡ ir.CmpOp.Eq then encode.COND_E else encode.COND_NE, encode.R10)
-        buf.movzx_b(encode.R10, encode.R10)
-        store_scalar_gpr(mut buf, dst, encode.R10, 1)
+        load_pair_half(mut buf, lhs, false, encode.SCRATCH1)
+        alu_pair_half(mut buf, 0x31, 0x33, encode.SCRATCH1, rhs, false)
+        load_pair_half(mut buf, lhs, true, encode.SCRATCH2)
+        alu_pair_half(mut buf, 0x31, 0x33, encode.SCRATCH2, rhs, true)
+        buf.or_reg(true, encode.SCRATCH1, encode.SCRATCH2)
+        buf.test_reg(true, encode.SCRATCH1, encode.SCRATCH1)
+        buf.setcc(when op ≡ ir.CmpOp.Eq then encode.COND_E else encode.COND_NE, encode.SCRATCH1)
+        buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
+        store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 1)
         return
     }
 
@@ -1176,16 +1269,18 @@ fn emit_wide_cmp(mut encode.CodeBuf buf, ir.CmpOp op, ScalarLoc dst, PairLoc lhs
     let signed lo_cond ← wide_cmp_lo_cond(op)
     let string l_lo ← next_label(buf, "wcmp_lo")
     let string l_done ← next_label(buf, "wcmp_done")
-    buf.cmp_reg(true, encode.RDX, encode.R9)
+    load_pair_half(mut buf, lhs, true, encode.SCRATCH1)
+    alu_pair_half(mut buf, 0x39, 0x3B, encode.SCRATCH1, rhs, true)
     buf.jcc_label(encode.COND_E, l_lo)
-    buf.setcc(hi_cond, encode.R10)
+    buf.setcc(hi_cond, encode.SCRATCH1)
     buf.jmp_label(l_done)
     buf.bind(l_lo)
-    buf.cmp_reg(true, encode.RAX, encode.R8)
-    buf.setcc(lo_cond, encode.R10)
+    load_pair_half(mut buf, lhs, false, encode.SCRATCH1)
+    alu_pair_half(mut buf, 0x39, 0x3B, encode.SCRATCH1, rhs, false)
+    buf.setcc(lo_cond, encode.SCRATCH1)
     buf.bind(l_done)
-    buf.movzx_b(encode.R10, encode.R10)
-    store_scalar_gpr(mut buf, dst, encode.R10, 1)
+    buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
+    store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 1)
 }
 
 fn sign_ext_scalar_to_i64(mut encode.CodeBuf buf, types.Ty src_ty, signed reg) → void {
@@ -1222,26 +1317,26 @@ fn wide_convert_runtime_symbol(wide.WideConvertOp op, types.Ty src_ty, types.Ty 
 fn emit_wide_convert_int(mut encode.CodeBuf buf, wide.WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, PairLoc pair_loc, ScalarLoc scalar_loc, bool to_wide) → void {
     if to_wide {
         let signed sz ← types.ty_byte_size(src_ty, 8)
-        load_scalar_gpr(mut buf, scalar_loc, encode.RAX, sz)
+        load_scalar_gpr(mut buf, scalar_loc, encode.SCRATCH1, sz)
 
         if op ≡ wide.WideConvertOp.SExt {
-            sign_ext_scalar_to_i64(mut buf, src_ty, encode.RAX)
-            buf.mov_reg(true, encode.RDX, encode.RAX)
-            buf.sar_imm(true, encode.RDX, 63)
+            sign_ext_scalar_to_i64(mut buf, src_ty, encode.SCRATCH1)
+            buf.mov_reg(true, encode.SCRATCH2, encode.SCRATCH1)
+            buf.sar_imm(true, encode.SCRATCH2, 63)
         }
         else {
-            zero_ext_scalar_to_i64(mut buf, src_ty, encode.RAX)
-            buf.xor_reg32(encode.RDX, encode.RDX)
+            zero_ext_scalar_to_i64(mut buf, src_ty, encode.SCRATCH1)
+            buf.xor_reg32(encode.SCRATCH2, encode.SCRATCH2)
         }
 
-        store_pair_from(mut buf, pair_loc, encode.RAX, encode.RDX)
+        store_pair_from(mut buf, pair_loc, encode.SCRATCH1, encode.SCRATCH2)
         return
     }
 
-    load_pair_into(mut buf, pair_loc, encode.RAX, encode.RDX)
+    load_pair_into(mut buf, pair_loc, encode.SCRATCH1, encode.SCRATCH2)
     let signed sz ← types.ty_byte_size(dst_ty, 8)
-    zero_ext_scalar_to_i64(mut buf, dst_ty, encode.RAX)
-    store_scalar_gpr(mut buf, scalar_loc, encode.RAX, sz)
+    zero_ext_scalar_to_i64(mut buf, dst_ty, encode.SCRATCH1)
+    store_scalar_gpr(mut buf, scalar_loc, encode.SCRATCH1, sz)
 }
 
 fn emit_wide_convert_fp(mut encode.CodeBuf buf, wide.WideConvertOp op, types.Ty src_ty, types.Ty dst_ty, types.RoundingMode ∪ none rounding, PairLoc pair_loc, ScalarLoc fp_loc, profile.TargetProfile p) → void {
@@ -1274,17 +1369,32 @@ fn emit_wide_select(mut encode.CodeBuf buf, PairLoc dst, ScalarLoc cond, PairLoc
     load_scalar_gpr(mut buf, cond, encode.SCRATCH1, 1)
     buf.test_reg8(encode.SCRATCH1, encode.SCRATCH1)
     buf.jcc_label(encode.COND_E, l_false)
-    load_pair_into(mut buf, t_val, encode.RAX, encode.RDX)
+    load_pair_into(mut buf, t_val, encode.SCRATCH1, encode.SCRATCH2)
     buf.jmp_label(l_done)
     buf.bind(l_false)
-    load_pair_into(mut buf, f_val, encode.RAX, encode.RDX)
+    load_pair_into(mut buf, f_val, encode.SCRATCH1, encode.SCRATCH2)
     buf.bind(l_done)
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 fn emit_wide_copy(mut encode.CodeBuf buf, PairLoc dst, PairLoc src) → void {
-    load_pair_into(mut buf, src, encode.RAX, encode.RDX)
-    store_pair_from(mut buf, dst, encode.RAX, encode.RDX)
+    if ¬ src.is_spill and ¬ dst.is_spill {
+        move_pair_regs_ordered(mut buf, [src.lo_reg, src.hi_reg], [dst.lo_reg, dst.hi_reg], encode.SCRATCH2)
+        return
+    }
+
+    if src.is_spill and ¬ dst.is_spill {
+        load_pair_into(mut buf, src, dst.lo_reg, dst.hi_reg)
+        return
+    }
+
+    if ¬ src.is_spill and dst.is_spill {
+        store_pair_from(mut buf, dst, src.lo_reg, src.hi_reg)
+        return
+    }
+
+    load_pair_into(mut buf, src, encode.SCRATCH1, encode.SCRATCH2)
+    store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
 # --- Float scalar, FMA, cmp, round, and conversions ---
@@ -1346,36 +1456,36 @@ fn emit_float_cmp(mut encode.CodeBuf buf, float_ops.FloatCmpOp op, bool is64, Sc
     match op {
         case float_ops.FloatCmpOp.FEq {
             buf.ucomi(is64, sc.s0, sc.s1)
-            buf.setcc(encode.COND_E, encode.SCRATCH0)
-            buf.setcc(encode.COND_NP, encode.SCRATCH1)
-            buf.and_reg(false, encode.SCRATCH0, encode.SCRATCH1)
+            buf.setcc(encode.COND_E, encode.SCRATCH1)
+            buf.setcc(encode.COND_NP, encode.SCRATCH2)
+            buf.and_reg(false, encode.SCRATCH1, encode.SCRATCH2)
         }
         case float_ops.FloatCmpOp.FNe {
             buf.ucomi(is64, sc.s0, sc.s1)
-            buf.setcc(encode.COND_NE, encode.SCRATCH0)
-            buf.setcc(encode.COND_P, encode.SCRATCH1)
-            buf.or_reg(false, encode.SCRATCH0, encode.SCRATCH1)
+            buf.setcc(encode.COND_NE, encode.SCRATCH1)
+            buf.setcc(encode.COND_P, encode.SCRATCH2)
+            buf.or_reg(false, encode.SCRATCH1, encode.SCRATCH2)
         }
         case float_ops.FloatCmpOp.FGt {
             buf.ucomi(is64, sc.s0, sc.s1)
-            buf.setcc(encode.COND_A, encode.SCRATCH0)
+            buf.setcc(encode.COND_A, encode.SCRATCH1)
         }
         case float_ops.FloatCmpOp.FGe {
             buf.ucomi(is64, sc.s0, sc.s1)
-            buf.setcc(encode.COND_AE, encode.SCRATCH0)
+            buf.setcc(encode.COND_AE, encode.SCRATCH1)
         }
         case float_ops.FloatCmpOp.FLt {
             buf.ucomi(is64, sc.s1, sc.s0)
-            buf.setcc(encode.COND_A, encode.SCRATCH0)
+            buf.setcc(encode.COND_A, encode.SCRATCH1)
         }
         case float_ops.FloatCmpOp.FLe {
             buf.ucomi(is64, sc.s1, sc.s0)
-            buf.setcc(encode.COND_AE, encode.SCRATCH0)
+            buf.setcc(encode.COND_AE, encode.SCRATCH1)
         }
     }
 
-    buf.movzx_b(encode.SCRATCH0, encode.SCRATCH0)
-    store_scalar_gpr(mut buf, dst, encode.SCRATCH0, 1)
+    buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
+    store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 1)
 }
 
 fn emit_float_round(mut encode.CodeBuf buf, bool is64, types.RoundingMode mode, ScalarLoc dst, ScalarLoc src, FpScratch sc) → void {
@@ -1449,103 +1559,116 @@ fn emit_float_to_int(mut encode.CodeBuf buf, bool src_is64, float_ops.IntDestTy 
     if dst_ty ≡ float_ops.IntDestTy.U64 {
         let string l_big ← next_label(buf, "f2u64_big")
         let string l_done ← next_label(buf, "f2u64_done")
-        buf.mov_imm64(encode.SCRATCH1, 0x43e0000000000000)
-        buf.mov_gpr_to_xmm(true, sc.s1, encode.SCRATCH1)
+        buf.mov_imm64(encode.SCRATCH2, 0x43e0000000000000)
+        buf.mov_gpr_to_xmm(true, sc.s1, encode.SCRATCH2)
         buf.ucomi(true, sc.s0, sc.s1)
         buf.jcc_label(encode.COND_AE, l_big)
-        buf.cvttsd2si_i64(encode.SCRATCH0, sc.s0)
+        buf.cvttsd2si_i64(encode.SCRATCH1, sc.s0)
         buf.jmp_label(l_done)
         buf.bind(l_big)
         buf.fsub(true, sc.s0, sc.s1)
-        buf.cvttsd2si_i64(encode.SCRATCH0, sc.s0)
-        buf.mov_imm64(encode.SCRATCH1, SIGN_BIT_I64)
-        buf.xor_reg(true, encode.SCRATCH0, encode.SCRATCH1)
+        buf.cvttsd2si_i64(encode.SCRATCH1, sc.s0)
+        buf.mov_imm64(encode.SCRATCH2, SIGN_BIT_I64)
+        buf.xor_reg(true, encode.SCRATCH1, encode.SCRATCH2)
         buf.bind(l_done)
     }
     else {
-        buf.cvttsd2si_i64(encode.SCRATCH0, sc.s0)
+        buf.cvttsd2si_i64(encode.SCRATCH1, sc.s0)
     }
 
     let signed dst_bytes ← float_ops.int_dest_bits(dst_ty) / 8
 
     if dst_bytes ≡ 1 {
-        buf.movzx_b(encode.SCRATCH0, encode.SCRATCH0)
+        buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
     }
     elif dst_bytes ≡ 2 {
-        buf.movzx_w(encode.SCRATCH0, encode.SCRATCH0)
+        buf.movzx_w(encode.SCRATCH1, encode.SCRATCH1)
     }
     elif dst_bytes ≡ 4 {
-        buf.mov_reg(false, encode.SCRATCH0, encode.SCRATCH0)
+        buf.mov_reg(false, encode.SCRATCH1, encode.SCRATCH1)
     }
 
-    store_scalar_gpr(mut buf, dst, encode.SCRATCH0, dst_bytes)
+    store_scalar_gpr(mut buf, dst, encode.SCRATCH1, dst_bytes)
 }
 
 fn emit_int_to_float(mut encode.CodeBuf buf, bool is_signed, float_ops.IntDestTy src_ty, bool dst_is64, ScalarLoc dst, ScalarLoc src, FpScratch sc) → void {
     let signed src_bytes ← float_ops.int_dest_bits(src_ty) / 8
-    load_scalar_gpr(mut buf, src, encode.SCRATCH0, src_bytes)
+    load_scalar_gpr(mut buf, src, encode.SCRATCH1, src_bytes)
 
     if is_signed {
         if src_bytes ≡ 1 {
-            buf.movsx_b(encode.SCRATCH0, encode.SCRATCH0)
+            buf.movsx_b(encode.SCRATCH1, encode.SCRATCH1)
         }
         elif src_bytes ≡ 2 {
-            buf.movsx_w(encode.SCRATCH0, encode.SCRATCH0)
+            buf.movsx_w(encode.SCRATCH1, encode.SCRATCH1)
         }
         elif src_bytes ≡ 4 {
-            buf.movsxd(encode.SCRATCH0, encode.SCRATCH0)
+            buf.movsxd(encode.SCRATCH1, encode.SCRATCH1)
         }
 
-        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH0)
+        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH1)
     }
     elif src_ty ≡ float_ops.IntDestTy.U64 {
         let string l_high ← next_label(buf, "u64f_hi")
         let string l_done ← next_label(buf, "u64f_done")
-        buf.test_reg(true, encode.SCRATCH0, encode.SCRATCH0)
+        buf.test_reg(true, encode.SCRATCH1, encode.SCRATCH1)
         buf.jcc_label(encode.COND_S, l_high)
-        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH0)
+        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH1)
         buf.jmp_label(l_done)
         buf.bind(l_high)
-        buf.mov_reg(true, encode.SCRATCH1, encode.SCRATCH0)
-        buf.shr_imm(true, encode.SCRATCH0, 1)
-        buf.and_imm8(true, encode.SCRATCH1, 1)
-        buf.or_reg(true, encode.SCRATCH0, encode.SCRATCH1)
-        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH0)
+        buf.mov_reg(true, encode.SCRATCH2, encode.SCRATCH1)
+        buf.shr_imm(true, encode.SCRATCH1, 1)
+        buf.and_imm8(true, encode.SCRATCH2, 1)
+        buf.or_reg(true, encode.SCRATCH1, encode.SCRATCH2)
+        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH1)
         buf.fadd(dst_is64, sc.s0, sc.s0)
         buf.bind(l_done)
     }
     else {
         if src_bytes ≡ 1 {
-            buf.movzx_b(encode.SCRATCH0, encode.SCRATCH0)
+            buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
         }
         elif src_bytes ≡ 2 {
-            buf.movzx_w(encode.SCRATCH0, encode.SCRATCH0)
+            buf.movzx_w(encode.SCRATCH1, encode.SCRATCH1)
         }
         elif src_bytes ≡ 4 {
-            buf.mov_reg(false, encode.SCRATCH0, encode.SCRATCH0)
+            buf.mov_reg(false, encode.SCRATCH1, encode.SCRATCH1)
         }
 
-        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH0)
+        buf.cvtsi2fp_i64(dst_is64, sc.s0, encode.SCRATCH1)
     }
 
     store_fp_xmm(mut buf, dst_is64, dst, sc.s0)
 }
 
+fn is_vec_scalar_ty(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
 fn emit_bitcast_scalar(mut encode.CodeBuf buf, ScalarLoc dst, ScalarLoc src, ir.ScalarTy dst_ty, ir.ScalarTy src_ty, FpScratch sc) → void {
+    if is_vec_scalar_ty(src_ty) and is_vec_scalar_ty(dst_ty) {
+        load_vec_xmm(mut buf, src, sc.s0)
+        store_vec_xmm(mut buf, dst, sc.s0)
+        return
+    }
+
     let bool dst_fp ← dst_ty ∈ [ir.ScalarTy.F32, ir.ScalarTy.F64]
     let bool src_fp ← src_ty ∈ [ir.ScalarTy.F32, ir.ScalarTy.F64]
     let bool is64 ← dst_ty ∈ [ir.ScalarTy.I64, ir.ScalarTy.F64, ir.ScalarTy.Ptr]
 
     if src_fp and ¬ dst_fp {
         load_fp_xmm(mut buf, is64, src, sc.s0)
-        buf.mov_xmm_to_gpr(is64, encode.SCRATCH0, sc.s0)
-        store_scalar_gpr(mut buf, dst, encode.SCRATCH0, when is64 then 8 else 4)
+        buf.mov_xmm_to_gpr(is64, encode.SCRATCH1, sc.s0)
+        store_scalar_gpr(mut buf, dst, encode.SCRATCH1, when is64 then 8 else 4)
         return
     }
 
     if ¬ src_fp and dst_fp {
-        load_scalar_gpr(mut buf, src, encode.SCRATCH0, when is64 then 8 else 4)
-        buf.mov_gpr_to_xmm(is64, sc.s0, encode.SCRATCH0)
+        load_scalar_gpr(mut buf, src, encode.SCRATCH1, when is64 then 8 else 4)
+        buf.mov_gpr_to_xmm(is64, sc.s0, encode.SCRATCH1)
         store_fp_xmm(mut buf, is64, dst, sc.s0)
         return
     }
@@ -1553,7 +1676,12 @@ fn emit_bitcast_scalar(mut encode.CodeBuf buf, ScalarLoc dst, ScalarLoc src, ir.
     if src_fp and dst_fp {
         load_fp_xmm(mut buf, is64, src, sc.s0)
         store_fp_xmm(mut buf, is64, dst, sc.s0)
+        return
     }
+
+    let signed sz ← ir.scalar_ty_bytes(dst_ty)
+    load_scalar_gpr(mut buf, src, encode.SCRATCH1, sz)
+    store_scalar_gpr(mut buf, dst, encode.SCRATCH1, sz)
 }
 
 # --- v128 SIMD lowering ---
@@ -1656,26 +1784,26 @@ fn emit_simd_bin(mut encode.CodeBuf buf, simd_atomic.VectorOp op, types.LaneTy l
 fn emit_simd_splat(mut encode.CodeBuf buf, types.LaneTy lane, ScalarLoc dst, ScalarLoc scalar_src, FpScratch sc) → void {
     match lane {
         case types.LaneTy.I8 {
-            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH0, 1)
-            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH0)
+            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH1, 1)
+            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH1)
             emit_sse66_rr(mut buf, 0x60, sc.s0, sc.s0)
             emit_sse66_rr(mut buf, 0x61, sc.s0, sc.s0)
             emit_pshufd(mut buf, sc.s0, sc.s0, 0)
         }
         case types.LaneTy.I16 {
-            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH0, 2)
-            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH0)
+            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH1, 2)
+            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH1)
             emit_sse66_rr(mut buf, 0x61, sc.s0, sc.s0)
             emit_pshufd(mut buf, sc.s0, sc.s0, 0)
         }
         case types.LaneTy.I32 {
-            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH0, 4)
-            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH0)
+            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH1, 4)
+            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH1)
             emit_pshufd(mut buf, sc.s0, sc.s0, 0)
         }
         case types.LaneTy.I64 {
-            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH0, 8)
-            buf.mov_gpr_to_xmm(true, sc.s0, encode.SCRATCH0)
+            load_scalar_gpr(mut buf, scalar_src, encode.SCRATCH1, 8)
+            buf.mov_gpr_to_xmm(true, sc.s0, encode.SCRATCH1)
             emit_sse66_rr(mut buf, 0x6C, sc.s0, sc.s0)
         }
         case types.LaneTy.F32 {
@@ -1696,34 +1824,34 @@ fn emit_simd_extract(mut encode.CodeBuf buf, types.LaneTy lane, signed idx, Scal
 
     match lane {
         case types.LaneTy.I8 {
-            emit_sse66_3a_rr_imm(mut buf, false, 0x14, sc.s0, encode.SCRATCH0, idx)
-            buf.movzx_b(encode.SCRATCH0, encode.SCRATCH0)
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, 1)
+            emit_sse66_3a_rr_imm(mut buf, false, 0x14, sc.s0, encode.SCRATCH1, idx)
+            buf.movzx_b(encode.SCRATCH1, encode.SCRATCH1)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 1)
         }
         case types.LaneTy.I16 {
-            emit_pextrw_gpr(mut buf, encode.SCRATCH0, sc.s0, idx)
-            buf.movzx_w(encode.SCRATCH0, encode.SCRATCH0)
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, 2)
+            emit_pextrw_gpr(mut buf, encode.SCRATCH1, sc.s0, idx)
+            buf.movzx_w(encode.SCRATCH1, encode.SCRATCH1)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 2)
         }
         case types.LaneTy.I32 {
             if idx ≡ 0 {
-                buf.mov_xmm_to_gpr(false, encode.SCRATCH0, sc.s0)
+                buf.mov_xmm_to_gpr(false, encode.SCRATCH1, sc.s0)
             }
             else {
-                emit_sse66_3a_rr_imm(mut buf, false, 0x16, sc.s0, encode.SCRATCH0, idx)
+                emit_sse66_3a_rr_imm(mut buf, false, 0x16, sc.s0, encode.SCRATCH1, idx)
             }
 
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, 4)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 4)
         }
         case types.LaneTy.I64 {
             if idx ≡ 0 {
-                buf.mov_xmm_to_gpr(true, encode.SCRATCH0, sc.s0)
+                buf.mov_xmm_to_gpr(true, encode.SCRATCH1, sc.s0)
             }
             else {
-                emit_sse66_3a_rr_imm(mut buf, true, 0x16, sc.s0, encode.SCRATCH0, idx)
+                emit_sse66_3a_rr_imm(mut buf, true, 0x16, sc.s0, encode.SCRATCH1, idx)
             }
 
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, 8)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH1, 8)
         }
         case types.LaneTy.F32 {
             if idx ≢ 0 {
@@ -1747,20 +1875,20 @@ fn emit_simd_replace(mut encode.CodeBuf buf, types.LaneTy lane, signed idx, Scal
 
     match lane {
         case types.LaneTy.I8 {
-            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH0, 1)
-            emit_sse66_3a_rr_imm(mut buf, false, 0x20, sc.s0, encode.SCRATCH0, idx)
+            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH1, 1)
+            emit_sse66_3a_rr_imm(mut buf, false, 0x20, sc.s0, encode.SCRATCH1, idx)
         }
         case types.LaneTy.I16 {
-            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH0, 2)
-            emit_pinsrw_gpr(mut buf, sc.s0, encode.SCRATCH0, idx)
+            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH1, 2)
+            emit_pinsrw_gpr(mut buf, sc.s0, encode.SCRATCH1, idx)
         }
         case types.LaneTy.I32 {
-            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH0, 4)
-            emit_sse66_3a_rr_imm(mut buf, false, 0x22, sc.s0, encode.SCRATCH0, idx)
+            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH1, 4)
+            emit_sse66_3a_rr_imm(mut buf, false, 0x22, sc.s0, encode.SCRATCH1, idx)
         }
         case types.LaneTy.I64 {
-            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH0, 8)
-            emit_sse66_3a_rr_imm(mut buf, true, 0x22, sc.s0, encode.SCRATCH0, idx)
+            load_scalar_gpr(mut buf, lane_src, encode.SCRATCH1, 8)
+            emit_sse66_3a_rr_imm(mut buf, true, 0x22, sc.s0, encode.SCRATCH1, idx)
         }
         case types.LaneTy.F32 {
             load_fp_xmm(mut buf, false, lane_src, sc.s1)
@@ -1813,8 +1941,8 @@ fn emit_simd_mem(mut encode.CodeBuf buf, bool is_store, signed offset_bytes, Sca
 fn emit_simd_select(mut encode.CodeBuf buf, ScalarLoc dst, ScalarLoc cond, ScalarLoc t_vec, ScalarLoc f_vec, FpScratch sc) → void {
     let string l_false ← next_label(buf, "vsel_false")
     let string l_done ← next_label(buf, "vsel_done")
-    load_scalar_gpr(mut buf, cond, encode.SCRATCH0, 1)
-    buf.test_reg8(encode.SCRATCH0, encode.SCRATCH0)
+    load_scalar_gpr(mut buf, cond, encode.SCRATCH1, 1)
+    buf.test_reg8(encode.SCRATCH1, encode.SCRATCH1)
     buf.jcc_label(encode.COND_E, l_false)
     load_vec_xmm(mut buf, t_vec, sc.s0)
     buf.jmp_label(l_done)
@@ -1849,40 +1977,52 @@ fn emit_atomic_op(mut encode.CodeBuf buf, ir.AtomicOp op, signed sz, ir.Ordering
     match op {
         case ir.AtomicOp.Load {
             emit_atomic_addr(mut buf, addr, offset_bytes, encode.SCRATCH1)
-            buf.load_mem(sz, encode.SCRATCH0, encode.SCRATCH1, 0)
-            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH0)
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, sz)
+            buf.load_mem(sz, encode.SCRATCH2, encode.SCRATCH1, 0)
+            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH2)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH2, sz)
         }
         case ir.AtomicOp.Store {
-            load_scalar_gpr(mut buf, val, encode.SCRATCH0, sz)
+            load_scalar_gpr(mut buf, val, encode.SCRATCH2, sz)
             emit_atomic_addr(mut buf, addr, offset_bytes, encode.SCRATCH1)
-            buf.store_mem(sz, encode.SCRATCH1, 0, encode.SCRATCH0)
+            buf.store_mem(sz, encode.SCRATCH1, 0, encode.SCRATCH2)
 
             if ord ≡ ir.Ordering.SeqCst {
                 buf.mfence()
             }
         }
         case ir.AtomicOp.Add {
-            load_scalar_gpr(mut buf, val, encode.SCRATCH0, sz)
+            load_scalar_gpr(mut buf, val, encode.SCRATCH2, sz)
             emit_atomic_addr(mut buf, addr, offset_bytes, encode.SCRATCH1)
-            buf.lock_xadd(sz, encode.SCRATCH1, encode.SCRATCH0)
-            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH0)
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, sz)
+            buf.lock_xadd(sz, encode.SCRATCH1, encode.SCRATCH2)
+            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH2)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH2, sz)
         }
         case ir.AtomicOp.Exchange {
-            load_scalar_gpr(mut buf, val, encode.SCRATCH0, sz)
+            load_scalar_gpr(mut buf, val, encode.SCRATCH2, sz)
             emit_atomic_addr(mut buf, addr, offset_bytes, encode.SCRATCH1)
-            buf.xchg_mem(sz, encode.SCRATCH1, encode.SCRATCH0)
-            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH0)
-            store_scalar_gpr(mut buf, dst, encode.SCRATCH0, sz)
+            buf.xchg_mem(sz, encode.SCRATCH1, encode.SCRATCH2)
+            zero_ext_atomic_res(mut buf, sz, encode.SCRATCH2)
+            store_scalar_gpr(mut buf, dst, encode.SCRATCH2, sz)
         }
         case ir.AtomicOp.CompareExchange {
-            load_scalar_gpr(mut buf, expected, encode.RAX, sz)
-            emit_atomic_addr(mut buf, addr, offset_bytes, encode.SCRATCH1)
-            load_scalar_gpr(mut buf, val, encode.SCRATCH2, sz)
+            buf.push(encode.RAX)
+            emit_atomic_addr(mut buf, shift_scalar_loc(addr, 8), offset_bytes, encode.SCRATCH1)
+            load_scalar_gpr(mut buf, shift_scalar_loc(val, 8), encode.SCRATCH2, sz)
+            load_scalar_gpr(mut buf, shift_scalar_loc(expected, 8), encode.RAX, sz)
             buf.lock_cmpxchg(sz, encode.SCRATCH1, encode.SCRATCH2)
             zero_ext_atomic_res(mut buf, sz, encode.RAX)
-            store_scalar_gpr(mut buf, dst, encode.RAX, sz)
+
+            if dst.is_spill {
+                buf.store_mem(sz, encode.RSP, dst.spill_off + 8, encode.RAX)
+            }
+            elif dst.reg ≡ encode.RAX {
+                buf.store_mem(8, encode.RSP, 0, encode.RAX)
+            }
+            else {
+                buf.mov_reg(sz ≻ 4, dst.reg, encode.RAX)
+            }
+
+            buf.pop(encode.RAX)
         }
     }
 }
@@ -2083,7 +2223,7 @@ fn emit_simd_from_inst_or_defaults(mut encode.CodeBuf buf, simd_atomic.VectorCon
     let ScalarLoc l_vec ← default_scalar_loc(XMM0)
     let ScalarLoc r_vec ← default_scalar_loc(XMM1)
     let ScalarLoc g_addr ← default_scalar_loc(encode.SCRATCH1)
-    let ScalarLoc g_val ← default_scalar_loc(encode.SCRATCH0)
+    let ScalarLoc g_val ← default_scalar_loc(encode.SCRATCH1)
     let bool scalar_is_fp ← lane ∈ [types.LaneTy.F32, types.LaneTy.F64]
     let ScalarLoc s_src ← when scalar_is_fp then default_scalar_loc(XMM2) else g_val
 
@@ -2105,7 +2245,7 @@ fn opt_scalar_loc(signed ∪ none val, reg_validate.VerifiedRegPlan regs, frame.
 }
 
 fn emit_atomic_from_inst(mut encode.CodeBuf buf, ir.AtomicOp op, signed sz, ir.Ordering ord, signed offset_bytes, signed result_val, signed addr, signed ∪ none val, signed ∪ none expected, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
-    let ScalarLoc def_reg ← default_scalar_loc(encode.SCRATCH0)
+    let ScalarLoc def_reg ← default_scalar_loc(encode.SCRATCH2)
     let ScalarLoc ap ← resolve_scalar_loc(addr, regs, frame_plan)
     let ScalarLoc vp ← opt_scalar_loc(val, regs, frame_plan, def_reg)
     let ScalarLoc ep ← opt_scalar_loc(expected, regs, frame_plan, def_reg)
@@ -2208,15 +2348,15 @@ fn select_ir_const(mut encode.CodeBuf buf, ir.Inst inst, ir.ScalarConst value, r
         case ir.ScalarConst.F32 let raw {
             let signed bits ← f32_raw_to_bits(raw)
             let ScalarLoc dst ← resolve_scalar_loc(inst.result, regs, frame_plan)
-            buf.mov_imm32(encode.SCRATCH0, bits)
-            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH0)
+            buf.mov_imm32(encode.SCRATCH1, bits)
+            buf.mov_gpr_to_xmm(false, sc.s0, encode.SCRATCH1)
             store_fp_xmm(mut buf, false, dst, sc.s0)
         }
         case ir.ScalarConst.F64 let raw {
             let signed bits ← f64_raw_to_bits(raw)
             let ScalarLoc dst ← resolve_scalar_loc(inst.result, regs, frame_plan)
-            buf.mov_imm64(encode.SCRATCH0, bits)
-            buf.mov_gpr_to_xmm(true, sc.s0, encode.SCRATCH0)
+            buf.mov_imm64(encode.SCRATCH1, bits)
+            buf.mov_gpr_to_xmm(true, sc.s0, encode.SCRATCH1)
             store_fp_xmm(mut buf, true, dst, sc.s0)
         }
         case _ {}
@@ -2387,6 +2527,20 @@ fn select_ir_fp_vec_store(mut encode.CodeBuf buf, signed addr, signed offset, si
     }
 }
 
+fn emit_float_select(mut encode.CodeBuf buf, bool is64, ScalarLoc dst, ScalarLoc cond, ScalarLoc t_val, ScalarLoc f_val, FpScratch sc) → void {
+    let string l_false ← next_label(buf, "fsel_false")
+    let string l_done ← next_label(buf, "fsel_done")
+    load_scalar_gpr(mut buf, cond, encode.SCRATCH1, 1)
+    buf.test_reg8(encode.SCRATCH1, encode.SCRATCH1)
+    buf.jcc_label(encode.COND_E, l_false)
+    load_fp_xmm(mut buf, is64, t_val, sc.s0)
+    buf.jmp_label(l_done)
+    buf.bind(l_false)
+    load_fp_xmm(mut buf, is64, f_val, sc.s0)
+    buf.bind(l_done)
+    store_fp_xmm(mut buf, is64, dst, sc.s0)
+}
+
 fn select_ir_cmp_or_select(mut encode.CodeBuf buf, ir.Inst inst, map<signed, ir.ScalarTy> val_tys, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, FpScratch sc, profile.TargetProfile p) → void ⇥ string {
     match inst.op {
         case ir.ScalarOp.Cmp let cop, lhs, rhs {
@@ -2402,6 +2556,8 @@ fn select_ir_cmp_or_select(mut encode.CodeBuf buf, ir.Inst inst, map<signed, ir.
         case ir.ScalarOp.Select let cond, t_val, f_val {
             match inst.ty {
                 case ir.ScalarTy.I128 then select_wide_from_inst(mut buf, variant wide.WideOp.Select, inst, regs, frame_plan, p)
+                case ir.ScalarTy.F32 then emit_float_select(mut buf, false, resolve_scalar_loc(inst.result, regs, frame_plan), resolve_scalar_loc(cond, regs, frame_plan), resolve_scalar_loc(t_val, regs, frame_plan), resolve_scalar_loc(f_val, regs, frame_plan), sc)
+                case ir.ScalarTy.F64 then emit_float_select(mut buf, true, resolve_scalar_loc(inst.result, regs, frame_plan), resolve_scalar_loc(cond, regs, frame_plan), resolve_scalar_loc(t_val, regs, frame_plan), resolve_scalar_loc(f_val, regs, frame_plan), sc)
                 case ir.ScalarTy.V128 let ? then emit_simd_select(mut buf, resolve_scalar_loc(inst.result, regs, frame_plan), resolve_scalar_loc(cond, regs, frame_plan), resolve_scalar_loc(t_val, regs, frame_plan), resolve_scalar_loc(f_val, regs, frame_plan), sc)
                 case _ {}
             }
@@ -2654,6 +2810,24 @@ fn emit_ir_block_wide_fp(mut encode.CodeBuf buf, ir.Block bb, map<signed, ir.Sca
             select_ir_inst(mut buf, inst, val_tys, regs, frame_plan, sc, p)
         }
     }
+}
+
+@ public
+fn build_val_types_for_func(ir.Func func) → map<signed, ir.ScalarTy> {
+    return build_val_types(func)
+}
+
+@ public
+fn verify_wide_fp_context(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    verify_x86_64_profile(p)
+    verify_func_and_legalize(vf, lf, p)
+    verify_reg_and_frame(vf.func, regs, frame_plan, p)
+}
+
+@ public
+fn select_wide_fp_inst(mut encode.CodeBuf buf, ir.Inst inst, map<signed, ir.ScalarTy> val_tys, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
+    let FpScratch sc ← fp_scratch_for(p)
+    select_ir_inst(mut buf, inst, val_tys, regs, frame_plan, sc, p)
 }
 
 @ public
@@ -3058,9 +3232,9 @@ describe "x86_64 select_wide_fp scalar float and FMA" {
         }
 
         let list<signed> raw_bytes ← bytes_to_signed(buf.bytes)
-        assert contains_subseq(raw_bytes, [0xB8, 0x00, 0x00, 0xC0, 0x7F])
-        assert contains_subseq(raw_bytes, [0x48, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0xFF])
-        assert contains_subseq(raw_bytes, [0xB8, 0x00, 0x00, 0xC0, 0xFF])
+        assert contains_subseq(raw_bytes, [0x41, 0xBA, 0x00, 0x00, 0xC0, 0x7F])
+        assert contains_subseq(raw_bytes, [0x49, 0xBA, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0xFF])
+        assert contains_subseq(raw_bytes, [0x41, 0xBA, 0x00, 0x00, 0xC0, 0xFF])
         assert contains_subseq(raw_bytes, [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11])
         assert contains_subseq(raw_bytes, [0xF0, 0xDE, 0xBC, 0x9A, 0x78, 0x56, 0x34, 0x12])
     }
@@ -3120,8 +3294,8 @@ describe "x86_64 select_wide_fp v128 SIMD and atomics" {
         assert render_buf(mut b_load, "vload").contains("movdqu")
         assert contains_subseq(bytes_to_signed(b_add.bytes), [0x45, 0x0F, 0x58, 0xC1])
         assert contains_subseq(bytes_to_signed(b_mul.bytes), [0x66, 0x45, 0x0F, 0x38, 0x40, 0xC1])
-        assert contains_subseq(bytes_to_signed(b_ext.bytes), [0x66, 0x41, 0x0F, 0xC5, 0xC0, 0x05])
-        assert contains_subseq(bytes_to_signed(b_rep.bytes), [0x66, 0x4C, 0x0F, 0x3A, 0x22, 0xC0, 0x01])
+        assert contains_subseq(bytes_to_signed(b_ext.bytes), [0x66, 0x45, 0x0F, 0xC5, 0xD0, 0x05])
+        assert contains_subseq(bytes_to_signed(b_rep.bytes), [0x66, 0x4D, 0x0F, 0x3A, 0x22, 0xC2, 0x01])
     }
 
     test "emits atomic lock xadd, xchg, lock cmpxchg, and mfence and fails closed on stale/tampered proofs" {

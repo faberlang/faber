@@ -1,0 +1,379 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/src/lir\_flatten.fab} projects validated
+target-free LIR programs (\texttt{norma:lir/validate.ValidatedLir}) into plain
+value-object DTOs over \texttt{norma:lir/types} without importing any
+\texttt{norma:isa/*} module, isolating \texttt{norma:lir/ir} from
+\texttt{norma:isa/ir} across the module boundary.
+
++++ faber
+# Pure-LIR flattening into plain DTOs (isolated from norma:isa/* imports).
+
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/types"
+
+@ public
+class FlatSlot {
+    let signed id
+    let signed size
+    let signed align
+    let bool is_out_param
+}
+
+@ public
+class FlatSig {
+    let list<string> params
+    let list<string> rets
+    let types.CallConv cc
+}
+
+@ public
+class FlatParam {
+    let signed val
+    let string ty
+}
+
+@ public
+class FlatInst {
+    let list<signed> res_vals
+    let list<string> res_tys
+    let string kind
+    let string subkind
+    let list<signed> args
+    let signed ∪ none opt_val
+    let signed ∪ none opt_expected
+    let signed imm_i
+    let string imm_s
+    let string ty_arg
+    let types.RoundingMode ∪ none rmode
+    let types.MemFlags ∪ none mem_flags
+    let FlatSig ∪ none sig_arg
+}
+
+@ public
+class FlatSwitchCase {
+    let signed value
+    let signed target
+    let list<signed> args
+}
+
+@ public
+class FlatTerm {
+    let string kind
+    let signed target1
+    let list<signed> args1
+    let signed target2
+    let list<signed> args2
+    let signed val
+    let list<FlatSwitchCase> cases
+    let types.TrapKind trap_kind
+    let signed trap_site
+}
+
+@ public
+class FlatBlock {
+    let signed id
+    let bool is_cold
+    let list<FlatParam> params
+    let list<FlatInst> insts
+    let FlatTerm term
+}
+
+@ public
+class FlatFunc {
+    let signed id
+    let string name
+    let FlatSig sig
+    let string ∪ none section
+    let list<FlatSlot> slots
+    let list<FlatBlock> blocks
+}
+
+@ public
+class FlatData {
+    let signed id
+    let string name
+    let signed align
+    let bool readonly
+    let string ∪ none section
+    let list<b8> bytes
+}
+
+@ public
+class FlatImport {
+    let signed id
+    let string name
+    let FlatSig sig
+}
+
+@ public
+class FlatEntry {
+    let string name
+    let signed func
+    let signed kind_code
+}
+
+@ public
+class FlatProgram {
+    let string name
+    let list<FlatData> data
+    let list<FlatImport> imports
+    let list<FlatEntry> entries
+    let list<FlatFunc> functions
+}
+
+fn flatten_sig(types.Sig sig) → FlatSig {
+    let list<string> params ← sig.params.map(fn (types.Ty ty) capture ∴ types.ty_name(ty))
+    let list<string> rets ← sig.rets.map(fn (types.Ty ty) capture ∴ types.ty_name(ty))
+    return FlatSig { params ← params, rets ← rets, cc ← sig.cc }
+}
+
+fn empty_flat_inst(list<signed> res_vals, list<string> res_tys, string kind, string subkind) → FlatInst {
+    return FlatInst { res_vals ← res_vals, res_tys ← res_tys, kind ← kind, subkind ← subkind, args ← empty, opt_val ← null, opt_expected ← null, imm_i ← 0, imm_s ← "", ty_arg ← "", rmode ← null, mem_flags ← null, sig_arg ← null }
+}
+
+fn int_bin_name(ir.IntBinOp op) → string {
+    match op {
+        case ir.IntBinOp.Add then return "add"
+        case ir.IntBinOp.Sub then return "sub"
+        case ir.IntBinOp.Mul then return "mul"
+        case ir.IntBinOp.SDivFloor then return "sdiv_floor"
+        case ir.IntBinOp.SRemFloor then return "srem_floor"
+        case ir.IntBinOp.UDiv then return "udiv"
+        case ir.IntBinOp.URem then return "urem"
+    }
+}
+
+fn int_ovf_name(ir.IntOvfOp op) → string {
+    match op {
+        case ir.IntOvfOp.SAddOvf then return "sadd_ovf"
+        case ir.IntOvfOp.SSubOvf then return "ssub_ovf"
+        case ir.IntOvfOp.SMulOvf then return "smul_ovf"
+        case ir.IntOvfOp.UAddOvf then return "uadd_ovf"
+        case ir.IntOvfOp.USubOvf then return "usub_ovf"
+        case ir.IntOvfOp.UMulOvf then return "umul_ovf"
+    }
+}
+
+fn int_sat_name(ir.IntSatOp op) → string {
+    match op {
+        case ir.IntSatOp.SAddSat then return "sadd_sat"
+        case ir.IntSatOp.SSubSat then return "ssub_sat"
+        case ir.IntSatOp.UAddSat then return "uadd_sat"
+        case ir.IntSatOp.USubSat then return "usub_sat"
+    }
+}
+
+fn float_bin_name(ir.FloatBinOp op) → string {
+    match op {
+        case ir.FloatBinOp.Add then return "add"
+        case ir.FloatBinOp.Sub then return "sub"
+        case ir.FloatBinOp.Mul then return "mul"
+        case ir.FloatBinOp.Div then return "div"
+    }
+}
+
+fn bit_op_name(ir.BitOp op) → string {
+    match op {
+        case ir.BitOp.And then return "and"
+        case ir.BitOp.Or then return "or"
+        case ir.BitOp.Xor then return "xor"
+        case ir.BitOp.Shl then return "shl"
+        case ir.BitOp.LShr then return "lshr"
+        case ir.BitOp.AShr then return "ashr"
+    }
+}
+
+fn cmp_op_name(ir.CmpOp op) → string {
+    match op {
+        case ir.CmpOp.Eq then return "eq"
+        case ir.CmpOp.Ne then return "ne"
+        case ir.CmpOp.SLt then return "slt"
+        case ir.CmpOp.SLe then return "sle"
+        case ir.CmpOp.SGt then return "sgt"
+        case ir.CmpOp.SGe then return "sge"
+        case ir.CmpOp.ULt then return "ult"
+        case ir.CmpOp.ULe then return "ule"
+        case ir.CmpOp.UGt then return "ugt"
+        case ir.CmpOp.UGe then return "uge"
+        case ir.CmpOp.FEq then return "feq"
+        case ir.CmpOp.FNe then return "fne"
+        case ir.CmpOp.FLt then return "flt"
+        case ir.CmpOp.FLe then return "fle"
+        case ir.CmpOp.FGt then return "fgt"
+        case ir.CmpOp.FGe then return "fge"
+    }
+}
+
+fn ordering_name(ir.Ordering ord) → string {
+    match ord {
+        case ir.Ordering.Relaxed then return "relaxed"
+        case ir.Ordering.Acquire then return "acquire"
+        case ir.Ordering.Release then return "release"
+        case ir.Ordering.AcqRel then return "acq_rel"
+        case ir.Ordering.SeqCst then return "seq_cst"
+    }
+}
+
+fn atomic_op_name(ir.AtomicOp op) → string {
+    match op {
+        case ir.AtomicOp.Load then return "load"
+        case ir.AtomicOp.Store then return "store"
+        case ir.AtomicOp.Add then return "add"
+        case ir.AtomicOp.Exchange then return "exchange"
+        case ir.AtomicOp.CompareExchange then return "compare_exchange"
+    }
+}
+
+fn flatten_const(list<signed> rv, list<string> rt, ir.Constant c) → FlatInst {
+    match c {
+        case ir.Constant.I8 let v then return FlatInst { imm_i ← v } from empty_flat_inst(rv, rt, "const", "i8")
+        case ir.Constant.I16 let v then return FlatInst { imm_i ← v } from empty_flat_inst(rv, rt, "const", "i16")
+        case ir.Constant.I32 let v then return FlatInst { imm_i ← v } from empty_flat_inst(rv, rt, "const", "i32")
+        case ir.Constant.I64 let v then return FlatInst { imm_i ← v } from empty_flat_inst(rv, rt, "const", "i64")
+        case ir.Constant.I128 let v then return FlatInst { imm_s ← v } from empty_flat_inst(rv, rt, "const", "i128")
+        case ir.Constant.F32 let raw then return FlatInst { imm_s ← raw } from empty_flat_inst(rv, rt, "const", "f32")
+        case ir.Constant.F64 let raw then return FlatInst { imm_s ← raw } from empty_flat_inst(rv, rt, "const", "f64")
+        case ir.Constant.NullPtr then return empty_flat_inst(rv, rt, "const", "null_ptr")
+    }
+}
+
+fn flatten_convert(list<signed> rv, list<string> rt, ir.ConvertOp cop, signed src, types.Ty dst) → FlatInst {
+    mut string sub ← "bitcast"
+    mut types.RoundingMode ∪ none rmode ← null
+
+    match cop {
+        case ir.ConvertOp.SExt then sub ← "sext"
+        case ir.ConvertOp.ZExt then sub ← "zext"
+        case ir.ConvertOp.Trunc then sub ← "trunc"
+        case ir.ConvertOp.SIntToFloat then sub ← "sint_to_float"
+        case ir.ConvertOp.UIntToFloat then sub ← "uint_to_float"
+        case ir.ConvertOp.FloatToSInt let mode {
+            sub ← "float_to_sint"
+            rmode ← mode
+        }
+        case ir.ConvertOp.FloatToUInt let mode {
+            sub ← "float_to_uint"
+            rmode ← mode
+        }
+        case ir.ConvertOp.FloatPromote then sub ← "float_promote"
+        case ir.ConvertOp.FloatDemote then sub ← "float_demote"
+        case ir.ConvertOp.Bitcast then sub ← "bitcast"
+    }
+
+    return FlatInst { args ← [src], ty_arg ← types.ty_name(dst), rmode ← rmode } from empty_flat_inst(rv, rt, "convert", sub)
+}
+
+fn flatten_value_op(list<signed> rv, list<string> rt, ir.Op op) → FlatInst ∪ none {
+    match op {
+        case ir.Op.Const let c then return flatten_const(rv, rt, c)
+        case ir.Op.IntBin let bop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "int_bin", int_bin_name(bop))
+        case ir.Op.IntBinOvf let bop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "int_ovf", int_ovf_name(bop))
+        case ir.Op.IntBinSat let bop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "int_sat", int_sat_name(bop))
+        case ir.Op.FloatBin let bop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "float_bin", float_bin_name(bop))
+        case ir.Op.Fma let a, b, c then return FlatInst { args ← [a, b, c] } from empty_flat_inst(rv, rt, "fma", "")
+        case ir.Op.Bit let bop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "bit", bit_op_name(bop))
+        case ir.Op.BitNot let val then return FlatInst { args ← [val] } from empty_flat_inst(rv, rt, "bit_not", "")
+        case ir.Op.Cmp let cop, lhs, rhs then return FlatInst { args ← [lhs, rhs] } from empty_flat_inst(rv, rt, "cmp", cmp_op_name(cop))
+        case ir.Op.Select let cond, wt, wf then return FlatInst { args ← [cond, wt, wf] } from empty_flat_inst(rv, rt, "select", "")
+        case ir.Op.Convert let cop, src, dst then return flatten_convert(rv, rt, cop, src, dst)
+        case _ then return null
+    }
+}
+
+fn flatten_mem_call_op(list<signed> rv, list<string> rt, ir.Op op) → FlatInst ⇥ string {
+    match op {
+        case ir.Op.StackAddr let slot then return FlatInst { imm_i ← slot } from empty_flat_inst(rv, rt, "stack_addr", "")
+        case ir.Op.DataAddr let data then return FlatInst { imm_i ← data } from empty_flat_inst(rv, rt, "data_addr", "")
+        case ir.Op.FuncAddr let func then return FlatInst { imm_i ← func } from empty_flat_inst(rv, rt, "func_addr", "")
+        case ir.Op.PtrAdd let base, offset then return FlatInst { args ← [base, offset] } from empty_flat_inst(rv, rt, "ptr_add", "")
+        case ir.Op.Load let addr, offset, ty, flags then return FlatInst { args ← [addr], imm_i ← offset, ty_arg ← types.ty_name(ty), mem_flags ← flags } from empty_flat_inst(rv, rt, "load", "")
+        case ir.Op.Store let addr, offset, val, flags then return FlatInst { args ← [addr, val], imm_i ← offset, mem_flags ← flags } from empty_flat_inst(rv, rt, "store", "")
+        case ir.Op.Fence let ord then return empty_flat_inst(rv, rt, "fence", ordering_name(ord))
+        case ir.Op.MemCopy let dst, src, len then return FlatInst { args ← [dst, src, len] } from empty_flat_inst(rv, rt, "mem_copy", "")
+        case ir.Op.MemZero let dst, len then return FlatInst { args ← [dst, len] } from empty_flat_inst(rv, rt, "mem_zero", "")
+        case ir.Op.Call let func, args then return FlatInst { imm_i ← func, args ← args } from empty_flat_inst(rv, rt, "call", "")
+        case ir.Op.CallImport let import_id, args then return FlatInst { imm_i ← import_id, args ← args } from empty_flat_inst(rv, rt, "call_import", "")
+        case ir.Op.CallIndirect let callee, sig, args then return FlatInst { args ← args, imm_i ← callee, sig_arg ← flatten_sig(sig) } from empty_flat_inst(rv, rt, "call_indirect", "")
+        case ir.Op.Atomic let aop, addr, val, expected, ord then return FlatInst { args ← [addr], opt_val ← val, opt_expected ← expected, imm_s ← ordering_name(ord) } from empty_flat_inst(rv, rt, "atomic", atomic_op_name(aop))
+        case _ then throw "unsupported LIR instruction op"
+    }
+}
+
+fn flatten_inst(ir.Inst inst) → FlatInst ⇥ string {
+    mut list<signed> rv ← empty
+    mut list<string> rt ← empty
+
+    for from inst.results let res {
+        rv.append(res.val)
+        rt.append(types.ty_name(res.ty))
+    }
+
+    let FlatInst ∪ none v ← flatten_value_op(rv, rt, inst.op)
+
+    if v ⊭ none then return v
+
+    return flatten_mem_call_op(rv, rt, inst.op)
+}
+
+fn flatten_term(ir.Term term) → FlatTerm {
+    match term {
+        case ir.Term.Jump let target, args then return FlatTerm { kind ← "jump", target1 ← target, args1 ← args, target2 ← 0, args2 ← empty, val ← 0, cases ← empty, trap_kind ← types.TrapKind.ProgramLogic, trap_site ← 0 }
+        case ir.Term.Branch let cond, then_bb, then_args, else_bb, else_args then return FlatTerm { kind ← "branch", target1 ← then_bb, args1 ← then_args, target2 ← else_bb, args2 ← else_args, val ← cond, cases ← empty, trap_kind ← types.TrapKind.ProgramLogic, trap_site ← 0 }
+        case ir.Term.Switch let val, cases, default_bb, default_args {
+            let list<FlatSwitchCase> fcases ← cases.map(fn (ir.SwitchCase c) capture ∴ FlatSwitchCase { value ← c.value, target ← c.target, args ← c.args })
+            return FlatTerm { kind ← "switch", target1 ← default_bb, args1 ← default_args, target2 ← 0, args2 ← empty, val ← val, cases ← fcases, trap_kind ← types.TrapKind.ProgramLogic, trap_site ← 0 }
+        }
+        case ir.Term.Return let vals then return FlatTerm { kind ← "return", target1 ← 0, args1 ← vals, target2 ← 0, args2 ← empty, val ← 0, cases ← empty, trap_kind ← types.TrapKind.ProgramLogic, trap_site ← 0 }
+        case ir.Term.Trap let kind, site then return FlatTerm { kind ← "trap", target1 ← 0, args1 ← empty, target2 ← 0, args2 ← empty, val ← 0, cases ← empty, trap_kind ← kind, trap_site ← site }
+        case ir.Term.Unreachable then return FlatTerm { kind ← "unreachable", target1 ← 0, args1 ← empty, target2 ← 0, args2 ← empty, val ← 0, cases ← empty, trap_kind ← types.TrapKind.ProgramLogic, trap_site ← 0 }
+    }
+}
+
+fn flatten_block(ir.Block b) → FlatBlock ⇥ string {
+    let list<FlatParam> params ← b.params.map(fn (ir.ValBinding p) capture ∴ FlatParam { val ← p.val, ty ← types.ty_name(p.ty) })
+    mut list<FlatInst> insts ← empty
+
+    for from b.insts let inst {
+        insts.append(flatten_inst(inst))
+    }
+
+    return FlatBlock { id ← b.id, is_cold ← b.hint ≡ ir.BlockHint.Cold, params ← params, insts ← insts, term ← flatten_term(b.term) }
+}
+
+fn flatten_func(program.Function f) → FlatFunc ⇥ string {
+    let list<FlatSlot> slots ← f.slots.map(fn (program.StackSlot s) capture ∴ FlatSlot { id ← s.id, size ← s.size, align ← s.align, is_out_param ← s.kind ≡ program.SlotKind.OutParam })
+    mut list<FlatBlock> blocks ← empty
+
+    for from f.blocks let b {
+        blocks.append(flatten_block(b))
+    }
+
+    return FlatFunc { id ← f.id, name ← f.name, sig ← flatten_sig(f.sig), section ← f.section, slots ← slots, blocks ← blocks }
+}
+
+fn entry_kind_code(program.EntryKind kind) → signed {
+    match kind {
+        case program.EntryKind.Main then return 0
+        case program.EntryKind.Test then return 1
+        case program.EntryKind.Export then return 2
+    }
+}
+
+@ public
+fn flatten_program(program.Program prog) → FlatProgram ⇥ string {
+    let list<FlatData> data ← prog.data.map(fn (program.DataObject d) capture ∴ FlatData { id ← d.id, name ← d.name, align ← d.align, readonly ← d.readonly, section ← d.section, bytes ← d.bytes })
+    let list<FlatImport> imports ← prog.imports.map(fn (program.Import imp) capture ∴ FlatImport { id ← imp.id, name ← imp.name, sig ← flatten_sig(imp.sig) })
+    let list<FlatEntry> entries ← prog.entries.map(fn (program.Entry e) capture ∴ FlatEntry { name ← e.name, func ← e.func, kind_code ← entry_kind_code(e.kind) })
+    mut list<FlatFunc> funcs ← empty
+
+    for from prog.functions let f {
+        funcs.append(flatten_func(f))
+    }
+
+    return FlatProgram { name ← prog.name, data ← data, imports ← imports, entries ← entries, functions ← funcs }
+}

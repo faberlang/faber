@@ -59,6 +59,7 @@ import from "./encode"
 const signed INT64_MIN_VAL = -9223372036854775807 - 1
 const signed INT64_MAX_VAL = 9223372036854775807
 
+@ public
 class ValLoc {
     let signed val
     let ir.ScalarTy ty
@@ -67,6 +68,7 @@ class ValLoc {
     let signed stack_off
 }
 
+@ public
 class EdgeBinding {
     let signed edge_id
     let signed from_block
@@ -75,6 +77,7 @@ class EdgeBinding {
     let signed mem_scratch_reg
 }
 
+@ public
 class PeepholeInfo {
     let map<signed, signed> imm_consts
     let map<signed, signed> shift_consts
@@ -83,6 +86,7 @@ class PeepholeInfo {
     let set<signed> elided_consts
 }
 
+@ public
 class SelectCtx {
     let ir.Func func
     let profile.TargetProfile target
@@ -92,6 +96,13 @@ class SelectCtx {
     let map<signed, EdgeBinding> edge_copies
     let PeepholeInfo peep
     let signed body_alloc_bytes
+}
+
+@ public
+class SwitchTrampoline {
+    let string label
+    let signed edge_id
+    let signed target_block
 }
 
 class EdgeSpec {
@@ -1067,13 +1078,41 @@ fn emit_div_pair_setup(mut encode.CodeBuf buf, SelectCtx ctx, signed lhs, signed
     }
 }
 
+fn trap_kind_code(types.TrapKind kind) → signed {
+    match kind {
+        case types.TrapKind.ProgramLogic then return 0
+        case types.TrapKind.ConversionFailed then return 1
+        case types.TrapKind.StoreOverflow then return 3
+        case types.TrapKind.DivisionByZero then return 4
+        case types.TrapKind.IndexOutOfBounds then return 5
+        case types.TrapKind.UnhandledError then return 6
+    }
+}
+
+fn emit_int_trap_call(mut encode.CodeBuf buf, signed kind, signed site, profile.TargetProfile p) → void {
+    let bool is_win ← p.abi ≡ profile.Abi.Win64
+    let signed a0 ← when is_win then encode.RCX else encode.RDI
+    let signed a1 ← when is_win then encode.RDX else encode.RSI
+    let signed a2 ← when is_win then encode.R8 else encode.RDX
+    buf.mov_imm64(a0, 0)
+    buf.mov_imm64(a1, kind)
+    buf.mov_imm64(a2, site)
+    buf.call_symbol(0, "__faber_rt_v1_trap_kind_site")
+    buf.ud2()
+}
+
+@ public
+fn emit_trap_kind_site(mut encode.CodeBuf buf, types.TrapKind kind, signed site, profile.TargetProfile p) → void {
+    emit_int_trap_call(mut buf, trap_kind_code(kind), site, p)
+}
+
 fn emit_udiv_urem(mut encode.CodeBuf buf, SelectCtx ctx, signed dst_val, ir.ScalarTy ty, ir.IntBinOp op, signed lhs, signed rhs) → void ⇥ string {
     let bool is64 ← is_64_ty(ty)
     emit_div_pair_setup(mut buf, ctx, lhs, rhs, ty, false)
     let string l_ok ← ".L_fn§_udiv_ok_§"(ctx.func.id, buf.offset())
     buf.test_reg(is64, encode.R10, encode.R10)
     buf.jcc_label(encode.COND_NE, l_ok)
-    buf.ud2()
+    emit_int_trap_call(mut buf, 4, 0, ctx.target)
     buf.bind(l_ok)
     buf.xor_reg32(encode.RDX, encode.RDX)
     buf.div_reg(is64, encode.R10)
@@ -1092,7 +1131,7 @@ fn scalar_int_min_val(ir.ScalarTy ty) → signed ⇥ string {
     }
 }
 
-fn emit_sdiv_min_guard(mut encode.CodeBuf buf, bool is64, ir.ScalarTy ty, bool is_div, string l_norm, string l_done) → void ⇥ string {
+fn emit_sdiv_min_guard(mut encode.CodeBuf buf, bool is64, ir.ScalarTy ty, bool is_div, string l_norm, string l_done, profile.TargetProfile p) → void ⇥ string {
     buf.cmp_imm(is64, encode.R10, -1)
     buf.jcc_label(encode.COND_NE, l_norm)
     let signed min_v ← scalar_int_min_val(ty)
@@ -1108,7 +1147,7 @@ fn emit_sdiv_min_guard(mut encode.CodeBuf buf, bool is64, ir.ScalarTy ty, bool i
     buf.jcc_label(encode.COND_NE, l_norm)
 
     if is_div {
-        buf.ud2()
+        emit_int_trap_call(mut buf, 3, 0, p)
     }
     else {
         buf.xor_reg32(encode.RDX, encode.RDX)
@@ -1128,11 +1167,11 @@ fn emit_sdiv_srem_floor(mut encode.CodeBuf buf, SelectCtx ctx, signed dst_val, i
     # 1. Guard divisor == 0.
     buf.test_reg(is64, encode.R10, encode.R10)
     buf.jcc_label(encode.COND_NE, l_nz)
-    buf.ud2()
+    emit_int_trap_call(mut buf, 4, 0, ctx.target)
 
     # 2. Guard (INT_MIN / -1) -> trap on SDivFloor, 0 in RDX on SRemFloor.
     buf.bind(l_nz)
-    emit_sdiv_min_guard(mut buf, is64, ty, is_div, l_norm, l_done)
+    emit_sdiv_min_guard(mut buf, is64, ty, is_div, l_norm, l_done, ctx.target)
 
     # 3. Signed idiv + floored adjustment when remainder != 0 and signs differ.
     buf.bind(l_norm)
@@ -2047,13 +2086,29 @@ fn emit_switch_bsearch(mut encode.CodeBuf buf, signed func_id, signed seq, signe
     emit_switch_bsearch(mut buf, func_id, seq, scrut_reg, sorted_cases, mid + 1, hi, default_jump)
 }
 
-fn build_switch_case_plans(SelectCtx ctx, signed seq, list<ir.SwitchCase> cases) → list<SwitchCasePlan> {
+fn build_switch_case_plans_for(signed func_id, signed seq, list<ir.SwitchCase> cases, set<signed> copy_edges) → list<SwitchCasePlan> {
     mut list<SwitchCasePlan> out ← empty
 
     for from cases at [i] let c {
-        let bool has_cp ← edge_has_copies(ctx, c.edge.id)
-        let string jlbl ← when has_cp then ".L_fn§_sw§_case_§"(ctx.func.id, seq, i) else block_label(ctx.func.id, c.edge.target)
+        let bool has_cp ← copy_edges.has(c.edge.id)
+        let string jlbl ← when has_cp then ".L_fn§_sw§_case_§"(func_id, seq, i) else block_label(func_id, c.edge.target)
         out.append(SwitchCasePlan { value ← c.value, edge ← c.edge, jump_label ← jlbl, has_copies ← has_cp })
+    }
+
+    return out
+}
+
+fn collect_copy_edge_set(SelectCtx ctx, list<ir.SwitchCase> cases, ir.Edge default_edge) → set<signed> {
+    mut set<signed> out ← empty
+
+    if edge_has_copies(ctx, default_edge.id) {
+        out.add(default_edge.id)
+    }
+
+    for from cases let c {
+        if edge_has_copies(ctx, c.edge.id) {
+            out.add(c.edge.id)
+        }
     }
 
     return out
@@ -2088,7 +2143,7 @@ fn emit_switch_trampolines(mut encode.CodeBuf buf, SelectCtx ctx, list<SwitchCas
     }
 }
 
-fn emit_switch_linear(mut encode.CodeBuf buf, SelectCtx ctx, list<SwitchCasePlan> plans, bool def_has_cp, string def_tramp, bool any_tramp, ir.Edge default_edge, signed next_bid) → void {
+fn emit_switch_linear(mut encode.CodeBuf buf, list<SwitchCasePlan> plans, bool def_has_cp, string def_tramp, bool any_tramp, ir.Edge default_edge, signed next_bid, signed func_id) → void {
     for from plans let p {
         emit_switch_cmp(mut buf, encode.R10, p.value)
         buf.jcc_label(encode.COND_E, p.jump_label)
@@ -2098,7 +2153,7 @@ fn emit_switch_linear(mut encode.CodeBuf buf, SelectCtx ctx, list<SwitchCasePlan
         buf.jmp_label(def_tramp)
     }
     elif any_tramp or default_edge.target ≢ next_bid {
-        buf.jmp_label(block_label(ctx.func.id, default_edge.target))
+        buf.jmp_label(block_label(func_id, default_edge.target))
     }
 }
 
@@ -2126,7 +2181,7 @@ fn emit_switch_dense_guard(mut encode.CodeBuf buf, list<SwitchCasePlan> sorted, 
     buf.jcc_label(encode.COND_A, def_jump)
 }
 
-fn emit_switch(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, signed next_bid) → void ⇥ string {
+fn emit_switch_dispatch_plans(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, set<signed> copy_edges, signed next_bid, string def_tramp) → list<SwitchCasePlan> ⇥ string {
     let ValLoc vloc ← get_val_loc(ctx, val)
     require is_scalar_int_only_ty(vloc.ty) throw "x86_64 select_int: unsupported Switch scrutinee type §"(ir.scalar_ty_name(vloc.ty))
     load_loc_to_reg(mut buf, vloc, encode.R10)
@@ -2139,14 +2194,13 @@ fn emit_switch(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.Switch
     }
 
     let signed seq ← buf.offset()
-    let list<SwitchCasePlan> plans ← build_switch_case_plans(ctx, seq, cases)
-    let bool def_has_cp ← edge_has_copies(ctx, default_edge.id)
-    let string def_tramp ← ".L_fn§_sw§_def"(ctx.func.id, seq)
+    let list<SwitchCasePlan> plans ← build_switch_case_plans_for(ctx.func.id, seq, cases, copy_edges)
+    let bool def_has_cp ← copy_edges.has(default_edge.id)
     let string def_jump ← when def_has_cp then def_tramp else block_label(ctx.func.id, default_edge.target)
     let bool any_tramp ← def_has_cp or plans.any(fn (SwitchCasePlan p) capture ∴ p.has_copies)
 
     if plans.length() ≺ 6 {
-        emit_switch_linear(mut buf, ctx, plans, def_has_cp, def_tramp, any_tramp, default_edge, next_bid)
+        emit_switch_linear(mut buf, plans, def_has_cp, def_tramp, any_tramp, default_edge, next_bid, ctx.func.id)
     }
     else {
         let list<SwitchCasePlan> sorted ← sort via asc from plans let p {
@@ -2157,7 +2211,14 @@ fn emit_switch(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.Switch
         emit_switch_bsearch(mut buf, ctx.func.id, seq, encode.R10, sorted, 0, sorted.length() - 1, def_jump)
     }
 
-    emit_switch_trampolines(mut buf, ctx, plans, def_has_cp, def_tramp, default_edge, next_bid)
+    return plans
+}
+
+fn emit_switch(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, signed next_bid) → void ⇥ string {
+    let set<signed> copy_edges ← collect_copy_edge_set(ctx, cases, default_edge)
+    let string def_tramp ← ".L_fn§_sw§_def"(ctx.func.id, buf.offset())
+    let list<SwitchCasePlan> plans ← emit_switch_dispatch_plans(mut buf, ctx, val, cases, default_edge, copy_edges, next_bid, def_tramp)
+    emit_switch_trampolines(mut buf, ctx, plans, copy_edges.has(default_edge.id), def_tramp, default_edge, next_bid)
 }
 
 fn emit_term(mut encode.CodeBuf buf, SelectCtx ctx, ir.Term term, signed next_bid) → void ⇥ string {
@@ -2265,26 +2326,27 @@ fn try_fuse_ovf_select(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst i0, ir.Ins
     return false
 }
 
-fn try_fuse_term_branch(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst last, ir.Term term, signed next_bid) → bool ⇥ string {
+fn val_is_scalar_gpr(SelectCtx ctx, signed val) → bool {
+    let ValLoc ∪ none loc ← ctx.locs.get(val)
+    return loc ⊭ none and is_scalar_gpr_ty(loc.ty)
+}
+
+fn try_emit_fused_branch_cond_inner(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst last, ir.Term term) → signed ∪ none ⇥ string {
     match term {
-        case ir.Term.Branch let cond, te, ee {
-            if ctx.peep.use_counts.get(cond) ⁇ 0 ≢ 1 then return false
+        case ir.Term.Branch let cond, ?, ? {
+            if ctx.peep.use_counts.get(cond) ⁇ 0 ≢ 1 then return null
 
             match last.op {
                 case ir.ScalarOp.Cmp let cop, lhs, rhs {
-                    if ¬ ir.cmp_is_float(cop) and last.result ≡ cond {
-                        let signed flag_cond ← emit_int_cmp_flags(mut buf, ctx, cop, lhs, rhs)
-                        emit_branch_from_cond(mut buf, ctx, flag_cond, te, ee, next_bid)
-                        return true
+                    if ¬ ir.cmp_is_float(cop) and last.result ≡ cond and val_is_scalar_gpr(ctx, lhs) {
+                        return emit_int_cmp_flags(mut buf, ctx, cop, lhs, rhs)
                     }
                 }
                 case ir.ScalarOp.IntBinOvf let op, lhs, rhs {
                     let list<ir.ValBinding> res ← ir.inst_results(last)
 
                     if res.length() ≡ 2 and res[1].val ≡ cond and res[0].ty ∈ [ir.ScalarTy.I32, ir.ScalarTy.I64] {
-                        let signed flag_cond ← emit_int_ovf_wide32_64_flags(mut buf, ctx, op, res[0].ty, lhs, rhs, false, res[0].val, res[1].val)
-                        emit_branch_from_cond(mut buf, ctx, flag_cond, te, ee, next_bid)
-                        return true
+                        return emit_int_ovf_wide32_64_flags(mut buf, ctx, op, res[0].ty, lhs, rhs, false, res[0].val, res[1].val)
                     }
                 }
                 case _ {}
@@ -2293,12 +2355,26 @@ fn try_fuse_term_branch(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst last, ir.
         case _ {}
     }
 
-    return false
+    return null
 }
 
-fn inst_fuses_with_branch_cond(ir.Inst last, signed cond) → bool {
+fn try_fuse_term_branch(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst last, ir.Term term, signed next_bid) → bool ⇥ string {
+    let signed ∪ none flag_cond ← try_emit_fused_branch_cond_inner(mut buf, ctx, last, term)
+
+    if flag_cond ⊨ none then return false
+
+    match term {
+        case ir.Term.Branch let ?, te, ee {
+            emit_branch_from_cond(mut buf, ctx, flag_cond, te, ee, next_bid)
+            return true
+        }
+        case _ then return false
+    }
+}
+
+fn inst_fuses_with_branch_cond(SelectCtx ctx, ir.Inst last, signed cond) → bool {
     match last.op {
-        case ir.ScalarOp.Cmp let cop, ?, ? then return ¬ ir.cmp_is_float(cop) and last.result ≡ cond
+        case ir.ScalarOp.Cmp let cop, lhs, ? then return ¬ ir.cmp_is_float(cop) and last.result ≡ cond and val_is_scalar_gpr(ctx, lhs)
         case ir.ScalarOp.IntBinOvf let ?, ?, ? {
             let list<ir.ValBinding> res ← ir.inst_results(last)
             return res.length() ≡ 2 and res[1].val ≡ cond and res[0].ty ∈ [ir.ScalarTy.I32, ir.ScalarTy.I64]
@@ -2314,7 +2390,7 @@ fn can_fuse_block_term(SelectCtx ctx, ir.Block b) → bool {
         case ir.Term.Branch let cond, ?, ? {
             if ctx.peep.use_counts.get(cond) ⁇ 0 ≢ 1 then return false
 
-            return inst_fuses_with_branch_cond(b.insts[b.insts.length() - 1], cond)
+            return inst_fuses_with_branch_cond(ctx, b.insts[b.insts.length() - 1], cond)
         }
         case _ then return false
     }
@@ -2384,6 +2460,60 @@ fn make_ctx(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFrame
 # =============================================================================
 # PUBLIC SELECTOR ENTRY POINTS
 # =============================================================================
+@ public
+fn prepare_int_ctx(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → SelectCtx ⇥ string {
+    verify_proofs_base(func, regs, frame_plan, p)
+    return make_ctx(func, regs, frame_plan, empty, analyze_peepholes(func), p)
+}
+
+@ public
+fn try_select_int_inst_pair(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst i0, ir.Inst i1) → bool ⇥ string {
+    if try_fuse_cmp_select(mut buf, ctx, i0, i1) then return true
+
+    return try_fuse_ovf_select(mut buf, ctx, i0, i1)
+}
+
+@ public
+fn emit_int_inst_with_ctx(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst inst) → void ⇥ string {
+    emit_inst(mut buf, ctx, inst)
+}
+
+@ public
+fn can_fuse_branch_term(SelectCtx ctx, ir.Block b) → bool {
+    return can_fuse_block_term(ctx, b)
+}
+
+@ public
+fn try_emit_fused_branch_cond(mut encode.CodeBuf buf, SelectCtx ctx, ir.Inst last, ir.Term term) → signed ∪ none ⇥ string {
+    return try_emit_fused_branch_cond_inner(mut buf, ctx, last, term)
+}
+
+@ public
+fn emit_branch_test_flags(mut encode.CodeBuf buf, SelectCtx ctx, signed cond_val) → signed ⇥ string {
+    let signed r_c ← loc_in_reg(mut buf, ctx, cond_val, encode.R10)
+    buf.test_reg8(r_c, r_c)
+    return encode.COND_NE
+}
+
+@ public
+fn emit_switch_dispatch(mut encode.CodeBuf buf, SelectCtx ctx, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, set<signed> copy_edges, signed next_bid) → list<SwitchTrampoline> ⇥ string {
+    let string def_tramp ← ".L_fn§_sw§_def"(ctx.func.id, buf.offset())
+    let list<SwitchCasePlan> plans ← emit_switch_dispatch_plans(mut buf, ctx, val, cases, default_edge, copy_edges, next_bid, def_tramp)
+    mut list<SwitchTrampoline> out ← empty
+
+    if copy_edges.has(default_edge.id) {
+        out.append(SwitchTrampoline { label ← def_tramp, edge_id ← default_edge.id, target_block ← default_edge.target })
+    }
+
+    for from plans let p {
+        if p.has_copies {
+            out.append(SwitchTrampoline { label ← p.jump_label, edge_id ← p.edge.id, target_block ← p.edge.target })
+        }
+    }
+
+    return out
+}
+
 @ public
 fn select_int_inst(mut encode.CodeBuf buf, ir.Func func, ir.Inst inst, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
     verify_proofs_base(func, regs, frame_plan, p)
