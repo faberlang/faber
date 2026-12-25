@@ -1754,3 +1754,55 @@ fn a_workgroup_broadcast_publishes_lane_zero_through_shared_memory() {
         );
     }
 }
+
+#[test]
+fn narrow_integer_scalar_constants_print_llvm_ir() {
+    use radix_kir::build::expr::{lit_int, lit_u32};
+
+    for (printer, target) in [
+        (LlvmPrinter::nvptx(), Target::nvptx_sm80()),
+        (LlvmPrinter::amdgcn_gfx942(), Target::amdgcn_gfx942()),
+    ] {
+        let mut k = KernelBuilder::new("narrow_consts");
+        let out_i8 = k.buffer("out_i8", ScalarType::I8, Access::Write);
+        let out_u8 = k.buffer("out_u8", ScalarType::U8, Access::Write);
+        let out_i16 = k.buffer("out_i16", ScalarType::I16, Access::Write);
+        let out_u16 = k.buffer("out_u16", ScalarType::U16, Access::Write);
+
+        k.store(out_i8.at(lit_u32(0)), lit_int(ScalarType::I8, -128));
+        k.store(out_i8.at(lit_u32(1)), lit_int(ScalarType::I8, -1));
+        k.store(out_i8.at(lit_u32(2)), lit_int(ScalarType::I8, 0));
+        k.store(out_i8.at(lit_u32(3)), lit_int(ScalarType::I8, 127));
+        k.store(out_u8.at(lit_u32(0)), lit_int(ScalarType::U8, 0));
+        k.store(out_u8.at(lit_u32(1)), lit_int(ScalarType::U8, 255));
+        k.store(out_i16.at(lit_u32(0)), lit_int(ScalarType::I16, -32768));
+        k.store(out_i16.at(lit_u32(1)), lit_int(ScalarType::I16, -1));
+        k.store(out_i16.at(lit_u32(2)), lit_int(ScalarType::I16, 0));
+        k.store(out_i16.at(lit_u32(3)), lit_int(ScalarType::I16, 32767));
+        k.store(out_u16.at(lit_u32(0)), lit_int(ScalarType::U16, 0));
+        k.store(out_u16.at(lit_u32(1)), lit_int(ScalarType::U16, 65535));
+
+        let mut p = ProgramBuilder::new("t", &target, KernelTier::Default);
+        p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+        let printed = printer
+            .print(&p.build(), &target)
+            .expect("narrow integer constants print");
+        let ir = printed.artifact.text().unwrap();
+        for (needle, expected) in [
+            ("store i8 -128,", 1),
+            ("store i8 -1,", 2),
+            ("store i8 0,", 2),
+            ("store i8 127,", 1),
+            ("store i16 -32768,", 1),
+            ("store i16 -1,", 2),
+            ("store i16 0,", 2),
+            ("store i16 32767,", 1),
+        ] {
+            assert_eq!(
+                ir.matches(needle).count(),
+                expected,
+                "unexpected count for `{needle}`:\n{ir}"
+            );
+        }
+    }
+}

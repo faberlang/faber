@@ -144,3 +144,45 @@ fn a_dynamic_select_under_negation_keeps_a_signed_neg_and_both_results() {
         "{text}"
     );
 }
+
+#[test]
+fn narrow_integer_scalar_constants_print_ptx() {
+    let mut k = KernelBuilder::new("narrow_consts");
+    let out_i8 = k.buffer("out_i8", ScalarType::I8, Access::Write);
+    let out_u8 = k.buffer("out_u8", ScalarType::U8, Access::Write);
+    let out_i16 = k.buffer("out_i16", ScalarType::I16, Access::Write);
+    let out_u16 = k.buffer("out_u16", ScalarType::U16, Access::Write);
+
+    k.store(out_i8.at(lit_u32(0)), lit_int(ScalarType::I8, -128));
+    k.store(out_i8.at(lit_u32(1)), lit_int(ScalarType::I8, -1));
+    k.store(out_i8.at(lit_u32(2)), lit_int(ScalarType::I8, 0));
+    k.store(out_i8.at(lit_u32(3)), lit_int(ScalarType::I8, 127));
+    k.store(out_u8.at(lit_u32(0)), lit_int(ScalarType::U8, 0));
+    k.store(out_u8.at(lit_u32(1)), lit_int(ScalarType::U8, 255));
+    k.store(out_i16.at(lit_u32(0)), lit_int(ScalarType::I16, -32768));
+    k.store(out_i16.at(lit_u32(1)), lit_int(ScalarType::I16, -1));
+    k.store(out_i16.at(lit_u32(2)), lit_int(ScalarType::I16, 0));
+    k.store(out_i16.at(lit_u32(3)), lit_int(ScalarType::I16, 32767));
+    k.store(out_u16.at(lit_u32(0)), lit_int(ScalarType::U16, 0));
+    k.store(out_u16.at(lit_u32(1)), lit_int(ScalarType::U16, 65535));
+
+    let text = print(k);
+    for needle in [
+        "mov.s32",
+        ", -128;",
+        ", -1;",
+        ", 0;",
+        ", 127;",
+        "mov.u32",
+        ", 255;",
+        ", -32768;",
+        ", 32767;",
+        ", 65535;",
+        "st.global.s8",
+        "st.global.u8",
+        "st.global.s16",
+        "st.global.u16",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}`:\n{text}");
+    }
+}
