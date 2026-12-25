@@ -1468,6 +1468,7 @@ fn decode(string text) → program.Program ⇥ types.CodecError {
 }
 
 +++ faber test
+import from "norma:sexp"
 import from "./decode" let decoder
 import from "./encode" let encoder
 import from "./ir" let ir
@@ -1756,5 +1757,39 @@ describe "LIR decoder boundaries" {
     test "load and store reject out-of-range i32 offsets" {
         assert ¬ accepts("(load i32 v0 -2147483649 natural)", "(ret)")
         assert ¬ accepts("(load i32 v0 +2147483648 natural)", "(ret)")
+    }
+
+    test "default_limits decodes >262144 nodes while decode_bounded enforces tight limits" {
+        mut list<string> zeroes ← empty
+
+        for exclusive 270000 let ? {
+            zeroes.append("0")
+        }
+
+        let string ht ← "#true"
+        let string doc ← «(lir (format 1) (requires ()) (name "large") (data (obj data0 "blob" (align 1) (readonly §) (bytes §))))»(ht, zeroes.join(" "))
+        mut bool default_ok ← false
+
+        do {
+            let decoder.DecodedLir dec ← decoder.decode_with_header(doc)
+            default_ok ← dec.prog.data.length() ≡ 1 and dec.prog.data[0].bytes.length() ≡ 270000
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        assert default_ok
+
+        let types.LirLimits legacy_cap ← types.LirLimits { wire ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 262144, atom_bytes ← 65536, depth ← 128 } }
+        mut string err_kind ← ""
+
+        do {
+            let _ ? ← decoder.decode_bounded_with_header(doc ↦ list<b8>, legacy_cap)
+        }
+        catch err {
+            err_kind ← types.codec_error_name(err)
+        }
+
+        assert err_kind ≡ "limit-exceeded"
     }
 }

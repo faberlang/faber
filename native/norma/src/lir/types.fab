@@ -133,9 +133,14 @@ union CodecError {
     }
 }
 
+# WHY: 16 MiB / 262,144 nodes failed closed (`LimitExceeded`) on ~300-function
+# `signed` packages (~784k S-expression nodes from `i128` overflow expansion).
+# 128 MiB / 4M nodes (16x node headroom) comfortably covers >1,500-function
+# packages while keeping untrusted input parsing bounded; `atom_bytes` stays at
+# 65536 to match `decode.fab` `MAX_ATOM_CHARS`, and `depth` stays at 128.
 @ public
 fn default_limits() → LirLimits {
-    return LirLimits { wire ← sexp.Limits { bytes ← 16777216, nodes ← 262144, children ← 262144, atom_bytes ← 65536, depth ← 128 } }
+    return LirLimits { wire ← sexp.Limits { bytes ← 134217728, nodes ← 4194304, children ← 4194304, atom_bytes ← 65536, depth ← 128 } }
 }
 
 @ public
@@ -298,8 +303,8 @@ fn cc_name(CallConv cc) → string {
 @ public
 fn parse_cc(string name) → CallConv ∪ none {
     switch name {
-        case "fast" then return CallConv.FaberFast
-        case "c" then return CallConv.PlatformC
+        case "fast" then return FaberFast
+        case "c" then return PlatformC
         default then return null
     }
 }
@@ -325,10 +330,10 @@ fn rounding_name(RoundingMode mode) → string {
 @ public
 fn parse_rounding(string name) → RoundingMode ∪ none {
     switch name {
-        case "half-even" then return RoundingMode.HalfEven
-        case "floor" then return RoundingMode.Floor
-        case "ceil" then return RoundingMode.Ceil
-        case "trunc" then return RoundingMode.Trunc
+        case "half-even" then return HalfEven
+        case "floor" then return Floor
+        case "ceil" then return Ceil
+        case "trunc" then return Trunc
         default then return null
     }
 }
@@ -348,12 +353,12 @@ fn trap_name(TrapKind kind) → string {
 @ public
 fn parse_trap(string name) → TrapKind ∪ none {
     switch name {
-        case "program-logic" then return TrapKind.ProgramLogic
-        case "store-overflow" then return TrapKind.StoreOverflow
-        case "div-by-zero" then return TrapKind.DivisionByZero
-        case "index-oob" then return TrapKind.IndexOutOfBounds
-        case "conversion-failed" then return TrapKind.ConversionFailed
-        case "unhandled-error" then return TrapKind.UnhandledError
+        case "program-logic" then return ProgramLogic
+        case "store-overflow" then return StoreOverflow
+        case "div-by-zero" then return DivisionByZero
+        case "index-oob" then return IndexOutOfBounds
+        case "conversion-failed" then return ConversionFailed
+        case "unhandled-error" then return UnhandledError
         default then return null
     }
 }
@@ -457,5 +462,18 @@ describe "LIR schema-1 types and metadata" {
         }
 
         assert types.parse_trap("unknown") ≡ null
+    }
+
+    test "default_limits covers large-package LIR budgets while staying DoS-bounded" {
+        let types.LirLimits limits ← types.default_limits()
+        assert limits.wire.bytes ≡ 134217728
+        assert limits.wire.nodes ≡ 4194304
+        assert limits.wire.children ≡ 4194304
+        assert limits.wire.atom_bytes ≡ 65536
+        assert limits.wire.depth ≡ 128
+        assert limits.wire.nodes ≻ 784172
+        assert limits.wire.children ≽ limits.wire.nodes
+        assert limits.wire.bytes ≻ 0 and limits.wire.atom_bytes ≻ 0
+        assert limits.wire.depth ≻ 0 and limits.wire.depth ≼ 1024
     }
 }
