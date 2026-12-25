@@ -185,7 +185,8 @@ fn import_declare_line(program.Import imp) → string ⇥ CallError {
     let string cc ← llvm_cc(imp.sig.cc)
     let string sym ← symbols.import_symbol(imp.name)
     let string params ← format_param_types(imp.sig.params)
-    return "declare § § §(§)"(cc, ret_ty, sym, params)
+    let string attrs ← when symbols.is_noreturn_trap_symbol(imp.name) then " noreturn cold" else ""
+    return "declare § § §(§)§"(cc, ret_ty, sym, params, attrs)
 }
 
 @ public
@@ -373,6 +374,63 @@ describe "import declarations" {
 
         assert f_issue ≡ "llvm_validation_failed"
         assert sym.emit_declares(decls).is_empty()
+    }
+
+    test "annotates known noreturn runtime trap imports with noreturn cold" {
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty i32 ← variant types.Ty.I32
+        let types.Ty i64 ← variant types.Ty.I64
+        let types.Ty i8 ← variant types.Ty.I8
+        let types.Ty f64 ← variant types.Ty.F64
+        let list<program.Import> trap_imports ← [make_import(0, "__faber_rt_v1_trap", make_sig(types.CallConv.PlatformC, [ptr, ptr, i32], [])), make_import(1, "__faber_rt_v1_trap_kind_site", make_sig(types.CallConv.PlatformC, [ptr, i32, i32], [])), make_import(2, "__faber_rt_v1_trap_conversion_status", make_sig(types.CallConv.PlatformC, [ptr, i32], [])), make_import(3, "__faber_rt_v1_trap_store", make_sig(types.CallConv.PlatformC, [ptr, i64, ptr, i64, i8], [])), make_import(4, "__faber_rt_v1_trap_store_wide", make_sig(types.CallConv.PlatformC, [ptr, i64, i64, ptr, i64, i8], [])), make_import(5, "__faber_rt_v1_trap_float_store", make_sig(types.CallConv.PlatformC, [ptr, f64, ptr, i64], [])), make_import(6, "__faber_clif_v1_trap", make_sig(types.CallConv.PlatformC, [ptr, ptr, i64], []))]
+
+        for from trap_imports let imp {
+            let string line ← oc.import_declare_line(imp) ⊥ ""
+            assert line.ends_with(" noreturn cold")
+        }
+
+        let program.Import concat_imp ← make_import(7, "__faber_rt_v1_text_concat", make_sig(types.CallConv.PlatformC, [ptr, ptr, ptr], [ptr]))
+        let program.Import printf_imp ← make_import(8, "printf", make_sig(types.CallConv.PlatformC, [ptr], [i32]))
+        let program.Import msg_imp ← make_import(9, "__faber_rt_v1_float_store_message", make_sig(types.CallConv.PlatformC, [ptr, f64, ptr, i64, i8], [ptr]))
+
+        for from [concat_imp, printf_imp, msg_imp] let imp {
+            let string line ← oc.import_declare_line(imp) ⊥ ""
+            assert ¬ line.contains("noreturn")
+            assert ¬ line.contains("cold")
+        }
+    }
+
+    test "deduplicates trap_helper_declare and note_import_declare for trap_kind_site" {
+        let types.Ty ptr ← variant types.Ty.Ptr
+        let types.Ty i32 ← variant types.Ty.I32
+        let program.Import trap_imp ← make_import(0, "__faber_rt_v1_trap_kind_site", make_sig(types.CallConv.PlatformC, [ptr, i32, i32], []))
+        mut sym.DeclareRegistry helper_first ← sym.DeclareRegistry {}
+        sym.note_trap_helper(mut helper_first)
+
+        do {
+            oc.note_import_declare(mut helper_first, trap_imp)
+        }
+        catch err {
+            panic "note_import_declare failed"
+        }
+
+        let list<string> lines1 ← sym.emit_declares(helper_first)
+        assert lines1.length() ≡ 1
+        assert lines1[0] ≡ "declare ccc void @__faber_rt_v1_trap_kind_site(ptr, i32, i32) noreturn cold"
+
+        mut sym.DeclareRegistry import_first ← sym.DeclareRegistry {}
+
+        do {
+            oc.note_import_declare(mut import_first, trap_imp)
+        }
+        catch err {
+            panic "note_import_declare failed"
+        }
+
+        sym.note_trap_helper(mut import_first)
+        let list<string> lines2 ← sym.emit_declares(import_first)
+        assert lines2.length() ≡ 1
+        assert lines2[0] ≡ «declare ccc void @"__faber_rt_v1_trap_kind_site"(ptr, i32, i32) noreturn cold»
     }
 }
 
