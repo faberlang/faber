@@ -14,7 +14,8 @@ use super::term::faults;
 use super::{Body, Buffer, RangeCheck, Val};
 use crate::LowerError;
 use crate::lane::nested::{
-    NestedCall, NestedExtent, nested_call, nested_call_over, nested_coordinates, suffix_domain,
+    NestedCall, NestedDomainSource, NestedExtent, SuffixDomain, nested_call, nested_call_over,
+    nested_coordinates, suffix_domain,
 };
 use crate::lane::types::{Carrier, carrier, half_float_format, internal, not_yet};
 use crate::lane::{LoweredTerm, TermConfig, TermParam};
@@ -29,6 +30,7 @@ use radix_mir::{
     MirFilumReduceOp, MirFunction, MirFunctionId, MirKernelResourceAccess, MirKernelResourceKind,
     MirLocalId, MirOperand, MirParam, MirPlace, MirPlaceBase, MirReduceOp,
 };
+use std::collections::{HashMap, HashSet};
 
 struct NestedDomain {
     count: Size,
@@ -86,6 +88,240 @@ pub(super) fn pure_term_expr(lowered: &LoweredTerm) -> Option<Expr> {
         }
     }
     bound_value
+}
+
+/// Inline a pure, fault-free, acyclic term helper block (`Var`, `Let`, `Assign`,
+/// and `If` branches over pure expressions) into a single KIR expression for a
+/// strict-prefix `thread group` fold element. Fails closed on faults, loops,
+/// stores, collectives, or non-inlinable statements so GPU lanes always reach
+/// the workgroup fold uniformly.
+pub(in crate::lane) fn inline_pure_term_expr(
+    block: &[Stmt],
+    value: &Expr,
+) -> Result<Expr, LowerError> {
+    if block.iter().any(|stmt| faults_stmt(stmt)) {
+        return Err(not_yet("a thread group fold whose term can fault"));
+    }
+    let mut env = HashMap::new();
+    let mut declared = HashSet::new();
+    inline_pure_term_block(block, &mut env, &mut declared)?;
+    inline_term_subst(value, &env, &declared)
+}
+
+fn faults_stmt(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Fault(_) => true,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => faults(then_block) || faults(else_block),
+        Stmt::For { body, .. } | Stmt::Loop { body } => faults(body),
+        _ => false,
+    }
+}
+
+fn inline_pure_term_block(
+    block: &[Stmt],
+    env: &mut HashMap<VarId, Expr>,
+    declared: &mut HashSet<VarId>,
+) -> Result<(), LowerError> {
+    for stmt in block {
+        match stmt {
+            Stmt::Var { var, .. } => {
+                declared.insert(*var);
+                env.remove(var);
+            }
+            Stmt::Let { var, value } => {
+                let value = inline_term_subst(value, env, declared)?;
+                declared.insert(*var);
+                env.insert(*var, value);
+            }
+            Stmt::Assign { var, value } => {
+                if !declared.contains(var) {
+                    return Err(not_yet("a thread group fold whose term must be staged"));
+                }
+                let value = inline_term_subst(value, env, declared)?;
+                env.insert(*var, value);
+            }
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => {
+                let cond = inline_term_subst(cond, env, declared)?;
+                let outer_declared = declared.clone();
+                let mut then_env = env.clone();
+                let mut then_declared = outer_declared.clone();
+                inline_pure_term_block(then_block, &mut then_env, &mut then_declared)?;
+                let mut else_env = env.clone();
+                let mut else_declared = outer_declared.clone();
+                inline_pure_term_block(else_block, &mut else_env, &mut else_declared)?;
+                for var in outer_declared {
+                    match (then_env.get(&var), else_env.get(&var)) {
+                        (Some(t), Some(e)) if t == e => {
+                            env.insert(var, t.clone());
+                        }
+                        (Some(t), Some(e)) => {
+                            env.insert(var, expr::select(cond.clone(), t.clone(), e.clone()));
+                        }
+                        _ => {
+                            env.remove(&var);
+                        }
+                    }
+                }
+            }
+            Stmt::Fault(_) => {
+                return Err(not_yet("a thread group fold whose term can fault"));
+            }
+            _ => {
+                return Err(not_yet("a thread group fold whose term must be staged"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn inline_term_subst_place(
+    place: &Place,
+    env: &HashMap<VarId, Expr>,
+    declared: &HashSet<VarId>,
+) -> Result<Place, LowerError> {
+    match place {
+        Place::Buffer { param, index } => Ok(Place::Buffer {
+            param: param.clone(),
+            index: Box::new(inline_term_subst(index, env, declared)?),
+        }),
+        Place::Private { array, index } => Ok(Place::Private {
+            array: array.clone(),
+            index: Box::new(inline_term_subst(index, env, declared)?),
+        }),
+        Place::Shared { .. } | Place::Scratch { .. } => {
+            Err(not_yet("a thread group fold whose term must be staged"))
+        }
+    }
+}
+
+fn inline_term_subst(
+    expr_in: &Expr,
+    env: &HashMap<VarId, Expr>,
+    declared: &HashSet<VarId>,
+) -> Result<Expr, LowerError> {
+    let sub = |child: &Expr| inline_term_subst(child, env, declared);
+    match expr_in {
+        Expr::Const(_)
+        | Expr::ScalarOf(_)
+        | Expr::FieldOf { .. }
+        | Expr::ThreadId(_)
+        | Expr::GroupId(_)
+        | Expr::GroupSize(_)
+        | Expr::SubgroupLane
+        | Expr::SubgroupWidth
+        | Expr::ExtentOf { .. }
+        | Expr::RangeOf(_)
+        | Expr::SlabOriginOf(_) => Ok(expr_in.clone()),
+        Expr::Var(var) => {
+            if let Some(bound) = env.get(var) {
+                Ok(bound.clone())
+            } else if declared.contains(var) {
+                Err(not_yet("a thread group fold whose term must be staged"))
+            } else {
+                Ok(Expr::Var(*var))
+            }
+        }
+        Expr::Unary(op, value) => Ok(Expr::Unary(*op, Box::new(sub(value)?))),
+        Expr::Arith(op, a, b) => Ok(Expr::Arith(*op, Box::new(sub(a)?), Box::new(sub(b)?))),
+        Expr::Fma(a, b, c) => Ok(Expr::Fma(
+            Box::new(sub(a)?),
+            Box::new(sub(b)?),
+            Box::new(sub(c)?),
+        )),
+        Expr::Compare(op, a, b) => Ok(Expr::Compare(*op, Box::new(sub(a)?), Box::new(sub(b)?))),
+        Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } => Ok(Expr::Select {
+            cond: Box::new(sub(cond)?),
+            then: Box::new(sub(then)?),
+            otherwise: Box::new(sub(otherwise)?),
+        }),
+        Expr::Convert {
+            value,
+            to,
+            policy,
+            rounding,
+        } => Ok(Expr::Convert {
+            value: Box::new(sub(value)?),
+            to: *to,
+            policy: *policy,
+            rounding: *rounding,
+        }),
+        Expr::Math { func, args } => Ok(Expr::Math {
+            func: *func,
+            args: args.iter().map(sub).collect::<Result<Vec<_>, _>>()?,
+        }),
+        Expr::Load { from, width, align } => Ok(Expr::Load {
+            from: inline_term_subst_place(from, env, declared)?,
+            width: *width,
+            align: *align,
+        }),
+        Expr::PackedLoad { from, width, align } => Ok(Expr::PackedLoad {
+            from: inline_term_subst_place(from, env, declared)?,
+            width: *width,
+            align: *align,
+        }),
+        Expr::IntDot {
+            a,
+            b,
+            acc,
+            a_signed,
+            b_signed,
+        } => Ok(Expr::IntDot {
+            a: Box::new(sub(a)?),
+            b: Box::new(sub(b)?),
+            acc: Box::new(sub(acc)?),
+            a_signed: *a_signed,
+            b_signed: *b_signed,
+        }),
+        Expr::Bitcast { value, to } => Ok(Expr::Bitcast {
+            value: Box::new(sub(value)?),
+            to: *to,
+        }),
+        Expr::FloatFromBits { bits, format } => Ok(Expr::FloatFromBits {
+            bits: Box::new(sub(bits)?),
+            format: *format,
+        }),
+        Expr::FloatToBits { value, format } => Ok(Expr::FloatToBits {
+            value: Box::new(sub(value)?),
+            format: *format,
+        }),
+        Expr::Extract { vector, lane } => Ok(Expr::Extract {
+            vector: Box::new(sub(vector)?),
+            lane: *lane,
+        }),
+        Expr::Pack { lanes } => Ok(Expr::Pack {
+            lanes: lanes.iter().map(sub).collect::<Result<Vec<_>, _>>()?,
+        }),
+        Expr::Dot { a, b, width, order } => Ok(Expr::Dot {
+            a: Box::new(sub(a)?),
+            b: Box::new(sub(b)?),
+            width: *width,
+            order: *order,
+        }),
+        Expr::MulHi(a, b) => Ok(Expr::MulHi(Box::new(sub(a)?), Box::new(sub(b)?))),
+        Expr::Decimal { op, args } => Ok(Expr::Decimal {
+            op: *op,
+            args: args.iter().map(sub).collect::<Result<Vec<_>, _>>()?,
+        }),
+        Expr::Word { .. }
+        | Expr::Overflows { .. }
+        | Expr::SubgroupBroadcast { .. }
+        | Expr::WorkgroupBroadcast { .. }
+        | Expr::SubgroupShuffle { .. } => {
+            Err(not_yet("a thread group fold whose term must be staged"))
+        }
+    }
 }
 
 /// Compiler-owned scratch offset arithmetic: exact on CPU so row-stripe
@@ -260,12 +496,27 @@ impl Body<'_> {
             ));
         }
         let rank = crate::lane::tensor_rank(self.function(), self.kernel().context, Some(local))?;
+        if rank == 0 {
+            return Err(not_yet(
+                "a nested reduction term that captures a rank-zero tensor",
+            ));
+        }
         let axes: Vec<u8> = (0..rank).collect();
-        let count = axes
-            .iter()
-            .map(|axis| convert(expr::extent_of(buffer_name, *axis), ScalarType::I64))
-            .reduce(expr::mul)
-            .ok_or_else(|| not_yet("a nested reduction term that captures a rank-zero tensor"))?;
+        let count = if resource.element_count != radix_mir::abi::RUNTIME_SHAPED_ELEMENT_COUNT {
+            let value = i64::try_from(resource.element_count)
+                .map_err(|_| crate::lane::types::impossible("an element count above 2^63 - 1"))?;
+            Expr::Const(radix_kir::ir::Constant::Int {
+                ty: ScalarType::I64,
+                value: i128::from(value),
+            })
+        } else {
+            axes.iter()
+                .map(|axis| convert(expr::extent_of(buffer_name, *axis), ScalarType::I64))
+                .reduce(expr::mul)
+                .ok_or_else(|| {
+                    not_yet("a nested reduction term that captures a rank-zero tensor")
+                })?
+        };
         Ok(TermParam::Tensor {
             name: buffer_name.to_owned(),
             count,
@@ -273,6 +524,7 @@ impl Body<'_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_nested_term_helper(
         &mut self,
         helper_id: MirFunctionId,
@@ -281,6 +533,8 @@ impl Body<'_> {
         index: &Expr,
         extent_exprs: &[Expr],
         source_element: &Expr,
+        source_carrier: Carrier,
+        allow_const_private: bool,
     ) -> Result<LoweredTerm, LowerError> {
         let helper: &MirFunction = self
             .kernel()
@@ -312,7 +566,7 @@ impl Body<'_> {
         let coerced = self.coerce(
             Val {
                 expr: source_element.clone(),
-                carrier: element_carrier,
+                carrier: source_carrier,
             },
             element_carrier,
         )?;
@@ -321,6 +575,15 @@ impl Body<'_> {
             scalar: Some(element_carrier.scalar()),
         });
         let first_var = self.fresh().0;
+        let first_private = if allow_const_private {
+            self.private.next_id
+        } else {
+            0
+        };
+        let proven_ctx = self
+            .group_suffix()
+            .is_some()
+            .then(|| self.nested_term_proven_context(parsed.source_local));
         let lowered = crate::lane::lower_term_with_config(
             helper,
             self.kernel().functions,
@@ -331,6 +594,11 @@ impl Body<'_> {
                 float64: self.bindings().policy.float64,
                 faults_ok: true,
                 first_var,
+                allow_const_private,
+                first_private,
+                proven_context: proven_ctx
+                    .as_ref()
+                    .map(|(params, assumptions)| (params.as_slice(), assumptions.as_slice())),
             },
         )?;
         // The helper's variables start at `first_var`, which the body consumed
@@ -340,6 +608,51 @@ impl Body<'_> {
             self.fresh();
         }
         Ok(lowered)
+    }
+
+    fn nested_term_proven_context(
+        &self,
+        source_local: MirLocalId,
+    ) -> (Vec<radix_kir::Param>, Vec<Expr>) {
+        let mut term_params = Vec::new();
+        let mut seen_buffers = HashSet::new();
+        for buf in self.bindings().buffers.map.values() {
+            if seen_buffers.insert(buf.name.clone()) {
+                term_params.push(radix_kir::Param::buffer(
+                    &buf.name,
+                    radix_kir::types::ElemType::Value(radix_kir::Type::Scalar(buf.cell.scalar)),
+                    radix_kir::Access::Read,
+                ));
+            }
+        }
+        for scalar_param in self.bindings().params.scalars.values() {
+            term_params.push(radix_kir::Param::Scalar {
+                name: scalar_param.name.clone(),
+                ty: radix_kir::Type::Scalar(scalar_param.scalar),
+            });
+        }
+        for (buf, axis) in &self.bindings().buffers.extents {
+            term_params.push(radix_kir::Param::extent(buf, *axis));
+        }
+        let mut term_assumptions = crate::lane::assumptions::extract_kernel_assumptions(
+            self.kernel(),
+            self.bindings(),
+            None,
+        );
+        if let Some(buffer) = self.bindings().buffers.map.get(&(source_local, None))
+            && self
+                .bindings()
+                .buffers
+                .extents
+                .contains(&(buffer.name.clone(), 0))
+        {
+            term_assumptions.push(Expr::compare(
+                radix_kir::ir::CompareOp::Lt,
+                convert(expr::group_x(), ScalarType::U64),
+                convert(expr::extent_of(&buffer.name, 0), ScalarType::U64),
+            ));
+        }
+        (term_params, term_assumptions)
     }
 
     /// Stage a non-pure nested term ahead of the fold: one loop over the
@@ -355,7 +668,6 @@ impl Body<'_> {
         declared_rank: usize,
         buffer: &Buffer,
         domain: &NestedDomain,
-        term_carrier: Carrier,
         fold_index: VarId,
         cpu: bool,
     ) -> Result<Expr, LowerError> {
@@ -377,20 +689,15 @@ impl Body<'_> {
         );
         let loaded = exact(loaded_raw, buffer.cell.carrier, buffer.cell.scalar);
         self.facts.reads.record(&buffer.name, &stage_index, false);
-        let source_element = self.coerce(
-            Val {
-                expr: loaded,
-                carrier: buffer.cell.carrier,
-            },
-            term_carrier,
-        )?;
         let lowered = self.lower_nested_term_helper(
             helper_id,
             parsed,
             declared_rank,
             &stage_index,
             &domain.extent_exprs,
-            &source_element,
+            &loaded,
+            buffer.cell.carrier,
+            false,
         )?;
         let scratch_name = format!("nested_terms_{}", self.fresh().0);
         self.scratch.push(radix_kir::Scratch {
@@ -487,24 +794,29 @@ impl Body<'_> {
         )?;
         let group_suffix = self.group_suffix();
         let extent_operands = reduction.coordinates.len();
-        let suffix_count = match group_suffix {
+        let group_domain = match group_suffix {
             Some((group_axes, rank)) => Some((
                 group_axes,
-                suffix_domain(self.kernel(), args, group_axes, rank, extent_operands)?.ok_or_else(
-                    || not_yet("a thread group fold whose source has no literal suffix"),
+                suffix_domain(
+                    self.kernel(),
+                    args,
+                    group_axes,
+                    rank,
+                    extent_operands,
+                    &bound,
                 )?,
             )),
             None => None,
         };
-        let parsed = match suffix_count {
-            Some((axis_base, count)) => nested_call_over(
+        let parsed = match group_domain {
+            Some((axis_base, domain)) => nested_call_over(
                 args,
                 extent_operands,
                 reduction.term_captures,
                 self.kernel(),
                 &bound,
                 axis_base,
-                Some(count),
+                NestedDomainSource::GroupSuffix(domain),
             )?,
             None => nested_call(
                 args,
@@ -528,9 +840,10 @@ impl Body<'_> {
             // The coordinate of a higher-rank source is a tuple, not a cell.
             return Err(not_yet("a nested arg reduction into a coordinate"));
         }
-        // A strict-prefix group fold runs over the source's literal suffix count,
-        // so an extremum over a nonempty suffix always has a value of its own.
-        let nonempty_suffix = suffix_count.is_some_and(|(_, count)| count > 0);
+        // Only a statically known positive literal suffix guarantees non-emptiness;
+        // a symbolic suffix may still be zero-sized at runtime and requires coalesce.
+        let nonempty_suffix =
+            matches!(group_domain, Some((_, SuffixDomain::Literal(count))) if count > 0);
         if matches!(reduction.op, MirReduceOp::Max | MirReduceOp::Min)
             && parsed.coalesce.is_none()
             && !nonempty_suffix
@@ -554,17 +867,24 @@ impl Body<'_> {
         let fold_index = self.fresh();
         // A group fold reads its own row: the physical cell is the row base
         // `group_x() * lane_total` plus the row-local fold index, which also
-        // supplies the term's row-local coordinates.
+        // supplies the term's row-local coordinates. Arithmetic inside the fold
+        // element wraps so legalizing symbolic extents never emits overflow preambles.
         let local_index = convert(Expr::Var(fold_index), ScalarType::U64);
+        let fold_total_expr = domain
+            .extent_exprs
+            .iter()
+            .cloned()
+            .reduce(|prev, extent| stage_mul(prev, extent, false))
+            .unwrap_or_else(|| expr::lit_u64(1));
         let index = match group_suffix {
             Some(_) => stage_add(
                 stage_mul(
                     convert(expr::group_x(), ScalarType::U64),
-                    domain.total_expr.clone(),
-                    cpu,
+                    fold_total_expr,
+                    false,
                 ),
                 local_index.clone(),
-                cpu,
+                false,
             ),
             None => local_index.clone(),
         };
@@ -578,13 +898,6 @@ impl Body<'_> {
         );
         let loaded = exact(loaded_raw, buffer.cell.carrier, buffer.cell.scalar);
         self.facts.reads.record(&buffer.name, &index, false);
-        let base_term = self.coerce(
-            Val {
-                expr: loaded,
-                carrier: buffer.cell.carrier,
-            },
-            term_carrier,
-        )?;
         let mut element = match parsed.term {
             Some(term_id) => {
                 let lowered = self.lower_nested_term_helper(
@@ -593,26 +906,37 @@ impl Body<'_> {
                     reduction.coordinates.len(),
                     &local_index,
                     &domain.extent_exprs,
-                    &base_term,
+                    &loaded,
+                    buffer.cell.carrier,
+                    group_suffix.is_some(),
                 )?;
-                match pure_term_expr(&lowered) {
-                    Some(pure) => pure,
-                    None if group_suffix.is_some() => {
-                        return Err(not_yet("a thread group fold whose term must be staged"));
+                if group_suffix.is_some() {
+                    let expr = inline_pure_term_expr(&lowered.block, &lowered.value)?;
+                    self.private.arrays.extend(lowered.private_arrays);
+                    self.private.next_id = self.private.next_id.max(lowered.next_private);
+                    expr
+                } else {
+                    match pure_term_expr(&lowered) {
+                        Some(pure) => pure,
+                        None => self.stage_nested_term(
+                            term_id,
+                            &parsed,
+                            reduction.coordinates.len(),
+                            &buffer,
+                            &domain,
+                            fold_index,
+                            cpu,
+                        )?,
                     }
-                    None => self.stage_nested_term(
-                        term_id,
-                        &parsed,
-                        reduction.coordinates.len(),
-                        &buffer,
-                        &domain,
-                        term_carrier,
-                        fold_index,
-                        cpu,
-                    )?,
                 }
             }
-            None => base_term,
+            None => self.coerce(
+                Val {
+                    expr: loaded,
+                    carrier: buffer.cell.carrier,
+                },
+                term_carrier,
+            )?,
         };
         // A count folds its indicator: `term ? 1 : 0`, summed as integers.
         if reduction.op == MirReduceOp::Count {

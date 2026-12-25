@@ -134,6 +134,7 @@ mod proven_index;
 mod simplify;
 mod single;
 mod tensor;
+mod term_entry;
 mod types;
 mod vectorize;
 
@@ -149,6 +150,8 @@ pub use tensor::{
     LoweredTensorKernel, lower_spanned_tensor_kernel_with_provenance, lower_tensor_kernel,
     lower_tensor_kernel_with_prelaunch, lower_tensor_kernel_with_provenance,
 };
+pub(crate) use term_entry::{LoweredTerm, lower_term};
+use term_entry::{TermConfig, lower_term_with_config};
 
 pub(crate) use body::RecordParam;
 pub(crate) use body::ReducedRead;
@@ -168,7 +171,7 @@ impl ReduceValue {
 }
 use body::{
     Bindings, Buffer, IndexBounds, LaunchMode, LoweredBody, RecordField, RecordFieldKind,
-    ScalarParam, Term, TermArg, TermLowering, packed_tensor, record_tensor,
+    ScalarParam, packed_tensor, record_tensor,
 };
 use types::{
     Carrier, Cell, carrier, cell, impossible, internal, non_native_width, not_yet, tensor_element,
@@ -2359,176 +2362,6 @@ pub(crate) fn captured_kind(
         }
         None => Ok(CapturedKind::Scalar(cell(types, ty)?.scalar)),
     }
-}
-
-/// A term helper lowered inline: statements to run first (variable
-/// declarations among them) and the expression holding its value.
-pub(crate) struct LoweredTerm {
-    pub block: radix_kir::Block,
-    pub value: radix_kir::Expr,
-    pub scalar: radix_kir::ScalarType,
-    /// The scalar type each parameter is held in: the type an expression given
-    /// as `scalar: None` must have. None for a record, read by field.
-    pub params: Vec<Option<radix_kir::ScalarType>>,
-    /// How many variables the block declares past the `first_var` it was
-    /// given.
-    pub vars: u32,
-}
-
-/// Lower the helper `function` (a reduction or scan term, or a group key) as
-/// statements over `args`, one per parameter. Calls to other functions of
-/// `functions` are inlined. The helper may branch and return a value; it may
-/// not loop. A term may not fault (a zero divisor or an index the checker did
-/// not prove has no fault record in the stage a term runs in) unless the stage
-/// has the fault record, which `faults_ok` states. Variables are numbered from
-/// `first_var`.
-///
-/// # Errors
-/// [`LowerError::Unsupported`] naming the first form the lowering does not take.
-/// Options for [`lower_term_with_config`].
-pub(super) struct TermConfig {
-    pub(super) float64: bool,
-    pub(super) faults_ok: bool,
-    pub(super) first_var: u32,
-}
-
-/// Lower a reduction or scan term helper to a KIR block and result expression.
-///
-/// `first_var` is the starting variable id for the lowered block.
-///
-/// # Errors
-/// [`LowerError::Unsupported`] naming the first form the lowering does not take.
-pub(crate) fn lower_term(
-    function: &MirFunction,
-    functions: &[MirFunction],
-    signature: &MirKernelSignature,
-    context: &MirValidationContext<'_>,
-    args: Vec<TermParam>,
-    faults_ok: bool,
-    first_var: u32,
-) -> Result<LoweredTerm, LowerError> {
-    lower_term_with_config(
-        function,
-        functions,
-        signature,
-        context,
-        args,
-        TermConfig {
-            float64: true,
-            faults_ok,
-            first_var,
-        },
-    )
-}
-
-/// Lower a term helper with an explicit target-policy `float64` flag.
-pub(super) fn lower_term_with_config(
-    function: &MirFunction,
-    functions: &[MirFunction],
-    signature: &MirKernelSignature,
-    context: &MirValidationContext<'_>,
-    args: Vec<TermParam>,
-    config: TermConfig,
-) -> Result<LoweredTerm, LowerError> {
-    let types = context.types.as_table();
-    let interner = context.interner.as_interner();
-    let kernel = LaneKernel {
-        name: "term",
-        function,
-        signature,
-        context,
-        domain: 0,
-        rank: 0,
-        nested_workgroup: None,
-        functions: &[],
-        recoverable: &[],
-        checked_slots: &[],
-    };
-    if args.len() != function.params.len() {
-        return Err(internal("a term helper called with another argument count"));
-    }
-    let mut counts = HashMap::new();
-    let mut lowered = Vec::with_capacity(args.len());
-    for (arg, param) in args.into_iter().zip(&function.params) {
-        lowered.push(match arg {
-            TermParam::Scalar { expr, scalar } => TermArg::Scalar { expr, scalar },
-            TermParam::Record(record) => TermArg::Record(record),
-            TermParam::Vector(lanes) => TermArg::Vector(lanes),
-            TermParam::TensorFields(record, fields) => {
-                let mut buffers = Vec::with_capacity(fields.len());
-                for (field, name, ty, count, axes) in fields {
-                    let element = tensor_element(context, ty)
-                        .ok_or_else(|| internal("a field resource that is not a tensor"))?;
-                    if vector_shape(types, element).is_some()
-                        || non_native_width(types, element).is_some()
-                        || record_tensor(context, element)?.is_some()
-                    {
-                        return Err(not_yet("a non-scalar tensor field captured by a term"));
-                    }
-                    counts.insert(name.clone(), count);
-                    buffers.push((
-                        field,
-                        Buffer {
-                            name,
-                            cell: cell(types, element)?,
-                            lanes: None,
-                            packed: None,
-                            record: None,
-                        },
-                        axes,
-                    ));
-                }
-                TermArg::TensorFields(record, buffers)
-            }
-            TermParam::Tensor { name, count, axes } => {
-                let element = tensor_element(context, param.ty)
-                    .ok_or_else(|| internal("a tensor argument for a parameter that is not one"))?;
-                if vector_shape(types, element).is_some() {
-                    return Err(not_yet("a vector tensor captured by a term"));
-                }
-                if non_native_width(types, element).is_some() {
-                    return Err(not_yet(
-                        "a bit-packed tensor<uK|iK> captured by a term helper",
-                    ));
-                }
-                if record_tensor(context, element)?.is_some() {
-                    return Err(not_yet("a record-element tensor captured by a term helper"));
-                }
-                counts.insert(name.clone(), count);
-                TermArg::Buffer(
-                    Buffer {
-                        name,
-                        cell: cell(types, element)?,
-                        lanes: None,
-                        packed: None,
-                        record: None,
-                    },
-                    axes,
-                )
-            }
-        });
-    }
-    // Every unproven index is a fault. A stage with no fault record refuses
-    // it: the empty count table makes the body refuse an index the checker did
-    // not prove. A stage with one checks it against the tensor's count.
-    let term: Term = body::lower_term(TermLowering {
-        kernel: &kernel,
-        functions,
-        types,
-        interner,
-        args: lowered,
-        counts: Some(counts),
-        float64: config.float64,
-        faults_ok: config.faults_ok,
-        first_var: config.first_var,
-    })?;
-    Ok(LoweredTerm {
-        block: term.block,
-        value: term.value,
-        scalar: term.scalar,
-        params: term.params,
-        vars: term.vars,
-    })
 }
 
 #[cfg(test)]
