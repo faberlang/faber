@@ -1,0 +1,820 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/llvm/src/ops\_float.fab} lowers floating-point
+\texttt{Const}, \texttt{FloatBin}, \texttt{Fma}, all 16 \texttt{Cmp}
+predicates, and all 10 \texttt{Convert} operations to LLVM 18+ IR. It
+follows \texttt{docs/design/llvm-lir-contract.md} §2.2, §3.5, §3.6,
+§3.9, §3.11, and §5.5, matching
+\texttt{crates/radix-lir/src/semantics.rs}.
+
+\subsection*{Key invariants}
+Binary float constants format to exact IEEE-754 binary64 hex patterns
+without decimal rounding drift; non-canonical and signaling \texttt{f32}
+NaN payloads materialize via \texttt{bitcast (i32 <bits> to float)}.
+Floating-point arithmetic omits all fast-math flags. Pointer comparisons
+use unsigned \texttt{icmp} predicates even for signed \texttt{CmpOp}
+variants, and \texttt{FNe} uses unordered \texttt{fcmp une}.
+\texttt{FloatToSInt} and \texttt{FloatToUInt} promote to \texttt{double},
+gate finiteness via \texttt{@llvm.is.fpclass.f64(..., 504)}, round via
+\texttt{@llvm.\{roundeven,floor,ceil,trunc\}.f64}, enforce exact
+range bounds, and trap with \texttt{ConversionFailed} (code 1) instead of
+saturating or producing poison.
+
++++ faber
+# Floating-point Const, FloatBin, Fma, Cmp, and Convert lowering for LLVM 18+.
+import from "norma:emitter/protocol"
+import from "norma:lir/ir"
+import from "norma:lir/types"
+import from "./ops_int"
+import from "./symbols"
+
+const signed TRAP_CONVERSION_FAILED = 1
+const signed FPCLASS_FINITE = 504
+
+const string HEX_DIGITS = "0123456789ABCDEF"
+const string HEX_POS_INF = "0x7FF0000000000000"
+const string HEX_NEG_INF = "0xFFF0000000000000"
+const string HEX_POS_QNAN = "0x7FF8000000000000"
+const string HEX_NEG_QNAN = "0xFFF8000000000000"
+
+const string DECL_FMA_F32 = "declare float @llvm.fma.f32(float, float, float)"
+const string DECL_FMA_F64 = "declare double @llvm.fma.f64(double, double, double)"
+const string DECL_FPCLASS_F64 = "declare i1 @llvm.is.fpclass.f64(double, i32)"
+const string DECL_ROUNDEVEN_F64 = "declare double @llvm.roundeven.f64(double)"
+const string DECL_FLOOR_F64 = "declare double @llvm.floor.f64(double)"
+const string DECL_CEIL_F64 = "declare double @llvm.ceil.f64(double)"
+const string DECL_TRUNC_F64 = "declare double @llvm.trunc.f64(double)"
+
+@ public
+class FloatError {
+    let string category
+    let string issue
+    let string shape
+    let string message
+    let signed exit_code
+}
+
+class SplitU64 {
+    let signed hi
+    let signed lo
+}
+
+class FloatBounds {
+    let string lo
+    let string hi
+    let string hi_pred
+}
+
+fn make_error(string category, string issue, string shape, string message, signed exit_code) → FloatError {
+    return FloatError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
+}
+
+fn fresh(mut ops_int.IntCursor cur, string tag) → string {
+    let signed n ← cur.tmp
+    cur.tmp ← n + 1
+    return "%__§_bb§_§"(tag, cur.bb_id, n)
+}
+
+fn begin_block(mut ops_int.IntCursor cur, string next) → void {
+    if ¬ cur.left_head {
+        cur.head_lines ← cur.lines
+        cur.left_head ← true
+    }
+    else {
+        cur.extras.append(ops_int.SplitBlock { label ← cur.label, lines ← cur.lines })
+    }
+
+    cur.label ← next
+    cur.lines ← empty
+}
+
+fn normal_then_prof(mut ops_int.IntCursor cur) → string {
+    let signed id ← cur.next_meta
+    cur.next_meta ← id + 1
+    cur.metadata.append(«!§ = !{!"branch_weights", i32 2000, i32 1}»(id))
+    return ", !prof !§"(id)
+}
+
+fn hex_nibble(signed val) → string {
+    return HEX_DIGITS.slice(val, val + 1) ⊥ "0"
+}
+
+fn hex_byte(signed b) → string {
+    return hex_nibble((b / 16) % 16) + hex_nibble(b % 16)
+}
+
+fn format_f64_hex(f64 value) → string {
+    let list<b8, [8]> bytes ↤ value via be
+    mut list<string> parts ← empty
+
+    for from bytes let raw {
+        let signed b ↤ raw ↦ u8
+        parts.append(hex_byte(b))
+    }
+
+    return "0x" + parts.join("")
+}
+
+fn parse_hex_digit(signed ch) → signed ⇥ FloatError {
+    if ch ∈ 48 … 57 then return ch - 48
+
+    if ch ∈ 65 … 70 then return ch - 55
+
+    if ch ∈ 97 … 102 then return ch - 87
+
+    throw make_error("lowering", "llvm_malformed_lir", "float-nan", "invalid hex digit in NaN payload", protocol.EXIT_DATA_ERROR)
+}
+
+fn parse_nan_hex(string raw) → SplitU64 ⇥ FloatError {
+    let list<b8> bytes ↤ raw
+
+    if bytes.length() ≢ 23 or ¬ raw.starts_with("+nan.0x") {
+        throw make_error("lowering", "llvm_malformed_lir", "float-nan", "malformed NaN hex constant `§`"(raw), protocol.EXIT_DATA_ERROR)
+    }
+
+    mut signed hi ← 0
+    mut signed lo ← 0
+
+    for range 7 ‥ 15 let i {
+        let signed b ↤ bytes[i] ↦ u8
+        hi ← (hi ⇐ 4) ∨ parse_hex_digit(b)
+    }
+
+    for range 15 ‥ 23 let i {
+        let signed b ↤ bytes[i] ↦ u8
+        lo ← (lo ⇐ 4) ∨ parse_hex_digit(b)
+    }
+
+    let signed exp ← (hi ⇒ 20) ∧ 0x7FF
+    let signed mant_hi ← hi ∧ 0xFFFFF
+
+    if exp ≢ 0x7FF or (mant_hi ≡ 0 and lo ≡ 0) {
+        throw make_error("lowering", "llvm_malformed_lir", "float-nan", "hex constant `§` is not an IEEE-754 NaN"(raw), protocol.EXIT_DATA_ERROR)
+    }
+
+    return SplitU64 { hi ← hi, lo ← lo }
+}
+
+fn format_u32_hex(signed v) → string {
+    mut list<string> parts ← empty
+
+    for reverse 0 ‥ 8 let nib {
+        parts.append(hex_nibble((v ⇒ (nib * 4)) ∧ 0xF))
+    }
+
+    return parts.join("")
+}
+
+fn f32_nan_const(string raw) → string ⇥ FloatError {
+    let SplitU64 bits ← parse_nan_hex(raw)
+    let signed sign ← (bits.hi ⇒ 31) ∧ 1
+    let signed qbit ← (bits.hi ⇒ 19) ∧ 1
+    let signed payload ← ((bits.hi ∧ 0x7FFFF) ⇐ 3) ∨ ((bits.lo ⇒ 29) ∧ 7)
+    mut signed f32_bits ← 0
+
+    if qbit ≡ 0 and payload ≡ 0 {
+        f32_bits ← (sign ⇐ 31) ∨ 0x7FC00000
+    }
+    else {
+        f32_bits ← (sign ⇐ 31) ∨ 0x7F800000 ∨ (qbit ⇐ 22) ∨ payload
+    }
+
+    if f32_bits ≡ 0x7FC00000 then return HEX_POS_QNAN
+
+    let signed i32_val ← when f32_bits ≽ 0x80000000 then f32_bits - 0x100000000 else f32_bits
+    return "bitcast (i32 § to float)"(i32_val)
+}
+
+fn emit_f32_const(string raw) → string ⇥ FloatError {
+    switch raw {
+        case "+inf.0" then return HEX_POS_INF
+        case "-inf.0" then return HEX_NEG_INF
+        case "+nan.0" then return HEX_POS_QNAN
+        case "-nan.0" then return "bitcast (i32 -4194304 to float)"
+        default {}
+    }
+
+    if raw.starts_with("+nan.0x") then return f32_nan_const(raw)
+
+    do {
+        let f32 fv ↤ raw
+        let f64 dv ↤ fv
+        return format_f64_hex(dv)
+    }
+    catch err {
+        let _ ? ← err
+        throw make_error("lowering", "llvm_malformed_lir", "float-const", "invalid f32 constant `§`"(raw), protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn emit_f64_const(string raw) → string ⇥ FloatError {
+    switch raw {
+        case "+inf.0" then return HEX_POS_INF
+        case "-inf.0" then return HEX_NEG_INF
+        case "+nan.0" then return HEX_POS_QNAN
+        case "-nan.0" then return HEX_NEG_QNAN
+        default {}
+    }
+
+    if raw.starts_with("+nan.0x") {
+        let SplitU64 bits ← parse_nan_hex(raw)
+        return "0x§§"(format_u32_hex(bits.hi), format_u32_hex(bits.lo))
+    }
+
+    do {
+        let f64 dv ↤ raw
+        return format_f64_hex(dv)
+    }
+    catch err {
+        let _ ? ← err
+        throw make_error("lowering", "llvm_malformed_lir", "float-const", "invalid f64 constant `§`"(raw), protocol.EXIT_DATA_ERROR)
+    }
+}
+
+@ public
+fn is_float_const(ir.Constant c) → bool {
+    match c {
+        case ir.Constant.F32 let ? then return true
+        case ir.Constant.F64 let ? then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn float_ty(types.Ty ty) → string ⇥ FloatError {
+    match ty {
+        case types.Ty.F32 then return "float"
+        case types.Ty.F64 then return "double"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "float-ty", "expected floating-point type", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn scalar_int_ty(types.Ty ty) → string ⇥ FloatError {
+    match ty {
+        case types.Ty.I8 then return "i8"
+        case types.Ty.I16 then return "i16"
+        case types.Ty.I32 then return "i32"
+        case types.Ty.I64 then return "i64"
+        case types.Ty.I128 then return "i128"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected scalar integer type", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+@ public
+fn emit_float_const(ir.Constant c) → string ⇥ FloatError {
+    match c {
+        case ir.Constant.F32 let raw then return emit_f32_const(raw)
+        case ir.Constant.F64 let raw then return emit_f64_const(raw)
+        case _ then throw make_error("lowering", "llvm_validation_failed", "float-const", "expected f32 or f64 constant", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn float_bin_mnemonic(ir.FloatBinOp op) → string {
+    match op {
+        case ir.FloatBinOp.Add then return "fadd"
+        case ir.FloatBinOp.Sub then return "fsub"
+        case ir.FloatBinOp.Mul then return "fmul"
+        case ir.FloatBinOp.Div then return "fdiv"
+    }
+}
+
+@ public
+fn emit_float_bin(mut ops_int.IntCursor cur, ir.FloatBinOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ FloatError {
+    let string ty ← float_ty(vty)
+    cur.lines.append("  § = § § §, §"(dest, float_bin_mnemonic(op), ty, lhs, rhs))
+}
+
+@ public
+fn emit_fma(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry reg, types.Ty vty, string a, string b, string c, string dest) → void ⇥ FloatError {
+    match vty {
+        case types.Ty.F32 {
+            symbols.note_declare(mut reg, "@llvm.fma.f32", DECL_FMA_F32)
+            cur.lines.append("  § = call float @llvm.fma.f32(float §, float §, float §)"(dest, a, b, c))
+        }
+        case types.Ty.F64 {
+            symbols.note_declare(mut reg, "@llvm.fma.f64", DECL_FMA_F64)
+            cur.lines.append("  § = call double @llvm.fma.f64(double §, double §, double §)"(dest, a, b, c))
+        }
+        case _ then throw make_error("lowering", "llvm_validation_failed", "fma-ty", "expected f32 or f64 type for Fma", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn int_cmp_pred(ir.CmpOp op) → string ⇥ FloatError {
+    match op {
+        case ir.CmpOp.Eq then return "eq"
+        case ir.CmpOp.Ne then return "ne"
+        case ir.CmpOp.SLt then return "slt"
+        case ir.CmpOp.SLe then return "sle"
+        case ir.CmpOp.SGt then return "sgt"
+        case ir.CmpOp.SGe then return "sge"
+        case ir.CmpOp.ULt then return "ult"
+        case ir.CmpOp.ULe then return "ule"
+        case ir.CmpOp.UGt then return "ugt"
+        case ir.CmpOp.UGe then return "uge"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "cmp-pred", "float comparison predicate on integer operands", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn ptr_cmp_pred(ir.CmpOp op) → string ⇥ FloatError {
+    match op {
+        case ir.CmpOp.Eq then return "eq"
+        case ir.CmpOp.Ne then return "ne"
+        case ir.CmpOp.SLt then return "ult"
+        case ir.CmpOp.SLe then return "ule"
+        case ir.CmpOp.SGt then return "ugt"
+        case ir.CmpOp.SGe then return "uge"
+        case ir.CmpOp.ULt then return "ult"
+        case ir.CmpOp.ULe then return "ule"
+        case ir.CmpOp.UGt then return "ugt"
+        case ir.CmpOp.UGe then return "uge"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "cmp-pred", "float comparison predicate on ptr operands", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn float_cmp_pred(ir.CmpOp op) → string ⇥ FloatError {
+    match op {
+        case ir.CmpOp.FEq then return "oeq"
+        case ir.CmpOp.FNe then return "une"
+        case ir.CmpOp.FLt then return "olt"
+        case ir.CmpOp.FLe then return "ole"
+        case ir.CmpOp.FGt then return "ogt"
+        case ir.CmpOp.FGe then return "oge"
+        case _ then throw make_error("lowering", "llvm_validation_failed", "cmp-pred", "integer comparison predicate on float operands", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+@ public
+fn emit_cmp(mut ops_int.IntCursor cur, ir.CmpOp op, types.Ty lhs_ty, string lhs, string rhs, string dest) → void ⇥ FloatError {
+    let string c ← fresh(mut cur, "cmp")
+
+    match lhs_ty {
+        case types.Ty.Ptr then cur.lines.append("  § = icmp § ptr §, §"(c, ptr_cmp_pred(op), lhs, rhs))
+        case types.Ty.F32 then cur.lines.append("  § = fcmp § float §, §"(c, float_cmp_pred(op), lhs, rhs))
+        case types.Ty.F64 then cur.lines.append("  § = fcmp § double §, §"(c, float_cmp_pred(op), lhs, rhs))
+        case _ {
+            let string ty ← scalar_int_ty(lhs_ty)
+            cur.lines.append("  § = icmp § § §, §"(c, int_cmp_pred(op), ty, lhs, rhs))
+        }
+    }
+
+    cur.lines.append("  § = zext i1 § to i8"(dest, c))
+}
+
+fn emit_int_extend(mut ops_int.IntCursor cur, string mnem, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    let signed ∪ none sb ← types.ty_int_bits(src_ty)
+    let signed ∪ none db ← types.ty_int_bits(dst_ty)
+
+    if sb ≡ null or db ≡ null or sb ≽ db {
+        throw make_error("lowering", "llvm_validation_failed", "convert-int", "invalid § width pair"(mnem), protocol.EXIT_DATA_ERROR)
+    }
+
+    cur.lines.append("  § = § § § to §"(dest, mnem, scalar_int_ty(src_ty), src, scalar_int_ty(dst_ty)))
+}
+
+fn emit_int_trunc(mut ops_int.IntCursor cur, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    let signed ∪ none sb ← types.ty_int_bits(src_ty)
+    let signed ∪ none db ← types.ty_int_bits(dst_ty)
+
+    if sb ≡ null or db ≡ null or sb ≼ db {
+        throw make_error("lowering", "llvm_validation_failed", "convert-int", "invalid trunc width pair", protocol.EXIT_DATA_ERROR)
+    }
+
+    cur.lines.append("  § = trunc § § to §"(dest, scalar_int_ty(src_ty), src, scalar_int_ty(dst_ty)))
+}
+
+fn emit_int_to_float(mut ops_int.IntCursor cur, string mnem, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    cur.lines.append("  § = § § § to §"(dest, mnem, scalar_int_ty(src_ty), src, float_ty(dst_ty)))
+}
+
+fn emit_bitcast(mut ops_int.IntCursor cur, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    let string pair ← "§->§"(types.ty_name(src_ty), types.ty_name(dst_ty))
+
+    switch pair {
+        case "f32->i32" then cur.lines.append("  § = bitcast float § to i32"(dest, src))
+        case "i32->f32" then cur.lines.append("  § = bitcast i32 § to float"(dest, src))
+        case "f64->i64" then cur.lines.append("  § = bitcast double § to i64"(dest, src))
+        case "i64->f64" then cur.lines.append("  § = bitcast i64 § to double"(dest, src))
+        case "ptr->i64" then cur.lines.append("  § = ptrtoint ptr § to i64"(dest, src))
+        case "i64->ptr" then cur.lines.append("  § = inttoptr i64 § to ptr"(dest, src))
+        default then throw make_error("lowering", "llvm_validation_failed", "convert-bitcast", "unsupported Bitcast pair `§`"(pair), protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn rounding_intrinsic(mut symbols.DeclareRegistry reg, types.RoundingMode mode) → string {
+    match mode {
+        case types.RoundingMode.HalfEven {
+            symbols.note_declare(mut reg, "@llvm.roundeven.f64", DECL_ROUNDEVEN_F64)
+            return "@llvm.roundeven.f64"
+        }
+        case types.RoundingMode.Floor {
+            symbols.note_declare(mut reg, "@llvm.floor.f64", DECL_FLOOR_F64)
+            return "@llvm.floor.f64"
+        }
+        case types.RoundingMode.Ceil {
+            symbols.note_declare(mut reg, "@llvm.ceil.f64", DECL_CEIL_F64)
+            return "@llvm.ceil.f64"
+        }
+        case types.RoundingMode.Trunc {
+            symbols.note_declare(mut reg, "@llvm.trunc.f64", DECL_TRUNC_F64)
+            return "@llvm.trunc.f64"
+        }
+    }
+}
+
+fn sint_bounds(types.Ty dst_ty) → FloatBounds ⇥ FloatError {
+    match dst_ty {
+        case types.Ty.I8 then return FloatBounds { lo ← "-128.0", hi ← "127.0", hi_pred ← "ole" }
+        case types.Ty.I16 then return FloatBounds { lo ← "-32768.0", hi ← "32767.0", hi_pred ← "ole" }
+        case types.Ty.I32 then return FloatBounds { lo ← "-2147483648.0", hi ← "2147483647.0", hi_pred ← "ole" }
+        case types.Ty.I64 then return FloatBounds { lo ← "0xC3E0000000000000", hi ← "0x43E0000000000000", hi_pred ← "olt" }
+        case types.Ty.I128 then return FloatBounds { lo ← "0xC7E0000000000000", hi ← "0x47E0000000000000", hi_pred ← "olt" }
+        case _ then throw make_error("lowering", "llvm_validation_failed", "convert-fptosi", "expected integer destination for FloatToSInt", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn uint_bounds(types.Ty dst_ty) → FloatBounds ⇥ FloatError {
+    match dst_ty {
+        case types.Ty.I8 then return FloatBounds { lo ← "0.0", hi ← "255.0", hi_pred ← "ole" }
+        case types.Ty.I16 then return FloatBounds { lo ← "0.0", hi ← "65535.0", hi_pred ← "ole" }
+        case types.Ty.I32 then return FloatBounds { lo ← "0.0", hi ← "4294967295.0", hi_pred ← "ole" }
+        case types.Ty.I64 then return FloatBounds { lo ← "0.0", hi ← "0x43F0000000000000", hi_pred ← "olt" }
+        case types.Ty.I128 then return FloatBounds { lo ← "0.0", hi ← "0x47F0000000000000", hi_pred ← "olt" }
+        case _ then throw make_error("lowering", "llvm_validation_failed", "convert-fptoui", "expected integer destination for FloatToUInt", protocol.EXIT_DATA_ERROR)
+    }
+}
+
+fn emit_guarded_fptoint(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry reg, bool is_signed, types.RoundingMode mode, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    let string dst_llvm ← scalar_int_ty(dst_ty)
+    let FloatBounds bounds ← when is_signed then sint_bounds(dst_ty) else uint_bounds(dst_ty)
+    mut string fval ← src
+
+    match src_ty {
+        case types.Ty.F32 {
+            let string ext ← fresh(mut cur, "fpext")
+            cur.lines.append("  § = fpext float § to double"(ext, src))
+            fval ← ext
+        }
+        case types.Ty.F64 {}
+        case _ then throw make_error("lowering", "llvm_validation_failed", "convert-fptoint", "expected f32 or f64 source for float-to-int conversion", protocol.EXIT_DATA_ERROR)
+    }
+
+    symbols.note_declare(mut reg, "@llvm.is.fpclass.f64", DECL_FPCLASS_F64)
+    symbols.note_trap_helper(mut reg)
+    let string rnd_sym ← rounding_intrinsic(mut reg, mode)
+    let string fin ← fresh(mut cur, "fin")
+    let string rnd_lbl ← fresh(mut cur, "fprnd")
+    let string trap_lbl ← fresh(mut cur, "fptrap")
+    let string ok_lbl ← fresh(mut cur, "fpok")
+    cur.lines.append("  § = call i1 @llvm.is.fpclass.f64(double §, i32 §)"(fin, fval, FPCLASS_FINITE))
+    cur.lines.append("  br i1 §, label §, label §§"(fin, rnd_lbl, trap_lbl, normal_then_prof(mut cur)))
+    begin_block(mut cur, rnd_lbl)
+    let string rval ← fresh(mut cur, "fpr")
+    let string lo_ok ← fresh(mut cur, "fplo")
+    let string hi_ok ← fresh(mut cur, "fphi")
+    let string in_range ← fresh(mut cur, "fpin")
+    cur.lines.append("  § = call double §(double §)"(rval, rnd_sym, fval))
+    cur.lines.append("  § = fcmp oge double §, §"(lo_ok, rval, bounds.lo))
+    cur.lines.append("  § = fcmp § double §, §"(hi_ok, bounds.hi_pred, rval, bounds.hi))
+    cur.lines.append("  § = and i1 §, §"(in_range, lo_ok, hi_ok))
+    cur.lines.append("  br i1 §, label §, label §§"(in_range, ok_lbl, trap_lbl, normal_then_prof(mut cur)))
+    begin_block(mut cur, trap_lbl)
+    cur.needs_trap ← true
+    cur.lines.append("  call ccc void §(ptr null, i32 §, i32 0) noreturn"(symbols.trap_helper_symbol(), TRAP_CONVERSION_FAILED))
+    cur.lines.append("  unreachable")
+    begin_block(mut cur, ok_lbl)
+    let string mnem ← when is_signed then "fptosi" else "fptoui"
+    cur.lines.append("  § = § double § to §"(dest, mnem, rval, dst_llvm))
+}
+
+@ public
+fn emit_convert(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry reg, ir.ConvertOp op, types.Ty src_ty, types.Ty dst_ty, string src, string dest) → void ⇥ FloatError {
+    match op {
+        case ir.ConvertOp.SExt then emit_int_extend(mut cur, "sext", src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.ZExt then emit_int_extend(mut cur, "zext", src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.Trunc then emit_int_trunc(mut cur, src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.SIntToFloat then emit_int_to_float(mut cur, "sitofp", src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.UIntToFloat then emit_int_to_float(mut cur, "uitofp", src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.FloatPromote {
+            if src_ty ≢ variant types.Ty.F32 or dst_ty ≢ variant types.Ty.F64 {
+                throw make_error("lowering", "llvm_validation_failed", "convert-promote", "FloatPromote requires f32 to f64", protocol.EXIT_DATA_ERROR)
+            }
+
+            cur.lines.append("  § = fpext float § to double"(dest, src))
+        }
+        case ir.ConvertOp.FloatDemote {
+            if src_ty ≢ variant types.Ty.F64 or dst_ty ≢ variant types.Ty.F32 {
+                throw make_error("lowering", "llvm_validation_failed", "convert-demote", "FloatDemote requires f64 to f32", protocol.EXIT_DATA_ERROR)
+            }
+
+            cur.lines.append("  § = fptrunc double § to float"(dest, src))
+        }
+        case ir.ConvertOp.Bitcast then emit_bitcast(mut cur, src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.FloatToSInt let mode then emit_guarded_fptoint(mut cur, mut reg, true, mode, src_ty, dst_ty, src, dest)
+        case ir.ConvertOp.FloatToUInt let mode then emit_guarded_fptoint(mut cur, mut reg, false, mode, src_ty, dst_ty, src, dest)
+    }
+}
+
++++ faber test
+import from "./ops_float" let of
+import from "./ops_int" let oi
+import from "./symbols" let sym
+import from "norma:lir/ir"
+import from "norma:lir/types"
+
+fn must_const(ir.Constant c) → string {
+    return of.emit_float_const(c) ⊥ ""
+}
+
+fn collect_all(oi.IntCursor cur) → string {
+    mut list<string> out ← oi.body_lines(cur)
+
+    for from oi.finish_cursor(cur) let b {
+        out.append(b.label.slice(1, b.label.length()) ⊥ b.label + ":")
+        out.extend(b.lines)
+    }
+
+    return out.join("\n")
+}
+
+fn has_fast_math(string ll) → bool {
+    return ll.contains(" fast ") or ll.contains(" nnan ") or ll.contains(" ninf ") or ll.contains(" nsz ") or ll.contains(" contract ")
+}
+
+describe "floating-point constants" {
+    test "formats exact binary64 hex for finite, signed zero, inf, and NaN" {
+        assert of.is_float_const(variant ir.Constant.F64 { raw ← "1.5" })
+        assert of.is_float_const(variant ir.Constant.F32 { raw ← "0.0" })
+        assert ¬ of.is_float_const(variant ir.Constant.I32 { value ← 1 })
+        assert must_const(variant ir.Constant.F64 { raw ← "0.0" }) ≡ "0x0000000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "-0.0" }) ≡ "0x8000000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "1.5" }) ≡ "0x3FF8000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "0.1" }) ≡ "0x3FB999999999999A"
+        assert must_const(variant ir.Constant.F64 { raw ← "+inf.0" }) ≡ "0x7FF0000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "-inf.0" }) ≡ "0xFFF0000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "+nan.0" }) ≡ "0x7FF8000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "-nan.0" }) ≡ "0xFFF8000000000000"
+        assert must_const(variant ir.Constant.F64 { raw ← "+nan.0xfff8000000000456" }) ≡ "0xFFF8000000000456"
+        assert must_const(variant ir.Constant.F64 { raw ← "+nan.0x7ff0000000000001" }) ≡ "0x7FF0000000000001"
+    }
+
+    test "formats exact f32 binary64 hex and bitcasts non-canonical NaNs" {
+        assert must_const(variant ir.Constant.F32 { raw ← "-0.0" }) ≡ "0x8000000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "0.1" }) ≡ "0x3FB99999A0000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "+inf.0" }) ≡ "0x7FF0000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "-inf.0" }) ≡ "0xFFF0000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0" }) ≡ "0x7FF8000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x7ff8000000000000" }) ≡ "0x7FF8000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x7ff8000000000001" }) ≡ "0x7FF8000000000000"
+        assert must_const(variant ir.Constant.F32 { raw ← "-nan.0" }) ≡ "bitcast (i32 -4194304 to float)"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x7ff8000020000000" }) ≡ "bitcast (i32 2143289345 to float)"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x7ff0000020000000" }) ≡ "bitcast (i32 2139095041 to float)"
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x7ff0000000000001" }) ≡ "0x7FF8000000000000"
+    }
+
+    test "rejects malformed NaN payloads and non-float constants" {
+        assert must_const(variant ir.Constant.F64 { raw ← "+nan.0x7ff0000000000000" }) ≡ ""
+        assert must_const(variant ir.Constant.F32 { raw ← "+nan.0x1234" }) ≡ ""
+        assert must_const(variant ir.Constant.I64 { value ← 42 }) ≡ ""
+    }
+}
+
+describe "FloatBin and Fma" {
+    test "emits strict IEEE-754 FloatBin without fast-math flags" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            of.emit_float_bin(mut cur, ir.FloatBinOp.Add, variant types.Ty.F32, "%a", "%b", "%v1")
+            of.emit_float_bin(mut cur, ir.FloatBinOp.Sub, variant types.Ty.F32, "%a", "%b", "%v2")
+            of.emit_float_bin(mut cur, ir.FloatBinOp.Mul, variant types.Ty.F64, "%c", "%d", "%v3")
+            of.emit_float_bin(mut cur, ir.FloatBinOp.Div, variant types.Ty.F64, "%c", "%d", "%v4")
+        }
+        catch err {
+            panic "float bin emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v1 = fadd float %a, %b")
+        assert ll.contains("%v2 = fsub float %a, %b")
+        assert ll.contains("%v3 = fmul double %c, %d")
+        assert ll.contains("%v4 = fdiv double %c, %d")
+        assert ¬ has_fast_math(ll)
+    }
+
+    test "emits @llvm.fma.f32 and @llvm.fma.f64 and registers declares" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        do {
+            of.emit_fma(mut cur, mut reg, variant types.Ty.F32, "%a", "%b", "%c", "%v1")
+            of.emit_fma(mut cur, mut reg, variant types.Ty.F64, "%x", "%y", "%z", "%v2")
+        }
+        catch err {
+            panic "fma emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v1 = call float @llvm.fma.f32(float %a, float %b, float %c)")
+        assert ll.contains("%v2 = call double @llvm.fma.f64(double %x, double %y, double %z)")
+        let list<string> decls ← sym.emit_declares(reg)
+        assert decls.length() ≡ 2
+        assert decls[0] ≡ "declare float @llvm.fma.f32(float, float, float)"
+        assert decls[1] ≡ "declare double @llvm.fma.f64(double, double, double)"
+    }
+}
+
+describe "Cmp lowering for all 16 predicates" {
+    test "emits integer icmp across widths with zext i1 to i8" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        let list<ir.CmpOp> ops ← [ir.CmpOp.Eq, ir.CmpOp.Ne, ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe, ir.CmpOp.ULt, ir.CmpOp.ULe, ir.CmpOp.UGt, ir.CmpOp.UGe]
+        let list<string> preds ← ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"]
+        do {
+            for range 0 ‥ ops.length() let i {
+                of.emit_cmp(mut cur, ops[i], variant types.Ty.I32, "%l", "%r", "%c§"(i))
+            }
+        }
+        catch err {
+            panic "int cmp failed"
+        }
+        let string ll ← cur.lines.join("\n")
+
+        for range 0 ‥ preds.length() let i {
+            assert ll.contains("= icmp § i32 %l, %r"(preds[i]))
+            assert ll.contains("%c§ = zext i1"(i))
+        }
+    }
+
+    test "compares ptr operands unsigned even under signed predicates" {
+        mut oi.IntCursor cur ← oi.new_cursor(1, "%bb1", 0)
+        do {
+            of.emit_cmp(mut cur, ir.CmpOp.Eq, variant types.Ty.Ptr, "%p", "%q", "%c0")
+            of.emit_cmp(mut cur, ir.CmpOp.Ne, variant types.Ty.Ptr, "%p", "%q", "%c1")
+            of.emit_cmp(mut cur, ir.CmpOp.SLt, variant types.Ty.Ptr, "%p", "%q", "%c2")
+            of.emit_cmp(mut cur, ir.CmpOp.SLe, variant types.Ty.Ptr, "%p", "%q", "%c3")
+            of.emit_cmp(mut cur, ir.CmpOp.SGt, variant types.Ty.Ptr, "%p", "%q", "%c4")
+            of.emit_cmp(mut cur, ir.CmpOp.SGe, variant types.Ty.Ptr, "%p", "%q", "%c5")
+        }
+        catch err {
+            panic "ptr cmp failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("icmp eq ptr %p, %q")
+        assert ll.contains("icmp ne ptr %p, %q")
+        assert ll.contains("icmp ult ptr %p, %q")
+        assert ll.contains("icmp ule ptr %p, %q")
+        assert ll.contains("icmp ugt ptr %p, %q")
+        assert ll.contains("icmp uge ptr %p, %q")
+        assert ¬ ll.contains("icmp slt ptr")
+        assert ¬ ll.contains("icmp sgt ptr")
+    }
+
+    test "emits ordered float preds and unordered fcmp une for FNe" {
+        mut oi.IntCursor cur ← oi.new_cursor(2, "%bb2", 0)
+        do {
+            of.emit_cmp(mut cur, ir.CmpOp.FEq, variant types.Ty.F32, "%a", "%b", "%c0")
+            of.emit_cmp(mut cur, ir.CmpOp.FNe, variant types.Ty.F64, "%x", "%y", "%c1")
+            of.emit_cmp(mut cur, ir.CmpOp.FLt, variant types.Ty.F64, "%x", "%y", "%c2")
+            of.emit_cmp(mut cur, ir.CmpOp.FLe, variant types.Ty.F32, "%a", "%b", "%c3")
+            of.emit_cmp(mut cur, ir.CmpOp.FGt, variant types.Ty.F64, "%x", "%y", "%c4")
+            of.emit_cmp(mut cur, ir.CmpOp.FGe, variant types.Ty.F32, "%a", "%b", "%c5")
+        }
+        catch err {
+            panic "float cmp failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("fcmp oeq float %a, %b")
+        assert ll.contains("fcmp une double %x, %y")
+        assert ¬ ll.contains("fcmp one")
+        assert ll.contains("fcmp olt double %x, %y")
+        assert ll.contains("fcmp ole float %a, %b")
+        assert ll.contains("fcmp ogt double %x, %y")
+        assert ll.contains("fcmp oge float %a, %b")
+    }
+}
+
+describe "non-trapping Convert ops" {
+    test "lowers SExt, ZExt, Trunc, SIntToFloat, UIntToFloat, promote, demote, and Bitcast" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        do {
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.SExt, variant types.Ty.I8, variant types.Ty.I64, "%v0", "%r0")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.ZExt, variant types.Ty.I16, variant types.Ty.I128, "%v1", "%r1")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Trunc, variant types.Ty.I64, variant types.Ty.I32, "%v2", "%r2")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.SIntToFloat, variant types.Ty.I32, variant types.Ty.F64, "%v3", "%r3")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.UIntToFloat, variant types.Ty.I64, variant types.Ty.F32, "%v4", "%r4")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.FloatPromote, variant types.Ty.F32, variant types.Ty.F64, "%v5", "%r5")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.FloatDemote, variant types.Ty.F64, variant types.Ty.F32, "%v6", "%r6")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.F32, variant types.Ty.I32, "%v7", "%r7")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.I32, variant types.Ty.F32, "%v8", "%r8")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.F64, variant types.Ty.I64, "%v9", "%r9")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.I64, variant types.Ty.F64, "%v10", "%r10")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.Ptr, variant types.Ty.I64, "%v11", "%r11")
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.Bitcast, variant types.Ty.I64, variant types.Ty.Ptr, "%v12", "%r12")
+        }
+        catch err {
+            panic "convert failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%r0 = sext i8 %v0 to i64")
+        assert ll.contains("%r1 = zext i16 %v1 to i128")
+        assert ll.contains("%r2 = trunc i64 %v2 to i32")
+        assert ll.contains("%r3 = sitofp i32 %v3 to double")
+        assert ll.contains("%r4 = uitofp i64 %v4 to float")
+        assert ll.contains("%r5 = fpext float %v5 to double")
+        assert ll.contains("%r6 = fptrunc double %v6 to float")
+        assert ll.contains("%r7 = bitcast float %v7 to i32")
+        assert ll.contains("%r8 = bitcast i32 %v8 to float")
+        assert ll.contains("%r9 = bitcast double %v9 to i64")
+        assert ll.contains("%r10 = bitcast i64 %v10 to double")
+        assert ll.contains("%r11 = ptrtoint ptr %v11 to i64")
+        assert ll.contains("%r12 = inttoptr i64 %v12 to ptr")
+    }
+}
+
+describe "guarded FloatToSInt and FloatToUInt" {
+    test "emits all 4 rounding modes without saturating intrinsics or llvm.round" {
+        let list<types.RoundingMode> modes ← [types.RoundingMode.HalfEven, types.RoundingMode.Floor, types.RoundingMode.Ceil, types.RoundingMode.Trunc]
+        let list<string> expected ← ["@llvm.roundeven.f64", "@llvm.floor.f64", "@llvm.ceil.f64", "@llvm.trunc.f64"]
+
+        for range 0 ‥ modes.length() let i {
+            mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+            mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+            do {
+                of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.FloatToSInt { mode ← modes[i] }, variant types.Ty.F32, variant types.Ty.I64, "%src", "%dst")
+            }
+            catch err {
+                panic "guarded fptosi failed"
+            }
+            let string ll ← collect_all(cur)
+            assert cur.needs_trap
+            assert cur.left_head
+            assert cur.label.starts_with("%__fpok_bb0_")
+            assert ll.contains("fpext float %src to double")
+            assert ll.contains("call i1 @llvm.is.fpclass.f64(double")
+            assert ll.contains("i32 504")
+            assert ll.contains(expected[i])
+            assert ¬ ll.contains("@llvm.round.f64")
+            assert ¬ ll.contains("fptosi.sat")
+            assert ¬ ll.contains("fptoui.sat")
+            assert ll.contains("fcmp oge double")
+            assert ll.contains("0xC3E0000000000000")
+            assert ll.contains("fcmp olt double")
+            assert ll.contains("0x43E0000000000000")
+            assert ll.contains("call ccc void @__faber_rt_v1_trap_kind_site(ptr null, i32 1, i32 0) noreturn")
+            assert ll.contains("%dst = fptosi double")
+            assert cur.metadata[0].contains("i32 2000, i32 1")
+            let string decls ← sym.emit_declares(reg).join("\n")
+            assert decls.contains(expected[i])
+            assert decls.contains("@llvm.is.fpclass.f64")
+            assert decls.contains("@__faber_rt_v1_trap_kind_site")
+        }
+    }
+
+    test "emits exact signed and unsigned bounds for I8 through I128" {
+        let list<types.Ty> tys ← [variant types.Ty.I8, variant types.Ty.I16, variant types.Ty.I32, variant types.Ty.I64, variant types.Ty.I128]
+        let list<string> slo ← ["-128.0", "-32768.0", "-2147483648.0", "0xC3E0000000000000", "0xC7E0000000000000"]
+        let list<string> shi ← ["ole double", "ole double", "ole double", "olt double", "olt double"]
+        let list<string> svals ← ["127.0", "32767.0", "2147483647.0", "0x43E0000000000000", "0x47E0000000000000"]
+        let list<string> uvals ← ["255.0", "65535.0", "4294967295.0", "0x43F0000000000000", "0x47F0000000000000"]
+
+        for range 0 ‥ tys.length() let i {
+            mut oi.IntCursor sc ← oi.new_cursor(0, "%bb0", 0)
+            mut sym.DeclareRegistry sreg ← sym.DeclareRegistry {}
+            mut oi.IntCursor uc ← oi.new_cursor(1, "%bb1", 0)
+            mut sym.DeclareRegistry ureg ← sym.DeclareRegistry {}
+            do {
+                of.emit_convert(mut sc, mut sreg, variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, variant types.Ty.F64, tys[i], "%x", "%s")
+                of.emit_convert(mut uc, mut ureg, variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.Floor }, variant types.Ty.F64, tys[i], "%x", "%u")
+            }
+            catch err {
+                panic "bounds check failed"
+            }
+            let string sll ← collect_all(sc)
+            let string ull ← collect_all(uc)
+            assert sll.contains("fcmp oge double") and sll.contains(slo[i])
+            assert sll.contains(shi[i]) and sll.contains(svals[i])
+            assert sll.contains("fptosi double")
+            assert ull.contains("fcmp oge double") and ull.contains(", 0.0")
+            assert ull.contains(shi[i]) and ull.contains(uvals[i])
+            assert ull.contains("fptoui double")
+        }
+    }
+
+    test "updates cursor exit label so downstream phi names the real predecessor" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        mut sym.DeclareRegistry reg ← sym.DeclareRegistry {}
+        do {
+            of.emit_convert(mut cur, mut reg, variant ir.ConvertOp.FloatToUInt { mode ← types.RoundingMode.HalfEven }, variant types.Ty.F64, variant types.Ty.I32, "%arg0", "%v1")
+        }
+        catch err {
+            panic "phi test emit failed"
+        }
+        let string exit_lbl ← cur.label
+        assert exit_lbl ≢ "%bb0"
+        assert exit_lbl.starts_with("%__fpok_bb0_")
+        cur.lines.append("  br label %bb_join")
+        let string phi_line ← "  %v2 = phi i32 [ %v1, § ]"(exit_lbl)
+        assert phi_line.contains("%__fpok_bb0_")
+        let string full ← collect_all(cur) + "\nbb_join:\n" + phi_line + "\n  ret i32 %v2"
+        assert full.contains("br label %bb_join")
+        assert full.contains(exit_lbl.slice(1, exit_lbl.length()) ⊥ exit_lbl + ":")
+    }
+}
