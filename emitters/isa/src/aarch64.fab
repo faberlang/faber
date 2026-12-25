@@ -2444,6 +2444,52 @@ fn lower_i128_to_float(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
+fn emit_zero_ext_reg(mut ArmEmitter fe, string ty, signed dst, signed src) → void {
+    switch ty {
+        case "i8" then fe.uxtb(dst, src)
+        case "i16" then fe.uxth(dst, src)
+        case "i32" then fe.mov_w32(dst, src)
+        default {
+            if dst ≢ src then fe.mov_x64(dst, src)
+        }
+    }
+}
+
+fn emit_sign_ext_reg(mut ArmEmitter fe, string ty, signed dst, signed src) → signed {
+    switch ty {
+        case "i8" then fe.sxtb(dst, src)
+        case "i16" then fe.sxth(dst, src)
+        case "i32" then fe.sxtw(dst, src)
+        default then return src
+    }
+
+    return dst
+}
+
+fn emit_bitcast_reg(mut ArmEmitter fe, string src_ty, string dst_ty, signed dst, signed src) → void {
+    let bool is_f32_pair ← (src_ty ≡ "f32" and dst_ty ≡ "i32") or (src_ty ≡ "i32" and dst_ty ≡ "f32")
+
+    if is_f32_pair then fe.mov_w32(dst, src)
+    elif dst ≢ src then fe.mov_x64(dst, src)
+}
+
+fn lower_int_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, string rv, string src_ty, string dst_ty) → void {
+    let signed r_src ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+
+    switch inst.subop {
+        case "trunc" then emit_zero_ext_reg(mut fe, dst_ty, dst, r_src)
+        case "zext" then emit_zero_ext_reg(mut fe, src_ty, dst, r_src)
+        case "sext" {
+            let signed cur ← emit_sign_ext_reg(mut fe, src_ty, dst, r_src)
+            emit_zero_ext_reg(mut fe, dst_ty, dst, cur)
+        }
+        case "bitcast" then emit_bitcast_reg(mut fe, src_ty, dst_ty, dst, r_src)
+    }
+
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
 fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
@@ -2508,6 +2554,11 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
         throw "unsupported convert from i128 in AArch64: " + inst.subop
     }
 
+    if inst.subop ∈ ["trunc", "sext", "zext", "bitcast"] {
+        lower_int_convert_inst(mut fe, plan, inst, rv, src_ty, dst_ty)
+        return
+    }
+
     load_val(mut fe, plan, inst.a, SCRATCH0)
 
     if inst.subop.starts_with("fptosi.") {
@@ -2520,33 +2571,6 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     }
     else {
         switch inst.subop {
-            case "trunc" {
-                switch dst_ty {
-                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                }
-            }
-            case "sext" {
-                switch src_ty {
-                    case "i8" then fe.sxtb(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.sxth(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.sxtw(SCRATCH0, SCRATCH0)
-                }
-
-                switch dst_ty {
-                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                }
-            }
-            case "zext" {
-                switch src_ty {
-                    case "i8" then fe.uxtb(SCRATCH0, SCRATCH0)
-                    case "i16" then fe.uxth(SCRATCH0, SCRATCH0)
-                    case "i32" then fe.mov_w32(SCRATCH0, SCRATCH0)
-                }
-            }
             case "sitofp" {
                 if ¬ lir.is_float_ty(dst_ty) then throw "non-float destination in sitofp: " + dst_ty
 
@@ -2582,9 +2606,6 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
                 fe.fmov_from_gpr(true, FP_SCRATCH0, SCRATCH0)
                 fe.fcvt_d_to_s(FP_SCRATCH0, FP_SCRATCH0)
                 fe.fmov_to_gpr(false, SCRATCH0, FP_SCRATCH0)
-            }
-            case "bitcast" {
-                if (src_ty ≡ "f32" and dst_ty ≡ "i32") or (src_ty ≡ "i32" and dst_ty ≡ "f32") then fe.mov_w32(SCRATCH0, SCRATCH0)
             }
             default then throw "unsupported convert op in AArch64: " + inst.subop
         }
@@ -2675,10 +2696,18 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
 
             if lir.is_i128_ty(inst.ty) {
                 let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                fe.mov_imm64(SCRATCH3, inst.disp)
-                fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
-                fe.ldr_uoff(8, SCRATCH0, SCRATCH3, 0)
-                fe.ldr_uoff(8, SCRATCH1, SCRATCH3, 8)
+
+                if inst.disp ≽ 0 and inst.disp ≼ 32752 and (inst.disp ∧ 7) ≡ 0 {
+                    fe.ldr_uoff(8, SCRATCH0, r_addr, inst.disp)
+                    fe.ldr_uoff(8, SCRATCH1, r_addr, inst.disp + 8)
+                }
+                else {
+                    fe.mov_imm64(SCRATCH3, inst.disp)
+                    fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
+                    fe.ldr_uoff(8, SCRATCH0, SCRATCH3, 0)
+                    fe.ldr_uoff(8, SCRATCH1, SCRATCH3, 8)
+                }
+
                 store_i128(mut fe, plan, rv, SCRATCH0, SCRATCH1)
                 return
             }
@@ -2702,10 +2731,18 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
             if lir.is_i128_ty(vty) {
                 load_i128(mut fe, plan, inst.b, SCRATCH0, SCRATCH1)
                 let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                fe.mov_imm64(SCRATCH3, inst.disp)
-                fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
-                fe.str_uoff(8, SCRATCH0, SCRATCH3, 0)
-                fe.str_uoff(8, SCRATCH1, SCRATCH3, 8)
+
+                if inst.disp ≽ 0 and inst.disp ≼ 32752 and (inst.disp ∧ 7) ≡ 0 {
+                    fe.str_uoff(8, SCRATCH0, r_addr, inst.disp)
+                    fe.str_uoff(8, SCRATCH1, r_addr, inst.disp + 8)
+                }
+                else {
+                    fe.mov_imm64(SCRATCH3, inst.disp)
+                    fe.add_reg(1, SCRATCH3, r_addr, SCRATCH3)
+                    fe.str_uoff(8, SCRATCH0, SCRATCH3, 0)
+                    fe.str_uoff(8, SCRATCH1, SCRATCH3, 8)
+                }
+
                 return
             }
 
@@ -4532,6 +4569,86 @@ describe "constant small memzero and memcpy lowering" {
             assert ¬ a_neg64.contains(".long") and a_neg64.contains("b.cs")
             assert ¬ a_neg32.contains(".long") and a_neg32.contains("b.cs")
             assert ¬ a_u8_16.contains(".long") and ¬ a_u8_16.contains("b.cs") and arm_count_substr(a_u8_16, "str xzr, [x9, #") ≡ 2
+        }
+        catch err { panic err }
+    }
+}
+
+describe "direct integer converts and i128 offset addressing" {
+    test "register-allocated trunc, zext, sext, and bitcast avoid SCRATCH0 bounces" {
+        let list<string> cases ← [
+            "(fn fn0 \"t_i8\" (sig (cc fast) (params i64) (rets i8)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i8)) (convert trunc v0 i8)) (ret v1)))",
+            "(fn fn0 \"t_i16\" (sig (cc fast) (params i64) (rets i16)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i16)) (convert trunc v0 i16)) (ret v1)))",
+            "(fn fn0 \"t_i32\" (sig (cc fast) (params i64) (rets i32)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 i32)) (convert trunc v0 i32)) (ret v1)))",
+            "(fn fn0 \"z_i8\" (sig (cc fast) (params i8) (rets i64)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"z_i16\" (sig (cc fast) (params i16) (rets i64)) (slots) (block bb0 (params (v0 i16)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"z_i32\" (sig (cc fast) (params i32) (rets i64)) (slots) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (convert zext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i8\" (sig (cc fast) (params i8) (rets i64)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i16\" (sig (cc fast) (params i16) (rets i64)) (slots) (block bb0 (params (v0 i16)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i32\" (sig (cc fast) (params i32) (rets i64)) (slots) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (convert sext v0 i64)) (ret v1)))",
+            "(fn fn0 \"s_i8_i32\" (sig (cc fast) (params i8) (rets i32)) (slots) (block bb0 (params (v0 i8)) (inst (res (v1 i32)) (convert sext v0 i32)) (ret v1)))",
+            "(fn fn0 \"bc_ptr\" (sig (cc fast) (params i64) (rets ptr)) (slots) (block bb0 (params (v0 i64)) (inst (res (v1 ptr)) (convert bitcast v0 ptr)) (ret v1)))"
+        ]
+        let list<string> expected ← [
+            "ubfm w",
+            "#0, #15",
+            "orr w",
+            "ubfm w",
+            "#0, #15",
+            "orr w",
+            "sbfm x",
+            "#0, #15",
+            "#0, #31",
+            "sbfm x",
+            "ret"
+        ]
+
+        do {
+            for range 0 ‥ cases.length() let idx {
+                let string input ← «(lir (schema 1) (name "cvt") (entries (entry export "cvt" fn0)) (functions §))»(cases[idx])
+                let string asm ← compile_lir_asm(input, true, lir.default_display_tokens())
+                assert ¬ asm.contains(".long")
+                assert ¬ asm.contains("x9")
+                assert ¬ asm.contains("w9")
+                assert asm.contains(expected[idx])
+                if idx ≡ 9 then assert asm.contains("orr w")
+            }
+        }
+        catch err { panic err }
+    }
+
+    test "i128 load and store use direct scaled offsets in 0..=32752 and fall back otherwise" {
+        let list<string> direct_disps ← ["+0", "+8", "+32752"]
+        let list<signed> direct_lo ← [0, 8, 32752]
+        let list<signed> direct_hi ← [8, 16, 32760]
+
+        do {
+            for range 0 ‥ direct_disps.length() let idx {
+                let string d ← direct_disps[idx]
+                let string input ← «(lir (schema 1) (name "i128_direct") (entries (entry export "cp" fn0)) (functions (fn fn0 "cp" (sig (cc fast) (params ptr ptr) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i128)) (load i128 v0 § natural)) (inst (res) (store v1 § v2 natural)) (ret)))))»(d, d)
+
+                for from [false, true] let basic {
+                    let string asm ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ asm.contains(".long")
+                    assert ¬ asm.contains("x12")
+                    assert asm.contains(", #§]"(direct_lo[idx]))
+                    assert asm.contains(", #§]"(direct_hi[idx]))
+                }
+            }
+
+            let list<string> fallback_disps ← ["+32760", "+40000", "-16", "+4"]
+
+            for from fallback_disps let d {
+                let string input ← «(lir (schema 1) (name "i128_fb") (entries (entry export "cp" fn0)) (functions (fn fn0 "cp" (sig (cc fast) (params ptr ptr) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i128)) (load i128 v0 § natural)) (inst (res) (store v1 § v2 natural)) (ret)))))»(d, d)
+
+                for from [false, true] let basic {
+                    let string asm ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ asm.contains(".long")
+                    assert asm.contains("add x12, ")
+                    assert asm.contains("[x12, #0]")
+                    assert asm.contains("[x12, #8]")
+                }
+            }
         }
         catch err { panic err }
     }
