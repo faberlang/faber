@@ -2,12 +2,13 @@
 //! impossible negative-shift traps, range guards, selects, and dead branches.
 
 use super::div_mod::ConstInt;
+use super::proven_range::{proven_non_negative, proven_shift_within_width};
 use super::{
     BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy, int_constant,
     signed_max_constant, signed_min_constant, unsigned_max_constant, zero_constant,
 };
 use radix_lir::{BitOp, Block, CmpOp, Constant, ConvertOp, Inst, Op, TrapKind, Ty, ValId};
-use radix_mir::MirBinOp;
+use radix_mir::{MirBinOp, MirIntRange};
 
 const fn is_wrapping_policy(policy: ScalarPolicy) -> bool {
     matches!(
@@ -79,20 +80,22 @@ impl FnLowerer<'_> {
     /// carrier (before any truncation), so wider oversized counts are never
     /// truncated into the masked-count contract. Callers select wrapping/bits
     /// defined results or the exact family's store policy from that flag.
+    #[allow(clippy::too_many_arguments)]
     fn lower_shift_count(
         &mut self,
         count: ValId,
         count_info: ScalarInfo,
+        count_proven: Option<MirIntRange>,
         lhs_info: ScalarInfo,
         dst_info: ScalarInfo,
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
-    ) -> (ValId, ValId) {
+    ) -> (ValId, Option<ValId>) {
         // Wrapping words are the only shift family without a sign trap: the
         // MIR evaluator routes their negative counts into the same defined
         // oversized results as counts at or past the width.
         let wrapping = is_wrapping_policy(dst_info.policy);
-        if count_info.count_can_be_negative() && !wrapping {
+        if count_info.count_can_be_negative() && !wrapping && !proven_non_negative(count_proven) {
             let zero = self.emit_const(&mut cursor.insts, zero_constant(count_info.ty));
             let negative = self.alloc_val();
             cursor.insts.push(Inst {
@@ -113,21 +116,27 @@ impl FnLowerer<'_> {
             );
         }
 
-        // Compare on the original count carrier before any width conversion so
-        // a wider oversized count (e.g. 259 into an i8 lhs) cannot Trunc into
-        // the masked BitOp range. The unsigned compare also folds wrapping
-        // negative counts into the oversized bucket.
-        let width = i64::from(lhs_info.bit_width);
-        let limit = self.emit_const(&mut cursor.insts, int_constant(count_info.ty, width));
-        let within = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(within, Ty::I8)],
-            op: Op::Cmp {
-                op: CmpOp::ULt,
-                lhs: count,
-                rhs: limit,
-            },
-        });
+        let proven_within = proven_shift_within_width(count_proven, lhs_info.bit_width);
+        let within = if proven_within {
+            None
+        } else {
+            // Compare on the original count carrier before any width conversion so
+            // a wider oversized count (e.g. 259 into an i8 lhs) cannot Trunc into
+            // the masked BitOp range. The unsigned compare also folds wrapping
+            // negative counts into the oversized bucket.
+            let width = i64::from(lhs_info.bit_width);
+            let limit = self.emit_const(&mut cursor.insts, int_constant(count_info.ty, width));
+            let flag = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(flag, Ty::I8)],
+                op: Op::Cmp {
+                    op: CmpOp::ULt,
+                    lhs: count,
+                    rhs: limit,
+                },
+            });
+            Some(flag)
+        };
 
         let converted = if count_info.ty == lhs_info.ty {
             count
@@ -139,7 +148,7 @@ impl FnLowerer<'_> {
             let op = match (
                 count_info.ty.int_bits(),
                 lhs_info.ty.int_bits(),
-                count_info.count_can_be_negative(),
+                count_info.count_can_be_negative() && !proven_non_negative(count_proven),
             ) {
                 (Some(from), Some(to), _) if from > to => ConvertOp::Trunc,
                 (Some(from), Some(to), true) if from < to => ConvertOp::SExt,
@@ -158,6 +167,10 @@ impl FnLowerer<'_> {
             converted
         };
 
+        let Some(within_flag) = within else {
+            return (converted, None);
+        };
+
         // Pin the BitOp count to zero when oversized so a masked machine shift
         // cannot corrupt the selected oversized / store-policy result.
         let zero = self.emit_const(&mut cursor.insts, zero_constant(lhs_info.ty));
@@ -165,12 +178,12 @@ impl FnLowerer<'_> {
         cursor.insts.push(Inst {
             results: vec![(amount, lhs_info.ty)],
             op: Op::Select {
-                cond: within,
+                cond: within_flag,
                 when_true: converted,
                 when_false: zero,
             },
         });
-        (amount, within)
+        (amount, Some(within_flag))
     }
 
     /// Emit the saturating clamp value for an overflowing left shift:
@@ -401,6 +414,7 @@ impl FnLowerer<'_> {
         lhs_info: ScalarInfo,
         rhs: ValId,
         rhs_info: ScalarInfo,
+        rhs_proven: Option<MirIntRange>,
         dst_info: ScalarInfo,
         cursor: &mut BlockCursor,
         completed_blocks: &mut Vec<Block>,
@@ -408,8 +422,15 @@ impl FnLowerer<'_> {
         let (lhs, lhs_info) =
             self.prepare_shift_lhs(base_op, lhs, lhs_info, dst_info, &mut cursor.insts);
         let shift_op = shift_bit_op(base_op, lhs_info);
-        let (count, within) =
-            self.lower_shift_count(rhs, rhs_info, lhs_info, dst_info, cursor, completed_blocks);
+        let (count, within) = self.lower_shift_count(
+            rhs,
+            rhs_info,
+            rhs_proven,
+            lhs_info,
+            dst_info,
+            cursor,
+            completed_blocks,
+        );
         let shifted = self.alloc_val();
         cursor.insts.push(Inst {
             results: vec![(shifted, lhs_info.ty)],
@@ -427,13 +448,21 @@ impl FnLowerer<'_> {
         let exact_trapping = is_exact_trapping_policy(dst_info.policy);
         let exact_saturating = is_exact_saturating_policy(dst_info.policy);
         if exact_trapping && base_op == MirBinOp::Shl {
+            let Some(within_flag) = within else {
+                let round =
+                    self.shl_roundtrip_mismatch(&mut cursor.insts, lhs, shifted, count, lhs_info);
+                self.emit_trap_branch(cursor, completed_blocks, round, TrapKind::StoreOverflow);
+                self.emit_range_trap(cursor, completed_blocks, shifted, dst_info);
+                let out = self.canonicalize(&mut cursor.insts, shifted, dst_info);
+                return Ok((out, dst_info));
+            };
             let zero_flag = self.emit_const(&mut cursor.insts, Constant::I8(0));
             let oversized = self.alloc_val();
             cursor.insts.push(Inst {
                 results: vec![(oversized, Ty::I8)],
                 op: Op::Cmp {
                     op: CmpOp::Eq,
-                    lhs: within,
+                    lhs: within_flag,
                     rhs: zero_flag,
                 },
             });
@@ -458,7 +487,7 @@ impl FnLowerer<'_> {
             });
             let round =
                 self.shl_roundtrip_mismatch(&mut cursor.insts, lhs, shifted, count, lhs_info);
-            let in_range = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, round, within);
+            let in_range = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, round, within_flag);
             let overflow = self.emit_bit(
                 &mut cursor.insts,
                 BitOp::Or,
@@ -476,7 +505,7 @@ impl FnLowerer<'_> {
             cursor.insts.push(Inst {
                 results: vec![(out, lhs_info.ty)],
                 op: Op::Select {
-                    cond: within,
+                    cond: within_flag,
                     when_true: shifted,
                     when_false: zero,
                 },
@@ -485,9 +514,6 @@ impl FnLowerer<'_> {
             return Ok((out, dst_info));
         }
 
-        let oversized =
-            self.emit_oversized_shift(base_op, lhs, lhs_info, dst_info, &mut cursor.insts);
-        let mut cond = within;
         let shifted_val = self.canonicalize_shifted_if_needed(
             base_op,
             shifted,
@@ -495,22 +521,35 @@ impl FnLowerer<'_> {
             dst_info,
             &mut cursor.insts,
         );
-        if exact_saturating && base_op == MirBinOp::Shl {
+        let out = if let Some(within_flag) = within {
+            let oversized =
+                self.emit_oversized_shift(base_op, lhs, lhs_info, dst_info, &mut cursor.insts);
+            let mut cond = within_flag;
+            if exact_saturating && base_op == MirBinOp::Shl {
+                let round =
+                    self.shl_roundtrip_mismatch(&mut cursor.insts, lhs, shifted, count, lhs_info);
+                let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
+                let xored = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, round, one);
+                cond = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, within_flag, xored);
+            }
+            let out = self.alloc_val();
+            cursor.insts.push(Inst {
+                results: vec![(out, lhs_info.ty)],
+                op: Op::Select {
+                    cond,
+                    when_true: shifted_val,
+                    when_false: oversized,
+                },
+            });
+            out
+        } else if exact_saturating && base_op == MirBinOp::Shl {
             let round =
                 self.shl_roundtrip_mismatch(&mut cursor.insts, lhs, shifted, count, lhs_info);
-            let one = self.emit_const(&mut cursor.insts, Constant::I8(1));
-            let xored = self.emit_bit(&mut cursor.insts, BitOp::Xor, Ty::I8, round, one);
-            cond = self.emit_bit(&mut cursor.insts, BitOp::And, Ty::I8, within, xored);
-        }
-        let out = self.alloc_val();
-        cursor.insts.push(Inst {
-            results: vec![(out, lhs_info.ty)],
-            op: Op::Select {
-                cond,
-                when_true: shifted_val,
-                when_false: oversized,
-            },
-        });
+            let sat = self.emit_shl_saturate(&mut cursor.insts, lhs, lhs_info, dst_info);
+            self.emit_select(&mut cursor.insts, lhs_info.ty, round, sat, shifted_val)
+        } else {
+            shifted_val
+        };
         let out = self.finish_shift_result(base_op, out, lhs_info, dst_info, &mut cursor.insts);
         Ok((out, dst_info))
     }

@@ -151,6 +151,9 @@ pub(super) struct LibraryMirParts {
     /// Carried-reduction markers in this library's local function numbering, each keeping
     /// its private step function when it has one.
     pub(super) carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
+    /// In-memory proven integer intervals keyed by this library's local function numbering.
+    pub(super) proven_int_ranges:
+        handroll::FxHashMap<MirFunctionId, radix_mir::MirFunctionIntRanges>,
 }
 
 /// Prune library bodies using a global fixpoint over linked definition-source edges.
@@ -238,6 +241,9 @@ pub(super) fn prune_unreachable_library_functions(
                         .as_ref()
                         .is_none_or(|step| keep.contains(&step.function))
             });
+            library
+                .proven_int_ranges
+                .retain(|function, _| keep.contains(function));
             // Keep retained program IDs dense for subsequent package transformations. The
             // append offset itself uses the maximum reserved ID, not the function count.
             reindex_function_ids(
@@ -248,6 +254,7 @@ pub(super) fn prune_unreachable_library_functions(
                 &mut library.display_tokens,
                 &mut library.monomorphizations,
                 &mut library.carried_ranges,
+                &mut library.proven_int_ranges,
             );
             let retained_prelaunch_templates: HashSet<MirFunctionId> = library
                 .templates
@@ -307,6 +314,7 @@ fn reindex_function_ids(
     display_tokens: &mut radix_mir::MirDisplayTokens,
     monomorphizations: &mut Vec<radix_mir::MirMonomorphization>,
     carried_ranges: &mut [radix_mir::validate::MirCarriedRange],
+    proven_int_ranges: &mut handroll::FxHashMap<MirFunctionId, radix_mir::MirFunctionIntRanges>,
 ) {
     let mut remap = HashMap::new();
     for (function, index) in program.functions.iter().zip(0_u32..) {
@@ -325,6 +333,10 @@ fn reindex_function_ids(
             remap_function_id(&mut step.function, &remap);
         }
     }
+    *proven_int_ranges = std::mem::take(proven_int_ranges)
+        .into_iter()
+        .filter_map(|(function, ranges)| remap.get(&function).copied().map(|id| (id, ranges)))
+        .collect();
     let contiguous = program
         .functions
         .iter()

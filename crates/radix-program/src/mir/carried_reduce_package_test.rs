@@ -93,6 +93,7 @@ fn carried_reduce_marker_and_private_step_follow_prune_and_reindex() {
         display_tokens: radix_mir::MirDisplayTokens::default(),
         monomorphizations: Vec::new(),
         carried_ranges: vec![marker(0, 1), marker(2, 3)],
+        proven_int_ranges: handroll::FxHashMap::default(),
     };
     let mut reachable: HashSet<DefId> = [DefId(101)].into_iter().collect();
     let mut libraries = vec![parts];

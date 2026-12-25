@@ -952,6 +952,7 @@ fn try_lower_pow2_div_mod_rejects_non_div_mod_ops() {
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: HashMap::new(),
+        proven_int_ranges: None,
         record_field_orders: HashMap::new(),
         val_reprs: HashMap::new(),
         block_val_tys: HashMap::new(),

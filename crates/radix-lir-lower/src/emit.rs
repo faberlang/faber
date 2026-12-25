@@ -1162,14 +1162,8 @@ impl FnLowerer<'_> {
                     overflow_trap,
                 )?
             } else {
-                self.finish_scalar_to_dst_with_store(
-                    cursor,
-                    completed,
-                    src,
-                    src_info,
-                    dst_info,
-                    overflow_trap,
-                )
+                let infos = (src_info, dst_info);
+                self.finish_conv(cursor, completed, src, infos, overflow_trap, arg)
             }
         } else if let Type::RangedInt { policy, lo, hi, .. } = *self.types.get(resolved_target) {
             self.lower_float_to_ranged_int(

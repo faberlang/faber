@@ -354,6 +354,7 @@ impl FunctionBuilder<'_> {
             self.assign(MirPlace::local(id), zero, mir_ty, span);
         }
         // `fixum`/`sit` deferred-init (`!mutable`, no init`) stays unassigned until `←`.
+        self.record_proven_local(local.def_id, id, local.mutable);
         self.bindings
             .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
         Some(())

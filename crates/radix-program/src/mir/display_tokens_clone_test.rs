@@ -105,6 +105,7 @@ fn library_unit_display_tokens_survive_the_link() {
         display_tokens: table,
         monomorphizations: Vec::new(),
         carried_ranges: Vec::new(),
+        proven_int_ranges: handroll::FxHashMap::default(),
     }];
     // Only function 3 (source 103) is reachable; it becomes function 0.
     let mut reachable: HashSet<DefId> = [DefId(103)].into_iter().collect();

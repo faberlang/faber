@@ -291,6 +291,27 @@ pub struct MirCarriedStep {
     pub shadow: Option<crate::MirLocalId>,
 }
 
+/// Proven inclusive integer interval `[min, max]` in mathematical `i128` coordinates.
+///
+/// Carried in memory on [`MirValidationContext::proven_int_ranges`] for immutable locals
+/// and single-definition temporaries; never serialized into portable wire schemas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirIntRange {
+    /// Inclusive lower bound.
+    pub min: i128,
+    /// Inclusive upper bound.
+    pub max: i128,
+}
+
+/// Proven integer intervals for one function's single-definition temps and immutable locals.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MirFunctionIntRanges {
+    /// Single-definition temporaries with proven finite `i128` intervals.
+    pub temps: FxHashMap<crate::MirTempId, MirIntRange>,
+    /// Immutable locals with proven finite `i128` intervals.
+    pub locals: FxHashMap<crate::MirLocalId, MirIntRange>,
+}
+
 /// An enclosing-function local copied into a private carried step as a trailing parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirCarriedCapture {
@@ -348,6 +369,11 @@ pub struct MirValidationContext<'a> {
     pub package_product: Option<String>,
     /// Range provenance from the entry lowering; absent for term folds and `from` sources.
     pub carried_ranges: Vec<MirCarriedRange>,
+    /// In-memory proven integer intervals per function, keyed by `MirFunctionId`.
+    ///
+    /// Default empty (fail-closed: absent entries mean unknown range). Not serialized into
+    /// portable wire schemas.
+    pub proven_int_ranges: FxHashMap<crate::MirFunctionId, MirFunctionIntRanges>,
     /// Struct instance-field schemas; static fields are excluded by lowering.
     /// An empty inner map describes a fieldless struct; no entry means missing metadata.
     pub struct_fields: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
@@ -475,6 +501,7 @@ impl<'a> MirValidationContext<'a> {
             external_function_identities: FxHashMap::default(),
             package_product: None,
             carried_ranges: Vec::new(),
+            proven_int_ranges: FxHashMap::default(),
             struct_fields: FxHashMap::default(),
             struct_field_order: FxHashMap::default(),
             variant_field_order: FxHashMap::default(),
@@ -552,6 +579,9 @@ impl<'a> MirValidationContext<'a> {
             .clone_from(&self.external_function_identities);
         context.package_product.clone_from(&self.package_product);
         context.carried_ranges.clone_from(&self.carried_ranges);
+        context
+            .proven_int_ranges
+            .clone_from(&self.proven_int_ranges);
         context.struct_fields.clone_from(&self.struct_fields);
         context
             .struct_field_order
@@ -627,6 +657,7 @@ impl<'a> MirValidationContext<'a> {
             external_function_identities,
             package_product,
             carried_ranges,
+            proven_int_ranges,
             struct_fields,
             struct_field_order,
             variant_field_order,
@@ -667,6 +698,7 @@ impl<'a> MirValidationContext<'a> {
             external_function_identities,
             package_product,
             carried_ranges,
+            proven_int_ranges,
             struct_fields,
             struct_field_order,
             variant_field_order,

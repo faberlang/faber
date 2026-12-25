@@ -97,6 +97,8 @@ pub mod lane_form;
 /// Local generic instantiation and concrete shape finalization.
 pub mod monomorphize;
 mod ordered_reduction;
+mod proven_int_ranges;
+use proven_int_ranges::ShapeLoweringFacts;
 /// Generic instantiation after package identity and arena merging.
 pub mod package_instantiate;
 /// Addressable expression projection and nullable-place adaptation.
@@ -791,6 +793,7 @@ pub fn lower_analyzed_unit(
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
         carried_ranges: Vec::new(),
+        proven_int_ranges: FxHashMap::default(),
         kernel_eligibility_rejections: Vec::new(),
         grid_reduction_launch_bodies: Vec::new(),
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
@@ -829,6 +832,7 @@ pub fn lower_analyzed_unit(
         let mut device_function_metadata = std::mem::take(&mut lowerer.device_function_metadata);
         let mut kernel_eligibility_rejections = std::mem::take(&mut lowerer.kernel_eligibility_rejections);
         let carried_ranges = std::mem::take(&mut lowerer.carried_ranges);
+        let proven_int_ranges = std::mem::take(&mut lowerer.proven_int_ranges);
         let lowering_interner = interner.clone();
         drop(lowerer);
         let mut program = MirProgram { functions };
@@ -909,6 +913,7 @@ pub fn lower_analyzed_unit(
             &display_tokens,
             &closure_environments,
             carried_ranges,
+            proven_int_ranges,
         )?;
         Ok(LoweredMirUnit {
             interner: lowering_interner,
@@ -1266,6 +1271,7 @@ fn build_lowering_validation<'a>(
     display_tokens: &radix_runtime_contract::display_tokens::DisplayTokens,
     closure_environments: &[MirClosureEnvironment],
     carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
+    proven_int_ranges: FxHashMap<MirFunctionId, radix_mir::MirFunctionIntRanges>,
 ) -> Result<LoweringValidation<'a>, Vec<MirError>> {
     let mut maps = LoweringContextMaps::collect(unit);
     async_surface::normalize_struct_field_carriers(&mut maps.validation.struct_fields, &types);
@@ -1290,6 +1296,7 @@ fn build_lowering_validation<'a>(
     let imported_device_routes = maps.take_imported_device_routes();
     let mut validation = maps.validation;
     validation.carried_ranges = carried_ranges;
+    validation.proven_int_ranges = proven_int_ranges::finalize_proven_int_ranges(&program, proven_int_ranges);
     align_function_signatures_with_mir_params(&mut validation, &program.functions);
     record_function_display_tokens(&mut validation, &program, &types, interner, display_tokens);
     validation.layouts = MirLayoutTable::from_types(&types);
@@ -2039,6 +2046,7 @@ struct MirLowerer<'a> {
     functions: Vec<MirFunction>,
     carried_seeds: FxHashMap<DefId, FxHashMap<MirFunctionId, FxHashSet<MirValueId>>>,
     carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
+    proven_int_ranges: FxHashMap<MirFunctionId, radix_mir::MirFunctionIntRanges>,
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
@@ -2129,6 +2137,7 @@ struct CallableLoweringParts {
     returned_grid_reduction: bool,
     carried_seeds: FxHashSet<MirValueId>,
     carried_ranges: Vec<radix_mir::validate::MirCarriedRange>,
+    proven_int_ranges: radix_mir::MirFunctionIntRanges,
 }
 
 /// Capture only the coordinates materialized by an authored group head.
@@ -2582,6 +2591,7 @@ impl<'a> MirLowerer<'a> {
             returned_grid_reduction,
             carried_seeds,
             carried_ranges,
+            proven_int_ranges,
         } = if let Some(replacement) = self.options.air_forward_bodies.get(&def_id) {
             CallableLoweringParts {
                 params: replacement.params.clone(),
@@ -2599,6 +2609,7 @@ impl<'a> MirLowerer<'a> {
                 returned_grid_reduction: false,
                 carried_seeds: Default::default(),
                 carried_ranges: Vec::new(),
+                proven_int_ranges: Default::default(),
             }
         } else {
             self.lower_callable_body(
@@ -2628,6 +2639,10 @@ impl<'a> MirLowerer<'a> {
             .extend(device_function_metadata);
 
         self.carried_ranges.extend(carried_ranges);
+        if !proven_int_ranges.temps.is_empty() || !proven_int_ranges.locals.is_empty() {
+            self.proven_int_ranges
+                .insert(parent_function_id, proven_int_ranges);
+        }
         self.carried_seeds
             .entry(def_id)
             .or_default()
@@ -2914,6 +2929,11 @@ impl<'a> MirLowerer<'a> {
         self.errors.extend(builder.errors);
         self.carried_ranges
             .append(&mut builder.scopes.carried_ranges);
+        let prelaunch_ranges = builder.aux.proven_int_ranges.take();
+        if !prelaunch_ranges.temps.is_empty() || !prelaunch_ranges.locals.is_empty() {
+            self.proven_int_ranges
+                .insert(prelaunch_id, prelaunch_ranges);
+        }
         self.push_function_with_synthetics(
             MirFunction {
                 id: prelaunch_id,
@@ -3119,6 +3139,7 @@ impl<'a> MirLowerer<'a> {
             returned_grid_reduction,
             carried_seeds: builder.carried_seeds,
             carried_ranges: builder.scopes.carried_ranges,
+            proven_int_ranges: builder.aux.proven_int_ranges.take(),
         }
     }
 
@@ -3227,6 +3248,11 @@ impl<'a> MirLowerer<'a> {
             }
             self.carried_ranges
                 .append(&mut builder.scopes.carried_ranges);
+            let entry_ranges = builder.aux.proven_int_ranges.take();
+            if !entry_ranges.temps.is_empty() || !entry_ranges.locals.is_empty() {
+                self.proven_int_ranges
+                    .insert(parent_function_id, entry_ranges);
+            }
             let blocks = builder.finish_blocks();
             let synthetics = builder.take_synthetic_functions();
             let closure_environments = builder.take_closure_environments();
@@ -3667,41 +3693,6 @@ pub(in crate::lower) struct BodyDeclarationTables<'a> {
     pub(in crate::lower) nullable_struct_fields: FxHashMap<DefId, FxHashSet<Symbol>>,
     pub(in crate::lower) function_params: FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>,
     pub(in crate::lower) imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
-}
-
-/// Pre-analyzed shape obligations and proven-index facts shared across all bodies in a module.
-#[derive(Clone, Default)]
-pub(in crate::lower) struct ShapeLoweringFacts {
-    pub(in crate::lower) calls: FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>,
-    pub(in crate::lower) functions: FxHashMap<DefId, Vec<ShapeRelation>>,
-    pub(in crate::lower) call_size_bindings: FxHashMap<radix_hir::HirId, Vec<RuntimeSizeBinding>>,
-    pub(in crate::lower) stores: FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>,
-    /// Index accesses the checker proved in range: lowered as [`MirProjection::ProvenIndex`].
-    /// Absent means checked.
-    pub(in crate::lower) proven_indexes: FxHashSet<radix_hir::HirId>,
-    /// `sectio`/`slice` calls the checker proved in range: lowered directly without a checked helper.
-    pub(in crate::lower) proven_slices: FxHashSet<radix_hir::HirId>,
-    /// `apud`/`at` calls the checker proved in range: lowered directly without a checked helper.
-    pub(in crate::lower) proven_ats: FxHashSet<radix_hir::HirId>,
-    /// Text `sectio`/`slice` calls whose end argument is `s.length()` on the same unmodified binding.
-    pub(in crate::lower) suffix_slices: FxHashSet<radix_hir::HirId>,
-    pub(in crate::lower) function_size_bindings: FxHashMap<DefId, Vec<RuntimeSizeBinding>>,
-}
-
-impl ShapeLoweringFacts {
-    fn from_obligations(obligations: &radix_semantic::ShapeObligationTable) -> Self {
-        Self {
-            calls: obligations.calls.clone(),
-            functions: obligations.functions.clone(),
-            call_size_bindings: obligations.call_size_bindings.clone(),
-            stores: obligations.stores.clone(),
-            proven_indexes: obligations.proven_indexes.clone(),
-            proven_slices: obligations.proven_slices.clone(),
-            proven_ats: obligations.proven_ats.clone(),
-            suffix_slices: obligations.suffix_slices.clone(),
-            function_size_bindings: obligations.function_size_bindings.clone(),
-        }
-    }
 }
 
 /// Tensor-edge policy lookup and shared pending callback queue for custom `limes` handlers.

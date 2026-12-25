@@ -1018,6 +1018,7 @@ pub(crate) struct FnLowerer<'a> {
     pub(crate) local_tys: HashMap<MirLocalId, TypeId>,
     pub(crate) temp_tys: HashMap<MirTempId, TypeId>,
     pub(crate) wrapping_temps: HashMap<MirTempId, NumericWidth>,
+    pub(crate) proven_int_ranges: Option<&'a radix_mir::MirFunctionIntRanges>,
     pub(crate) record_field_orders: HashMap<(u8, u32), Vec<radix_lexer::Symbol>>,
     pub(crate) val_reprs: HashMap<MirValueId, ValueRepr>,
     pub(crate) block_val_tys: HashMap<MirValueId, TypeId>,
@@ -1595,6 +1596,15 @@ impl FnLowerer<'_> {
             }
             MirConstant::UInt(n) => {
                 let info = expected.unwrap_or(scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64));
+                if !info.ty.is_float()
+                    && info.int_range().is_some_and(|(lo, hi)| {
+                        let v = i128::from(*n);
+                        v < lo || v > hi
+                    })
+                {
+                    let wide = scalar(Ty::I64, ScalarPolicy::TrappingUnsigned, 64);
+                    return Ok((self.emit_const(insts, Constant::I64(n.cast_signed())), wide));
+                }
                 let constant = emit::constant_in_range(
                     info,
                     i128::from(*n),
@@ -1779,12 +1789,15 @@ impl FnLowerer<'_> {
                 )?;
                 match lowered {
                     LoweredValue::Scalar(v, src_info) => {
-                        let v = self.finish_scalar_to_dst(
+                        let src_proven = self.proven_operand_range(op);
+                        let v = self.finish_scalar_to_dst_with_proven(
                             cursor,
                             completed_blocks,
                             v,
                             src_info,
                             dst_info,
+                            ScalarOverflowTrap::Bare,
+                            src_proven,
                         );
                         (v, dst_info)
                     }
@@ -2409,6 +2422,8 @@ impl FnLowerer<'_> {
                 lhs_info,
                 dst_info,
                 rhs_const,
+                self.proven_operand_range(lhs_op),
+                self.proven_operand_range(rhs_op),
                 is_modular_div,
                 cursor,
                 completed_blocks,
@@ -2461,6 +2476,7 @@ impl FnLowerer<'_> {
                 lhs_info,
                 rhs,
                 rhs_info,
+                self.proven_operand_range(rhs_op),
                 dst_info,
                 cursor,
                 completed_blocks,
@@ -2674,6 +2690,7 @@ fn lower_function(
         local_tys: HashMap::new(),
         temp_tys: HashMap::new(),
         wrapping_temps: wide_int_ops::compute_wrapping_temps(func, types),
+        proven_int_ranges: mir_ctx.proven_int_ranges.get(&func.id),
         record_field_orders: crate::structural_eq_helper::collect_record_field_orders(func),
         block_val_tys: HashMap::new(),
         block_map: HashMap::new(),
@@ -3232,12 +3249,14 @@ fn lower_function(
                                 .zip(info.ty.int_bits())
                                 .is_some_and(|(a, b)| a > b)
                             {
-                                lowerer.finish_scalar_to_dst(
+                                lowerer.finish_scalar_to_dst_with_proven(
                                     &mut cursor,
                                     &mut completed_blocks,
                                     v,
                                     v_info,
                                     *info,
+                                    ScalarOverflowTrap::Bare,
+                                    lowerer.proven_operand_range(op),
                                 )
                             } else {
                                 lowerer.widen_scalar(&mut cursor.insts, v, v_info, info.ty)
@@ -4062,6 +4081,7 @@ mod lifecycle;
 mod numerics;
 mod option;
 mod option_chain;
+mod proven_range;
 mod provider;
 mod ranged_int;
 mod runtime;

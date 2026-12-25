@@ -6,9 +6,10 @@
 //! and forces wide software overflow checks downstream.
 
 use super::div_mod::{ConstInt, const_int_operand};
+use super::proven_range::intersect_i128;
 use super::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarOverflowTrap, StoreTrapInfo};
 use radix_lir::{Block, Inst, IntBinOp, IntOvfOp, Op, Ty, ValId};
-use radix_mir::{MirBinOp, MirOperand};
+use radix_mir::{MirBinOp, MirIntRange, MirOperand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExactBound {
@@ -53,6 +54,7 @@ impl ExactBound {
 fn operand_bounds(
     info: ScalarInfo,
     constant: Option<ConstInt>,
+    proven: Option<MirIntRange>,
 ) -> Option<(ExactBound, ExactBound)> {
     if !(info.is_signed_int() || info.is_unsigned() || info.is_raw_bits()) {
         return None;
@@ -62,9 +64,18 @@ fn operand_bounds(
         return Some((b, b));
     }
     if (info.is_unsigned() || info.is_raw_bits()) && info.bit_width == 128 {
+        if let Some(p) = proven
+            && p.min >= 0
+            && p.min <= p.max
+        {
+            return Some((
+                ExactBound::NonNeg(p.min.cast_unsigned()),
+                ExactBound::NonNeg(p.max.cast_unsigned()),
+            ));
+        }
         return Some((ExactBound::NonNeg(0), ExactBound::NonNeg(u128::MAX)));
     }
-    let (lo, hi) = info.int_range()?;
+    let (lo, hi) = intersect_i128(info.int_range(), proven)?;
     Some((ExactBound::from_i128(lo), ExactBound::from_i128(hi)))
 }
 
@@ -138,12 +149,29 @@ fn unsigned_corners_fit(
 ///
 /// EDGE: Narrow sub-carrier targets (e.g. `i5` in `Ty::I8`) always return `false`
 /// so their checked overflow diagnostics stay intact.
+#[cfg(test)]
 pub(super) fn arith_cannot_overflow(
     op: MirBinOp,
     lhs_info: ScalarInfo,
     lhs_const: Option<ConstInt>,
     rhs_info: ScalarInfo,
     rhs_const: Option<ConstInt>,
+    op_info: ScalarInfo,
+) -> bool {
+    arith_cannot_overflow_with_proven(
+        op, lhs_info, lhs_const, None, rhs_info, rhs_const, None, op_info,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn arith_cannot_overflow_with_proven(
+    op: MirBinOp,
+    lhs_info: ScalarInfo,
+    lhs_const: Option<ConstInt>,
+    lhs_proven: Option<MirIntRange>,
+    rhs_info: ScalarInfo,
+    rhs_const: Option<ConstInt>,
+    rhs_proven: Option<MirIntRange>,
     op_info: ScalarInfo,
 ) -> bool {
     if !matches!(op, MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul) {
@@ -155,10 +183,10 @@ pub(super) fn arith_cannot_overflow(
     if u32::from(op_info.bit_width) != carrier_bits {
         return false;
     }
-    let Some(lhs_bounds) = operand_bounds(lhs_info, lhs_const) else {
+    let Some(lhs_bounds) = operand_bounds(lhs_info, lhs_const, lhs_proven) else {
         return false;
     };
-    let Some(rhs_bounds) = operand_bounds(rhs_info, rhs_const) else {
+    let Some(rhs_bounds) = operand_bounds(rhs_info, rhs_const, rhs_proven) else {
         return false;
     };
     if op_info.is_signed_int() {
@@ -194,12 +222,14 @@ impl FnLowerer<'_> {
         completed_blocks: &mut Vec<Block>,
     ) -> Result<(ValId, ScalarInfo), LowerError> {
         let res = if store_trap.is_none()
-            && arith_cannot_overflow(
+            && arith_cannot_overflow_with_proven(
                 base_op,
                 orig_lhs_info,
                 const_int_operand(lhs_op),
+                self.proven_operand_range(lhs_op),
                 orig_rhs_info,
                 const_int_operand(rhs_op),
+                self.proven_operand_range(rhs_op),
                 op_info,
             ) {
             let bin_op = match base_op {

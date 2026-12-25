@@ -50,7 +50,7 @@ impl FunctionBuilder<'_> {
         };
 
         let place = self.adapt_narrowed_place(MirPlace::local(binding.local), Some(binding.ty), expr);
-        Some(MirOperand::Place(place))
+        Some(self.maybe_materialize_refined_path(place, expr))
     }
 
     /// Resolve a path with no local binding, in one order for every reader: a selective-import

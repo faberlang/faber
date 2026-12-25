@@ -169,6 +169,7 @@ fn stage_library_unit(
     );
     let (program, mut validation) = lowered.validated.into_parts();
     let carried_ranges = std::mem::take(&mut validation.carried_ranges);
+    let proven_int_ranges = std::mem::take(&mut validation.proven_int_ranges);
     LibraryMirParts {
         program,
         display_tokens: validation.display_tokens.clone(),
@@ -179,6 +180,7 @@ fn stage_library_unit(
         device_function_metadata: lowered.device_function_metadata,
         monomorphizations: lowered.monomorphizations,
         carried_ranges,
+        proven_int_ranges,
     }
 }
 

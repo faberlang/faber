@@ -382,6 +382,7 @@ impl<'a> LoweringContextCollector<'a> {
                 functions: FxHashMap::default(),
                 grid_reduce_helper_indexes: FxHashMap::default(),
                 carried_ranges: Vec::new(),
+                proven_int_ranges: FxHashMap::default(),
                 method_defs: FxHashSet::default(),
                 contract_method_defs: FxHashSet::default(),
                 external_function_identities: FxHashMap::default(),

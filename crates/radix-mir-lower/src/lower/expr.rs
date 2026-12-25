@@ -92,6 +92,11 @@ pub trait HirExpressionLoweringVisitor {
     /// Empty argument, element, and arm lists are passed through for their hooks to interpret;
     /// the dispatcher neither infers missing facts nor installs a default result.
     fn lower_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        self.dispatch_expr_value(expr)
+    }
+
+    /// Default expression dispatch; implementations override `lower_expr_value` to observe results.
+    fn dispatch_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.visit_path_expr(*def_id, expr),
             HirExpressionKind::Literal(literal) => self.visit_literal_expr(literal, expr),
@@ -764,6 +769,12 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     // dispatch logic must run before delegation to avoid emitting the wrong operation.
     fn visit_path_expr(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_path(def_id, expr)
+    }
+
+    fn lower_expr_value(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        let operand = self.dispatch_expr_value(expr);
+        self.record_proven_expr_temp(expr, &operand);
+        operand
     }
 
     fn visit_literal_expr(&mut self, literal: &HirLiteral, expr: &HirExpression) -> Option<MirOperand> {
