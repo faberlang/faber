@@ -4,61 +4,80 @@ locale = "en"
 +++ latex explain
 \subsection*{Overview}
 \texttt{norma:isa/legalize} classifies and legalizes a verified virtual ISA
-scalar function (\texttt{validate.VerifiedFunc}) against a concrete
-\texttt{profile.TargetProfile}. Every instruction receives one explicit
-\texttt{Decision}: \texttt{Direct}, \texttt{Expand}, \texttt{RuntimeRequired},
-or \texttt{Refuse}, and target encoders must gate emission on
-\texttt{check\_encoding\_ready} returning an empty list.
+function (\texttt{validate.VerifiedFunc}) against a concrete
+\texttt{profile.TargetProfile} across the full LIR instruction and type set
+(\texttt{i8}--\texttt{i128}, \texttt{f32}, \texttt{f64}, \texttt{ptr}, and
+\texttt{v128}). Every instruction receives one explicit \texttt{Decision}:
+\texttt{Direct}, \texttt{Expand}, \texttt{RuntimeRequired}, or \texttt{Refuse},
+and target encoders gate emission on \texttt{check\_encoding\_ready} returning
+an empty list.
 
-\subsection*{Legalization Rules}
+\subsection*{Legalization Rules and Connected Verifiers}
 \begin{itemize}
   \item \textbf{Profile validation:} invalid profiles fail closed immediately
         with \texttt{invalid-profile} errors before inspecting instructions.
-  \item \textbf{Feature gating:} 64-bit integer operations without
-        \texttt{Feature.Int64}, division/remainder operations without
-        \texttt{Feature.IntDiv}, and \texttt{Select} when
-        \texttt{p.has\_select} is false produce structured \texttt{Refuse}
-        records.
-  \item \textbf{Stack-profile narrow arithmetic expansion:} on stack targets
+  \item \textbf{Feature gating:} enforces all 12 capability gates
+        (\texttt{Int64}, \texttt{IntDiv}, \texttt{Float32}, \texttt{Float64},
+        \texttt{I128Arith}, \texttt{Fma}, \texttt{Simd128},
+        \texttt{MultiReturn}, \texttt{Atomics}, \texttt{SaturatingArith},
+        \texttt{MulOvf64}, and \texttt{FuncAddr}) across \texttt{aarch64},
+        \texttt{x86\_64}, and \texttt{wasm32} profiles, plus
+        \texttt{p.has\_select} and \texttt{p.simd\_bytes >= 16}.
+  \item \textbf{Wide \texttt{i128} classification (\texttt{norma:isa/wide}):}
+        validates \texttt{WideConstraint} contracts and maps
+        \texttt{NativePair}/\texttt{StackPair} to \texttt{Direct} while routing
+        \texttt{i128} division/remainder (\texttt{\_\_faber\_isa\_i128\_*})
+        and \texttt{i128} float conversions
+        (\texttt{\_\_faber\_isa\_sitofp\_*}, \texttt{uitofp\_*},
+        \texttt{fptosi\_*}, \texttt{fptoui\_*}) to \texttt{RuntimeRequired}.
+  \item \textbf{Floating-point and FMA rules (\texttt{norma:isa/float\_ops}):}
+        validates scalar \texttt{f32}/\texttt{f64} arithmetic, quiet IEEE-754
+        comparisons, explicit rounding conversions, casts, and mandatory fused
+        \texttt{Fma} (\texttt{ContractionPolicy.FusedRequired}), refusing
+        \texttt{Fma} when \texttt{Feature.Fma} is absent (such as baseline
+        \texttt{wasm32}).
+  \item \textbf{SIMD and atomic rules (\texttt{norma:isa/simd\_atomic}):}
+        validates \texttt{v128} vector memory/select operations and atomic
+        widths/orderings, failing closed on \texttt{i128} atomics
+        (\texttt{UnsupportedAtomicWidth}) and on SIMD/atomics when
+        \texttt{Simd128}/\texttt{Atomics} are absent.
+  \item \textbf{Stack-profile narrow arithmetic:} on stack targets
         (\texttt{wasm32}), \texttt{i8}/\texttt{i16} \texttt{Add}, \texttt{Sub},
-        and \texttt{Mul} expand into four instructions
-        (\texttt{ZExt} operands to \texttt{i32}, perform \texttt{i32} op,
-        \texttt{Trunc} back to the original result value ID) carrying derived
-        origins \texttt{derived\_step + 1..4}. Expanded functions bump their
-        revision and re-run \texttt{validate.verify\_func}.
-  \item \textbf{Runtime requirements:} narrow \texttt{i8}/\texttt{i16}
-        division/remainder on stack profiles emits a \texttt{RuntimeRequired}
-        record naming \texttt{\_\_faber\_isa\_div\_narrow\_<ty>} and keeps the
-        instruction unresolved until a runtime binding satisfies it;
-        \texttt{check\_encoding\_ready} reports all refusals and unresolved
-        runtime requirements.
+        and \texttt{Mul} expand into four instructions (\texttt{ZExt}, op,
+        \texttt{Trunc}) with derived origins, while narrow division/remainder
+        emits \texttt{RuntimeRequired} naming
+        \texttt{\_\_faber\_isa\_div\_narrow\_<ty>}.
 \end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Scalar integer ops only:} wide 128-bit integer, floating-point
-        / FMA, SIMD, and atomic legalization rules are defined in separate
-        \texttt{norma:isa/*} modules rather than this scalar pass.
-  \item \textbf{Single expansion rule:} only \texttt{widen-narrow-int-to-i32}
-        is implemented here; narrow unsigned/signed divisions intentionally stay
-        \texttt{RuntimeRequired} so callers explicitly bind helpers instead of
-        silently synthesizing trap semantics.
-  \item \textbf{Revision freshness:} \texttt{is\_legalized\_current} checks
-        function identity and source revision alongside target ID, profile
-        validity (\texttt{profile.validate\_profile}), architecture, execution
-        model, ABI, container, host environment, pointer width, endianness,
-        stack alignment, red-zone size, SIMD width, fast-return limit, select
-        support, and the ordered feature list.
+  \item \textbf{In-place CFG expansion scope:} only
+        \texttt{widen-narrow-int-to-i32} rewrites instructions inside
+        \texttt{legalize\_func}; \texttt{i128} limb splitting and ABI call/frame
+        rewriting stay in downstream target planners.
+  \item \textbf{Unbound runtime helpers:} \texttt{check\_encoding\_ready}
+        treats all emitted \texttt{RuntimeRequired} records as unresolved until
+        a target linker or runtime plan satisfies them.
+  \item \textbf{Revision freshness:} \texttt{is\_legalized\_current} binds
+        function identity and source revision to target ID, profile validity,
+        all layout/ABI axes, and the ordered feature list.
 \end{itemize}
 
 +++ faber
-# Profile-driven legalization for verified virtual ISA scalar functions.
+# Profile-driven legalization for full-LIR virtual ISA functions.
 #
 # Public import: import from "norma:isa/legalize"
-# Depends on: norma:isa/ir, norma:isa/profile, norma:isa/validate
+# Depends on: norma:isa/{ir,profile,validate,wide,float_ops,simd_atomic}, norma:lir/{ir,types}
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/validate"
+import from "norma:isa/wide"
+import from "norma:isa/float_ops"
+import from "norma:isa/simd_atomic"
+import from "norma:lir/ir" let lir_ir
+import from "norma:lir/types"
+
+const signed V128_MIN_BYTES = 16
 
 @ public
 union Decision {
@@ -131,6 +150,14 @@ fn decision_name(Decision d) → string {
     }
 }
 
+fn refuse_feature(string reason, profile.Feature feat) → Decision {
+    return variant Refuse { reason ← reason, missing_feature ← feat }
+}
+
+fn refuse_plain(string reason) → Decision {
+    return variant Refuse { reason ← reason, missing_feature ← null }
+}
+
 fn is_narrow_int(ir.ScalarTy ty) → bool {
     return ty ∈ [ir.ScalarTy.I8, ir.ScalarTy.I16]
 }
@@ -139,18 +166,381 @@ fn is_widenable_op(ir.IntBinOp op) → bool {
     return op ∈ [ir.IntBinOp.Add, ir.IntBinOp.Sub, ir.IntBinOp.Mul]
 }
 
-fn uses_i64(ir.Inst inst) → bool {
-    if inst.ty ≡ ir.ScalarTy.I64 then return true
+fn normalize_origin(ir.Origin o) → ir.Origin {
+    let signed f ← when o.lir_func ≽ 0 then o.lir_func else 0
+    let signed b ← when o.lir_block ≽ 0 then o.lir_block else 0
+    let signed s ← when o.derived_step ≽ 0 then o.derived_step else 0
+    return ir.origin(f, b, o.lir_inst, s)
+}
 
+fn check_ty_feature(profile.TargetProfile p, ir.ScalarTy ty) → Decision ∪ none {
+    match ty {
+        case ir.ScalarTy.I64 {
+            if ¬ profile.supports(p, profile.Feature.Int64) then return refuse_feature("target lacks 64-bit integer support", profile.Feature.Int64)
+        }
+        case ir.ScalarTy.I128 {
+            if ¬ profile.supports(p, profile.Feature.I128Arith) then return refuse_feature("target lacks 128-bit integer arithmetic support", profile.Feature.I128Arith)
+
+            if ¬ profile.supports(p, profile.Feature.Int64) then return refuse_feature("target lacks 64-bit integer support", profile.Feature.Int64)
+        }
+        case ir.ScalarTy.F32 {
+            if ¬ profile.supports(p, profile.Feature.Float32) then return refuse_feature("target lacks 32-bit float support", profile.Feature.Float32)
+        }
+        case ir.ScalarTy.F64 {
+            if ¬ profile.supports(p, profile.Feature.Float64) then return refuse_feature("target lacks 64-bit float support", profile.Feature.Float64)
+        }
+        case ir.ScalarTy.V128 let ? {
+            if ¬ profile.supports(p, profile.Feature.Simd128) then return refuse_feature("target lacks 128-bit SIMD support", profile.Feature.Simd128)
+
+            if p.simd_bytes ≺ V128_MIN_BYTES then return refuse_feature("target SIMD width § bytes is below required 16 bytes for v128"(p.simd_bytes), profile.Feature.Simd128)
+        }
+        case _ {}
+    }
+
+    return null
+}
+
+fn is_atomic_inst(ir.Inst inst) → bool {
     match inst.op {
-        case ir.ScalarOp.Convert let ?, ?, dst_ty then return dst_ty ≡ ir.ScalarTy.I64
+        case ir.ScalarOp.Atomic let ?, ?, ?, ?, ? then return true
         case _ then return false
     }
 }
 
-fn classify_int_bin(profile.TargetProfile p, ir.ScalarTy ty, ir.IntBinOp op) → Decision {
+fn inst_all_types(ir.Inst inst, map<signed, ir.ScalarTy> vtypes) → list<ir.ScalarTy> {
+    mut list<ir.ScalarTy> out ← empty
+
+    for from ir.inst_results(inst) let res {
+        out.append(res.ty)
+    }
+
+    for from ir.inst_used_vals(inst) let val {
+        let ir.ScalarTy ∪ none vty ← vtypes.get(val)
+
+        if vty ⊭ none {
+            out.append(vty)
+        }
+    }
+
+    match inst.op {
+        case ir.ScalarOp.Const let c then out.append(ir.scalar_const_ty(c))
+        case ir.ScalarOp.Convert let ?, ?, dst_ty then out.append(dst_ty)
+        case ir.ScalarOp.Load let ?, ?, ty, ? then out.append(ty)
+        case ir.ScalarOp.Memory let ?, ?, ?, ? then out.append(inst.ty)
+        case ir.ScalarOp.CallIndirect let ?, sig, ? {
+            out.extend(sig.params)
+            out.extend(sig.rets)
+        }
+        case _ {}
+    }
+
+    return out
+}
+
+fn check_inst_type_features(profile.TargetProfile p, ir.Inst inst, map<signed, ir.ScalarTy> vtypes) → Decision ∪ none {
+    # Atomic instructions enforce Atomics and width checks through simd_atomic so
+    # i128 atomics fail closed with UnsupportedAtomicWidth before generic I128Arith.
+    if is_atomic_inst(inst) then return null
+
+    for from inst_all_types(inst, vtypes) let ty {
+        let Decision ∪ none refused ← check_ty_feature(p, ty)
+
+        if refused ⊭ none then return refused
+    }
+
+    return null
+}
+
+fn map_wide_ovf(ir.IntOvfOp op) → wide.WideOvfOp {
+    match op {
+        case ir.IntOvfOp.SAddOvf then return wide.WideOvfOp.SAdd
+        case ir.IntOvfOp.SSubOvf then return wide.WideOvfOp.SSub
+        case ir.IntOvfOp.SMulOvf then return wide.WideOvfOp.SMul
+        case ir.IntOvfOp.UAddOvf then return wide.WideOvfOp.UAdd
+        case ir.IntOvfOp.USubOvf then return wide.WideOvfOp.USub
+        case ir.IntOvfOp.UMulOvf then return wide.WideOvfOp.UMul
+    }
+}
+
+fn map_wide_sat(ir.IntSatOp op) → wide.WideSatOp {
+    match op {
+        case ir.IntSatOp.SAddSat then return wide.WideSatOp.SAdd
+        case ir.IntSatOp.SSubSat then return wide.WideSatOp.SSub
+        case ir.IntSatOp.UAddSat then return wide.WideSatOp.UAdd
+        case ir.IntSatOp.USubSat then return wide.WideSatOp.USub
+    }
+}
+
+fn wide_div_symbol(ir.IntBinOp op) → string {
+    match op {
+        case ir.IntBinOp.SDivFloor then return "__faber_isa_i128_sdiv_floor"
+        case ir.IntBinOp.SRemFloor then return "__faber_isa_i128_srem_floor"
+        case ir.IntBinOp.UDiv then return "__faber_isa_i128_udiv"
+        case ir.IntBinOp.URem then return "__faber_isa_i128_urem"
+        case _ then return "__faber_isa_i128_div"
+    }
+}
+
+fn wide_convert_symbol(wide.WideConvertOp op, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty, types.RoundingMode ∪ none rounding) → string {
+    let string rtag ← when rounding ⊭ none then types.rounding_name(rounding).replace("-", "_") else "none"
+    let string sname ← when src_ty ⊭ none then ir.scalar_ty_name(src_ty) else "fp"
+
+    match op {
+        case wide.WideConvertOp.SiToFp then return "__faber_isa_sitofp_i128_§"(ir.scalar_ty_name(dst_ty))
+        case wide.WideConvertOp.UiToFp then return "__faber_isa_uitofp_i128_§"(ir.scalar_ty_name(dst_ty))
+        case wide.WideConvertOp.FpToSi then return "__faber_isa_fptosi_§{src}_i128_§{rm}"(src: sname, rm: rtag)
+        case wide.WideConvertOp.FpToUi then return "__faber_isa_fptoui_§{src}_i128_§{rm}"(src: sname, rm: rtag)
+        case _ then return "__faber_isa_i128_§"(wide.convert_op_name(op))
+    }
+}
+
+fn wide_helper_decision(wide.WideOp wop, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty, types.RoundingMode ∪ none rounding) → Decision {
+    match wop {
+        case wide.WideOp.Int let iop {
+            if ir.int_bin_is_div(iop) then return variant RuntimeRequired { symbol ← wide_div_symbol(iop), reason ← "128-bit integer division/remainder requires runtime helper" }
+        }
+        case wide.WideOp.Convert let cvop, ?, ?, ? then return variant RuntimeRequired { symbol ← wide_convert_symbol(cvop, src_ty, dst_ty, rounding), reason ← "128-bit integer float conversion requires runtime helper" }
+        case _ {}
+    }
+
+    return variant RuntimeRequired { symbol ← "__faber_isa_i128_§"(wide.op_name(wop).replace(".", "_")), reason ← "128-bit integer operation requires runtime helper" }
+}
+
+fn classify_wide_decision(profile.TargetProfile p, ir.Inst inst, wide.WideOp wop, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty, types.RoundingMode ∪ none rounding) → Decision {
+    let signed cid ← when inst.id ≽ 0 then inst.id else 0
+    let wide.WideConstraint wc ← wide.build_constraint(cid, normalize_origin(inst.origin), p, wop, rounding)
+    let list<wide.WideError> werrs ← wide.verify_wide_constraint(wc, p)
+
+    if ¬ werrs.is_empty() then return refuse_plain(wide.format_wide_error(werrs[0]))
+
+    let wide.WideLoweringMode mode ← wide.classify_wide_op(p, wop)
+
+    match mode {
+        case wide.WideLoweringMode.NativePair then return variant Direct
+        case wide.WideLoweringMode.StackPair then return variant Direct
+        case wide.WideLoweringMode.RuntimeHelper then return wide_helper_decision(wop, src_ty, dst_ty, rounding)
+        case wide.WideLoweringMode.Refused then return refuse_plain("target `§{prof}` does not support wide op §{op}"(prof: p.id, op: wide.op_name(wop)))
+    }
+}
+
+fn scalar_to_float_ty(ir.ScalarTy ty) → float_ops.FloatTy ∪ none {
+    match ty {
+        case ir.ScalarTy.F32 then return float_ops.FloatTy.F32
+        case ir.ScalarTy.F64 then return float_ops.FloatTy.F64
+        case _ then return null
+    }
+}
+
+fn scalar_to_sint_dest(ir.ScalarTy ty) → float_ops.IntDestTy ∪ none {
+    match ty {
+        case ir.ScalarTy.I8 then return float_ops.IntDestTy.S8
+        case ir.ScalarTy.I16 then return float_ops.IntDestTy.S16
+        case ir.ScalarTy.I32 then return float_ops.IntDestTy.S32
+        case ir.ScalarTy.I64 then return float_ops.IntDestTy.S64
+        case _ then return null
+    }
+}
+
+fn scalar_to_uint_dest(ir.ScalarTy ty) → float_ops.IntDestTy ∪ none {
+    match ty {
+        case ir.ScalarTy.I8 then return float_ops.IntDestTy.U8
+        case ir.ScalarTy.I16 then return float_ops.IntDestTy.U16
+        case ir.ScalarTy.I32 then return float_ops.IntDestTy.U32
+        case ir.ScalarTy.I64 then return float_ops.IntDestTy.U64
+        case _ then return null
+    }
+}
+
+fn scalar_to_int_dest_ty(ir.ScalarTy ty, bool is_signed) → float_ops.IntDestTy ∪ none {
+    if is_signed then return scalar_to_sint_dest(ty)
+
+    return scalar_to_uint_dest(ty)
+}
+
+fn map_float_bin(ir.FloatBinOp op) → float_ops.FloatBinOp {
+    match op {
+        case ir.FloatBinOp.Add then return float_ops.FloatBinOp.FAdd
+        case ir.FloatBinOp.Sub then return float_ops.FloatBinOp.FSub
+        case ir.FloatBinOp.Mul then return float_ops.FloatBinOp.FMul
+        case ir.FloatBinOp.Div then return float_ops.FloatBinOp.FDiv
+    }
+}
+
+fn map_float_cmp(ir.CmpOp op) → float_ops.FloatCmpOp ∪ none {
+    match op {
+        case ir.CmpOp.FEq then return float_ops.FloatCmpOp.FEq
+        case ir.CmpOp.FNe then return float_ops.FloatCmpOp.FNe
+        case ir.CmpOp.FLt then return float_ops.FloatCmpOp.FLt
+        case ir.CmpOp.FLe then return float_ops.FloatCmpOp.FLe
+        case ir.CmpOp.FGt then return float_ops.FloatCmpOp.FGt
+        case ir.CmpOp.FGe then return float_ops.FloatCmpOp.FGe
+        case _ then return null
+    }
+}
+
+fn float_op_class(profile.TargetProfile p, float_ops.OperandClass reg_cls) → float_ops.OperandClass {
+    if profile.is_stack(p) then return float_ops.OperandClass.StackOperand
+
+    return reg_cls
+}
+
+fn infer_missing_float_feature(profile.TargetProfile p, float_ops.FloatOp fop) → profile.Feature ∪ none {
+    match fop {
+        case float_ops.FloatOp.Bin let ?, lhs_ty, ?, ?, ?, ?, ? then return float_ops.float_ty_feature(lhs_ty)
+        case float_ops.FloatOp.Fma let a_ty, ?, ?, ?, ?, ?, ?, ?, ? {
+            let profile.Feature ft ← float_ops.float_ty_feature(a_ty)
+
+            if ¬ profile.supports(p, ft) then return ft
+
+            return profile.Feature.Fma
+        }
+        case float_ops.FloatOp.Cmp let ?, lhs_ty, ?, ?, ?, ?, ? then return float_ops.float_ty_feature(lhs_ty)
+        case float_ops.FloatOp.FpToInt let ?, src_ty, dst_ty, ?, ?, ?, ? {
+            let profile.Feature ft ← float_ops.float_ty_feature(src_ty)
+
+            if ¬ profile.supports(p, ft) then return ft
+
+            if float_ops.int_dest_bits(dst_ty) ≡ 64 and ¬ profile.supports(p, profile.Feature.Int64) {
+                return profile.Feature.Int64
+            }
+
+            return null
+        }
+        case float_ops.FloatOp.IntToFp let ?, src_ty, dst_ty, ?, ? {
+            let profile.Feature ft ← float_ops.float_ty_feature(dst_ty)
+
+            if ¬ profile.supports(p, ft) then return ft
+
+            if float_ops.int_dest_bits(src_ty) ≡ 64 and ¬ profile.supports(p, profile.Feature.Int64) {
+                return profile.Feature.Int64
+            }
+
+            return null
+        }
+        case float_ops.FloatOp.FpCast let src_ty, dst_ty, ?, ? {
+            let profile.Feature sf ← float_ops.float_ty_feature(src_ty)
+
+            if ¬ profile.supports(p, sf) then return sf
+
+            return float_ops.float_ty_feature(dst_ty)
+        }
+        case float_ops.FloatOp.Round let src_ty, ?, ?, ?, ? then return float_ops.float_ty_feature(src_ty)
+    }
+}
+
+fn verify_float_op_decision(profile.TargetProfile p, signed func_id, ir.Inst inst, float_ops.FloatOp fop, float_ops.ContractionPolicy pol) → Decision {
+    let signed cid ← when inst.id ≽ 0 then inst.id else 0
+    let signed fid ← when func_id ≽ 0 then func_id else 0
+    let float_ops.FloatConstraint fc ← float_ops.FloatConstraint { id ← cid, func_id ← fid, func_revision ← 1, op ← fop, contraction_policy ← pol, origin ← normalize_origin(inst.origin) }
+
+    do {
+        let float_ops.VerifiedFloatConstraint proof ← float_ops.verify_float_constraint_proof(fc, p)
+
+        match proof.decision {
+            case float_ops.FloatDecision.Direct then return variant Direct
+            case float_ops.FloatDecision.DirectFused then return variant Direct
+            case float_ops.FloatDecision.DirectWithRounding let ? then return variant Direct
+            case float_ops.FloatDecision.ExpandUnfused let rule then return variant Expand { rule ← rule }
+        }
+    }
+    catch errs {
+        let float_ops.FloatError err ← errs[0]
+
+        if err.kind ≡ float_ops.FloatErrorKind.UnsupportedContraction then return refuse_feature(err.message, profile.Feature.Fma)
+
+        if err.kind ≡ float_ops.FloatErrorKind.UnsupportedFeature then return variant Refuse { reason ← err.message, missing_feature ← infer_missing_float_feature(p, fop) }
+
+        return refuse_plain(err.message)
+    }
+}
+
+fn map_atomic_op(ir.AtomicOp op) → lir_ir.AtomicOp {
+    match op {
+        case ir.AtomicOp.Load then return lir_ir.AtomicOp.Load
+        case ir.AtomicOp.Store then return lir_ir.AtomicOp.Store
+        case ir.AtomicOp.Add then return lir_ir.AtomicOp.Add
+        case ir.AtomicOp.Exchange then return lir_ir.AtomicOp.Exchange
+        case ir.AtomicOp.CompareExchange then return lir_ir.AtomicOp.CompareExchange
+    }
+}
+
+fn map_ordering(ir.Ordering ord) → lir_ir.Ordering {
+    match ord {
+        case ir.Ordering.Relaxed then return lir_ir.Ordering.Relaxed
+        case ir.Ordering.Acquire then return lir_ir.Ordering.Acquire
+        case ir.Ordering.Release then return lir_ir.Ordering.Release
+        case ir.Ordering.AcqRel then return lir_ir.Ordering.AcqRel
+        case ir.Ordering.SeqCst then return lir_ir.Ordering.SeqCst
+    }
+}
+
+fn atomic_width_ty(ir.Inst inst, ir.AtomicOp aop, signed ∪ none val, map<signed, ir.ScalarTy> vtypes) → ir.ScalarTy {
+    if aop ≡ ir.AtomicOp.Store and val ⊭ none {
+        let ir.ScalarTy ∪ none store_vty ← vtypes.get(val)
+
+        if store_vty ⊭ none then return store_vty
+    }
+
+    return inst.ty
+}
+
+fn classify_atomic_inst(profile.TargetProfile p, signed func_id, ir.Inst inst, ir.AtomicOp aop, signed ∪ none val, ir.Ordering ord, map<signed, ir.ScalarTy> vtypes) → Decision {
+    let ir.ScalarTy width_ty ← atomic_width_ty(inst, aop, val, vtypes)
+
+    let signed cid ← when inst.id ≽ 0 then inst.id else 0
+    let signed fid ← when func_id ≽ 0 then func_id else 0
+    let simd_atomic.AtomicConstraint ac ← simd_atomic.AtomicConstraint { id ← cid, func_id ← fid, op ← map_atomic_op(aop), width_ty ← ir.to_lir_ty(width_ty), ordering ← map_ordering(ord), failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← normalize_origin(inst.origin) }
+    let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_atomic_constraint(ac, p)
+
+    if errs.is_empty() then return variant Direct
+
+    let simd_atomic.ConstraintError err ← errs[0]
+
+    if err.kind ≡ simd_atomic.ConstraintErrorKind.MissingFeature {
+        if ¬ profile.supports(p, profile.Feature.Atomics) then return refuse_feature(err.message, profile.Feature.Atomics)
+
+        if width_ty ≡ ir.ScalarTy.I64 and ¬ profile.supports(p, profile.Feature.Int64) {
+            return refuse_feature(err.message, profile.Feature.Int64)
+        }
+    }
+
+    return refuse_plain(err.message)
+}
+
+fn classify_v128_constraint(profile.TargetProfile p, signed func_id, ir.Inst inst, simd_atomic.VectorOp vop, types.LaneTy lane, types.AlignFact align, signed offset, bool allow_unaligned) → Decision {
+    let signed cid ← when inst.id ≽ 0 then inst.id else 0
+    let signed fid ← when func_id ≽ 0 then func_id else 0
+    let signed abs_offset ← when offset ≺ 0 then -offset else offset
+    let simd_atomic.VectorConstraint vc ← simd_atomic.VectorConstraint { id ← cid, func_id ← fid, op ← vop, shape ← simd_atomic.v128_shape(lane), lane_index ← null, align ← align, offset_bytes ← abs_offset, allow_unaligned ← allow_unaligned, mem_access_id ← null, origin ← normalize_origin(inst.origin) }
+    let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_simd_constraint(vc, p)
+
+    if errs.is_empty() then return variant Direct
+
+    let simd_atomic.ConstraintError err ← errs[0]
+
+    if err.kind ≡ simd_atomic.ConstraintErrorKind.MissingFeature then return refuse_feature(err.message, profile.Feature.Simd128)
+
+    return refuse_plain(err.message)
+}
+
+fn check_mem_align(types.MemFlags flags) → Decision ∪ none {
+    match flags.align {
+        case types.AlignFact.Bytes let n {
+            if ¬ profile.is_power_of_two(n) then return refuse_plain("memory alignment must be a positive power of two, got §"(n))
+        }
+        case _ {}
+    }
+
+    return null
+}
+
+fn classify_int_bin(profile.TargetProfile p, ir.Inst inst, ir.IntBinOp op) → Decision {
+    let ir.ScalarTy ty ← inst.ty
+
     if ir.int_bin_is_div(op) {
-        if ¬ profile.supports(p, profile.Feature.IntDiv) then return variant Refuse { reason ← "target lacks integer division support", missing_feature ← profile.Feature.IntDiv }
+        if ¬ profile.supports(p, profile.Feature.IntDiv) then return refuse_feature("target lacks integer division support", profile.Feature.IntDiv)
+
+        if ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.Int { op ← op }, null, ty, null)
 
         if profile.is_stack(p) and is_narrow_int(ty) {
             return variant RuntimeRequired { symbol ← "__faber_isa_div_narrow_§"(ir.scalar_ty_name(ty)), reason ← "stack profile requires explicit narrow integer division helper" }
@@ -159,6 +549,8 @@ fn classify_int_bin(profile.TargetProfile p, ir.ScalarTy ty, ir.IntBinOp op) →
         return variant Direct
     }
 
+    if ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.Int { op ← op }, null, ty, null)
+
     if is_widenable_op(op) and profile.is_stack(p) and is_narrow_int(ty) {
         return variant Expand { rule ← "widen-narrow-int-to-i32" }
     }
@@ -166,66 +558,374 @@ fn classify_int_bin(profile.TargetProfile p, ir.ScalarTy ty, ir.IntBinOp op) →
     return variant Direct
 }
 
-@ public
-fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
-    if uses_i64(inst) and ¬ profile.supports(p, profile.Feature.Int64) {
-        return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
+fn classify_int_ovf(profile.TargetProfile p, ir.Inst inst, ir.IntOvfOp op) → Decision {
+    let ir.ScalarTy ty ← inst.ty
+
+    if op ∈ [ir.IntOvfOp.SMulOvf, ir.IntOvfOp.UMulOvf] and ty ∈ [ir.ScalarTy.I64, ir.ScalarTy.I128] and ¬ profile.supports(p, profile.Feature.MulOvf64) {
+        return refuse_feature("target lacks 64-bit overflow multiplication support", profile.Feature.MulOvf64)
     }
 
-    match inst.op {
-        case ir.ScalarOp.Memory let ?, ?, ?, ? {
-            if p.arch ≢ profile.Arch.Wasm32 or p.ptr_bytes ≢ 4 {
-                return variant Refuse { reason ← "linear memory requires wasm32", missing_feature ← null }
+    if ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.IntOvf { op ← map_wide_ovf(op) }, null, ty, null)
+
+    return variant Direct
+}
+
+fn classify_int_sat(profile.TargetProfile p, ir.Inst inst, ir.IntSatOp op) → Decision {
+    if ¬ profile.supports(p, profile.Feature.SaturatingArith) then return refuse_feature("target lacks saturating integer arithmetic support", profile.Feature.SaturatingArith)
+
+    if inst.ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.IntSat { op ← map_wide_sat(op) }, null, inst.ty, null)
+
+    return variant Direct
+}
+
+fn classify_float_bin(profile.TargetProfile p, signed func_id, ir.Inst inst, ir.FloatBinOp op) → Decision {
+    let float_ops.FloatTy ∪ none fty ← scalar_to_float_ty(inst.ty)
+
+    if fty ⊨ none then return refuse_plain("float binary op requires f32 or f64 result, got §"(ir.scalar_ty_name(inst.ty)))
+
+    let float_ops.OperandClass cls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+    let float_ops.FloatOp fop ← variant float_ops.FloatOp.Bin { op ← map_float_bin(op), lhs_ty ← fty, rhs_ty ← fty, dst_ty ← fty, lhs ← cls, rhs ← cls, dst ← cls }
+    return verify_float_op_decision(p, func_id, inst, fop, float_ops.ContractionPolicy.ContractForbidden)
+}
+
+fn classify_fma(profile.TargetProfile p, signed func_id, ir.Inst inst) → Decision {
+    let float_ops.FloatTy ∪ none fty ← scalar_to_float_ty(inst.ty)
+
+    if fty ⊨ none then return refuse_plain("fma requires f32 or f64 result, got §"(ir.scalar_ty_name(inst.ty)))
+
+    let float_ops.OperandClass cls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+    let float_ops.FloatOp fop ← variant float_ops.FloatOp.Fma { a_ty ← fty, b_ty ← fty, c_ty ← fty, dst_ty ← fty, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← cls, b ← cls, c ← cls, dst ← cls }
+    return verify_float_op_decision(p, func_id, inst, fop, float_ops.ContractionPolicy.FusedRequired)
+}
+
+fn classify_cmp(profile.TargetProfile p, signed func_id, ir.Inst inst, ir.CmpOp op, signed lhs, map<signed, ir.ScalarTy> vtypes) → Decision {
+    let ir.ScalarTy ∪ none lty ← vtypes.get(lhs)
+
+    if ir.cmp_is_float(op) {
+        if lty ⊨ none {
+            if ¬ profile.supports(p, profile.Feature.Float32) and ¬ profile.supports(p, profile.Feature.Float64) {
+                return refuse_feature("target lacks floating-point comparison support", profile.Feature.Float32)
             }
 
             return variant Direct
         }
-        case ir.ScalarOp.Select let ?, ?, ? {
-            if ¬ p.has_select then return variant Refuse { reason ← "target profile does not support select", missing_feature ← null }
 
-            return variant Direct
-        }
-        case ir.ScalarOp.IntBin let op, ?, ? then return classify_int_bin(p, inst.ty, op)
+        let float_ops.FloatTy ∪ none fty ← scalar_to_float_ty(lty)
+
+        if fty ⊨ none then return refuse_plain("float comparison requires f32 or f64 operands, got §"(ir.scalar_ty_name(lty)))
+
+        let float_ops.FloatCmpOp ∪ none fcmp ← map_float_cmp(op)
+
+        if fcmp ⊨ none then return refuse_plain("invalid float comparison op")
+
+        let float_ops.OperandClass fcls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+        let float_ops.OperandClass icls ← float_op_class(p, float_ops.OperandClass.IntReg)
+        let float_ops.FloatOp fop ← variant float_ops.FloatOp.Cmp { op ← fcmp, lhs_ty ← fty, rhs_ty ← fty, rule ← float_ops.default_cmp_rule(fcmp), lhs ← fcls, rhs ← fcls, dst ← icls }
+        return verify_float_op_decision(p, func_id, inst, fop, float_ops.ContractionPolicy.ContractForbidden)
+    }
+
+    if lty ⊭ none and lty ≡ ir.ScalarTy.I128 {
+        return classify_wide_decision(p, inst, variant wide.WideOp.Cmp { op ← op }, lty, inst.ty, null)
+    }
+
+    return variant Direct
+}
+
+fn classify_select(profile.TargetProfile p, signed func_id, ir.Inst inst) → Decision {
+    if ¬ p.has_select then return refuse_plain("target profile does not support select")
+
+    match inst.ty {
+        case ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.Select, null, inst.ty, null)
+        case ir.ScalarTy.V128 let lane then return classify_v128_constraint(p, func_id, inst, simd_atomic.VectorOp.Select, lane, variant types.AlignFact.Natural, 0, false)
         case _ then return variant Direct
     }
 }
 
-@ public
-fn classify_inst_typed(profile.TargetProfile p, ir.Inst inst, map<signed, ir.ScalarTy> types) → Decision {
-    if ¬ profile.supports(p, profile.Feature.Int64) and ir.inst_used_vals(inst).any(fn (signed val) capture ∴ types.has(val) and types[val] ≡ ir.ScalarTy.I64) {
-        return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
+fn default_wide_convert_src(wide.WideConvertOp wcop) → ir.ScalarTy {
+    if wcop ∈ [wide.WideConvertOp.SExt, wide.WideConvertOp.ZExt] then return ir.ScalarTy.I64
+
+    if wcop ∈ [wide.WideConvertOp.FpToSi, wide.WideConvertOp.FpToUi] then return ir.ScalarTy.F64
+
+    return ir.ScalarTy.I128
+}
+
+fn classify_wide_convert(profile.TargetProfile p, ir.Inst inst, wide.WideConvertOp wcop, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty, types.RoundingMode ∪ none rounding) → Decision {
+    let ir.ScalarTy eff_src ← when src_ty ⊭ none then src_ty else default_wide_convert_src(wcop)
+    let wide.WideOp wop ← variant wide.WideOp.Convert { op ← wcop, src_ty ← ir.to_lir_ty(eff_src), dst_ty ← ir.to_lir_ty(dst_ty), rounding ← rounding }
+    return classify_wide_decision(p, inst, wop, src_ty, dst_ty, rounding)
+}
+
+fn classify_int_to_float(profile.TargetProfile p, signed func_id, ir.Inst inst, bool is_signed, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty) → Decision {
+    if src_ty ⊭ none and src_ty ≡ ir.ScalarTy.I128 {
+        let wide.WideConvertOp wcop ← when is_signed then wide.WideConvertOp.SiToFp else wide.WideConvertOp.UiToFp
+        return classify_wide_convert(p, inst, wcop, src_ty, dst_ty, null)
     }
 
-    return classify_inst(p, inst)
+    let float_ops.FloatTy ∪ none fty ← scalar_to_float_ty(dst_ty)
+
+    if fty ⊨ none then return refuse_plain("int-to-float conversion requires f32 or f64 destination, got §"(ir.scalar_ty_name(dst_ty)))
+
+    if src_ty ⊨ none then return variant Direct
+
+    let float_ops.IntDestTy ∪ none idst ← scalar_to_int_dest_ty(src_ty, is_signed)
+
+    if idst ⊨ none then return refuse_plain("int-to-float conversion requires integer source, got §"(ir.scalar_ty_name(src_ty)))
+
+    let float_ops.OperandClass icls ← float_op_class(p, float_ops.OperandClass.IntReg)
+    let float_ops.OperandClass fcls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+    let float_ops.FloatOp fop ← variant float_ops.FloatOp.IntToFp { is_signed ← is_signed, src_ty ← idst, dst_ty ← fty, src ← icls, dst ← fcls }
+    return verify_float_op_decision(p, func_id, inst, fop, float_ops.ContractionPolicy.ContractForbidden)
+}
+
+fn classify_float_to_int(profile.TargetProfile p, signed func_id, ir.Inst inst, bool is_signed, types.RoundingMode mode, ir.ScalarTy ∪ none src_ty, ir.ScalarTy dst_ty) → Decision {
+    if dst_ty ≡ ir.ScalarTy.I128 {
+        let wide.WideConvertOp wcop ← when is_signed then wide.WideConvertOp.FpToSi else wide.WideConvertOp.FpToUi
+        return classify_wide_convert(p, inst, wcop, src_ty, dst_ty, mode)
+    }
+
+    let float_ops.IntDestTy ∪ none idst ← scalar_to_int_dest_ty(dst_ty, is_signed)
+
+    if idst ⊨ none then return refuse_plain("float-to-int conversion requires integer destination, got §"(ir.scalar_ty_name(dst_ty)))
+
+    if src_ty ⊨ none then return variant Direct
+
+    let float_ops.FloatTy ∪ none fty ← scalar_to_float_ty(src_ty)
+
+    if fty ⊨ none then return refuse_plain("float-to-int conversion requires f32 or f64 source, got §"(ir.scalar_ty_name(src_ty)))
+
+    let float_ops.OperandClass fcls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+    let float_ops.OperandClass icls ← float_op_class(p, float_ops.OperandClass.IntReg)
+    let float_ops.FloatOp fop ← variant float_ops.FloatOp.FpToInt { is_signed ← is_signed, src_ty ← fty, dst_ty ← idst, rounding ← mode, trap_kind ← types.TrapKind.ConversionFailed, src ← fcls, dst ← icls }
+    return verify_float_op_decision(p, func_id, inst, fop, float_ops.ContractionPolicy.ContractForbidden)
+}
+
+fn classify_convert(profile.TargetProfile p, signed func_id, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty, map<signed, ir.ScalarTy> vtypes) → Decision {
+    let ir.ScalarTy ∪ none src_ty ← vtypes.get(src)
+
+    match op {
+        case ir.ConvertOp.SExt {
+            if dst_ty ≡ ir.ScalarTy.I128 or (src_ty ⊭ none and src_ty ≡ ir.ScalarTy.I128) {
+                return classify_wide_convert(p, inst, wide.WideConvertOp.SExt, src_ty, dst_ty, null)
+            }
+
+            return variant Direct
+        }
+        case ir.ConvertOp.ZExt {
+            if dst_ty ≡ ir.ScalarTy.I128 or (src_ty ⊭ none and src_ty ≡ ir.ScalarTy.I128) {
+                return classify_wide_convert(p, inst, wide.WideConvertOp.ZExt, src_ty, dst_ty, null)
+            }
+
+            return variant Direct
+        }
+        case ir.ConvertOp.Trunc {
+            if dst_ty ≡ ir.ScalarTy.I128 or (src_ty ⊭ none and src_ty ≡ ir.ScalarTy.I128) {
+                return classify_wide_convert(p, inst, wide.WideConvertOp.Trunc, src_ty, dst_ty, null)
+            }
+
+            return variant Direct
+        }
+        case ir.ConvertOp.SIntToFloat then return classify_int_to_float(p, func_id, inst, true, src_ty, dst_ty)
+        case ir.ConvertOp.UIntToFloat then return classify_int_to_float(p, func_id, inst, false, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToSInt let mode then return classify_float_to_int(p, func_id, inst, true, mode, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToUInt let mode then return classify_float_to_int(p, func_id, inst, false, mode, src_ty, dst_ty)
+        case ir.ConvertOp.FloatPromote {
+            let float_ops.OperandClass cls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+            return verify_float_op_decision(p, func_id, inst, variant float_ops.FloatOp.FpCast { src_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F64, src ← cls, dst ← cls }, float_ops.ContractionPolicy.ContractForbidden)
+        }
+        case ir.ConvertOp.FloatDemote {
+            let float_ops.OperandClass cls ← float_op_class(p, float_ops.OperandClass.FloatReg)
+            return verify_float_op_decision(p, func_id, inst, variant float_ops.FloatOp.FpCast { src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F32, src ← cls, dst ← cls }, float_ops.ContractionPolicy.ContractForbidden)
+        }
+        case ir.ConvertOp.Bitcast then return variant Direct
+    }
+}
+
+fn classify_load(profile.TargetProfile p, signed func_id, ir.Inst inst, signed offset, ir.ScalarTy ty, types.MemFlags flags) → Decision {
+    let Decision ∪ none align_err ← check_mem_align(flags)
+
+    if align_err ⊭ none then return align_err
+
+    match ty {
+        case ir.ScalarTy.V128 let lane {
+            let bool allow_unaligned ← flags.align ≢ variant types.AlignFact.Natural
+            return classify_v128_constraint(p, func_id, inst, simd_atomic.VectorOp.Load, lane, flags.align, offset, allow_unaligned)
+        }
+        case _ then return variant Direct
+    }
+}
+
+fn classify_store(profile.TargetProfile p, signed func_id, ir.Inst inst, signed offset, signed val, types.MemFlags flags, map<signed, ir.ScalarTy> vtypes) → Decision {
+    let Decision ∪ none align_err ← check_mem_align(flags)
+
+    if align_err ⊭ none then return align_err
+
+    let ir.ScalarTy ∪ none vty ← vtypes.get(val)
+
+    if vty ⊭ none {
+        match vty {
+            case ir.ScalarTy.V128 let lane {
+                let bool allow_unaligned ← flags.align ≢ variant types.AlignFact.Natural
+                return classify_v128_constraint(p, func_id, inst, simd_atomic.VectorOp.Store, lane, flags.align, offset, allow_unaligned)
+            }
+            case _ {}
+        }
+    }
+
+    return variant Direct
+}
+
+fn classify_call_rets(profile.TargetProfile p, signed ret_count, string label) → Decision {
+    if ret_count ≻ 1 and ¬ profile.supports(p, profile.Feature.MultiReturn) {
+        return refuse_feature("target lacks multi-return support for §"(label), profile.Feature.MultiReturn)
+    }
+
+    return variant Direct
+}
+
+fn classify_inst_with_func(profile.TargetProfile p, signed func_id, ir.Inst inst, map<signed, ir.ScalarTy> vtypes) → Decision {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    if ¬ perrs.is_empty() then return refuse_plain(profile.format_profile_error(perrs[0]))
+
+    let Decision ∪ none ty_refused ← check_inst_type_features(p, inst, vtypes)
+
+    if ty_refused ⊭ none then return ty_refused
+
+    match inst.op {
+        case ir.ScalarOp.Const let ? {
+            if inst.ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.Const { value ← 0 }, null, inst.ty, null)
+
+            return variant Direct
+        }
+        case ir.ScalarOp.IntBin let op, ?, ? then return classify_int_bin(p, inst, op)
+        case ir.ScalarOp.IntBinOvf let op, ?, ? then return classify_int_ovf(p, inst, op)
+        case ir.ScalarOp.IntBinSat let op, ?, ? then return classify_int_sat(p, inst, op)
+        case ir.ScalarOp.FloatBin let op, ?, ? then return classify_float_bin(p, func_id, inst, op)
+        case ir.ScalarOp.Fma let ?, ?, ? then return classify_fma(p, func_id, inst)
+        case ir.ScalarOp.BitBin let op, ?, ? {
+            if inst.ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.Bit { op ← op }, null, inst.ty, null)
+
+            return variant Direct
+        }
+        case ir.ScalarOp.BitNot let ? {
+            if inst.ty ≡ ir.ScalarTy.I128 then return classify_wide_decision(p, inst, variant wide.WideOp.BitNot, null, inst.ty, null)
+
+            return variant Direct
+        }
+        case ir.ScalarOp.Cmp let op, lhs, ? then return classify_cmp(p, func_id, inst, op, lhs, vtypes)
+        case ir.ScalarOp.Select let ?, ?, ? then return classify_select(p, func_id, inst)
+        case ir.ScalarOp.Convert let op, src, dst_ty then return classify_convert(p, func_id, inst, op, src, dst_ty, vtypes)
+        case ir.ScalarOp.Copy let ? then return variant Direct
+        case ir.ScalarOp.StackAddr let ? then return variant Direct
+        case ir.ScalarOp.DataAddr let ? then return variant Direct
+        case ir.ScalarOp.FuncAddr let ? {
+            if ¬ profile.supports(p, profile.Feature.FuncAddr) then return refuse_feature("target lacks function address materialization support", profile.Feature.FuncAddr)
+
+            return variant Direct
+        }
+        case ir.ScalarOp.PtrAdd let ?, ? then return variant Direct
+        case ir.ScalarOp.Load let ?, offset, ty, flags then return classify_load(p, func_id, inst, offset, ty, flags)
+        case ir.ScalarOp.Store let ?, offset, val, flags then return classify_store(p, func_id, inst, offset, val, flags, vtypes)
+        case ir.ScalarOp.Memory let ?, ?, ?, ? {
+            if p.arch ≢ profile.Arch.Wasm32 or p.ptr_bytes ≢ 4 {
+                return refuse_plain("linear memory requires wasm32")
+            }
+
+            return variant Direct
+        }
+        case ir.ScalarOp.Fence let ? then return variant Direct
+        case ir.ScalarOp.MemCopy let ?, ?, ? then return variant Direct
+        case ir.ScalarOp.MemZero let ?, ? then return variant Direct
+        case ir.ScalarOp.Call let ?, ? then return classify_call_rets(p, ir.inst_result_count(inst), "call")
+        case ir.ScalarOp.CallImport let ?, ? then return classify_call_rets(p, ir.inst_result_count(inst), "call.import")
+        case ir.ScalarOp.CallIndirect let ?, sig, ? then return classify_call_rets(p, sig.rets.length() ⊔ ir.inst_result_count(inst), "call.indirect")
+        case ir.ScalarOp.Atomic let aop, ?, val, ?, ord then return classify_atomic_inst(p, func_id, inst, aop, val, ord, vtypes)
+    }
+}
+
+@ public
+fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
+    return classify_inst_with_func(p, -1, inst, empty)
+}
+
+@ public
+fn classify_inst_typed(profile.TargetProfile p, ir.Inst inst, map<signed, ir.ScalarTy> vtypes) → Decision {
+    return classify_inst_with_func(p, -1, inst, vtypes)
 }
 
 fn value_types(ir.Func f) → map<signed, ir.ScalarTy> {
-    mut map<signed, ir.ScalarTy> types ← empty
+    mut map<signed, ir.ScalarTy> vtypes ← empty
 
     for from f.params let param {
-        types[param.val] ← param.ty
+        vtypes[param.val] ← param.ty
     }
 
     for from f.blocks let b {
         for from b.params let param {
-            types[param.val] ← param.ty
+            vtypes[param.val] ← param.ty
         }
 
         for from b.insts let inst {
-            if ir.has_result(inst) {
-                types[inst.result] ← inst.ty
+            for from ir.inst_results(inst) let res {
+                vtypes[res.val] ← res.ty
             }
         }
     }
 
-    return types
+    return vtypes
 }
 
-fn refuse_i64_params(ir.Func f, mut LegalizeState st) → void {
-    st.refusals.extend(f.params.filter(fn (ir.FuncParam param) capture ∴ param.ty ≡ ir.ScalarTy.I64).map(fn (ir.FuncParam param) capture ∴ LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" }))
+fn format_refusal_message(string reason, profile.Feature ∪ none missing_feature) → string {
+    if missing_feature ⊭ none then return "§{reason} (missing feature §{feature})"(reason: reason, feature: profile.feature_name(missing_feature))
+
+    return reason
+}
+
+fn param_refusal_message(profile.TargetProfile p, ir.ScalarTy ty) → string ∪ none {
+    let Decision ∪ none dec ← check_ty_feature(p, ty)
+
+    if dec ⊨ none then return null
+
+    match dec {
+        case Refuse let reason, missing_feature then return format_refusal_message(reason, missing_feature)
+        case _ then return null
+    }
+}
+
+fn refuse_unsupported_params(profile.TargetProfile p, ir.Func f, mut LegalizeState st) → void {
+    for from f.params let param {
+        let string ∪ none msg ← param_refusal_message(p, param.ty)
+
+        if msg ⊭ none {
+            st.refusals.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← msg })
+        }
+    }
 
     for from f.blocks let b {
-        st.refusals.extend(b.params.filter(fn (ir.BlockParam param) capture ∴ param.ty ≡ ir.ScalarTy.I64).map(fn (ir.BlockParam param) capture ∴ LegalizeError { func_id ← f.id, block_id ← b.id, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" }))
+        for from b.params let param {
+            let string ∪ none msg ← param_refusal_message(p, param.ty)
+
+            if msg ⊭ none {
+                st.refusals.append(LegalizeError { func_id ← f.id, block_id ← b.id, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← msg })
+            }
+        }
+    }
+}
+
+fn refuse_unsupported_returns(profile.TargetProfile p, ir.Func f, mut LegalizeState st) → void {
+    if ¬ st.refusals.is_empty() then return
+
+    if f.rets.length() ≻ 1 and ¬ profile.supports(p, profile.Feature.MultiReturn) {
+        st.refusals.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← ir.origin(f.id, f.entry_block, -1, 0), kind ← "refused-op", message ← "target lacks multi-return support (missing feature multi-return)" })
+        return
+    }
+
+    for from f.rets let rty {
+        let string ∪ none msg ← param_refusal_message(p, rty)
+
+        if msg ⊭ none {
+            st.refusals.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← ir.origin(f.id, f.entry_block, -1, 0), kind ← "refused-op", message ← msg })
+        }
     }
 }
 
@@ -236,7 +936,10 @@ fn scan_block_max_ids(ir.Block b, mut LegalizeState st) → void {
 
     for from b.insts let inst {
         st.next_inst_id ← st.next_inst_id ⊔ (inst.id + 1)
-        st.next_val_id ← st.next_val_id ⊔ (inst.result + 1)
+
+        for from ir.inst_def_vals(inst) let dv {
+            st.next_val_id ← st.next_val_id ⊔ (dv + 1)
+        }
     }
 }
 
@@ -278,12 +981,6 @@ fn expand_narrow_intbin(ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs, mu
     st.expanded ← true
 }
 
-fn format_refusal_message(string reason, profile.Feature ∪ none missing_feature) → string {
-    if missing_feature ⊭ none then return "§{reason} (missing feature §{feature})"(reason: reason, feature: profile.feature_name(missing_feature))
-
-    return reason
-}
-
 fn apply_expand(ir.Inst inst, signed func_id, signed block_id, string rule, mut LegalizeState st, mut list<ir.Inst> out) → void {
     match inst.op {
         case ir.ScalarOp.IntBin let op, lhs, rhs {
@@ -299,8 +996,8 @@ fn apply_expand(ir.Inst inst, signed func_id, signed block_id, string rule, mut 
     st.refusals.append(LegalizeError { func_id ← func_id, block_id ← block_id, inst_id ← inst.id, origin ← inst.origin, kind ← "refused-op", message ← "unsupported expansion rule `§`"(rule) })
 }
 
-fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> types, mut LegalizeState st, mut list<ir.Inst> out) → void {
-    let Decision dec ← classify_inst_typed(p, inst, types)
+fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> vtypes, mut LegalizeState st, mut list<ir.Inst> out) → void {
+    let Decision dec ← classify_inst_with_func(p, func_id, inst, vtypes)
     st.decisions.append(OpRecord { inst_id ← inst.id, origin ← inst.origin, decision ← dec })
 
     match dec {
@@ -317,11 +1014,11 @@ fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.In
     }
 }
 
-fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, map<signed, ir.ScalarTy> types, mut LegalizeState st) → ir.Block {
+fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, map<signed, ir.ScalarTy> vtypes, mut LegalizeState st) → ir.Block {
     mut list<ir.Inst> new_insts ← empty
 
     for from b.insts let inst {
-        legalize_inst(p, func_id, b.id, inst, types, mut st, mut new_insts)
+        legalize_inst(p, func_id, b.id, inst, vtypes, mut st, mut new_insts)
     }
 
     return ir.Block { insts ← new_insts } from b
@@ -371,18 +1068,15 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, profile_signature ← profile_signature(p, false), source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
 
     mut LegalizeState st ← init_state(f)
-    let map<signed, ir.ScalarTy> types ← value_types(f)
-
-    if ¬ profile.supports(p, profile.Feature.Int64) {
-        refuse_i64_params(f, mut st)
-    }
-
+    let map<signed, ir.ScalarTy> vtypes ← value_types(f)
+    refuse_unsupported_params(p, f, mut st)
     mut list<ir.Block> new_blocks ← empty
 
     for from f.blocks let b {
-        new_blocks.append(legalize_block(p, f.id, b, types, mut st))
+        new_blocks.append(legalize_block(p, f.id, b, vtypes, mut st))
     }
 
+    refuse_unsupported_returns(p, f, mut st)
     let ir.Func out_func ← finalize_func(f, new_blocks, st.expanded, mut st.refusals)
     return LegalizedFunc { func ← out_func, target_id ← p.id, profile_signature ← profile_signature(p, true), source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
 }
@@ -418,4 +1112,270 @@ fn is_legalized_current(LegalizedFunc lf, profile.TargetProfile p, ir.Func sourc
 @ public
 fn format_legalize_error(LegalizeError err) → string {
     return "legalize error [§{kind}] fn§{func} bb§{block} inst§{inst} origin(§{orig}): §{msg}"(kind: err.kind, func: err.func_id, block: err.block_id, inst: err.inst_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+fn orig(signed f, signed b, signed i) → ir.Origin {
+    return ir.origin(f, b, i, 0)
+}
+
+fn vf_of(ir.Func f) → validate.VerifiedFunc {
+    return validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
+}
+
+fn profile_without(profile.TargetProfile base, profile.Feature drop) → profile.TargetProfile {
+    let list<profile.Feature> kept ← base.features.filter(fn (profile.Feature f) capture ∴ f ≢ drop)
+    return profile.TargetProfile { id ← "no-" + profile.feature_name(drop), features ← kept } from base
+}
+
+fn profile_with_extra(profile.TargetProfile base, list<profile.Feature> extra) → profile.TargetProfile {
+    mut list<profile.Feature> feats ← copy base.features
+    feats.extend(extra)
+    return profile.TargetProfile { features ← feats } from base
+}
+
+fn make_ty_map(list<ir.ValBinding> items) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from items let item {
+        out[item.val] ← item.ty
+    }
+
+    return out
+}
+
+fn expect_refused_feature(legalize.Decision d, profile.Feature want) → void {
+    match d {
+        case legalize.Refuse let ?, missing {
+            assert missing ⊭ none
+            assert missing ≡ want
+        }
+        case _ then assert false
+    }
+}
+
+describe "norma:isa/legalize full LIR classification" {
+    test "all 24 LIR ops + Copy/Memory classify across aarch64, x86_64, and wasm32" {
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+        let profile.TargetProfile x64 ← profile.x86_64_unknown_linux_gnu()
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let ir.Origin o ← orig(1, 0, 0)
+        let types.MemFlags mf ← types.mem_natural()
+        let ir.FuncSig sig_one ← ir.FuncSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I32], cc ← types.CallConv.FaberFast }
+        let ir.FuncSig sig_two ← ir.FuncSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I32, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+
+        let ir.Inst c_i64 ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, o)
+        let ir.Inst add_i8 ← ir.make_scalar_inst(1, 11, ir.ScalarTy.I8, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst div_i8 ← ir.make_scalar_inst(2, 12, ir.ScalarTy.I8, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst ovf_i32 ← ir.make_inst(3, [ir.ValBinding { val ← 13, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 14, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 2, rhs ← 2 }, o)
+        let ir.Inst sat_i32 ← ir.make_scalar_inst(4, 15, ir.ScalarTy.I32, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.SAddSat, lhs ← 2, rhs ← 2 }, o)
+        let ir.Inst fadd_f32 ← ir.make_scalar_inst(5, 16, ir.ScalarTy.F32, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 3, rhs ← 3 }, o)
+        let ir.Inst fma_f64 ← ir.make_scalar_inst(6, 17, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 4, b ← 4, c ← 4 }, o)
+        let ir.Inst bit_i32 ← ir.make_scalar_inst(7, 18, ir.ScalarTy.I32, variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 2, rhs ← 2 }, o)
+        let ir.Inst bnot_i64 ← ir.make_scalar_inst(8, 19, ir.ScalarTy.I64, variant ir.ScalarOp.BitNot { val ← 10 }, o)
+        let ir.Inst fcmp_f64 ← ir.make_scalar_inst(9, 20, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.FLt, lhs ← 4, rhs ← 4 }, o)
+        let ir.Inst sel_f32 ← ir.make_scalar_inst(10, 21, ir.ScalarTy.F32, variant ir.ScalarOp.Select { cond ← 20, then_val ← 3, else_val ← 16 }, o)
+        let ir.Inst promote ← ir.make_scalar_inst(11, 22, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.FloatPromote, src ← 3, dst_ty ← ir.ScalarTy.F64 }, o)
+        let ir.Inst cp_i32 ← ir.make_scalar_inst(12, 23, ir.ScalarTy.I32, variant ir.ScalarOp.Copy { src ← 2 }, o)
+        let ir.Inst saddr ← ir.make_scalar_inst(13, 24, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o)
+        let ir.Inst daddr ← ir.make_scalar_inst(14, 25, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o)
+        let ir.Inst faddr ← ir.make_scalar_inst(15, 26, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o)
+        let ir.Inst padd ← ir.make_scalar_inst(16, 27, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 24, offset ← 10 }, o)
+        let ir.Inst ld_v128 ← ir.make_scalar_inst(17, 28, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, variant ir.ScalarOp.Load { addr ← 24, offset ← 0, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, flags ← mf }, o)
+        let ir.Inst st_f64 ← ir.make_void_inst(18, variant ir.ScalarOp.Store { addr ← 24, offset ← 0, val ← 4, flags ← mf }, o)
+        let ir.Inst fence ← ir.make_void_inst(19, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, o)
+        let ir.Inst mcpy ← ir.make_void_inst(20, variant ir.ScalarOp.MemCopy { dst ← 24, src ← 25, len ← 2 }, o)
+        let ir.Inst mzero ← ir.make_void_inst(21, variant ir.ScalarOp.MemZero { dst ← 24, len ← 2 }, o)
+        let ir.Inst call1 ← ir.make_scalar_inst(22, 29, ir.ScalarTy.I32, variant ir.ScalarOp.Call { func ← 0, args ← [2] }, o)
+        let ir.Inst call_imp ← ir.make_scalar_inst(23, 30, ir.ScalarTy.I32, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [2] }, o)
+        let ir.Inst call_ind ← ir.make_inst(24, [ir.ValBinding { val ← 31, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 32, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 26, sig ← sig_two, args ← [2] }, o)
+        let ir.Inst atom32 ← ir.make_scalar_inst(25, 33, ir.ScalarTy.I32, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Add, addr ← 24, val ← 2, expected ← null, ordering ← ir.Ordering.SeqCst }, o)
+        let ir.Inst mem_leg ← ir.Inst { id ← 26, result ← 34, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Memory { addr ← 2, offset ← 0, alignment ← 4, stored ← null }, origin ← o }
+        let ir.Inst call_ind1 ← ir.make_scalar_inst(27, 35, ir.ScalarTy.I32, variant ir.ScalarOp.CallIndirect { callee ← 26, sig ← sig_one, args ← [2] }, o)
+
+        let map<signed, ir.ScalarTy> tys ← make_ty_map([ir.ValBinding { val ← 0, ty ← ir.ScalarTy.I8 }, ir.ValBinding { val ← 1, ty ← ir.ScalarTy.I8 }, ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.F32 }, ir.ValBinding { val ← 4, ty ← ir.ScalarTy.F64 }, ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 24, ty ← ir.ScalarTy.Ptr }, ir.ValBinding { val ← 25, ty ← ir.ScalarTy.Ptr }, ir.ValBinding { val ← 26, ty ← ir.ScalarTy.Ptr }])
+
+        for from [arm, x64] let native_p {
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, c_i64, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, add_i8, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, div_i8, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, ovf_i32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, sat_i32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, fadd_f32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, fma_f64, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, bit_i32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, bnot_i64, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, fcmp_f64, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, sel_f32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, promote, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, cp_i32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, saddr, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, daddr, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, faddr, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, padd, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, ld_v128, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, st_f64, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, fence, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, mcpy, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, mzero, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, call1, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, call_imp, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, call_ind, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, atom32, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, call_ind1, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(native_p, mem_leg, tys)) ≡ "refuse"
+        }
+
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, c_i64, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, add_i8, tys)) ≡ "expand"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, div_i8, tys)) ≡ "runtime-required"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, ovf_i32, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(wasm, sat_i32, tys), profile.Feature.SaturatingArith)
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, fadd_f32, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(wasm, fma_f64, tys), profile.Feature.Fma)
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, bit_i32, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, bnot_i64, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, fcmp_f64, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, sel_f32, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, promote, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, cp_i32, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, saddr, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, daddr, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(wasm, faddr, tys), profile.Feature.FuncAddr)
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, padd, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(wasm, ld_v128, tys), profile.Feature.Simd128)
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, st_f64, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, fence, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, mcpy, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, mzero, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, call1, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, call_imp, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, call_ind, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(wasm, atom32, tys), profile.Feature.Atomics)
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm, mem_leg, tys)) ≡ "direct"
+    }
+
+    test "wide i128 ops classify via wide rules and record runtime helpers" {
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+        let profile.TargetProfile x64 ← profile.x86_64_unknown_linux_gnu()
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let profile.TargetProfile wasm_wide ← profile_with_extra(wasm, [profile.Feature.I128Arith, profile.Feature.MulOvf64, profile.Feature.SaturatingArith])
+        let ir.Origin o ← orig(2, 0, 5)
+        let ir.Inst add128 ← ir.make_scalar_inst(0, 2, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst div128 ← ir.make_scalar_inst(1, 3, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst urem128 ← ir.make_scalar_inst(2, 4, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.URem, lhs ← 0, rhs ← 1 }, o)
+        let ir.Inst sitofp ← ir.make_scalar_inst(3, 5, ir.ScalarTy.F64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SIntToFloat, src ← 0, dst_ty ← ir.ScalarTy.F64 }, o)
+        let ir.Inst fptosi ← ir.make_scalar_inst(4, 6, ir.ScalarTy.I128, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.HalfEven }, src ← 5, dst_ty ← ir.ScalarTy.I128 }, o)
+        let ir.Inst sext128 ← ir.make_scalar_inst(5, 7, ir.ScalarTy.I128, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 8, dst_ty ← ir.ScalarTy.I128 }, o)
+        let map<signed, ir.ScalarTy> tys ← make_ty_map([ir.ValBinding { val ← 0, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 1, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 5, ty ← ir.ScalarTy.F64 }, ir.ValBinding { val ← 8, ty ← ir.ScalarTy.I64 }])
+
+        for from [arm, x64, wasm_wide] let prof {
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, add128, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, sext128, tys)) ≡ "direct"
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, div128, tys)) ≡ "runtime-required"
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, urem128, tys)) ≡ "runtime-required"
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, sitofp, tys)) ≡ "runtime-required"
+            assert legalize.decision_name(legalize.classify_inst_typed(prof, fptosi, tys)) ≡ "runtime-required"
+        }
+
+        expect_refused_feature(legalize.classify_inst_typed(wasm, add128, tys), profile.Feature.I128Arith)
+        expect_refused_feature(legalize.classify_inst_typed(wasm, fptosi, tys), profile.Feature.I128Arith)
+
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [add128, div128, sitofp, fptosi], term ← variant ir.Term.Return { values ← [6] }, term_origin ← orig(2, 0, -1) }
+        let ir.Func f ← ir.Func { id ← 2, name ← "wide_mix", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I128, origin ← orig(2, 0, -1) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I128, origin ← orig(2, 0, -1) }], rets ← [ir.ScalarTy.I128], entry_block ← 0, blocks ← [b0] }
+        let legalize.LegalizedFunc lf ← legalize.legalize_func(arm, vf_of(f))
+        assert lf.refusals.is_empty()
+        assert lf.requirements.length() ≡ 3
+        assert lf.requirements[0].symbol ≡ "__faber_isa_i128_sdiv_floor"
+        assert lf.requirements[1].symbol ≡ "__faber_isa_sitofp_i128_f64"
+        assert lf.requirements[2].symbol ≡ "__faber_isa_fptosi_f64_i128_half_even"
+        let list<legalize.LegalizeError> ready ← legalize.check_encoding_ready(lf)
+        assert ready.length() ≡ 3
+        assert ready[0].kind ≡ "unresolved-runtime"
+    }
+
+    test "enforces all 12 profile feature gates and fails closed on i128 atomics" {
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+        let ir.Origin o ← orig(3, 0, 1)
+        let ir.FuncSig multi_sig ← ir.FuncSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I32, ir.ScalarTy.I8], cc ← types.CallConv.FaberFast }
+        let map<signed, ir.ScalarTy> tys ← make_ty_map([ir.ValBinding { val ← 0, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 1, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I128 }, ir.ValBinding { val ← 3, ty ← ir.ScalarTy.F32 }, ir.ValBinding { val ← 4, ty ← ir.ScalarTy.F64 }, ir.ValBinding { val ← 5, ty ← ir.ScalarTy.Ptr }, ir.ValBinding { val ← 6, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 } }])
+
+        let ir.Inst i64_op ← ir.make_scalar_inst(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.BitNot { val ← 1 }, o)
+        let ir.Inst div_op ← ir.make_scalar_inst(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 0 }, o)
+        let ir.Inst f32_op ← ir.make_scalar_inst(2, 12, ir.ScalarTy.F32, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 3, rhs ← 3 }, o)
+        let ir.Inst f64_op ← ir.make_scalar_inst(3, 13, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Mul, lhs ← 4, rhs ← 4 }, o)
+        let ir.Inst i128_op ← ir.make_scalar_inst(4, 14, ir.ScalarTy.I128, variant ir.ScalarOp.BitNot { val ← 2 }, o)
+        let ir.Inst fma_op ← ir.make_scalar_inst(5, 15, ir.ScalarTy.F32, variant ir.ScalarOp.Fma { a ← 3, b ← 3, c ← 3 }, o)
+        let ir.Inst simd_op ← ir.make_scalar_inst(6, 16, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, variant ir.ScalarOp.Copy { src ← 6 }, o)
+        let ir.Inst mret_op ← ir.make_inst(7, [ir.ValBinding { val ← 17, ty ← ir.ScalarTy.I32 }, ir.ValBinding { val ← 18, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.CallIndirect { callee ← 5, sig ← multi_sig, args ← [0] }, o)
+        let ir.Inst atom_op ← ir.make_scalar_inst(8, 19, ir.ScalarTy.I32, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 5, val ← null, expected ← null, ordering ← ir.Ordering.Acquire }, o)
+        let ir.Inst sat_op ← ir.make_scalar_inst(9, 20, ir.ScalarTy.I32, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.UAddSat, lhs ← 0, rhs ← 0 }, o)
+        let ir.Inst mulovf64_op ← ir.make_inst(10, [ir.ValBinding { val ← 21, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 22, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SMulOvf, lhs ← 1, rhs ← 1 }, o)
+        let ir.Inst faddr_op ← ir.make_scalar_inst(11, 23, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o)
+
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Int64), i64_op, tys), profile.Feature.Int64)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.IntDiv), div_op, tys), profile.Feature.IntDiv)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Float32), f32_op, tys), profile.Feature.Float32)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Float64), f64_op, tys), profile.Feature.Float64)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.I128Arith), i128_op, tys), profile.Feature.I128Arith)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Fma), fma_op, tys), profile.Feature.Fma)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Simd128), simd_op, tys), profile.Feature.Simd128)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.MultiReturn), mret_op, tys), profile.Feature.MultiReturn)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Atomics), atom_op, tys), profile.Feature.Atomics)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.SaturatingArith), sat_op, tys), profile.Feature.SaturatingArith)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.MulOvf64), mulovf64_op, tys), profile.Feature.MulOvf64)
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.FuncAddr), faddr_op, tys), profile.Feature.FuncAddr)
+
+        # i128 atomics and invalid atomic orderings fail closed even on full native profiles.
+        let ir.Inst atom_i128 ← ir.make_scalar_inst(12, 24, ir.ScalarTy.I128, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 5, val ← null, expected ← null, ordering ← ir.Ordering.SeqCst }, o)
+        let ir.Inst atom_bad_ord ← ir.make_scalar_inst(13, 25, ir.ScalarTy.I32, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Load, addr ← 5, val ← null, expected ← null, ordering ← ir.Ordering.Release }, o)
+        assert legalize.decision_name(legalize.classify_inst_typed(arm, atom_i128, tys)) ≡ "refuse"
+        assert legalize.decision_name(legalize.classify_inst_typed(arm, atom_bad_ord, tys)) ≡ "refuse"
+        assert legalize.decision_name(legalize.classify_inst_typed(profile.x86_64_unknown_linux_gnu(), atom_i128, tys)) ≡ "refuse"
+
+        # Function-level MultiReturn refusal on Func.rets.
+        let ir.Block mb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [0, 1] }, term_origin ← o }
+        let ir.Func mf_fn ← ir.Func { id ← 3, name ← "mret", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I8, origin ← o }], rets ← [ir.ScalarTy.I32, ir.ScalarTy.I8], entry_block ← 0, blocks ← [mb] }
+        let legalize.LegalizedFunc lf_mret ← legalize.legalize_func(profile_without(arm, profile.Feature.MultiReturn), vf_of(mf_fn))
+        assert lf_mret.refusals.length() ≡ 1
+        assert legalize.check_encoding_ready(lf_mret).length() ≡ 1
+    }
+
+    test "v128 unaligned vs misaligned access, float conversions, and wasm32 gating" {
+        let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let profile.TargetProfile wasm_simd ← profile_with_extra(wasm, [profile.Feature.Simd128, profile.Feature.Atomics])
+        let ir.Origin o ← orig(4, 0, 2)
+        let ir.Inst ld_unaligned ← ir.make_scalar_inst(0, 2, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }, variant ir.ScalarOp.Load { addr ← 0, offset ← 3, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }, flags ← types.mem_unaligned() }, o)
+        let ir.Inst ld_bad_align ← ir.make_scalar_inst(1, 3, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }, flags ← types.MemFlags { align ← variant types.AlignFact.Bytes { n ← 3 }, volatile ← false } }, o)
+        let ir.Inst fptosi32 ← ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← variant ir.ConvertOp.FloatToSInt { mode ← types.RoundingMode.Trunc }, src ← 1, dst_ty ← ir.ScalarTy.I32 }, o)
+        let map<signed, ir.ScalarTy> tys ← make_ty_map([ir.ValBinding { val ← 0, ty ← ir.ScalarTy.Ptr }, ir.ValBinding { val ← 1, ty ← ir.ScalarTy.F64 }])
+
+        assert legalize.decision_name(legalize.classify_inst_typed(arm, ld_unaligned, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm_simd, ld_unaligned, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(arm, ld_bad_align, tys)) ≡ "refuse"
+        assert legalize.decision_name(legalize.classify_inst_typed(arm, fptosi32, tys)) ≡ "direct"
+        assert legalize.decision_name(legalize.classify_inst_typed(wasm_simd, fptosi32, tys)) ≡ "direct"
+        expect_refused_feature(legalize.classify_inst_typed(profile_without(arm, profile.Feature.Float64), fptosi32, tys), profile.Feature.Float64)
+
+        # Full legalize_func gate on baseline wasm32 refuses FMA/SIMD/atomics while accepting narrow expansion.
+        let ir.Inst fma_inst ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F32, variant ir.ScalarOp.Fma { a ← 0, b ← 0, c ← 0 }, o)
+        let ir.Inst atom_inst ← ir.make_void_inst(1, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 1, val ← 2, expected ← null, ordering ← ir.Ordering.Release }, o)
+        let ir.Inst simd_inst ← ir.make_scalar_inst(2, 11, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }, variant ir.ScalarOp.Load { addr ← 1, offset ← 0, ty ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }, flags ← types.mem_natural() }, o)
+        let ir.Block wb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [fma_inst, atom_inst, simd_inst], term ← variant ir.Term.Return { values ← [10] }, term_origin ← o }
+        let ir.Func wf ← ir.Func { id ← 4, name ← "wasm_gate", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.F32, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.Ptr, origin ← o }, ir.FuncParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← o }], rets ← [ir.ScalarTy.F32], entry_block ← 0, blocks ← [wb] }
+        let legalize.LegalizedFunc lf_wasm ← legalize.legalize_func(wasm, vf_of(wf))
+        assert lf_wasm.refusals.length() ≡ 3
+        assert legalize.check_encoding_ready(lf_wasm).length() ≡ 3
+
+        let legalize.LegalizedFunc lf_arm ← legalize.legalize_func(arm, vf_of(wf))
+        assert lf_arm.refusals.is_empty()
+        assert legalize.check_encoding_ready(lf_arm).is_empty()
+    }
 }
