@@ -1502,6 +1502,7 @@ fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTok
         case types.WireFamily.Canonical then wire_family ← "canonical"
         case types.WireFamily.Legacy then wire_family ← "legacy"
     }
+
     let CguConfig bound_cfg ← CguConfig { cgu_count ← cfg.cgu_count, policy ← cfg.policy, emit_version ← cfg.emit_version, producer_build_identity ← cfg.producer_build_identity, llvm_major ← cfg.llvm_major, opt_level ← cfg.opt_level, thinlto ← cfg.thinlto, wire_family ← wire_family, wire_version ← decoded.header.version }
     return emit_cgus_with_tokens(valid, arch, tokens, bound_cfg)
 }
