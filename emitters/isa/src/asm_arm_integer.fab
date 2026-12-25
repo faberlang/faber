@@ -75,6 +75,8 @@ fn decode(signed w) → string {
         return "§ §, §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), reg(ra, wide, false))
     }
 
+    if w ∧ 0xfffffc1f ≡ 0x72001c1f then return "tst §, #0xff"(reg(rn, false, false))
+
     if w ∧ 0x7fe00c00 ≡ 0x1a800000 then return "csel §, §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), cond((w ⇒ 12) ∧ 15))
 
     if w ∧ 0x7fe00c00 ≡ 0x1a800400 then return "csinc §, §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), cond((w ⇒ 12) ∧ 15))
@@ -95,5 +97,9 @@ test "integer instruction operands and refusal" {
     assert decode(0x93401c20) ≡ "sbfm x0, x1, #0, #7"
     assert decode(0x9b028020) ≡ "msub x0, x1, x2, x0"
     assert decode(0xa9bf53f3) ≡ "stp x19, x20, [sp, #-16]!"
+    assert decode(0x72001c1f) ≡ "tst w0, #0xff"
+    assert decode(0x72001cbf) ≡ "tst w5, #0xff"
+    assert decode(0x72001d3f) ≡ "tst w9, #0xff"
+    assert decode(0x72001fff) ≡ "tst wzr, #0xff"
     assert decode(0xd503201f) ≡ ""
 }
