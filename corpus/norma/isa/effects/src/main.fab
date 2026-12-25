@@ -26,6 +26,7 @@ fn eval_const(ir.ScalarConst c) → signed {
         case ir.ScalarConst.I16 let v then return v
         case ir.ScalarConst.I32 let v then return v
         case ir.ScalarConst.I64 let v then return v
+        case _ then panic "unsupported const in interpreter"
     }
 }
 
@@ -67,6 +68,7 @@ fn eval_cmp(ir.CmpOp op, signed lhs, signed rhs) → signed {
         case ir.CmpOp.ULe then cond ← lhs ≼ rhs
         case ir.CmpOp.UGt then cond ← lhs ≻ rhs
         case ir.CmpOp.UGe then cond ← lhs ≽ rhs
+        case _ then panic "unsupported cmp op in interpreter"
     }
 
     if cond then return 1
@@ -152,6 +154,7 @@ fn eval_block_step(ir.Func f, ir.Block b, mut map<signed, signed> env) → EvalR
         case ir.Term.Branch let ?, ?, ? then return null
         case ir.Term.Return let values then return eval_return_vals(values, env)
         case ir.Term.Trap let kind, code then return variant EvalResult.Trapped { kind ← kind, code ← code }
+        case _ then panic "unsupported terminator in interpreter"
     }
 }
 

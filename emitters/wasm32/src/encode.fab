@@ -464,6 +464,7 @@ fn cmp_opcode_i32(ir.CmpOp op) → signed {
         case ir.CmpOp.ULe then return binary.OP_I32_LE_U
         case ir.CmpOp.UGt then return binary.OP_I32_GT_U
         case ir.CmpOp.UGe then return binary.OP_I32_GE_U
+        case _ then panic "wasm32 encode: unsupported full-LIR CmpOp"
     }
 }
 
@@ -479,6 +480,7 @@ fn cmp_opcode_i64(ir.CmpOp op) → signed {
         case ir.CmpOp.ULe then return binary.OP_I64_LE_U
         case ir.CmpOp.UGt then return binary.OP_I64_GT_U
         case ir.CmpOp.UGe then return binary.OP_I64_GE_U
+        case _ then panic "wasm32 encode: unsupported full-LIR CmpOp"
     }
 }
 
@@ -536,6 +538,7 @@ fn emit_convert(mut binary.ByteBuf buf, ir.ConvertOp op, ir.ScalarTy src_ty, ir.
                 emit_mask_i32(mut buf, dst_ty)
             }
         }
+        case _ then panic "wasm32 encode: unsupported full-LIR ConvertOp"
     }
 }
 

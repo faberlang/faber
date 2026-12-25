@@ -397,6 +397,7 @@ fn lower_scalar_ty(ir.ScalarTy ty, profile.TargetProfile p, ir.Origin orig) → 
             require profile.supports(p, profile.Feature.Int64) throw make_error(StackPlanErrorKind.UnsupportedType, orig.lir_func, orig.lir_block, orig.lir_inst, orig, "target `§` lacks int-64 support for wasm32 stack plan"(p.id))
             return WasmValTy.I64
         }
+        case _ then throw make_error(StackPlanErrorKind.UnsupportedType, orig.lir_func, orig.lir_block, orig.lir_inst, orig, "unsupported type `§` in wasm32 scalar stack plan"(ir.scalar_ty_name(ty)))
     }
 }
 
@@ -592,6 +593,7 @@ fn emit_const_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst, ir.ScalarC
         case ir.ScalarConst.I64 let v {
             let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.ConstI64 { value ← v }, make_effect(empty, [WasmValTy.I64], false), inst.origin)
         }
+        case _ then panic "unsupported full-LIR ScalarConst in wasm32 scalar stack plan"
     }
 
     emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
@@ -647,6 +649,7 @@ fn emit_scalar_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst) → void 
             let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Convert { op ← op, src_ty ← ss.source_ty, dst_ty ← dst_ty, src_wasm_ty ← ss.wasm_ty, dst_wasm_ty ← dst.wasm_ty }, make_effect([ss.wasm_ty], [dst.wasm_ty], false), inst.origin)
             emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
         }
+        case _ then panic "unsupported full-LIR ScalarOp in wasm32 scalar stack plan"
     }
 }
 
@@ -700,6 +703,7 @@ fn emit_block_term(mut PlanBuilder pb, ir.Block b, signed parent_region, signed 
         case ir.Term.Trap let kind, code {
             let signed ? ← emit_op(mut pb, null, b.id, variant StackOp.Trap { kind ← kind, code ← code }, make_effect(empty, empty, true), b.term_origin)
         }
+        case _ then panic "unsupported full-LIR Term in wasm32 scalar stack plan"
     }
 }
 

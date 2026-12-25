@@ -123,6 +123,7 @@ fn cmp_op_name(ir.CmpOp op) → string {
         case ir.CmpOp.ULe then return "ule"
         case ir.CmpOp.UGt then return "ugt"
         case ir.CmpOp.UGe then return "uge"
+        case _ then panic "unsupported full-LIR CmpOp in scalar isa-dump v1"
     }
 }
 
@@ -131,6 +132,7 @@ fn convert_op_name(ir.ConvertOp op) → string {
         case ir.ConvertOp.SExt then return "sext"
         case ir.ConvertOp.ZExt then return "zext"
         case ir.ConvertOp.Trunc then return "trunc"
+        case _ then panic "unsupported full-LIR ConvertOp in scalar isa-dump v1"
     }
 }
 
@@ -140,6 +142,7 @@ fn fmt_const(ir.ScalarConst c) → string {
         case ir.ScalarConst.I16 let value then return "i16:§"(value)
         case ir.ScalarConst.I32 let value then return "i32:§"(value)
         case ir.ScalarConst.I64 let value then return "i64:§"(value)
+        case _ then panic "unsupported full-LIR ScalarConst in scalar isa-dump v1"
     }
 }
 
@@ -157,6 +160,7 @@ fn fmt_op(ir.ScalarOp op) → string {
         }
         case ir.ScalarOp.Copy let src then return "copy v§"(src)
         case ir.ScalarOp.Convert let cop, src, dst_ty then return "convert.§{op} v§{src} -> §{dst}"(op: convert_op_name(cop), src: src, dst: ir.scalar_ty_name(dst_ty))
+        case _ then panic "unsupported full-LIR ScalarOp in scalar isa-dump v1"
     }
 }
 
@@ -176,6 +180,7 @@ fn fmt_term(ir.Term term, ir.Origin term_origin) → string {
         case ir.Term.Branch let cond, then_edge, else_edge then return "branch v§{cond} then §{te} else §{ee} @§{orig}"(cond: cond, te: fmt_edge(then_edge), ee: fmt_edge(else_edge), orig: orig)
         case ir.Term.Return let values then return "return [§{vals}] @§{orig}"(vals: fmt_val_list(values), orig: orig)
         case ir.Term.Trap let kind, code then return "trap §{kind} code=§{code} @§{orig}"(kind: types.trap_name(kind), code: code, orig: orig)
+        case _ then panic "unsupported full-LIR Term in scalar isa-dump v1"
     }
 }
 

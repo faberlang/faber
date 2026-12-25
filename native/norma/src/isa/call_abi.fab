@@ -231,6 +231,7 @@ fn abi_arg_ty_from_scalar(ir.ScalarTy ty) → AbiArgTy {
         case ir.ScalarTy.I16 then return AbiArgTy.I16
         case ir.ScalarTy.I32 then return AbiArgTy.I32
         case ir.ScalarTy.I64 then return AbiArgTy.I64
+        case _ then panic "unsupported type `§` in scalar call_abi"(ir.scalar_ty_name(ty))
     }
 }
 

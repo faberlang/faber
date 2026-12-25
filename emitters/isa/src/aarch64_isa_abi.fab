@@ -596,6 +596,7 @@ fn min_signed_for_ty(ir.ScalarTy ty) → signed {
         case ir.ScalarTy.I16 then return -32768
         case ir.ScalarTy.I32 then return -2147483648
         case ir.ScalarTy.I64 then return -9223372036854775807 - 1
+        case _ then panic "unsupported full-LIR ScalarTy in aarch64_isa_abi"
     }
 }
 
@@ -611,6 +612,7 @@ fn cmp_cond_code(ir.CmpOp op) → signed {
         case ir.CmpOp.ULe then return COND_LS
         case ir.CmpOp.UGt then return COND_HI
         case ir.CmpOp.UGe then return COND_CS
+        case _ then panic "unsupported float CmpOp in aarch64_isa_abi"
     }
 }
 
@@ -1607,6 +1609,7 @@ fn emit_convert_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, 
                 case ir.ScalarTy.I16 then cb.sxth(dst, r_src)
                 case ir.ScalarTy.I32 then cb.sxtw(dst, r_src)
                 case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+                case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR ScalarTy in SExt"
             }
 
             mask_narrow(mut cb, dst_ty, dst)
@@ -1619,6 +1622,7 @@ fn emit_convert_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, 
                 case ir.ScalarTy.I16 then cb.uxth(dst, r_src)
                 case ir.ScalarTy.I32 then cb.mov_w32(dst, r_src)
                 case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+                case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR ScalarTy in ZExt"
             }
         }
         case ir.ConvertOp.Trunc {
@@ -1627,8 +1631,10 @@ fn emit_convert_op(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns, 
                 case ir.ScalarTy.I16 then cb.uxth(dst, r_src)
                 case ir.ScalarTy.I32 then cb.mov_w32(dst, r_src)
                 case ir.ScalarTy.I64 then cb.mov_x64(dst, r_src)
+                case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR ScalarTy in Trunc"
             }
         }
+        case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR ConvertOp"
     }
 
     store_if_spilled(mut cb, assigns, fp, inst.result, dst)
@@ -1640,6 +1646,7 @@ fn scalar_const_bits(ir.ScalarConst c) → signed {
         case ir.ScalarConst.I16 let x then return x ∧ 0xFFFF
         case ir.ScalarConst.I32 let x then return x ∧ 0xFFFFFFFF
         case ir.ScalarConst.I64 let x then return x
+        case _ then panic "unsupported full-LIR ScalarConst in aarch64_isa_abi"
     }
 }
 
@@ -1679,6 +1686,7 @@ fn emit_scalar_inst(mut CodeBuf cb, map<signed, reg_plan.RegAssignment> assigns,
         }
         case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_op(mut cb, assigns, fp, inst, op, src, dst_ty)
         case ir.ScalarOp.Memory let ?, ?, ?, ? then throw "wasm32 linear memory is unsupported on aarch64"
+        case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR ScalarOp"
     }
 }
 
@@ -1711,6 +1719,7 @@ fn emit_block_term(mut CodeBuf cb, PreparedAArch64AbiFunc prep, map<signed, reg_
             emit_epilogue(mut cb, prep)
         }
         case ir.Term.Trap let ?, code then cb.brk(code)
+        case _ then throw "aarch64-isa-abi [unsupported]: unsupported full-LIR Term"
     }
 }
 
