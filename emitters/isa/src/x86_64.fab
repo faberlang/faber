@@ -2,6 +2,13 @@
 locale = "en"
 
 +++ latex explain
+Constant small \texttt{memcpy} and \texttt{memzero} operations (length in
+\texttt{0..=64}, zero-extended from the operand's integer width) emit
+straight-line unrolled 8-, 4-, 2-, and 1-byte \texttt{mov} loads/stores
+instead of \texttt{rep movsb}/\texttt{rep stosb} (\texttt{len == 0} emits
+nothing). Larger constant and dynamic lengths retain \texttt{rep movsb} and
+\texttt{rep stosb}.
+
 Signed wide division and remainder take a native-width \texttt{cqo} +
 \texttt{idiv} path only when both loaded operands are exact sign extensions of
 their low 64 bits and the pair is not \texttt{(INT64\_MIN, -1)} (since
@@ -1166,6 +1173,36 @@ fn compute_foldable_imm_consts(lir.LirFunc f) → map<string, signed> {
     }
 
     return out
+}
+
+fn compute_const_ints(lir.LirFunc f) → map<string, signed> {
+    mut map<string, signed> out ← {}
+
+    for from f.blocks let blk {
+        for from blk.insts let inst {
+            if inst.op ≡ "const" and inst.res_names.length() ≡ 1 and (inst.subop ≡ "i8" or inst.subop ≡ "i16" or inst.subop ≡ "i32" or inst.subop ≡ "i64") {
+                out[inst.res_names[0]] ← inst.imm
+            }
+        }
+    }
+
+    return out
+}
+
+fn const_mem_len(map<string, signed> const_ints, string val_name, string ty) → signed {
+    if ¬ (val_name ∈ const_ints) then return -1
+
+    mut signed n ← const_ints[val_name]
+
+    switch ty {
+        case "i8" then n ← n ∧ 0xFF
+        case "i16" then n ← n ∧ 0xFFFF
+        case "i32" then n ← n ∧ 0xFFFFFFFF
+    }
+
+    if n ≽ 0 and n ≼ 64 then return n
+
+    return -1
 }
 
 fn compute_fused_elided_vals(lir.LirFunc f) → map<string, bool> {
@@ -2956,7 +2993,7 @@ fn lower_int_sat(mut X86Emitter fe, string subop, string ty) → void ⇥ string
     throw "unsupported int.sat op in x86-64: " + subop + " (" + ty + ")"
 }
 
-fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -3093,6 +3130,41 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
             if inst.ty ≡ "seq-cst" then fe.mfence()
         }
         case "memcpy" {
+            let signed n ← const_mem_len(const_ints, inst.c, plan.val_types[inst.c])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, RDI)
+                load_val(mut fe, plan, inst.b, RSI)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.load_mem(8, RAX, RSI, off)
+                    fe.store_mem(8, RDI, off, RAX)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.load_mem(4, RAX, RSI, off)
+                    fe.store_mem(4, RDI, off, RAX)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.load_mem(2, RAX, RSI, off)
+                    fe.store_mem(2, RDI, off, RAX)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n {
+                    fe.load_mem(1, RAX, RSI, off)
+                    fe.store_mem(1, RDI, off, RAX)
+                }
+
+                return
+            }
+
             load_val(mut fe, plan, inst.a, RDI)
             load_val(mut fe, plan, inst.b, RSI)
             load_val(mut fe, plan, inst.c, RCX)
@@ -3100,6 +3172,35 @@ fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_con
             fe.rep_movsb()
         }
         case "memzero" {
+            let signed n ← const_mem_len(const_ints, inst.b, plan.val_types[inst.b])
+
+            if n ≽ 0 {
+                if n ≡ 0 then return
+
+                load_val(mut fe, plan, inst.a, RDI)
+                fe.xor_reg32(RAX, RAX)
+                mut signed off ← 0
+
+                for ∞ while off + 8 ≼ n {
+                    fe.store_mem(8, RDI, off, RAX)
+                    off ← off + 8
+                }
+
+                if off + 4 ≼ n {
+                    fe.store_mem(4, RDI, off, RAX)
+                    off ← off + 4
+                }
+
+                if off + 2 ≼ n {
+                    fe.store_mem(2, RDI, off, RAX)
+                    off ← off + 2
+                }
+
+                if off + 1 ≼ n then fe.store_mem(1, RDI, off, RAX)
+
+                return
+            }
+
             load_val(mut fe, plan, inst.a, RDI)
             load_val(mut fe, plan, inst.b, RCX)
             zero_ext_to_64(mut fe, plan.val_types[inst.b], RCX)
@@ -3618,6 +3719,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
     if opt_basic then opt.optimize_function_lir(mut func)
 
     let list<signed> block_order ← lir.order_blocks(func)
+    let map<string, signed> const_ints ← compute_const_ints(func)
     let map<string, signed> imm_consts ← when opt_basic then compute_foldable_imm_consts(func) else {}
     mut map<string, bool> elided ← {}
 
@@ -3907,7 +4009,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
                 }
             }
 
-            lower_inst(mut fe, plan, imm_consts, blk.insts[i], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
+            lower_inst(mut fe, plan, imm_consts, const_ints, blk.insts[i], base_byte_off, fn_sym_map, data_sym_map, fn_param_tys_map)
             i ↑
         }
 
@@ -6153,6 +6255,98 @@ describe "guarded wide signed division and remainder" {
             assert ¬ disasm.contains(".byte")
             assert x86_count_substr(disasm, "idiv rsi") ≡ 2
             assert x86_count_substr(disasm, "__faber_rt_v1_trap_kind_site") ≡ 3
+        }
+        catch err {
+            panic err
+        }
+    }
+}
+
+describe "constant small memzero and memcpy lowering" {
+    test "unrolls memzero across sizes 0..=64 and keeps rep stosb for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mz") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 §))) (inst (res) (memzero v0 v1)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, basic)
+                    check_elf64_x86_64(elf_bytes)
+                    let string disasm ← x86.compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ disasm.contains(".byte")
+
+                    if n ≼ 64 {
+                        assert ¬ disasm.contains("rep stosb")
+                        assert ¬ disasm.contains("j")
+                    }
+                    else {
+                        assert disasm.contains("rep stosb")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ disasm.contains("[rdi")
+                    }
+                    elif n ≡ 16 {
+                        assert x86_count_substr(disasm, "[rdi") ≡ 2
+                    }
+                }
+            }
+            catch err {
+                panic err
+            }
+        }
+    }
+
+    test "unrolls memcpy across sizes 0..=64 and keeps rep movsb for larger sizes" {
+        let list<signed> sizes ← [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 24, 40, 64, 65, 136]
+
+        for from sizes let n {
+            let string input ← «(lir (schema 1) (name "mc") (entries (entry export "mc" fn0)) (functions (fn fn0 "mc" (sig (cc fast) (params ptr ptr) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 ptr)) (inst (res (v2 i64)) (const (i64 §))) (inst (res) (memcpy v0 v1 v2)) (ret)))))»(n)
+
+            do {
+                for from [false, true] let basic {
+                    let list<signed> elf_bytes ← x86.compile_lir_sexp_to_elf(input, basic)
+                    check_elf64_x86_64(elf_bytes)
+                    let string disasm ← x86.compile_lir_asm(input, basic, lir.default_display_tokens())
+                    assert ¬ disasm.contains(".byte")
+
+                    if n ≼ 64 {
+                        assert ¬ disasm.contains("rep movsb")
+                        assert ¬ disasm.contains("j")
+                    }
+                    else {
+                        assert disasm.contains("rep movsb")
+                    }
+
+                    if n ≡ 0 {
+                        assert ¬ disasm.contains("[rsi")
+                        assert ¬ disasm.contains("[rdi")
+                    }
+                    elif n ≡ 16 {
+                        assert x86_count_substr(disasm, "[rsi") ≡ 2
+                        assert x86_count_substr(disasm, "[rdi") ≡ 2
+                    }
+                }
+            }
+            catch err {
+                panic err
+            }
+        }
+    }
+
+    test "respects narrow integer width and falls back for negative constants" {
+        let string neg64 ← «(lir (schema 1) (name "mz_neg64") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string neg32 ← «(lir (schema 1) (name "mz_neg32") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (const (i32 -1))) (inst (res) (memzero v0 v1)) (ret)))))»
+        let string u8_16 ← «(lir (schema 1) (name "mz_u8") (entries (entry export "mz" fn0)) (functions (fn fn0 "mz" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i8)) (const (i8 16))) (inst (res) (memzero v0 v1)) (ret)))))»
+
+        do {
+            let string a_neg64 ← x86.compile_lir_asm(neg64, true, lir.default_display_tokens())
+            let string a_neg32 ← x86.compile_lir_asm(neg32, true, lir.default_display_tokens())
+            let string a_u8_16 ← x86.compile_lir_asm(u8_16, true, lir.default_display_tokens())
+            assert ¬ a_neg64.contains(".byte") and a_neg64.contains("rep stosb")
+            assert ¬ a_neg32.contains(".byte") and a_neg32.contains("rep stosb")
+            assert ¬ a_u8_16.contains(".byte") and ¬ a_u8_16.contains("rep stosb") and x86_count_substr(a_u8_16, "[rdi") ≡ 2
         }
         catch err {
             panic err
