@@ -1045,9 +1045,12 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
             return;
         }
     }
-    if args.target == "isa" {
+    if matches!(args.target.as_str(), "isa" | "llvm") {
         #[cfg(not(feature = "lir"))]
-        fail_unavailable("isa corpus target requires a faber build with feature `lir`");
+        fail_unavailable(&format!(
+            "{} corpus target requires a faber build with feature `lir`",
+            args.target
+        ));
     }
     if suite.from_default && standard_targets::requires_external_emitter(&args.target) {
         if let Err(message) = super::emitter_plugin::discover(&args.target) {
@@ -1399,6 +1402,7 @@ fn discover_suite(root: &Path, target: &str) -> Result<DiscoveredSuite, SuiteErr
     if !matches!(target, "interpreter" | "clif-jit")
         && !suite.targets.contains_key(target)
         && !standard_targets::has_default(target)
+        && !standard_targets::has_opt_in(target)
     {
         return Err(SuiteError::with_status(
             exit_status::USAGE,
@@ -1517,7 +1521,9 @@ fn load_suite_with_profile(
     } else {
         match suite_recipe {
             Some(recipe) => Some(recipe.clone()),
-            None => match standard_targets::default_recipe(target, profile)? {
+            None => match standard_targets::default_recipe(target, profile)?
+                .or_else(|| standard_targets::opt_in_recipe(target, profile))
+            {
                 Some(recipe) => Some(recipe),
                 None => {
                     return Err(SuiteError::with_status(

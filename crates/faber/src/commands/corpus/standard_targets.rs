@@ -51,20 +51,40 @@ pub(super) const STANDARD_TARGETS: &[&str] = &[
     "mir",
 ];
 
+/// Explicitly opt-in targets served without a suite recipe when named via
+/// `--target <name>`. Excluded from `STANDARD_TARGETS` and default corpus legs
+/// until separately promoted by the operator.
+pub(super) const OPT_IN_TARGETS: &[&str] = &["llvm"];
+
 /// Whether `target` is a standard target the harness can serve by default.
 pub(super) fn has_default(target: &str) -> bool {
     STANDARD_TARGETS.contains(&target)
 }
 
-/// Whether `target`'s default recipe requires an installed `faber-emit-<target>`
-/// external emitter plugin, so `cmd_corpus` can fail fast with `UNAVAILABLE`
-/// before staging any cases.
+/// Whether `target` is an explicitly opt-in target the harness can serve.
+pub(super) fn has_opt_in(target: &str) -> bool {
+    OPT_IN_TARGETS.contains(&target)
+}
+
+/// Whether `target`'s default or opt-in recipe requires an installed
+/// `faber-emit-<target>` external emitter plugin, so `cmd_corpus` can fail
+/// fast with `UNAVAILABLE` before staging any cases.
 pub(super) fn requires_external_emitter(target: &str) -> bool {
     match target {
-        "go" | "swift" | "c" | "ts" | "python" | "wasm" | "isa" => true,
+        "go" | "swift" | "c" | "ts" | "python" | "wasm" | "isa" | "llvm" => true,
         #[cfg(not(feature = "corpus-rust"))]
         "rust" => true,
         _ => false,
+    }
+}
+
+/// The harness recipe for an explicitly opt-in target under `profile`.
+/// Returns `None` for targets outside `OPT_IN_TARGETS`.
+pub(super) fn opt_in_recipe(target: &str, profile: RecipeProfile) -> Option<SuiteTarget> {
+    let release = profile == RecipeProfile::Release;
+    match target {
+        "llvm" => Some(plugin_product_recipe("llvm", "o", release)),
+        _ => None,
     }
 }
 
