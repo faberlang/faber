@@ -2088,3 +2088,66 @@ fn db_execute_and_query_roundtrip_empty_all_string_and_null_params() {
     __faber_clif_v1_sermo_drain(arena, close_call);
     assert_eq!(__faber_clif_v1_sermo_failed(arena, close_call), 0);
 }
+
+#[test]
+fn sermo_release_tombstones_slot_and_drops_reply_bytes_payload() {
+    let arena = crate::Arena::new();
+    let a = std::ptr::from_ref(&arena);
+    let route = "runtime:echo";
+    let payload: Vec<u8> = (0..4096).map(|i| (i % 256) as u8).collect();
+    let packed = crate::packed_byte_list::packed_new_from(a, &payload);
+    let boxed = a.put(crate::Present {
+        tag: crate::TAG_PACKED_BYTES,
+        bits: packed as i64,
+    });
+
+    // Repeated one-shot open -> materialize -> release must reuse the slot and free Reply::Bytes.
+    let mut prev_handle = 0_i64;
+    let mut slot_count = None;
+    for _ in 0..32 {
+        let handle = unsafe { __faber_clif_v1_sermo_open(a, route.as_ptr(), route.len() as i64) };
+        assert!(handle > 0);
+        assert_ne!(handle, prev_handle);
+        unsafe { __faber_clif_v1_sermo_set_opener_bytes(a, handle, boxed) };
+        let out =
+            super::__faber_clif_v1_sermo_materialize_packed_bytes(a, handle, std::ptr::null_mut());
+        assert_eq!(__faber_clif_v1_sermo_failed(a, handle), 0);
+        assert_eq!(
+            unsafe { crate::packed_byte_list::packed_bytes(out) },
+            payload.as_slice()
+        );
+        let raw_slot = {
+            let mut table = CONVERSATIONS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let open = slot(&mut table, handle).expect("live slot before release");
+            assert!(matches!(
+                open.conversation.served,
+                Some(Ok(Reply::Bytes(_)))
+            ));
+            std::ptr::from_mut(open)
+        };
+        super::__faber_clif_v1_sermo_release(a, handle);
+        // Cached payload is dropped immediately and the table entry is tombstoned.
+        unsafe {
+            assert!((*raw_slot).conversation.served.is_none());
+            assert!((*raw_slot).conversation.opener.is_empty());
+            assert!((*raw_slot).closed);
+            assert!((*raw_slot).registered.is_none());
+        }
+        assert_eq!(__faber_clif_v1_sermo_failed(a, handle), 1);
+        super::__faber_clif_v1_sermo_release(a, handle);
+        let table_len = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .slots
+            .len();
+        match slot_count {
+            None => slot_count = Some(table_len),
+            Some(expected) => assert_eq!(table_len, expected, "CONVERSATIONS table grew"),
+        }
+        prev_handle = handle;
+    }
+    super::__faber_clif_v1_sermo_release(a, 0);
+    super::__faber_clif_v1_sermo_release(a, i64::MAX);
+}

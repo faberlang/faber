@@ -1,9 +1,331 @@
 use super::{
-    BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, IntCC, Lowered,
-    MirConversion, MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType,
-    ModuleState, Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
+    BitsWidth, Block, Decline, FunctionLower, FxHashMap, FxHashSet, InstBuilder, IntCC, Lowered,
+    MirBlockId, MirConversion, MirFunction, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase,
+    MirProgram, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    ModuleState, Primitive, Rep, Slot, Type, TypeId, Value, abi, convert, resolve, trap_text,
+    types,
 };
 use crate::lower::conversion_payload::label;
+use radix_mir::visit::{
+    MirVisitor, terminator_successors, walk_aggregate, walk_callee, walk_operand, walk_place,
+    walk_runtime_call, walk_value,
+};
+
+#[derive(Clone, Copy)]
+struct OneShotCandidate {
+    open_block: MirBlockId,
+    open_stmt: usize,
+    writes: usize,
+    set_opener: Option<(MirBlockId, usize)>,
+    convert: Option<(MirBlockId, usize)>,
+    bad: bool,
+}
+
+#[derive(Clone, Copy)]
+enum AllowedSermoUse {
+    None,
+    SetOpener(Slot),
+    Convert(Slot),
+}
+
+struct OneShotSermoScanner {
+    candidates: FxHashMap<Slot, OneShotCandidate>,
+    block: MirBlockId,
+    stmt_idx: usize,
+    allowed: AllowedSermoUse,
+}
+
+impl OneShotSermoScanner {
+    fn whole_slot(operand: &MirOperand) -> Option<Slot> {
+        match operand {
+            MirOperand::Temp(temp) => Some(Slot::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => Some(place_slot(place)),
+            _ => None,
+        }
+    }
+
+    fn note_write(&mut self, place: &MirPlace, is_open: bool) {
+        let slot = place_slot(place);
+        let Some(entry) = self.candidates.get_mut(&slot) else {
+            return;
+        };
+        if !place.projections.is_empty() {
+            entry.bad = true;
+            return;
+        }
+        entry.writes += 1;
+        if !is_open || entry.writes > 1 {
+            entry.bad = true;
+        }
+    }
+
+    fn note_read(&mut self, slot: Slot, whole: bool) {
+        let Some(entry) = self.candidates.get_mut(&slot) else {
+            return;
+        };
+        if !whole {
+            entry.bad = true;
+            return;
+        }
+        match self.allowed {
+            AllowedSermoUse::SetOpener(expected) if expected == slot => {
+                if entry.set_opener.is_some() {
+                    entry.bad = true;
+                } else {
+                    entry.set_opener = Some((self.block, self.stmt_idx));
+                }
+            }
+            AllowedSermoUse::Convert(expected) if expected == slot => {
+                if entry.convert.is_some() {
+                    entry.bad = true;
+                } else {
+                    entry.convert = Some((self.block, self.stmt_idx));
+                }
+            }
+            _ => entry.bad = true,
+        }
+    }
+
+    fn visit_with_allowed(&mut self, allowed: AllowedSermoUse, f: impl FnOnce(&mut Self)) {
+        let prev = self.allowed;
+        self.allowed = allowed;
+        f(self);
+        self.allowed = prev;
+    }
+}
+
+impl MirVisitor for OneShotSermoScanner {
+    fn visit_stmt(&mut self, stmt: &MirStatement) {
+        match &stmt.kind {
+            MirStatementKind::Assign { place, value } => {
+                self.note_write(place, false);
+                self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                    walk_place(me, place);
+                    walk_value(me, value);
+                });
+            }
+            MirStatementKind::Construct {
+                destination,
+                aggregate,
+            } => {
+                self.note_write(destination, false);
+                self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                    walk_place(me, destination);
+                    walk_aggregate(me, aggregate);
+                });
+            }
+            MirStatementKind::Call {
+                destination,
+                callee,
+                args,
+            } => {
+                if let Some(dest) = destination {
+                    self.note_write(dest, false);
+                    self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, dest));
+                }
+                self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                    walk_callee(me, callee);
+                    for arg in args {
+                        walk_operand(me, arg);
+                    }
+                });
+            }
+            MirStatementKind::RuntimeCall { destination, call } => {
+                let is_open = matches!(call.intrinsic, MirIntrinsic::ChannelOpen);
+                if let Some(dest) = destination {
+                    self.note_write(dest, is_open);
+                    self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, dest));
+                }
+                match &call.intrinsic {
+                    MirIntrinsic::ChannelSetOpener
+                        if destination.is_none() && call.args.len() == 2 =>
+                    {
+                        if let Some(slot) = Self::whole_slot(&call.args[0]) {
+                            self.visit_with_allowed(AllowedSermoUse::SetOpener(slot), |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        } else {
+                            self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        }
+                        self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                            me.visit_operand(&call.args[1]);
+                        });
+                    }
+                    MirIntrinsic::Convert(conversion)
+                        if conversion.store.is_none() && call.args.len() == 1 =>
+                    {
+                        if let Some(slot) = Self::whole_slot(&call.args[0]) {
+                            self.visit_with_allowed(AllowedSermoUse::Convert(slot), |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        } else {
+                            self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                                me.visit_operand(&call.args[0]);
+                            });
+                        }
+                        self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                            if let Some(recovery) = &conversion.recovery {
+                                me.visit_operand(recovery);
+                            }
+                            for defaults in &conversion.struct_defaults {
+                                for field in &defaults.fields {
+                                    me.visit_operand(&field.value);
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        self.visit_with_allowed(AllowedSermoUse::None, |me| {
+                            walk_runtime_call(me, call);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn visit_terminator(&mut self, terminator: &MirTerminator) {
+        if let MirTerminatorKind::TryCall {
+            destination,
+            error_place,
+            ..
+        } = &terminator.kind
+        {
+            if let Some(dest) = destination {
+                self.note_write(dest, false);
+            }
+            self.note_write(error_place, false);
+        }
+        self.visit_with_allowed(AllowedSermoUse::None, |me| {
+            radix_mir::visit::walk_terminator(me, terminator);
+        });
+    }
+
+    fn visit_operand(&mut self, operand: &MirOperand) {
+        match operand {
+            MirOperand::Temp(temp) => self.note_read(Slot::Temp(*temp), true),
+            MirOperand::Place(place) => {
+                self.note_read(place_slot(place), place.projections.is_empty());
+                self.visit_with_allowed(AllowedSermoUse::None, |me| walk_place(me, place));
+            }
+            MirOperand::Value(_) | MirOperand::Constant(_) => {}
+        }
+    }
+}
+
+fn place_slot(place: &MirPlace) -> Slot {
+    match place.base {
+        MirPlaceBase::Local(id) => Slot::Local(id),
+        MirPlaceBase::Temp(id) => Slot::Temp(id),
+    }
+}
+
+/// True if `target` is reachable from `target`'s successors without traversing `avoid`.
+fn can_revisit_without_passing(
+    function: &MirFunction,
+    blocks: &FxHashMap<MirBlockId, usize>,
+    target: MirBlockId,
+    avoid: MirBlockId,
+) -> bool {
+    let Some(&start_idx) = blocks.get(&target) else {
+        return true;
+    };
+    let mut stack = terminator_successors(&function.blocks[start_idx].terminator.kind);
+    let mut seen = FxHashSet::default();
+    while let Some(next) = stack.pop() {
+        if next == target {
+            return true;
+        }
+        if next == avoid || !seen.insert(next) {
+            continue;
+        }
+        if let Some(&idx) = blocks.get(&next) {
+            stack.extend(terminator_successors(&function.blocks[idx].terminator.kind));
+        }
+    }
+    false
+}
+
+/// Identify conversation handle slots opened once by `ChannelOpen`, optionally given an opener
+/// via `ChannelSetOpener`, and consumed once by an unstored `sermo_convert` without escaping or
+/// looping over the same open.
+pub(super) fn one_shot_sermo_handles(function: &MirFunction) -> FxHashSet<Slot> {
+    let param_locals: FxHashSet<_> = function.params.iter().map(|p| p.local).collect();
+    let mut candidates = FxHashMap::default();
+    let mut block_index = FxHashMap::default();
+    for (idx, block) in function.blocks.iter().enumerate() {
+        block_index.insert(block.id, idx);
+        for (stmt_idx, stmt) in block.statements.iter().enumerate() {
+            if let MirStatementKind::RuntimeCall {
+                destination: Some(dest),
+                call,
+            } = &stmt.kind
+                && matches!(call.intrinsic, MirIntrinsic::ChannelOpen)
+                && dest.projections.is_empty()
+                && !matches!(dest.base, MirPlaceBase::Local(id) if param_locals.contains(&id))
+            {
+                let slot = place_slot(dest);
+                candidates
+                    .entry(slot)
+                    .and_modify(|c: &mut OneShotCandidate| c.bad = true)
+                    .or_insert(OneShotCandidate {
+                        open_block: block.id,
+                        open_stmt: stmt_idx,
+                        writes: 0,
+                        set_opener: None,
+                        convert: None,
+                        bad: false,
+                    });
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return FxHashSet::default();
+    }
+    let mut scanner = OneShotSermoScanner {
+        candidates,
+        block: function.blocks[0].id,
+        stmt_idx: 0,
+        allowed: AllowedSermoUse::None,
+    };
+    for block in &function.blocks {
+        scanner.block = block.id;
+        for (stmt_idx, stmt) in block.statements.iter().enumerate() {
+            scanner.stmt_idx = stmt_idx;
+            scanner.visit_stmt(stmt);
+        }
+        scanner.visit_terminator(&block.terminator);
+    }
+    scanner
+        .candidates
+        .into_iter()
+        .filter_map(|(slot, c)| {
+            if c.bad || c.writes != 1 {
+                return None;
+            }
+            let (conv_block, conv_stmt) = c.convert?;
+            if let Some((set_block, set_stmt)) = c.set_opener {
+                if set_block == c.open_block && set_stmt <= c.open_stmt {
+                    return None;
+                }
+                if set_block == conv_block && set_stmt >= conv_stmt {
+                    return None;
+                }
+            }
+            if c.open_block == conv_block {
+                if c.open_stmt >= conv_stmt {
+                    return None;
+                }
+            } else if can_revisit_without_passing(function, &block_index, conv_block, c.open_block)
+            {
+                return None;
+            }
+            Some(slot)
+        })
+        .collect()
+}
 
 /// Use `SermoOpen` result types as conversation identities.
 pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
@@ -133,6 +455,14 @@ impl FunctionLower<'_, '_> {
             },
         };
         let (handle, _rep) = self.scalar(argument)?;
+        let one_shot = match argument {
+            MirOperand::Temp(temp) => self.protocol.one_shot_sermo.contains(&Slot::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => self
+                .protocol
+                .one_shot_sermo
+                .contains(&Self::base_slot(place)),
+            _ => false,
+        };
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !self.abi.error_exit().accepts_sermo_crossing() {
@@ -148,9 +478,11 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("conversion without destination"));
             }
             self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
-            self.sermo_recovery_branch(handle, conversion)?;
+            self.sermo_recovery_branch(handle, conversion, one_shot)?;
             if crossing {
-                self.sermo_fault_crossing(handle)?;
+                self.sermo_fault_crossing(handle, one_shot)?;
+            } else if one_shot {
+                self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
             }
             return Ok(());
         };
@@ -159,9 +491,11 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = match reply {
             Reply::Drain => {
                 self.call_runtime(&abi::SERMO_DRAIN, &[handle])?;
-                self.sermo_recovery_branch(handle, conversion)?;
+                self.sermo_recovery_branch(handle, conversion, one_shot)?;
                 if crossing {
-                    self.sermo_fault_crossing(handle)?;
+                    self.sermo_fault_crossing(handle, one_shot)?;
+                } else if one_shot {
+                    self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
                 }
                 return self.define_result(destination, None, Rep::Unit);
             }
@@ -271,9 +605,9 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::SERMO_MATERIALIZE_I64, &[handle, fallback])?
                     .ok_or_else(|| Decline::new("sermo materialize result"))?;
                 if crossing {
-                    self.sermo_fault_crossing(handle)?;
+                    self.sermo_fault_crossing(handle, one_shot)?;
                 } else {
-                    epoch = self.finish_sermo_region(handle, epoch, Rep::Int, region)?;
+                    epoch = self.finish_sermo_region(handle, epoch, Rep::Int, region, one_shot)?;
                 }
                 let convert::Num::Ins(code) =
                     convert::num_of(types, conversion.target_ty.semantic_id())
@@ -292,10 +626,10 @@ impl FunctionLower<'_, '_> {
             }
         };
         if crossing {
-            self.sermo_fault_crossing(handle)?;
+            self.sermo_fault_crossing(handle, one_shot)?;
         }
         let value = value.ok_or_else(|| Decline::new("sermo materialize result"))?;
-        let value = self.finish_sermo_region(handle, value, rep, region)?;
+        let value = self.finish_sermo_region(handle, value, rep, region, one_shot && !crossing)?;
         let value = if rep == Rep::Float
             && super::rounds_f32(self.state.input.types, conversion.target_ty)
         {
@@ -370,6 +704,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         handle: Value,
         conversion: &MirConversion,
+        release: bool,
     ) -> Lowered<()> {
         let Some(recovery) = self.sermo_recovery_block(conversion) else {
             return Ok(());
@@ -378,7 +713,17 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::SERMO_FAILED, &[handle])?
             .ok_or_else(|| Decline::new("sermo recovery state"))?;
         let next = self.builder.create_block();
-        self.builder.ins().brif(failed, recovery, &[], next, &[]);
+        if release {
+            let release_block = self.builder.create_block();
+            self.builder
+                .ins()
+                .brif(failed, release_block, &[], next, &[]);
+            self.builder.switch_to_block(release_block);
+            self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+            self.builder.ins().jump(recovery, &[]);
+        } else {
+            self.builder.ins().brif(failed, recovery, &[], next, &[]);
+        }
         self.builder.switch_to_block(next);
         Ok(())
     }
@@ -407,13 +752,20 @@ impl FunctionLower<'_, '_> {
         value: Value,
         rep: Rep,
         region: Option<Block>,
+        release: bool,
     ) -> Lowered<Value> {
         let Some(region) = region else {
+            if release {
+                self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+            }
             return Ok(value);
         };
         let failed = self
             .call_runtime(&abi::SERMO_FAILED, &[handle])?
             .ok_or_else(|| Decline::new("sermo fault state"))?;
+        if release {
+            self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+        }
         self.finish_conversion(
             value,
             Some((
@@ -427,7 +779,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Return `{kind, path}` open-data or message-text faults; plain functions abort.
-    pub(super) fn sermo_fault_crossing(&mut self, handle: Value) -> Lowered<()> {
+    pub(super) fn sermo_fault_crossing(&mut self, handle: Value, release: bool) -> Lowered<()> {
         let failed = self
             .call_runtime(&abi::SERMO_FAILED, &[handle])?
             .ok_or_else(|| Decline::new("sermo fault state"))?;
@@ -441,18 +793,27 @@ impl FunctionLower<'_, '_> {
                 let record = self
                     .call_runtime(&abi::SERMO_FAULT_RECORD, &[handle])?
                     .ok_or_else(|| Decline::new("sermo fault record"))?;
+                if release {
+                    self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+                }
                 self.error_return(record, Rep::Opt)?;
             }
             Some(Rep::Text) => {
                 let message = self
                     .call_runtime(&abi::SERMO_FAULT_MESSAGE, &[handle])?
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
+                if release {
+                    self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+                }
                 self.error_return(message, Rep::Text)?;
             }
             None => {
                 let message = self
                     .call_runtime(&abi::SERMO_FAULT_MESSAGE, &[handle])?
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
+                if release {
+                    self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+                }
                 self.trap_with_text(message)?;
             }
             Some(_) => {
@@ -463,6 +824,9 @@ impl FunctionLower<'_, '_> {
             }
         }
         self.builder.switch_to_block(next);
+        if release {
+            self.call_runtime(&abi::SERMO_RELEASE, &[handle])?;
+        }
         Ok(())
     }
 
@@ -514,3 +878,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "conversation_test.rs"]
+mod conversation_test;

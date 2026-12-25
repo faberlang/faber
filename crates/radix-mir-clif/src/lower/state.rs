@@ -1082,6 +1082,8 @@ pub(super) struct ProtocolState {
     pub(super) sermo_handlers: FxHashMap<Slot, MirFunctionId>,
     /// Slots holding a `valor` box whose static source type is a byte list.
     pub(super) byte_list_valors: FxHashSet<Slot>,
+    /// Conversation handles opened once and consumed by a single `sermo_convert`.
+    pub(super) one_shot_sermo: FxHashSet<Slot>,
 }
 
 #[cfg(test)]

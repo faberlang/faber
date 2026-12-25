@@ -504,6 +504,20 @@ impl Slot {
             _ => None,
         }
     }
+    /// Drop all heap-owned payloads and clear registration so a later arena drop is a no-op.
+    fn release_payload(&mut self) -> Option<i64> {
+        self.closed = true;
+        self.conversation.served = None;
+        self.conversation.opener = Vec::new();
+        self.conversation.route = String::new();
+        self.fault = None;
+        self.handler_error = None;
+        self.handler_reply = None;
+        self.generator_result = None;
+        self.close_error = None;
+        self.outgoing = VecDeque::new();
+        self.producer.take().map(|(id, _, _)| id)
+    }
 }
 
 impl Drop for Slot {
@@ -1970,6 +1984,10 @@ fn materialize_handler_list(
     Some(Err(()))
 }
 
+#[path = "sermo_bytes.rs"]
+mod sermo_bytes;
+use sermo_bytes::{drain_generator_bytes, materialize_handler_packed_bytes, single_text_handler};
+
 /// Materialize conversation `handle` as a `lista<b8>`.
 ///
 /// Every element crosses as a `b8` pattern, the element carrier a byte
@@ -1984,54 +2002,9 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_bytes(
     fallback: *mut super::List,
 ) -> *mut super::List {
     // Allow string-returning single-turn handlers to keep `Conversation::bytes` UTF-8 conversion.
-    let single_text = {
-        let mut table = CONVERSATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot(&mut table, handle).is_some_and(|open| {
-            !open.generator
-                && matches!(
-                    open.handler_reply,
-                    Some((super::TAG_TEXT | super::TAG_CHAR, _))
-                )
-        })
-    };
-    if let Some(drained) = drain_generator(arena, handle) {
-        let Ok(items) = drained else {
-            return fallback;
-        };
-        let mut bytes = Vec::new();
-        for (tag, bits) in items {
-            match leaf_reply_from_tagged(tag, bits) {
-                Some(Reply::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
-                Some(Reply::Str(text)) => bytes.extend_from_slice(text.as_bytes()),
-                Some(Reply::Strs(parts)) => {
-                    for part in parts {
-                        bytes.extend_from_slice(part.as_bytes());
-                    }
-                }
-                _ if tag == super::TAG_PACKED_BYTES => {
-                    bytes.extend_from_slice(unsafe {
-                        super::packed_byte_list::packed_bytes(
-                            bits as *const super::packed_byte_list::PackedByteList,
-                        )
-                    });
-                }
-                _ if tag == super::TAG_BITS => {
-                    let Ok(byte) = u8::try_from(bits) else {
-                        record_invalid_argument(handle);
-                        return fallback;
-                    };
-                    bytes.push(byte);
-                }
-                _ => {
-                    record_invalid_argument(handle);
-                    return fallback;
-                }
-            }
-        }
-        clear_fault(handle);
-        return byte_list(arena, &bytes);
+    let single_text = single_text_handler(handle);
+    if let Some(drained) = drain_generator_bytes(arena, handle) {
+        return drained.map_or(fallback, |bytes| byte_list(arena, &bytes));
     }
     if !single_text && let Some(result) = materialize_handler_list(arena, handle, super::TAG_BITS) {
         return result.unwrap_or(fallback);
@@ -2060,54 +2033,11 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
     handle: i64,
     fallback: *mut super::packed_byte_list::PackedByteList,
 ) -> *mut super::packed_byte_list::PackedByteList {
-    let single_text = {
-        let mut table = CONVERSATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        slot(&mut table, handle).is_some_and(|open| {
-            !open.generator
-                && matches!(
-                    open.handler_reply,
-                    Some((super::TAG_TEXT | super::TAG_CHAR, _))
-                )
-        })
-    };
-    if let Some(drained) = drain_generator(arena, handle) {
-        let Ok(items) = drained else {
-            return fallback;
-        };
-        let mut bytes = Vec::new();
-        for (tag, bits) in items {
-            match leaf_reply_from_tagged(tag, bits) {
-                Some(Reply::Bytes(chunk)) => bytes.extend_from_slice(&chunk),
-                Some(Reply::Str(text)) => bytes.extend_from_slice(text.as_bytes()),
-                Some(Reply::Strs(parts)) => {
-                    for part in parts {
-                        bytes.extend_from_slice(part.as_bytes());
-                    }
-                }
-                _ if tag == super::TAG_PACKED_BYTES => {
-                    bytes.extend_from_slice(unsafe {
-                        super::packed_byte_list::packed_bytes(
-                            bits as *const super::packed_byte_list::PackedByteList,
-                        )
-                    });
-                }
-                _ if tag == super::TAG_BITS => {
-                    let Ok(byte) = u8::try_from(bits) else {
-                        record_invalid_argument(handle);
-                        return fallback;
-                    };
-                    bytes.push(byte);
-                }
-                _ => {
-                    record_invalid_argument(handle);
-                    return fallback;
-                }
-            }
-        }
-        clear_fault(handle);
-        return super::packed_byte_list::packed_new_from(arena, &bytes);
+    let single_text = single_text_handler(handle);
+    if let Some(drained) = drain_generator_bytes(arena, handle) {
+        return drained.map_or(fallback, |bytes| {
+            super::packed_byte_list::packed_new_from(arena, &bytes)
+        });
     }
     if !single_text && let Some(result) = materialize_handler_packed_bytes(arena, handle) {
         return result.unwrap_or(fallback);
@@ -2115,76 +2045,42 @@ pub extern "C" fn __faber_clif_v1_sermo_materialize_packed_bytes(
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let bytes = match slot(&mut table, handle) {
-        Some(open) => record(open, Conversation::bytes).ok(),
-        None => None,
-    };
-    let Some(bytes) = bytes else {
+    let Some(open) = slot(&mut table, handle) else {
         return fallback;
     };
-    super::packed_byte_list::packed_new_from(arena, &bytes)
-}
-
-fn materialize_handler_packed_bytes(
-    arena: *const super::Arena,
-    handle: i64,
-) -> Option<Result<*mut super::packed_byte_list::PackedByteList, ()>> {
-    let handler_state = {
-        let mut table = CONVERSATIONS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let open = slot(&mut table, handle)?;
-        if let Some(message) = open.handler_error.clone() {
-            open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
-            return Some(Err(()));
+    if let Some(message) = &open.handler_error {
+        open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, message));
+        return fallback;
+    }
+    // Borrow cached Reply::Bytes/Str directly into the arena (no transient Vec<u8> clone).
+    match open.conversation.materialize() {
+        Ok(Reply::Bytes(bytes)) => {
+            open.fault = None;
+            super::packed_byte_list::packed_new_from(arena, bytes)
         }
-        open.handler_reply
-    };
-    let (tag, bits) = handler_state?;
-    match tag {
-        super::TAG_UNIT => {
-            clear_fault(handle);
-            Some(Ok(super::packed_byte_list::packed_new_from(arena, &[])))
+        Ok(Reply::Str(text)) => {
+            open.fault = None;
+            super::packed_byte_list::packed_new_from(arena, text.as_bytes())
         }
-        super::TAG_PACKED_BYTES => {
-            clear_fault(handle);
-            let bytes = unsafe {
-                super::packed_byte_list::packed_bytes(
-                    bits as *const super::packed_byte_list::PackedByteList,
-                )
-            };
-            Some(Ok(super::packed_byte_list::packed_new_from(arena, bytes)))
-        }
-        super::TAG_LIST => {
-            let items = list_elements(bits);
-            let mut out = super::arena::ArenaBuf::<u8>::with_capacity(arena, items.len());
-            for &(item_tag, item_bits) in items {
-                let Some(byte) = (if item_tag == super::TAG_BITS {
-                    u8::try_from(item_bits).ok()
-                } else {
-                    None
-                }) else {
-                    record_invalid_argument(handle);
-                    return Some(Err(()));
-                };
-                out.push(arena, byte);
+        Ok(Reply::Strs(parts)) => {
+            open.fault = None;
+            if let [single] = parts.as_slice() {
+                super::packed_byte_list::packed_new_from(arena, single.as_bytes())
+            } else {
+                let joined = parts.concat();
+                super::packed_byte_list::packed_new_from(arena, joined.as_bytes())
             }
-            clear_fault(handle);
-            Some(Ok(
-                arena.put(super::packed_byte_list::PackedByteList { items: out })
-            ))
         }
-        super::TAG_BITS => {
-            let Ok(byte) = u8::try_from(bits) else {
-                record_invalid_argument(handle);
-                return Some(Err(()));
-            };
-            clear_fault(handle);
-            Some(Ok(super::packed_byte_list::packed_new_from(arena, &[byte])))
+        Ok(_) => {
+            open.fault = Some(Fault::closed(
+                LeafErrorKind::InvalidArgument,
+                &open.conversation.route,
+            ));
+            fallback
         }
-        _ => {
-            record_invalid_argument(handle);
-            Some(Err(()))
+        Err(fault) => {
+            open.fault = Some(fault);
+            fallback
         }
     }
 }
@@ -2680,6 +2576,29 @@ pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handl
         unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
     }
     1
+}
+
+/// Tombstone a one-shot conversation slot and immediately drop its cached reply and opener.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_release(_arena: *const super::Arena, handle: i64) {
+    let producer = {
+        let mut table = CONVERSATIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(open) = slot(&mut table, handle) else {
+            return;
+        };
+        let registered = open.registered.take();
+        let slot_addr = std::ptr::from_mut(open) as usize;
+        let producer = open.release_payload();
+        if let Some((generation, index)) = registered {
+            table.tombstone(generation, index, slot_addr);
+        }
+        producer
+    };
+    if let Some(producer) = producer {
+        unsafe { super::producer::__faber_clif_v1_producer_finish(_arena, producer) };
+    }
 }
 
 /// Whether the close/resource mailbox of conversation `handle` holds an unconsumed message;
