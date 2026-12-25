@@ -1,0 +1,2491 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/opt\_loop} implements target-neutral loop and
+post-if-conversion optimization passes on verified virtual ISA IR
+(\texttt{norma:isa/ir}, \texttt{norma:isa/validate}), strictly gated by
+\texttt{norma:isa/effects}. Every pass operates directly on typed
+\texttt{ir.Func} and \texttt{ir.Module} graphs, bumps \texttt{Func.revision}
+(and \texttt{Module.revision}) whenever a rewrite occurs, and returns a freshly
+verified \texttt{validate.VerifiedFunc} or \texttt{validate.VerifiedModule}.
+
+\subsection*{Optimization Passes}
+\begin{itemize}
+  \item \textbf{Simple-loop rotation (\texttt{rotate\_loops}):} converts
+        header-tested loops whose header instructions are pure and speculatable
+        under \texttt{effects.op\_effects} (and whose values do not escape
+        outside the header and body) into latch-tested self-loops while keeping
+        the header as a guarded preheader and threading \texttt{BlockParam}s.
+  \item \textbf{Small counted-loop unrolling (\texttt{unroll\_counted\_loops}):}
+        unrolls pure latch-tested counted loops (\texttt{CmpOp.ULt} or
+        constant-bound \texttt{CmpOp.SLt} with unit increment). Constant small
+        trip counts ($1 \le \text{trips} \le 8$) with a single external entry
+        are fully unrolled; runtime-bounded loops within the body size cap
+        ($\le 24$ instructions) are unrolled $4\times$ with a guarded preheader,
+        remainder-free trip-count calculation, $4\times$ main loop, and tail
+        dispatch block using fresh SSA cloning and \texttt{BlockParam} rewiring.
+  \item \textbf{Chained constant-add folding (\texttt{fold\_chained\_const\_adds}):}
+        rewrites associative wrapping \texttt{IntBinOp.Add} chains
+        $(x + c_1) + c_2 \to x + (c_1 + c_2)$ across \texttt{I8}, \texttt{I16},
+        \texttt{I32}, and \texttt{I64} using modular width arithmetic when the
+        ops are pure and non-trapping under \texttt{effects.op\_effects}.
+  \item \textbf{Bounded modular-add loop rewriting
+        (\texttt{rewrite\_bounded\_mod\_add\_loops}):} detects loops computing
+        $(x + y) \bmod m$ via either conditional subtract-modulus
+        (\texttt{Cmp} + \texttt{Sub} + \texttt{Select}) or \texttt{URem} by a
+        positive constant $m$ ($1 \le m \le 2^{31}$ for \texttt{I32}, $m > 0$
+        for \texttt{I64}), verifies by structural induction that all initial and
+        loop-carried operands remain strictly below $m$, and lowers each step to
+        branchless \texttt{IntBinOvf(UAddOvf)} plus \texttt{Select} using
+        shadow \texttt{v - m} \texttt{BlockParam}s.
+  \item \textbf{Trapping-aware \texttt{cmp}-to-\texttt{select} sinking
+        (\texttt{sink\_cmp\_to\_select}):} sinks single-use \texttt{Cmp}
+        instructions adjacent to their intra-block \texttt{Select} or
+        \texttt{Branch} consumer only when every intervening instruction has
+        no trap, side-effect, or barrier flag in \texttt{effects.op\_effects}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{SSA loop form:} rotation, unrolling, and modular-add rewriting
+        expect SSA \texttt{BlockParam} loops (as produced by
+        \texttt{norma:isa/opt\_scalar.promote\_stack\_slots}) and pure
+        speculatable loop bodies; loops containing memory accesses, calls, or
+        trapping operations are left unchanged.
+  \item \textbf{Induction and unroll bounds:} runtime $4\times$ unrolling
+        requires unsigned \texttt{CmpOp.ULt} with $+1$ stride and $\le 24$ body
+        instructions so trip-count subtraction cannot overflow.
+\end{itemize}
+
++++ faber
+# Target-neutral verified loop and post-if-conversion passes over virtual ISA IR:
+# loop rotation, counted-loop unrolling, chained constant-add folding, bounded
+# modular-add rewriting, and trapping-aware cmp-to-select/branch sinking.
+#
+# Public import: import from "norma:isa/opt_loop"
+# Depends on: norma:isa/{effects,ir,validate}
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/validate"
+
+@ public
+class LoopOptStats {
+    let signed rotated_loops = 0
+    let signed unrolled_loops = 0
+    let signed folded_const_adds = 0
+    let signed rewritten_mod_loops = 0
+    let signed sunk_cmps = 0
+}
+
+@ public
+class LoopOptResult {
+    let validate.VerifiedFunc verified
+    let signed source_revision
+    let bool changed
+    let LoopOptStats stats
+}
+
+@ public
+class LoopOptModuleResult {
+    let validate.VerifiedModule verified
+    let signed source_revision
+    let bool changed
+    let LoopOptStats stats
+}
+
+class LoopPassState {
+    let ir.Func func
+    let LoopOptStats stats
+    let bool changed
+}
+
+class IdAlloc {
+    mut signed next_val
+    mut signed next_inst
+    mut signed next_edge
+    mut signed next_block
+}
+
+class RotateCandidate {
+    let signed hdr_id
+    let signed body_id
+    let bool body_is_then
+    let ir.Edge loop_edge
+    let ir.Edge exit_edge
+    let ir.Edge back_edge
+}
+
+class UnrollCandidate {
+    let signed body_id
+    let signed exit_id
+    let signed cmp_idx
+    let signed iv_param_idx
+    let signed iv_next
+    let signed bound
+    let ir.ScalarTy iv_ty
+    let bool is_slt
+}
+
+class ConstIntInfo {
+    let ir.ScalarTy ty
+    let signed value
+}
+
+class AddChainInfo {
+    let signed base_val
+    let signed const_val
+    let ir.ScalarTy ty
+}
+
+class ModAddPattern {
+    let signed res_val
+    let signed x
+    let signed y
+    let signed mod_val
+    let ir.ScalarTy ty
+    let set<signed> drop_vals
+}
+
+fn empty_stats() → LoopOptStats {
+    return LoopOptStats {}
+}
+
+fn add_stats(LoopOptStats a, LoopOptStats b) → LoopOptStats {
+    return LoopOptStats { rotated_loops ← a.rotated_loops + b.rotated_loops, unrolled_loops ← a.unrolled_loops + b.unrolled_loops, folded_const_adds ← a.folded_const_adds + b.folded_const_adds, rewritten_mod_loops ← a.rewritten_mod_loops + b.rewritten_mod_loops, sunk_cmps ← a.sunk_cmps + b.sunk_cmps }
+}
+
+fn verify_rewritten_func(ir.Func f, string pass_name) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "internal error in §{pass}: §{err}"(pass: pass_name, err: validate.format_error(errs[0]))
+    }
+}
+
+fn verify_rewritten_module(ir.Module m, string pass_name) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "internal error in §{pass}: §{err}"(pass: pass_name, err: validate.format_error(errs[0]))
+    }
+}
+
+fn finalize_func_pass(validate.VerifiedFunc vf, LoopPassState st, string pass_name) → LoopOptResult {
+    if ¬ st.changed then return LoopOptResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, stats ← st.stats }
+
+    let validate.VerifiedFunc verified ← verify_rewritten_func(ir.bump_func_revision(st.func), pass_name)
+    return LoopOptResult { verified ← verified, source_revision ← vf.func.revision, changed ← true, stats ← st.stats }
+}
+
+fn init_id_alloc(ir.Func f) → IdAlloc {
+    mut signed nv ← 0
+    mut signed ni ← 0
+    mut signed ne ← 0
+    mut signed nb ← 0
+
+    for from f.params let fp {
+        nv ← nv ⊔ (fp.val + 1)
+    }
+
+    for from f.blocks let b {
+        nb ← nb ⊔ (b.id + 1)
+
+        for from b.params let bp {
+            nv ← nv ⊔ (bp.val + 1)
+        }
+
+        for from b.insts let inst {
+            ni ← ni ⊔ (inst.id + 1)
+
+            for from ir.inst_results(inst) let res {
+                nv ← nv ⊔ (res.val + 1)
+            }
+        }
+
+        for from ir.term_edges(b.term) let e {
+            ne ← ne ⊔ (e.id + 1)
+        }
+    }
+
+    return IdAlloc { next_val ← nv, next_inst ← ni, next_edge ← ne, next_block ← nb }
+}
+
+fn alloc_val(mut IdAlloc al) → signed {
+    let signed v ← al.next_val
+    al.next_val ↑
+    return v
+}
+
+fn alloc_inst(mut IdAlloc al) → signed {
+    let signed id ← al.next_inst
+    al.next_inst ↑
+    return id
+}
+
+fn alloc_edge(mut IdAlloc al) → signed {
+    let signed id ← al.next_edge
+    al.next_edge ↑
+    return id
+}
+
+fn alloc_block(mut IdAlloc al) → signed {
+    let signed id ← al.next_block
+    al.next_block ↑
+    return id
+}
+
+fn collect_val_types(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> out ← empty
+
+    for from f.params let fp {
+        out[fp.val] ← fp.ty
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← bp.ty
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                out[res.val] ← res.ty
+            }
+        }
+    }
+
+    return out
+}
+
+fn collect_val_def_blocks(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> out ← empty
+
+    for from f.params let fp {
+        out[fp.val] ← -1
+    }
+
+    for from f.blocks let b {
+        for from b.params let bp {
+            out[bp.val] ← b.id
+        }
+
+        for from b.insts let inst {
+            for from ir.inst_results(inst) let res {
+                out[res.val] ← b.id
+            }
+        }
+    }
+
+    return out
+}
+
+fn collect_val_use_counts(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> counts ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            for from ir.inst_used_vals(inst) let u {
+                counts[u] ← (counts.get(u) ⁇ 0) + 1
+            }
+        }
+
+        for from ir.term_used_vals(b.term) let u {
+            counts[u] ← (counts.get(u) ⁇ 0) + 1
+        }
+    }
+
+    return counts
+}
+
+fn record_use_block(signed u, signed bid, mut map<signed, set<signed>> use_blocks) → void {
+    let set<signed> ∪ none existing ← use_blocks.get(u)
+
+    if existing ⊭ none {
+        mut set<signed> s ← copy existing
+        s.add(bid)
+        use_blocks[u] ← s
+    }
+    else {
+        mut set<signed> s ← empty
+        s.add(bid)
+        use_blocks[u] ← s
+    }
+}
+
+fn collect_val_use_blocks(ir.Func f) → map<signed, set<signed>> {
+    mut map<signed, set<signed>> use_blocks ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            for from ir.inst_used_vals(inst) let u {
+                record_use_block(u, b.id, mut use_blocks)
+            }
+        }
+
+        for from ir.term_used_vals(b.term) let u {
+            record_use_block(u, b.id, mut use_blocks)
+        }
+    }
+
+    return use_blocks
+}
+
+fn collect_in_edge_counts(ir.Func f) → map<signed, signed> {
+    mut map<signed, signed> counts ← empty
+
+    for from f.blocks let b {
+        for from ir.term_edges(b.term) let e {
+            counts[e.target] ← (counts.get(e.target) ⁇ 0) + 1
+        }
+    }
+
+    return counts
+}
+
+fn collect_ext_preds(ir.Func f, signed target_id) → list<signed> {
+    mut list<signed> preds ← empty
+
+    for from f.blocks let b {
+        if b.id ≡ target_id then continue
+
+        if ir.term_edges(b.term).any(fn (ir.Edge e) capture ∴ e.target ≡ target_id) {
+            preds.append(b.id)
+        }
+    }
+
+    return preds
+}
+
+fn reachable_block_set(ir.Func f) → set<signed> {
+    mut set<signed> out ← empty
+
+    for from ir.rpo_block_ids(f) let bid {
+        out.add(bid)
+    }
+
+    return out
+}
+
+fn is_pure_speculatable_op(ir.ScalarOp op) → bool {
+    let effects.EffectSummary eff ← effects.op_effects(op)
+    return eff.pure and eff.can_speculate and ¬ eff.may_trap and ¬ eff.has_side_effect and ¬ eff.reads_memory and ¬ eff.writes_memory and ¬ eff.has_call and ¬ eff.is_barrier
+}
+
+fn is_pure_non_interfering_op(ir.ScalarOp op) → bool {
+    let effects.EffectSummary eff ← effects.op_effects(op)
+    return eff.pure and eff.can_speculate and ¬ eff.may_trap and ¬ eff.has_side_effect and ¬ eff.is_barrier
+}
+
+fn map_val(map<signed, signed> vmap, signed v) → signed {
+    return vmap.get(v) ⁇ v
+}
+
+fn map_val_list(map<signed, signed> vmap, list<signed> vals) → list<signed> {
+    return vals.map(fn (signed v) capture ∴ map_val(vmap, v))
+}
+
+fn map_opt_val(map<signed, signed> vmap, signed ∪ none v) → signed ∪ none {
+    if v ⊨ none then return null
+
+    return map_val(vmap, v)
+}
+
+fn rewrite_arith_op(ir.ScalarOp op, map<signed, signed> vmap) → ir.ScalarOp {
+    match op {
+        case ir.ScalarOp.IntBin let bop, lhs, rhs then return variant ir.ScalarOp.IntBin { op ← bop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.IntBinOvf let oop, lhs, rhs then return variant ir.ScalarOp.IntBinOvf { op ← oop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.IntBinSat let sop, lhs, rhs then return variant ir.ScalarOp.IntBinSat { op ← sop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.FloatBin let fop, lhs, rhs then return variant ir.ScalarOp.FloatBin { op ← fop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.Fma let a, b, c then return variant ir.ScalarOp.Fma { a ← map_val(vmap, a), b ← map_val(vmap, b), c ← map_val(vmap, c) }
+        case ir.ScalarOp.BitBin let bop, lhs, rhs then return variant ir.ScalarOp.BitBin { op ← bop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.BitNot let val then return variant ir.ScalarOp.BitNot { val ← map_val(vmap, val) }
+        case ir.ScalarOp.Cmp let cop, lhs, rhs then return variant ir.ScalarOp.Cmp { op ← cop, lhs ← map_val(vmap, lhs), rhs ← map_val(vmap, rhs) }
+        case ir.ScalarOp.Select let cond, tv, ev then return variant ir.ScalarOp.Select { cond ← map_val(vmap, cond), then_val ← map_val(vmap, tv), else_val ← map_val(vmap, ev) }
+        case ir.ScalarOp.Convert let cop, src, dst_ty then return variant ir.ScalarOp.Convert { op ← cop, src ← map_val(vmap, src), dst_ty ← dst_ty }
+        case ir.ScalarOp.Copy let src then return variant ir.ScalarOp.Copy { src ← map_val(vmap, src) }
+        case _ then return op
+    }
+}
+
+fn rewrite_scalar_op(ir.ScalarOp op, map<signed, signed> vmap) → ir.ScalarOp {
+    match op {
+        case ir.ScalarOp.PtrAdd let base, offset then return variant ir.ScalarOp.PtrAdd { base ← map_val(vmap, base), offset ← map_val(vmap, offset) }
+        case ir.ScalarOp.Load let addr, offset, ty, flags then return variant ir.ScalarOp.Load { addr ← map_val(vmap, addr), offset ← offset, ty ← ty, flags ← flags }
+        case ir.ScalarOp.Store let addr, offset, val, flags then return variant ir.ScalarOp.Store { addr ← map_val(vmap, addr), offset ← offset, val ← map_val(vmap, val), flags ← flags }
+        case ir.ScalarOp.Memory let addr, offset, alignment, stored then return variant ir.ScalarOp.Memory { addr ← map_val(vmap, addr), offset ← offset, alignment ← alignment, stored ← map_opt_val(vmap, stored) }
+        case ir.ScalarOp.MemCopy let dst, src, len then return variant ir.ScalarOp.MemCopy { dst ← map_val(vmap, dst), src ← map_val(vmap, src), len ← map_val(vmap, len) }
+        case ir.ScalarOp.MemZero let dst, len then return variant ir.ScalarOp.MemZero { dst ← map_val(vmap, dst), len ← map_val(vmap, len) }
+        case ir.ScalarOp.Call let func, args then return variant ir.ScalarOp.Call { func ← func, args ← map_val_list(vmap, args) }
+        case ir.ScalarOp.CallImport let import_id, args then return variant ir.ScalarOp.CallImport { import_id ← import_id, args ← map_val_list(vmap, args) }
+        case ir.ScalarOp.CallIndirect let callee, sig, args then return variant ir.ScalarOp.CallIndirect { callee ← map_val(vmap, callee), sig ← sig, args ← map_val_list(vmap, args) }
+        case ir.ScalarOp.Atomic let aop, addr, val, expected, ordering then return variant ir.ScalarOp.Atomic { op ← aop, addr ← map_val(vmap, addr), val ← map_opt_val(vmap, val), expected ← map_opt_val(vmap, expected), ordering ← ordering }
+        case _ then return rewrite_arith_op(op, vmap)
+    }
+}
+
+fn clone_inst_with_map(ir.Inst inst, mut map<signed, signed> vmap, mut IdAlloc al) → ir.Inst {
+    let ir.ScalarOp new_op ← rewrite_scalar_op(inst.op, vmap)
+    mut list<ir.ValBinding> new_res ← empty
+
+    for from ir.inst_results(inst) let res {
+        let signed nv ← alloc_val(mut al)
+        vmap[res.val] ← nv
+        new_res.append(ir.ValBinding { val ← nv, ty ← res.ty })
+    }
+
+    let ir.Origin orig ← ir.derive_origin(inst.origin, inst.origin.derived_step + 1)
+    return ir.make_inst(alloc_inst(mut al), new_res, new_op, orig)
+}
+
+fn clone_insts_with_map(list<ir.Inst> insts, mut map<signed, signed> vmap, mut IdAlloc al) → list<ir.Inst> {
+    mut list<ir.Inst> out ← empty
+
+    for from insts let inst {
+        out.append(clone_inst_with_map(inst, mut vmap, mut al))
+    }
+
+    return out
+}
+
+fn wrap_signed_bits(signed raw_val, signed mask, signed sign_bit, signed modulus) → signed {
+    let signed masked ← raw_val ∧ mask
+
+    if masked ≽ sign_bit {
+        let signed res ← masked - modulus
+        return res
+    }
+
+    return masked
+}
+
+fn wrap_const_for_ty(ir.ScalarTy ty, signed raw_val) → signed ∪ none {
+    match ty {
+        case ir.ScalarTy.I8 then return wrap_signed_bits(raw_val, 0xFF, 128, 256)
+        case ir.ScalarTy.I16 then return wrap_signed_bits(raw_val, 0xFFFF, 32768, 65536)
+        case ir.ScalarTy.I32 then return wrap_signed_bits(raw_val, 0xFFFFFFFF, 2147483648, 4294967296)
+        case ir.ScalarTy.I64 then return raw_val
+        case _ then return null
+    }
+}
+
+fn add_wrapped_for_ty(ir.ScalarTy ty, signed a, signed b) → signed ∪ none {
+    let wrapping<i64> sum64 ← a + b
+    let signed wrapped64 ← sum64
+    return wrap_const_for_ty(ty, wrapped64)
+}
+
+fn make_int_const(ir.ScalarTy ty, signed val) → ir.ScalarConst {
+    match ty {
+        case ir.ScalarTy.I8 then return variant ir.ScalarConst.I8 { value ← val }
+        case ir.ScalarTy.I16 then return variant ir.ScalarConst.I16 { value ← val }
+        case ir.ScalarTy.I32 then return variant ir.ScalarConst.I32 { value ← val }
+        case ir.ScalarTy.I64 then return variant ir.ScalarConst.I64 { value ← val }
+        case _ then panic "unsupported integer const type"
+    }
+}
+
+fn extract_const_info(ir.ScalarConst c) → ConstIntInfo ∪ none {
+    match c {
+        case ir.ScalarConst.I8 let v then return ConstIntInfo { ty ← ir.ScalarTy.I8, value ← v }
+        case ir.ScalarConst.I16 let v then return ConstIntInfo { ty ← ir.ScalarTy.I16, value ← v }
+        case ir.ScalarConst.I32 let v then return ConstIntInfo { ty ← ir.ScalarTy.I32, value ← v }
+        case ir.ScalarConst.I64 let v then return ConstIntInfo { ty ← ir.ScalarTy.I64, value ← v }
+        case _ then return null
+    }
+}
+
+fn collect_int_consts(ir.Func f) → map<signed, ConstIntInfo> {
+    mut map<signed, ConstIntInfo> out ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Const let c {
+                    let ConstIntInfo ∪ none info ← extract_const_info(c)
+                    let signed rv ← ir.inst_result_val(inst)
+
+                    if info ⊭ none and rv ≽ 0 {
+                        out[rv] ← info
+                    }
+                }
+                case _ {}
+            }
+        }
+    }
+
+    return out
+}
+
+fn vals_used_only_in(list<signed> vals, set<signed> allowed_blocks, map<signed, set<signed>> use_blocks) → bool {
+    for from vals let v {
+        let set<signed> ∪ none ubs ← use_blocks.get(v)
+
+        if ubs ⊭ none {
+            for from ubs let ub {
+                if ¬ allowed_blocks.has(ub) then return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn block_def_vals(ir.Block b) → list<signed> {
+    mut list<signed> defs ← empty
+
+    for from b.params let bp {
+        defs.append(bp.val)
+    }
+
+    for from b.insts let inst {
+        defs.extend(ir.inst_def_vals(inst))
+    }
+
+    return defs
+}
+
+fn hdr_defs_used_outside(ir.Block hdr, signed body_id, map<signed, set<signed>> use_blocks) → bool {
+    mut set<signed> allowed ← empty
+    allowed.add(hdr.id)
+    allowed.add(body_id)
+    return ¬ vals_used_only_in(block_def_vals(hdr), allowed, use_blocks)
+}
+
+fn check_rotate_body(ir.Func f, ir.Block hdr, ir.Edge loop_edge, ir.Edge exit_edge, bool body_is_then, map<signed, signed> in_edges, map<signed, set<signed>> use_blocks) → RotateCandidate ∪ none {
+    let signed bid ← loop_edge.target
+
+    if bid ≡ f.entry_block or bid ≡ hdr.id or bid ≡ exit_edge.target {
+        return null
+    }
+
+    if in_edges.get(bid) ⁇ 0 ≢ 1 then return null
+
+    let ir.Block ∪ none body ← ir.find_block(f, bid)
+
+    if body ⊨ none then return null
+
+    if hdr_defs_used_outside(hdr, bid, use_blocks) then return null
+
+    match body.term {
+        case ir.Term.Jump let back_edge {
+            if back_edge.target ≢ hdr.id then return null
+
+            return RotateCandidate { hdr_id ← hdr.id, body_id ← bid, body_is_then ← body_is_then, loop_edge ← loop_edge, exit_edge ← exit_edge, back_edge ← back_edge }
+        }
+        case _ then return null
+    }
+}
+
+fn hdr_all_ops_pure(ir.Block hdr) → bool {
+    if hdr.insts.length() ≻ 16 then return false
+
+    if ¬ effects.term_effects(hdr.term).pure then return false
+
+    return hdr.insts.all(fn (ir.Inst inst) capture ∴ is_pure_speculatable_op(inst.op))
+}
+
+fn check_branch_rotate_candidate(ir.Func f, ir.Block hdr, map<signed, signed> in_edges, map<signed, set<signed>> use_blocks, set<signed> touched) → RotateCandidate ∪ none {
+    match hdr.term {
+        case ir.Term.Branch let ?, te, ee {
+            if te.target ≡ ee.target or te.target ≡ hdr.id or ee.target ≡ hdr.id {
+                return null
+            }
+
+            let RotateCandidate ∪ none c1 ← check_rotate_body(f, hdr, te, ee, true, in_edges, use_blocks)
+
+            if c1 ⊭ none and ¬ touched.has(c1.body_id) {
+                return c1
+            }
+
+            let RotateCandidate ∪ none c2 ← check_rotate_body(f, hdr, ee, te, false, in_edges, use_blocks)
+
+            if c2 ⊭ none and ¬ touched.has(c2.body_id) {
+                return c2
+            }
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn find_rotate_candidate(ir.Func f, set<signed> touched) → RotateCandidate ∪ none {
+    let set<signed> reachable ← reachable_block_set(f)
+    let map<signed, signed> in_edges ← collect_in_edge_counts(f)
+    let map<signed, set<signed>> use_blocks ← collect_val_use_blocks(f)
+
+    for from f.blocks let hdr {
+        if hdr.id ≡ f.entry_block or ¬ reachable.has(hdr.id) or touched.has(hdr.id) or ¬ hdr_all_ops_pure(hdr) {
+            continue
+        }
+
+        let RotateCandidate ∪ none cand ← check_branch_rotate_candidate(f, hdr, in_edges, use_blocks, touched)
+
+        if cand ⊭ none then return cand
+    }
+
+    return null
+}
+
+fn collect_hdr_inst_defs_used_in_body(ir.Block hdr, ir.Block body, map<signed, set<signed>> use_blocks) → list<ir.ValBinding> {
+    mut list<ir.ValBinding> used ← empty
+
+    for from hdr.insts let inst {
+        for from ir.inst_results(inst) let res {
+            let set<signed> ∪ none ubs ← use_blocks.get(res.val)
+
+            if ubs ⊭ none and ubs.has(body.id) {
+                used.append(res)
+            }
+        }
+    }
+
+    return used
+}
+
+fn rewrite_block_body_with_map(ir.Block b, map<signed, signed> vmap) → ir.Block {
+    mut list<ir.Inst> new_insts ← empty
+
+    for from b.insts let inst {
+        new_insts.append(ir.Inst { op ← rewrite_scalar_op(inst.op, vmap) } from inst)
+    }
+
+    return ir.Block { insts ← new_insts } from b
+}
+
+fn branch_cond_of(ir.Term term) → signed {
+    match term {
+        case ir.Term.Branch let c, ?, ? then return c
+        case _ then return -1
+    }
+}
+
+fn branch_then_args_of(ir.Term term) → list<signed> {
+    match term {
+        case ir.Term.Branch let ?, te, ? then return te.args
+        case _ then return empty
+    }
+}
+
+fn branch_else_args_of(ir.Term term) → list<signed> {
+    match term {
+        case ir.Term.Branch let ?, ?, ee then return ee.args
+        case _ then return empty
+    }
+}
+
+fn replace_rotated_blocks(ir.Func f, ir.Block new_hdr, ir.Block new_body) → ir.Func {
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let blk {
+        if blk.id ≡ new_hdr.id {
+            out_blocks.append(new_hdr)
+        }
+        elif blk.id ≡ new_body.id {
+            out_blocks.append(new_body)
+        }
+        else {
+            out_blocks.append(blk)
+        }
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn make_rotated_hdr(ir.Block hdr, RotateCandidate cand, list<signed> hdr_pass_vals, signed orig_cond) → ir.Block {
+    mut list<signed> new_hdr_loop_args ← copy cand.loop_edge.args
+    new_hdr_loop_args.extend(hdr_pass_vals)
+    let ir.Edge new_hdr_loop_edge ← ir.Edge { args ← new_hdr_loop_args } from cand.loop_edge
+    let ir.Term new_hdr_term ← when cand.body_is_then then variant ir.Term.Branch { cond ← orig_cond, then_edge ← new_hdr_loop_edge, else_edge ← cand.exit_edge } else variant ir.Term.Branch { cond ← orig_cond, then_edge ← cand.exit_edge, else_edge ← new_hdr_loop_edge }
+    return ir.Block { term ← new_hdr_term } from hdr
+}
+
+fn apply_rotation(ir.Func f, RotateCandidate cand, mut IdAlloc al) → ir.Func {
+    let ir.Block ∪ none hdr_opt ← ir.find_block(f, cand.hdr_id)
+    let ir.Block ∪ none body_opt ← ir.find_block(f, cand.body_id)
+
+    if hdr_opt ⊨ none or body_opt ⊨ none {
+        return f
+    }
+
+    let ir.Block hdr ← copy hdr_opt
+    let ir.Block body ← copy body_opt
+    let map<signed, set<signed>> use_blocks ← collect_val_use_blocks(f)
+    let list<ir.ValBinding> used_hdr_res ← collect_hdr_inst_defs_used_in_body(hdr, body, use_blocks)
+    mut list<ir.BlockParam> new_body_params ← copy body.params
+    mut map<signed, signed> body_subst ← empty
+    mut list<signed> hdr_pass_vals ← empty
+
+    for from hdr.params let hp {
+        let signed bv ← alloc_val(mut al)
+        new_body_params.append(ir.BlockParam { val ← bv, ty ← hp.ty, origin ← hp.origin })
+        body_subst[hp.val] ← bv
+        hdr_pass_vals.append(hp.val)
+    }
+
+    for from used_hdr_res let vb {
+        let signed bv ← alloc_val(mut al)
+        new_body_params.append(ir.BlockParam { val ← bv, ty ← vb.ty, origin ← ir.origin(f.id, body.id, -1, 0) })
+        body_subst[vb.val] ← bv
+        hdr_pass_vals.append(vb.val)
+    }
+
+    let ir.Block subst_body ← rewrite_block_body_with_map(body, body_subst)
+    let list<signed> mapped_back_args ← map_val_list(body_subst, cand.back_edge.args)
+    mut map<signed, signed> clone_map ← empty
+
+    for from hdr.params at [i] let hp {
+        clone_map[hp.val] ← mapped_back_args[i]
+    }
+
+    let list<ir.Inst> cloned_hdr_insts ← clone_insts_with_map(hdr.insts, mut clone_map, mut al)
+    mut list<ir.Inst> final_body_insts ← copy subst_body.insts
+    final_body_insts.extend(cloned_hdr_insts)
+    let signed orig_cond ← branch_cond_of(hdr.term)
+    let signed new_cond ← map_val(clone_map, orig_cond)
+    mut list<signed> back_loop_args ← map_val_list(clone_map, cand.loop_edge.args)
+    back_loop_args.extend(mapped_back_args)
+    back_loop_args.extend(used_hdr_res.map(fn (ir.ValBinding vb) capture ∴ map_val(clone_map, vb.val)))
+    let list<signed> back_exit_args ← map_val_list(clone_map, cand.exit_edge.args)
+    let ir.Edge new_back_loop_edge ← ir.Edge { id ← alloc_edge(mut al), target ← body.id, args ← back_loop_args }
+    let ir.Edge new_back_exit_edge ← ir.Edge { id ← alloc_edge(mut al), target ← cand.exit_edge.target, args ← back_exit_args }
+    let ir.Term new_body_term ← when cand.body_is_then then variant ir.Term.Branch { cond ← new_cond, then_edge ← new_back_loop_edge, else_edge ← new_back_exit_edge } else variant ir.Term.Branch { cond ← new_cond, then_edge ← new_back_exit_edge, else_edge ← new_back_loop_edge }
+    let ir.Block new_body ← ir.Block { params ← new_body_params, insts ← final_body_insts, term ← new_body_term, term_origin ← ir.derive_origin(hdr.term_origin, hdr.term_origin.derived_step + 1) } from body
+    let ir.Block new_hdr ← make_rotated_hdr(hdr, cand, hdr_pass_vals, orig_cond)
+    return replace_rotated_blocks(f, new_hdr, new_body)
+}
+
+fn run_rotate_loops(ir.Func f) → LoopPassState {
+    mut ir.Func cur ← copy f
+    mut IdAlloc al ← init_id_alloc(cur)
+    mut set<signed> touched ← empty
+    mut signed count ← 0
+
+    for ∞ {
+        let RotateCandidate ∪ none cand ← find_rotate_candidate(cur, touched)
+
+        if cand ⊨ none then break
+
+        touched.add(cand.hdr_id)
+        touched.add(cand.body_id)
+        cur ← apply_rotation(cur, cand, mut al)
+        count ↑
+    }
+
+    return LoopPassState { func ← cur, stats ← LoopOptStats { rotated_loops ← count }, changed ← count ≻ 0 }
+}
+
+@ public
+fn rotate_loops(validate.VerifiedFunc vf) → LoopOptResult {
+    let LoopPassState st ← run_rotate_loops(vf.func)
+    return finalize_func_pass(vf, st, "rotate_loops")
+}
+
+fn find_param_idx_by_val(list<ir.BlockParam> params, signed target) → signed {
+    for from params at [i] let bp {
+        if bp.val ≡ target then return i
+    }
+
+    return -1
+}
+
+fn find_inst_idx_by_result(list<ir.Inst> insts, signed target) → signed {
+    for from insts at [i] let inst {
+        if ir.inst_result_val(inst) ≡ target then return i
+    }
+
+    return -1
+}
+
+fn is_const_one_of_ty(map<signed, ConstIntInfo> consts, signed v, ir.ScalarTy ty) → bool {
+    let ConstIntInfo ∪ none info ← consts.get(v)
+
+    if info ⊨ none then return false
+
+    return info.ty ≡ ty and info.value ≡ 1
+}
+
+fn match_unit_add_step(ir.Inst inst, ir.ScalarTy ty, map<signed, ConstIntInfo> consts) → signed ∪ none {
+    match inst.op {
+        case ir.ScalarOp.IntBin let bop, lhs, rhs {
+            if bop ≢ ir.IntBinOp.Add then return null
+
+            if is_const_one_of_ty(consts, rhs, ty) then return lhs
+
+            if is_const_one_of_ty(consts, lhs, ty) then return rhs
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn is_unrollable_iv_ty(ir.ScalarTy ty) → bool {
+    return ty ∈ [ir.ScalarTy.I32, ir.ScalarTy.I64]
+}
+
+fn match_unroll_cmp(ir.Inst cmp_inst, map<signed, ir.ScalarTy> val_types) → list<signed> ∪ none {
+    match cmp_inst.op {
+        case ir.ScalarOp.Cmp let cop, lhs, rhs {
+            if cop ∉ [ir.CmpOp.ULt, ir.CmpOp.SLt] then return null
+
+            let ir.ScalarTy ∪ none lt ← val_types.get(lhs)
+            let ir.ScalarTy ∪ none rt ← val_types.get(rhs)
+
+            if lt ⊨ none or rt ⊨ none or lt ≢ rt or ¬ is_unrollable_iv_ty(lt) {
+                return null
+            }
+
+            let signed slt_flag ← when cop ≡ ir.CmpOp.SLt then 1 else 0
+            return [lhs, rhs, slt_flag]
+        }
+        case _ then return null
+    }
+}
+
+fn match_unroll_candidate(ir.Func f, ir.Block b, map<signed, ConstIntInfo> consts, map<signed, ir.ScalarTy> val_types, map<signed, signed> def_blocks, map<signed, signed> use_counts, map<signed, set<signed>> use_blocks) → UnrollCandidate ∪ none {
+    if b.id ≡ f.entry_block or b.insts.is_empty() or b.insts.length() ≻ 24 {
+        return null
+    }
+
+    if b.params.is_empty() then return null
+
+    if collect_ext_preds(f, b.id).is_empty() then return null
+
+    if ¬ b.insts.all(fn (ir.Inst inst) capture ∴ is_pure_speculatable_op(inst.op)) then return null
+
+    mut set<signed> self_set ← empty
+    self_set.add(b.id)
+
+    if ¬ vals_used_only_in(block_def_vals(b), self_set, use_blocks) then return null
+
+    match b.term {
+        case ir.Term.Branch let cond, te, ee {
+            if te.target ≢ b.id or ee.target ≡ b.id {
+                return null
+            }
+
+            if use_counts.get(cond) ⁇ 0 ≢ 1 then return null
+
+            let signed cmp_idx ← find_inst_idx_by_result(b.insts, cond)
+
+            if cmp_idx ≺ 0 then return null
+
+            let list<signed> ∪ none cmp_parts ← match_unroll_cmp(b.insts[cmp_idx], val_types)
+
+            if cmp_parts ⊨ none then return null
+
+            let signed iv_next ← cmp_parts[0]
+            let signed bound ← cmp_parts[1]
+            let bool is_slt ← cmp_parts[2] ≡ 1
+            let ir.ScalarTy iv_ty ← val_types[iv_next]
+
+            if def_blocks.get(bound) ⁇ (-1) ≡ b.id then return null
+
+            let signed add_idx ← find_inst_idx_by_result(b.insts, iv_next)
+
+            if add_idx ≺ 0 then return null
+
+            let signed ∪ none iv_cur ← match_unit_add_step(b.insts[add_idx], iv_ty, consts)
+
+            if iv_cur ⊨ none then return null
+
+            let signed pidx ← find_param_idx_by_val(b.params, iv_cur)
+
+            if pidx ≺ 0 or te.args[pidx] ≢ iv_next {
+                return null
+            }
+
+            return UnrollCandidate { body_id ← b.id, exit_id ← ee.target, cmp_idx ← cmp_idx, iv_param_idx ← pidx, iv_next ← iv_next, bound ← bound, iv_ty ← iv_ty, is_slt ← is_slt }
+        }
+        case _ then return null
+    }
+}
+
+fn find_unroll_candidates(ir.Func f) → list<UnrollCandidate> {
+    let set<signed> reachable ← reachable_block_set(f)
+    let map<signed, ConstIntInfo> consts ← collect_int_consts(f)
+    let map<signed, ir.ScalarTy> val_types ← collect_val_types(f)
+    let map<signed, signed> def_blocks ← collect_val_def_blocks(f)
+    let map<signed, signed> use_counts ← collect_val_use_counts(f)
+    let map<signed, set<signed>> use_blocks ← collect_val_use_blocks(f)
+    mut list<UnrollCandidate> out ← empty
+
+    for from f.blocks let b {
+        if ¬ reachable.has(b.id) then continue
+
+        let UnrollCandidate ∪ none cand ← match_unroll_candidate(f, b, consts, val_types, def_blocks, use_counts, use_blocks)
+
+        if cand ⊭ none {
+            out.append(cand)
+        }
+    }
+
+    return out
+}
+
+fn body_insts_without_cmp(ir.Block body, signed cmp_idx) → list<ir.Inst> {
+    mut list<ir.Inst> out ← empty
+
+    for from body.insts at [i] let inst {
+        if i ≢ cmp_idx {
+            out.append(inst)
+        }
+    }
+
+    return out
+}
+
+fn single_ext_entry_edge(ir.Func f, signed body_id) → ir.Edge ∪ none {
+    mut ir.Edge ∪ none found ← null
+    mut signed edge_count ← 0
+
+    for from f.blocks let b {
+        if b.id ≡ body_id then continue
+
+        for from ir.term_edges(b.term) let e {
+            if e.target ≡ body_id {
+                found ← e
+                edge_count ↑
+            }
+        }
+    }
+
+    if edge_count ≢ 1 then return null
+
+    return found
+}
+
+fn const_small_trip_count(ir.Func f, UnrollCandidate cand, map<signed, ConstIntInfo> consts) → signed ∪ none {
+    let ir.Edge ∪ none entry_edge ← single_ext_entry_edge(f, cand.body_id)
+
+    if entry_edge ⊨ none then return null
+
+    let signed init_val ← entry_edge.args[cand.iv_param_idx]
+    let ConstIntInfo ∪ none c_init ← consts.get(init_val)
+    let ConstIntInfo ∪ none c_bound ← consts.get(cand.bound)
+
+    if c_init ⊨ none or c_bound ⊨ none or c_init.ty ≢ cand.iv_ty or c_bound.ty ≢ cand.iv_ty {
+        return null
+    }
+
+    if ¬ cand.is_slt and (c_init.value ≺ 0 or c_bound.value ≺ 0) {
+        return null
+    }
+
+    if c_init.value ≽ c_bound.value then return null
+
+    let signed trips ← c_bound.value - c_init.value
+
+    if trips ≺ 1 or trips ≻ 8 {
+        return null
+    }
+
+    return trips
+}
+
+fn apply_const_full_unroll(ir.Func f, UnrollCandidate cand, signed trips, mut IdAlloc al) → ir.Func {
+    let ir.Block ∪ none body_opt ← ir.find_block(f, cand.body_id)
+
+    if body_opt ⊨ none then return f
+
+    let ir.Block body ← copy body_opt
+    let list<ir.Inst> body_no_cmp ← body_insts_without_cmp(body, cand.cmp_idx)
+    let list<signed> back_args ← branch_then_args_of(body.term)
+    let list<signed> exit_args ← branch_else_args_of(body.term)
+
+    mut list<signed> cur_args ← body.params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+    mut list<ir.Inst> unrolled_insts ← empty
+    mut list<signed> final_exit_args ← copy exit_args
+
+    for exclusive trips let rep {
+        mut map<signed, signed> vmap ← empty
+
+        for from body.params at [i] let bp {
+            vmap[bp.val] ← cur_args[i]
+        }
+
+        let list<ir.Inst> cloned ← clone_insts_with_map(body_no_cmp, mut vmap, mut al)
+        unrolled_insts.extend(cloned)
+        cur_args ← map_val_list(vmap, back_args)
+
+        if rep ≡ trips - 1 {
+            final_exit_args ← map_val_list(vmap, exit_args)
+        }
+    }
+
+    let ir.Edge jmp_edge ← ir.Edge { id ← alloc_edge(mut al), target ← cand.exit_id, args ← final_exit_args }
+    let ir.Block new_body ← ir.Block { insts ← unrolled_insts, term ← variant ir.Term.Jump { edge ← jmp_edge } } from body
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let blk {
+        out_blocks.append(when blk.id ≡ body.id then new_body else blk)
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn redirect_edge(ir.Edge e, signed old_target, signed new_target) → ir.Edge {
+    if e.target ≢ old_target then return e
+
+    return ir.Edge { target ← new_target } from e
+}
+
+fn redirect_term_target(ir.Term term, signed old_target, signed new_target) → ir.Term {
+    match term {
+        case ir.Term.Jump let edge then return variant ir.Term.Jump { edge ← redirect_edge(edge, old_target, new_target) }
+        case ir.Term.Branch let cond, te, ee then return variant ir.Term.Branch { cond ← cond, then_edge ← redirect_edge(te, old_target, new_target), else_edge ← redirect_edge(ee, old_target, new_target) }
+        case ir.Term.Switch let val, cases, default_edge {
+            let list<ir.SwitchCase> new_cases ← cases.map(fn (ir.SwitchCase sc) capture ∴ ir.SwitchCase { value ← sc.value, edge ← redirect_edge(sc.edge, old_target, new_target) })
+            return variant ir.Term.Switch { val ← val, cases ← new_cases, default_edge ← redirect_edge(default_edge, old_target, new_target) }
+        }
+        case _ then return term
+    }
+}
+
+fn clone_block_params_fresh(list<ir.BlockParam> src_params, signed block_id, signed func_id, mut IdAlloc al) → list<ir.BlockParam> {
+    mut list<ir.BlockParam> out ← empty
+
+    for from src_params let bp {
+        out.append(ir.BlockParam { val ← alloc_val(mut al), ty ← bp.ty, origin ← ir.origin(func_id, block_id, -1, 0) })
+    }
+
+    return out
+}
+
+fn build_unroll_pre_block(ir.Block body, UnrollCandidate cand, signed pre_id, signed calc_id, signed func_id, mut IdAlloc al) → ir.Block {
+    let list<ir.BlockParam> pre_params ← clone_block_params_fresh(body.params, pre_id, func_id, mut al)
+    let list<signed> pre_vals ← pre_params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+    let signed i0 ← pre_vals[cand.iv_param_idx]
+    let signed cmp_lt ← alloc_val(mut al)
+    let ir.Origin orig ← ir.origin(func_id, pre_id, -1, 0)
+    let ir.Inst cmp_inst ← ir.make_scalar_inst(alloc_inst(mut al), cmp_lt, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← i0, rhs ← cand.bound }, orig)
+    let ir.Edge to_calc ← ir.Edge { id ← alloc_edge(mut al), target ← calc_id, args ← empty }
+    let ir.Edge to_body ← ir.Edge { id ← alloc_edge(mut al), target ← body.id, args ← pre_vals }
+    return ir.Block { id ← pre_id, hint ← ir.BlockHint.Normal, params ← pre_params, insts ← [cmp_inst], term ← variant ir.Term.Branch { cond ← cmp_lt, then_edge ← to_calc, else_edge ← to_body }, term_origin ← orig }
+}
+
+fn build_unroll_calc_block(UnrollCandidate cand, signed calc_id, signed main_id, signed body_id, list<signed> pre_vals, signed main_end_val, signed func_id, mut IdAlloc al) → ir.Block {
+    let signed i0 ← pre_vals[cand.iv_param_idx]
+    let signed trips ← alloc_val(mut al)
+    let signed mask_c ← alloc_val(mut al)
+    let signed main_trips ← alloc_val(mut al)
+    let signed has_main ← alloc_val(mut al)
+    let ir.Origin orig ← ir.origin(func_id, calc_id, -1, 0)
+    let list<ir.Inst> insts ← [ir.make_scalar_inst(alloc_inst(mut al), trips, cand.iv_ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← cand.bound, rhs ← i0 }, orig), ir.make_scalar_inst(alloc_inst(mut al), mask_c, cand.iv_ty, variant ir.ScalarOp.Const { value ← make_int_const(cand.iv_ty, -4) }, orig), ir.make_scalar_inst(alloc_inst(mut al), main_trips, cand.iv_ty, variant ir.ScalarOp.BitBin { op ← ir.BitOp.And, lhs ← trips, rhs ← mask_c }, orig), ir.make_scalar_inst(alloc_inst(mut al), main_end_val, cand.iv_ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← i0, rhs ← main_trips }, orig), ir.make_scalar_inst(alloc_inst(mut al), has_main, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← i0, rhs ← main_end_val }, orig)]
+    let ir.Edge to_main ← ir.Edge { id ← alloc_edge(mut al), target ← main_id, args ← pre_vals }
+    let ir.Edge to_body ← ir.Edge { id ← alloc_edge(mut al), target ← body_id, args ← pre_vals }
+    return ir.Block { id ← calc_id, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Branch { cond ← has_main, then_edge ← to_main, else_edge ← to_body }, term_origin ← orig }
+}
+
+fn build_unroll_main_block(ir.Block body, UnrollCandidate cand, list<ir.Inst> body_no_cmp, list<signed> back_args, list<signed> exit_args, signed main_id, signed tail_id, signed main_end_val, signed func_id, mut IdAlloc al) → ir.Block {
+    let list<ir.BlockParam> main_params ← clone_block_params_fresh(body.params, main_id, func_id, mut al)
+    mut list<signed> cur_args ← main_params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+    mut list<ir.Inst> main_insts ← empty
+    mut list<signed> exit_after_4 ← copy exit_args
+
+    for exclusive 4 let rep {
+        mut map<signed, signed> vmap ← empty
+
+        for from body.params at [i] let bp {
+            vmap[bp.val] ← cur_args[i]
+        }
+
+        main_insts.extend(clone_insts_with_map(body_no_cmp, mut vmap, mut al))
+        cur_args ← map_val_list(vmap, back_args)
+
+        if rep ≡ 3 {
+            exit_after_4 ← map_val_list(vmap, exit_args)
+        }
+    }
+
+    let signed last_iv ← cur_args[cand.iv_param_idx]
+    let signed main_cmp ← alloc_val(mut al)
+    let ir.Origin orig ← ir.origin(func_id, main_id, -1, 0)
+    main_insts.append(ir.make_scalar_inst(alloc_inst(mut al), main_cmp, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← last_iv, rhs ← main_end_val }, orig))
+    mut list<signed> tail_args ← copy cur_args
+
+    for from exit_after_4 let ea {
+        tail_args.append(ea)
+    }
+
+    let ir.Edge to_self ← ir.Edge { id ← alloc_edge(mut al), target ← main_id, args ← cur_args }
+    let ir.Edge to_tail ← ir.Edge { id ← alloc_edge(mut al), target ← tail_id, args ← tail_args }
+    return ir.Block { id ← main_id, hint ← ir.BlockHint.Normal, params ← main_params, insts ← main_insts, term ← variant ir.Term.Branch { cond ← main_cmp, then_edge ← to_self, else_edge ← to_tail }, term_origin ← orig }
+}
+
+fn build_unroll_tail_block(ir.Block body, UnrollCandidate cand, list<signed> exit_args, map<signed, ir.ScalarTy> val_types, signed tail_id, signed func_id, mut IdAlloc al) → ir.Block {
+    let list<ir.BlockParam> tail_body_params ← clone_block_params_fresh(body.params, tail_id, func_id, mut al)
+    let ir.Origin orig ← ir.origin(func_id, tail_id, -1, 0)
+    mut list<ir.BlockParam> tail_params ← copy tail_body_params
+    mut list<signed> tail_exit_vals ← empty
+
+    for from exit_args let ea {
+        let signed ev ← alloc_val(mut al)
+        tail_params.append(ir.BlockParam { val ← ev, ty ← val_types[ea], origin ← orig })
+        tail_exit_vals.append(ev)
+    }
+
+    let list<signed> pass_body_vals ← tail_body_params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+    let signed more_v ← alloc_val(mut al)
+    let ir.Inst cmp_inst ← ir.make_scalar_inst(alloc_inst(mut al), more_v, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← pass_body_vals[cand.iv_param_idx], rhs ← cand.bound }, orig)
+    let ir.Edge to_body ← ir.Edge { id ← alloc_edge(mut al), target ← body.id, args ← pass_body_vals }
+    let ir.Edge to_exit ← ir.Edge { id ← alloc_edge(mut al), target ← cand.exit_id, args ← tail_exit_vals }
+    return ir.Block { id ← tail_id, hint ← ir.BlockHint.Normal, params ← tail_params, insts ← [cmp_inst], term ← variant ir.Term.Branch { cond ← more_v, then_edge ← to_body, else_edge ← to_exit }, term_origin ← orig }
+}
+
+fn apply_4x_unroll(ir.Func f, UnrollCandidate cand, map<signed, ir.ScalarTy> val_types, mut IdAlloc al) → ir.Func {
+    let ir.Block ∪ none body_opt ← ir.find_block(f, cand.body_id)
+
+    if body_opt ⊨ none then return f
+
+    let ir.Block body ← copy body_opt
+    let list<ir.Inst> body_no_cmp ← body_insts_without_cmp(body, cand.cmp_idx)
+    let list<signed> back_args ← branch_then_args_of(body.term)
+    let list<signed> exit_args ← branch_else_args_of(body.term)
+    let signed pre_id ← alloc_block(mut al)
+    let signed calc_id ← alloc_block(mut al)
+    let signed main_id ← alloc_block(mut al)
+    let signed tail_id ← alloc_block(mut al)
+    let signed main_end_val ← alloc_val(mut al)
+
+    let ir.Block unroll_pre ← build_unroll_pre_block(body, cand, pre_id, calc_id, f.id, mut al)
+    let list<signed> pre_vals ← unroll_pre.params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+    let ir.Block unroll_calc ← build_unroll_calc_block(cand, calc_id, main_id, body.id, pre_vals, main_end_val, f.id, mut al)
+    let ir.Block main_loop ← build_unroll_main_block(body, cand, body_no_cmp, back_args, exit_args, main_id, tail_id, main_end_val, f.id, mut al)
+    let ir.Block check_tail ← build_unroll_tail_block(body, cand, exit_args, val_types, tail_id, f.id, mut al)
+
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let blk {
+        if blk.id ≡ body.id {
+            out_blocks.append(blk)
+        }
+        else {
+            out_blocks.append(ir.Block { term ← redirect_term_target(blk.term, body.id, pre_id) } from blk)
+        }
+    }
+
+    out_blocks.append(unroll_pre)
+    out_blocks.append(unroll_calc)
+    out_blocks.append(main_loop)
+    out_blocks.append(check_tail)
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn run_unroll_counted_loops(ir.Func f) → LoopPassState {
+    let list<UnrollCandidate> cands ← find_unroll_candidates(f)
+
+    if cands.is_empty() then return LoopPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    mut ir.Func cur ← copy f
+    mut IdAlloc al ← init_id_alloc(cur)
+    let map<signed, ConstIntInfo> consts ← collect_int_consts(cur)
+    let map<signed, ir.ScalarTy> val_types ← collect_val_types(cur)
+    mut signed count ← 0
+
+    for from cands let cand {
+        let signed ∪ none small_trips ← const_small_trip_count(cur, cand, consts)
+
+        if small_trips ⊭ none {
+            cur ← apply_const_full_unroll(cur, cand, small_trips, mut al)
+            count ↑
+        }
+        elif ¬ cand.is_slt {
+            cur ← apply_4x_unroll(cur, cand, val_types, mut al)
+            count ↑
+        }
+    }
+
+    return LoopPassState { func ← cur, stats ← LoopOptStats { unrolled_loops ← count }, changed ← count ≻ 0 }
+}
+
+@ public
+fn unroll_counted_loops(validate.VerifiedFunc vf) → LoopOptResult {
+    let LoopPassState st ← run_unroll_counted_loops(vf.func)
+    return finalize_func_pass(vf, st, "unroll_counted_loops")
+}
+
+fn match_add_with_const(ir.Inst inst, map<signed, ConstIntInfo> consts) → AddChainInfo ∪ none {
+    if ¬ is_pure_speculatable_op(inst.op) then return null
+
+    match inst.op {
+        case ir.ScalarOp.IntBin let bop, lhs, rhs {
+            if bop ≢ ir.IntBinOp.Add then return null
+
+            let ConstIntInfo ∪ none rc ← consts.get(rhs)
+
+            if rc ⊭ none then return AddChainInfo { base_val ← lhs, const_val ← rc.value, ty ← rc.ty }
+
+            let ConstIntInfo ∪ none lc ← consts.get(lhs)
+
+            if lc ⊭ none then return AddChainInfo { base_val ← rhs, const_val ← lc.value, ty ← lc.ty }
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn rpo_then_rest_block_ids(ir.Func f) → list<signed> {
+    mut list<signed> order ← ir.rpo_block_ids(f)
+    mut set<signed> seen ← empty
+
+    for from order let bid {
+        seen.add(bid)
+    }
+
+    for from f.blocks let b {
+        if ¬ seen.has(b.id) {
+            order.append(b.id)
+        }
+    }
+
+    return order
+}
+
+fn collect_used_val_set(ir.Func f) → set<signed> {
+    mut set<signed> used ← empty
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            for from ir.inst_used_vals(inst) let u {
+                used.add(u)
+            }
+        }
+
+        for from ir.term_used_vals(b.term) let u {
+            used.add(u)
+        }
+    }
+
+    return used
+}
+
+fn filter_block_unused_cands(ir.Block b, set<signed> candidates, set<signed> used) → list<ir.Inst> ∪ none {
+    mut bool dropped ← false
+    mut list<ir.Inst> kept ← empty
+
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 and candidates.has(rv) and is_pure_speculatable_op(inst.op) and ¬ used.has(rv) {
+            dropped ← true
+            continue
+        }
+
+        kept.append(inst)
+    }
+
+    if ¬ dropped then return null
+
+    return kept
+}
+
+fn prune_unused_folded_pure(ir.Func f, set<signed> candidates) → ir.Func {
+    if candidates.is_empty() then return f
+
+    mut ir.Func cur ← copy f
+
+    for ∞ {
+        let set<signed> used ← collect_used_val_set(cur)
+        mut bool dropped ← false
+        mut list<ir.Block> out_blocks ← empty
+
+        for from cur.blocks let b {
+            let list<ir.Inst> ∪ none kept ← filter_block_unused_cands(b, candidates, used)
+
+            if kept ⊭ none {
+                dropped ← true
+                out_blocks.append(ir.Block { insts ← kept } from b)
+            }
+            else {
+                out_blocks.append(b)
+            }
+        }
+
+        cur ← ir.Func { blocks ← out_blocks } from cur
+
+        if ¬ dropped then break
+    }
+
+    return cur
+}
+
+fn fold_adds_in_block(ir.Block b, map<signed, ConstIntInfo> consts, mut map<signed, AddChainInfo> chains, mut set<signed> prune_cands, mut IdAlloc al, mut signed folded) → ir.Block {
+    mut list<ir.Inst> out_insts ← empty
+
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+        let AddChainInfo ∪ none info ← match_add_with_const(inst, consts)
+
+        if rv ≽ 0 and info ⊭ none {
+            let AddChainInfo ∪ none base_chain ← chains.get(info.base_val)
+
+            if base_chain ⊭ none and base_chain.ty ≡ info.ty {
+                let signed ∪ none sum_c ← add_wrapped_for_ty(info.ty, base_chain.const_val, info.const_val)
+
+                if sum_c ⊭ none {
+                    let signed cv ← alloc_val(mut al)
+                    let ir.Origin orig ← ir.derive_origin(inst.origin, inst.origin.derived_step + 1)
+                    out_insts.append(ir.make_scalar_inst(alloc_inst(mut al), cv, info.ty, variant ir.ScalarOp.Const { value ← make_int_const(info.ty, sum_c) }, orig))
+                    let ir.ScalarOp folded_op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← base_chain.base_val, rhs ← cv }
+                    out_insts.append(ir.Inst { op ← folded_op } from inst)
+                    prune_cands.add(info.base_val)
+                    chains[rv] ← AddChainInfo { base_val ← base_chain.base_val, const_val ← sum_c, ty ← info.ty }
+                    folded ↑
+                    continue
+                }
+            }
+
+            chains[rv] ← info
+        }
+
+        out_insts.append(inst)
+    }
+
+    return ir.Block { insts ← out_insts } from b
+}
+
+fn run_fold_chained_const_adds(ir.Func f) → LoopPassState {
+    let map<signed, ConstIntInfo> consts ← collect_int_consts(f)
+
+    if consts.is_empty() then return LoopPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    mut IdAlloc al ← init_id_alloc(f)
+    mut map<signed, AddChainInfo> chains ← empty
+    mut set<signed> prune_cands ← empty
+    mut map<signed, ir.Block> updated_by_id ← empty
+    mut signed folded ← 0
+
+    for from rpo_then_rest_block_ids(f) let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            updated_by_id[bid] ← fold_adds_in_block(b, consts, mut chains, mut prune_cands, mut al, mut folded)
+        }
+    }
+
+    if folded ≡ 0 then return LoopPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        out_blocks.append(updated_by_id[b.id])
+    }
+
+    let ir.Func cleaned ← prune_unused_folded_pure(ir.Func { blocks ← out_blocks } from f, prune_cands)
+    return LoopPassState { func ← cleaned, stats ← LoopOptStats { folded_const_adds ← folded }, changed ← true }
+}
+
+@ public
+fn fold_chained_const_adds(validate.VerifiedFunc vf) → LoopOptResult {
+    let LoopPassState st ← run_fold_chained_const_adds(vf.func)
+    return finalize_func_pass(vf, st, "fold_chained_const_adds")
+}
+
+fn mod_bound_valid(ir.ScalarTy ty, signed raw_m) → bool {
+    match ty {
+        case ir.ScalarTy.I32 {
+            let signed m_u32 ← raw_m ∧ 0xFFFFFFFF
+            return m_u32 ≻ 0 and m_u32 ≼ 2147483648
+        }
+        case ir.ScalarTy.I64 then return raw_m ≻ 0
+        case _ then return false
+    }
+}
+
+fn mod_const_fits(ir.ScalarTy ty, signed raw_c, signed raw_m) → bool {
+    match ty {
+        case ir.ScalarTy.I32 {
+            let signed c_u32 ← raw_c ∧ 0xFFFFFFFF
+            let signed m_u32 ← raw_m ∧ 0xFFFFFFFF
+            return c_u32 ≺ m_u32
+        }
+        case ir.ScalarTy.I64 then return raw_c ≽ 0 and raw_c ≺ raw_m
+        case _ then return false
+    }
+}
+
+fn mod_vals_equal(ir.ScalarTy ty, signed m1, signed m2) → bool {
+    match ty {
+        case ir.ScalarTy.I32 then return m1 ∧ 0xFFFFFFFF ≡ m2 ∧ 0xFFFFFFFF
+        case ir.ScalarTy.I64 then return m1 ≡ m2
+        case _ then return false
+    }
+}
+
+class ModCmpCandidate {
+    let signed sum_v
+    let signed sub_v
+    let ConstIntInfo mc
+}
+
+fn match_mod_cmp_candidate(ir.Inst cmp_inst, signed then_v, signed else_v, map<signed, ConstIntInfo> consts) → ModCmpCandidate ∪ none {
+    match cmp_inst.op {
+        case ir.ScalarOp.Cmp let cop, sum_v, cmp_rhs {
+            if cop ∉ [ir.CmpOp.UGe, ir.CmpOp.ULt] then return null
+
+            let ConstIntInfo ∪ none mc ← consts.get(cmp_rhs)
+
+            if mc ⊨ none or ¬ mod_bound_valid(mc.ty, mc.value) {
+                return null
+            }
+
+            let signed sub_v ← when cop ≡ ir.CmpOp.UGe then then_v else else_v
+            let signed raw_v ← when cop ≡ ir.CmpOp.UGe then else_v else then_v
+
+            if raw_v ≢ sum_v then return null
+
+            return ModCmpCandidate { sum_v ← sum_v, sub_v ← sub_v, mc ← mc }
+        }
+        case _ then return null
+    }
+}
+
+fn match_mod_sub_matches(ir.Inst sub_inst, signed sum_v, ConstIntInfo mc, map<signed, ConstIntInfo> consts) → bool {
+    match sub_inst.op {
+        case ir.ScalarOp.IntBin let bop, lhs, rhs {
+            if bop ≢ ir.IntBinOp.Sub or lhs ≢ sum_v {
+                return false
+            }
+
+            let ConstIntInfo ∪ none sc ← consts.get(rhs)
+
+            if sc ⊨ none or sc.ty ≢ mc.ty {
+                return false
+            }
+
+            return mod_vals_equal(mc.ty, sc.value, mc.value)
+        }
+        case _ then return false
+    }
+}
+
+fn match_mod_sum_xy(ir.Inst sum_inst, ir.ScalarTy ty) → list<signed> ∪ none {
+    match sum_inst.op {
+        case ir.ScalarOp.IntBin let sbop, x, y {
+            if sbop ≢ ir.IntBinOp.Add or sum_inst.ty ≢ ty {
+                return null
+            }
+
+            return [x, y]
+        }
+        case _ then return null
+    }
+}
+
+fn match_mod_add_select(ir.Inst sel_inst, map<signed, ir.Inst> inst_by_res, map<signed, ConstIntInfo> consts, map<signed, signed> use_counts) → ModAddPattern ∪ none {
+    let signed sel_v ← ir.inst_result_val(sel_inst)
+
+    if sel_v ≺ 0 then return null
+
+    match sel_inst.op {
+        case ir.ScalarOp.Select let cond_v, then_v, else_v {
+            let ir.Inst ∪ none cmp_inst ← inst_by_res.get(cond_v)
+
+            if cmp_inst ⊨ none then return null
+
+            let ModCmpCandidate ∪ none cand ← match_mod_cmp_candidate(cmp_inst, then_v, else_v, consts)
+
+            if cand ⊨ none then return null
+
+            let ir.Inst ∪ none sub_inst ← inst_by_res.get(cand.sub_v)
+            let ir.Inst ∪ none sum_inst ← inst_by_res.get(cand.sum_v)
+
+            if sub_inst ⊨ none or sum_inst ⊨ none {
+                return null
+            }
+
+            if ¬ match_mod_sub_matches(sub_inst, cand.sum_v, cand.mc, consts) then return null
+
+            if use_counts.get(cand.sum_v) ⁇ 0 ≢ 3 or use_counts.get(cand.sub_v) ⁇ 0 ≢ 1 or use_counts.get(cond_v) ⁇ 0 ≢ 1 {
+                return null
+            }
+
+            let list<signed> ∪ none xy ← match_mod_sum_xy(sum_inst, cand.mc.ty)
+
+            if xy ⊨ none then return null
+
+            mut set<signed> drops ← empty
+            drops.add(cand.sum_v)
+            drops.add(cand.sub_v)
+            drops.add(cond_v)
+            return ModAddPattern { res_val ← sel_v, x ← xy[0], y ← xy[1], mod_val ← cand.mc.value, ty ← cand.mc.ty, drop_vals ← drops }
+        }
+        case _ then return null
+    }
+}
+
+fn match_mod_add_urem(ir.Inst urem_inst, map<signed, ir.Inst> inst_by_res, map<signed, ConstIntInfo> consts, map<signed, signed> use_counts) → ModAddPattern ∪ none {
+    let signed rem_v ← ir.inst_result_val(urem_inst)
+
+    if rem_v ≺ 0 then return null
+
+    match urem_inst.op {
+        case ir.ScalarOp.IntBin let bop, sum_v, mod_rhs {
+            if bop ≢ ir.IntBinOp.URem then return null
+
+            let ConstIntInfo ∪ none mc ← consts.get(mod_rhs)
+
+            if mc ⊨ none or ¬ mod_bound_valid(mc.ty, mc.value) {
+                return null
+            }
+
+            if use_counts.get(sum_v) ⁇ 0 ≢ 1 then return null
+
+            let ir.Inst ∪ none sum_inst ← inst_by_res.get(sum_v)
+
+            if sum_inst ⊨ none then return null
+
+            match sum_inst.op {
+                case ir.ScalarOp.IntBin let sbop, x, y {
+                    if sbop ≢ ir.IntBinOp.Add or sum_inst.ty ≢ mc.ty {
+                        return null
+                    }
+
+                    mut set<signed> drops ← empty
+                    drops.add(sum_v)
+                    return ModAddPattern { res_val ← rem_v, x ← x, y ← y, mod_val ← mc.value, ty ← mc.ty, drop_vals ← drops }
+                }
+                case _ then return null
+            }
+        }
+        case _ then return null
+    }
+}
+
+fn detect_mod_adds_in_block(ir.Block b, map<signed, ConstIntInfo> consts, map<signed, signed> use_counts) → map<signed, ModAddPattern> {
+    mut map<signed, ir.Inst> inst_by_res ← empty
+
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 {
+            inst_by_res[rv] ← inst
+        }
+    }
+
+    mut map<signed, ModAddPattern> out ← empty
+
+    for from b.insts let inst {
+        let ModAddPattern ∪ none sel_pat ← match_mod_add_select(inst, inst_by_res, consts, use_counts)
+
+        if sel_pat ⊭ none {
+            out[sel_pat.res_val] ← sel_pat
+            continue
+        }
+
+        let ModAddPattern ∪ none urem_pat ← match_mod_add_urem(inst, inst_by_res, consts, use_counts)
+
+        if urem_pat ⊭ none {
+            out[urem_pat.res_val] ← urem_pat
+        }
+    }
+
+    return out
+}
+
+fn collect_all_mod_adds(ir.Func f, map<signed, ConstIntInfo> consts, map<signed, signed> use_counts) → map<signed, ModAddPattern> {
+    mut map<signed, ModAddPattern> all ← empty
+
+    for from f.blocks let b {
+        let map<signed, ModAddPattern> local ← detect_mod_adds_in_block(b, consts, use_counts)
+
+        for from b.insts let inst {
+            let signed rv ← ir.inst_result_val(inst)
+
+            if rv ≽ 0 and local.has(rv) {
+                all[rv] ← local[rv]
+            }
+        }
+    }
+
+    return all
+}
+
+class BlockParamLoc {
+    let signed block_id
+    let signed param_idx
+}
+
+fn collect_param_locs(ir.Func f) → map<signed, BlockParamLoc> {
+    mut map<signed, BlockParamLoc> locs ← empty
+
+    for from f.blocks let b {
+        for from b.params at [i] let bp {
+            locs[bp.val] ← BlockParamLoc { block_id ← b.id, param_idx ← i }
+        }
+    }
+
+    return locs
+}
+
+fn block_param_edges_bounded(ir.Func f, signed v, BlockParamLoc loc, ir.ScalarTy ty, signed mod_val, set<signed> bounded_params, map<signed, ConstIntInfo> consts, map<signed, ModAddPattern> all_mods, map<signed, BlockParamLoc> param_locs, set<signed> visiting, signed depth) → bool {
+    mut set<signed> next_visiting ← copy visiting
+    next_visiting.add(v)
+    mut bool has_ext ← false
+
+    for from f.blocks let pred {
+        for from ir.term_edges(pred.term) let e {
+            if e.target ≢ loc.block_id then continue
+
+            if pred.id ≢ loc.block_id {
+                has_ext ← true
+            }
+
+            if ¬ is_val_bounded_by_mod(f, e.args[loc.param_idx], ty, mod_val, bounded_params, consts, all_mods, param_locs, next_visiting, depth + 1) then return false
+        }
+    }
+
+    return has_ext
+}
+
+fn is_val_bounded_by_mod(ir.Func f, signed v, ir.ScalarTy ty, signed mod_val, set<signed> bounded_params, map<signed, ConstIntInfo> consts, map<signed, ModAddPattern> all_mods, map<signed, BlockParamLoc> param_locs, set<signed> visiting, signed depth) → bool {
+    if depth ≻ 16 then return false
+
+    let ConstIntInfo ∪ none cinfo ← consts.get(v)
+
+    if cinfo ⊭ none then return cinfo.ty ≡ ty and mod_const_fits(ty, cinfo.value, mod_val)
+
+    if bounded_params.has(v) or visiting.has(v) {
+        return true
+    }
+
+    let ModAddPattern ∪ none pat ← all_mods.get(v)
+
+    if pat ⊭ none and pat.ty ≡ ty and mod_vals_equal(ty, pat.mod_val, mod_val) {
+        return is_val_bounded_by_mod(f, pat.x, ty, mod_val, bounded_params, consts, all_mods, param_locs, visiting, depth + 1) and is_val_bounded_by_mod(f, pat.y, ty, mod_val, bounded_params, consts, all_mods, param_locs, visiting, depth + 1)
+    }
+
+    let BlockParamLoc ∪ none loc ← param_locs.get(v)
+
+    if loc ⊭ none then return block_param_edges_bounded(f, v, loc, ty, mod_val, bounded_params, consts, all_mods, param_locs, visiting, depth)
+
+    return false
+}
+
+fn mod_loop_block_ops_safe(ir.Block b, map<signed, ModAddPattern> bma) → bool {
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 and bma.has(rv) {
+            continue
+        }
+
+        if ¬ is_pure_speculatable_op(inst.op) then return false
+    }
+
+    return true
+}
+
+fn check_mod_steps_consistent(ir.Block b, map<signed, ModAddPattern> bma) → list<ModAddPattern> {
+    mut list<ModAddPattern> steps ← empty
+
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 and bma.has(rv) {
+            let ModAddPattern pat ← bma[rv]
+
+            if ¬ steps.is_empty() {
+                if pat.ty ≢ steps[0].ty or ¬ mod_vals_equal(pat.ty, pat.mod_val, steps[0].mod_val) {
+                    return empty
+                }
+            }
+
+            steps.append(pat)
+        }
+    }
+
+    return steps
+}
+
+fn check_mod_step_operand(signed opnd, ir.Block b, map<signed, signed> param_idx_map, set<signed> step_vals, map<signed, ConstIntInfo> consts, ir.ScalarTy common_ty, signed common_m, mut set<signed> seen_idx, mut list<signed> bounded_indices) → bool {
+    if param_idx_map.has(opnd) {
+        let signed pidx ← param_idx_map[opnd]
+
+        if b.params[pidx].ty ≢ common_ty then return false
+
+        if ¬ seen_idx.has(pidx) {
+            seen_idx.add(pidx)
+            bounded_indices.append(pidx)
+        }
+
+        return true
+    }
+
+    if step_vals.has(opnd) then return true
+
+    let ConstIntInfo ∪ none ci ← consts.get(opnd)
+
+    return ci ⊭ none and ci.ty ≡ common_ty and mod_const_fits(common_ty, ci.value, common_m)
+}
+
+fn collect_bounded_param_indices(ir.Block b, list<ModAddPattern> steps, map<signed, ConstIntInfo> consts) → list<signed> ∪ none {
+    mut map<signed, signed> param_idx_map ← empty
+
+    for from b.params at [pi] let bp {
+        param_idx_map[bp.val] ← pi
+    }
+
+    mut set<signed> step_vals ← empty
+    mut list<signed> bounded_indices ← empty
+    mut set<signed> seen_idx ← empty
+    let ir.ScalarTy common_ty ← steps[0].ty
+    let signed common_m ← steps[0].mod_val
+
+    for from steps let pat {
+        if ¬ check_mod_step_operand(pat.x, b, param_idx_map, step_vals, consts, common_ty, common_m, mut seen_idx, mut bounded_indices) then return null
+
+        if ¬ check_mod_step_operand(pat.y, b, param_idx_map, step_vals, consts, common_ty, common_m, mut seen_idx, mut bounded_indices) then return null
+
+        step_vals.add(pat.res_val)
+    }
+
+    if bounded_indices.is_empty() then return null
+
+    return bounded_indices
+}
+
+fn edge_args_bounded_by_mod(ir.Func f, ir.Edge e, list<signed> bounded_indices, ir.ScalarTy common_ty, signed common_m, set<signed> bounded_param_vals, map<signed, ConstIntInfo> consts, map<signed, ModAddPattern> all_mods, map<signed, BlockParamLoc> param_locs) → bool {
+    let set<signed> visiting ← empty
+
+    for from bounded_indices let pidx {
+        if ¬ is_val_bounded_by_mod(f, e.args[pidx], common_ty, common_m, bounded_param_vals, consts, all_mods, param_locs, visiting, 0) then return false
+    }
+
+    return true
+}
+
+fn check_ext_preds_bounded(ir.Func f, ir.Block b, list<signed> bounded_indices, ir.ScalarTy common_ty, signed common_m, set<signed> bounded_param_vals, map<signed, ConstIntInfo> consts, map<signed, ModAddPattern> all_mods) → bool {
+    let map<signed, BlockParamLoc> param_locs ← collect_param_locs(f)
+
+    for from f.blocks let pred {
+        if pred.id ≡ b.id then continue
+
+        for from ir.term_edges(pred.term) let e {
+            if e.target ≡ b.id and ¬ edge_args_bounded_by_mod(f, e, bounded_indices, common_ty, common_m, bounded_param_vals, consts, all_mods, param_locs) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+fn check_mod_induction(ir.Func f, ir.Block b, ir.Edge back_edge, list<signed> bounded_indices, list<ModAddPattern> steps, map<signed, ConstIntInfo> consts, map<signed, ModAddPattern> all_mods) → bool {
+    mut set<signed> bounded_param_vals ← empty
+    mut set<signed> step_res_vals ← empty
+
+    for from bounded_indices let pidx {
+        bounded_param_vals.add(b.params[pidx].val)
+    }
+
+    for from steps let pat {
+        step_res_vals.add(pat.res_val)
+    }
+
+    for from bounded_indices let pidx {
+        let signed back_v ← back_edge.args[pidx]
+
+        if ¬ bounded_param_vals.has(back_v) and ¬ step_res_vals.has(back_v) {
+            return false
+        }
+    }
+
+    return check_ext_preds_bounded(f, b, bounded_indices, steps[0].ty, steps[0].mod_val, bounded_param_vals, consts, all_mods)
+}
+
+fn block_uses_mod_drops(ir.Block b, set<signed> drop_set, set<signed> step_set) → bool {
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 and (drop_set.has(rv) or step_set.has(rv)) {
+            continue
+        }
+
+        for from ir.inst_used_vals(inst) let u {
+            if drop_set.has(u) then return true
+        }
+    }
+
+    for from ir.term_used_vals(b.term) let u {
+        if drop_set.has(u) then return true
+    }
+
+    return false
+}
+
+fn check_drop_vals_unused_elsewhere(ir.Block b, list<ModAddPattern> steps, map<signed, signed> use_counts) → bool {
+    mut set<signed> drop_set ← empty
+    mut set<signed> step_set ← empty
+
+    for from steps let pat {
+        step_set.add(pat.res_val)
+
+        for from pat.drop_vals let dv {
+            drop_set.add(dv)
+        }
+    }
+
+    if block_uses_mod_drops(b, drop_set, step_set) then return false
+
+    return use_counts.get(-1) ⁇ 0 ≡ 0
+}
+
+fn append_preheader_shadow_inits(ir.Block pred, signed loop_id, list<signed> bounded_indices, ir.ScalarTy ty, signed mod_val, mut IdAlloc al) → ir.Block {
+    mut list<ir.Inst> new_insts ← copy pred.insts
+    let ir.Origin orig ← ir.derive_origin(pred.term_origin, pred.term_origin.derived_step + 1)
+    mut list<ir.Edge> rewritten_edges ← empty
+
+    for from ir.term_edges(pred.term) let e {
+        if e.target ≡ loop_id {
+            mut list<signed> new_args ← copy e.args
+
+            for from bounded_indices let pidx {
+                let signed c_m ← alloc_val(mut al)
+                let signed init_m ← alloc_val(mut al)
+                new_insts.append(ir.make_scalar_inst(alloc_inst(mut al), c_m, ty, variant ir.ScalarOp.Const { value ← make_int_const(ty, mod_val) }, orig))
+                new_insts.append(ir.make_scalar_inst(alloc_inst(mut al), init_m, ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← e.args[pidx], rhs ← c_m }, orig))
+                new_args.append(init_m)
+            }
+
+            rewritten_edges.append(ir.Edge { args ← new_args } from e)
+        }
+        else {
+            rewritten_edges.append(e)
+        }
+    }
+
+    match pred.term {
+        case ir.Term.Jump let ? then return ir.Block { insts ← new_insts, term ← variant ir.Term.Jump { edge ← rewritten_edges[0] } } from pred
+        case ir.Term.Branch let cond, ?, ? then return ir.Block { insts ← new_insts, term ← variant ir.Term.Branch { cond ← cond, then_edge ← rewritten_edges[0], else_edge ← rewritten_edges[1] } } from pred
+        case ir.Term.Switch let val, cases, ? {
+            mut list<ir.SwitchCase> new_cases ← empty
+
+            for from cases at [i] let sc {
+                new_cases.append(ir.SwitchCase { value ← sc.value, edge ← rewritten_edges[i] })
+            }
+
+            return ir.Block { insts ← new_insts, term ← variant ir.Term.Switch { val ← val, cases ← new_cases, default_edge ← rewritten_edges[rewritten_edges.length() - 1] } } from pred
+        }
+        case _ then return ir.Block { insts ← new_insts } from pred
+    }
+}
+
+fn emit_mod_step_insts(ModAddPattern pat, map<signed, signed> shadow_map, map<signed, ConstIntInfo> consts, ir.Origin orig, mut list<ir.Inst> out, mut map<signed, signed> new_shadows, mut IdAlloc al) → void {
+    mut signed left_v ← pat.x
+    mut signed right_v ← pat.y
+
+    if ¬ shadow_map.has(left_v) and shadow_map.has(right_v) {
+        left_v ← pat.y
+        right_v ← pat.x
+    }
+
+    mut signed lhs_m ← -1
+
+    if shadow_map.has(left_v) {
+        lhs_m ← shadow_map[left_v]
+    }
+    else {
+        let signed c_diff ← add_wrapped_for_ty(pat.ty, consts[left_v].value, -pat.mod_val) ⁇ 0
+        lhs_m ← alloc_val(mut al)
+        out.append(ir.make_scalar_inst(alloc_inst(mut al), lhs_m, pat.ty, variant ir.ScalarOp.Const { value ← make_int_const(pat.ty, c_diff) }, orig))
+    }
+
+    let signed v_sum ← alloc_val(mut al)
+    let signed v_sub ← alloc_val(mut al)
+    let signed v_cf ← alloc_val(mut al)
+    let signed v_c_m ← alloc_val(mut al)
+    let signed v_sel_m ← alloc_val(mut al)
+    out.append(ir.make_scalar_inst(alloc_inst(mut al), v_sum, pat.ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← left_v, rhs ← right_v }, orig))
+    out.append(ir.make_inst(alloc_inst(mut al), [ir.ValBinding { val ← v_sub, ty ← pat.ty }, ir.ValBinding { val ← v_cf, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UAddOvf, lhs ← lhs_m, rhs ← right_v }, orig))
+    out.append(ir.make_scalar_inst(alloc_inst(mut al), pat.res_val, pat.ty, variant ir.ScalarOp.Select { cond ← v_cf, then_val ← v_sub, else_val ← v_sum }, orig))
+    out.append(ir.make_scalar_inst(alloc_inst(mut al), v_c_m, pat.ty, variant ir.ScalarOp.Const { value ← make_int_const(pat.ty, pat.mod_val) }, orig))
+    out.append(ir.make_scalar_inst(alloc_inst(mut al), v_sel_m, pat.ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← pat.res_val, rhs ← v_c_m }, orig))
+    new_shadows[pat.res_val] ← v_sel_m
+}
+
+fn rewrite_mod_loop_block(ir.Block b, ir.Edge back_edge, ir.Edge exit_edge, list<signed> bounded_indices, map<signed, ModAddPattern> bma, list<ModAddPattern> steps, map<signed, ConstIntInfo> consts, mut IdAlloc al) → ir.Block {
+    let ir.ScalarTy common_ty ← steps[0].ty
+    mut list<ir.BlockParam> new_params ← copy b.params
+    mut map<signed, signed> shadow_map ← empty
+
+    for from bounded_indices let pidx {
+        let signed pv ← b.params[pidx].val
+        let signed sm_v ← alloc_val(mut al)
+        new_params.append(ir.BlockParam { val ← sm_v, ty ← common_ty, origin ← b.params[pidx].origin })
+        shadow_map[pv] ← sm_v
+    }
+
+    mut set<signed> all_drops ← empty
+
+    for from steps let pat {
+        for from pat.drop_vals let dv {
+            all_drops.add(dv)
+        }
+    }
+
+    mut list<ir.Inst> new_insts ← empty
+
+    for from b.insts let inst {
+        let signed rv ← ir.inst_result_val(inst)
+
+        if rv ≽ 0 and all_drops.has(rv) {
+            continue
+        }
+
+        if rv ≽ 0 and bma.has(rv) {
+            emit_mod_step_insts(bma[rv], shadow_map, consts, ir.derive_origin(inst.origin, inst.origin.derived_step + 1), mut new_insts, mut shadow_map, mut al)
+            continue
+        }
+
+        new_insts.append(inst)
+    }
+
+    mut list<signed> new_back_args ← copy back_edge.args
+
+    for from bounded_indices let pidx {
+        new_back_args.append(shadow_map[back_edge.args[pidx]])
+    }
+
+    let ir.Edge new_back ← ir.Edge { args ← new_back_args } from back_edge
+    let signed cond ← branch_cond_of(b.term)
+    return ir.Block { params ← new_params, insts ← new_insts, term ← variant ir.Term.Branch { cond ← cond, then_edge ← new_back, else_edge ← exit_edge } } from b
+}
+
+fn rebuild_mod_loop_blocks(ir.Func f, signed loop_id, ir.Block new_loop, list<signed> bounded_indices, ir.ScalarTy ty, signed mod_val, mut IdAlloc al) → ir.Func {
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let blk {
+        if blk.id ≡ loop_id {
+            out_blocks.append(new_loop)
+        }
+        elif ir.term_edges(blk.term).any(fn (ir.Edge e) capture ∴ e.target ≡ loop_id) {
+            out_blocks.append(append_preheader_shadow_inits(blk, loop_id, bounded_indices, ty, mod_val, mut al))
+        }
+        else {
+            out_blocks.append(blk)
+        }
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn try_rewrite_mod_loop(ir.Func f, ir.Block b, map<signed, ConstIntInfo> consts, map<signed, signed> use_counts, map<signed, set<signed>> use_blocks, map<signed, ModAddPattern> all_mods, mut IdAlloc al) → ir.Func ∪ none {
+    if b.id ≡ f.entry_block or b.params.is_empty() {
+        return null
+    }
+
+    if collect_ext_preds(f, b.id).is_empty() then return null
+
+    mut set<signed> self_set ← empty
+    self_set.add(b.id)
+
+    if ¬ vals_used_only_in(block_def_vals(b), self_set, use_blocks) then return null
+
+    let map<signed, ModAddPattern> bma ← detect_mod_adds_in_block(b, consts, use_counts)
+
+    if bma.is_empty() or ¬ mod_loop_block_ops_safe(b, bma) {
+        return null
+    }
+
+    let list<ModAddPattern> steps ← check_mod_steps_consistent(b, bma)
+
+    if steps.is_empty() or ¬ check_drop_vals_unused_elsewhere(b, steps, use_counts) {
+        return null
+    }
+
+    let list<signed> ∪ none bounded_indices ← collect_bounded_param_indices(b, steps, consts)
+
+    if bounded_indices ⊨ none then return null
+
+    match b.term {
+        case ir.Term.Branch let ?, te, ee {
+            if te.target ≢ b.id or ee.target ≡ b.id {
+                return null
+            }
+
+            if ¬ check_mod_induction(f, b, te, bounded_indices, steps, consts, all_mods) then return null
+
+            let ir.Block new_loop ← rewrite_mod_loop_block(b, te, ee, bounded_indices, bma, steps, consts, mut al)
+            return rebuild_mod_loop_blocks(f, b.id, new_loop, bounded_indices, steps[0].ty, steps[0].mod_val, mut al)
+        }
+        case _ then return null
+    }
+}
+
+fn run_rewrite_bounded_mod_add_loops(ir.Func f) → LoopPassState {
+    mut ir.Func cur ← copy f
+    mut IdAlloc al ← init_id_alloc(cur)
+    let list<signed> loop_ids ← ir.rpo_block_ids(cur)
+    mut signed count ← 0
+
+    for from loop_ids let bid {
+        let ir.Block ∪ none b ← ir.find_block(cur, bid)
+
+        if b ⊨ none then continue
+
+        let map<signed, ConstIntInfo> consts ← collect_int_consts(cur)
+        let map<signed, signed> use_counts ← collect_val_use_counts(cur)
+        let map<signed, set<signed>> use_blocks ← collect_val_use_blocks(cur)
+        let map<signed, ModAddPattern> all_mods ← collect_all_mod_adds(cur, consts, use_counts)
+        let ir.Func ∪ none updated ← try_rewrite_mod_loop(cur, b, consts, use_counts, use_blocks, all_mods, mut al)
+
+        if updated ⊭ none {
+            cur ← updated
+            count ↑
+        }
+    }
+
+    return LoopPassState { func ← cur, stats ← LoopOptStats { rewritten_mod_loops ← count }, changed ← count ≻ 0 }
+}
+
+@ public
+fn rewrite_bounded_mod_add_loops(validate.VerifiedFunc vf) → LoopOptResult {
+    let LoopPassState st ← run_rewrite_bounded_mod_add_loops(vf.func)
+    return finalize_func_pass(vf, st, "rewrite_bounded_mod_add_loops")
+}
+
+fn is_cmp_inst(ir.Inst inst) → bool {
+    match inst.op {
+        case ir.ScalarOp.Cmp let ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn find_cmp_sink_target(ir.Block b, signed cmp_idx, signed cmp_val) → signed {
+    let signed n ← b.insts.length()
+
+    if cmp_idx + 1 ≺ n {
+        for range cmp_idx + 1 ‥ n let k {
+            let ir.ScalarOp sop ← b.insts[k].op
+
+            match sop {
+                case ir.ScalarOp.Select let cond, ?, ? {
+                    if cond ≡ cmp_val then return k
+                }
+                case _ {}
+            }
+        }
+    }
+
+    match b.term {
+        case ir.Term.Branch let cond, ?, ? {
+            if cond ≡ cmp_val then return n
+        }
+        case _ {}
+    }
+
+    return -1
+}
+
+fn intervening_ops_safe(ir.Block b, signed start_idx, signed target_idx) → bool {
+    for range start_idx + 1 ‥ target_idx let k {
+        if ¬ is_pure_non_interfering_op(b.insts[k].op) then return false
+    }
+
+    return true
+}
+
+fn move_inst_before(ir.Block b, signed from_idx, signed target_idx) → ir.Block {
+    let ir.Inst moved ← copy b.insts[from_idx]
+    mut list<ir.Inst> out ← empty
+
+    for from b.insts at [k] let inst {
+        if k ≡ from_idx then continue
+
+        if k ≡ target_idx {
+            out.append(moved)
+        }
+
+        out.append(inst)
+    }
+
+    if target_idx ≡ b.insts.length() {
+        out.append(moved)
+    }
+
+    return ir.Block { insts ← out } from b
+}
+
+fn try_sink_one_cmp(ir.Block b, map<signed, signed> use_counts, mut set<signed> blocked) → ir.Block ∪ none {
+    for from b.insts at [i] let inst {
+        if ¬ is_cmp_inst(inst) then continue
+
+        let signed cv ← ir.inst_result_val(inst)
+
+        if cv ≺ 0 or use_counts.get(cv) ⁇ 0 ≢ 1 or blocked.has(cv) {
+            continue
+        }
+
+        let signed target_idx ← find_cmp_sink_target(b, i, cv)
+
+        if target_idx ≼ i + 1 then continue
+
+        if ¬ intervening_ops_safe(b, i, target_idx) {
+            blocked.add(cv)
+            continue
+        }
+
+        return move_inst_before(b, i, target_idx)
+    }
+
+    return null
+}
+
+fn sink_cmps_in_block(ir.Block b, map<signed, signed> use_counts, mut signed sunk) → ir.Block {
+    mut ir.Block cur ← copy b
+    mut set<signed> blocked ← empty
+
+    for ∞ {
+        let ir.Block ∪ none next ← try_sink_one_cmp(cur, use_counts, mut blocked)
+
+        if next ⊨ none then break
+
+        cur ← next
+        sunk ↑
+    }
+
+    return cur
+}
+
+fn run_sink_cmp_to_select(ir.Func f) → LoopPassState {
+    let map<signed, signed> use_counts ← collect_val_use_counts(f)
+    mut list<ir.Block> out_blocks ← empty
+    mut signed sunk ← 0
+
+    for from f.blocks let b {
+        out_blocks.append(sink_cmps_in_block(b, use_counts, mut sunk))
+    }
+
+    if sunk ≡ 0 then return LoopPassState { func ← f, stats ← empty_stats(), changed ← false }
+
+    return LoopPassState { func ← ir.Func { blocks ← out_blocks } from f, stats ← LoopOptStats { sunk_cmps ← sunk }, changed ← true }
+}
+
+@ public
+fn sink_cmp_to_select(validate.VerifiedFunc vf) → LoopOptResult {
+    let LoopPassState st ← run_sink_cmp_to_select(vf.func)
+    return finalize_func_pass(vf, st, "sink_cmp_to_select")
+}
+
+@ public
+fn optimize_func(validate.VerifiedFunc vf, bool enable_opt) → LoopOptResult {
+    if ¬ enable_opt then return LoopOptResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, stats ← empty_stats() }
+
+    let LoopPassState p_rot ← run_rotate_loops(vf.func)
+    let LoopPassState p_unr ← run_unroll_counted_loops(p_rot.func)
+    let LoopPassState p_fld ← run_fold_chained_const_adds(p_unr.func)
+    let LoopPassState p_mod ← run_rewrite_bounded_mod_add_loops(p_fld.func)
+    let LoopPassState p_snk ← run_sink_cmp_to_select(p_mod.func)
+    let bool changed ← p_rot.changed or p_unr.changed or p_fld.changed or p_mod.changed or p_snk.changed
+    mut LoopOptStats stats ← add_stats(p_rot.stats, p_unr.stats)
+    stats ← add_stats(stats, p_fld.stats)
+    stats ← add_stats(stats, p_mod.stats)
+    stats ← add_stats(stats, p_snk.stats)
+    let LoopPassState final_st ← LoopPassState { func ← p_snk.func, stats ← stats, changed ← changed }
+    return finalize_func_pass(vf, final_st, "optimize_func")
+}
+
+@ public
+fn optimize_module(validate.VerifiedModule vm, bool enable_opt) → LoopOptModuleResult {
+    if ¬ enable_opt then return LoopOptModuleResult { verified ← vm, source_revision ← vm.module.revision, changed ← false, stats ← empty_stats() }
+
+    mut list<ir.Func> out_funcs ← empty
+    mut LoopOptStats total_stats ← empty_stats()
+    mut bool any_changed ← false
+
+    for from vm.module.functions let f {
+        let validate.VerifiedFunc fvf ← validate.VerifiedFunc { func ← f, verified_revision ← f.revision }
+        let LoopOptResult fres ← optimize_func(fvf, true)
+        out_funcs.append(fres.verified.func)
+        total_stats ← add_stats(total_stats, fres.stats)
+
+        if fres.changed {
+            any_changed ← true
+        }
+    }
+
+    if ¬ any_changed then return LoopOptModuleResult { verified ← vm, source_revision ← vm.module.revision, changed ← false, stats ← total_stats }
+
+    let ir.Module updated ← ir.bump_module_revision(ir.Module { functions ← out_funcs } from vm.module)
+    let validate.VerifiedModule verified ← verify_rewritten_module(updated, "optimize_module")
+    return LoopOptModuleResult { verified ← verified, source_revision ← vm.module.revision, changed ← true, stats ← total_stats }
+}
+
++++ faber test
+import from "norma:lir/types"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/opt_scalar"
+import from "norma:isa/opt_loop"
+
+fn orig(signed b, signed i) → ir.Origin {
+    return ir.origin(0, b, i, 0)
+}
+
+fn must_verify_func(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "expected valid module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn has_uadd_ovf(ir.Func f) → bool {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.IntBinOvf let op, ?, ? {
+                    if op ≡ ir.IntOvfOp.UAddOvf then return true
+                }
+                case _ {}
+            }
+        }
+    }
+
+    return false
+}
+
+fn has_select_op(ir.Func f) → bool {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Select let ?, ?, ? then return true
+                case _ {}
+            }
+        }
+    }
+
+    return false
+}
+
+fn count_add_ops(ir.Func f) → signed {
+    mut signed n ← 0
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.IntBin let op, ?, ? {
+                    if op ≡ ir.IntBinOp.Add then n ↑
+                }
+                case _ {}
+            }
+        }
+    }
+
+    return n
+}
+
+fn build_header_sum_loop(signed id, string name) → ir.Func {
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 1] } }, term_origin ← orig(0, -1) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 2, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(1, 4, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 2, rhs ← 0 }, orig(1, 0))], term ← variant ir.Term.Branch { cond ← 4, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← orig(1, -1) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, orig(2, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(2, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 6 }, orig(2, 2))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [7, 5] } }, term_origin ← orig(2, -1) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 8, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [8] }, term_origin ← orig(3, -1) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn build_fib_mod_loop(signed id, string name, signed a0, signed b0, signed modulus) → ir.Func {
+    let ir.Origin o ← orig(0, 0)
+    let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← a0 } }, o), ir.make_scalar_inst(2, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← b0 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2, 3] } }, term_origin ← orig(0, -1) }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 5, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(3, 7, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 4, rhs ← 0 }, orig(1, 0))], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [5] } }, term_origin ← orig(1, -1) }
+    let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(4, 8, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 5, rhs ← 6 }, orig(2, 0)), ir.make_scalar_inst(5, 9, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← modulus } }, orig(2, 1)), ir.make_scalar_inst(6, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.UGe, lhs ← 8, rhs ← 9 }, orig(2, 2)), ir.make_scalar_inst(7, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 8, rhs ← 9 }, orig(2, 3)), ir.make_scalar_inst(8, 12, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 10, then_val ← 11, else_val ← 8 }, orig(2, 4)), ir.make_scalar_inst(9, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(2, 5)), ir.make_scalar_inst(10, 14, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 13 }, orig(2, 6))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [14, 6, 12] } }, term_origin ← orig(2, -1) }
+    let ir.Block bb3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 15, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [15] }, term_origin ← orig(3, -1) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [bb0, bb1, bb2, bb3] }
+}
+
+describe "norma:isa/opt_loop rotation and unrolling" {
+    test "rotate_loops converts header-tested loop into latch-tested loop with guarded preheader" {
+        let validate.VerifiedFunc vf ← must_verify_func(build_header_sum_loop(0, "sum_rot"))
+        let opt_loop.LoopOptResult rot ← opt_loop.rotate_loops(vf)
+        assert rot.changed
+        assert rot.source_revision ≡ 1
+        assert rot.verified.func.revision ≡ 2
+        assert ¬ validate.is_func_proof_current(vf, rot.verified.func)
+        assert validate.is_func_proof_current(rot.verified, rot.verified.func)
+        assert rot.stats.rotated_loops ≡ 1
+        assert rot.verified.func.blocks.length() ≡ 4
+
+        let ir.Block body ← rot.verified.func.blocks[2]
+        assert body.params.length() ≡ 2
+
+        match body.term {
+            case ir.Term.Branch let ?, te, ee {
+                assert te.target ≡ body.id
+                assert ee.target ≡ 3
+            }
+            case _ then assert false
+        }
+    }
+
+    test "rotate_loops refuses trapping or escaping header" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.FuncParam p_d ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [2] } }, term_origin ← orig(0, -1) }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(1, 4, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 3, rhs ← 1 }, orig(1, 0)), ir.make_scalar_inst(2, 5, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 4, rhs ← 0 }, orig(1, 1))], term ← variant ir.Term.Branch { cond ← 5, then_edge ← ir.Edge { id ← 1, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← orig(1, -1) }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(2, 0)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 6 }, orig(2, 1))], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [7] } }, term_origin ← orig(2, -1) }
+        let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 8, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [8] }, term_origin ← orig(3, -1) }
+        let validate.VerifiedFunc vf ← must_verify_func(ir.Func { id ← 1, name ← "trap_hdr", revision ← 1, params ← [p_n, p_d], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] })
+        let opt_loop.LoopOptResult res ← opt_loop.rotate_loops(vf)
+        assert ¬ res.changed
+        assert res.stats.rotated_loops ≡ 0
+    }
+
+    test "unroll_counted_loops unrolls runtime-bounded loop 4x and constant-bounded small loop completely" {
+        let validate.VerifiedFunc vf ← must_verify_func(build_header_sum_loop(2, "dyn_unroll"))
+        let opt_loop.LoopOptResult rot ← opt_loop.rotate_loops(vf)
+        let opt_loop.LoopOptResult unr ← opt_loop.unroll_counted_loops(rot.verified)
+        assert unr.changed
+        assert unr.stats.unrolled_loops ≡ 1
+        assert unr.verified.func.blocks.length() ≡ 8
+        assert validate.is_func_proof_current(unr.verified, unr.verified.func)
+
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p_x ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.Block c0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 3 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 0] } }, term_origin ← orig(0, -1) }
+        let ir.Block c1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(1, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 5 }, orig(1, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 5 }, orig(1, 2)), ir.make_scalar_inst(5, 8, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 7, rhs ← 2 }, orig(1, 3))], term ← variant ir.Term.Branch { cond ← 8, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [7, 6] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [6] } }, term_origin ← orig(1, -1) }
+        let ir.Block c2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 9, ty ← ir.ScalarTy.I32, origin ← orig(2, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [9] }, term_origin ← orig(2, -1) }
+        let validate.VerifiedFunc cvf ← must_verify_func(ir.Func { id ← 3, name ← "const_unroll", revision ← 1, params ← [p_x], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [c0, c1, c2] })
+        let opt_loop.LoopOptResult cunr ← opt_loop.unroll_counted_loops(cvf)
+        assert cunr.changed
+        assert cunr.stats.unrolled_loops ≡ 1
+        assert cunr.verified.func.blocks.length() ≡ 3
+        let opt_loop.LoopOptResult folded ← opt_loop.fold_chained_const_adds(cunr.verified)
+        assert folded.changed
+        assert folded.stats.folded_const_adds ≡ 4
+        assert count_add_ops(folded.verified.func) ≡ 2
+        let opt_scalar.OptResult dce ← opt_scalar.eliminate_dead_code(folded.verified)
+        assert count_add_ops(dce.verified.func) ≡ 1
+    }
+}
+
+describe "norma:isa/opt_loop mod-add, constant-add fold, and cmp sinking" {
+    test "fold_chained_const_adds folds wrapping i32 and i64 add chains" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p_x ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 9223372036854775807 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, o), ir.make_scalar_inst(2, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 2 } }, o), ir.make_scalar_inst(3, 4, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 3 }, o)], term ← variant ir.Term.Return { values ← [4] }, term_origin ← orig(0, -1) }
+        let validate.VerifiedFunc vf ← must_verify_func(ir.Func { id ← 4, name ← "fold64", revision ← 1, params ← [p_x], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] })
+        let opt_loop.LoopOptResult res ← opt_loop.fold_chained_const_adds(vf)
+        assert res.changed
+        assert res.stats.folded_const_adds ≡ 1
+        assert count_add_ops(res.verified.func) ≡ 1
+    }
+
+    test "rewrite_bounded_mod_add_loops matches reg_loop_mod bounded, unbounded-init, and large-mod guards" {
+        let validate.VerifiedFunc vf_ok ← must_verify_func(build_fib_mod_loop(10, "fib_bounded", 0, 1, 1000000))
+        let opt_loop.LoopOptResult res_ok ← opt_loop.optimize_func(vf_ok, true)
+        assert res_ok.changed
+        assert res_ok.stats.rotated_loops ≡ 1
+        assert res_ok.stats.unrolled_loops ≡ 1
+        assert res_ok.stats.rewritten_mod_loops ≽ 1
+        assert has_uadd_ovf(res_ok.verified.func)
+
+        let validate.VerifiedFunc vf_unbounded ← must_verify_func(build_fib_mod_loop(11, "fib_unbounded_init", 1500000, 1, 1000000))
+        let opt_loop.LoopOptResult res_unbounded ← opt_loop.optimize_func(vf_unbounded, true)
+        assert res_unbounded.changed
+        assert res_unbounded.stats.rewritten_mod_loops ≡ 0
+        assert ¬ has_uadd_ovf(res_unbounded.verified.func)
+
+        let validate.VerifiedFunc vf_large ← must_verify_func(build_fib_mod_loop(12, "fib_large_mod", 2147483646, 2147483647, -2147483647))
+        let opt_loop.LoopOptResult res_large ← opt_loop.optimize_func(vf_large, true)
+        assert res_large.changed
+        assert res_large.stats.rewritten_mod_loops ≡ 0
+        assert ¬ has_uadd_ovf(res_large.verified.func)
+    }
+
+    test "rewrite_bounded_mod_add_loops handles (acc + step) URem modulus form" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p_n ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 7 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 1] } }, term_origin ← orig(0, -1) }
+        let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I32, origin ← orig(1, -1) }], insts ← [ir.make_scalar_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 2 }, orig(1, 0)), ir.make_scalar_inst(3, 6, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 100 } }, orig(1, 1)), ir.make_scalar_inst(4, 7, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.URem, lhs ← 5, rhs ← 6 }, orig(1, 2)), ir.make_scalar_inst(5, 8, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, orig(1, 3)), ir.make_scalar_inst(6, 9, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 8 }, orig(1, 4)), ir.make_scalar_inst(7, 10, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.ULt, lhs ← 9, rhs ← 0 }, orig(1, 5))], term ← variant ir.Term.Branch { cond ← 10, then_edge ← ir.Edge { id ← 1, target ← 1, args ← [9, 7] }, else_edge ← ir.Edge { id ← 2, target ← 2, args ← [7] } }, term_origin ← orig(1, -1) }
+        let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 11, ty ← ir.ScalarTy.I32, origin ← orig(2, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [11] }, term_origin ← orig(2, -1) }
+        let validate.VerifiedFunc vf ← must_verify_func(ir.Func { id ← 13, name ← "urem_mod", revision ← 1, params ← [p_n], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [bb0, bb1, bb2] })
+        let opt_loop.LoopOptResult res ← opt_loop.rewrite_bounded_mod_add_loops(vf)
+        assert res.changed
+        assert res.stats.rewritten_mod_loops ≡ 1
+        assert has_uadd_ovf(res.verified.func)
+        assert has_select_op(res.verified.func)
+    }
+
+    test "sink_cmp_to_select sinks pure cmp to select and branch while stopping at traps and barriers" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.Block pure_b ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 1 }, o), ir.make_scalar_inst(1, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, o), ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 3 }, o), ir.make_scalar_inst(3, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 2, then_val ← 4, else_val ← 1 }, o)], term ← variant ir.Term.Return { values ← [5] }, term_origin ← orig(0, -1) }
+        let validate.VerifiedFunc pvf ← must_verify_func(ir.Func { id ← 14, name ← "sink_pure", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [pure_b] })
+        let opt_loop.LoopOptResult pres ← opt_loop.sink_cmp_to_select(pvf)
+        assert pres.changed
+        assert pres.stats.sunk_cmps ≡ 1
+        assert pres.verified.func.blocks[0].insts[2].result ≡ 2
+
+        let ir.Block trap_b ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Ne, lhs ← 1, rhs ← 0 }, o), ir.make_scalar_inst(1, 3, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, o), ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 2, then_val ← 3, else_val ← 0 }, o)], term ← variant ir.Term.Return { values ← [4] }, term_origin ← orig(0, -1) }
+        let validate.VerifiedFunc tvf ← must_verify_func(ir.Func { id ← 15, name ← "sink_trap", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [trap_b] })
+        let opt_loop.LoopOptResult tres ← opt_loop.sink_cmp_to_select(tvf)
+        assert ¬ tres.changed
+        assert tres.stats.sunk_cmps ≡ 0
+    }
+
+    test "reg_loop_diamond integration: pure diamonds convert and sink while trapping division stays guarded" {
+        let ir.Origin o ← orig(0, 0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.FuncParam p1 ← ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I32, origin ← o }
+        let ir.Block h ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 1 }, o)], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block tb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(1, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, o), ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 3 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← orig(1, -1) }
+        let ir.Block eb ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 5 } }, o), ir.make_scalar_inst(4, 6, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 1, rhs ← 5 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [6] } }, term_origin ← orig(2, -1) }
+        let ir.Block jb ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 7, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [7] }, term_origin ← orig(3, -1) }
+        let validate.VerifiedFunc choose_vf ← must_verify_func(ir.Func { id ← 16, name ← "choose_two_sided", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [h, tb, eb, jb] })
+        let effects.SelectResult sel_res ← effects.if_convert_diamonds(choose_vf, profile.aarch64_apple_darwin(), true)
+        assert sel_res.changed
+        let opt_loop.LoopOptResult sunk_res ← opt_loop.sink_cmp_to_select(sel_res.verified)
+        assert sunk_res.changed
+        assert sunk_res.stats.sunk_cmps ≡ 1
+
+        let ir.Block dh ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(0, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, o), ir.make_scalar_inst(1, 3, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Ne, lhs ← 1, rhs ← 2 }, o)], term ← variant ir.Term.Branch { cond ← 3, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← orig(0, -1) }
+        let ir.Block dtb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(2, 4, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [4] } }, term_origin ← orig(1, -1) }
+        let ir.Block deb ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [ir.make_scalar_inst(3, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 99 } }, o)], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [5] } }, term_origin ← orig(2, -1) }
+        let ir.Block djb ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I32, origin ← orig(3, -1) }], insts ← [], term ← variant ir.Term.Return { values ← [6] }, term_origin ← orig(3, -1) }
+        let validate.VerifiedFunc div_vf ← must_verify_func(ir.Func { id ← 17, name ← "safe_div_guarded", revision ← 1, params ← [p0, p1], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [dh, dtb, deb, djb] })
+        let effects.SelectResult div_sel ← effects.if_convert_diamonds(div_vf, profile.aarch64_apple_darwin(), true)
+        assert ¬ div_sel.changed
+        let opt_loop.LoopOptResult div_opt ← opt_loop.optimize_func(div_sel.verified, true)
+        assert ¬ div_opt.changed
+        assert div_opt.verified.func.blocks.length() ≡ 4
+    }
+
+    test "optimize_module respects enable_opt and updates module proof revision" {
+        let ir.Func f ← build_header_sum_loop(0, "sum_mod")
+        let ir.ExportEntry ex ← ir.ExportEntry { name ← "sum_mod", func_id ← 0, kind ← ir.EntryKind.Export }
+        let ir.Module m ← ir.Module { name ← "opt_loop_mod", revision ← 1, functions ← [f], exports ← [ex], entries ← [ex] }
+        let validate.VerifiedModule vm ← must_verify_mod(m)
+        let opt_loop.LoopOptModuleResult off ← opt_loop.optimize_module(vm, false)
+        assert ¬ off.changed
+        assert off.verified.module.revision ≡ 1
+
+        let opt_loop.LoopOptModuleResult on ← opt_loop.optimize_module(vm, true)
+        assert on.changed
+        assert on.source_revision ≡ 1
+        assert on.verified.module.revision ≡ 2
+        assert validate.is_module_proof_current(on.verified, on.verified.module)
+    }
+}
