@@ -894,25 +894,18 @@ fn emit_return(mut encode.CodeBuf buf, ir.Func func, list<signed> ret_vals, reg_
     emit_epilogue(mut buf, frame_plan, abi_plan, p)
 }
 
-fn resolve_stack_slot_offset(signed idx, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → signed ⇥ string {
-    for from regs.plan.spill_requests let req {
-        if req.slot_index ≡ idx {
-            let frame.FrameSlot ∪ none fs ← frame.slot_for_spill_val(frame_plan.plan, req.val)
-
-            if fs ⊭ none then return fs.offset_bytes
-        }
-    }
-
+# `copies.LocationKind.StackSlot.index` encodes a frame byte offset (shared with `select_int` and `pipeline`).
+fn verify_stack_slot_byte_offset(signed byte_offset, frame.VerifiedFramePlan frame_plan) → signed ⇥ string {
     for from frame_plan.plan.slots let slot {
-        if is_body_slot_kind(slot.kind) and slot.offset_bytes ≡ idx {
-            return slot.offset_bytes
+        if is_body_slot_kind(slot.kind) and byte_offset ≽ slot.offset_bytes and byte_offset ≺ slot.offset_bytes + slot.size_bytes {
+            return byte_offset
         }
     }
 
-    throw "unknown edge-copy stack slot index §"(idx)
+    throw "unknown edge-copy stack slot byte offset §"(byte_offset)
 }
 
-fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
     let ir.ScalarTy ty ← step.src.ty
     let bool is_fp ← is_fp_or_vec_ty(ty)
 
@@ -920,7 +913,7 @@ fn emit_copy_from_reg(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate
         case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
         case copies.LocationKind.Register then emit_single_reg_move(mut buf, is_fp, step.dst.index, step.src.index)
         case copies.LocationKind.StackSlot {
-            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, regs, frame_plan)
+            let signed dst_off ← verify_stack_slot_byte_offset(step.dst.index, frame_plan)
 
             if is_fp {
                 store_xmm_disp(mut buf, ty, encode.RSP, dst_off, step.src.index, encode.SCRATCH2)
@@ -952,10 +945,10 @@ fn emit_copy_stack_to_stack(mut encode.CodeBuf buf, signed src_off, signed dst_o
     store_mem_disp(mut buf, sz, encode.RSP, dst_off, encode.SCRATCH1, encode.SCRATCH2)
 }
 
-fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
+fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
     let ir.ScalarTy ty ← step.src.ty
     let bool is_fp ← is_fp_or_vec_ty(ty)
-    let signed src_off ← resolve_stack_slot_offset(step.src.index, regs, frame_plan)
+    let signed src_off ← verify_stack_slot_byte_offset(step.src.index, frame_plan)
 
     match step.dst.kind {
         case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
@@ -968,7 +961,7 @@ fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, reg_valida
             }
         }
         case copies.LocationKind.StackSlot {
-            let signed dst_off ← resolve_stack_slot_offset(step.dst.index, regs, frame_plan)
+            let signed dst_off ← verify_stack_slot_byte_offset(step.dst.index, frame_plan)
             emit_copy_stack_to_stack(mut buf, src_off, dst_off, ty)
         }
     }
@@ -976,11 +969,12 @@ fn emit_copy_from_stack(mut encode.CodeBuf buf, copies.CopyStep step, reg_valida
 
 fn emit_scalar_copy_step(mut encode.CodeBuf buf, copies.CopyStep step, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan) → void ⇥ string {
     require step.src.ty ≡ step.dst.ty throw "edge copy width mismatch between source and destination"
+    require regs.plan.func_id ≡ frame_plan.plan.func_id throw "edge copy plan func mismatch"
 
     match step.src.kind {
         case copies.LocationKind.WasmLocal then throw "WasmLocal is invalid in x86_64 edge copies"
-        case copies.LocationKind.Register then emit_copy_from_reg(mut buf, step, regs, frame_plan)
-        case copies.LocationKind.StackSlot then emit_copy_from_stack(mut buf, step, regs, frame_plan)
+        case copies.LocationKind.Register then emit_copy_from_reg(mut buf, step, frame_plan)
+        case copies.LocationKind.StackSlot then emit_copy_from_stack(mut buf, step, frame_plan)
     }
 }
 
@@ -1323,8 +1317,8 @@ fn select_stack_addr(mut encode.CodeBuf buf, signed slot_id, signed dst_val, reg
         lea_mem_disp(mut buf, dst.reg, encode.RSP, slot.offset_bytes, encode.SCRATCH2)
     }
     else {
-        lea_mem_disp(mut buf, encode.SCRATCH0, encode.RSP, slot.offset_bytes, encode.SCRATCH2)
-        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+        lea_mem_disp(mut buf, encode.SCRATCH1, encode.RSP, slot.offset_bytes, encode.SCRATCH2)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH1, encode.SCRATCH2)
     }
 }
 
@@ -1338,8 +1332,8 @@ fn select_data_addr(mut encode.CodeBuf buf, string symbol, signed dst_val, reg_v
         buf.lea_rip_symbol(base_byte_off, dst.reg, symbol)
     }
     else {
-        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH0, symbol)
-        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH1, symbol)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH1, encode.SCRATCH2)
     }
 }
 
@@ -1353,8 +1347,8 @@ fn select_func_addr(mut encode.CodeBuf buf, string symbol, signed dst_val, reg_v
         buf.lea_rip_symbol(base_byte_off, dst.reg, symbol)
     }
     else {
-        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH0, symbol)
-        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH0, encode.SCRATCH2)
+        buf.lea_rip_symbol(base_byte_off, encode.SCRATCH1, symbol)
+        store_mem_disp(mut buf, 8, encode.RSP, dst.stack_off, encode.SCRATCH1, encode.SCRATCH2)
     }
 }
 
@@ -1364,27 +1358,48 @@ fn select_ptr_add(mut encode.CodeBuf buf, signed ptr_val, signed off_val, signed
     let MemHome ptr_h ← resolve_val_home(ptr_val, regs, frame_plan)
     let MemHome off_h ← resolve_val_home(off_val, regs, frame_plan)
     let MemHome dst_h ← resolve_val_home(dst_val, regs, frame_plan)
-    load_home_to_gpr(mut buf, ptr_h, encode.SCRATCH0, encode.SCRATCH2)
-    load_home_to_gpr(mut buf, off_h, encode.SCRATCH1, encode.SCRATCH2)
-    let signed target_reg ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH0
-    buf.lea_add_reg(true, target_reg, encode.SCRATCH0, encode.SCRATCH1)
+    load_home_to_gpr(mut buf, ptr_h, encode.SCRATCH1, encode.SCRATCH2)
+    mut signed off_reg ← encode.SCRATCH2
+
+    if off_h.is_reg {
+        off_reg ← off_h.reg
+    }
+    else {
+        load_mem_disp(mut buf, 8, encode.SCRATCH2, encode.RSP, off_h.stack_off, encode.SCRATCH2)
+    }
+
+    let signed target_reg ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH1
+    buf.lea_add_reg(true, target_reg, encode.SCRATCH1, off_reg)
 
     if ¬ dst_h.is_reg {
         store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off, target_reg, encode.SCRATCH2)
     }
 }
 
+fn normalize_base_offset(mut encode.CodeBuf buf, signed base_reg, signed offset_bytes, signed span_bytes, signed scratch) → signed {
+    if encode.fits_i32(offset_bytes) and encode.fits_i32(offset_bytes + span_bytes) {
+        return offset_bytes
+    }
+
+    buf.mov_imm64(scratch, offset_bytes)
+    buf.add_reg(true, base_reg, scratch)
+    return 0
+}
+
 fn load_i128_from_base(mut encode.CodeBuf buf, signed base_reg, signed offset_bytes, MemHome dst_h) → void {
+    let signed off ← normalize_base_offset(mut buf, base_reg, offset_bytes, 8, encode.SCRATCH2)
+
     if dst_h.is_reg {
-        load_mem_disp(mut buf, 8, dst_h.reg, base_reg, offset_bytes, encode.SCRATCH2)
-        load_mem_disp(mut buf, 8, dst_h.pair_hi, base_reg, offset_bytes + 8, encode.SCRATCH2)
+        buf.load_mem(8, dst_h.reg, base_reg, off)
+        buf.load_mem(8, dst_h.pair_hi, base_reg, off + 8)
         return
     }
 
-    load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, offset_bytes, encode.SCRATCH2)
-    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off, encode.SCRATCH0, encode.SCRATCH2)
-    load_mem_disp(mut buf, 8, encode.SCRATCH0, base_reg, offset_bytes + 8, encode.SCRATCH2)
-    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off + 8, encode.SCRATCH0, encode.SCRATCH2)
+    let signed tmp ← when encode.fits_i32(dst_h.stack_off) and encode.fits_i32(dst_h.stack_off + 8) then encode.SCRATCH2 else encode.SCRATCH0
+    buf.load_mem(8, tmp, base_reg, off)
+    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off, tmp, encode.SCRATCH2)
+    buf.load_mem(8, tmp, base_reg, off + 8)
+    store_mem_disp(mut buf, 8, encode.RSP, dst_h.stack_off + 8, tmp, encode.SCRATCH2)
 }
 
 @ public
@@ -1411,7 +1426,7 @@ fn select_load(mut encode.CodeBuf buf, signed addr_val, signed offset_bytes, ir.
     }
 
     let signed sz ← ir.scalar_ty_bytes(ty)
-    let signed gdst ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH0
+    let signed gdst ← when dst_h.is_reg then dst_h.reg else encode.SCRATCH1
     load_mem_disp(mut buf, sz, gdst, encode.SCRATCH1, offset_bytes, encode.SCRATCH2)
 
     if ¬ dst_h.is_reg {
@@ -1420,16 +1435,19 @@ fn select_load(mut encode.CodeBuf buf, signed addr_val, signed offset_bytes, ir.
 }
 
 fn store_i128_to_base(mut encode.CodeBuf buf, signed base_reg, signed offset_bytes, MemHome src_h) → void {
+    let signed off ← normalize_base_offset(mut buf, base_reg, offset_bytes, 8, encode.SCRATCH2)
+
     if src_h.is_reg {
-        store_mem_disp(mut buf, 8, base_reg, offset_bytes, src_h.reg, encode.SCRATCH2)
-        store_mem_disp(mut buf, 8, base_reg, offset_bytes + 8, src_h.pair_hi, encode.SCRATCH2)
+        buf.store_mem(8, base_reg, off, src_h.reg)
+        buf.store_mem(8, base_reg, off + 8, src_h.pair_hi)
         return
     }
 
-    load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, src_h.stack_off, encode.SCRATCH2)
-    store_mem_disp(mut buf, 8, base_reg, offset_bytes, encode.SCRATCH0, encode.SCRATCH2)
-    load_mem_disp(mut buf, 8, encode.SCRATCH0, encode.RSP, src_h.stack_off + 8, encode.SCRATCH2)
-    store_mem_disp(mut buf, 8, base_reg, offset_bytes + 8, encode.SCRATCH0, encode.SCRATCH2)
+    let signed tmp ← when encode.fits_i32(src_h.stack_off) and encode.fits_i32(src_h.stack_off + 8) then encode.SCRATCH2 else encode.SCRATCH0
+    load_mem_disp(mut buf, 8, tmp, encode.RSP, src_h.stack_off, encode.SCRATCH2)
+    buf.store_mem(8, base_reg, off, tmp)
+    load_mem_disp(mut buf, 8, tmp, encode.RSP, src_h.stack_off + 8, encode.SCRATCH2)
+    buf.store_mem(8, base_reg, off + 8, tmp)
 }
 
 @ public
@@ -1461,8 +1479,9 @@ fn select_store(mut encode.CodeBuf buf, signed addr_val, signed offset_bytes, ir
         store_mem_disp(mut buf, sz, encode.SCRATCH1, offset_bytes, src_h.reg, encode.SCRATCH2)
     }
     else {
-        load_mem_disp(mut buf, sz, encode.SCRATCH0, encode.RSP, src_h.stack_off, encode.SCRATCH2)
-        store_mem_disp(mut buf, sz, encode.SCRATCH1, offset_bytes, encode.SCRATCH0, encode.SCRATCH2)
+        let signed off ← normalize_base_offset(mut buf, encode.SCRATCH1, offset_bytes, 0, encode.SCRATCH2)
+        load_mem_disp(mut buf, sz, encode.SCRATCH2, encode.RSP, src_h.stack_off, encode.SCRATCH2)
+        buf.store_mem(sz, encode.SCRATCH1, off, encode.SCRATCH2)
     }
 }
 
@@ -1504,26 +1523,26 @@ fn emit_unrolled_memcopy(mut encode.CodeBuf buf, signed dst_base, signed src_bas
 }
 
 fn emit_unrolled_memzero(mut encode.CodeBuf buf, signed dst_base, signed len_bytes) → void {
-    buf.xor_reg32(encode.SCRATCH0, encode.SCRATCH0)
+    buf.xor_reg32(encode.SCRATCH2, encode.SCRATCH2)
     mut signed pos ← 0
 
     for ∞ while pos + 8 ≼ len_bytes {
-        buf.store_mem(8, dst_base, pos, encode.SCRATCH0)
+        buf.store_mem(8, dst_base, pos, encode.SCRATCH2)
         pos ← pos + 8
     }
 
     if pos + 4 ≼ len_bytes {
-        buf.store_mem(4, dst_base, pos, encode.SCRATCH0)
+        buf.store_mem(4, dst_base, pos, encode.SCRATCH2)
         pos ← pos + 4
     }
 
     if pos + 2 ≼ len_bytes {
-        buf.store_mem(2, dst_base, pos, encode.SCRATCH0)
+        buf.store_mem(2, dst_base, pos, encode.SCRATCH2)
         pos ← pos + 2
     }
 
     if pos + 1 ≼ len_bytes {
-        buf.store_mem(1, dst_base, pos, encode.SCRATCH0)
+        buf.store_mem(1, dst_base, pos, encode.SCRATCH2)
     }
 }
 
@@ -2292,7 +2311,7 @@ describe "x86_64 select_abi SysV params, returns, and edge copies" {
         let reg_plan.PhysReg r12 ← make_gpr(encode.R12, "r12", true)
         let copies.Location a ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.RBX, ty ← ir.ScalarTy.I64 }
         let copies.Location b ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.R12, ty ← ir.ScalarTy.I64 }
-        let copies.Location sp ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← 0, ty ← ir.ScalarTy.I64 }
+        let copies.Location sp ← copies.Location { kind ← copies.LocationKind.StackSlot, index ← 8, ty ← ir.ScalarTy.I64 }
         let copies.Location scr ← copies.Location { kind ← copies.LocationKind.Register, index ← encode.SCRATCH1, ty ← ir.ScalarTy.I64 }
         let copies.EdgeCopyPlan plan ← must_plan_edge(0, 1, [copies.ParallelCopy { src ← a, dst ← b, origin ← orig(1, 0, 0) }, copies.ParallelCopy { src ← b, dst ← a, origin ← orig(1, 0, 1) }, copies.ParallelCopy { src ← a, dst ← sp, origin ← orig(1, 0, 2) }], scr, p)
         assert ¬ plan.steps.is_empty()
@@ -2442,9 +2461,9 @@ describe "x86_64 select_abi addressing, memops, data layout, and entry adapters"
         assert text.contains("lea r13, [rip + helper_fn]")
         assert text.contains("mov [r10 + 8], r14")
         assert text.contains("mov r14, [r10 + 8]")
-        assert text.contains("xor eax, eax")
-        assert text.contains("mov [r10], rax")
-        assert text.contains("mov [r10 + 8], eax")
+        assert text.contains("xor r11d, r11d")
+        assert text.contains("mov [r10], r11")
+        assert text.contains("mov [r10 + 8], r11d")
         assert text.contains("rep movsb")
         assert buf.relocs.length() ≡ 2
         assert buf.relocs[0].kind ≡ elf.ElfRelocKind.X86_64Pc32

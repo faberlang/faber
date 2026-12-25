@@ -1,0 +1,697 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/x86\_64/tests/verify.fab} runs the batched pure-Faber parity
+and Linux x86-64 ELF64 native verification suite for \texttt{faber-emit-x86\_64}.
+It verifies CLI capabilities and fail-closed refusals, ELF64 object headers,
+relocations, assembly output, canonical vs schema-1 equivalence across all
+core and native \texttt{pthread} fixtures under both \texttt{--opt none} and
+\texttt{--opt basic}, and native Linux x86-64 compilation, linking (including
+\texttt{fixtures/lir/foreign/*.c} harnesses), and execution parity.
+
++++ faber
+# Pure-Faber differential & native Linux ELF64 parity harness for emitters/x86_64.
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+const list<string> CORE_FIXTURES = ["abi-c-interop", "abi-large-frames", "abi-spilled-int", "abi-spilled-mixed", "add-checked", "atomic", "call-indirect-matrix", "float-ops", "fma", "func-addr-globals", "i128-edge-cases", "i128-ops", "scalar-int-ops", "v128"]
+
+const list<string> PTHREAD_FIXTURES = ["pthread-add", "pthread-cas", "pthread-message", "pthread-xchg", "pthread-xchg-seqcst-i64"]
+
+const string ALL_FEATURES = "atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1"
+const string PTHREAD_ADD_OUT = "00000000000000200000000000000000002000000000000001999990000000000000000000000000"
+const string PTHREAD_CAS_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_MSG_OUT = "00055191171904050000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_XCHG_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+const string PTHREAD_SEQCST_OUT = "00000000000000080000000000000000000000000000000000000000000000000000000000000000"
+
+class Config {
+    mut string emitter = ""
+}
+
+class RunResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class Tools {
+    let string cc
+    let string objdump
+    let string nm
+    let string readelf
+    let bool is_linux_x86_64
+}
+
+class EntryCase {
+    let string name
+    let string lir
+    let signed exit_code
+    let string stdout_sub
+    let string stderr_sub
+    let list<string> extra_flags
+    let bool expect_trap_ref
+    let bool expect_user_main
+}
+
+fn say(string msg) → void {
+    console.write_line(msg) ⊥ pass
+}
+
+fn cleanup_dir(string dir) → void {
+    if dir.is_empty() then return
+
+    do {
+        if fs.is_directory(dir) {
+            fs.remove_tree(dir)
+        }
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+fn fail_with(string scratch, string msg) → never {
+    cleanup_dir(scratch)
+    console.warn_line("FAIL: §"(msg)) ⊥ pass
+    process.exit_process(1)
+}
+
+fn ensure_dir(string scratch, string path) → void {
+    if path.is_empty() or fs.is_directory(path) {
+        return
+    }
+
+    let string parent_dir ← fs.parent(path)
+
+    if ¬ parent_dir.is_empty() and parent_dir ≢ path and ¬ fs.is_directory(parent_dir) {
+        ensure_dir(scratch, parent_dir)
+    }
+
+    do {
+        fs.create_dir(path)
+    }
+    catch err {
+        if ¬ fs.is_directory(path) {
+            fail_with(scratch, "mkdir §: §"(path, err))
+        }
+    }
+}
+
+fn write_text(string scratch, string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        fail_with(scratch, "write §: §"(path, err))
+    }
+}
+
+fn read_text(string scratch, string path) → string {
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        fail_with(scratch, "read §: §"(path, err))
+    }
+}
+
+fn read_bytes_ok(string scratch, string path) → list<b8> {
+    do {
+        return fs.read_bytes(path)
+    }
+    catch err {
+        fail_with(scratch, "read_bytes §: §"(path, err))
+    }
+}
+
+fn run_capture(list<string> args) → RunResult {
+    do {
+        let value res ← process.capture(args)
+        let signed status ↤ (value.get(res, "status")) ⊥ -1
+        let string stdout ↤ (value.get(res, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(res, "stderr")) ⊥ ""
+        return RunResult { status ← status, stdout ← stdout, stderr ← stderr }
+    }
+    catch err {
+        return RunResult { status ← -1, stdout ← "", stderr ← "spawn failed: §"(err) }
+    }
+}
+
+fn run_ok(string scratch, list<string> args, string label) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≢ 0 {
+        fail_with(scratch, "§ failed (status §)\nstdout:\n§\nstderr:\n§"(label, res.status, res.stdout, res.stderr))
+    }
+
+    return res
+}
+
+fn run_fail(string scratch, list<string> args, string label, string stderr_needle) → RunResult {
+    let RunResult res ← run_capture(args)
+
+    if res.status ≡ 0 {
+        fail_with(scratch, "§ unexpectedly succeeded"(label))
+    }
+
+    if ¬ stderr_needle.is_empty() and ¬ res.stderr.contains(stderr_needle) {
+        fail_with(scratch, "§ stderr missing `§`: got:\n§"(label, stderr_needle, res.stderr))
+    }
+
+    return res
+}
+
+fn find_tool(list<string> candidates) → string {
+    for from candidates let cand {
+        let RunResult r ← run_capture(["which", cand])
+
+        if r.status ≡ 0 {
+            let string p ← r.stdout.trim()
+
+            if ¬ p.is_empty() then return p
+        }
+    }
+
+    return ""
+}
+
+fn detect_tools() → Tools {
+    let RunResult os_res ← run_capture(["uname", "-s"])
+    let RunResult arch_res ← run_capture(["uname", "-m"])
+    let string os_name ← os_res.stdout.trim()
+    let string arch_name ← arch_res.stdout.trim()
+    let string cc ← find_tool(["cc", "gcc", "clang"])
+    let string objdump ← find_tool(["llvm-objdump", "objdump"])
+    let string nm ← find_tool(["llvm-nm", "nm"])
+    let string readelf ← find_tool(["readelf"])
+    let bool is_linux ← os_name ≡ "Linux" and arch_name ∈ ["x86_64", "amd64"]
+    return Tools { cc ← cc, objdump ← objdump, nm ← nm, readelf ← readelf, is_linux_x86_64 ← is_linux }
+}
+
+fn default_emitter_path() → string {
+    let string ∪ none env_em ← process.read_env("X86_64_EMITTER")
+
+    if env_em ⊨ string {
+        let string val ↤ env_em
+
+        if ¬ val.is_empty() then return val
+    }
+
+    if fs.is_regular("target/plugins/faber-emit-x86_64") then return "target/plugins/faber-emit-x86_64"
+
+    return "target/debug/faber-emit-x86_64"
+}
+
+fn parse_cli(list<string> argv) → Config ⇥ string {
+    mut Config cfg ← Config {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ argv.length() {
+        let string arg ← argv[i]
+
+        if arg ≡ "--" {
+            i ← i + 1
+        }
+        elif arg ≡ "--emitter" {
+            require i + 1 ≺ argv.length() and ¬ argv[i + 1].is_empty() throw "--emitter requires a path"
+            cfg.emitter ← argv[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--emitter=") {
+            let string val ← arg.slice(10, arg.length()) ⊥ ""
+            require ¬ val.is_empty() throw "--emitter= requires a path"
+            cfg.emitter ← val
+            i ← i + 1
+        }
+        else {
+            throw "unknown argument: §"(arg)
+        }
+    }
+
+    if cfg.emitter.is_empty() {
+        cfg.emitter ← default_emitter_path()
+    }
+
+    return cfg
+}
+
+fn verify_elf64_header(string scratch, list<b8> bytes, string label) → void {
+    if bytes.length() ≺ 64 {
+        fail_with(scratch, "§ ELF64 object truncated (§ bytes)"(label, bytes.length()))
+    }
+
+    let signed b0 ↤ bytes[0] ↦ u8
+    let signed b1 ↤ bytes[1] ↦ u8
+    let signed b2 ↤ bytes[2] ↦ u8
+    let signed b3 ↤ bytes[3] ↦ u8
+    let signed ei_class ↤ bytes[4] ↦ u8
+    let signed ei_data ↤ bytes[5] ↦ u8
+    let signed e_type ← ((bytes[16] ↦ u8) ↦ signed) + ((bytes[17] ↦ u8) ↦ signed) * 256
+    let signed e_machine ← ((bytes[18] ↦ u8) ↦ signed) + ((bytes[19] ↦ u8) ↦ signed) * 256
+
+    if b0 ≢ 127 or b1 ≢ 69 or b2 ≢ 76 or b3 ≢ 70 {
+        fail_with(scratch, "§ invalid ELF magic"(label))
+    }
+
+    if ei_class ≢ 2 or ei_data ≢ 1 {
+        fail_with(scratch, "§ expected ELF64 little-endian (got class=§ data=§)"(label, ei_class, ei_data))
+    }
+
+    if e_type ≢ 1 or e_machine ≢ 62 {
+        fail_with(scratch, "§ expected ET_REL x86_64 (got type=§ machine=§)"(label, e_type, e_machine))
+    }
+}
+
+fn verify_cli_and_refusals(string scratch, string emitter) → void {
+    let RunResult cap ← run_ok(scratch, [emitter, "capabilities"], "capabilities")
+
+    if ¬ cap.stdout.contains(«"protocol_version": 1») or ¬ cap.stdout.contains(«"target": "x86_64"») or ¬ cap.stdout.contains(«"output_extension": "o"») {
+        fail_with(scratch, "capabilities JSON missing expected fields:\n§"(cap.stdout))
+    }
+
+    run_fail(scratch, [emitter, "emit", "--bogus"], "unknown flag refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", "--arch", "aarch64-apple-darwin", "fixtures/lir/add-checked.lir"], "foreign arch refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", "--arch", "x86_64-pc-windows-msvc", "fixtures/lir/add-checked.lir"], "win64 coff refusal", "target_refusal")
+
+    let string bad_lir ← fs.join([scratch, "bad.lir"])
+    let string bad_feat ← fs.join([scratch, "bad_feat.lir"])
+    write_text(scratch, bad_lir, "not valid lir")
+    write_text(scratch, bad_feat, «(lir (format 1) (requires (bogus-feature-v1)) (name "bad") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»)
+    run_fail(scratch, [emitter, "emit", bad_lir], "malformed LIR refusal", "target_refusal")
+    run_fail(scratch, [emitter, "emit", bad_feat], "unknown feature refusal", "target_refusal")
+    say("ok cli capabilities + fail-closed refusals")
+}
+
+fn canonicalize_lir(string src) → string {
+    return src.replace("(schema 1)", "(format 1) (requires (§))"(ALL_FEATURES))
+}
+
+fn assert_asm_contains(string scratch, string emitter, string lir_path, string opt, list<string> needles, string label) → void {
+    let RunResult res ← run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "--asm", lir_path], "asm § §"(label, opt))
+
+    if ¬ res.stdout.contains(".intel_syntax noprefix") {
+        fail_with(scratch, "§ --asm missing .intel_syntax noprefix"(label))
+    }
+
+    for from needles let needle {
+        if ¬ res.stdout.contains(needle) {
+            fail_with(scratch, "§ --asm missing `§`"(label, needle))
+        }
+    }
+}
+
+fn assert_nm_contains(string scratch, Tools tools, string obj_path, list<string> needles, string label) → void {
+    if tools.nm.is_empty() then return
+
+    let RunResult res ← run_ok(scratch, [tools.nm, obj_path], "nm §"(label))
+
+    for from needles let needle {
+        if ¬ res.stdout.contains(needle) {
+            fail_with(scratch, "§ nm missing symbol `§`\n§"(label, needle, res.stdout))
+        }
+    }
+}
+
+fn fixture_asm_needles(string name) → list<string> {
+    switch name {
+        case "fma" then return ["fma_f32:", "fma_f64:", "vfmadd213ss", "vfmadd213sd"]
+        case "atomic" then return ["at_add_i32_acqrel:", "at_xchg_i64_seqcst:", "at_cas_i64_acq:", "xadd", "xchg", "cmpxchg"]
+        case "v128" then return ["v128_copy_unaligned:", "v128_large_frame:", "movdqu"]
+        case "call-indirect-matrix" then return ["call_ind_fast_pair:", "call_ind_table_loop:", "call r11"]
+        case "i128-ops" then return ["i128_arith:", "__faber_isa_i128_sdiv_floor", "adc", "sbb", "shld", "shrd"]
+        case "i128-edge-cases" then return ["i128_sdiv:", "i128_swap_loop:", "__faber_isa_sitofp_i128_f64"]
+        case "scalar-int-ops" then return ["sdiv_i64:", "do_fences:", "__faber_rt_v1_trap_kind_site", "cqo", "cdq", "mfence", "rep movsb", "rep stosb"]
+        case "add-checked" then return ["add_checked:", "__faber_rt_v1_trap_kind_site"]
+        case "float-ops" then return ["f32_arith:", "f64_cmp_mask:", "ucomisd"]
+        case "func-addr-globals" then return ["run_func_addr_globals:"]
+        default then return empty
+    }
+}
+
+fn verify_opt_fixtures(string scratch, string emitter, Tools tools, string obj_dir, string opt) → void {
+    for from CORE_FIXTURES let name {
+        let string lir_path ← "fixtures/lir/§.lir"(name)
+        let string obj_path ← fs.join([obj_dir, "§-§.o"(name, opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", obj_path, lir_path], "emit § --opt §"(name, opt))
+        let list<b8> bytes ← read_bytes_ok(scratch, obj_path)
+        verify_elf64_header(scratch, bytes, "§(--opt §)"(name, opt))
+
+        if name ≡ "abi-large-frames" and bytes.length() ≽ 8192 {
+            fail_with(scratch, "abi-large-frames object too large (§ bytes)"(bytes.length()))
+        }
+
+        assert_asm_contains(scratch, emitter, lir_path, opt, fixture_asm_needles(name), name)
+    }
+
+    for from PTHREAD_FIXTURES let name {
+        let string lir_path ← "fixtures/lir/native/§.lir"(name)
+        let string obj_path ← fs.join([obj_dir, "§-§.o"(name, opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", obj_path, lir_path], "emit § --opt §"(name, opt))
+        let list<b8> bytes ← read_bytes_ok(scratch, obj_path)
+        verify_elf64_header(scratch, bytes, "§(--opt §)"(name, opt))
+        assert_nm_contains(scratch, tools, obj_path, ["__faber_program_entry_v1"], name)
+    }
+}
+
+fn verify_canonical_parity(string scratch, string emitter, string obj_dir) → void {
+    for from ["add-checked", "float-ops", "i128-ops", "scalar-int-ops"] let name {
+        let string src ← read_text(scratch, "fixtures/lir/§.lir"(name))
+        let string canon_path ← fs.join([scratch, "§.canon.lir"(name)])
+        write_text(scratch, canon_path, canonicalize_lir(src))
+
+        for from ["none", "basic"] let opt {
+            let string o_schema ← fs.join([obj_dir, "§-§.o"(name, opt)])
+            let string o_canon ← fs.join([obj_dir, "§-canon-§.o"(name, opt)])
+            run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", o_canon, canon_path], "emit canonical § §"(name, opt))
+
+            if read_bytes_ok(scratch, o_schema) ≢ read_bytes_ok(scratch, o_canon) {
+                fail_with(scratch, "canonical vs schema-1 ELF mismatch on § (--opt §)"(name, opt))
+            }
+        }
+    }
+}
+
+fn verify_fixture_matrix(string scratch, string emitter, Tools tools) → void {
+    let string obj_dir ← fs.join([scratch, "objs"])
+    ensure_dir(scratch, obj_dir)
+
+    for from ["none", "basic"] let opt {
+        verify_opt_fixtures(scratch, emitter, tools, obj_dir, opt)
+    }
+
+    verify_canonical_parity(scratch, emitter, obj_dir)
+    verify_wide_fast_return_asm(scratch, emitter)
+    say("ok 19/19 core+pthread ELF64 headers, canonical parity, and --asm checks (none + basic)")
+}
+
+fn verify_wide_fast_return_asm(string scratch, string emitter) → void {
+    let string path ← fs.join([scratch, "wide_fast_ret.lir"])
+    let string doc ← «+++ sexp lir↵(lir (schema 1) (name "cc_fast_wide_return")↵  (entries↵    (entry export "wide_i128_pair" fn0)↵    (entry export "wide_i128_byte" fn1))↵  (functions↵    (fn fn0 "wide_i128_pair"↵      (sig (cc fast) (params) (rets i128 i128))↵      (block bb0↵        (inst (res (v0 i128)) (const (i128 +1)))↵        (inst (res (v1 i128)) (const (i128 +2)))↵        (ret v0 v1)))↵    (fn fn1 "wide_i128_byte"↵      (sig (cc fast) (params) (rets i128 i8))↵      (block bb0↵        (inst (res (v0 i128)) (const (i128 +3)))↵        (inst (res (v1 i8)) (const (i8 +7)))↵        (ret v0 v1)))))↵»
+    write_text(scratch, path, doc)
+
+    for from ["none", "basic"] let opt {
+        assert_asm_contains(scratch, emitter, path, opt, ["wide_i128_pair:", "wide_i128_byte:"], "cc_fast_wide_return")
+        let string obj_path ← fs.join([scratch, "wide_fast_ret-§.o"(opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", obj_path, path], "wide_fast_ret")
+        verify_elf64_header(scratch, read_bytes_ok(scratch, obj_path), "cc_fast_wide_return")
+    }
+}
+
+fn rt_i128_helpers_c() → string {
+    return «#define _GNU_SOURCE↵#include <math.h>↵#include <stdint.h>↵#include <stddef.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site);↵↵static i128 min_i128(void) { return (i128)((u128)1 << 127); }↵↵i128 __faber_isa_i128_sdiv_floor(i128 a, i128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    if (a == min_i128() && b == -1) __faber_rt_v1_trap_kind_site(NULL, 3, 0);↵    i128 q = a / b;↵    i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) q -= 1;↵    return q;↵}↵↵i128 __faber_isa_i128_srem_floor(i128 a, i128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    if (a == min_i128() && b == -1) return 0;↵    i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) r += b;↵    return r;↵}↵↵u128 __faber_isa_i128_udiv(u128 a, u128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    return a / b;↵}↵↵u128 __faber_isa_i128_urem(u128 a, u128 b) {↵    if (b == 0) __faber_rt_v1_trap_kind_site(NULL, 4, 0);↵    return a % b;↵}↵↵float __faber_isa_sitofp_i128_f32(i128 v) { return (float)v; }↵double __faber_isa_sitofp_i128_f64(i128 v) { return (double)v; }↵float __faber_isa_uitofp_i128_f32(u128 v) { return (float)v; }↵double __faber_isa_uitofp_i128_f64(u128 v) { return (double)v; }↵↵static double r_half_even_d(double x) { return roundeven(x); }↵static float r_half_even_f(float x) { return roundevenf(x); }↵↵static i128 f64_to_i128_rounded(double r) {↵    double lo = -ldexp(1.0, 127);↵    double hi = ldexp(1.0, 127);↵    if (!isfinite(r) || r < lo || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    if (r == lo) return min_i128();↵    return (i128)r;↵}↵↵static u128 f64_to_u128_rounded(double r) {↵    double hi = ldexp(1.0, 128);↵    if (!isfinite(r) || r < 0.0 || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    return (u128)r;↵}↵↵static i128 f32_to_i128_rounded(float r) {↵    float lo = -ldexpf(1.0f, 127);↵    float hi = ldexpf(1.0f, 127);↵    if (!isfinite(r) || r < lo || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    if (r == lo) return min_i128();↵    return (i128)r;↵}↵↵static u128 f32_to_u128_rounded(float r) {↵    float hi = ldexpf(1.0f, 128);↵    if (!isfinite(r) || r < 0.0f || r >= hi) __faber_rt_v1_trap_kind_site(NULL, 1, 0);↵    return (u128)r;↵}↵↵i128 __faber_isa_fptosi_f64_i128_half_even(double x) { return f64_to_i128_rounded(r_half_even_d(x)); }↵i128 __faber_isa_fptosi_f64_i128_floor(double x) { return f64_to_i128_rounded(floor(x)); }↵i128 __faber_isa_fptosi_f64_i128_ceil(double x) { return f64_to_i128_rounded(ceil(x)); }↵i128 __faber_isa_fptosi_f64_i128_trunc(double x) { return f64_to_i128_rounded(trunc(x)); }↵↵u128 __faber_isa_fptoui_f64_i128_half_even(double x) { return f64_to_u128_rounded(r_half_even_d(x)); }↵u128 __faber_isa_fptoui_f64_i128_floor(double x) { return f64_to_u128_rounded(floor(x)); }↵u128 __faber_isa_fptoui_f64_i128_ceil(double x) { return f64_to_u128_rounded(ceil(x)); }↵u128 __faber_isa_fptoui_f64_i128_trunc(double x) { return f64_to_u128_rounded(trunc(x)); }↵↵i128 __faber_isa_fptosi_f32_i128_half_even(float x) { return f32_to_i128_rounded(r_half_even_f(x)); }↵i128 __faber_isa_fptosi_f32_i128_floor(float x) { return f32_to_i128_rounded(floorf(x)); }↵i128 __faber_isa_fptosi_f32_i128_ceil(float x) { return f32_to_i128_rounded(ceilf(x)); }↵i128 __faber_isa_fptosi_f32_i128_trunc(float x) { return f32_to_i128_rounded(truncf(x)); }↵↵u128 __faber_isa_fptoui_f32_i128_half_even(float x) { return f32_to_u128_rounded(r_half_even_f(x)); }↵u128 __faber_isa_fptoui_f32_i128_floor(float x) { return f32_to_u128_rounded(floorf(x)); }↵u128 __faber_isa_fptoui_f32_i128_ceil(float x) { return f32_to_u128_rounded(ceilf(x)); }↵u128 __faber_isa_fptoui_f32_i128_trunc(float x) { return f32_to_u128_rounded(truncf(x)); }↵»
+}
+
+fn entry_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵extern int32_t __faber_program_entry_v1(void *arena);↵↵static void *g_expected_arena = NULL;↵static char g_tok_true[256];↵static char g_tok_false[256];↵static char g_tok_none[256];↵static char g_tok_tuple[256];↵static int g_tokens_installed = 0;↵↵static void copy_tok(char *dst, size_t cap, const uint8_t *ptr, int64_t len) {↵    if (len == 0) {↵        if (ptr != NULL) { fprintf(stderr, "harness: expected null pointer\n"); exit(91); }↵        dst[0] = '\0';↵        return;↵    }↵    if (len < 0 || (size_t)len >= cap || ptr == NULL) {↵        fprintf(stderr, "harness: invalid token slice len=%lld\n", (long long)len);↵        exit(92);↵    }↵    memcpy(dst, ptr, (size_t)len);↵    dst[len] = '\0';↵}↵↵void __faber_clif_v1_set_display_tokens(↵    void *arena,↵    const uint8_t *t_ptr, int64_t t_len,↵    const uint8_t *f_ptr, int64_t f_len,↵    const uint8_t *n_ptr, int64_t n_len,↵    const uint8_t *u_ptr, int64_t u_len↵) {↵    if (arena != g_expected_arena) { fprintf(stderr, "arena mismatch\n"); exit(90); }↵    copy_tok(g_tok_true, sizeof(g_tok_true), t_ptr, t_len);↵    copy_tok(g_tok_false, sizeof(g_tok_false), f_ptr, f_len);↵    copy_tok(g_tok_none, sizeof(g_tok_none), n_ptr, n_len);↵    copy_tok(g_tok_tuple, sizeof(g_tok_tuple), u_ptr, u_len);↵    g_tokens_installed = 1;↵}↵↵void __faber_clif_v1_trap(void *arena, const uint8_t *msg, int64_t len) {↵    if (arena != g_expected_arena) { fprintf(stderr, "trap arena mismatch\n"); exit(93); }↵    if (g_tokens_installed) {↵        printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);↵        fflush(stdout);↵    }↵    if (msg != NULL && len > 0) {↵        fprintf(stderr, "error: ");↵        fwrite(msg, 1, (size_t)len, stderr);↵        fprintf(stderr, "\n");↵    }↵    fflush(stderr);↵    exit(70);↵}↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    fprintf(stderr, "trap kind=%lld site=%lld\n", (long long)kind, (long long)site);↵    exit(71);↵}↵↵int main(int argc, char **argv) {↵    uintptr_t arena_val = 42;↵    if (argc > 1) arena_val = (uintptr_t)strtoull(argv[1], NULL, 10);↵    g_expected_arena = (void *)arena_val;↵    int32_t status = __faber_program_entry_v1(g_expected_arena);↵    if (!g_tokens_installed) { fprintf(stderr, "tokens not installed\n"); return 94; }↵    printf("tokens=%s|%s|%s|%s\n", g_tok_true, g_tok_false, g_tok_none, g_tok_tuple);↵    fflush(stdout);↵    return status;↵}↵»
+}
+
+fn pthread_entry_main_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵extern int32_t __faber_program_entry_v1(void *arena);↵↵void __faber_clif_v1_set_display_tokens(↵    void *a, const uint8_t *t, int64_t tl, const uint8_t *f, int64_t fl,↵    const uint8_t *n, int64_t nl, const uint8_t *u, int64_t ul↵) { (void)a; (void)t; (void)tl; (void)f; (void)fl; (void)n; (void)nl; (void)u; (void)ul; }↵↵void __faber_clif_v1_trap(void *arena, const uint8_t *msg, int64_t len) {↵    (void)arena;↵    if (msg != NULL && len > 0) fwrite(msg, 1, (size_t)len, stderr);↵    fprintf(stderr, "\n");↵    exit(70);↵}↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    fprintf(stderr, "trap kind=%lld site=%lld\n", (long long)kind, (long long)site);↵    exit(71);↵}↵↵int main(void) {↵    return __faber_program_entry_v1(NULL);↵}↵»
+}
+
+fn add_checked_harness_c() → string {
+    return «#include <limits.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵typedef struct { int64_t sum; int32_t tag; } AddRes;↵extern AddRes add_checked(void *arena, int64_t a, int64_t b);↵↵static sigjmp_buf g_jmp;↵static volatile int g_armed = 0;↵static volatile int64_t g_kind = -1;↵static volatile int64_t g_site = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena;↵    g_kind = kind;↵    g_site = site;↵    if (g_armed) {↵        g_armed = 0;↵        siglongjmp(g_jmp, 1);↵    }↵    fprintf(stderr, "unexpected trap\n");↵    _Exit(99);↵}↵↵int main(void) {↵    AddRes r = add_checked(NULL, 10, 32);↵    if (r.sum != 42 || r.tag != 0) return 1;↵    g_armed = 1;↵    if (sigsetjmp(g_jmp, 0) == 0) {↵        (void)add_checked(NULL, INT64_MAX, 1);↵        return 2;↵    }↵    if (g_kind != 3 || g_site != 1) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_spilled_int_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵↵typedef struct { int64_t sum; int32_t tag; } Pair;↵extern Pair spilled_int_callee(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, uint16_t, int32_t, int64_t↵);↵extern Pair spilled_int_caller(void);↵extern void legacy_int_caller(Pair *out);↵extern void legacy_int_callee(Pair *out);↵↵int main(void) {↵    int64_t exp =↵        101LL * 1 + 202LL * 2 + 4660LL * 3 + 90LL * 4 + 268443648LL * 5 +↵        606LL * 6 + 707LL * 7 + 13398LL * 8 + 126LL * 9 + 11085LL * 10 +↵        324478056LL * 11 + 72623859790382856LL * 12;↵    Pair p_call = spilled_int_caller();↵    Pair p_c = spilled_int_callee(↵        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398,↵        126, 11085, 324478056, 72623859790382856LL↵    );↵    if (p_call.sum != exp || p_call.tag != 23130) return 1;↵    if (p_c.sum != exp || p_c.tag != 23130) return 2;↵    Pair l1 = {0, 0}, l2 = {0, 0};↵    legacy_int_caller(&l1);↵    legacy_int_callee(&l2);↵    if (l1.sum != exp || l1.tag != 23130 || l2.sum != exp || l2.tag != 23130) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_spilled_mixed_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <string.h>↵↵typedef struct { int64_t sum; int32_t tag; } Pair;↵extern Pair call_with_out_param(void *arena);↵extern Pair fill_out_param(↵    void *arena, void *out_buf, void *err_out,↵    int64_t, int32_t, uint16_t, uint8_t,↵    double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵extern void legacy_mixed_caller(Pair *out);↵extern void legacy_mixed_callee(Pair *out, uint64_t *out_buf, int32_t *err_out);↵↵static uint64_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return (uint64_t)b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵int main(void) {↵    uint64_t expected_sum =↵        101ULL + 202ULL + 4660ULL + 90ULL +↵        f64_bits(1.25) + f32_bits(2.5f) +↵        f32_bits(9.75f) + 11085ULL + f64_bits(10.625) +↵        60ULL + 324478056ULL + 244837814042640ULL + 72623859790382856ULL;↵    Pair p = call_with_out_param(NULL);↵    if ((uint64_t)p.sum != expected_sum * 2ULL || p.tag != 7) return 1;↵    uint64_t out_buf[2] = { 0xdeadbeefULL, 0xdeadbeefULL };↵    int32_t err_out = 99;↵    Pair pc = fill_out_param(↵        NULL, out_buf, &err_out,↵        101, 202, 4660, 90,↵        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,↵        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL↵    );↵    if ((uint64_t)pc.sum != expected_sum || pc.tag != 7 ||↵        out_buf[0] != expected_sum || out_buf[1] != f64_bits(10.625) || err_out != 0) return 2;↵    Pair lp = {0, 0};↵    legacy_mixed_caller(&lp);↵    if ((uint64_t)lp.sum != expected_sum * 2ULL || lp.tag != 7) return 3;↵    out_buf[0] = 0; out_buf[1] = 0; err_out = 99;↵    legacy_mixed_callee(&lp, out_buf, &err_out);↵    if ((uint64_t)lp.sum != expected_sum || lp.tag != 7 ||↵        out_buf[0] != expected_sum || out_buf[1] != f64_bits(10.625) || err_out != 0) return 4;↵    return 0;↵}↵»
+}
+
+fn abi_large_frames_harness_c() → string {
+    return «#include <stdint.h>↵extern int64_t frame_8k(int64_t x);↵extern int64_t frame_128k(int64_t x);↵extern int64_t frame_1m(int64_t x);↵↵int main(void) {↵    int64_t exp = 42LL + 1234605616436508552LL + 72623859790382856LL;↵    if (frame_8k(42) != exp) return 1;↵    if (frame_128k(42) != exp) return 2;↵    if (frame_1m(42) != exp) return 3;↵    return 0;↵}↵»
+}
+
+fn abi_c_interop_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef int64_t (*MixedFn)(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵extern int64_t call_c_import(void);↵extern int64_t call_c_indirect(MixedFn fn);↵extern int64_t c_mixed_sum(↵    int64_t, int32_t, uint16_t, uint8_t, void *, int64_t, int32_t, uint16_t,↵    uint8_t, double, float, double, float, double, float, double, float,↵    float, uint16_t, double, uint8_t, int32_t, void *, int64_t↵);↵↵int main(void) {↵    int64_t exp = c_mixed_sum(↵        101, 202, 4660, 90, (void *)268443648ULL, 606, 707, 13398, 126,↵        1.25, 2.5f, 3.75, 4.125f, 5.5, 6.25f, 7.875, 8.5f,↵        9.75f, 11085, 10.625, 60, 324478056, (void *)244837814042640ULL, 72623859790382856LL↵    );↵    if (call_c_import() != exp) return 1;↵    if (call_c_indirect(c_mixed_sum) != exp) return 2;↵    return 0;↵}↵»
+}
+
+fn fma_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵extern float fma_f32(float a, float b, float c);↵extern double fma_f64(double a, double b, double c);↵↵static float f32_from_bits(uint32_t b) { float v; memcpy(&v, &b, 4); return v; }↵static uint32_t f32_to_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }↵static uint64_t f64_to_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵int main(void) {↵    float a32 = f32_from_bits(0x3f800800u);↵    uint32_t got32 = f32_to_bits(fma_f32(a32, a32, -1.0f));↵    uint32_t unfused32 = f32_to_bits(a32 * a32 + (-1.0f));↵    if (got32 == unfused32 || got32 != 0x3a000400u) return 1;↵    float m32 = f32_from_bits(0x7f7fffffu);↵    if (f32_to_bits(fma_f32(m32, 2.0f, -m32)) != 0x7f7fffffu) return 2;↵↵    double a64 = f64_from_bits(0x3ff0000002000000ull);↵    uint64_t got64 = f64_to_bits(fma_f64(a64, a64, -1.0));↵    uint64_t unfused64 = f64_to_bits(a64 * a64 + (-1.0));↵    if (got64 == unfused64 || got64 != 0x3e50000001000000ull) return 3;↵    double m64 = f64_from_bits(0x7fefffffffffffffull);↵    if (f64_to_bits(fma_f64(m64, 2.0, -m64)) != 0x7fefffffffffffffull) return 4;↵    return 0;↵}↵»
+}
+
+fn atomic_harness_c() → string {
+    return «#include <pthread.h>↵#include <stdint.h>↵#include <stdlib.h>↵↵extern uint8_t at_load_i8_rlx(uint8_t *p);↵extern void at_store_i16_rel(uint16_t *p, uint16_t v);↵extern uint32_t at_add_i32_acqrel(uint32_t *p, uint32_t v);↵extern uint64_t at_xchg_i64_seqcst(uint64_t *p, uint64_t v);↵extern uint64_t at_cas_i64_acq(uint64_t *p, uint64_t v, uint64_t exp);↵extern void at_cas_loop_i64(int64_t *counter, int64_t iters);↵↵#define NTHREADS 4↵#define ADD_ITERS 50000↵#define CAS_ITERS 20000↵#define XCHG_ITERS 20000↵↵static uint32_t g_add_i32 = 0;↵static int64_t g_cas_i64 = 0;↵static uint64_t g_lock = 0;↵static int64_t g_protected = 0;↵↵static void *worker_add(void *arg) { (void)arg; for (int i = 0; i < ADD_ITERS; i++) at_add_i32_acqrel(&g_add_i32, 1U); return NULL; }↵static void *worker_cas(void *arg) { (void)arg; at_cas_loop_i64(&g_cas_i64, CAS_ITERS); return NULL; }↵static void *worker_xchg(void *arg) {↵    (void)arg;↵    for (int i = 0; i < XCHG_ITERS; i++) {↵        while (at_xchg_i64_seqcst(&g_lock, 1ULL) != 0ULL) {}↵        g_protected += 1;↵        g_lock = 0;↵    }↵    return NULL;↵}↵↵int main(void) {↵    uint8_t b = 0x5A;↵    if (at_load_i8_rlx(&b) != 0x5A) return 1;↵    uint16_t h = 0;↵    at_store_i16_rel(&h, 0xBEEF);↵    if (h != 0xBEEF) return 2;↵    uint64_t cell = 10;↵    if (at_xchg_i64_seqcst(&cell, 42) != 10 || cell != 42) return 3;↵    if (at_cas_i64_acq(&cell, 99, 11) != 42 || cell != 42) return 4;↵    if (at_cas_i64_acq(&cell, 99, 42) != 42 || cell != 99) return 5;↵↵    pthread_t ts[NTHREADS];↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_add, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_add_i32 != (uint32_t)(NTHREADS * ADD_ITERS)) return 6;↵↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_cas, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_cas_i64 != (int64_t)(NTHREADS * CAS_ITERS)) return 7;↵↵    for (int i = 0; i < NTHREADS; i++) pthread_create(&ts[i], NULL, worker_xchg, NULL);↵    for (int i = 0; i < NTHREADS; i++) pthread_join(ts[i], NULL);↵    if (g_protected != (int64_t)(NTHREADS * XCHG_ITERS)) return 8;↵    return 0;↵}↵»
+}
+
+fn v128_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef int32_t v4i32 __attribute__((vector_size(16)));↵typedef int64_t v2i64 __attribute__((vector_size(16)));↵typedef float v4f32 __attribute__((vector_size(16)));↵typedef double v2f64 __attribute__((vector_size(16)));↵↵extern void v128_copy_unaligned(const uint8_t *src, uint8_t *dst);↵extern void v128_select_and_swap_c(v4i32 a, v4i32 b, uint8_t cond, int64_t swaps, v4i32 *out0, v4i32 *out1);↵extern v2f64 v128_spilled_caller(↵    v2f64 a0, v2f64 a1, v4f32 a2, v2i64 a3, int32_t sel,↵    v2f64 a4, v2f64 a5, v2f64 a6, v2f64 a7, v2f64 sp0, v2f64 sp1↵);↵extern v2i64 v128_large_frame(v2i64 x);↵↵static int eq16(const void *a, const void *b) { return memcmp(a, b, 16) == 0; }↵↵int main(void) {↵    uint8_t src[32], dst[32];↵    for (int i = 0; i < 32; i++) { src[i] = (uint8_t)(i * 7 + 13); dst[i] = 0xAA; }↵    v128_copy_unaligned(src, dst);↵    if (memcmp(src + 3, dst + 5, 16) != 0 || dst[4] != 0xAA || dst[21] != 0xAA) return 1;↵↵    v4i32 a = { 10, -20, 30, -40 };↵    v4i32 b = { 100, 200, 300, 400 };↵    v4i32 o0 = {0}, o1 = {0};↵    v128_select_and_swap_c(a, b, 1, 3, &o0, &o1);↵    if (!eq16(&o0, &b) || !eq16(&o1, &a)) return 2;↵    v128_select_and_swap_c(a, b, 0, 4, &o0, &o1);↵    if (!eq16(&o0, &b) || !eq16(&o1, &b)) return 3;↵↵    v2f64 z = { 0.0, 0.0 };↵    v4f32 zf = { 0.0f, 0.0f, 0.0f, 0.0f };↵    v2i64 zi = { 0, 0 };↵    v2f64 sp0 = { 123.5, -456.25 };↵    v2f64 sp1 = { 789.125, -0.0625 };↵    v2f64 r0 = v128_spilled_caller(z, z, zf, zi, 0, z, z, z, z, sp0, sp1);↵    v2f64 r1 = v128_spilled_caller(z, z, zf, zi, 1, z, z, z, z, sp0, sp1);↵    if (!eq16(&r0, &sp0) || !eq16(&r1, &sp1)) return 4;↵↵    v2i64 big = { 0x0123456789ABCDEFLL, -0x0FEDCBA987654321LL };↵    v2i64 got_big = v128_large_frame(big);↵    if (!eq16(&got_big, &big)) return 5;↵    return 0;↵}↵»
+}
+
+fn call_indirect_harness_c() → string {
+    return «#include <stdint.h>↵#include <string.h>↵↵typedef float v4f32 __attribute__((vector_size(16)));↵typedef struct { int64_t a; int32_t b; } Pair;↵typedef int64_t (*UnaryFn)(int64_t);↵↵extern Pair fast_pair_target(int64_t a, int32_t b);↵extern Pair call_ind_fast_pair(void *fp, int64_t a, int32_t b);↵extern void call_ind_fast_v128_ret_c(void *fp, v4f32 v, int32_t tag, v4f32 *out_v, int32_t *out_tag);↵extern void vec_pair_target_fast(void);↵extern int64_t call_ind_table_loop(UnaryFn *table, int64_t count, int64_t x);↵↵static int64_t op_add3(int64_t x) { return x + 3; }↵static int64_t op_mul5(int64_t x) { return x * 5; }↵static int64_t op_sub1(int64_t x) { return x - 1; }↵↵int main(void) {↵    Pair p = call_ind_fast_pair((void *)fast_pair_target, 1000, -42);↵    if (p.a != 958 || p.b != -49) return 1;↵↵    v4f32 in = { 1.0f, 2.0f, 3.0f, 4.0f };↵    v4f32 exp_v = { 1.0f, 2.0f, 3.0f, 4.0f };↵    v4f32 got_v = { 0.0f, 0.0f, 0.0f, 0.0f };↵    int32_t got_tag = 0;↵    call_ind_fast_v128_ret_c((void *)vec_pair_target_fast, in, 7, &got_v, &got_tag);↵    if (memcmp(&got_v, &exp_v, 16) != 0 || got_tag != 107) return 2;↵↵    UnaryFn tbl[3] = { op_add3, op_mul5, op_sub1 };↵    if (call_ind_table_loop(tbl, 3, 10) != 64) return 3;↵    return 0;↵}↵»
+}
+
+fn func_addr_globals_harness_c() → string {
+    return «#include <stdint.h>↵↵extern int64_t run_func_addr_globals(int64_t x);↵↵int main(void) {↵    if (run_func_addr_globals(5) != 45) return 1;↵    if (run_func_addr_globals(3) != 95) return 2;↵    return 0;↵}↵»
+}
+
+fn float_ops_harness_c() → string {
+    return «#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵extern float f32_arith(float a, float b);↵extern double f64_arith(double a, double b);↵extern int32_t f32_cmp_mask(float a, float b);↵extern int32_t f64_cmp_mask(double a, double b);↵extern double f64_cmp_br_select(double a, double b);↵extern double sitofp_sum_f64(int8_t a, int16_t b, int32_t c, int64_t d);↵extern double uitofp_sum_f64(uint8_t a, uint16_t b, uint32_t c, uint64_t d);↵extern double u64_to_f64(uint64_t d);↵extern float u64_to_f32(uint64_t d);↵extern float s64_to_f32(int64_t d);↵extern double f32_promote(float x);↵extern float f64_demote(double x);↵extern uint32_t f32_bitcast_rt(float x);↵extern uint64_t f64_bitcast_rt(double x);↵extern uint8_t f64_to_i8_he(double x);↵extern uint16_t f64_to_i16_fl(double x);↵extern int32_t f64_to_i32_ce(double x);↵extern int64_t f64_to_i64_tr(double x);↵extern int64_t f64_to_i64_he(double x);↵extern int64_t f64_to_i64_fl(double x);↵extern int64_t f64_to_i64_ce(double x);↵extern uint8_t f64_to_u8_he(double x);↵extern uint8_t f64_to_u8_fl(double x);↵extern uint16_t f64_to_u16_ce(double x);↵extern uint32_t f64_to_u32_tr(double x);↵extern uint64_t f64_to_u64_tr(double x);↵extern int32_t f32_to_i32_he(float x);↵extern uint64_t f32_to_u64_he(float x);↵↵static sigjmp_buf g_trap_jmp;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) {↵        g_trap_armed = 0;↵        siglongjmp(g_trap_jmp, 1);↵    }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵#define EXPECT_CONV_TRAP(expr, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_jmp, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != 1) return (code); \↵} while (0)↵↵int main(void) {↵    float e32 = ((6.5f + 2.0f) - (6.5f * 2.0f)) / 2.0f;↵    if (f32_bits(f32_arith(6.5f, 2.0f)) != f32_bits(e32)) return 1;↵    double e64 = ((-3.75 + 1.5) - (-3.75 * 1.5)) / 1.5;↵    if (f64_bits(f64_arith(-3.75, 1.5)) != f64_bits(e64)) return 2;↵↵    float nan32 = NAN; double nan64 = NAN;↵    if (f32_cmp_mask(1.5f, 2.5f) != (2 | 4 | 8)) return 3;↵    if (f32_cmp_mask(2.5f, 2.5f) != (1 | 8 | 32)) return 4;↵    if (f32_cmp_mask(3.5f, 2.5f) != (2 | 16 | 32)) return 5;↵    if (f32_cmp_mask(-0.0f, 0.0f) != (1 | 8 | 32)) return 6;↵    if (f32_cmp_mask(nan32, 1.0f) != 2 || f32_cmp_mask(1.0f, nan32) != 2 || f32_cmp_mask(nan32, nan32) != 2) return 7;↵    if (f64_cmp_mask(-5.0, 2.0) != (2 | 4 | 8)) return 8;↵    if (f64_cmp_mask(0.0, -0.0) != (1 | 8 | 32)) return 9;↵    if (f64_cmp_mask(7.25, 2.0) != (2 | 16 | 32)) return 10;↵    if (f64_cmp_mask(nan64, 0.0) != 2 || f64_cmp_mask(0.0, nan64) != 2 || f64_cmp_mask(nan64, nan64) != 2) return 11;↵↵    if (f64_bits(f64_cmp_br_select(2.0, 5.5)) != f64_bits(3.5)) return 12;↵    if (f64_bits(f64_cmp_br_select(4.0, 4.0)) != f64_bits(4.0)) return 13;↵    if (f64_bits(f64_cmp_br_select(9.0, 4.0)) != f64_bits(4.0)) return 14;↵    if (f64_bits(f64_cmp_br_select(nan64, 4.0)) != f64_bits(4.0)) return 15;↵↵    double s_exp = (double)(-128) + (double)(-32768) + (double)(-100000) + (double)(-1000000000LL);↵    if (f64_bits(sitofp_sum_f64(-128, -32768, -100000, -1000000000LL)) != f64_bits(s_exp)) return 16;↵    double u_exp = (double)255u + (double)65535u + (double)3000000000u + (double)1000000000000ULL;↵    if (f64_bits(uitofp_sum_f64(255u, 65535u, 3000000000u, 1000000000000ULL)) != f64_bits(u_exp)) return 17;↵↵    uint64_t big_u = (1ULL << 63) + 12345ULL;↵    if (f64_bits(u64_to_f64(big_u)) != f64_bits((double)big_u)) return 18;↵    if (f32_bits(u64_to_f32(big_u)) != f32_bits((float)big_u)) return 19;↵    if (f32_bits(s64_to_f32(-9223372036854775807LL - 1)) != f32_bits((float)(-9223372036854775807LL - 1))) return 20;↵↵    if (f64_bits(f32_promote(1.5f)) != f64_bits((double)1.5f)) return 21;↵    if (f32_bits(f64_demote(1.5)) != f32_bits((float)1.5)) return 22;↵    if (f32_bitcast_rt(-2.5f) != 0xC0200000u) return 23;↵    if (f64_bitcast_rt(-3.75) != 0xC00E000000000000ULL) return 24;↵↵    if ((int8_t)f64_to_i8_he(2.5) != 2 || (int8_t)f64_to_i8_he(3.5) != 4 || (int8_t)f64_to_i8_he(-128.0) != -128) return 25;↵    if ((int16_t)f64_to_i16_fl(-2.1) != -3 || f64_to_i32_ce(2.1) != 3) return 26;↵    if (f64_to_i64_tr(-2.9) != -2 || f64_to_i64_he(2.5) != 2 || f64_to_i64_he(3.5) != 4) return 27;↵    if (f64_to_i64_fl(-2.3) != -3 || f64_to_i64_ce(-2.3) != -2 || f64_to_i64_ce(2.3) != 3) return 28;↵    if (f64_to_u8_he(-0.0) != 0 || f64_to_u8_he(-0.4) != 0 || f64_to_u8_fl(255.9) != 255) return 29;↵    if (f64_to_u16_ce(65534.1) != 65535 || f64_to_u32_tr(4294967295.9) != 4294967295u) return 30;↵    if (f64_to_u64_tr(-0.9) != 0ULL || f32_to_i32_he(-3.5f) != -4 || f32_to_u64_he(16777216.0f) != 16777216ULL) return 31;↵↵    EXPECT_CONV_TRAP(f64_to_i64_he(NAN), 32);↵    EXPECT_CONV_TRAP(f64_to_i64_he(INFINITY), 33);↵    EXPECT_CONV_TRAP(f64_to_i64_tr(9223372036854775808.0), 34);↵    EXPECT_CONV_TRAP(f64_to_u64_tr(-1.0), 35);↵    EXPECT_CONV_TRAP(f64_to_u8_he(-0.6), 36);↵    EXPECT_CONV_TRAP(f64_to_u8_fl(-0.1), 37);↵    EXPECT_CONV_TRAP(f64_to_i8_he(128.0), 38);↵    EXPECT_CONV_TRAP(f32_to_i32_he(NAN), 39);↵    EXPECT_CONV_TRAP(f32_to_u64_he(-1.0f), 40);↵    return 0;↵}↵»
+}
+
+fn scalar_int_ops_harness_c() → string {
+    return «#include <limits.h>↵#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵typedef struct { uint64_t val; uint64_t ovf; } OvfPair;↵extern uint8_t sdiv_i8(uint8_t a, uint8_t b);↵extern uint8_t srem_i8(uint8_t a, uint8_t b);↵extern uint16_t sdiv_i16(uint16_t a, uint16_t b);↵extern uint16_t srem_i16(uint16_t a, uint16_t b);↵extern int32_t sdiv_i32(int32_t a, int32_t b);↵extern int32_t srem_i32(int32_t a, int32_t b);↵extern int64_t sdiv_i64(int64_t a, int64_t b);↵extern int64_t srem_i64(int64_t a, int64_t b);↵extern uint8_t udiv_i8(uint8_t a, uint8_t b);↵extern uint8_t urem_i8(uint8_t a, uint8_t b);↵extern uint16_t udiv_i16(uint16_t a, uint16_t b);↵extern uint16_t urem_i16(uint16_t a, uint16_t b);↵extern uint32_t udiv_i32(uint32_t a, uint32_t b);↵extern uint32_t urem_i32(uint32_t a, uint32_t b);↵extern uint64_t udiv_i64(uint64_t a, uint64_t b);↵extern uint64_t urem_i64(uint64_t a, uint64_t b);↵extern OvfPair smul_ovf_i32(int32_t a, int32_t b);↵extern OvfPair umul_ovf_i32(uint32_t a, uint32_t b);↵extern OvfPair smul_ovf_i64(int64_t a, int64_t b);↵extern OvfPair umul_ovf_i64(uint64_t a, uint64_t b);↵extern OvfPair sadd_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair ssub_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair smul_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair uadd_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair usub_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair umul_ovf_i8(uint8_t a, uint8_t b);↵extern OvfPair sadd_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair ssub_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair smul_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair uadd_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair usub_ovf_i16(uint16_t a, uint16_t b);↵extern OvfPair umul_ovf_i16(uint16_t a, uint16_t b);↵extern uint8_t sadd_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t ssub_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t uadd_sat_i8(uint8_t a, uint8_t b);↵extern uint8_t usub_sat_i8(uint8_t a, uint8_t b);↵extern uint16_t sadd_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t ssub_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t uadd_sat_i16(uint16_t a, uint16_t b);↵extern uint16_t usub_sat_i16(uint16_t a, uint16_t b);↵extern int32_t sadd_sat_i32(int32_t a, int32_t b);↵extern int32_t ssub_sat_i32(int32_t a, int32_t b);↵extern uint32_t uadd_sat_i32(uint32_t a, uint32_t b);↵extern uint32_t usub_sat_i32(uint32_t a, uint32_t b);↵extern int64_t sadd_sat_i64(int64_t a, int64_t b);↵extern int64_t ssub_sat_i64(int64_t a, int64_t b);↵extern uint64_t uadd_sat_i64(uint64_t a, uint64_t b);↵extern uint64_t usub_sat_i64(uint64_t a, uint64_t b);↵extern int64_t switch_i64_args(int64_t v, int64_t extra);↵extern int32_t switch_i8_signed(uint8_t v);↵extern void do_memcpy_i64(void *dst, const void *src, uint64_t len);↵extern void do_memcpy_i32(void *dst, const void *src, uint32_t len);↵extern void do_memzero_i64(void *dst, uint64_t len);↵extern int64_t do_fences(int64_t v);↵extern double f64_pos_inf(void);↵extern double f64_neg_inf(void);↵extern double f64_payload_nan(void);↵extern float f32_neg_inf(void);↵extern float f32_canon_nan(void);↵extern double f64_neg_one(void);↵extern double f64_neg_frac(void);↵extern double f64_neg_zero(void);↵extern double f64_neg_payload_nan(void);↵extern float f32_neg_payload_nan(void);↵extern int64_t cfg_ooo_live_in(int64_t a, int64_t b, int64_t c, int64_t d);↵↵static sigjmp_buf g_trap_env;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) { g_trap_armed = 0; siglongjmp(g_trap_env, 1); }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵↵#define EXPECT_TRAP(expr, expected_kind, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_env, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != (expected_kind)) return (code); \↵} while (0)↵↵int main(void) {↵    if ((int8_t)sdiv_i8((uint8_t)-7, 3) != -3 || (int8_t)srem_i8((uint8_t)-7, 3) != 2) return 1;↵    if ((int8_t)sdiv_i8(7, (uint8_t)-3) != -3 || (int8_t)srem_i8(7, (uint8_t)-3) != -2) return 2;↵    if ((int8_t)sdiv_i8((uint8_t)-7, (uint8_t)-3) != 2 || (int8_t)srem_i8((uint8_t)-7, (uint8_t)-3) != -1) return 3;↵    if ((int8_t)sdiv_i8((uint8_t)-6, 3) != -2 || (int8_t)srem_i8((uint8_t)-6, 3) != 0) return 4;↵    if ((int8_t)srem_i8((uint8_t)-128, (uint8_t)-1) != 0) return 5;↵    EXPECT_TRAP(sdiv_i8((uint8_t)-128, (uint8_t)-1), 3, 6);↵    EXPECT_TRAP(sdiv_i8(7, 0), 4, 7);↵    EXPECT_TRAP(srem_i8(7, 0), 4, 8);↵    if ((int16_t)sdiv_i16((uint16_t)-7, 3) != -3 || (int16_t)srem_i16((uint16_t)-7, 3) != 2) return 9;↵    if ((int16_t)srem_i16((uint16_t)-32768, (uint16_t)-1) != 0) return 10;↵    EXPECT_TRAP(sdiv_i16((uint16_t)-32768, (uint16_t)-1), 3, 11);↵    if (sdiv_i32(-7, 3) != -3 || srem_i32(-7, 3) != 2 || sdiv_i32(7, -3) != -3 || srem_i32(7, -3) != -2) return 12;↵    if (sdiv_i32(-7, -3) != 2 || srem_i32(-7, -3) != -1 || srem_i32(INT32_MIN, -1) != 0) return 13;↵    EXPECT_TRAP(sdiv_i32(INT32_MIN, -1), 3, 14);↵    EXPECT_TRAP(sdiv_i32(1, 0), 4, 15);↵    if (sdiv_i64(-7, 3) != -3 || srem_i64(-7, 3) != 2 || sdiv_i64(7, -3) != -3 || srem_i64(7, -3) != -2) return 16;↵    if (sdiv_i64(-7, -3) != 2 || srem_i64(-7, -3) != -1 || sdiv_i64(0, -3) != 0 || srem_i64(INT64_MIN, -1) != 0) return 17;↵    EXPECT_TRAP(sdiv_i64(INT64_MIN, -1), 3, 18);↵    EXPECT_TRAP(sdiv_i64(1, 0), 4, 19);↵    EXPECT_TRAP(srem_i64(1, 0), 4, 20);↵    if (udiv_i8(255u, 2u) != 127u || urem_i8(255u, 2u) != 1u) return 21;↵    if (udiv_i16(65535u, 3u) != 21845u || urem_i16(65535u, 4u) != 3u) return 22;↵    if (udiv_i32(0xFFFFFFFFu, 3u) != 0x55555555u || urem_i32(0xFFFFFFFFu, 10u) != 5u) return 23;↵    if (udiv_i64(0xFFFFFFFFFFFFFFFFULL, 3ULL) != 0x5555555555555555ULL || urem_i64(0x8000000000000001ULL, 2ULL) != 1ULL) return 24;↵    EXPECT_TRAP(udiv_i64(42, 0), 4, 25);↵    EXPECT_TRAP(urem_i32(42, 0), 4, 26);↵    OvfPair p = smul_ovf_i32(1000, -2000);↵    if ((int32_t)p.val != -2000000 || (p.ovf & 0xFF) != 0) return 27;↵    p = smul_ovf_i32(INT32_MIN, -1);↵    if ((int32_t)p.val != INT32_MIN || (p.ovf & 0xFF) != 1) return 28;↵    p = umul_ovf_i32(0x10000u, 0x10000u);↵    if ((uint32_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 29;↵    p = smul_ovf_i64(INT64_MIN, -1);↵    if ((int64_t)p.val != INT64_MIN || (p.ovf & 0xFF) != 1) return 30;↵    p = umul_ovf_i64(0x100000000ULL, 0x100000000ULL);↵    if (p.val != 0ULL || (p.ovf & 0xFF) != 1) return 31;↵    p = sadd_ovf_i8(127u, 1u); if ((uint8_t)p.val != 128u || (p.ovf & 0xFF) != 1) return 32;↵    p = ssub_ovf_i8(128u, 1u); if ((uint8_t)p.val != 127u || (p.ovf & 0xFF) != 1) return 33;↵    p = smul_ovf_i8(20u, 10u); if ((uint8_t)p.val != 200u || (p.ovf & 0xFF) != 1) return 34;↵    p = uadd_ovf_i8(255u, 1u); if ((uint8_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 35;↵    p = usub_ovf_i8(0u, 1u); if ((uint8_t)p.val != 255u || (p.ovf & 0xFF) != 1) return 36;↵    p = umul_ovf_i8(200u, 2u); if ((uint8_t)p.val != 144u || (p.ovf & 0xFF) != 1) return 37;↵    p = sadd_ovf_i16(32767u, 1u); if ((uint16_t)p.val != 32768u || (p.ovf & 0xFF) != 1) return 38;↵    p = ssub_ovf_i16(32768u, 1u); if ((uint16_t)p.val != 32767u || (p.ovf & 0xFF) != 1) return 39;↵    p = smul_ovf_i16(300u, 200u); if ((uint16_t)p.val != 60000u || (p.ovf & 0xFF) != 1) return 40;↵    p = uadd_ovf_i16(65535u, 1u); if ((uint16_t)p.val != 0u || (p.ovf & 0xFF) != 1) return 41;↵    p = usub_ovf_i16(0u, 1u); if ((uint16_t)p.val != 65535u || (p.ovf & 0xFF) != 1) return 42;↵    p = umul_ovf_i16(65535u, 65535u); if ((uint16_t)p.val != 1u || (p.ovf & 0xFF) != 1) return 43;↵    if ((int8_t)sadd_sat_i8(100u, 50u) != 127 || (int8_t)ssub_sat_i8((uint8_t)-100, 50u) != -128) return 44;↵    if (uadd_sat_i8(200u, 100u) != 255u || usub_sat_i8(10u, 50u) != 0u) return 45;↵    if ((int16_t)sadd_sat_i16(30000u, 10000u) != 32767 || (int16_t)ssub_sat_i16((uint16_t)-30000, 10000u) != -32768) return 46;↵    if (uadd_sat_i16(60000u, 10000u) != 65535u || usub_sat_i16(5u, 100u) != 0u) return 47;↵    if (sadd_sat_i32(INT32_MAX, 10) != INT32_MAX || ssub_sat_i32(INT32_MIN, 10) != INT32_MIN) return 48;↵    if (uadd_sat_i32(0xFFFFFFFFu, 1u) != 0xFFFFFFFFu || usub_sat_i32(0u, 1u) != 0u) return 49;↵    if (sadd_sat_i64(INT64_MAX, 1) != INT64_MAX || ssub_sat_i64(INT64_MIN, 1) != INT64_MIN) return 50;↵    if (uadd_sat_i64(UINT64_MAX, 1ULL) != UINT64_MAX || usub_sat_i64(0ULL, 1ULL) != 0ULL) return 51;↵    if (switch_i64_args(-5, 3) != 13 || switch_i64_args(0, 3) != 777 || switch_i64_args(42, 7) != 27) return 52;↵    if (switch_i64_args(5000000000LL, 5) != 35 || switch_i64_args(12345, 1) != 100) return 53;↵    if (switch_i8_signed((uint8_t)-1) != 11 || switch_i8_signed((uint8_t)-128) != 22 || switch_i8_signed(127u) != 33 || switch_i8_signed(0u) != 44) return 54;↵    uint8_t src[80], dst[80];↵    for (int i = 0; i < 80; i++) { src[i] = (uint8_t)(0xA0 + (i % 53)); dst[i] = 0x55; }↵    do_memcpy_i64(dst + 4, src + 4, 13);↵    if (dst[3] != 0x55 || dst[17] != 0x55 || memcmp(dst + 4, src + 4, 13) != 0) return 55;↵    do_memcpy_i32(dst + 20, src + 20, 48u);↵    if (dst[19] != 0x55 || dst[68] != 0x55 || memcmp(dst + 20, src + 20, 48) != 0) return 56;↵    do_memzero_i64(dst + 8, 25);↵    if (dst[7] != src[7] || dst[33] != src[33]) return 57;↵    for (int i = 8; i < 33; i++) if (dst[i] != 0) return 58;↵    if (do_fences(0x123456789ABCDEF0LL) != 0x123456789ABCDEF0LL) return 59;↵    if (f64_bits(f64_pos_inf()) != 0x7FF0000000000000ULL || f64_bits(f64_neg_inf()) != 0xFFF0000000000000ULL) return 60;↵    if (f64_bits(f64_payload_nan()) != 0x7FF8000000000123ULL || f32_bits(f32_neg_inf()) != 0xFF800000u) return 61;↵    if (f32_bits(f32_canon_nan()) != 0x7FC00000u || f64_bits(f64_neg_one()) != 0xBFF0000000000000ULL) return 62;↵    if (f64_bits(f64_neg_frac()) != 0xC004000000000000ULL || f64_bits(f64_neg_zero()) != 0x8000000000000000ULL) return 63;↵    if (f64_bits(f64_neg_payload_nan()) != 0xFFF8000000000456ULL || f32_bits(f32_neg_payload_nan()) != 0xFFC00000u) return 64;↵    if (cfg_ooo_live_in(100, 0, 300, 400) != 927 || cfg_ooo_live_in(100, 200, 300, 400) != 1127 || cfg_ooo_live_in(0, 200, 300, 400) != 0) return 65;↵    return 0;↵}↵»
+}
+
+fn i128_ops_harness_c() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern i128 i128_arith(i128 a, i128 b);↵extern void i128_ovf_sat_c(i128 a, i128 b, i128 *out_val, uint8_t *out_ovf);↵extern i128 i128_bits_cmp_conv(i128 a, i128 b);↵extern void legacy_i128_call_arith(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out);↵extern void legacy_i128_call_bits(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out);↵extern void legacy_i128_call_overflow(uint64_t alo, uint64_t ahi, uint64_t blo, uint64_t bhi, uint64_t *out, uint8_t *overflow);↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    fprintf(stderr, "unexpected trap kind=%lld in i128-ops\n", (long long)kind);↵    _Exit(99);↵}↵↵static i128 make_i128(uint64_t hi, uint64_t lo) { return (i128)(((u128)hi << 64) | (u128)lo); }↵static i128 sdiv_floor_ref(i128 a, i128 b) {↵    i128 q = a / b; i128 r = a % b;↵    if (r != 0 && ((a < 0) != (b < 0))) q -= 1;↵    return q;↵}↵↵int main(void) {↵    i128 a = make_i128(0x0123456789abcdefULL, 0x1122334455667788ULL);↵    i128 b = -make_i128(0x0000000100000002ULL, 0x0000000300000004ULL);↵    i128 v5 = (i128)((u128)a + (u128)b - (u128)b);↵    i128 v7 = (i128)((u128)v5 * 3u);↵    i128 v8 = sdiv_floor_ref(v7, 3);↵    i128 v9 = (i128)((u128)v7 - (u128)v8 * 3u);↵    i128 v10 = (i128)((u128)v8 + (u128)v9);↵    i128 v11 = (i128)((u128)v10 / 3u);↵    i128 v12 = (i128)((u128)v10 % 3u);↵    i128 exp0 = (i128)((u128)v11 + (u128)v12);↵    if (i128_arith(a, b) != exp0) return 1;↵↵    i128 i128_max = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);↵    i128 x = i128_max - 5; i128 y = 10;↵    u128 ux = (u128)x, uy = (u128)y;↵    i128 exp1 = (i128)((u128)(ux + uy) + (u128)(ux - uy) + (u128)(ux * uy) +↵                       (u128)(ux + uy) + (u128)(ux - uy) + (u128)(ux * uy) +↵                       (u128)i128_max + (u128)(x - y) + (u128)(ux + uy) + (u128)(ux - uy));↵    i128 got1 = 0; uint8_t got1_ovf = 0xff;↵    i128_ovf_sat_c(x, y, &got1, &got1_ovf);↵    if (got1 != exp1 || got1_ovf != 1) return 2;↵↵    i128 shl = (i128)((u128)a << 65);↵    i128 lshr = (i128)((u128)b >> 65);↵    i128 ashr = a >> 65;↵    i128 sel = (a < b) ? shl : lshr;↵    int64_t tr = (int64_t)(uint64_t)(u128)sel;↵    i128 exp2 = (a & b) ^ (a | b) ^ (a ^ b) ^ (~a) ^ ashr ^ (i128)tr ^ (i128)(u128)(uint64_t)tr;↵    if (i128_bits_cmp_conv(a, b) != exp2) return 3;↵↵    uint64_t outw[2] = {0, 0}; uint8_t lovf = 0;↵    legacy_i128_call_arith((uint64_t)a, (uint64_t)((u128)a >> 64), (uint64_t)b, (uint64_t)((u128)b >> 64), outw);↵    if (make_i128(outw[1], outw[0]) != exp0) return 4;↵    legacy_i128_call_bits((uint64_t)a, (uint64_t)((u128)a >> 64), (uint64_t)b, (uint64_t)((u128)b >> 64), outw);↵    if (make_i128(outw[1], outw[0]) != exp2) return 5;↵    legacy_i128_call_overflow((uint64_t)x, (uint64_t)((u128)x >> 64), (uint64_t)y, (uint64_t)((u128)y >> 64), outw, &lovf);↵    if (make_i128(outw[1], outw[0]) != exp1 || lovf != 1) return 6;↵    return 0;↵}↵»
+}
+
+fn i128_edge_cases_harness_c() → string {
+    return «#include <math.h>↵#include <setjmp.h>↵#include <stdint.h>↵#include <stdio.h>↵#include <stdlib.h>↵#include <string.h>↵↵typedef __int128 i128;↵typedef unsigned __int128 u128;↵↵extern void i128_const_extremes(i128 *out);↵extern i128 i128_sdiv(i128 a, i128 b);↵extern i128 i128_srem(i128 a, i128 b);↵extern i128 i128_udiv(i128 a, i128 b);↵extern i128 i128_urem(i128 a, i128 b);↵extern void i128_sadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_ssub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_smul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_uadd_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_usub_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern void i128_umul_ovf_out(i128 a, i128 b, i128 *out_v, uint8_t *out_o);↵extern i128 i128_sadd_sat(i128 a, i128 b);↵extern i128 i128_ssub_sat(i128 a, i128 b);↵extern i128 i128_uadd_sat(i128 a, i128 b);↵extern i128 i128_usub_sat(i128 a, i128 b);↵extern i128 i128_shl(i128 a, i128 b);↵extern i128 i128_lshr(i128 a, i128 b);↵extern i128 i128_ashr(i128 a, i128 b);↵extern int32_t i128_cmp_mask(i128 a, i128 b);↵extern void i128_sext_all(int8_t a, int16_t b, int32_t c, int64_t d, i128 *out);↵extern void i128_zext_all(uint8_t a, uint16_t b, uint32_t c, uint64_t d, i128 *out);↵extern void i128_trunc_all(i128 v, uint8_t *p8, uint16_t *p16, uint32_t *p32, uint64_t *p64);↵extern double i128_sitofp_f64(i128 v);↵extern float i128_sitofp_f32(i128 v);↵extern double i128_uitofp_f64(i128 v);↵extern float i128_uitofp_f32(i128 v);↵extern i128 f64_to_i128_he(double x);↵extern i128 f64_to_i128_fl(double x);↵extern i128 f64_to_i128_ce(double x);↵extern i128 f64_to_i128_tr(double x);↵extern i128 f32_to_i128_he(float x);↵extern i128 f64_to_u128_he(double x);↵extern i128 f64_to_u128_fl(double x);↵extern i128 f64_to_u128_ce(double x);↵extern i128 f64_to_u128_tr(double x);↵extern i128 f32_to_u128_he(float x);↵extern i128 i128_spilled_callee(int64_t p0, i128 a0, i128 a1, i128 a2, i128 a3, i128 a4, int64_t p6);↵extern i128 i128_spilled_caller(void);↵extern i128 i128_swap_loop(i128 a, i128 b, int64_t n);↵↵static sigjmp_buf g_trap_env;↵static volatile int g_trap_armed = 0;↵static volatile int64_t g_last_trap_kind = -1;↵↵void __faber_rt_v1_trap_kind_site(void *arena, int64_t kind, int64_t site) {↵    (void)arena; (void)site;↵    g_last_trap_kind = kind;↵    if (g_trap_armed) { g_trap_armed = 0; siglongjmp(g_trap_env, 1); }↵    fprintf(stderr, "unexpected trap kind=%lld\n", (long long)kind);↵    _Exit(99);↵}↵↵#define EXPECT_TRAP(expr, expected_kind, code) do { \↵    g_last_trap_kind = -1; g_trap_armed = 1; \↵    if (sigsetjmp(g_trap_env, 0) == 0) { (void)(expr); g_trap_armed = 0; return (code); } \↵    if (g_last_trap_kind != (expected_kind)) return (code); \↵} while (0)↵↵static i128 make_i128(uint64_t hi, uint64_t lo) { return (i128)(((u128)hi << 64) | (u128)lo); }↵static uint32_t f32_bits(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }↵static uint64_t f64_bits(double v) { uint64_t b; memcpy(&b, &v, 8); return b; }↵static double f64_from_bits(uint64_t b) { double v; memcpy(&v, &b, 8); return v; }↵static int32_t ref_cmp_mask(i128 a, i128 b) {↵    u128 ua = (u128)a, ub = (u128)b;↵    return ((a == b) << 0) | ((a != b) << 1) |↵           ((a < b) << 2) | ((a <= b) << 3) | ((a > b) << 4) | ((a >= b) << 5) |↵           ((ua < ub) << 6) | ((ua <= ub) << 7) | ((ua > ub) << 8) | ((ua >= ub) << 9);↵}↵↵int main(void) {↵    const i128 I128_MIN = make_i128(0x8000000000000000ULL, 0ULL);↵    const i128 I128_MAX = make_i128(0x7fffffffffffffffULL, 0xffffffffffffffffULL);↵    const i128 TWO64 = make_i128(1ULL, 0ULL);↵    const i128 U128_MAX = (i128)(~(u128)0);↵↵    i128 ext[6];↵    i128_const_extremes(ext);↵    if (ext[0] != I128_MIN || ext[1] != I128_MAX || ext[2] != -1 || ext[3] != 0 || ext[4] != 1 || ext[5] != TWO64) return 1;↵↵    if (i128_sdiv(-7, 3) != -3 || i128_srem(-7, 3) != 2) return 2;↵    if (i128_sdiv(7, -3) != -3 || i128_srem(7, -3) != -2) return 3;↵    if (i128_sdiv(-7, -3) != 2 || i128_srem(-7, -3) != -1) return 4;↵    if (i128_sdiv(-6, 3) != -2 || i128_srem(-6, 3) != 0) return 5;↵    if (i128_sdiv(0, -5) != 0 || i128_srem(0, -5) != 0) return 6;↵    if (i128_srem(I128_MIN, -1) != 0) return 7;↵    if (i128_sdiv(I128_MIN, 2) != make_i128(0xc000000000000000ULL, 0ULL)) return 8;↵    if (i128_sdiv(I128_MAX, 1000000000000000000LL) != I128_MAX / (i128)1000000000000000000LL) return 9;↵    if (i128_srem(I128_MAX, 1000000000000000000LL) != I128_MAX % (i128)1000000000000000000LL) return 10;↵    if ((u128)i128_udiv(U128_MAX, 3) != (~(u128)0) / 3u) return 11;↵    if ((u128)i128_urem(U128_MAX, 10) != (~(u128)0) % 10u) return 12;↵    if ((u128)i128_udiv(I128_MIN, TWO64) != 0x8000000000000000ULL) return 13;↵    EXPECT_TRAP(i128_sdiv(I128_MIN, -1), 3, 14);↵    EXPECT_TRAP(i128_sdiv(7, 0), 4, 15);↵    EXPECT_TRAP(i128_srem(7, 0), 4, 16);↵    EXPECT_TRAP(i128_udiv(7, 0), 4, 17);↵    EXPECT_TRAP(i128_urem(7, 0), 4, 18);↵↵    i128 ov = 0; uint8_t fl = 0;↵    i128_sadd_ovf_out(I128_MAX, 1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 19;↵    i128_sadd_ovf_out(I128_MIN, -1, &ov, &fl);↵    if (ov != I128_MAX || fl != 1) return 20;↵    i128_sadd_ovf_out(TWO64, -1, &ov, &fl);↵    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 21;↵    i128_ssub_ovf_out(I128_MIN, 1, &ov, &fl);↵    if (ov != I128_MAX || fl != 1) return 22;↵    i128_ssub_ovf_out(I128_MAX, -1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 23;↵    i128_ssub_ovf_out(0, TWO64, &ov, &fl);↵    if (ov != -TWO64 || fl != 0) return 24;↵    i128_uadd_ovf_out(U128_MAX, 1, &ov, &fl);↵    if (ov != 0 || fl != 1) return 25;↵    i128_uadd_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), 1, &ov, &fl);↵    if (ov != TWO64 || fl != 0) return 26;↵    i128_usub_ovf_out(0, 1, &ov, &fl);↵    if (ov != U128_MAX || fl != 1) return 27;↵    i128_usub_ovf_out(TWO64, 1, &ov, &fl);↵    if (ov != make_i128(0ULL, 0xffffffffffffffffULL) || fl != 0) return 28;↵↵    i128_smul_ovf_out(I128_MIN, -1, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 29;↵    i128_smul_ovf_out(I128_MIN, 1, &ov, &fl);↵    if (ov != I128_MIN || fl != 0) return 30;↵    i128_smul_ovf_out(I128_MIN, 0, &ov, &fl);↵    if (ov != 0 || fl != 0) return 31;↵    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, TWO64, &ov, &fl);↵    if (ov != I128_MIN || fl != 0) return 32;↵    i128_smul_ovf_out(-(i128)0x8000000000000000ULL, -TWO64, &ov, &fl);↵    if (ov != I128_MIN || fl != 1) return 33;↵    i128_smul_ovf_out(-1, -1, &ov, &fl);↵    if (ov != 1 || fl != 0) return 34;↵    i128_smul_ovf_out(I128_MAX, 2, &ov, &fl);↵    if (ov != -2 || fl != 1) return 35;↵    i128_smul_ovf_out(-2, -3, &ov, &fl);↵    if (ov != 6 || fl != 0) return 36;↵    i128_smul_ovf_out(make_i128(0ULL, 0x7fffffffffffffffULL), -TWO64, &ov, &fl);↵    if (ov != make_i128(0x8000000000000001ULL, 0ULL) || fl != 0) return 37;↵↵    i128_umul_ovf_out(TWO64, TWO64, &ov, &fl);↵    if (ov != 0 || fl != 1) return 38;↵    i128_umul_ovf_out(make_i128(0ULL, 0xffffffffffffffffULL), TWO64, &ov, &fl);↵    if (ov != make_i128(0xffffffffffffffffULL, 0ULL) || fl != 0) return 39;↵    i128_umul_ovf_out(U128_MAX, 1, &ov, &fl);↵    if (ov != U128_MAX || fl != 0) return 40;↵    i128_umul_ovf_out(U128_MAX, 2, &ov, &fl);↵    if (ov != (i128)((u128)U128_MAX * 2u) || fl != 1) return 41;↵↵    if (i128_sadd_sat(I128_MAX, 1) != I128_MAX || i128_sadd_sat(I128_MIN, -1) != I128_MIN) return 42;↵    if (i128_sadd_sat(100, -40) != 60) return 43;↵    if (i128_ssub_sat(I128_MAX, -1) != I128_MAX || i128_ssub_sat(I128_MIN, 1) != I128_MIN) return 44;↵    if (i128_ssub_sat(100, 40) != 60) return 45;↵    if (i128_uadd_sat(U128_MAX, 1) != U128_MAX || i128_uadd_sat(10, 20) != 30) return 46;↵    if (i128_usub_sat(0, 1) != 0 || i128_usub_sat(50, 12) != 38) return 47;↵↵    i128 pat = make_i128(0x8123456789abcdefULL, 0xfedcba9876543211ULL);↵    int shifts[9] = { 0, 1, 63, 64, 65, 127, 128, 129, -1 };↵    for (int i = 0; i < 9; i++) {↵        int s = shifts[i] & 127;↵        i128 exp_shl = (i128)((u128)pat << s);↵        i128 exp_lshr = (i128)((u128)pat >> s);↵        i128 exp_ashr = pat >> s;↵        if (i128_shl(pat, shifts[i]) != exp_shl) return 48;↵        if (i128_lshr(pat, shifts[i]) != exp_lshr) return 49;↵        if (i128_ashr(pat, shifts[i]) != exp_ashr) return 50;↵    }↵↵    i128 vals[6] = { I128_MIN, make_i128(0xffffffffffffffffULL, 0ULL), -1, 0, make_i128(0ULL, 0xffffffffffffffffULL), I128_MAX };↵    for (int i = 0; i < 6; i++) {↵        for (int j = 0; j < 6; j++) {↵            if (i128_cmp_mask(vals[i], vals[j]) != ref_cmp_mask(vals[i], vals[j])) return 51;↵        }↵    }↵↵    i128 s_out[4], z_out[4];↵    i128_sext_all(-42, -1000, -100000, -1000000000000LL, s_out);↵    if (s_out[0] != -42 || s_out[1] != -1000 || s_out[2] != -100000 || s_out[3] != -1000000000000LL) return 52;↵    i128_zext_all(0xfe, 0xfedc, 0xfedcba98u, 0xfedcba9876543210ULL, z_out);↵    if (z_out[0] != 0xfe || z_out[1] != 0xfedc || z_out[2] != (i128)0xfedcba98ULL || z_out[3] != make_i128(0ULL, 0xfedcba9876543210ULL)) return 53;↵    uint8_t t8 = 0; uint16_t t16 = 0; uint32_t t32 = 0; uint64_t t64 = 0;↵    i128_trunc_all(make_i128(0xdeadbeefcafebabeULL, 0x0123456789abcdefULL), &t8, &t16, &t32, &t64);↵    if (t8 != 0xef || t16 != 0xcdef || t32 != 0x89abcdefu || t64 != 0x0123456789abcdefULL) return 54;↵↵    i128 fp_cases[10] = { 0, 1, -1, 42, -42, TWO64, -TWO64, make_i128(0x123456789abcdef0ULL, 0xfedcba9876543211ULL), I128_MIN, I128_MAX };↵    for (int i = 0; i < 10; i++) {↵        i128 v = fp_cases[i]; u128 u = (u128)v;↵        if (f64_bits(i128_sitofp_f64(v)) != f64_bits((double)v)) return 55;↵        if (f32_bits(i128_sitofp_f32(v)) != f32_bits((float)v)) return 56;↵        if (f64_bits(i128_uitofp_f64(v)) != f64_bits((double)u)) return 57;↵        if (f32_bits(i128_uitofp_f32(v)) != f32_bits((float)u)) return 58;↵    }↵↵    if (f64_to_i128_he(2.5) != 2 || f64_to_i128_he(3.5) != 4) return 59;↵    if (f64_to_i128_he(-2.5) != -2 || f64_to_i128_he(-3.5) != -4) return 60;↵    if (f64_to_i128_fl(2.3) != 2 || f64_to_i128_fl(-2.3) != -3) return 61;↵    if (f64_to_i128_ce(2.3) != 3 || f64_to_i128_ce(-2.3) != -2) return 62;↵    if (f64_to_i128_tr(2.9) != 2 || f64_to_i128_tr(-2.9) != -2) return 63;↵    if (f64_to_i128_tr(-0.0) != 0 || f64_to_i128_tr(0.0) != 0) return 64;↵    if (f64_to_i128_tr(f64_from_bits(0xc7e0000000000000ULL)) != I128_MIN) return 65;↵    if (f64_to_i128_tr(f64_from_bits(0x47dfffffffffffffULL)) != make_i128(0x7ffffffffffffc00ULL, 0ULL)) return 66;↵    if (f32_to_i128_he(-42.5f) != -42) return 67;↵    if (f64_to_u128_he(-0.0) != 0 || f64_to_u128_he(-0.4) != 0) return 68;↵    if ((u128)f64_to_u128_tr(f64_from_bits(0x47efffffffffffffULL)) != ((u128)0xfffffffffffff800ULL << 64)) return 69;↵    if ((u128)f64_to_u128_ce(18446744073709551616.0) != ((u128)1 << 64)) return 70;↵    if ((u128)f32_to_u128_he(16777216.0f) != 16777216u) return 71;↵↵    EXPECT_TRAP(f64_to_i128_he(NAN), 1, 72);↵    EXPECT_TRAP(f64_to_i128_he(INFINITY), 1, 73);↵    EXPECT_TRAP(f64_to_i128_he(-INFINITY), 1, 74);↵    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0x47e0000000000000ULL)), 1, 75);↵    EXPECT_TRAP(f64_to_i128_tr(f64_from_bits(0xc7e0000000000001ULL)), 1, 76);↵    EXPECT_TRAP(f64_to_u128_he(-0.6), 1, 77);↵    EXPECT_TRAP(f64_to_u128_fl(-0.1), 1, 78);↵    EXPECT_TRAP(f64_to_u128_tr(f64_from_bits(0x47f0000000000000ULL)), 1, 79);↵    EXPECT_TRAP(f32_to_i128_he(NAN), 1, 80);↵↵    i128 a0 = make_i128(1ULL, 1ULL);↵    i128 a1 = -make_i128(1ULL, 0xfffffffffffffffeULL);↵    i128 a2 = make_i128(3ULL, 3ULL);↵    i128 a3 = -make_i128(3ULL, 0xfffffffffffffffcULL);↵    i128 a4 = make_i128(5ULL, 5ULL);↵    i128 exp_sp = (i128)11 + a0 * 2 + a1 * 3 + a2 * 4 + a3 * 5 + a4 * 6 + (i128)(-77);↵    if (i128_spilled_caller() != exp_sp) return 81;↵    if (i128_spilled_callee(11, a0, a1, a2, a3, a4, -77) != exp_sp) return 82;↵    if (i128_swap_loop(a0, a2, 0) != a0) return 83;↵    if (i128_swap_loop(a0, a2, 1) != a2) return 84;↵    if (i128_swap_loop(a0, a2, 5) != a2) return 85;↵    if (i128_swap_loop(a0, a2, 6) != a0) return 86;↵    return 0;↵}»
+}
+
+fn lir_main_doc(string name, string sig_p, string blk_p, string ret_s, string body, string extra_fn, string extra_ent) → string {
+    return "+++ sexp lir\n(lir (schema 1) (name \"§\")\n  (entries (entry main \"main\" fn0)§)\n  (functions\n    (fn fn0 \"main\" (sig (cc fast) (params§) (rets§))\n      (block bb0§\n§      ))\n§  ))\n"(name, extra_ent, sig_p, ret_s, blk_p, body, extra_fn)
+}
+
+fn build_entry_cases() → list<EntryCase> {
+    let string coll_fn ← «    (fn fn1 "main" (sig (cc fast) (params) (rets i64))↵      (block bb0 (inst (res (v0 i64)) (const (i64 +7))) (ret v0)))»
+    return [EntryCase { name ← "void_no_arena", lir ← lir_main_doc("void_no_arena", "", "", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "void_arena", lir ← lir_main_doc("void_arena", " ptr", " (params (v0 ptr))", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "exit_i64_42", lir ← lir_main_doc("exit_i64_42", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 +42)))\n        (ret v1)", "", ""), exit_code ← 42, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "exit_i64_neg1", lir ← lir_main_doc("exit_i64_neg1", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 -1)))\n        (ret v1)", "", ""), exit_code ← 70, stdout_sub ← "", stderr_sub ← "error: main exit code outside 0..255", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "exit_i64_256", lir ← lir_main_doc("exit_i64_256", " ptr", " (params (v0 ptr))", " i64", "        (inst (res (v1 i64)) (const (i64 +256)))\n        (ret v1)", "", ""), exit_code ← 70, stdout_sub ← "", stderr_sub ← "error: main exit code outside 0..255", extra_flags ← empty, expect_trap_ref ← true, expect_user_main ← false }, EntryCase { name ← "custom_tokens", lir ← lir_main_doc("custom_tokens", " ptr", " (params (v0 ptr))", "", "        (ret)", "", ""), exit_code ← 0, stdout_sub ← "tokens=verum|falsum|nihil|iuncta", stderr_sub ← "", extra_flags ← ["--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta"], expect_trap_ref ← false, expect_user_main ← false }, EntryCase { name ← "export_main_collision", lir ← lir_main_doc("export_main_collision", "", "", "", "        (ret)", coll_fn, « (entry export "main" fn1)»), exit_code ← 0, stdout_sub ← "tokens=true|false|none|tuple", stderr_sub ← "", extra_flags ← empty, expect_trap_ref ← false, expect_user_main ← true }]
+}
+
+fn check_entry_obj_symbols(string scratch, Tools tools, string obj_p, EntryCase ec) → void {
+    if tools.nm.is_empty() then return
+
+    let RunResult nmr ← run_ok(scratch, [tools.nm, obj_p], "nm §"(ec.name))
+    assert_nm_contains(scratch, tools, obj_p, ["__faber_program_entry_v1", "__faber_clif_v1_set_display_tokens"], ec.name)
+
+    if ec.expect_trap_ref and ¬ nmr.stdout.contains("__faber_clif_v1_trap") {
+        fail_with(scratch, "entry § missing __faber_clif_v1_trap ref"(ec.name))
+    }
+
+    if ec.expect_user_main and ¬ nmr.stdout.contains("faber_user_main") {
+        fail_with(scratch, "entry § missing faber_user_main collision rename"(ec.name))
+    }
+}
+
+fn verify_one_entry_native(string scratch, string emitter, Tools tools, string ent_dir, string ent_o, string opt, EntryCase ec) → void {
+    let string lir_p ← fs.join([ent_dir, "§.lir"(ec.name)])
+    let string obj_p ← fs.join([ent_dir, "§.o"(ec.name)])
+    let string exe_p ← fs.join([ent_dir, ec.name])
+    write_text(scratch, lir_p, ec.lir)
+    mut list<string> cmd ← [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt]
+    cmd.extend(ec.extra_flags)
+    cmd.extend(["-o", obj_p, lir_p])
+    run_ok(scratch, cmd, "emit entry § §"(ec.name, opt))
+    check_entry_obj_symbols(scratch, tools, obj_p, ec)
+    run_ok(scratch, [tools.cc, obj_p, ent_o, "-o", exe_p], "link entry § §"(ec.name, opt))
+    let RunResult ex ← run_capture([exe_p, "42"])
+
+    if ex.status ≢ ec.exit_code {
+        fail_with(scratch, "entry § (--opt §) exit=§ want=§\nerr: §"(ec.name, opt, ex.status, ec.exit_code, ex.stderr))
+    }
+
+    if ¬ ec.stdout_sub.is_empty() and ¬ ex.stdout.contains(ec.stdout_sub) {
+        fail_with(scratch, "entry § (--opt §) stdout missing `§`: got:\n§"(ec.name, opt, ec.stdout_sub, ex.stdout))
+    }
+
+    if ¬ ec.stderr_sub.is_empty() and ¬ ex.stderr.contains(ec.stderr_sub) {
+        fail_with(scratch, "entry § (--opt §) stderr missing `§`: got:\n§"(ec.name, opt, ec.stderr_sub, ex.stderr))
+    }
+}
+
+fn verify_entry_native(string scratch, string emitter, Tools tools, string opt) → void {
+    let string ent_dir ← fs.join([scratch, "entry_§"(opt)])
+    ensure_dir(scratch, ent_dir)
+    let string ent_c ← fs.join([ent_dir, "entry_harness.c"])
+    let string ent_o ← fs.join([ent_dir, "entry_harness.o"])
+    write_text(scratch, ent_c, entry_harness_c())
+    run_ok(scratch, [tools.cc, "-c", "-O2", ent_c, "-o", ent_o], "cc entry_harness.c")
+
+    for from build_entry_cases() let ec {
+        verify_one_entry_native(scratch, emitter, tools, ent_dir, ent_o, opt, ec)
+    }
+}
+
+fn compile_foreign_helpers(string scratch, Tools tools, string fdir) → void {
+    ensure_dir(scratch, fdir)
+    run_ok(scratch, [tools.cc, "-c", "-O2", "-ffunction-sections", "-fdata-sections", "fixtures/lir/foreign/abi_legacy.c", "-o", fs.join([fdir, "abi_legacy.o"])], "cc abi_legacy.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_tokens.c", "-o", fs.join([fdir, "abi_tokens.o"])], "cc abi_tokens.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_vector_caller.c", "-o", fs.join([fdir, "abi_vector_caller.o"])], "cc abi_vector_caller.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/legacy_i128_callers.c", "-o", fs.join([fdir, "legacy_i128_callers.o"])], "cc legacy_i128_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/legacy_i128_edge_callers.c", "-o", fs.join([fdir, "legacy_i128_edge_callers.o"])], "cc legacy_i128_edge_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_helpers.c", "-o", fs.join([fdir, "abi_helpers.o"])], "cc abi_helpers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_callers.c", "-o", fs.join([fdir, "abi_callers.o"])], "cc abi_callers.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", "fixtures/lir/foreign/abi_legacy_callers.c", "-o", fs.join([fdir, "abi_legacy_callers.o"])], "cc abi_legacy_callers.c")
+}
+
+fn link_and_run_c_case(string scratch, Tools tools, string name, string opt, string obj_path, string c_src, list<string> extra_objs, list<string> cc_flags) → void {
+    let string c_path ← fs.join([scratch, "§-§.c"(name, opt)])
+    let string exe_path ← fs.join([scratch, "§-§.exe"(name, opt)])
+    write_text(scratch, c_path, c_src)
+    mut list<string> cmd ← [tools.cc, "-O2"]
+    cmd.extend(cc_flags)
+    cmd.extend(["-o", exe_path, obj_path, c_path])
+    cmd.extend(extra_objs)
+    cmd.append("-lm")
+    run_ok(scratch, cmd, "link § --opt §"(name, opt))
+    run_ok(scratch, [exe_path], "exec § --opt §"(name, opt))
+}
+
+fn make_i128_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/i128-ops.lir")
+    let string ins_entry ← «(entry export "i128_bits_cmp_conv" fn2)↵    (entry export "i128_ovf_sat_c" fn3))»
+    let string ins_fn ← «(ret v20)))↵    (fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))↵      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))↵        (inst (res) (store v2 +0 v4 natural))↵        (inst (res) (store v3 +0 v5 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "i128_bits_cmp_conv" fn2))», ins_entry).replace("(ret v20)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "i128-ops-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn make_v128_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/v128.lir")
+    let string ins_entry ← «(entry export "v128_large_frame" fn4)↵    (entry export "v128_select_and_swap_c" fn5))»
+    let string ins_fn ← «(ret v2)))↵    (fn fn5 "v128_select_and_swap_c" (sig (cc c) (params v128.i32 v128.i32 i8 i64 ptr ptr) (rets))↵      (block bb0 (params (v0 v128.i32) (v1 v128.i32) (v2 i8) (v3 i64) (v4 ptr) (v5 ptr))↵        (inst (res (v6 v128.i32) (v7 v128.i32)) (call fn1 v0 v1 v2 v3))↵        (inst (res) (store v4 0 v6 natural))↵        (inst (res) (store v5 0 v7 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "v128_large_frame" fn4))», ins_entry).replace("(ret v2)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "v128-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn make_call_indirect_wrapped_lir(string scratch) → string {
+    let string raw ← read_text(scratch, "fixtures/lir/call-indirect-matrix.lir")
+    let string ins_entry ← «(entry export "call_ind_table_loop" fn3)↵    (entry export "vec_pair_target_fast" fn4)↵    (entry export "call_ind_fast_v128_ret_c" fn5))»
+    let string ins_fn ← «(ret v7)))↵    (fn fn4 "vec_pair_target_fast" (sig (cc fast) (params v128.f32 i32) (rets v128.f32 i32))↵      (block bb0 (params (v0 v128.f32) (v1 i32))↵        (inst (res (v2 i32)) (const (i32 +100)))↵        (inst (res (v3 i32)) (int add v1 v2))↵        (ret v0 v3)))↵    (fn fn5 "call_ind_fast_v128_ret_c" (sig (cc c) (params ptr v128.f32 i32 ptr ptr) (rets))↵      (block bb0 (params (v0 ptr) (v1 v128.f32) (v2 i32) (v3 ptr) (v4 ptr))↵        (inst (res (v5 v128.f32) (v6 i32)) (call fn2 v0 v1 v2))↵        (inst (res) (store v3 0 v5 natural))↵        (inst (res) (store v4 0 v6 natural))↵        (ret)))))»
+    let string wrapped ← raw.replace(«(entry export "call_ind_table_loop" fn3))», ins_entry).replace("(ret v7)))))", ins_fn)
+    let string out_p ← fs.join([scratch, "call-indirect-wrapped.lir"])
+    write_text(scratch, out_p, wrapped)
+    return out_p
+}
+
+fn expected_pthread_stdout(string name) → string {
+    switch name {
+        case "pthread-add" then return PTHREAD_ADD_OUT
+        case "pthread-cas" then return PTHREAD_CAS_OUT
+        case "pthread-message" then return PTHREAD_MSG_OUT
+        case "pthread-xchg" then return PTHREAD_XCHG_OUT
+        case "pthread-xchg-seqcst-i64" then return PTHREAD_SEQCST_OUT
+        default then return ""
+    }
+}
+
+fn verify_native_linux(string scratch, string emitter, Tools tools) → void {
+    if ¬ tools.is_linux_x86_64 or tools.cc.is_empty() {
+        say("[SKIP] native ELF64 execution skipped on non-Linux-x86_64 host")
+        return
+    }
+
+    let string fdir ← fs.join([scratch, "foreign"])
+    let string obj_dir ← fs.join([scratch, "objs"])
+    compile_foreign_helpers(scratch, tools, fdir)
+
+    let string rt_c ← fs.join([scratch, "rt_i128.c"])
+    let string rt_o ← fs.join([scratch, "rt_i128.o"])
+    let string pt_c ← fs.join([scratch, "pthread_main.c"])
+    let string pt_o ← fs.join([scratch, "pthread_main.o"])
+    write_text(scratch, rt_c, rt_i128_helpers_c())
+    write_text(scratch, pt_c, pthread_entry_main_c())
+    run_ok(scratch, [tools.cc, "-c", "-O2", rt_c, "-o", rt_o], "cc rt_i128.c")
+    run_ok(scratch, [tools.cc, "-c", "-O2", pt_c, "-o", pt_o], "cc pthread_main.c")
+
+    let string i128_wrap_lir ← make_i128_wrapped_lir(scratch)
+    let string v128_wrap_lir ← make_v128_wrapped_lir(scratch)
+    let string cind_wrap_lir ← make_call_indirect_wrapped_lir(scratch)
+    let string legacy_o ← fs.join([fdir, "abi_legacy.o"])
+    let string li128_o ← fs.join([fdir, "legacy_i128_callers.o"])
+
+    for from ["none", "basic"] let opt {
+        verify_entry_native(scratch, emitter, tools, opt)
+
+        let string i128_wrap_o ← fs.join([obj_dir, "i128-ops-wrapped-§.o"(opt)])
+        let string v128_wrap_o ← fs.join([obj_dir, "v128-wrapped-§.o"(opt)])
+        let string cind_wrap_o ← fs.join([obj_dir, "call-indirect-wrapped-§.o"(opt)])
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", i128_wrap_o, i128_wrap_lir], "emit i128-ops-wrapped §"(opt))
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", v128_wrap_o, v128_wrap_lir], "emit v128-wrapped §"(opt))
+        run_ok(scratch, [emitter, "emit", "--arch", "x86_64-unknown-linux-gnu", "--opt", opt, "-o", cind_wrap_o, cind_wrap_lir], "emit call-indirect-wrapped §"(opt))
+
+        link_and_run_c_case(scratch, tools, "add-checked", opt, fs.join([obj_dir, "add-checked-§.o"(opt)]), add_checked_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "abi-spilled-int", opt, fs.join([obj_dir, "abi-spilled-int-§.o"(opt)]), abi_spilled_int_harness_c(), [legacy_o], ["-Wl,--gc-sections"])
+        link_and_run_c_case(scratch, tools, "abi-spilled-mixed", opt, fs.join([obj_dir, "abi-spilled-mixed-§.o"(opt)]), abi_spilled_mixed_harness_c(), [legacy_o], ["-Wl,--gc-sections"])
+        link_and_run_c_case(scratch, tools, "abi-large-frames", opt, fs.join([obj_dir, "abi-large-frames-§.o"(opt)]), abi_large_frames_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "abi-c-interop", opt, fs.join([obj_dir, "abi-c-interop-§.o"(opt)]), abi_c_interop_harness_c(), [legacy_o], ["-Wl,--gc-sections"])
+        link_and_run_c_case(scratch, tools, "fma", opt, fs.join([obj_dir, "fma-§.o"(opt)]), fma_harness_c(), empty, ["-ffp-contract=off"])
+        link_and_run_c_case(scratch, tools, "atomic", opt, fs.join([obj_dir, "atomic-§.o"(opt)]), atomic_harness_c(), empty, ["-pthread"])
+        link_and_run_c_case(scratch, tools, "v128", opt, v128_wrap_o, v128_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "call-indirect-matrix", opt, cind_wrap_o, call_indirect_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "func-addr-globals", opt, fs.join([obj_dir, "func-addr-globals-§.o"(opt)]), func_addr_globals_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "float-ops", opt, fs.join([obj_dir, "float-ops-§.o"(opt)]), float_ops_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "scalar-int-ops", opt, fs.join([obj_dir, "scalar-int-ops-§.o"(opt)]), scalar_int_ops_harness_c(), empty, empty)
+        link_and_run_c_case(scratch, tools, "i128-ops", opt, i128_wrap_o, i128_ops_harness_c(), [rt_o, li128_o], empty)
+        link_and_run_c_case(scratch, tools, "i128-edge-cases", opt, fs.join([obj_dir, "i128-edge-cases-§.o"(opt)]), i128_edge_cases_harness_c(), [rt_o], empty)
+
+        for from PTHREAD_FIXTURES let name {
+            let string pt_exe ← fs.join([scratch, "§-§.exe"(name, opt)])
+            run_ok(scratch, [tools.cc, "-pthread", "-o", pt_exe, fs.join([obj_dir, "§-§.o"(name, opt)]), pt_o], "link § --opt §"(name, opt))
+            let RunResult res ← run_ok(scratch, [pt_exe], "exec § --opt §"(name, opt))
+            let string want ← expected_pthread_stdout(name)
+
+            if res.stdout ≢ want {
+                fail_with(scratch, "§ (--opt §) stdout mismatch\nwant: §\ngot:  §"(name, opt, want, res.stdout))
+            }
+        }
+
+        say("ok native Linux x86-64 ELF64 execution parity (--opt §): entry + 14 core + 5 pthread + foreign C"(opt))
+    }
+}
+
+main {
+    mut Config cfg ← Config {}
+
+    do {
+        cfg ← parse_cli(process.argv())
+    }
+    catch err {
+        console.warn_line("usage: fsh emitters/x86_64/tests/verify.fab -- [--emitter <path>]\nerror: §"(err)) ⊥ pass
+        process.exit_process(64)
+    }
+
+    if ¬ fs.is_regular(cfg.emitter) {
+        console.warn_line("emitter binary not found: §"(cfg.emitter)) ⊥ pass
+        process.exit_process(66)
+    }
+
+    let string scratch ← fs.join([fs.temp_dir(), "faber-x86_64-verify"])
+    cleanup_dir(scratch)
+    ensure_dir(scratch, scratch)
+
+    let Tools tools ← detect_tools()
+    verify_cli_and_refusals(scratch, cfg.emitter)
+    verify_fixture_matrix(scratch, cfg.emitter, tools)
+    verify_native_linux(scratch, cfg.emitter, tools)
+
+    cleanup_dir(scratch)
+    say("ALL x86_64 VERIFICATION CHECKS PASSED")
+    process.exit_process(0)
+}

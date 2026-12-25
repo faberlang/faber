@@ -384,13 +384,21 @@ fn alu_mem_mnemonic(signed op) → string {
         case 0x8B then return "mov"
         case 0x8D then return "lea"
         case 0x01 then return "add"
+        case 0x03 then return "add"
         case 0x11 then return "adc"
+        case 0x13 then return "adc"
         case 0x29 then return "sub"
+        case 0x2B then return "sub"
         case 0x19 then return "sbb"
+        case 0x1B then return "sbb"
         case 0x21 then return "and"
+        case 0x23 then return "and"
         case 0x09 then return "or"
+        case 0x0B then return "or"
         case 0x31 then return "xor"
+        case 0x33 then return "xor"
         case 0x39 then return "cmp"
+        case 0x3B then return "cmp"
         default then return "test"
     }
 }
@@ -399,7 +407,7 @@ fn decode_alu_mem(list<signed> bytes, signed start, signed p, signed op, signed 
     let Operand arg ← operand(bytes, p, rex, wide)
     let string name ← alu_mem_mnemonic(op)
     let string r ← when prefix ≡ 0x66 then narrow_reg(arg.field, false) else reg(arg.field, wide)
-    let bool reverse ← op ≡ 0x8B or op ≡ 0x8D
+    let bool reverse ← op ∈ [0x8B, 0x8D, 0x03, 0x13, 0x2B, 0x1B, 0x23, 0x0B, 0x33, 0x3B]
     let string symbol ← when bytes[p] ∧ 0xC7 ≡ 5 then relocation(relocs, p + arg.size - 4) else ""
     mut string rm ← arg.text
 
@@ -564,7 +572,7 @@ fn decode(list<signed> bytes, signed start, list<elf.ElfReloc> relocs) → Instr
         return Instruction { size ← p + arg.size - start, text ← "movsxd §, §"(reg(arg.field, true), arg.text) }
     }
 
-    if op ∈ [0x89, 0x8B, 0x8D, 0x01, 0x11, 0x29, 0x19, 0x21, 0x09, 0x31, 0x39, 0x85] then return decode_alu_mem(bytes, start, p, op, rex, prefix, wide, relocs)
+    if op ∈ [0x89, 0x8B, 0x8D, 0x01, 0x03, 0x11, 0x13, 0x29, 0x2B, 0x19, 0x1B, 0x21, 0x23, 0x09, 0x0B, 0x31, 0x33, 0x39, 0x3B, 0x85] then return decode_alu_mem(bytes, start, p, op, rex, prefix, wide, relocs)
 
     if op ∈ [0xD3, 0xC1, 0xF7, 0xFF] then return decode_unary_shift(bytes, start, p, op, rex, wide)
 
