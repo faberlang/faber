@@ -53,6 +53,17 @@ fn ret(id: u32) -> MirTerminator {
     }
 }
 
+fn branch(cond: u32, then_bb: u32, else_bb: u32) -> MirTerminator {
+    MirTerminator {
+        kind: MirTerminatorKind::Branch {
+            condition: MirOperand::Place(place(cond)),
+            then_block: MirBlockId(then_bb),
+            else_block: MirBlockId(else_bb),
+        },
+        span: span(),
+    }
+}
+
 fn i64_ty(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)))
 }
@@ -373,14 +384,7 @@ fn match_arms_elide_all_redundant_variant_tag_checks() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -407,14 +411,7 @@ fn match_arms_elide_all_redundant_variant_tag_checks() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(7),
-                        else_block: MirBlockId(8),
-                    },
-                    span: span(),
-                },
+                branch(4, 7, 8),
             ),
             block(
                 7,
@@ -441,14 +438,7 @@ fn match_arms_elide_all_redundant_variant_tag_checks() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(9),
-                        else_block: MirBlockId(10),
-                    },
-                    span: span(),
-                },
+                branch(4, 9, 10),
             ),
             block(
                 9,
@@ -505,14 +495,7 @@ fn negated_type_check_seeds_else_branch() {
                     false,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -601,14 +584,7 @@ fn reassigning_enum_local_invalidates_proven_variant() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -680,14 +656,7 @@ fn multi_predecessor_join_keeps_variant_tag_guard() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -753,14 +722,7 @@ fn mutation_between_type_check_and_branch_does_not_seed_arm() {
                         vec![MirOperand::Constant(MirConstant::Int(5))],
                     ),
                 ],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -813,14 +775,7 @@ fn branch_with_same_then_and_else_target_does_not_seed() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(5),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 5),
             ),
             block(
                 5,
@@ -862,14 +817,7 @@ fn mut_ref_call_invalidates_proven_variant() {
                     true,
                     f.bool_t,
                 )],
-                MirTerminator {
-                    kind: MirTerminatorKind::Branch {
-                        condition: MirOperand::Place(place(4)),
-                        then_block: MirBlockId(5),
-                        else_block: MirBlockId(6),
-                    },
-                    span: span(),
-                },
+                branch(4, 5, 6),
             ),
             block(
                 5,
@@ -948,4 +896,71 @@ fn mut_ref_call_invalidates_proven_variant() {
     let (lir_fn, out_add) = lower_and_run(prog, f.ctx(), 0, &[1, 10, 32]);
     assert_eq!(count_program_logic_traps(&lir_fn), 1);
     assert_trapped_program_logic(&out_add);
+}
+
+#[test]
+fn convert_recovery_block_predecessor_prevents_seeding() {
+    let mut f = ExprFixture::new();
+    let i8_t = MirType::semantic(f.types.sized_numeric(Primitive::Int, NumericWidth::I8));
+    let conv = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
+            store: None,
+            flavor: radix_mir::MirConversionFlavor::Runtime,
+            source_ty: f.i64_t,
+            target_ty: i8_t,
+            params: vec![],
+            recovery: None,
+            recovery_block: Some(MirBlockId(5)),
+            struct_defaults: vec![],
+        }),
+        args: vec![MirOperand::Place(place(1))],
+        return_ty: i8_t,
+    };
+    let tc = type_check_stmt(
+        place(4),
+        MirOperand::Place(place(3)),
+        f.add_ty,
+        true,
+        f.bool_t,
+    );
+    let rc = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(place(6)),
+            call: conv,
+        },
+        span: span(),
+    };
+    let br = branch(4, 5, 6);
+    let read_add = assign(
+        place(5),
+        val_op(
+            0,
+            MirValueKind::Operand(MirOperand::Place(variant_field_place(
+                3, f.add_def, f.sym_left,
+            ))),
+            f.i64_t,
+        ),
+    );
+    let zero = assign(
+        place(5),
+        val_op(
+            0,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+            f.i64_t,
+        ),
+    );
+    let func = f.expr_fn(
+        vec![local(4, f.bool_t), local(5, f.i64_t), local(6, i8_t)],
+        vec![
+            block(4, vec![tc, rc], br),
+            block(5, vec![read_add], ret(5)),
+            block(6, vec![zero], ret(5)),
+        ],
+    );
+    let prog = MirProgram {
+        functions: vec![func],
+    };
+    let (lir_fn, out) = lower_and_run(prog, f.ctx(), 0, &[0, 1000, 0]);
+    assert_eq!(count_program_logic_traps(&lir_fn), 1);
+    assert_trapped_program_logic(&out);
 }
