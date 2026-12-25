@@ -94,89 +94,127 @@ fn make_irreducible(signed fid) → ir.Func {
     return ir.Func { id ← fid, name ← "irred", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, fid), mk_p(1, ir.ScalarTy.I32, fid), mk_p(2, ir.ScalarTy.I32, fid)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
 }
 
+fn check_classify_and_names() → void {
+    assert stack_structured.structured_kind_name(stack_structured.StructuredKind.Direct) ≡ "direct"
+    assert stack_structured.structured_kind_name(stack_structured.StructuredKind.Diamond) ≡ "diamond"
+    assert stack_structured.structured_kind_name(stack_structured.StructuredKind.NaturalLoop) ≡ "natural-loop"
+    assert stack_structured.structured_kind_name(stack_structured.StructuredKind.FallbackDispatcher) ≡ "fallback-dispatcher"
+    let stack_structured.StructuredClassification c_single ← stack_structured.classify_func(make_single_block())
+
+    match c_single {
+        case stack_structured.StructuredClassification.SingleBlock {}
+        case _ then assert false
+    }
+
+    let stack_structured.StructuredClassification c_diamond ← stack_structured.classify_func(make_diamond(0, false))
+
+    match c_diamond {
+        case stack_structured.StructuredClassification.Diamond let ? {}
+        case _ then assert false
+    }
+
+    let stack_structured.StructuredClassification c_loop ← stack_structured.classify_func(make_swap_loop(0, true))
+
+    match c_loop {
+        case stack_structured.StructuredClassification.NaturalLoop let ? {}
+        case _ then assert false
+    }
+
+    let stack_structured.StructuredClassification c_irred ← stack_structured.classify_func(make_irreducible(0))
+
+    match c_irred {
+        case stack_structured.StructuredClassification.Fallback let ? {}
+        case _ then assert false
+    }
+}
+
+fn check_plan_func_structured() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+
+    do {
+        let stack_structured.StructuredPlanResult dm ← stack_structured.plan_func_structured(must_verify_fn(make_diamond(0, true)), wasm, 1)
+        assert dm.kind ≡ stack_structured.StructuredKind.Diamond
+        assert dm.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
+        let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(dm.plan, make_diamond(0, true), wasm, 1)
+        let stack_structured.StructuredPlanResult lp ← stack_structured.plan_func_structured(must_verify_fn(make_swap_loop(1, false)), wasm, 1)
+        assert lp.kind ≡ stack_structured.StructuredKind.NaturalLoop
+        assert lp.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
+        let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(lp.plan, make_swap_loop(1, false), wasm, 1)
+        let stack_structured.StructuredPlanResult fb ← stack_structured.plan_func_structured(must_verify_fn(make_irreducible(2)), wasm, 1)
+        assert fb.kind ≡ stack_structured.StructuredKind.FallbackDispatcher
+        assert fb.plan.dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+        let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(fb.plan, make_irreducible(2), wasm, 1)
+    }
+    catch err {
+        assert false
+    }
+}
+
+fn check_plan_module_structured() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Module m ← ir.Module { name ← "mixed", revision ← 1, functions ← [make_diamond(0, false), make_swap_loop(1, true), make_irreducible(2)], exports ← [ir.ExportEntry { name ← "diamond", func_id ← 0 }, ir.ExportEntry { name ← "swap_n", func_id ← 1 }, ir.ExportEntry { name ← "irred", func_id ← 2 }] }
+    let validate.VerifiedModule vm ← must_verify_mod(m)
+
+    do {
+        let stack_structured.StructuredModulePlanResult res ← stack_structured.plan_module_structured(vm, wasm, 1)
+        assert res.func_kinds.length() ≡ 3
+        assert res.func_kinds[0] ≡ stack_structured.StructuredKind.Diamond
+        assert res.func_kinds[1] ≡ stack_structured.StructuredKind.NaturalLoop
+        assert res.func_kinds[2] ≡ stack_structured.StructuredKind.FallbackDispatcher
+        let stack_validate.VerifiedModuleStackPlan ? ← stack_validate.verify_module_stack_plan_proof(res.plan, m, wasm, 1)
+    }
+    catch err {
+        assert false
+    }
+
+    let validate.VerifiedModule stale ← validate.VerifiedModule { verified_revision ← vm.verified_revision + 1 } from vm
+
+    do {
+        let _ ? ← stack_structured.plan_module_structured(stale, wasm, 1)
+        assert false
+    }
+    catch errs {
+        assert errs[0].kind ≡ stack_plan.StackPlanErrorKind.StaleRevision
+    }
+}
+
+main {
+    check_classify_and_names()
+    check_plan_func_structured()
+    check_plan_module_structured()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_structured"
+import from "norma:isa/validate"
+
 describe "norma:isa/stack_structured" {
-    test "classifies and names all structured kinds" {
+    test "structured_kind_name and classify_func cover direct and fallback" {
         assert stack_structured.structured_kind_name(stack_structured.StructuredKind.Direct) ≡ "direct"
         assert stack_structured.structured_kind_name(stack_structured.StructuredKind.Diamond) ≡ "diamond"
         assert stack_structured.structured_kind_name(stack_structured.StructuredKind.NaturalLoop) ≡ "natural-loop"
         assert stack_structured.structured_kind_name(stack_structured.StructuredKind.FallbackDispatcher) ≡ "fallback-dispatcher"
+        let ir.Inst c ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, origin ← ir.origin(0, 0, 0, 0) }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c], term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(0, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 0, name ← "one", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+        let stack_structured.StructuredClassification cls ← stack_structured.classify_func(f)
 
-        let stack_structured.StructuredClassification c_single ← stack_structured.classify_func(make_single_block())
-
-        match c_single {
+        match cls {
             case stack_structured.StructuredClassification.SingleBlock {}
             case _ then assert false
         }
 
-        let stack_structured.StructuredClassification c_diamond ← stack_structured.classify_func(make_diamond(0, false))
-
-        match c_diamond {
-            case stack_structured.StructuredClassification.Diamond let ? {}
-            case _ then assert false
-        }
-
-        let stack_structured.StructuredClassification c_loop ← stack_structured.classify_func(make_swap_loop(0, true))
-
-        match c_loop {
-            case stack_structured.StructuredClassification.NaturalLoop let ? {}
-            case _ then assert false
-        }
-
-        let stack_structured.StructuredClassification c_irred ← stack_structured.classify_func(make_irreducible(0))
-
-        match c_irred {
-            case stack_structured.StructuredClassification.Fallback let ? {}
-            case _ then assert false
-        }
-    }
-
-    test "plan_func_structured lowers diamond, natural loop, and fallback cleanly" {
-        let profile.TargetProfile wasm ← profile.wasm32()
-
         do {
-            let stack_structured.StructuredPlanResult dm ← stack_structured.plan_func_structured(must_verify_fn(make_diamond(0, true)), wasm, 1)
-            assert dm.kind ≡ stack_structured.StructuredKind.Diamond
-            assert dm.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
-            let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(dm.plan, make_diamond(0, true), wasm, 1)
-            let stack_structured.StructuredPlanResult lp ← stack_structured.plan_func_structured(must_verify_fn(make_swap_loop(1, false)), wasm, 1)
-            assert lp.kind ≡ stack_structured.StructuredKind.NaturalLoop
-            assert lp.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
-            let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(lp.plan, make_swap_loop(1, false), wasm, 1)
-            let stack_structured.StructuredPlanResult fb ← stack_structured.plan_func_structured(must_verify_fn(make_irreducible(2)), wasm, 1)
-            assert fb.kind ≡ stack_structured.StructuredKind.FallbackDispatcher
-            assert fb.plan.dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
-            let stack_validate.VerifiedFuncStackPlan ? ← stack_validate.verify_func_stack_plan_proof(fb.plan, make_irreducible(2), wasm, 1)
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let stack_structured.StructuredPlanResult res ← stack_structured.plan_func_structured(vf, profile.wasm32(), 1)
+            assert res.kind ≡ stack_structured.StructuredKind.Direct
+            assert res.plan.dispatch.kind ≡ stack_plan.DispatchKind.Direct
         }
         catch err {
             assert false
-        }
-    }
-
-    test "plan_module_structured verifies mixed module and fails closed on stale proof" {
-        let profile.TargetProfile wasm ← profile.wasm32()
-        let ir.Module m ← ir.Module { name ← "mixed", revision ← 1, functions ← [make_diamond(0, false), make_swap_loop(1, true), make_irreducible(2)], exports ← [ir.ExportEntry { name ← "diamond", func_id ← 0 }, ir.ExportEntry { name ← "swap_n", func_id ← 1 }, ir.ExportEntry { name ← "irred", func_id ← 2 }] }
-        let validate.VerifiedModule vm ← must_verify_mod(m)
-
-        do {
-            let stack_structured.StructuredModulePlanResult res ← stack_structured.plan_module_structured(vm, wasm, 1)
-            assert res.func_kinds.length() ≡ 3
-            assert res.func_kinds[0] ≡ stack_structured.StructuredKind.Diamond
-            assert res.func_kinds[1] ≡ stack_structured.StructuredKind.NaturalLoop
-            assert res.func_kinds[2] ≡ stack_structured.StructuredKind.FallbackDispatcher
-            let stack_validate.VerifiedModuleStackPlan ? ← stack_validate.verify_module_stack_plan_proof(res.plan, m, wasm, 1)
-        }
-        catch err {
-            assert false
-        }
-
-        let validate.VerifiedModule stale ← validate.VerifiedModule { verified_revision ← vm.verified_revision + 1 } from vm
-
-        do {
-            let _ ? ← stack_structured.plan_module_structured(stale, wasm, 1)
-            assert false
-        }
-        catch errs {
-            assert errs[0].kind ≡ stack_plan.StackPlanErrorKind.StaleRevision
         }
     }
 }
