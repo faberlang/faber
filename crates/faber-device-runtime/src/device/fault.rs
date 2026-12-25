@@ -41,14 +41,15 @@ use radix_mir::MirFunctionId;
 use radix_mir_values::RunnerError;
 use std::collections::BTreeMap;
 
-/// Preferred maximum bytes of the fault arena (1 MiB). With 16-byte records
-/// for up to four slots each, this holds 65 536 launches between delivery
-/// points; larger records reduce that count. A recoverable allocation OOM
+/// Preferred maximum bytes of the fault arena (4 MiB). With 16-byte records
+/// for up to four slots each, this holds 262 144 launches between delivery
+/// points (131 072 launches for 32-byte KIR records), avoiding mid-decode
+/// pipeline drains on 100k+ launch sequences. A recoverable allocation OOM
 /// causes aligned halvings until a size large enough for one record succeeds
 /// or no such size remains. The successful size is the delivery limit: at
 /// capacity the dispatcher delivers early rather than wrapping onto records
 /// that have not yet been consumed.
-pub const FAULT_ARENA_BYTES: u64 = 1 << 20;
+pub const FAULT_ARENA_BYTES: u64 = 4 << 20;
 
 /// What a fault site does when it fires.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +203,70 @@ fn record_size(n_sites: u32) -> u64 {
 /// deterministic choice among sites the device records independently. Equal
 /// words choose the lower slot. Slots outside `bytes` are skipped, so the
 /// caller must supply the full arena read rather than a record-local slice.
-fn lowest_fault_slot(record: &LaunchRecord, bytes: &[u8]) -> Option<(u32, u32)> {
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LaunchIds {
+    Empty,
+    One(LaunchId),
+    Many(Vec<LaunchId>),
+}
+
+impl LaunchIds {
+    fn from_vec(mut ids: Vec<LaunchId>) -> Self {
+        if ids.is_empty() {
+            Self::Empty
+        } else if ids.len() == 1 {
+            match ids.pop() {
+                Some(id) => Self::One(id),
+                None => Self::Empty,
+            }
+        } else {
+            Self::Many(ids)
+        }
+    }
+
+    fn to_vec(&self) -> Vec<LaunchId> {
+        match self {
+            Self::Empty => Vec::new(),
+            Self::One(id) => vec![*id],
+            Self::Many(ids) => ids.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingLaunch {
+    seq: u64,
+    function: MirFunctionId,
+    entry: Arc<str>,
+    call_span: Span,
+    record_offset: u64,
+    n_sites: u32,
+    kir: bool,
+    launch_ids: LaunchIds,
+    owner: Option<u64>,
+    call: Option<u64>,
+}
+
+impl PendingLaunch {
+    fn to_record(&self) -> LaunchRecord {
+        LaunchRecord {
+            seq: self.seq,
+            function: self.function,
+            entry: self.entry.as_ref().to_owned(),
+            call_span: self.call_span,
+            record_offset: self.record_offset,
+            n_sites: self.n_sites,
+            kir: self.kir,
+            launch_ids: self.launch_ids.to_vec(),
+            owner: self.owner,
+            call: self.call,
+        }
+    }
+}
+
+fn lowest_fault_slot(record: &PendingLaunch, bytes: &[u8]) -> Option<(u32, u32)> {
     (0..record.n_sites)
         .filter_map(|slot| {
             let at = usize::try_from(record.record_offset + u64::from(slot) * 4).ok()?;
@@ -219,6 +283,8 @@ fn lowest_fault_slot(record: &LaunchRecord, bytes: &[u8]) -> Option<(u32, u32)> 
 pub(super) struct FaultChannel {
     /// Installed reflection, retained across deliveries; absent entry means no sites.
     sites: BTreeMap<String, Vec<FaultSite>>,
+    /// Interned entry names shared by queued records so steady-state enqueues allocate nothing.
+    entry_names: BTreeMap<String, Arc<str>>,
     /// Lazily allocated session buffer; `None` before first use or after transfer.
     arena: Option<SessionHandle>,
     /// Maximum bytes available between deliveries, including record padding.
@@ -228,7 +294,9 @@ pub(super) struct FaultChannel {
     /// Monotonic enqueue sequence; not reset when the arena is recycled.
     next_seq: u64,
     /// Enqueued launch records in delivery priority order.
-    pending: Vec<LaunchRecord>,
+    pending: Vec<PendingLaunch>,
+    /// Swapped with `pending` during delivery so `pending` keeps its capacity.
+    pending_scratch: Vec<PendingLaunch>,
     /// Owner tag for the launches enqueued next (set by the runner).
     owner: Option<u64>,
     /// One-shot source-level call ordinal for launches enqueued next.
@@ -259,11 +327,13 @@ impl FaultChannel {
     pub(super) const fn new() -> Self {
         Self {
             sites: BTreeMap::new(),
+            entry_names: BTreeMap::new(),
             arena: None,
             capacity: FAULT_ARENA_BYTES,
             used: 0,
             next_seq: 0,
             pending: Vec::new(),
+            pending_scratch: Vec::new(),
             owner: None,
             call: None,
         }
@@ -424,6 +494,34 @@ impl FaultChannel {
         })
     }
 
+    fn intern_entry(&mut self, entry: &str) -> Arc<str> {
+        if let Some(cached) = self.entry_names.get(entry) {
+            return Arc::clone(cached);
+        }
+        let arc: Arc<str> = Arc::from(entry);
+        self.entry_names.insert(entry.to_owned(), Arc::clone(&arc));
+        arc
+    }
+
+    /// Commit a reservation for a single launch once encoded, avoiding any `Vec`
+    /// allocation for its launch id.
+    pub(super) fn enqueue_one(
+        &mut self,
+        function: MirFunctionId,
+        entry: &str,
+        call_span: Span,
+        reservation: Reservation,
+        launch_id: LaunchId,
+    ) {
+        self.enqueue_with_ids(
+            function,
+            entry,
+            call_span,
+            reservation,
+            LaunchIds::One(launch_id),
+        );
+    }
+
     /// Commit a reservation once its launches are encoded: advance the bump
     /// pointer past the record and queue the launch, tagged with the owner
     /// currently in force. The reservation must be this channel's current
@@ -437,11 +535,29 @@ impl FaultChannel {
         reservation: Reservation,
         launch_ids: Vec<LaunchId>,
     ) {
+        self.enqueue_with_ids(
+            function,
+            entry,
+            call_span,
+            reservation,
+            LaunchIds::from_vec(launch_ids),
+        );
+    }
+
+    fn enqueue_with_ids(
+        &mut self,
+        function: MirFunctionId,
+        entry: &str,
+        call_span: Span,
+        reservation: Reservation,
+        launch_ids: LaunchIds,
+    ) {
+        let entry = self.intern_entry(entry);
         self.used = reservation.offset + reservation.size;
-        self.pending.push(LaunchRecord {
+        self.pending.push(PendingLaunch {
             seq: self.next_seq,
             function,
-            entry: entry.to_owned(),
+            entry,
             call_span,
             record_offset: reservation.offset,
             n_sites: reservation.n_sites,
@@ -510,7 +626,9 @@ impl FaultChannel {
             return Ok(None);
         }
         let used = self.used;
-        let queue = std::mem::take(&mut self.pending);
+        let mut queue = std::mem::take(&mut self.pending_scratch);
+        queue.clear();
+        std::mem::swap(&mut self.pending, &mut queue);
         self.used = 0;
         let read = session.read(arena, 0, used);
         let bytes = match read {
@@ -518,21 +636,29 @@ impl FaultChannel {
             Err(error) => {
                 *settlement_proven = false;
                 session.clear_range(arena, 0, used).ok();
+                queue.clear();
+                self.pending_scratch = queue;
                 return Err(error);
             }
         };
-        if bytes.iter().all(|byte| *byte == 0) {
-            return Ok(self.first_fault(&queue, &bytes));
-        }
-        *settlement_proven = false;
-        session.clear_range(arena, 0, used)?;
-        Ok(self.first_fault(&queue, &bytes))
+        let result = if bytes.iter().all(|&byte| byte == 0) {
+            Ok(None)
+        } else {
+            *settlement_proven = false;
+            match session.clear_range(arena, 0, used) {
+                Ok(()) => Ok(self.first_fault(&queue, &bytes)),
+                Err(error) => Err(error),
+            }
+        };
+        queue.clear();
+        self.pending_scratch = queue;
+        result
     }
 
     /// The first fault among `queue`'s records: the first launch in order
     /// whose record has a firing slot, with that record's lowest faulting
     /// lane (see `lowest_fault_slot`). `None` when every slot read zero.
-    fn first_fault(&self, queue: &[LaunchRecord], bytes: &[u8]) -> Option<Delivered> {
+    fn first_fault(&self, queue: &[PendingLaunch], bytes: &[u8]) -> Option<Delivered> {
         queue.iter().find_map(|record| {
             if record.kir {
                 return self.describe_kir(record, bytes);
@@ -544,7 +670,7 @@ impl FaultChannel {
 
     /// The fault a KIR record holds, if its lane word is set: the code names
     /// a fatal class or a reflected site of the entry.
-    fn describe_kir(&self, record: &LaunchRecord, bytes: &[u8]) -> Option<Delivered> {
+    fn describe_kir(&self, record: &PendingLaunch, bytes: &[u8]) -> Option<Delivered> {
         let at = usize::try_from(record.record_offset).ok()?;
         let bytes = bytes.get(at..)?.get(..FAULT_RECORD_BYTES as usize)?;
         let lane = fault_lane_word(bytes)?.checked_sub(1)?;
@@ -576,7 +702,7 @@ impl FaultChannel {
     /// beside the kernel, lane and fault words when the record carries them.
     fn fatal(
         &self,
-        record: &LaunchRecord,
+        record: &PendingLaunch,
         text: String,
         lane: u64,
         facts: Vec<(&'static str, String)>,
@@ -585,13 +711,13 @@ impl FaultChannel {
             "kernel `{}` {text} (lane {lane}), launched at bytes {}..{}",
             record.entry, record.call_span.start, record.call_span.end
         );
-        let error = HostError::device_kernel_fault(message, record.launch_ids.clone());
+        let error = HostError::device_kernel_fault(message, record.launch_ids.to_vec());
         let mut fault = device_error(record.call_span, &error);
         // Structured facts of the fault (the message above is their prose
         // rendering): tests and tooling identify a fault by these args, not
         // by the wording.
         fault.args.extend([
-            ("kernel".to_owned(), record.entry.clone()),
+            ("kernel".to_owned(), record.entry.as_ref().to_owned()),
             ("lane".to_owned(), lane.to_string()),
             ("fault".to_owned(), text),
         ]);
@@ -612,10 +738,10 @@ impl FaultChannel {
     /// table entry — is a fatal error. The error's named args carry the
     /// kernel, lane and fault text: tests and tooling identify a fault by
     /// those args, never by the prose message.
-    fn describe(&self, record: &LaunchRecord, slot: u32, lane: u64) -> Delivered {
+    fn describe(&self, record: &PendingLaunch, slot: u32, lane: u64) -> Delivered {
         let site = self
             .sites
-            .get(&record.entry)
+            .get(record.entry.as_ref())
             .and_then(|sites| sites.iter().find(|site| site.id == slot));
         if let Some(FaultSite {
             kind: FaultKind::Recoverable(recoverable),
@@ -624,7 +750,7 @@ impl FaultChannel {
         {
             return Delivered::Recoverable {
                 text: recoverable.clone(),
-                launch: record.clone(),
+                launch: record.to_record(),
                 lane,
             };
         }

@@ -1081,12 +1081,11 @@ const LEGACY_TIMESTAMP_COUNTER_SET: &str = "timestamp";
 pub const GPU_SAMPLE_LAUNCH_CAPACITY: u64 = 1024;
 
 /// Launches an untimed window holds before it is committed without a wait. A
-/// host that encodes a long chain and then reads one result (a decode loop
-/// reading each token's id) would otherwise leave the GPU idle until the read:
-/// committing every few dozen launches lets the GPU run the chain while the
-/// host is still encoding it. Timed windows keep `GPU_SAMPLE_LAUNCH_CAPACITY`,
-/// since each one holds a counter sample buffer and the device allows few.
-pub const UNTIMED_WINDOW_LAUNCHES: u64 = 64;
+/// host encoding a long chain before reading one result would otherwise leave the
+/// GPU idle until the read: committing every 256 launches keeps the GPU active
+/// while encoding without splitting a deep model step into dozens of command
+/// buffers. Timed windows keep `GPU_SAMPLE_LAUNCH_CAPACITY` (few sample buffers).
+pub const UNTIMED_WINDOW_LAUNCHES: u64 = 256;
 
 #[cfg(all(test, target_os = "macos"))]
 use window_machine::launch_times_from_samples;
