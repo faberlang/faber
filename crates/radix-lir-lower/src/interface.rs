@@ -303,33 +303,28 @@ impl FnLowerer<'_> {
         }
         let tag_val = self.load_i32_tag(&mut cursor.insts, addr, 0);
         let saved_vals = cursor.block_vals.clone();
+        let entry_pos = completed.len();
+        let entry_bb = cursor.cur_bb_id;
+        let entry_params = std::mem::take(&mut cursor.cur_bb_params);
+        let entry_insts = std::mem::take(&mut cursor.insts);
         let merge_bb = self.alloc_block();
         let merge_res = self.alloc_val();
+        let mut cases = Vec::with_capacity(variants.len());
+        let mut seen_tags = std::collections::HashSet::with_capacity(variants.len());
+        // Single-text-field variants (all 15 `IoFault` variants carry `string path` at +8)
+        // share one tail block per field offset so `text_debug` and `text_concat` are emitted once.
+        let mut text_tails: std::collections::BTreeMap<u32, radix_lir::BlockId> =
+            std::collections::BTreeMap::new();
         for v in variants {
-            cursor.block_vals = saved_vals.clone();
-            let target_tag = self.emit_const(&mut cursor.insts, Constant::I32(v.tag));
-            let matches = self.emit_cmp(&mut cursor.insts, CmpOp::Eq, tag_val, target_tag);
-            let hit_bb = self.alloc_block();
-            let next_bb = self.alloc_block();
-            let cur_insts = std::mem::take(&mut cursor.insts);
-            let cur_params = std::mem::take(&mut cursor.cur_bb_params);
-            completed.push(Block {
-                id: cursor.cur_bb_id,
-                hint: BlockHint::Normal,
-                params: cur_params,
-                insts: cur_insts,
-                term: Term::Branch {
-                    cond: matches,
-                    then_bb: hit_bb,
-                    then_args: vec![],
-                    else_bb: next_bb,
-                    else_args: vec![],
-                },
+            if !seen_tags.insert(v.tag) {
+                continue;
+            }
+            let arm_bb = self.alloc_block();
+            cases.push(radix_lir::SwitchCase {
+                value: i64::from(v.tag),
+                target: arm_bb,
+                args: vec![],
             });
-            cursor.cur_bb_id = hit_bb;
-            cursor.cur_bb_params = vec![];
-            cursor.insts = vec![];
-            cursor.block_vals = saved_vals.clone();
             let name = self
                 .mir_ctx
                 .display_names
@@ -344,11 +339,48 @@ impl FnLowerer<'_> {
             } else {
                 name
             };
-            let hit_ptr = if v.fields.is_empty() {
+            if let [field] = v.fields.as_slice()
+                && matches!(field.repr, ValueRepr::Handle(HandleKind::Text))
+                && let Some(interner) = self.interner
+            {
+                let tail_bb = *text_tails
+                    .entry(field.offset)
+                    .or_insert_with(|| self.alloc_block());
+                let field_name = interner.resolve(field.name);
+                let prefix = format!("{label} {{ {field_name} = ");
+                let mut arm_insts = Vec::with_capacity(1);
+                let prefix_id = self.data.intern_text(&prefix);
+                let prefix_ptr = self.emit_data_addr(&mut arm_insts, prefix_id);
+                completed.push(Block {
+                    id: arm_bb,
+                    hint: BlockHint::Cold,
+                    params: vec![],
+                    insts: arm_insts,
+                    term: Term::Jump {
+                        target: tail_bb,
+                        args: vec![prefix_ptr],
+                    },
+                });
+            } else if v.fields.is_empty() {
+                let mut arm_insts = Vec::with_capacity(1);
                 let id = self.data.intern_text(&label);
-                self.emit_data_addr(&mut cursor.insts, id)
+                let hit_ptr = self.emit_data_addr(&mut arm_insts, id);
+                completed.push(Block {
+                    id: arm_bb,
+                    hint: BlockHint::Cold,
+                    params: vec![],
+                    insts: arm_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![hit_ptr],
+                    },
+                });
             } else {
-                self.render_named_fields(
+                cursor.cur_bb_id = arm_bb;
+                cursor.cur_bb_params = vec![];
+                cursor.insts = vec![];
+                cursor.block_vals = saved_vals.clone();
+                let hit_ptr = self.render_named_fields(
                     addr,
                     Some(&label),
                     true,
@@ -361,43 +393,133 @@ impl FnLowerer<'_> {
                     },
                     cursor,
                     completed,
-                )?
-            };
-            let hit_insts = std::mem::take(&mut cursor.insts);
-            let hit_params = std::mem::take(&mut cursor.cur_bb_params);
-            completed.push(Block {
-                id: cursor.cur_bb_id,
-                hint: BlockHint::Cold,
-                params: hit_params,
-                insts: hit_insts,
-                term: Term::Jump {
-                    target: merge_bb,
-                    args: vec![hit_ptr],
-                },
-            });
-            cursor.cur_bb_id = next_bb;
-            cursor.cur_bb_params = vec![];
-            cursor.block_vals = saved_vals.clone();
+                )?;
+                let hit_insts = std::mem::take(&mut cursor.insts);
+                let hit_params = std::mem::take(&mut cursor.cur_bb_params);
+                completed.push(Block {
+                    id: cursor.cur_bb_id,
+                    hint: BlockHint::Cold,
+                    params: hit_params,
+                    insts: hit_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![hit_ptr],
+                    },
+                });
+            }
         }
+        if !text_tails.is_empty() {
+            let close_id = self.data.intern_text(" }");
+            let dbg_imp = self.imports.text_debug();
+            for (offset, tail_bb) in text_tails {
+                let prefix_val = self.alloc_val();
+                let mut tail_insts = Vec::new();
+                let field_addr = self.emit_ptr_offset(&mut tail_insts, addr, offset);
+                let text_ptr = self.emit_load_at(&mut tail_insts, field_addr, 0, Ty::Ptr);
+                let debug_txt =
+                    self.call_rt_import_val(&mut tail_insts, dbg_imp, &[text_ptr], Ty::Ptr);
+                let with_path = self.text_concat_val(&mut tail_insts, prefix_val, debug_txt);
+                let close_ptr = self.emit_data_addr(&mut tail_insts, close_id);
+                let msg = self.text_concat_val(&mut tail_insts, with_path, close_ptr);
+                completed.push(Block {
+                    id: tail_bb,
+                    hint: BlockHint::Cold,
+                    params: vec![(prefix_val, Ty::Ptr)],
+                    insts: tail_insts,
+                    term: Term::Jump {
+                        target: merge_bb,
+                        args: vec![msg],
+                    },
+                });
+            }
+        }
+        let default_bb = self.alloc_block();
+        let mut default_insts = Vec::with_capacity(1);
         let fb_id = self.data.intern_text(&fallback);
-        let fb_ptr = self.emit_data_addr(&mut cursor.insts, fb_id);
-        let tail_insts = std::mem::take(&mut cursor.insts);
-        let tail_params = std::mem::take(&mut cursor.cur_bb_params);
+        let fb_ptr = self.emit_data_addr(&mut default_insts, fb_id);
         completed.push(Block {
-            id: cursor.cur_bb_id,
+            id: default_bb,
             hint: BlockHint::Cold,
-            params: tail_params,
-            insts: tail_insts,
+            params: vec![],
+            insts: default_insts,
             term: Term::Jump {
                 target: merge_bb,
                 args: vec![fb_ptr],
             },
         });
+        completed.insert(
+            entry_pos,
+            Block {
+                id: entry_bb,
+                hint: BlockHint::Normal,
+                params: entry_params,
+                insts: entry_insts,
+                term: Term::Switch {
+                    val: tag_val,
+                    cases,
+                    default_bb,
+                    default_args: vec![],
+                },
+            },
+        );
         cursor.cur_bb_id = merge_bb;
         cursor.cur_bb_params = vec![(merge_res, Ty::Ptr)];
         cursor.insts = vec![];
         cursor.block_vals = saved_vals;
         Ok(merge_res)
+    }
+
+    /// Emit the body of a cached panic-formatting helper for a physical `Enum` or `Union`.
+    pub(crate) fn render_physical_panic_text_body(
+        &mut self,
+        addr: ValId,
+        layout: &PhysicalLayout,
+        cursor: &mut BlockCursor,
+        completed: &mut Vec<Block>,
+    ) -> Result<ValId, LowerError> {
+        match &layout.kind {
+            AggregateLayoutKind::Union { members, .. } => {
+                let entries = members
+                    .iter()
+                    .map(|m| (m.tag, self.display_name_for_repr(&m.repr, "fault")))
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, "fault", cursor, completed))
+            }
+            AggregateLayoutKind::Enum { def, variants, .. } => {
+                if self.is_io_fault_with_payload(layout) {
+                    return self
+                        .render_io_fault_enum_panic_text(addr, *def, variants, cursor, completed);
+                }
+                let fallback = self
+                    .mir_ctx
+                    .display_names
+                    .get(def)
+                    .map_or("enum", String::as_str);
+                let entries = variants
+                    .iter()
+                    .map(|v| {
+                        let name = self
+                            .mir_ctx
+                            .display_names
+                            .get(&v.def)
+                            .cloned()
+                            .unwrap_or_else(|| fallback.to_owned());
+                        let label = if let Some((family, variant)) = name.split_once('.')
+                            && family == "IoFault"
+                            && let Some(code) =
+                                radix_runtime_contract::fault_codes::fault_code(family, variant)
+                        {
+                            format!("{code} {name}")
+                        } else {
+                            name
+                        };
+                        (v.tag, label)
+                    })
+                    .collect();
+                Ok(self.render_tagged_names(addr, entries, fallback, cursor, completed))
+            }
+            _ => Err(refuse("runtime-call-panic-format", &self.name)),
+        }
     }
 
     /// Return `true` when `arg` has a floating-point semantic type (so an empty

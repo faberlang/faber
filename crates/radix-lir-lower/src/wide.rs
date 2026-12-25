@@ -19,7 +19,7 @@ use radix_mir::{
 use radix_types::{NumericWidth, Primitive, Type};
 
 /// Store policy carried by a `WideLimbs` representation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum WideIntPolicy {
     Trapping,
     Wrapping,
