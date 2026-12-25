@@ -1951,3 +1951,425 @@ fn bytes_deep_copy_allocates_independent_buffer_and_copies_bytes() {
         assert!(host.arena_allocs >= 2);
     }
 }
+
+fn count_mem_zero(lir: &Program) -> usize {
+    lir.functions[0]
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter(|i| matches!(i.op, Op::MemZero { .. }))
+        .count()
+}
+
+fn lower_boxed_struct_fixture(
+    types: &mut TypeTable,
+    fields: &[(&str, MirType)],
+    init_order: &[usize],
+    init_vals: Vec<MirOperand>,
+    extra_locals: Vec<MirLocal>,
+    extra_stmts: Vec<MirStatement>,
+) -> (Program, Outcome) {
+    let mut interner = Interner::new();
+    let mut names = Vec::with_capacity(fields.len());
+    for (name, _) in fields {
+        names.push(interner.intern(name));
+    }
+    let s_def = DefId(9900);
+    let s_t = MirType::semantic(types.intern(Type::Struct(s_def)));
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let mut locals = vec![local(0, s_t)];
+    locals.extend(extra_locals);
+
+    let named = init_order
+        .iter()
+        .map(|&idx| MirNamedOperand {
+            name: names[idx],
+            value: init_vals[idx].clone(),
+        })
+        .collect();
+    let mut stmts = extra_stmts;
+    stmts.push(construct(
+        place(0),
+        MirAggregate {
+            kind: MirAggregateKind::Struct(s_def),
+            ty: s_t,
+            fields: MirAggregateFields::Named(named),
+        },
+    ));
+    let mut ctx = MirValidationContext::new(types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let field_map = ctx.struct_fields.entry(s_def).or_default();
+    for (sym, (_, ty)) in names.iter().zip(fields.iter()) {
+        field_map.insert(*sym, *ty);
+    }
+    ctx.struct_field_order.insert(s_def, names);
+
+    let prog = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals,
+            temps: vec![],
+            blocks: vec![blk(0, stmts, ret_none())],
+            return_ty: void_t,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: span(),
+        }],
+    };
+    let mut host = GraphHost::default();
+    roundtrip_and_run(prog, ctx, &[Scalar::Ptr(1)], &mut host)
+}
+
+#[test]
+fn boxed_struct_dense_skips_memzero_in_any_field_order() {
+    let mut types = TypeTable::new();
+    let i64_t = i64_ty(&mut types);
+    for order in [&[0, 1][..], &[1, 0][..]] {
+        let mut interner = Interner::new();
+        let f_x = interner.intern("x");
+        let f_y = interner.intern("y");
+        let s_def = DefId(9901);
+        let s_t = MirType::semantic(types.intern(Type::Struct(s_def)));
+        let named = order
+            .iter()
+            .map(|&idx| {
+                let (name, val) = if idx == 0 { (f_x, 11) } else { (f_y, 31) };
+                MirNamedOperand {
+                    name,
+                    value: MirOperand::Constant(MirConstant::Int(val)),
+                }
+            })
+            .collect();
+        let prog = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: vec![],
+                locals: vec![local(0, s_t), local(1, i64_t)],
+                temps: vec![],
+                blocks: vec![blk(
+                    0,
+                    vec![
+                        construct(
+                            place(0),
+                            MirAggregate {
+                                kind: MirAggregateKind::Struct(s_def),
+                                ty: s_t,
+                                fields: MirAggregateFields::Named(named),
+                            },
+                        ),
+                        assign(
+                            place(1),
+                            0,
+                            MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(proj(0, vec![MirProjection::Field(f_x)])),
+                                rhs: MirOperand::Place(proj(0, vec![MirProjection::Field(f_y)])),
+                            },
+                            i64_t,
+                        ),
+                    ],
+                    ret(1),
+                )],
+                return_ty: i64_t,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            }],
+        };
+        let mut ctx = MirValidationContext::new(&types);
+        ctx.interner = MirInterner::Borrowed(&interner);
+        ctx.struct_fields
+            .entry(s_def)
+            .or_default()
+            .insert(f_x, i64_t);
+        ctx.struct_fields
+            .entry(s_def)
+            .or_default()
+            .insert(f_y, i64_t);
+        ctx.struct_field_order.insert(s_def, vec![f_x, f_y]);
+
+        let mut host = GraphHost::default();
+        let (lir, out) = roundtrip_and_run(prog, ctx, &[Scalar::Ptr(1)], &mut host);
+        assert_eq!(
+            count_mem_zero(&lir),
+            0,
+            "dense boxed struct must skip memzero"
+        );
+        assert_eq!(out, Outcome::Returned(vec![Scalar::I64(42)]));
+    }
+}
+
+#[test]
+fn boxed_struct_padded_and_zst_keep_memzero() {
+    // 1. Interior padding: { flag: bool, x: i64 } (1 B + 7 B pad + 8 B = 16 B)
+    let mut types = TypeTable::new();
+    let i64_t = i64_ty(&mut types);
+    let bool_t = bool_ty(&mut types);
+    let (lir, _) = lower_boxed_struct_fixture(
+        &mut types,
+        &[("flag", bool_t), ("x", i64_t)],
+        &[0, 1],
+        vec![
+            MirOperand::Constant(MirConstant::Bool(true)),
+            MirOperand::Constant(MirConstant::Int(7)),
+        ],
+        vec![],
+        vec![],
+    );
+    assert_eq!(
+        count_mem_zero(&lir),
+        1,
+        "interior-padded struct must emit memzero"
+    );
+
+    // 2. Tail padding: { x: i64, flag: bool } (8 B + 1 B + 7 B pad = 16 B)
+    let (lir, _) = lower_boxed_struct_fixture(
+        &mut types,
+        &[("x", i64_t), ("flag", bool_t)],
+        &[0, 1],
+        vec![
+            MirOperand::Constant(MirConstant::Int(7)),
+            MirOperand::Constant(MirConstant::Bool(true)),
+        ],
+        vec![],
+        vec![],
+    );
+    assert_eq!(
+        count_mem_zero(&lir),
+        1,
+        "tail-padded struct must emit memzero"
+    );
+
+    // 3. ZST: {} (layout.size == 0, allocated as 1 byte)
+    let (lir, _) = lower_boxed_struct_fixture(&mut types, &[], &[], vec![], vec![], vec![]);
+    assert_eq!(
+        count_mem_zero(&lir),
+        1,
+        "ZST boxed struct must zero its 1-byte box"
+    );
+}
+
+#[test]
+fn boxed_struct_nested_physical_dense_vs_padded_and_option() {
+    let mut types = TypeTable::new();
+    let i64_t = i64_ty(&mut types);
+    let bool_t = bool_ty(&mut types);
+    let dense_tuple_t = MirType::semantic(
+        types.intern(Type::Tuple(vec![i64_t.semantic_id(), i64_t.semantic_id()])),
+    );
+    let padded_tuple_t = MirType::semantic(
+        types.intern(Type::Tuple(vec![bool_t.semantic_id(), i64_t.semantic_id()])),
+    );
+    let opt_i64_t = MirType::semantic(types.intern(Type::Option(i64_t.semantic_id())));
+
+    // Nested dense tuple (i64, i64) covers all 16 bytes -> 0 memzero.
+    let dense_tuple_ctor = construct(
+        place(1),
+        MirAggregate {
+            kind: MirAggregateKind::Tuple,
+            ty: dense_tuple_t,
+            fields: MirAggregateFields::Ordered(vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(10))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(32))),
+            ]),
+        },
+    );
+    let (lir, _) = lower_boxed_struct_fixture(
+        &mut types,
+        &[("pair", dense_tuple_t)],
+        &[0],
+        vec![MirOperand::Place(place(1))],
+        vec![local(1, dense_tuple_t)],
+        vec![dense_tuple_ctor],
+    );
+    assert_eq!(
+        count_mem_zero(&lir),
+        0,
+        "boxed struct with dense nested tuple must skip memzero"
+    );
+
+    // Nested padded tuple (bool, i64) has 7 bytes of inner padding -> keeps memzero.
+    let padded_tuple_ctor = construct(
+        place(1),
+        MirAggregate {
+            kind: MirAggregateKind::Tuple,
+            ty: padded_tuple_t,
+            fields: MirAggregateFields::Ordered(vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Bool(true))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(32))),
+            ]),
+        },
+    );
+    let (lir, _) = lower_boxed_struct_fixture(
+        &mut types,
+        &[("pair", padded_tuple_t)],
+        &[0],
+        vec![MirOperand::Place(place(1))],
+        vec![local(1, padded_tuple_t)],
+        vec![padded_tuple_ctor],
+    );
+    assert_eq!(
+        count_mem_zero(&lir),
+        1,
+        "boxed struct with padded nested tuple must emit memzero"
+    );
+
+    // Option<i64> field has tag padding -> keeps memzero.
+    let (lir, _) = lower_boxed_struct_fixture(
+        &mut types,
+        &[("opt", opt_i64_t)],
+        &[0],
+        vec![MirOperand::Constant(MirConstant::Nil)],
+        vec![],
+        vec![],
+    );
+    assert!(
+        count_mem_zero(&lir) >= 1,
+        "boxed struct with Option field must emit memzero"
+    );
+}
+
+#[test]
+fn layout_coverage_helper_checks_duplicates_missing_nested_structs_and_wide_limbs() {
+    use crate::layout::{FieldLayout, PhysicalLayout, UnionMemberLayout, VariantLayout};
+    let mut interner = Interner::new();
+    let f_a = interner.intern("a");
+    let f_b = interner.intern("b");
+    let i64_repr = ValueRepr::Scalar(ScalarInfo {
+        ty: Ty::I64,
+        policy: ScalarPolicy::TrappingSigned,
+        bit_width: 64,
+    });
+    let i8_repr = ValueRepr::Scalar(ScalarInfo {
+        ty: Ty::I8,
+        policy: ScalarPolicy::Bool,
+        bit_width: 1,
+    });
+    let dense_fields = vec![
+        FieldLayout {
+            name: f_a,
+            offset: 0,
+            repr: i64_repr.clone(),
+        },
+        FieldLayout {
+            name: f_b,
+            offset: 8,
+            repr: i64_repr.clone(),
+        },
+    ];
+    let dense_layout = PhysicalLayout {
+        size: 16,
+        align: 8,
+        kind: AggregateLayoutKind::Struct {
+            def: DefId(1),
+            fields: dense_fields.clone(),
+        },
+    };
+    let op_a = MirNamedOperand {
+        name: f_a,
+        value: MirOperand::Constant(MirConstant::Int(1)),
+    };
+    let op_b = MirNamedOperand {
+        name: f_b,
+        value: MirOperand::Constant(MirConstant::Int(2)),
+    };
+    assert!(super::named_fields_cover_layout(
+        &dense_layout,
+        &dense_fields,
+        &[op_b.clone(), op_a.clone()],
+    ));
+    // Missing field `b`
+    assert!(!super::named_fields_cover_layout(
+        &dense_layout,
+        &dense_fields,
+        &[op_a.clone()],
+    ));
+    // Duplicate field `a`
+    assert!(!super::named_fields_cover_layout(
+        &dense_layout,
+        &dense_fields,
+        &[op_a.clone(), op_a, op_b],
+    ));
+
+    // Nested dense vs nested padded physical struct.
+    assert!(super::physical_fully_covers_bytes(&dense_layout));
+    let padded_layout = PhysicalLayout {
+        size: 16,
+        align: 8,
+        kind: AggregateLayoutKind::Struct {
+            def: DefId(2),
+            fields: vec![
+                FieldLayout {
+                    name: f_a,
+                    offset: 0,
+                    repr: i8_repr.clone(),
+                },
+                FieldLayout {
+                    name: f_b,
+                    offset: 8,
+                    repr: i64_repr.clone(),
+                },
+            ],
+        },
+    };
+    assert!(!super::physical_fully_covers_bytes(&padded_layout));
+
+    // WideLimbs: packed 8-byte header + 4 * 8-byte limbs = 40 bytes.
+    let wide_ok =
+        crate::wide::wide_limbs_layout(256, true, false, crate::wide::WideIntPolicy::Trapping);
+    assert!(super::physical_fully_covers_bytes(&wide_ok));
+    let mut wide_bad = wide_ok;
+    wide_bad.size += 8;
+    assert!(!super::physical_fully_covers_bytes(&wide_bad));
+
+    // Enum, Union, and BoundedArray stay conservative (keep memzero).
+    let enum_layout = PhysicalLayout {
+        size: 16,
+        align: 8,
+        kind: AggregateLayoutKind::Enum {
+            def: DefId(3),
+            payload_offset: 8,
+            variants: vec![VariantLayout {
+                def: DefId(4),
+                tag: 0,
+                fields: vec![],
+            }],
+        },
+    };
+    assert!(!super::physical_fully_covers_bytes(&enum_layout));
+    let union_layout = PhysicalLayout {
+        size: 16,
+        align: 8,
+        kind: AggregateLayoutKind::Union {
+            payload_offset: 8,
+            members: vec![UnionMemberLayout {
+                ty: None,
+                tag: 0,
+                repr: i8_repr,
+            }],
+        },
+    };
+    assert!(!super::physical_fully_covers_bytes(&union_layout));
+    let bounded_layout = PhysicalLayout {
+        size: 24,
+        align: 8,
+        kind: AggregateLayoutKind::BoundedArray {
+            elem: Box::new(i64_repr),
+            capacity: 2,
+            elem_stride: 8,
+            data_offset: 8,
+        },
+    };
+    assert!(!super::physical_fully_covers_bytes(&bounded_layout));
+}
