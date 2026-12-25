@@ -11,6 +11,7 @@ pub mod cursor;
 pub mod decimal;
 /// Typed dense tensor backing storage and host/device byte representations.
 pub mod dense;
+mod dense_half;
 pub mod eligibility;
 mod error;
 pub mod exact_int;

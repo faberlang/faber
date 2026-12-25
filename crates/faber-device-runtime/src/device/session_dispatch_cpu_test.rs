@@ -313,3 +313,133 @@ fn prefix_group_mixed_writes_check_each_domain_before_launch() {
         1
     );
 }
+
+#[test]
+fn half_precision_zero_tensors_clear_on_device_and_roundtrip_typed_bytes() {
+    use crate::device::element::{ElementKind, typed_upload_bytes};
+    use radix_kir_lower::device_plan_compiler::LibraryOperation;
+    use radix_kir_lower::device_program::{
+        Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion,
+        DeviceResource, KernelLaunchPlan,
+    };
+    use radix_kir_lower::kernel_plan::CollectionKernelPlan;
+    use radix_mir::MirType;
+    use radix_mir::abi::{MirKernelDispatchSize, MirKernelWorkgroupCount, MirWorkgroupSize};
+    use radix_mir::layout::MirTensorStorageLayout;
+    use radix_mir_values::dense::{DenseCell, DenseStorage};
+
+    for (width, kind, half_pattern) in [
+        (NumericWidth::F16, DenseKind::F16, 0x3800_u16),
+        (NumericWidth::BF16, DenseKind::BF16, 0x3f00_u16),
+    ] {
+        let mut types = TypeTable::new();
+        let ty = types.sized_numeric(Primitive::Float, width);
+        let kernel = KernelUnit {
+            function: MirFunctionId(1),
+            entry: "zero_half".to_owned(),
+            library_operation: LibraryOperation::Generated,
+            plan: CollectionKernelPlan::Elementwise,
+            resources: vec![DeviceResource {
+                buffer: BufferIdentity {
+                    id: BufferId(0),
+                    name: "out".to_owned(),
+                    role: BufferRole::Output,
+                    storage: MirTensorStorageLayout::DeviceHandle,
+                    lifetime: BufferLifetime::PerProgram,
+                },
+                version: BufferVersion {
+                    version: 1,
+                    element_ty: MirType::semantic(ty),
+                    element_count: 4,
+                    shape: Some(vec![4]),
+                    reduced_projection: None,
+                },
+                binding: Binding {
+                    group: 0,
+                    binding: 0,
+                },
+                access: MirKernelResourceAccess::Write,
+            }],
+            launch: KernelLaunchPlan {
+                workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+                dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+                workgroup_count: MirKernelWorkgroupCount { x: 1, y: 1, z: 1 },
+            },
+        };
+        let pattern_bytes = half_pattern.to_le_bytes();
+        let engine = Arc::new(ClosureEngine::new().with_kernel("zero_half", move |ctx| {
+            let mut written = Vec::with_capacity(8);
+            for _ in 0..4 {
+                written.extend_from_slice(&pattern_bytes);
+            }
+            ctx.write(0, 0, &written)
+        }));
+        let mut registry = DeviceRegistry::new();
+        registry.register(Box::new(CpuRuntime::new(
+            engine,
+            NonZeroUsize::new(1).unwrap(),
+        )));
+        let opened = registry
+            .open_partitioned(
+                DeviceSelection::Class(DeviceClass::Cpu),
+                BudgetRequest::Declared(1 << 20),
+                Some(NonZeroU32::new(1).unwrap()),
+                NonZeroU32::new(1).unwrap(),
+            )
+            .expect("CPU opens");
+        let session = DeviceSession::from_opened(opened).expect("session");
+        let dispatcher = SessionKernelDispatcher::new(
+            session,
+            b"kernel void zero_half() {}".to_vec(),
+            vec![kernel],
+            &types,
+        )
+        .expect("dispatcher");
+        let zeros = radix_mir_values::tensor_value_filled(
+            Value::Float(0.0),
+            Some(kind),
+            4,
+            vec![4],
+            Span::default(),
+        )
+        .expect("zeros");
+        let Value::Tensor(tensor) = &zeros else {
+            panic!("tensor")
+        };
+        assert!(tensor.borrow().data.is_deferred_zeros());
+        assert_eq!(tensor.borrow().data.backing_bytes(), 0);
+        let tensor = Rc::clone(tensor);
+        let hook: ResidencyHook = dispatcher.clone();
+        let mut args = [zeros];
+        hook.borrow_mut()
+            .dispatch(MirFunctionId(1), &mut args, Span::default())
+            .expect("dispatch");
+        let stats = dispatcher.borrow().transfers();
+        assert_eq!(stats.uploads, 0);
+        assert_eq!(stats.uploaded_bytes, 0);
+        assert_eq!(stats.first_use_bytes, 0);
+        assert_eq!(stats.device_cleared_bytes, 8);
+
+        dispatcher.borrow_mut().flush().expect("flush");
+        let token = tensor.borrow().device_residency().expect("resident").0;
+        hook.borrow_mut()
+            .make_host_current(token, ElementRange { start: 0, end: 4 })
+            .expect("download");
+        assert_eq!(tensor.borrow().data.kind(), Some(kind));
+        assert_eq!(tensor.borrow().data.backing_bytes(), 8);
+        for i in 0..4 {
+            assert_eq!(tensor.borrow().data.get(i), Some(Value::Float(0.5)));
+        }
+
+        // Typed upload roundtrip over materialized 2-byte storage.
+        let element = ElementKind::of(&types, ty).expect("element kind");
+        let storage = match kind {
+            DenseKind::F16 => DenseStorage::F16(vec![half_pattern; 4]),
+            DenseKind::BF16 => DenseStorage::BF16(vec![half_pattern; 4]),
+            _ => unreachable!(),
+        };
+        let cell = DenseCell::new(storage);
+        let uploaded = typed_upload_bytes(element, &cell).expect("typed upload bytes");
+        assert_eq!(uploaded, pattern_bytes.repeat(4));
+    }
+}
