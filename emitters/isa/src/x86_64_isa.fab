@@ -1,0 +1,543 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{x86\_64\_isa} validates and prepares verified \texttt{norma:isa}
+scalar register plans (\texttt{reg\_validate.VerifiedRegPlan}) and parallel
+edge-copy plans (\texttt{isa\_copies.EdgeCopyPlan}) for the Linux SysV AMD64
+ELF path in \texttt{emitters/isa/src/x86\_64.fab}.
+
+\subsection*{Fail-Closed Contracts}
+\begin{itemize}
+  \item \textbf{Target profile gate:} accepts only validated
+        \texttt{Arch.X86\_64} / \texttt{Abi.SysVAmd64} /
+        \texttt{ExecModel.Register} / \texttt{Container.Elf} profiles and
+        enforces SysV AMD64 GPR entry/return limits ($\le 6$ params, $\le 2$
+        returns).
+  \item \textbf{Plan freshness and independent re-verification:} checks
+        \texttt{reg\_validate.is\_verified\_reg\_plan\_current}, re-runs
+        \texttt{reg\_validate.verify\_reg\_plan} so forged or tampered proof
+        wrappers fail closed, re-verifies \texttt{func} with
+        \texttt{validate.verify\_func\_proof}, and gates encoding on
+        \texttt{legalize.check\_encoding\_ready}.
+  \item \textbf{Spill layout and stack alignment:} lays out each
+        \texttt{SpillRequest} deterministically by ascending
+        \texttt{slot\_index} in 8-byte-aligned, 8-byte-minimum slots (matching
+        \texttt{x86\_64}'s 64-bit spill loads/stores), and pads
+        \texttt{frame\_size} so
+        $(\text{callee\_saved\_count} \times 8 + \text{frame\_size}) \equiv 0
+        \pmod{16}$.
+  \item \textbf{Parallel edge copies:} builds \texttt{isa\_copies.ParallelCopy}
+        transfers directly from the verified \texttt{RegPlan} locations,
+        selects a conflict-free x86-64 scratch GPR (\texttt{r11} preferred)
+        for cycle breaking, and either plans/verifies via
+        \texttt{isa\_copies.plan\_edge\_copies} or strictly verifies
+        caller-supplied \texttt{EdgeCopyPlan} entries via
+        \texttt{isa\_copies.verify\_edge\_copy\_plan} (rejecting missing,
+        extra, wrong-target, or semantically invalid plans).
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Covers the verified scalar integer \texttt{norma:isa/ir} slice only;
+        calls, float/SIMD banks, \texttt{i128}, and data references remain in
+        the legacy LIR path until follow-on issue \#1922.
+  \item Win64 and non-ELF profiles are rejected here and tracked separately.
+\end{itemize}
+
++++ faber
+# Verified norma:isa scalar plan validation, spill frame layout, and parallel
+# edge-copy preparation for the Linux SysV AMD64 path in emitters/isa/src/x86_64.fab.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/legalize"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/copies" let isa_copies
+
+const signed SYSV_MAX_GPR_ARGS = 6
+const signed SYSV_MAX_GPR_RETS = 2
+const signed SCRATCH_R11 = 11
+const signed SCRATCH_R10 = 10
+const signed SCRATCH_R9 = 9
+const signed SCRATCH_R8 = 8
+const signed SCRATCH_RAX = 0
+
+@ public
+class IsaValLoc {
+    let signed val
+    let ir.ScalarTy ty
+    let bool in_reg
+    let signed reg_id
+    let signed stack_off
+}
+
+@ public
+class IsaEdgeBinding {
+    let signed edge_id
+    let signed from_block
+    let signed to_block
+    let isa_copies.EdgeCopyPlan plan
+    let list<isa_copies.ParallelCopy> transfers
+    let signed mem_scratch_reg
+}
+
+@ public
+class PreparedIsaFunc {
+    let ir.Func func
+    let profile.TargetProfile target
+    let signed profile_revision
+    let reg_validate.VerifiedRegPlan proof
+    let list<signed> block_order
+    let list<signed> callee_saved_ids
+    let signed spill_bytes
+    let signed frame_size
+    let map<signed, IsaValLoc> locs
+    let map<signed, signed> spill_offsets
+    let map<signed, IsaEdgeBinding> edge_copies
+}
+
+class EdgeSpec {
+    let signed edge_id
+    let signed from_block
+    let ir.Block target_block
+    let list<signed> args
+}
+
+class SpillLayout {
+    let map<signed, signed> offsets
+    let signed spill_bytes
+    let signed frame_size
+}
+
+fn align_up(signed value, signed align) → signed {
+    if align ≼ 1 then return value
+
+    let signed rem ← value % align
+
+    if rem ≡ 0 then return value
+
+    return value + (align - rem)
+}
+
+fn check_linux_x86_64_profile(profile.TargetProfile p) → void ⇥ string {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw "invalid target profile: §"(profile.format_profile_error(perrs[0]))
+    require p.arch ≡ profile.Arch.X86_64 throw "x86-64 selector requires Arch.X86_64, got §"(profile.arch_name(p.arch))
+    require p.exec_model ≡ profile.ExecModel.Register throw "x86-64 selector requires ExecModel.Register, got §"(profile.exec_model_name(p.exec_model))
+    require p.abi ≡ profile.Abi.SysVAmd64 throw "x86-64 selector requires Abi.SysVAmd64, got §"(profile.abi_name(p.abi))
+    require p.container ≡ profile.Container.Elf throw "x86-64 selector requires Container.Elf, got §"(profile.container_name(p.container))
+}
+
+fn check_sysv_signature(ir.Func f) → void ⇥ string {
+    require f.params.length() ≼ SYSV_MAX_GPR_ARGS throw "x86-64 SysV scalar path supports at most § GPR params, got §"(SYSV_MAX_GPR_ARGS, f.params.length())
+    require f.rets.length() ≼ SYSV_MAX_GPR_RETS throw "x86-64 SysV scalar path supports at most § GPR returns, got §"(SYSV_MAX_GPR_RETS, f.rets.length())
+}
+
+fn verify_graph_and_legalize(ir.Func f, profile.TargetProfile p) → void ⇥ string {
+    mut validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← -1 }
+
+    do {
+        vf ← validate.verify_func_proof(f)
+    }
+    catch verrs {
+        throw "unverified ISA function: §"(validate.format_error(verrs[0]))
+    }
+
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+    let list<legalize.LegalizeError> ready_errs ← legalize.check_encoding_ready(lf)
+    require ready_errs.is_empty() throw "ISA function not ready for encoding: §"(legalize.format_legalize_error(ready_errs[0]))
+    require lf.func.revision ≡ f.revision throw "legalization unexpectedly rewrote x86-64 scalar function §"(f.name)
+}
+
+fn verify_proof_current_and_sound(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed profile_revision) → void ⇥ string {
+    require reg_validate.is_verified_reg_plan_current(proof, f, p, profile_revision) throw "stale or mismatched verified register plan for §{name} (plan rev §{pr}, func rev §{fr}, plan target §{pt}, want §{wt})"(name: f.name, pr: proof.verified_graph_revision, fr: f.revision, pt: proof.verified_target_id, wt: p.id)
+    let list<reg_validate.RegVerifyError> rerrs ← reg_validate.verify_reg_plan(proof.plan, f, p, profile_revision)
+    require rerrs.is_empty() throw "invalid register plan: §"(reg_validate.format_error(rerrs[0]))
+}
+
+fn layout_spills(reg_plan.RegPlan plan) → SpillLayout {
+    let list<reg_plan.SpillRequest> ordered ← sort via asc from plan.spill_requests let req {
+        return req.slot_index
+    }
+
+    mut map<signed, signed> offsets ← empty
+    mut signed cursor ← 0
+
+    for from ordered let req {
+        let signed slot_align ← req.align_bytes ⊔ 8
+        let signed slot_size ← req.byte_size ⊔ 8
+        cursor ← align_up(cursor, slot_align)
+        offsets[req.slot_index] ← cursor
+        cursor ← cursor + slot_size
+    }
+
+    let signed spill_bytes ← align_up(cursor, 16)
+    let signed pad ← when plan.callee_saved_used.length() % 2 ≡ 1 then 8 else 0
+    return SpillLayout { offsets ← offsets, spill_bytes ← spill_bytes, frame_size ← spill_bytes + pad }
+}
+
+fn build_val_locs(reg_plan.RegPlan plan, map<signed, signed> spill_offsets) → map<signed, IsaValLoc> ⇥ string {
+    mut map<signed, IsaValLoc> locs ← empty
+
+    for from plan.assignments let a {
+        match a.location {
+            case reg_plan.ValueLocation.Reg let reg then locs[a.val] ← IsaValLoc { val ← a.val, ty ← a.ty, in_reg ← true, reg_id ← reg.id, stack_off ← 0 }
+            case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
+                let signed ∪ none off ← spill_offsets.get(slot_index)
+                require off ⊭ none throw "missing frame offset for spill slot §"(slot_index)
+                locs[a.val] ← IsaValLoc { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, stack_off ← off }
+            }
+        }
+    }
+
+    return locs
+}
+
+fn val_to_copy_loc(map<signed, IsaValLoc> locs, signed val) → isa_copies.Location ⇥ string {
+    let IsaValLoc ∪ none loc ← locs.get(val)
+    require loc ⊭ none throw "missing register plan location for value v§"(val)
+
+    if loc.in_reg then return isa_copies.Location { kind ← isa_copies.LocationKind.Register, index ← loc.reg_id, ty ← loc.ty }
+
+    return isa_copies.Location { kind ← isa_copies.LocationKind.StackSlot, index ← loc.stack_off, ty ← loc.ty }
+}
+
+fn collect_edge_specs(ir.Func f, list<signed> block_order) → list<EdgeSpec> {
+    mut list<EdgeSpec> specs ← empty
+
+    for from block_order let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊨ none then continue
+
+        for from ir.term_edges(b.term) let e {
+            if e.args.is_empty() then continue
+
+            let ir.Block ∪ none target ← ir.find_block(f, e.target)
+
+            if target ⊭ none and ¬ target.params.is_empty() {
+                specs.append(EdgeSpec { edge_id ← e.id, from_block ← bid, target_block ← target, args ← e.args })
+            }
+        }
+    }
+
+    return specs
+}
+
+fn build_edge_transfers(EdgeSpec spec, map<signed, IsaValLoc> locs) → list<isa_copies.ParallelCopy> ⇥ string {
+    require spec.args.length() ≡ spec.target_block.params.length() throw "edge § arity mismatch for block bb§"(spec.edge_id, spec.target_block.id)
+    mut list<isa_copies.ParallelCopy> transfers ← empty
+
+    for exclusive spec.args.length() let i {
+        let ir.BlockParam bp ← spec.target_block.params[i]
+        let isa_copies.Location src ← val_to_copy_loc(locs, spec.args[i])
+        let isa_copies.Location dst ← val_to_copy_loc(locs, bp.val)
+        transfers.append(isa_copies.ParallelCopy { src ← src, dst ← dst, origin ← bp.origin })
+    }
+
+    return transfers
+}
+
+fn loc_conflicts_reg(isa_copies.Location loc, signed reg_id) → bool {
+    return loc.kind ≡ isa_copies.LocationKind.Register and loc.index ≡ reg_id
+}
+
+fn reg_used_in_transfers(list<isa_copies.ParallelCopy> transfers, signed reg_id) → bool {
+    return transfers.any(fn (isa_copies.ParallelCopy t) capture ∴ ¬ isa_copies.loc_eq(t.src, t.dst) and (loc_conflicts_reg(t.src, reg_id) or loc_conflicts_reg(t.dst, reg_id)))
+}
+
+fn choose_copy_scratch_reg(list<isa_copies.ParallelCopy> transfers) → signed ⇥ string {
+    for from [SCRATCH_R11, SCRATCH_R10, SCRATCH_R9, SCRATCH_R8, SCRATCH_RAX] let cand {
+        if ¬ reg_used_in_transfers(transfers, cand) then return cand
+    }
+
+    throw "no conflict-free x86-64 scratch GPR available for parallel edge copies"
+}
+
+fn pick_mem_scratch_reg(isa_copies.Location ∪ none copy_scratch) → signed {
+    if copy_scratch ⊭ none and loc_conflicts_reg(copy_scratch, SCRATCH_R10) {
+        return SCRATCH_R8
+    }
+
+    return SCRATCH_R10
+}
+
+fn choose_scratch_ty(list<isa_copies.ParallelCopy> transfers) → ir.ScalarTy {
+    for from transfers let t {
+        if ¬ isa_copies.loc_eq(t.src, t.dst) then return t.src.ty
+    }
+
+    return ir.ScalarTy.I64
+}
+
+fn plan_edge_binding(EdgeSpec spec, map<signed, IsaValLoc> locs, profile.TargetProfile p) → IsaEdgeBinding ⇥ string {
+    let list<isa_copies.ParallelCopy> transfers ← build_edge_transfers(spec, locs)
+    let signed scratch_reg ← choose_copy_scratch_reg(transfers)
+    let isa_copies.Location scratch ← isa_copies.Location { kind ← isa_copies.LocationKind.Register, index ← scratch_reg, ty ← choose_scratch_ty(transfers) }
+
+    do {
+        let isa_copies.EdgeCopyPlan plan ← isa_copies.plan_edge_copies(spec.edge_id, spec.target_block.id, transfers, scratch, p)
+        return IsaEdgeBinding { edge_id ← spec.edge_id, from_block ← spec.from_block, to_block ← spec.target_block.id, plan ← plan, transfers ← transfers, mem_scratch_reg ← pick_mem_scratch_reg(plan.scratch) }
+    }
+    catch cerrs {
+        throw "edge copy planning failed for edge § (bb§ → bb§): §"(spec.edge_id, spec.from_block, spec.target_block.id, isa_copies.format_copy_error(cerrs[0]))
+    }
+}
+
+fn check_scratch_valid_x86(isa_copies.Location ∪ none scratch) → void ⇥ string {
+    if scratch ⊨ none then return
+
+    require scratch.kind ≡ isa_copies.LocationKind.Register throw "x86-64 edge copy scratch must be a register location"
+    let list<signed> allowed ← [SCRATCH_R11, SCRATCH_R10, SCRATCH_R9, SCRATCH_R8, SCRATCH_RAX]
+    require scratch.index ∈ allowed throw "x86-64 edge copy scratch register id § is not an available scratch GPR"(scratch.index)
+}
+
+fn verify_supplied_edge_binding(EdgeSpec spec, isa_copies.EdgeCopyPlan supplied, map<signed, IsaValLoc> locs, profile.TargetProfile p) → IsaEdgeBinding ⇥ string {
+    require supplied.edge_id ≡ spec.edge_id throw "supplied edge copy plan id § does not match expected edge §"(supplied.edge_id, spec.edge_id)
+    require supplied.target_block ≡ spec.target_block.id throw "supplied edge copy plan target bb§ does not match expected bb§"(supplied.target_block, spec.target_block.id)
+    check_scratch_valid_x86(supplied.scratch)
+    let list<isa_copies.ParallelCopy> transfers ← build_edge_transfers(spec, locs)
+    let list<isa_copies.CopyError> cerrs ← isa_copies.verify_edge_copy_plan(supplied, spec.edge_id, spec.target_block.id, transfers, p)
+    require cerrs.is_empty() throw "invalid edge copy plan for edge §: §"(spec.edge_id, isa_copies.format_copy_error(cerrs[0]))
+    return IsaEdgeBinding { edge_id ← spec.edge_id, from_block ← spec.from_block, to_block ← spec.target_block.id, plan ← supplied, transfers ← transfers, mem_scratch_reg ← pick_mem_scratch_reg(supplied.scratch) }
+}
+
+fn build_edge_bindings_auto(list<EdgeSpec> specs, map<signed, IsaValLoc> locs, profile.TargetProfile p) → map<signed, IsaEdgeBinding> ⇥ string {
+    mut map<signed, IsaEdgeBinding> out ← empty
+
+    for from specs let spec {
+        out[spec.edge_id] ← plan_edge_binding(spec, locs, p)
+    }
+
+    return out
+}
+
+fn build_edge_bindings_supplied(list<EdgeSpec> specs, list<isa_copies.EdgeCopyPlan> supplied, map<signed, IsaValLoc> locs, profile.TargetProfile p) → map<signed, IsaEdgeBinding> ⇥ string {
+    mut map<signed, isa_copies.EdgeCopyPlan> by_edge ← empty
+
+    for from supplied let ep {
+        reject by_edge.has(ep.edge_id) throw "duplicate supplied edge copy plan for edge §"(ep.edge_id)
+        by_edge[ep.edge_id] ← ep
+    }
+
+    mut map<signed, IsaEdgeBinding> out ← empty
+
+    for from specs let spec {
+        let isa_copies.EdgeCopyPlan ∪ none ep ← by_edge.get(spec.edge_id)
+        require ep ⊭ none throw "missing supplied edge copy plan for edge § (bb§ → bb§)"(spec.edge_id, spec.from_block, spec.target_block.id)
+        out[spec.edge_id] ← verify_supplied_edge_binding(spec, ep, locs, p)
+    }
+
+    require by_edge.keys().length() ≡ specs.length() throw "supplied edge copy plans contain unexpected extra edge entries"
+    return out
+}
+
+fn assemble_prepared(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed profile_revision, map<signed, IsaEdgeBinding> edge_copies, list<signed> block_order, SpillLayout layout, map<signed, IsaValLoc> locs) → PreparedIsaFunc {
+    let list<signed> cs_ids ← proof.plan.callee_saved_used.map(fn (reg_plan.PhysReg r) capture ∴ r.id)
+    return PreparedIsaFunc { func ← f, target ← p, profile_revision ← profile_revision, proof ← proof, block_order ← block_order, callee_saved_ids ← cs_ids, spill_bytes ← layout.spill_bytes, frame_size ← layout.frame_size, locs ← locs, spill_offsets ← layout.offsets, edge_copies ← edge_copies }
+}
+
+class PreparedCore {
+    let list<signed> block_order
+    let SpillLayout layout
+    let map<signed, IsaValLoc> locs
+    let list<EdgeSpec> specs
+}
+
+fn prepare_common(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed profile_revision) → PreparedCore ⇥ string {
+    check_linux_x86_64_profile(p)
+    check_sysv_signature(f)
+    verify_proof_current_and_sound(proof, f, p, profile_revision)
+    verify_graph_and_legalize(f, p)
+    let SpillLayout layout ← layout_spills(proof.plan)
+    let map<signed, IsaValLoc> locs ← build_val_locs(proof.plan, layout.offsets)
+    let list<signed> block_order ← ir.rpo_block_ids(f)
+    let list<EdgeSpec> specs ← collect_edge_specs(f, block_order)
+    return PreparedCore { block_order ← block_order, layout ← layout, locs ← locs, specs ← specs }
+}
+
+@ public
+fn prepare_verified_func(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed profile_revision) → PreparedIsaFunc ⇥ string {
+    let PreparedCore core ← prepare_common(proof, f, p, profile_revision)
+    let map<signed, IsaEdgeBinding> edges ← build_edge_bindings_auto(core.specs, core.locs, p)
+    return assemble_prepared(proof, f, p, profile_revision, edges, core.block_order, core.layout, core.locs)
+}
+
+@ public
+fn prepare_verified_func_with_copies(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed profile_revision, list<isa_copies.EdgeCopyPlan> supplied) → PreparedIsaFunc ⇥ string {
+    let PreparedCore core ← prepare_common(proof, f, p, profile_revision)
+    let map<signed, IsaEdgeBinding> edges ← build_edge_bindings_supplied(core.specs, supplied, core.locs, p)
+    return assemble_prepared(proof, f, p, profile_revision, edges, core.block_order, core.layout, core.locs)
+}
+
+@ public
+fn spill_slot_offset(PreparedIsaFunc prep, signed slot_index) → signed ⇥ string {
+    let signed ∪ none off ← prep.spill_offsets.get(slot_index)
+    require off ⊭ none throw "unknown spill slot § in prepared x86-64 function §"(slot_index, prep.func.name)
+    return off
+}
+
+@ public
+fn val_loc(PreparedIsaFunc prep, signed val) → IsaValLoc ⇥ string {
+    let IsaValLoc ∪ none loc ← prep.locs.get(val)
+    require loc ⊭ none throw "unknown value v§ in prepared x86-64 function §"(val, prep.func.name)
+    return loc
+}
+
+@ public
+fn edge_has_copies(PreparedIsaFunc prep, signed edge_id) → bool {
+    let IsaEdgeBinding ∪ none b ← prep.edge_copies.get(edge_id)
+    return b ⊭ none and ¬ b.plan.steps.is_empty()
+}
+
+@ public
+fn scalar_ty_is_64(ir.ScalarTy ty) → bool {
+    return ty ≡ ir.ScalarTy.I64
+}
+
+@ public
+fn scalar_ty_name_str(ir.ScalarTy ty) → string {
+    return ir.scalar_ty_name(ty)
+}
+
+@ public
+fn copy_loc_code(isa_copies.Location loc) → signed {
+    if loc.kind ≡ isa_copies.LocationKind.Register then return loc.index
+
+    return 1024 + loc.index
+}
+
++++ faber test
+import from "./x86_64_isa"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/copies" let isa_copies
+
+fn o(signed i) → ir.Origin {
+    return ir.origin(0, 0, i, 0)
+}
+
+fn make_swap_loop() → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, origin ← o(0) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0, 1, 2] } }, term_origin ← o(1) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 3, ty ← ir.ScalarTy.I64, origin ← o(2) }, ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I64, origin ← o(3) }, ir.BlockParam { val ← 5, ty ← ir.ScalarTy.I64, origin ← o(4) }], insts ← [ir.Inst { id ← 1, result ← 6, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 10 } }, origin ← o(5) }, ir.Inst { id ← 2, result ← 7, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 5, rhs ← 6 }, origin ← o(6) }], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 1, target ← 2, args ← empty }, else_edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← o(7) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.Inst { id ← 3, result ← 8, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← o(8) }, ir.Inst { id ← 4, result ← 9, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 5, rhs ← 8 }, origin ← o(9) }], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 1, args ← [4, 3, 9] } }, term_origin ← o(10) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 10, ty ← ir.ScalarTy.I64, origin ← o(11) }], insts ← empty, term ← variant ir.Term.Return { values ← [10] }, term_origin ← o(12) }
+    return ir.Func { id ← 0, name ← "swap_loop", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← o(0) }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn plan_and_verify(ir.Func f, profile.TargetProfile p, signed rev, reg_plan.AllocMode mode) → reg_validate.VerifiedRegPlan {
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let reg_plan.RegPlan plan ← reg_plan.plan_func_regs(vf, p, rev, mode)
+        return reg_validate.verify_reg_plan_proof(plan, f, p, rev)
+    }
+    catch err {
+        panic "unexpected planning failure"
+    }
+}
+
+fn prepare_or_panic(reg_validate.VerifiedRegPlan proof, ir.Func f, profile.TargetProfile p, signed rev) → x86_64_isa.PreparedIsaFunc {
+    do {
+        return x86_64_isa.prepare_verified_func(proof, f, p, rev)
+    }
+    catch err {
+        panic "prepare failed: §"(err)
+    }
+}
+
+fn sorted_spill_offsets(x86_64_isa.PreparedIsaFunc prep) → list<signed> {
+    return sort via asc from prep.spill_offsets.values()
+}
+
+describe "x86_64_isa verified plan preparation" {
+    test "prepares cyclic swap loop with cycle-breaking scratch step" {
+        let ir.Func f ← make_swap_loop()
+        let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+        let reg_validate.VerifiedRegPlan proof ← plan_and_verify(f, p, 1, reg_plan.AllocMode.Optimized)
+        let x86_64_isa.PreparedIsaFunc prep ← prepare_or_panic(proof, f, p, 1)
+
+        assert prep.edge_copies.has(3)
+        let x86_64_isa.IsaEdgeBinding back ← prep.edge_copies[3]
+        assert back.plan.steps.any(fn (isa_copies.CopyStep s) capture ∴ s.uses_scratch)
+        assert (prep.callee_saved_ids.length() * 8 + prep.frame_size) % 16 ≡ 0
+
+        # Baseline spills must use non-overlapping 8-byte-aligned slots.
+        let reg_validate.VerifiedRegPlan base_proof ← plan_and_verify(f, p, 1, reg_plan.AllocMode.Baseline)
+        let x86_64_isa.PreparedIsaFunc base_prep ← prepare_or_panic(base_proof, f, p, 1)
+        assert base_prep.spill_offsets.keys().length() ≽ 2
+        let list<signed> offs ← sorted_spill_offsets(base_prep)
+
+        for range 1 ‥ offs.length() let i {
+            assert offs[i] - offs[i - 1] ≽ 8
+        }
+
+        assert (base_prep.callee_saved_ids.length() * 8 + base_prep.frame_size) % 16 ≡ 0
+    }
+
+    test "rejects stale graph revision, wrong target profile, and tampered copy plan" {
+        let ir.Func f ← make_swap_loop()
+        let profile.TargetProfile linux ← profile.x86_64_unknown_linux_gnu()
+        let profile.TargetProfile win64 ← profile.x86_64_pc_windows_msvc()
+        let profile.TargetProfile arm64 ← profile.aarch64_unknown_linux_gnu()
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let reg_validate.VerifiedRegPlan proof ← plan_and_verify(f, linux, 1, reg_plan.AllocMode.Optimized)
+
+        let ir.Func bumped ← ir.bump_func_revision(f)
+        mut bool stale_rejected ← false
+
+        do {
+            let _ ? ← x86_64_isa.prepare_verified_func(proof, bumped, linux, 1)
+        }
+        catch err {
+            stale_rejected ← err.contains("stale")
+        }
+
+        assert stale_rejected
+
+        for from [win64, arm64, wasm] let bad_p {
+            mut bool bad_rejected ← false
+
+            do {
+                let _ ? ← x86_64_isa.prepare_verified_func(proof, f, bad_p, 1)
+            }
+            catch err {
+                bad_rejected ← true
+            }
+
+            assert bad_rejected
+        }
+
+        let x86_64_isa.PreparedIsaFunc prep ← prepare_or_panic(proof, f, linux, 1)
+
+        # Tamper with the backedge copy plan by dropping a step.
+        mut list<isa_copies.EdgeCopyPlan> tampered ← empty
+
+        for from prep.edge_copies.keys() let eid {
+            let isa_copies.EdgeCopyPlan ep ← prep.edge_copies[eid].plan
+
+            if eid ≡ 3 {
+                tampered.append(isa_copies.EdgeCopyPlan { steps ← empty } from ep)
+            }
+            else {
+                tampered.append(ep)
+            }
+        }
+
+        mut bool tamper_rejected ← false
+
+        do {
+            let _ ? ← x86_64_isa.prepare_verified_func_with_copies(proof, f, linux, 1, tampered)
+        }
+        catch err {
+            tamper_rejected ← err.contains("invalid edge copy plan")
+        }
+
+        assert tamper_rejected
+    }
+}
