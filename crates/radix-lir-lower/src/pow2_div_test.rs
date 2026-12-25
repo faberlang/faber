@@ -4,7 +4,9 @@
 use crate::{LowerConfig, lower_program_with_config};
 use radix_lexer::{Interner, Span};
 use radix_lir::semantics::Scalar;
-use radix_lir::{BitOp, CmpOp, Constant, FuncId, IntBinOp, Op, Term, TrapKind, validate};
+use radix_lir::{
+    BitOp, CmpOp, Constant, ConvertOp, FuncId, IntBinOp, Op, Term, TrapKind, validate,
+};
 use radix_lir_oracle::{NoopHost, Outcome, run};
 use radix_mir::{
     MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirLocal, MirLocalId,
@@ -353,8 +355,8 @@ fn pow2_const_div_mod_strength_reduces_and_matches_floor_semantics() {
         MirBinOp::Mod,
         MirOperand::Constant(MirConstant::Int(128)),
     );
-    // `128` widens `op_info` to `i64`, so `finish_scalar_to_dst` keeps its
-    // `i64 -> i8` `StoreOverflow` check; there must be zero div/cmp/`DivisionByZero` traps.
+    // `i8 % 128` is provably in `[0, 127]`, which fits strictly inside `i8` (`[-128, 127]`),
+    // so the widening range check and trap block are elided completely.
     let has_div0_trap = |lir: &radix_lir::Program| {
         lir.functions.iter().flat_map(|f| &f.blocks).any(|b| {
             matches!(
@@ -367,9 +369,8 @@ fn pow2_const_div_mod_strength_reduces_and_matches_floor_semantics() {
         })
     };
     let (m128_div, m128_cmp, m128_traps, m128_and, _, _) = count_ops(&i8_mod_128);
-    assert_eq!((m128_div, m128_cmp, m128_and), (0, 0, 1));
+    assert_eq!((m128_div, m128_cmp, m128_traps, m128_and), (0, 0, 0, 1));
     assert!(!has_div0_trap(&i8_mod_128));
-    assert_eq!(m128_traps, 1);
     assert_eq!(
         run_lir_scalar(&i8_mod_128, &[Scalar::Ptr(0), Scalar::I8(-1)]),
         Outcome::Returned(vec![Scalar::I8(127)])
@@ -478,5 +479,337 @@ fn pow2_const_div_mod_strength_reduces_and_matches_floor_semantics() {
             kind: TrapKind::DivisionByZero,
             site: 0,
         }
+    );
+}
+
+fn count_all_cmps_traps_converts(lir: &radix_lir::Program) -> (usize, usize, usize, usize, usize) {
+    let mut cmps = 0;
+    let mut traps = 0;
+    let mut truncs = 0;
+    let mut zexts = 0;
+    let mut sexts = 0;
+    for f in &lir.functions {
+        for b in &f.blocks {
+            if matches!(b.term, Term::Trap { .. }) {
+                traps += 1;
+            }
+            for inst in &b.insts {
+                match &inst.op {
+                    Op::Cmp { .. } => cmps += 1,
+                    Op::Convert {
+                        op: ConvertOp::Trunc,
+                        ..
+                    } => truncs += 1,
+                    Op::Convert {
+                        op: ConvertOp::ZExt,
+                        ..
+                    } => zexts += 1,
+                    Op::Convert {
+                        op: ConvertOp::SExt,
+                        ..
+                    } => sexts += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    (cmps, traps, truncs, zexts, sexts)
+}
+
+#[test]
+fn const_divisor_elides_impossible_dst_range_checks() {
+    let mut types = TypeTable::new();
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let u56_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(56)));
+    let i8_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I8));
+    let u8_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
+    let i128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128)));
+    let u128_ty =
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(128)));
+    let s5_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(5)));
+
+    // 1. i64 % 2 -> u8 and i64 % 256 -> u8: And + Trunc, ZERO Cmp, ZERO Trap.
+    for d in [2_i64, 256] {
+        let lir = make_param_binop_lir(
+            types.clone(),
+            i64_ty,
+            u8_ty,
+            MirBinOp::Mod,
+            MirOperand::Constant(MirConstant::Int(d)),
+        );
+        let (divs, _, traps, ands, _, _) = count_ops(&lir);
+        let (cmps, all_traps, truncs, _, _) = count_all_cmps_traps_converts(&lir);
+        assert_eq!(
+            (divs, traps, ands, cmps, all_traps, truncs),
+            (0, 0, 1, 0, 0, 1),
+            "i64 % {d} -> u8 must emit only And + Trunc"
+        );
+        assert_eq!(
+            run_lir_scalar(&lir, &[Scalar::Ptr(0), Scalar::I64(-1)]),
+            Outcome::Returned(vec![Scalar::I8((d - 1) as i8)])
+        );
+        assert_eq!(
+            run_lir_scalar(&lir, &[Scalar::Ptr(0), Scalar::I64(i64::MIN)]),
+            Outcome::Returned(vec![Scalar::I8(0)])
+        );
+    }
+
+    // 2. i64 % 10 -> u8: SRemFloor + Trunc, ZERO Cmp, ZERO Trap.
+    let i64_mod_10_u8 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        u8_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(10)),
+    );
+    let (divs, _, _, _, _, _) = count_ops(&i64_mod_10_u8);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&i64_mod_10_u8);
+    assert_eq!((divs, cmps, traps, truncs), (1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(&i64_mod_10_u8, &[Scalar::Ptr(0), Scalar::I64(-7)]),
+        Outcome::Returned(vec![Scalar::I8(3)])
+    );
+    assert_eq!(
+        run_lir_scalar(&i64_mod_10_u8, &[Scalar::Ptr(0), Scalar::I64(i64::MAX)]),
+        Outcome::Returned(vec![Scalar::I8(i64::MAX.rem_euclid(10) as i8)])
+    );
+
+    // 3. i64 % 257 -> u8: [0, 256] does NOT fit in u8 -> MUST keep range check + trap.
+    let i64_mod_257_u8 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        u8_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(257)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&i64_mod_257_u8);
+    assert!(cmps >= 1 && traps >= 1, "i64 % 257 -> u8 must keep trap");
+    assert_eq!(
+        run_lir_scalar(&i64_mod_257_u8, &[Scalar::Ptr(0), Scalar::I64(256)]),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // 4. i64 % 128 -> i8 fits ([0, 127]), while i64 % 129 -> i8 MUST trap.
+    let i64_mod_128_i8 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i8_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(128)),
+    );
+    let (divs, _, _, ands, _, _) = count_ops(&i64_mod_128_i8);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&i64_mod_128_i8);
+    assert_eq!((divs, ands, cmps, traps, truncs), (0, 1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(&i64_mod_128_i8, &[Scalar::Ptr(0), Scalar::I64(-1)]),
+        Outcome::Returned(vec![Scalar::I8(127)])
+    );
+
+    let i64_mod_129_i8 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i8_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(129)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&i64_mod_129_i8);
+    assert!(cmps >= 1 && traps >= 1, "i64 % 129 -> i8 must keep trap");
+    assert_eq!(
+        run_lir_scalar(&i64_mod_129_i8, &[Scalar::Ptr(0), Scalar::I64(128)]),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // 5. Div: i64 / 2 -> i64 and u64 / 256 -> u56 elide range checks; i64 / 2 -> i8 traps.
+    let i64_div_2 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i64_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(2)),
+    );
+    assert_eq!(count_all_cmps_traps_converts(&i64_div_2), (0, 0, 0, 0, 0));
+    assert_eq!(
+        run_lir_scalar(&i64_div_2, &[Scalar::Ptr(0), Scalar::I64(-3)]),
+        Outcome::Returned(vec![Scalar::I64(-2)])
+    );
+
+    // Non-sub-carrier narrowing div: i64 / 2^32 -> i32 and i64 / (2^32 + 1) -> i32
+    // provably fit in [i32::MIN, i32::MAX]; zero Cmp, zero Trap, single Trunc.
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
+    let i64_div_2p32_i32 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i32_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(1_i64 << 32)),
+    );
+    let (divs, _, _, _, ashrs, _) = count_ops(&i64_div_2p32_i32);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&i64_div_2p32_i32);
+    assert_eq!((divs, ashrs, cmps, traps, truncs), (0, 1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(&i64_div_2p32_i32, &[Scalar::Ptr(0), Scalar::I64(i64::MIN)]),
+        Outcome::Returned(vec![Scalar::I32(i32::MIN)])
+    );
+    assert_eq!(
+        run_lir_scalar(&i64_div_2p32_i32, &[Scalar::Ptr(0), Scalar::I64(i64::MAX)]),
+        Outcome::Returned(vec![Scalar::I32(i32::MAX)])
+    );
+
+    let i64_div_nonpow2_i32 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i32_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int((1_i64 << 32) + 1)),
+    );
+    let (divs, _, _, _, _, _) = count_ops(&i64_div_nonpow2_i32);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&i64_div_nonpow2_i32);
+    assert_eq!((divs, cmps, traps, truncs), (1, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(&i64_div_nonpow2_i32, &[Scalar::Ptr(0), Scalar::I64(-1)]),
+        Outcome::Returned(vec![Scalar::I32(-1)])
+    );
+
+    // Mixed-sign widening div: u64 / 2^32 -> u32 (via Int constant, widened to i128).
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let u64_div_2p32_u32 = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u32_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(1_i64 << 32)),
+    );
+    let (divs, _, _, _, _, _) = count_ops(&u64_div_2p32_u32);
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&u64_div_2p32_u32);
+    assert_eq!((divs, cmps, traps, truncs), (0, 0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(
+            &u64_div_2p32_u32,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I32(u32::MAX.cast_signed())])
+    );
+
+    // Sub-carrier u64 / 256 -> u56: `div_mod` emits only `LShr` (the remaining
+    // 2 cmps + 1 trap come from `write_resolved_place` storing into `u56`).
+    let u64_div_256_u56 = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u56_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::UInt(256)),
+    );
+    let (divs, _, _, _, _, lshrs) = count_ops(&u64_div_256_u56);
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&u64_div_256_u56);
+    assert_eq!((divs, lshrs, cmps, traps), (0, 1, 2, 1));
+
+    let i64_div_2_i8 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        i8_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(2)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&i64_div_2_i8);
+    assert!(cmps >= 1 && traps >= 1, "i64 / 2 -> i8 must keep trap");
+    assert_eq!(
+        run_lir_scalar(&i64_div_2_i8, &[Scalar::Ptr(0), Scalar::I64(300)]),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // 6. Wide destinations (`u128`/`i128`) elide range checks and preserve floor semantics.
+    let u64_mod_10_u128 = make_param_binop_lir(
+        types.clone(),
+        u64_ty,
+        u128_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::UInt(10)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&u64_mod_10_u128);
+    assert_eq!((cmps, traps), (0, 0));
+    assert_eq!(
+        run_lir_scalar(
+            &u64_mod_10_u128,
+            &[Scalar::Ptr(0), Scalar::I64(u64::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I128((u64::MAX % 10) as i128)])
+    );
+
+    let i8_div_2_i128 = make_param_binop_lir(
+        types.clone(),
+        i8_ty,
+        i128_ty,
+        MirBinOp::Div,
+        MirOperand::Constant(MirConstant::Int(2)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&i8_div_2_i128);
+    assert_eq!((cmps, traps), (0, 0));
+    assert_eq!(
+        run_lir_scalar(&i8_div_2_i128, &[Scalar::Ptr(0), Scalar::I8(-3)]),
+        Outcome::Returned(vec![Scalar::I128(-2)])
+    );
+
+    // 7. Sub-carrier signed destination: `i64 % 16 -> s5` emits `And + Trunc` with no
+    // div_mod range check (only the store-side `write_resolved_place` check remains),
+    // while `i64 % 17 -> s5` keeps its out-of-range trap and traps on `16`.
+    let i64_mod_16_s5 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        s5_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(16)),
+    );
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&i64_mod_16_s5);
+    assert_eq!((cmps, traps, truncs), (2, 1, 1));
+    assert_eq!(
+        run_lir_scalar(&i64_mod_16_s5, &[Scalar::Ptr(0), Scalar::I64(-1)]),
+        Outcome::Returned(vec![Scalar::I8(15)])
+    );
+
+    let i64_mod_17_s5 = make_param_binop_lir(
+        types.clone(),
+        i64_ty,
+        s5_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::Int(17)),
+    );
+    let (cmps, traps, _, _, _) = count_all_cmps_traps_converts(&i64_mod_17_s5);
+    assert!(cmps >= 1 && traps >= 1, "i64 % 17 -> s5 must keep trap");
+    assert_eq!(
+        run_lir_scalar(&i64_mod_17_s5, &[Scalar::Ptr(0), Scalar::I64(16)]),
+        Outcome::Trapped {
+            kind: TrapKind::StoreOverflow,
+            site: 0,
+        }
+    );
+
+    // Verify u128 destination works for mod by 2 on i64 as well.
+    let u128_mod_2_u8 = make_param_binop_lir(
+        types,
+        u128_ty,
+        u8_ty,
+        MirBinOp::Mod,
+        MirOperand::Constant(MirConstant::UInt(2)),
+    );
+    let (cmps, traps, truncs, _, _) = count_all_cmps_traps_converts(&u128_mod_2_u8);
+    assert_eq!((cmps, traps, truncs), (0, 0, 1));
+    assert_eq!(
+        run_lir_scalar(
+            &u128_mod_2_u8,
+            &[Scalar::Ptr(0), Scalar::I128(u128::MAX.cast_signed())]
+        ),
+        Outcome::Returned(vec![Scalar::I8(1)])
     );
 }
