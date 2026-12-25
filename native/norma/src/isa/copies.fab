@@ -23,11 +23,13 @@ and WebAssembly stack machines (\texttt{WasmLocal}).
         caller-supplied typed \texttt{scratch} location (marking both the save
         and redirected restore step with \texttt{uses\_scratch = true}).
   \item \textbf{Independent simulation check:} \texttt{verify\_edge\_copy\_plan}
-        seeds every participating slot with a symbolic initial token, executes
-        \texttt{plan.steps} sequentially, and verifies every transfer's
-        destination holds its exact initial source token and expected
-        \texttt{ScalarTy}; \texttt{plan\_edge\_copies} runs this verifier
-        before returning.
+        cross-checks \texttt{plan.edge\_id} and \texttt{plan.target\_block}
+        against the caller's expected edge metadata, validates transfers,
+        scratch, and step locations, seeds every participating slot with a
+        symbolic initial token, executes \texttt{plan.steps} sequentially, and
+        verifies every transfer's destination holds its exact initial source
+        token and expected \texttt{ScalarTy}; \texttt{plan\_edge\_copies} runs
+        this verifier before returning.
 \end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
@@ -100,7 +102,8 @@ enum CopyErrorKind {
     InvalidLocation,
     ModelLocationMismatch,
     SemanticMismatch,
-    UnexpectedLocation
+    UnexpectedLocation,
+    EdgeMetadataMismatch
 }
 
 @ public
@@ -140,6 +143,7 @@ fn copy_error_kind_name(CopyErrorKind kind) → string {
         case CopyErrorKind.ModelLocationMismatch then return "model-location-mismatch"
         case CopyErrorKind.SemanticMismatch then return "semantic-mismatch"
         case CopyErrorKind.UnexpectedLocation then return "unexpected-location"
+        case CopyErrorKind.EdgeMetadataMismatch then return "edge-metadata-mismatch"
     }
 }
 
@@ -399,24 +403,37 @@ fn check_sim_results(signed edge_id, list<ParallelCopy> transfers, map<string, s
     }
 }
 
+fn validate_edge_metadata(EdgeCopyPlan plan, signed edge_id, signed target_block, list<ParallelCopy> transfers, mut list<CopyError> errors) → void {
+    let ir.Origin orig ← default_origin(transfers)
+
+    if plan.edge_id ≢ edge_id {
+        errors.append(make_error(CopyErrorKind.EdgeMetadataMismatch, edge_id, orig, "plan edge_id §{got} does not match expected edge_id §{want}"(got: plan.edge_id, want: edge_id)))
+    }
+
+    if plan.target_block ≢ target_block {
+        errors.append(make_error(CopyErrorKind.EdgeMetadataMismatch, edge_id, orig, "plan target_block §{got} does not match expected target_block §{want}"(got: plan.target_block, want: target_block)))
+    }
+}
+
 @ public
-fn verify_edge_copy_plan(EdgeCopyPlan plan, list<ParallelCopy> transfers, profile.TargetProfile p) → list<CopyError> {
+fn verify_edge_copy_plan(EdgeCopyPlan plan, signed edge_id, signed target_block, list<ParallelCopy> transfers, profile.TargetProfile p) → list<CopyError> {
     mut list<CopyError> errors ← empty
-    validate_transfers(plan.edge_id, transfers, p, mut errors)
-    validate_scratch(plan.edge_id, plan.scratch, transfers, p, mut errors)
+    validate_edge_metadata(plan, edge_id, target_block, transfers, mut errors)
+    validate_transfers(edge_id, transfers, p, mut errors)
+    validate_scratch(edge_id, plan.scratch, transfers, p, mut errors)
 
     for from plan.steps let step {
-        validate_plan_step(plan.edge_id, step, plan.scratch, p, mut errors)
+        validate_plan_step(edge_id, step, plan.scratch, p, mut errors)
         let Location ∪ none scratch ← plan.scratch
         let bool source_allowed ← (scratch ⊭ none and loc_slot_eq(step.src, scratch)) or transfers.any(fn (ParallelCopy t) capture ∴ loc_slot_eq(step.src, t.src))
         let bool destination_allowed ← (scratch ⊭ none and loc_slot_eq(step.dst, scratch)) or transfers.any(fn (ParallelCopy t) capture ∴ loc_slot_eq(step.dst, t.dst))
 
         if ¬ source_allowed {
-            errors.append(make_error(CopyErrorKind.UnexpectedLocation, plan.edge_id, step.origin, "unexpected step source §"(format_loc(step.src))))
+            errors.append(make_error(CopyErrorKind.UnexpectedLocation, edge_id, step.origin, "unexpected step source §"(format_loc(step.src))))
         }
 
         if ¬ destination_allowed {
-            errors.append(make_error(CopyErrorKind.UnexpectedLocation, plan.edge_id, step.origin, "unexpected step destination §"(format_loc(step.dst))))
+            errors.append(make_error(CopyErrorKind.UnexpectedLocation, edge_id, step.origin, "unexpected step destination §"(format_loc(step.dst))))
         }
     }
 
@@ -426,7 +443,7 @@ fn verify_edge_copy_plan(EdgeCopyPlan plan, list<ParallelCopy> transfers, profil
     mut map<string, ir.ScalarTy> tys ← empty
     init_sim_env(transfers, plan, mut env, mut tys)
     run_plan_steps(plan.steps, mut env, mut tys)
-    check_sim_results(plan.edge_id, transfers, env, tys, mut errors)
+    check_sim_results(edge_id, transfers, env, tys, mut errors)
     return errors
 }
 
@@ -439,7 +456,7 @@ fn plan_edge_copies(signed edge_id, signed target_block, list<ParallelCopy> tran
     let list<ParallelCopy> active ← filter_active_transfers(transfers)
     let list<CopyStep> steps ← schedule_active_copies(edge_id, active, scratch)
     let _ plan ← EdgeCopyPlan { edge_id ← edge_id, target_block ← target_block, scratch ← scratch, steps ← steps }
-    let list<CopyError> verrs ← verify_edge_copy_plan(plan, transfers, p)
+    let list<CopyError> verrs ← verify_edge_copy_plan(plan, edge_id, target_block, transfers, p)
     require verrs.is_empty() throw verrs
     return plan
 }

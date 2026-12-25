@@ -1009,16 +1009,16 @@ fn check_transfer_specs(list<copies.ParallelCopy> transfers, list<stack_plan.Loc
 }
 
 @ public
-fn verify_parallel_local_copies(copies.EdgeCopyPlan copy_plan, list<copies.ParallelCopy> transfers, profile.TargetProfile p) → list<StackVerifyError> {
+fn verify_parallel_local_copies(copies.EdgeCopyPlan copy_plan, signed edge_id, signed target_block, list<copies.ParallelCopy> transfers, profile.TargetProfile p) → list<StackVerifyError> {
     mut list<StackVerifyError> errors ← empty
-    let ir.Origin orig ← ir.origin(-1, copy_plan.target_block, -1, 0)
-    errors.extend(profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackVerifyErrorKind.InvalidProfile, -1, copy_plan.target_block, -1, null, orig, profile.format_profile_error(pe))))
+    let ir.Origin orig ← ir.origin(-1, target_block, -1, 0)
+    errors.extend(profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackVerifyErrorKind.InvalidProfile, -1, target_block, -1, null, orig, profile.format_profile_error(pe))))
 
     if ¬ profile.is_stack(p) {
-        errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, copy_plan.target_block, -1, null, orig, "parallel local copy verification requires a stack profile"))
+        errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, target_block, -1, null, orig, "parallel local copy verification requires a stack profile"))
     }
 
-    errors.extend(copies.verify_edge_copy_plan(copy_plan, transfers, p).map(fn (copies.CopyError ce) capture ∴ make_error(when ce.kind ≡ copies.CopyErrorKind.WidthMismatch then StackVerifyErrorKind.LocalTypeMismatch else StackVerifyErrorKind.CorruptedCopyTransfer, ce.origin.lir_func, ce.origin.lir_block, -1, null, ce.origin, copies.format_copy_error(ce))))
+    errors.extend(copies.verify_edge_copy_plan(copy_plan, edge_id, target_block, transfers, p).map(fn (copies.CopyError ce) capture ∴ make_error(when ce.kind ≡ copies.CopyErrorKind.WidthMismatch then StackVerifyErrorKind.LocalTypeMismatch else StackVerifyErrorKind.CorruptedCopyTransfer, ce.origin.lir_func, ce.origin.lir_block, -1, null, ce.origin, copies.format_copy_error(ce))))
 
     return errors
 }

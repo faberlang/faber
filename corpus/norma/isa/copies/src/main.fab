@@ -55,13 +55,14 @@ fn check_identity(copies.Location a, copies.Location scratch, profile.TargetProf
     let list<copies.ParallelCopy> transfers ← [mk_copy(a, a, 0)]
     let copies.EdgeCopyPlan plan ← must_plan(10, 1, transfers, scratch, p)
     assert plan.steps.length() ≡ 0
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 10, 1, transfers, p).length() ≡ 0
     let copies.EdgeCopyPlan self_scratch ← must_plan(11, 1, transfers, a, p)
     assert self_scratch.steps.length() ≡ 0
 }
 
 fn check_chain(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
     let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, c, 1)]
+
     # Loop backedge: the target block id is lower than the source edge id.
     let copies.EdgeCopyPlan plan ← must_plan(12, 2, transfers, scratch, p)
     assert plan.steps.length() ≡ 2
@@ -70,7 +71,7 @@ fn check_chain(copies.Location a, copies.Location b, copies.Location c, copies.L
     assert copies.loc_eq(plan.steps[0].dst, c)
     assert copies.loc_eq(plan.steps[1].src, a)
     assert copies.loc_eq(plan.steps[1].dst, b)
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 12, 2, transfers, p).length() ≡ 0
 }
 
 fn check_fanout(copies.Location a, copies.Location b, copies.Location c, profile.TargetProfile p) → void {
@@ -78,7 +79,7 @@ fn check_fanout(copies.Location a, copies.Location b, copies.Location c, profile
     let copies.EdgeCopyPlan plan ← must_plan(13, 2, transfers, null, p)
     assert plan.steps.length() ≡ 2
     assert count_scratch_steps(plan) ≡ 0
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 13, 2, transfers, p).length() ≡ 0
 }
 
 fn check_swap(copies.Location a, copies.Location b, copies.Location scratch, profile.TargetProfile p) → void {
@@ -92,7 +93,7 @@ fn check_swap(copies.Location a, copies.Location b, copies.Location scratch, pro
     assert copies.loc_eq(plan.steps[1].dst, a)
     assert copies.loc_eq(plan.steps[2].src, scratch)
     assert copies.loc_eq(plan.steps[2].dst, b)
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 14, 1, transfers, p).length() ≡ 0
 }
 
 fn check_three_cycle(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
@@ -100,7 +101,7 @@ fn check_three_cycle(copies.Location a, copies.Location b, copies.Location c, co
     let copies.EdgeCopyPlan plan ← must_plan(15, 1, transfers, scratch, p)
     assert plan.steps.length() ≡ 4
     assert count_scratch_steps(plan) ≡ 2
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 15, 1, transfers, p).length() ≡ 0
 }
 
 fn check_mixed_cycle_and_tail(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
@@ -108,7 +109,7 @@ fn check_mixed_cycle_and_tail(copies.Location a, copies.Location b, copies.Locat
     let copies.EdgeCopyPlan plan ← must_plan(16, 1, transfers, scratch, p)
     assert plan.steps.length() ≡ 4
     assert count_scratch_steps(plan) ≡ 2
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 16, 1, transfers, p).length() ≡ 0
 }
 
 fn check_all_topologies(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
@@ -129,7 +130,7 @@ fn check_two_disjoint_cycles(profile.TargetProfile p) → void {
     let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, a, 1), mk_copy(c, d, 2), mk_copy(d, c, 3)]
     let copies.EdgeCopyPlan plan ← must_plan(17, 3, transfers, s, p)
     assert plan.steps.length() ≡ 6
-    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, 17, 3, transfers, p).length() ≡ 0
 }
 
 fn check_location_helpers() → void {
@@ -161,35 +162,54 @@ fn check_corrupted_plans() → void {
     let list<copies.ParallelCopy> swap ← [mk_copy(r0, r1, 0), mk_copy(r1, r0, 1)]
     let copies.EdgeCopyPlan good ← must_plan(20, 1, swap, s, mac)
     let copies.EdgeCopyPlan dropped_temp ← copies.EdgeCopyPlan { edge_id ← 20, target_block ← 1, scratch ← s, steps ← [good.steps[1], good.steps[2]] }
-    let list<copies.CopyError> e1 ← copies.verify_edge_copy_plan(dropped_temp, swap, mac)
+    let list<copies.CopyError> e1 ← copies.verify_edge_copy_plan(dropped_temp, 20, 1, swap, mac)
     assert e1.length() ≻ 0
     assert e1[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
     let ir.Origin orig ← ir.origin(1, 2, 0, 0)
     let copies.EdgeCopyPlan clobbered ← copies.EdgeCopyPlan { edge_id ← 21, target_block ← 1, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← r1, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← r1, dst ← r0, uses_scratch ← false, origin ← orig }] }
-    let list<copies.CopyError> e2 ← copies.verify_edge_copy_plan(clobbered, swap, mac)
+    let list<copies.CopyError> e2 ← copies.verify_edge_copy_plan(clobbered, 21, 1, swap, mac)
     assert e2.length() ≻ 0
     assert e2[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
     let list<copies.ParallelCopy> chain ← [mk_copy(r0, r1, 0), mk_copy(r1, r2, 1)]
     let copies.EdgeCopyPlan bad_order ← copies.EdgeCopyPlan { edge_id ← 22, target_block ← 2, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← r1, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← r1, dst ← r2, uses_scratch ← false, origin ← orig }] }
-    let list<copies.CopyError> e3 ← copies.verify_edge_copy_plan(bad_order, chain, mac)
+    let list<copies.CopyError> e3 ← copies.verify_edge_copy_plan(bad_order, 22, 2, chain, mac)
     assert e3.length() ≻ 0
     assert e3[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
     let copies.EdgeCopyPlan undeclared_scratch ← copies.EdgeCopyPlan { edge_id ← 23, target_block ← 1, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← s, uses_scratch ← true, origin ← orig }] }
-    let list<copies.CopyError> e4 ← copies.verify_edge_copy_plan(undeclared_scratch, swap, mac)
+    let list<copies.CopyError> e4 ← copies.verify_edge_copy_plan(undeclared_scratch, 23, 1, swap, mac)
     assert e4.length() ≻ 0
     assert e4[0].kind ≡ copies.CopyErrorKind.MissingScratch
     let copies.EdgeCopyPlan wrong_scratch ← copies.EdgeCopyPlan { edge_id ← 24, target_block ← 1, scratch ← s, steps ← [copies.CopyStep { src ← r0, dst ← reg(12, ir.ScalarTy.I64), uses_scratch ← true, origin ← orig }] }
-    let list<copies.CopyError> e5 ← copies.verify_edge_copy_plan(wrong_scratch, swap, mac)
+    let list<copies.CopyError> e5 ← copies.verify_edge_copy_plan(wrong_scratch, 24, 1, swap, mac)
     assert e5.length() ≻ 0
     assert e5[0].kind ≡ copies.CopyErrorKind.ScratchConflict
     let copies.EdgeCopyPlan extra_write ← copies.EdgeCopyPlan { edge_id ← 25, target_block ← 1, scratch ← s, steps ← [good.steps[0], good.steps[1], good.steps[2], copies.CopyStep { src ← r0, dst ← r2, uses_scratch ← false, origin ← orig }] }
-    let list<copies.CopyError> e6 ← copies.verify_edge_copy_plan(extra_write, swap, mac)
+    let list<copies.CopyError> e6 ← copies.verify_edge_copy_plan(extra_write, 25, 1, swap, mac)
     assert e6.length() ≻ 0
     assert e6[0].kind ≡ copies.CopyErrorKind.UnexpectedLocation
     let copies.EdgeCopyPlan extra_read ← copies.EdgeCopyPlan { edge_id ← 26, target_block ← 1, scratch ← s, steps ← [good.steps[0], good.steps[1], good.steps[2], copies.CopyStep { src ← r2, dst ← r0, uses_scratch ← false, origin ← orig }] }
-    let list<copies.CopyError> e7 ← copies.verify_edge_copy_plan(extra_read, swap, mac)
+    let list<copies.CopyError> e7 ← copies.verify_edge_copy_plan(extra_read, 26, 1, swap, mac)
     assert e7.length() ≻ 0
     assert e7[0].kind ≡ copies.CopyErrorKind.UnexpectedLocation
+    let copies.EdgeCopyPlan wrong_edge ← copies.EdgeCopyPlan { edge_id ← 99 } from good
+    let list<copies.CopyError> e8 ← copies.verify_edge_copy_plan(wrong_edge, 20, 1, swap, mac)
+    assert e8.length() ≡ 1
+    assert e8[0].kind ≡ copies.CopyErrorKind.EdgeMetadataMismatch
+    assert e8[0].edge_id ≡ 20
+    assert e8[0].message.contains("edge_id")
+    let copies.EdgeCopyPlan wrong_target ← copies.EdgeCopyPlan { target_block ← 99 } from good
+    let list<copies.CopyError> e9 ← copies.verify_edge_copy_plan(wrong_target, 20, 1, swap, mac)
+    assert e9.length() ≡ 1
+    assert e9[0].kind ≡ copies.CopyErrorKind.EdgeMetadataMismatch
+    assert e9[0].edge_id ≡ 20
+    assert e9[0].message.contains("target_block")
+    let copies.EdgeCopyPlan wrong_both ← copies.EdgeCopyPlan { edge_id ← 98, target_block ← 99 } from good
+    let list<copies.CopyError> e10 ← copies.verify_edge_copy_plan(wrong_both, 20, 1, swap, mac)
+    assert e10.length() ≡ 2
+    assert e10[0].kind ≡ copies.CopyErrorKind.EdgeMetadataMismatch
+    assert e10[1].kind ≡ copies.CopyErrorKind.EdgeMetadataMismatch
+    assert e10[0].edge_id ≡ 20
+    assert e10[1].edge_id ≡ 20
 }
 
 fn check_planner_rejections() → void {
@@ -246,8 +266,8 @@ describe "norma:isa/copies" {
             let copies.EdgeCopyPlan wp ← copies.plan_edge_copies(2, 3, wasm_swap, ls, profile.wasm32())
             assert rp.steps.length() ≡ 3
             assert wp.steps.length() ≡ 3
-            assert copies.verify_edge_copy_plan(rp, reg_swap, profile.aarch64_apple_darwin()).length() ≡ 0
-            assert copies.verify_edge_copy_plan(wp, wasm_swap, profile.wasm32()).length() ≡ 0
+            assert copies.verify_edge_copy_plan(rp, 1, 2, reg_swap, profile.aarch64_apple_darwin()).length() ≡ 0
+            assert copies.verify_edge_copy_plan(wp, 2, 3, wasm_swap, profile.wasm32()).length() ≡ 0
         }
         catch errs {
             assert false
@@ -261,7 +281,7 @@ describe "norma:isa/copies" {
         let copies.Location rs ← copies.Location { kind ← copies.LocationKind.Register, index ← 11, ty ← ir.ScalarTy.I64 }
         let list<copies.ParallelCopy> swap ← [copies.ParallelCopy { src ← r0, dst ← r1, origin ← orig }, copies.ParallelCopy { src ← r1, dst ← r0, origin ← orig }]
         let copies.EdgeCopyPlan bad ← copies.EdgeCopyPlan { edge_id ← 5, target_block ← 1, scratch ← rs, steps ← [copies.CopyStep { src ← r1, dst ← r0, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← rs, dst ← r1, uses_scratch ← true, origin ← orig }] }
-        let list<copies.CopyError> errs ← copies.verify_edge_copy_plan(bad, swap, profile.aarch64_apple_darwin())
+        let list<copies.CopyError> errs ← copies.verify_edge_copy_plan(bad, 5, 1, swap, profile.aarch64_apple_darwin())
         assert errs.length() ≻ 0
         assert copies.copy_error_kind_name(errs[0].kind) ≡ "semantic-mismatch"
         assert copies.format_copy_error(errs[0]).contains("[semantic-mismatch]")
