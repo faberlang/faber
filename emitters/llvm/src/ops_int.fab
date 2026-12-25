@@ -112,15 +112,51 @@ fn int_ty(types.Ty ty) → string ⇥ IntError {
     }
 }
 
-fn shift_mask(types.Ty ty) → string ⇥ IntError {
+fn shift_width(types.Ty ty) → signed ⇥ IntError {
     match ty {
-        case types.Ty.I8 then return "7"
-        case types.Ty.I16 then return "15"
-        case types.Ty.I32 then return "31"
-        case types.Ty.I64 then return "63"
-        case types.Ty.I128 then return "127"
+        case types.Ty.I8 then return 8
+        case types.Ty.I16 then return 16
+        case types.Ty.I32 then return 32
+        case types.Ty.I64 then return 64
+        case types.Ty.I128 then return 128
         case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
     }
+}
+
+fn fold_shift_imm(string rhs, signed width) → string ∪ none {
+    let ref list<b8> bytes ← rhs.bytes()
+
+    if bytes.is_empty() then return null
+
+    mut signed start ← 0
+    mut bool negative ← false
+    let signed first ↤ bytes[0] ↦ u8
+
+    if first ≡ 45 {
+        negative ← true
+        start ← 1
+    }
+    elif first ≡ 43 {
+        start ← 1
+    }
+
+    if start ≽ bytes.length() then return null
+
+    mut signed acc ← 0
+
+    for range start ‥ bytes.length() let i {
+        let signed b ↤ bytes[i] ↦ u8
+
+        if b ≺ 48 or b ≻ 57 then return null
+
+        acc ← (acc * 10 + (b - 48)) % width
+    }
+
+    if negative and acc ≢ 0 {
+        acc ← width - acc
+    }
+
+    return "§"(acc)
 }
 
 fn min_literal(types.Ty ty) → string ⇥ IntError {
@@ -271,6 +307,20 @@ fn emit_guarded_div(mut IntCursor cur, ir.IntBinOp op, types.Ty vty, string lhs,
     }
 }
 
+fn emit_shift(mut IntCursor cur, string mnemonic, types.Ty vty, string ty, string lhs, string rhs, string dest) → void ⇥ IntError {
+    let signed width ← shift_width(vty)
+    let string ∪ none folded ← fold_shift_imm(rhs, width)
+
+    if folded ≢ null {
+        cur.lines.append("  § = § § §, §"(dest, mnemonic, ty, lhs, folded))
+        return
+    }
+
+    let string masked ← fresh(mut cur, "shm")
+    cur.lines.append("  § = and § §, §"(masked, ty, rhs, width - 1))
+    cur.lines.append("  § = § § §, §"(dest, mnemonic, ty, lhs, masked))
+}
+
 @ public
 fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
     let string ty ← int_ty(vty)
@@ -279,21 +329,9 @@ fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs
         case ir.BitOp.And then cur.lines.append("  § = and § §, §"(dest, ty, lhs, rhs))
         case ir.BitOp.Or then cur.lines.append("  § = or § §, §"(dest, ty, lhs, rhs))
         case ir.BitOp.Xor then cur.lines.append("  § = xor § §, §"(dest, ty, lhs, rhs))
-        case ir.BitOp.Shl {
-            let string masked ← fresh(mut cur, "shm")
-            cur.lines.append("  § = and § §, §"(masked, ty, rhs, shift_mask(vty)))
-            cur.lines.append("  § = shl § §, §"(dest, ty, lhs, masked))
-        }
-        case ir.BitOp.LShr {
-            let string masked ← fresh(mut cur, "shm")
-            cur.lines.append("  § = and § §, §"(masked, ty, rhs, shift_mask(vty)))
-            cur.lines.append("  § = lshr § §, §"(dest, ty, lhs, masked))
-        }
-        case ir.BitOp.AShr {
-            let string masked ← fresh(mut cur, "shm")
-            cur.lines.append("  § = and § §, §"(masked, ty, rhs, shift_mask(vty)))
-            cur.lines.append("  § = ashr § §, §"(dest, ty, lhs, masked))
-        }
+        case ir.BitOp.Shl then emit_shift(mut cur, "shl", vty, ty, lhs, rhs, dest)
+        case ir.BitOp.LShr then emit_shift(mut cur, "lshr", vty, ty, lhs, rhs, dest)
+        case ir.BitOp.AShr then emit_shift(mut cur, "ashr", vty, ty, lhs, rhs, dest)
     }
 }
 
@@ -425,6 +463,86 @@ describe "plain integer instruction emission" {
         assert ll.contains("select i1")
         assert ll.contains("i64 %t, i64 %f")
     }
+
+    test "folds in-range constant shift counts without masking ops" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "0", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "7", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I32, "%a", "1", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I64, "%a", "63", "%v3")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%v", "64", "%v4")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%v", "127", "%v5")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I128, "%v", "+64", "%v6")
+        }
+        catch err {
+            panic "const shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v0 = shl i8 %a, 0")
+        assert ll.contains("%v1 = shl i8 %a, 7")
+        assert ll.contains("%v2 = lshr i32 %a, 1")
+        assert ll.contains("%v3 = ashr i64 %a, 63")
+        assert ll.contains("%v4 = lshr i128 %v, 64")
+        assert ll.contains("%v5 = ashr i128 %v, 127")
+        assert ll.contains("%v6 = shl i128 %v, 64")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and ")
+    }
+
+    test "folds out-of-range positive and negative constant shift counts mod width" {
+        mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "8", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "65", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%a", "128", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%a", "170141183460469231731687303715884105727", "%v3")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I8, "%a", "-1", "%v4")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "-1", "%v5")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I128, "%a", "-1", "%v6")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-64", "%v7")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I64, "%a", "-65", "%v8")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I64, "%a", "-0", "%v9")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-9223372036854775808", "%v10")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I128, "%a", "-170141183460469231731687303715884105728", "%v11")
+        }
+        catch err {
+            panic "wrap shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("%v0 = shl i8 %a, 0")
+        assert ll.contains("%v1 = lshr i64 %a, 1")
+        assert ll.contains("%v2 = ashr i128 %a, 0")
+        assert ll.contains("%v3 = lshr i128 %a, 127")
+        assert ll.contains("%v4 = shl i8 %a, 7")
+        assert ll.contains("%v5 = lshr i64 %a, 63")
+        assert ll.contains("%v6 = ashr i128 %a, 127")
+        assert ll.contains("%v7 = shl i64 %a, 0")
+        assert ll.contains("%v8 = lshr i64 %a, 63")
+        assert ll.contains("%v9 = ashr i64 %a, 0")
+        assert ll.contains("%v10 = shl i64 %a, 0")
+        assert ll.contains("%v11 = lshr i128 %a, 0")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and ")
+    }
+
+    test "falls back to runtime mask for non-decimal shift operands" {
+        mut oi.IntCursor cur ← oi.new_cursor(3, "%bb3", 0)
+        do {
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I64, "%a", "-", "%v0")
+            oi.emit_bit(mut cur, variant ir.BitOp.LShr, variant types.Ty.I32, "%a", "5a", "%v1")
+            oi.emit_bit(mut cur, variant ir.BitOp.AShr, variant types.Ty.I8, "%a", " 5", "%v2")
+            oi.emit_bit(mut cur, variant ir.BitOp.Shl, variant types.Ty.I128, "%a", "poison", "%v3")
+        }
+        catch err {
+            panic "fallback shift emit failed"
+        }
+        let string ll ← cur.lines.join("\n")
+        assert ll.contains("and i64 -, 63")
+        assert ll.contains("and i32 5a, 31")
+        assert ll.contains("and i8  5, 7")
+        assert ll.contains("and i128 poison, 127")
+    }
 }
 
 describe "guarded division splits" {
@@ -540,6 +658,13 @@ describe "CFG-integrated integer lowering" {
         assert ll32.contains("and i32 %arg1, 31")
         assert ll64.contains("and i64 %arg1, 63")
         assert ll128.contains("and i128 %arg1, 127")
+    }
+
+    test "folds constant i128 shift count without emitting an and instruction" {
+        let string ll ← emit_fn(wrap_fn("s128c", "i128", "i128", "(block bb0 (params (v0 i128)) (inst (res (v1 i128)) (const (i128 64))) (inst (res (v2 i128)) (bit lshr v0 v1)) (ret v2))"))
+        assert ll.contains("%v2 = lshr i128 %arg0, 64")
+        assert ¬ ll.contains("%__shm")
+        assert ¬ ll.contains("and i128 64, 127")
     }
 
     test "lowers flooring signed div/rem, unsigned div, and MIN/-1 asymmetry" {
