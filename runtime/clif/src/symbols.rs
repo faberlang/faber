@@ -470,6 +470,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(regex_rt, __faber_clif_v1_regex_text),
         sym!(regex_rt, __faber_clif_v1_text_escape),
         sym!(sermo, __faber_clif_v1_sermo_close),
+        sym!(sermo, __faber_clif_v1_sermo_release),
         sym!(sermo, __faber_clif_v1_sermo_close_error),
         sym!(sermo, __faber_clif_v1_sermo_close_failed),
         sym!(sermo, __faber_clif_v1_sermo_drain),

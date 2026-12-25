@@ -3075,58 +3075,44 @@ pub const SERMO_MATERIALIZE_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr, I32],
     ret: Some(Ptr),
 };
-/// Materialize a conversation as open data: (handle, fallback) -> the reply's
-/// tagged box (a map reply is the runtime map under the map tag), the null
-/// (`nihil`) box for a nil reply, or `fallback` when the leaf faults or the
-/// handle is unknown. List and map replies are marshalled through the shared
-/// headered aggregate/record layouts before becoming ordinary runtime handles;
-/// record keys use headered text handles, never raw pointer/length arguments.
+/// Materialize a conversation as open data: (handle, fallback) -> tagged box, null for nil, or
+/// `fallback` on fault/unknown handle. List/map replies use the shared headered aggregate shapes.
 pub const SERMO_MATERIALIZE_VALOR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_valor",
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
-/// The recorded fault as the two-entry `kind`/`path` open-data record:
-/// (handle) -> the boxed record, or null when no fault is recorded.
+/// The recorded fault as the two-entry `kind`/`path` open-data record, or null if absent.
 pub const SERMO_FAULT_RECORD: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_fault_record",
     params: &[I64],
     ret: Some(Ptr),
 };
-/// The recorded fault as its message text: (handle) -> text handle.
-/// Joins kind and path with one space, omitting the space if path is empty. No recorded
-/// fault or an unknown handle returns an allocated empty text, not null.
+/// Recorded fault message text (`"<kind> <path>"` or empty text when absent/unknown; never null).
 pub const SERMO_FAULT_MESSAGE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_fault_message",
     params: &[I64],
     ret: Some(Ptr),
 };
-/// Drain a conversation for effects: (handle) -> unit, discarding any reply shape.
-/// Success clears the slot's fault; a leaf fault is recorded. An unknown handle is a no-op.
+/// Drain a conversation for effects: (handle) -> unit. Unknown handles are no-ops.
 pub const SERMO_DRAIN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_drain",
     params: &[I64],
     ret: None,
 };
-/// Whether a conversation is in a failed state: (handle) -> 1 when its slot
-/// recorded a fault or the handle is unknown, else 0.
+/// Whether a conversation is failed: (handle) -> 1 on fault or unknown handle, else 0.
 pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_failed",
     params: &[I64],
     ret: Some(I8),
 };
-/// Push one outbound frame onto a conversation's send half:
-/// (handle, tag, bits) -> 1 while the send half is open, 0 once a finish closed it or
-/// the handle is unknown (fail closed). The runtime duplicates the tagged payload into
-/// the conversation's outbound queue; the caller traps on 0 with `SERMO_SEND_HALF_CLOSED`.
+/// Push an outbound frame: (handle, tag, bits) -> 1 if open, 0 if closed/unknown.
 pub const SERMO_SEND: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_send",
     params: &[I64, I32, I64],
     ret: Some(I8),
 };
-/// Receive one inbound reply payload: (handle) -> tagged present payload, or null after the
-/// one-shot reply is exhausted. The caller wraps a present payload in the resolved `frame<T>`;
-/// the runtime preserves its actual value tag. A wrong/unknown handle fails closed as null.
+/// Receive one inbound payload: (handle) -> tagged present payload, or null when exhausted/unknown.
 pub const SERMO_RECEIVE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_receive",
     params: &[I64],
@@ -3144,32 +3130,29 @@ pub const SERMO_ID: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
-/// Flush pending outbound frames, keeping the conversation open: (handle) -> 1 while the
-/// send half is open, 0 once a finish closed it or the handle is unknown (fail closed).
-/// This runtime holds no outbound buffer, so an open half delivers nothing; the caller
-/// turns a 0 into the shared closed-half flush failure.
+/// Flush outbound frames keeping the conversation open: 1 if open, 0 if closed/unknown.
 pub const SERMO_FLUSH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_flush",
     params: &[I64],
     ret: Some(I8),
 };
-/// Finish a directional view: positive handles close outbound, negative handles finish inbound.
-/// The terminal is 0 done, 1 error or 2 cancel, mapped to the builtin status variants.
-/// Inbound finish discards unread frames and cancels a live producer; repeated finishes retain
-/// its terminal. Outbound finish leaves the inbound direction and producer untouched.
+/// Finish a directional view (positive: outbound, negative: inbound): 0 done, 1 error, 2 cancel.
 pub const SERMO_FINISH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_finish",
     params: &[I64],
     ret: Some(I32),
 };
-/// Close a conversation explicitly: (handle) -> 1 when this call closed it, 0 for an earlier
-/// close or an unknown handle. A repeated close still clears the close mailbox; the first close
-/// retains the error the conversation ended with for [`SERMO_CLOSE_FAILED`] and
-/// [`SERMO_CLOSE_ERROR`]. Closing does not serve an unserved conversation.
+/// Close a conversation explicitly: 1 once, 0 on repeat/unknown; keeps cached reply & close error.
 pub const SERMO_CLOSE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_close",
     params: &[I64],
     ret: Some(I8),
+};
+/// Tombstone a one-shot conversation slot and drop its cached reply and opener payloads.
+pub const SERMO_RELEASE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_release",
+    params: &[I64],
+    ret: None,
 };
 /// Whether the shared close/resource error mailbox holds an unconsumed message:
 /// (handle) -> 1 or 0, without clearing it. An unknown handle owns no mailbox and answers 0.
@@ -5053,6 +5036,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FLUSH,
     SERMO_FINISH,
     SERMO_CLOSE,
+    SERMO_RELEASE,
     SERMO_CLOSE_FAILED,
     SERMO_CLOSE_ERROR,
     SERMO_FAULT_KIND,

@@ -1403,6 +1403,8 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit)
             .with_wide_sret(wide_sret);
         let (inf_tracked, inf_owned_temps) = inf_tracked_locals(function, state.input.types);
+        let mut protocol = ProtocolState::default();
+        protocol.one_shot_sermo = conversation::one_shot_sermo_handles(function);
         let mut lower = FunctionLower {
             builder,
             state,
@@ -1418,7 +1420,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             optional_reads: OptionalReadState::default(),
             device: DeviceLowerState::default(),
             call_refs: CallRefCache::default(),
-            protocol: ProtocolState::default(),
+            protocol,
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
         };
