@@ -1,5 +1,8 @@
 # Exported public installer: keep the shell script LF in every checkout.
 install.sh text eol=lf
 
+# Build-time bundled browser host sources: build.rs anchors use LF.
+emitters/wasm/runtime/*.mjs text eol=lf
+
 # Signing vectors are literal bytes, including mixed line endings.
 signing/vectors/*.fab.bin -text
