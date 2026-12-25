@@ -753,3 +753,150 @@ fn sparse_link_matrix_probes_same_context_and_one_cross_context_pair() {
     assert_eq!(links[1].class, PeerLinkClass::Peer);
     assert_eq!(links[1].bytes, 256);
 }
+
+#[test]
+fn mesh_link_matrix_probes_once_per_outer_axis_and_skips_probes_for_single_mesh() {
+    struct NoopFabric;
+    impl ClusterFabric for NoopFabric {
+        fn transfer_batch(&mut self, _transfers: &[ClusterTransfer]) -> HostResult<()> {
+            Ok(())
+        }
+    }
+
+    struct MeshToy {
+        index: u32,
+        host_id: u64,
+        probes: Arc<Mutex<Vec<(u32, u32)>>>,
+    }
+
+    impl DeviceRuntime for MeshToy {
+        fn class(&self) -> DeviceClass {
+            DeviceClass::Cpu
+        }
+        fn discover(&mut self) -> HostResult<DeviceDiscoverySnapshot> {
+            Ok(DeviceDiscoverySnapshot::from_enumerated(0, Vec::new()))
+        }
+        fn open_partition(&mut self, _partition: &VirtualDevice) -> HostResult<()> {
+            Ok(())
+        }
+        fn compile(&mut self, _source: &ModuleSource) -> HostResult<ModuleId> {
+            Ok(ModuleId::new(1))
+        }
+        fn alloc(&mut self, _len_bytes: u64) -> HostResult<DeviceHandle> {
+            Err(HostError::device_unsupported("unused"))
+        }
+        fn wrap_mapped(&mut self, _region: &MappedRegion) -> HostResult<DeviceHandle> {
+            Err(HostError::device_unsupported("unused"))
+        }
+        fn write(&mut self, _buffer: DeviceHandle, _offset: u64, _bytes: &[u8]) -> HostResult<()> {
+            Ok(())
+        }
+        fn read(&mut self, _buffer: DeviceHandle, _offset: u64, _len: u64) -> HostResult<Vec<u8>> {
+            Ok(Vec::new())
+        }
+        fn launch(
+            &mut self,
+            _module: ModuleId,
+            _entry: &str,
+            _args: &[Arg<'_>],
+            _geometry: LaunchGeometry,
+        ) -> HostResult<LaunchId> {
+            Ok(LaunchId::new(1))
+        }
+        fn sync(&mut self) -> HostResult<()> {
+            Ok(())
+        }
+        fn release(&mut self, _handle: DeviceHandle) -> HostResult<()> {
+            Ok(())
+        }
+        fn peer_endpoint(&self) -> Option<PeerEndpoint> {
+            Some(PeerEndpoint {
+                device: self.index,
+                context: self.host_id,
+            })
+        }
+        fn link_to(&mut self, peer: PeerEndpoint) -> HostResult<PeerLinkClass> {
+            self.probes.lock().unwrap().push((peer.device, self.index));
+            if peer.context == self.host_id {
+                Ok(PeerLinkClass::Peer)
+            } else {
+                Ok(PeerLinkClass::ClusterPeer)
+            }
+        }
+        fn stats(&self) -> RuntimeStats {
+            RuntimeStats::default()
+        }
+    }
+
+    let make_vdev = |index: u32| {
+        VirtualDevice::implicit_local(
+            VirtualDevicePartitionId::new(u64::from(index)),
+            DeviceClass::Cpu,
+            DeviceBinding::Physical(PhysicalDeviceId::cpu(format!("m-{index}"))),
+            DeviceCapabilities {
+                compute_capability: ComputeCapability { major: 0, minor: 0 },
+                sm_count: 1,
+                dtype_surface: DtypeSurface::empty(),
+                max_threads_per_workgroup: 64,
+                workgroup_shared_memory_min_bytes: 0,
+                workgroup_shared_memory_max_bytes: 0,
+                collective_width: 1,
+                unified_memory: false,
+            },
+            MemoryBudget::new(1 << 20),
+            SafePhysicalLimit::new(1 << 20),
+        )
+        .unwrap()
+    };
+
+    // Case 1: degenerate [1] single mesh runs zero link probes.
+    let single_probes = Arc::new(Mutex::new(Vec::new()));
+    let mut single_rt = SpanningRuntime::from_mesh(
+        crate::mesh::DeviceMesh::single(),
+        vec![Box::new(MeshToy {
+            index: 0,
+            host_id: 0,
+            probes: single_probes.clone(),
+        })],
+        None,
+    )
+    .unwrap();
+    single_rt.open_partitions(&[make_vdev(0)]).unwrap();
+    assert!(single_rt.mesh().unwrap().is_single());
+    assert!(single_probes.lock().unwrap().is_empty());
+
+    // Case 2: 3D mesh [2, 3, 4] = 24 partitions (2 pods x 3 hosts x 4 devices).
+    // Probes: 6 hosts * (4 * 3 intra-host pairs) + 1 intra-pod + 1 inter-pod = 74
+    // instead of 24 * 23 = 552 dense probes.
+    let mesh = crate::mesh::DeviceMesh::parse("2x3x4").unwrap();
+    let probes = Arc::new(Mutex::new(Vec::new()));
+    let mut children: Vec<Box<dyn DeviceRuntime>> = Vec::new();
+    let mut vdevs = Vec::new();
+    for index in 0..24u32 {
+        children.push(Box::new(MeshToy {
+            index,
+            host_id: u64::from(index / 4),
+            probes: probes.clone(),
+        }));
+        vdevs.push(make_vdev(index));
+    }
+    let mut runtime =
+        SpanningRuntime::from_mesh(mesh.clone(), children, Some(Box::new(NoopFabric))).unwrap();
+    runtime.open_partitions(&vdevs).unwrap();
+    assert_eq!(runtime.mesh(), Some(&mesh));
+    assert_eq!(probes.lock().unwrap().len(), 74);
+    assert!(!runtime.any_host_staged);
+    assert_eq!(runtime.link_class(0, 0), PeerLinkClass::SameDevice);
+    assert_eq!(runtime.link_class(0, 3), PeerLinkClass::Peer);
+    assert_eq!(runtime.link_class(0, 4), PeerLinkClass::ClusterPeer);
+    assert_eq!(runtime.link_class(0, 12), PeerLinkClass::ClusterPeer);
+    assert!(runtime.stats().span.unwrap().links.is_empty());
+
+    runtime.links.record(0, 12, 8192);
+    let links = runtime.stats().span.unwrap().links;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].from, 0);
+    assert_eq!(links[0].to, 12);
+    assert_eq!(links[0].class, PeerLinkClass::ClusterPeer);
+    assert_eq!(links[0].bytes, 8192);
+}
