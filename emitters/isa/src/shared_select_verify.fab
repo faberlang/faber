@@ -1,0 +1,407 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+End-to-end cross-target verification driver for issue \texttt{\#1930} (epic
+\texttt{\#1900}). Using one canonical scalar LIR diamond module
+(\texttt{shared\_select\_proof.canonical\_shared\_select\_lir}), it:
+\begin{enumerate}
+  \item Prints full per-pass \texttt{ir.Origin} chains across both
+        \texttt{DarwinAapcs64} (\texttt{reg\_plan} + \texttt{reg\_validate}) and
+        \texttt{Wasm32} (\texttt{stack\_plan} + \texttt{stack\_validate}) for
+        optimization ON and OFF.
+  \item Emits AArch64 Mach-O object files via
+        \texttt{shared\_select\_proof.emit\_aarch64\_proof} and spawns
+        \texttt{emitters/wasm32/src/main.fab} concurrently for
+        \texttt{--opt basic} and \texttt{--opt none}.
+  \item Independently inspects AArch64 output with \texttt{otool -tv} (and
+        \texttt{objdump -d}) plus \texttt{asm\_arm}, confirming \texttt{csel}
+        only for opt-ON \texttt{pick\_pure} and guarded \texttt{udiv} +
+        \texttt{brk} (zero \texttt{csel}) for \texttt{safe\_div\_diamond} in
+        both modes.
+  \item Independently validates and inspects Wasm32 output with
+        \texttt{wasm-tools validate} and \texttt{wasm-tools print}, confirming
+        \texttt{select} only for opt-ON \texttt{pick\_pure} and guarded
+        \texttt{i64.div\_u} (zero \texttt{select}) for
+        \texttt{safe\_div\_diamond} in both modes.
+  \item Links a minimal C driver against both AArch64 Mach-O objects and runs
+        safe, dead-trap, and live-trap inputs across all four combinations
+        (\texttt{AArch64}/\texttt{Wasm32} $\times$ opt ON/OFF), verifying
+        identical return values and live-arm traps on both targets.
+\end{enumerate}
+
++++ faber
+# End-to-end cross-target verifier for #1930 (AArch64 Mach-O + Wasm32 Wasmtime).
+import from "./macho"
+import from "./shared_select_proof" let proof
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class CmdResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+class RunConfig {
+    mut string faber_bin = "faber"
+    mut string library_home = "native"
+}
+
+fn run_cmd(list<string> argv) → CmdResult {
+    do {
+        let value raw ← process.capture(argv)
+        let signed status ↤ (value.get(raw, "status")) ⊥ -1
+        let string out ↤ (value.get(raw, "stdout")) ⊥ ""
+        let string err ↤ (value.get(raw, "stderr")) ⊥ ""
+        return CmdResult { status ← status, stdout ← out, stderr ← err }
+    }
+    catch err {
+        panic "failed to run `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn spawn_cmd(list<string> argv) → process.Subprocess {
+    do {
+        return process.spawn(argv)
+    }
+    catch err {
+        panic "failed to spawn `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn wait_ok(process.Subprocess child, string label) → void {
+    do {
+        let signed status ← process.wait(child)
+
+        if status ≢ 0 then panic "§ failed (exit §)"(label, status)
+    }
+    catch err {
+        panic "failed waiting on §: §"(label, err)
+    }
+}
+
+fn require_ok(CmdResult res, string label) → void {
+    if res.status ≢ 0 {
+        panic "§ failed (exit §)\nstdout:\n§\nstderr:\n§"(label, res.status, res.stdout, res.stderr)
+    }
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write §: §"(path, err)
+    }
+}
+
+fn write_obj(string path, list<signed> words) → void {
+    do {
+        fs.write_bytes(path, macho.to_b8_list(words))
+    }
+    catch err {
+        panic "failed to write §: §"(path, err)
+    }
+}
+
+fn must_trace(bool enable_opt) → proof.DualTargetTrace {
+    do {
+        return proof.trace_shared_select(enable_opt)
+    }
+    catch err {
+        panic "trace_shared_select(§) failed: §"(enable_opt, err)
+    }
+}
+
+fn must_emit_arm(bool enable_opt) → proof.AArch64Artifact {
+    do {
+        return proof.emit_aarch64_proof(enable_opt)
+    }
+    catch err {
+        panic "emit_aarch64_proof(§) failed: §"(enable_opt, err)
+    }
+}
+
+fn extract_otool_func(string text, string symbol) → string {
+    let string header ← "§:"(symbol)
+    let list<string> lines ← text.split("\n")
+    mut bool inside ← false
+    mut list<string> out ← empty
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed ≡ header {
+            inside ← true
+            out.append(line)
+            continue
+        }
+
+        if inside and trimmed.ends_with(":") {
+            break
+        }
+
+        if inside and ¬ trimmed.is_empty() {
+            out.append(line)
+        }
+    }
+
+    return out.join("\n")
+}
+
+fn find_wat_export_index(list<string> lines, string name) → signed {
+    let string prefix ← «(export "§" (func »(name)
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed.starts_with(prefix) {
+            let string rest ← trimmed.slice(prefix.length(), trimmed.length()) ⊥ ""
+            let string digits ← rest.replace("))", "").trim()
+            return digits ↦ signed ⊥ -1
+        }
+    }
+
+    return -1
+}
+
+fn extract_wat_func(string wat, string name) → string {
+    let list<string> lines ← wat.split("\n")
+    let signed func_idx ← find_wat_export_index(lines, name)
+
+    if func_idx ≺ 0 then panic "WAT missing export `§`"(name)
+
+    mut signed seen ← 0
+    mut signed start ← -1
+
+    for from lines at [i] let line {
+        if line.trim().starts_with("(func ") {
+            if seen ≡ func_idx {
+                start ← i
+                break
+            }
+
+            seen ↑
+        }
+    }
+
+    if start ≺ 0 then panic "WAT missing func index § for `§`"(func_idx, name)
+
+    mut list<string> out ← empty
+
+    for range start ‥ lines.length() let k {
+        let string line ← lines[k]
+
+        if k ≻ start and (line.trim().starts_with("(func ") or line.trim().starts_with("(export ")) {
+            break
+        }
+
+        if k ≻ start and line.trim() ≡ ")" {
+            break
+        }
+
+        out.append(line)
+    }
+
+    return out.join("\n")
+}
+
+fn c_driver_source() → string {
+    return «#include <stdint.h>↵#include <stdio.h>↵#include <string.h>↵#include <stdlib.h>↵extern int64_t pick_pure(uint8_t cond, int64_t x);↵extern int64_t safe_div_diamond(uint8_t cond, int64_t d);↵int main(int argc, char **argv) {↵    if (argc != 4) return 2;↵    uint8_t c = (uint8_t)strtoul(argv[2], NULL, 10);↵    int64_t x = (int64_t)strtoll(argv[3], NULL, 10);↵    if (strcmp(argv[1], "pick_pure") == 0) {↵        printf("%lld\n", (long long)pick_pure(c, x));↵        return 0;↵    }↵    if (strcmp(argv[1], "safe_div_diamond") == 0) {↵        printf("%lld\n", (long long)safe_div_diamond(c, x));↵        return 0;↵    }↵    return 3;↵}↵»
+}
+
+fn expect_eq(CmdResult res, string expected, string label) → void {
+    require_ok(res, label)
+    let string actual ← res.stdout.trim()
+
+    if actual ≢ expected {
+        panic "§: expected `§`, got `§`"(label, expected, actual)
+    }
+}
+
+fn expect_trap(CmdResult res, string label) → signed {
+    if res.status ≡ 0 {
+        panic "§: expected trap, got status 0 stdout=`§`"(label, res.stdout.trim())
+    }
+
+    return res.status
+}
+
+fn run_matrix_row(string mode_label, string native_exe, string wasm_path, string func_name, string cond, string arg, string expected) → void {
+    let CmdResult arm_res ← run_cmd([native_exe, func_name, cond, arg])
+    let CmdResult wasm_res ← run_cmd(["wasmtime", "--invoke", func_name, "--", wasm_path, cond, arg])
+    expect_eq(arm_res, expected, "aarch64 § §(§, §)"(mode_label, func_name, cond, arg))
+    expect_eq(wasm_res, expected, "wasm32 § §(§, §)"(mode_label, func_name, cond, arg))
+    console.write_line("| § | `§(§, §)` | § | § | MATCH |"(mode_label, func_name, cond, arg, arm_res.stdout.trim(), wasm_res.stdout.trim())) ⊥ pass
+}
+
+fn run_trap_row(string mode_label, string native_exe, string wasm_path, string func_name, string cond, string arg) → void {
+    let CmdResult arm_res ← run_cmd([native_exe, func_name, cond, arg])
+    let CmdResult wasm_res ← run_cmd(["wasmtime", "--invoke", func_name, "--", wasm_path, cond, arg])
+    let signed arm_status ← expect_trap(arm_res, "aarch64 § §(§, §)"(mode_label, func_name, cond, arg))
+    let signed wasm_status ← expect_trap(wasm_res, "wasm32 § §(§, §)"(mode_label, func_name, cond, arg))
+    let string wasm_note ← when wasm_res.stderr.contains("integer divide by zero") then "TRAP (div by zero)" else "TRAP (exit §)"(wasm_status)
+    console.write_line("| § | `§(§, §)` | TRAP (status §) | § | MATCH |"(mode_label, func_name, cond, arg, arm_status, wasm_note)) ⊥ pass
+}
+
+fn parse_args(list<string> args) → RunConfig {
+    mut RunConfig cfg ← RunConfig {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        if args[i] ≡ "--faber" and i + 1 ≺ args.length() {
+            cfg.faber_bin ← args[i + 1]
+            i ← i + 2
+        }
+        elif args[i] ≡ "--library-home" and i + 1 ≺ args.length() {
+            cfg.library_home ← args[i + 1]
+            i ← i + 2
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return cfg
+}
+
+fn wasm_emitter_cmd(RunConfig cfg, string opt_mode, string out_path, string in_path) → list<string> {
+    return [cfg.faber_bin, "run", "--library-home", cfg.library_home, "emitters/wasm32/src/main.fab", "--", "emit", "--opt", opt_mode, "-o", out_path, in_path]
+}
+
+main {
+    let RunConfig cfg ← parse_args(process.argv())
+    mut string work_dir ← ""
+
+    do {
+        work_dir ← fs.create_temp_dir("", "faber-shared-select-1930-")
+    }
+    catch err {
+        panic "failed to create temp dir: §"(err)
+    }
+
+    let string lir_path ← fs.join([work_dir, "shared_select.lir"])
+    let string c_path ← fs.join([work_dir, "driver.c"])
+    let string arm_on_obj ← fs.join([work_dir, "arm_on.o"])
+    let string arm_off_obj ← fs.join([work_dir, "arm_off.o"])
+    let string arm_on_exe ← fs.join([work_dir, "arm_on"])
+    let string arm_off_exe ← fs.join([work_dir, "arm_off"])
+    let string wasm_on ← fs.join([work_dir, "wasm_on.wasm"])
+    let string wasm_off ← fs.join([work_dir, "wasm_off.wasm"])
+    write_text(lir_path, proof.canonical_shared_select_lir())
+    write_text(c_path, c_driver_source())
+
+    # Spawn both wasm32 emissions in parallel while generating AArch64 Mach-O in-process.
+    let process.Subprocess p_wasm_on ← spawn_cmd(wasm_emitter_cmd(cfg, "basic", wasm_on, lir_path))
+    let process.Subprocess p_wasm_off ← spawn_cmd(wasm_emitter_cmd(cfg, "none", wasm_off, lir_path))
+
+    let proof.DualTargetTrace tr_on ← must_trace(true)
+    let proof.DualTargetTrace tr_off ← must_trace(false)
+    let proof.AArch64Artifact a_on ← must_emit_arm(true)
+    let proof.AArch64Artifact a_off ← must_emit_arm(false)
+    write_obj(arm_on_obj, a_on.macho_bytes)
+    write_obj(arm_off_obj, a_off.macho_bytes)
+
+    wait_ok(p_wasm_on, "emit wasm32 --opt basic")
+    wait_ok(p_wasm_off, "emit wasm32 --opt none")
+
+    console.write_line(proof.format_trace_report(tr_on)) ⊥ pass
+    console.write_line("") ⊥ pass
+    console.write_line(proof.format_trace_report(tr_off)) ⊥ pass
+    console.write_line("") ⊥ pass
+
+    # Independent AArch64 inspection via otool -tv (plus objdump -d sanity check).
+    let CmdResult otool_on ← run_cmd(["otool", "-tv", arm_on_obj])
+    let CmdResult otool_off ← run_cmd(["otool", "-tv", arm_off_obj])
+    require_ok(otool_on, "otool -tv arm_on.o")
+    require_ok(otool_off, "otool -tv arm_off.o")
+    require_ok(run_cmd(["objdump", "-d", arm_on_obj]), "objdump -d arm_on.o")
+    require_ok(run_cmd(["objdump", "-d", arm_off_obj]), "objdump -d arm_off.o")
+
+    let string arm_on_pure ← extract_otool_func(otool_on.stdout, "_pick_pure")
+    let string arm_on_trap ← extract_otool_func(otool_on.stdout, "_safe_div_diamond")
+    let string arm_off_pure ← extract_otool_func(otool_off.stdout, "_pick_pure")
+    let string arm_off_trap ← extract_otool_func(otool_off.stdout, "_safe_div_diamond")
+
+    if ¬ arm_on_pure.contains("csel") or arm_on_pure.contains("cbnz") or arm_on_pure.contains("cbz") {
+        panic "expected opt-ON _pick_pure to use csel without branch:\n§"(arm_on_pure)
+    }
+
+    if arm_off_pure.contains("csel") or (¬ arm_off_pure.contains("cbnz") and ¬ arm_off_pure.contains("cbz")) {
+        panic "expected opt-OFF _pick_pure to keep branch without csel:\n§"(arm_off_pure)
+    }
+
+    if arm_on_trap.contains("csel") or ¬ arm_on_trap.contains("udiv") or ¬ arm_on_trap.contains("brk") {
+        panic "expected opt-ON _safe_div_diamond to keep guarded udiv+brk without csel:\n§"(arm_on_trap)
+    }
+
+    if arm_off_trap.contains("csel") or ¬ arm_off_trap.contains("udiv") or ¬ arm_off_trap.contains("brk") {
+        panic "expected opt-OFF _safe_div_diamond to keep guarded udiv+brk without csel:\n§"(arm_off_trap)
+    }
+
+    # Independent Wasm32 validation and inspection via wasm-tools.
+    require_ok(run_cmd(["wasm-tools", "validate", wasm_on]), "wasm-tools validate wasm_on.wasm")
+    require_ok(run_cmd(["wasm-tools", "validate", wasm_off]), "wasm-tools validate wasm_off.wasm")
+    let CmdResult wat_on_res ← run_cmd(["wasm-tools", "print", wasm_on])
+    let CmdResult wat_off_res ← run_cmd(["wasm-tools", "print", wasm_off])
+    require_ok(wat_on_res, "wasm-tools print wasm_on.wasm")
+    require_ok(wat_off_res, "wasm-tools print wasm_off.wasm")
+
+    let string wat_on_pure ← extract_wat_func(wat_on_res.stdout, "pick_pure")
+    let string wat_on_trap ← extract_wat_func(wat_on_res.stdout, "safe_div_diamond")
+    let string wat_off_pure ← extract_wat_func(wat_off_res.stdout, "pick_pure")
+    let string wat_off_trap ← extract_wat_func(wat_off_res.stdout, "safe_div_diamond")
+
+    if ¬ wat_on_pure.contains("select") or wat_on_pure.contains("br_table") {
+        panic "expected opt-ON pick_pure WAT to use select without br_table:\n§"(wat_on_pure)
+    }
+
+    if wat_off_pure.contains("select") or ¬ wat_off_pure.contains("br_table") {
+        panic "expected opt-OFF pick_pure WAT to keep br_table without select:\n§"(wat_off_pure)
+    }
+
+    if wat_on_trap.contains("select") or ¬ wat_on_trap.contains("i64.div_u") or ¬ wat_on_trap.contains("br_table") {
+        panic "expected opt-ON safe_div_diamond WAT to keep guarded i64.div_u without select:\n§"(wat_on_trap)
+    }
+
+    if wat_off_trap.contains("select") or ¬ wat_off_trap.contains("i64.div_u") or ¬ wat_off_trap.contains("br_table") {
+        panic "expected opt-OFF safe_div_diamond WAT to keep guarded i64.div_u without select:\n§"(wat_off_trap)
+    }
+
+    console.write_line("=== AArch64 Mach-O (otool -tv) opt ON: _pick_pure ===\n§\n"(arm_on_pure)) ⊥ pass
+    console.write_line("=== AArch64 Mach-O (otool -tv) opt ON: _safe_div_diamond ===\n§\n"(arm_on_trap)) ⊥ pass
+    console.write_line("=== Wasm32 (wasm-tools print) opt ON: pick_pure ===\n§\n"(wat_on_pure)) ⊥ pass
+    console.write_line("=== Wasm32 (wasm-tools print) opt ON: safe_div_diamond ===\n§\n"(wat_on_trap)) ⊥ pass
+
+    # Compile minimal Darwin arm64 executables against emitted Mach-O objects.
+    require_ok(run_cmd(["cc", c_path, arm_on_obj, "-o", arm_on_exe]), "cc link arm_on")
+    require_ok(run_cmd(["cc", c_path, arm_off_obj, "-o", arm_off_exe]), "cc link arm_off")
+
+    console.write_line("| Opt | Call | AArch64 Mach-O | Wasmtime | Result |") ⊥ pass
+    console.write_line("| --- | --- | --- | --- | --- |") ⊥ pass
+    run_matrix_row("ON", arm_on_exe, wasm_on, "pick_pure", "1", "5", "105")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "pick_pure", "0", "5", "42")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "pick_pure", "1", "3", "103")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "pick_pure", "0", "0", "42")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "safe_div_diamond", "0", "0", "42")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "safe_div_diamond", "1", "4", "25")
+    run_matrix_row("ON", arm_on_exe, wasm_on, "safe_div_diamond", "1", "3", "33")
+    run_trap_row("ON", arm_on_exe, wasm_on, "safe_div_diamond", "1", "0")
+
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "pick_pure", "1", "5", "105")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "pick_pure", "0", "5", "42")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "pick_pure", "1", "3", "103")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "pick_pure", "0", "0", "42")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "safe_div_diamond", "0", "0", "42")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "safe_div_diamond", "1", "4", "25")
+    run_matrix_row("OFF", arm_off_exe, wasm_off, "safe_div_diamond", "1", "3", "33")
+    run_trap_row("OFF", arm_off_exe, wasm_off, "safe_div_diamond", "1", "0")
+
+    fs.remove_tree(work_dir) ⊥ pass
+    console.write_line("\nALL #1930 CROSS-TARGET CHECKS PASSED (AArch64 Mach-O §B opt-ON vs §B opt-OFF)"(a_on.macho_bytes.length(), a_off.macho_bytes.length())) ⊥ pass
+}

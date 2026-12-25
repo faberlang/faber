@@ -1,0 +1,672 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{shared\_select\_proof} is the cross-target architectural proof for
+issue \texttt{\#1930} (part of epic \texttt{\#1900}). It lowers the exact
+same canonical scalar LIR module---containing a pure diamond
+(\texttt{pick\_pure}) and a trapping-division diamond
+(\texttt{safe\_div\_diamond}) with identical CFG shape---through the shared
+\texttt{norma:isa} pipeline into both the \texttt{DarwinAapcs64} register
+execution model (\texttt{emitters/isa/src/aarch64.fab} /
+\texttt{aarch64\_isa.fab}) and the \texttt{Wasm32} stack execution model
+(\texttt{norma:isa/stack\_plan} / \texttt{stack\_validate}, paired with
+\texttt{emitters/wasm32/} in \texttt{src/shared\_select\_verify.fab}).
+
+\subsection*{What Is Proven}
+\begin{itemize}
+  \item \textbf{Shared canonical diamond input:} \texttt{canonical\_shared\_select\_lir}
+        declares \texttt{pick\_pure} (\texttt{add}) and
+        \texttt{safe\_div\_diamond} (\texttt{udiv}) with identical four-block
+        CFGs (\texttt{bb0} branch to \texttt{bb1}/\texttt{bb2}, both jumping
+        with one \texttt{i64} argument to join \texttt{bb3}).
+  \item \textbf{Effect-guarded selection:} \texttt{norma:isa/effects.if\_convert\_diamonds}
+        converts \texttt{pick\_pure} into \texttt{ScalarOp.Select}
+        (\texttt{SelectDecision.Converted}, derived origin
+        \texttt{0:0:-1+1}) when optimization is enabled, leaves it as explicit
+        branches when disabled, and preserves \texttt{safe\_div\_diamond} as
+        guarded control flow (\texttt{SelectDecision.KeptTrappingArm},
+        \texttt{TrapBehavior.MayTrapDivZero}, \texttt{can\_speculate = false})
+        in both modes.
+  \item \textbf{Choice of \texttt{udiv} for the trapping arm:} both
+        \texttt{sdiv.floor} and \texttt{udiv} are classified identically as
+        \texttt{MayTrapDivZero} / non-speculatable by
+        \texttt{norma:isa/effects.op\_effects}. Using \texttt{udiv} avoids the
+        target-internal floor-rounding \texttt{csel}/\texttt{select} adjustment
+        emitted for \texttt{sdiv.floor}, so the compiled
+        \texttt{safe\_div\_diamond} bodies contain zero \texttt{csel}
+        instructions on AArch64 and zero \texttt{select} instructions on Wasm32.
+  \item \textbf{End-to-end \texttt{ir.Origin} chains:} captures
+        \texttt{OriginHop} records across \texttt{lower}, \texttt{effects},
+        \texttt{legalize}, \texttt{reg\_plan} + \texttt{reg\_validate}
+        (\texttt{aarch64-apple-darwin}), and \texttt{stack\_plan} +
+        \texttt{stack\_validate} (\texttt{wasm32}), verifying that every stage
+        preserves provenance back to the canonical LIR function, block,
+        instruction, and derived step.
+  \item \textbf{Execution-model isolation:} verifies that
+        \texttt{reg\_plan.plan\_func\_regs} refuses \texttt{wasm32()} and
+        \texttt{stack\_plan.plan\_module} refuses
+        \texttt{aarch64\_apple\_darwin()}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Covers the scalar integer slice (\texttt{i8}/\texttt{i64}) shared by
+        \texttt{aarch64\_isa} and \texttt{emitters/wasm32/}.
+  \item Native Mach-O execution, \texttt{otool -tv} / \texttt{objdump}
+        inspection, \texttt{wasm-tools validate}/\texttt{print}, and
+        \texttt{wasmtime} execution (including dead-arm safety and live-arm
+        traps) are executed by \texttt{src/shared\_select\_verify.fab}.
+\end{itemize}
+
++++ faber
+# Cross-target proof tracing one canonical LIR diamond (pure vs. trapping div)
+# through norma:isa/effects into both AArch64 (DarwinAapcs64) and Wasm32 (stack).
+#
+# Public import: import from "./shared_select_proof"
+# Depends on: ./aarch64, ./aarch64_isa, norma:lir/*, norma:isa/*
+import from "./aarch64"
+import from "./aarch64_isa"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/lower"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:lir"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+
+@ public
+class OriginHop {
+    let string stage
+    let string target
+    let string detail
+    let ir.Origin origin
+}
+
+@ public
+class TargetFuncTrace {
+    let string func_name
+    let signed func_id
+    let string target_id
+    let string exec_model
+    let bool enable_opt
+    let signed lower_revision
+    let signed post_effects_revision
+    let signed post_legalize_revision
+    let effects.SelectDecision decision
+    let string decision_reason
+    let effects.TrapBehavior arm_trap
+    let bool arm_can_speculate
+    let bool has_select_op
+    let string plan_summary
+    let list<OriginHop> hops
+}
+
+@ public
+class DualTargetTrace {
+    let bool enable_opt
+    let TargetFuncTrace arm_pure
+    let TargetFuncTrace arm_trap
+    let TargetFuncTrace wasm_pure
+    let TargetFuncTrace wasm_trap
+    let list<aarch64_isa.PreparedAArch64Plan> arm_plans
+    let stack_validate.VerifiedModuleStackPlan wasm_plan
+    let ir.Module wasm_module
+}
+
+@ public
+class AArch64Artifact {
+    let bool enable_opt
+    let list<signed> macho_bytes
+    let string asm_listing
+    let list<aarch64_isa.PreparedAArch64Plan> plans
+}
+
+@ public
+fn canonical_shared_select_lir() → string {
+    return «(lir (schema 1) (name "shared_select")↵  (entries↵    (entry export "pick_pure" fn0)↵    (entry export "safe_div_diamond" fn1))↵  (functions↵    (fn fn0 "pick_pure" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int add v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn1 "safe_div_diamond" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int udiv v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))))»
+}
+
+fn lower_canonical_module() → validate.VerifiedModule ⇥ string {
+    let string text ← canonical_shared_select_lir()
+    mut program.Program prog ← program.Program { name ← "", entries ← empty, data ← empty, imports ← empty, functions ← empty }
+
+    do {
+        prog ← lir.decode(text)
+    }
+    catch err {
+        throw "decode failed: §"(lir.format_codec_error(err))
+    }
+
+    mut validator.ValidatedLir valid_lir ← validator.ValidatedLir { program ← prog }
+
+    do {
+        valid_lir ← lir.validate_proof(prog)
+    }
+    catch errs {
+        throw "lir validate failed: §"(lir.format_error(errs[0]))
+    }
+
+    do {
+        return lower.lower_validated(valid_lir)
+    }
+    catch err {
+        throw "lower failed: §"(lower.format_lower_error(err))
+    }
+}
+
+fn verify_func_checked(ir.Func f) → validate.VerifiedFunc ⇥ string {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw "verify failed: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn verify_mod_checked(ir.Module m) → validate.VerifiedModule ⇥ string {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        throw "verify module failed: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn find_select_inst(ir.Func f) → ir.Inst ∪ none {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Select let ?, ?, ? then return inst
+                case _ {}
+            }
+        }
+    }
+
+    return null
+}
+
+fn find_arm_int_bin(ir.Func f) → ir.Inst ∪ none {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.IntBin let ?, ?, ? then return inst
+                case _ {}
+            }
+        }
+    }
+
+    return null
+}
+
+fn find_stack_select_origin(stack_plan.FuncStackPlan fp) → ir.Origin ∪ none {
+    for from fp.insts let si {
+        match si.op {
+            case stack_plan.StackOp.Select let ? then return si.origin
+            case _ {}
+        }
+    }
+
+    return null
+}
+
+fn find_stack_div_origin(stack_plan.FuncStackPlan fp) → ir.Origin ∪ none {
+    for from fp.insts let si {
+        match si.op {
+            case stack_plan.StackOp.IntBin let op, ?, ? {
+                if ir.int_bin_is_div(op) then return si.origin
+            }
+            case _ {}
+        }
+    }
+
+    return null
+}
+
+fn find_legalize_record(legalize.LegalizedFunc lf, ir.Inst target_inst) → legalize.OpRecord ∪ none {
+    for from lf.decisions let rec {
+        if rec.inst_id ≡ target_inst.id then return rec
+    }
+
+    return null
+}
+
+fn tracked_value_inst(ir.Func f) → ir.Inst ∪ none {
+    let ir.Inst ∪ none sel ← find_select_inst(f)
+
+    if sel ⊭ none then return sel
+
+    return find_arm_int_bin(f)
+}
+
+fn find_join_param_origin(ir.Func f) → ir.Origin {
+    let ir.Block ∪ none bb3 ← ir.find_block(f, 3)
+
+    if bb3 ⊭ none and ¬ bb3.params.is_empty() {
+        return bb3.params[0].origin
+    }
+
+    return ir.origin(f.id, 0, -1, 0)
+}
+
+fn reg_location_summary(reg_plan.RegAssignment a) → string {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg.name
+        case reg_plan.ValueLocation.Spill let slot_index, ?, ? then return "spill#§"(slot_index)
+    }
+}
+
+fn append_effects_hops(effects.SelectResult sr, ir.Origin header_orig, string target_id, bool enable_opt, mut list<OriginHop> hops) → void {
+    if ¬ sr.traces.is_empty() {
+        let effects.SelectTrace tr ← sr.traces[0]
+        hops.append(OriginHop { stage ← "effects", target ← target_id, detail ← "§: §"(effects.select_decision_name(tr.decision), tr.reason), origin ← tr.origin })
+    }
+    else {
+        let string opt_note ← when enable_opt then "no trace" else "opt disabled; header branch preserved"
+        hops.append(OriginHop { stage ← "effects", target ← target_id, detail ← opt_note, origin ← header_orig })
+    }
+
+    let ir.Inst ∪ none sel_inst ← find_select_inst(sr.verified.func)
+
+    if sel_inst ⊭ none {
+        hops.append(OriginHop { stage ← "effects", target ← target_id, detail ← "derived ScalarOp.Select -> v§"(sel_inst.result), origin ← sel_inst.origin })
+    }
+}
+
+fn append_legalize_hop(ir.Func post_f, legalize.LegalizedFunc lf, string target_id, mut list<OriginHop> hops) → void {
+    let ir.Inst ∪ none key_inst ← tracked_value_inst(post_f)
+
+    if key_inst ⊨ none then return
+
+    let legalize.OpRecord ∪ none lrec ← find_legalize_record(lf, key_inst)
+
+    if lrec ⊨ none then return
+
+    let ir.Inst ∪ none sel_inst ← find_select_inst(post_f)
+    let string what ← when sel_inst ⊭ none then "Select" else "arm IntBin"
+    hops.append(OriginHop { stage ← "legalize", target ← target_id, detail ← "§ -> §"(what, legalize.decision_name(lrec.decision)), origin ← lrec.origin })
+}
+
+fn make_common_hops(ir.Func lowered_f, effects.SelectResult sr, legalize.LegalizedFunc lf, string target_id, bool enable_opt) → list<OriginHop> {
+    mut list<OriginHop> hops ← empty
+    let ir.Block ∪ none bb0 ← ir.find_block(lowered_f, 0)
+    let ir.Origin header_orig ← when bb0 ⊭ none then bb0.term_origin else ir.origin(lowered_f.id, 0, -1, 0)
+    hops.append(OriginHop { stage ← "lower", target ← target_id, detail ← "header branch (bb0)", origin ← header_orig })
+
+    let ir.Inst ∪ none arm_inst ← find_arm_int_bin(lowered_f)
+
+    if arm_inst ⊭ none {
+        let effects.EffectSummary eff ← effects.op_effects(arm_inst.op)
+        hops.append(OriginHop { stage ← "lower", target ← target_id, detail ← "arm op (trap=§, speculate=§)"(effects.trap_behavior_name(eff.trap), eff.can_speculate), origin ← arm_inst.origin })
+    }
+
+    append_effects_hops(sr, header_orig, target_id, enable_opt, mut hops)
+    append_legalize_hop(sr.verified.func, lf, target_id, mut hops)
+    return hops
+}
+
+fn plan_and_verify_arm_regs(validate.VerifiedFunc vf, profile.TargetProfile p, reg_plan.AllocMode alloc_mode) → reg_validate.VerifiedRegPlan ⇥ string {
+    mut reg_plan.RegPlan rp ← reg_plan.RegPlan { func_id ← -1, func_name ← "", graph_revision ← 0, target_id ← "", profile_revision ← 0, alloc_mode ← alloc_mode, reserved_regs ← empty, live_ranges ← empty, fixed_constraints ← empty, assignments ← empty, spill_requests ← empty, callee_saved_used ← empty, program_points ← 0 }
+
+    do {
+        rp ← reg_plan.plan_func_regs(vf, p, 1, alloc_mode)
+    }
+    catch rerrs {
+        throw "reg_plan failed: §"(reg_plan.format_error(rerrs[0]))
+    }
+
+    do {
+        return reg_validate.verify_reg_plan_proof(rp, vf.func, p, 1)
+    }
+    catch rverrs {
+        throw "reg_validate failed: §"(reg_validate.format_error(rverrs[0]))
+    }
+}
+
+fn append_arm_reg_hops(ir.Func lowered_f, ir.Func post_f, reg_validate.VerifiedRegPlan vrp, string target_id, mut list<OriginHop> hops) → void {
+    let ir.Inst ∪ none sel_inst ← find_select_inst(post_f)
+    let signed tracked_val ← when sel_inst ⊭ none then sel_inst.result else 5
+    let reg_plan.RegAssignment ∪ none ra ← reg_plan.assignment_for_val(vrp.plan, tracked_val)
+
+    if ra ⊭ none {
+        hops.append(OriginHop { stage ← "reg_plan", target ← target_id, detail ← "v§ -> § (range [§..§])"(tracked_val, reg_location_summary(ra), ra.range.start_pos, ra.range.end_pos), origin ← ra.origin })
+    }
+
+    if sel_inst ⊨ none {
+        let ir.Inst ∪ none arm_inst ← find_arm_int_bin(post_f)
+
+        if arm_inst ⊭ none {
+            let reg_plan.RegAssignment ∪ none arm_ra ← reg_plan.assignment_for_val(vrp.plan, arm_inst.result)
+
+            if arm_ra ⊭ none {
+                hops.append(OriginHop { stage ← "reg_plan", target ← target_id, detail ← "arm v§ -> §"(arm_inst.result, reg_location_summary(arm_ra)), origin ← arm_ra.origin })
+            }
+        }
+    }
+
+    let ir.Origin val_orig ← when ra ⊭ none then ra.origin else find_join_param_origin(lowered_f)
+    hops.append(OriginHop { stage ← "reg_validate", target ← target_id, detail ← "VerifiedRegPlan rev=§ target=§"(vrp.verified_graph_revision, vrp.verified_target_id), origin ← val_orig })
+}
+
+fn arm_effect_summary(ir.Func lowered_f) → effects.EffectSummary {
+    let ir.Inst ∪ none raw_arm ← find_arm_int_bin(lowered_f)
+
+    if raw_arm ⊭ none then return effects.op_effects(raw_arm.op)
+
+    return effects.EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← effects.TrapBehavior.NoTrap, can_speculate ← true }
+}
+
+fn arm_trace_for_func(ir.Func lowered_f, profile.TargetProfile p, bool enable_opt) → tuple<target_trace: TargetFuncTrace, prepared: aarch64_isa.PreparedAArch64Plan> ⇥ string {
+    let validate.VerifiedFunc vf ← verify_func_checked(lowered_f)
+    let effects.SelectResult sr ← effects.if_convert_diamonds(vf, p, enable_opt)
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)
+    let list<legalize.LegalizeError> lerrs ← legalize.check_encoding_ready(lf)
+    require lerrs.is_empty() throw "aarch64 legalize not ready: §"(legalize.format_legalize_error(lerrs[0]))
+    let reg_plan.AllocMode alloc_mode ← when enable_opt then reg_plan.AllocMode.Optimized else reg_plan.AllocMode.Baseline
+    let reg_validate.VerifiedRegPlan vrp ← plan_and_verify_arm_regs(sr.verified, p, alloc_mode)
+    let aarch64_isa.PreparedAArch64Plan prepared ← aarch64.prepare_isa_func(vf, p, 1, alloc_mode, enable_opt)
+    mut list<OriginHop> hops ← make_common_hops(lowered_f, sr, lf, p.id, enable_opt)
+    append_arm_reg_hops(lowered_f, sr.verified.func, vrp, p.id, mut hops)
+    let ir.Inst ∪ none sel_inst ← find_select_inst(sr.verified.func)
+    let effects.EffectSummary arm_eff ← arm_effect_summary(lowered_f)
+    let effects.SelectDecision dec ← when ¬ sr.traces.is_empty() then sr.traces[0].decision else effects.SelectDecision.KeptNotDiamond
+    let string reason ← when ¬ sr.traces.is_empty() then sr.traces[0].reason else "optimization disabled"
+    let string plan_sum ← "§ alloc=§ regs=§ spills=§"(profile.exec_model_name(p.exec_model), reg_plan.alloc_mode_name(alloc_mode), vrp.plan.assignments.length(), vrp.plan.spill_requests.length())
+    let TargetFuncTrace trace ← TargetFuncTrace { func_name ← lowered_f.name, func_id ← lowered_f.id, target_id ← p.id, exec_model ← profile.exec_model_name(p.exec_model), enable_opt ← enable_opt, lower_revision ← lowered_f.revision, post_effects_revision ← sr.verified.func.revision, post_legalize_revision ← lf.func.revision, decision ← dec, decision_reason ← reason, arm_trap ← arm_eff.trap, arm_can_speculate ← arm_eff.can_speculate, has_select_op ← sel_inst ⊭ none, plan_summary ← plan_sum, hops ← hops }
+    return [trace, prepared]
+}
+
+fn wasm_prepare_func(ir.Func lowered_f, profile.TargetProfile p, bool enable_opt) → tuple<sr: effects.SelectResult, lf: legalize.LegalizedFunc, final_f: ir.Func> ⇥ string {
+    let validate.VerifiedFunc vf ← verify_func_checked(lowered_f)
+    let effects.SelectResult sr ← effects.if_convert_diamonds(vf, p, enable_opt)
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)
+    let list<legalize.LegalizeError> lerrs ← legalize.check_encoding_ready(lf)
+    require lerrs.is_empty() throw "wasm32 legalize not ready: §"(legalize.format_legalize_error(lerrs[0]))
+    return [sr, lf, lf.func]
+}
+
+fn pick_wasm_val_origin(ir.Origin ∪ none sel_orig, ir.Origin ∪ none div_orig, ir.Func lowered_f) → ir.Origin {
+    if sel_orig ⊭ none then return sel_orig
+
+    if div_orig ⊭ none then return div_orig
+
+    return find_join_param_origin(lowered_f)
+}
+
+fn finish_wasm_trace(ir.Func lowered_f, effects.SelectResult sr, legalize.LegalizedFunc lf, stack_plan.FuncStackPlan fp, stack_validate.VerifiedModuleStackPlan vplan, profile.TargetProfile p, bool enable_opt) → TargetFuncTrace {
+    mut list<OriginHop> hops ← make_common_hops(lowered_f, sr, lf, p.id, enable_opt)
+    let ir.Inst ∪ none sel_inst ← find_select_inst(sr.verified.func)
+    let signed tracked_val ← when sel_inst ⊭ none then sel_inst.result else 5
+    let stack_plan.LocalSlot ∪ none slot ← stack_plan.local_for_val(fp, tracked_val)
+
+    if slot ⊭ none {
+        hops.append(OriginHop { stage ← "stack_plan", target ← p.id, detail ← "local#§ (v§, §, dispatch=§)"(slot.index, tracked_val, stack_plan.wasm_val_ty_name(slot.wasm_ty), stack_plan.dispatch_kind_name(fp.dispatch.kind)), origin ← slot.origin })
+    }
+
+    let ir.Origin ∪ none stack_sel_orig ← find_stack_select_origin(fp)
+
+    if stack_sel_orig ⊭ none {
+        hops.append(OriginHop { stage ← "stack_plan", target ← p.id, detail ← "StackOp.Select (i64)", origin ← stack_sel_orig })
+    }
+
+    let ir.Origin ∪ none stack_div_orig ← find_stack_div_origin(fp)
+
+    if stack_div_orig ⊭ none {
+        hops.append(OriginHop { stage ← "stack_plan", target ← p.id, detail ← "StackOp.IntBin(udiv, i64) guarded", origin ← stack_div_orig })
+    }
+
+    let ir.Origin val_orig ← pick_wasm_val_origin(stack_sel_orig, stack_div_orig, lowered_f)
+    hops.append(OriginHop { stage ← "stack_validate", target ← p.id, detail ← "VerifiedModuleStackPlan rev=§ target=§ max_h=§"(vplan.verified_graph_revision, vplan.verified_target_id, fp.max_stack_height), origin ← val_orig })
+
+    let ir.Inst ∪ none raw_arm ← find_arm_int_bin(lowered_f)
+    let effects.EffectSummary arm_eff ← when raw_arm ⊭ none then effects.op_effects(raw_arm.op) else effects.EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← effects.TrapBehavior.NoTrap, can_speculate ← true }
+    let effects.SelectDecision dec ← when ¬ sr.traces.is_empty() then sr.traces[0].decision else effects.SelectDecision.KeptNotDiamond
+    let string reason ← when ¬ sr.traces.is_empty() then sr.traces[0].reason else "optimization disabled"
+    let string plan_sum ← "§ dispatch=§ locals=§ max_h=§"(profile.exec_model_name(p.exec_model), stack_plan.dispatch_kind_name(fp.dispatch.kind), fp.locals.length(), fp.max_stack_height)
+    return TargetFuncTrace { func_name ← lowered_f.name, func_id ← lowered_f.id, target_id ← p.id, exec_model ← profile.exec_model_name(p.exec_model), enable_opt ← enable_opt, lower_revision ← lowered_f.revision, post_effects_revision ← sr.verified.func.revision, post_legalize_revision ← lf.func.revision, decision ← dec, decision_reason ← reason, arm_trap ← arm_eff.trap, arm_can_speculate ← arm_eff.can_speculate, has_select_op ← sel_inst ⊭ none, plan_summary ← plan_sum, hops ← hops }
+}
+
+@ public
+fn trace_shared_select(bool enable_opt) → DualTargetTrace ⇥ string {
+    let validate.VerifiedModule lowered ← lower_canonical_module()
+    let ir.Func pure_f ← lowered.module.functions[0]
+    let ir.Func trap_f ← lowered.module.functions[1]
+    let profile.TargetProfile arm_prof ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm_prof ← profile.wasm32()
+    let [arm_pure, arm_pure_plan] ← arm_trace_for_func(pure_f, arm_prof, enable_opt)
+    let [arm_trap, arm_trap_plan] ← arm_trace_for_func(trap_f, arm_prof, enable_opt)
+    let [wsr_pure, wlf_pure, wf_pure] ← wasm_prepare_func(pure_f, wasm_prof, enable_opt)
+    let [wsr_trap, wlf_trap, wf_trap] ← wasm_prepare_func(trap_f, wasm_prof, enable_opt)
+    let ir.Module wasm_mod ← ir.Module { revision ← lowered.module.revision + 1, functions ← [wf_pure, wf_trap] } from lowered.module
+    let validate.VerifiedModule verified_wasm_mod ← verify_mod_checked(wasm_mod)
+    mut stack_plan.ModuleStackPlan sp ← stack_plan.ModuleStackPlan { module_name ← "", graph_revision ← 0, profile_revision ← 0, target_id ← "", functions ← empty, exports ← empty }
+
+    do {
+        sp ← stack_plan.plan_module(verified_wasm_mod, wasm_prof, 1)
+    }
+    catch sperrs {
+        throw "stack_plan failed: §"(stack_plan.format_error(sperrs[0]))
+    }
+
+    mut stack_validate.VerifiedModuleStackPlan vsp ← stack_validate.VerifiedModuleStackPlan { plan ← sp, verified_graph_revision ← 0, verified_profile_revision ← 0, verified_target_id ← "" }
+
+    do {
+        vsp ← stack_validate.verify_module_stack_plan_proof(sp, verified_wasm_mod.module, wasm_prof, 1)
+    }
+    catch sverrs {
+        throw "stack_validate failed: §"(stack_validate.format_error(sverrs[0]))
+    }
+
+    let TargetFuncTrace wasm_pure ← finish_wasm_trace(pure_f, wsr_pure, wlf_pure, vsp.plan.functions[0], vsp, wasm_prof, enable_opt)
+    let TargetFuncTrace wasm_trap ← finish_wasm_trace(trap_f, wsr_trap, wlf_trap, vsp.plan.functions[1], vsp, wasm_prof, enable_opt)
+    return DualTargetTrace { enable_opt ← enable_opt, arm_pure ← arm_pure, arm_trap ← arm_trap, wasm_pure ← wasm_pure, wasm_trap ← wasm_trap, arm_plans ← [arm_pure_plan, arm_trap_plan], wasm_plan ← vsp, wasm_module ← verified_wasm_mod.module }
+}
+
+@ public
+fn emit_aarch64_proof(bool enable_opt) → AArch64Artifact ⇥ string {
+    let DualTargetTrace trace ← trace_shared_select(enable_opt)
+    let list<signed> obj ← aarch64.compile_isa_module_to_macho(trace.arm_plans)
+    let string listing ← aarch64.compile_isa_module_asm(trace.arm_plans)
+    return AArch64Artifact { enable_opt ← enable_opt, macho_bytes ← obj, asm_listing ← listing, plans ← trace.arm_plans }
+}
+
+@ public
+fn extract_asm_func(string listing, string symbol_name) → string {
+    let string marker ← "§:"(symbol_name)
+    let list<string> lines ← listing.split("\n")
+    mut bool inside ← false
+    mut list<string> out ← empty
+
+    for from lines let line {
+        let string trimmed ← line.trim()
+
+        if trimmed ≡ marker {
+            inside ← true
+            out.append(line)
+            continue
+        }
+
+        if inside and (trimmed.starts_with(".globl ") or (trimmed.ends_with(":") and ¬ trimmed.starts_with("L_"))) {
+            break
+        }
+
+        if inside {
+            out.append(line)
+        }
+    }
+
+    return out.join("\n")
+}
+
+fn format_func_trace(TargetFuncTrace t) → string {
+    mut list<string> lines ← empty
+    lines.append("  [§ / §] opt=§ rev=§->§->§ select=§ trap=§ speculate=§ (§)"(t.target_id, t.func_name, t.enable_opt, t.lower_revision, t.post_effects_revision, t.post_legalize_revision, t.has_select_op, effects.trap_behavior_name(t.arm_trap), t.arm_can_speculate, t.plan_summary))
+
+    for from t.hops let h {
+        lines.append("    § [origin §] §"(h.stage, ir.format_origin(h.origin), h.detail))
+    }
+
+    return lines.join("\n")
+}
+
+@ public
+fn format_trace_report(DualTargetTrace trace) → string {
+    let list<string> sections ← ["Shared Select Origin Trace (enable_opt=§)"(trace.enable_opt), format_func_trace(trace.arm_pure), format_func_trace(trace.arm_trap), format_func_trace(trace.wasm_pure), format_func_trace(trace.wasm_trap)]
+    return sections.join("\n")
+}
+
++++ faber test
+import from "./shared_select_proof" let proof
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/stack_plan"
+import from "norma:isa/validate"
+
+fn has_hop(list<proof.OriginHop> hops, string stage, string expected_origin) → bool {
+    return hops.any(fn (proof.OriginHop h) capture ∴ h.stage ≡ stage and ir.format_origin(h.origin) ≡ expected_origin)
+}
+
+fn must_trace(bool enable_opt) → proof.DualTargetTrace {
+    do {
+        return proof.trace_shared_select(enable_opt)
+    }
+    catch err {
+        panic "trace_shared_select(§) failed: §"(enable_opt, err)
+    }
+}
+
+fn must_emit_arm(bool enable_opt) → proof.AArch64Artifact {
+    do {
+        return proof.emit_aarch64_proof(enable_opt)
+    }
+    catch err {
+        panic "emit_aarch64_proof(§) failed: §"(enable_opt, err)
+    }
+}
+
+describe "shared_select_proof (#1930)" {
+    test "same canonical LIR produces identical diamond shapes with opposite trap effects" {
+        let proof.DualTargetTrace trace_on ← must_trace(true)
+        assert trace_on.arm_pure.func_name ≡ "pick_pure"
+        assert trace_on.wasm_pure.func_name ≡ "pick_pure"
+        assert trace_on.arm_trap.func_name ≡ "safe_div_diamond"
+        assert trace_on.wasm_trap.func_name ≡ "safe_div_diamond"
+        assert trace_on.arm_pure.arm_trap ≡ effects.TrapBehavior.NoTrap
+        assert trace_on.arm_pure.arm_can_speculate
+        assert trace_on.wasm_pure.arm_trap ≡ effects.TrapBehavior.NoTrap
+        assert trace_on.wasm_pure.arm_can_speculate
+        assert trace_on.arm_trap.arm_trap ≡ effects.TrapBehavior.MayTrapDivZero
+        assert ¬ trace_on.arm_trap.arm_can_speculate
+        assert trace_on.wasm_trap.arm_trap ≡ effects.TrapBehavior.MayTrapDivZero
+        assert ¬ trace_on.wasm_trap.arm_can_speculate
+    }
+
+    test "per-pass origins survive across DarwinAapcs64 and Wasm32 with opt ON and OFF" {
+        let proof.DualTargetTrace on ← must_trace(true)
+        let proof.DualTargetTrace off ← must_trace(false)
+
+        # Pure diamond converted with derived origin 0:0:-1+1 on both targets when opt ON
+        assert on.arm_pure.decision ≡ effects.SelectDecision.Converted
+        assert on.wasm_pure.decision ≡ effects.SelectDecision.Converted
+        assert on.arm_pure.has_select_op and on.wasm_pure.has_select_op
+        assert on.arm_pure.post_effects_revision ≡ 2
+        assert on.wasm_pure.post_effects_revision ≡ 2
+        assert has_hop(on.arm_pure.hops, "lower", "0:0:-1+0")
+        assert has_hop(on.arm_pure.hops, "effects", "0:0:-1+1")
+        assert has_hop(on.arm_pure.hops, "legalize", "0:0:-1+1")
+        assert has_hop(on.arm_pure.hops, "reg_plan", "0:0:-1+1")
+        assert has_hop(on.arm_pure.hops, "reg_validate", "0:0:-1+1")
+        assert has_hop(on.wasm_pure.hops, "lower", "0:0:-1+0")
+        assert has_hop(on.wasm_pure.hops, "effects", "0:0:-1+1")
+        assert has_hop(on.wasm_pure.hops, "legalize", "0:0:-1+1")
+        assert has_hop(on.wasm_pure.hops, "stack_plan", "0:0:-1+1")
+        assert has_hop(on.wasm_pure.hops, "stack_validate", "0:0:-1+1")
+        assert on.wasm_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.Direct
+
+        # Pure diamond stays unconverted when opt OFF
+        assert ¬ off.arm_pure.has_select_op and ¬ off.wasm_pure.has_select_op
+        assert off.arm_pure.post_effects_revision ≡ 1
+        assert off.wasm_pure.post_effects_revision ≡ 1
+        assert has_hop(off.arm_pure.hops, "reg_plan", "0:3:-1+0")
+        assert has_hop(off.wasm_pure.hops, "stack_plan", "0:3:-1+0")
+        assert off.wasm_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+
+        # Trapping diamond keeps guarded udiv origin 1:1:1+0 on both targets in BOTH modes
+        assert on.arm_trap.decision ≡ effects.SelectDecision.KeptTrappingArm
+        assert on.wasm_trap.decision ≡ effects.SelectDecision.KeptTrappingArm
+        assert ¬ on.arm_trap.has_select_op and ¬ on.wasm_trap.has_select_op
+        assert ¬ off.arm_trap.has_select_op and ¬ off.wasm_trap.has_select_op
+        assert has_hop(on.arm_trap.hops, "lower", "1:1:1+0")
+        assert has_hop(on.arm_trap.hops, "effects", "1:0:-1+0")
+        assert has_hop(on.arm_trap.hops, "legalize", "1:1:1+0")
+        assert has_hop(on.arm_trap.hops, "reg_plan", "1:1:1+0")
+        assert has_hop(on.wasm_trap.hops, "legalize", "1:1:1+0")
+        assert has_hop(on.wasm_trap.hops, "stack_plan", "1:1:1+0")
+        assert has_hop(on.wasm_trap.hops, "stack_validate", "1:1:1+0")
+        assert has_hop(off.arm_trap.hops, "legalize", "1:1:1+0")
+        assert has_hop(off.wasm_trap.hops, "stack_plan", "1:1:1+0")
+        assert on.wasm_plan.plan.functions[1].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+        assert off.wasm_plan.plan.functions[1].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+    }
+
+    test "AArch64 Mach-O emits csel only for opt-ON pick_pure and keeps udiv+brk without csel for safe_div_diamond" {
+        let proof.AArch64Artifact on ← must_emit_arm(true)
+        let proof.AArch64Artifact off ← must_emit_arm(false)
+
+        assert on.macho_bytes[0] ≡ 0xcf and on.macho_bytes[1] ≡ 0xfa and on.macho_bytes[2] ≡ 0xed and on.macho_bytes[3] ≡ 0xfe
+        assert off.macho_bytes[0] ≡ 0xcf and off.macho_bytes[1] ≡ 0xfa and off.macho_bytes[2] ≡ 0xed and off.macho_bytes[3] ≡ 0xfe
+        assert on.macho_bytes.length() ≺ off.macho_bytes.length()
+
+        let string on_pure ← proof.extract_asm_func(on.asm_listing, "_pick_pure")
+        let string on_trap ← proof.extract_asm_func(on.asm_listing, "_safe_div_diamond")
+        let string off_pure ← proof.extract_asm_func(off.asm_listing, "_pick_pure")
+        let string off_trap ← proof.extract_asm_func(off.asm_listing, "_safe_div_diamond")
+
+        assert on_pure.contains("csel ")
+        assert ¬ on_pure.contains("cbnz ") and ¬ on_pure.contains("cbz ")
+        assert ¬ off_pure.contains("csel ")
+        assert off_pure.contains("cbnz ") or off_pure.contains("cbz ")
+
+        assert on_trap.contains("udiv ") and on_trap.contains("brk #1") and ¬ on_trap.contains("csel ")
+        assert off_trap.contains("udiv ") and off_trap.contains("brk #1") and ¬ off_trap.contains("csel ")
+    }
+
+    test "execution models stay strictly isolated" {
+        let proof.DualTargetTrace trace ← must_trace(true)
+        let validate.VerifiedFunc arm_vf ← trace.arm_plans[0].verified_func
+
+        do {
+            let _ ? ← reg_plan.plan_func_regs(arm_vf, profile.wasm32(), 1, reg_plan.AllocMode.Optimized)
+            assert false
+        }
+        catch errs {
+            assert errs[0].kind ≡ reg_plan.RegPlanErrorKind.StackProfileForbidden
+        }
+
+        mut validate.VerifiedModule wm ← validate.VerifiedModule { module ← trace.wasm_module, verified_revision ← 0 }
+
+        do {
+            wm ← validate.verify_module_proof(trace.wasm_module)
+        }
+        catch verrs {
+            panic validate.format_error(verrs[0])
+        }
+
+        do {
+            let _ ? ← stack_plan.plan_module(wm, profile.aarch64_apple_darwin(), 1)
+            assert false
+        }
+        catch errs {
+            assert errs[0].kind ≡ stack_plan.StackPlanErrorKind.NonStackProfile
+        }
+    }
+}
