@@ -60,6 +60,75 @@ const COMPLETION_RETIRE_THRESHOLD: usize = wire::MAX_COLLECTION_ITEMS / 2;
 /// worker across distinct destination workers.
 const MAX_CONCURRENT_SENDS_PER_WORKER: usize = 8;
 
+/// Distinct destination worker threshold above which a single-source identical-payload
+/// broadcast switches from 1-hop star fan-out to a binomial tree (`ceil(log2(M + 1))`
+/// rounds, `<= 1` outbound peer transfer per worker per round).
+const TREE_BROADCAST_MIN_PEERS: usize = MAX_CONCURRENT_SENDS_PER_WORKER;
+
+/// Maximum `Message::Read` or `Message::Release` frames packed into one pipelined
+/// `Channel::send_batch` round trip on a single worker control channel.
+const CONTROL_RPC_BATCH_LIMIT: usize = 64;
+
+/// Hard ceiling on scoped coordinator helper threads used for parallel worker connect,
+/// sync barriers, and cross-node transfer dispatch so high worker counts (`W >= 256`) never
+/// cause an OS thread storm.
+const MAX_CLUSTER_CONTROL_THREADS: usize = 32;
+
+/// Execute `work` across `items` using at most `max_threads` scoped OS threads, returning
+/// each item's outcome in its original index order.
+fn run_bounded_parallel<T, R, F>(items: Vec<T>, max_threads: usize, work: F) -> Vec<HostResult<R>>
+where
+    T: Send,
+    R: Send,
+    F: Fn(T) -> HostResult<R> + Sync,
+{
+    let count = items.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 || max_threads <= 1 {
+        return items.into_iter().map(work).collect();
+    }
+    let threads = count.min(max_threads);
+    let inputs: Vec<Mutex<Option<T>>> = items
+        .into_iter()
+        .map(|item| Mutex::new(Some(item)))
+        .collect();
+    let outputs: Vec<Mutex<Option<HostResult<R>>>> = (0..count).map(|_| Mutex::new(None)).collect();
+    let cursor = std::sync::atomic::AtomicUsize::new(0);
+    let work_ref = &work;
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let idx = cursor.fetch_add(1, Ordering::AcqRel);
+                    if idx >= count {
+                        break;
+                    }
+                    let Some(item) = inputs[idx]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                    else {
+                        continue;
+                    };
+                    let result = work_ref(item);
+                    *outputs[idx].lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+                }
+            });
+        }
+    });
+    outputs
+        .into_iter()
+        .map(|slot| {
+            slot.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .unwrap_or_else(|| Err(HostError::internal("cluster helper thread missing result")))
+        })
+        .collect()
+}
+
 /// Maximum payload bytes per single `BroadcastPeerRange` slice so large transfers stay well
 /// below the worker's `max_inflight_bytes` snapshot budget.
 const MAX_BROADCAST_SLICE_BYTES: u64 = 32 * 1024 * 1024;
@@ -1284,6 +1353,145 @@ impl NodeClient {
         Ok(())
     }
 
+    /// Execute a batch of `Message::Read` requests targeting local partitions on this worker
+    /// using pipelined `Channel::send_batch` round trips (up to `CONTROL_RPC_BATCH_LIMIT`
+    /// reads per round trip) instead of one serial RTT per partition.
+    fn read_batch_for_partitions(
+        &mut self,
+        requests: &[(u32, u64, u64, u64)],
+    ) -> HostResult<Vec<Vec<u8>>> {
+        self.check_open()?;
+        let mut resolved = Vec::with_capacity(requests.len());
+        for &(partition, handle_id, offset_bytes, len_bytes) in requests {
+            let remote = self.resolve_buffer(partition, handle_id, offset_bytes, len_bytes)?;
+            if len_bytes > 0 && remote.is_none() {
+                return Err(HostError::invalid_args(
+                    "nonempty read from zero-byte buffer",
+                ));
+            }
+            resolved.push((partition, remote, offset_bytes, len_bytes));
+        }
+        let mut outputs: Vec<Vec<u8>> = vec![Vec::new(); resolved.len()];
+        let nonzero: Vec<(usize, u32, wire::RemoteHandle, u64, u64)> = resolved
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, (part, remote, off, len))| {
+                if len == 0 {
+                    None
+                } else {
+                    remote.map(|h| (idx, part, h, off, len))
+                }
+            })
+            .collect();
+        if nonzero.is_empty() {
+            return Ok(outputs);
+        }
+        self.flush_pipelined()?;
+        self.drain_pending_alloc_acks()?;
+        for chunk in nonzero.chunks(CONTROL_RPC_BATCH_LIMIT) {
+            let mut batch = Vec::with_capacity(chunk.len());
+            let mut sent = Vec::with_capacity(chunk.len());
+            for &(idx, partition, remote, offset_bytes, len_bytes) in chunk {
+                let was_dirty = self.dirty_partitions.remove(&partition);
+                let env = self.wrap(Message::Read {
+                    handle: remote,
+                    offset: offset_bytes,
+                    bytes: len_bytes,
+                    version: Version(0),
+                    after: CompletionId(0),
+                })?;
+                let req = env.request;
+                sent.push((
+                    idx,
+                    partition,
+                    remote,
+                    offset_bytes,
+                    len_bytes,
+                    req,
+                    was_dirty,
+                ));
+                batch.push(env);
+            }
+            if let Err(error) = self.channel.send_batch(&batch) {
+                self.closed = true;
+                self.channel.abort();
+                return Err(HostError::internal(format!(
+                    "worker {} send_batch (read): {error:?}",
+                    self.config.worker.0
+                )));
+            }
+            let mut remaining = sent.len();
+            for (idx, partition, remote, offset_bytes, len_bytes, req, was_dirty) in sent {
+                remaining = remaining.saturating_sub(1);
+                let mut out = Vec::with_capacity(usize::try_from(len_bytes).unwrap_or(0));
+                loop {
+                    let msg = match self.receive_for(req, "read") {
+                        Ok(msg) => msg,
+                        Err(error) => {
+                            if remaining > 0 && !self.closed {
+                                self.closed = true;
+                                self.channel.abort();
+                            }
+                            return Err(error);
+                        }
+                    };
+                    match msg {
+                        Message::ReadChunk {
+                            handle,
+                            offset,
+                            data,
+                            last,
+                            ..
+                        } if handle == remote
+                            && offset == offset_bytes.saturating_add(out.len() as u64) =>
+                        {
+                            if (out.len() as u64).saturating_add(data.len() as u64) > len_bytes {
+                                if remaining > 0 && !self.closed {
+                                    self.closed = true;
+                                    self.channel.abort();
+                                }
+                                return Err(HostError::internal(
+                                    "worker read exceeded requested bytes",
+                                ));
+                            }
+                            out.extend_from_slice(&data);
+                            if last {
+                                break;
+                            }
+                        }
+                        other => {
+                            if remaining > 0 && !self.closed {
+                                self.closed = true;
+                                self.channel.abort();
+                            }
+                            return Err(HostError::internal(format!(
+                                "worker {} unexpected read chunk: {other:?}",
+                                self.config.worker.0
+                            )));
+                        }
+                    }
+                }
+                if (out.len() as u64) != len_bytes {
+                    if remaining > 0 && !self.closed {
+                        self.closed = true;
+                        self.channel.abort();
+                    }
+                    return Err(HostError::internal("worker read returned truncated bytes"));
+                }
+                let stats = self.partition_stats.entry(partition).or_default();
+                if was_dirty {
+                    stats.command_submit_count = stats.command_submit_count.saturating_add(1);
+                }
+                stats.device_to_host_bytes = stats.device_to_host_bytes.saturating_add(len_bytes);
+                outputs[idx] = out;
+            }
+        }
+        self.inspect_dirty = true;
+        self.peer_sources.clear();
+        self.maybe_retire_completions()?;
+        Ok(outputs)
+    }
+
     fn read_for_partition(
         &mut self,
         partition: u32,
@@ -1615,6 +1823,170 @@ impl NodeClient {
         Ok(())
     }
 
+    /// Release a batch of local partition handles on this worker using pipelined
+    /// `Channel::send_batch` round trips (up to `CONTROL_RPC_BATCH_LIMIT` releases per RTT),
+    /// returning one outcome per input handle in request order.
+    fn release_batch_for_partitions(
+        &mut self,
+        handles: &[(u32, DeviceHandle)],
+    ) -> Vec<HostResult<()>> {
+        let mut results: Vec<HostResult<()>> = (0..handles.len()).map(|_| Ok(())).collect();
+        if let Err(error) = self.check_open() {
+            for slot in &mut results {
+                *slot = Err(error.clone());
+            }
+            return results;
+        }
+        let mut wire_releases: Vec<(usize, u32, u64, wire::RemoteHandle, u64)> = Vec::new();
+        for (idx, (partition, handle)) in handles.iter().enumerate() {
+            match handle.kind {
+                DeviceHandleKind::Module => {
+                    let id = ModuleId::new(handle.id);
+                    if self
+                        .partition_modules
+                        .get_mut(partition)
+                        .is_some_and(|set| set.remove(&id))
+                        && let Some(stats) = self.partition_stats.get_mut(partition)
+                    {
+                        stats.live_modules = stats.live_modules.saturating_sub(1);
+                    }
+                }
+                DeviceHandleKind::Buffer { .. } => {
+                    let Some(entry) = self.allocations.get(&(*partition, handle.id)) else {
+                        results[idx] = Err(HostError::device_invalid_handle(
+                            "remote buffer handle is unknown or already released",
+                        ));
+                        continue;
+                    };
+                    let remote = entry.remote;
+                    let len_bytes = entry.len_bytes;
+                    if let Some(remote_handle) = remote {
+                        wire_releases.push((idx, *partition, handle.id, remote_handle, len_bytes));
+                    } else {
+                        self.allocations.remove(&(*partition, handle.id));
+                        let stats = self.partition_stats.entry(*partition).or_default();
+                        stats.live_buffers = stats.live_buffers.saturating_sub(1);
+                        stats.allocated_bytes = stats.allocated_bytes.saturating_sub(len_bytes);
+                    }
+                }
+            }
+        }
+        if wire_releases.is_empty() {
+            self.peer_sources.clear();
+            return results;
+        }
+        if let Err(error) = self
+            .flush_pipelined()
+            .and_then(|()| self.drain_pending_alloc_acks())
+        {
+            for &(idx, ..) in &wire_releases {
+                results[idx] = Err(error.clone());
+            }
+            return results;
+        }
+        let mut abort_error: Option<HostError> = None;
+        for chunk in wire_releases.chunks(CONTROL_RPC_BATCH_LIMIT) {
+            if let Some(error) = &abort_error {
+                for &(idx, ..) in chunk {
+                    results[idx] = Err(error.clone());
+                }
+                continue;
+            }
+            let mut batch = Vec::with_capacity(chunk.len());
+            let mut sent = Vec::with_capacity(chunk.len());
+            for &(idx, partition, handle_id, remote_handle, len_bytes) in chunk {
+                match self.wrap(Message::Release {
+                    handle: remote_handle,
+                }) {
+                    Ok(env) => {
+                        let req = env.request;
+                        sent.push((idx, partition, handle_id, remote_handle, len_bytes, req));
+                        batch.push(env);
+                    }
+                    Err(error) => {
+                        abort_error = Some(error.clone());
+                        results[idx] = Err(error);
+                        break;
+                    }
+                }
+            }
+            if batch.is_empty() {
+                if let Some(error) = &abort_error {
+                    for &(idx, ..) in chunk {
+                        if results[idx].is_ok() {
+                            results[idx] = Err(error.clone());
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Err(error) = self.channel.send_batch(&batch) {
+                self.closed = true;
+                self.channel.abort();
+                let err = HostError::internal(format!(
+                    "worker {} send_batch (release): {error:?}",
+                    self.config.worker.0
+                ));
+                abort_error = Some(err.clone());
+                for &(idx, ..) in chunk {
+                    results[idx] = Err(err.clone());
+                }
+                continue;
+            }
+            let mut remaining = sent.len();
+            for (idx, partition, handle_id, remote_handle, len_bytes, req) in sent {
+                remaining = remaining.saturating_sub(1);
+                if let Some(error) = &abort_error {
+                    results[idx] = Err(error.clone());
+                    continue;
+                }
+                match self.receive_for(req, "release") {
+                    Ok(Message::Released { handle: ack }) if ack == remote_handle => {
+                        if self.free_handles.len() < wire::MAX_COLLECTION_ITEMS {
+                            self.free_handles.push_back(remote_handle.id);
+                        }
+                        self.allocations.remove(&(partition, handle_id));
+                        let stats = self.partition_stats.entry(partition).or_default();
+                        stats.live_buffers = stats.live_buffers.saturating_sub(1);
+                        stats.allocated_bytes = stats.allocated_bytes.saturating_sub(len_bytes);
+                        if len_bytes > 0 {
+                            stats.buffer_release_count =
+                                stats.buffer_release_count.saturating_add(1);
+                        }
+                        self.inspect_dirty = true;
+                    }
+                    Ok(other) => {
+                        if remaining > 0 && !self.closed {
+                            self.closed = true;
+                            self.channel.abort();
+                        }
+                        let err = HostError::internal(format!(
+                            "worker {} unexpected release reply: {other:?}",
+                            self.config.worker.0
+                        ));
+                        abort_error = Some(err.clone());
+                        results[idx] = Err(err);
+                    }
+                    Err(error) => {
+                        if self.closed {
+                            abort_error = Some(error.clone());
+                        }
+                        results[idx] = Err(error);
+                    }
+                }
+            }
+            if let Some(error) = &abort_error {
+                for &(idx, ..) in chunk {
+                    if results[idx].is_ok() {
+                        results[idx] = Err(error.clone());
+                    }
+                }
+            }
+        }
+        self.peer_sources.clear();
+        results
+    }
+
     fn release_for_partition(&mut self, partition: u32, handle: DeviceHandle) -> HostResult<()> {
         self.check_open()?;
         match handle.kind {
@@ -1827,10 +2199,8 @@ impl NodeClient {
             self.data_channels.push((None, aux));
         }
     }
-}
-
-impl Drop for NodeClient {
-    fn drop(&mut self) {
+    /// Close control and pooled auxiliary channels gracefully (idempotent).
+    fn close_now(&mut self) {
         if !self.closed {
             self.closed = true;
             if let Ok(req) = self.alloc_request()
@@ -1851,6 +2221,12 @@ impl Drop for NodeClient {
         for (_, mut aux) in self.data_channels.drain(..) {
             aux.channel.close();
         }
+    }
+}
+
+impl Drop for NodeClient {
+    fn drop(&mut self) {
+        self.close_now();
     }
 }
 
@@ -2207,6 +2583,52 @@ impl TcpClusterFabric {
     }
 }
 
+impl Drop for TcpClusterFabric {
+    fn drop(&mut self) {
+        let owned: Vec<Arc<Mutex<NodeClient>>> = std::mem::take(&mut self.nodes)
+            .into_values()
+            .filter(|node| Arc::strong_count(node) == 1)
+            .collect();
+        if owned.len() <= 1 {
+            return;
+        }
+        // Close worker control channels in parallel so shutting down large clusters
+        // (up to 2,048+ workers) does not serialize `Message::Close` round trips.
+        drop(run_bounded_parallel(
+            owned,
+            MAX_CLUSTER_CONTROL_THREADS,
+            |node_arc| {
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                node.close_now();
+                Ok(())
+            },
+        ));
+    }
+}
+
+/// Plan `ceil(log2(dest_count + 1))` binomial tree broadcast rounds.
+///
+/// Each round returns `(sender_idx, receiver_idx)` pairs where `0` is the source root
+/// and `1..=dest_count` are the destination workers in order. Every sender already holds
+/// the full payload from an earlier round and sends to at most one distinct unreached
+/// receiver per round, bounding per-worker peer sockets and tree depth to `O(log W)`.
+#[must_use]
+pub fn plan_binomial_tree_rounds(dest_count: usize) -> Vec<Vec<(usize, usize)>> {
+    let total_nodes = dest_count.saturating_add(1);
+    let mut rounds = Vec::new();
+    let mut reached = 1usize;
+    while reached < total_nodes {
+        let count = reached.min(total_nodes - reached);
+        let mut round = Vec::with_capacity(count);
+        for i in 0..count {
+            round.push((i, reached + i));
+        }
+        rounds.push(round);
+        reached = reached.saturating_add(count);
+    }
+    rounds
+}
+
 /// Compute how many concurrent `(src_worker, dst_worker)` broadcast streams one source worker
 /// may dispatch simultaneously without risking snapshot byte or command budget exhaustion.
 #[must_use]
@@ -2341,38 +2763,27 @@ impl ClusterFabric for TcpClusterFabric {
         // source and destination workers in parallel across nodes (coalesced into one Sync
         // batch per worker). `record_wait = false` avoids W× inflation; the single wall-clock
         // barrier wait is attributed once at the end of `transfer_batch`.
-        let sync_nodes: Vec<(&Arc<Mutex<NodeClient>>, &BTreeSet<u32>)> = touched_parts
+        let sync_nodes: Vec<(Arc<Mutex<NodeClient>>, Vec<u32>)> = touched_parts
             .iter()
             .map(|(worker_id, parts)| {
                 let node_arc = self
                     .nodes
                     .get(worker_id)
-                    .ok_or_else(|| HostError::internal("unknown cluster worker in fabric"))?;
-                Ok((node_arc, parts))
+                    .ok_or_else(|| HostError::internal("unknown cluster worker in fabric"))?
+                    .clone();
+                Ok((node_arc, parts.iter().copied().collect()))
             })
             .collect::<HostResult<Vec<_>>>()?;
-        let sync_results: Vec<HostResult<()>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = sync_nodes
-                .into_iter()
-                .map(|(node_arc, parts)| {
-                    scope.spawn(move || {
-                        let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
-                        let dirty: Vec<u32> = parts.iter().copied().collect();
-                        node.sync_partitions(&dirty, false, false, 0)?;
-                        node.maybe_retire_completions()?;
-                        Ok(())
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle.join().unwrap_or_else(|_| {
-                        Err(HostError::internal("cluster sync thread panicked"))
-                    })
-                })
-                .collect()
-        });
+        let sync_results = run_bounded_parallel(
+            sync_nodes,
+            MAX_CLUSTER_CONTROL_THREADS,
+            |(node_arc, dirty)| {
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                node.sync_partitions(&dirty, false, false, 0)?;
+                node.maybe_retire_completions()?;
+                Ok(())
+            },
+        );
         for result in sync_results {
             result?;
         }
@@ -2423,38 +2834,35 @@ impl ClusterFabric for TcpClusterFabric {
             });
         }
 
-        // Group into single-hop broadcasts while ensuring no single `BroadcastPeerRange`
-        // repeats the same destination handle (since worker fan-out copies primary -> targets).
-        type BroadcastKey = (wire::WorkerId, u64, u64, u64, u64, wire::WorkerId);
-        let mut grouped: BTreeMap<BroadcastKey, (wire::RemoteHandle, Vec<Vec<PeerTarget>>)> =
+        // Group by logical source broadcast `(src_worker, src_handle, src_offset, bytes)` so
+        // wide 1-to-many broadcasts (`> TREE_BROADCAST_MIN_PEERS` distinct destination workers)
+        // execute as an `O(log W)` binomial tree rather than saturating one root worker, while
+        // smaller or point-to-point batches keep 1-hop parallel fan-out.
+        type SourceKey = (wire::WorkerId, u64, u64, u64, u64);
+        type WorkerTargetsMap = BTreeMap<wire::WorkerId, Vec<Vec<PeerTarget>>>;
+        let mut by_source: BTreeMap<SourceKey, (wire::RemoteHandle, WorkerTargetsMap)> =
             BTreeMap::new();
         let mut dst_dirty: BTreeMap<wire::WorkerId, BTreeSet<u32>> = BTreeMap::new();
-        let mut peers_per_source: BTreeMap<wire::WorkerId, BTreeSet<wire::WorkerId>> =
-            BTreeMap::new();
         for item in resolved {
             dst_dirty
                 .entry(item.dst_worker)
                 .or_default()
                 .insert(item.dst_partition);
-            peers_per_source
-                .entry(item.src_worker)
-                .or_default()
-                .insert(item.dst_worker);
-            let key = (
+            let source_key = (
                 item.src_worker,
                 item.source.id,
                 item.source.generation,
                 item.source_offset,
                 item.len,
-                item.dst_worker,
             );
             let target = PeerTarget {
                 handle: item.destination,
                 byte_offset: item.destination_offset,
             };
-            let (_, batches) = grouped
-                .entry(key)
-                .or_insert_with(|| (item.source, Vec::new()));
+            let (_, by_dest) = by_source
+                .entry(source_key)
+                .or_insert_with(|| (item.source, BTreeMap::new()));
+            let batches = by_dest.entry(item.dst_worker).or_default();
             if let Some(batch) = batches.iter_mut().find(|batch| {
                 batch.len() < wire::MAX_COLLECTION_ITEMS
                     && !batch
@@ -2464,6 +2872,168 @@ impl ClusterFabric for TcpClusterFabric {
                 batch.push(target);
             } else {
                 batches.push(vec![target]);
+            }
+        }
+
+        struct TreeBroadcast {
+            root_worker: wire::WorkerId,
+            root_source: wire::RemoteHandle,
+            root_offset: u64,
+            bytes: u64,
+            dests: Vec<(wire::WorkerId, Vec<PeerTarget>)>,
+        }
+
+        type BroadcastKey = (wire::WorkerId, u64, u64, u64, u64, wire::WorkerId);
+        let mut grouped: BTreeMap<BroadcastKey, (wire::RemoteHandle, Vec<Vec<PeerTarget>>)> =
+            BTreeMap::new();
+        let mut peers_per_source: BTreeMap<wire::WorkerId, BTreeSet<wire::WorkerId>> =
+            BTreeMap::new();
+        let mut tree_broadcasts: Vec<TreeBroadcast> = Vec::new();
+
+        for ((src_worker, src_id, src_gen, src_offset, bytes), (source, by_dest)) in by_source {
+            if by_dest.len() > TREE_BROADCAST_MIN_PEERS {
+                let mut dests = Vec::with_capacity(by_dest.len());
+                for (dst_worker, mut target_batches) in by_dest {
+                    let mut batches_iter = target_batches.drain(..);
+                    if let Some(primary_batch) = batches_iter.next() {
+                        dests.push((dst_worker, primary_batch));
+                    }
+                    let extra: Vec<Vec<PeerTarget>> = batches_iter.collect();
+                    if !extra.is_empty() {
+                        peers_per_source
+                            .entry(src_worker)
+                            .or_default()
+                            .insert(dst_worker);
+                        grouped.insert(
+                            (src_worker, src_id, src_gen, src_offset, bytes, dst_worker),
+                            (source, extra),
+                        );
+                    }
+                }
+                tree_broadcasts.push(TreeBroadcast {
+                    root_worker: src_worker,
+                    root_source: source,
+                    root_offset: src_offset,
+                    bytes,
+                    dests,
+                });
+            } else {
+                for (dst_worker, target_batches) in by_dest {
+                    peers_per_source
+                        .entry(src_worker)
+                        .or_default()
+                        .insert(dst_worker);
+                    grouped.insert(
+                        (src_worker, src_id, src_gen, src_offset, bytes, dst_worker),
+                        (source, target_batches),
+                    );
+                }
+            }
+        }
+
+        // Execute wide broadcasts as `O(log W)` binomial trees. Each sender forwards its
+        // already-received primary target buffer to at most one unreached worker per round,
+        // passing the received slice completion IDs as `produced` so the worker syncs its
+        // primary partition before snapshotting.
+        for tree in tree_broadcasts {
+            let mut tree_slice_cap = {
+                let limits = self.nodes[&tree.root_worker]
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .admitted
+                    .limits
+                    .clone();
+                broadcast_slice_cap(limits.max_inflight_bytes, 1)
+            };
+            for (dst_worker, _) in &tree.dests {
+                let limits = self.nodes[dst_worker]
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .admitted
+                    .limits
+                    .clone();
+                tree_slice_cap =
+                    tree_slice_cap.min(broadcast_slice_cap(limits.max_inflight_bytes, 1));
+            }
+            let slice_count =
+                usize::try_from(tree.bytes.div_ceil(tree_slice_cap.max(1))).unwrap_or(1);
+            struct TreeReadyNode {
+                worker: wire::WorkerId,
+                handle: wire::RemoteHandle,
+                offset: u64,
+                produced: Vec<CompletionId>,
+            }
+            let mut ready: Vec<Option<TreeReadyNode>> =
+                (0..=tree.dests.len()).map(|_| None).collect();
+            ready[0] = Some(TreeReadyNode {
+                worker: tree.root_worker,
+                handle: tree.root_source,
+                offset: tree.root_offset,
+                produced: vec![CompletionId(0); slice_count],
+            });
+            for round in plan_binomial_tree_rounds(tree.dests.len()) {
+                let mut round_jobs = Vec::with_capacity(round.len());
+                let mut next_ready = Vec::with_capacity(round.len());
+                for (sender_idx, receiver_idx) in round {
+                    let Some(sender) = ready[sender_idx].as_ref() else {
+                        return Err(HostError::internal(
+                            "binomial broadcast tree scheduled an unready sender",
+                        ));
+                    };
+                    let (dst_worker, dst_targets) = &tree.dests[receiver_idx - 1];
+                    let Some(primary_target) = dst_targets.first().copied() else {
+                        return Err(HostError::internal(
+                            "binomial broadcast destination has no target buffer",
+                        ));
+                    };
+                    let src_worker = sender.worker;
+                    let mut slices = slice_broadcast_ranges(
+                        sender.handle,
+                        sender.offset,
+                        dst_targets,
+                        tree.bytes,
+                        tree_slice_cap,
+                        || {
+                            let completion = {
+                                let mut src_node = self.nodes[&src_worker]
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner);
+                                src_node.alloc_completion()?
+                            };
+                            self.nodes[dst_worker]
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .note_incoming_completion(completion);
+                            Ok(completion)
+                        },
+                    )?;
+                    let mut received_completions = Vec::with_capacity(slices.len());
+                    for (slice, &produced) in slices.iter_mut().zip(&sender.produced) {
+                        slice.produced = produced;
+                        received_completions.push(slice.completion);
+                    }
+                    round_jobs.push((self.nodes[&src_worker].clone(), slices));
+                    next_ready.push((
+                        receiver_idx,
+                        TreeReadyNode {
+                            worker: *dst_worker,
+                            handle: primary_target.handle,
+                            offset: primary_target.byte_offset,
+                            produced: received_completions,
+                        },
+                    ));
+                }
+                let round_results = run_bounded_parallel(
+                    round_jobs,
+                    MAX_CLUSTER_CONTROL_THREADS,
+                    |(node_arc, broadcasts)| execute_source_broadcasts(&node_arc, broadcasts),
+                );
+                for result in round_results {
+                    result?;
+                }
+                for (receiver_idx, node_state) in next_ready {
+                    ready[receiver_idx] = Some(node_state);
+                }
             }
         }
 
@@ -2544,31 +3114,19 @@ impl ClusterFabric for TcpClusterFabric {
         }
 
         // Step 5: Execute all `(src_worker, peer-lane)` broadcasts concurrently over pooled
-        // auxiliary channels, waiting for every `Completed` receipt (upholding Invariant 2
-        // write-before-consumer and Invariant 3 read-before-overwrite).
-        if dispatch_lanes.len() == 1 {
-            if let Some((src_worker, broadcasts)) = dispatch_lanes.into_iter().next() {
-                let node_arc = self.nodes[&src_worker].clone();
-                execute_source_broadcasts(&node_arc, broadcasts)?;
-            }
-        } else {
-            let results: Vec<HostResult<()>> = std::thread::scope(|scope| {
-                let handles: Vec<_> = dispatch_lanes
+        // auxiliary channels using a bounded thread pool, waiting for every `Completed` receipt
+        // (upholding Invariant 2 write-before-consumer and Invariant 3 read-before-overwrite).
+        if !dispatch_lanes.is_empty() {
+            let lane_jobs: Vec<(Arc<Mutex<NodeClient>>, Vec<wire::BroadcastPeerRange>)> =
+                dispatch_lanes
                     .into_iter()
-                    .map(|(src_worker, broadcasts)| {
-                        let node_arc = self.nodes[&src_worker].clone();
-                        scope.spawn(move || execute_source_broadcasts(&node_arc, broadcasts))
-                    })
+                    .map(|(src_worker, broadcasts)| (self.nodes[&src_worker].clone(), broadcasts))
                     .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle.join().unwrap_or_else(|_| {
-                            Err(HostError::internal("cluster transfer thread panicked"))
-                        })
-                    })
-                    .collect()
-            });
+            let results = run_bounded_parallel(
+                lane_jobs,
+                MAX_CLUSTER_CONTROL_THREADS,
+                |(node_arc, broadcasts)| execute_source_broadcasts(&node_arc, broadcasts),
+            );
             for result in results {
                 result?;
             }
@@ -2601,6 +3159,294 @@ impl ClusterFabric for TcpClusterFabric {
             stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
         }
         Ok(())
+    }
+
+    fn prepare_module(&mut self, source: &ModuleSource) -> HostResult<()> {
+        if self.nodes.len() <= 1 {
+            return Ok(());
+        }
+        let mut first_part_by_worker: BTreeMap<wire::WorkerId, u32> = BTreeMap::new();
+        for &(worker_id, part_id) in &self.partition_owners {
+            first_part_by_worker.entry(worker_id).or_insert(part_id);
+        }
+        let jobs: Vec<(Arc<Mutex<NodeClient>>, u32)> = self
+            .nodes
+            .iter()
+            .filter_map(|(worker_id, node_arc)| {
+                let &first_part = first_part_by_worker.get(worker_id)?;
+                Some((node_arc.clone(), first_part))
+            })
+            .collect();
+        let results = run_bounded_parallel(
+            jobs,
+            MAX_CLUSTER_CONTROL_THREADS,
+            |(node_arc, first_part)| {
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                node.compile_for_partition(first_part, source).map(|_| ())
+            },
+        );
+        for result in results {
+            result?;
+        }
+        Ok(())
+    }
+
+    fn sync_all(&mut self) -> Option<Result<(), (usize, HostError)>> {
+        if self.nodes.len() <= 1 {
+            return None;
+        }
+        let started = Instant::now();
+        let mut first_child_by_worker: BTreeMap<wire::WorkerId, (usize, u32)> = BTreeMap::new();
+        for (child_idx, &(worker_id, part_id)) in self.partition_owners.iter().enumerate() {
+            first_child_by_worker
+                .entry(worker_id)
+                .or_insert((child_idx, part_id));
+        }
+        let jobs: Vec<(usize, Arc<Mutex<NodeClient>>, u32)> = self
+            .nodes
+            .iter()
+            .filter_map(|(worker_id, node_arc)| {
+                let &(child_idx, first_part) = first_child_by_worker.get(worker_id)?;
+                Some((child_idx, node_arc.clone(), first_part))
+            })
+            .collect();
+        let first_wait_target = jobs
+            .first()
+            .map(|(_, node_arc, first_part)| (node_arc.clone(), *first_part));
+        let results = run_bounded_parallel(
+            jobs,
+            MAX_CLUSTER_CONTROL_THREADS,
+            |(child_idx, node_arc, first_part)| {
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                let dirty: Vec<u32> = node.dirty_partitions.iter().copied().collect();
+                let did_work = !dirty.is_empty()
+                    || node.inspect_dirty
+                    || !node.pending.is_empty()
+                    || !node.pending_launches.is_empty()
+                    || !node.pending_alloc_acks.is_empty();
+                match node
+                    .sync_partitions(&dirty, true, false, first_part)
+                    .and_then(|()| node.maybe_retire_completions())
+                {
+                    Ok(()) => Ok(Ok(did_work)),
+                    Err(error) => Ok(Err((child_idx, error, did_work))),
+                }
+            },
+        );
+        let mut any_work = false;
+        let mut first_error: Option<(usize, HostError)> = None;
+        for outer in results {
+            match outer {
+                Ok(Ok(did_work)) => any_work |= did_work,
+                Ok(Err((child_idx, error, did_work))) => {
+                    any_work |= did_work;
+                    if first_error.is_none() {
+                        first_error = Some((child_idx, error));
+                    }
+                }
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some((0, error));
+                    }
+                }
+            }
+        }
+        if any_work && let Some((node_arc, first_part)) = first_wait_target {
+            let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            let stats = node.partition_stats.entry(first_part).or_default();
+            stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+            stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+        }
+        match first_error {
+            Some(err) => Some(Err(err)),
+            None => Some(Ok(())),
+        }
+    }
+
+    fn read_batch(
+        &mut self,
+        requests: &[(usize, DeviceHandle, u64, u64)],
+    ) -> Option<Result<Vec<Vec<u8>>, (usize, HostError)>> {
+        if requests.len() <= 1 {
+            return None;
+        }
+        let started = Instant::now();
+        let mut by_worker: BTreeMap<wire::WorkerId, Vec<(usize, usize, u32, u64, u64, u64)>> =
+            BTreeMap::new();
+        for (req_idx, (child, handle, offset, len)) in requests.iter().enumerate() {
+            let Some(&(worker_id, part_id)) = self.partition_owners.get(*child) else {
+                return Some(Err((
+                    *child,
+                    HostError::invalid_args("cluster read partition out of range"),
+                )));
+            };
+            by_worker
+                .entry(worker_id)
+                .or_default()
+                .push((req_idx, *child, part_id, handle.id, *offset, *len));
+        }
+        let mut first_wait_target: Option<(Arc<Mutex<NodeClient>>, u32)> = None;
+        let mut jobs = Vec::with_capacity(by_worker.len());
+        for (worker_id, group) in by_worker {
+            let Some(node_arc) = self.nodes.get(&worker_id).cloned() else {
+                let child = group.first().map_or(0, |item| item.1);
+                return Some(Err((
+                    child,
+                    HostError::internal("unknown cluster worker in read_batch"),
+                )));
+            };
+            if first_wait_target.is_none()
+                && let Some(&(_, _, part_id, ..)) = group.first()
+            {
+                first_wait_target = Some((node_arc.clone(), part_id));
+            }
+            jobs.push((node_arc, group));
+        }
+        let results =
+            run_bounded_parallel(jobs, MAX_CLUSTER_CONTROL_THREADS, |(node_arc, group)| {
+                let first_child = group.first().map_or(0, |item| item.1);
+                let wire_reqs: Vec<(u32, u64, u64, u64)> = group
+                    .iter()
+                    .map(|&(_, _, part_id, handle_id, off, len)| (part_id, handle_id, off, len))
+                    .collect();
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                match node.read_batch_for_partitions(&wire_reqs) {
+                    Ok(pieces) => {
+                        let indexed: Vec<(usize, Vec<u8>)> = group
+                            .into_iter()
+                            .zip(pieces)
+                            .map(|((req_idx, ..), data)| (req_idx, data))
+                            .collect();
+                        Ok(Ok(indexed))
+                    }
+                    Err(error) => Ok(Err((first_child, error))),
+                }
+            });
+        let mut outputs: Vec<Vec<u8>> = vec![Vec::new(); requests.len()];
+        let mut first_error: Option<(usize, HostError)> = None;
+        for outer in results {
+            match outer {
+                Ok(Ok(indexed)) => {
+                    for (req_idx, data) in indexed {
+                        outputs[req_idx] = data;
+                    }
+                }
+                Ok(Err(err)) => {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some((0, error));
+                    }
+                }
+            }
+        }
+        if let Some((node_arc, first_part)) = first_wait_target {
+            let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            let stats = node.partition_stats.entry(first_part).or_default();
+            stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+            stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+        }
+        match first_error {
+            Some(err) => Some(Err(err)),
+            None => Some(Ok(outputs)),
+        }
+    }
+
+    fn release_batch(
+        &mut self,
+        handles: &[(usize, DeviceHandle)],
+    ) -> Option<Vec<(usize, HostResult<()>)>> {
+        if handles.len() <= 1 {
+            return None;
+        }
+        let mut by_worker: BTreeMap<wire::WorkerId, Vec<(usize, usize, u32, DeviceHandle)>> =
+            BTreeMap::new();
+        let mut outcomes: Vec<Option<(usize, HostResult<()>)>> =
+            (0..handles.len()).map(|_| None).collect();
+        for (req_idx, (child, handle)) in handles.iter().enumerate() {
+            let Some(&(worker_id, part_id)) = self.partition_owners.get(*child) else {
+                outcomes[req_idx] = Some((
+                    *child,
+                    Err(HostError::invalid_args(
+                        "cluster release partition out of range",
+                    )),
+                ));
+                continue;
+            };
+            by_worker.entry(worker_id).or_default().push((
+                req_idx,
+                *child,
+                part_id,
+                handle.clone(),
+            ));
+        }
+        let mut jobs = Vec::with_capacity(by_worker.len());
+        for (worker_id, group) in by_worker {
+            let Some(node_arc) = self.nodes.get(&worker_id).cloned() else {
+                for (req_idx, child, _, _) in group {
+                    outcomes[req_idx] = Some((
+                        child,
+                        Err(HostError::internal(
+                            "unknown cluster worker in release_batch",
+                        )),
+                    ));
+                }
+                continue;
+            };
+            jobs.push((node_arc, group));
+        }
+        let results =
+            run_bounded_parallel(jobs, MAX_CLUSTER_CONTROL_THREADS, |(node_arc, group)| {
+                let wire_handles: Vec<(u32, DeviceHandle)> = group
+                    .iter()
+                    .map(|(_, _, part_id, handle)| (*part_id, handle.clone()))
+                    .collect();
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                let per_handle = node.release_batch_for_partitions(&wire_handles);
+                let indexed: Vec<(usize, usize, HostResult<()>)> = group
+                    .into_iter()
+                    .zip(per_handle)
+                    .map(|((req_idx, child, _, _), res)| (req_idx, child, res))
+                    .collect();
+                Ok(indexed)
+            });
+        for outer in results {
+            match outer {
+                Ok(indexed) => {
+                    for (req_idx, child, res) in indexed {
+                        outcomes[req_idx] = Some((child, res));
+                    }
+                }
+                Err(error) => {
+                    for (req_idx, slot) in outcomes.iter_mut().enumerate() {
+                        if slot.is_none() {
+                            let child = handles.get(req_idx).map_or(0, |(c, _)| *c);
+                            *slot = Some((child, Err(error.clone())));
+                        }
+                    }
+                }
+            }
+        }
+        Some(
+            outcomes
+                .into_iter()
+                .enumerate()
+                .map(|(idx, slot)| {
+                    slot.unwrap_or_else(|| {
+                        let child = handles.get(idx).map_or(0, |(c, _)| *c);
+                        (
+                            child,
+                            Err(HostError::internal("missing release_batch outcome")),
+                        )
+                    })
+                })
+                .collect(),
+        )
     }
 }
 
@@ -2860,21 +3706,41 @@ pub fn open_gpu_cluster(
     }
     let global_completion = Arc::new(AtomicU64::new(0));
     let mut colocated_worker = config.colocated_worker;
+    let connect_items: Vec<(
+        ClusterWorkerConfig,
+        Option<WorkerProcess>,
+        Option<Arc<ColocatedWorkerGuard>>,
+    )> = spawned
+        .into_iter()
+        .map(|(worker_cfg, process)| {
+            let colocated = if worker_cfg.worker.0 == 1 {
+                colocated_worker.take()
+            } else {
+                None
+            };
+            (worker_cfg.clone(), process, colocated)
+        })
+        .collect();
+    let coordinator_id = &config.coordinator;
+    let connected = run_bounded_parallel(
+        connect_items,
+        MAX_CLUSTER_CONTROL_THREADS,
+        |(worker_cfg, process, colocated)| {
+            let worker_id = worker_cfg.worker;
+            let client = NodeClient::connect(
+                worker_cfg,
+                coordinator_id,
+                process,
+                colocated,
+                global_completion.clone(),
+            )?;
+            Ok((worker_id, Arc::new(Mutex::new(client))))
+        },
+    );
     let mut nodes: BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>> = BTreeMap::new();
-    for (worker_cfg, process) in spawned {
-        let colocated = if worker_cfg.worker.0 == 1 {
-            colocated_worker.take()
-        } else {
-            None
-        };
-        let client = NodeClient::connect(
-            worker_cfg.clone(),
-            &config.coordinator,
-            process,
-            colocated,
-            global_completion.clone(),
-        )?;
-        nodes.insert(worker_cfg.worker, Arc::new(Mutex::new(client)));
+    for entry in connected {
+        let (worker_id, node_arc) = entry?;
+        nodes.insert(worker_id, node_arc);
     }
 
     // Collect every partition across all workers and sort by dense global partition ID `0..P`.

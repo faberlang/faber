@@ -202,15 +202,28 @@ impl<H: AllocationId> Preflight<'_, H> {
         shares: &[(u64, u64)],
         plan: &mut SplitSlabPlan,
     ) -> HostResult<()> {
+        let sorted_owned = logical
+            .owned
+            .windows(2)
+            .all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 <= pair[1].1);
         for (child, &(first, end)) in shares.iter().enumerate() {
             if first == end {
                 continue;
             }
-            self.plan_split_slab_child(binding, buffer, logical, child, (first, end), plan)?;
+            self.plan_split_slab_child(
+                binding,
+                buffer,
+                logical,
+                child,
+                (first, end),
+                sorted_owned,
+                plan,
+            )?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn plan_split_slab_child(
         &self,
         binding: &SlabBinding,
@@ -218,10 +231,11 @@ impl<H: AllocationId> Preflight<'_, H> {
         logical: &Logical<H>,
         child: usize,
         share: (u64, u64),
+        sorted_owned: bool,
         plan: &mut SplitSlabPlan,
     ) -> HostResult<()> {
         let (ext_lo, ext_hi) = logical.residency.extent[child];
-        if Self::plan_split_slab_read(binding, buffer, logical, child, share, plan)? {
+        if Self::plan_split_slab_read(binding, buffer, logical, child, share, sorted_owned, plan)? {
             return Ok(());
         }
         let Some(handle) = &logical.handles.as_slice()[child] else {
@@ -250,12 +264,14 @@ impl<H: AllocationId> Preflight<'_, H> {
     }
 
     /// Returns true when this child needs a whole-buffer temporary.
+    #[allow(clippy::too_many_arguments)]
     fn plan_split_slab_read(
         binding: &SlabBinding,
         buffer: u64,
         logical: &Logical<H>,
         child: usize,
         share: (u64, u64),
+        sorted_owned: bool,
         plan: &mut SplitSlabPlan,
     ) -> HostResult<bool> {
         let Some(read_window) = binding.read_window else {
@@ -343,6 +359,7 @@ impl<H: AllocationId> Preflight<'_, H> {
                 child,
                 req_lo,
                 req_hi,
+                sorted_owned,
                 &mut plan.halo_transfers,
             )?;
         }
@@ -355,6 +372,7 @@ impl<H: AllocationId> Preflight<'_, H> {
         dest_child: usize,
         req_lo: u64,
         req_hi: u64,
+        sorted_owned: bool,
         out: &mut Vec<WindowTransfer>,
     ) -> HostResult<()> {
         let mut missing = RangeSet::of(req_lo, req_hi);
@@ -364,7 +382,15 @@ impl<H: AllocationId> Preflight<'_, H> {
         let dest_ext_lo = logical.residency.extent[dest_child].0;
         for &(m_lo, m_hi) in missing.ranges() {
             let mut covered = m_lo;
-            for (owner, &(o_lo, o_hi)) in logical.owned.iter().enumerate() {
+            let start_owner = if sorted_owned {
+                logical.owned.partition_point(|&(_, o_hi)| o_hi <= m_lo)
+            } else {
+                0
+            };
+            for (owner, &(o_lo, o_hi)) in logical.owned.iter().enumerate().skip(start_owner) {
+                if sorted_owned && o_lo >= m_hi {
+                    break;
+                }
                 if o_lo >= o_hi || owner == dest_child {
                     continue;
                 }

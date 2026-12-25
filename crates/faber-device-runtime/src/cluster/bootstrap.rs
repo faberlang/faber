@@ -445,7 +445,7 @@ impl EnvRendezvousSpec {
                 .set_nonblocking(true)
                 .map_err(|err| format!("rendezvous nonblocking: {err}"))?;
             let deadline = Instant::now() + self.join_timeout;
-            let max_in_flight = expected_remote.saturating_mul(4).clamp(4, 64);
+            let max_in_flight = expected_remote.clamp(4, 128);
             let in_flight = Arc::new(AtomicUsize::new(0));
             let (tx, rx) = mpsc::channel::<(TcpStream, [u8; 32], JoinRequest)>();
 
@@ -456,36 +456,13 @@ impl EnvRendezvousSpec {
                 }
             }
 
-            while pending.len() < expected_remote {
-                let now = Instant::now();
-                if now >= deadline {
-                    let joined_count = pending.len();
-                    for mut joiner in pending.drain(..) {
-                        if let Ok(sealed) = seal_join_reply(
-                            &JoinReply::Rejected(
-                                "rendezvous timed out waiting for all cluster nodes".to_owned(),
-                            ),
-                            &joiner.nonce,
-                            &self.token,
-                        ) {
-                            drop(write_frame(
-                                &mut joiner.stream,
-                                &sealed,
-                                Duration::from_secs(2),
-                            ));
-                        }
-                    }
-                    return Err(format!(
-                        "cluster rendezvous timed out after {} ms waiting for {expected_remote} remote worker(s); {joined_count} joined",
-                        self.join_timeout.as_millis(),
-                    ));
-                }
-
-                // Drain authenticated join requests completed by concurrent handshake threads.
-                while pending.len() < expected_remote {
-                    let Ok((mut stream, nonce, req)) = rx.try_recv() else {
-                        break;
-                    };
+            let validate_and_record =
+                |mut stream: TcpStream,
+                 nonce: [u8; 32],
+                 req: JoinRequest,
+                 pending: &mut Vec<PendingJoiner>,
+                 claimed_endpoints: &mut BTreeSet<SocketAddr>,
+                 claimed_workers: &mut BTreeSet<WorkerId>| {
                     let validation: Result<(SocketAddr, Option<WorkerId>), String> =
                         (|| {
                             if req.build != build {
@@ -559,61 +536,116 @@ impl EnvRendezvousSpec {
                             }
                         }
                     }
+                };
+
+            while pending.len() < expected_remote {
+                let now = Instant::now();
+                if now >= deadline {
+                    let joined_count = pending.len();
+                    for mut joiner in pending.drain(..) {
+                        if let Ok(sealed) = seal_join_reply(
+                            &JoinReply::Rejected(
+                                "rendezvous timed out waiting for all cluster nodes".to_owned(),
+                            ),
+                            &joiner.nonce,
+                            &self.token,
+                        ) {
+                            drop(write_frame(
+                                &mut joiner.stream,
+                                &sealed,
+                                Duration::from_secs(2),
+                            ));
+                        }
+                    }
+                    return Err(format!(
+                        "cluster rendezvous timed out after {} ms waiting for {expected_remote} remote worker(s); {joined_count} joined",
+                        self.join_timeout.as_millis(),
+                    ));
+                }
+
+                // Drain authenticated join requests completed by concurrent handshake threads.
+                while pending.len() < expected_remote {
+                    let Ok((stream, nonce, req)) = rx.try_recv() else {
+                        break;
+                    };
+                    validate_and_record(
+                        stream,
+                        nonce,
+                        req,
+                        &mut pending,
+                        &mut claimed_endpoints,
+                        &mut claimed_workers,
+                    );
                 }
                 if pending.len() >= expected_remote {
                     break;
                 }
 
-                match rdv_listener.accept() {
-                    Ok((mut stream, _peer)) => {
-                        if in_flight.fetch_add(1, Ordering::AcqRel) >= max_in_flight {
-                            in_flight.fetch_sub(1, Ordering::AcqRel);
-                            drop(stream);
-                            continue;
+                // Accept up to available permit slots without ever accepting and dropping
+                // a legitimate worker socket when the in-flight pool is saturated.
+                let mut accepted_any = false;
+                while in_flight.load(Ordering::Acquire) < max_in_flight {
+                    match rdv_listener.accept() {
+                        Ok((mut stream, _peer)) => {
+                            accepted_any = true;
+                            in_flight.fetch_add(1, Ordering::AcqRel);
+                            let permit = HandshakePermit(in_flight.clone());
+                            let token = self.token.clone();
+                            let tx_clone = tx.clone();
+                            let io_budget = deadline
+                                .saturating_duration_since(Instant::now())
+                                .min(Duration::from_secs(5));
+                            drop(std::thread::spawn(move || {
+                                let _permit = permit;
+                                if stream.set_nonblocking(false).is_err() {
+                                    return;
+                                }
+                                let mut nonce = [0u8; 32];
+                                if fill_random(&mut nonce).is_err() {
+                                    return;
+                                }
+                                let challenge = Challenge {
+                                    protocol: BOOTSTRAP_PROTOCOL_VERSION,
+                                    nonce,
+                                };
+                                if write_frame(&mut stream, &challenge, io_budget).is_err() {
+                                    return;
+                                }
+                                let Ok(auth) = receive_join_request(&mut stream, io_budget) else {
+                                    return;
+                                };
+                                let Ok(req) = verify_join_request(&auth, &nonce, &token) else {
+                                    // Fail closed immediately on invalid token: never issue certs
+                                    // and never reveal secret details.
+                                    return;
+                                };
+                                drop(tx_clone.send((stream, nonce, req)));
+                            }));
                         }
-                        let permit = HandshakePermit(in_flight.clone());
-                        let token = self.token.clone();
-                        let tx_clone = tx.clone();
-                        let io_budget = deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_secs(5));
-                        drop(std::thread::spawn(move || {
-                            let _permit = permit;
-                            if stream.set_nonblocking(false).is_err() {
-                                return;
-                            }
-                            let mut nonce = [0u8; 32];
-                            if fill_random(&mut nonce).is_err() {
-                                return;
-                            }
-                            let challenge = Challenge {
-                                protocol: BOOTSTRAP_PROTOCOL_VERSION,
-                                nonce,
-                            };
-                            if write_frame(&mut stream, &challenge, io_budget).is_err() {
-                                return;
-                            }
-                            let Ok(auth) = receive_join_request(&mut stream, io_budget) else {
-                                return;
-                            };
-                            let Ok(req) = verify_join_request(&auth, &nonce, &token) else {
-                                // Fail closed immediately on invalid token: never issue certs
-                                // and never reveal secret details.
-                                return;
-                            };
-                            drop(tx_clone.send((stream, nonce, req)));
-                        }));
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        let sleep_for = deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(20));
-                        if !sleep_for.is_zero() {
-                            std::thread::sleep(sleep_for);
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            break;
+                        }
+                        Err(err) => {
+                            return Err(format!("cluster rendezvous accept failed: {err}"));
                         }
                     }
-                    Err(err) => {
-                        return Err(format!("cluster rendezvous accept failed: {err}"));
+                }
+
+                if !accepted_any {
+                    let wait_for = deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(5));
+                    if !wait_for.is_zero()
+                        && let Ok((stream, nonce, req)) = rx.recv_timeout(wait_for)
+                    {
+                        validate_and_record(
+                            stream,
+                            nonce,
+                            req,
+                            &mut pending,
+                            &mut claimed_endpoints,
+                            &mut claimed_workers,
+                        );
                     }
                 }
             }
@@ -685,15 +717,17 @@ impl EnvRendezvousSpec {
                 .ok_or_else(|| "cluster global partition ID overflow".to_owned())?;
         }
 
-        let mut issued_remotes = Vec::with_capacity(pending.len());
+        // Assign deterministic partition IDs before parallel certificate issuance.
+        struct PlannedRemote {
+            joiner: PendingJoiner,
+            worker_id: WorkerId,
+            partitions: Vec<(u32, JoinPartitionSpec)>,
+        }
+        let mut planned_remotes = Vec::with_capacity(pending.len());
         for joiner in pending {
             let worker_id = joiner
                 .worker_id
                 .ok_or_else(|| "internal error: missing assigned worker id".to_owned())?;
-            let sans = san_entries_for_endpoint(joiner.endpoint, joiner.req.server_name.as_deref());
-            let (creds, digest, incarnation) = pki
-                .issue_worker(worker_id, &sans)
-                .map_err(|err| err.to_string())?;
             let mut parts = Vec::with_capacity(joiner.req.partitions.len());
             for spec in &joiner.req.partitions {
                 parts.push((next_part_id, spec.clone()));
@@ -701,14 +735,70 @@ impl EnvRendezvousSpec {
                     .checked_add(1)
                     .ok_or_else(|| "cluster global partition ID overflow".to_owned())?;
             }
-            issued_remotes.push(IssuedRemote {
+            planned_remotes.push(PlannedRemote {
                 joiner,
                 worker_id,
-                incarnation,
-                creds,
-                digest,
                 partitions: parts,
             });
+        }
+
+        // Issue ephemeral leaf credentials concurrently across a bounded thread pool
+        // while preserving exact worker order.
+        let issue_threads = planned_remotes.len().min(16).max(1);
+        let planned_slots: Vec<std::sync::Mutex<Option<PlannedRemote>>> = planned_remotes
+            .into_iter()
+            .map(|item| std::sync::Mutex::new(Some(item)))
+            .collect();
+        let issued_slots: Vec<std::sync::Mutex<Option<Result<IssuedRemote, String>>>> = (0
+            ..planned_slots.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let issue_cursor = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..issue_threads {
+                scope.spawn(|| {
+                    loop {
+                        let idx = issue_cursor.fetch_add(1, Ordering::AcqRel);
+                        if idx >= planned_slots.len() {
+                            break;
+                        }
+                        let Some(planned) = planned_slots[idx]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        else {
+                            continue;
+                        };
+                        let sans = san_entries_for_endpoint(
+                            planned.joiner.endpoint,
+                            planned.joiner.req.server_name.as_deref(),
+                        );
+                        let outcome = pki
+                            .issue_worker(planned.worker_id, &sans)
+                            .map_err(|err| err.to_string())
+                            .map(|(creds, digest, incarnation)| IssuedRemote {
+                                joiner: planned.joiner,
+                                worker_id: planned.worker_id,
+                                incarnation,
+                                creds,
+                                digest,
+                                partitions: planned.partitions,
+                            });
+                        *issued_slots[idx]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+                    }
+                });
+            }
+        });
+        let mut issued_remotes = Vec::with_capacity(issued_slots.len());
+        for slot in issued_slots {
+            let outcome = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .ok_or_else(|| "internal error: missing issued worker slot".to_owned())?;
+            issued_remotes.push(outcome?);
         }
 
         let mut members = Vec::with_capacity(1 + 1 + issued_remotes.len());
@@ -764,72 +854,120 @@ impl EnvRendezvousSpec {
         };
         workers.push(node0_worker_cfg.clone());
 
-        for mut remote in issued_remotes {
-            let allow_non_loopback = !remote.joiner.endpoint.ip().is_loopback();
-            let cert_der = remote
-                .creds
-                .certificate_chain
-                .first()
-                .cloned()
-                .ok_or_else(|| "missing issued worker certificate".to_owned())?;
-            let ca_der = remote
-                .creds
-                .trust_roots
-                .first()
-                .cloned()
-                .ok_or_else(|| "missing issued CA certificate".to_owned())?;
-            let assignment = BootstrapAssignment {
-                job: pki.job(),
-                session: pki.session(),
-                worker: remote.worker_id,
-                incarnation: remote.incarnation,
-                endpoint: remote.joiner.endpoint.to_string(),
-                device_variant: self.device.as_str().to_owned(),
-                partitions: remote.partitions.clone(),
-                certificate_der: cert_der,
-                private_key_der: remote.creds.private_key_der.clone(),
-                ca_der,
-                members: wire_members.clone(),
-                allow_non_loopback,
-                timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
-            };
-            let sealed = seal_join_reply(
-                &JoinReply::Assigned(assignment),
-                &remote.joiner.nonce,
-                &self.token,
-            )
-            .map_err(|err| err.to_string())?;
-            write_frame(&mut remote.joiner.stream, &sealed, Duration::from_secs(10)).map_err(
-                |err| {
-                    format!(
-                        "failed to send assignment to worker {}: {err}",
-                        remote.worker_id.0
-                    )
-                },
-            )?;
-            let part_configs = remote
-                .partitions
-                .into_iter()
-                .map(|(id, spec)| PartitionConfig {
-                    id,
-                    threads: spec.threads,
-                    budget_bytes: spec.budget_bytes,
-                    device_ordinal: spec.device_ordinal,
-                })
-                .collect();
-            workers.push(ClusterWorkerConfig {
-                job: pki.job(),
-                session: pki.session(),
-                worker: remote.worker_id,
-                incarnation: remote.incarnation,
-                endpoint: remote.joiner.endpoint.to_string(),
-                device: self.device,
-                partitions: part_configs,
-                identity: IdentityFiles::from_credentials(remote.creds),
-                members: members.clone(),
-                allow_non_loopback,
-                timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
-            });
+        // Deliver AEAD-sealed assignments concurrently across a bounded thread pool so
+        // large clusters do not stall serially shipping membership tables.
+        let send_threads = issued_remotes.len().min(16).max(1);
+        let send_slots: Vec<std::sync::Mutex<Option<IssuedRemote>>> = issued_remotes
+            .into_iter()
+            .map(|item| std::sync::Mutex::new(Some(item)))
+            .collect();
+        let config_slots: Vec<std::sync::Mutex<Option<Result<ClusterWorkerConfig, String>>>> = (0
+            ..send_slots.len())
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        let send_cursor = AtomicUsize::new(0);
+        let job_id = pki.job();
+        let session_id = pki.session();
+        let device_kind = self.device;
+        let token_ref = &self.token;
+        let wire_members_ref = &wire_members;
+        let members_ref = &members;
+        std::thread::scope(|scope| {
+            for _ in 0..send_threads {
+                scope.spawn(|| {
+                    loop {
+                        let idx = send_cursor.fetch_add(1, Ordering::AcqRel);
+                        if idx >= send_slots.len() {
+                            break;
+                        }
+                        let Some(mut remote) = send_slots[idx]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                        else {
+                            continue;
+                        };
+                        let outcome: Result<ClusterWorkerConfig, String> =
+                            (|| {
+                                let allow_non_loopback = !remote.joiner.endpoint.ip().is_loopback();
+                                let cert_der =
+                                    remote.creds.certificate_chain.first().cloned().ok_or_else(
+                                        || "missing issued worker certificate".to_owned(),
+                                    )?;
+                                let ca_der =
+                                    remote.creds.trust_roots.first().cloned().ok_or_else(|| {
+                                        "missing issued CA certificate".to_owned()
+                                    })?;
+                                let assignment = BootstrapAssignment {
+                                    job: job_id,
+                                    session: session_id,
+                                    worker: remote.worker_id,
+                                    incarnation: remote.incarnation,
+                                    endpoint: remote.joiner.endpoint.to_string(),
+                                    device_variant: device_kind.as_str().to_owned(),
+                                    partitions: remote.partitions.clone(),
+                                    certificate_der: cert_der,
+                                    private_key_der: remote.creds.private_key_der.clone(),
+                                    ca_der,
+                                    members: wire_members_ref.clone(),
+                                    allow_non_loopback,
+                                    timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
+                                };
+                                let sealed = seal_join_reply(
+                                    &JoinReply::Assigned(assignment),
+                                    &remote.joiner.nonce,
+                                    token_ref,
+                                )
+                                .map_err(|err| err.to_string())?;
+                                write_frame(
+                                    &mut remote.joiner.stream,
+                                    &sealed,
+                                    Duration::from_secs(15),
+                                )
+                                .map_err(|err| {
+                                    format!(
+                                        "failed to send assignment to worker {}: {err}",
+                                        remote.worker_id.0
+                                    )
+                                })?;
+                                let part_configs = remote
+                                    .partitions
+                                    .into_iter()
+                                    .map(|(id, spec)| PartitionConfig {
+                                        id,
+                                        threads: spec.threads,
+                                        budget_bytes: spec.budget_bytes,
+                                        device_ordinal: spec.device_ordinal,
+                                    })
+                                    .collect();
+                                Ok(ClusterWorkerConfig {
+                                    job: job_id,
+                                    session: session_id,
+                                    worker: remote.worker_id,
+                                    incarnation: remote.incarnation,
+                                    endpoint: remote.joiner.endpoint.to_string(),
+                                    device: device_kind,
+                                    partitions: part_configs,
+                                    identity: IdentityFiles::from_credentials(remote.creds),
+                                    members: members_ref.clone(),
+                                    allow_non_loopback,
+                                    timeout_ms: DEFAULT_WORKER_TIMEOUT_MS,
+                                })
+                            })();
+                        *config_slots[idx]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+                    }
+                });
+            }
+        });
+        for slot in config_slots {
+            let outcome = slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .ok_or_else(|| "internal error: missing worker assignment result".to_owned())?;
+            workers.push(outcome?);
         }
 
         // Start Node 0's co-located worker on a background thread using its pre-bound listener.
@@ -934,7 +1072,35 @@ fn bind_worker_listener(
     Ok((listener, advertised, listener_allows_non_loopback, None))
 }
 
+fn is_retryable_rendezvous_io(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::InvalidInput
+            | std::io::ErrorKind::AddrNotAvailable
+    )
+}
+
+fn rendezvous_retry_delay(attempt: u32, deadline: Instant) -> Duration {
+    let jitter = u64::from(
+        std::process::id()
+            .wrapping_mul(31)
+            .wrapping_add(attempt.wrapping_mul(17))
+            % 64,
+    );
+    let base = 20u64.saturating_mul(1u64 << attempt.min(3));
+    Duration::from_millis(base.saturating_add(jitter))
+        .min(deadline.saturating_duration_since(Instant::now()))
+}
+
 fn connect_rendezvous(master: &str, deadline: Instant) -> Result<TcpStream, String> {
+    let mut attempt = 0u32;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -962,20 +1128,16 @@ fn connect_rendezvous(master: &str, deadline: Instant) -> Result<TcpStream, Stri
             }
         }
         if let Some(err) = last_err {
-            let retryable = matches!(
-                err.kind(),
-                std::io::ErrorKind::ConnectionRefused
-                    | std::io::ErrorKind::TimedOut
-                    | std::io::ErrorKind::ConnectionReset
-            );
-            if !retryable || Instant::now() >= deadline {
+            if !is_retryable_rendezvous_io(&err) || Instant::now() >= deadline {
                 return Err(format!(
                     "failed to connect to coordinator rendezvous `{master}`: {err}"
                 ));
             }
-            std::thread::sleep(
-                Duration::from_millis(50).min(deadline.saturating_duration_since(Instant::now())),
-            );
+            let delay = rendezvous_retry_delay(attempt, deadline);
+            attempt = attempt.saturating_add(1);
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
         }
     }
 }
@@ -995,25 +1157,39 @@ pub fn run_worker_join(opts: &WorkerJoinOptions) -> Result<(), String> {
     let build = executable_digest()?;
 
     let deadline = Instant::now() + join_timeout;
-    let mut stream = connect_rendezvous(&opts.join, deadline)?;
-    let routed_local_ip = stream
-        .local_addr()
-        .map_err(|err| format!("rendezvous local_addr: {err}"))?
-        .ip();
-    let (tcp_listener, advertised_endpoint, listener_allows_non_loopback, server_name) =
-        bind_worker_listener(opts.bind.as_deref(), routed_local_ip)?;
-
-    let challenge: Challenge = read_frame(
-        &mut stream,
-        deadline.saturating_duration_since(Instant::now()),
-    )
-    .map_err(|err| format!("rendezvous challenge failed: {err}"))?;
+    let mut challenge_attempt = 0u32;
+    let (mut stream, challenge) = loop {
+        let mut stream = connect_rendezvous(&opts.join, deadline)?;
+        let challenge_budget = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(5));
+        match read_frame::<Challenge>(&mut stream, challenge_budget) {
+            Ok(challenge) => break (stream, challenge),
+            Err(wire::bootstrap::BootstrapError::Io(ref io_err))
+                if is_retryable_rendezvous_io(io_err) && Instant::now() < deadline =>
+            {
+                drop(stream);
+                let delay = rendezvous_retry_delay(challenge_attempt, deadline);
+                challenge_attempt = challenge_attempt.saturating_add(1);
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+            }
+            Err(err) => return Err(format!("rendezvous challenge failed: {err}")),
+        }
+    };
     if challenge.protocol != BOOTSTRAP_PROTOCOL_VERSION {
         return Err(format!(
             "rendezvous protocol version mismatch: coordinator sent {}",
             challenge.protocol
         ));
     }
+    let routed_local_ip = stream
+        .local_addr()
+        .map_err(|err| format!("rendezvous local_addr: {err}"))?
+        .ip();
+    let (tcp_listener, advertised_endpoint, listener_allows_non_loopback, server_name) =
+        bind_worker_listener(opts.bind.as_deref(), routed_local_ip)?;
 
     let request = JoinRequest {
         protocol: BOOTSTRAP_PROTOCOL_VERSION,

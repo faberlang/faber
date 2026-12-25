@@ -8,6 +8,9 @@ pub(super) struct Residency {
     pub(super) version: u64,
     /// Bytes allocated on each partition (including halos).
     pub(super) extent: Vec<(u64, u64)>,
+    /// True when `extent` is non-decreasing in both endpoints and distinct across partitions
+    /// (the slab layout), allowing `O(log P)` overlap invalidation instead of `O(P)` scans.
+    sorted_extents: bool,
     /// Bytes current on each partition, always contained in its extent. Fault
     /// records are tracked separately until their per-partition words combine.
     pub(super) valid: Vec<RangeSet>,
@@ -21,6 +24,11 @@ pub(super) enum FetchRefusal {
 
 impl Residency {
     pub(super) fn new(extent: Vec<(u64, u64)>) -> Self {
+        let sorted_extents = extent.len() > 1
+            && extent.first() != extent.last()
+            && extent
+                .windows(2)
+                .all(|pair| pair[0].0 <= pair[1].0 && pair[0].1 <= pair[1].1);
         let valid = extent
             .iter()
             .map(|&(lo, hi)| RangeSet::of(lo, hi))
@@ -28,6 +36,7 @@ impl Residency {
         Self {
             version: 0,
             extent,
+            sorted_extents,
             valid,
         }
     }
@@ -42,13 +51,63 @@ impl Residency {
     pub(super) fn written(&mut self, writer: usize, offset: u64, len: u64) -> Option<()> {
         self.bump_version()?;
         let end = offset.saturating_add(len);
+        if self.sorted_extents {
+            let (w_lo, w_hi) = self.extent[writer];
+            self.valid[writer].insert(offset.max(w_lo), end.min(w_hi));
+            if offset < end {
+                let first = self.extent.partition_point(|&(_, hi)| hi <= offset);
+                for partition in first..self.valid.len() {
+                    let (lo, hi) = self.extent[partition];
+                    if lo >= end {
+                        break;
+                    }
+                    if partition != writer && hi > offset {
+                        self.valid[partition].remove(offset, end);
+                    }
+                }
+            }
+            return Some(());
+        }
         for (partition, ranges) in self.valid.iter_mut().enumerate() {
+            let (lo, hi) = self.extent[partition];
             if partition == writer {
-                let (lo, hi) = self.extent[partition];
                 ranges.insert(offset.max(lo), end.min(hi));
-            } else {
+            } else if offset < hi && end > lo {
                 ranges.remove(offset, end);
             }
+        }
+        Some(())
+    }
+
+    /// Record a batch of disjoint per-partition writes in `O(P)` for replicas and
+    /// `O(k log P)` for sorted slabs, avoiding `O(P^2)` invalidation scans.
+    pub(super) fn written_batch(&mut self, writes: &[(usize, u64, u64)]) -> Option<()> {
+        if writes.len() <= 1 || self.sorted_extents {
+            for &(writer, offset, len) in writes {
+                self.written(writer, offset, len)?;
+            }
+            return Some(());
+        }
+        let mut all_written = RangeSet::default();
+        for &(_, offset, len) in writes {
+            self.bump_version()?;
+            let end = offset.saturating_add(len);
+            if offset < end {
+                all_written.insert(offset, end);
+            }
+        }
+        for (partition, ranges) in self.valid.iter_mut().enumerate() {
+            let (lo, hi) = self.extent[partition];
+            for &(start, stop) in all_written.ranges() {
+                if start < hi && stop > lo {
+                    ranges.remove(start, stop);
+                }
+            }
+        }
+        for &(writer, offset, len) in writes {
+            let (lo, hi) = self.extent[writer];
+            let end = offset.saturating_add(len);
+            self.valid[writer].insert(offset.max(lo), end.min(hi));
         }
         Some(())
     }
