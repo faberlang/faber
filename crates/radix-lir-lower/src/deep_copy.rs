@@ -499,6 +499,22 @@ impl FnLowerer<'_> {
         let AggregateLayoutKind::Struct { fields, .. } = &layout.kind else {
             return Err(refuse("aggregate-construct-kind-mismatch", &self.name));
         };
+        if layout.size == 0 && fields.is_empty() && named.is_empty() {
+            // Zero-field boxed structs carry no mutable storage; share a static
+            // non-null sentinel instead of allocating a 1-byte arena slot.
+            let zst_id = self.data.intern_raw_bytes(&[0]);
+            let box_ptr = self.emit_data_addr(&mut cursor.insts, zst_id);
+            let dest = self.resolve_place_typed(destination, cursor, completed)?;
+            return self.write_resolved_place(
+                dest,
+                LoweredValue::Handle {
+                    ptr: box_ptr,
+                    kind: HandleKind::BoxedStruct(def),
+                },
+                cursor,
+                completed,
+            );
+        }
         let box_size = layout.size.max(1);
         let box_ptr = self.emit_arena_alloc(&mut cursor.insts, box_size, layout.align.max(1));
         if !named_fields_cover_layout(&layout, fields, named) {

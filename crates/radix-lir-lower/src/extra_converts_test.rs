@@ -176,6 +176,7 @@ struct ExtraHost {
     last_text: Option<String>,
     last_array: Option<Vec<i64>>,
     last_map_fb_kinds: Option<(i32, i32)>,
+    map_new_calls: usize,
     traps: Vec<String>,
     saw_text_from_ascii: bool,
 }
@@ -195,6 +196,7 @@ impl Default for ExtraHost {
             last_text: None,
             last_array: None,
             last_map_fb_kinds: None,
+            map_new_calls: 0,
             traps: Vec::new(),
             saw_text_from_ascii: false,
         }
@@ -483,6 +485,7 @@ impl RuntimeHost for ExtraHost {
                 let (Scalar::I32(kk), Scalar::I32(vk)) = (args[1], args[2]) else {
                     panic!()
                 };
+                self.map_new_calls += 1;
                 let id = self.alloc_id();
                 self.map_fallbacks.insert(id, (kk, vk));
                 self.maps.insert(id, Vec::new());
@@ -2261,4 +2264,100 @@ fn wave_9d_bounded_array_to_valor_and_valor_collection_strictness() {
             ..
         }
     ));
+}
+
+#[test]
+fn valor_map_extraction_reuses_recovery_and_skips_alloc_on_mismatch() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let val_t = MirType::semantic(types.primitive(Primitive::Value));
+    let str_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let map_val_t =
+        MirType::semantic(types.intern(Type::Map(str_t.semantic_id(), val_t.semantic_id())));
+    let map_int_t =
+        MirType::semantic(types.intern(Type::Map(str_t.semantic_id(), i64_t.semantic_id())));
+
+    let mut host = ExtraHost::default();
+    let mp_raw = host.alloc_id();
+    host.maps.insert(mp_raw, Vec::new());
+    let vm = host.alloc_id();
+    host.vals.insert(vm, MockVal::Map(mp_raw));
+    let v_int = host.alloc_id();
+    host.vals.insert(v_int, MockVal::Int(42));
+
+    // 1. `valor -> map<string, value>` with an already-materialized matching recovery map
+    //    must reuse that handle as the `valor_get_map_or` fallback (1 `map_new`, not 2).
+    let empty_map_stmt = MirStatement {
+        kind: MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: map_val_t,
+                fields: MirAggregateFields::Keyed(vec![]),
+            },
+        },
+        span: span(),
+    };
+    let p_reuse = mk_fn(
+        vec![param(0, val_t)],
+        vec![local(1, map_val_t), local(2, map_val_t)],
+        vec![
+            empty_map_stmt,
+            mk_convert(
+                MirPlace::local(MirLocalId(2)),
+                place(0),
+                val_t,
+                map_val_t,
+                vec![],
+                Some(place(1)),
+            ),
+        ],
+        Some(place(2)),
+        map_val_t,
+    );
+    let lir_reuse = lower_decode(&types, &interner, p_reuse);
+    host.map_new_calls = 0;
+    host.last_map_fb_kinds = None;
+    assert_eq!(
+        run_decoded(&lir_reuse, &[Scalar::Ptr(vm)], &mut host),
+        Outcome::Returned(vec![Scalar::Ptr(mp_raw)])
+    );
+    assert_eq!(
+        host.map_new_calls, 1,
+        "expected recovery map to be reused as valor_get_map_or fallback"
+    );
+    assert_eq!(
+        host.last_map_fb_kinds,
+        Some((VALUE_KIND_TEXT as i32, VALUE_KIND_VALOR as i32))
+    );
+
+    // 2. `valor -> map<string, signed>` on a non-map must allocate 0 maps before trapping.
+    let p_int_map = mk_fn(
+        vec![param(0, val_t)],
+        vec![local(1, map_int_t)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(1)),
+            place(0),
+            val_t,
+            map_int_t,
+            vec![],
+            None,
+        )],
+        Some(place(1)),
+        map_int_t,
+    );
+    let lir_int_map = lower_decode(&types, &interner, p_int_map);
+    host.map_new_calls = 0;
+    assert!(matches!(
+        run_decoded(&lir_int_map, &[Scalar::Ptr(v_int)], &mut host),
+        Outcome::Trapped {
+            kind: TrapKind::ConversionFailed,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.map_new_calls, 0,
+        "failing valor -> map extraction must not allocate output map before type check"
+    );
 }
