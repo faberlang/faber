@@ -33,6 +33,7 @@ import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
 import from "norma:process"
+import from "./entry"
 import from "./module"
 
 @ public
@@ -42,15 +43,19 @@ class EmitArgs {
     mut string arch = ""
     mut string opt_level = "none"
     mut string emit_mode = "ll"
+    mut string token_true = "true"
+    mut string token_false = "false"
+    mut string token_none = "none"
+    mut string token_tuple = "tuple"
 }
 
 @ public
 fn capabilities_json() → string {
-    return «{↵  "protocol_version": 1,↵  "target": "llvm",↵  "description": "Pure-Faber LLVM 18+ textual IR (.ll) emitter plugin over +++ sexp lir",↵  "output_extension": "ll",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "i128-arith-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "mul-ovf-64-v1",↵        "multi-return-v1",↵        "saturating-arith-v1"↵      ]↵    }↵  ]↵}»
+    return «{↵  "protocol_version": 1,↵  "target": "llvm",↵  "description": "Pure-Faber LLVM 18+ textual IR (.ll) emitter plugin over +++ sexp lir",↵  "output_extension": "ll",↵  "supports_package": true,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "atomics-v1",↵        "float-32-v1",↵        "float-64-v1",↵        "fma-v1",↵        "func-addr-v1",↵        "i128-arith-v1",↵        "int-64-v1",↵        "int-div-v1",↵        "mul-ovf-64-v1",↵        "multi-return-v1",↵        "saturating-arith-v1",↵        "simd-128-v1"↵      ]↵    }↵  ]↵}»
 }
 
 fn usage_text() → string {
-    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [path|-]>"
+    return "usage: faber-emit-llvm <capabilities | emit [-o|--output <path>] [--arch <triple>] [--opt <none|basic|O2|O3>] [--emit <ll|bc|o|asm>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>"
 }
 
 fn write_usage_refusal(string message) → void {
@@ -123,6 +128,46 @@ fn parse_one_emit_arg(list<string> args, signed idx, mut EmitArgs out) → signe
 
     if arg.starts_with("--emit=") {
         out.emit_mode ← validate_emit_mode(require_suffix(arg, 7, "--emit"))
+        return idx + 1
+    }
+
+    if arg ≡ "--token-true" {
+        out.token_true ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-true=") {
+        out.token_true ← arg.slice(13, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-false" {
+        out.token_false ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-false=") {
+        out.token_false ← arg.slice(14, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-none" {
+        out.token_none ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-none=") {
+        out.token_none ← arg.slice(13, arg.length()) ⊥ ""
+        return idx + 1
+    }
+
+    if arg ≡ "--token-tuple" {
+        out.token_tuple ← require_arg_value(args, idx, arg)
+        return idx + 2
+    }
+
+    if arg.starts_with("--token-tuple=") {
+        out.token_tuple ← arg.slice(14, arg.length()) ⊥ ""
         return idx + 1
     }
 
@@ -221,9 +266,10 @@ main {
     }
 
     mut string ll ← ""
+    let entry.DisplayTokens tokens ← entry.DisplayTokens { token_true ← opts.token_true, token_false ← opts.token_false, token_none ← opts.token_none, token_tuple ← opts.token_tuple }
 
     do {
-        ll ← module.emit_document(input_doc, opts.arch)
+        ll ← module.emit_document_with_tokens(input_doc, opts.arch, tokens)
     }
     catch err {
         protocol.write_refusal(module.to_refusal(err))
@@ -267,18 +313,18 @@ describe "LLVM plugin capabilities" {
         assert json.contains(«"tier": "lir"»)
         assert json.contains(«"schema_version": 1»)
         assert json.contains(«"formats": [1]»)
+        assert json.contains(«"atomics-v1"»)
         assert json.contains(«"float-32-v1"»)
         assert json.contains(«"float-64-v1"»)
         assert json.contains(«"fma-v1"»)
+        assert json.contains(«"func-addr-v1"»)
         assert json.contains(«"i128-arith-v1"»)
         assert json.contains(«"int-64-v1"»)
         assert json.contains(«"int-div-v1"»)
         assert json.contains(«"mul-ovf-64-v1"»)
         assert json.contains(«"multi-return-v1"»)
         assert json.contains(«"saturating-arith-v1"»)
-        assert ¬ json.contains(«"atomics-v1"»)
-        assert ¬ json.contains(«"func-addr-v1"»)
-        assert ¬ json.contains(«"simd-128-v1"»)
+        assert json.contains(«"simd-128-v1"»)
     }
 }
 
@@ -290,19 +336,31 @@ describe "LLVM plugin CLI argument parsing" {
         assert defaults.arch ≡ ""
         assert defaults.opt_level ≡ "none"
         assert defaults.emit_mode ≡ "ll"
+        assert defaults.token_true ≡ "true"
+        assert defaults.token_false ≡ "false"
+        assert defaults.token_none ≡ "none"
+        assert defaults.token_tuple ≡ "tuple"
 
-        let cli_main.EmitArgs parsed ← cli_main.parse_emit_args(["emit", "-o", "out.ll", "--arch", "aarch64-apple-darwin", "--opt", "O2", "--emit", "ll", "in.lir"]) ⊥ cli_main.EmitArgs {}
+        let cli_main.EmitArgs parsed ← cli_main.parse_emit_args(["emit", "-o", "out.ll", "--arch", "aarch64-apple-darwin", "--opt", "O2", "--emit", "ll", "--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta", "in.lir"]) ⊥ cli_main.EmitArgs {}
         assert parsed.output_path ≡ "out.ll"
         assert parsed.arch ≡ "aarch64-apple-darwin"
         assert parsed.opt_level ≡ "O2"
         assert parsed.emit_mode ≡ "ll"
+        assert parsed.token_true ≡ "verum"
+        assert parsed.token_false ≡ "falsum"
+        assert parsed.token_none ≡ "nihil"
+        assert parsed.token_tuple ≡ "iuncta"
         assert parsed.input_path ≡ "in.lir"
 
-        let cli_main.EmitArgs eq_parsed ← cli_main.parse_emit_args(["emit", "--output=a.ll", "--arch=x86_64-unknown-linux-gnu", "--opt=O3", "--emit=o", "-"]) ⊥ cli_main.EmitArgs {}
+        let cli_main.EmitArgs eq_parsed ← cli_main.parse_emit_args(["emit", "--output=a.ll", "--arch=x86_64-unknown-linux-gnu", "--opt=O3", "--emit=o", "--token-true=yes", "--token-false=no", "--token-none=", "--token-tuple=pair", "-"]) ⊥ cli_main.EmitArgs {}
         assert eq_parsed.output_path ≡ "a.ll"
         assert eq_parsed.arch ≡ "x86_64-unknown-linux-gnu"
         assert eq_parsed.opt_level ≡ "O3"
         assert eq_parsed.emit_mode ≡ "o"
+        assert eq_parsed.token_true ≡ "yes"
+        assert eq_parsed.token_false ≡ "no"
+        assert eq_parsed.token_none ≡ ""
+        assert eq_parsed.token_tuple ≡ "pair"
         assert eq_parsed.input_path ≡ "-"
     }
 
@@ -313,6 +371,10 @@ describe "LLVM plugin CLI argument parsing" {
         assert parse_err(["emit", "--opt", "O9"]) ≢ ""
         assert parse_err(["emit", "--emit", "exe"]) ≢ ""
         assert parse_err(["emit", "--output="]) ≢ ""
+        assert parse_err(["emit", "--token-true"]) ≢ ""
+        assert parse_err(["emit", "--token-false"]) ≢ ""
+        assert parse_err(["emit", "--token-none"]) ≢ ""
+        assert parse_err(["emit", "--token-tuple"]) ≢ ""
         assert parse_err(["emit", "a.lir", "b.lir"]) ≢ ""
     }
 }
