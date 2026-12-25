@@ -1010,6 +1010,7 @@ fn copy_shape_obligations(
     let mut new_proven_slices = Vec::new();
     let mut new_proven_ats = Vec::new();
     let mut new_suffix_slices = Vec::new();
+    let mut new_exact_host_exprs = Vec::new();
     for (&old_id, &new_id) in expr_id_map {
         if let Some(relations) = obligations.calls.get(&old_id).cloned() {
             new_calls.push((new_id, relations));
@@ -1032,6 +1033,9 @@ fn copy_shape_obligations(
         if obligations.suffix_slices.contains(&old_id) {
             new_suffix_slices.push(new_id);
         }
+        if let Some(range) = obligations.exact_host_exprs.get(&old_id).cloned() {
+            new_exact_host_exprs.push((new_id, range));
+        }
     }
     obligations.calls.extend(new_calls);
     obligations
@@ -1042,6 +1046,7 @@ fn copy_shape_obligations(
     obligations.proven_slices.extend(new_proven_slices);
     obligations.proven_ats.extend(new_proven_ats);
     obligations.suffix_slices.extend(new_suffix_slices);
+    obligations.exact_host_exprs.extend(new_exact_host_exprs);
 }
 
 fn copy_tensor_edge_policies(

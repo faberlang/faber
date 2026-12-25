@@ -2270,7 +2270,15 @@ fn declaration_store_shape_pins_survive_fhir_round_trip() {
         let artifact = crate::hir::serialize::from_analyzed(&direct, "shape-store", name);
         let bytes = serialize_text(&artifact);
         let loaded = load_text(&bytes).expect("shape obligations survive validated FHIR load");
-        assert_eq!(loaded.shape_obligations, direct.shape_obligations, "{name}");
+        let mut expected_shapes = direct.shape_obligations.clone();
+        expected_shapes.exact_host_exprs.clear();
+        expected_shapes.exact_host_locals.clear();
+        assert_eq!(loaded.shape_obligations, expected_shapes, "{name}");
+        assert!(
+            loaded.shape_obligations.exact_host_exprs.is_empty()
+                && loaded.shape_obligations.exact_host_locals.is_empty(),
+            "{name}: in-memory exact host intervals are not serialized in the FHIR wire schema"
+        );
     }
     assert!(pinned > 0, "no fixture exercised a declaration-store pin");
 }

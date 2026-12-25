@@ -1,4 +1,5 @@
-//! Shape equalities, generic size witnesses, and bounds proofs retained by typechecking.
+//! Shape equalities, generic size witnesses, bounds proofs, and exact host integer intervals
+//! retained by typechecking.
 //!
 //! `passes::typecheck::index_infer` records equalities that cannot be discharged statically;
 //! `passes::typecheck::flow_range_index` records accesses whose bounds are proven. This file
@@ -24,6 +25,7 @@ use crate::{DefId, HirId};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Span;
 use radix_types::IndexId;
+use radix_types::numeric_range::ExactRange;
 
 /// Equality required between two dimension expressions at a runtime boundary.
 ///
@@ -132,4 +134,14 @@ pub struct ShapeObligationTable {
     /// `MethodCall` expression IDs for text `sectio`/`slice` whose end argument is a pure
     /// `s.length()` on the same unmodified binding `s` (`s.slice(start, s.length())`).
     pub suffix_slices: FxHashSet<HirId>,
+    /// Exact mathematical intervals retained in memory for host expressions.
+    ///
+    /// Not serialized in the portable `radix-hir-fhir` wire schema; wire decode
+    /// leaves this empty, which consumers treat conservatively as unknown.
+    pub exact_host_exprs: FxHashMap<HirId, ExactRange>,
+    /// Exact mathematical intervals retained in memory for immutable inferred host locals.
+    ///
+    /// Not serialized in the portable `radix-hir-fhir` wire schema; wire decode
+    /// leaves this empty, which consumers treat conservatively as unknown.
+    pub exact_host_locals: FxHashMap<DefId, ExactRange>,
 }
