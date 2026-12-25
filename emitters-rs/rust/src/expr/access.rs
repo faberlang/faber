@@ -881,18 +881,19 @@ fn field_access_object_type(
     emitter: &ExprEmitter<'_, '_>,
     object: &HirExpression,
 ) -> Option<TypeId> {
-    match &object.kind {
+    let raw = match &object.kind {
         HirExpressionKind::Path(def_id) => emitter
             .codegen
             .binding_type(*def_id)
-            .or_else(|| emitter.codegen.binding_type_by_generated_name(*def_id))
-            .or(object.ty),
+            .or(object.ty)
+            .or_else(|| emitter.codegen.binding_type_by_generated_name(*def_id)),
         HirExpressionKind::NonNull(inner, _) => {
             let inner_ty = field_access_object_type(emitter, inner).or(inner.ty)?;
             Some(option_inner_or_self(inner_ty, emitter.types))
         }
         _ => object.ty,
-    }
+    }?;
+    Some(option_inner_or_self(raw, emitter.types))
 }
 
 fn struct_def_id_of(type_id: TypeId, types: &TypeTable) -> Option<DefId> {
@@ -1301,7 +1302,7 @@ pub(super) fn generate_index_expr_with_emitter(
         if !text_key || !literal_key {
             emitter.writer.write("&");
         }
-        emitter.expr(index)?;
+        emitter.generate_narrowed_use(index)?;
         emitter.writer.write(&format!(
             ").cloned(){}",
             trap_form::some_close(TrapKind::LedgerKey)

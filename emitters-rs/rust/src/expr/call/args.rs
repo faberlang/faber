@@ -279,6 +279,31 @@ fn write_ref_field_place_arg(
     Ok(true)
 }
 
+fn arg_conflicts_with_later_mut_arg(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    arg: &HirExpression,
+    later_args: &[HirCallArg],
+    later_params: &[super::super::super::FunctionParamInfo<'_>],
+) -> bool {
+    let Some(root) = super::receiver_place_root(codegen, arg) else {
+        return false;
+    };
+    if codegen.imported_namespace_module(root).is_some() {
+        return false;
+    }
+    later_args.iter().enumerate().any(|(offset, later)| {
+        let direct_mut = matches!(later.marker, Some(radix_hir::HirArgMarker::Mut))
+            || later_params.get(offset).is_some_and(|param| {
+                types.peel_access_marker(param.ty).0 == Some(AccessMarker::Mut)
+            });
+        if direct_mut && super::receiver_place_root(codegen, &later.expr) == Some(root) {
+            return true;
+        }
+        super::index_conflicts_with_receiver_root(codegen, types, arg, &later.expr)
+    })
+}
+
 /// A `ref` (or inferred-borrow) argument naming a `LazyLock` module-constant
 /// set borrows the static without cloning its `HashSet`:
 /// - in standard mode, lends `*__faber_const_<name>` directly after `&`;
@@ -693,15 +718,14 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                     // A shared borrow of a field chain lends the field itself.
                     // A later argument may invoke a mutable method on the
                     // owner. Snapshot only this argument before that call.
-                    if inferred_borrow
-                        && args[idx + 1..].iter().any(|later| {
-                            super::index_conflicts_with_receiver_root(
-                                emitter.codegen,
-                                emitter.types,
-                                &arg.expr,
-                                &later.expr,
-                            )
-                        })
+                    if marker == Some(AccessMarker::Ref)
+                        && arg_conflicts_with_later_mut_arg(
+                            emitter.codegen,
+                            emitter.types,
+                            &arg.expr,
+                            &args[idx + 1..],
+                            &params[idx + 1..],
+                        )
                     {
                         emitter.writer.write(".clone()");
                     }
@@ -723,6 +747,18 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                             Some(call_arg_ty),
                             marker == Some(AccessMarker::Copy) || marker.is_none(),
                         )?;
+                        if marker == Some(AccessMarker::Ref)
+                            && !shared_collection_carrier
+                            && arg_conflicts_with_later_mut_arg(
+                                emitter.codegen,
+                                emitter.types,
+                                &arg.expr,
+                                &args[idx + 1..],
+                                &params[idx + 1..],
+                            )
+                        {
+                            emitter.writer.write(".clone()");
+                        }
                     }
                 }
             }

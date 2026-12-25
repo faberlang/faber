@@ -588,6 +588,9 @@ pub struct RustCodegen<'a> {
     /// Text iteration binders emit Rust `char`, not bounded-text storage.
     scalar_char_binders: OnceCell<FxHashSet<DefId>>,
 
+    /// Bindings read more than once (or inside any loop) in this module.
+    reused_path_defs: OnceCell<FxHashSet<DefId>>,
+
     /// Active read-region bindings during fast-body/variant emission:
     /// tensor root definition -> (variable, dims, access form).
     read_region_bindings: RefCell<FxHashMap<DefId, ReadRegionBinding>>,
@@ -1056,6 +1059,7 @@ impl<'a> RustCodegen<'a> {
             binding_types: RefCell::new(FxHashMap::default()),
             binding_types_by_name: RefCell::new(FxHashMap::default()),
             scalar_char_binders: OnceCell::new(),
+            reused_path_defs: OnceCell::new(),
             local_inits: crate::expr::LocalInits::collect(hir, types),
             read_region_bindings: RefCell::new(FxHashMap::default()),
             read_region_variants: RefCell::new(Vec::new()),
@@ -1555,6 +1559,78 @@ impl<'a> RustCodegen<'a> {
                 };
                 finder.visit_program(self.hir);
                 finder.binders
+            })
+            .contains(&def)
+    }
+
+    pub(super) fn binding_reused_or_in_loop(&self, def: DefId) -> bool {
+        self.reused_path_defs
+            .get_or_init(|| {
+                struct ReusedFinder {
+                    counts: FxHashMap<DefId, usize>,
+                    loop_depth: u32,
+                    in_loop: FxHashSet<DefId>,
+                }
+                impl radix_hir::visit::HirVisitor for ReusedFinder {
+                    fn visit_expr(&mut self, expr: &HirExpression) {
+                        match &expr.kind {
+                            HirExpressionKind::Path(def_id) => {
+                                *self.counts.entry(*def_id).or_insert(0) += 1;
+                                if self.loop_depth > 0 {
+                                    self.in_loop.insert(*def_id);
+                                }
+                            }
+                            HirExpressionKind::Assign(target, value) => {
+                                if !matches!(target.kind, HirExpressionKind::Path(_)) {
+                                    self.visit_expr(target);
+                                }
+                                self.visit_expr(value);
+                            }
+                            HirExpressionKind::ConversionAssign {
+                                target,
+                                source,
+                                recovery,
+                                ..
+                            } => {
+                                if !matches!(target.kind, HirExpressionKind::Path(_)) {
+                                    self.visit_expr(target);
+                                }
+                                self.visit_expr(source);
+                                if let Some(recovery) = recovery {
+                                    self.visit_expr(recovery);
+                                }
+                            }
+                            HirExpressionKind::ShapedConversionAssign(assignment) => {
+                                if !matches!(assignment.target.kind, HirExpressionKind::Path(_)) {
+                                    self.visit_expr(&assignment.target);
+                                }
+                                self.visit_expr(&assignment.source);
+                                if let Some(recovery) = &assignment.recovery {
+                                    self.visit_expr(recovery);
+                                }
+                            }
+                            HirExpressionKind::For { .. } | HirExpressionKind::ForRange { .. } => {
+                                self.loop_depth += 1;
+                                radix_hir::visit::walk_expr(self, expr);
+                                self.loop_depth -= 1;
+                            }
+                            _ => radix_hir::visit::walk_expr(self, expr),
+                        }
+                    }
+                }
+                let mut finder = ReusedFinder {
+                    counts: FxHashMap::default(),
+                    loop_depth: 0,
+                    in_loop: FxHashSet::default(),
+                };
+                radix_hir::visit::HirVisitor::visit_program(&mut finder, self.hir);
+                let mut reused = finder.in_loop;
+                for (def_id, count) in finder.counts {
+                    if count > 1 {
+                        reused.insert(def_id);
+                    }
+                }
+                reused
             })
             .contains(&def)
     }
@@ -4220,6 +4296,11 @@ impl<'a> RustCodegen<'a> {
             .as_deref()
     }
 
+    pub(super) fn is_option_param_def(&self, def_id: DefId) -> bool {
+        let def_id = self.emitted_binding_def(def_id);
+        self.option_param_defs.contains(&def_id)
+    }
+
     pub(super) fn binding_stores_option(&self, def_id: DefId) -> bool {
         let def_id = self.emitted_binding_def(def_id);
         self.option_param_defs.contains(&def_id)
@@ -4862,6 +4943,8 @@ impl<'a> RustCodegen<'a> {
                     self.bindings.insert(*def_id, *state_ty);
                 }
                 if let radix_hir::HirExpressionKind::For {
+                    mode,
+                    iter,
                     coordinates,
                     body,
                     binding: def_id,
@@ -4870,7 +4953,29 @@ impl<'a> RustCodegen<'a> {
                 } = &expr.kind
                 {
                     if let Some(binding_ty) = binding_ty {
-                        self.bindings.insert(*def_id, *binding_ty);
+                        let resolved_ty = if *mode == radix_hir::HirForMode::From
+                            && let HirExpressionKind::Array(elements) = &iter.kind
+                            && !elements.is_empty()
+                            && elements.iter().all(|element| {
+                                matches!(
+                                    element,
+                                    radix_hir::HirArrayElement::Expr(HirExpression {
+                                        kind: HirExpressionKind::Literal(
+                                            radix_hir::HirLiteral::String(_),
+                                        ),
+                                        ..
+                                    })
+                                )
+                            })
+                            && matches!(
+                                crate::type_shape::type_from_id(*binding_ty, self.types),
+                                Type::BoundedString { .. }
+                            ) {
+                            self.types.primitive(radix_types::Primitive::String)
+                        } else {
+                            *binding_ty
+                        };
+                        self.bindings.insert(*def_id, resolved_ty);
                     }
                     for (coordinate, _) in coordinates {
                         if let Some(ty) = binding_use_type(*coordinate, body) {
@@ -4879,6 +4984,24 @@ impl<'a> RustCodegen<'a> {
                             let ty = self.types.nullable_inner(ty).unwrap_or(ty);
                             self.bindings.insert(*coordinate, ty);
                         }
+                    }
+                }
+                if let radix_hir::HirExpressionKind::Sort {
+                    source,
+                    binding: Some((def_id, _)),
+                    ..
+                } = &expr.kind
+                    && let Some(source_ty) = source.ty
+                {
+                    let (_, payload) = self.types.peel_access_marker(source_ty);
+                    let elem_ty = match crate::type_shape::type_from_id(payload, self.types) {
+                        Type::Array(elem)
+                        | Type::BoundedArray { element: elem, .. }
+                        | Type::RangedArray { element: elem, .. } => Some(elem),
+                        _ => None,
+                    };
+                    if let Some(elem_ty) = elem_ty {
+                        self.bindings.insert(*def_id, elem_ty);
                     }
                 }
                 // NR-4 range products still need body-use refinement: unlike
