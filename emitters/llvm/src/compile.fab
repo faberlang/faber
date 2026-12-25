@@ -592,6 +592,7 @@ fn format_failure_detail(string clang_path, signed status, string stderr) → st
     return "clang `§` exited with status §: §"(clang_path, status, trimmed)
 }
 
+@ public
 fn run_clang_argv(list<string> argv, string clang_path, string emit_mode, string ll, string tmp_dir, string tmp_out) → list<b8> ⇥ CompileError {
     let process.CaptureOptions opts ← process.CaptureOptions { stdin ← ll, timeout_ms ← COMPILE_TIMEOUT_MS }
     mut value raw ← null
@@ -961,11 +962,10 @@ describe "LLVM compile fail-closed guarantees" {
         assert r.item ≡ "clang"
     }
 
-    test "fails closed on spawn failure without creating partial output file" {
+    test "fails closed on non-executable --clang override before creating scratch directories" {
         let string dir ← fs.create_temp_dir("", "faber-llvm-cmp-test-") ⊥ ""
         assert ¬ dir.is_empty()
         let string fake_clang ← fs.join([dir, "not_a_clang"])
-        let string out_path ← fs.join([dir, "never_created.o"])
         fs.write_file(fake_clang, "not executable") ⊥ pass
 
         do {
@@ -975,9 +975,29 @@ describe "LLVM compile fail-closed guarantees" {
         catch err {
             assert err.issue ≡ toolchain.ISSUE_PROBE_FAILED
             assert err.exit_code ≡ protocol.EXIT_SOFTWARE
-            assert ¬ fs.exists(out_path)
         }
 
         fs.remove_tree(dir) ⊥ pass
+    }
+
+    test "run_clang_argv cleans up isolated scratch directory on spawn failure" {
+        let string parent_dir ← fs.create_temp_dir("", "faber-llvm-cmp-test-") ⊥ ""
+        assert ¬ parent_dir.is_empty()
+        let string tmp_dir ← fs.create_temp_dir(parent_dir, "faber-llvm-compile-") ⊥ ""
+        assert ¬ tmp_dir.is_empty()
+        let string tmp_out ← fs.join([tmp_dir, "out.o"])
+
+        do {
+            let _ ? ← cmp.run_clang_argv(["/nonexistent/clang-bin", "-x", "ir", "-c", "-o", tmp_out, "-"], "/nonexistent/clang-bin", "o", "; empty\n", tmp_dir, tmp_out)
+            assert false
+        }
+        catch err {
+            assert err.issue ≡ cmp.ISSUE_TOOLCHAIN_FAILED
+            assert err.exit_code ≡ protocol.EXIT_SOFTWARE
+            assert ¬ fs.exists(tmp_dir)
+            assert ¬ fs.exists(tmp_out)
+        }
+
+        fs.remove_tree(parent_dir) ⊥ pass
     }
 }
