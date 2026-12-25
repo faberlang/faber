@@ -716,6 +716,8 @@ fn exec_function(
     }
 }
 
+pub mod provider;
+
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod tests;
