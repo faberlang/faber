@@ -85,6 +85,11 @@ Every `Ty` variant from `crates/radix-lir/src/types.rs` maps bijectively to one 
 
 LIR carries no aggregate value types in SSA; structs, unions, and optionals are lowered to scalars and `StackSlot`s before entering LIR. LLVM aggregate types `{ T0, T1 }` appear **only** as internal ABI carriers for `IntBinOvf` results, `cmpxchg` results, and 2-value `CallConv::FaberFast` returns.
 
+**`V128` schema-1 operation surface** (`crates/radix-lir/src/validate.rs`, `crates/radix-lir/src/semantics.rs`, `native/norma/src/lir/validate.fab`):
+
+- **Admitted operations:** `Op::Load` (natural `align 16`, `Unaligned` → `1`, `Bytes(n)` → `n`, optional `volatile`), `Op::Store` (same alignment and `volatile` rules), and `Op::Select` (scalar `i8` condition lowered as `icmp ne i8 %cond, 0` + whole-vector `select i1 %c, <vec> %when_true, <vec> %when_false`, **not** a per-lane mask select). `V128` values also pass through block params / `phi`, `Call`/`CallImport`/`CallIndirect`, `Return` (including 2-value `{ <vec>, <vec> }` under `FaberFast`), and 16-byte aligned `StackSlot`s.
+- **Not admitted in schema 1:** `Op::Const` (no `Constant::V128` variant), `Op::IntBin`, `Op::IntBinOvf`, `Op::IntBinSat`, `Op::Bit`, `Op::BitNot`, `Op::FloatBin`, `Op::Fma`, `Op::Cmp`, `Op::Atomic`, and `Op::Convert` (including `ConvertOp::Bitcast`: neither `v128.<lane1> <-> v128.<lane2>` nor `v128 <-> i128` is permitted; `Bitcast` admits only `f32<->i32`, `f64<->i64`, and `ptr<->i64`). `Scalar::V128` in `semantics.rs` carries raw 16-byte payloads for oracle byte conversion only.
+
 ### 2.2 All 8 `Constant` variants
 
 | LIR `Constant` | LLVM 18+ literal / materialization | Notes |
@@ -452,7 +457,9 @@ Indirect call through `ptr %callee` using the explicit call-site `sig` (never in
 
 ### 3.24 `Atomic { op, addr, val, expected, ordering }`
 
-Gated by `Feature::Atomics`. Operands are validated integer scalars (`validate.rs:1017-1160`). LLVM alignment is always natural `<T.canonical_byte_size()>` (LLVM requires atomic accesses to be naturally aligned).
+Gated by `Feature::Atomics`. Operands are validated **integer scalars only** (`i8`, `i16`, `i32`, `i64`, `i128`; `validate.rs:1017-1160`, `validate.fab`). `Ty::Ptr`, `Ty::F32`, `Ty::F64`, and `Ty::V128` are **not** admitted by LIR schema 1 validation and fail closed (`llvm_validation_failed`, exit `65`). LLVM alignment is always natural `<T.canonical_byte_size()>` (`i8=1, i16=2, i32=4, i64=8, i128=16`), as LLVM requires atomic accesses to be naturally aligned.
+
+Wire/IR operand order note: `(atomic cmpxchg <ord> <addr> <val> <expected>)` places the desired new value (`val`) **before** the comparison value (`expected`), whereas LLVM IR `cmpxchg ptr %addr, <T> %expected, <T> %val <succ> <fail>, align <sz>` takes `expected` **before** `val`.
 
 `Ordering` mapping for atomics:
 
@@ -472,7 +479,7 @@ Gated by `Feature::Atomics`. Operands are validated integer scalars (`validate.r
 | `Exchange` | `%r = atomicrmw xchg ptr %addr, <T> %val <ord>, align <sz>` | All 5 orderings legal |
 | `CompareExchange` | `%p = cmpxchg ptr %addr, <T> %expected, <T> %val <succ> <fail>, align <sz>` then `%r = extractvalue { <T>, i1 } %p, 0` | All 5 orderings map cleanly via the table above; **never** expose element 1 (LIR returns previous value only) |
 
-Note: `i128` atomics emit standard LLVM `i128` atomic instructions; on targets lacking lock-free 128-bit hardware support, Phase 3 linking requires target libatomic support or an explicit target-profile refusal.
+Note on `i128` atomics: unlike `emitters/isa` (which fails closed on `i128` atomics), `emitters/llvm` emits standard LLVM `i128` atomic instructions (`align 16`), which pass LLVM 18+/23 verification. On targets lacking lock-free 128-bit hardware atomics (e.g. baseline `x86_64` without `cmpxchg16b` or `riscv64` without `zacas`), Phase 3 linking requires target `libatomic` support or an explicit target-profile refusal.
 
 ## 4. Control flow and `phi` lowering
 
