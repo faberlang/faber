@@ -6,6 +6,7 @@ locale = "en"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/storage"
+import from "norma:lir/types"
 
 fn mk_func(signed id, signed rev) → ir.Func {
     let ir.Origin orig ← ir.origin(id, 0, -1, 0)
@@ -124,10 +125,53 @@ fn check_identity_origin_duplicates_and_stale() → void {
 }
 
 fn check_error_kind_names_complete() → void {
-    let list<storage.StorageErrorKind> all ← [storage.StorageErrorKind.InvalidId, storage.StorageErrorKind.DuplicateSlot, storage.StorageErrorKind.DuplicateSymbol, storage.StorageErrorKind.DuplicateAccess, storage.StorageErrorKind.UnknownSlot, storage.StorageErrorKind.UnknownSymbol, storage.StorageErrorKind.InvalidSize, storage.StorageErrorKind.InvalidAlignment, storage.StorageErrorKind.RangeOverflow, storage.StorageErrorKind.ReadonlyStore, storage.StorageErrorKind.OpaqueHandleDereference, storage.StorageErrorKind.MissingOrigin, storage.StorageErrorKind.StaleRevision]
+    let list<storage.StorageErrorKind> all ← [storage.StorageErrorKind.InvalidId, storage.StorageErrorKind.DuplicateSlot, storage.StorageErrorKind.DuplicateSymbol, storage.StorageErrorKind.DuplicateAccess, storage.StorageErrorKind.UnknownSlot, storage.StorageErrorKind.UnknownSymbol, storage.StorageErrorKind.InvalidSize, storage.StorageErrorKind.InvalidAlignment, storage.StorageErrorKind.RangeOverflow, storage.StorageErrorKind.OverlappingRegions, storage.StorageErrorKind.ReadonlyStore, storage.StorageErrorKind.OpaqueHandleDereference, storage.StorageErrorKind.MissingOrigin, storage.StorageErrorKind.StaleRevision, storage.StorageErrorKind.UnknownFunc, storage.StorageErrorKind.InvalidProfile]
 
     for from all let k {
         assert storage.storage_error_kind_name(k).length() ≻ 0
+    }
+
+    assert storage.addr_ref_kind_name(storage.AddrRefKind.StackAddr) ≡ "stack-addr"
+    assert storage.addr_ref_kind_name(storage.AddrRefKind.DataAddr) ≡ "data-addr"
+    assert storage.addr_ref_kind_name(storage.AddrRefKind.FuncAddr) ≡ "func-addr"
+    assert storage.bulk_mem_kind_name(storage.BulkMemKind.MemCopy) ≡ "mem-copy"
+    assert storage.bulk_mem_kind_name(storage.BulkMemKind.MemZero) ≡ "mem-zero"
+}
+
+fn check_module_derivation_and_proofs() → void {
+    let ir.Origin o0 ← ir.origin(0, 0, 0, 0)
+    let ir.Origin o1 ← ir.origin(0, 0, 1, 0)
+    let ir.Origin o2 ← ir.origin(0, 0, 2, 0)
+    let ir.Origin o3 ← ir.origin(0, 0, 3, 0)
+    let ir.Origin o4 ← ir.origin(0, 0, 4, 0)
+    let ir.Origin o5 ← ir.origin(0, 0, 5, 0)
+    let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+    let ir.StackSlot slot0 ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+    let list<ir.Inst> insts ← [ir.make_scalar_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o0), ir.make_scalar_inst(1, 1, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o1), ir.make_scalar_inst(2, 2, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 1 }, o2), ir.make_scalar_inst(3, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 8 } }, o3), ir.make_void_inst(4, variant ir.ScalarOp.MemCopy { dst ← 2, src ← 1, len ← 3 }, o4), ir.make_scalar_inst(5, 4, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o5), ir.make_scalar_inst(6, 5, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← ir.ScalarTy.I64, flags ← mf }, o5)]
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [5] }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Func f0 ← ir.Func { id ← 0, name ← "entry", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], slots ← [slot0], entry_block ← 0, blocks ← [b0] }
+    let list<b8> ro_bytes ← [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+    let list<b8> rw_bytes ← [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    let ir.DataObject ro ← ir.DataObject { id ← 0, name ← "ro_tab", align ← 8, readonly ← true, section ← ".rodata", bytes ← ro_bytes }
+    let ir.DataObject rw ← ir.DataObject { id ← 1, name ← "rw_buf", align ← 8, readonly ← false, section ← ".bss", bytes ← rw_bytes }
+    let ir.Module mod ← ir.Module { name ← "mod", revision ← 4, functions ← [f0], data ← [ro, rw], exports ← empty }
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let list<storage.StackSlotDecl> slot_decls ← storage.derive_slot_decls(f0)
+    assert slot_decls.length() ≡ 1
+    assert ¬ slot_decls[0].address_taken
+    assert storage.is_slot_promotable(slot_decls[0])
+
+    do {
+        let storage.StoragePlan plan ← storage.derive_storage_plan(mod, f0, mac)
+        assert storage.verify_storage_plan_in_module(plan, mod, f0, mac).is_empty()
+        let storage.VerifiedStoragePlan vp1 ← storage.verify_storage_plan_proof(plan, mod, f0, mac)
+        let storage.VerifiedStoragePlan vp2 ← storage.derive_and_verify_storage_plan(mod, f0, mac)
+        assert storage.is_verified_storage_plan_current(vp1, mod, f0, mac)
+        assert storage.is_verified_storage_plan_current(vp2, mod, f0, mac)
+        assert ¬ storage.is_verified_storage_plan_current(vp1, ir.bump_module_revision(mod), f0, mac)
+    }
+    catch errs {
+        panic storage.format_storage_error(errs[0])
     }
 }
 
@@ -137,6 +181,7 @@ main {
     check_alignment_and_ranges()
     check_identity_origin_duplicates_and_stale()
     check_error_kind_names_complete()
+    check_module_derivation_and_proofs()
 }
 
 +++ faber test

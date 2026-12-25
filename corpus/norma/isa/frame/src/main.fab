@@ -11,6 +11,7 @@ import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
 import from "norma:isa/storage"
 import from "norma:isa/validate"
+import from "norma:lir/types"
 
 const signed FRAME_8K = 8192
 const signed FRAME_128K = 131072
@@ -516,6 +517,45 @@ fn check_edge_transfer_non_aliasing(profile.TargetProfile p) → void {
     assert_verify_fails(bad_cross, f, rp, null, p, 1, frame.FrameErrorKind.OverlappingLiveSlots, ir.format_origin(da.origin))
 }
 
+fn check_module_and_multibank_frame_plans() → void {
+    let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+    let ir.Origin o0 ← ir.origin(90, 0, 0, 0)
+    let ir.Origin o1 ← ir.origin(90, 0, 1, 0)
+    let ir.Origin o2 ← ir.origin(90, 0, 2, 0)
+    let ir.Origin o3 ← ir.origin(90, 0, 3, 0)
+    let ir.Origin o4 ← ir.origin(90, 0, 4, 0)
+    let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+    let ir.StackSlot s_unprom ← ir.StackSlot { id ← 0, size ← 16, align ← 16, kind ← ir.SlotKind.Local }
+    let ir.StackSlot s_out ← ir.StackSlot { id ← 1, size ← 32, align ← 16, kind ← ir.SlotKind.OutParam }
+    let list<ir.Inst> insts ← [mk_inst(0, 1, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o0), mk_inst(1, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, o1), ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 1, offset ← 0, val ← 2, flags ← mf }, o2), mk_inst(3, 3, v128, variant ir.ScalarOp.Load { addr ← 1, offset ← 0, ty ← v128, flags ← mf }, o3), ir.make_scalar_inst(4, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0, 2, 2, 2, 1, 3] }, o4)]
+    let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [4, 3] }, term_origin ← ir.origin(90, 0, -1, 0) }
+    let ir.Func caller ← ir.Func { id ← 90, name ← "caller", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I128, 90, 0)], rets ← [ir.ScalarTy.I64, v128], slots ← [s_unprom, s_out], entry_block ← 0, blocks ← [bb] }
+    let ir.Block cb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(1, 0, -1, 0) }
+    let ir.Func callee ← ir.Func { id ← 1, name ← "callee", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I128, 1, 0), mk_param(1, ir.ScalarTy.I64, 1, 0), mk_param(2, ir.ScalarTy.I64, 1, 0), mk_param(3, ir.ScalarTy.I64, 1, 0), mk_param(4, ir.ScalarTy.Ptr, 1, 0), mk_param(5, v128, 1, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [cb] }
+    let ir.Module mod ← ir.Module { name ← "frame_corpus_mod", revision ← 3, functions ← [caller, callee], exports ← empty }
+    let profile.TargetProfile win ← profile.x86_64_pc_windows_msvc()
+    let reg_plan.RegPlan rp_opt ← must_reg_plan(caller, win, 1, reg_plan.AllocMode.Optimized)
+    let reg_plan.RegPlan rp_spill ← must_reg_plan(caller, win, 1, reg_plan.AllocMode.AllSpill)
+
+    do {
+        let signed req_out ← frame.required_outgoing_args_bytes(mod, caller, win)
+        assert req_out ≡ 64
+        let frame.FramePlan fp ← frame.build_frame_plan_from_module(mod, caller, rp_opt, null, win, 1)
+        assert frame.verify_frame_plan_in_module(fp, mod, caller, rp_opt, null, win, 1).is_empty()
+        let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_module_proof(fp, mod, caller, rp_opt, null, win, 1)
+        assert frame.is_verified_frame_plan_current(vfp, caller, win, 1)
+        assert fp.total_frame_bytes % 16 ≡ 0
+        assert fp.saved_fp_regs_bytes ≻ 0
+        assert frame.slot_for_storage(fp, 0) ⊭ none
+        assert frame.slot_for_storage(fp, 1) ⊭ none
+        let frame.FramePlan fp_sp ← frame.build_frame_plan_from_module(mod, caller, rp_spill, null, win, 1)
+        assert fp_sp.slots.any(fn (frame.FrameSlot s) capture ∴ s.kind ≡ frame.FrameSlotKind.Spill and s.size_bytes ≽ 16 and s.offset_bytes % 16 ≡ 0)
+    }
+    catch errs {
+        panic frame.format_frame_error(errs[0])
+    }
+}
+
 main {
     let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
     let profile.TargetProfile linux_x86 ← profile.x86_64_unknown_linux_gnu()
@@ -533,6 +573,7 @@ main {
     check_storage_and_layout_rejections(darwin)
     check_storage_and_layout_rejections(linux_x86)
     check_stack_and_profile_refusals()
+    check_module_and_multibank_frame_plans()
 }
 
 +++ faber test
