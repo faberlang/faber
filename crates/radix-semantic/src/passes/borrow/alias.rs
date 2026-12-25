@@ -12,10 +12,11 @@ use super::state::{
     Rebind, TrackedRegionBorrow,
 };
 use crate::{SemanticParamMode, Type, TypeId};
-use handroll::FxHashSet;
+use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{DefId, HirExpression, HirExpressionKind, HirForMode};
 use radix_intrinsics::lookup_method_for_type_id;
 use radix_lexer::Symbol;
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy)]
 pub(super) enum StorageAccess {
@@ -784,39 +785,24 @@ impl BorrowChecker<'_> {
         names
     }
 
-    /// Maximum field-path depth expanded while walking alias and provenance
-    /// edges in [`Self::storage_places`], preventing unbounded path growth on
-    /// cyclic alias graphs.
-    const MAX_STORAGE_PLACE_PATH_LEN: usize = 32;
-
-    /// Record a candidate storage place if its field path stays within the
-    /// expansion cap and it has not been visited yet.
-    fn enqueue_storage_place(
-        places: &mut FxHashSet<PlaceKey>,
-        pending: &mut Vec<PlaceKey>,
-        place: PlaceKey,
-    ) {
-        if place.1.len() <= Self::MAX_STORAGE_PLACE_PATH_LEN && places.insert(place.clone()) {
-            pending.push(place);
-        }
-    }
-
     /// Walk outgoing `bind_alias_roots` edges from `(cur_root, cur_path)`,
     /// prepending each alias base path ahead of `cur_path`.
     fn expand_forward_alias_places(
         &self,
         cur_root: DefId,
         cur_path: &[Symbol],
-        places: &mut FxHashSet<PlaceKey>,
-        pending: &mut Vec<PlaceKey>,
+        search: &mut StoragePlaceSearch,
     ) {
         let Some(roots) = self.body.aliases.bind_alias_roots.get(&cur_root) else {
             return;
         };
         for (base_root, base_path) in roots {
+            if search.collapsed_roots.contains(base_root) {
+                continue;
+            }
             let mut next_path = base_path.clone();
             next_path.extend(cur_path.iter().copied());
-            Self::enqueue_storage_place(places, pending, (*base_root, next_path));
+            search.enqueue((*base_root, next_path));
         }
     }
 
@@ -826,10 +812,12 @@ impl BorrowChecker<'_> {
         &self,
         cur_root: DefId,
         cur_path: &[Symbol],
-        places: &mut FxHashSet<PlaceKey>,
-        pending: &mut Vec<PlaceKey>,
+        search: &mut StoragePlaceSearch,
     ) {
         for (holder, roots) in &self.body.aliases.bind_alias_roots {
+            if search.collapsed_roots.contains(holder) {
+                continue;
+            }
             for (base_root, base_path) in roots {
                 if *base_root != cur_root
                     || !self.same_root_structurally_overlaps(cur_root, cur_path, base_path)
@@ -839,23 +827,25 @@ impl BorrowChecker<'_> {
                 let holder_path = cur_path
                     .strip_prefix(base_path.as_slice())
                     .map_or_else(Vec::new, <[Symbol]>::to_vec);
-                Self::enqueue_storage_place(places, pending, (*holder, holder_path));
+                search.enqueue((*holder, holder_path));
             }
         }
     }
 
     /// Append `suffix` onto every known provenance target and enqueue each
-    /// resulting place within the path-length cap.
+    /// resulting place within the path-length and cardinality caps.
     fn expand_known_field_targets(
         targets: &[PlaceKey],
         suffix: &[Symbol],
-        places: &mut FxHashSet<PlaceKey>,
-        pending: &mut Vec<PlaceKey>,
+        search: &mut StoragePlaceSearch,
     ) {
         for (target_root, target_path) in targets {
+            if search.collapsed_roots.contains(target_root) {
+                continue;
+            }
             let mut next_path = target_path.clone();
             next_path.extend(suffix.iter().copied());
-            Self::enqueue_storage_place(places, pending, (*target_root, next_path));
+            search.enqueue((*target_root, next_path));
         }
     }
 
@@ -866,8 +856,7 @@ impl BorrowChecker<'_> {
         &self,
         cur_root: DefId,
         cur_path: &[Symbol],
-        places: &mut FxHashSet<PlaceKey>,
-        pending: &mut Vec<PlaceKey>,
+        search: &mut StoragePlaceSearch,
     ) {
         let Some(rows) = self.body.aliases.records.field_storage.get(&cur_root) else {
             return;
@@ -876,16 +865,16 @@ impl BorrowChecker<'_> {
             if let Some(suffix) = cur_path.strip_prefix(row_path.as_slice()) {
                 match prov {
                     FieldProvenance::Known(targets) => {
-                        Self::expand_known_field_targets(targets, suffix, places, pending);
+                        Self::expand_known_field_targets(targets, suffix, search);
                     }
                     FieldProvenance::Unknown => {
-                        Self::enqueue_storage_place(places, pending, (cur_root, Vec::new()));
+                        search.collapse_root(cur_root);
                     }
                 }
             } else if row_path.starts_with(cur_path)
                 && let FieldProvenance::Known(targets) = prov
             {
-                Self::expand_known_field_targets(targets, &[], places, pending);
+                Self::expand_known_field_targets(targets, &[], search);
             }
         }
     }
@@ -895,15 +884,21 @@ impl BorrowChecker<'_> {
     /// forward (so record fields and local bindings of record fields resolve to
     /// the storage they hold, and whole records include their fields' storage).
     pub(super) fn storage_places(&self, place: &PlaceKey) -> FxHashSet<PlaceKey> {
-        let mut places = FxHashSet::default();
-        let mut pending = vec![place.clone()];
-        places.insert(place.clone());
-        while let Some((cur_root, cur_path)) = pending.pop() {
-            self.expand_forward_alias_places(cur_root, &cur_path, &mut places, &mut pending);
-            self.expand_reverse_alias_places(cur_root, &cur_path, &mut places, &mut pending);
-            self.expand_field_storage_places(cur_root, &cur_path, &mut places, &mut pending);
+        let mut search = StoragePlaceSearch::default();
+        search.enqueue(place.clone());
+        while let Some((cur_root, cur_path)) = search.pending.pop_front() {
+            if cur_path.is_empty() {
+                if !search.expanded_empty_roots.insert(cur_root) {
+                    continue;
+                }
+            } else if search.global_collapsed || search.collapsed_roots.contains(&cur_root) {
+                continue;
+            }
+            self.expand_forward_alias_places(cur_root, &cur_path, &mut search);
+            self.expand_reverse_alias_places(cur_root, &cur_path, &mut search);
+            self.expand_field_storage_places(cur_root, &cur_path, &mut search);
         }
-        places
+        search.places
     }
 
     /// The place whose live borrow conflicts with a use, write or new borrow
@@ -915,7 +910,11 @@ impl BorrowChecker<'_> {
         access: StorageAccess,
     ) -> Option<DefId> {
         let target_places = self.storage_places(place);
+        let mut checked_roots = FxHashSet::default();
         for (name, _) in &target_places {
+            if !checked_roots.insert(*name) {
+                continue;
+            }
             let Some(state) = self.body.ledger.get(*name) else {
                 continue;
             };
@@ -1315,5 +1314,101 @@ impl BorrowChecker<'_> {
                 })
             })
         })
+    }
+}
+
+/// Bounded BFS state for [`BorrowChecker::storage_places`].
+///
+/// WHY: `(root, [])` structurally overlaps every `(root, path)`, so once a
+/// root widens to its whole-root entry (from an empty query,
+/// `FieldProvenance::Unknown`, path depth, per-root path cardinality, or the
+/// global non-empty specialization cap), non-empty paths on that root are
+/// pruned and never expanded again. This eliminates exponential `O(k^32)`
+/// growth on branching alias/field cycles while preserving every reachable root.
+#[derive(Default)]
+struct StoragePlaceSearch {
+    places: FxHashSet<PlaceKey>,
+    pending: VecDeque<PlaceKey>,
+    collapsed_roots: FxHashSet<DefId>,
+    expanded_empty_roots: FxHashSet<DefId>,
+    non_empty_paths_per_root: FxHashMap<DefId, usize>,
+    non_empty_insertions: usize,
+    global_collapsed: bool,
+}
+
+impl StoragePlaceSearch {
+    /// Maximum field-path depth expanded before widening a root to `(root, [])`.
+    const MAX_STORAGE_PLACE_PATH_LEN: usize = 32;
+
+    /// Maximum distinct non-empty field paths tracked for one root before
+    /// collapsing that root conservatively to `(root, [])`.
+    const MAX_STORAGE_PATHS_PER_ROOT: usize = 32;
+
+    /// Maximum total non-empty places inserted across all roots before
+    /// collapsing active and newly reached roots to `(root, [])`.
+    const MAX_STORAGE_NON_EMPTY_PLACES: usize = 256;
+
+    /// Widen `root` to `(root, [])`, pruning its non-empty specializations and
+    /// queuing `(root, [])` once for outgoing-edge expansion.
+    fn collapse_root(&mut self, root: DefId) {
+        if !self.collapsed_roots.insert(root) {
+            return;
+        }
+        if self.non_empty_paths_per_root.remove(&root).is_some() {
+            self.places
+                .retain(|(candidate_root, path)| *candidate_root != root || path.is_empty());
+        }
+        let empty = (root, Vec::new());
+        self.places.insert(empty.clone());
+        if !self.expanded_empty_roots.contains(&root) {
+            self.pending.push_back(empty);
+        }
+    }
+
+    /// Widen every root with specialized non-empty paths to `(root, [])` once
+    /// the global non-empty specialization cap is exceeded.
+    fn collapse_all_non_empty(&mut self) {
+        self.global_collapsed = true;
+        let roots: Vec<DefId> = self.non_empty_paths_per_root.keys().copied().collect();
+        for root in roots {
+            self.collapsed_roots.insert(root);
+            let empty = (root, Vec::new());
+            self.places.insert(empty.clone());
+            if !self.expanded_empty_roots.contains(&root) {
+                self.pending.push_back(empty);
+            }
+        }
+        self.non_empty_paths_per_root.clear();
+        self.places.retain(|(_, path)| path.is_empty());
+    }
+
+    /// Record a candidate storage place, collapsing to `(root, [])` when the
+    /// path is empty, already subsumed, too deep, or exceeds cardinality caps.
+    fn enqueue(&mut self, place: PlaceKey) {
+        let (root, path) = place;
+        if path.is_empty()
+            || self.global_collapsed
+            || self.collapsed_roots.contains(&root)
+            || path.len() > Self::MAX_STORAGE_PLACE_PATH_LEN
+        {
+            self.collapse_root(root);
+            return;
+        }
+        let key = (root, path);
+        if !self.places.insert(key.clone()) {
+            return;
+        }
+        let root_count = self.non_empty_paths_per_root.entry(root).or_insert(0);
+        *root_count += 1;
+        self.non_empty_insertions += 1;
+        if *root_count > Self::MAX_STORAGE_PATHS_PER_ROOT {
+            self.collapse_root(root);
+            return;
+        }
+        if self.non_empty_insertions > Self::MAX_STORAGE_NON_EMPTY_PLACES {
+            self.collapse_all_non_empty();
+            return;
+        }
+        self.pending.push_back(key);
     }
 }
