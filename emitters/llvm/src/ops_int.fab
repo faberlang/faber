@@ -185,7 +185,7 @@ fn const_repr(ir.Constant c) → string ⇥ IntError {
             return v
         }
         case ir.Constant.NullPtr then return "null"
-        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "floating constant is not yet implemented in Phase 1b integer lowering", protocol.EXIT_UNSUPPORTED)
+        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "floating constant must be lowered via ops_float", protocol.EXIT_UNSUPPORTED)
     }
 }
 
@@ -360,7 +360,7 @@ fn llvm_sel_ty(types.Ty ty) → string ⇥ IntError {
         case types.Ty.F32 then return "float"
         case types.Ty.F64 then return "double"
         case types.Ty.Ptr then return "ptr"
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "select", "vector Select is not yet implemented in Phase 1b integer lowering", protocol.EXIT_UNSUPPORTED)
+        case _ then throw make_error("not_yet", "llvm_unsupported_op", "select", "vector Select must be lowered via ops_atomic_simd", protocol.EXIT_UNSUPPORTED)
     }
 }
 

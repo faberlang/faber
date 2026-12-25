@@ -130,7 +130,9 @@ fn read_text(string scratch, string path) → string {
 }
 
 fn ensure_dir(string scratch, string path) → void {
-    if path.is_empty() or fs.is_directory(path) then return
+    if path.is_empty() or fs.is_directory(path) {
+        return
+    }
 
     let string parent_dir ← fs.parent(path)
 
@@ -216,7 +218,9 @@ fn wait_all(string scratch, list<PendingProc> procs) → void {
 }
 
 fn parse_flag_val(list<string> args, signed idx, string flag) → string ⇥ string {
-    if idx + 1 ≽ args.length() or args[idx + 1].is_empty() then throw "§ requires a non-empty value"(flag)
+    if idx + 1 ≽ args.length() or args[idx + 1].is_empty() {
+        throw "§ requires a non-empty value"(flag)
+    }
 
     return args[idx + 1]
 }
@@ -249,11 +253,11 @@ fn apply_cli_flag(list<string> args, signed idx, string flag, string eq_prefix, 
 
 fn set_config_flag(string flag, string val, mut Config cfg) → void {
     switch flag {
-        case "--llvm-dir" { cfg.llvm_dir ← val }
-        case "--faber" { cfg.faber_bin ← val }
-        case "--llvm-plugin" { cfg.llvm_plugin ← val }
-        case "--isa-plugin" { cfg.isa_plugin ← val }
-        case "--rt-archive" { cfg.rt_archive ← val }
+        case "--llvm-dir" then cfg.llvm_dir ← val
+        case "--faber" then cfg.faber_bin ← val
+        case "--llvm-plugin" then cfg.llvm_plugin ← val
+        case "--isa-plugin" then cfg.isa_plugin ← val
+        case "--rt-archive" then cfg.rt_archive ← val
         default {}
     }
 }
@@ -281,12 +285,16 @@ fn parse_args(list<string> args) → Config ⇥ string {
 }
 
 fn has_all_tools(string dir) → bool {
-    if dir.is_empty() or ¬ fs.is_directory(dir) then return false
+    if dir.is_empty() or ¬ fs.is_directory(dir) {
+        return false
+    }
 
     for from REQUIRED_LLVM_TOOLS let name {
         let string exe ← fs.join([dir, name])
 
-        if ¬ fs.is_regular(exe) and ¬ fs.is_regular(exe + ".exe") then return false
+        if ¬ fs.is_regular(exe) and ¬ fs.is_regular(exe + ".exe") {
+            return false
+        }
     }
 
     return true
@@ -307,7 +315,9 @@ fn tool_path(string dir, string name) → string {
 fn find_llvm_dir_on_path() → string {
     let string ∪ none path_var ← process.read_env("PATH")
 
-    if path_var ≡ null or path_var.is_empty() then return ""
+    if path_var ≡ null or path_var.is_empty() {
+        return ""
+    }
 
     let string sep ← when path_var.contains(";") then ";" else ":"
 
@@ -455,7 +465,9 @@ fn find_cached_archive(string cache_dir, string triple) → string ∪ none {
 fn find_archive_in_env_dir(string env_name, list<string> subdirs, string triple) → string ∪ none {
     let string ∪ none base ← process.read_env(env_name)
 
-    if base ≡ null or base.is_empty() then return null
+    if base ≡ null or base.is_empty() {
+        return null
+    }
 
     mut list<string> parts ← [base]
     parts.extend(subdirs)
@@ -582,7 +594,9 @@ fn stage_plugins(string scratch, Config cfg, string faber_bin, bool use_isa) →
         builds.append(run_and_log(scratch, [faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", emit_dir, LLVM_MAIN_FAB], llvm_log, "build faber-emit-llvm"))
     }
     else {
-        if ¬ fs.is_regular(cfg.llvm_plugin) then fail_with(scratch, "--llvm-plugin not found: §"(cfg.llvm_plugin))
+        if ¬ fs.is_regular(cfg.llvm_plugin) {
+            fail_with(scratch, "--llvm-plugin not found: §"(cfg.llvm_plugin))
+        }
 
         copy_file_bytes(scratch, cfg.llvm_plugin, fs.join([emit_dir, "faber-emit-llvm"]))
     }
@@ -594,7 +608,9 @@ fn stage_plugins(string scratch, Config cfg, string faber_bin, bool use_isa) →
             builds.append(run_and_log(scratch, [faber_bin, "build", "--library-home", "native", "-t", "clif", "-o", emit_dir, ISA_MAIN_FAB], isa_log, "build faber-emit-isa"))
         }
         else {
-            if ¬ fs.is_regular(cfg.isa_plugin) then fail_with(scratch, "--isa-plugin not found: §"(cfg.isa_plugin))
+            if ¬ fs.is_regular(cfg.isa_plugin) {
+                fail_with(scratch, "--isa-plugin not found: §"(cfg.isa_plugin))
+            }
 
             copy_file_bytes(scratch, cfg.isa_plugin, fs.join([emit_dir, "faber-emit-isa"]))
         }
@@ -606,8 +622,8 @@ fn stage_plugins(string scratch, Config cfg, string faber_bin, bool use_isa) →
 
 fn build_plugin_env(PluginInfo plugin_info, ToolSet tools) → map<string, string> {
     let string ∪ none orig_path ← process.read_env("PATH")
-    let string sep ← when (orig_path ≢ null and orig_path.contains(";")) then ";" else ":"
-    let string new_path ← when (orig_path ≡ null or orig_path.is_empty()) then plugin_info.emit_dir else "§§§"(plugin_info.emit_dir, sep, orig_path)
+    let string sep ← when orig_path ≢ null and orig_path.contains(";") then ";" else ":"
+    let string new_path ← when orig_path ≡ null or orig_path.is_empty() then plugin_info.emit_dir else "§§§"(plugin_info.emit_dir, sep, orig_path)
     mut map<string, string> env ← empty
     env["FABER_TOOLCHAIN_DIR"] ← plugin_info.tc_dir
     env["LLVM_HOME"] ← tools.llvm_home
@@ -618,7 +634,6 @@ fn build_plugin_env(PluginInfo plugin_info, ToolSet tools) → map<string, strin
 # =============================================================================
 # Batch 1 — Full-Faber packages (llvm -O0 vs llvm -O3 vs clif vs isa)
 # =============================================================================
-
 fn core_parity_source() → string {
     return «import from "norma:console"↵↵enum Color {↵    Red,↵    Green,↵    Blue↵}↵↵union Shape {↵    Circle { signed r },↵    Rect {↵        signed w↵        signed h↵    }↵}↵↵union CalcError {↵    @ shared↵    string message↵↵    NegInput,↵    TooBig↵}↵↵fn checked_double(signed n) → signed ⇥ CalcError {↵    if n ≺ 0 then throw variant NegInput { message ← "neg" }↵    if n ≻ 100 then throw variant TooBig { message ← "big" }↵    return n * 2↵}↵↵fn propagate(signed n) → signed ⇥ CalcError {↵    return checked_double(n) + 1↵}↵↵fn shape_area(Shape s) → signed {↵    match s {↵        case Circle let r ∴ r * r↵        case Rect let w, h ∴ w * h↵    }↵}↵↵fn color_name(Color c) → string {↵    match c {↵        case Red ∴ "red"↵        case Green ∴ "green"↵        case Blue ∴ "blue"↵    }↵}↵↵fn apply_fn((signed) capture → signed f, signed x) → signed {↵    return f(x)↵}↵↵fn count_items(channel s) → signed {↵    mut signed n ← 0↵    for from s.receive<string>().iterator() let item {↵        console.out ⇇ "sermo:§\n"(item.data)↵        n ← n + 1↵    }↵    return n↵}↵↵main {↵    # Flooring division/remainder, INT_MIN % -1, shifts, NaN comparisons, and 4 rounding modes↵    let signed a ← -7↵    let signed b ← 7↵    let signed n3 ← -3↵    let signed p3 ← 3↵    let signed neg1 ← -1↵    let signed imin ← -9223372036854775807 - 1↵    let signed s_mod ← imin % neg1↵    let f64 z ← 0.0↵    let f64 nan ← z / z↵    let signed one ← 1↵    let signed shl ← one.shifted_left(5) ⊥ 0↵    let signed sh ← shl.shifted_right(2) ⊥ 0↵    let f64 f25 ← 2.5↵    let f64 f35 ← 3.5↵    let f64 fn21 ← -2.1↵    let f64 f21 ← 2.1↵    let f64 fn29 ← -2.9↵    let signed r_he2 ← f25 ↦ signed via half_even↵    let signed r_he3 ← f35 ↦ signed via half_even↵    let signed r_fl ← fn21 ↦ signed via floor↵    let signed r_ce ← f21 ↦ signed via ceil↵    let signed r_tr ← fn29 ↦ signed via trunc↵    console.out ⇇ "arith:§:§:§:§:§:§:§:§:§:§:§:§:§:§:§\n"(a / p3, b / n3, a / n3, a % p3, b % n3, a % n3, s_mod, sh, nan ≡ nan, nan ≢ nan, r_he2, r_he3, r_fl, r_ce, r_tr)↵↵    # While/for loops + strings + DisplayTokens (true/false/none)↵    mut signed loop_acc ← 0↵    mut signed idx ← 0↵    for ∞ while idx ≺ 6 {↵        if idx ≡ 3 {↵            idx ← idx + 1↵            continue↵        }↵        loop_acc ← loop_acc + idx↵        idx ← idx + 1↵    }↵    let string s1 ← "hel" + "lo"↵    let string s2 ← s1.slice(1, 4) ⊥ ""↵    let signed ∪ none absent ← null↵    console.out ⇇ "str:§:§:§:§:§:§\n"(loop_acc, s1, s2, s1 ≡ "hello", s1 ≢ "hello", absent)↵↵    # Collections: list, map, set↵    mut list<signed> xs ← [10, 20, 30]↵    xs.append(40)↵    xs.insert(1, 15)↵    xs.swap(0, 2)↵    mut signed list_sum ← 0↵    for from xs let x {↵        list_sum ← list_sum + x↵    }↵    mut map<string, signed> m ← empty↵    m["alpha"] ← 7↵    m["beta"] ← 5↵    m["alpha"] ← (m.get("alpha") ⁇ 0) + 3↵    mut set<signed> seen ← empty↵    seen.add(10)↵    seen.add(20)↵    seen.add(10)↵    console.out ⇇ "col:§:§:§:§:§:§\n"(xs, list_sum, m.get("alpha") ⁇ -1, m.get("missing") ⁇ -1, seen.length(), seen.has(20))↵↵    # ADTs (enum + union + match)↵    let Shape c ← variant Circle { r ← 4 }↵    let Shape r ← variant Rect { w ← 3, h ← 5 }↵    console.out ⇇ "adt:§:§:§\n"(color_name(Color.Green), shape_area(c), shape_area(r))↵↵    # Closures with captured state↵    let signed bias ← 10↵    let (signed) capture → signed adder ← fn (signed x) capture → signed ∴ x + bias↵    console.out ⇇ "cls:§\n"(apply_fn(adder, 7))↵↵    # Wide integers (u64 -> i128 widening; inf tested in Batch 2 due to supports_rational=false)↵    let u64 hi ← 18446744073709551615↵    let u64 two ← 2↵    let _ wide_sum ← hi + two↵    console.out ⇇ "wide:§\n"(wide_sum)↵↵    # FaberFast 2-value ⇥ error propagation + catch + ⊥↵    let signed ok_v ← propagate(4) ⊥ -1↵    mut string err_tag ← "none"↵    do {↵        let signed ? ← propagate(-3)↵    }↵    catch err {↵        err_tag ← err.message↵    }↵    let signed def_v ← propagate(200) ⊥ -99↵    console.out ⇇ "err:§:§:§\n"(ok_v, err_tag, def_v)↵↵    # Tensors↵    let list<f32> flat_left ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]↵    let tf32[2, 2, 2] left ← flat_left ↦ tensor<f32, [2, 2, 2]>↵    let tf32[2, 2] identity ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>↵    let tf32[2, 2] transposed ← identity ⊺↵    let tf32[2, 2, 2] product ← left ⋅ transposed↵    let tf32[1, 2, 2] second ← product.slice(1, 2)↵    let tensor<i32, [2, 2]> ints ← [[10, 20], [30, 40]] ↦ tensor<i32, [2, 2]>↵    console.out ⇇ "ten:§:§:§\n"(product.flatten(), second.materialize().flatten(), ints)↵↵    # Sermo routes↵    let channel s ← call 'runtime:echo' ("salve")↵    let send<value> outbound ← s.send<value>()↵    outbound.sink("ping")↵    outbound.finish()↵    console.out ⇇ "sermo_n:§\n"(count_items(s))↵    let channel second_ch ← call 'runtime:echo' ("vale")↵    let frame<string> ∪ none first ← second_ch.receive<string>().get()↵    console.out ⇇ "sermo_get:§\n"(first?data)↵}↵»
 }
@@ -644,14 +659,7 @@ fn trap_nan_fptosi_source() → string {
 }
 
 fn faber_cases() → list<FaberCase> {
-    return [
-        FaberCase { name ← "core_parity", locale ← "en", source ← core_parity_source(), expect_trap ← false, expected_stdout ← CORE_PARITY_EXPECTED },
-        FaberCase { name ← "tokens_la", locale ← "la", source ← tokens_la_source(), expect_trap ← false, expected_stdout ← "verum falsum nihil\n" },
-        FaberCase { name ← "trap_div0", locale ← "en", source ← trap_div0_source(), expect_trap ← true, expected_stdout ← "" },
-        FaberCase { name ← "trap_int_min_div", locale ← "en", source ← trap_int_min_div_source(), expect_trap ← true, expected_stdout ← "" },
-        FaberCase { name ← "trap_oob", locale ← "en", source ← trap_oob_source(), expect_trap ← true, expected_stdout ← "" },
-        FaberCase { name ← "trap_nan_fptosi", locale ← "en", source ← trap_nan_fptosi_source(), expect_trap ← true, expected_stdout ← "" }
-    ]
+    return [FaberCase { name ← "core_parity", locale ← "en", source ← core_parity_source(), expect_trap ← false, expected_stdout ← CORE_PARITY_EXPECTED }, FaberCase { name ← "tokens_la", locale ← "la", source ← tokens_la_source(), expect_trap ← false, expected_stdout ← "verum falsum nihil\n" }, FaberCase { name ← "trap_div0", locale ← "en", source ← trap_div0_source(), expect_trap ← true, expected_stdout ← "" }, FaberCase { name ← "trap_int_min_div", locale ← "en", source ← trap_int_min_div_source(), expect_trap ← true, expected_stdout ← "" }, FaberCase { name ← "trap_oob", locale ← "en", source ← trap_oob_source(), expect_trap ← true, expected_stdout ← "" }, FaberCase { name ← "trap_nan_fptosi", locale ← "en", source ← trap_nan_fptosi_source(), expect_trap ← true, expected_stdout ← "" }]
 }
 
 fn manifest_toml(string pkg_name, string locale, string llvm_opt) → string {
@@ -747,7 +755,6 @@ fn assert_batch1_parity(string scratch, string faber_bin, list<FaberCase> cases,
 # =============================================================================
 # Batch 2 — Low-level LIR edge cases, volatile, pthread atomics, ABI, tokens
 # =============================================================================
-
 fn scalar_edge_lir() → string {
     return «(lir (format 1)↵  (requires (atomics-v1 float-32-v1 float-64-v1 fma-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))↵  (name "scalar_edge_verify")↵  (entries↵    (entry export "sdiv_floor_i32" fn0)↵    (entry export "srem_floor_i32" fn1)↵    (entry export "udiv_i32" fn2)↵    (entry export "urem_i32" fn3)↵    (entry export "shl_i8_wrap" fn4)↵    (entry export "lshr_i64_wrap" fn5)↵    (entry export "ashr_i64_wrap" fn6)↵    (entry export "sadd_ovf_i128" fn7)↵    (entry export "smul_ovf_i128" fn8)↵    (entry export "sadd_sat_i128" fn9)↵    (entry export "usub_sat_i128" fn10)↵    (entry export "fne_f64" fn11)↵    (entry export "feq_f64" fn12)↵    (entry export "f32_nan_const" fn13)↵    (entry export "fma_f64" fn14)↵    (entry export "ptr_slt" fn15)↵    (entry export "fptosi_halfeven_i64" fn16)↵    (entry export "fptosi_floor_i64" fn17)↵    (entry export "fptosi_ceil_i64" fn18)↵    (entry export "fptosi_trunc_i64" fn19)↵    (entry export "fptoui_trunc_i64" fn20)↵    (entry export "fptosi_f32_halfeven_i64" fn21)↵    (entry export "loop_header_bb0" fn22)↵    (entry export "switch_dup_phi" fn23)↵    (entry export "guarded_div_phi" fn24)↵    (entry export "guarded_fptosi_phi" fn25)↵    (entry export "multi_ret_two_blocks" fn26)↵    (entry export "volatile_seq_i64" fn27)↵    (entry export "at_load_i64" fn28)↵    (entry export "at_store_i64" fn29)↵    (entry export "at_add_i64" fn30)↵    (entry export "at_xchg_i64" fn31)↵    (entry export "at_cmpxchg_i64" fn32)↵    (entry export "at_fence_acqrel" fn33))↵  (functions↵    (fn fn0 "sdiv_floor_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn1 "srem_floor_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn2 "udiv_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int udiv v0 v1))↵        (ret v2)))↵    (fn fn3 "urem_i32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int urem v0 v1))↵        (ret v2)))↵    (fn fn4 "shl_i8_wrap" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (bit shl v0 v1))↵        (ret v2)))↵    (fn fn5 "lshr_i64_wrap" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit lshr v0 v1))↵        (ret v2)))↵    (fn fn6 "ashr_i64_wrap" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit ashr v0 v1))↵        (ret v2)))↵    (fn fn7 "sadd_ovf_i128" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf sadd.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn8 "smul_ovf_i128" (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf smul.ovf v0 v1))↵        (ret v2 v3)))↵    (fn fn9 "sadd_sat_i128" (sig (cc fast) (params i128 i128) (rets i128))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (int.sat sadd.sat v0 v1))↵        (ret v2)))↵    (fn fn10 "usub_sat_i128" (sig (cc fast) (params i128 i128) (rets i128))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (int.sat usub.sat v0 v1))↵        (ret v2)))↵    (fn fn11 "fne_f64" (sig (cc fast) (params f64 f64) (rets i8))↵      (block bb0 (params (v0 f64) (v1 f64))↵        (inst (res (v2 i8)) (cmp fne v0 v1))↵        (ret v2)))↵    (fn fn12 "feq_f64" (sig (cc fast) (params f64 f64) (rets i8))↵      (block bb0 (params (v0 f64) (v1 f64))↵        (inst (res (v2 i8)) (cmp feq v0 v1))↵        (ret v2)))↵    (fn fn13 "f32_nan_const" (sig (cc fast) (params) (rets f32))↵      (block bb0↵        (inst (res (v0 f32)) (const (f32 +nan.0xfff8000000000000)))↵        (ret v0)))↵    (fn fn14 "fma_f64" (sig (cc fast) (params f64 f64 f64) (rets f64))↵      (block bb0 (params (v0 f64) (v1 f64) (v2 f64))↵        (inst (res (v3 f64)) (fma v0 v1 v2))↵        (ret v3)))↵    (fn fn15 "ptr_slt" (sig (cc fast) (params ptr ptr) (rets i8))↵      (block bb0 (params (v0 ptr) (v1 ptr))↵        (inst (res (v2 i8)) (cmp slt v0 v1))↵        (ret v2)))↵    (fn fn16 "fptosi_halfeven_i64" (sig (cc fast) (params f64) (rets i64))↵      (block bb0 (params (v0 f64))↵        (inst (res (v1 i64)) (convert (fptosi half-even) v0 i64))↵        (ret v1)))↵    (fn fn17 "fptosi_floor_i64" (sig (cc fast) (params f64) (rets i64))↵      (block bb0 (params (v0 f64))↵        (inst (res (v1 i64)) (convert (fptosi floor) v0 i64))↵        (ret v1)))↵    (fn fn18 "fptosi_ceil_i64" (sig (cc fast) (params f64) (rets i64))↵      (block bb0 (params (v0 f64))↵        (inst (res (v1 i64)) (convert (fptosi ceil) v0 i64))↵        (ret v1)))↵    (fn fn19 "fptosi_trunc_i64" (sig (cc fast) (params f64) (rets i64))↵      (block bb0 (params (v0 f64))↵        (inst (res (v1 i64)) (convert (fptosi trunc) v0 i64))↵        (ret v1)))↵    (fn fn20 "fptoui_trunc_i64" (sig (cc fast) (params f64) (rets i64))↵      (block bb0 (params (v0 f64))↵        (inst (res (v1 i64)) (convert (fptoui trunc) v0 i64))↵        (ret v1)))↵    (fn fn21 "fptosi_f32_halfeven_i64" (sig (cc fast) (params f32) (rets i64))↵      (block bb0 (params (v0 f32))↵        (inst (res (v1 i64)) (convert (fptosi half-even) v0 i64))↵        (ret v1)))↵    (fn fn22 "loop_header_bb0" (sig (cc fast) (params i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 i32)) (const (i32 0)))↵        (inst (res (v3 i8)) (cmp sgt v0 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 ptr)) (stack.addr s0))↵        (inst (res (v5 i32)) (load i32 v4 +0 natural))↵        (inst (res (v6 i32)) (const (i32 1)))↵        (inst (res (v7 i32)) (int sub v5 v6))↵        (jmp (bb0 v7)))↵      (block bb2↵        (ret v0)))↵    (fn fn23 "switch_dup_phi" (sig (cc fast) (params i32 i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32) (v2 i32))↵        (switch v0 (cases (0 (bb1 v1)) (1 (bb1 v2))) (bb1 v1)))↵      (block bb1 (params (v3 i32))↵        (ret v3)))↵    (fn fn24 "guarded_div_phi" (sig (cc fast) (params i8 i32 i32) (rets i32))↵      (block bb0 (params (v0 i8) (v1 i32) (v2 i32))↵        (inst (res (v3 i32)) (int sdiv.floor v1 v2))↵        (br v0 (bb1 v3) (bb2 v3)))↵      (block bb1 (params (v4 i32))↵        (jmp (bb3 v4)))↵      (block bb2 (params (v5 i32))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i32))↵        (ret v6)))↵    (fn fn25 "guarded_fptosi_phi" (sig (cc fast) (params i8 f64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 f64))↵        (inst (res (v2 i64)) (convert (fptosi half-even) v1 i64))↵        (br v0 (bb1 v2) (bb2 v2)))↵      (block bb1 (params (v3 i64))↵        (jmp (bb3 v3)))↵      (block bb2 (params (v4 i64))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn26 "multi_ret_two_blocks" (sig (cc fast) (params i8 i32 i8) (rets i32 i8))↵      (block bb0 (params (v0 i8) (v1 i32) (v2 i8))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (ret v1 v2))↵      (block bb2↵        (ret v1 v2)))↵    (fn fn27 "volatile_seq_i64" (sig (cc fast) (params ptr i64 i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵        (inst (res) (store v0 +0 v1 (volatile natural)))↵        (inst (res) (store v0 +0 v2 (volatile natural)))↵        (inst (res (v3 i64)) (load i64 v0 +0 (volatile natural)))↵        (ret v3)))↵    (fn fn28 "at_load_i64" (sig (cc fast) (params ptr) (rets i64))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i64)) (atomic load acquire v0 #nil #nil))↵        (ret v1)))↵    (fn fn29 "at_store_i64" (sig (cc fast) (params ptr i64) (rets))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res) (atomic store release v0 v1 #nil))↵        (ret)))↵    (fn fn30 "at_add_i64" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 i64)) (atomic add acq-rel v0 v1 #nil))↵        (ret v2)))↵    (fn fn31 "at_xchg_i64" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 i64)) (atomic xchg seq-cst v0 v1 #nil))↵        (ret v2)))↵    (fn fn32 "at_cmpxchg_i64" (sig (cc fast) (params ptr i64 i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵        (inst (res (v3 i64)) (atomic cmpxchg acq-rel v0 v2 v1))↵        (ret v3)))↵    (fn fn33 "at_fence_acqrel" (sig (cc fast) (params) (rets))↵      (block bb0↵        (inst (res) (fence acq-rel))↵        (ret)))))»
 }
@@ -834,12 +841,7 @@ fn wide_inf_source() → string {
 }
 
 fn batch2_specials(string exit_lir, string tok_lir, string inf_lir) → list<RuntimeSpecial> {
-    return [
-        RuntimeSpecial { name ← "wide_inf", lir_path ← inf_lir, extra_args ← empty, expect_trap ← false, expected_stdout ← "inf:15511210043330985984000000:9:18446744073709551621\n", expected_stderr_substr ← "", test_isa ← true },
-        RuntimeSpecial { name ← "pthread_add", lir_path ← PTHREAD_ADD_LIR, extra_args ← empty, expect_trap ← false, expected_stdout ← PTHREAD_EXPECTED, expected_stderr_substr ← "", test_isa ← true },
-        RuntimeSpecial { name ← "trap_exit_oob", lir_path ← exit_lir, extra_args ← empty, expect_trap ← true, expected_stdout ← "", expected_stderr_substr ← "main exit code outside 0..255", test_isa ← true },
-        RuntimeSpecial { name ← "tokens_override", lir_path ← tok_lir, extra_args ← ["--token-true=verum", "--token-false=falsum", "--token-none=nihil", "--token-tuple=iuncta"], expect_trap ← false, expected_stdout ← TOKENS_OVERRIDE_EXPECTED, expected_stderr_substr ← "", test_isa ← true }
-    ]
+    return [RuntimeSpecial { name ← "wide_inf", lir_path ← inf_lir, extra_args ← empty, expect_trap ← false, expected_stdout ← "inf:15511210043330985984000000:9:18446744073709551621\n", expected_stderr_substr ← "", test_isa ← true }, RuntimeSpecial { name ← "pthread_add", lir_path ← PTHREAD_ADD_LIR, extra_args ← empty, expect_trap ← false, expected_stdout ← PTHREAD_EXPECTED, expected_stderr_substr ← "", test_isa ← true }, RuntimeSpecial { name ← "trap_exit_oob", lir_path ← exit_lir, extra_args ← empty, expect_trap ← true, expected_stdout ← "", expected_stderr_substr ← "main exit code outside 0..255", test_isa ← true }, RuntimeSpecial { name ← "tokens_override", lir_path ← tok_lir, extra_args ← ["--token-true=verum", "--token-false=falsum", "--token-none=nihil", "--token-tuple=iuncta"], expect_trap ← false, expected_stdout ← TOKENS_OVERRIDE_EXPECTED, expected_stderr_substr ← "", test_isa ← true }]
 }
 
 fn load_trampoline(string scratch) → string {
@@ -852,16 +854,7 @@ fn load_trampoline(string scratch) → string {
 }
 
 fn batch2_emit_stage(string scratch, string b2, PluginInfo plugin_info, string triple, list<RuntimeSpecial> specials, bool use_isa) → void {
-    mut list<PendingProc> procs ← [
-        spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "scalar_edge.ll"]), fs.join([b2, "scalar_edge.lir"])], "llvm emit scalar_edge"),
-        spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_c_interop.ll"]), ABI_C_INTEROP_LIR], "llvm emit abi_c_interop"),
-        spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_spilled_int.ll"]), ABI_SPILLED_INT_LIR], "llvm emit abi_spilled_int"),
-        spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_spilled_mixed.ll"]), ABI_SPILLED_MIXED_LIR], "llvm emit abi_spilled_mixed"),
-        spawn_step(scratch, ["cc", "-c", fs.join([b2, "entry.c"]), "-o", fs.join([b2, "entry.o"])], "cc entry.c"),
-        spawn_step(scratch, ["cc", "-c", "-O2", "-pthread", fs.join([b2, "scalar_harness.c"]), "-o", fs.join([b2, "scalar_harness.o"])], "cc scalar_harness.c"),
-        spawn_step(scratch, ["cc", "-c", fs.join([b2, "abi_harness.c"]), "-o", fs.join([b2, "abi_harness.o"])], "cc abi_harness.c"),
-        spawn_step(scratch, ["cc", "-c", "-ffunction-sections", "-fdata-sections", ABI_LEGACY_C, "-o", fs.join([b2, "abi_legacy.o"])], "cc abi_legacy.c")
-    ]
+    mut list<PendingProc> procs ← [spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "scalar_edge.ll"]), fs.join([b2, "scalar_edge.lir"])], "llvm emit scalar_edge"), spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_c_interop.ll"]), ABI_C_INTEROP_LIR], "llvm emit abi_c_interop"), spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_spilled_int.ll"]), ABI_SPILLED_INT_LIR], "llvm emit abi_spilled_int"), spawn_step(scratch, [plugin_info.llvm_bin, "emit", "--arch", triple, "-o", fs.join([b2, "abi_spilled_mixed.ll"]), ABI_SPILLED_MIXED_LIR], "llvm emit abi_spilled_mixed"), spawn_step(scratch, ["cc", "-c", fs.join([b2, "entry.c"]), "-o", fs.join([b2, "entry.o"])], "cc entry.c"), spawn_step(scratch, ["cc", "-c", "-O2", "-pthread", fs.join([b2, "scalar_harness.c"]), "-o", fs.join([b2, "scalar_harness.o"])], "cc scalar_harness.c"), spawn_step(scratch, ["cc", "-c", fs.join([b2, "abi_harness.c"]), "-o", fs.join([b2, "abi_harness.o"])], "cc abi_harness.c"), spawn_step(scratch, ["cc", "-c", "-ffunction-sections", "-fdata-sections", ABI_LEGACY_C, "-o", fs.join([b2, "abi_legacy.o"])], "cc abi_legacy.c")]
 
     for from specials let sp {
         append_special_emits(scratch, b2, plugin_info, triple, sp, use_isa, mut procs)
@@ -876,7 +869,9 @@ fn append_special_emits(string scratch, string b2, PluginInfo plugin_info, strin
     cmd.extend(["-o", fs.join([b2, "§.ll"(sp.name)]), sp.lir_path])
     procs.append(spawn_step(scratch, cmd, "llvm emit §"(sp.name)))
 
-    if ¬ use_isa or ¬ sp.test_isa then return
+    if ¬ use_isa or ¬ sp.test_isa {
+        return
+    }
 
     for from ["none", "basic"] let iopt {
         procs.append(spawn_isa_emit(scratch, plugin_info.isa_bin, triple, iopt, sp.extra_args, sp.lir_path, fs.join([b2, "§.isa_§.o"(sp.name, iopt)]), "isa emit § §"(sp.name, iopt)))
@@ -893,13 +888,7 @@ fn batch2_verify_and_compile(string scratch, string b2, ToolSet tools, list<Runt
     write_text(scratch, si_wrap, "§\n§"(read_text(scratch, fs.join([b2, "abi_spilled_int.ll"])), abi_wrappers_ll()))
     write_text(scratch, sm_wrap, "§\n§"(read_text(scratch, fs.join([b2, "abi_spilled_mixed.ll"])), abi_mixed_wrappers_ll()))
 
-    mut list<PendingProc> verifies ← [
-        spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", scalar_wrap], "opt verify scalar_wrap"),
-        spawn_step(scratch, [tools.opt, "-O3", "-S", scalar_wrap, "-o", scalar_o3_ir], "opt -O3 volatile check"),
-        spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", ci_ll], "opt verify abi_c_interop"),
-        spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", si_wrap], "opt verify abi_spilled_int_wrap"),
-        spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", sm_wrap], "opt verify abi_spilled_mixed_wrap")
-    ]
+    mut list<PendingProc> verifies ← [spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", scalar_wrap], "opt verify scalar_wrap"), spawn_step(scratch, [tools.opt, "-O3", "-S", scalar_wrap, "-o", scalar_o3_ir], "opt -O3 volatile check"), spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", ci_ll], "opt verify abi_c_interop"), spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", si_wrap], "opt verify abi_spilled_int_wrap"), spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", sm_wrap], "opt verify abi_spilled_mixed_wrap")]
 
     for from specials let sp {
         verifies.append(spawn_step(scratch, [tools.opt, "-passes=verify", "-disable-output", fs.join([b2, "§.ll"(sp.name)])], "opt verify §"(sp.name)))
@@ -1037,6 +1026,7 @@ fn run_batch2(string scratch, string faber_bin, ToolSet tools, PluginInfo plugin
     write_text(scratch, fs.join([b2, "scalar_harness.c"]), scalar_edge_harness_c())
     write_text(scratch, fs.join([b2, "abi_harness.c"]), abi_harness_c())
     write_text(scratch, fs.join([b2, "entry.c"]), load_trampoline(scratch))
+
     # Emit wide_inf LIR directly (faber build -t llvm currently gates `inf` on supports_rational=false).
     run_ok(scratch, [faber_bin, "emit", "--library-home", "native", "--target", "lir", "-o", inf_lir, inf_fab], "faber emit lir wide_inf")
     let RunResult inf_clif ← run_ok(scratch, [faber_bin, "run", "--library-home", "native", inf_fab], "faber run wide_inf")

@@ -141,7 +141,9 @@ fn read_text(string scratch, string path) → string {
 }
 
 fn has_all_tools(string dir) → bool {
-    if dir.is_empty() or ¬ fs.is_directory(dir) then return false
+    if dir.is_empty() or ¬ fs.is_directory(dir) {
+        return false
+    }
 
     for from REQUIRED_TOOLS let name {
         let string exe ← fs.join([dir, name])
@@ -172,7 +174,9 @@ fn parse_llvm_dir_arg(list<string> args) → string ⇥ string {
     let string arg ← args[0]
 
     if arg ≡ "--llvm-dir" {
-        if args.length() ≺ 2 or args[1].is_empty() then throw "--llvm-dir requires a non-empty directory argument"
+        if args.length() ≺ 2 or args[1].is_empty() {
+            throw "--llvm-dir requires a non-empty directory argument"
+        }
 
         return args[1]
     }
@@ -230,9 +234,7 @@ fn discover_llvm_tools(list<string> args) → ToolSet ⇥ string {
     }
 
     for from candidates let dir {
-        if has_all_tools(dir) {
-            return ToolSet { bin_dir ← dir, clang ← tool_path(dir, "clang"), llvm_as ← tool_path(dir, "llvm-as"), opt ← tool_path(dir, "opt"), readobj ← tool_path(dir, "llvm-readobj"), objdump ← tool_path(dir, "llvm-objdump") }
-        }
+        if has_all_tools(dir) then return ToolSet { bin_dir ← dir, clang ← tool_path(dir, "clang"), llvm_as ← tool_path(dir, "llvm-as"), opt ← tool_path(dir, "opt"), readobj ← tool_path(dir, "llvm-readobj"), objdump ← tool_path(dir, "llvm-objdump") }
     }
 
     throw "no complete LLVM 18+ bin dir found (need clang, llvm-as, opt, llvm-readobj, llvm-objdump); pass --llvm-dir <dir> or set LLVM_HOME"

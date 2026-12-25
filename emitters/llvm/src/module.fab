@@ -3,31 +3,29 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{emitters/llvm/src/module.fab} implements the Phase 0 LIR-to-LLVM 18+
-textual IR (\texttt{.ll}) lowering scaffold for \texttt{faber-emit-llvm}. It
+\texttt{emitters/llvm/src/module.fab} implements the LIR-to-LLVM 18+
+textual IR (\texttt{.ll}) module emitter for \texttt{faber-emit-llvm}. It
 extracts \texttt{+++ sexp lir} payloads (or bare S-expressions), decodes and
 validates them through \texttt{norma:lir/decode} and
-\texttt{norma:lir/validate}, resolves minimal 64-bit target headers, and lowers
-a fail-closed single-block scalar slice using opaque pointers (\texttt{ptr})
-without UB-introducing flags (\texttt{nsw}, \texttt{nuw}, \texttt{inbounds}, or
+\texttt{norma:lir/validate}, resolves 64-bit target headers, and lowers
+complete LIR programs using opaque pointers (\texttt{ptr}) without
+UB-introducing flags (\texttt{nsw}, \texttt{nuw}, \texttt{inbounds}, or
 fast-math).
 
 \subsection*{Refusal Boundary}
-Every decode, validation, target-profile, entry-symbol, or unimplemented-IR
+Every decode, validation, target-profile, entry-symbol, or lowering
 failure returns an \texttt{EmitError} mapped directly to the structured
 protocol-v1 refusal taxonomy in \texttt{docs/design/llvm-lir-contract.md}.
 No partial \texttt{.ll} output is returned when any check fails.
 
 \subsection*{Modularity}
-Target header selection is delegated to \texttt{./target}
-(\texttt{resolve\_target} and \texttt{format\_target\_header}), while
-type/calling convention formatting (\texttt{llvm\_ty}, \texttt{llvm\_cc})
-and instruction lowering (\texttt{emit\_inst}, \texttt{emit\_term}) are
-separated so full CFG/operation lowering can extend them without rewriting
-ingress or CLI wiring.
+Target header selection is delegated to \texttt{./target}, function CFG and
+instruction lowering to \texttt{./cfg}, \texttt{DataObject} globals to
+\texttt{./ops\_mem}, and isolated \texttt{Main}/\texttt{Export}/\texttt{Test}
+entry adapters to \texttt{./entry}.
 
 +++ faber
-# Minimal LIR-to-LLVM 18+ textual IR (.ll) module emitter (Phase 0 scaffold).
+# Full LIR-to-LLVM 18+ textual IR (.ll) module emitter.
 import from "norma:emitter/protocol"
 import from "norma:lir/decode" let lir_decode
 import from "norma:lir/program"
