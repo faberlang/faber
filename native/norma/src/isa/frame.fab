@@ -6,27 +6,35 @@ locale = "en"
 \texttt{norma:isa/frame} builds and independently verifies concrete native stack
 frame layouts (\texttt{FramePlan}) for register-machine virtual ISA functions
 (\texttt{aarch64} and \texttt{x86\_64}). It consumes a current
-\texttt{norma:isa/reg\_plan} register allocation, an optional
-\texttt{norma:isa/storage} plan, outgoing stack argument bytes, and a target
-profile, returning a revision-bound \texttt{VerifiedFramePlan} proof wrapper on
-success.
+\texttt{norma:isa/reg\_plan} multi-bank register allocation, an optional
+\texttt{norma:isa/storage} plan (or derives unpromoted slots directly from
+\texttt{ir.Func.slots} and \texttt{ir.Module}), outgoing stack argument bytes
+(or derives them directly from module call sites), and a target profile,
+returning a revision-bound \texttt{VerifiedFramePlan} proof wrapper on success.
 
 \subsection*{Frame Layout and ABI Rules}
 \begin{itemize}
   \item \textbf{Stack profiles forbidden:} \texttt{ExecModel.Stack} targets
         (such as \texttt{wasm32}) are immediately rejected with
         \texttt{FrameErrorKind.StackProfileForbidden}.
+  \item \textbf{Strict 16-byte stack alignment:} \texttt{DarwinAapcs64},
+        \texttt{LinuxAapcs64}, \texttt{SysVAmd64}, and \texttt{Win64} enforce
+        \texttt{stack\_align = 16} and \texttt{total\_frame\_bytes \% 16 = 0},
+        supporting large frames such as 8\,KiB, 128\,KiB, and 1\,MiB.
   \item \textbf{Regions:} frames occupy half-open byte range
         \texttt{[0, total\_frame\_bytes)} ordered as:
-        \texttt{OutgoingArgs} (at offset 0 when \texttt{outgoing\_args\_bytes > 0}),
-        \texttt{LocalStorage} (sorted deterministically by
-        \texttt{storage\_slot\_id}), \texttt{Spill} (sorted deterministically by
-        live interval, slot index, and SSA value), \texttt{CalleeSaved}
-        (16-byte register pairs on AArch64; 8-byte pushes on x86\_64), and
-        \texttt{FrameRecord} (16-byte \texttt{fp}/\texttt{lr} pair on AArch64;
-        8-byte \texttt{rbp} on x86\_64). \texttt{total\_frame\_bytes} is rounded
-        up to \texttt{p.stack\_align} (16 bytes on all supported native ABIs),
-        supporting large frames such as 8\,KiB, 128\,KiB, and 1\,MiB.
+        \texttt{OutgoingArgs} (at offset 0 when \texttt{outgoing\_args\_bytes > 0},
+        including mandatory 32-byte shadow space for non-leaf \texttt{Win64}
+        functions and 16-byte aligned \texttt{i128}/\texttt{v128} stack args),
+        \texttt{LocalStorage} (unpromoted \texttt{Local} and \texttt{OutParam}
+        slots sorted deterministically by \texttt{storage\_slot\_id}),
+        \texttt{Spill} (8-byte GPR/FP and 16-byte-aligned \texttt{i128}/\texttt{v128}
+        spills sorted deterministically by live interval, slot index, and SSA value),
+        \texttt{CalleeSaved} (GPR save area plus 16-byte-aligned FP/Vec save area
+        from \texttt{callee\_saved\_fp\_used}: paired 64-bit \texttt{d8}--\texttt{d15}
+        on AArch64, full 128-bit \texttt{xmm6}--\texttt{xmm15} on Win64, empty on
+        SysV AMD64), and \texttt{FrameRecord} (16-byte \texttt{fp}/\texttt{lr} pair
+        on AArch64; 8-byte \texttt{rbp} on x86\_64).
   \item \textbf{Lifetimes and legal reuse:} all intervals are half-open
         \texttt{[live\_start, live\_end)}, converting closed
         \texttt{reg\_plan.LiveRange} spans \texttt{[s, e]} to \texttt{[s, e + 1)}.
@@ -36,7 +44,8 @@ success.
         slots may legally share bytes when their live intervals are strictly
         disjoint, they do not participate together in the same CFG edge transfer
         (edge arguments and target block parameters), and the existing slot
-        satisfies size and alignment requirements.
+        satisfies size and alignment requirements (never placing a 16-byte
+        \texttt{i128}/\texttt{v128} spill into a narrower or unaligned bucket).
   \item \textbf{Red-zone bounds:} \texttt{build\_frame\_plan} allocates stack
         space explicitly (\texttt{red\_zone\_used\_bytes = 0}).
         \texttt{verify\_frame\_plan} enforces
@@ -46,39 +55,44 @@ success.
 \end{itemize}
 
 \subsection*{Independent Verification and Proofs}
-\texttt{verify\_frame\_plan} independently validates target profile axes,
-function/profile/register-plan revisions, optional \texttt{storage.StoragePlan}
-validity, power-of-two alignments (via \texttt{profile.is\_power\_of\_two}),
-slot ID uniqueness, overflow-safe in-frame bounds, alignment of every slot and
-\texttt{total\_frame\_bytes}, non-overlap of structural regions and live
-intervals, address-taken pinning, spill width/alignment coverage, storage slot
-coverage, and red-zone limits. Every diagnostic retains
-\texttt{ir.format\_origin}. \texttt{verify\_frame\_plan\_proof} fails closed on
-any error and returns \texttt{VerifiedFramePlan}, checked later via
+\texttt{verify\_frame\_plan} and \texttt{verify\_frame\_plan\_in\_module}
+independently validate target profile axes, strict 16-byte ABI alignment,
+function/module/profile/register-plan revisions, \texttt{storage.StoragePlan}
+and \texttt{ir.Func.slots} coverage, power-of-two alignments (via
+\texttt{profile.is\_power\_of\_two}), slot ID uniqueness, overflow-safe
+in-frame bounds, alignment of every slot and \texttt{total\_frame\_bytes},
+non-overlap of structural regions and live intervals, address-taken pinning,
+multi-bank spill width/alignment coverage (including 16-byte \texttt{i128} and
+\texttt{v128}), GPR and FP/Vec callee-saved coverage, outgoing argument and
+Win64 shadow-space minimums, and red-zone limits. Every diagnostic retains
+\texttt{ir.format\_origin}. \texttt{verify\_frame\_plan\_proof} and
+\texttt{verify\_frame\_plan\_module\_proof} fail closed on any error and return
+\texttt{VerifiedFramePlan}, checked later via
 \texttt{is\_verified\_frame\_plan\_current}.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Integer scalar spills only:} spill sizing and alignment follow
-        \texttt{reg\_plan.SpillRequest} for scalar GPRs; floating-point, SIMD,
-        and 128-bit spill buckets live outside this slice.
-  \item \textbf{Conservative local storage lifetimes:} all
-        \texttt{LocalStorage} slots are currently assigned the full function
-        lifetime; non-address-taken local slot coloring is left to future work.
+  \item \textbf{Conservative local storage lifetimes:} all unpromoted
+        \texttt{LocalStorage} slots are assigned the full function lifetime;
+        non-address-taken local slot coloring is left to future work.
   \item \textbf{No prologue/epilogue encoding:} this module verifies logical
-        frame offsets and byte totals; instruction emission remains in target
-        code generators.
+        frame offsets, alignments, and byte totals; instruction emission remains
+        in target code generators.
 \end{itemize}
 
 +++ faber
 # Native frame layout builder and independent verifier for virtual ISA functions.
 #
 # Public import: import from "norma:isa/frame"
-# Depends on: norma:isa/{ir,profile,reg_plan,storage}
+# Depends on: norma:isa/{ir,profile,reg_plan,storage}, norma:lir/types
 import from "norma:isa/ir"
 import from "norma:isa/profile"
 import from "norma:isa/reg_plan"
 import from "norma:isa/storage"
+import from "norma:lir/types"
+
+const signed NATIVE_STACK_ALIGN = 16
+const signed WIN64_SHADOW_BYTES = 32
 
 @ public
 enum FrameSlotKind {
@@ -102,6 +116,7 @@ class FrameSlot {
     let signed ssa_val
     let signed storage_slot_id
     let ir.Origin origin
+    let bool is_fp_callee_saved = false
 }
 
 @ public
@@ -119,6 +134,8 @@ class FramePlan {
     let signed red_zone_used_bytes
     let bool uses_frame_pointer
     let list<FrameSlot> slots
+    let signed saved_fp_regs_bytes = 0
+    let signed module_revision = 0
 }
 
 @ public
@@ -180,6 +197,12 @@ class FrameCursor {
     mut signed offset
     mut signed next_id
     mut list<FrameSlot> slots
+}
+
+class OutArgCursor {
+    mut signed next_gpr
+    mut signed next_fp
+    mut signed stack_bytes
 }
 
 @ public
@@ -249,6 +272,10 @@ fn is_aarch64(profile.TargetProfile p) → bool {
     return p.arch ≡ profile.Arch.AArch64
 }
 
+fn is_native_16b_abi(profile.Abi abi) → bool {
+    return abi ∈ [profile.Abi.DarwinAapcs64, profile.Abi.LinuxAapcs64, profile.Abi.SysVAmd64, profile.Abi.Win64]
+}
+
 fn frame_record_bytes(profile.TargetProfile p) → signed {
     if is_aarch64(p) then return 16
 
@@ -275,6 +302,30 @@ fn callee_saved_align(profile.TargetProfile p) → signed {
     return 8
 }
 
+fn callee_saved_fp_bytes(profile.TargetProfile p, signed count) → signed {
+    if count ≼ 0 then return 0
+
+    match p.abi {
+        case profile.Abi.DarwinAapcs64 then return (count + 1) / 2 * 16
+        case profile.Abi.LinuxAapcs64 then return (count + 1) / 2 * 16
+        case profile.Abi.Win64 then return count * 16
+        case profile.Abi.SysVAmd64 then return 0
+        case profile.Abi.Wasm32Mvp then return 0
+    }
+}
+
+fn required_spill_bytes(ir.ScalarTy ty) → signed {
+    return ir.scalar_ty_bytes(ty)
+}
+
+fn required_spill_align(ir.ScalarTy ty) → signed {
+    match ty {
+        case ir.ScalarTy.I128 then return 16
+        case ir.ScalarTy.V128 let ? then return 16
+        case _ then return ir.scalar_ty_bytes(ty)
+    }
+}
+
 fn byte_ranges_overlap(FrameSlot a, FrameSlot b) → bool {
     if a.size_bytes ≼ 0 or b.size_bytes ≼ 0 {
         return false
@@ -297,6 +348,200 @@ fn slot_fits_frame(FrameSlot slot, signed total_frame_bytes) → bool {
     if slot.offset_bytes ≻ total_frame_bytes then return false
 
     return slot.size_bytes ≼ total_frame_bytes - slot.offset_bytes
+}
+
+fn is_fp_or_vec_ty(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.F32 then return true
+        case ir.ScalarTy.F64 then return true
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+fn is_16b_stack_arg_ty(ir.ScalarTy ty) → bool {
+    match ty {
+        case ir.ScalarTy.I128 then return true
+        case ir.ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+fn step_aapcs64_out_arg(ir.ScalarTy ty, mut OutArgCursor cur) → void {
+    if is_fp_or_vec_ty(ty) {
+        if cur.next_fp ≺ 8 {
+            cur.next_fp ↑
+            return
+        }
+    }
+    elif ty ≡ ir.ScalarTy.I128 {
+        if cur.next_gpr + 1 ≺ 8 {
+            cur.next_gpr ← cur.next_gpr + 2
+            return
+        }
+    }
+    elif cur.next_gpr ≺ 8 {
+        cur.next_gpr ↑
+        return
+    }
+
+    let signed sz ← ir.scalar_ty_bytes(ty)
+    let signed off ← align_up(cur.stack_bytes, sz)
+    cur.stack_bytes ← off + sz
+}
+
+fn step_sysv_out_arg(ir.ScalarTy ty, mut OutArgCursor cur) → void {
+    if is_fp_or_vec_ty(ty) {
+        if cur.next_fp ≺ 8 {
+            cur.next_fp ↑
+            return
+        }
+    }
+    elif ty ≡ ir.ScalarTy.I128 {
+        if cur.next_gpr + 1 ≺ 6 {
+            cur.next_gpr ← cur.next_gpr + 2
+            return
+        }
+    }
+    elif cur.next_gpr ≺ 6 {
+        cur.next_gpr ↑
+        return
+    }
+
+    if is_16b_stack_arg_ty(ty) {
+        let signed off ← align_up(cur.stack_bytes, 16)
+        cur.stack_bytes ← off + 16
+        return
+    }
+
+    cur.stack_bytes ← cur.stack_bytes + 8
+}
+
+fn step_win64_out_arg(ir.ScalarTy ty, mut OutArgCursor cur) → void {
+    let signed slot ← cur.next_gpr
+
+    if ty ≡ ir.ScalarTy.I128 {
+        if slot + 1 ≺ 4 {
+            cur.next_gpr ← slot + 2
+            cur.next_fp ← slot + 2
+            return
+        }
+
+        let signed off ← align_up(cur.stack_bytes, 16)
+        cur.stack_bytes ← off + 16
+        return
+    }
+
+    if slot ≺ 4 {
+        cur.next_gpr ↑
+        cur.next_fp ↑
+        return
+    }
+
+    if is_16b_stack_arg_ty(ty) {
+        let signed off ← align_up(cur.stack_bytes, 16)
+        cur.stack_bytes ← off + 16
+        return
+    }
+
+    cur.stack_bytes ← cur.stack_bytes + 8
+}
+
+fn call_sig_outgoing_bytes(list<ir.ScalarTy> params, list<ir.ScalarTy> rets, types.CallConv cc, profile.TargetProfile p) → signed {
+    let bool out_ptr ← rets.length() ≻ types.cc_max_returns(cc)
+    let bool consume_slot ← out_ptr and p.abi ∈ [profile.Abi.SysVAmd64, profile.Abi.Win64]
+    let signed start_gpr ← when consume_slot then 1 else 0
+    let signed start_fp ← when consume_slot and p.abi ≡ profile.Abi.Win64 then 1 else 0
+    let signed start_stack ← when p.abi ≡ profile.Abi.Win64 then WIN64_SHADOW_BYTES else 0
+    mut OutArgCursor cur ← OutArgCursor { next_gpr ← start_gpr, next_fp ← start_fp, stack_bytes ← start_stack }
+
+    for from params let ty {
+        match p.abi {
+            case profile.Abi.DarwinAapcs64 then step_aapcs64_out_arg(ty, mut cur)
+            case profile.Abi.LinuxAapcs64 then step_aapcs64_out_arg(ty, mut cur)
+            case profile.Abi.SysVAmd64 then step_sysv_out_arg(ty, mut cur)
+            case profile.Abi.Win64 then step_win64_out_arg(ty, mut cur)
+            case profile.Abi.Wasm32Mvp {}
+        }
+    }
+
+    if cur.stack_bytes ≼ 0 then return 0
+
+    return align_up(cur.stack_bytes, NATIVE_STACK_ALIGN)
+}
+
+fn inst_call_outgoing_bytes(ir.Module ∪ none mod, ir.Inst inst, profile.TargetProfile p) → signed {
+    let signed shadow ← when p.abi ≡ profile.Abi.Win64 then WIN64_SHADOW_BYTES else 0
+
+    match inst.op {
+        case ir.ScalarOp.CallIndirect let ?, sig, ? then return call_sig_outgoing_bytes(sig.params, sig.rets, sig.cc, p)
+        case ir.ScalarOp.Call let func_id, ? {
+            if mod ⊨ none then return shadow
+
+            let ir.Func ∪ none target ← ir.find_func(mod, func_id)
+
+            if target ⊨ none then return shadow
+
+            let ir.FuncSig fsig ← ir.func_sig(target)
+            return call_sig_outgoing_bytes(fsig.params, fsig.rets, fsig.cc, p)
+        }
+        case ir.ScalarOp.CallImport let import_id, ? {
+            if mod ⊨ none then return shadow
+
+            let ir.Import ∪ none imp ← ir.find_import(mod, import_id)
+
+            if imp ⊨ none then return shadow
+
+            return call_sig_outgoing_bytes(imp.sig.params, imp.sig.rets, imp.sig.cc, p)
+        }
+        case _ then return 0
+    }
+}
+
+@ public
+fn required_outgoing_args_bytes(ir.Module ∪ none mod, ir.Func func, profile.TargetProfile p) → signed {
+    mut signed max_out ← 0
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            let signed need ← inst_call_outgoing_bytes(mod, inst, p)
+
+            if need ≻ max_out {
+                max_out ← need
+            }
+        }
+    }
+
+    return max_out
+}
+
+fn collect_stack_addr_slots(ir.Func func) → set<signed> {
+    mut set<signed> referenced ← empty
+
+    for from func.blocks let blk {
+        for from blk.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.StackAddr let slot then referenced.add(slot)
+                case _ {}
+            }
+        }
+    }
+
+    return referenced
+}
+
+fn unpromoted_ir_slot_decls(ir.Func func) → list<storage.StackSlotDecl> {
+    if func.slots.is_empty() then return empty
+
+    let set<signed> stack_addr_slots ← collect_stack_addr_slots(func)
+    let list<storage.StackSlotDecl> all_decls ← storage.derive_slot_decls(func)
+    return all_decls.filter(fn (storage.StackSlotDecl decl) capture ∴ ¬ storage.is_slot_promotable(decl) or stack_addr_slots.has(decl.id))
+}
+
+fn effective_storage_slots(ir.Func func, storage.StoragePlan ∪ none sp) → list<storage.StackSlotDecl> {
+    if sp ⊭ none then return sp.slots
+
+    return unpromoted_ir_slot_decls(func)
 }
 
 fn build_range_map(reg_plan.RegPlan rp) → map<signed, reg_plan.LiveRange> {
@@ -438,15 +683,37 @@ fn check_profile_and_reg_plan(ir.Func func, reg_plan.RegPlan rp, profile.TargetP
         emit(mut errors, FrameErrorKind.InvalidProfile, func.id, -1, orig, "target `§` does not use a register execution model"(p.id))
     }
 
+    if is_native_16b_abi(p.abi) and p.stack_align ≢ NATIVE_STACK_ALIGN {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, -1, orig, "native ABI §{abi} requires 16-byte stack alignment, got §{got}"(abi: profile.abi_name(p.abi), got: p.stack_align))
+    }
+
+    if p.abi ≡ profile.Abi.SysVAmd64 and ¬ rp.callee_saved_fp_used.is_empty() {
+        emit(mut errors, FrameErrorKind.InvalidProfile, func.id, -1, orig, "SysV AMD64 has no callee-saved FP/Vec registers")
+    }
+
     if ¬ reg_plan.is_reg_plan_current(rp, func, p, profile_revision) {
         emit(mut errors, FrameErrorKind.StaleRevision, func.id, -1, orig, "register plan for fn§{rf} rev §{rr} target `§{rt}` rev §{rp} does not match fn§{f} rev §{r} target `§{t}` rev §{pr}"(rf: rp.func_id, rr: rp.graph_revision, rt: rp.target_id, rp: rp.profile_revision, f: func.id, r: func.revision, t: p.id, pr: profile_revision))
     }
 
-    return perrs.is_empty() and profile.is_register(p)
+    return perrs.is_empty() and profile.is_register(p) and (¬ is_native_16b_abi(p.abi) or p.stack_align ≡ NATIVE_STACK_ALIGN)
 }
 
 fn check_optional_storage(ir.Func func, storage.StoragePlan ∪ none sp, profile.TargetProfile p, mut list<FrameError> errors) → void {
-    if sp ⊨ none then return
+    if sp ⊨ none {
+        for from func.slots let s {
+            let ir.Origin orig ← entry_origin(func)
+
+            if s.size ≼ 0 {
+                emit(mut errors, FrameErrorKind.OutOfFrameSlot, func.id, s.id, orig, "ir.Func stack slot § size must be positive, got §"(s.id, s.size))
+            }
+
+            if ¬ profile.is_power_of_two(s.align) {
+                emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, s.id, orig, "ir.Func stack slot § alignment must be a power of two, got §"(s.id, s.align))
+            }
+        }
+
+        return
+    }
 
     for from storage.verify_storage_plan(sp, func, p) let se {
         emit(mut errors, FrameErrorKind.StoragePlanError, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
@@ -455,19 +722,22 @@ fn check_optional_storage(ir.Func func, storage.StoragePlan ∪ none sp, profile
 
 fn check_builder_spills(ir.Func func, reg_plan.RegPlan rp, mut list<FrameError> errors) → void {
     for from rp.spill_requests let req {
-        if req.byte_size ≼ 0 {
-            emit(mut errors, FrameErrorKind.InvalidSpillWidth, func.id, req.slot_index, req.origin, "spill request for v§{val} must have positive byte size, got §{sz}"(val: req.val, sz: req.byte_size))
+        let signed min_bytes ← required_spill_bytes(req.ty)
+        let signed min_align ← required_spill_align(req.ty)
+
+        if req.byte_size ≼ 0 or req.byte_size ≺ min_bytes {
+            emit(mut errors, FrameErrorKind.InvalidSpillWidth, func.id, req.slot_index, req.origin, "spill request for v§{val} (§{ty}) requires at least §{want} bytes, got §{got}"(val: req.val, ty: ir.scalar_ty_name(req.ty), want: min_bytes, got: req.byte_size))
         }
 
-        if ¬ profile.is_power_of_two(req.align_bytes) {
-            emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, req.slot_index, req.origin, "spill request for v§{val} must have power-of-two alignment, got §{al}"(val: req.val, al: req.align_bytes))
+        if ¬ profile.is_power_of_two(req.align_bytes) or req.align_bytes ≺ min_align {
+            emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, req.slot_index, req.origin, "spill request for v§{val} (§{ty}) requires power-of-two align >= §{want}, got §{got}"(val: req.val, ty: ir.scalar_ty_name(req.ty), want: min_align, got: req.align_bytes))
         }
     }
 }
 
-fn append_slot(mut FrameCursor cur, FrameSlotKind kind, signed size_bytes, signed align_bytes, signed live_start, signed live_end, bool address_taken, signed ssa_val, signed storage_slot_id, ir.Origin orig) → void {
+fn append_slot(mut FrameCursor cur, FrameSlotKind kind, signed size_bytes, signed align_bytes, signed live_start, signed live_end, bool address_taken, signed ssa_val, signed storage_slot_id, bool is_fp_cs, ir.Origin orig) → void {
     let signed off ← align_up(cur.offset, align_bytes)
-    cur.slots.append(FrameSlot { id ← cur.next_id, kind ← kind, offset_bytes ← off, size_bytes ← size_bytes, align_bytes ← align_bytes, live_start ← live_start, live_end ← live_end, address_taken ← address_taken, ssa_val ← ssa_val, storage_slot_id ← storage_slot_id, origin ← orig })
+    cur.slots.append(FrameSlot { id ← cur.next_id, kind ← kind, offset_bytes ← off, size_bytes ← size_bytes, align_bytes ← align_bytes, live_start ← live_start, live_end ← live_end, address_taken ← address_taken, ssa_val ← ssa_val, storage_slot_id ← storage_slot_id, origin ← orig, is_fp_callee_saved ← is_fp_cs })
     cur.offset ← off + size_bytes
     cur.next_id ↑
 }
@@ -475,23 +745,21 @@ fn append_slot(mut FrameCursor cur, FrameSlotKind kind, signed size_bytes, signe
 fn place_outgoing_args(mut FrameCursor cur, signed outgoing_args_bytes, signed stack_align, signed lifetime_end, ir.Origin orig) → signed {
     if outgoing_args_bytes ≼ 0 then return 0
 
-    append_slot(mut cur, FrameSlotKind.OutgoingArgs, outgoing_args_bytes, stack_align, 0, lifetime_end, false, -1, -1, orig)
+    append_slot(mut cur, FrameSlotKind.OutgoingArgs, outgoing_args_bytes, stack_align, 0, lifetime_end, false, -1, -1, false, orig)
     return outgoing_args_bytes
 }
 
-fn place_local_storage(mut FrameCursor cur, storage.StoragePlan ∪ none sp, signed lifetime_end) → signed {
-    if sp ⊨ none or sp.slots.is_empty() {
-        return 0
-    }
+fn place_local_storage(mut FrameCursor cur, list<storage.StackSlotDecl> decls, signed lifetime_end) → signed {
+    if decls.is_empty() then return 0
 
-    let list<storage.StackSlotDecl> sorted_slots ← sort via asc from sp.slots let s {
+    let list<storage.StackSlotDecl> sorted_slots ← sort via asc from decls let s {
         return tuple<signed, signed> [s.id, s.size_bytes]
     }
 
     let signed start_off ← align_up(cur.offset, sorted_slots[0].align_bytes)
 
     for from sorted_slots let s {
-        append_slot(mut cur, FrameSlotKind.LocalStorage, s.size_bytes, s.align_bytes, 0, lifetime_end, s.address_taken, -1, s.id, s.origin)
+        append_slot(mut cur, FrameSlotKind.LocalStorage, s.size_bytes, s.align_bytes, 0, lifetime_end, s.address_taken, -1, s.id, false, s.origin)
     }
 
     return cur.offset - start_off
@@ -539,22 +807,34 @@ fn place_spills(mut FrameCursor cur, ir.Func func, reg_plan.RegPlan rp, signed l
     return cur.offset - start_off
 }
 
-fn place_saved_regs(mut FrameCursor cur, profile.TargetProfile p, signed callee_count, signed lifetime_end, ir.Origin orig) → signed {
-    let signed cs_bytes ← callee_saved_bytes(p, callee_count)
-    let signed fr_bytes ← frame_record_bytes(p)
-    let signed first_align ← when cs_bytes ≻ 0 then callee_saved_align(p) else frame_record_align(p)
-    let signed start_off ← align_up(cur.offset, first_align)
+fn first_saved_align(profile.TargetProfile p, signed gpr_cs_bytes, signed fp_cs_bytes) → signed {
+    if gpr_cs_bytes ≻ 0 then return callee_saved_align(p)
 
-    if cs_bytes ≻ 0 {
-        append_slot(mut cur, FrameSlotKind.CalleeSaved, cs_bytes, callee_saved_align(p), 0, lifetime_end, false, -1, -1, orig)
-    }
+    if fp_cs_bytes ≻ 0 then return NATIVE_STACK_ALIGN
 
-    append_slot(mut cur, FrameSlotKind.FrameRecord, fr_bytes, frame_record_align(p), 0, lifetime_end, false, -1, -1, orig)
-    return cur.offset - start_off
+    return frame_record_align(p)
 }
 
-@ public
-fn build_frame_plan(ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, signed outgoing_args_bytes, profile.TargetProfile p, signed profile_revision) → FramePlan ⇥ list<FrameError> {
+fn place_saved_regs(mut FrameCursor cur, profile.TargetProfile p, signed gpr_count, signed fp_count, signed lifetime_end, ir.Origin orig) → tuple<signed, signed> {
+    let signed gpr_cs_bytes ← callee_saved_bytes(p, gpr_count)
+    let signed fp_cs_bytes ← callee_saved_fp_bytes(p, fp_count)
+    let signed fr_bytes ← frame_record_bytes(p)
+    let signed first_align ← first_saved_align(p, gpr_cs_bytes, fp_cs_bytes)
+    let signed start_off ← align_up(cur.offset, first_align)
+
+    if gpr_cs_bytes ≻ 0 {
+        append_slot(mut cur, FrameSlotKind.CalleeSaved, gpr_cs_bytes, callee_saved_align(p), 0, lifetime_end, false, -1, -1, false, orig)
+    }
+
+    if fp_cs_bytes ≻ 0 {
+        append_slot(mut cur, FrameSlotKind.CalleeSaved, fp_cs_bytes, NATIVE_STACK_ALIGN, 0, lifetime_end, false, -1, -1, true, orig)
+    }
+
+    append_slot(mut cur, FrameSlotKind.FrameRecord, fr_bytes, frame_record_align(p), 0, lifetime_end, false, -1, -1, false, orig)
+    return tuple<signed, signed> [cur.offset - start_off, fp_cs_bytes]
+}
+
+fn build_frame_plan_core(ir.Module ∪ none mod, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, signed outgoing_args_bytes, profile.TargetProfile p, signed profile_revision) → FramePlan ⇥ list<FrameError> {
     mut list<FrameError> errors ← empty
     let ir.Origin orig ← entry_origin(func)
     let bool profile_ok ← check_profile_and_reg_plan(func, rp, p, profile_revision, mut errors)
@@ -575,14 +855,23 @@ fn build_frame_plan(ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ n
 
     require errors.is_empty() throw errors
 
+    let signed min_out ← required_outgoing_args_bytes(mod, func, p)
+    let signed eff_outgoing ← outgoing_args_bytes ⊔ min_out
+    let list<storage.StackSlotDecl> local_decls ← effective_storage_slots(func, sp)
     let signed lifetime_end ← func_lifetime_end(rp)
     mut FrameCursor cur ← FrameCursor { offset ← 0, next_id ← 0, slots ← empty }
-    let signed out_bytes ← place_outgoing_args(mut cur, outgoing_args_bytes, p.stack_align, lifetime_end, orig)
-    let signed loc_bytes ← place_local_storage(mut cur, sp, lifetime_end)
+    let signed out_bytes ← place_outgoing_args(mut cur, eff_outgoing, p.stack_align, lifetime_end, orig)
+    let signed loc_bytes ← place_local_storage(mut cur, local_decls, lifetime_end)
     let signed spill_bytes ← place_spills(mut cur, func, rp, lifetime_end)
-    let signed saved_bytes ← place_saved_regs(mut cur, p, rp.callee_saved_used.length(), lifetime_end, orig)
+    let [saved_bytes, fp_saved_bytes] ← place_saved_regs(mut cur, p, rp.callee_saved_used.length(), rp.callee_saved_fp_used.length(), lifetime_end, orig)
     let signed total_bytes ← align_up(cur.offset, p.stack_align)
-    return FramePlan { func_id ← func.id, func_revision ← func.revision, target_id ← p.id, profile_revision ← profile_revision, stack_align ← p.stack_align, saved_regs_bytes ← saved_bytes, locals_bytes ← loc_bytes, spills_bytes ← spill_bytes, outgoing_args_bytes ← out_bytes, total_frame_bytes ← total_bytes, red_zone_used_bytes ← 0, uses_frame_pointer ← true, slots ← cur.slots }
+    let signed mod_rev ← when mod ⊭ none then mod.revision else 0
+    return FramePlan { func_id ← func.id, func_revision ← func.revision, target_id ← p.id, profile_revision ← profile_revision, stack_align ← p.stack_align, saved_regs_bytes ← saved_bytes, locals_bytes ← loc_bytes, spills_bytes ← spill_bytes, outgoing_args_bytes ← out_bytes, total_frame_bytes ← total_bytes, red_zone_used_bytes ← 0, uses_frame_pointer ← true, slots ← cur.slots, saved_fp_regs_bytes ← fp_saved_bytes, module_revision ← mod_rev }
+}
+
+@ public
+fn build_frame_plan(ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, signed outgoing_args_bytes, profile.TargetProfile p, signed profile_revision) → FramePlan ⇥ list<FrameError> {
+    return build_frame_plan_core(null, func, rp, sp, outgoing_args_bytes, p, profile_revision)
 }
 
 fn check_plan_header(FramePlan plan, ir.Func func, profile.TargetProfile p, signed profile_revision, mut list<FrameError> errors) → void {
@@ -592,7 +881,7 @@ fn check_plan_header(FramePlan plan, ir.Func func, profile.TargetProfile p, sign
         emit(mut errors, FrameErrorKind.StaleRevision, func.id, -1, orig, "frame plan for fn§{pf} rev §{pr} target `§{pt}` rev §{pv} does not match fn§{f} rev §{r} target `§{t}` rev §{v}"(pf: plan.func_id, pr: plan.func_revision, pt: plan.target_id, pv: plan.profile_revision, f: func.id, r: func.revision, t: p.id, v: profile_revision))
     }
 
-    if ¬ profile.is_power_of_two(plan.stack_align) or plan.stack_align ≢ p.stack_align {
+    if ¬ profile.is_power_of_two(plan.stack_align) or plan.stack_align ≢ p.stack_align or (is_native_16b_abi(p.abi) and plan.stack_align ≢ NATIVE_STACK_ALIGN) {
         emit(mut errors, FrameErrorKind.InvalidAlignment, func.id, -1, orig, "frame stack_align §{got} does not match valid target alignment §{want}"(got: plan.stack_align, want: p.stack_align))
     }
 
@@ -680,12 +969,15 @@ fn check_all_overlaps(ir.Func func, list<FrameSlot> slots, mut list<FrameError> 
 }
 
 fn check_one_spill_coverage(signed func_id, reg_plan.SpillRequest req, map<signed, FrameSlot> by_val, map<signed, reg_plan.LiveRange> range_by_val, signed lifetime_end, mut list<FrameError> errors) → void {
-    if req.byte_size ≼ 0 {
-        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, req.slot_index, req.origin, "spill request for v§{val} must have positive byte size, got §{sz}"(val: req.val, sz: req.byte_size))
+    let signed min_bytes ← required_spill_bytes(req.ty)
+    let signed min_align ← required_spill_align(req.ty)
+
+    if req.byte_size ≼ 0 or req.byte_size ≺ min_bytes {
+        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, req.slot_index, req.origin, "spill request for v§{val} (§{ty}) must be at least §{want} bytes, got §{sz}"(val: req.val, ty: ir.scalar_ty_name(req.ty), want: min_bytes, sz: req.byte_size))
     }
 
-    if ¬ profile.is_power_of_two(req.align_bytes) {
-        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, req.slot_index, req.origin, "spill request for v§{val} must have power-of-two alignment, got §{al}"(val: req.val, al: req.align_bytes))
+    if ¬ profile.is_power_of_two(req.align_bytes) or req.align_bytes ≺ min_align {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, req.slot_index, req.origin, "spill request for v§{val} (§{ty}) requires align >= §{want}, got §{al}"(val: req.val, ty: ir.scalar_ty_name(req.ty), want: min_align, al: req.align_bytes))
     }
 
     let FrameSlot ∪ none slot ← by_val.get(req.val)
@@ -695,12 +987,15 @@ fn check_one_spill_coverage(signed func_id, reg_plan.SpillRequest req, map<signe
         return
     }
 
-    if slot.size_bytes ≺ req.byte_size {
-        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, slot.id, slot.origin, "spill slot §{id} size §{got} is smaller than required §{want} for v§{val}"(id: slot.id, got: slot.size_bytes, want: req.byte_size, val: req.val))
+    let signed need_size ← req.byte_size ⊔ min_bytes
+    let signed need_align ← req.align_bytes ⊔ min_align
+
+    if slot.size_bytes ≺ need_size {
+        emit(mut errors, FrameErrorKind.InvalidSpillWidth, func_id, slot.id, slot.origin, "spill slot §{id} size §{got} is smaller than required §{want} for v§{val}"(id: slot.id, got: slot.size_bytes, want: need_size, val: req.val))
     }
 
-    if slot.align_bytes ≺ req.align_bytes {
-        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "spill slot §{id} alignment §{got} is smaller than required §{want} for v§{val}"(id: slot.id, got: slot.align_bytes, want: req.align_bytes, val: req.val))
+    if slot.align_bytes ≺ need_align or (slot.offset_bytes ≽ 0 and slot.offset_bytes % need_align ≢ 0) {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, slot.id, slot.origin, "spill slot §{id} alignment/offset does not satisfy §{want}-byte alignment for v§{val}"(id: slot.id, want: need_align, val: req.val))
     }
 
     let SpillInterval need ← spill_interval_for(req, range_by_val, lifetime_end)
@@ -750,9 +1045,7 @@ fn check_one_storage_coverage(signed func_id, storage.StackSlotDecl decl, map<si
     }
 }
 
-fn check_storage_coverage(signed func_id, FramePlan plan, storage.StoragePlan ∪ none sp, signed lifetime_end, mut list<FrameError> errors) → void {
-    if sp ⊨ none then return
-
+fn check_storage_coverage(ir.Func func, FramePlan plan, storage.StoragePlan ∪ none sp, signed lifetime_end, mut list<FrameError> errors) → void {
     mut map<signed, FrameSlot> by_storage_id ← empty
 
     for from plan.slots let slot {
@@ -761,8 +1054,16 @@ fn check_storage_coverage(signed func_id, FramePlan plan, storage.StoragePlan �
         }
     }
 
-    for from sp.slots let decl {
-        check_one_storage_coverage(func_id, decl, by_storage_id, lifetime_end, mut errors)
+    for from effective_storage_slots(func, sp) let decl {
+        check_one_storage_coverage(func.id, decl, by_storage_id, lifetime_end, mut errors)
+    }
+
+    if sp ⊭ none and ¬ func.slots.is_empty() {
+        for from unpromoted_ir_slot_decls(func) let ir_decl {
+            if ¬ sp.slots.any(fn (storage.StackSlotDecl s) capture ∴ s.id ≡ ir_decl.id) {
+                emit(mut errors, FrameErrorKind.MissingStorageSlot, func.id, ir_decl.id, ir_decl.origin, "storage plan omits unpromoted ir.Func stack slot §"(ir_decl.id))
+            }
+        }
     }
 }
 
@@ -805,9 +1106,36 @@ fn check_region_metadata(signed func_id, FramePlan plan, ir.Origin orig, mut lis
     }
 }
 
-fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp, profile.TargetProfile p, ir.Origin orig, mut list<FrameError> errors) → void {
+fn check_outgoing_region(signed func_id, ir.Module ∪ none mod, ir.Func func, FramePlan plan, profile.TargetProfile p, signed out_cov, ir.Origin orig, mut list<FrameError> errors) → void {
+    let signed need_out ← required_outgoing_args_bytes(mod, func, p)
+
+    if plan.outgoing_args_bytes ≺ need_out {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "outgoing_args_bytes §{got} is smaller than ABI requirement §{want}"(got: plan.outgoing_args_bytes, want: need_out))
+    }
+
+    if plan.outgoing_args_bytes ≻ 0 and out_cov ≺ plan.outgoing_args_bytes {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "outgoing args region covers §{got} bytes, expected at least §{want}"(got: out_cov, want: plan.outgoing_args_bytes))
+    }
+}
+
+fn check_callee_saved_region(signed func_id, reg_plan.RegPlan rp, profile.TargetProfile p, signed cs_cov, signed cs_16b_cov, ir.Origin orig, mut list<FrameError> errors) → void {
+    let signed need_gpr_cs ← callee_saved_bytes(p, rp.callee_saved_used.length())
+    let signed need_fp_cs ← callee_saved_fp_bytes(p, rp.callee_saved_fp_used.length())
+    let signed need_cs ← need_gpr_cs + need_fp_cs
+
+    if need_cs ≻ 0 and cs_cov ≺ need_cs {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "callee-saved region covers §{got} bytes, expected at least §{want}"(got: cs_cov, want: need_cs))
+    }
+
+    if need_fp_cs ≻ 0 and cs_16b_cov ≺ need_fp_cs {
+        emit(mut errors, FrameErrorKind.InvalidAlignment, func_id, -1, orig, "FP/Vec callee-saved region requires §{want} 16-byte-aligned bytes, got §{got}"(want: need_fp_cs, got: cs_16b_cov))
+    }
+}
+
+fn check_structural_regions(signed func_id, ir.Module ∪ none mod, FramePlan plan, ir.Func func, reg_plan.RegPlan rp, profile.TargetProfile p, ir.Origin orig, mut list<FrameError> errors) → void {
     mut signed out_cov ← 0
     mut signed cs_cov ← 0
+    mut signed cs_16b_cov ← 0
     mut signed record_cov ← 0
 
     for from plan.slots let slot {
@@ -816,16 +1144,17 @@ fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp,
         }
         elif slot.kind ≡ FrameSlotKind.CalleeSaved {
             cs_cov ← cs_cov + slot.size_bytes
+
+            if slot.align_bytes ≽ NATIVE_STACK_ALIGN and slot.offset_bytes ≽ 0 and slot.offset_bytes % NATIVE_STACK_ALIGN ≡ 0 {
+                cs_16b_cov ← cs_16b_cov + slot.size_bytes
+            }
         }
         elif slot.kind ≡ FrameSlotKind.FrameRecord {
             record_cov ← record_cov + slot.size_bytes
         }
     }
 
-    if plan.outgoing_args_bytes ≻ 0 and out_cov ≺ plan.outgoing_args_bytes {
-        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "outgoing args region covers §{got} bytes, expected at least §{want}"(got: out_cov, want: plan.outgoing_args_bytes))
-    }
-
+    check_outgoing_region(func_id, mod, func, plan, p, out_cov, orig, mut errors)
     let signed need_record ← frame_record_bytes(p)
 
     if record_cov ≺ need_record {
@@ -833,30 +1162,57 @@ fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp,
     }
 
     check_region_metadata(func_id, plan, orig, mut errors)
+    check_callee_saved_region(func_id, rp, p, cs_cov, cs_16b_cov, orig, mut errors)
+}
 
-    let signed need_cs ← callee_saved_bytes(p, rp.callee_saved_used.length())
+fn check_module_storage(ir.Module mod, ir.Func func, storage.StoragePlan ∪ none sp, profile.TargetProfile p, mut list<FrameError> errors) → void {
+    if sp ⊭ none {
+        for from storage.verify_storage_plan_in_module(sp, mod, func, p) let se {
+            emit(mut errors, FrameErrorKind.StoragePlanError, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
+        }
 
-    if need_cs ≻ 0 and cs_cov ≺ need_cs {
-        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "callee-saved region covers §{got} bytes, expected at least §{want}"(got: cs_cov, want: need_cs))
+        return
+    }
+
+    do {
+        let storage.StoragePlan ? ← storage.derive_storage_plan(mod, func, p)
+    }
+    catch serrs {
+        for from serrs let se {
+            emit(mut errors, FrameErrorKind.StoragePlanError, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
+        }
     }
 }
 
-@ public
-fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → list<FrameError> {
+fn verify_frame_plan_core(FramePlan plan, ir.Module ∪ none mod, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → list<FrameError> {
     mut list<FrameError> errors ← empty
+    let ir.Origin orig ← entry_origin(func)
     let bool profile_ok ← check_profile_and_reg_plan(func, rp, p, profile_revision, mut errors)
 
     if ¬ profile_ok and (profile.is_stack(p) or p.arch ≡ profile.Arch.Wasm32) {
         return errors
     }
 
+    if mod ⊭ none {
+        let ir.Func ∪ none mfunc ← ir.find_func(mod, func.id)
+
+        if mfunc ⊨ none or mfunc.revision ≢ func.revision or plan.module_revision ≢ mod.revision {
+            emit(mut errors, FrameErrorKind.StaleRevision, func.id, -1, orig, "frame plan module revision §{got} does not match module rev §{want}"(got: plan.module_revision, want: mod.revision))
+        }
+    }
+
     if profile_ok {
-        check_optional_storage(func, sp, p, mut errors)
+        if mod ⊭ none {
+            check_module_storage(mod, func, sp, p, mut errors)
+        }
+        else {
+            check_optional_storage(func, sp, p, mut errors)
+        }
     }
 
     check_plan_header(plan, func, p, profile_revision, mut errors)
     check_red_zone(plan, func, p, mut errors)
-    check_structural_regions(func.id, plan, rp, p, entry_origin(func), mut errors)
+    check_structural_regions(func.id, mod, plan, func, rp, p, orig, mut errors)
     let signed lifetime_end ← func_lifetime_end(rp)
     mut set<signed> seen_ids ← empty
 
@@ -866,13 +1222,39 @@ fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.
 
     check_all_overlaps(func, plan.slots, mut errors)
     check_spill_coverage(func.id, plan, rp, lifetime_end, mut errors)
-    check_storage_coverage(func.id, plan, sp, lifetime_end, mut errors)
+    check_storage_coverage(func, plan, sp, lifetime_end, mut errors)
     return errors
+}
+
+@ public
+fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → list<FrameError> {
+    return verify_frame_plan_core(plan, null, func, rp, sp, p, profile_revision)
 }
 
 @ public
 fn verify_frame_plan_proof(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → VerifiedFramePlan ⇥ list<FrameError> {
     let list<FrameError> errors ← verify_frame_plan(plan, func, rp, sp, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedFramePlan { plan ← plan, verified_func_revision ← func.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
+}
+
+@ public
+fn build_frame_plan_from_module(ir.Module mod, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → FramePlan ⇥ list<FrameError> {
+    mut list<FrameError> storage_errs ← empty
+    check_module_storage(mod, func, sp, p, mut storage_errs)
+    require storage_errs.is_empty() throw storage_errs
+    let signed out_bytes ← required_outgoing_args_bytes(mod, func, p)
+    return build_frame_plan_core(mod, func, rp, sp, out_bytes, p, profile_revision)
+}
+
+@ public
+fn verify_frame_plan_in_module(FramePlan plan, ir.Module mod, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → list<FrameError> {
+    return verify_frame_plan_core(plan, mod, func, rp, sp, p, profile_revision)
+}
+
+@ public
+fn verify_frame_plan_module_proof(FramePlan plan, ir.Module mod, ir.Func func, reg_plan.RegPlan rp, storage.StoragePlan ∪ none sp, profile.TargetProfile p, signed profile_revision) → VerifiedFramePlan ⇥ list<FrameError> {
+    let list<FrameError> errors ← verify_frame_plan_in_module(plan, mod, func, rp, sp, p, profile_revision)
     require errors.is_empty() throw errors
     return VerifiedFramePlan { plan ← plan, verified_func_revision ← func.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
 }
@@ -894,4 +1276,231 @@ fn slot_for_storage(FramePlan plan, signed storage_slot_id) → FrameSlot ∪ no
 @ public
 fn slot_for_spill_val(FramePlan plan, signed ssa_val) → FrameSlot ∪ none {
     return plan.slots.find(fn (FrameSlot slot) capture ∴ slot.kind ≡ FrameSlotKind.Spill and slot.ssa_val ≡ ssa_val)
+}
+
++++ faber test
+
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/storage"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+fn tf_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn tf_inst(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn tf_must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn tf_must_reg_plan(ir.Func f, profile.TargetProfile p, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(tf_must_verify(f), p, 1, mode)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn tf_has_kind(list<frame.FrameError> errors, frame.FrameErrorKind kind) → bool {
+    return errors.any(fn (frame.FrameError e) capture ∴ e.kind ≡ kind)
+}
+
+fn tf_replace_slot(list<frame.FrameSlot> slots, signed idx, frame.FrameSlot next) → list<frame.FrameSlot> {
+    mut list<frame.FrameSlot> out ← copy slots
+    out[idx] ← next
+    return out
+}
+
+describe "norma:isa/frame multi-bank and module layout" {
+    test "16-byte aligned i128 and v128 spill slots across all 4 native ABIs" {
+        let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let ir.Origin o0 ← ir.origin(70, 0, 0, 0)
+        let ir.Origin o1 ← ir.origin(70, 0, 1, 0)
+        let ir.Origin o2 ← ir.origin(70, 0, 2, 0)
+        let list<ir.FuncParam> params ← [tf_param(0, ir.ScalarTy.I128, 70, 0), tf_param(1, v128, 70, 0), tf_param(2, ir.ScalarTy.I64, 70, 0)]
+        let list<ir.Inst> insts ← [
+            tf_inst(0, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 5 } }, o0),
+            tf_inst(1, 4, ir.ScalarTy.I128, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 0 }, o1),
+            tf_inst(2, 5, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 2, rhs ← 2 }, o2)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [4, 5] }, term_origin ← ir.origin(70, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 70, name ← "spills_16b", revision ← 1, params ← params, rets ← [ir.ScalarTy.I128, ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb] }
+        let list<profile.TargetProfile> targets ← [profile.aarch64_apple_darwin(), profile.aarch64_unknown_linux_gnu(), profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()]
+
+        for from targets let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(f, p, reg_plan.AllocMode.AllSpill)
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan vfp ← frame.verify_frame_plan_proof(fp, f, rp, null, p, 1)
+                assert fp.stack_align ≡ 16
+                assert fp.total_frame_bytes % 16 ≡ 0
+                assert frame.is_verified_frame_plan_current(vfp, f, p, 1)
+
+                let frame.FrameSlot ∪ none sp_i128 ← frame.slot_for_spill_val(fp, 0)
+                let frame.FrameSlot ∪ none sp_v128 ← frame.slot_for_spill_val(fp, 1)
+                let frame.FrameSlot ∪ none sp_i32 ← frame.slot_for_spill_val(fp, 3)
+                assert sp_i128 ⊭ none and sp_i128.size_bytes ≡ 16 and sp_i128.align_bytes ≡ 16 and sp_i128.offset_bytes % 16 ≡ 0
+                assert sp_v128 ⊭ none and sp_v128.size_bytes ≡ 16 and sp_v128.align_bytes ≡ 16 and sp_v128.offset_bytes % 16 ≡ 0
+                assert sp_i32 ⊭ none and sp_i32.size_bytes ≡ 4
+
+                # Reject 8-byte alignment/width tampering on 16B i128 spill slot.
+                mut signed idx_128 ← -1
+
+                for from fp.slots at [i] let s {
+                    if s.kind ≡ frame.FrameSlotKind.Spill and s.ssa_val ≡ 0 {
+                        idx_128 ← i
+                    }
+                }
+
+                assert idx_128 ≽ 0
+                let frame.FrameSlot bad_narrow ← frame.FrameSlot { size_bytes ← 8 } from sp_i128
+                assert tf_has_kind(frame.verify_frame_plan(frame.FramePlan { slots ← tf_replace_slot(fp.slots, idx_128, bad_narrow) } from fp, f, rp, null, p, 1), frame.FrameErrorKind.InvalidSpillWidth)
+
+                let frame.FrameSlot bad_align ← frame.FrameSlot { align_bytes ← 8 } from sp_i128
+                assert tf_has_kind(frame.verify_frame_plan(frame.FramePlan { slots ← tf_replace_slot(fp.slots, idx_128, bad_align) } from fp, f, rp, null, p, 1), frame.FrameErrorKind.InvalidAlignment)
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+    }
+
+    test "callee-saved FP/Vec save areas on Darwin arm64 and Win64" {
+        let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+        let ir.Origin o0 ← ir.origin(71, 0, 0, 0)
+        let ir.Origin o1 ← ir.origin(71, 0, 1, 0)
+        let ir.Origin o2 ← ir.origin(71, 0, 2, 0)
+        let ir.Origin o3 ← ir.origin(71, 0, 3, 0)
+        let list<ir.FuncParam> params ← [tf_param(0, ir.ScalarTy.I64, 71, 0), tf_param(1, ir.ScalarTy.F64, 71, 0), tf_param(2, v128, 71, 0), tf_param(3, ir.ScalarTy.Ptr, 71, 0)]
+        let list<ir.Inst> insts ← [
+            tf_inst(0, 4, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 1, rhs ← 1 }, o0),
+            ir.make_scalar_inst(1, 5, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0] }, o1),
+            tf_inst(2, 6, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 5 }, o2),
+            ir.make_void_inst(3, variant ir.ScalarOp.Store { addr ← 3, offset ← 0, val ← 2, flags ← mf }, o3)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [6, 4] }, term_origin ← ir.origin(71, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 71, name ← "fp_save", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.F64], entry_block ← 0, blocks ← [bb] }
+
+        for from [profile.aarch64_apple_darwin(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(f, p, reg_plan.AllocMode.Optimized)
+            assert ¬ rp.callee_saved_fp_used.is_empty()
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, f, rp, null, p, 1)
+                assert fp.saved_fp_regs_bytes ≻ 0
+                assert fp.slots.any(fn (frame.FrameSlot s) capture ∴ s.kind ≡ frame.FrameSlotKind.CalleeSaved and s.is_fp_callee_saved and s.align_bytes ≽ 16 and s.offset_bytes % 16 ≡ 0)
+
+                if p.abi ≡ profile.Abi.Win64 {
+                    assert fp.saved_fp_regs_bytes ≡ rp.callee_saved_fp_used.length() * 16
+                    assert fp.outgoing_args_bytes ≽ 32
+                }
+
+                # Dropping FP CalleeSaved slot fails verification.
+                let list<frame.FrameSlot> no_fp_cs ← fp.slots.filter(fn (frame.FrameSlot s) capture ∴ ¬ s.is_fp_callee_saved)
+                let frame.FramePlan tampered ← frame.FramePlan { slots ← no_fp_cs } from fp
+                assert ¬ frame.verify_frame_plan(tampered, f, rp, null, p, 1).is_empty()
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+    }
+
+    test "derives unpromoted local and OutParam StackSlots, Win64 shadow space, and outgoing args from ir.Module" {
+        let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        let ir.Origin o0 ← ir.origin(72, 0, 0, 0)
+        let ir.Origin o1 ← ir.origin(72, 0, 1, 0)
+        let ir.Origin o2 ← ir.origin(72, 0, 2, 0)
+        let ir.Origin o3 ← ir.origin(72, 0, 3, 0)
+        let ir.Origin o4 ← ir.origin(72, 0, 4, 0)
+        let ir.Origin o5 ← ir.origin(72, 0, 5, 0)
+        let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+        let ir.StackSlot s_prom ← ir.StackSlot { id ← 0, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_unprom ← ir.StackSlot { id ← 1, size ← 16, align ← 16, kind ← ir.SlotKind.Local }
+        let ir.StackSlot s_out ← ir.StackSlot { id ← 2, size ← 32, align ← 16, kind ← ir.SlotKind.OutParam }
+        let list<ir.Inst> insts ← [
+            tf_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 1 }, o0),
+            tf_inst(1, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 11 } }, o1),
+            ir.make_void_inst(2, variant ir.ScalarOp.Store { addr ← 0, offset ← 0, val ← 1, flags ← mf }, o2),
+            tf_inst(3, 2, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 2 }, o3),
+            tf_inst(4, 3, v128, variant ir.ScalarOp.Load { addr ← 0, offset ← 0, ty ← v128, flags ← mf }, o4),
+            ir.make_scalar_inst(5, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0, 1, 1, 1, 2, 3] }, o5)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [4] }, term_origin ← ir.origin(72, 0, -1, 0) }
+        let ir.Func caller ← ir.Func { id ← 72, name ← "caller", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], slots ← [s_prom, s_unprom, s_out], entry_block ← 0, blocks ← [bb] }
+        let ir.Block cb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(1, 0, -1, 0) }
+        let ir.Func callee ← ir.Func { id ← 1, name ← "callee", revision ← 1, params ← [tf_param(0, ir.ScalarTy.Ptr, 1, 0), tf_param(1, ir.ScalarTy.I64, 1, 0), tf_param(2, ir.ScalarTy.I64, 1, 0), tf_param(3, ir.ScalarTy.I64, 1, 0), tf_param(4, ir.ScalarTy.Ptr, 1, 0), tf_param(5, v128, 1, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [cb] }
+        let ir.Module mod ← ir.Module { name ← "m", revision ← 2, functions ← [caller, callee], exports ← empty }
+        let profile.TargetProfile win ← profile.x86_64_pc_windows_msvc()
+        let reg_plan.RegPlan rp ← tf_must_reg_plan(caller, win, reg_plan.AllocMode.Optimized)
+
+        do {
+            let frame.FramePlan fp ← frame.build_frame_plan_from_module(mod, caller, rp, null, win, 1)
+            let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_module_proof(fp, mod, caller, rp, null, win, 1)
+            assert fp.module_revision ≡ 2
+            assert fp.total_frame_bytes % 16 ≡ 0
+
+            # Win64: 32B shadow + 8B arg4 (offset 32..40) + align16 + 16B v128 arg5 (offset 48..64) = 64B.
+            assert frame.required_outgoing_args_bytes(mod, caller, win) ≡ 64
+            assert fp.outgoing_args_bytes ≡ 64
+            assert frame.slot_for_storage(fp, 0) ⊨ none
+            assert frame.slot_for_storage(fp, 1) ⊭ none
+            assert frame.slot_for_storage(fp, 2) ⊭ none
+
+            # Tampered outgoing_args_bytes (< 64) and stale module revision fail closed.
+            let frame.FramePlan small_out ← frame.FramePlan { outgoing_args_bytes ← 16 } from fp
+            assert tf_has_kind(frame.verify_frame_plan_in_module(small_out, mod, caller, rp, null, win, 1), frame.FrameErrorKind.OutOfFrameSlot)
+            assert tf_has_kind(frame.verify_frame_plan_in_module(fp, ir.bump_module_revision(mod), caller, rp, null, win, 1), frame.FrameErrorKind.StaleRevision)
+
+            # Strict 16-byte stack alignment rejects 8-byte stack_align on native ABIs.
+            let profile.TargetProfile bad_win ← profile.TargetProfile { stack_align ← 8 } from win
+            assert tf_has_kind(frame.verify_frame_plan(fp, caller, rp, null, bad_win, 1), frame.FrameErrorKind.InvalidAlignment)
+
+            # Missing OutParam slot in explicit StoragePlan fails closed.
+            let storage.StoragePlan incomplete_sp ← storage.StoragePlan { func_id ← caller.id, func_revision ← caller.revision, slots ← empty, symbols ← empty, accesses ← empty }
+            assert tf_has_kind(frame.verify_frame_plan(fp, caller, rp, incomplete_sp, win, 1), frame.FrameErrorKind.MissingStorageSlot)
+        }
+        catch errs {
+            panic frame.format_frame_error(errs[0])
+        }
+    }
+
+    test "large 128 KiB and 1 MiB frames maintain strict 16-byte alignment across all 4 ABIs" {
+        let ir.Origin o0 ← ir.origin(73, 0, 0, 0)
+        let ir.StackSlot big_slot ← ir.StackSlot { id ← 0, size ← 131072, align ← 16, kind ← ir.SlotKind.Local }
+        let list<ir.Inst> insts ← [tf_inst(0, 0, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o0)]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(73, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 73, name ← "large_ir_slot", revision ← 1, params ← empty, rets ← [ir.ScalarTy.Ptr], slots ← [big_slot], entry_block ← 0, blocks ← [bb] }
+
+        for from [profile.aarch64_apple_darwin(), profile.aarch64_unknown_linux_gnu(), profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(f, p, reg_plan.AllocMode.Optimized)
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, f, rp, null, p, 1)
+                assert fp.locals_bytes ≡ 131072
+                assert fp.total_frame_bytes % 16 ≡ 0
+                assert fp.total_frame_bytes ≻ 131072
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+    }
 }
