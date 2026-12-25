@@ -231,6 +231,7 @@ pub fn validate_function_scopes(program: &AirProgram) -> Result<(), FunctionCode
     for function in &program.functions {
         let mut bound_anywhere = FxHashSet::default();
         let mut visible = FxHashSet::default();
+        let mut undo = Vec::new();
         for param in &function.params {
             if !bound_anywhere.insert(param.value) {
                 return Err(malformed(format!(
@@ -244,7 +245,9 @@ pub fn validate_function_scopes(program: &AirProgram) -> Result<(), FunctionCode
             &function.body,
             &mut visible,
             &mut bound_anywhere,
+            &mut undo,
             &program.functions,
+            false,
         )?;
     }
     Ok(())
@@ -309,14 +312,18 @@ fn validate_block_scopes(
     block: &AirBlock,
     visible: &mut FxHashSet<AirValueId>,
     bound_anywhere: &mut FxHashSet<AirValueId>,
+    undo: &mut Vec<AirValueId>,
     functions: &[AirFunction],
+    track_undo: bool,
 ) -> Result<(), FunctionCodecError> {
     for binding in &block.bindings {
-        validate_expr_scopes(&binding.expr, visible, bound_anywhere, functions)?;
+        validate_expr_scopes(&binding.expr, visible, bound_anywhere, undo, functions)?;
         if !bound_anywhere.insert(binding.value) {
             return Err(malformed(format!("duplicate value v{}", binding.value.0)));
         }
-        visible.insert(binding.value);
+        if visible.insert(binding.value) && track_undo {
+            undo.push(binding.value);
+        }
     }
     if let Some(result) = block.result {
         require_visible(result, visible)?;
@@ -326,18 +333,26 @@ fn validate_block_scopes(
 
 fn validate_nested_block_scopes(
     block: &AirBlock,
-    visible: &FxHashSet<AirValueId>,
+    visible: &mut FxHashSet<AirValueId>,
     bound_anywhere: &mut FxHashSet<AirValueId>,
+    undo: &mut Vec<AirValueId>,
     functions: &[AirFunction],
 ) -> Result<(), FunctionCodecError> {
-    let mut nested = visible.clone();
-    validate_block_scopes(block, &mut nested, bound_anywhere, functions)
+    // PERF: share `visible` across nested blocks and pop only newly added
+    // bindings on exit instead of cloning the whole set per branch or arm.
+    let base = undo.len();
+    let result = validate_block_scopes(block, visible, bound_anywhere, undo, functions, true);
+    for value in undo.drain(base..).rev() {
+        visible.remove(&value);
+    }
+    result
 }
 
 fn validate_expr_scopes(
     expr: &AirExpr,
-    visible: &FxHashSet<AirValueId>,
+    visible: &mut FxHashSet<AirValueId>,
     bound_anywhere: &mut FxHashSet<AirValueId>,
+    undo: &mut Vec<AirValueId>,
     functions: &[AirFunction],
 ) -> Result<(), FunctionCodecError> {
     match expr {
@@ -395,7 +410,7 @@ fn validate_expr_scopes(
             Ok(())
         }
         AirExpr::Block(inner) => {
-            validate_nested_block_scopes(inner, visible, bound_anywhere, functions)
+            validate_nested_block_scopes(inner, visible, bound_anywhere, undo, functions)
         }
         AirExpr::If {
             cond,
@@ -403,9 +418,9 @@ fn validate_expr_scopes(
             else_block,
         } => {
             require_visible(*cond, visible)?;
-            validate_nested_block_scopes(then_block, visible, bound_anywhere, functions)?;
+            validate_nested_block_scopes(then_block, visible, bound_anywhere, undo, functions)?;
             if let Some(else_block) = else_block.as_deref() {
-                validate_nested_block_scopes(else_block, visible, bound_anywhere, functions)?;
+                validate_nested_block_scopes(else_block, visible, bound_anywhere, undo, functions)?;
             }
             Ok(())
         }
@@ -421,7 +436,7 @@ fn validate_expr_scopes(
                         scrutinees.len()
                     )));
                 }
-                validate_nested_block_scopes(&arm.body, visible, bound_anywhere, functions)?;
+                validate_nested_block_scopes(&arm.body, visible, bound_anywhere, undo, functions)?;
             }
             Ok(())
         }
