@@ -123,7 +123,7 @@ fn add_data(mut Link link, program.DataObject obj) → void ⇥ string {
         let signed len ← obj.bytes.length() - 8
 
         for exclusive 8 let i {
-            require (obj.bytes[i] ↦ signed) ≡ ((len ⇒ (8 * i)) ∧ 255) throw "incorrect text length"
+            require ((obj.bytes[i] ↦ u8) ↦ signed) ≡ ((len ⇒ (8 * i)) ∧ 255) throw "incorrect text length"
         }
 
         link.texts[obj.id] ← len
