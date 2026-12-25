@@ -1496,6 +1496,34 @@ pub(super) fn generate_binary_expr_with_emitter(
             if wrap {
                 emitter.writer.write("(");
             }
+            let bound_width = rhs.ty.and_then(|ty| match type_from_id(ty, emitter.types) {
+                Type::Range(bound, _) => crate::float_cell::effective_width(emitter.types, bound),
+                _ => None,
+            });
+            let parts = if let HirExpressionKind::Range {
+                start, end, step, ..
+            } = &rhs.kind
+            {
+                Some((start.as_ref(), end.as_ref(), step.as_deref()))
+            } else {
+                None
+            };
+            let is_magnus = super::control::range_value_uses_magnus(emitter, rhs.ty, parts);
+            let inline_carrier = if is_magnus {
+                None
+            } else if let Some((start, end, step)) = parts {
+                let widths: Option<Vec<_>> = [Some(start), Some(end), step, Some(lhs)]
+                    .into_iter()
+                    .flatten()
+                    .map(|expr| {
+                        expr.ty
+                            .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty))
+                    })
+                    .collect();
+                widths.as_deref().and_then(membership_integer_join)
+            } else {
+                None
+            };
             if let HirExpressionKind::Range {
                 start,
                 end,
@@ -1504,14 +1532,47 @@ pub(super) fn generate_binary_expr_with_emitter(
                 ..
             } = &rhs.kind
             {
-                super::control::generate_range_value_with_emitter(
-                    emitter,
-                    start,
-                    end,
-                    step.as_deref(),
-                    *kind,
-                    rhs.ty,
-                )?;
+                if let Some(carrier) = inline_carrier {
+                    emitter
+                        .writer
+                        .write(&format!("{{ let __range_start: {carrier} = ("));
+                    emitter.expr_unwrapped(start)?;
+                    emitter
+                        .writer
+                        .write(&format!(") as {carrier}; let __range_end: {carrier} = ("));
+                    emitter.expr_unwrapped(end)?;
+                    emitter.writer.write(&format!(") as {carrier}"));
+                    if let Some(step) = step {
+                        emitter
+                            .writer
+                            .write(&format!("; let __range_step: {carrier} = ("));
+                        emitter.expr_unwrapped(step)?;
+                        emitter.writer.write(&format!(
+                            ") as {carrier}; faber::trap::require(__range_step > 0, faber::Trap::RangeStep)"
+                        ));
+                    }
+                    emitter.writer.write("; faber::Intervallum::");
+                    emitter.writer.write(match (kind, step.is_some()) {
+                        (radix_hir::HirRangeKind::Inclusive, false) => "inclusive",
+                        (radix_hir::HirRangeKind::Exclusive, false) => "exclusive",
+                        (radix_hir::HirRangeKind::Inclusive, true) => "inclusive_per",
+                        (radix_hir::HirRangeKind::Exclusive, true) => "exclusive_per",
+                    });
+                    emitter.writer.write("(__range_start, __range_end");
+                    if step.is_some() {
+                        emitter.writer.write(", __range_step");
+                    }
+                    emitter.writer.write(") }");
+                } else {
+                    super::control::generate_range_value_with_emitter(
+                        emitter,
+                        start,
+                        end,
+                        step.as_deref(),
+                        *kind,
+                        rhs.ty,
+                    )?;
+                }
             } else if rhs
                 .ty
                 .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
@@ -1528,22 +1589,33 @@ pub(super) fn generate_binary_expr_with_emitter(
                     args: Vec::new(),
                 });
             }
-            let parts = if let HirExpressionKind::Range {
-                start, end, step, ..
-            } = &rhs.kind
-            {
-                Some((start.as_ref(), end.as_ref(), step.as_deref()))
-            } else {
-                None
-            };
-            if super::control::range_value_uses_magnus(emitter, rhs.ty, parts) {
+            if is_magnus {
                 emitter.writer.write(".continet(");
                 super::big_integer_int::write_ref(emitter, lhs)?;
                 emitter.writer.write(")");
             } else {
-                emitter.writer.write(".continet(&(");
-                emitter.expr(lhs)?;
-                emitter.writer.write("))");
+                let lhs_width = lhs
+                    .ty
+                    .and_then(|ty| crate::float_cell::effective_width(emitter.types, ty));
+                let carrier = if parts.is_some() {
+                    inline_carrier
+                } else if let (Some(bound), Some(operand)) = (bound_width, lhs_width) {
+                    let joined = membership_integer_join(&[bound, operand]);
+                    joined.filter(|carrier| {
+                        *carrier == crate::types::numeric_carrier_rust_type(bound)
+                    })
+                } else {
+                    None
+                };
+                if let Some(carrier) = carrier {
+                    emitter.writer.write(".continet(&((");
+                    emitter.expr(lhs)?;
+                    emitter.writer.write(&format!(") as {carrier}))"));
+                } else {
+                    emitter.writer.write(".continet(&(");
+                    emitter.expr(lhs)?;
+                    emitter.writer.write("))");
+                }
             }
             if wrap {
                 emitter.writer.write(")");
@@ -3275,6 +3347,47 @@ fn generate_exact_integer_comparison(
         emitter.writer.write(")");
     }
     Ok(())
+}
+
+// Pick a primitive carrier containing every operand's full Rust carrier domain.
+fn membership_integer_join(widths: &[radix_types::NumericWidth]) -> Option<&'static str> {
+    let mut signed = 0;
+    let mut unsigned = 0;
+    for &width in widths {
+        let bits = u32::from(width.native_carrier_bits()?);
+        if width.is_signed_int() {
+            signed = signed.max(bits);
+        } else if width.is_unsigned_int() {
+            unsigned = unsigned.max(bits);
+        } else {
+            return None;
+        }
+    }
+    let bits = if signed > 0 {
+        signed.max(unsigned + u32::from(unsigned > 0))
+    } else {
+        unsigned
+    };
+    let carrier = match (signed > 0, bits) {
+        (true, 1..=8) => "i8",
+        (true, 9..=16) => "i16",
+        (true, 17..=32) => "i32",
+        (true, 33..=64) => "i64",
+        (true, 65..=128) => "i128",
+        (false, 1..=8) => "u8",
+        (false, 9..=16) => "u16",
+        (false, 17..=32) => "u32",
+        (false, 33..=64) => "u64",
+        (false, 65..=128) => "u128",
+        _ => return None,
+    };
+    if widths
+        .iter()
+        .all(|&width| crate::types::numeric_carrier_rust_type(width) == carrier)
+    {
+        return None;
+    }
+    Some(carrier)
 }
 
 fn ordering_operand_needs_join_cast(
@@ -5567,3 +5680,7 @@ mod conversion_assign_test;
 #[cfg(test)]
 #[path = "inf_interval_membership_test.rs"]
 mod inf_interval_membership_test;
+
+#[cfg(test)]
+#[path = "ops_membership_test.rs"]
+mod ops_membership_test;
