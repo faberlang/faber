@@ -22,8 +22,9 @@ use crate::{BlockCursor, FnLowerer, LowerError, ScalarInfo, ScalarPolicy};
 use radix_abi::{
     INSTANS_PRECISION_MICROS, INSTANS_PRECISION_MILLIS, INSTANS_PRECISION_NANOS,
     INSTANS_PRECISION_SECONDS, SYMBOL_VALOR_GET_STRUCT_MAP_OR, SYMBOL_VALOR_IS_GENUS_OR_MAP,
-    SYMBOL_VALOR_STRUCT_FROM_LEDGER, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA,
-    VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    SYMBOL_VALOR_STRUCT_FROM_LEDGER, VALOR_CLASS_BIVALENS, VALOR_CLASS_FRACTUS, VALOR_CLASS_GENUS,
+    VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALUE_KIND_TEXT,
+    VALUE_KIND_VALOR,
 };
 use radix_hir::DefId;
 use radix_lir::{Block, CmpOp, Constant, ConvertOp, ImportId, Inst, MemFlags, Op, Ty, ValId};
@@ -532,7 +533,7 @@ impl FnLowerer<'_> {
         );
         // Fast path for `map<K, value>`: just normalize `TAG_OPT` entries.
         if matches!(v_repr, ValueRepr::Handle(HandleKind::Value)) {
-            let bad = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+            let bad = self.valor_map_mismatch(&mut cur.insts, vp);
             let reusable_rec = conv
                 .recovery
                 .as_ref()
@@ -606,6 +607,27 @@ impl FnLowerer<'_> {
         Ok(true)
     }
 
+    /// Return `1` when `vp` is neither a boxed map/ledger (`VALOR_CLASS_TABULA`)
+    /// nor a nominal struct (`VALOR_CLASS_GENUS`), preserving `VALOR_CLASS_TABULA`
+    /// semantics for `valor ⊨ map` and `valor ⊨ <Genus>` checks.
+    fn valor_map_mismatch(&mut self, insts: &mut Vec<Inst>, vp: ValId) -> ValId {
+        let z32 = self.emit_const(insts, Constant::I32(0));
+        let imp = self.imports.value_is();
+        let tab_cls = self.emit_const(
+            insts,
+            Constant::I32(i32::try_from(VALOR_CLASS_TABULA).unwrap_or(0)),
+        );
+        let is_tab = self.call_rt_import_val(insts, imp, &[vp, tab_cls, z32], Ty::I8);
+        let gen_cls = self.emit_const(
+            insts,
+            Constant::I32(i32::try_from(VALOR_CLASS_GENUS).unwrap_or(0)),
+        );
+        let is_gen = self.call_rt_import_val(insts, imp, &[vp, gen_cls, z32], Ty::I8);
+        let ok = self.or_i8(insts, is_tab, is_gen);
+        let z8 = self.emit_const(insts, Constant::I8(0));
+        self.emit_cmp(insts, CmpOp::Eq, ok, z8)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn extract_valor_map_inner(
         &mut self,
@@ -621,7 +643,7 @@ impl FnLowerer<'_> {
         cur: &mut BlockCursor,
         comp: &mut Vec<Block>,
     ) -> Result<(ValId, ValId), LowerError> {
-        let not_map = self.valor_mismatch(&mut cur.insts, vp, VALOR_CLASS_TABULA);
+        let not_map = self.valor_map_mismatch(&mut cur.insts, vp);
         let out_slot = self.slot_addr(&mut cur.insts, 8, 8);
         let null_out = self.emit_const(&mut cur.insts, Constant::NullPtr);
         self.st_ptr(&mut cur.insts, out_slot, null_out);

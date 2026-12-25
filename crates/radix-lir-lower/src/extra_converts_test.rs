@@ -19,8 +19,8 @@ use radix_abi::{
     SYMBOL_VALOR_GET_ARRAY_OR, SYMBOL_VALOR_GET_ASCII_OR, SYMBOL_VALOR_GET_F64_OR,
     SYMBOL_VALOR_GET_I1_OR, SYMBOL_VALOR_GET_I64_OR, SYMBOL_VALOR_GET_MAP, SYMBOL_VALOR_GET_MAP_OR,
     SYMBOL_VALOR_GET_OCTETI_OR, SYMBOL_VALOR_GET_TEXT_OR, SYMBOL_VALOR_IS, VALOR_CLASS_BIVALENS,
-    VALOR_CLASS_FRACTUS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL, VALOR_CLASS_NUMERUS,
-    VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
+    VALOR_CLASS_FRACTUS, VALOR_CLASS_GENUS, VALOR_CLASS_LISTA, VALOR_CLASS_NIHIL,
+    VALOR_CLASS_NUMERUS, VALOR_CLASS_TABULA, VALOR_CLASS_TEXTUS, VALUE_KIND_TEXT, VALUE_KIND_VALOR,
 };
 use radix_lexer::{Interner, Span};
 use radix_lir::semantics::Scalar;
@@ -161,6 +161,7 @@ enum MockVal {
     Bytes(Vec<u8>),
     List(Vec<u64>),
     Map(u64),
+    Struct(u64),
 }
 
 struct ExtraHost {
@@ -395,6 +396,7 @@ impl RuntimeHost for ExtraHost {
                         | (Some(MockVal::Text(_)), VALOR_CLASS_TEXTUS)
                         | (Some(MockVal::List(_)), VALOR_CLASS_LISTA)
                         | (Some(MockVal::Map(_)), VALOR_CLASS_TABULA)
+                        | (Some(MockVal::Struct(_)), VALOR_CLASS_GENUS)
                 );
                 Ok(Some(Scalar::I8(i8::from(ok))))
             }
@@ -558,7 +560,7 @@ impl RuntimeHost for ExtraHost {
                 };
                 self.last_map_fb_kinds = Some((kk, vk));
                 Ok(Some(Scalar::Ptr(match self.vals.get(&id) {
-                    Some(MockVal::Map(m)) => *m,
+                    Some(MockVal::Map(m) | MockVal::Struct(m)) => *m,
                     _ => 0,
                 })))
             }
@@ -568,7 +570,7 @@ impl RuntimeHost for ExtraHost {
                 };
                 self.last_map_fb_kinds = self.map_fallbacks.get(&fb).copied();
                 Ok(Some(Scalar::Ptr(match self.vals.get(&id) {
-                    Some(MockVal::Map(m)) => *m,
+                    Some(MockVal::Map(m) | MockVal::Struct(m)) => *m,
                     _ => fb,
                 })))
             }
@@ -2524,4 +2526,74 @@ fn valor_map_extraction_reuses_recovery_and_skips_alloc_on_mismatch() {
         panic!("expected map pointer");
     };
     assert_eq!(host.maps[&fb_map], Vec::new());
+}
+
+#[test]
+fn valor_struct_converts_to_map_without_breaking_tabula_check() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let val_t = MirType::semantic(types.primitive(Primitive::Value));
+    let str_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let map_val_t =
+        MirType::semantic(types.intern(Type::Map(str_t.semantic_id(), val_t.semantic_id())));
+    let map_int_t =
+        MirType::semantic(types.intern(Type::Map(str_t.semantic_id(), i64_t.semantic_id())));
+
+    let mut host = ExtraHost::default();
+    let mp_struct = host.alloc_id();
+    let k_x = host.alloc_id();
+    host.vals.insert(k_x, MockVal::Text("x".to_owned()));
+    let v_x = host.alloc_id();
+    host.vals.insert(v_x, MockVal::Int(42));
+    host.maps.insert(mp_struct, vec![(k_x as i64, v_x as i64)]);
+
+    let v_struct = host.alloc_id();
+    host.vals.insert(v_struct, MockVal::Struct(mp_struct));
+
+    // 1. `valor -> map<string, value>` accepts `TAG_STRUCT` (`VALOR_CLASS_GENUS`).
+    let p_map_val = mk_fn(
+        vec![param(0, val_t)],
+        vec![local(1, map_val_t)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(1)),
+            place(0),
+            val_t,
+            map_val_t,
+            vec![],
+            None,
+        )],
+        Some(place(1)),
+        map_val_t,
+    );
+    let lir_map_val = lower_decode(&types, &interner, p_map_val);
+    assert_eq!(
+        run_decoded(&lir_map_val, &[Scalar::Ptr(v_struct)], &mut host),
+        Outcome::Returned(vec![Scalar::Ptr(mp_struct)])
+    );
+
+    // 2. `valor -> map<string, signed>` accepts `TAG_STRUCT` and extracts field integers.
+    let p_map_int = mk_fn(
+        vec![param(0, val_t)],
+        vec![local(1, map_int_t)],
+        vec![mk_convert(
+            MirPlace::local(MirLocalId(1)),
+            place(0),
+            val_t,
+            map_int_t,
+            vec![],
+            None,
+        )],
+        Some(place(1)),
+        map_int_t,
+    );
+    let lir_map_int = lower_decode(&types, &interner, p_map_int);
+    let Outcome::Returned(out_int) = run_decoded(&lir_map_int, &[Scalar::Ptr(v_struct)], &mut host)
+    else {
+        panic!("expected TAG_STRUCT -> map<string, signed> to succeed");
+    };
+    let Scalar::Ptr(out_mp) = out_int[0] else {
+        panic!("expected map pointer");
+    };
+    assert_eq!(host.maps[&out_mp], vec![(k_x as i64, 42)]);
 }

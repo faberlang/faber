@@ -1253,3 +1253,296 @@ fn rt_v1_sermo_materialize_strs_bytes_and_channel_ops() {
         });
     }
 }
+
+#[test]
+fn rt_v1_valor_struct_converts_to_map_preserving_order_and_class_semantics() {
+    use crate::arena::ArenaPointer;
+    use crate::list::list_ref;
+    use crate::map::map_new_from_entries;
+    use crate::rt_v1_collections::{__faber_rt_v1_map_keys, __faber_rt_v1_map_length};
+    use crate::rt_v1_instans::{
+        __faber_rt_v1_instans_from_text, __faber_rt_v1_valor_struct_from_ledger,
+    };
+    use crate::text::text_new;
+    use crate::values::{
+        __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_BOOL, TAG_INS,
+        TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TEXT,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    unsafe {
+        // 1. Boxed struct via `__faber_rt_v1_valor_struct_from_ledger`: declaration order
+        //    (`y`, `say "hi"`, `{brace} {0}`, `nested`, `when`, `absent`), nested struct,
+        //    instant, and null optional field.
+        let inner_name = text_new(arena_ptr, b"Inner");
+        let k_tag = text_new(arena_ptr, b"tag");
+        let v_tag = __faber_rt_v1_valor_text(arena_ptr, text_new(arena_ptr, b"leaf"));
+        let inner_map = map_new_from_entries(
+            arena_ptr,
+            false,
+            true,
+            &[(TAG_TEXT, k_tag as i64, TAG_OPT, v_tag as i64)],
+        );
+        let inner_ledger = arena_ptr.put(RtMap {
+            key_tag: TAG_TEXT,
+            val_tag: TAG_OPT,
+            map: inner_map,
+            key_desc: std::ptr::null(),
+        });
+        let boxed_inner =
+            __faber_rt_v1_valor_struct_from_ledger(arena_ptr, inner_name, inner_ledger);
+
+        let k_y = text_new(arena_ptr, b"y");
+        let k_quoted = text_new(arena_ptr, br#"say "hi""#);
+        let k_braced = text_new(arena_ptr, b"{brace} {0}");
+        let k_nested = text_new(arena_ptr, b"nested");
+        let k_when = text_new(arena_ptr, b"when");
+        let k_absent = text_new(arena_ptr, b"absent");
+
+        let v_y = __faber_rt_v1_valor_i64(arena_ptr, 4);
+        let v_quoted = __faber_rt_v1_valor_i64(arena_ptr, 1);
+        let v_braced = __faber_rt_v1_valor_i1(arena_ptr, 1);
+        let ins_handle = __faber_rt_v1_instans_from_text(
+            arena_ptr,
+            text_new(arena_ptr, b"1979-05-27T07:32:00Z"),
+            0,
+        );
+        assert!(!ins_handle.is_null());
+        let v_when = arena_ptr.put(Present {
+            tag: TAG_INS,
+            bits: ins_handle as i64,
+        });
+
+        let outer_name = text_new(arena_ptr, b"Outer");
+        let outer_map = map_new_from_entries(
+            arena_ptr,
+            false,
+            true,
+            &[
+                (TAG_TEXT, k_y as i64, TAG_OPT, v_y as i64),
+                (TAG_TEXT, k_quoted as i64, TAG_OPT, v_quoted as i64),
+                (TAG_TEXT, k_braced as i64, TAG_OPT, v_braced as i64),
+                (TAG_TEXT, k_nested as i64, TAG_OPT, boxed_inner as i64),
+                (TAG_TEXT, k_when as i64, TAG_OPT, v_when as i64),
+                (TAG_TEXT, k_absent as i64, TAG_OPT, 0),
+            ],
+        );
+        let outer_ledger = arena_ptr.put(RtMap {
+            key_tag: TAG_TEXT,
+            val_tag: TAG_OPT,
+            map: outer_map,
+            key_desc: std::ptr::null(),
+        });
+        let boxed_outer =
+            __faber_rt_v1_valor_struct_from_ledger(arena_ptr, outer_name, outer_ledger);
+        assert_eq!((*boxed_outer).tag, TAG_STRUCT);
+
+        // Class predicates match clif-jit: TABULA is false for TAG_STRUCT, GENUS is true.
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, boxed_outer, VALOR_CLASS_GENUS, 0),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, boxed_outer, VALOR_CLASS_TABULA, 0),
+            0
+        );
+        let plain_ledger = arena_ptr.put(Present {
+            tag: TAG_LEDGER,
+            bits: outer_map as i64,
+        });
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, plain_ledger, VALOR_CLASS_TABULA, 0),
+            1
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, plain_ledger, VALOR_CLASS_GENUS, 0),
+            0
+        );
+
+        // Extract via both `valor_get_map_or` and `valor_get_map` (`VALUE_KIND_TEXT=14, VALOR=15`).
+        let fallback = __faber_rt_v1_map_new(arena_ptr, 14, 15);
+        for extracted in [
+            __faber_rt_v1_valor_get_map_or(arena_ptr, boxed_outer, fallback),
+            __faber_rt_v1_valor_get_map(arena_ptr, boxed_outer, 14, 15),
+        ] {
+            assert!(!extracted.is_null());
+            assert_ne!(extracted, fallback);
+            assert_eq!((*extracted).key_tag, TAG_TEXT);
+            assert_eq!((*extracted).val_tag, TAG_OPT);
+            assert_eq!(__faber_rt_v1_map_length(arena_ptr, extracted), 6);
+
+            // Declaration order is preserved in map keys.
+            let keys_arr = __faber_rt_v1_map_keys(arena_ptr, extracted);
+            let key_names: Vec<&[u8]> = list_ref((*keys_arr).list)
+                .items
+                .as_slice()
+                .iter()
+                .map(|&(_, kb)| text_bytes(std::ptr::with_exposed_provenance(kb as usize)))
+                .collect();
+            assert_eq!(
+                key_names,
+                vec![
+                    b"y".as_slice(),
+                    br#"say "hi""#.as_slice(),
+                    b"{brace} {0}".as_slice(),
+                    b"nested".as_slice(),
+                    b"when".as_slice(),
+                    b"absent".as_slice(),
+                ]
+            );
+
+            // Field values round-trip cleanly, including null optional (`0`) and nested struct.
+            let got_y = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr, extracted, k_y as i64,
+            ) as usize);
+            assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, got_y, -1), 4);
+            let got_quoted = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr,
+                extracted,
+                k_quoted as i64,
+            ) as usize);
+            assert_eq!(__faber_rt_v1_valor_get_i64_or(arena_ptr, got_quoted, -1), 1);
+            let got_braced = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr,
+                extracted,
+                k_braced as i64,
+            ) as usize);
+            assert_eq!(__faber_rt_v1_valor_get_i1_or(arena_ptr, got_braced, 0), 1);
+            assert_eq!(
+                __faber_rt_v1_map_get(arena_ptr, extracted, k_absent as i64),
+                0
+            );
+            let got_nested = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr,
+                extracted,
+                k_nested as i64,
+            ) as usize);
+            let nested_map = __faber_rt_v1_valor_get_map_or(arena_ptr, got_nested, fallback);
+            assert_ne!(nested_map, fallback);
+            let got_tag = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr,
+                nested_map,
+                k_tag as i64,
+            ) as usize);
+            assert_eq!(
+                text_bytes(__faber_rt_v1_valor_get_text_or(
+                    arena_ptr,
+                    got_tag,
+                    std::ptr::null()
+                )),
+                b"leaf"
+            );
+            let got_when = std::ptr::with_exposed_provenance::<Present>(__faber_rt_v1_map_get(
+                arena_ptr,
+                extracted,
+                k_when as i64,
+            ) as usize);
+            assert_eq!((*got_when).tag, TAG_INS);
+        }
+
+        // 2. Empty `TAG_STRUCT` converts cleanly to an empty map with fallback tags.
+        let empty_ledger = __faber_rt_v1_map_new(arena_ptr, 14, 15);
+        let empty_struct = __faber_rt_v1_valor_struct_from_ledger(
+            arena_ptr,
+            text_new(arena_ptr, b"Empty"),
+            empty_ledger,
+        );
+        let extracted_empty = __faber_rt_v1_valor_get_map_or(arena_ptr, empty_struct, fallback);
+        assert_ne!(extracted_empty, fallback);
+        assert_eq!((*extracted_empty).key_tag, TAG_TEXT);
+        assert_eq!((*extracted_empty).val_tag, TAG_OPT);
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, extracted_empty), 0);
+
+        // 3. Direct `Record` with out-of-order writes preserves first-write display order
+        //    and converts both to normalized `TAG_OPT` and raw `TAG_INT` maps.
+        let rec = __faber_clif_v1_record_new(arena_ptr, text_new(arena_ptr, b"Direct"), 0);
+        let f_b = text_new(arena_ptr, b"b");
+        let f_a = text_new(arena_ptr, b"a");
+        __faber_clif_v1_record_set(arena_ptr, rec, 1, f_b, TAG_INT, 20);
+        __faber_clif_v1_record_set(arena_ptr, rec, 0, f_a, TAG_INT, 10);
+        let direct_boxed = arena_ptr.put(Present {
+            tag: TAG_STRUCT,
+            bits: rec as i64,
+        });
+        let raw_fb = __faber_rt_v1_map_new(arena_ptr, 14, 4);
+        let raw_map = __faber_rt_v1_valor_get_map_or(arena_ptr, direct_boxed, raw_fb);
+        assert_eq!((*raw_map).val_tag, TAG_INT);
+        assert_eq!(__faber_rt_v1_map_get(arena_ptr, raw_map, f_b as i64), 20);
+        assert_eq!(__faber_rt_v1_map_get(arena_ptr, raw_map, f_a as i64), 10);
+        let direct_keys = __faber_rt_v1_map_keys(arena_ptr, raw_map);
+        let direct_names: Vec<&[u8]> = list_ref((*direct_keys).list)
+            .items
+            .as_slice()
+            .iter()
+            .map(|&(_, kb)| text_bytes(std::ptr::with_exposed_provenance(kb as usize)))
+            .collect();
+        assert_eq!(direct_names, vec![b"b".as_slice(), b"a".as_slice()]);
+
+        // Direct `Record` with empty `display_order` falls back to `fields` slot order.
+        let raw_rec = arena_ptr.put(Record {
+            fields: crate::arena::ArenaBuf::from_slice(
+                arena_ptr,
+                &[radix_runtime_contract::clif_shapes::FaberClifRecordField {
+                    name: f_a,
+                    tag: TAG_BOOL,
+                    initialized: 1,
+                    bits: 1,
+                }],
+            ),
+            display_order: crate::arena::ArenaBuf::new(),
+            wide_storage: crate::arena::ArenaBuf::new(),
+            name: text_new(arena_ptr, b"NoOrder"),
+            variant: false,
+        });
+        let raw_rec_val = arena_ptr.put(Present {
+            tag: TAG_STRUCT,
+            bits: raw_rec as i64,
+        });
+        let raw_rec_map = __faber_rt_v1_valor_get_map_or(arena_ptr, raw_rec_val, fallback);
+        assert_eq!(__faber_rt_v1_map_length(arena_ptr, raw_rec_map), 1);
+
+        // 4. Null/zero `TAG_STRUCT`, enum variants, and non-map/non-struct values fail cleanly.
+        let zero_struct = arena_ptr.put(Present {
+            tag: TAG_STRUCT,
+            bits: 0,
+        });
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, zero_struct, VALOR_CLASS_GENUS, 0),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_get_map_or(arena_ptr, zero_struct, fallback),
+            fallback
+        );
+        assert!(__faber_rt_v1_valor_get_map(arena_ptr, zero_struct, 14, 15).is_null());
+
+        let variant_rec = __faber_clif_v1_record_new(arena_ptr, text_new(arena_ptr, b"Some"), 1);
+        let variant_val = arena_ptr.put(Present {
+            tag: TAG_STRUCT,
+            bits: variant_rec as i64,
+        });
+        assert_eq!(
+            __faber_rt_v1_valor_is(arena_ptr, variant_val, VALOR_CLASS_GENUS, 0),
+            0
+        );
+        assert_eq!(
+            __faber_rt_v1_valor_get_map_or(arena_ptr, variant_val, fallback),
+            fallback
+        );
+        assert!(__faber_rt_v1_valor_get_map(arena_ptr, variant_val, 14, 15).is_null());
+
+        let v_int = __faber_rt_v1_valor_i64(arena_ptr, 7);
+        let v_txt = __faber_rt_v1_valor_text(arena_ptr, text_new(arena_ptr, b"hi"));
+        let v_list = __faber_rt_v1_valor_array(arena_ptr, __faber_rt_v1_array_new(arena_ptr, 4));
+        assert_eq!((*v_list).tag, TAG_LIST);
+        assert_eq!(TAG_MAP, 11);
+        for bad in [std::ptr::null(), v_int, v_txt, v_list] {
+            assert_eq!(
+                __faber_rt_v1_valor_get_map_or(arena_ptr, bad, fallback),
+                fallback
+            );
+            assert!(__faber_rt_v1_valor_get_map(arena_ptr, bad, 14, 15).is_null());
+        }
+    }
+}
