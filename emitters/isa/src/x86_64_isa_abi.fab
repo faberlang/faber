@@ -1,0 +1,754 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{x86\_64\_isa\_abi} connects the Linux SysV AMD64 ELF path in
+\texttt{emitters/isa/src/x86\_64.fab} to the four verified
+\texttt{norma:isa} ABI and storage stages:
+\texttt{norma:isa/storage} (stack slots, data symbols, and memory access
+constraints), \texttt{norma:isa/calls} (typed direct, indirect, and runtime
+import call sites and bindings), \texttt{norma:isa/frame} (native frame layout,
+callee-saved region, local storage, and spill-slot offsets), and
+\texttt{norma:isa/call\_abi} (SysV AMD64 argument/return locations, caller-saved
+clobber sets, and live-across-call safety).
+
+\subsection*{Fail-Closed Verification Gates}
+\begin{itemize}
+  \item \textbf{Profile and graph:} accepts only validated
+        \texttt{Arch.X86\_64} / \texttt{ExecModel.Register} /
+        \texttt{Abi.SysVAmd64} / \texttt{Container.Elf} profiles, re-verifies
+        \texttt{func} with \texttt{validate.verify\_func\_proof}, and checks
+        \texttt{legalize.check\_encoding\_ready}.
+  \item \textbf{Independent proof re-verification:} checks currency and re-runs
+        \texttt{reg\_validate.verify\_reg\_plan},
+        \texttt{storage.verify\_storage\_plan},
+        \texttt{frame.verify\_frame\_plan},
+        \texttt{calls.verify\_call\_plan}, and
+        \texttt{call\_abi.verify\_native\_call\_abi\_plan} so forged or stale
+        proof wrappers produce zero ELF64 bytes.
+  \item \textbf{Frame and stack alignment:} derives every spill and local
+        storage offset directly from \texttt{frame.FramePlan} slots and pads
+        \texttt{body\_alloc\_bytes} so
+        $(\text{saved\_reg\_count} \times 8 + \text{body\_alloc\_bytes})
+        \equiv 0 \pmod{16}$, preserving SysV AMD64 16-byte stack alignment at
+        every \texttt{call} boundary after pushing \texttt{rbp} and the
+        callee-saved registers.
+  \item \textbf{Data and call symbol resolution:} requires every referenced
+        \texttt{DataSymbolDecl} to resolve to a matching \texttt{DataObjectDef}
+        (size, alignment, readonly flag, bounds-checked data relocations) and
+        every \texttt{RuntimeImport} call site to carry a matching canonical
+        \texttt{CallTargetSymbol}.
+  \item \textbf{Parallel argument transfers:} schedules GPR-to-GPR call
+        argument moves via \texttt{norma:isa/copies.plan\_edge\_copies} so
+        register cycles never clobber live argument sources.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Covers integer GPR and outgoing stack-slot SysV AMD64 calls on Linux
+        ELF64; floating-point/vector XMM banks, \texttt{i128}, hidden
+        out-pointer returns, and Win64 (\texttt{\#1569}) remain outside this
+        slice.
+  \item Direct data accesses support \texttt{AddressSpace.Stack} and
+        \texttt{AddressSpace.Data}; \texttt{LinearMemory} and
+        \texttt{OpaqueHandle} accesses fail closed.
+\end{itemize}
+
++++ faber
+# Verified norma:isa frame, call_abi, storage, and calls preparation for the
+# Linux SysV AMD64 ELF path in emitters/isa/src/x86_64.fab.
+import from "./elf"
+import from "./isa_lir" let lir
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/copies" let isa_copies
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/storage"
+import from "norma:isa/validate"
+
+const signed SCRATCH_R11 = 11
+const signed SCRATCH_R10 = 10
+const signed SCRATCH_R9 = 9
+const signed SCRATCH_R8 = 8
+const signed SCRATCH_RAX = 0
+
+@ public
+class DataObjectReloc {
+    let signed offset
+    let string symbol
+    let elf.X86_64RelocKind kind
+    let signed addend
+}
+
+@ public
+class DataObjectDef {
+    let signed symbol_id
+    let string sym_name
+    let list<signed> bytes
+    let signed align_bytes
+    let bool readonly
+    let bool global
+    let list<DataObjectReloc> relocs
+}
+
+@ public
+class CallTargetSymbol {
+    let signed call_site_id
+    let string symbol
+}
+
+@ public
+union AbiOp {
+    LoadDataAddr {
+        signed dst_val
+        signed symbol_id
+        ir.Origin origin
+    },
+    LoadStackAddr {
+        signed dst_val
+        signed slot_id
+        ir.Origin origin
+    },
+    MemAccessOp {
+        signed access_id
+        signed val_id
+        ir.Origin origin
+    },
+    Call {
+        signed call_site_id
+        ir.Origin origin
+    },
+    Return {
+        list<signed> values
+        ir.Origin origin
+    }
+}
+
+@ public
+class AbiLoweringInput {
+    let ir.Module module
+    let ir.Func func
+    let profile.TargetProfile target
+    let signed profile_revision
+    let reg_validate.VerifiedRegPlan reg_proof
+    let storage.StoragePlan ∪ none storage_plan
+    let frame.VerifiedFramePlan frame_proof
+    let calls.VerifiedCallPlan call_proof
+    let list<calls.RuntimeBinding> runtime_bindings
+    let call_abi.VerifiedNativeCallAbiPlan call_abi_proof
+    let list<DataObjectDef> data_objects
+    let list<CallTargetSymbol> call_targets
+    let list<AbiOp> ops
+}
+
+@ public
+class IsaAbiLoc {
+    let signed val
+    let ir.ScalarTy ty
+    let bool in_reg
+    let signed reg_id
+    let signed stack_off
+}
+
+@ public
+class PlannedDataLayout {
+    let list<signed> rodata
+    let signed rodata_align
+    let list<signed> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
+    let list<elf.DefinedSym> defined
+    let list<elf.TextReloc> data_relocs
+    let map<signed, string> sym_by_id
+}
+
+@ public
+class PreparedAbiFunc {
+    let ir.Func func
+    let string elf_symbol
+    let profile.TargetProfile target
+    let signed profile_revision
+    let list<signed> saved_reg_ids
+    let signed body_alloc_bytes
+    let map<signed, IsaAbiLoc> val_locs
+    let map<signed, frame.FrameSlot> storage_slots
+    let map<signed, storage.DataSymbolDecl> data_symbols
+    let map<signed, storage.MemAccess> mem_accesses
+    let map<signed, calls.CallSite> call_sites
+    let map<signed, call_abi.NativeCallSiteAbi> call_abis
+    let map<signed, CallTargetSymbol> call_targets
+    let PlannedDataLayout data_layout
+    let list<AbiOp> ops
+}
+
+@ public
+class ArgTransferPlan {
+    let list<isa_copies.CopyStep> steps
+    let signed mem_scratch_reg
+}
+
+fn align_up(signed value, signed align) → signed {
+    if align ≼ 1 then return value
+
+    let signed rem ← value % align
+
+    if rem ≡ 0 then return value
+
+    return value + (align - rem)
+}
+
+fn all_bytes_zero(list<signed> bytes) → bool {
+    for from bytes let b {
+        if (b ∧ 0xFF) ≢ 0 ∴ false
+    }
+
+    return true
+}
+
+fn check_linux_x86_64_profile(profile.TargetProfile p) → void ⇥ string {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw "invalid target profile: §"(profile.format_profile_error(perrs[0]))
+    require p.arch ≡ profile.Arch.X86_64 throw "x86-64 ABI path requires Arch.X86_64, got §"(profile.arch_name(p.arch))
+    require p.exec_model ≡ profile.ExecModel.Register throw "x86-64 ABI path requires ExecModel.Register, got §"(profile.exec_model_name(p.exec_model))
+    require p.abi ≡ profile.Abi.SysVAmd64 throw "x86-64 ABI path requires Abi.SysVAmd64, got §"(profile.abi_name(p.abi))
+    require p.container ≡ profile.Container.Elf throw "x86-64 ABI path requires Container.Elf, got §"(profile.container_name(p.container))
+}
+
+fn check_func_in_module(ir.Module m, ir.Func f) → void ⇥ string {
+    let ir.Func ∪ none found ← ir.find_func(m, f.id)
+    require found ⊭ none throw "function fn§ (`§`) is absent from module `§`"(f.id, f.name, m.name)
+    require found.revision ≡ f.revision throw "module function fn§ rev § does not match supplied func rev §"(f.id, found.revision, f.revision)
+    require found.name ≡ f.name throw "module function fn§ name `§` does not match supplied name `§`"(f.id, found.name, f.name)
+}
+
+fn verify_func_and_legalize(ir.Func f, profile.TargetProfile p) → void ⇥ string {
+    mut validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← -1 }
+
+    do {
+        vf ← validate.verify_func_proof(f)
+    }
+    catch verrs {
+        throw "unverified ISA function: §"(validate.format_error(verrs[0]))
+    }
+
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, vf)
+    let list<legalize.LegalizeError> ready_errs ← legalize.check_encoding_ready(lf)
+    require ready_errs.is_empty() throw "ISA function not ready for encoding: §"(legalize.format_legalize_error(ready_errs[0]))
+    require lf.func.revision ≡ f.revision throw "legalization unexpectedly rewrote x86-64 ABI function §"(f.name)
+}
+
+fn verify_all_proofs(AbiLoweringInput input) → void ⇥ string {
+    let ir.Func f ← input.func
+    let profile.TargetProfile p ← input.target
+    let signed rev ← input.profile_revision
+    require reg_validate.is_verified_reg_plan_current(input.reg_proof, f, p, rev) throw "stale verified register plan for § (plan rev §, func rev §)"(f.name, input.reg_proof.verified_graph_revision, f.revision)
+    let list<reg_validate.RegVerifyError> rerrs ← reg_validate.verify_reg_plan(input.reg_proof.plan, f, p, rev)
+    require rerrs.is_empty() throw "invalid register plan: §"(reg_validate.format_error(rerrs[0]))
+
+    if input.storage_plan ⊭ none {
+        let list<storage.StorageError> serrs ← storage.verify_storage_plan(input.storage_plan, f, p)
+        require serrs.is_empty() throw "invalid storage plan: §"(storage.format_storage_error(serrs[0]))
+    }
+
+    require frame.is_verified_frame_plan_current(input.frame_proof, f, p, rev) throw "stale verified frame plan for § (plan rev §, func rev §)"(f.name, input.frame_proof.verified_func_revision, f.revision)
+    let list<frame.FrameError> ferrs ← frame.verify_frame_plan(input.frame_proof.plan, f, input.reg_proof.plan, input.storage_plan, p, rev)
+    require ferrs.is_empty() throw "invalid frame plan: §"(frame.format_frame_error(ferrs[0]))
+
+    require calls.is_call_plan_proof_current(input.call_proof, f) throw "stale verified call plan for § (plan rev §, func rev §)"(f.name, input.call_proof.verified_revision, f.revision)
+    let list<calls.CallError> cerrs ← calls.verify_call_plan(input.call_proof.plan, input.module, f, p, input.runtime_bindings)
+    require cerrs.is_empty() throw "invalid call plan: §"(calls.format_call_error(cerrs[0]))
+
+    require call_abi.is_verified_call_abi_proof_current(input.call_abi_proof, f, p, rev) throw "stale verified call ABI plan for § (plan rev §, func rev §)"(f.name, input.call_abi_proof.verified_func_revision, f.revision)
+    let list<call_abi.CallAbiError> aerrs ← call_abi.verify_native_call_abi_plan(input.call_abi_proof.plan, input.call_proof, input.reg_proof, input.frame_proof, f, p, rev)
+    require aerrs.is_empty() throw "invalid call ABI plan: §"(call_abi.format_call_abi_error(aerrs[0]))
+}
+
+fn compute_body_alloc_bytes(frame.FramePlan fp, signed saved_count) → signed ⇥ string {
+    mut signed body_end ← 0
+
+    for from fp.slots let slot {
+        if slot.kind ∈ [frame.FrameSlotKind.OutgoingArgs, frame.FrameSlotKind.LocalStorage, frame.FrameSlotKind.Spill] {
+            let signed slot_end ← slot.offset_bytes + slot.size_bytes
+
+            if slot_end ≻ body_end then body_end ← slot_end
+        }
+    }
+
+    let signed aligned_body ← align_up(body_end, 16)
+    let signed pad ← when saved_count % 2 ≡ 1 then 8 else 0
+    let signed alloc ← aligned_body + pad
+    require (saved_count * 8 + alloc) % 16 ≡ 0 throw "computed x86-64 frame body allocation § breaks 16-byte SysV alignment"(alloc)
+    return alloc
+}
+
+fn build_val_locs(reg_plan.RegPlan rp, frame.FramePlan fp) → map<signed, IsaAbiLoc> ⇥ string {
+    mut map<signed, IsaAbiLoc> locs ← empty
+
+    for from rp.assignments let a {
+        match a.location {
+            case reg_plan.ValueLocation.Reg let reg then locs[a.val] ← IsaAbiLoc { val ← a.val, ty ← a.ty, in_reg ← true, reg_id ← reg.id, stack_off ← 0 }
+            case reg_plan.ValueLocation.Spill let ?, ?, ? {
+                let frame.FrameSlot ∪ none slot ← frame.slot_for_spill_val(fp, a.val)
+                require slot ⊭ none throw "missing verified frame spill slot for value v§"(a.val)
+                require slot.size_bytes ≽ 8 throw "verified spill slot § for v§ (§ bytes) is narrower than the x86-64 8-byte spill access"(slot.id, a.val, slot.size_bytes)
+                locs[a.val] ← IsaAbiLoc { val ← a.val, ty ← a.ty, in_reg ← false, reg_id ← -1, stack_off ← slot.offset_bytes }
+            }
+        }
+    }
+
+    return locs
+}
+
+fn index_storage_slots(storage.StoragePlan ∪ none sp, frame.FramePlan fp) → map<signed, frame.FrameSlot> ⇥ string {
+    mut map<signed, frame.FrameSlot> out ← empty
+
+    if sp ⊨ none then return out
+
+    for from sp.slots let decl {
+        let frame.FrameSlot ∪ none slot ← frame.slot_for_storage(fp, decl.id)
+        require slot ⊭ none throw "missing verified frame slot for storage slot §"(decl.id)
+        out[decl.id] ← slot
+    }
+
+    return out
+}
+
+fn index_data_symbols(storage.StoragePlan ∪ none sp) → map<signed, storage.DataSymbolDecl> {
+    mut map<signed, storage.DataSymbolDecl> out ← empty
+
+    if sp ⊨ none then return out
+
+    for from sp.symbols let sym {
+        out[sym.id] ← sym
+    }
+
+    return out
+}
+
+fn index_mem_accesses(storage.StoragePlan ∪ none sp) → map<signed, storage.MemAccess> {
+    mut map<signed, storage.MemAccess> out ← empty
+
+    if sp ⊨ none then return out
+
+    for from sp.accesses let acc {
+        out[acc.id] ← acc
+    }
+
+    return out
+}
+
+fn index_call_sites(calls.CallPlan cp) → map<signed, calls.CallSite> {
+    mut map<signed, calls.CallSite> out ← empty
+
+    for from cp.sites let site {
+        out[site.id] ← site
+    }
+
+    return out
+}
+
+fn index_call_abis(call_abi.NativeCallAbiPlan ap) → map<signed, call_abi.NativeCallSiteAbi> {
+    mut map<signed, call_abi.NativeCallSiteAbi> out ← empty
+
+    for from ap.sites let site {
+        out[site.call_site_id] ← site
+    }
+
+    return out
+}
+
+fn find_import_decl(list<calls.RuntimeImportDecl> imports, signed symbol_id) → calls.RuntimeImportDecl ∪ none {
+    for from imports let d {
+        if d.symbol.id ≡ symbol_id ∴ d
+    }
+
+    return null
+}
+
+fn bind_call_target_site(calls.CallSite site, calls.CallPlan cp, ir.Module m, string fn_sym, mut map<signed, CallTargetSymbol> out) → void ⇥ string {
+    match site.kind {
+        case calls.CallKind.Direct {
+            let ir.Func ∪ none target ← ir.find_func(m, site.target_id)
+            require target ⊭ none throw "unresolved direct call target fn§ for site §"(site.target_id, site.id)
+            let string expected ← lir.sanitize_symbol(target.name)
+            let CallTargetSymbol ∪ none mapped ← out.get(site.id)
+
+            if mapped ⊨ none {
+                out[site.id] ← CallTargetSymbol { call_site_id ← site.id, symbol ← expected }
+            }
+            else {
+                require mapped.symbol ≡ expected or mapped.symbol ≡ fn_sym throw "direct call target symbol `§` for site § does not match expected `§`"(mapped.symbol, site.id, expected)
+            }
+        }
+        case calls.CallKind.RuntimeImport {
+            let calls.RuntimeImportDecl ∪ none decl ← find_import_decl(cp.imports, site.target_id)
+            require decl ⊭ none throw "unresolved runtime import id § for call site §"(site.target_id, site.id)
+            let CallTargetSymbol ∪ none mapped ← out.get(site.id)
+            require mapped ⊭ none throw "missing call target symbol binding for runtime import site § (`§`)"(site.id, decl.symbol.canonical_symbol)
+            require mapped.symbol ≡ decl.symbol.canonical_symbol throw "runtime import call target symbol `§` does not match canonical symbol `§`"(mapped.symbol, decl.symbol.canonical_symbol)
+        }
+        case calls.CallKind.Indirect {}
+    }
+}
+
+fn index_call_targets(list<CallTargetSymbol> targets, calls.CallPlan cp, ir.Module m, string fn_sym) → map<signed, CallTargetSymbol> ⇥ string {
+    let map<signed, calls.CallSite> sites ← index_call_sites(cp)
+    mut map<signed, CallTargetSymbol> out ← empty
+
+    for from targets let t {
+        reject t.symbol.is_empty() throw "call target symbol for site § cannot be empty"(t.call_site_id)
+        reject out.has(t.call_site_id) throw "duplicate call target mapping for call site §"(t.call_site_id)
+        let calls.CallSite ∪ none site ← sites.get(t.call_site_id)
+        require site ⊭ none throw "call target mapping references unknown call site §"(t.call_site_id)
+        out[t.call_site_id] ← t
+    }
+
+    for from cp.sites let site {
+        bind_call_target_site(site, cp, m, fn_sym, mut out)
+    }
+
+    return out
+}
+
+fn append_padded(mut list<signed> buf, list<signed> src, signed align) → signed {
+    let signed padded ← align_up(buf.length(), align)
+
+    for ∞ while buf.length() ≺ padded {
+        buf.append(0)
+    }
+
+    let signed off ← buf.length()
+
+    for from src let b {
+        buf.append(b ∧ 0xFF)
+    }
+
+    return off
+}
+
+fn reloc_byte_width(elf.X86_64RelocKind kind) → signed {
+    match kind {
+        case elf.X86_64RelocKind.Abs64 then return 8
+        case elf.X86_64RelocKind.Pc32 then return 4
+        case elf.X86_64RelocKind.Plt32 then return 4
+    }
+}
+
+fn zero_bytes(signed count) → list<signed> {
+    mut list<signed> out ← empty
+
+    for range 0 ‥ count {
+        out.append(0)
+    }
+
+    return out
+}
+
+fn check_data_def_matches_decl(DataObjectDef def, storage.DataSymbolDecl decl, string fn_sym, set<string> seen_names) → void ⇥ string {
+    reject def.sym_name.is_empty() throw "data object symbol § has empty name"(def.symbol_id)
+    reject def.sym_name ≡ fn_sym throw "data symbol `§` collides with function symbol"(def.sym_name)
+    reject seen_names.has(def.sym_name) throw "duplicate data symbol name `§`"(def.sym_name)
+    require def.sym_name ≡ decl.name throw "data object name `§` does not match declared symbol `§`"(def.sym_name, decl.name)
+    require def.align_bytes ≡ decl.align_bytes throw "data object `§` alignment § does not match declared alignment §"(def.sym_name, def.align_bytes, decl.align_bytes)
+    require def.readonly ≡ decl.readonly throw "data object `§` readonly flag does not match declaration"(def.sym_name)
+
+    if ¬ def.bytes.is_empty() {
+        require def.bytes.length() ≡ decl.size_bytes throw "data object `§` byte length § does not match declared size §"(def.sym_name, def.bytes.length(), decl.size_bytes)
+    }
+}
+
+class DataLayoutBuilder {
+    mut list<signed> rodata
+    mut signed rodata_align
+    mut list<signed> rw_data
+    mut signed rw_data_align
+    mut signed bss_size
+    mut signed bss_align
+    mut list<elf.DefinedSym> defined
+    mut list<elf.TextReloc> data_relocs
+}
+
+fn collect_known_data_syms(list<DataObjectDef> defs, string fn_sym, map<signed, CallTargetSymbol> call_targets) → set<string> {
+    mut set<string> known_syms ← empty
+    known_syms.add(fn_sym)
+
+    for from defs let def {
+        known_syms.add(def.sym_name)
+    }
+
+    for from call_targets.values() let ct {
+        known_syms.add(ct.symbol)
+    }
+
+    return known_syms
+}
+
+fn add_data_relocs(DataObjectDef def, storage.DataSymbolDecl decl, signed base_off, set<string> known_syms, mut list<elf.TextReloc> out) → void ⇥ string {
+    for from def.relocs let r {
+        require known_syms.has(r.symbol) throw "unresolved data relocation target `§` in symbol `§`"(r.symbol, def.sym_name)
+        let signed width ← reloc_byte_width(r.kind)
+        require r.offset ≽ 0 and r.offset + width ≼ decl.size_bytes throw "data relocation at offset § (width §) exceeds symbol `§` size §"(r.offset, width, def.sym_name, decl.size_bytes)
+        out.append(elf.TextReloc { offset ← base_off + r.offset, symbol ← r.symbol, kind ← r.kind, addend ← r.addend })
+    }
+}
+
+fn place_one_data_def(DataObjectDef def, storage.DataSymbolDecl decl, set<string> known_syms, mut DataLayoutBuilder b) → void ⇥ string {
+    let signed align ← def.align_bytes ⊔ 1
+    let list<signed> payload ← when def.bytes.is_empty() then zero_bytes(decl.size_bytes) else def.bytes
+
+    if def.readonly {
+        reject ¬ def.relocs.is_empty() throw "readonly data symbol `§` cannot carry writable data relocations"(def.sym_name)
+        b.rodata_align ← b.rodata_align ⊔ align
+        let signed off ← append_padded(mut b.rodata, payload, align)
+        b.defined.append(elf.DefinedSym { name ← def.sym_name, section ← elf.SectionKind.Rodata, offset ← off, size ← decl.size_bytes, global ← def.global })
+        return
+    }
+
+    if def.relocs.is_empty() and all_bytes_zero(payload) {
+        b.bss_align ← b.bss_align ⊔ align
+        let signed off ← align_up(b.bss_size, align)
+        b.bss_size ← off + decl.size_bytes
+        b.defined.append(elf.DefinedSym { name ← def.sym_name, section ← elf.SectionKind.Bss, offset ← off, size ← decl.size_bytes, global ← def.global })
+        return
+    }
+
+    b.rw_data_align ← b.rw_data_align ⊔ align
+    let signed off ← append_padded(mut b.rw_data, payload, align)
+    b.defined.append(elf.DefinedSym { name ← def.sym_name, section ← elf.SectionKind.Data, offset ← off, size ← decl.size_bytes, global ← def.global })
+    add_data_relocs(def, decl, off, known_syms, mut b.data_relocs)
+}
+
+fn validate_and_layout_data(list<DataObjectDef> defs, map<signed, storage.DataSymbolDecl> decls, string fn_sym, map<signed, CallTargetSymbol> call_targets) → PlannedDataLayout ⇥ string {
+    mut set<string> seen_names ← empty
+    mut map<signed, string> sym_by_id ← empty
+
+    for from defs let def {
+        let storage.DataSymbolDecl ∪ none decl ← decls.get(def.symbol_id)
+        require decl ⊭ none throw "data object `§` references undeclared storage symbol id §"(def.sym_name, def.symbol_id)
+        reject sym_by_id.has(def.symbol_id) throw "duplicate data object definition for symbol id §"(def.symbol_id)
+        check_data_def_matches_decl(def, decl, fn_sym, seen_names)
+        seen_names.add(def.sym_name)
+        sym_by_id[def.symbol_id] ← def.sym_name
+    }
+
+    let set<string> known_syms ← collect_known_data_syms(defs, fn_sym, call_targets)
+    mut DataLayoutBuilder b ← DataLayoutBuilder { rodata ← empty, rodata_align ← 8, rw_data ← empty, rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← empty, data_relocs ← empty }
+
+    for from defs let def {
+        place_one_data_def(def, decls[def.symbol_id], known_syms, mut b)
+    }
+
+    return PlannedDataLayout { rodata ← b.rodata, rodata_align ← b.rodata_align, rw_data ← b.rw_data, rw_data_align ← b.rw_data_align, bss_size ← b.bss_size, bss_align ← b.bss_align, defined ← b.defined, data_relocs ← b.data_relocs, sym_by_id ← sym_by_id }
+}
+
+fn require_val_loc(map<signed, IsaAbiLoc> val_locs, signed val, string context) → IsaAbiLoc ⇥ string {
+    let IsaAbiLoc ∪ none loc ← val_locs.get(val)
+    require loc ⊭ none throw "§ references unknown value v§"(context, val)
+    return loc
+}
+
+fn check_call_abi_supported(call_abi.NativeCallSiteAbi site) → void ⇥ string {
+    for from site.arg_locs let loc {
+        match loc {
+            case call_abi.AbiLocation.Fp let ?, name then throw "x86-64 verified call ABI slice does not support FP/vector arg `§`"(name)
+            case call_abi.AbiLocation.HiddenOutPtr let reg then throw "x86-64 verified call ABI slice does not support hidden out-pointer in `§`"(reg.name)
+            case call_abi.AbiLocation.Stack let ?, byte_size, ? then require byte_size ≽ 8 throw "x86-64 outgoing stack arg slot (§ bytes) is narrower than the 8-byte SysV stack store"(byte_size)
+            case _ {}
+        }
+    }
+
+    for from site.ret_locs let loc {
+        match loc {
+            case call_abi.AbiLocation.Fp let ?, name then throw "x86-64 verified call ABI slice does not support FP/vector return `§`"(name)
+            case call_abi.AbiLocation.HiddenOutPtr let reg then throw "x86-64 verified call ABI slice does not support hidden out-pointer return in `§`"(reg.name)
+            case _ {}
+        }
+    }
+}
+
+fn check_mem_access_op(signed access_id, signed val_id, map<signed, storage.MemAccess> accesses, map<signed, frame.FrameSlot> slots, map<signed, storage.DataSymbolDecl> decls, map<signed, string> data_syms, map<signed, IsaAbiLoc> val_locs) → void ⇥ string {
+    let storage.MemAccess ∪ none acc ← accesses.get(access_id)
+    require acc ⊭ none throw "memory access op references unknown access id §"(access_id)
+    let _ ? ← require_val_loc(val_locs, val_id, "memory access op")
+    require acc.width_bytes ∈ [1, 2, 4, 8] throw "x86-64 ABI memory access width § is not in {1, 2, 4, 8}"(acc.width_bytes)
+
+    match acc.space {
+        case storage.AddressSpace.Stack {
+            require slots.has(acc.base_ref) throw "stack memory access § references unknown slot §"(access_id, acc.base_ref)
+        }
+        case storage.AddressSpace.Data {
+            let storage.DataSymbolDecl ∪ none decl ← decls.get(acc.base_ref)
+            require decl ⊭ none throw "data memory access § references unknown symbol id §"(access_id, acc.base_ref)
+            require data_syms.has(acc.base_ref) throw "unresolved data symbol `§` (id §) in memory access §"(decl.name, acc.base_ref, access_id)
+            reject acc.kind ≡ storage.AccessKind.Store and decl.readonly throw "cannot store to readonly data symbol `§`"(decl.name)
+        }
+        case storage.AddressSpace.LinearMemory then throw "x86-64 verified ABI slice cannot lower LinearMemory access §"(access_id)
+        case storage.AddressSpace.OpaqueHandle then throw "x86-64 verified ABI slice cannot dereference OpaqueHandle access §"(access_id)
+    }
+}
+
+fn check_call_op(signed call_site_id, map<signed, calls.CallSite> sites, map<signed, call_abi.NativeCallSiteAbi> abis, map<signed, CallTargetSymbol> targets, map<signed, IsaAbiLoc> val_locs) → void ⇥ string {
+    let calls.CallSite ∪ none cs ← sites.get(call_site_id)
+    require cs ⊭ none throw "call op references unknown call site id §"(call_site_id)
+    let call_abi.NativeCallSiteAbi ∪ none abi_site ← abis.get(call_site_id)
+    require abi_site ⊭ none throw "call op references call site § missing from call ABI plan"(call_site_id)
+    check_call_abi_supported(abi_site)
+
+    for from cs.arg_vals let av {
+        let _ ? ← require_val_loc(val_locs, av, "call site § arg"(call_site_id))
+    }
+
+    for from cs.result_vals let rv {
+        let _ ? ← require_val_loc(val_locs, rv, "call site § result"(call_site_id))
+    }
+
+    if cs.kind ≡ calls.CallKind.Indirect {
+        let _ ? ← require_val_loc(val_locs, cs.callee_val, "indirect call site § callee"(call_site_id))
+    }
+    else {
+        require targets.has(call_site_id) throw "unresolved call target symbol for call site §"(call_site_id)
+    }
+}
+
+fn check_return_op(list<signed> values, map<signed, IsaAbiLoc> val_locs) → void ⇥ string {
+    require values.length() ≼ 2 throw "x86-64 SysV ABI supports at most 2 GPR returns, got §"(values.length())
+
+    for from values let rv {
+        let _ ? ← require_val_loc(val_locs, rv, "return")
+    }
+}
+
+fn check_one_op(AbiOp op, PreparedAbiFunc prep) → void ⇥ string {
+    match op {
+        case AbiOp.LoadDataAddr let dst_val, symbol_id, ? {
+            let _ ? ← require_val_loc(prep.val_locs, dst_val, "load-data-addr")
+            let storage.DataSymbolDecl ∪ none decl ← prep.data_symbols.get(symbol_id)
+            require decl ⊭ none throw "load-data-addr references undeclared data symbol id §"(symbol_id)
+            require prep.data_layout.sym_by_id.has(symbol_id) throw "unresolved data symbol `§` (id §)"(decl.name, symbol_id)
+        }
+        case AbiOp.LoadStackAddr let dst_val, slot_id, ? {
+            let _ ? ← require_val_loc(prep.val_locs, dst_val, "load-stack-addr")
+            require prep.storage_slots.has(slot_id) throw "load-stack-addr references unknown stack slot id §"(slot_id)
+        }
+        case AbiOp.MemAccessOp let access_id, val_id, ? then check_mem_access_op(access_id, val_id, prep.mem_accesses, prep.storage_slots, prep.data_symbols, prep.data_layout.sym_by_id, prep.val_locs)
+        case AbiOp.Call let call_site_id, ? then check_call_op(call_site_id, prep.call_sites, prep.call_abis, prep.call_targets, prep.val_locs)
+        case AbiOp.Return let values, ? then check_return_op(values, prep.val_locs)
+    }
+}
+
+fn check_ops(list<AbiOp> ops, PreparedAbiFunc prep) → void ⇥ string {
+    for from ops let op {
+        check_one_op(op, prep)
+    }
+}
+
+fn collect_reg_ids(list<reg_plan.PhysReg> regs) → list<signed> {
+    mut list<signed> ids ← empty
+
+    for from regs let r {
+        ids.append(r.id)
+    }
+
+    return ids
+}
+
+@ public
+fn prepare_verified_abi_func(AbiLoweringInput input) → PreparedAbiFunc ⇥ string {
+    check_linux_x86_64_profile(input.target)
+    check_func_in_module(input.module, input.func)
+    verify_func_and_legalize(input.func, input.target)
+    verify_all_proofs(input)
+
+    let list<signed> saved_reg_ids ← collect_reg_ids(input.call_abi_proof.plan.saved_regs)
+    let signed body_alloc_bytes ← compute_body_alloc_bytes(input.frame_proof.plan, saved_reg_ids.length())
+    let map<signed, IsaAbiLoc> val_locs ← build_val_locs(input.reg_proof.plan, input.frame_proof.plan)
+    let map<signed, frame.FrameSlot> storage_slots ← index_storage_slots(input.storage_plan, input.frame_proof.plan)
+    let map<signed, storage.DataSymbolDecl> data_symbols ← index_data_symbols(input.storage_plan)
+    let map<signed, storage.MemAccess> mem_accesses ← index_mem_accesses(input.storage_plan)
+    let map<signed, calls.CallSite> call_sites ← index_call_sites(input.call_proof.plan)
+    let map<signed, call_abi.NativeCallSiteAbi> call_abis ← index_call_abis(input.call_abi_proof.plan)
+    let string fn_sym ← lir.sanitize_symbol(input.func.name)
+    let map<signed, CallTargetSymbol> call_targets ← index_call_targets(input.call_targets, input.call_proof.plan, input.module, fn_sym)
+    let PlannedDataLayout data_layout ← validate_and_layout_data(input.data_objects, data_symbols, fn_sym, call_targets)
+    let PreparedAbiFunc prep ← PreparedAbiFunc { func ← input.func, elf_symbol ← fn_sym, target ← input.target, profile_revision ← input.profile_revision, saved_reg_ids ← saved_reg_ids, body_alloc_bytes ← body_alloc_bytes, val_locs ← val_locs, storage_slots ← storage_slots, data_symbols ← data_symbols, mem_accesses ← mem_accesses, call_sites ← call_sites, call_abis ← call_abis, call_targets ← call_targets, data_layout ← data_layout, ops ← input.ops }
+    check_ops(input.ops, prep)
+    return prep
+}
+
+@ public
+fn abi_val_loc(PreparedAbiFunc prep, signed val) → IsaAbiLoc ⇥ string {
+    return require_val_loc(prep.val_locs, val, "value lookup")
+}
+
+@ public
+fn abi_copy_loc_code(isa_copies.Location loc) → signed {
+    if loc.kind ≡ isa_copies.LocationKind.Register then return loc.index
+
+    return 1024 + loc.index
+}
+
+fn val_to_copy_loc(IsaAbiLoc loc) → isa_copies.Location {
+    if loc.in_reg then return isa_copies.Location { kind ← isa_copies.LocationKind.Register, index ← loc.reg_id, ty ← loc.ty }
+
+    return isa_copies.Location { kind ← isa_copies.LocationKind.StackSlot, index ← loc.stack_off, ty ← loc.ty }
+}
+
+fn transfer_uses_reg(list<isa_copies.ParallelCopy> transfers, signed reg_id) → bool {
+    for from transfers let t {
+        if ¬ isa_copies.loc_eq(t.src, t.dst) {
+            if (t.src.kind ≡ isa_copies.LocationKind.Register and t.src.index ≡ reg_id) or (t.dst.kind ≡ isa_copies.LocationKind.Register and t.dst.index ≡ reg_id) ∴ true
+        }
+    }
+
+    return false
+}
+
+fn choose_arg_scratch(list<isa_copies.ParallelCopy> transfers, bool reserve_r11) → signed ⇥ string {
+    let list<signed> cands ← when reserve_r11 then [SCRATCH_R10, SCRATCH_R9, SCRATCH_R8, SCRATCH_RAX] else [SCRATCH_R11, SCRATCH_R10, SCRATCH_R9, SCRATCH_R8, SCRATCH_RAX]
+
+    for from cands let cand {
+        if ¬ transfer_uses_reg(transfers, cand) then return cand
+    }
+
+    throw "no conflict-free scratch GPR available for SysV AMD64 call argument setup"
+}
+
+@ public
+fn plan_call_gpr_arg_transfers(PreparedAbiFunc prep, calls.CallSite cs, call_abi.NativeCallSiteAbi abi_site, bool reserve_r11) → ArgTransferPlan ⇥ string {
+    mut list<isa_copies.ParallelCopy> transfers ← empty
+
+    for exclusive cs.arg_vals.length() let i {
+        let call_abi.AbiLocation loc ← abi_site.arg_locs[i]
+
+        match loc {
+            case call_abi.AbiLocation.Gpr let reg {
+                let IsaAbiLoc src_loc ← require_val_loc(prep.val_locs, cs.arg_vals[i], "call arg transfer")
+                let isa_copies.Location src ← val_to_copy_loc(src_loc)
+                let isa_copies.Location dst ← isa_copies.Location { kind ← isa_copies.LocationKind.Register, index ← reg.id, ty ← src_loc.ty }
+                transfers.append(isa_copies.ParallelCopy { src ← src, dst ← dst, origin ← cs.origin })
+            }
+            case _ {}
+        }
+    }
+
+    if transfers.is_empty() then return ArgTransferPlan { steps ← empty, mem_scratch_reg ← SCRATCH_R10 }
+
+    let signed scratch_reg ← choose_arg_scratch(transfers, reserve_r11)
+    let isa_copies.Location scratch ← isa_copies.Location { kind ← isa_copies.LocationKind.Register, index ← scratch_reg, ty ← ir.ScalarTy.I64 }
+
+    do {
+        let isa_copies.EdgeCopyPlan plan ← isa_copies.plan_edge_copies(cs.id, cs.block_id, transfers, scratch, prep.target)
+        let signed mem_scratch ← when scratch_reg ≡ SCRATCH_R10 then SCRATCH_R8 else SCRATCH_R10
+        return ArgTransferPlan { steps ← plan.steps, mem_scratch_reg ← mem_scratch }
+    }
+    catch cerrs {
+        throw "call argument transfer planning failed for site §: §"(cs.id, isa_copies.format_copy_error(cerrs[0]))
+    }
+}

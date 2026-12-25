@@ -40,9 +40,10 @@ ELF path in \texttt{emitters/isa/src/x86\_64.fab}.
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item Covers the verified scalar integer \texttt{norma:isa/ir} slice only;
-        calls, float/SIMD banks, \texttt{i128}, and data references remain in
-        the legacy LIR path until follow-on issue \#1922.
+  \item Covers the verified scalar integer \texttt{norma:isa/ir} slice;
+        calls, frames, and data references route through
+        \texttt{emitters/isa/src/x86\_64\_isa\_abi.fab} (\texttt{\#1922}),
+        while float/SIMD banks and \texttt{i128} remain in the legacy LIR path.
   \item Win64 and non-ELF profiles are rejected here and tracked separately.
 \end{itemize}
 
