@@ -232,6 +232,10 @@ fn check_table_and_id_rejections() → void {
     assert_has_error(wasm_calls.WasmCallPlan { tables ← [wrong_entry_ty] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
     let wasm_calls.WasmFuncTable oob_slot ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { slot_index ← 4 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
     assert_has_error(wasm_calls.WasmCallPlan { tables ← [oob_slot] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
+    let wasm_calls.WasmFuncTable zero_min_tbl ← wasm_calls.WasmFuncTable { min_size ← 0, entries ← [orig_tbl.entries[0]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [zero_min_tbl] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
+    let wasm_calls.WasmFuncTable neg_slot ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { slot_index ← -1 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [neg_slot] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
     let wasm_calls.WasmFuncTable dup_slot ← wasm_calls.WasmFuncTable { entries ← [orig_tbl.entries[0], wasm_calls.WasmTableEntry { slot_index ← 0 } from orig_tbl.entries[1]] } from orig_tbl
     assert_has_error(wasm_calls.WasmCallPlan { tables ← [dup_slot] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:21+0)")
     let wasm_calls.WasmFuncTable missing_fn ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { func_id ← 999 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
