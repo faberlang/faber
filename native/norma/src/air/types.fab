@@ -264,23 +264,25 @@ fn is_valid_width(string marker) → bool {
     return is_float_width(marker) or is_decimal_width(marker) or is_int_width(marker)
 }
 
+fn is_upper_hex16(list<b8> bytes) → bool {
+    if bytes.length() ≢ 16 then return false
+
+    for from bytes let b {
+        let signed c ↤ b ↦ u8
+
+        if c ∉ 48 … 57 and c ∉ 65 … 70 {
+            return false
+        }
+    }
+
+    return true
+}
+
 @ public
 fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
-    # The workspace census bans inline regex literals under native/norma, so
-    # the pattern is bound through the text form; the catch only covers a
-    # pattern-compile fault and cannot fire for this constant pattern.
-    mut bool hex_ok ← false
+    let list<b8> bytes ↤ hex16
 
-    do {
-        let regex hex_digits ↤ "^[0-9A-F]{16}$"
-        hex_ok ← hex_digits.matches(hex16)
-    }
-    catch err {
-        let _ ? ← err
-        hex_ok ← false
-    }
-
-    if ¬ hex_ok then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
+    if ¬ is_upper_hex16(bytes) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
 
     let u64 bits
 
@@ -399,6 +401,17 @@ fn format_codec_error(CodecError err) → string {
 +++ faber test
 import from "./types" let types
 
+fn expect_hex_malformed(string hex16) {
+    do {
+        let _ ? ← types.hex_to_f64(hex16)
+        assert false
+    }
+    catch err {
+        assert types.codec_error_name(err) ≡ "malformed"
+        assert types.format_codec_error(err) ≡ "float bits must be 16 uppercase hex digits"
+    }
+}
+
 describe "exact decimal validation" {
     test "accepts decimal forms and rejects incomplete or trailing input" {
         assert types.is_valid_exact_dec("0")
@@ -416,5 +429,30 @@ describe "exact decimal validation" {
         assert ¬ types.is_valid_exact_dec("1x")
         assert ¬ types.is_valid_exact_dec("1e2x")
         assert ¬ types.is_valid_exact_dec("١")
+    }
+}
+
+describe "air/types/hex_to_f64" {
+    test "accepts 16 uppercase hex digits and rejects invalid lengths, case, spaces, and non-ASCII" {
+        do {
+            assert types.hex_to_f64("0000000000000000") ≡ 0.0
+            assert types.hex_to_f64("3FF0000000000000") ≡ 1.0
+            assert types.hex_to_f64("BFF0000000000000") ≡ -1.0
+            assert types.hex_to_f64("0123456789ABCDEF").finite()
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+        expect_hex_malformed("")
+        expect_hex_malformed("3FF000000000000")
+        expect_hex_malformed("3FF00000000000000")
+        expect_hex_malformed("3ff0000000000000")
+        expect_hex_malformed("0123456789abcdef")
+        expect_hex_malformed(" 3FF000000000000")
+        expect_hex_malformed("3FF000000000000 ")
+        expect_hex_malformed("0123456789ABCDEG")
+        expect_hex_malformed("+123456789ABCDEF")
+        expect_hex_malformed("١23456789ABCDEF")
+        expect_hex_malformed("١23456789ABCDE")
     }
 }

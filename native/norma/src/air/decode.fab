@@ -102,24 +102,34 @@ fn w_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError 
     }
 }
 
+fn is_ascii_digits(list<b8> bytes, signed start) → bool {
+    let signed n ← bytes.length()
+
+    if start ≽ n then return false
+
+    for range start ‥ n let i {
+        let signed c ↤ bytes[i] ↦ u8
+
+        if c ∉ 48 … 57 then return false
+    }
+
+    return true
+}
+
 fn w_int_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let string s ← w_bare_sym(tree, id, ctx)
+    let list<b8> bytes ↤ s
+    mut signed start ← 0
 
-    # The workspace census bans inline regex literals under native/norma, so
-    # the pattern is bound through the text form; the catch only covers a
-    # pattern-compile fault and cannot fire for this constant pattern.
-    mut bool digits_ok ← false
+    if bytes.length() ≻ 0 {
+        let signed first ↤ bytes[0] ↦ u8
 
-    do {
-        let regex int_digits ← "^[+-]?[0-9]+$" ↦ regex
-        digits_ok ← int_digits.matches(s)
-    }
-    catch err {
-        let _ ? ← err
-        digits_ok ← false
+        if first ≡ 43 or first ≡ 45 {
+            start ← 1
+        }
     }
 
-    if ¬ digits_ok then throw malformed("expected integer for " + ctx)
+    if ¬ is_ascii_digits(bytes, start) then throw malformed("expected integer for " + ctx)
 
     return s
 }
@@ -249,6 +259,20 @@ fn parse_u8_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.
     return v
 }
 
+fn parse_u32_handle_digits(list<b8> bytes, string name) → signed ⇥ types.CodecError {
+    mut signed acc ← 0
+
+    for range 1 ‥ bytes.length() let i {
+        let signed d ← ((bytes[i] ↦ u8) ↦ signed) - 48
+
+        if acc ≻ (U32_MAX - d) / 10 then throw malformed("AIR handle overflow " + name)
+
+        acc ← acc * 10 + d
+    }
+
+    return acc
+}
+
 fn decode_prefixed_handle(sexp.Tree tree, signed id, signed prefix_byte, string prefix_name, string ctx) → signed ⇥ types.CodecError {
     let string name ← w_bare_sym(tree, id, ctx)
     let list<b8> bytes ↤ name
@@ -258,29 +282,9 @@ fn decode_prefixed_handle(sexp.Tree tree, signed id, signed prefix_byte, string 
 
     if n ≻ 2 and (bytes[1] ↦ u8) ↦ signed ≡ 48 then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
-    let string digits ← name[1 ‥ n]
-    mut bool digits_ok ← false
+    if ¬ is_ascii_digits(bytes, 1) then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
-    do {
-        let regex handle_digits ← "^[0-9]+$" ↦ regex
-        digits_ok ← handle_digits.matches(digits)
-    }
-    catch err {
-        let _ ? ← err
-        digits_ok ← false
-    }
-
-    if ¬ digits_ok then throw malformed("invalid AIR handle " + name + " for " + ctx)
-
-    do {
-        let u32 bounded ↤ digits
-        let signed v ↤ bounded
-        return v
-    }
-    catch err {
-        let _ ? ← err
-        throw malformed("AIR handle overflow " + name)
-    }
+    return parse_u32_handle_digits(bytes, name)
 }
 
 fn decode_handle_t(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
@@ -2388,5 +2392,60 @@ describe "air/decode/bool" {
         expect_literal_error("(bool 1)", "bool expects true or false")
         expect_malformed_doc(device_document("maybe"), "device expects true or false")
         expect_malformed_doc(device_document("0"), "device expects true or false")
+    }
+}
+
+describe "air/decode/integers-and-handles" {
+    test "integer tokens validate strict ASCII digits and optional signs" {
+        do {
+            let _ zero ← decoder.decode(literal_document("(int 0)"))
+            let _ plus ← decoder.decode(literal_document("(int +42)"))
+            let _ minus ← decoder.decode(literal_document("(int -42)"))
+            let _ padded ← decoder.decode(literal_document("(int 007)"))
+            assert zero.functions.length() ≡ 1
+            assert plus.functions.length() ≡ 1
+            assert minus.functions.length() ≡ 1
+            assert padded.functions.length() ≡ 1
+            let _ plus_span ← decoder.decode(«(air (schema 1) (types (t0 (exact))) (origins (o0 (def 1) (span +0 1) (role primal))) (functions) (companions))»)
+            assert plus_span.origins.length() ≡ 1
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+        expect_literal_error("(int +)", "expected integer for int literal")
+        expect_literal_error("(int -)", "expected integer for int literal")
+        expect_literal_error("(int ++1)", "expected integer for int literal")
+        expect_literal_error("(int 1+)", "expected integer for int literal")
+        expect_literal_error("(int 12a)", "expected integer for int literal")
+        expect_literal_error("(int 1_2)", "expected integer for int literal")
+        expect_literal_error("(int ١)", "expected integer for int literal")
+        expect_literal_error("(int 1١)", "expected integer for int literal")
+        expect_malformed_doc("(air (schema +1) (types) (origins) (functions) (companions))", "expected unsigned integer for schema version")
+        expect_malformed_doc("(air (schema -1) (types) (origins) (functions) (companions))", "expected unsigned integer for schema version")
+        expect_malformed_doc("(air (schema +) (types) (origins) (functions) (companions))", "expected integer for schema version")
+        expect_malformed_doc(«(air (schema 1) (types (t0 (exact))) (origins (o0 (def 1) (span -1 1) (role primal))) (functions) (companions))», "integer out of u32 range for span start")
+    }
+
+    test "prefixed handles validate strict ASCII digits, leading zeros, and u32 bounds" {
+        expect_malformed_doc("(air (schema 1) (types (t (exact))) (origins) (functions) (companions))", "invalid AIR handle t for type handle")
+        expect_malformed_doc("(air (schema 1) (types (x0 (exact))) (origins) (functions) (companions))", "invalid AIR handle x0 for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t00 (exact))) (origins) (functions) (companions))", "invalid AIR handle t00 for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t01 (exact))) (origins) (functions) (companions))", "invalid AIR handle t01 for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t+1 (exact))) (origins) (functions) (companions))", "invalid AIR handle t+1 for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t-1 (exact))) (origins) (functions) (companions))", "invalid AIR handle t-1 for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t1a (exact))) (origins) (functions) (companions))", "invalid AIR handle t1a for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t١ (exact))) (origins) (functions) (companions))", "invalid AIR handle t١ for type handle")
+        expect_malformed_doc("(air (schema 1) (types (t4294967296 (exact))) (origins) (functions) (companions))", "AIR handle overflow t4294967296")
+        expect_malformed_doc("(air (schema 1) (types (t4294967295 (exact))) (origins) (functions) (companions))", "AIR type handle gap: expected t0, found t4294967295")
+    }
+
+    test "float bits reject invalid length, case, spaces, and non-ASCII digits" {
+        expect_literal_error("(float (bits |#x|))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x3FF000000000000|))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x3FF00000000000000|))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x3ff0000000000000|))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x 3FF000000000000|))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x3FF000000000000 |))", "float bits must be 16 uppercase hex digits")
+        expect_literal_error("(float (bits |#x١23456789ABCDEF|))", "float bits must be 16 uppercase hex digits")
     }
 }
