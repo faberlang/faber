@@ -341,9 +341,7 @@ fn classify_func(ir.Func f) → StructuredClassification {
         return variant StructuredClassification.SingleBlock
     }
 
-    if f.blocks.any(fn (ir.Block b) capture ∴ b.insts.any(ir.is_memory)) {
-        return variant StructuredClassification.Fallback { reason ← "linear memory uses canonical stack_plan lowering" }
-    }
+    if f.blocks.any(fn (ir.Block b) capture ∴ b.insts.any(ir.is_memory)) then return variant StructuredClassification.Fallback { reason ← "linear memory uses canonical stack_plan lowering" }
 
     let DiamondShape ∪ none dm ← try_match_diamond(f, rpo, entry)
 
@@ -518,6 +516,7 @@ fn emit_const_inst(mut StructuredBuilder sb, signed block_id, ir.Inst inst, ir.S
         case ir.ScalarConst.I64 let v {
             let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.ConstI64 { value ← v }, make_effect(empty, [stack_plan.WasmValTy.I64], false), inst.origin)
         }
+        case _ then panic "unsupported full-LIR ScalarConst in structured wasm32 stack plan"
     }
 
     emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
@@ -573,6 +572,7 @@ fn emit_scalar_inst(mut StructuredBuilder sb, signed block_id, ir.Inst inst) →
             let signed ? ← emit_op(mut sb, inst.id, block_id, variant stack_plan.StackOp.Convert { op ← op, src_ty ← ss.source_ty, dst_ty ← dst_ty, src_wasm_ty ← ss.wasm_ty, dst_wasm_ty ← dst.wasm_ty }, make_effect([ss.wasm_ty], [dst.wasm_ty], false), inst.origin)
             emit_local_set(mut sb, inst.id, block_id, dst, inst.origin)
         }
+        case _ then panic "unsupported full-LIR ScalarOp in structured wasm32 stack plan"
     }
 }
 

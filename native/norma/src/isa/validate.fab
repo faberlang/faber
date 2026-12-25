@@ -130,12 +130,13 @@ fn emit(mut list<VerifyError> errors, VerifyErrorKind kind, signed func_id, sign
     errors.append(VerifyError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message })
 }
 
-fn const_ty(ir.ScalarConst c) → ir.ScalarTy {
+fn const_ty(ir.ScalarConst c) → ir.ScalarTy ∪ none {
     match c {
         case ir.ScalarConst.I8 let ? then return ir.ScalarTy.I8
         case ir.ScalarConst.I16 let ? then return ir.ScalarTy.I16
         case ir.ScalarConst.I32 let ? then return ir.ScalarTy.I32
         case ir.ScalarConst.I64 let ? then return ir.ScalarTy.I64
+        case _ then return null
     }
 }
 
@@ -504,6 +505,7 @@ fn convert_width_ok(ir.ConvertOp cop, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) �
         case ir.ConvertOp.SExt then return src_bits ≺ dst_bits
         case ir.ConvertOp.ZExt then return src_bits ≺ dst_bits
         case ir.ConvertOp.Trunc then return src_bits ≻ dst_bits
+        case _ then return false
     }
 }
 
@@ -545,9 +547,12 @@ fn check_memory(signed func_id, signed block_id, ir.Inst inst, signed addr, sign
 fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     match inst.op {
         case Const let c {
-            let ir.ScalarTy cty ← const_ty(c)
+            let ir.ScalarTy ∪ none cty ← const_ty(c)
 
-            if cty ≢ inst.ty {
+            if cty ⊨ none {
+                emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "unsupported constant in scalar ISA slice")
+            }
+            elif cty ≢ inst.ty {
                 emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "const width §{const_ty} does not match inst type §{inst_ty}"(const_ty: ir.scalar_ty_name(cty), inst_ty: ir.scalar_ty_name(inst.ty)))
             }
         }
@@ -564,6 +569,7 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
             }
         }
         case Convert let cop, src, dst_ty then check_convert_op(func_id, block_id, inst, cop, src, dst_ty, available, all_vals, mut errors)
+        case _ then emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "unsupported op in scalar ISA slice")
     }
 }
 
@@ -625,6 +631,7 @@ fn check_term(ir.Func f, ir.Block b, map<signed, ir.ScalarTy> available, FuncInd
         case Branch let cond, then_edge, else_edge then check_branch(f.id, b.id, b.term_origin, cond, then_edge, else_edge, available, idx, mut errors)
         case Return let values then check_return(f, b.id, b.term_origin, values, available, idx.all_vals, mut errors)
         case Trap let ?, ? {}
+        case _ then emit(mut errors, VerifyErrorKind.InvalidStructure, f.id, b.id, -1, b.term_origin, "unsupported terminator in scalar ISA slice")
     }
 }
 

@@ -4754,6 +4754,7 @@ fn isa_cmp_code(ir.CmpOp op) → signed {
         case ir.CmpOp.ULe then return COND_BE
         case ir.CmpOp.UGt then return COND_A
         case ir.CmpOp.UGe then return COND_AE
+        case _ then panic "unsupported float CmpOp in x86_64"
     }
 }
 
@@ -4767,6 +4768,7 @@ fn isa_const_bits(ir.ScalarConst c) → signed {
         case ir.ScalarConst.I16 let value then return value ∧ 0xFFFF
         case ir.ScalarConst.I32 let value then return value ∧ 0xFFFFFFFF
         case ir.ScalarConst.I64 let value then return value
+        case _ then panic "unsupported full-LIR ScalarConst in x86_64"
     }
 }
 
@@ -4848,6 +4850,7 @@ fn isa_int_min_val(ir.ScalarTy ty) → signed {
         case ir.ScalarTy.I16 then return -32768
         case ir.ScalarTy.I32 then return -2147483648
         case ir.ScalarTy.I64 then return lir.SIGN_BIT_I64
+        case _ then panic "unsupported full-LIR ScalarTy in x86_64"
     }
 }
 
@@ -5044,6 +5047,7 @@ fn isa_emit_convert(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed d
                 case ir.ScalarTy.I16 then fe.movsx_w(r_dst, r_src)
                 case ir.ScalarTy.I32 then fe.movsxd(r_dst, r_src)
                 case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+                default then throw "x86_64 [unsupported]: unsupported full-LIR ScalarTy in SExt"
             }
 
             mask_narrow(mut fe, x86_64_isa.scalar_ty_name_str(dst_ty), r_dst)
@@ -5054,6 +5058,7 @@ fn isa_emit_convert(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed d
                 case ir.ScalarTy.I16 then fe.movzx_w(r_dst, r_src)
                 case ir.ScalarTy.I32 then fe.mov_reg(false, r_dst, r_src)
                 case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+                default then throw "x86_64 [unsupported]: unsupported full-LIR ScalarTy in ZExt"
             }
         }
         case ir.ConvertOp.Trunc {
@@ -5062,8 +5067,10 @@ fn isa_emit_convert(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed d
                 case ir.ScalarTy.I16 then fe.movzx_w(r_dst, r_src)
                 case ir.ScalarTy.I32 then fe.mov_reg(false, r_dst, r_src)
                 case ir.ScalarTy.I64 then isa_load_val(mut fe, prep, src, r_dst)
+                default then throw "x86_64 [unsupported]: unsupported full-LIR ScalarTy in Trunc"
             }
         }
+        case _ then throw "x86_64 [unsupported]: unsupported full-LIR ConvertOp"
     }
 
     isa_store_if_spilled(mut fe, prep, dst_val, r_dst)
@@ -5079,6 +5086,7 @@ fn isa_emit_inst(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base
         case ir.ScalarOp.Select let cond, then_val, else_val then isa_emit_select(mut fe, prep, inst.result, inst.ty, cond, then_val, else_val)
         case ir.ScalarOp.Convert let op, src, dst_ty then isa_emit_convert(mut fe, prep, inst.result, op, src, dst_ty)
         case ir.ScalarOp.Memory let ?, ?, ?, ? then throw "wasm32 linear memory is unsupported on x86_64"
+        case _ then throw "x86_64 [unsupported]: unsupported full-LIR ScalarOp"
     }
 }
 
@@ -5139,6 +5147,7 @@ fn isa_emit_entry_params(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep) →
             case ir.ScalarTy.I64 {
                 if dst ≢ arg_reg then fe.mov_reg(true, dst, arg_reg)
             }
+            default then throw "x86_64 [unsupported]: unsupported full-LIR param ScalarTy"
         }
 
         if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, dst)
@@ -5203,6 +5212,7 @@ fn isa_emit_term(mut X86Emitter fe, x86_64_isa.PreparedIsaFunc prep, signed base
         case ir.Term.Branch let cond, te, ee then isa_emit_branch(mut fe, prep, cond, te, ee, next_bid)
         case ir.Term.Return let values then isa_emit_return(mut fe, prep, values)
         case ir.Term.Trap let kind, code then emit_trap_call(mut fe, base_off, types.trap_name(kind), code)
+        case _ then throw "x86_64 [unsupported]: unsupported full-LIR Term"
     }
 }
 
@@ -5360,6 +5370,7 @@ fn isa_abi_emit_entry_params(mut X86Emitter fe, x86_64_isa_abi.PreparedAbiFunc p
             case ir.ScalarTy.I64 {
                 if dst ≢ arg_reg then fe.mov_reg(true, dst, arg_reg)
             }
+            default then throw "x86_64 [unsupported]: unsupported full-LIR param ScalarTy"
         }
 
         if ¬ loc.in_reg then fe.store_mem(8, RSP, loc.stack_off, dst)

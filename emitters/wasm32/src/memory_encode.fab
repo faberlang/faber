@@ -17,6 +17,7 @@ fn opcode(wasm_memory.MemoryOpKind kind, ir.ScalarTy ty) → signed {
             case ir.ScalarTy.I16 then return binary.OP_I32_LOAD16_U
             case ir.ScalarTy.I32 then return binary.OP_I32_LOAD
             case ir.ScalarTy.I64 then return binary.OP_I64_LOAD
+            case _ then panic "unsupported full-LIR ScalarTy in wasm32 memory_encode"
         }
     }
 
@@ -25,6 +26,7 @@ fn opcode(wasm_memory.MemoryOpKind kind, ir.ScalarTy ty) → signed {
         case ir.ScalarTy.I16 then return binary.OP_I32_STORE16
         case ir.ScalarTy.I32 then return binary.OP_I32_STORE
         case ir.ScalarTy.I64 then return binary.OP_I64_STORE
+        case _ then panic "unsupported full-LIR ScalarTy in wasm32 memory_encode"
     }
 }
 

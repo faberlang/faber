@@ -244,6 +244,7 @@ fn lowered_ty_opt(ir.ScalarTy ty, profile.TargetProfile p) → stack_plan.WasmVa
 
             return stack_plan.WasmValTy.I64
         }
+        case _ then return null
     }
 }
 
@@ -557,6 +558,7 @@ fn check_convert_widths(ir.ConvertOp op, ir.ScalarTy src_ty, ir.ScalarTy dst_ty)
         case ir.ConvertOp.SExt then return src_bits ≺ dst_bits
         case ir.ConvertOp.ZExt then return src_bits ≺ dst_bits
         case ir.ConvertOp.Trunc then return src_bits ≻ dst_bits
+        case _ then return false
     }
 }
 

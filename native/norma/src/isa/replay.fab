@@ -629,12 +629,13 @@ fn read_rets_list(mut LineCursor c) → list<ir.ScalarTy> ⇥ ReplayError {
     }
 }
 
-fn make_const(ir.ScalarTy ty, signed value) → ir.ScalarConst {
+fn make_const(ir.ScalarTy ty, signed value, signed line_no) → ir.ScalarConst ⇥ ReplayError {
     match ty {
         case ir.ScalarTy.I8 then return variant ir.ScalarConst.I8 { value ← value }
         case ir.ScalarTy.I16 then return variant ir.ScalarConst.I16 { value ← value }
         case ir.ScalarTy.I32 then return variant ir.ScalarConst.I32 { value ← value }
         case ir.ScalarTy.I64 then return variant ir.ScalarConst.I64 { value ← value }
+        case _ then throw rerr(ReplayErrorKind.InvalidWidth, line_no, "unsupported const type `§` in scalar isa-dump v1"(ir.scalar_ty_name(ty)))
     }
 }
 
@@ -644,7 +645,7 @@ fn read_const_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {
     let ir.ScalarTy ty ← parse_scalar_ty_strict(wname, c.line_no)
     expect_lit(mut c, ":")
     let signed value ← read_signed(mut c, [32])
-    return variant ir.ScalarOp.Const { value ← make_const(ty, value) }
+    return variant ir.ScalarOp.Const { value ← make_const(ty, value, c.line_no) }
 }
 
 fn read_intbin_op(mut LineCursor c) → ir.ScalarOp ⇥ ReplayError {

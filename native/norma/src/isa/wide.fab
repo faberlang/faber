@@ -437,6 +437,7 @@ fn cmp_op_name(ir.CmpOp op) → string {
         case ir.CmpOp.ULe then return "ule"
         case ir.CmpOp.UGt then return "ugt"
         case ir.CmpOp.UGe then return "uge"
+        case _ then panic "unsupported float CmpOp in wide integer constraint"
     }
 }
 
@@ -1040,6 +1041,7 @@ fn eval_wide_cmp(ir.CmpOp op, inf lhs, inf rhs) → signed {
         case ir.CmpOp.UGt then res ← a ≻ b
         case ir.CmpOp.SGe then res ← a ≽ b
         case ir.CmpOp.UGe then res ← a ≽ b
+        case _ then panic "unsupported float CmpOp in eval_wide_cmp"
     }
 
     return when res then 1 else 0

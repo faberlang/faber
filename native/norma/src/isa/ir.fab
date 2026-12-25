@@ -3,7 +3,7 @@ locale = "en"
 
 +++ latex explain
 \subsection*{Overview}
-\texttt{norma:isa/ir} defines the core virtual ISA scalar CFG representation
+\texttt{norma:isa/ir} defines the full-LIR virtual ISA CFG representation
 shared by all register-machine and stack-machine targets in Faber. Every
 instruction, block parameter, function parameter, and block terminator carries
 a source \texttt{Origin} (\texttt{lir\_func:lir\_block:lir\_inst+derived\_step})
@@ -12,24 +12,34 @@ back to LIR.
 
 \subsection*{Model and Key Types}
 \begin{itemize}
-  \item \textbf{Scalar widths:} \texttt{ScalarTy} (\texttt{I8}, \texttt{I16},
-        \texttt{I32}, \texttt{I64}) with bit/byte width and name helpers.
-  \item \textbf{SSA with block arguments:} Functions use explicit
-        \texttt{BlockParam} lists and \texttt{Edge} argument lists rather than
-        phi nodes, making parallel edge copies uniform across register and Wasm
-        stack backends.
-  \item \textbf{Trap reuse:} \texttt{Term.Trap} reuses \texttt{TrapKind} from
-        \texttt{norma:lir/types} so trap classes remain single-sourced.
-  \item \textbf{Structural builders:} \texttt{build\_block},
-        \texttt{build\_func}, and \texttt{build\_module} reject negative IDs,
-        duplicate function/block/value/instruction/edge IDs, empty block lists,
-        missing entry blocks, duplicate export names, and dangling export
-        targets via \texttt{BuildError}.
-  \item \textbf{Deterministic traversal and revisions:}
-        \texttt{rpo\_block\_ids} runs iterative DFS preserving authored
-        \texttt{then}-before-\texttt{else} branch order;
-        \texttt{bump\_func\_revision} and \texttt{bump\_module\_revision}
-        increment revisions so downstream proofs detect stale graphs.
+  \item \textbf{All 9 machine types:} \texttt{ScalarTy} covers \texttt{I8},
+        \texttt{I16}, \texttt{I32}, \texttt{I64}, \texttt{I128}, \texttt{F32},
+        \texttt{F64}, \texttt{Ptr}, and \texttt{V128 \{ lane \}}, reusing
+        \texttt{norma:lir/types.LaneTy}, \texttt{RoundingMode},
+        \texttt{MemFlags}, \texttt{CallConv}, and \texttt{TrapKind}.
+  \item \textbf{Multi-result instructions:} \texttt{Inst} carries typed
+        \texttt{ValBinding} results (\texttt{0}, \texttt{1}, or \texttt{N})
+        while keeping scalar \texttt{result}/\texttt{ty} defaults and ergonomic
+        accessors (\texttt{inst\_results}, \texttt{inst\_def\_vals},
+        \texttt{make\_inst}, \texttt{make\_scalar\_inst},
+        \texttt{make\_void\_inst}).
+  \item \textbf{Full LIR op and terminator coverage:} \texttt{ScalarConst}
+        models all 8 constant forms (preserving exact \texttt{i128} and
+        float raw spellings), \texttt{ScalarOp} models all 24 canonical LIR ops
+        plus virtual-ISA \texttt{Copy} and \texttt{Memory}, and \texttt{Term}
+        models all 6 terminators (\texttt{Jump}, \texttt{Branch},
+        \texttt{Switch}, \texttt{Return}, \texttt{Trap},
+        \texttt{Unreachable}).
+  \item \textbf{Module and function metadata:} \texttt{Func} carries
+        \texttt{CallConv}, optional linker \texttt{section}, and
+        \texttt{StackSlot} declarations; \texttt{Module} carries
+        \texttt{DataObject}, \texttt{Import}, \texttt{ExportEntry}, and
+        \texttt{entries} (\texttt{Main}/\texttt{Export}/\texttt{Test}).
+  \item \textbf{Structural builders and traversal:} \texttt{build\_block},
+        \texttt{build\_func}, \texttt{build\_func\_full},
+        \texttt{build\_module}, and \texttt{build\_module\_full} enforce
+        non-negative unique IDs and valid entry/export references;
+        \texttt{rpo\_block\_ids} preserves authored branch order.
 \end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
@@ -38,31 +48,34 @@ back to LIR.
         enforces ID uniqueness and basic structural hygiene only. SSA dominance,
         operand/result typing, edge arity, and conversion width rules are
         verified by \texttt{norma:isa/validate}, not by the builders.
-  \item \textbf{Scalar integer slice only:} \texttt{ScalarOp} covers integer
-        constants, integer/bitwise binary ops, integer comparisons,
-        \texttt{Select}, \texttt{Copy}, integer width conversions, and wasm32
-        memory accesses. A store has result sentinel -1 and defines no SSA value.
-        Its type describes the stored operand.
   \item \textbf{Linear lookups:} \texttt{find\_func}, \texttt{find\_block},
-        \texttt{find\_inst}, and \texttt{predecessor\_blocks} scan linearly;
+        \texttt{find\_inst}, \texttt{find\_data}, \texttt{find\_import},
+        \texttt{find\_slot}, and \texttt{predecessor\_blocks} scan linearly;
         passes that perform repeated queries (such as \texttt{norma:isa/validate})
         build local index maps.
 \end{itemize}
 
 +++ faber
-# Typed virtual ISA scalar CFG representation, origin tracking, structural
+# Full-LIR virtual ISA CFG representation, origin tracking, structural
 # builders, revision helpers, and deterministic traversal.
 #
 # Public import: import from "norma:isa/ir"
-# Depends on: norma:lir/types (reuses TrapKind so trap semantics stay single-sourced)
+# Depends on: norma:lir/types (reuses LaneTy, RoundingMode, MemFlags, CallConv, TrapKind)
 import from "norma:lir/types"
 
 @ public
-enum ScalarTy {
+union ScalarTy {
     I8,
     I16,
     I32,
-    I64
+    I64,
+    I128,
+    F32,
+    F64,
+    Ptr,
+    V128 {
+        types.LaneTy lane
+    }
 }
 
 @ public
@@ -92,7 +105,17 @@ union ScalarConst {
     },
     I64 {
         signed value
-    }
+    },
+    I128 {
+        string value
+    },
+    F32 {
+        string raw
+    },
+    F64 {
+        string raw
+    },
+    NullPtr
 }
 
 @ public
@@ -104,6 +127,32 @@ enum IntBinOp {
     SRemFloor,
     UDiv,
     URem
+}
+
+@ public
+enum IntOvfOp {
+    SAddOvf,
+    SSubOvf,
+    SMulOvf,
+    UAddOvf,
+    USubOvf,
+    UMulOvf
+}
+
+@ public
+enum IntSatOp {
+    SAddSat,
+    SSubSat,
+    UAddSat,
+    USubSat
+}
+
+@ public
+enum FloatBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div
 }
 
 @ public
@@ -127,14 +176,56 @@ enum CmpOp {
     ULt,
     ULe,
     UGt,
-    UGe
+    UGe,
+    FEq,
+    FNe,
+    FLt,
+    FLe,
+    FGt,
+    FGe
 }
 
 @ public
-enum ConvertOp {
+union ConvertOp {
     SExt,
     ZExt,
-    Trunc
+    Trunc,
+    SIntToFloat,
+    UIntToFloat,
+    FloatToSInt {
+        types.RoundingMode mode
+    },
+    FloatToUInt {
+        types.RoundingMode mode
+    },
+    FloatPromote,
+    FloatDemote,
+    Bitcast
+}
+
+@ public
+enum Ordering {
+    Relaxed,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst
+}
+
+@ public
+enum AtomicOp {
+    Load,
+    Store,
+    Add,
+    Exchange,
+    CompareExchange
+}
+
+@ public
+class FuncSig {
+    let list<ScalarTy> params
+    let list<ScalarTy> rets
+    let types.CallConv cc
 }
 
 @ public
@@ -147,10 +238,33 @@ union ScalarOp {
         signed lhs
         signed rhs
     },
+    IntBinOvf {
+        IntOvfOp op
+        signed lhs
+        signed rhs
+    },
+    IntBinSat {
+        IntSatOp op
+        signed lhs
+        signed rhs
+    },
+    FloatBin {
+        FloatBinOp op
+        signed lhs
+        signed rhs
+    },
+    Fma {
+        signed a
+        signed b
+        signed c
+    },
     BitBin {
         BitOp op
         signed lhs
         signed rhs
+    },
+    BitNot {
+        signed val
     },
     Cmp {
         CmpOp op
@@ -162,27 +276,91 @@ union ScalarOp {
         signed then_val
         signed else_val
     },
+    Convert {
+        ConvertOp op
+        signed src
+        ScalarTy dst_ty
+    },
+    Copy {
+        signed src
+    },
+    StackAddr {
+        signed slot
+    },
+    DataAddr {
+        signed data
+    },
+    FuncAddr {
+        signed func
+    },
+    PtrAdd {
+        signed base
+        signed offset
+    },
+    Load {
+        signed addr
+        signed offset
+        ScalarTy ty
+        types.MemFlags flags
+    },
+    Store {
+        signed addr
+        signed offset
+        signed val
+        types.MemFlags flags
+    },
     Memory {
         signed addr
         signed offset
         signed alignment
         signed ∪ none stored
     },
-    Copy {
-        signed src
+    Fence {
+        Ordering ordering
     },
-    Convert {
-        ConvertOp op
+    MemCopy {
+        signed dst
         signed src
-        ScalarTy dst_ty
+        signed len
+    },
+    MemZero {
+        signed dst
+        signed len
+    },
+    Call {
+        signed func
+        list<signed> args
+    },
+    CallImport {
+        signed import_id
+        list<signed> args
+    },
+    CallIndirect {
+        signed callee
+        FuncSig sig
+        list<signed> args
+    },
+    Atomic {
+        AtomicOp op
+        signed addr
+        signed ∪ none val
+        signed ∪ none expected
+        Ordering ordering
     }
+}
+
+@ public
+class ValBinding {
+    let signed val
+    let ScalarTy ty
 }
 
 @ public
 class Inst {
     let signed id
-    let signed result
+    let signed result = -1
     let ScalarTy ty
+    let list<ValBinding> results = empty
     let ScalarOp op
     let Origin origin
 }
@@ -202,6 +380,12 @@ class Edge {
 }
 
 @ public
+class SwitchCase {
+    let signed value
+    let Edge edge
+}
+
+@ public
 union Term {
     Jump {
         Edge edge
@@ -211,13 +395,19 @@ union Term {
         Edge then_edge
         Edge else_edge
     },
+    Switch {
+        signed val
+        list<SwitchCase> cases
+        Edge default_edge
+    },
     Return {
         list<signed> values
     },
     Trap {
         types.TrapKind kind
         signed code
-    }
+    },
+    Unreachable
 }
 
 @ public
@@ -238,20 +428,62 @@ class FuncParam {
 }
 
 @ public
+enum SlotKind {
+    Local,
+    OutParam
+}
+
+@ public
+class StackSlot {
+    let signed id
+    let signed size
+    let signed align
+    let SlotKind kind
+}
+
+@ public
 class Func {
     let signed id
     let string name
     let signed revision
     let list<FuncParam> params
     let list<ScalarTy> rets
+    let types.CallConv ∪ none cc = null
+    let string ∪ none section = null
+    let list<StackSlot> slots = empty
     let signed entry_block
     let list<Block> blocks
+}
+
+@ public
+class DataObject {
+    let signed id
+    let string name
+    let signed align
+    let bool readonly
+    let string ∪ none section
+    let list<b8> bytes
+}
+
+@ public
+class Import {
+    let signed id
+    let string name
+    let FuncSig sig
+}
+
+@ public
+enum EntryKind {
+    Main,
+    Test,
+    Export
 }
 
 @ public
 class ExportEntry {
     let string name
     let signed func_id
+    let EntryKind ∪ none kind = null
 }
 
 @ public
@@ -260,6 +492,9 @@ class Module {
     let signed revision
     let list<Func> functions
     let list<ExportEntry> exports
+    let list<DataObject> data = empty
+    let list<Import> imports = empty
+    let list<ExportEntry> entries = empty
 }
 
 @ public
@@ -278,11 +513,30 @@ union BuildError {
     DuplicateFuncId {
         signed id
     },
+    DuplicateDataId {
+        signed id
+    },
+    DuplicateImportId {
+        signed id
+    },
+    DuplicateSlotId {
+        signed func_id
+        signed slot_id
+    },
     DuplicateExportName {
         string name
     },
     MissingExportFunc {
         string name
+        signed func_id
+    },
+    DuplicateEntryName {
+        string name
+        EntryKind kind
+    },
+    MissingEntryFunc {
+        string name
+        EntryKind kind
         signed func_id
     },
     DuplicateBlockId {
@@ -304,23 +558,28 @@ union BuildError {
 }
 
 @ public
-fn scalar_ty_bits(ScalarTy ty) → signed {
+fn scalar_ty_byte_size(ScalarTy ty, signed ptr_bytes) → signed {
     match ty {
-        case ScalarTy.I8 then return 8
-        case ScalarTy.I16 then return 16
-        case ScalarTy.I32 then return 32
-        case ScalarTy.I64 then return 64
+        case ScalarTy.I8 then return 1
+        case ScalarTy.I16 then return 2
+        case ScalarTy.I32 then return 4
+        case ScalarTy.F32 then return 4
+        case ScalarTy.I64 then return 8
+        case ScalarTy.F64 then return 8
+        case ScalarTy.I128 then return 16
+        case ScalarTy.V128 let ? then return 16
+        case ScalarTy.Ptr then return ptr_bytes
     }
 }
 
 @ public
 fn scalar_ty_bytes(ScalarTy ty) → signed {
-    match ty {
-        case ScalarTy.I8 then return 1
-        case ScalarTy.I16 then return 2
-        case ScalarTy.I32 then return 4
-        case ScalarTy.I64 then return 8
-    }
+    return scalar_ty_byte_size(ty, types.CANONICAL_PTR_BYTES)
+}
+
+@ public
+fn scalar_ty_bits(ScalarTy ty) → signed {
+    return scalar_ty_bytes(ty) * 8
 }
 
 @ public
@@ -330,6 +589,11 @@ fn scalar_ty_name(ScalarTy ty) → string {
         case ScalarTy.I16 then return "i16"
         case ScalarTy.I32 then return "i32"
         case ScalarTy.I64 then return "i64"
+        case ScalarTy.I128 then return "i128"
+        case ScalarTy.F32 then return "f32"
+        case ScalarTy.F64 then return "f64"
+        case ScalarTy.Ptr then return "ptr"
+        case ScalarTy.V128 let lane then return "v128." + types.lane_name(lane)
     }
 }
 
@@ -340,13 +604,130 @@ fn parse_scalar_ty(string name) → ScalarTy ∪ none {
         case "i16" then return ScalarTy.I16
         case "i32" then return ScalarTy.I32
         case "i64" then return ScalarTy.I64
+        case "i128" then return ScalarTy.I128
+        case "f32" then return ScalarTy.F32
+        case "f64" then return ScalarTy.F64
+        case "ptr" then return ScalarTy.Ptr
+        case "v128.i8" then return variant ScalarTy.V128 { lane ← types.LaneTy.I8 }
+        case "v128.i16" then return variant ScalarTy.V128 { lane ← types.LaneTy.I16 }
+        case "v128.i32" then return variant ScalarTy.V128 { lane ← types.LaneTy.I32 }
+        case "v128.i64" then return variant ScalarTy.V128 { lane ← types.LaneTy.I64 }
+        case "v128.f32" then return variant ScalarTy.V128 { lane ← types.LaneTy.F32 }
+        case "v128.f64" then return variant ScalarTy.V128 { lane ← types.LaneTy.F64 }
         default then return null
+    }
+}
+
+@ public
+fn scalar_ty_is_int(ScalarTy ty) → bool {
+    match ty {
+        case ScalarTy.I8 then return true
+        case ScalarTy.I16 then return true
+        case ScalarTy.I32 then return true
+        case ScalarTy.I64 then return true
+        case ScalarTy.I128 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_ty_is_float(ScalarTy ty) → bool {
+    match ty {
+        case ScalarTy.F32 then return true
+        case ScalarTy.F64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_ty_is_simd(ScalarTy ty) → bool {
+    match ty {
+        case ScalarTy.V128 let ? then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn scalar_ty_int_bits(ScalarTy ty) → signed ∪ none {
+    match ty {
+        case ScalarTy.I8 then return 8
+        case ScalarTy.I16 then return 16
+        case ScalarTy.I32 then return 32
+        case ScalarTy.I64 then return 64
+        case ScalarTy.I128 then return 128
+        case _ then return null
+    }
+}
+
+@ public
+fn from_lir_ty(types.Ty ty) → ScalarTy {
+    match ty {
+        case types.Ty.I8 then return ScalarTy.I8
+        case types.Ty.I16 then return ScalarTy.I16
+        case types.Ty.I32 then return ScalarTy.I32
+        case types.Ty.I64 then return ScalarTy.I64
+        case types.Ty.I128 then return ScalarTy.I128
+        case types.Ty.F32 then return ScalarTy.F32
+        case types.Ty.F64 then return ScalarTy.F64
+        case types.Ty.Ptr then return ScalarTy.Ptr
+        case types.Ty.V128 let lane then return variant ScalarTy.V128 { lane ← lane }
+    }
+}
+
+@ public
+fn to_lir_ty(ScalarTy ty) → types.Ty {
+    match ty {
+        case ScalarTy.I8 then return variant types.Ty.I8
+        case ScalarTy.I16 then return variant types.Ty.I16
+        case ScalarTy.I32 then return variant types.Ty.I32
+        case ScalarTy.I64 then return variant types.Ty.I64
+        case ScalarTy.I128 then return variant types.Ty.I128
+        case ScalarTy.F32 then return variant types.Ty.F32
+        case ScalarTy.F64 then return variant types.Ty.F64
+        case ScalarTy.Ptr then return variant types.Ty.Ptr
+        case ScalarTy.V128 let lane then return variant types.Ty.V128 { lane ← lane }
+    }
+}
+
+@ public
+fn scalar_const_ty(ScalarConst c) → ScalarTy {
+    match c {
+        case ScalarConst.I8 let ? then return ScalarTy.I8
+        case ScalarConst.I16 let ? then return ScalarTy.I16
+        case ScalarConst.I32 let ? then return ScalarTy.I32
+        case ScalarConst.I64 let ? then return ScalarTy.I64
+        case ScalarConst.I128 let ? then return ScalarTy.I128
+        case ScalarConst.F32 let ? then return ScalarTy.F32
+        case ScalarConst.F64 let ? then return ScalarTy.F64
+        case ScalarConst.NullPtr then return ScalarTy.Ptr
     }
 }
 
 @ public
 fn int_bin_is_div(IntBinOp op) → bool {
     return op ∈ [IntBinOp.SDivFloor, IntBinOp.SRemFloor, IntBinOp.UDiv, IntBinOp.URem]
+}
+
+@ public
+fn cmp_is_float(CmpOp op) → bool {
+    return op ∈ [CmpOp.FEq, CmpOp.FNe, CmpOp.FLt, CmpOp.FLe, CmpOp.FGt, CmpOp.FGe]
+}
+
+@ public
+fn entry_kind_name(EntryKind kind) → string {
+    match kind {
+        case EntryKind.Main then return "main"
+        case EntryKind.Test then return "test"
+        case EntryKind.Export then return "export"
+    }
+}
+
+@ public
+fn slot_kind_name(SlotKind kind) → string {
+    match kind {
+        case SlotKind.Local then return "local"
+        case SlotKind.OutParam then return "out-param"
+    }
 }
 
 @ public
@@ -365,14 +746,36 @@ fn format_origin(Origin o) → string {
 }
 
 @ public
+fn make_inst(signed id, list<ValBinding> results, ScalarOp op, Origin orig) → Inst {
+    if results.is_empty() then return Inst { id ← id, result ← -1, ty ← ScalarTy.I8, results ← empty, op ← op, origin ← orig }
+
+    return Inst { id ← id, result ← results[0].val, ty ← results[0].ty, results ← results, op ← op, origin ← orig }
+}
+
+@ public
+fn make_scalar_inst(signed id, signed result, ScalarTy ty, ScalarOp op, Origin orig) → Inst {
+    return Inst { id ← id, result ← result, ty ← ty, results ← [ValBinding { val ← result, ty ← ty }], op ← op, origin ← orig }
+}
+
+@ public
+fn make_void_inst(signed id, ScalarOp op, Origin orig) → Inst {
+    return Inst { id ← id, result ← -1, ty ← ScalarTy.I8, results ← empty, op ← op, origin ← orig }
+}
+
+@ public
 fn build_error_name(BuildError err) → string {
     match err {
         case NegativeId let ?, ? then return "negative-id"
         case EmptyBlocks let ? then return "empty-blocks"
         case MissingEntryBlock let ?, ? then return "missing-entry-block"
         case DuplicateFuncId let ? then return "duplicate-func-id"
+        case DuplicateDataId let ? then return "duplicate-data-id"
+        case DuplicateImportId let ? then return "duplicate-import-id"
+        case DuplicateSlotId let ?, ? then return "duplicate-slot-id"
         case DuplicateExportName let ? then return "duplicate-export-name"
         case MissingExportFunc let ?, ? then return "missing-export-func"
+        case DuplicateEntryName let ?, ? then return "duplicate-entry-name"
+        case MissingEntryFunc let ?, ?, ? then return "missing-entry-func"
         case DuplicateBlockId let ?, ? then return "duplicate-block-id"
         case DuplicateValueId let ?, ? then return "duplicate-value-id"
         case DuplicateInstId let ?, ? then return "duplicate-inst-id"
@@ -387,8 +790,13 @@ fn format_build_error(BuildError err) → string {
         case EmptyBlocks let func_id then return "function § has no blocks"(func_id)
         case MissingEntryBlock let func_id, entry_block then return "function §{func} missing entry block §{block}"(func: func_id, block: entry_block)
         case DuplicateFuncId let id then return "duplicate function id §"(id)
+        case DuplicateDataId let id then return "duplicate data id §"(id)
+        case DuplicateImportId let id then return "duplicate import id §"(id)
+        case DuplicateSlotId let func_id, slot_id then return "function §{func} has duplicate slot id §{slot}"(func: func_id, slot: slot_id)
         case DuplicateExportName let name then return "duplicate export name §"(name)
         case MissingExportFunc let name, func_id then return "export §{name} references missing function §{func}"(name: name, func: func_id)
+        case DuplicateEntryName let name, kind then return "duplicate §{kind} entry name §{name}"(kind: entry_kind_name(kind), name: name)
+        case MissingEntryFunc let name, kind, func_id then return "§{kind} entry §{name} references missing function §{func}"(kind: entry_kind_name(kind), name: name, func: func_id)
         case DuplicateBlockId let func_id, block_id then return "function §{func} has duplicate block id §{block}"(func: func_id, block: block_id)
         case DuplicateValueId let func_id, val then return "function §{func} has duplicate value id §{val}"(func: func_id, val: val)
         case DuplicateInstId let func_id, inst_id then return "function §{func} has duplicate inst id §{inst}"(func: func_id, inst: inst_id)
@@ -430,6 +838,16 @@ fn validate_func_params(signed func_id, list<FuncParam> params, mut set<signed> 
     }
 }
 
+fn validate_func_slots(signed func_id, list<StackSlot> slots) → void ⇥ BuildError {
+    mut set<signed> seen_slots ← empty
+
+    for from slots let s {
+        check_nonneg("slot", s.id)
+        reject seen_slots.has(s.id) throw variant DuplicateSlotId { func_id ← func_id, slot_id ← s.id }
+        seen_slots.add(s.id)
+    }
+}
+
 fn validate_block_params(signed func_id, list<BlockParam> params, mut set<signed> seen_vals) → void ⇥ BuildError {
     for from params let p {
         claim_val(func_id, p.val, mut seen_vals)
@@ -441,8 +859,8 @@ fn validate_block_insts(signed func_id, list<Inst> insts, mut set<signed> seen_v
     for from insts let inst {
         claim_inst(func_id, inst.id, mut seen_insts)
 
-        if has_result(inst) {
-            claim_val(func_id, inst.result, mut seen_vals)
+        for from inst_results(inst) let res {
+            claim_val(func_id, res.val, mut seen_vals)
         }
 
         check_origin_step(inst.origin)
@@ -473,6 +891,7 @@ fn validate_func(Func f) → void ⇥ BuildError {
     check_nonneg("func", f.id)
     reject f.blocks.is_empty() throw variant EmptyBlocks { func_id ← f.id }
     check_nonneg("block", f.entry_block)
+    validate_func_slots(f.id, f.slots)
     mut set<signed> seen_blocks ← empty
     mut set<signed> seen_vals ← empty
     mut set<signed> seen_insts ← empty
@@ -499,6 +918,49 @@ fn validate_exports(list<ExportEntry> exports, set<signed> func_ids) → void �
 }
 
 @ public
+fn func_cc(Func f) → types.CallConv {
+    return f.cc ⁇ types.CallConv.FaberFast
+}
+
+@ public
+fn export_kind(ExportEntry ex) → EntryKind {
+    return ex.kind ⁇ EntryKind.Export
+}
+
+fn validate_entries(list<ExportEntry> entries, set<signed> func_ids) → void ⇥ BuildError {
+    mut set<string> seen_keys ← empty
+
+    for from entries let en {
+        let EntryKind kind ← export_kind(en)
+        let string key ← "§:§"(entry_kind_name(kind), en.name)
+        reject seen_keys.has(key) throw variant DuplicateEntryName { name ← en.name, kind ← kind }
+        seen_keys.add(key)
+        check_nonneg("func", en.func_id)
+        require func_ids.has(en.func_id) throw variant MissingEntryFunc { name ← en.name, kind ← kind, func_id ← en.func_id }
+    }
+}
+
+fn validate_data_objects(list<DataObject> data) → void ⇥ BuildError {
+    mut set<signed> seen_ids ← empty
+
+    for from data let d {
+        check_nonneg("data", d.id)
+        reject seen_ids.has(d.id) throw variant DuplicateDataId { id ← d.id }
+        seen_ids.add(d.id)
+    }
+}
+
+fn validate_imports(list<Import> imports) → void ⇥ BuildError {
+    mut set<signed> seen_ids ← empty
+
+    for from imports let imp {
+        check_nonneg("import", imp.id)
+        reject seen_ids.has(imp.id) throw variant DuplicateImportId { id ← imp.id }
+        seen_ids.add(imp.id)
+    }
+}
+
+@ public
 fn build_block(signed id, BlockHint hint, list<BlockParam> params, list<Inst> insts, Term term, Origin term_origin) → Block ⇥ BuildError {
     let _ b ← Block { id ← id, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← term_origin }
     mut set<signed> seen_vals ← empty
@@ -516,7 +978,21 @@ fn build_func(signed id, string name, signed revision, list<FuncParam> params, l
 }
 
 @ public
+fn build_func_full(signed id, string name, signed revision, list<FuncParam> params, list<ScalarTy> rets, types.CallConv cc, string ∪ none section, list<StackSlot> slots, signed entry_block, list<Block> blocks) → Func ⇥ BuildError {
+    let _ f ← Func { id ← id, name ← name, revision ← revision, params ← params, rets ← rets, cc ← cc, section ← section, slots ← slots, entry_block ← entry_block, blocks ← blocks }
+    validate_func(f)
+    return f
+}
+
+@ public
 fn build_module(string name, signed revision, list<Func> functions, list<ExportEntry> exports) → Module ⇥ BuildError {
+    return build_module_full(name, revision, empty, empty, functions, exports, empty)
+}
+
+@ public
+fn build_module_full(string name, signed revision, list<DataObject> data, list<Import> imports, list<Func> functions, list<ExportEntry> exports, list<ExportEntry> entries) → Module ⇥ BuildError {
+    validate_data_objects(data)
+    validate_imports(imports)
     mut set<signed> seen_funcs ← empty
 
     for from functions let f {
@@ -527,7 +1003,8 @@ fn build_module(string name, signed revision, list<Func> functions, list<ExportE
     }
 
     validate_exports(exports, seen_funcs)
-    return Module { name ← name, revision ← revision, functions ← functions, exports ← exports }
+    validate_entries(entries, seen_funcs)
+    return Module { name ← name, revision ← revision, functions ← functions, exports ← exports, data ← data, imports ← imports, entries ← entries }
 }
 
 @ public
@@ -541,8 +1018,36 @@ fn bump_module_revision(Module m) → Module {
 }
 
 @ public
+fn func_sig(Func f) → FuncSig {
+    let list<ScalarTy> param_tys ← f.params.map(fn (FuncParam p) capture ∴ p.ty)
+    return FuncSig { params ← param_tys, rets ← f.rets, cc ← func_cc(f) }
+}
+
+@ public
+fn module_entries(Module m) → list<ExportEntry> {
+    if ¬ m.entries.is_empty() then return m.entries
+
+    return m.exports
+}
+
+@ public
 fn find_func(Module m, signed id) → Func ∪ none {
     return m.functions.find(fn (Func f) capture ∴ f.id ≡ id)
+}
+
+@ public
+fn find_data(Module m, signed id) → DataObject ∪ none {
+    return m.data.find(fn (DataObject d) capture ∴ d.id ≡ id)
+}
+
+@ public
+fn find_import(Module m, signed id) → Import ∪ none {
+    return m.imports.find(fn (Import imp) capture ∴ imp.id ≡ id)
+}
+
+@ public
+fn find_slot(Func f, signed id) → StackSlot ∪ none {
+    return f.slots.find(fn (StackSlot s) capture ∴ s.id ≡ id)
 }
 
 @ public
@@ -627,34 +1132,133 @@ fn rpo_block_ids(Func f) → list<signed> {
 @ public
 fn is_memory(Inst inst) → bool {
     match inst.op {
-        case Memory let ?, ?, ?, ? then return true
+        case ScalarOp.Memory let ?, ?, ?, ? then return true
+        case ScalarOp.Load let ?, ?, ?, ? then return true
+        case ScalarOp.Store let ?, ?, ?, ? then return true
+        case ScalarOp.MemCopy let ?, ?, ? then return true
+        case ScalarOp.MemZero let ?, ? then return true
+        case ScalarOp.Atomic let ?, ?, ?, ?, ? then return true
         case _ then return false
     }
 }
 
 @ public
 fn has_result(Inst inst) → bool {
+    if ¬ inst.results.is_empty() then return true
+
     match inst.op {
-        case Memory let ?, ?, ?, stored then return stored ⊨ none
+        case ScalarOp.Memory let ?, ?, ?, stored then return stored ⊨ none
+        case ScalarOp.Store let ?, ?, ?, ? then return false
+        case ScalarOp.Fence let ? then return false
+        case ScalarOp.MemCopy let ?, ?, ? then return false
+        case ScalarOp.MemZero let ?, ? then return false
+        case ScalarOp.Call let ?, ? then return inst.result ≽ 0
+        case ScalarOp.CallImport let ?, ? then return inst.result ≽ 0
+        case ScalarOp.CallIndirect let ?, ?, ? then return inst.result ≽ 0
+        case ScalarOp.Atomic let aop, ?, ?, ?, ? then return aop ≢ AtomicOp.Store
         case _ then return true
     }
 }
 
 @ public
+fn inst_results(Inst inst) → list<ValBinding> {
+    if ¬ inst.results.is_empty() then return inst.results
+
+    if has_result(inst) then return [ValBinding { val ← inst.result, ty ← inst.ty }]
+
+    return empty
+}
+
+@ public
+fn inst_def_vals(Inst inst) → list<signed> {
+    return inst_results(inst).map(fn (ValBinding r) capture ∴ r.val)
+}
+
+@ public
+fn inst_result_count(Inst inst) → signed {
+    return inst_results(inst).length()
+}
+
+@ public
+fn inst_result_val(Inst inst) → signed {
+    let list<ValBinding> res ← inst_results(inst)
+
+    if res.is_empty() then return -1
+
+    return res[0].val
+}
+
+@ public
+fn inst_result_ty(Inst inst) → ScalarTy ∪ none {
+    let list<ValBinding> res ← inst_results(inst)
+
+    if res.is_empty() then return null
+
+    return res[0].ty
+}
+
+@ public
+fn inst_single_result(Inst inst) → ValBinding ∪ none {
+    let list<ValBinding> res ← inst_results(inst)
+
+    if res.length() ≢ 1 then return null
+
+    return res[0]
+}
+
+fn atomic_used_vals(signed addr, signed ∪ none val, signed ∪ none expected) → list<signed> {
+    mut list<signed> out ← [addr]
+
+    if val ⊭ none {
+        out.append(val)
+    }
+
+    if expected ⊭ none {
+        out.append(expected)
+    }
+
+    return out
+}
+
+fn call_indirect_used_vals(signed callee, list<signed> args) → list<signed> {
+    mut list<signed> out ← [callee]
+    out.extend(args)
+    return out
+}
+
+@ public
 fn inst_used_vals(Inst inst) → list<signed> {
     match inst.op {
-        case Const let ? then return empty
-        case IntBin let ?, lhs, rhs then return [lhs, rhs]
-        case BitBin let ?, lhs, rhs then return [lhs, rhs]
-        case Cmp let ?, lhs, rhs then return [lhs, rhs]
-        case Select let cond, then_val, else_val then return [cond, then_val, else_val]
-        case Memory let addr, ?, ?, stored {
+        case ScalarOp.Const let ? then return empty
+        case ScalarOp.IntBin let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.IntBinOvf let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.IntBinSat let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.FloatBin let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.Fma let a, b, c then return [a, b, c]
+        case ScalarOp.BitBin let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.BitNot let val then return [val]
+        case ScalarOp.Cmp let ?, lhs, rhs then return [lhs, rhs]
+        case ScalarOp.Select let cond, then_val, else_val then return [cond, then_val, else_val]
+        case ScalarOp.Convert let ?, src, ? then return [src]
+        case ScalarOp.Copy let src then return [src]
+        case ScalarOp.StackAddr let ? then return empty
+        case ScalarOp.DataAddr let ? then return empty
+        case ScalarOp.FuncAddr let ? then return empty
+        case ScalarOp.PtrAdd let base, offset then return [base, offset]
+        case ScalarOp.Load let addr, ?, ?, ? then return [addr]
+        case ScalarOp.Store let addr, ?, val, ? then return [addr, val]
+        case ScalarOp.Memory let addr, ?, ?, stored {
             if stored ⊭ none then return [addr, stored]
 
             return [addr]
         }
-        case Copy let src then return [src]
-        case Convert let ?, src, ? then return [src]
+        case ScalarOp.Fence let ? then return empty
+        case ScalarOp.MemCopy let dst, src, len then return [dst, src, len]
+        case ScalarOp.MemZero let dst, len then return [dst, len]
+        case ScalarOp.Call let ?, args then return args
+        case ScalarOp.CallImport let ?, args then return args
+        case ScalarOp.CallIndirect let callee, ?, args then return call_indirect_used_vals(callee, args)
+        case ScalarOp.Atomic let ?, addr, val, expected, ? then return atomic_used_vals(addr, val, expected)
     }
 }
 
@@ -669,8 +1273,18 @@ fn term_used_vals(Term term) → list<signed> {
             out.extend(then_edge.args)
             out.extend(else_edge.args)
         }
+        case Switch let val, cases, default_edge {
+            out.append(val)
+
+            for from cases let c {
+                out.extend(c.edge.args)
+            }
+
+            out.extend(default_edge.args)
+        }
         case Return let values then out.extend(values)
         case Trap let ?, ? {}
+        case Unreachable {}
     }
 
     return out
@@ -681,8 +1295,19 @@ fn term_edges(Term term) → list<Edge> {
     match term {
         case Jump let edge then return [edge]
         case Branch let ?, then_edge, else_edge then return [then_edge, else_edge]
+        case Switch let ?, cases, default_edge {
+            mut list<Edge> out ← empty
+
+            for from cases let c {
+                out.append(c.edge)
+            }
+
+            out.append(default_edge)
+            return out
+        }
         case Return let ? then return empty
         case Trap let ?, ? then return empty
+        case Unreachable then return empty
     }
 }
 
@@ -710,3 +1335,221 @@ fn insts_for_origin(Func f, signed lir_func, signed lir_block, signed lir_inst) 
 
     return out
 }
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:lir/types"
+
+fn test_origin(signed b, signed i) → ir.Origin {
+    return ir.origin(0, b, i, 0)
+}
+
+fn test_mem_flags() → types.MemFlags {
+    return types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+}
+
+fn assert_ids(list<signed> got, list<signed> expected) → void {
+    assert got ≡ expected
+}
+
+describe "norma:isa/ir full LIR schema" {
+    test "all 9 ScalarTy variants, predicates, LIR round-trip, and parsing" {
+        let list<ir.ScalarTy> all_tys ← [ir.ScalarTy.I8, ir.ScalarTy.I16, ir.ScalarTy.I32, ir.ScalarTy.I64, ir.ScalarTy.I128, ir.ScalarTy.F32, ir.ScalarTy.F64, ir.ScalarTy.Ptr, variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }]
+        assert all_tys.length() ≡ 9
+        assert ir.scalar_ty_bytes(ir.ScalarTy.I8) ≡ 1
+        assert ir.scalar_ty_bytes(ir.ScalarTy.I16) ≡ 2
+        assert ir.scalar_ty_bytes(ir.ScalarTy.I32) ≡ 4
+        assert ir.scalar_ty_bytes(ir.ScalarTy.I64) ≡ 8
+        assert ir.scalar_ty_bytes(ir.ScalarTy.I128) ≡ 16
+        assert ir.scalar_ty_bytes(ir.ScalarTy.F32) ≡ 4
+        assert ir.scalar_ty_bytes(ir.ScalarTy.F64) ≡ 8
+        assert ir.scalar_ty_bytes(ir.ScalarTy.Ptr) ≡ 8
+        assert ir.scalar_ty_byte_size(ir.ScalarTy.Ptr, 4) ≡ 4
+        assert ir.scalar_ty_bytes(variant ir.ScalarTy.V128 { lane ← types.LaneTy.F64 }) ≡ 16
+
+        assert ir.scalar_ty_is_int(ir.ScalarTy.I8)
+        assert ir.scalar_ty_is_int(ir.ScalarTy.I128)
+        assert ¬ ir.scalar_ty_is_int(ir.ScalarTy.Ptr)
+        assert ¬ ir.scalar_ty_is_int(ir.ScalarTy.F32)
+        assert ir.scalar_ty_is_float(ir.ScalarTy.F32)
+        assert ir.scalar_ty_is_float(ir.ScalarTy.F64)
+        assert ¬ ir.scalar_ty_is_float(ir.ScalarTy.I64)
+        assert ir.scalar_ty_is_simd(variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 })
+        assert ¬ ir.scalar_ty_is_simd(ir.ScalarTy.I128)
+        assert (ir.scalar_ty_int_bits(ir.ScalarTy.I128) ⁇ -1) ≡ 128
+        assert ir.scalar_ty_int_bits(ir.ScalarTy.Ptr) ⊨ none
+
+        for from all_tys let ty {
+            let string name ← ir.scalar_ty_name(ty)
+            assert (ir.parse_scalar_ty(name) ⁇ ir.ScalarTy.I8) ≡ ty
+            assert ir.from_lir_ty(ir.to_lir_ty(ty)) ≡ ty
+        }
+        assert ir.parse_scalar_ty("v128.f64") ⊭ none
+        assert ir.parse_scalar_ty("unknown") ⊨ none
+    }
+
+    test "all 8 ScalarConst forms and CmpOp float predicate" {
+        assert ir.scalar_const_ty(variant ir.ScalarConst.I8 { value ← 1 }) ≡ ir.ScalarTy.I8
+        assert ir.scalar_const_ty(variant ir.ScalarConst.I16 { value ← 2 }) ≡ ir.ScalarTy.I16
+        assert ir.scalar_const_ty(variant ir.ScalarConst.I32 { value ← 3 }) ≡ ir.ScalarTy.I32
+        assert ir.scalar_const_ty(variant ir.ScalarConst.I64 { value ← 4 }) ≡ ir.ScalarTy.I64
+        assert ir.scalar_const_ty(variant ir.ScalarConst.I128 { value ← "340282366920938463463374607431768211455" }) ≡ ir.ScalarTy.I128
+        assert ir.scalar_const_ty(variant ir.ScalarConst.F32 { raw ← "1.5" }) ≡ ir.ScalarTy.F32
+        assert ir.scalar_const_ty(variant ir.ScalarConst.F64 { raw ← "0x1.921fb54442d18p+1" }) ≡ ir.ScalarTy.F64
+        assert ir.scalar_const_ty(variant ir.ScalarConst.NullPtr) ≡ ir.ScalarTy.Ptr
+        assert ir.cmp_is_float(ir.CmpOp.FEq)
+        assert ir.cmp_is_float(ir.CmpOp.FGe)
+        assert ¬ ir.cmp_is_float(ir.CmpOp.Eq)
+        assert ¬ ir.cmp_is_float(ir.CmpOp.UGt)
+    }
+
+    test "multi-result Inst, void Inst, and all 24 LIR ops + Copy/Memory" {
+        let ir.Origin o ← test_origin(0, 0)
+        let types.MemFlags mf ← test_mem_flags()
+        let ir.FuncSig sig ← ir.FuncSig { params ← [ir.ScalarTy.Ptr], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+
+        let ir.Inst ovf ← ir.make_inst(0, [ir.ValBinding { val ← 10, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 1, rhs ← 2 }, o)
+        assert ir.inst_result_count(ovf) ≡ 2
+        assert ir.inst_result_val(ovf) ≡ 10
+        assert (ir.inst_result_ty(ovf) ⁇ ir.ScalarTy.I8) ≡ ir.ScalarTy.I64
+        assert ir.inst_single_result(ovf) ⊨ none
+        assert_ids(ir.inst_def_vals(ovf), [10, 11])
+        assert ir.has_result(ovf)
+        assert_ids(ir.inst_used_vals(ovf), [1, 2])
+
+        let ir.Inst sat ← ir.make_scalar_inst(1, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBinSat { op ← ir.IntSatOp.UAddSat, lhs ← 1, rhs ← 2 }, o)
+        assert ir.inst_result_count(sat) ≡ 1
+        assert ir.inst_single_result(sat) ⊭ none
+
+        let ir.Inst fma ← ir.make_scalar_inst(2, 13, ir.ScalarTy.F64, variant ir.ScalarOp.Fma { a ← 1, b ← 2, c ← 3 }, o)
+        assert_ids(ir.inst_used_vals(fma), [1, 2, 3])
+
+        let ir.Inst bnot ← ir.make_scalar_inst(3, 14, ir.ScalarTy.I64, variant ir.ScalarOp.BitNot { val ← 1 }, o)
+        assert_ids(ir.inst_used_vals(bnot), [1])
+
+        let ir.Inst saddr ← ir.make_scalar_inst(4, 15, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, o)
+        let ir.Inst daddr ← ir.make_scalar_inst(5, 16, ir.ScalarTy.Ptr, variant ir.ScalarOp.DataAddr { data ← 0 }, o)
+        let ir.Inst faddr ← ir.make_scalar_inst(6, 17, ir.ScalarTy.Ptr, variant ir.ScalarOp.FuncAddr { func ← 0 }, o)
+        let ir.Inst padd ← ir.make_scalar_inst(7, 18, ir.ScalarTy.Ptr, variant ir.ScalarOp.PtrAdd { base ← 15, offset ← 1 }, o)
+        assert ir.inst_used_vals(saddr).is_empty()
+        assert ir.inst_used_vals(daddr).is_empty()
+        assert ir.inst_used_vals(faddr).is_empty()
+        assert_ids(ir.inst_used_vals(padd), [15, 1])
+
+        let ir.Inst ld ← ir.make_scalar_inst(8, 19, ir.ScalarTy.I64, variant ir.ScalarOp.Load { addr ← 18, offset ← 8, ty ← ir.ScalarTy.I64, flags ← mf }, o)
+        let ir.Inst st ← ir.make_void_inst(9, variant ir.ScalarOp.Store { addr ← 18, offset ← 8, val ← 19, flags ← mf }, o)
+        let ir.Inst mcp ← ir.make_void_inst(10, variant ir.ScalarOp.MemCopy { dst ← 15, src ← 16, len ← 1 }, o)
+        let ir.Inst mzr ← ir.make_void_inst(11, variant ir.ScalarOp.MemZero { dst ← 15, len ← 1 }, o)
+        let ir.Inst fnc ← ir.make_void_inst(12, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.Acquire }, o)
+        assert ir.is_memory(ld)
+        assert ir.has_result(ld)
+        assert ir.is_memory(st)
+        assert ¬ ir.has_result(st)
+        assert ir.is_memory(mcp)
+        assert ¬ ir.has_result(mcp)
+        assert ir.is_memory(mzr)
+        assert ¬ ir.has_result(mzr)
+        assert ¬ ir.is_memory(fnc)
+        assert ¬ ir.has_result(fnc)
+
+        let ir.Inst call_v ← ir.make_void_inst(13, variant ir.ScalarOp.Call { func ← 0, args ← [1, 2] }, o)
+        let ir.Inst call_imp ← ir.make_scalar_inst(14, 20, ir.ScalarTy.I64, variant ir.ScalarOp.CallImport { import_id ← 0, args ← [15] }, o)
+        let ir.Inst call_ind ← ir.make_scalar_inst(15, 21, ir.ScalarTy.I64, variant ir.ScalarOp.CallIndirect { callee ← 17, sig ← sig, args ← [15] }, o)
+        assert ¬ ir.has_result(call_v)
+        assert_ids(ir.inst_used_vals(call_v), [1, 2])
+        assert ir.has_result(call_imp)
+        assert_ids(ir.inst_used_vals(call_ind), [17, 15])
+
+        let ir.Inst acas ← ir.make_scalar_inst(16, 22, ir.ScalarTy.I64, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.CompareExchange, addr ← 18, val ← 19, expected ← 1, ordering ← ir.Ordering.SeqCst }, o)
+        let ir.Inst ast ← ir.make_void_inst(17, variant ir.ScalarOp.Atomic { op ← ir.AtomicOp.Store, addr ← 18, val ← 19, expected ← null, ordering ← ir.Ordering.Release }, o)
+        assert ir.is_memory(acas)
+        assert ir.has_result(acas)
+        assert_ids(ir.inst_used_vals(acas), [18, 19, 1])
+        assert ir.is_memory(ast)
+        assert ¬ ir.has_result(ast)
+        assert_ids(ir.inst_used_vals(ast), [18, 19])
+
+        let ir.Inst legacy_mem ← ir.Inst { id ← 18, result ← -1, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Memory { addr ← 18, offset ← 0, alignment ← 8, stored ← 19 }, origin ← o }
+        assert ir.is_memory(legacy_mem)
+        assert ¬ ir.has_result(legacy_mem)
+        assert_ids(ir.inst_used_vals(legacy_mem), [18, 19])
+    }
+
+    test "all 6 terminators including Switch and Unreachable" {
+        let ir.Term sw ← variant ir.Term.Switch { val ← 9, cases ← [ir.SwitchCase { value ← 0, edge ← ir.Edge { id ← 0, target ← 1, args ← [10] } }, ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 1, target ← 2, args ← [11, 12] } }], default_edge ← ir.Edge { id ← 2, target ← 3, args ← [] } }
+        assert_ids(ir.term_used_vals(sw), [9, 10, 11, 12])
+        assert ir.term_edges(sw).length() ≡ 3
+        let ir.Term unreach ← variant ir.Term.Unreachable
+        assert ir.term_used_vals(unreach).is_empty()
+        assert ir.term_edges(unreach).is_empty()
+    }
+
+    test "build_func_full, build_module_full, lookups, and BuildError cases" {
+        let ir.Origin o ← test_origin(0, 0)
+        do {
+            let ir.StackSlot s0 ← ir.StackSlot { id ← 0, size ← 32, align ← 16, kind ← ir.SlotKind.OutParam }
+            assert ir.slot_kind_name(s0.kind) ≡ "out-param"
+            let ir.Inst ovf ← ir.make_inst(0, [ir.ValBinding { val ← 1, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 2, ty ← ir.ScalarTy.I8 }], variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.UAddOvf, lhs ← 0, rhs ← 0 }, o)
+            let ir.Block b0 ← ir.build_block(0, ir.BlockHint.Normal, [], [ovf], variant ir.Term.Switch { val ← 2, cases ← [ir.SwitchCase { value ← 1, edge ← ir.Edge { id ← 0, target ← 1, args ← [] } }], default_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, o)
+            let ir.Block b1 ← ir.build_block(1, ir.BlockHint.Normal, [], [], variant ir.Term.Return { values ← [1] }, o)
+            let ir.Block b2 ← ir.build_block(2, ir.BlockHint.Cold, [], [], variant ir.Term.Unreachable, o)
+            let ir.Func f ← ir.build_func_full(0, "full_fn", 1, [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o }], [ir.ScalarTy.I64], types.CallConv.PlatformC, ".text.hot", [s0], 0, [b0, b1, b2])
+            assert ir.func_cc(f) ≡ types.CallConv.PlatformC
+            assert ir.func_sig(f).cc ≡ types.CallConv.PlatformC
+            assert (ir.find_slot(f, 0) ⁇ s0).size ≡ 32
+            assert_ids(ir.rpo_block_ids(f), [0, 1, 2])
+
+            let ir.DataObject d ← ir.DataObject { id ← 0, name ← "msg", align ← 4, readonly ← true, section ← null, bytes ← [0x41] }
+            let ir.Import imp ← ir.Import { id ← 0, name ← "ext", sig ← ir.func_sig(f) }
+            let ir.ExportEntry en ← ir.ExportEntry { name ← "main", func_id ← 0, kind ← ir.EntryKind.Main }
+            let ir.Module m ← ir.build_module_full("mod", 1, [d], [imp], [f], [en], [en])
+            assert (ir.find_data(m, 0) ⁇ d).name ≡ "msg"
+            assert (ir.find_import(m, 0) ⁇ imp).name ≡ "ext"
+            assert ir.module_entries(m).length() ≡ 1
+            assert ir.export_kind(ir.module_entries(m)[0]) ≡ ir.EntryKind.Main
+            assert ir.bump_module_revision(m).revision ≡ 2
+        }
+        catch err {
+            assert false
+        }
+
+        do {
+            let ir.Block b0 ← ir.build_block(0, ir.BlockHint.Normal, [], [], variant ir.Term.Unreachable, o)
+            let ir.StackSlot dup0 ← ir.StackSlot { id ← 3, size ← 8, align ← 8, kind ← ir.SlotKind.Local }
+            let ir.Func ? ← ir.build_func_full(0, "dup_slot", 1, [], [], types.CallConv.FaberFast, null, [dup0, dup0], 0, [b0])
+            assert false
+        }
+        catch err {
+            assert ir.build_error_name(err) ≡ "duplicate-slot-id"
+        }
+
+        do {
+            let ir.DataObject d0 ← ir.DataObject { id ← 1, name ← "a", align ← 1, readonly ← true, section ← null, bytes ← empty }
+            let ir.Module ? ← ir.build_module_full("m", 1, [d0, d0], empty, empty, empty, empty)
+            assert false
+        }
+        catch err {
+            assert ir.build_error_name(err) ≡ "duplicate-data-id"
+        }
+
+        do {
+            let ir.FuncSig sig ← ir.FuncSig { params ← empty, rets ← empty, cc ← types.CallConv.FaberFast }
+            let ir.Import i0 ← ir.Import { id ← 2, name ← "a", sig ← sig }
+            let ir.Module ? ← ir.build_module_full("m", 1, empty, [i0, i0], empty, empty, empty)
+            assert false
+        }
+        catch err {
+            assert ir.build_error_name(err) ≡ "duplicate-import-id"
+        }
+
+        do {
+            let ir.ExportEntry en ← ir.ExportEntry { name ← "missing_test", func_id ← 9, kind ← ir.EntryKind.Test }
+            let ir.Module ? ← ir.build_module_full("m", 1, empty, empty, empty, empty, [en])
+            assert false
+        }
+        catch err {
+            assert ir.build_error_name(err) ≡ "missing-entry-func"
+        }
+    }
+}
+

@@ -146,7 +146,7 @@ fn check_scalar_types() → void {
     assert ir.parse_scalar_ty("i16") ⁇ ir.ScalarTy.I64 ≡ ir.ScalarTy.I16
     assert ir.parse_scalar_ty("i32") ⁇ ir.ScalarTy.I64 ≡ ir.ScalarTy.I32
     assert ir.parse_scalar_ty("i64") ⁇ ir.ScalarTy.I8 ≡ ir.ScalarTy.I64
-    assert ir.parse_scalar_ty("f64") ⊨ none
+    assert ir.parse_scalar_ty("bogus") ⊨ none
     assert ir.format_origin(ir.origin(1, 2, 3, 4)) ≡ "1:2:3+4"
     assert ir.int_bin_is_div(ir.IntBinOp.SDivFloor)
     assert ir.int_bin_is_div(ir.IntBinOp.SRemFloor)
@@ -242,10 +242,120 @@ fn check_negative_cases() → void {
     assert_build_err_module([ok_fn], [ir.ExportEntry { name ← "missing", func_id ← 42 }], "missing-export-func")
 }
 
+fn check_full_lir_types() → void {
+    assert ir.scalar_ty_bytes(ir.ScalarTy.F32) ≡ 4
+    assert ir.scalar_ty_bytes(ir.ScalarTy.F64) ≡ 8
+    assert ir.scalar_ty_bytes(ir.ScalarTy.I128) ≡ 16
+    assert ir.scalar_ty_bytes(ir.ScalarTy.Ptr) ≡ 8
+    assert ir.scalar_ty_bytes(variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }) ≡ 16
+    assert ir.scalar_ty_byte_size(ir.ScalarTy.Ptr, 4) ≡ 4
+    assert ir.scalar_ty_is_int(ir.ScalarTy.I128)
+    assert ¬ ir.scalar_ty_is_int(ir.ScalarTy.Ptr)
+    assert ir.scalar_ty_is_float(ir.ScalarTy.F32)
+    assert ir.scalar_ty_is_float(ir.ScalarTy.F64)
+    assert ¬ ir.scalar_ty_is_float(ir.ScalarTy.I64)
+    assert ir.scalar_ty_is_simd(variant ir.ScalarTy.V128 { lane ← types.LaneTy.F64 })
+    assert ¬ ir.scalar_ty_is_simd(ir.ScalarTy.I128)
+    assert ir.scalar_ty_int_bits(ir.ScalarTy.I128) ⁇ (-1) ≡ 128
+    assert ir.scalar_ty_int_bits(ir.ScalarTy.F64) ⊨ none
+    assert ir.scalar_ty_name(ir.ScalarTy.F32) ≡ "f32"
+    assert ir.scalar_ty_name(ir.ScalarTy.Ptr) ≡ "ptr"
+    assert ir.scalar_ty_name(variant ir.ScalarTy.V128 { lane ← types.LaneTy.I8 }) ≡ "v128.i8"
+    assert ir.parse_scalar_ty("f64") ⁇ ir.ScalarTy.I8 ≡ ir.ScalarTy.F64
+    assert ir.parse_scalar_ty("v128.f32") ⁇ ir.ScalarTy.I8 ≡ variant ir.ScalarTy.V128 { lane ← types.LaneTy.F32 }
+    assert ir.from_lir_ty(variant types.Ty.I128) ≡ ir.ScalarTy.I128
+    assert ir.from_lir_ty(variant types.Ty.V128 { lane ← types.LaneTy.I64 }) ≡ variant ir.ScalarTy.V128 { lane ← types.LaneTy.I64 }
+    assert ir.to_lir_ty(ir.ScalarTy.Ptr) ≡ variant types.Ty.Ptr
+    assert ir.to_lir_ty(ir.ScalarTy.F32) ≡ variant types.Ty.F32
+    assert ir.scalar_const_ty(variant ir.ScalarConst.I128 { value ← "170141183460469231731687303715884105727" }) ≡ ir.ScalarTy.I128
+    assert ir.scalar_const_ty(variant ir.ScalarConst.F32 { raw ← "0x1.8p+1" }) ≡ ir.ScalarTy.F32
+    assert ir.scalar_const_ty(variant ir.ScalarConst.F64 { raw ← "3.141592653589793" }) ≡ ir.ScalarTy.F64
+    assert ir.scalar_const_ty(variant ir.ScalarConst.NullPtr) ≡ ir.ScalarTy.Ptr
+    assert ir.cmp_is_float(ir.CmpOp.FEq)
+    assert ir.cmp_is_float(ir.CmpOp.FGe)
+    assert ¬ ir.cmp_is_float(ir.CmpOp.SLt)
+    assert ir.slot_kind_name(ir.SlotKind.Local) ≡ "local"
+    assert ir.slot_kind_name(ir.SlotKind.OutParam) ≡ "out-param"
+    assert ir.entry_kind_name(ir.EntryKind.Main) ≡ "main"
+    assert ir.entry_kind_name(ir.EntryKind.Test) ≡ "test"
+    assert ir.entry_kind_name(ir.EntryKind.Export) ≡ "export"
+}
+
+fn check_full_lir_insts() → void {
+    let ir.Origin orig ← ir.origin(7, 0, 0, 0)
+    let ir.Inst s_inst ← ir.make_scalar_inst(0, 10, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 0, rhs ← 1 }, orig)
+    assert ir.inst_result_count(s_inst) ≡ 1
+    assert ir.inst_result_val(s_inst) ≡ 10
+    assert ir.inst_result_ty(s_inst) ⁇ ir.ScalarTy.I8 ≡ ir.ScalarTy.F64
+    assert ir.inst_single_result(s_inst) ⊭ none
+    assert_eq_ids(ir.inst_def_vals(s_inst), [10])
+    assert_eq_ids(ir.inst_used_vals(s_inst), [0, 1])
+
+    let list<ir.ValBinding> multi_res ← [ir.ValBinding { val ← 11, ty ← ir.ScalarTy.I64 }, ir.ValBinding { val ← 12, ty ← ir.ScalarTy.I8 }]
+    let ir.Inst m_inst ← ir.make_inst(1, multi_res, variant ir.ScalarOp.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 2, rhs ← 3 }, orig)
+    assert ir.inst_result_count(m_inst) ≡ 2
+    assert ir.inst_result_val(m_inst) ≡ 11
+    assert ir.inst_single_result(m_inst) ⊨ none
+    assert_eq_ids(ir.inst_def_vals(m_inst), [11, 12])
+
+    let ir.Inst v_inst ← ir.make_void_inst(2, variant ir.ScalarOp.Fence { ordering ← ir.Ordering.SeqCst }, orig)
+    assert ir.inst_result_count(v_inst) ≡ 0
+    assert ir.inst_result_val(v_inst) ≡ -1
+    assert ir.inst_result_ty(v_inst) ⊨ none
+    assert ir.inst_single_result(v_inst) ⊨ none
+    assert_eq_ids(ir.inst_def_vals(v_inst), [])
+    assert ¬ ir.has_result(v_inst)
+
+    let types.MemFlags mf ← types.MemFlags { align ← variant types.AlignFact.Natural, volatile ← false }
+    let ir.Inst ld ← ir.make_scalar_inst(3, 13, ir.ScalarTy.Ptr, variant ir.ScalarOp.Load { addr ← 4, offset ← 8, ty ← ir.ScalarTy.Ptr, flags ← mf }, orig)
+    assert ir.is_memory(ld)
+    assert ir.has_result(ld)
+    let ir.Inst st ← ir.make_void_inst(4, variant ir.ScalarOp.Store { addr ← 4, offset ← 8, val ← 13, flags ← mf }, orig)
+    assert ir.is_memory(st)
+    assert ¬ ir.has_result(st)
+
+    let ir.Term sw ← variant ir.Term.Switch { val ← 5, cases ← [ir.SwitchCase { value ← 1, edge ← mk_edge(1, 1, [11]) }], default_edge ← mk_edge(2, 2, [12]) }
+    assert_eq_ids(ir.term_used_vals(sw), [5, 11, 12])
+    assert ir.term_edges(sw).length() ≡ 2
+    let ir.Term unreach ← variant ir.Term.Unreachable
+    assert ir.term_edges(unreach).is_empty()
+}
+
+fn check_full_lir_module() → void {
+    do {
+        let ir.Origin orig ← ir.origin(8, 0, 0, 0)
+        let ir.StackSlot slot ← ir.StackSlot { id ← 0, size ← 16, align ← 8, kind ← ir.SlotKind.Local }
+        let ir.Inst addr ← ir.make_scalar_inst(0, 1, ir.ScalarTy.Ptr, variant ir.ScalarOp.StackAddr { slot ← 0 }, orig)
+        let ir.Block b0 ← must_block(0, ir.BlockHint.Normal, [], [addr], variant ir.Term.Return { values ← [1] }, orig)
+        let ir.Func full_fn ← ir.build_func_full(10, "c_fn", 1, [mk_param(0, ir.ScalarTy.Ptr, 8, 0)], [ir.ScalarTy.Ptr], types.CallConv.PlatformC, ".text.custom", [slot], 0, [b0])
+        assert ir.func_cc(full_fn) ≡ types.CallConv.PlatformC
+        assert ir.func_sig(full_fn).cc ≡ types.CallConv.PlatformC
+        assert (ir.find_slot(full_fn, 0) ⁇ slot).size ≡ 16
+        assert ir.find_slot(full_fn, 99) ⊨ none
+
+        let ir.DataObject dobj ← ir.DataObject { id ← 0, name ← "ro_str", align ← 1, readonly ← true, section ← ".rodata", bytes ← [0x68, 0x69] }
+        let ir.Import imp ← ir.Import { id ← 0, name ← "puts", sig ← ir.func_sig(full_fn) }
+        let ir.ExportEntry entry ← ir.ExportEntry { name ← "main", func_id ← 10, kind ← ir.EntryKind.Main }
+        let ir.Module full_m ← ir.build_module_full("full_mod", 1, [dobj], [imp], [full_fn], [entry], [entry])
+        assert (ir.find_data(full_m, 0) ⁇ dobj).name ≡ "ro_str"
+        assert ir.find_data(full_m, 99) ⊨ none
+        assert (ir.find_import(full_m, 0) ⁇ imp).name ≡ "puts"
+        assert ir.find_import(full_m, 99) ⊨ none
+        assert ir.module_entries(full_m).length() ≡ 1
+        assert ir.export_kind(ir.module_entries(full_m)[0]) ≡ ir.EntryKind.Main
+    }
+    catch err {
+        panic "full-lir module test failed: §"(ir.format_build_error(err))
+    }
+}
+
 main {
     check_scalar_types()
     check_fixtures()
     check_negative_cases()
+    check_full_lir_types()
+    check_full_lir_insts()
+    check_full_lir_module()
 }
 
 +++ faber test
@@ -259,6 +369,9 @@ describe "norma:isa/ir" {
         assert ir.scalar_ty_bytes(ir.ScalarTy.I64) ≡ 8
         assert ir.scalar_ty_name(ir.ScalarTy.I16) ≡ "i16"
         assert (ir.parse_scalar_ty("i8") ⁇ ir.ScalarTy.I64) ≡ ir.ScalarTy.I8
+        assert ir.scalar_ty_is_float(ir.ScalarTy.F64)
+        assert ir.scalar_ty_is_int(ir.ScalarTy.I128)
+        assert ir.cmp_is_float(ir.CmpOp.FLt)
     }
 
     test "diamond RPO, predecessors, and facade lookup" {

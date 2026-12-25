@@ -97,6 +97,7 @@ fn eval_single_inst(ir.Inst inst, mut map<signed, signed> env, map<signed, ir.Sc
                 case ir.ConvertOp.ZExt then env[inst.result] ← zext_i32(v, st)
                 case ir.ConvertOp.SExt then env[inst.result] ← trunc_signed(v, st)
                 case ir.ConvertOp.Trunc then env[inst.result] ← trunc_signed(v, dst_ty)
+                case _ then panic "unsupported convert op in corpus legalize fixture"
             }
         }
         case ir.ScalarOp.IntBin let op, lhs, rhs {
@@ -110,6 +111,7 @@ fn eval_single_inst(ir.Inst inst, mut map<signed, signed> env, map<signed, ir.Sc
         case ir.ScalarOp.Select let ?, ?, ? {}
         case ir.ScalarOp.Copy let ? {}
         case ir.ScalarOp.Memory let ?, ?, ?, ? then panic "memory is outside the scalar arithmetic fixture"
+        case _ then panic "unsupported scalar op in corpus legalize fixture"
     }
 }
 
