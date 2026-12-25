@@ -720,6 +720,14 @@ pub(crate) fn file_namespaces(
                 .collect()
         };
         for name in bindings {
+            crate::carried_nominals::collect_carried_provider_nominals_recursive(
+                interner,
+                resolver,
+                name,
+                provider,
+                types,
+                &mut info.imported_nominals,
+            );
             let nominal_defs = crate::module::collect_sibling_nominal_def_map(
                 interner,
                 &bridge,

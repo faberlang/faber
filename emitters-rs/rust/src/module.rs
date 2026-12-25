@@ -43,11 +43,12 @@
 )]
 pub use crate::import_params::{
     ImportedEnumVariantExport, ImportedEnumVariantInfo, ImportedNamespaceFunctionEffects,
-    ImportedNamespaceInfo, ImportedStructFieldInfo, ImportedTypeExport, NamespaceImportLookup,
-    SiblingModuleExports, build_file_import_namespaces, build_local_import_function_params,
-    build_local_import_namespaces, collect_sibling_nominal_def_map, collect_sibling_struct_methods,
-    local_import_module_key, register_transitive_sibling_type_paths, remap_function_param_info,
-    remap_type_id, remap_type_id_with_nominal_defs,
+    ImportedNamespaceInfo, ImportedNominalDeclaration, ImportedStructFieldInfo, ImportedTypeExport,
+    NamespaceImportLookup, SiblingModuleExports, build_file_import_namespaces,
+    build_local_import_function_params, build_local_import_namespaces,
+    collect_sibling_nominal_def_map, collect_sibling_struct_methods, local_import_module_key,
+    register_transitive_sibling_type_paths, remap_function_param_info, remap_type_id,
+    remap_type_id_with_nominal_defs,
 };
 pub use crate::param_borrow::ParamBorrowPlan;
 pub use handroll::FxHashMap;
@@ -460,6 +461,10 @@ pub struct RustCodegen<'a> {
     /// Enables Rust struct literals to emit complete initializers for omitted `sponte` fields
     /// and fields with genus defaults, while preserving nullable storage as `Option<T>`.
     struct_fields: FxHashMap<DefId, Vec<StructFieldInfo<'a>>>,
+
+    /// Carried producer-side nominal declaration field types remapped into
+    /// this module's `TypeTable`, keyed by importer-local nominal `DefId`.
+    imported_nominals: FxHashMap<DefId, ImportedNominalDeclaration>,
 
     /// Struct definitions with compiler-owned `@ json` metadata.
     json_structs: FxHashSet<DefId>,
@@ -1007,6 +1012,7 @@ impl<'a> RustCodegen<'a> {
                     .any(|item| matches!(&item.kind, HirItemKind::Function(func) if func.test.as_ref().is_some_and(|test| test.modifiers.iter().any(|modifier| matches!(modifier, HirTestModifier::Only))))),
             },
             struct_fields: FxHashMap::default(),
+            imported_nominals: FxHashMap::default(),
             json_structs: FxHashSet::default(),
             struct_creo_hooks: FxHashSet::default(),
             current_return_ty: Cell::new(None),
@@ -3648,6 +3654,7 @@ impl<'a> RustCodegen<'a> {
             );
         }
         self.imported_namespace_type_paths = info.type_paths;
+        self.imported_nominals = info.imported_nominals;
         self.imported_struct_methods = info.struct_methods;
         self.imported_interface_methods = info.interface_methods;
         self.imported_failable_method_defs = info.failable_method_defs;
@@ -4967,6 +4974,24 @@ impl<'a> RustCodegen<'a> {
             HirItemKind::Enum(enum_item) if item.def_id == def_id => Some(enum_item),
             _ => None,
         })
+    }
+
+    /// Carried producer-side field types for an imported struct whose every
+    /// field remapped faithfully into this unit's `TypeTable`.
+    pub(super) fn imported_struct_decl_fields(&self, def_id: DefId) -> Option<&[TypeId]> {
+        match self.imported_nominals.get(&def_id) {
+            Some(ImportedNominalDeclaration::Struct { fields }) => Some(fields.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Carried producer-side field types for an imported enum/union whose every
+    /// commune and variant payload field remapped faithfully into this unit's `TypeTable`.
+    pub(super) fn imported_enum_decl_fields(&self, def_id: DefId) -> Option<&[TypeId]> {
+        match self.imported_nominals.get(&def_id) {
+            Some(ImportedNominalDeclaration::Enum { fields }) => Some(fields.as_slice()),
+            _ => None,
+        }
     }
 
     /// The claimed ∩ composed-trait names (canonical member set → name).

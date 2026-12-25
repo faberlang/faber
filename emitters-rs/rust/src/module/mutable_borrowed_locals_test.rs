@@ -81,6 +81,7 @@ fn imported_mut_self_marks_only_its_receiver() {
         type_paths: Default::default(),
         canonical_members: Default::default(),
         struct_fields: Default::default(),
+        imported_nominals: Default::default(),
         struct_methods: Default::default(),
         failable_method_defs: Default::default(),
         async_method_defs: Default::default(),
