@@ -2591,22 +2591,27 @@ fn constant_range_accepts_u8_two_hundred_and_refuses_overflow() {
         &types,
         unary_const(b8, MirUnOp::BitNot, MirConstant::UInt(200)),
     );
+    // `MirConstant::UInt(200)` overflows narrow `i8` expected type, so `lower_constant`
+    // falls back to `u64` (mirroring `MirConstant::Int`) and the narrowing store traps
+    // with `StoreOverflow` rather than failing lowering with an unsupported refusal.
+    let neg_200 = unary_const(i8ty, MirUnOp::Neg, MirConstant::UInt(200));
     let interner = Interner::new();
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
-    let mir = ValidatedMir::new(unary_const(i8ty, MirUnOp::Neg, MirConstant::UInt(200)), ctx);
-    if let Ok(mir) = mir {
-        let err = lower_program(&mir).expect_err("out of range");
-        match err {
-            LowerError::Unsupported {
-                feature: "uint-constant-out-of-range",
-                context,
-            } => {
-                assert!(context.contains("200"), "{context}");
-                assert!(context.contains('['), "{context}");
-            }
-            other => panic!("{other:?}"),
-        }
+    if let Ok(mir) = ValidatedMir::new(neg_200, ctx) {
+        let lir = lower_program(&mir).expect("u64 fallback lowers out-of-narrow UInt constant");
+        let lir = validate(&lir).expect("valid lir");
+        let outcome = run(&lir, FuncId(0), &[Scalar::Ptr(0)], &mut NoopHost).expect("oracle");
+        assert!(
+            matches!(
+                outcome,
+                Outcome::Trapped {
+                    kind: TrapKind::StoreOverflow,
+                    ..
+                }
+            ),
+            "expected StoreOverflow trap for -(200u64) -> i8, got {outcome:?}"
+        );
     }
 }
 
