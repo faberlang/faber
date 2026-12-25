@@ -452,6 +452,24 @@ fn make_test_func(signed id) → ir.Func {
     return ir.Func { id ← id, name ← "tf", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
 }
 
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_reg_plan(ir.Func f, profile.TargetProfile p, signed prof_rev, reg_plan.AllocMode mode) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs(must_verify(f), p, prof_rev, mode)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
 describe "norma:isa/frame" {
     test "large 8k 128k 1m frames align to 16 bytes on darwin arm64 and linux x86_64" {
         let list<signed> sizes ← [8192, 131072, 1048576]
@@ -502,10 +520,9 @@ describe "norma:isa/frame" {
 
     test "wasm32 stack profile is forbidden for frame planning" {
         let ir.Func f ← make_test_func(200)
+        let reg_plan.RegPlan rp ← must_reg_plan(f, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
 
         do {
-            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
-            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, profile.aarch64_apple_darwin(), 1, reg_plan.AllocMode.Optimized)
             let frame.FramePlan ? ← frame.build_frame_plan(f, rp, null, 0, profile.wasm32(), 1)
             assert false
         }
