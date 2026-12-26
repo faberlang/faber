@@ -716,6 +716,21 @@ fn check_ir_site_match(CallSite site, IrCallSiteSpec spec, ir.Module m, ir.Func 
     }
 }
 
+fn ir_site_key(signed block_id, signed inst_id) → string {
+    return "§{block}:§{inst}"(block: block_id, inst: inst_id)
+}
+
+fn claim_ir_site(signed func_id, CallSite site, mut set<string> claimed, mut list<CallError> errors) → void {
+    let string key ← ir_site_key(site.block_id, site.inst_id)
+
+    if claimed.has(key) {
+        emit(mut errors, CallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate CallPlan site §{site} for IR call instruction (block §{block}, inst §{inst})"(site: site.id, block: site.block_id, inst: site.inst_id))
+    }
+    else {
+        claimed.add(key)
+    }
+}
+
 fn verify_plan_against_ir(CallPlan plan, list<IrCallSiteSpec> specs, ir.Module m, ir.Func f, mut list<CallError> errors) → void {
     let map<signed, ir.ScalarTy> val_tys ← collect_func_val_tys(f)
 
@@ -730,11 +745,16 @@ fn verify_plan_against_ir(CallPlan plan, list<IrCallSiteSpec> specs, ir.Module m
         }
     }
 
+    mut set<string> claimed ← empty
+
     for from plan.sites let site {
         let IrCallSiteSpec ∪ none matched ← find_matching_ir_spec(specs, site)
 
         if matched ⊨ none {
             emit(mut errors, CallErrorKind.UnexpectedCallSite, f.id, site.id, site.origin, "CallPlan site § (block §, inst §) has no matching IR call instruction"(site.id, site.block_id, site.inst_id))
+        }
+        else {
+            claim_ir_site(f.id, site, mut claimed, mut errors)
         }
     }
 }
@@ -924,3 +944,23 @@ test "calls: tampered IR CallPlan rejected fail-closed" {
     }
 }
 
+test "calls: duplicate (block_id, inst_id) CallSite rejected" {
+    let ir.Module m ← make_test_func_and_module()
+    let ir.Func f ← m.functions[1]
+    let profile.TargetProfile p ← profile.x86_64_unknown_linux_gnu()
+
+    do {
+        let calls.CallPlan plan ← calls.derive_call_plan(m, f)
+        let list<calls.RuntimeBinding> bindings ← [
+            calls.RuntimeBinding { namespace ← "runtime", canonical_symbol ← "rt_host_hook", sig ← calls.call_sig_from_ir(m.imports[0].sig), provides_arena ← false }
+        ]
+        let calls.CallSite s0 ← plan.sites[0]
+        let calls.CallSite dup_s0 ← calls.CallSite { id ← 99, block_id ← s0.block_id, kind ← s0.kind, target_id ← s0.target_id, callee_val ← s0.callee_val, sig ← s0.sig, arg_vals ← s0.arg_vals, arg_tys ← s0.arg_tys, result_vals ← s0.result_vals, result_tys ← s0.result_tys, effects ← s0.effects, origin ← s0.origin, inst_id ← s0.inst_id, call_pos ← s0.call_pos }
+        let calls.CallPlan dup_plan ← calls.CallPlan { func_id ← plan.func_id, func_revision ← plan.func_revision, imports ← plan.imports, sites ← [s0, plan.sites[1], plan.sites[2], dup_s0], derived_from_ir ← true }
+        let list<calls.CallError> errs ← calls.verify_call_plan(dup_plan, m, f, p, bindings)
+        assert errs.any(fn (calls.CallError e) capture ∴ e.kind ≡ calls.CallErrorKind.DuplicateId and e.site_id ≡ 99)
+    }
+    catch err {
+        assert false
+    }
+}
