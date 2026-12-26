@@ -97,6 +97,7 @@ fn write_diamond_package(root: &Path, base_val: i64) {
 fn faber_cmd(plugin_dir: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     let paths = [plugin_dir, Path::new("/usr/bin"), Path::new("/bin")];
+    cmd.env("FABER_BARE_PLUGIN_DIR", plugin_dir);
     cmd.env("HOME", plugin_dir);
     cmd.env("PATH", std::env::join_paths(paths).unwrap());
     cmd.env_remove(PHASE_COUNTS_ENV);

@@ -1580,7 +1580,13 @@ fn block_corpus_workspace(suite: &Path, target: &str) {
 /// Run `faber corpus` with `args` and return the exit status and the parsed
 /// JSON-lines stdout (every line must parse: a failure keeps the stream valid).
 fn corpus_exit(args: &[&str], input: &std::path::Path) -> (Option<i32>, Vec<serde_json::Value>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+    let binary =
+        if args.windows(2).any(|pair| pair == ["--target", "rust"]) && full_faber().is_file() {
+            full_faber()
+        } else {
+            PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
+        };
+    let output = Command::new(binary)
         .arg("corpus")
         .args(args)
         .arg(input)

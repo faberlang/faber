@@ -47,6 +47,7 @@ fn assert_external_emitter_hint(args: &[&str], expected_hint: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .arg(&source)
+        .env("FABER_BARE_PLUGIN_DIR", &*empty_home)
         .env("HOME", &*empty_home)
         .env("PATH", "")
         .output()

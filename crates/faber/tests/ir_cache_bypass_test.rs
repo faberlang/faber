@@ -796,6 +796,7 @@ printf '\0asm\x01\x00\x00\x00'
             Some(&pkg),
             &args,
             &[
+                ("FABER_BARE_PLUGIN_DIR", bin_dir.to_str().unwrap()),
                 ("HOME", fake_home_str),
                 ("PATH", &path_env),
                 (FRAG_DIR_ENV, inherited_frag.to_str().unwrap()),
@@ -843,7 +844,11 @@ printf '\0asm\x01\x00\x00\x00'
             work.path().join("seed_build").to_str().unwrap(),
             pkg_str,
         ],
-        &[("HOME", fake_home_str), ("PATH", &path_env)],
+        &[
+            ("FABER_BARE_PLUGIN_DIR", bin_dir.to_str().unwrap()),
+            ("HOME", fake_home_str),
+            ("PATH", &path_env),
+        ],
         None,
     );
     assert!(
@@ -892,6 +897,7 @@ printf '\0asm\x01\x00\x00\x00'
             Some(&pkg),
             &args,
             &[
+                ("FABER_BARE_PLUGIN_DIR", bin_dir.to_str().unwrap()),
                 ("HOME", fake_home_str),
                 ("PATH", &path_env),
                 (FRAG_DIR_ENV, inherited_frag.to_str().unwrap()),

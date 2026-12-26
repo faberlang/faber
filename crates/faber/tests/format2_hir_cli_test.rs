@@ -587,6 +587,7 @@ fn format2_cli_external_plugin_dispatch_rejects_selector_before_stdin() {
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(dir.path())
+        .env("FABER_BARE_PLUGIN_DIR", dir.path())
         .env("HOME", dir.path())
         .env("PATH", dir.path())
         .args(["emit", "--target", "rust", "--hir-format", "2", "-"])
