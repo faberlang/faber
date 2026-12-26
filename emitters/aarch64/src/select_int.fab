@@ -48,6 +48,7 @@ class IntSelectContext {
     let bool enable_peephole
     let list<effects.SelectTrace> select_traces
     let signed source_revision
+    let map<signed, signed> frame_spill_offsets = empty
 }
 
 class SelectState {
@@ -122,6 +123,14 @@ fn spill_byte_offset(signed slot_index) → signed ⇥ string {
     return slot_index * 8
 }
 
+fn ctx_spill_byte_offset(IntSelectContext ctx, signed slot_index) → signed ⇥ string {
+    let signed ∪ none mapped ← ctx.frame_spill_offsets.get(slot_index)
+
+    if mapped ⊭ none then return mapped
+
+    return spill_byte_offset(slot_index)
+}
+
 fn block_label(signed block_id) → string {
     return "L_bb_§"(block_id)
 }
@@ -183,7 +192,7 @@ fn load_val(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed dst
             }
         }
         case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
-            let signed off ← spill_byte_offset(slot_index)
+            let signed off ← ctx_spill_byte_offset(ctx, slot_index)
             buf.load_frame_u64(dst_reg, off)
         }
     }
@@ -195,7 +204,7 @@ fn val_in_reg(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed s
     match asg.location {
         case reg_plan.ValueLocation.Reg let reg then return reg.id
         case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
-            let signed off ← spill_byte_offset(slot_index)
+            let signed off ← ctx_spill_byte_offset(ctx, slot_index)
             buf.load_frame_u64(scratch_reg, off)
             return scratch_reg
         }
@@ -221,7 +230,7 @@ fn store_val(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, signed sr
             }
         }
         case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
-            let signed off ← spill_byte_offset(slot_index)
+            let signed off ← ctx_spill_byte_offset(ctx, slot_index)
             buf.store_frame_u64(src_reg, off)
         }
     }
@@ -233,7 +242,7 @@ fn store_if_spilled(mut encode.CodeBuf buf, IntSelectContext ctx, signed val, si
     match asg.location {
         case reg_plan.ValueLocation.Reg let ? {}
         case reg_plan.ValueLocation.Spill let slot_index, ?, ? {
-            let signed off ← spill_byte_offset(slot_index)
+            let signed off ← ctx_spill_byte_offset(ctx, slot_index)
             buf.store_frame_u64(reg, off)
         }
     }
@@ -279,6 +288,26 @@ fn trap_brk_code(types.TrapKind kind) → signed {
 fn emit_trap_brk(mut encode.CodeBuf buf, types.TrapKind kind, signed code) → void {
     let signed imm ← when code ≻ 0 then code ∧ 0xffff else trap_brk_code(kind)
     buf.brk(imm)
+}
+
+fn trap_kind_code(types.TrapKind kind) → signed {
+    match kind {
+        case types.TrapKind.ProgramLogic then return 0
+        case types.TrapKind.ConversionFailed then return 1
+        case types.TrapKind.StoreOverflow then return 3
+        case types.TrapKind.DivisionByZero then return 4
+        case types.TrapKind.IndexOutOfBounds then return 5
+        case types.TrapKind.UnhandledError then return 6
+    }
+}
+
+fn emit_trap_call_with_profile(mut encode.CodeBuf buf, profile.TargetProfile p, types.TrapKind kind, signed site, signed brk_code) → void {
+    let string sym ← when p.abi ≡ profile.Abi.DarwinAapcs64 then "___faber_rt_v1_trap_kind_site" else "__faber_rt_v1_trap_kind_site"
+    buf.mov_imm64(0, 0)
+    buf.mov_imm64(1, trap_kind_code(kind))
+    buf.mov_imm64(2, site)
+    buf.bl_symbol(0, sym)
+    buf.brk(brk_code)
 }
 
 fn arm_cmp_is_signed(ir.CmpOp op) → bool {
@@ -1012,7 +1041,7 @@ fn select_udiv_urem(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectStat
     zero_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
     let string l_ok ← "L_udiv_ok_§"(next_seq(mut st))
     buf.cbnz(sf, encode.SCRATCH1, l_ok)
-    emit_trap_brk(mut buf, types.TrapKind.DivisionByZero, 0)
+    emit_trap_call_with_profile(mut buf, ctx.target_profile, types.TrapKind.DivisionByZero, 0, trap_brk_code(types.TrapKind.DivisionByZero))
     buf.bind(l_ok)
 
     if is_rem {
@@ -1045,7 +1074,7 @@ fn select_sdiv_srem_floor(mut encode.CodeBuf buf, IntSelectContext ctx, mut Sele
     sign_ext_to_64(mut buf, inst.ty, encode.SCRATCH1)
     let string l_nz ← "L_sdiv_nz_§"(seq)
     buf.cbnz(sf, encode.SCRATCH1, l_nz)
-    emit_trap_brk(mut buf, types.TrapKind.DivisionByZero, 0)
+    emit_trap_call_with_profile(mut buf, ctx.target_profile, types.TrapKind.DivisionByZero, 0, trap_brk_code(types.TrapKind.DivisionByZero))
     buf.bind(l_nz)
 
     if ¬ is_rem {
@@ -1056,7 +1085,7 @@ fn select_sdiv_srem_floor(mut encode.CodeBuf buf, IntSelectContext ctx, mut Sele
         buf.mov_imm64(encode.SCRATCH3, min_signed_for_ty(inst.ty))
         buf.cmp_reg(sf, encode.SCRATCH0, encode.SCRATCH3)
         buf.b_cond_label(encode.COND_NE, l_norm)
-        emit_trap_brk(mut buf, types.TrapKind.StoreOverflow, 0)
+        emit_trap_call_with_profile(mut buf, ctx.target_profile, types.TrapKind.StoreOverflow, 0, trap_brk_code(types.TrapKind.StoreOverflow))
         buf.bind(l_norm)
     }
 
@@ -1912,7 +1941,57 @@ fn select_func(IntSelectContext ctx, encode.TargetOs os, string sym_name, signed
 
     buf.patch_labels()
     let list<encode.ObjSym> syms ← [encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← buf.words.length() * 4, global ← true }]
-    return encode.ObjectUnit { os ← os, text_words ← buf.words, rodata ← empty, rw_data ← empty, defined ← syms, text_relocs ← empty, data_relocs ← empty }
+    return encode.ObjectUnit { os ← os, text_words ← buf.words, rodata ← empty, rw_data ← empty, defined ← syms, text_relocs ← buf.relocs, data_relocs ← empty }
+}
+
+@ public
+fn func_val_types_map(ir.Func f) → map<signed, ir.ScalarTy> {
+    return func_val_types(f)
+}
+
+@ public
+fn supports_int_inst(ir.Inst inst) → bool {
+    for from ir.inst_results(inst) let vb {
+        if ¬ is_scalar_int_or_ptr(vb.ty) then return false
+    }
+
+    match inst.op {
+        case ir.ScalarOp.Const let c {
+            match c {
+                case ir.ScalarConst.I8 let ? then return true
+                case ir.ScalarConst.I16 let ? then return true
+                case ir.ScalarConst.I32 let ? then return true
+                case ir.ScalarConst.I64 let ? then return true
+                case ir.ScalarConst.NullPtr then return true
+                default then return false
+            }
+        }
+        case ir.ScalarOp.Copy let ? then return true
+        case ir.ScalarOp.IntBin let ?, ?, ? then return true
+        case ir.ScalarOp.IntBinOvf let ?, ?, ? then return true
+        case ir.ScalarOp.IntBinSat let ?, ?, ? then return true
+        case ir.ScalarOp.BitBin let ?, ?, ? then return true
+        case ir.ScalarOp.BitNot let ? then return true
+        case ir.ScalarOp.Cmp let op, ?, ? then return ¬ ir.cmp_is_float(op)
+        case ir.ScalarOp.Select let ?, ?, ? then return true
+        case ir.ScalarOp.Convert let op, ?, dst_ty {
+            if ¬ is_scalar_int_or_ptr(dst_ty) then return false
+
+            return op ∈ [ir.ConvertOp.SExt, ir.ConvertOp.ZExt, ir.ConvertOp.Trunc, ir.ConvertOp.Bitcast]
+        }
+        default then return false
+    }
+}
+
+@ public
+fn select_int_inst(mut encode.CodeBuf buf, IntSelectContext ctx, ir.Inst inst, map<signed, ir.ScalarTy> types_by_val) → void ⇥ string {
+    mut SelectState st ← SelectState { seq ← buf.words.length() }
+    select_inst_with_state(mut buf, ctx, mut st, inst, types_by_val)
+}
+
+@ public
+fn emit_trap_kind_site(mut encode.CodeBuf buf, profile.TargetProfile p, types.TrapKind kind, signed site) → void {
+    emit_trap_call_with_profile(mut buf, p, kind, site, 1)
 }
 
 +++ faber test
