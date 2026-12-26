@@ -119,12 +119,19 @@ fn build_archive(repo_root: &Path, out_dir: &Path, target: &str) -> Option<Strin
         "missing Norma CLIF archive {}",
         archive.display()
     );
+    let embedded_archive = policy::prepare_embedded_archive(
+        target,
+        &archive,
+        out_dir,
+        super::build_env::sanitize_coff_archive_paths,
+    )
+    .unwrap_or_else(|err| panic!("sanitize {}: {err}", archive.display()));
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=faber_std_clif");
     signatures.sort_by(|a, b| a.0.cmp(&b.0));
     let mut source = format!(
         "pub(crate) static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
-        archive.to_str().expect("UTF-8 archive path")
+        embedded_archive.to_str().expect("UTF-8 archive path")
     );
     source.push_str("unsafe extern \"C\" {\n");
     for (index, (name, _)) in signatures.iter().enumerate() {

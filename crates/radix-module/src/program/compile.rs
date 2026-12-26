@@ -2456,7 +2456,11 @@ fn collect_transitive_same_package_interfaces(
     visited: &mut BTreeSet<PathBuf>,
     out: &mut Vec<(String, FileInterface)>,
 ) {
-    let Ok(source) = std::fs::read_to_string(from_file) else {
+    let source = if let Some(overlay) = session.config.overlay_source_for(from_file) {
+        overlay.to_owned()
+    } else if let Ok(disk_source) = std::fs::read_to_string(from_file) {
+        disk_source
+    } else {
         return;
     };
     let pack = import_target_locale_pack(session, from_file, &source, None);
@@ -2861,7 +2865,10 @@ pub fn package_identity_facts_for_path(
     // threads the driver's own session through
     // `package_identity_facts_for_parsed_file` instead.
     let session = crate::driver::Session::new(config.clone());
-    let source = std::fs::read_to_string(path).ok()?;
+    let source = config
+        .overlay_source_for(path)
+        .map(str::to_owned)
+        .or_else(|| std::fs::read_to_string(path).ok())?;
     let code_pack = package_effective_reader_pack(path, &source, config);
     package_identity_facts_for_file(&session, path, &source, code_pack.as_ref(), None)
 }
