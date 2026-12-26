@@ -225,3 +225,210 @@ fn outer_slice_ranges_tile_mesh_contiguously() {
     assert_eq!(inner.shape(), vec![4, 2]);
     assert_eq!(inner.total_partitions(), 8);
 }
+
+#[test]
+fn axis_placement_distinguishes_leaf_balanced_from_axis_sharded_with_replication() {
+    // 1D: leaf-balanced and axis-sharded agree for uneven counts (`6` across `4`).
+    let m1 = DeviceMesh::parse("4").unwrap();
+    let leaf_1d = AxisPlacement::leaf_balanced(&m1, "block", 1).unwrap();
+    let shard_1d = AxisPlacement::sharded_with_replication(&m1, 0, "block", vec![], 1).unwrap();
+    assert_eq!(
+        m1.outer_lane_shares(6),
+        vec![(0, 2), (2, 4), (4, 5), (5, 6)]
+    );
+    assert_eq!(leaf_1d.shares(6), vec![(0, 2), (2, 4), (4, 5), (5, 6)]);
+    assert_eq!(shard_1d.shares(6), vec![(0, 2), (2, 4), (4, 5), (5, 6)]);
+
+    // 2D `2 x 2` (`cp = 2`, `tp = 2`), `total_units = 6`:
+    // LeafBalanced balances across 4 leaves (`2, 2, 1, 1`) -> `[0, 4)` and `[4, 6)` (block 3 -> outer rank 0).
+    // AxisShardedWithReplication shards across `cp_size = 2` (`[0, 3)` and `[3, 6)`) with inner `tp` replicas.
+    let m2 = DeviceMesh::parse("cp=2,tp=2").unwrap();
+    let leaf_2x2 = AxisPlacement::leaf_balanced(&m2, "block", 1).unwrap();
+    let cp_2x2 = AxisPlacement::sharded_with_replication(&m2, 0, "block", vec![1], 1).unwrap();
+    assert_eq!(leaf_2x2.policy(), PartitionPolicy::LeafBalanced);
+    assert_eq!(cp_2x2.policy(), PartitionPolicy::AxisShardedWithReplication);
+    assert_eq!(cp_2x2.unit(), "block");
+    assert_eq!(cp_2x2.partitioned_axis(), 0);
+    assert_eq!(cp_2x2.replicated_axes(), &[1]);
+    assert_eq!(cp_2x2.align_units(), 1);
+    assert_eq!(cp_2x2.rank_groups(), m2.axis_groups(0).unwrap().as_slice());
+
+    assert_eq!(m2.outer_lane_shares(6), vec![(0, 4), (4, 6)]);
+    assert_eq!(leaf_2x2.shares(6), vec![(0, 4), (4, 6)]);
+    assert_eq!(cp_2x2.shares(6), vec![(0, 3), (3, 6)]);
+    assert_eq!(leaf_2x2.owner_of(3, 6).unwrap(), 0);
+    assert_eq!(cp_2x2.owner_of(3, 6).unwrap(), 1);
+    // Both TP replicas inside each CP group see the same replicated block range.
+    assert_eq!(cp_2x2.share_for_linear_rank(&m2, 0, 6).unwrap(), (0, 3));
+    assert_eq!(cp_2x2.share_for_linear_rank(&m2, 1, 6).unwrap(), (0, 3));
+    assert_eq!(cp_2x2.share_for_linear_rank(&m2, 2, 6).unwrap(), (3, 6));
+    assert_eq!(cp_2x2.share_for_linear_rank(&m2, 3, 6).unwrap(), (3, 6));
+
+    // 2D `3 x 2` uneven vectors (`5` and `10` blocks):
+    let m3x2 = DeviceMesh::parse("cp=3,tp=2").unwrap();
+    let leaf_3x2 = AxisPlacement::leaf_balanced(&m3x2, "block", 1).unwrap();
+    let cp_3x2 = AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![1], 1).unwrap();
+    assert_eq!(m3x2.outer_lane_shares(5), vec![(0, 2), (2, 4), (4, 5)]);
+    assert_eq!(leaf_3x2.shares(5), vec![(0, 2), (2, 4), (4, 5)]);
+    assert_eq!(cp_3x2.shares(5), vec![(0, 2), (2, 4), (4, 5)]);
+    // For `10` on `3 x 2`, leaf counts are `[2, 2, 2, 2, 1, 1]` -> `[0, 4), [4, 8), [8, 10)` vs
+    // axis-local `[0, 4), [4, 7), [7, 10)`.
+    assert_eq!(m3x2.outer_lane_shares(10), vec![(0, 4), (4, 8), (8, 10)]);
+    assert_eq!(leaf_3x2.shares(10), vec![(0, 4), (4, 8), (8, 10)]);
+    assert_eq!(cp_3x2.shares(10), vec![(0, 4), (4, 7), (7, 10)]);
+    assert_eq!(leaf_3x2.owner_of(7, 10).unwrap(), 1);
+    assert_eq!(cp_3x2.owner_of(7, 10).unwrap(), 2);
+
+    // 3D `2 x 2 x 2` (`pp=2, cp=2, tp=2`): uneven `7` and `5`, plus middle-axis sharding.
+    let m3d = DeviceMesh::parse("pp=2,cp=2,tp=2").unwrap();
+    let leaf_3d = AxisPlacement::leaf_balanced(&m3d, "block", 1).unwrap();
+    let outer_3d =
+        AxisPlacement::sharded_with_replication(&m3d, 0, "block", vec![1, 2], 1).unwrap();
+    assert_eq!(m3d.outer_lane_shares(7), vec![(0, 4), (4, 7)]);
+    assert_eq!(leaf_3d.shares(7), vec![(0, 4), (4, 7)]);
+    assert_eq!(outer_3d.shares(7), vec![(0, 4), (4, 7)]);
+    // `5` on `2 x 2 x 2`: leaves are `[1, 1, 1, 1, 1, 0, 0, 0]` -> `[0, 4), [4, 5)` vs `[0, 3), [3, 5)`.
+    assert_eq!(m3d.outer_lane_shares(5), vec![(0, 4), (4, 5)]);
+    assert_eq!(leaf_3d.shares(5), vec![(0, 4), (4, 5)]);
+    assert_eq!(outer_3d.shares(5), vec![(0, 3), (3, 5)]);
+    // Middle axis (`cp`, axis 1) sharded with `pp` (0) and `tp` (2) replicated: `6` -> `[0, 3), [3, 6)`.
+    let mid_3d = AxisPlacement::sharded_with_replication(&m3d, 1, "block", vec![0, 2], 1).unwrap();
+    assert_eq!(mid_3d.shares(6), vec![(0, 3), (3, 6)]);
+    for linear in 0..8 {
+        let coord = m3d.coord_of(linear).unwrap();
+        let expected = if coord.get(1) == Some(0) {
+            (0, 3)
+        } else {
+            (3, 6)
+        };
+        assert_eq!(
+            mid_3d.share_for_linear_rank(&m3d, linear, 6).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn axis_placement_handles_empty_owners_and_validation_errors() {
+    let m3x2 = DeviceMesh::parse("cp=3,tp=2").unwrap();
+    let cp = AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![1], 1).unwrap();
+    let leaf = AxisPlacement::leaf_balanced(&m3x2, "block", 1).unwrap();
+
+    // `total_units < axis_size` leaves trailing empty owners `(k, k)` without panics.
+    assert_eq!(cp.shares(2), vec![(0, 1), (1, 2), (2, 2)]);
+    assert_eq!(leaf.shares(2), vec![(0, 2), (2, 2), (2, 2)]);
+    assert_eq!(cp.owner_of(0, 2).unwrap(), 0);
+    assert_eq!(cp.owner_of(1, 2).unwrap(), 1);
+    assert!(cp.owner_of(2, 2).is_err());
+
+    // Zero total units yields empty shares on every rank and fails `owner_of`.
+    assert_eq!(cp.shares(0), vec![(0, 0), (0, 0), (0, 0)]);
+    assert_eq!(leaf.shares(0), vec![(0, 0), (0, 0), (0, 0)]);
+    assert!(cp.owner_of(0, 0).is_err());
+
+    // Fail-closed constructor and lookup validation.
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 2, "block", vec![], 1).is_err());
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 0, "   ", vec![1], 1).is_err());
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![1], 0).is_err());
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![0], 1).is_err());
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![2], 1).is_err());
+    assert!(AxisPlacement::sharded_with_replication(&m3x2, 0, "block", vec![1, 1], 1).is_err());
+    assert!(cp.share_for_axis_rank(3, 6).is_err());
+    assert!(cp.share_for_linear_rank(&m3x2, 6, 6).is_err());
+    let wrong = DeviceMesh::parse("cp=2,tp=2").unwrap();
+    assert!(cp.share_for_linear_rank(&wrong, 0, 6).is_err());
+}
+
+#[test]
+fn axis_placement_models_replicated_inner_heads() {
+    let m_cp_tp4 = DeviceMesh::parse("cp=2,tp=4").unwrap();
+    let tp4 = AxisPlacement::sharded_with_replication(&m_cp_tp4, 1, "kv_head", vec![0], 1).unwrap();
+
+    // `tp_size > kv_heads`: `4` TP ranks replicate `2` KV heads in pairs (`replica_factor = 2`).
+    assert_eq!(tp4.replica_factor(2).unwrap(), 2);
+    assert_eq!(
+        tp4.replicated_unit_shares(2).unwrap(),
+        vec![(0, 1), (0, 1), (1, 2), (1, 2)]
+    );
+
+    // `tp_size == kv_heads` and `kv_heads > tp_size`: `replica_factor = 1`.
+    assert_eq!(tp4.replica_factor(4).unwrap(), 1);
+    assert_eq!(
+        tp4.replicated_unit_shares(4).unwrap(),
+        vec![(0, 1), (1, 2), (2, 3), (3, 4)]
+    );
+    assert_eq!(tp4.replica_factor(8).unwrap(), 1);
+    assert_eq!(
+        tp4.replicated_unit_shares(8).unwrap(),
+        vec![(0, 2), (2, 4), (4, 6), (6, 8)]
+    );
+
+    // Non-divisible head/TP pairs fail closed.
+    assert!(tp4.replica_factor(0).is_err());
+    assert!(tp4.replica_factor(3).is_err());
+    assert!(tp4.replica_factor(6).is_err());
+}
+
+#[test]
+fn axis_placement_matches_slab_alignment_unit_rounding() {
+    use crate::runtime::SlabSpec;
+    use crate::span::slab_widest_extent_bytes;
+
+    for spec in ["4", "2x2", "2x2x2"] {
+        let mesh = DeviceMesh::parse(spec).unwrap();
+        for align_rows in [1u64, 2, 3, 4, 8] {
+            let placement = AxisPlacement::leaf_balanced(&mesh, "row", align_rows).unwrap();
+            let row_bytes = 64u64;
+            let halo_bytes = 32u64;
+            let slab = SlabSpec {
+                row_bytes,
+                align_rows,
+                halo_bytes,
+            };
+            for rows in 0..=24u64 {
+                let len_bytes = rows * row_bytes;
+                let units = rows.div_ceil(align_rows);
+                assert_eq!(placement.aligned_chunks(rows), units);
+
+                // Every leaf's unit range rounded by `align_rows` and clamped to `rows`
+                // sums across each outer axis group to `placement.shares(rows)` and agrees
+                // with `slab_widest_extent_bytes`.
+                let leaf_shares = flat_even_shares(units, mesh.total_partitions() as u64);
+                let stride = mesh.strides()[0];
+                let expected_outer: Vec<(u64, u64)> = leaf_shares
+                    .chunks(stride)
+                    .map(|group| {
+                        let lo_chunk = group.first().map_or(0, |r| r.0);
+                        let hi_chunk = group.last().map_or(0, |r| r.1);
+                        (
+                            lo_chunk.saturating_mul(align_rows).min(rows),
+                            hi_chunk.saturating_mul(align_rows).min(rows),
+                        )
+                    })
+                    .collect();
+                assert_eq!(placement.shares(rows), expected_outer);
+
+                let expected_widest = leaf_shares
+                    .iter()
+                    .map(|&(first, end)| {
+                        let lo = first.saturating_mul(align_rows).min(rows) * row_bytes;
+                        let hi = end.saturating_mul(align_rows).min(rows) * row_bytes;
+                        if lo == hi {
+                            0
+                        } else {
+                            let ext_lo = lo.saturating_sub(halo_bytes);
+                            let ext_hi = hi.saturating_add(halo_bytes).min(len_bytes);
+                            ext_hi - ext_lo
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0);
+                assert_eq!(
+                    slab_widest_extent_bytes(slab, len_bytes, mesh.total_partitions() as u64),
+                    expected_widest,
+                    "mesh={spec} rows={rows} align_rows={align_rows}"
+                );
+            }
+        }
+    }
+}
