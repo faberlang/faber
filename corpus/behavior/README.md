@@ -144,9 +144,8 @@ extraction backlog, not permanent residents.
 ## Running
 
 ```bash
-target/debug/faber corpus corpus/behavior --target clif-jit
-# With `cargo build -p faber --features interpreter`:
-target/debug/faber corpus corpus/behavior --target interpreter
+cargo build --locked -p faber --bin faber-bare
+target/debug/faber-bare corpus corpus/behavior --target clif-jit
 ```
 
 The suite at `corpus/behavior/corpus.toml` points at this container

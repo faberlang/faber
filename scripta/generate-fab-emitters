@@ -4,7 +4,7 @@
 Runs a Stage-1 `faber` binary (typically `target/<profile>/faber-thin`, which
 links `faber_cli` + `faber-emit-rust`) against each selected pure-Faber emitter
 package and writes `<out>/<target>.rs` for Stage-2 compilation into
-`faber-bundle` (`faber-all`).
+`faber-bundle` (`faber-full`).
 
 Only overwrites `<out>/<target>.rs` when content actually changes so Cargo
 fingerprints stay warm across incremental Stage-2 builds.

@@ -26,4 +26,4 @@ Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over
 ./scripta/build-emitters rust metal   # builds a subset
 ```
 
-`faber` discovers `<exe_dir>/../emitters/` automatically, so staging into `target/emitters/` makes `target/debug/faber` and `target/release/faber` pick up all in-tree emitters without extra `PATH` or `~/.faber/emitters` configuration. Shipping archives built by `scripta/locked-release-build` bundle `bin/faber` alongside `emitters/faber-emit-*`.
+The full bundle links these emitters in-process. For isolated testing with staged binaries, run `FABER_BARE_PLUGIN_DIR="$PWD/target/emitters" target/debug/faber-bare targets`. Bare ignores installed first-party plugins unless a directory is explicitly selected.

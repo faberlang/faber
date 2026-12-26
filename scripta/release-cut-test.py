@@ -51,7 +51,7 @@ class ReleaseCutTest(unittest.TestCase):
         self.cut = scripts / "release-cut"
 
         (self.root / "target/release").mkdir(parents=True)
-        (self.root / "target/release/faber").write_bytes(b"launcher\n")
+        (self.root / "target/release/faber-full").write_bytes(b"launcher\n")
         (self.root / "crates/faber").mkdir(parents=True)
         (self.root / "crates/faber/Cargo.toml").write_text(
             '[package]\nname = "faber"\nversion = "1.19.1"\n', encoding="utf-8")

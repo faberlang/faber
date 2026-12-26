@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Local debug bundle for corpus and emitter proofs. Both stages share one target directory.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/target"
+unset FABER_GENERATED_EMITTERS_DIR
+if [[ ! -s "$CARGO_TARGET_DIR/generated-native/radix-target.rs" ]]; then
+    ./scripta/generate-native
+fi
+cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,prebuilt-clif-runtime
+export FABER_GENERATED_EMITTERS_DIR="$CARGO_TARGET_DIR/generated-emitters"
+./scripta/generate-fab-emitters --faber "$CARGO_TARGET_DIR/debug/faber-thin" --out "$FABER_GENERATED_EMITTERS_DIR"
+cargo build --locked -p faber-bundle --bin faber-full --features prebuilt-clif-runtime

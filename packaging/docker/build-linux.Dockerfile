@@ -18,8 +18,12 @@ COPY --from=radix-context . ./faber
 # The radix workspace owns compiler, product, and runtime source in-tree.
 # The prebuilt clif runtime archive rides inside the binary, so
 # a built native program needs no Rust toolchain on the user machine.
-RUN cargo build --release --manifest-path faber/Cargo.toml -p faber --features prebuilt-clif-runtime --target "${TARGET}"
+WORKDIR /src/faberlang/faber
+RUN ./scripta/generate-native && \
+    cargo build --locked --release -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,prebuilt-clif-runtime && \
+    ./scripta/generate-fab-emitters --faber target/release/faber-thin && \
+    cargo build --locked --release -p faber-bundle --bin faber-full --features prebuilt-clif-runtime --target "${TARGET}"
 
 FROM scratch AS artifacts
 ARG TARGET
-COPY --from=builder /src/faberlang/faber/target/${TARGET}/release/faber /out/faber
+COPY --from=builder /src/faberlang/faber/target/${TARGET}/release/faber-full /out/faber

@@ -37,7 +37,14 @@ fn trap_suite(cases: &[&str], sexp_recipe: Option<&str>) -> tempfile::TempDir {
 }
 
 fn run(suite: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+    let full = std::env::var_os("FABER_FULL_BIN").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
+                .with_file_name(format!("faber-full{}", std::env::consts::EXE_SUFFIX))
+        },
+        PathBuf::from,
+    );
+    Command::new(full)
         .args(["corpus", "--target", "sexp"])
         .arg(suite)
         .output()

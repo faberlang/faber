@@ -117,6 +117,8 @@ class HomebrewFormulaTest(unittest.TestCase):
         self.assertIn(f'sha256 "{dev_linux}"', text)
         self.assertIn('resource("faber-device-runtime").stage do', text)
         self.assertIn('(prefix/"devices").install', text)
+        self.assertIn('bin.install launcher => "faber-full"', text)
+        self.assertIn('bin.install_symlink "faber-full" => "faber"', text)
         self.assertIn('bin.install_symlink "faber" => "fsh"', text)
 
     def test_metal_emitter_resource_included_on_macos_only_when_given(self):

@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
 # Differential check for the c target.
 #
-# For every fixture in tests/fixtures/run/*.fab: emit C, build it with the host
+# For every fixture in reference-tests/integration/fixtures/run/*.fab: emit C, build it with the host
 # C compiler under strict C11 with UndefinedBehaviorSanitizer and
 # AddressSanitizer (every report is fatal), run the built binary, run `faber run` on the same source, and
 # compare stdout (byte for byte) and exit status; a trap fixture must exit
 # with its fault kind's sysexits class and the same partial stdout as the runner. For every fixture in
-# tests/fixtures/reject/*.fab: emission must fail with a named "unsupported on
+# reference-tests/integration/fixtures/reject/*.fab: emission must fail with a named "unsupported on
 # target c" rejection and must not produce a program.
 # Run by hand from anywhere; no crate test depends on it.
-#   scripta/diffcheck [run-fixture.fab ...] runs only those run fixtures;
-#   scripta/diffcheck --genus-lists checks the genus-list storage fixture and
-#   the corpus pass subset in tests/genus-list-corpus.txt with the strict flags.
+#   scripts/diffcheck [run-fixture.fab ...] runs only those run fixtures;
+#   scripts/diffcheck --genus-lists checks the genus-list storage fixture and
+#   the corpus pass subset in reference-tests/integration/genus-list-corpus.txt with the strict flags.
 # With no arguments it checks every run, reject and trap fixture in the crate,
 # plus that corpus pass subset. This subset is not a complete genus-list inventory.
 #
-# The faber binary is rebuilt every time (a no-op when current), with every
-# novelty feature, so the novelty diffchecks share one binary and never undo
-# each other's build. Compiler lookup order: $CC, then cc, gcc, clang. A
+# Set FABER_FULL_BIN to reuse a bundle. Otherwise build the local debug bundle.
+# Compiler lookup order: $CC, then cc, gcc, clang. A
 # missing compiler is a loud skip that says nothing was checked and exits 77;
 # zero fixtures is a failure. $CFLAGS replaces the default flags except for
 # --genus-lists, which always uses the strict defaults.
@@ -40,7 +39,7 @@ elif [[ "${1:-}" == --* ]]; then
 fi
 corpus_fixtures=()
 if [ $# -eq 0 ] || [ "$genus_lists" -eq 1 ]; then
-  manifest=$here/tests/genus-list-corpus.txt
+  manifest=$here/reference-tests/integration/genus-list-corpus.txt
   if [ ! -f "$manifest" ]; then
     echo "FAIL: missing genus-list corpus manifest: $manifest" >&2
     exit 1
@@ -55,7 +54,7 @@ if [ $# -eq 0 ] || [ "$genus_lists" -eq 1 ]; then
   fi
 fi
 if [ "$genus_lists" -eq 1 ]; then
-  fixtures=("$here/tests/fixtures/run/genus_list_storage.fab" "${corpus_fixtures[@]}")
+  fixtures=("$here/reference-tests/integration/fixtures/run/genus_list_storage.fab" "${corpus_fixtures[@]}")
   rejects=()
   check_traps=0
 elif [ $# -gt 0 ]; then
@@ -63,8 +62,8 @@ elif [ $# -gt 0 ]; then
   rejects=()
   check_traps=0
 else
-  fixtures=("$here"/tests/fixtures/run/*.fab "${corpus_fixtures[@]}")
-  rejects=("$here"/tests/fixtures/reject/*.fab)
+  fixtures=("$here"/reference-tests/integration/fixtures/run/*.fab "${corpus_fixtures[@]}")
+  rejects=("$here"/reference-tests/integration/fixtures/reject/*.fab)
   check_traps=1
 fi
 for fab in "${fixtures[@]}"; do
@@ -93,11 +92,10 @@ fi
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 echo "cc: $("$cc" --version 2>&1 | head -n 1)"
 echo "cflags: $cflags"
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$TMPDIR/target}
-faber=$CARGO_TARGET_DIR/debug/faber
+faber=${FABER_FULL_BIN:-$radix/target/debug/faber-full}
 work=$(mktemp -d "$TMPDIR/faber-c-diffcheck.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-runtime=$radix/runtime/c
+runtime=$here/runtime/c
 # The runtime first: the header compiles cleanly on its own (included, as a
 # program includes it), and its own checks pass under the sanitizers.
 printf '#include "faber.h"\n' >"$work/header.c"
@@ -186,11 +184,11 @@ for mode in --decimal-align-overflow --decimal-power-overflow; do
   fi
 done
 echo "ok   runtime (decimal alignment overflow traps by name)"
-(cd "$radix" && cargo build -q -p faber --features hir-c 2>"$work/cargo.err") || {
-  echo "FAIL: could not build faber with hir-c" >&2
+if [ -z "${FABER_FULL_BIN:-}" ] && ! "$radix/scripta/build-faber-full" >"$work/cargo.err" 2>&1; then
+  echo "FAIL: could not build faber-full" >&2
   tail -n 30 "$work/cargo.err" >&2
   exit 1
-}
+fi
 pass=0
 fail=0
 checked=0
@@ -259,7 +257,7 @@ done
 if [ "$check_traps" -eq 1 ]; then
   trap_classes_seen=" "
   trap_fixture_count=0
-  for fab in "$here"/tests/fixtures/trap/*.fab; do
+  for fab in "$here"/reference-tests/integration/fixtures/trap/*.fab; do
     [ -f "$fab" ] || continue
     trap_fixture_count=$((trap_fixture_count + 1))
     checked=$((checked + 1))

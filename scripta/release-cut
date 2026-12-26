@@ -379,7 +379,7 @@ def sha256_file(path: Path) -> str:
 
 
 def launcher_pack(cut: Cut) -> list[dict] | None:
-    binary = cut.root / "target" / "release" / "faber"
+    binary = cut.root / "target" / "release" / "faber-full"
     if not binary.is_file():
         return []
     return [{
@@ -405,7 +405,7 @@ def pin_manifest(cut: Cut) -> list[str]:
     else:
         rows = launcher_pack(cut)
         if not rows:
-            return ["manifest: no target/release/faber launcher to digest; "
+            return ["manifest: no target/release/faber-full launcher to digest; "
                     "pass --packs-receipt"]
         packs = ["--packs", json.dumps(rows)]
     res = cut.script("generate-release-manifest", "--version", cut.version,

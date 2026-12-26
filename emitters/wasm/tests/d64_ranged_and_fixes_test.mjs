@@ -23,7 +23,7 @@ const EMITTER_BIN =
   process.env.FABER_EMIT_WASM_BIN ||
   path.join(__dirname, "../target/faber/clif/faber-emit-wasm");
 const FABER_BIN =
-  process.env.FABER || path.join(REPO_ROOT, "target/release/faber");
+  process.env.FABER || path.join(REPO_ROOT, "target/release/faber-full");
 
 function encUleb(n) {
   const out = [];

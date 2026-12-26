@@ -21,7 +21,7 @@ class CorpusLegsTest(unittest.TestCase):
             script.parent.mkdir()
             shutil.copy2(ROOT / "scripta" / "corpus-legs", script)
 
-            faber = root / "target" / "debug" / "faber"
+            faber = root / "target" / "debug" / "faber-full"
             faber.parent.mkdir(parents=True)
             failures = " ".join(sorted(failing_targets))
             faber.write_text(

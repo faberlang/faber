@@ -587,7 +587,7 @@ fn discover_faber_bin(string scratch, string override_bin) → string {
         if fs.is_regular(p) then return fs.resolve(p)
     }
 
-    for from ["target/release/faber", "target/debug/faber"] let cand {
+    for from ["target/release/faber-full", "target/debug/faber-full"] let cand {
         if fs.is_regular(cand) then return fs.resolve(cand)
     }
 

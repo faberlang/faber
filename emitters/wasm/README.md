@@ -2,13 +2,13 @@
 
 Pure-Faber emitter targeting WebAssembly 1.0 (`.wasm` binary) with a unified zero-dependency JavaScript host (`runtime/core.mjs`, `runtime/browser.mjs`, `runtime/host.mjs`).
 
-Release builds and the default `faber-all` bundle enable `emit-wasm`. To build
+Release builds and the default `faber-full` bundle enable `emit-wasm`. To build
 the default bundle locally after building Stage 1, run these commands from
 the repository root.
 
 ```sh
-./scripta/generate-fab-emitters --faber target/debug/faber-thin isa wasm
-cargo build --locked -p faber-bundle --bin faber-all
+./scripta/generate-fab-emitters --faber target/debug/faber-thin
+cargo build --locked -p faber-bundle --bin faber-full
 ```
 
 The generated WASM emitter runs in-process. Without generated source, the

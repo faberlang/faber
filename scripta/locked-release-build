@@ -401,7 +401,7 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
     FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
-    cargo zigbuild --locked --release -p faber-bundle --bin faber-all \
+    cargo zigbuild --locked --release -p faber-bundle --bin faber-full \
       --features all-emitters,prebuilt-clif-runtime \
       --target "$TRIPLE.$GLIBC_FLOOR"
 elif [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == false ]]; then
@@ -424,7 +424,7 @@ elif [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == false ]]; then
     XWIN_ENV+=("CL=${CL:+${CL} }$TARGET_CFLAGS_XWIN")
   fi
   env "${XWIN_ENV[@]}" \
-    cargo xwin build --locked --release -p faber-bundle --bin faber-all \
+    cargo xwin build --locked --release -p faber-bundle --bin faber-full \
       --features all-emitters,prebuilt-clif-runtime \
       --target "$TRIPLE"
 else
@@ -433,12 +433,12 @@ else
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
     FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
-    cargo build --locked --release -p faber-bundle --bin faber-all \
+    cargo build --locked --release -p faber-bundle --bin faber-full \
       --features all-emitters,prebuilt-clif-runtime \
       --target "$TRIPLE"
 fi
 
-BINARY="${RELEASE_BIN_DIR}/faber-all${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
+BINARY="${RELEASE_BIN_DIR}/faber-full${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
 
 check_glibc_floor() {
   local bin_path="$1"
