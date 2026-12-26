@@ -1,4 +1,30 @@
-use crate::textus::{char_window, unicode_scalar_value};
+use crate::textus::{char_window, single_scalar, unicode_scalar_value};
+use crate::{Ascii, AsciiN, TextusN};
+
+#[test]
+fn single_scalar_supports_char_bounded_and_unbounded_carriers() {
+    assert_eq!(single_scalar(&'A'), Some('A'));
+    let ch_ref = &'Ω';
+    assert_eq!(single_scalar(&ch_ref), Some('Ω'));
+
+    let text1 = TextusN::<1>::new("🔥").expect("single scalar fits in TextusN<1>");
+    assert_eq!(single_scalar(&text1), Some('🔥'));
+    let text1_ref = &text1;
+    assert_eq!(single_scalar(&text1_ref), Some('🔥'));
+    assert_eq!(single_scalar(&TextusN::<1>::empty()), None);
+
+    let ascii = Ascii::new("z");
+    assert_eq!(single_scalar(&ascii), Some('z'));
+    assert_eq!(single_scalar(&Ascii::new("")), None);
+
+    let ascii1 = AsciiN::<1>::new("9").expect("single ascii byte fits in AsciiN<1>");
+    assert_eq!(single_scalar(&ascii1), Some('9'));
+    assert_eq!(single_scalar(&AsciiN::<1>::empty()), None);
+
+    assert_eq!(single_scalar("hello"), Some('h'));
+    assert_eq!(single_scalar(&String::from("λx")), Some('λ'));
+    assert_eq!(single_scalar(""), None);
+}
 
 #[test]
 fn unicode_scalar_value_reads_ascii_scalar() {

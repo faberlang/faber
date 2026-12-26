@@ -37,10 +37,9 @@ pub(super) fn try_emit_character_conversion(
         {
             let width = type_to_rust(emitter.codegen, target_id, emitter.types);
             emit_option(emitter, recovery, "character to code point failed", |e| {
-                e.writer.write("(");
+                e.writer.write("faber::textus::single_scalar(&(");
                 super::super::generate_postfix_receiver(e, source)?;
-                e.writer
-                    .write(").to_textus().chars().next().map(|__ch| __ch as ");
+                e.writer.write(")).map(|__ch| __ch as ");
                 e.writer.write(&width);
                 e.writer.write(")");
                 Ok(())
@@ -91,11 +90,10 @@ pub(super) fn try_emit_character_conversion(
                 recovery,
                 "character to integer conversion failed",
                 |e| {
-                    e.writer.write("(");
+                    e.writer.write("faber::textus::single_scalar(&(");
                     super::super::generate_postfix_receiver(e, source)?;
-                    e.writer.write(
-                        ").to_textus().chars().next().and_then(|__ch| __ch.to_digit(10)).map(|digit| digit as ",
-                    );
+                    e.writer
+                        .write(")).and_then(|__ch| __ch.to_digit(10)).map(|digit| digit as ");
                     e.writer.write(&width);
                     e.writer.write(")");
                     Ok(())
