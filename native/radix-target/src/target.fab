@@ -432,8 +432,8 @@ fn target_lowers_ranged_int(Target target) → bool {
     }
 
     match target {
-        case MirClif or HirGo or HirC or HirTypeScript { return true }
-        case HirSwift or HirPython or HirFhir or MirWasm or MirAmd or MirMetal or MirScena or MirStepper or HirRust or HirFaber { return false }
+        case MirClif or MirMetal or HirGo or HirC or HirTypeScript { return true }
+        case HirSwift or HirPython or HirFhir or MirWasm or MirAmd or MirScena or MirStepper or HirRust or HirFaber { return false }
     }
 }
 
@@ -451,7 +451,7 @@ fn target_lowers_witness_ranged_int(Target target) → bool {
         return false
     }
 
-    return target ≢ Target.HirC and target ≢ Target.HirTypeScript
+    return target ≢ Target.HirC and target ≢ Target.HirTypeScript and target ≢ Target.MirMetal
 }
 
 @ public

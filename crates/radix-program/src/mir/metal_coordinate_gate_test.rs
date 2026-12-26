@@ -18,6 +18,13 @@ fn metal_coordinate_gate_survives_package_lowering() {
                 "main {",
                 "main {\n    let trapping<i32, 0 ‥ 10> checked ← 3\n    print checked",
             ),
+            false,
+        ),
+        (
+            source.replace(
+                "main {",
+                "fn witness_bound<size N>(trapping<i32, 0 ‥ N> x) → i32 { return x }\nmain {",
+            ),
             true,
         ),
     ] {
@@ -53,6 +60,13 @@ fn metal_coordinate_gate_product_emit_package_and_isolated_file() {
                 "main {",
                 "main {\n    let trapping<i32, 0 ‥ 10> checked ← 3\n    print checked",
             ),
+            false,
+        ),
+        (
+            source.replace(
+                "main {",
+                "fn witness_bound<size N>(trapping<i32, 0 ‥ N> x) → i32 { return x }\nmain {",
+            ),
             true,
         ),
     ] {
@@ -67,12 +81,12 @@ fn metal_coordinate_gate_product_emit_package_and_isolated_file() {
         for (config, input) in [(&package_config, &path), (&isolated_config, &staged)] {
             let result = faber_cli::package::compile_package_metal_text(config, input);
             if reject {
-                let errors = result.expect_err("authored range must be refused");
+                let errors = result.expect_err("authored witness range must be refused");
                 assert!(
                     errors
                         .iter()
                         .any(|d| d.args.iter().any(|a| a.name == "issue"
-                            && a.value == "ranged_policy_target_unsupported_not_yet")),
+                            && a.value == "ranged_witness_store_not_built_not_yet")),
                     "{errors:?}"
                 );
             } else {
@@ -85,6 +99,59 @@ fn metal_coordinate_gate_product_emit_package_and_isolated_file() {
                     "{text}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn metal_emit_accepts_ranged_u8_kernels_across_policies() {
+    let dir = crate::test_support::test_temp_dir("metal-ranged-u8");
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let path = dir.path().join("src/main.fab");
+    std::fs::write(
+        dir.path().join("faber.toml"),
+        "[package]\nname = \"metal-ranged-u8\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n[build]\nkind = \"bin\"\n",
+    )
+    .unwrap();
+    for (policy, needle) in [
+        ("saturating<u8, 10 … 240>", "uchar"),
+        ("wrapping<u8, 10 … 240>", "uchar"),
+        ("trapping<u8, 10 … 240>", "kir_fault_write"),
+    ] {
+        let source = format!(
+            r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel k<size N>(tensor<u32, [N]> a, mut tensor<u32, [N]> o) → void {{
+    for from a at [i] thread lane let v {{
+        let {policy} s ← (v ↦ i32 ⊥ 0) ↦ {policy}
+        o[[i]] ← (s ↦ u8) ↦ u32
+    }}
+}}
+main {{
+    let tu32[4] a ← tu32[4] {{}}
+    mut tu32[4] o ← tu32[4] {{}}
+    do device {{ k<size 4>(a, mut o) }}
+}}
+"#
+        );
+        std::fs::write(&path, source).unwrap();
+        let scratch = crate::test_support::test_temp_dir("metal-ranged-u8-isolated");
+        let staged = faber_cli::package::stage_no_package_source(&path, scratch.path()).unwrap();
+        let (package_config, _) =
+            faber_cli::package::config_with_locale(Target::MirMetal, &path, None, None).unwrap();
+        let (isolated_config, _) =
+            faber_cli::package::no_package_config_with_locale(Target::MirMetal, None, None)
+                .unwrap();
+        for (config, input) in [(&package_config, &path), (&isolated_config, &staged)] {
+            let text = faber_cli::package::compile_package_metal_text(config, input)
+                .unwrap_or_else(|errors| panic!("{policy} failed to emit metal MSL: {errors:?}"));
+            assert!(
+                text.contains("kernel void") && text.contains(needle),
+                "{policy} missing {needle}:\n{text}"
+            );
         }
     }
 }

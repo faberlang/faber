@@ -47,7 +47,9 @@ use radix_mir::{
     MirTerminator, MirTerminatorKind, MirType, MirValidationContext, MirValue, MirValueId,
     MirValueKind, MirWorkgroupSize,
 };
-use radix_types::{FloatPolicy, IndexExpr, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{
+    FloatPolicy, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable,
+};
 use std::collections::BTreeMap;
 
 fn print_msl(program: &radix_kir::Program) -> String {
@@ -1711,6 +1713,207 @@ fn lowered_lane_hypot_emits_kir_math_hypot_across_widths_and_modes() {
                 msl.contains("precise::sqrt(metal::fma(r, r, 1.0f))"),
                 "width={width:?} tier={tier:?} det={det:?}:\n{msl}"
             );
+        }
+    }
+}
+
+#[test]
+fn lowered_lane_ranged_u8_policies_emit_valid_msl() {
+    for policy in [
+        IntPolicy::Saturating,
+        IntPolicy::Wrapping,
+        IntPolicy::Trapping,
+    ] {
+        let mut types = TypeTable::new();
+        let i32_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+        let ranged_u8 = types.ranged_int(policy, NumericWidth::U8, 10, 240);
+        let void_id = types.primitive(Primitive::Void);
+        let shape = types.intern_index(IndexExpr::Literal(4));
+        let in_tensor = MirType::semantic(types.tensor_with_shape(i32_id, shape));
+        let out_tensor = MirType::semantic(types.tensor_with_shape(ranged_u8, shape));
+        let span = Span::default();
+        let cell = |local: u32, idx: i64| MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(local)),
+            projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+                MirConstant::Int(idx),
+            ))],
+        };
+        let function = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            is_arena: false,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: in_tensor,
+                    mode: MirParamMode::Owned,
+                    span,
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: out_tensor,
+                    mode: MirParamMode::MutRef,
+                    span,
+                },
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: in_tensor,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: out_tensor,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: MirType::semantic(ranged_u8),
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(MirConversion {
+                                    store: None,
+                                    flavor: MirConversionFlavor::Cast,
+                                    source_ty: MirType::semantic(i32_id),
+                                    target_ty: MirType::semantic(ranged_u8),
+                                    params: Vec::new(),
+                                    recovery: None,
+                                    recovery_block: None,
+                                    struct_defaults: Vec::new(),
+                                }),
+                                args: vec![MirOperand::Place(cell(0, 0))],
+                                return_ty: MirType::semantic(ranged_u8),
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: cell(1, 0),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                                    MirLocalId(2),
+                                ))),
+                                ty: MirType::semantic(ranged_u8),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: MirType::semantic(void_id),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        };
+        let signature = MirKernelSignature {
+            function: MirFunctionId(0),
+            input: MirKernelResource {
+                group: 0,
+                binding: 0,
+                kind: MirKernelResourceKind::StorageBuffer,
+                role: MirKernelResourceRole::Input,
+                access: MirKernelResourceAccess::Read,
+                element_ty: MirType::semantic(i32_id),
+                element_count: 4,
+                source_local: Some(MirLocalId(0)),
+                source_name: Some("a".into()),
+                reduced_projection: None,
+                class_origin: None,
+            },
+            extra_inputs: Vec::new(),
+            output: MirKernelResource {
+                group: 0,
+                binding: 1,
+                kind: MirKernelResourceKind::StorageBuffer,
+                role: MirKernelResourceRole::Output,
+                access: MirKernelResourceAccess::Write,
+                element_ty: MirType::semantic(ranged_u8),
+                element_count: 4,
+                source_local: Some(MirLocalId(1)),
+                source_name: Some("o".into()),
+                reduced_projection: None,
+                class_origin: None,
+            },
+            extra_outputs: Vec::new(),
+            accumulation_buffers: Vec::new(),
+            builtin_inputs: Vec::new(),
+            called_builtins: Vec::new(),
+            workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+            dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+        };
+        let context = MirValidationContext::new(&types);
+        let kernel = LaneKernel {
+            name: "k_ranged_u8",
+            function: &function,
+            signature: &signature,
+            context: &context,
+            domain: 0,
+            rank: 1,
+            nested_workgroup: None,
+            functions: &[],
+            recoverable: &[],
+            checked_slots: &[],
+        };
+        let program = lower_lane_kernel(
+            &kernel,
+            &Target::metal(),
+            KernelTier::Default,
+            Determinism::Bounded,
+        )
+        .unwrap_or_else(|e| panic!("policy={policy:?}: {e:?}"));
+        let msl = print_msl(&program);
+        assert!(
+            msl.contains("device uchar* b_b1"),
+            "policy={policy:?} expected u8 output buffer:\n{msl}"
+        );
+        match policy {
+            IntPolicy::Saturating => {
+                assert!(
+                    msl.contains("10") && msl.contains("240"),
+                    "saturating bounds missing:\n{msl}"
+                );
+            }
+            IntPolicy::Wrapping => {
+                assert!(
+                    msl.contains("231") || msl.contains("%"),
+                    "wrapping span missing:\n{msl}"
+                );
+            }
+            IntPolicy::Trapping => {
+                assert!(
+                    msl.contains("kir_fault_write"),
+                    "trapping fault guard missing:\n{msl}"
+                );
+            }
         }
     }
 }

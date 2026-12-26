@@ -2019,7 +2019,7 @@ main {
             target,
             ranged_int_source,
             "ranged_policy_target_unsupported_not_yet",
-            "supported targets are `clif`, `rust`, `ts`, `go`, `c`, and `faber`",
+            "supported targets are `clif`, `rust`, `ts`, `go`, `c`, `faber`, and `metal`",
             false,
         );
     }
