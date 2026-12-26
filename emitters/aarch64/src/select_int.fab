@@ -274,6 +274,51 @@ fn sign_ext_to_64(mut encode.CodeBuf buf, ir.ScalarTy ty, signed reg) → void {
     }
 }
 
+fn switch_bounds_for_ty(ir.ScalarTy ty) → tuple<signed, signed, signed> ∪ none {
+    match ty {
+        case ir.ScalarTy.I8 then return tuple<signed, signed, signed> [-128, 127, 255]
+        case ir.ScalarTy.I16 then return tuple<signed, signed, signed> [-32768, 32767, 65535]
+        case ir.ScalarTy.I32 then return tuple<signed, signed, signed> [-2147483648, 2147483647, 4294967295]
+        default then return null
+    }
+}
+
+@ public
+fn switch_uses_unsigned_ext(ir.ScalarTy ty, list<ir.SwitchCase> cases) → bool ⇥ string {
+    require is_scalar_int_or_ptr(ty) throw "aarch64 select_int: unsupported Switch scrutinee type §"(ir.scalar_ty_name(ty))
+    let tuple<signed, signed, signed> ∪ none bounds ← switch_bounds_for_ty(ty)
+
+    if bounds ⊨ none then return false
+
+    let [signed_min, signed_max, unsigned_max] ← bounds
+    mut bool has_neg ← false
+    mut bool has_high_unsigned ← false
+
+    for from cases let c {
+        require c.value ≽ signed_min and c.value ≼ unsigned_max throw "aarch64 select_int: switch case key § out of range for §"(c.value, ir.scalar_ty_name(ty))
+
+        if c.value ≺ 0 {
+            has_neg ← true
+        }
+        elif c.value ≻ signed_max {
+            has_high_unsigned ← true
+        }
+    }
+
+    reject has_neg and has_high_unsigned throw "aarch64 select_int: switch mixes negative and unsigned case keys for §"(ir.scalar_ty_name(ty))
+    return has_high_unsigned
+}
+
+@ public
+fn extend_switch_scrutinee(mut encode.CodeBuf buf, ir.ScalarTy sw_ty, signed reg, bool use_unsigned_ext) → void {
+    if use_unsigned_ext {
+        zero_ext_to_64(mut buf, sw_ty, reg)
+    }
+    else {
+        sign_ext_to_64(mut buf, sw_ty, reg)
+    }
+}
+
 fn trap_brk_code(types.TrapKind kind) → signed {
     switch kind {
         case types.TrapKind.DivisionByZero then return 1
@@ -1682,8 +1727,9 @@ fn emit_switch_dispatch(mut encode.CodeBuf buf, mut SelectState st, list<ir.Swit
 
 fn select_switch_term(mut encode.CodeBuf buf, IntSelectContext ctx, mut SelectState st, signed val, list<ir.SwitchCase> cases, ir.Edge default_edge, map<signed, ir.ScalarTy> types_by_val, signed next_id) → void ⇥ string {
     let ir.ScalarTy sw_ty ← lookup_val_ty(types_by_val, val)
+    let bool use_unsigned_ext ← switch_uses_unsigned_ext(sw_ty, cases)
     load_val(mut buf, ctx, val, encode.SCRATCH0)
-    sign_ext_to_64(mut buf, sw_ty, encode.SCRATCH0)
+    extend_switch_scrutinee(mut buf, sw_ty, encode.SCRATCH0, use_unsigned_ext)
     let bool use_tree ← ctx.enable_peephole and cases.length() ≽ 4
     mut list<ir.SwitchCase> ordered ← copy cases
 
@@ -2490,5 +2536,74 @@ describe "aarch64 select_int fail-closed validation" {
             err_edge ← err
         }
         assert err_edge.contains("EdgeCopyPlan")
+    }
+}
+
+fn make_switch_func(signed id, string name, ir.ScalarTy scrut_ty, list<signed> keys) → ir.Func {
+    let ir.Origin o ← orig_at(0)
+    mut list<ir.SwitchCase> cases ← empty
+
+    for from keys at [i] let k {
+        cases.append(ir.SwitchCase { value ← k, edge ← ir.Edge { id ← i, target ← 1, args ← empty } })
+    }
+
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Switch { val ← 0, cases ← cases, default_edge ← ir.Edge { id ← keys.length(), target ← 2, args ← empty } }, term_origin ← o }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(0, 1, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, o)], term ← variant ir.Term.Return { values ← [1] }, term_origin ← o }
+    let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [ir.make_scalar_inst(1, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, o)], term ← variant ir.Term.Return { values ← [2] }, term_origin ← o }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← scrut_ty, origin ← o }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb0, bb1, bb2] }
+}
+
+fn switch_term_err(ir.Func f, profile.TargetProfile p) → string {
+    let select_int.IntSelectContext ctx ← build_ctx(f, p, reg_plan.AllocMode.Optimized, true)
+    mut encode.CodeBuf buf ← encode.new_code_buf()
+    mut string err ← ""
+
+    do {
+        select_int.select_term(mut buf, ctx, f.blocks[0], 0, 0)
+    }
+    catch msg {
+        err ← msg
+    }
+
+    assert buf.words.is_empty()
+    return err
+}
+
+describe "aarch64 select_int switch key validation" {
+    test "rejects mixed signed/unsigned and out-of-range switch keys while preserving signed and unsigned switches" {
+        let profile.TargetProfile p ← profile.aarch64_unknown_linux_gnu()
+
+        assert switch_term_err(make_switch_func(10, "i8_mixed", ir.ScalarTy.I8, [-1, 200]), p).contains("mixes negative and unsigned")
+        assert switch_term_err(make_switch_func(11, "i16_mixed", ir.ScalarTy.I16, [-1, 40000]), p).contains("mixes negative and unsigned")
+        assert switch_term_err(make_switch_func(12, "i32_mixed", ir.ScalarTy.I32, [-1, 3000000000]), p).contains("mixes negative and unsigned")
+        assert switch_term_err(make_switch_func(13, "i8_under", ir.ScalarTy.I8, [-129]), p).contains("out of range")
+        assert switch_term_err(make_switch_func(14, "i8_over", ir.ScalarTy.I8, [256]), p).contains("out of range")
+        assert switch_term_err(make_switch_func(15, "i16_over", ir.ScalarTy.I16, [65536]), p).contains("out of range")
+        assert switch_term_err(make_switch_func(16, "i32_under", ir.ScalarTy.I32, [-2147483649]), p).contains("out of range")
+        assert switch_term_err(make_switch_func(17, "i32_over", ir.ScalarTy.I32, [4294967296]), p).contains("out of range")
+
+        let select_int.IntSelectContext c_i8_s ← build_ctx(make_switch_func(18, "i8_signed", ir.ScalarTy.I8, [-1, 127]), p, reg_plan.AllocMode.Optimized, true)
+        let string asm_i8_s ← must_render_asm(c_i8_s, "i8_signed")
+        assert asm_i8_s.contains("sbfm x9, x9, #0, #7")
+        assert ¬ asm_i8_s.contains("ubfm w9, w9, #0, #7")
+
+        let select_int.IntSelectContext c_i8_u ← build_ctx(make_switch_func(19, "i8_unsigned", ir.ScalarTy.I8, [0, 200]), p, reg_plan.AllocMode.Optimized, true)
+        let string asm_i8_u ← must_render_asm(c_i8_u, "i8_unsigned")
+        assert asm_i8_u.contains("ubfm w9, w9, #0, #7")
+        assert ¬ asm_i8_u.contains("sbfm x9, x9, #0, #7")
+
+        let select_int.IntSelectContext c_i16_s ← build_ctx(make_switch_func(20, "i16_signed", ir.ScalarTy.I16, [-1, 32767]), p, reg_plan.AllocMode.Optimized, true)
+        let string asm_i16_s ← must_render_asm(c_i16_s, "i16_signed")
+        assert asm_i16_s.contains("sbfm x9, x9, #0, #15")
+        assert ¬ asm_i16_s.contains("ubfm w9, w9, #0, #15")
+
+        let select_int.IntSelectContext c_i16_u ← build_ctx(make_switch_func(21, "i16_unsigned", ir.ScalarTy.I16, [0, 40000]), p, reg_plan.AllocMode.Optimized, true)
+        let string asm_i16_u ← must_render_asm(c_i16_u, "i16_unsigned")
+        assert asm_i16_u.contains("ubfm w9, w9, #0, #15")
+        assert ¬ asm_i16_u.contains("sbfm x9, x9, #0, #15")
+
+        let select_int.IntSelectContext c_i32_u ← build_ctx(make_switch_func(22, "i32_unsigned", ir.ScalarTy.I32, [0, 1, 2000000000, 3000000000]), p, reg_plan.AllocMode.Optimized, true)
+        let string asm_i32_u ← must_render_asm(c_i32_u, "i32_unsigned")
+        assert ¬ asm_i32_u.contains("sbfm x9, x9, #0, #31")
     }
 }
