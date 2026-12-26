@@ -14,3 +14,7 @@ faber = { package = "faber-rt-rust", path = "../../../emitters-rs/rust/runtime/r
 debug = 0
 [profile.dev.package.sermo-generator-control]
 opt-level = 1
+
+[[bin]]
+name = "stackless"
+path = "../timers/stackless.rs"

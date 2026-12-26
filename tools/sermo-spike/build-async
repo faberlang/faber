@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p target/runtime target/timers
+faber format --common --library-home ../../native --check await.fab
+faber check --library-home ../../native --deny W0046 await.fab
+faber build --library-home ../../native --target clif --out-dir target/timers await.fab
+cp -R ../../runtime/clif/src/. target/runtime/
+cp fibers.rs target/runtime/producer.rs
+cp timers/native.rs target/runtime/timer_probe.rs
+cp timers/queue.rs target/runtime/timer_queue.rs
+sed -i 's|\.\./\.\./\.\./crates/|../../../../crates/|g; /^mod producer;/a mod timer_probe;
+s/unsafe { run_program(capture_arguments(argument_count, argument_values), incipit) }/timer_probe::execute(capture_arguments(argument_count, argument_values), incipit)/' target/runtime/lib.rs
+sed -i '/fn __faber_clif_v1_sermo_drain(.*{$/r timers/park.inc' target/runtime/sermo.rs
+grep -q 'timer_probe::execute' target/runtime/lib.rs
+grep -q 'Only for the timer fixture' target/runtime/sermo.rs
+cargo build --locked -p sermo-probe
+clang target/timers/await.o target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o target/timers/native

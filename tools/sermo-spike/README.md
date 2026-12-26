@@ -52,3 +52,25 @@ The native `dormant` binary uses the lazy fiber implementation with one guarded 
 Both executables link the same CLIF consumer object. The optional compact adapter is specific to the sequence fixture. Its scratch registration hook verifies the route, environment length, scalar tag and absence of an error channel. It uses the signed opener in the second environment word to construct the Rust emitter's lazy generator from that same source. Negative internal producer IDs select the adapter. Each yield goes through normal Sermo receive and frame construction. The adapter retains a process-local slot per registration and only supports a single run with explicit cancellation. No general compiler lowering or runtime ABI changes are installed.
 
 The scripts use GNU sed and macOS process sampling tools. The producer generator source is emitted into the ignored target directory. Rebuild the selected fixture after edits. Use the default feature set, with the scratch runtime prepared by the build, for the original focused regression tests.
+
+## Async timer experiment
+
+`await.fab` uses ordinary Faber async functions, nested awaits and Norma's `time.sleep_async`. Job 0 waits for the specified delay and job 1 waits for 1 ms. Jobs alternate those initial delays. Every job then waits another millisecond using its first result. The expected return is 9 × ID + 32. The two-job control checks that the later short task finishes first when both are admitted.
+
+```sh
+bash build-async
+bash build-stackless
+target/timers/native 2 1 100
+target/timers/native 2 2 100
+target/timers/stackless 2 2 100
+cargo test --manifest-path control/Cargo.toml --locked -p sermo-generator-control --bin stackless cancelling_one_waiter
+/usr/bin/time -l target/timers/native 100000 2048 20
+/usr/bin/time -l target/timers/stackless 1000000 4096 20
+```
+
+Both launchers accept total jobs, maximum active jobs and long delay in milliseconds. Both start a fresh job when a slot frees up. Each slot has one outstanding timer. A single owner resumes only the job at the earliest due deadline. Only this probe supplies a scheduler. Build scripts share a scratch directory, so run builds separately.
+
+- Native runs the emitted CLIF entry once per job via the existing fiber producer. The fixture reads its argument vector only at entry. A scratch hook intercepts the sleep route before its blocking leaf and yields without holding the conversation lock. It recognizes the route, not the syntax of a general await. The same route also backs synchronous sleep. Do not use the hook with unrelated programs or arbitrary process state.
+- Stackless runs the generated Rust job, delayed helper and Norma sleep function unchanged, with a custom timer host installed through the runtime's host dispatch API. The timer response completes the Sermo future. The probe checks for exactly one wake before re-polling. The generated CLI entry is outside this measurement. The cancellation test drops an awaiting task at either wait and checks isolation from a second task.
+- Lateness measures timer selection relative to the deadline set after suspension. It excludes time before admission and the cost of handling the response. The loop timing excludes sorting samples. Collecting two 64-bit samples per job costs 160 MB for ten million jobs even with a bounded window. Full admission used about 18 GB for a million native jobs and 12.6 GB for ten million stackless jobs. Start small.
+- The probe supports only these timer requests. Arbitrary I/O, multiple simultaneous event sources, fairness for CPU-bound work, native task cancellation and per-task fault isolation remain open.
