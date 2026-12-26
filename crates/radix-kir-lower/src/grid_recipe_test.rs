@@ -2003,7 +2003,7 @@ fn an_unrepresentable_literal_extent_is_not_the_source_shape() {
 }
 
 #[test]
-fn metal_float_grid_sum_lowers_through_canonical_two_stage_pipeline() {
+fn metal_float_grid_sum_lowers_through_parallel_multi_workgroup_pipeline() {
     let (mut emission, plan, types, helper) =
         reduction_conversion_emission(MirReduceOp::Sum, true, false);
     let f32_ty = helper.return_ty;
@@ -2032,26 +2032,61 @@ fn metal_float_grid_sum_lowers_through_canonical_two_stage_pipeline() {
     let operands = super::grid_operands(&emission, &plan, &functions, &context).unwrap();
     let elems = BTreeMap::from([(0, ScalarType::F32), (1, ScalarType::F32)]);
     let target = Target::metal();
-    let [program] = super::lower_grid_kernel(
-        "sum",
-        &operands,
-        &elems,
-        &target,
-        KernelTier::Default,
-        Determinism::Bounded,
-    )
-    .unwrap()
-    .try_into()
-    .unwrap();
-    radix_kir::validate(&program, &target).unwrap();
-    assert_eq!(program.stages.len(), 2);
     let mut values = vec![1.0; 2048];
     values[0] = 1.0e8;
     values[2047] = -1.0e8;
-    let mut memory = Memory::new()
-        .with_buffer("b0", Buffer::from_f32(&values))
-        .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
-        .with_extent("b0", 0, 2048);
-    run(&program, &mut memory).unwrap();
-    assert_eq!(memory.buffer("b1").unwrap().f32s(), [1024.0]);
+    let want = radix_kir::fold::defined_grid_fold(
+        FoldOp::Sum,
+        &values,
+        crate::grid_reduce::GRID_FOLD_PARTIALS,
+        8,
+    )
+    .unwrap();
+    assert_eq!(want, 2032.0);
+
+    for (determinism, expected_stages) in
+        [(Determinism::Bounded, 1), (Determinism::Deterministic, 2)]
+    {
+        let [program] = super::lower_grid_kernel(
+            "sum",
+            &operands,
+            &elems,
+            &target,
+            KernelTier::Default,
+            determinism,
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        radix_kir::validate(&program, &target).unwrap();
+        assert_eq!(program.stages.len(), expected_stages, "{determinism:?}");
+        for stage in &program.stages {
+            let kernel = stage.kernel().expect("kernel stage");
+            for stmt in &kernel.body {
+                if let radix_kir::ir::Stmt::Fold(fold) = stmt {
+                    assert!(
+                        matches!(
+                            fold.order,
+                            radix_kir::fold::FoldOrder::Defined {
+                                partials: crate::grid_reduce::GRID_FOLD_PARTIALS,
+                                ..
+                            }
+                        ),
+                        "expected parallel 256-partial fold on Metal, got {:?}",
+                        fold.order
+                    );
+                }
+            }
+        }
+        let mut memory = Memory::new()
+            .with_buffer("b0", Buffer::from_f32(&values))
+            .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
+            .with_extent("b0", 0, 2048);
+        run(&program, &mut memory).unwrap();
+        assert_eq!(
+            memory.buffer("b1").unwrap().f32s()[0].to_bits(),
+            want.to_bits(),
+            "{determinism:?}"
+        );
+    }
 }

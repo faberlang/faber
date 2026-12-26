@@ -3131,3 +3131,97 @@ fn narrow_integer_scalar_constants_reject_out_of_range() {
         );
     }
 }
+
+#[test]
+fn metal_65536_grid_float_sum_emits_parallel_simd_fold_without_serial_lane_zero_loop() {
+    use radix_kir::{NamedExtents, VarId};
+    use radix_kir_lower::grid_reduce::{
+        ArgCoords, GRID_FOLD_PARTIALS, GridCombine, GridReduceSpec, OutIndex, TERM_VAR_BASE,
+        TermStage, build,
+    };
+
+    let target = metal();
+    let extents = NamedExtents::new().with("x", 0, 65_536);
+    let elem = VarId(TERM_VAR_BASE + 1);
+    let mut spec = GridReduceSpec {
+        ordered: false,
+        name: "observer_sum_sq".to_owned(),
+        op: FoldOp::Sum,
+        elem: ScalarType::F32,
+        value: radix_kir_lower::lane::ReduceValue::Number,
+        term: Some(TermStage {
+            value: mul(radix_kir::Expr::Var(elem), radix_kir::Expr::Var(elem)),
+            coords: vec![VarId(TERM_VAR_BASE)],
+            element: elem,
+            element_scalar: ScalarType::F32,
+            element_lanes: 1,
+            block: Vec::new(),
+            value_scalar: ScalarType::F32,
+            captures: Vec::new(),
+        }),
+        group: None,
+        group_empty: None,
+        group_captures: Vec::new(),
+        input: "x".to_owned(),
+        output: "out".to_owned(),
+        output_elem: ScalarType::F32,
+        output_policy: StorePolicy::Plain,
+        out_index: OutIndex::Const(0),
+        arg_coords: ArgCoords::Flat,
+        count: Size::extent("x", 0),
+        determinism: Determinism::Bounded,
+        combine: GridCombine::LastWorkgroup,
+    };
+
+    for (determinism, combine, expected_stages) in [
+        (Determinism::Bounded, GridCombine::LastWorkgroup, 1),
+        (Determinism::Deterministic, GridCombine::TwoStage, 2),
+    ] {
+        spec.determinism = determinism;
+        spec.combine = combine;
+        let program = build(&spec, &target, KernelTier::Default).expect("builds");
+        assert_eq!(program.stages.len(), expected_stages, "{combine:?}");
+        assert_eq!(
+            program.stages[0].launch.workgroup,
+            [
+                Size::lit(u64::from(GRID_FOLD_PARTIALS)),
+                Size::lit(1),
+                Size::lit(1)
+            ]
+        );
+        assert_eq!(
+            program.stages[0].launch.grid[0].eval(&extents).unwrap(),
+            256,
+            "65,536 elements must dispatch 256 workgroups of 256 lanes"
+        );
+
+        let printed = print(&program).expect("prints MSL");
+        let msl = text(&printed);
+        assert!(
+            msl.contains("threadgroup float kir_fold_v[256];"),
+            "missing 256-lane threadgroup fold buffer:\n{msl}"
+        );
+        assert!(
+            msl.contains("simd_shuffle_down("),
+            "missing SIMD shuffle reduction:\n{msl}"
+        );
+        assert!(
+            msl.contains("+= 256u)"),
+            "missing 256-stride parallel element loop:\n{msl}"
+        );
+        assert!(
+            !msl.contains("float f0_v0 = 0.0f;\n        for (uint"),
+            "unexpected serial lane-0 scan loop in emitted MSL:\n{msl}"
+        );
+        assert!(
+            !msl.contains("kir_fault"),
+            "unexpected kir_fault spill in emitted MSL:\n{msl}"
+        );
+        if combine == GridCombine::LastWorkgroup {
+            assert!(
+                msl.contains("atomic_fetch_add_explicit("),
+                "missing LastWorkgroup ticket atomic:\n{msl}"
+            );
+        }
+    }
+}

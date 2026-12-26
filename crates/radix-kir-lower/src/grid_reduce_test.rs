@@ -82,6 +82,121 @@ fn a_gpu_ordered_sum_keeps_the_256_partial_grid_order() {
 }
 
 #[test]
+fn metal_65536_metrics_float_reductions_use_parallel_multi_workgroup_folds() {
+    use radix_kir::build::expr::mul;
+    use radix_kir::ir::Stmt;
+    use radix_kir::{KernelTier, NamedExtents, Size, VarId};
+    use radix_kir_oracle::{Buffer, Memory, run};
+
+    let target = Target::metal();
+    let extents = NamedExtents::new().with("x", 0, 1).with("x", 1, 65_536);
+
+    for op in [FoldOp::Sum, FoldOp::Product] {
+        let mut s = spec(op, ScalarType::F32);
+        s.determinism = Determinism::Bounded;
+        s.combine = GridCombine::LastWorkgroup;
+        let layout = grid_layout(&s, &target).expect("Metal float layout plans");
+        assert!(!layout.canonical_float);
+        assert_eq!(layout.block, u64::from(GRID_FOLD_PARTIALS));
+        assert_eq!(layout.slot_count.eval(&extents).unwrap(), 256);
+        assert!(matches!(
+            grid_order(layout.canonical_float, None),
+            FoldOrder::Defined {
+                partials: GRID_FOLD_PARTIALS,
+                tree: HalvingTree,
+                grid: None,
+            }
+        ));
+
+        let single_pass =
+            super::build(&s, &target, KernelTier::Default).expect("single pass builds");
+        radix_kir::validate(&single_pass, &target).expect("single pass validates");
+        assert_eq!(single_pass.stages.len(), 1);
+        assert_eq!(
+            single_pass.stages[0].launch.workgroup,
+            [
+                Size::lit(u64::from(GRID_FOLD_PARTIALS)),
+                Size::lit(1),
+                Size::lit(1)
+            ]
+        );
+        assert_eq!(
+            single_pass.stages[0].launch.grid[0].eval(&extents).unwrap(),
+            256
+        );
+        for stmt in &single_pass.stages[0].kernel().expect("kernel stage").body {
+            if let Stmt::Fold(fold) = stmt {
+                assert!(
+                    matches!(
+                        fold.order,
+                        FoldOrder::Defined {
+                            partials: GRID_FOLD_PARTIALS,
+                            ..
+                        }
+                    ),
+                    "expected 256-partial parallel fold, got {:?}",
+                    fold.order
+                );
+            }
+        }
+    }
+
+    // Computed metrics term (sum of squares over 65,536 elements) fuses without a `.terms` stage
+    // and executes to bit-exact parity against the 256-partial defined grid fold.
+    let mut sq_spec = spec(FoldOp::Sum, ScalarType::F32);
+    sq_spec.determinism = Determinism::Bounded;
+    sq_spec.combine = GridCombine::LastWorkgroup;
+    let elem_var = VarId(super::TERM_VAR_BASE + 2);
+    sq_spec.term = Some(super::TermStage {
+        value: mul(
+            radix_kir::Expr::Var(elem_var),
+            radix_kir::Expr::Var(elem_var),
+        ),
+        coords: vec![VarId(super::TERM_VAR_BASE), VarId(super::TERM_VAR_BASE + 1)],
+        element: elem_var,
+        element_scalar: ScalarType::F32,
+        element_lanes: 1,
+        block: Vec::new(),
+        value_scalar: ScalarType::F32,
+        captures: Vec::new(),
+    });
+    let sq_program =
+        super::build(&sq_spec, &target, KernelTier::Default).expect("sq metrics builds");
+    radix_kir::validate(&sq_program, &target).expect("sq metrics validates");
+    assert_eq!(sq_program.stages.len(), 1);
+    assert!(
+        sq_program
+            .scratch
+            .iter()
+            .all(|scratch| scratch.name != "terms"),
+        "expression metrics term must fuse without a terms scratch"
+    );
+
+    assert_eq!(
+        sq_program.stages[0].launch.grid[0].eval(&extents).unwrap(),
+        256
+    );
+
+    let oracle_n = 1_536;
+    let values: Vec<f32> = (0..oracle_n)
+        .map(|i| ((i % 17) as f32 - 8.0) * 0.25)
+        .collect();
+    let terms: Vec<f32> = values.iter().map(|v| v * v).collect();
+    let want = radix_kir::fold::defined_grid_fold(FoldOp::Sum, &terms, GRID_FOLD_PARTIALS, 6)
+        .expect("defined grid fold");
+    let mut memory = Memory::new()
+        .with_buffer("x", Buffer::from_f32(&values))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 4))
+        .with_extent("x", 0, 1)
+        .with_extent("x", 1, oracle_n as u64);
+    run(&sq_program, &mut memory).expect("oracle runs multi-workgroup metrics sum");
+    assert_eq!(
+        memory.buffer("out").unwrap().f32s()[0].to_bits(),
+        want.to_bits()
+    );
+}
+
+#[test]
 fn an_integer_cpu_sum_is_not_a_canonical_float_fold() {
     let layout = grid_layout(&spec(FoldOp::Sum, ScalarType::I32), &Target::cranelift())
         .expect("an integer sum plans");

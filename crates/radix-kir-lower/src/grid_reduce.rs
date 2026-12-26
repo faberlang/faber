@@ -16,7 +16,7 @@
 //! so two equal values of different bits (`+0.0` and `-0.0`) resolve by that
 //! order, not by the first element of the source.
 //!
-//! The CPU (Cranelift) and Metal float `Sum` and `Product`, unless explicitly
+//! The CPU (Cranelift) float `Sum` and `Product`, unless explicitly
 //! ordered, use the reference runner's canonical order: fixed 1,024-element blocks folded left
 //! to right and then the block partials left to right. That order needs one
 //! slot per block, so `W = max(1, ceil(n / 1024))` and is not capped: a cap
@@ -50,8 +50,8 @@
 //! branch containing the stage-2 fold is uniform. The bits equal the two-stage
 //! form's. The single pass needs
 //! a bounded, ungrouped, non-`d64`-sum reduction on Metal, NVPTX or AMDGCN; a
-//! deterministic program, a grouped reduction, a `d64` sum, a canonical Metal
-//! float fold, Cranelift and any target without last-workgroup support keep the two stages.
+//! deterministic program, a grouped reduction, a `d64` sum,
+//! Cranelift and any target without last-workgroup support keep the two stages.
 //!
 //! # A computed term
 //!
@@ -1769,10 +1769,12 @@ fn grid_layout(spec: &GridReduceSpec, target: &Target) -> Result<GridLayout, Low
     // A `d64` sum folds the `i64` mantissa split in two words: an `i64` sum of
     // the high word and a `u64` sum of the low word, recombined by lane 0.
     let decimal_sum = spec.value == crate::lane::ReduceValue::D64 && spec.op == FoldOp::Sum;
-    // Unordered CPU and Metal float sum and product use the reference runner's order: fixed
+    // Unordered CPU float sum and product use the reference runner's order: fixed
     // 1,024-element blocks folded left to right, then the block partials left to right.
+    // WHY: GPU targets (including Metal) fold across all 256 workgroup partials in
+    // parallel instead of serializing each 1,024-element block onto lane 0.
     let canonical_float = !spec.ordered
-        && matches!(target.kind, TargetKind::Cranelift | TargetKind::Metal)
+        && target.kind == TargetKind::Cranelift
         && matches!(spec.op, FoldOp::Sum | FoldOp::Product)
         && compute.is_float();
     let slot_count = if canonical_float {
@@ -1929,10 +1931,6 @@ fn plan_terms(
     // a lane, not the lowest faulting element).
     let stmt_fused = fused.is_none()
         && target.kind != TargetKind::Cranelift
-        && !(target.kind == TargetKind::Metal
-            && matches!(spec.op, FoldOp::Sum | FoldOp::Product)
-            && compute.is_float()
-            && !spec.ordered)
         && !arg
         && spec
             .term
