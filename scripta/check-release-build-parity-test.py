@@ -21,6 +21,22 @@ RECIPE = Path("scripta/locked-release-build")
 
 
 class CheckReleaseBuildParity(unittest.TestCase):
+    def test_linker_target_must_belong_to_the_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "Cargo.toml").write_text('[[bin]]\nname = "faber-bare"\n', encoding="utf-8")
+            for directive, valid in (
+                ("cargo:rustc-link-arg-bin=faber", False),
+                ("cargo::rustc-link-arg-bin=faber-full", False),
+                ("cargo:rustc-link-arg-bin=faber-bare", True),
+                ("cargo:rustc-link-arg-bins", True),
+            ):
+                with self.subTest(directive=directive):
+                    (package / "build.rs").write_text(
+                        f'println!("{directive}=/STACK:16777216");\n', encoding="utf-8"
+                    )
+                    self.assertEqual(PARITY.cli_link_problems(package) == [], valid)
+
     def test_stage1_builds_use_thin_for_host_and_release_targets(self):
         recipe = RECIPE.read_text(encoding="utf-8")
         commands = recipe.replace("\\\n", " ")

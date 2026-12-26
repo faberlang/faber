@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 RECIPE = Path(__file__).resolve().parent / "locked-release-build"
@@ -52,6 +53,18 @@ def workflow_problems(workflow: Path, text: str) -> list[str]:
             problems.append(f"{workflow}: native release target {triple} is missing")
     if ".identity.json" not in text:
         problems.append(f"{workflow}: upload must retain each archive identity receipt")
+    return problems
+
+
+def cli_link_problems(package: Path) -> list[str]:
+    """Cargo validates named linker directives even when building only a dependency."""
+    manifest = tomllib.loads((package / "Cargo.toml").read_text(encoding="utf-8"))
+    bins = {entry["name"] for entry in manifest.get("bin", [])}
+    source = (package / "build.rs").read_text(encoding="utf-8")
+    problems = []
+    for name in re.findall(r'"cargo::?rustc-link-arg-bin=([\w-]+)=', source):
+        if name not in bins:
+            problems.append(f"{package.name}/build.rs: no binary named {name!r} in this package")
     return problems
 
 
@@ -230,6 +243,8 @@ def studio_ci_problems(text: str) -> list[str]:
 
 def failures() -> list[str]:
     problems: list[str] = []
+    for package in ("faber", "faber-bundle"):
+        problems.extend(cli_link_problems(RECIPE.parent.parent / "crates" / package))
     recipe = RECIPE.read_text(encoding="utf-8")
     problems.extend(recipe_build_problems(recipe))
     problems.extend(recipe_warning_problems(recipe))
