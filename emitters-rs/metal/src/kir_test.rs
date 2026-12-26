@@ -893,29 +893,57 @@ fn atan2_prints_in_the_tier_namespace() {
     }
 }
 
-/// `hypot` has no MSL spelling yet: the refusal is a not-yet gap under the
-/// printer's not-yet issue, and its argument names the function.
+/// `hypot` emits `kir_math_hypot(y, x)` at every tier and determinism mode,
+/// guarding `KIR_HELPER_MATH_HYPOT` with IEEE `Inf`/`NaN` precedence, overflow-
+/// safe `lo / hi` ratio, and subnormal pre-scaling.
 #[test]
-fn math_hypot_is_refused_as_a_not_yet_gap_by_name() {
-    let mut k = KernelBuilder::new("k");
-    let out = k.buffer("out", ScalarType::F32, Access::Write);
-    k.store(
-        out.at(lit_u32(0)),
-        expr::math2(MathFn::Hypot, lit_f32(3.0), lit_f32(4.0)),
-    );
-    match print(&program_of(k.finish())) {
-        Err(PrintError::NotImplemented {
-            feature,
-            printer,
-            issue,
-            class,
-        }) => {
-            assert_eq!(printer, "metal");
-            assert_eq!(issue, "metal_not_yet");
-            assert_eq!(class, RefusalClass::NotYet);
-            assert!(feature.contains("hypot"), "{feature}");
-        }
-        other => panic!("expected a not-yet refusal, got {other:?}"),
+fn math_hypot_prints_helper_across_tiers_and_determinism() {
+    for (tier, det) in [
+        (KernelTier::Default, Determinism::Bounded),
+        (KernelTier::Default, Determinism::Deterministic),
+        (KernelTier::Relaxed, Determinism::Bounded),
+        (KernelTier::Unsafe, Determinism::Bounded),
+    ] {
+        let mut k = KernelBuilder::new("k");
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        k.store(
+            out.at(lit_u32(0)),
+            expr::math2(MathFn::Hypot, lit_f32(3.0), lit_f32(4.0)),
+        );
+        k.store(
+            out.at(lit_u32(1)),
+            expr::math2(MathFn::Hypot, lit_f32(1.0e30), lit_f32(1.0e-30)),
+        );
+        let mut p = ProgramBuilder::new("t", &metal(), tier);
+        p.determinism(det);
+        p.stage(k.finish(), Launch::linear(Size::lit(32), Size::lit(1)));
+        let printed = print(&p.build()).expect("hypot prints across tiers");
+        let msl = text(&printed);
+        assert!(msl.contains("kir_math_hypot(3.0f, 4.0f)"), "{msl}");
+        assert_eq!(
+            msl.matches("#ifndef KIR_HELPER_MATH_HYPOT").count(),
+            1,
+            "{msl}"
+        );
+        assert!(
+            msl.contains("static inline float kir_math_hypot(float y, float x)"),
+            "{msl}"
+        );
+        assert!(msl.contains("#pragma clang fp contract(off)"), "{msl}");
+        // IEEE-754: infinity must take precedence over NaN so hypot(±inf, NaN) == +inf.
+        let inf_idx = msl
+            .find("uy == 0x7f800000u || ux == 0x7f800000u")
+            .expect("inf check");
+        let nan_idx = msl
+            .find("uy > 0x7f800000u || ux > 0x7f800000u")
+            .expect("nan check");
+        assert!(inf_idx < nan_idx, "inf must be checked before nan:\n{msl}");
+        // Subnormal pre-scaling + overflow-safe ratio with precise sqrt(fma(r, r, 1)).
+        assert!(msl.contains("if (uh < 0x08000000u)"), "{msl}");
+        assert!(
+            msl.contains("precise::sqrt(metal::fma(r, r, 1.0f))"),
+            "{msl}"
+        );
     }
 }
 

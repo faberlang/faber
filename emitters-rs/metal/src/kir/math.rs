@@ -4,13 +4,43 @@
 //! print directly. Under `Determinism::Deterministic` (and for `erf` at every
 //! tier, since MSL has no native `erf`), covered transcendentals print as
 //! `radix-kir-math` expansions (`kir_math_<name>`) with `#pragma clang fp
-//! contract(off)` so nothing contracts. Under `Determinism::Bounded`,
+//! contract(off)` so nothing contracts. `hypot` prints as `kir_math_hypot` at
+//! every tier (MSL has no native `hypot`), handling `Inf`/`NaN` precedence,
+//! overflow-safe scaling, and subnormal inputs. Under `Determinism::Bounded`,
 //! `KernelTier::Default` prints native `precise::*` (and `(1.0f / precise::sqrt)`
 //! for `rsqrt`), while `Relaxed` and `Unsafe` print native `fast::*`.
 
 use super::*;
 use radix_kir_math::Function;
 use radix_kir_math::ir::{Cmp, Op, Prog, Ty as MathTy, V};
+
+/// Two-operand hypotenuse `kir_math_hypot(y, x)` matching IEEE-754 / C99 Annex F
+/// special-value rules (`hypot(±∞, NaN) == +∞`), overflow-safe scaling via
+/// `lo / hi`, and bit-level subnormal pre-scaling so Apple Metal FTZ `f32`
+/// arithmetic does not flush subnormal legs to zero.
+pub(super) const HYPOT_HELPER: &str = "\
+static inline float kir_math_hypot(float y, float x) {\n\
+    #pragma clang fp contract(off)\n\
+    uint uy = as_type<uint>(y) & 0x7fffffffu;\n\
+    uint ux = as_type<uint>(x) & 0x7fffffffu;\n\
+    if (uy == 0x7f800000u || ux == 0x7f800000u) { return as_type<float>(0x7f800000u); }\n\
+    if (uy > 0x7f800000u || ux > 0x7f800000u) { return as_type<float>(0x7fc00000u); }\n\
+    uint uh = (uy >= ux) ? uy : ux;\n\
+    uint ul = (uy >= ux) ? ux : uy;\n\
+    if (uh == 0u) { return 0.0f; }\n\
+    float hi = as_type<float>(uh);\n\
+    float lo = as_type<float>(ul);\n\
+    float scale = 1.0f;\n\
+    // WHY: When `hi < 2^-111`, `lo` may be subnormal and large enough for `(lo/hi)^2` to affect `f32` bits;\n\
+    // scaling both legs up by `2^24` keeps all intermediate float divisions and FMAs in normal range.\n\
+    if (uh < 0x08000000u) {\n\
+        hi = (uh < 0x00800000u) ? (static_cast<float>(uh) * as_type<float>(0x01000000u)) : as_type<float>(uh + 0x0c000000u);\n\
+        lo = (ul < 0x00800000u) ? (static_cast<float>(ul) * as_type<float>(0x01000000u)) : as_type<float>(ul + 0x0c000000u);\n\
+        scale = as_type<float>(0x33800000u);\n\
+    }\n\
+    float r = lo / hi;\n\
+    return (hi * precise::sqrt(metal::fma(r, r, 1.0f))) * scale;\n\
+}\n";
 
 fn expansion_of(func: MathFn) -> Option<Function> {
     match func {
@@ -97,6 +127,11 @@ impl KernelPrinter<'_> {
             return Ok((format!("kir_math_{}({list})", function.name()), Ty::F32));
         }
 
+        if func == MathFn::Hypot {
+            self.helpers.insert(Helper::Hypot);
+            return Ok((format!("kir_math_hypot({list})"), Ty::F32));
+        }
+
         let namespace = if fast { "fast" } else { "precise" };
         let name = match func {
             // Exact functions need no precision namespace.
@@ -120,7 +155,7 @@ impl KernelPrinter<'_> {
             | MathFn::Pow
             | MathFn::Atan2 => format!("{namespace}::{}", func.name()),
             MathFn::Erf => return Err(internal("erf without expansion")),
-            MathFn::Hypot => return Err(not_yet("math hypot (no MSL spelling)")),
+            MathFn::Hypot => return Err(internal("hypot handled above")),
             MathFn::SinCos => return Err(internal("sincos needs a pair binding")),
             MathFn::Ldexp => return Err(internal("ldexp handled above")),
             MathFn::PointwiseExtremum => return Err(internal("extremum handled above")),

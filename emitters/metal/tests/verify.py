@@ -887,6 +887,10 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "#ifndef KIR_HELPER_MATH_HYPOT\n",
     ):
         assert mod["msl"].count(guard) == 1, f"expected single {guard!r} in merged module"
+    for mode_msl in (msl_det, msl_det_relaxed, msl_relaxed, msl_unsafe):
+        assert "kir_math_hypot(" in mode_msl
+    assert "if (uh < 0x08000000u)" in mod["msl"]
+    assert mod["msl"].index("uy == 0x7f800000u || ux == 0x7f800000u") < mod["msl"].index("uy > 0x7f800000u || ux > 0x7f800000u")
     generated_units.append(("math_module", mod["msl"]))
 
 
