@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the in-tree Rust emitters (`emitters-rs/*`) and stage them into
-# `${CARGO_TARGET_DIR:-target}/emitters/` so local `target/debug/faber-full` and
-# `target/release/faber-full` discover them automatically via `<exe>/../emitters`.
+# `${CARGO_TARGET_DIR:-target}/emitters/`. Set FABER_BARE_PLUGIN_DIR to this
+# directory when testing the standalone emitters with faber-bare.
 #
 # Usage:
 #   ./scripta/build-emitters [--release] [<target-name> ...]
