@@ -2168,6 +2168,8 @@ define_diagnostic_registry! {
     (LocaleSpellingDeprecated, "I0008", Info),
     (DeprecatedApiUse, "I0009", Info),
     (RadixAnnotationDeprecated, "I0010", Info),
+    (SurvivingLoopFault, "I0011", Info),
+    (DeclinedUnitStrideVectorization, "I0012", Info),
     (LocaleKeywordSuggestion, "W0001", Warning),
     (SourceReadsAsOtherLocale, "W0002", Warning),
     (MixedScriptIdentifier, "W0003", Warning),

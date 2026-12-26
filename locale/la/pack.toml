@@ -7611,6 +7611,14 @@ help = "vita usum `{name}` obsoleti{?deprecation_replacement|; utere `|` pro eo}
 message = "`@ radix` obsoletum est (substitutum per `@ {replacement}`, abrogatum in editione {retired})"
 help = "`@ radix` per `@ {replacement}` substitue"
 
+[diagnostics.I0011]
+message = "nucleus `{kernel}` probationem culpae `{kind}` temporis cursus intra iterationem in machina {device} servat"
+help = "limites indicis iterationis vel invariantes arithmeticos ad limitem nuclei proba ut simplificatio probationem intra iterationem tollere possit"
+
+[diagnostics.I0012]
+message = "nucleus `{kernel}` vectorizationem passus unitarii pro receptaculo `{buffer}` in machina {device} recusavit: {reason}"
+help = "ambulationem numeratam passu unitario, sine effectibus lateralibus, intra summam evolutionis vectoris, et cum limitibus probatis serva ut onerationes dilatari possint"
+
 [diagnostics.W0001]
 message = "localis lectoris `{pack}` scripturam verbo clavario similem `{spelling}` vidit"
 help = "`{suggestion}` adhibe si illud verbum clavarium voluisti; `{spelling}` nomen validum ut scriptum est"

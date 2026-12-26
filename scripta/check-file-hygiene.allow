@@ -50,7 +50,8 @@
 5598 crates/radix-device-core/src/span.rs
 2695 crates/radix-device-cuda/src/system.rs
 2468 crates/radix-device-metal/src/lib.rs
-2363 crates/radix-diagnostics/src/registry.rs
+# Updated for #2807 device advisories I0011 and I0012
+2365 crates/radix-diagnostics/src/registry.rs
 2553 crates/radix-hir-faber/src/types.rs
 2911 crates/radix-hir-fhir/src/type_form_validation.rs
 6440 crates/radix-hir-fhir/src/validate.rs

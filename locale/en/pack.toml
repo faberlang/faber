@@ -7926,6 +7926,14 @@ help = "avoid using deprecated `{name}`{?deprecation_replacement|; use `|` inste
 message = "`@ radix` is deprecated (replaced by `@ {replacement}`, retired in edition {retired})"
 help = "replace `@ radix` with `@ {replacement}`"
 
+[diagnostics.I0011]
+message = "kernel `{kernel}` keeps a runtime `{kind}` fault check inside a loop on the {device} device"
+help = "prove the loop index bounds or arithmetic invariants at the kernel boundary so simplification can drop the in-loop check"
+
+[diagnostics.I0012]
+message = "kernel `{kernel}` declined unit-stride vectorization for buffer `{buffer}` on the {device} device: {reason}"
+help = "keep the counted walk unit-stride, side-effect free, within the vector unroll budget, and with proven bounds so loads can widen"
+
 [diagnostics.W0001]
 message = "reader locale `{pack}` saw keyword-like spelling `{spelling}`"
 help = "use `{suggestion}` if you meant that keyword; `{spelling}` is a valid name as written"

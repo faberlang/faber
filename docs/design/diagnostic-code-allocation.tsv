@@ -1842,6 +1842,8 @@ I0007	SplitDependsOnShapes	Info	INFO001	split_depends_on_shapes	active
 I0008	LocaleSpellingDeprecated	Info	LOCALE005		active
 I0009	DeprecatedApiUse	Info	WARN043		active
 I0010	RadixAnnotationDeprecated	Info	WARN044		active
+I0011	SurvivingLoopFault	Info	INFO001	surviving_loop_fault	active
+I0012	DeclinedUnitStrideVectorization	Info	INFO001	declined_unit_stride_vectorization	active
 W0001	LocaleKeywordSuggestion	Warning	LOCALE002		active
 W0002	SourceReadsAsOtherLocale	Warning	LOCALE002	source_reads_as_other_locale	active
 W0003	MixedScriptIdentifier	Warning	LOCALE004		active

@@ -2072,7 +2072,16 @@ fn lower_loop_read_kernel(
     with_prelaunch_upper_bound: bool,
     tier: radix_kir::KernelTier,
 ) -> radix_kir::Program {
-    use crate::lane::{LaneKernel, lower_lane_kernel_with_prelaunch};
+    lower_loop_read_kernel_with_advisories(with_prelaunch_upper_bound, tier).program
+}
+
+fn lower_loop_read_kernel_with_advisories(
+    with_prelaunch_upper_bound: bool,
+    tier: radix_kir::KernelTier,
+) -> crate::lane::LoweredLaneKernel {
+    use crate::lane::{
+        LaneKernel, lower_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories,
+    };
     use radix_kir::{Determinism, Target};
     use radix_lexer::{Interner, Span, Symbol};
     use radix_mir::{
@@ -2483,12 +2492,13 @@ fn lower_loop_read_kernel(
         recoverable: &[],
         checked_slots: &[],
     };
-    lower_lane_kernel_with_prelaunch(
+    lower_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
         &kernel,
         prelaunch.as_ref(),
         &Target::metal(),
         tier,
         Determinism::Bounded,
+        1,
     )
     .expect("loop read kernel lowers")
 }
@@ -2677,5 +2687,142 @@ fn kir_proof_refresh_keeps_var_unproven_when_any_load_is_unproven_or_checked_liv
     assert!(
         !live_reads.is_proven("b0", idx),
         "surviving bounds fault check must never self-prove the following load"
+    );
+}
+
+#[test]
+fn lane_advisories_report_surviving_bounds_fault_and_unproven_vectorization_until_proven() {
+    use super::VectorizeDeclineReason;
+    use crate::lane::{LaneAdvisory, LoopFaultKind};
+
+    for tier in [
+        radix_kir::KernelTier::Default,
+        radix_kir::KernelTier::Relaxed,
+    ] {
+        let unproven = lower_loop_read_kernel_with_advisories(false, tier);
+        assert!(
+            unproven
+                .advisories
+                .contains(&LaneAdvisory::SurvivingLoopFault {
+                    kind: LoopFaultKind::Bounds,
+                }),
+            "expected surviving bounds fault advisory at {tier:?}, got {:?}",
+            unproven.advisories
+        );
+        assert!(
+            unproven
+                .advisories
+                .contains(&LaneAdvisory::DeclinedVectorization {
+                    buffer: "b0".to_owned(),
+                    reason: VectorizeDeclineReason::UnprovenBounds,
+                }),
+            "expected unproven-bounds vectorize decline advisory at {tier:?}, got {:?}",
+            unproven.advisories
+        );
+
+        let proven = lower_loop_read_kernel_with_advisories(true, tier);
+        assert!(
+            proven.advisories.is_empty(),
+            "proven vectorized loop at {tier:?} must emit zero advisories, got {:?}",
+            proven.advisories
+        );
+    }
+}
+
+#[test]
+fn vectorize_with_advisories_distinguishes_decline_reasons_and_is_silent_when_vectorized() {
+    use super::{VectorizeDeclineReason, vectorize_with_advisories};
+
+    let clean = Walk {
+        scalar: ScalarType::F32,
+        width: 16,
+        end: 16,
+        form: Form::Unit,
+    };
+    let (clean_body, clean_facts) = body(&clean);
+    let (_, clean_declined) =
+        vectorize_with_advisories(clean_body, &clean_facts, &params(&clean), &HashSet::new());
+    assert!(
+        clean_declined.is_empty(),
+        "clean unit-stride walk must emit zero declined advisories, got {clean_declined:?}"
+    );
+
+    let cases = [
+        (Form::Unproven, VectorizeDeclineReason::UnprovenBounds),
+        (Form::Strided, VectorizeDeclineReason::NonUnitStride),
+        (Form::Stored, VectorizeDeclineReason::StoredInLoop),
+        (Form::Guarded, VectorizeDeclineReason::ExitBeforeLoad),
+        (
+            Form::CountedHeader,
+            VectorizeDeclineReason::HeaderSideEffect,
+        ),
+    ];
+    for (form, expected_reason) in cases {
+        let walk = Walk {
+            scalar: ScalarType::F32,
+            width: 16,
+            end: 8,
+            form,
+        };
+        let (walk_body, walk_facts) = body(&walk);
+        let (_, declined) =
+            vectorize_with_advisories(walk_body, &walk_facts, &params(&walk), &HashSet::new());
+        assert_eq!(
+            declined.len(),
+            1,
+            "expected one decline for {expected_reason:?}, got {declined:?}"
+        );
+        assert_eq!(declined[0].buffer, "src");
+        assert_eq!(declined[0].reason, expected_reason);
+    }
+
+    // Large loop body exceeding UNROLL_BODY_STATEMENTS reports BodyTooLarge.
+    let mut big = Walk {
+        scalar: ScalarType::F32,
+        width: 16,
+        end: 16,
+        form: Form::Unit,
+    };
+    let (mut big_body, big_facts) = body(&big);
+    if let Some(Stmt::Loop { body: loop_body }) = big_body.iter_mut().rev().nth(1)
+        && let Some(Stmt::If { then_block, .. }) = loop_body.last_mut()
+    {
+        let insert_at = then_block.len().saturating_sub(3);
+        let mut extra = Vec::new();
+        for n in 0..(UNROLL_BODY_STATEMENTS + 4) {
+            extra.push(Stmt::Let {
+                var: VarId(100 + n as u32),
+                value: var(16),
+            });
+        }
+        then_block.splice(insert_at..insert_at, extra);
+    }
+    big.form = Form::Unit;
+    let (_, big_declined) =
+        vectorize_with_advisories(big_body, &big_facts, &params(&big), &HashSet::new());
+    assert_eq!(big_declined.len(), 1);
+    assert_eq!(big_declined[0].buffer, "src");
+    assert_eq!(big_declined[0].reason, VectorizeDeclineReason::BodyTooLarge);
+
+    // Nested loop reports NestedLoop.
+    let (mut nested_body, nested_facts) = body(&big);
+    if let Some(Stmt::Loop { body: loop_body }) = nested_body.iter_mut().rev().nth(1)
+        && let Some(Stmt::If { then_block, .. }) = loop_body.last_mut()
+    {
+        let insert_at = then_block.len().saturating_sub(3);
+        then_block.insert(
+            insert_at,
+            Stmt::Loop {
+                body: vec![Stmt::Break],
+            },
+        );
+    }
+    let (_, nested_declined) =
+        vectorize_with_advisories(nested_body, &nested_facts, &params(&big), &HashSet::new());
+    assert_eq!(nested_declined.len(), 1);
+    assert_eq!(nested_declined[0].buffer, "src");
+    assert_eq!(
+        nested_declined[0].reason,
+        VectorizeDeclineReason::NestedLoop
     );
 }

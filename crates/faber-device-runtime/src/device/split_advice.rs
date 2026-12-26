@@ -96,6 +96,15 @@ pub enum Serialized {
     SplitDependsOnShapes,
     /// The image builder omitted the kernel; the string is its explanatory refusal text.
     NotPlaced(String),
+    /// A runtime fault check survived simplification inside a loop body.
+    SurvivingLoopFault(radix_kir_lower::lane::LoopFaultKind),
+    /// A counted-loop unit-stride walk over a scalar buffer stayed scalar.
+    DeclinedUnitStrideVectorization {
+        /// Source buffer parameter name (or KIR buffer parameter fallback).
+        buffer: String,
+        /// Specific reason vector load widening was declined.
+        reason: radix_kir_lower::lane::VectorizeDeclineReason,
+    },
 }
 
 impl Serialized {
@@ -107,6 +116,10 @@ impl Serialized {
             Self::NotSplit(_) => DiagnosticId::NotSplit,
             Self::SplitDependsOnShapes => DiagnosticId::SplitDependsOnShapes,
             Self::NotPlaced(_) => DiagnosticId::NotPlaced,
+            Self::SurvivingLoopFault(_) => DiagnosticId::SurvivingLoopFault,
+            Self::DeclinedUnitStrideVectorization { .. } => {
+                DiagnosticId::DeclinedUnitStrideVectorization
+            }
         }
     }
 }
@@ -217,6 +230,49 @@ pub fn split_advice(
                     reason,
                 )]
             })?;
+            let mut lane_advisories = selected.lane_advisories;
+            if lane_advisories.is_empty()
+                && selected.refused.is_empty()
+                && selected
+                    .not_yet
+                    .iter()
+                    .any(|(_, reason, _)| reason.contains("without its KIR printer"))
+            {
+                lane_advisories = super::kir_lane::kir_lane_advisories(
+                    std::slice::from_ref(unit),
+                    &image.emissions,
+                    &lowered.validated.program().functions,
+                    lowered.validated.validation(),
+                    &lowered.device_function_metadata,
+                    radix_kir::Determinism::Bounded,
+                    nominal,
+                    spanned && device != AdviceDevice::Cpu,
+                )
+                .map_err(|reason| {
+                    vec![Diagnostic::from_id_bridged_with_message(
+                        radix::module::diagnostics::DiagnosticId::DeviceDescriptorInvalid,
+                        reason,
+                    )]
+                })?;
+            }
+            if let Some(items) = lane_advisories.remove(&unit.entry) {
+                for item in items {
+                    let serialized = match item {
+                        radix_kir_lower::lane::LaneAdvisory::SurvivingLoopFault { kind } => {
+                            Serialized::SurvivingLoopFault(kind)
+                        }
+                        radix_kir_lower::lane::LaneAdvisory::DeclinedVectorization {
+                            buffer,
+                            reason,
+                        } => Serialized::DeclinedUnitStrideVectorization { buffer, reason },
+                    };
+                    advice.push(KernelAdvice {
+                        kernel: kernel_name(lowered, *function),
+                        entry: Some(unit.entry.clone()),
+                        serialized,
+                    });
+                }
+            }
             if let Some((_, reason, _)) = selected.not_yet.into_iter().next() {
                 advice.push(KernelAdvice {
                     kernel: kernel_name(lowered, *function),
@@ -449,21 +505,20 @@ pub fn placement_plan(
                 Option<Vec<(u32, radix_kir::program::ReadWindow)>>,
                 bool,
             )> = None;
-            let span = kir_facts
-                .as_ref()
-                .map(|(span, _, _, _, _)| *span)
-                .unwrap_or_else(|| kernel_static_span(lowered, image, *function, unit, kir_stated));
+            let span = kir_facts.as_ref().map_or_else(
+                || kernel_static_span(lowered, image, *function, unit, kir_stated),
+                |(span, _, _, _, _)| *span,
+            );
             let (origins, rows_per_workgroup, read_windows) =
                 match image.slab_origins.get(&unit.entry) {
                     Some(existing) if !existing.is_empty() => {
                         let (rows, reads) = kir_facts
-                            .map(|(_, _, rows, reads, _)| (rows, reads))
-                            .unwrap_or_default();
+                            .map_or_else(Default::default, |(_, _, rows, reads, _)| (rows, reads));
                         (existing.clone(), rows, reads)
                     }
-                    _ => kir_facts
-                        .map(|(_, origins, rows, reads, _)| (origins, rows, reads))
-                        .unwrap_or_default(),
+                    _ => kir_facts.map_or_else(Default::default, |(_, origins, rows, reads, _)| {
+                        (origins, rows, reads)
+                    }),
                 };
             let origins = origins
                 .into_iter()
@@ -984,35 +1039,52 @@ pub fn advice_diagnostic(
         Some(entry) => format!("`{}` (entry `{entry}`)", advice.kernel),
         None => format!("`{}`", advice.kernel),
     };
-    let (message, reason) = match &advice.serialized {
-        Serialized::SingleLane if partitions > 1 => (
-            format!(
-                "kernel {kernel} runs on one lane, whole on every one of the {partitions} partitions"
-            ),
-            None,
+    let mut reason: Option<String> = None;
+    let mut fault_kind: Option<&'static str> = None;
+    let mut buffer_name: Option<String> = None;
+    let message = match &advice.serialized {
+        Serialized::SingleLane if partitions > 1 => format!(
+            "kernel {kernel} runs on one lane, whole on every one of the {partitions} partitions"
         ),
-        Serialized::SingleLane => (format!("kernel {kernel} runs on one lane"), None),
-        Serialized::NotSplit(fallback) => (
+        Serialized::SingleLane => format!("kernel {kernel} runs on one lane"),
+        Serialized::NotSplit(fallback) => {
+            reason = Some(fallback.as_str().to_owned());
             format!(
                 "kernel {kernel} runs on one of the {partitions} partitions: {}",
                 fallback.reason()
-            ),
-            Some(fallback.as_str().to_owned()),
+            )
+        }
+        Serialized::SplitDependsOnShapes => format!(
+            "kernel {kernel}: whether it splits across the {partitions} partitions depends on \
+             run-time shapes (a written tensor is not declared with the lane domain's shape)"
         ),
-        Serialized::SplitDependsOnShapes => (
-            format!(
-                "kernel {kernel}: whether it splits across the {partitions} partitions depends on \
-                 run-time shapes (a written tensor is not declared with the lane domain's shape)"
-            ),
-            None,
-        ),
-        Serialized::NotPlaced(refusal) => (
+        Serialized::NotPlaced(refusal) => {
+            reason = Some(refusal.clone());
             format!(
                 "kernel {kernel} is not placed on the {} device: {refusal}",
                 device.spelling()
-            ),
-            Some(refusal.clone()),
-        ),
+            )
+        }
+        Serialized::SurvivingLoopFault(kind) => {
+            let kind_str = kind.as_str();
+            fault_kind = Some(kind_str);
+            format!(
+                "kernel {kernel} keeps a runtime `{kind_str}` fault check inside a loop on the {} device",
+                device.spelling()
+            )
+        }
+        Serialized::DeclinedUnitStrideVectorization {
+            buffer,
+            reason: decline_reason,
+        } => {
+            buffer_name = Some(buffer.clone());
+            reason = Some(decline_reason.as_str().to_owned());
+            format!(
+                "kernel {kernel} declined unit-stride vectorization for buffer `{buffer}` on the {} device: {}",
+                device.spelling(),
+                decline_reason.as_str()
+            )
+        }
     };
     let mut diagnostic = info_row(
         message,
@@ -1023,6 +1095,12 @@ pub fn advice_diagnostic(
     );
     if let Some(entry) = &advice.entry {
         diagnostic = diagnostic.with_arg("entry", entry.clone());
+    }
+    if let Some(kind_str) = fault_kind {
+        diagnostic = diagnostic.with_arg("kind", kind_str);
+    }
+    if let Some(buffer) = buffer_name {
+        diagnostic = diagnostic.with_arg("buffer", buffer);
     }
     if let Some(reason) = reason {
         diagnostic = diagnostic.with_arg("reason", reason);

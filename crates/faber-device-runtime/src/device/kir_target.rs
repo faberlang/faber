@@ -302,6 +302,9 @@ pub struct KirRowUnits {
     /// entry, with the form: they keep their existing body until lane-kernel
     /// lowering moves them.
     pub not_yet: Vec<(String, String, super::session_dispatch::DeviceRefusalClass)>,
+    /// Post-simplify KIR advisories collected per lane kernel entry (`I0011`, `I0012`).
+    pub lane_advisories:
+        std::collections::BTreeMap<String, Vec<radix_kir_lower::lane::LaneAdvisory>>,
     /// The CPU image whose token the classes name: held by the dispatcher until
     /// the run ends, because a class module compiles after image construction
     /// returns and the CPU engine resolves a module through that image.
