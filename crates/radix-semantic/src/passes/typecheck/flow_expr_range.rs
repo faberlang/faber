@@ -287,4 +287,88 @@ impl TypeChecker<'_> {
                 shape.family == IntFamily::Plain && shape.width.is_some_and(|w| !w.is_decimal())
             })
     }
+
+    /// Preserve the source integer interval across value-preserving plain/ranged
+    /// integer conversions without `via` hints or custom conversion functions.
+    ///
+    /// A `⊥` fallback is joined via `hull` so the recovery result is never
+    /// overwritten by the success-path bounds.
+    pub(in crate::passes::typecheck) fn integer_conversion_range(
+        &self,
+        slot_ty: TypeId,
+        source: &HirExpression,
+        recovery: Option<&HirExpression>,
+        params: &[Symbol],
+        is_builtin_route: bool,
+    ) -> Option<super::super::flow_range::IntRange> {
+        if !is_builtin_route
+            || !params.is_empty()
+            || !self.is_value_preserving_integer_target(slot_ty)
+            || !self.is_integer_expr(source)
+        {
+            return None;
+        }
+        let success = self.range_of_expr(source);
+        Some(recovery.map_or_else(
+            || success.clone(),
+            |fallback| {
+                success
+                    .hull(&self.range_of_expr(fallback))
+                    .unwrap_or_default()
+            },
+        ))
+    }
+
+    /// Declared finite or symbolic integer bounds for a conversion destination slot.
+    pub(in crate::passes::typecheck) fn integer_slot_range(
+        &self,
+        slot_ty: TypeId,
+    ) -> Option<super::super::flow_range::IntRange> {
+        if let Some(cell) = self.declared_cell_bounds(slot_ty) {
+            return Some(cell);
+        }
+        let width = self.plain_int_width(slot_ty)?;
+        let (lo, hi) = ExactRange::from_width(width)?.to_int_range()?;
+        Some(super::super::flow_range::IntRange {
+            lo: super::super::flow_range_produce::finite(lo).map(|value| {
+                super::super::flow_range::Endpoint::new(
+                    super::super::flow_range::BoundKey::Const(value),
+                    false,
+                )
+            }),
+            hi: super::super::flow_range_produce::finite(hi).map(|value| {
+                super::super::flow_range::Endpoint::new(
+                    super::super::flow_range::BoundKey::Const(value),
+                    false,
+                )
+            }),
+            extra_hi: Vec::new(),
+        })
+    }
+
+    /// Combine symbolic conversion bounds with destination slot bounds using the same
+    /// endpoint-selection policy as `range_of_expr` so `x ↤ e` matches `x ← e ↦ T`.
+    pub(in crate::passes::typecheck) fn integer_conversion_assign_range(
+        &self,
+        slot_ty: TypeId,
+        source: &HirExpression,
+        recovery: Option<&HirExpression>,
+        params: &[Symbol],
+        is_builtin_route: bool,
+    ) -> super::super::flow_range::IntRange {
+        let symbolic = self
+            .integer_conversion_range(slot_ty, source, recovery, params, is_builtin_route)
+            .unwrap_or_default();
+        let absolute = self.integer_slot_range(slot_ty).unwrap_or_default();
+        super::super::flow_range::IntRange {
+            lo: super::super::flow_range_produce::pick_lower(
+                symbolic.lo.into_iter().chain(absolute.lo),
+            ),
+            hi: super::super::flow_range_produce::pick_upper(
+                symbolic.hi.into_iter().chain(absolute.hi),
+            ),
+            extra_hi: symbolic.extra_hi,
+        }
+        .normalized()
+    }
 }

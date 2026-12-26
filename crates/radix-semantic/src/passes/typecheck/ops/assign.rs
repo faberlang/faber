@@ -322,19 +322,37 @@ impl TypeChecker<'_> {
         expr_id: radix_hir::HirId,
         target: &mut HirExpression,
         source: &mut HirExpression,
-        recovery: Option<&mut HirExpression>,
+        mut recovery: Option<&mut HirExpression>,
         params: &[Symbol],
         span: Span,
     ) -> TypeId {
+        let saved_target_fact = match &target.kind {
+            HirExpressionKind::Path(def_id) => {
+                self.lookup_binding(*def_id).map(|info| (*def_id, info))
+            }
+            _ => None,
+        };
+        let saved_target_range = match &target.kind {
+            HirExpressionKind::Path(def_id)
+                if self
+                    .lookup_binding(*def_id)
+                    .is_some_and(|info| self.is_plain_integer(info.ty)) =>
+            {
+                self.flow.range_flow.get(*def_id).cloned()
+            }
+            _ => None,
+        };
         self.invalidate_assignment_target(target);
         let target_ty = self.check_lvalue(target);
         if target_ty == self.error_type {
             self.check_expr(source);
+            self.invalidate_assignment_target(target);
             return self.error_type;
         }
         self.check_loop_shape_map_store(target, span, "[] ↤");
         if self.reject_copy_into_value(source) {
             self.check_expr(source);
+            self.invalidate_assignment_target(target);
             return target_ty;
         }
         // The destination type must resolve before conversion checking: an
@@ -348,7 +366,16 @@ impl TypeChecker<'_> {
                 target.span,
             );
             self.check_expr(source);
+            self.invalidate_assignment_target(target);
             return self.error_type;
+        }
+        if let Some((def_id, info)) = saved_target_fact {
+            self.reinstate_flow_fact(def_id, info);
+            // WHY: source and fallback evaluate before the store overwrites `def_id`,
+            // so self-referential `v ↤ v + 1` observes pre-store intervals.
+            if let Some(range) = saved_target_range.as_ref() {
+                self.flow.range_flow.assume(def_id, range);
+            }
         }
         let mut conversion_target = HirConversionTarget::Type(target_ty);
         let mut route = None;
@@ -357,7 +384,7 @@ impl TypeChecker<'_> {
             source,
             &mut conversion_target,
             params,
-            recovery,
+            recovery.as_deref_mut(),
             &mut route,
             true,
             span,
@@ -373,7 +400,21 @@ impl TypeChecker<'_> {
                 radix_diagnostics::DiagnosticId::ConversionAssignRouteUnsupported,
                 span,
             );
+            self.invalidate_assignment_target(target);
             return self.error_type;
+        }
+        let assigned_range = (result_ty != self.error_type).then(|| {
+            self.integer_conversion_assign_range(
+                target_resolved,
+                source,
+                recovery.as_deref(),
+                params,
+                route.is_none(),
+            )
+        });
+        self.invalidate_assignment_target(target);
+        if let Some(range) = assigned_range {
+            self.seed_assigned_integer_range(target, range);
         }
         self.invalidate_loop_alias_binding(target);
         target_ty
