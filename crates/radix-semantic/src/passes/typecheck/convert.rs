@@ -1263,7 +1263,7 @@ impl TypeChecker<'_> {
         source: &mut HirExpression,
         target: &mut HirConversionTarget,
         params: &[Symbol],
-        recovery: Option<&mut HirExpression>,
+        mut recovery: Option<&mut HirExpression>,
         route: &mut Option<radix_hir::HirConversionRoute>,
         is_assign: bool,
         span: radix_lexer::Span,
@@ -1321,29 +1321,41 @@ impl TypeChecker<'_> {
         if let Some(refusal) = self.check_shaped_scalar_firewall(source_ty, target_resolved, span) {
             return refusal;
         }
-        if self.conversion_has_symbolic_policy(params) {
-            return self.check_symbolic_policy_conversion(
+        let result_ty = if self.conversion_has_symbolic_policy(params) {
+            self.check_symbolic_policy_conversion(
                 expr_id,
                 source,
                 source_ty,
                 *target,
                 target_resolved,
                 params,
-                recovery,
+                recovery.as_deref_mut(),
                 is_assign,
                 span,
-            );
-        }
-        self.check_conversion_rows(
+            )
+        } else {
+            self.check_conversion_rows(
+                source,
+                source_ty,
+                target,
+                target_resolved,
+                params,
+                recovery.as_deref_mut(),
+                route,
+                span,
+            )
+        };
+        self.check_explicit_conversion_fact_loss(
             source,
             source_ty,
-            target,
             target_resolved,
             params,
-            recovery,
+            recovery.as_deref(),
             route,
+            result_ty,
             span,
-        )
+        );
+        result_ty
     }
 
     /// True when the active error sink would be inferred or accumulated by a

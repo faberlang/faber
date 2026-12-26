@@ -355,6 +355,8 @@ fn diagnostic_entries_carry_groups_and_coherent_deprecation_specs() {
         DiagnosticId::NarrowingAnnotationGuard,
         DiagnosticId::WarnBatchHostSync,
         DiagnosticId::WarnBatchHostSync038,
+        DiagnosticId::KernelConversionFactLost,
+        DiagnosticId::KernelFlowFactLost,
     ] {
         assert!(
             perf_ids.contains(&expected_perf),

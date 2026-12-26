@@ -36,7 +36,22 @@ impl TypeChecker<'_> {
         target: &mut HirExpression,
         span: Span,
     ) {
+        let saved_target_range = match &target.kind {
+            HirExpressionKind::Path(def_id)
+                if self
+                    .lookup_binding(*def_id)
+                    .is_some_and(|info| self.is_plain_integer(info.ty)) =>
+            {
+                self.flow.range_flow.get(*def_id).cloned()
+            }
+            _ => None,
+        };
         self.invalidate_assignment_target(target);
+        self.check_assign_fact_loss(
+            target,
+            saved_target_range.as_ref(),
+            &super::super::flow_range::IntRange::default(),
+        );
         let target_ty = self.check_lvalue(target);
         if !self.is_integer(target_ty) {
             self.invalid_operand_types(
@@ -182,9 +197,11 @@ impl TypeChecker<'_> {
         self.record_store_index_proof(target);
         self.invalidate_assignment_target(target);
         if let Some(range) = assigned_range {
+            self.check_assign_fact_loss(target, saved_target_range.as_ref(), &range);
             self.seed_assigned_integer_range(target, range);
         }
         if let HirExpressionKind::Path(def_id) = &target.kind {
+            self.attach_fact_loss_binding(value, *def_id);
             self.seed_text_binding_facts(*def_id, value);
         }
         if !self.update_assigned_edge_view_facts(target, value) {
@@ -414,7 +431,11 @@ impl TypeChecker<'_> {
         });
         self.invalidate_assignment_target(target);
         if let Some(range) = assigned_range {
+            self.check_assign_fact_loss(target, saved_target_range.as_ref(), &range);
             self.seed_assigned_integer_range(target, range);
+        }
+        if let HirExpressionKind::Path(def_id) = &target.kind {
+            self.attach_fact_loss_binding(source, *def_id);
         }
         self.invalidate_loop_alias_binding(target);
         target_ty

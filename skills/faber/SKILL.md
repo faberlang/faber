@@ -579,7 +579,7 @@ suppress intentionally with `@ faber allow(W####)`.
 | `W0003` | Identifier mixes scripts (e.g. Cyrillic look-alike in Latin name) |
 | `W0039` | Unbounded `string` scalar index walks UTF-8 and traps on non-ASCII (use `ascii`, `.bytes()`, or slice/iteration) |
 | `W0046` | Nesting-weighted cognitive complexity exceeds budget (default **12**; tune `[check] complexity-budget`, gate with `faber check --deny W0046`) |
-| `W0053`, `W0061`, `W0062` | Device-intent performance lints (active inside `kernel`, `do device`, `do batch`; silent in plain host code) |
+| `W0053`, `W0061`, `W0062`, `W0074`, `W0075` | Device-intent performance lints (active inside `kernel`, `for … thread lane`, `do device`, `do batch`; silent in plain host code) |
 | `W0055` | Escaped `\"` inside `"…"` — rewrite with raw guillemets `«…»` |
 | `W0059` | Retired import binding form (use bare `import from "…"` or `let name` / `let { … }`) |
 | `W0064` | Deprecated I/O keyword (`print`/`write`/`warn`/`debug`/`read line`) — use `norma:console` (`console.out ⇇ "§\n"(x)`, `console.read_line()`) |

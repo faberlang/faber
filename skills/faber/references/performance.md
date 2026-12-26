@@ -316,10 +316,19 @@ main {
   solvers), `unsafe` (`relaxed` + may drop unproven index checks); `--safe` /
   `[device] safe = true` forces `default`, `--deterministic` pins FMA and
   reductions and on Metal selects software `kir_math_*`
-  (`#pragma clang fp contract(off)`) expansions. `W0053`/`W0061`/`W0062` fire
-  only in device-intent blocks. Kernel indices are `i32` (`E0680` on bare
-  `signed`); `i64`/`u64`/`d64` run per target (Metal carries them); `f64` runs
-  on CPU/CUDA and is refused on Metal/WGSL/AMD (`E1183`).
+  (`#pragma clang fp contract(off)`) expansions. The performance-lint family
+  (`W0053`/`W0061`/`W0062`/`W0074`/`W0075`) fires only in device-intent
+  blocks (all kernel tiers including `relaxed`/`unsafe`, `for … thread lane`,
+  and `do device`/`do batch`), staying silent in plain host code: **`W0074`**
+  warns when a fallback (`⊥`) or lossy (`wrapping`/`saturating`) conversion
+  on a `size` parameter or bounded integer drops a bound or axis identity (fix
+  by asserting `assert C ∈ 1 ‥ N` and binding directly with `let`); **`W0075`**
+  warns when a `mut` store, `if`-join, or `when` merge degrades an axis-linked
+  or index/loop-bound/divisor integer (fix with `let` + `.maximum()` /
+  `.minimum()`, or a ranged cell such as `trapping<i32, 0 ‥ C>`). Kernel
+  indices are `i32` (`E0680` on bare `signed`); `i64`/`u64`/`d64` run per
+  target (Metal carries them); `f64` runs on CPU/CUDA and is refused on
+  Metal/WGSL/AMD (`E1183`).
 
 ### Stencils, reductions & row ops
 

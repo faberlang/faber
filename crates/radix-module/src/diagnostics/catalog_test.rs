@@ -270,6 +270,8 @@ fn warning_codes_are_stable() {
         (WarningKind::LicenseComment, "WARN050"),
         (WarningKind::UnitStepUnboundedLoop, "WARN051"),
         (WarningKind::PreferMembership, "WARN052"),
+        (WarningKind::KernelConversionFactLost, "WARN053"),
+        (WarningKind::KernelFlowFactLost, "WARN054"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

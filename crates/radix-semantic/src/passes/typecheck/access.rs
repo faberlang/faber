@@ -1504,6 +1504,7 @@ impl TypeChecker<'_> {
         {
             result = self.text_range_result_type(payload, object, start, end, *kind);
         }
+        self.mark_fact_sensitive_expr(index);
         super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
         super::tensor_index::reject_tensor_leading_index_oob(self, obj_ty, index);
         super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);
@@ -1711,6 +1712,7 @@ impl TypeChecker<'_> {
             self.types.get(resolved).clone()
         {
             self.check_tensor_bracket_index(elem, shape, idx_ty, index.span);
+            self.mark_fact_sensitive_expr(index);
             super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
             super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);
             return elem;

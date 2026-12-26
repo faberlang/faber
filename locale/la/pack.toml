@@ -7904,6 +7904,14 @@ help = "scribe `{suggestion}`: intervallum finitum explicari et per vias filorum
 message = "comparationes iteratae contra eundem valorem `{operator}` uti possunt"
 help = "substitue per `{suggestion}`"
 
+[diagnostics.W0074]
+message = "haec conversio in `{subject}` intra nucleum aut viam fili finem notum aut identitatem axis dimittit"
+help = "finem per `{adfirma}` adfirma (velut `{adfirma} {subject} ∈ 1 ‥ N`) et directe per `{sit}` sine subsidiario aut modo amittente liga"
+
+[diagnostics.W0075]
+message = "haec assignatio aut coniunctio ramorum in `{subject}` intra nucleum aut viam fili finem notum aut factum axis dimittit"
+help = "fines per `{sit}` et `.maximus()` / `.minimus()` serva, aut in cellam integram terminatam velut `{exactus}<i32, 0 ‥ C>` conde"
+
 [diagnostics.ERR001]
 message = "tabula non inventa"
 help = "Inspice utrum via exstat et adiri possit."

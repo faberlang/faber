@@ -456,7 +456,7 @@ impl TypeChecker<'_> {
                 }
                 self.record_control_destinations(expr.id, coordinates, *thread, false, 1);
                 if unclaimed.is_empty() {
-                    super::lockstep::check_lockstep_expr(
+                    super::lockstep::check_lockstep_expr_with_lane(
                         self,
                         sources,
                         coordinates,
@@ -468,6 +468,7 @@ impl TypeChecker<'_> {
                             .last()
                             .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         thread.is_some(),
+                        thread.is_some_and(|filum| filum.mode == radix_hir::HirFilumMode::Lane),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,
@@ -479,7 +480,7 @@ impl TypeChecker<'_> {
                     for (def_id, _) in &unclaimed {
                         self.insert_binding(*def_id, number);
                     }
-                    let ty = super::lockstep::check_lockstep_expr(
+                    let ty = super::lockstep::check_lockstep_expr_with_lane(
                         self,
                         sources,
                         coordinates,
@@ -491,6 +492,7 @@ impl TypeChecker<'_> {
                             .last()
                             .is_some_and(|(_, ids)| ids.contains(&expr.id)),
                         thread.is_some(),
+                        thread.is_some_and(|filum| filum.mode == radix_hir::HirFilumMode::Lane),
                         guard.as_mut(),
                         filter.as_deref_mut(),
                         body,

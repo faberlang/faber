@@ -395,6 +395,12 @@ pub enum WarningKind {
     /// Repeated equality/inequality comparisons against the same stable operand
     /// can be expressed with collection membership (`∈` / `∉`).
     PreferMembership,
+    /// A fallback or lossy conversion inside a kernel or thread lane discards
+    /// a known integer bound or symbolic axis identity.
+    KernelConversionFactLost,
+    /// A mutable store or branch merge inside a kernel or thread lane degrades
+    /// a proven range or symbolic axis fact.
+    KernelFlowFactLost,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

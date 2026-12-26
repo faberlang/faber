@@ -2765,6 +2765,7 @@ impl TypeChecker<'_> {
         target: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        self.check_implicit_lossy_store_fact_loss(expr, source_ty, target);
         let source = HirExpression {
             id: expr.id,
             kind: std::mem::replace(&mut expr.kind, HirExpressionKind::Error),

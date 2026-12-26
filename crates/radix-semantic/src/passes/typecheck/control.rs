@@ -1011,6 +1011,7 @@ impl TypeChecker<'_> {
         let field_before_branches = self.flow.field_facts.clone();
         let persistent_before_branches = self.flow.persistent_field_facts.clone();
         let has_then_catch = then_catch.is_some();
+        let fact_loss_checkpoint = self.fact_loss_checkpoint();
         let (then_ty, then_state, then_diverges, then_tail_range) = self.with_flow_frame(|tc| {
             if let Some(catch) = then_catch {
                 let slot = tc.fresh_catch_slot();
@@ -1113,8 +1114,22 @@ impl TypeChecker<'_> {
             expr_id,
             &incoming,
             !has_then_catch && else_block.is_some(),
-            (then_diverges, then_tail_range, &then_state),
-            (else_diverges, else_tail_range, &else_state),
+            (
+                then_diverges,
+                then_tail_range,
+                &then_state,
+                then_block.expr.as_deref(),
+            ),
+            (
+                else_diverges,
+                else_tail_range,
+                &else_state,
+                else_block
+                    .as_deref()
+                    .and_then(|block| block.expr.as_deref()),
+            ),
+            then_ty,
+            cond.span,
         );
 
         // Apply the normal-edge join to the statement's continuation. The
@@ -1130,6 +1145,15 @@ impl TypeChecker<'_> {
             .flatten()
             .collect();
             let joined = self.join_flow_states(&incoming, &normal_states);
+            if !then_diverges && !else_diverges {
+                self.check_if_join_fact_loss(
+                    fact_loss_checkpoint,
+                    &incoming.bindings,
+                    &incoming.ranges,
+                    &joined.ranges,
+                    cond.span,
+                );
+            }
             self.apply_flow_state(&incoming, &joined);
         }
         self.loop_facts.loop_aliases = match (then_diverges, else_diverges) {
@@ -2227,20 +2251,33 @@ impl TypeChecker<'_> {
         (ty, state, tail_range)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_if_expr_symbolic_range(
         &mut self,
         expr_id: radix_hir::HirId,
         incoming: &FlowEdgeState,
         eligible: bool,
-        then_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
-        else_branch: (bool, Option<super::flow_range::IntRange>, &FlowEdgeState),
+        then_branch: (
+            bool,
+            Option<super::flow_range::IntRange>,
+            &FlowEdgeState,
+            Option<&HirExpression>,
+        ),
+        else_branch: (
+            bool,
+            Option<super::flow_range::IntRange>,
+            &FlowEdgeState,
+            Option<&HirExpression>,
+        ),
+        then_ty: TypeId,
+        cond_span: Span,
     ) {
         self.store_state.flow_symbolic_expr_ranges.remove(&expr_id);
         if !eligible {
             return;
         }
-        let (then_diverges, then_range, then_state) = then_branch;
-        let (else_diverges, else_range, else_state) = else_branch;
+        let (then_diverges, then_range, then_state, then_expr) = then_branch;
+        let (else_diverges, else_range, else_state, else_expr) = else_branch;
         let joined = match (then_diverges, else_diverges) {
             (false, false) => {
                 let (Some(tr), Some(er)) = (then_range.as_ref(), else_range.as_ref()) else {
@@ -2251,24 +2288,35 @@ impl TypeChecker<'_> {
                     &|def_id| self.declared_binding_lo(def_id),
                 )
             }
-            (false, true) => then_range,
-            (true, false) => else_range,
+            (false, true) => then_range.clone(),
+            (true, false) => else_range.clone(),
             (true, true) => None,
         };
-        let Some(joined) = joined else {
-            return;
-        };
-        // WHY: a branch block may return or bind a block-local `let`; strip any
-        // `DefId` not visible before the `if`/`when` so branch-local names never escape.
-        let sanitized = super::flow_range_produce::filter_range_subjects(joined, |def_id| {
-            incoming.bindings.contains_key(&def_id)
-                || self.fn_scope.size_params.contains_def(def_id)
-                || self.const_values.consts.contains_key(&def_id)
-                || self
-                    .resolver
-                    .get_symbol(def_id)
-                    .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
+        let sanitized = joined.map_or_else(super::flow_range::IntRange::default, |range| {
+            // WHY: a branch block may return or bind a block-local `let`; strip any
+            // `DefId` not visible before the `if`/`when` so branch-local names never escape.
+            super::flow_range_produce::filter_range_subjects(range, |def_id| {
+                incoming.bindings.contains_key(&def_id)
+                    || self.fn_scope.size_params.contains_def(def_id)
+                    || self.const_values.consts.contains_key(&def_id)
+                    || self
+                        .resolver
+                        .get_symbol(def_id)
+                        .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam)
+            })
         });
+        if !then_diverges && !else_diverges {
+            self.check_when_merge_fact_loss(
+                expr_id,
+                then_expr,
+                else_expr,
+                then_range.as_ref(),
+                else_range.as_ref(),
+                &sanitized,
+                then_ty,
+                cond_span,
+            );
+        }
         if !sanitized.is_unbounded() {
             self.store_state
                 .flow_symbolic_expr_ranges

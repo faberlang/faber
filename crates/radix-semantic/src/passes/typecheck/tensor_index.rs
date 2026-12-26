@@ -2134,6 +2134,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
         .types
         .intern_index(IndexExpr::Literal(slots_len as u64));
     index.ty = Some(checker.types.bounded_array(index_elem, capacity));
+    checker.mark_fact_sensitive_expr(index);
     if !has_range {
         warn_unproven_kernel_index(checker, receiver_ty, index);
         return elem;

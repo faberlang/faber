@@ -51,6 +51,7 @@ use radix_types::Magnus;
 /// A temporary scope and loop-shape context are restored before returning.
 /// Excess coordinates are all installed for body recovery after their diagnostic;
 /// neither binder recovery nor the body's tail expression changes the unit result.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_lockstep_expr(
     checker: &mut TypeChecker<'_>,
@@ -61,6 +62,39 @@ pub(super) fn check_lockstep_expr(
     guard_prelude_len: usize,
     carried_head: bool,
     threaded: bool,
+    guard: Option<&mut radix_hir::HirLoopGuard>,
+    filter: Option<&mut HirExpression>,
+    body: &mut HirBlock,
+    span: Span,
+) -> TypeId {
+    check_lockstep_expr_with_lane(
+        checker,
+        sources,
+        coordinates,
+        bindings,
+        mutable,
+        guard_prelude_len,
+        carried_head,
+        threaded,
+        false,
+        guard,
+        filter,
+        body,
+        span,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_lockstep_expr_with_lane(
+    checker: &mut TypeChecker<'_>,
+    sources: &mut [HirExpression],
+    coordinates: &[(DefId, Symbol)],
+    bindings: &[(DefId, Symbol)],
+    mutable: bool,
+    guard_prelude_len: usize,
+    carried_head: bool,
+    threaded: bool,
+    lane_body: bool,
     guard: Option<&mut radix_hir::HirLoopGuard>,
     filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
@@ -339,7 +373,16 @@ pub(super) fn check_lockstep_expr(
     {
         checker.seed_coordinates(first_ty, Some(first), coordinates);
     }
+    for source in sources.iter() {
+        checker.mark_loop_bounds_fact_sensitive(source);
+    }
+    if lane_body {
+        checker.flow.fact_loss.thread_lane_body_depth += 1;
+    }
     checker.check_loop_block_guarded_over(sources.iter(), guard_prelude_len, guard, filter, body);
+    if lane_body {
+        checker.flow.fact_loss.thread_lane_body_depth -= 1;
+    }
     checker.release_range_binders(coordinates.iter().map(|(def_id, _)| *def_id));
     checker.pop_scope();
     checker.vacuum_type()

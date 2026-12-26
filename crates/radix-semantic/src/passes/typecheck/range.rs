@@ -146,6 +146,7 @@ pub(super) fn check_range_product_expr(
     // body can narrow against the walked range; the release below forgets
     // those facts when the binder leaves scope.
     for ((def_id, name), range) in bindings.iter().zip(ranges.iter()) {
+        checker.mark_loop_bounds_fact_sensitive(range);
         checker.seed_range_loop_binder(*def_id, *name, range);
         if has_computed_endpoint(range) {
             checker.loop_facts.computed_range_binders.insert(*def_id);

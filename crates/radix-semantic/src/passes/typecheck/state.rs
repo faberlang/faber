@@ -1964,6 +1964,9 @@ pub(crate) struct FlowRefinementTables {
 
     /// Synchronized stack of per-block assertion-refinement undo frames.
     pub(super) assert_stack: CheckerAssertStack,
+
+    /// Deferred `W0075` noise-guard state and active `thread lane` body depth.
+    pub(super) fact_loss: super::ops::flow_fact_loss::FactLossState,
 }
 
 impl InferState {

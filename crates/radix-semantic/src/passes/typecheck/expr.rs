@@ -2344,6 +2344,13 @@ impl TypeChecker<'_> {
                 .push((root, rank, prefix));
             true
         });
+        if matches!(mode, radix_hir::HirForMode::Range) {
+            self.mark_loop_bounds_fact_sensitive(iter);
+        }
+        let is_lane_body = filum.is_some_and(|f| f.mode == radix_hir::HirFilumMode::Lane);
+        if is_lane_body {
+            self.flow.fact_loss.thread_lane_body_depth += 1;
+        }
         self.check_loop_block_guarded_over_with_map_key(
             iter,
             proven_map_key,
@@ -2352,6 +2359,9 @@ impl TypeChecker<'_> {
             filter,
             block,
         );
+        if is_lane_body {
+            self.flow.fact_loss.thread_lane_body_depth -= 1;
+        }
         if pushed_group_prefix {
             self.loop_facts.group_prefix_stack.pop();
         }

@@ -42,6 +42,8 @@ mod aggregate_compare;
 mod assign;
 /// Equality, approximate/fuzzy equality, ordering, and enum-order comparisons.
 mod compare;
+/// Performance warnings (`W0074` / `W0075`) for lost static range and axis facts.
+pub(in crate::passes::typecheck) mod flow_fact_loss;
 /// Product glyphs (`⋅`, `×`, `⊗`, `⊙`, `⊘`) and equal-shape aggregate `+`/`-`.
 mod glyphs;
 /// Set inclusion (`⊂`, `⊆`, `⊃`, `⊇`) admission and canonical method rewrite.
@@ -514,6 +516,9 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
+        if op == HirBinOp::Div {
+            self.mark_fact_sensitive_expr(rhs);
+        }
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;
@@ -533,6 +538,7 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> TypeId {
+        self.mark_fact_sensitive_expr(rhs);
         let (lhs_ty, rhs_ty) = self.check_arithmetic_operands(lhs, rhs, expected);
         if let Some(bottom) = self.eager_bottom(lhs_ty, rhs_ty) {
             return bottom;

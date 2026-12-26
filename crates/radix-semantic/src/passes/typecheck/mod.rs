@@ -1101,6 +1101,7 @@ impl<'a> TypeChecker<'a> {
                 persistent_field_facts: FxHashMap::default(),
                 range_flow: flow_range::RangeFlow::default(),
                 assert_stack: CheckerAssertStack::default(),
+                fact_loss: ops::flow_fact_loss::FactLossState::default(),
             },
             index_infer,
             policy_infer: radix_types::policy_inference::PolicyInference::default(),
@@ -1384,6 +1385,8 @@ impl<'a> TypeChecker<'a> {
 
         // Instantiate and check field-walking generic templates per concrete witness before finalization.
         self.specialize_field_walk_templates(hir);
+
+        self.flush_flow_fact_loss_warnings();
 
         // All body constraints must exist before canonicalization memoizes their solutions.
         self.finalize_hir(hir);

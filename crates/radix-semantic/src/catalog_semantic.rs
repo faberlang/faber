@@ -145,6 +145,8 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::LicenseComment,
     WarningKind::UnitStepUnboundedLoop,
     WarningKind::PreferMembership,
+    WarningKind::KernelConversionFactLost,
+    WarningKind::KernelFlowFactLost,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -155,6 +157,8 @@ pub const PERFORMANCE_WARNINGS: &[WarningKind] = &[
     WarningKind::UnprovenKernelIndex,
     WarningKind::NarrowingAnnotationGuard,
     WarningKind::BatchHostSync,
+    WarningKind::KernelConversionFactLost,
+    WarningKind::KernelFlowFactLost,
 ];
 
 // STABLE CODES
@@ -2159,6 +2163,18 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN052",
             help: Some(
                 "use `∈` or `∉` with a list literal instead of repeated comparisons against the same value",
+            ),
+        },
+        WarningKind::KernelConversionFactLost => DiagnosticSpec {
+            code: "WARN053",
+            help: Some(
+                "assert the bound with `assert` (for example `assert C ∈ 1 ‥ N`) and bind directly with `let` without a fallback or lossy policy",
+            ),
+        },
+        WarningKind::KernelFlowFactLost => DiagnosticSpec {
+            code: "WARN054",
+            help: Some(
+                "preserve bounds with `let` and `.maximum()` / `.minimum()`, or store into a ranged integer cell such as `trapping<i32, 0 ‥ C>`",
             ),
         },
     }

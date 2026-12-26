@@ -684,6 +684,11 @@ pub(super) struct RangeSnapshot {
 }
 
 impl RangeSnapshot {
+    /// Borrow a binding's interval recorded in this snapshot, if any.
+    pub(super) fn fact(&self, subject: DefId) -> Option<&IntRange> {
+        self.facts.get(&subject)
+    }
+
     /// Strip endpoints whose live-length version differs from their source's current version,
     /// then drop facts left with no endpoints. Versions are identities, not numeric orderings.
     fn prune_stale(&mut self) {

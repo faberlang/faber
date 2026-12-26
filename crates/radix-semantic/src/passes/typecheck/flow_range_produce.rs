@@ -980,7 +980,7 @@ impl TypeChecker<'_> {
     /// Recover a size parameter's symbolic extent from the active function map or resolver.
     /// `None` means no recognized parameter identity. Names use the current checker context;
     /// callers must not compare unrelated modules' interned symbols.
-    fn size_param_bound(&self, def_id: DefId) -> Option<BoundKey> {
+    pub(super) fn size_param_bound(&self, def_id: DefId) -> Option<BoundKey> {
         let name = if self.fn_scope.size_params.contains_def(def_id) {
             self.fn_scope.size_params.name_for_def(def_id)?
         } else {
@@ -2231,6 +2231,7 @@ impl TypeChecker<'_> {
         let Some(init) = local.init.as_ref() else {
             return;
         };
+        self.attach_fact_loss_binding(init, local.def_id);
         self.seed_text_binding_facts(local.def_id, init);
         let Some(binding) = self.lookup_binding(local.def_id) else {
             return;
