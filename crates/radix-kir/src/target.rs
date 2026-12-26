@@ -122,7 +122,8 @@ pub enum VectorAlign {
 /// The math library a printer lowers `Math` to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MathLibrary {
-    /// MSL's `precise::` functions at the default tier, `fast::` under `relaxed`.
+    /// MSL's `precise::*` functions at the default bounded tier (`kir_math_*`
+    /// under `--deterministic`), `fast::*` under `relaxed`/`unsafe`.
     MetalPreciseFast,
     /// libdevice `__nv_*`, with the fast variants under `relaxed`.
     Libdevice,

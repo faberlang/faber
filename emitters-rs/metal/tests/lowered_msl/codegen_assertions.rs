@@ -1472,3 +1472,66 @@ fn record_scale_and_indexed_word_alignment_emit_aligned_ptr_or_packed_helpers_on
         }
     }
 }
+
+#[test]
+fn softmax_math_tier_dispatch_matches_metal_contract() {
+    use radix_kir_lower::row_stats::{RowKind, RowParam, RowStatSpec, build_classes};
+
+    let target = Target::metal();
+    for (tier, determinism) in [
+        (KernelTier::Default, Determinism::Bounded),
+        (KernelTier::Default, Determinism::Deterministic),
+        (KernelTier::Relaxed, Determinism::Bounded),
+        (KernelTier::Unsafe, Determinism::Bounded),
+    ] {
+        let spec = RowStatSpec {
+            name: "softmax".into(),
+            kind: RowKind::Softmax { mask: None },
+            params: vec![
+                RowParam::Input("x".into(), ScalarType::F32),
+                RowParam::Output("out".into(), ScalarType::F32),
+            ],
+            rows: Size::lit(4),
+            width: Size::lit(128),
+            epsilon: None,
+            scale: None,
+            determinism,
+        };
+        let programs = build_classes(&spec, &target, tier).expect("softmax builds");
+        assert!(!programs.is_empty());
+        for program in &programs {
+            let text = print_msl(program);
+            match (tier, determinism) {
+                (KernelTier::Default, Determinism::Bounded) => {
+                    assert!(
+                        text.contains("precise::exp("),
+                        "expected precise::exp in Default Bounded softmax:\n{text}"
+                    );
+                    assert!(!text.contains("kir_math_exp("), "{text}");
+                    assert!(!text.contains("KIR_HELPER_MATH_EXP"), "{text}");
+                    assert!(!text.contains("fast::exp("), "{text}");
+                    assert!(!text.contains("#pragma clang fp contract(off)"), "{text}");
+                }
+                (_, Determinism::Deterministic) => {
+                    assert!(
+                        text.contains("kir_math_exp(")
+                            && text.contains("KIR_HELPER_MATH_EXP")
+                            && text.contains("#pragma clang fp contract(off)"),
+                        "expected kir_math_exp in Deterministic softmax:\n{text}"
+                    );
+                    assert!(!text.contains("precise::exp("), "{text}");
+                    assert!(!text.contains("fast::exp("), "{text}");
+                }
+                (KernelTier::Relaxed | KernelTier::Unsafe, Determinism::Bounded) => {
+                    assert!(
+                        text.contains("fast::exp("),
+                        "expected fast::exp in {tier:?} Bounded softmax:\n{text}"
+                    );
+                    assert!(!text.contains("kir_math_exp("), "{text}");
+                    assert!(!text.contains("KIR_HELPER_MATH_EXP"), "{text}");
+                    assert!(!text.contains("precise::exp("), "{text}");
+                }
+            }
+        }
+    }
+}

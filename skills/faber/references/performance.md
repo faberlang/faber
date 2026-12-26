@@ -309,13 +309,17 @@ main {
 }
 ```
 
-- **Tiers & limits:** `default` (IEEE floats, FMA + reordered reductions),
-  `relaxed` (~2× on division-heavy solvers), `unsafe` (`relaxed` + may drop
-  unproven index checks); `--safe` / `[device] safe = true` forces `default`,
-  `--deterministic` pins FMA and reductions. `W0053`/`W0061`/`W0062` fire only
-  in device-intent blocks. Kernel indices are `i32` (`E0680` on bare `signed`);
-  `i64`/`u64`/`d64` run per target (Metal carries them); `f64` runs on CPU/CUDA
-  and is refused on Metal/WGSL/AMD (`E1183`).
+- **Tiers & limits:** `default` (IEEE floats, FMA + reordered reductions;
+  on Metal, native `precise::*` transcendentals and `1.0f / precise::sqrt` for
+  `rsqrt`, keeping `kir_math_erf`/`kir_math_hypot` where MSL has no intrinsic),
+  `relaxed` (`fast::*` transcendentals + `fast::divide`, ~2× on division-heavy
+  solvers), `unsafe` (`relaxed` + may drop unproven index checks); `--safe` /
+  `[device] safe = true` forces `default`, `--deterministic` pins FMA and
+  reductions and on Metal selects software `kir_math_*`
+  (`#pragma clang fp contract(off)`) expansions. `W0053`/`W0061`/`W0062` fire
+  only in device-intent blocks. Kernel indices are `i32` (`E0680` on bare
+  `signed`); `i64`/`u64`/`d64` run per target (Metal carries them); `f64` runs
+  on CPU/CUDA and is refused on Metal/WGSL/AMD (`E1183`).
 
 ### Stencils, reductions & row ops
 

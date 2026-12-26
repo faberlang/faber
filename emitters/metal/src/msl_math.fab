@@ -75,13 +75,17 @@ fn use_fast_math(msl_writer.Emitter em) → bool {
     return em.ctx.determinism ≢ "Deterministic" and (em.ctx.tier ≡ "Relaxed" or em.ctx.tier ≡ "Unsafe")
 }
 
-fn emit_unary_sw(mut msl_writer.Emitter em, string flag, string fast_fn, string sw_fn, string arg) → string {
+fn emit_unary_math(mut msl_writer.Emitter em, string flag, string op_name, string arg) → string {
     if use_fast_math(em) {
-        return "§{fn}(§{x})"(fn: fast_fn, x: arg)
+        return "fast::§{op}(§{x})"(op: op_name, x: arg)
     }
 
-    em.need(flag)
-    return "§{fn}(§{x})"(fn: sw_fn, x: arg)
+    if em.ctx.determinism ≡ "Deterministic" {
+        em.need(flag)
+        return "kir_math_§{op}(§{x})"(op: op_name, x: arg)
+    }
+
+    return "precise::§{op}(§{x})"(op: op_name, x: arg)
 }
 
 fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → string ⇥ protocol.EmitError {
@@ -148,19 +152,19 @@ fn emit_trig(mut msl_writer.Emitter em, string func, list<string> args) → stri
 fn emit_transcendental(mut msl_writer.Emitter em, string func, list<string> args) → string ⇥ protocol.EmitError {
     switch func {
         case "Exp" {
-            return emit_unary_sw(mut em, "math_exp", "fast::exp", "kir_math_exp", args[0])
+            return emit_unary_math(mut em, "math_exp", "exp", args[0])
         }
         case "Exp2" {
-            return emit_unary_sw(mut em, "math_exp2", "fast::exp2", "kir_math_exp2", args[0])
+            return emit_unary_math(mut em, "math_exp2", "exp2", args[0])
         }
         case "Log" {
-            return emit_unary_sw(mut em, "math_log", "fast::log", "kir_math_log", args[0])
+            return emit_unary_math(mut em, "math_log", "log", args[0])
         }
         case "Log2" {
-            return emit_unary_sw(mut em, "math_log2", "fast::log2", "kir_math_log2", args[0])
+            return emit_unary_math(mut em, "math_log2", "log2", args[0])
         }
         case "Tanh" {
-            return emit_unary_sw(mut em, "math_tanh", "fast::tanh", "kir_math_tanh", args[0])
+            return emit_unary_math(mut em, "math_tanh", "tanh", args[0])
         }
         case "Erf" {
             em.need("math_erf")
@@ -171,8 +175,12 @@ fn emit_transcendental(mut msl_writer.Emitter em, string func, list<string> args
                 return "fast::pow(§{x}, §{y})"(x: args[0], y: args[1])
             }
 
-            em.need("math_pow")
-            return "kir_math_pow(§{x}, §{y})"(x: args[0], y: args[1])
+            if em.ctx.determinism ≡ "Deterministic" {
+                em.need("math_pow")
+                return "kir_math_pow(§{x}, §{y})"(x: args[0], y: args[1])
+            }
+
+            return "precise::pow(§{x}, §{y})"(x: args[0], y: args[1])
         }
         default {
             return emit_trig(mut em, func, args)
