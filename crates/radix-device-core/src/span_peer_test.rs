@@ -886,6 +886,14 @@ fn mesh_link_matrix_probes_once_per_outer_axis_and_skips_probes_for_single_mesh(
     assert_eq!(runtime.mesh(), Some(&mesh));
     assert_eq!(probes.lock().unwrap().len(), 74);
     assert!(!runtime.any_host_staged);
+    if let LinkMatrix::Mesh { intra_inner, .. } = &runtime.links {
+        assert!(
+            intra_inner.is_empty(),
+            "homogeneous mesh links must not populate O(P*K) intra_inner overrides"
+        );
+    } else {
+        panic!("expected LinkMatrix::Mesh");
+    }
     assert_eq!(runtime.link_class(0, 0), PeerLinkClass::SameDevice);
     assert_eq!(runtime.link_class(0, 3), PeerLinkClass::Peer);
     assert_eq!(runtime.link_class(0, 4), PeerLinkClass::ClusterPeer);

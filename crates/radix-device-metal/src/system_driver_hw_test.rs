@@ -788,7 +788,9 @@ fn system_driver_launch_window_timings() {
                     LAUNCHES as f32
                 );
                 if sample > 0 {
-                    eprintln!("launch-window timed={timed} batched={batched} sample={sample} launches={LAUNCHES} host_ns={host_ns} gpu_ns={gpu_ns}");
+                    eprintln!(
+                        "launch-window timed={timed} batched={batched} sample={sample} launches={LAUNCHES} host_ns={host_ns} gpu_ns={gpu_ns}"
+                    );
                 }
             }
         }
@@ -1044,4 +1046,64 @@ fn system_driver_separates_library_and_pipeline_compilation() {
         timing,
         "release does not compile"
     );
+}
+
+/// Multi-partition Metal workers share one command queue and compiled pipeline cache
+/// while preserving private per-partition buffers and concurrent batch submission.
+#[test]
+fn shared_metal_context_shares_compiled_pipelines_and_keeps_buffers_isolated() {
+    let devices = crate::system_devices();
+    let Some(device) = devices.first() else {
+        eprintln!("skipping: no Metal device enumerated");
+        return;
+    };
+    let shared =
+        crate::SharedMetalContext::open_for_partitions(device.registry_id, 4).expect("shared ctx");
+    let mut drivers: Vec<SystemMetalDriver> = (0..4)
+        .map(|slot| SystemMetalDriver::open_shared(&shared, slot))
+        .collect();
+
+    let mut modules = Vec::with_capacity(4);
+    let mut buffers = Vec::with_capacity(4);
+    for (idx, driver) in drivers.iter_mut().enumerate() {
+        let module = driver
+            .load_module(BUMP_MSL.as_bytes())
+            .expect("module loads");
+        if idx == 0 {
+            assert!(driver.module_compile_timing().library_compile_ns > 0);
+        } else {
+            assert_eq!(
+                driver.module_compile_timing(),
+                Default::default(),
+                "secondary partition {idx} should reuse cached Metal pipelines"
+            );
+        }
+        let buf = driver.alloc(4).expect("alloc private buffer");
+        let seed = (idx as f32) + 1.0;
+        driver.write(buf, 0, &seed.to_ne_bytes()).expect("write");
+        let args = [DriverArg::Buffer(BufferBinding {
+            handle: buf,
+            offset: 0,
+            span: 4,
+        })];
+        driver
+            .launch(module, b"bump", &args, [1, 1, 1], [1, 1, 1])
+            .expect("launch bump");
+        modules.push(module);
+        buffers.push(buf);
+    }
+
+    for driver in &mut drivers {
+        driver.submit().expect("non-blocking submit");
+    }
+    for (idx, (driver, buf)) in drivers.iter_mut().zip(buffers).enumerate() {
+        let raw = driver.read(buf, 0, 4).expect("read bumped float");
+        let got = f32::from_ne_bytes(raw.try_into().expect("4 bytes"));
+        let expected = (idx as f32) + 2.0;
+        assert_eq!(got, expected, "partition {idx} buffer isolation mismatch");
+        driver.release(buf).expect("release buffer");
+    }
+    for (driver, module) in drivers.iter_mut().zip(modules) {
+        driver.release(module).expect("release module");
+    }
 }

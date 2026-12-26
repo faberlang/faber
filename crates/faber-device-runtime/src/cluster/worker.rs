@@ -51,7 +51,7 @@ use radix_device_cuda::{
     CudaDeviceInfo, CudaRuntime, E_CUDA_CONTEXT_LOST, FakeCudaDriver, system_runtime,
 };
 #[cfg(target_os = "macos")]
-use radix_device_metal::{MetalRuntime, SystemMetalDriver, system_devices};
+use radix_device_metal::{MetalRuntime, SharedMetalContext, SystemMetalDriver, system_devices};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{
@@ -351,6 +351,9 @@ struct WorkerState {
     leased: Vec<ReadLease>,
     /// Aggregate bytes retained by outgoing snapshots until their guards are dropped.
     inflight_snapshot_bytes: u64,
+    /// True when one or more Metal partitions hold lazily-encoded uncommitted command buffers
+    /// that should be submitted together before blocking on any single partition.
+    metal_pending_submit: bool,
     /// Terminal dispatch gate, set by cleanup even if native releases reported failures.
     closed: bool,
 }
@@ -500,10 +503,43 @@ fn fake_cuda_devices(config: &ClusterWorkerConfig) -> Vec<CudaDeviceInfo> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
+struct WorkerMetalPool {
+    devices: Vec<radix_device_metal::MetalDeviceInfo>,
+    contexts: BTreeMap<u64, (SharedMetalContext, usize)>,
+}
+
+#[cfg(target_os = "macos")]
+impl WorkerMetalPool {
+    fn open_driver(
+        &mut self,
+        target_ordinal: u32,
+        total_partitions: u32,
+    ) -> Result<SystemMetalDriver, String> {
+        let info = self
+            .devices
+            .get(target_ordinal as usize)
+            .ok_or_else(|| format!("Metal device ordinal {target_ordinal} is absent"))?;
+        let registry_id = info.registry_id;
+        let entry = match self.contexts.entry(registry_id) {
+            std::collections::btree_map::Entry::Occupied(occupied) => occupied.into_mut(),
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                let ctx = SharedMetalContext::open_for_partitions(registry_id, total_partitions)
+                    .map_err(|error| format!("worker Metal open: {error:?}"))?;
+                vacant.insert((ctx, 0))
+            }
+        };
+        let slot = entry.1;
+        entry.1 = entry.1.saturating_add(1);
+        Ok(SystemMetalDriver::open_shared(&entry.0, slot))
+    }
+}
+
 fn open_gpu_partition(
     config: &ClusterWorkerConfig,
     partition: &PartitionConfig,
     local_index: usize,
+    #[cfg(target_os = "macos")] metal_pool: &mut Option<WorkerMetalPool>,
 ) -> Result<(Box<dyn DeviceRuntime>, wire::PartitionDescriptor), String> {
     let target_ordinal = partition
         .device_ordinal
@@ -527,12 +563,12 @@ fn open_gpu_partition(
         WorkerDeviceKind::Metal => {
             #[cfg(target_os = "macos")]
             {
-                let devices = system_devices();
-                let info = devices
-                    .get(target_ordinal as usize)
-                    .ok_or_else(|| format!("Metal device ordinal {target_ordinal} is absent"))?;
-                let driver = SystemMetalDriver::open(info.registry_id)
-                    .map_err(|error| format!("worker Metal open: {error:?}"))?;
+                let total_partitions = u32::try_from(config.partitions.len()).unwrap_or(1);
+                let pool = metal_pool.get_or_insert_with(|| WorkerMetalPool {
+                    devices: system_devices(),
+                    contexts: BTreeMap::new(),
+                });
+                let driver = pool.open_driver(target_ordinal, total_partitions)?;
                 (
                     Box::new(MetalRuntime::new(driver)),
                     DeviceClass::Backend(DeviceBackend::Metal),
@@ -597,6 +633,8 @@ impl WorkerState {
         let engine = Arc::new(CpuLaneEngine::default());
         let mut runtimes = PartitionTable::default();
         let mut partition_descriptors = Vec::new();
+        #[cfg(target_os = "macos")]
+        let mut metal_pool: Option<WorkerMetalPool> = None;
         for (local_index, partition) in config.partitions.iter().enumerate() {
             match config.device {
                 WorkerDeviceKind::Cpu => {
@@ -617,16 +655,26 @@ impl WorkerState {
                     runtimes.insert_idle(partition.id, opened.runtime);
                 }
                 WorkerDeviceKind::Cuda | WorkerDeviceKind::Metal | WorkerDeviceKind::FakeCuda => {
-                    let (runtime, descriptor) =
-                        open_gpu_partition(&config, partition, local_index)?;
+                    let (runtime, descriptor) = open_gpu_partition(
+                        &config,
+                        partition,
+                        local_index,
+                        #[cfg(target_os = "macos")]
+                        &mut metal_pool,
+                    )?;
                     runtimes.insert_idle(partition.id, runtime);
                     partition_descriptors.push(descriptor);
                 }
             }
         }
-        // Probe intra-worker peer links across all local GPU pairs (enables NVLink P2P on CUDA).
+        // Probe intra-worker peer links across all local CUDA/FakeCuda pairs (enables NVLink
+        // P2P on CUDA). Metal partitions classify same-ordinal pairs in-memory on the coordinator
+        // and execute intra-worker copies locally over unified memory without O(K^2) probes.
         let mut local_links = BTreeMap::new();
-        if config.device.is_gpu() && config.partitions.len() > 1 {
+        if config.device.is_gpu()
+            && config.device != WorkerDeviceKind::Metal
+            && config.partitions.len() > 1
+        {
             let endpoints: Vec<(u32, Option<PeerEndpoint>)> = config
                 .partitions
                 .iter()
@@ -701,6 +749,7 @@ impl WorkerState {
             peer_pool: Arc::new(PeerChannelPool::default()),
             leased: Vec::new(),
             inflight_snapshot_bytes: 0,
+            metal_pending_submit: false,
             closed: false,
         })
     }
@@ -792,6 +841,21 @@ impl WorkerState {
         self.completed.insert(CompletionId(0));
         self.used_completions.clear();
         self.retired_through = through;
+        Ok(())
+    }
+
+    /// Non-blockingly commit all lazily-encoded Metal command buffers across idle partitions
+    /// so the GPU executes them concurrently before any per-partition sync/read blocks.
+    fn submit_pending_metal_partitions(&mut self) -> Result<(), WorkerError> {
+        if !self.metal_pending_submit {
+            return Ok(());
+        }
+        self.metal_pending_submit = false;
+        for (_, runtime) in self.runtimes.iter_idle_mut() {
+            runtime
+                .submit()
+                .map_err(|error| WorkerError::from_host("worker Metal batch submit", error))?;
+        }
         Ok(())
     }
 
@@ -1295,6 +1359,9 @@ impl WorkerState {
             }
         }
         self.record_gpu_completion(launch.completion, &[launch.partition]);
+        if self.config.device == WorkerDeviceKind::Metal {
+            self.metal_pending_submit = true;
+        }
         self.complete(launch.completion)?;
         self.stats.completed_launches = self.stats.completed_launches.saturating_add(1);
         let completed = self
@@ -1424,8 +1491,12 @@ impl WorkerState {
             }
         } else {
             let is_gpu = self.config.device.is_gpu();
+            let is_metal = self.config.device == WorkerDeviceKind::Metal;
+            if is_metal {
+                self.submit_pending_metal_partitions()?;
+            }
             let src_rt = self.runtime(src_part)?;
-            if is_gpu {
+            if is_gpu && !is_metal {
                 src_rt
                     .sync()
                     .map_err(|error| WorkerError::from_host("worker local peer sync", error))?;
@@ -1437,7 +1508,7 @@ impl WorkerState {
                 self.release_gpu_events_for_partition(src_part);
             }
             let dst_rt = self.runtime(dst_part)?;
-            let write_res = if is_gpu {
+            let write_res = if is_gpu && !is_metal {
                 dst_rt.write_async(dst_native, destination_byte_offset, &payload)
             } else {
                 dst_rt.write(dst_native, destination_byte_offset, &payload)
@@ -1933,6 +2004,9 @@ fn dispatch(
             completion,
         } => {
             state.check_completion_available(completion)?;
+            if state.config.device == WorkerDeviceKind::Metal {
+                state.submit_pending_metal_partitions()?;
+            }
             state
                 .runtime(partition)?
                 .sync()
@@ -1979,6 +2053,9 @@ fn dispatch(
             after,
         } => {
             state.wait_for(&[after])?;
+            if state.config.device == WorkerDeviceKind::Metal {
+                state.submit_pending_metal_partitions()?;
+            }
             state.sync_gpu_dependency(after)?;
             let chunk = u64::from(wire::Limits::default().max_chunk_bytes);
             let mut messages = Vec::new();
@@ -3580,8 +3657,8 @@ fn serve_channel(
             Message::Close | Message::Cancel => {
                 let cancelled = matches!(envelope.message, Message::Cancel);
                 if identity.role == ChannelRole::Coordinator {
-                    close_worker_state(state);
                     stop.store(true, Ordering::Release);
+                    close_worker_state(state);
                 }
                 let message = if cancelled {
                     Message::Cancelled
@@ -4308,10 +4385,10 @@ pub fn run_worker_with_listener(
                         coordinator && !coordinator_seen.swap(true, Ordering::AcqRel);
                     if let Err(error) = serve_channel(channel, &config, build, &state, &stop) {
                         eprintln!("worker channel ended: {error}");
-                        if is_primary_coordinator {
-                            close_worker_state(&state);
-                            stop.store(true, Ordering::Release);
-                        }
+                    }
+                    if is_primary_coordinator {
+                        stop.store(true, Ordering::Release);
+                        close_worker_state(&state);
                     }
                 }));
             }
