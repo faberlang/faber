@@ -618,6 +618,39 @@ fn f64_bits_to_f32_bits(SplitU64 bits) → signed {
     return f64_normal_to_f32(sign, biased, frac)
 }
 
+fn u16_to_hex(signed val) → string {
+    mut list<string> out ← ["0x"]
+    mut signed shift ← 12
+
+    for ∞ while shift ≽ 0 {
+        let signed d ← (val / pow2_int(shift)) % 16
+        out.append(hex_digit(d))
+        shift ← shift - 4
+    }
+
+    return out.join("")
+}
+
+fn f32_bits_to_bf16_bits(signed f32_bits) → signed {
+    let signed exp ← (f32_bits / 8388608) % 256
+    let signed frac ← f32_bits % 8388608
+    let signed hi16 ← f32_bits / 65536
+
+    if exp ≡ 255 and frac ≢ 0 {
+        return when (hi16 / 64) % 2 ≡ 0 then hi16 + 64 else hi16
+    }
+
+    let signed bias ← 32767 + hi16 % 2
+    return ((f32_bits + bias) / 65536) % 65536
+}
+
+@ public {}
+fn bf16_literal(string bits_text) → string {
+    let SplitU64 f64_bits ← parse_u64_split(bits_text)
+    let signed f32_bits ← f64_bits_to_f32_bits(f64_bits)
+    return "as_type<bfloat>(static_cast<ushort>(§u))"(u16_to_hex(f32_bits_to_bf16_bits(f32_bits)))
+}
+
 @ public {}
 fn float_literal(string ty, string bits_text) → string ⇥ protocol.EmitError {
     if ty ≡ "F32" {

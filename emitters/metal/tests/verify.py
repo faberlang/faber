@@ -935,28 +935,146 @@ def verify_f16_bf16_and_narrowing(generated_units: list[tuple[str, str]]):
         "device half* b_out_f16 [[buffer(3)]]",
         "device bfloat* b_out_bf16 [[buffer(4)]]",
         "KIR_HELPER_FLOAT16",
+        "KIR_HELPER_BFLOAT16",
         "float(b_in_f16[",
         "float4((*(device const half4*)(b_in_f16 + (",
-        "float(b_in_bf16[",
-        "float2(*(device const packed_bfloat2*)(b_in_bf16 + (",
+        "kir_bf16_to_f32(b_in_bf16[",
+        "kir_bf16x2_to_f32(ushort2(*(device const packed_ushort2*)(b_in_bf16 + (",
         "(*(device half4*)(b_out_f16 + (",
-        "(*(device packed_bfloat2*)(b_out_bf16 + (",
+        "(*(device packed_ushort2*)(b_out_bf16 + (",
+        "kir_f32x2_to_bf16_rne(",
         "half(",
         "kir_f32_to_f16_rtz(",
-        "bfloat(",
+        "kir_f32_to_bf16_rne(",
+        "as_type<bfloat>(kir_t",
         "0x7c00u",
         "0x7f80u",
         "float(as_type<half>(ushort((",
         "as_type<float>(((",
         "uint(as_type<ushort>(half(",
-        "uint(as_type<ushort>(bfloat(",
+        "uint(kir_f32_to_bf16_rne(",
     ):
         assert snippet in msl, f"missing {snippet!r} in narrow_floats MSL:\n{msl}"
+    assert "bfloat(" not in msl, f"unexpected bare bfloat(...) cast in narrow_floats MSL:\n{msl}"
+    assert "bfloat2(" not in msl, f"unexpected bare bfloat2(...) cast in narrow_floats MSL:\n{msl}"
     assert "kir_f32_to_f16_rne" not in msl
     assert "kir_bf16_bits_to_f32" not in msl
 
     bindings = progs[0]["dispatch"]["stages"][0]["bindings"]
     assert bindings[-1]["source"] == "FaultRecord", bindings[-1]
+
+
+def verify_bf16_subnormal_safety(generated_units: list[tuple[str, str]]):
+    tid = s_var("ThreadId", s_str("X"))
+    # f64 bits for smallest positive bf16 subnormal (2^-133 = 0x0001 << 16 in f32): 0x37a0_0000_0000_0000 = 4008203594179248128
+    priv_bf16_lut = s_obj(
+        ("name", s_str("bf16_subnormals")),
+        ("elem", ty_scalar("Bf16")),
+        ("len", s_var("Literal", s_num(2))),
+        ("max_len", "(null)"),
+        ("init", s_arr(s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(4008203594179248128)))), s_var("Float", s_obj(("ty", s_str("F32")), ("value", s_num(0)))))),
+    )
+    env = build_kernel_envelope(
+        prog_name="bf16_subnormals",
+        stage_name="bf16_subnormals",
+        determinism="Deterministic",
+        private_arrays=[priv_bf16_lut],
+        params=[
+            param_buf("in_bf16", ty_scalar("Bf16"), "Read"),
+            param_buf("in_u32", ty_scalar("U32"), "Read"),
+            param_buf("out_bf16", ty_scalar("Bf16"), "Write"),
+            param_buf("out_u32", ty_scalar("U32"), "Write"),
+        ],
+        body=[
+            stmt_let(0, expr_load(place_buf("in_bf16", tid))),
+            stmt_let(1, expr_load(place_buf("in_bf16", tid), width="W2", align=s_var("Bytes", s_num(4)))),
+            stmt_let(2, expr_load(place_buf("in_bf16", tid), width="W4", align=s_str("Element"))),
+            stmt_let(3, expr_load(place_priv("bf16_subnormals", expr_const_int("U32", "0")))),
+            stmt_let(4, expr_float_from_bits(expr_load(place_buf("in_u32", tid)), "Brain")),
+            stmt_let(
+                5,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(4)),
+                        ("to", s_str("Bf16")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                6,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(4)),
+                        ("to", s_str("Bf16")),
+                        ("policy", s_str("Trapping")),
+                        ("rounding", s_str("TowardZero")),
+                    ),
+                ),
+            ),
+            stmt_let(
+                7,
+                s_var(
+                    "Convert",
+                    s_obj(
+                        ("value", expr_var(5)),
+                        ("to", s_str("F32")),
+                        ("policy", s_str("Plain")),
+                        ("rounding", s_str("NearestEven")),
+                    ),
+                ),
+            ),
+            stmt_let(8, expr_float_to_bits(s_var("Arith", s_arr(s_str("Add"), expr_var(0), expr_var(7))), "Brain")),
+            stmt_store(place_buf("out_u32", tid), expr_var(8)),
+            stmt_store(place_buf("out_bf16", tid), expr_var(3)),
+            stmt_store(place_buf("out_bf16", tid), expr_var(1), width="W2", align=s_var("Bytes", s_num(4))),
+            stmt_store(place_buf("out_bf16", tid), expr_var(2), width="W4", align=s_str("Element")),
+            stmt_store(place_buf("out_bf16", tid), expr_var(6)),
+        ],
+    )
+    progs = json.loads(run_plugin("emit", "--json", stdin_bytes=make_batch_doc([env])).stdout)
+    msl = progs[0]["msl"]
+    generated_units.append(("bf16_subnormals", msl))
+
+    for snippet in (
+        "KIR_HELPER_BFLOAT16",
+        "as_type<bfloat>(static_cast<ushort>(0x0001u))",
+        "as_type<bfloat>(static_cast<ushort>(0x0000u))",
+        "static inline float kir_bf16_to_f32(bfloat x)",
+        "as_type<float>(static_cast<uint>(as_type<ushort>(x)) << 16u);",
+        "if ((bits & 0x7fffffffu) > 0x7f800000u)",
+        "uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);",
+        "kir_bf16_to_f32(b_in_bf16[",
+        "kir_bf16x2_to_f32(*(device const ushort2*)(b_in_bf16 + (",
+        "kir_bf16x4_to_f32(ushort4(*(device const packed_ushort4*)(b_in_bf16 + (",
+        "kir_bf16_to_f32(kir_bf16_subnormals_c_bf16_subnormals[",
+        "as_type<float>(((",
+        "as_type<bfloat>(kir_f32_to_bf16_rne(",
+        "kir_f32_to_bf16_rtz(",
+        "kir_bf16_to_f32(v5)",
+        "uint(kir_f32_to_bf16_rne(",
+        "(*(device ushort2*)(b_out_bf16 + (",
+        "kir_f32x2_to_bf16_rne(",
+        "(*(device packed_ushort4*)(b_out_bf16 + (",
+        "kir_f32x4_to_bf16_rne(",
+    ):
+        assert snippet in msl, f"missing {snippet!r} in bf16_subnormals MSL:\n{msl}"
+
+    for forbidden in (
+        "bfloat(",
+        "bfloat2(",
+        "bfloat4(",
+        "float(b_",
+        "float(v",
+        "float2(",
+        "float4(",
+    ):
+        assert forbidden not in msl, f"forbidden bare narrow cast {forbidden!r} in bf16_subnormals MSL:\n{msl}"
+
+    assert "KIR_HELPER_FLOAT16" not in msl, f"unexpected F16 helper in bf16-only unit:\n{msl}"
 
 
 def verify_packed_buffers_and_int_dot(generated_units: list[tuple[str, str]]):
@@ -2231,6 +2349,7 @@ def main():
     verify_arith_control_flow_and_policies(generated_units)
     verify_math_tiers_and_determinism(generated_units)
     verify_f16_bf16_and_narrowing(generated_units)
+    verify_bf16_subnormal_safety(generated_units)
     verify_packed_buffers_and_int_dot(generated_units)
     verify_decimal_d64_and_sqrt(single_envelope, generated_units)
     verify_cooperative_folds_scans_atomics(generated_units)
