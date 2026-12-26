@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p target/tcp
+for f in loopback/*.fab; do
+    faber format --common --library-home ../../native --check "$f"
+    faber check --library-home ../../native --deny W0046 "$f"
+done
+faber build --library-home ../../native -t clif --out-dir target/tcp loopback/answer.fab
+faber emit --library-home ../../native -t rust loopback/caller.fab >target/tcp/caller.rs
+sed -n '/^async fn request(/,/^}/p' target/tcp/caller.rs >target/tcp/request.rs
+grep -q 'try_sermo_materialize_scalar_async.*await' target/tcp/request.rs
+cargo build --manifest-path control/Cargo.toml --locked -p sermo-generator-control --bin loopback
+cp control/target/debug/loopback target/tcp/client.next
+mv target/tcp/client.next target/tcp/client
+# Keep the scoped control identical except for the lifetime of one response window.
+sed 's/fn respond(connection.Socket peer, signed size) →/fn respond(connection.Socket peer, signed size) arena →/' loopback/batch.fab >target/tcp/scoped.fab
+grep -q 'size) arena →' target/tcp/scoped.fab
+faber check --library-home ../../native --deny W0046 target/tcp/scoped.fab

@@ -18,3 +18,7 @@ opt-level = 1
 [[bin]]
 name = "stackless"
 path = "../timers/stackless.rs"
+
+[[bin]]
+name = "loopback"
+path = "../loopback/client.rs"
