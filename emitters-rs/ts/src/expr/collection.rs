@@ -1824,7 +1824,8 @@ fn try_write_lossless_integer_equality(
 fn integer_equality_width(expr: &HirExpression, codegen: &TsCodegen<'_>) -> Option<NumericWidth> {
     let ty = expr.ty?;
     match normalize_receiver_type(codegen.types.get(ty), codegen) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => Some(*width),
@@ -1890,9 +1891,12 @@ fn comparison_operand_carrier(
         .ty
         .map(|ty| normalize_receiver_type(codegen.types.get(ty), codegen))
     {
-        Some(Type::Primitive(Primitive::Int | Primitive::Float) | Type::SizedNumeric(_, _)) => {
-            Some("number")
-        }
+        Some(
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+            )
+            | Type::SizedNumeric(_, _),
+        ) => Some("number"),
         Some(Type::ModularWord(width)) if crate::types::is_bigint_word(*width) => Some("bigint"),
         Some(Type::Primitive(Primitive::String | Primitive::Ascii)) => Some("string"),
         Some(Type::Primitive(Primitive::Bool)) => Some("boolean"),

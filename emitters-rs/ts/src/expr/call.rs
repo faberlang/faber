@@ -774,7 +774,10 @@ fn write_translated_method_dispatch(
     };
     let is_number = matches!(
         receiver_type,
-        Some(Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _))
+        Some(
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Signed | Primitive::Unsigned, _,)
+        )
     );
     let is_float = matches!(
         receiver_type,

@@ -67,7 +67,7 @@ fn dynamic_integer_literal_fits(ty: &Type, value: u64) -> bool {
     let width = match ty {
         Type::Primitive(Primitive::Int | Primitive::Signed) => NumericWidth::I64,
         Type::Primitive(Primitive::Unsigned) => NumericWidth::U64,
-        Type::SizedNumeric(Primitive::Int, width)
+        Type::SizedNumeric(Primitive::Int | Primitive::Signed | Primitive::Unsigned, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => *width,
         // An admitted 64-bit ranged literal keeps its exact digits as a bigint.
@@ -998,7 +998,7 @@ pub fn generate_expr(
             // An escaping `mori`/`iace` is the runner's abort, so the message
             // is bound once and raised with the abort wording and the class
             // its first word selects.
-            writer.write("(() => { const r = String(");
+            writer.write("(() => { const r = globalThis.String(");
             generate_expr_bare(codegen, value, writer)?;
             writer.write("); throw __faberRaise(r, __faberAbortClass(r), true); })()");
         }

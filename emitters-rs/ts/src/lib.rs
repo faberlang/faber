@@ -57,6 +57,9 @@ mod block_control_flow_emit_test;
 #[path = "bounded_list_conversion_emit_test.rs"]
 mod bounded_list_conversion_emit_test;
 #[cfg(test)]
+#[path = "enum_exports_test.rs"]
+mod enum_exports_test;
+#[cfg(test)]
 #[path = "genus_equality_emit_test.rs"]
 mod genus_equality_emit_test;
 #[cfg(test)]
