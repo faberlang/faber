@@ -477,3 +477,247 @@ functio bad(i32 x, f32 f) → vacuum {
         radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
     );
 }
+
+fn rejected_en(source: &str, reason: &str) {
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(source, config);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(!errors.is_empty(), "body unexpectedly certified");
+    assert!(
+        errors.iter().all(
+            |d| d.diagnostic_id == Some(DiagnosticId::LaneIndependenceUnproven)
+                && crate::semantic_spec(d.kind).code == CODE
+        ),
+        "not E0884 independence errors: {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|d| d
+            .args
+            .iter()
+            .any(|arg| arg.name == "reason" && arg.value == reason)),
+        "missing reason {reason}: {errors:?}"
+    );
+}
+
+#[test]
+fn channel_disjoint_serial_neighbor_read_is_admitted_and_cross_lane_stays_rejected() {
+    // Admission: conv_shift_inplace shape — lane binds channel `c`, serial
+    // range loop shifts along row `r` within each channel, and trailing write
+    // stores into `buf[[site_end - 1, c]]`.
+    accepted_en(
+        r"@ kernel
+fn conv_shift_inplace<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r + 1, c]]
+            }
+            buf[[site_end - 1, c]] ← new_row[[c]]
+        }
+    }
+}
+",
+    );
+
+    // Admission through a read-only/alias handle sharing the same root.
+    accepted_en(
+        r"@ kernel
+fn conv_shift_alias<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    mut tensor<f32, [T, C]> alias ← buf
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← alias[[r + 1, c]]
+            }
+            alias[[site_end - 1, c]] ← new_row[[c]]
+        }
+    }
+}
+",
+    );
+
+    // Admission with multi-axis lane coordinates (`[b, c]`) and a middle serial axis `r`.
+    accepted_en(
+        r"@ kernel
+fn batched_conv_shift<size B, size T, size C>(
+    mut tensor<f32, [B, T, C]> buf,
+    ref tensor<f32, [B, C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [b, c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[b, r, c]] ← buf[[b, r + 1, c]]
+            }
+            buf[[b, site_end - 1, c]] ← new_row[[b, c]]
+        }
+    }
+}
+",
+    );
+
+    // Rejection (E0884): lane-bound axis shifted (`buf[[r, c + 1]]`).
+    rejected_en(
+        r"@ kernel
+fn shifted_channel<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r, c + 1]]
+            }
+            buf[[site_end - 1, c]] ← new_row[[c]]
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): lane binds both axes (`at [r, c]` reading `buf[[r + 1, c]]`).
+    rejected_en(
+        r"@ kernel
+fn both_axes_lane_bound<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [T, C]> src
+) → void {
+    for from src at [r, c] thread lane {
+        buf[[r, c]] ← buf[[r + 1, c]]
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): lane-bound axis in a different position (`buf[[c, r]]`).
+    rejected_en(
+        r"@ kernel
+fn swapped_axis_read<size C>(
+    mut tensor<f32, [C, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← C ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[c, r]]
+            }
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): lane-bound axis missing (`buf[[r, 0]]`) or reused (`buf[[r + c, c]]`).
+    rejected_en(
+        r"@ kernel
+fn missing_lane_axis_read<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r, 0]]
+            }
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+    rejected_en(
+        r"@ kernel
+fn reused_lane_on_serial_axis_read<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r + c, c]]
+            }
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): multiple writes with inconsistent lane offsets or swapped axes
+    // drop the certificate and refuse both the write conflict and neighbor read.
+    rejected_en(
+        r"@ kernel
+fn inconsistent_channel_writes<size T, size C>(
+    mut tensor<f32, [T, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← T ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r + 1, c]]
+            }
+            buf[[site_end - 1, c + 1]] ← new_row[[c]]
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+    rejected_en(
+        r"@ kernel
+fn inconsistent_swapped_writes<size C>(
+    mut tensor<f32, [C, C]> buf,
+    ref tensor<f32, [C]> new_row,
+    i32 site_start,
+    i32 site_end
+) → void {
+    let i32 max_rows ← C ↦ i32 ⊥ 0
+    if site_start ≽ 0 and site_start ≺ site_end and site_end ≼ max_rows {
+        for from new_row at [c] thread lane {
+            for range site_start ‥ site_end - 1 let r {
+                buf[[r, c]] ← buf[[r + 1, c]]
+            }
+            buf[[c, site_end - 1]] ← new_row[[c]]
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+}

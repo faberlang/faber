@@ -35,7 +35,7 @@
 
 use super::{
     AliasInput, Aliases, BodyProof, Coordinate, Facts, LoopCtx, Owned, ParamRoots, Root,
-    ScopeState, StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
+    StructTensorField, coordinate, is_access_intrinsic, is_aggregate, is_owned_root,
     numeric_type_params, param_root,
 };
 use crate::passes::kernel_legality::struct_def_from_type;
@@ -630,39 +630,6 @@ impl<'a> BodyProof<'a> {
         self.scope.enter_helper(frame);
         visit(self);
         self.scope.exit_helper();
-    }
-
-    /// Create an empty proof cursor reporting declines under `issue`.
-    ///
-    /// Alias and helper tables must describe the same typed module and outlive
-    /// the cursor. No active loop is installed: the caller must populate `loops`
-    /// and `stack` before visiting accesses or inlining a helper. Frames, accesses,
-    /// and errors start empty; ordinary reads and argument visits start enabled.
-    pub(super) fn new(
-        aliases: &'a Aliases,
-        module: &'a Module<'a>,
-        types: &'a TypeTable,
-        interner: &'a Interner,
-        numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-        issue: radix_diagnostics::DiagnosticId,
-    ) -> Self {
-        Self {
-            aliases,
-            module,
-            types,
-            interner,
-            numeric_params,
-            loops: Vec::new(),
-            stack: Vec::new(),
-            range_stack: Vec::new(),
-            scope: ScopeState::new(),
-            accesses: Vec::new(),
-            errors: Vec::new(),
-            bound_depth: 0,
-            issue,
-            skip_arguments: false,
-            failable_intrinsic_handler_depth: 0,
-        }
     }
 
     /// Borrow the innermost helper's alias equations, or the original body's
