@@ -74,6 +74,11 @@ import from "norma:lir/types"
 import from "norma:object/elf"
 import from "./encode"
 
+@ conversion
+fn string_from_encode_error(encode.EncodeError err) → string {
+    return encode.format_encode_error(err)
+}
+
 const signed SYSV_RDI = 7
 const signed SYSV_RSI = 6
 const signed SYSV_RDX = 2
@@ -238,7 +243,7 @@ fn compute_frame_dims(frame.FramePlan fp, call_abi.NativeCallAbiPlan ap) → Fra
     return FrameDims { body_end ← body_end, aligned_body ← aligned_body, fp_save_bytes ← fp_save_bytes, alloc_bytes ← alloc_bytes }
 }
 
-fn sub_rsp_checked(mut encode.CodeBuf buf, signed amount) → void {
+fn sub_rsp_checked(mut encode.CodeBuf buf, signed amount) → void ⇥ string {
     if amount ≼ 0 then return
 
     if encode.fits_i32(amount) {
@@ -250,7 +255,7 @@ fn sub_rsp_checked(mut encode.CodeBuf buf, signed amount) → void {
     }
 }
 
-fn add_rsp_checked(mut encode.CodeBuf buf, signed amount) → void {
+fn add_rsp_checked(mut encode.CodeBuf buf, signed amount) → void ⇥ string {
     if amount ≼ 0 then return
 
     if encode.fits_i32(amount) {
@@ -278,7 +283,7 @@ fn mov_xmm_to_mem(mut encode.CodeBuf buf, bool is64, signed base, signed disp, s
     buf.emit_modrm_mem(xmm, base, disp)
 }
 
-fn lea_mem_disp(mut encode.CodeBuf buf, signed dst, signed base, signed disp, signed scratch) → void {
+fn lea_mem_disp(mut encode.CodeBuf buf, signed dst, signed base, signed disp, signed scratch) → void ⇥ string {
     if encode.fits_i32(disp) {
         buf.lea_mem(dst, base, disp)
         return

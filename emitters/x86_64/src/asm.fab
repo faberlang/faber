@@ -725,17 +725,16 @@ fn check_labels_defined(string text) → bool {
 describe "x86_64 assembly listing" {
     test "round-trips CodeBuf instructions, labels, and relocations into Intel syntax" {
         mut encode.CodeBuf buf ← encode.new_code_buf()
-        buf.push(encode.RBP)
-        buf.mov_reg(true, encode.RBP, encode.RSP)
-        buf.sub_rsp_imm(32)
-        buf.call_symbol(0, "external")
-        buf.lea_rip_symbol(0, encode.RAX, "ro_sym")
-        buf.jcc_label(encode.COND_E, ".L_done")
-        buf.nop()
-        buf.bind(".L_done")
-        buf.ret()
-
         do {
+            buf.push(encode.RBP)
+            buf.mov_reg(true, encode.RBP, encode.RSP)
+            buf.sub_rsp_imm(32)
+            buf.call_symbol(0, "external")
+            buf.lea_rip_symbol(0, encode.RAX, "ro_sym")
+            buf.jcc_label(encode.COND_E, ".L_done")
+            buf.nop()
+            buf.bind(".L_done")
+            buf.ret()
             buf.patch_labels()
         }
         catch err {

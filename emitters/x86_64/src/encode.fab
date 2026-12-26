@@ -219,6 +219,10 @@ fn enc_err(string kind, string message) → EncodeError {
     return EncodeError { kind ← kind, message ← message }
 }
 
+fn check_i32_imm(string op, signed imm) → void ⇥ EncodeError {
+    require fits_i32(imm) throw enc_err("imm-range", "§ immediate § out of signed i32 range"(op, imm))
+}
+
 fn emit_nop_seq(mut CodeBuf buf, list<signed> seq) → void {
     for from seq let b {
         buf.emit_b(b)
@@ -429,7 +433,9 @@ class CodeBuf {
         self.emit_b(0x58 + (r ∧ 7))
     }
 
-    fn sub_rsp_imm(signed n) → void {
+    fn sub_rsp_imm(signed n) → void ⇥ EncodeError {
+        check_i32_imm("sub_rsp_imm", n)
+
         if n ≡ 0 then return
 
         self.emit_rex(true, 0, RSP, false)
@@ -446,7 +452,9 @@ class CodeBuf {
         }
     }
 
-    fn add_rsp_imm(signed n) → void {
+    fn add_rsp_imm(signed n) → void ⇥ EncodeError {
+        check_i32_imm("add_rsp_imm", n)
+
         if n ≡ 0 then return
 
         self.emit_rex(true, 0, RSP, false)
@@ -644,7 +652,7 @@ class CodeBuf {
         self.emit_modrm_mem(dst, base, disp)
     }
 
-    fn lea_add_reg(bool is64, signed dst, signed base_in, signed index_in) → void {
+    fn lea_add_reg(bool is64, signed dst, signed base_in, signed index_in) → void ⇥ EncodeError {
         mut signed base ← base_in
         mut signed index ← index_in
 
@@ -653,6 +661,8 @@ class CodeBuf {
             base ← index
             index ← tmp
         }
+
+        reject index ≡ RSP throw enc_err("invalid-sib", "lea_add_reg cannot encode SIB index when both base and index are RSP")
 
         if base ∧ 7 ≡ 5 and index ∧ 7 ≢ 5 {
             let signed tmp ← base
@@ -752,7 +762,8 @@ class CodeBuf {
         self.emit_b(imm8)
     }
 
-    fn add_imm(bool is64, signed dst, signed imm) → void {
+    fn add_imm(bool is64, signed dst, signed imm) → void ⇥ EncodeError {
+        check_i32_imm("add_imm", imm)
         self.emit_rex(is64, 0, dst, false)
 
         if fits_i8(imm) {
@@ -767,7 +778,8 @@ class CodeBuf {
         }
     }
 
-    fn sub_imm(bool is64, signed dst, signed imm) → void {
+    fn sub_imm(bool is64, signed dst, signed imm) → void ⇥ EncodeError {
+        check_i32_imm("sub_imm", imm)
         self.emit_rex(is64, 0, dst, false)
 
         if fits_i8(imm) {
@@ -782,7 +794,8 @@ class CodeBuf {
         }
     }
 
-    fn cmp_imm(bool is64, signed lhs, signed imm) → void {
+    fn cmp_imm(bool is64, signed lhs, signed imm) → void ⇥ EncodeError {
+        check_i32_imm("cmp_imm", imm)
         self.emit_rex(is64, 0, lhs, false)
 
         if fits_i8(imm) {
@@ -1209,8 +1222,15 @@ describe "x86_64 encode CodeBuf" {
         mut encode.CodeBuf buf ← encode.new_code_buf()
         buf.push(encode.RBP)
         buf.mov_reg(true, encode.RBP, encode.RSP)
-        buf.sub_rsp_imm(32)
-        buf.lea_add_reg(true, encode.RAX, encode.RBP, encode.RSP)
+
+        do {
+            buf.sub_rsp_imm(32)
+            buf.lea_add_reg(true, encode.RAX, encode.RBP, encode.RSP)
+        }
+        catch err {
+            panic encode.format_encode_error(err)
+        }
+
         buf.fadd(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1)
         buf.mov_gpr_to_xmm(false, encode.FP_SCRATCH0, encode.R9)
         buf.vfmadd213(true, encode.FP_SCRATCH0, encode.FP_SCRATCH1, encode.FP_SCRATCH2)
@@ -1282,5 +1302,118 @@ describe "x86_64 encode CodeBuf" {
         buf.nop()
         buf.align_to(16)
         assert buf.offset() ≡ 16
+    }
+
+    test "refuses out-of-range i32 immediates with EncodeError" {
+        let list<signed> oob_imms ← [0x100000000, -0x80000001]
+
+        for from oob_imms let imm {
+            mut encode.CodeBuf b_add ← encode.new_code_buf()
+            mut string err_add ← ""
+
+            do {
+                b_add.add_imm(true, encode.RAX, imm)
+            }
+            catch err {
+                err_add ← err.kind
+            }
+
+            assert err_add ≡ "imm-range"
+            assert b_add.bytes.is_empty()
+
+            mut encode.CodeBuf b_sub ← encode.new_code_buf()
+            mut string err_sub ← ""
+
+            do {
+                b_sub.sub_imm(true, encode.RAX, imm)
+            }
+            catch err {
+                err_sub ← err.kind
+            }
+
+            assert err_sub ≡ "imm-range"
+            assert b_sub.bytes.is_empty()
+
+            mut encode.CodeBuf b_cmp ← encode.new_code_buf()
+            mut string err_cmp ← ""
+
+            do {
+                b_cmp.cmp_imm(true, encode.RAX, imm)
+            }
+            catch err {
+                err_cmp ← err.kind
+            }
+
+            assert err_cmp ≡ "imm-range"
+            assert b_cmp.bytes.is_empty()
+
+            mut encode.CodeBuf b_sub_rsp ← encode.new_code_buf()
+            mut string err_sub_rsp ← ""
+
+            do {
+                b_sub_rsp.sub_rsp_imm(imm)
+            }
+            catch err {
+                err_sub_rsp ← err.kind
+            }
+
+            assert err_sub_rsp ≡ "imm-range"
+            assert b_sub_rsp.bytes.is_empty()
+
+            mut encode.CodeBuf b_add_rsp ← encode.new_code_buf()
+            mut string err_add_rsp ← ""
+
+            do {
+                b_add_rsp.add_rsp_imm(imm)
+            }
+            catch err {
+                err_add_rsp ← err.kind
+            }
+
+            assert err_add_rsp ≡ "imm-range"
+            assert b_add_rsp.bytes.is_empty()
+        }
+
+        mut encode.CodeBuf ok_buf ← encode.new_code_buf()
+
+        do {
+            ok_buf.add_imm(true, encode.RAX, 0x7FFFFFFF)
+            ok_buf.sub_imm(true, encode.RAX, -0x80000000)
+            ok_buf.cmp_imm(true, encode.RAX, -0x80000000)
+            ok_buf.sub_rsp_imm(0x7FFFFFFF)
+            ok_buf.add_rsp_imm(-0x80000000)
+        }
+        catch err {
+            panic encode.format_encode_error(err)
+        }
+
+        assert ¬ ok_buf.bytes.is_empty()
+    }
+
+    test "lea_add_reg refuses unencodable RSP+RSP SIB index and encodes R12 pairs" {
+        mut encode.CodeBuf bad ← encode.new_code_buf()
+        mut string err_kind ← ""
+
+        do {
+            bad.lea_add_reg(true, encode.RAX, encode.RSP, encode.RSP)
+        }
+        catch err {
+            err_kind ← err.kind
+        }
+
+        assert err_kind ≡ "invalid-sib"
+        assert bad.bytes.is_empty()
+
+        mut encode.CodeBuf ok ← encode.new_code_buf()
+
+        do {
+            ok.lea_add_reg(true, encode.RAX, encode.R12, encode.R12)
+            ok.lea_add_reg(true, encode.RAX, encode.R12, encode.RSP)
+        }
+        catch err {
+            panic encode.format_encode_error(err)
+        }
+
+        assert ok.bytes ≅ |4b 8d 04 24 4a 8d 04 24|
     }
 }

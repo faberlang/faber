@@ -56,6 +56,11 @@ import from "norma:isa/validate"
 import from "norma:lir/types"
 import from "./encode"
 
+@ conversion
+fn string_from_encode_error(encode.EncodeError err) → string {
+    return encode.format_encode_error(err)
+}
+
 const signed INT64_MIN_VAL = -9223372036854775807 - 1
 const signed INT64_MAX_VAL = 9223372036854775807
 
@@ -2066,7 +2071,7 @@ fn switch_uses_unsigned_ext(ir.ScalarTy ty, list<ir.SwitchCase> cases) → bool 
     }
 }
 
-fn emit_switch_cmp(mut encode.CodeBuf buf, signed scrut_reg, signed key) → void {
+fn emit_switch_cmp(mut encode.CodeBuf buf, signed scrut_reg, signed key) → void ⇥ string {
     if encode.fits_i32(key) {
         buf.cmp_imm(true, scrut_reg, key)
         return
@@ -2076,7 +2081,7 @@ fn emit_switch_cmp(mut encode.CodeBuf buf, signed scrut_reg, signed key) → voi
     buf.cmp_reg(true, scrut_reg, encode.R11)
 }
 
-fn emit_switch_bsearch(mut encode.CodeBuf buf, signed func_id, signed seq, signed scrut_reg, list<SwitchCasePlan> sorted_cases, signed lo, signed hi, string default_jump) → void {
+fn emit_switch_bsearch(mut encode.CodeBuf buf, signed func_id, signed seq, signed scrut_reg, list<SwitchCasePlan> sorted_cases, signed lo, signed hi, string default_jump) → void ⇥ string {
     if lo ≻ hi {
         buf.jmp_label(default_jump)
         return
@@ -2159,7 +2164,7 @@ fn emit_switch_trampolines(mut encode.CodeBuf buf, SelectCtx ctx, list<SwitchCas
     }
 }
 
-fn emit_switch_linear(mut encode.CodeBuf buf, list<SwitchCasePlan> plans, bool def_has_cp, string def_tramp, bool any_tramp, ir.Edge default_edge, signed next_bid, signed func_id) → void {
+fn emit_switch_linear(mut encode.CodeBuf buf, list<SwitchCasePlan> plans, bool def_has_cp, string def_tramp, bool any_tramp, ir.Edge default_edge, signed next_bid, signed func_id) → void ⇥ string {
     for from plans let p {
         emit_switch_cmp(mut buf, encode.R10, p.value)
         buf.jcc_label(encode.COND_E, p.jump_label)
@@ -2173,7 +2178,7 @@ fn emit_switch_linear(mut encode.CodeBuf buf, list<SwitchCasePlan> plans, bool d
     }
 }
 
-fn emit_switch_dense_guard(mut encode.CodeBuf buf, list<SwitchCasePlan> sorted, string def_jump) → void {
+fn emit_switch_dense_guard(mut encode.CodeBuf buf, list<SwitchCasePlan> sorted, string def_jump) → void ⇥ string {
     let signed min_k ← sorted[0].value
     let signed max_k ← sorted[sorted.length() - 1].value
 
