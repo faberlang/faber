@@ -1,0 +1,22 @@
+#!/bin/bash
+# Small, trusted, no-argument host programs with kernel declarations and text goldens.
+set -euo pipefail
+rg -l '^(kernel |@ kernel|nucleum )' corpus/{behavior,device} -g main.fab | LC_ALL=C sort | xargs awk '
+FNR==1 {bad=0; section=0; lines=0; console=0}
+$0=="+++ toml" && FNR==1 {section=1;next}
+$0=="+++ faber" && section==1 {section=2;next}
+$0=="+++ text stdout" && section==2 {section=3;next}
+/^\+\+\+/ {bad=1}
+section==1 && /^(args|target|threads|engine|no_expected|work|check_only) *=|^\[case\.(expect|targets\.(clif-jit|isa))/ {bad=1}
+section==2 && /^import/ {if(/"norma:console"/)console=1;else bad=1}
+section==2 && /(comptime|praefixum|console\.in|process\.|fs\.|net\.|@ external)/ {bad=1}
+section==3 {lines+=length($0)+1}
+ENDFILE {if (!bad && section==3 && console && lines<4096) print FILENAME}
+' | while read -r p; do
+    if [[ "$p" == corpus/device/* ]]; then
+        c=${p%/src/main.fab}/case.toml
+        [[ -f "$c" ]] || continue
+        if grep -Eq '^args|^\[expect|^exit|^stderr|^\[targets.clif-jit|^threads' "$c"; then continue; fi
+    fi
+    echo "$p"
+done

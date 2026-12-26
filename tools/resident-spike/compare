@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+dir=target/spike
+bin=tools/resident-spike/target/debug/resident-spike
+cp "$dir/ready" "$dir/matched"
+time faber corpus corpus/behavior --case "$(sed 's|^corpus/behavior/||' "$dir/matched" | paste -sd, -)" > "$dir/baseline-matched"
+tail -1 "$dir/baseline-matched"
+time {
+    bash tools/resident-spike/prepare "$dir/matched"
+    "$bin" 1 16 "$dir/matched"
+}
+for jobs in 1 4 8 16 32 64; do "$bin" 1261 "$jobs" "$dir/returning"; done
+"$bin" 20 8 "$dir/matched"
