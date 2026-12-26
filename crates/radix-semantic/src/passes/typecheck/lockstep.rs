@@ -510,7 +510,7 @@ fn range_needs_entry_step_check(source: &HirExpression) -> bool {
 }
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
-fn range_length_wide(source: &HirExpression, types: &TypeTable) -> Option<Magnus> {
+pub(super) fn range_length_wide(source: &HirExpression, types: &TypeTable) -> Option<Magnus> {
     let HirExpressionKind::Range {
         start,
         end,
