@@ -24,7 +24,7 @@ input (`--binary`); the installed payload never reads the source tree.
 
 Usage:
     scripta/assemble-dev-kit --version 1.4.0 --triple aarch64-apple-darwin \
-        --binary target/release/faber --out /tmp/faber-dev-kit
+        --binary target/release/faber-full --out /tmp/faber-dev-kit
 """
 
 from __future__ import annotations

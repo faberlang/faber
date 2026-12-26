@@ -549,41 +549,28 @@ pub(super) fn try_run_versioned_uninstall(
                 bin_dir.join(release_binary_file_name(&ver)),
             ));
         }
-        for (name, targets) in [
-            ("faber", &["faber-full", "../current/bin/faber"][..]), // radix-self-contained: allow(relative symlink inside installed PREFIX)
-            ("fsh", &["faber", "../current/bin/fsh"][..]), // radix-self-contained: allow(relative symlink inside installed PREFIX)
-        ] {
+        for name in ["faber", "faber-full", "fsh"] {
             let link = bin_dir.join(name);
-            if fs::read_link(&link).ok().is_some_and(|target| {
-                targets.iter().any(|expected| target == Path::new(expected))
-                    || (name == "faber"
-                        && target.to_str().is_some_and(|target| {
-                            target.strip_prefix("faber-").is_some_and(|suffix| {
-                                ToolchainId::parse(suffix).is_some()
-                                    || suffix == "edge"
-                                    || suffix == "danger-zone"
-                            })
-                        }))
-            }) {
+            let Ok(target) = fs::read_link(&link) else {
+                continue;
+            };
+            let managed = match name {
+                "faber" => toolchain::managed_faber_link(&target),
+                "faber-full" => target == Path::new("../current/bin/faber"), // radix-self-contained: allow(relative symlink inside installed PREFIX)
+                _ => target == Path::new("faber") || target == Path::new("../current/bin/fsh"), // radix-self-contained: allow(relative symlink inside installed PREFIX)
+            };
+            if managed {
                 fs::remove_file(&link)
                     .map_err(|err| format!("cannot remove {}: {err}", link.display()))?;
                 println!("removed {}", link.display());
             }
         }
-        let full = bin_dir.join("faber-full");
-        if fs::read_link(&full).ok().as_deref() == Some(Path::new("../current/bin/faber")) {
-            // radix-self-contained: allow(relative symlink inside installed PREFIX)
-            fs::remove_file(&full)
-                .map_err(|err| format!("cannot remove {}: {err}", full.display()))?;
-        }
         #[cfg(windows)]
         if bin_dir.join(".faber-active").is_file() {
-            for name in ["faber.exe"] {
-                let path = bin_dir.join(name);
-                if path.exists() {
-                    fs::remove_file(&path)
-                        .map_err(|err| format!("cannot remove {}: {err}", path.display()))?;
-                }
+            let path = bin_dir.join("faber.exe");
+            if path.exists() {
+                fs::remove_file(&path)
+                    .map_err(|err| format!("cannot remove {}: {err}", path.display()))?;
             }
         }
         #[cfg(windows)]

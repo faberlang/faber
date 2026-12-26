@@ -946,6 +946,8 @@ Cargo names the development, bootstrap and complete executables `faber-bare`,
 `faber-thin` and `faber-full`. Managed Unix installations default to
 `bin/faber -> faber-full`. Windows uses a hard link or copy. The release
 archive keeps its regular `bin/faber` or `bin/faber.exe` entry.
+For a local release build, `./scripta/use` selects `faber-full` in
+`~/.local/bin`. Pass `bare` or `thin` to select another built variant.
 
 The generator stamps `norma.rs` with the Stage 1 input fingerprint and a
 digest of the generated Rust. Both the generated library and the Rust package

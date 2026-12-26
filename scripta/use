@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
-# Install the current faber binary as ~/.local/bin/faber.
+# Expose the selected checkout build under ~/.local/bin.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-if [[ ! -f target/release/faber ]]; then
-    echo "Error: target/release/faber not found. Run 'cargo build --release -p faber' from the radix workspace root first."
+variant="${1:-full}"
+case "$variant" in
+    bare|thin|full) ;;
+    *) echo "usage: scripta/use [bare|thin|full]" >&2; exit 2 ;;
+esac
+name="faber-$variant"
+binary="$PWD/target/release/$name"
+if [[ ! -x "$binary" ]]; then
+    echo "Missing $binary. Build $name first (see README.md)." >&2
     exit 1
 fi
 
-mkdir -p ~/.local/bin
-rm -f ~/.local/bin/faber
-ln -s "$(pwd)/target/release/faber" ~/.local/bin/faber
-echo "Installed: ~/.local/bin/faber -> $(pwd)/target/release/faber"
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+for dest in "$bin/$name" "$bin/faber"; do
+    if [[ -e "$dest" && ! -L "$dest" ]] || [[ -d "$dest" ]]; then
+        echo "Refusing to replace $dest" >&2
+        exit 1
+    fi
+done
+ln -sfn "$binary" "$bin/$name"
+ln -sfn "$name" "$bin/faber"
+echo "Installed $bin/faber -> $name -> $binary"

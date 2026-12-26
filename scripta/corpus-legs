@@ -10,12 +10,9 @@
 #   --suite    suite directory, relative to the radix root (default corpus/reference)
 #   --out      output directory (default: a fresh temporary directory, printed first)
 #   --timeout  per-leg bound in seconds (default 600); rc=124 means it was hit
-#   --build    run `cargo build -p faber --features
-#              full-targets[,hir-c,interpreter]` first (default: use
-#              target/debug/faber as is)
+#   --build    build the complete bundle first (default: use target/debug/faber-full)
 #   TARGET     faber corpus target names (default: rust go swift ts sexp wasm
-#              canonical mir roundtrip). `interpreter` is a leg only when named
-#              explicitly; `--build` then adds the opt-in `interpreter` feature.
+#              canonical mir roundtrip).
 #
 # Prints "<target> rc=N Ns" per leg and "ALL DONE" at the end. Exits nonzero
 # if the build or any leg command failed.
@@ -50,29 +47,14 @@ echo "out: $OUT"
 failed=0
 
 if [ "$BUILD" -eq 1 ]; then
-  FEATURES=full-targets
-  # The MIR interpreter is opt-in and not part of `full-targets`, so it is added
-  # only for a leg that needs it: an `interpreter` corpus leg, and the C leg's
-  # check-only library detour, which probes the source with
-  # `faber run --device interpreter`; without the feature the probe cannot run,
-  # and entry-less check-only cases fail on the emitter's no-entry trap instead
-  # of being judged as library-shaped.
-  NEED_INTERPRETER=0
-  for t in "$@"; do
-    case "$t" in
-      c) NEED_INTERPRETER=1 ;;
-      interpreter) NEED_INTERPRETER=1 ;;
-    esac
-  done
-  if [ "$NEED_INTERPRETER" -eq 1 ]; then FEATURES="$FEATURES,interpreter"; fi
   s=$(date +%s)
-  if cargo build -p faber --features "$FEATURES" > "$OUT/build.log" 2>&1; then
+  if ./scripta/build-faber-full > "$OUT/build.log" 2>&1; then
     build_rc=0
   else
     build_rc=$?
   fi
   echo "build rc=$build_rc $(( $(date +%s) - s ))s"
-  [ "$build_rc" -eq 0 ] || failed=1
+  [ "$build_rc" -eq 0 ] || exit "$build_rc"
 fi
 
 TIMEOUT=""
@@ -82,14 +64,14 @@ elif command -v gtimeout >/dev/null 2>&1; then TIMEOUT="gtimeout"; fi
 for t in "$@"; do
   s=$(date +%s)
   if [ -n "$TIMEOUT" ]; then
-    if $TIMEOUT "$LIMIT" target/debug/faber corpus "$SUITE" --target "$t" \
+    if $TIMEOUT "$LIMIT" target/debug/faber-full corpus "$SUITE" --target "$t" \
       > "$OUT/$t.jsonl" 2> "$OUT/$t.err"; then
       rc=0
     else
       rc=$?
     fi
   else
-    if target/debug/faber corpus "$SUITE" --target "$t" \
+    if target/debug/faber-full corpus "$SUITE" --target "$t" \
       > "$OUT/$t.jsonl" 2> "$OUT/$t.err"; then
       rc=0
     else

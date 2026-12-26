@@ -277,7 +277,7 @@ pub fn toolchain_root_from_exe(exe: &Path) -> Option<PathBuf> {
 /// Derive the managed install prefix (`~/.faber`) from a running executable path.
 ///
 /// Recognizes both the versioned toolchain layout (`<prefix>/toolchains/<id>/bin/faber` and
-/// `<prefix>/bin/faber -> ../current/bin/faber`) and the legacy flat layout (`<prefix>/bin/faber`
+/// `<prefix>/bin/faber -> faber-full -> ../current/bin/faber`) and the legacy flat layout (`<prefix>/bin/faber`
 /// symlink or `.faber-active`).
 #[must_use]
 pub fn managed_prefix_from_exe(exe: &Path) -> Option<PathBuf> {
@@ -471,6 +471,16 @@ pub fn ensure_toolchain_fsh(tc_dir: &Path) -> Result<(), String> {
     }
 }
 
+/// Links created by versioned or legacy installs, excluding developer selections.
+#[must_use]
+pub fn managed_faber_link(target: &Path) -> bool {
+    target == Path::new("faber-full")
+        || target == Path::new("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        || target.to_str().and_then(|name| name.strip_prefix("faber-")).is_some_and(|suffix| {
+            ToolchainId::parse(suffix).is_some() || matches!(suffix, "edge" | "danger-zone")
+        })
+}
+
 /// Atomically point `<prefix>/current` at `toolchains/<id>` and ensure `<prefix>/bin/{faber,fsh}`
 /// route through `faber-full` and `../current/bin/` (plus channel slots for rolling channels).
 ///
@@ -500,13 +510,7 @@ pub fn activate_toolchain(prefix: &Path, id: &ToolchainId) -> Result<(), String>
             .is_some_and(|path| path == Path::new("faber-thin") || path == Path::new("faber-bare"));
         if let Some(path) = existing.as_deref()
             && !selected_variant
-            && path != Path::new("faber-full")
-            && path != Path::new("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
-            && !path.to_str().is_some_and(|name| {
-                name.strip_prefix("faber-").is_some_and(|suffix| {
-                    ToolchainId::parse(suffix).is_some() || suffix == "edge" || suffix == "danger-zone"
-                })
-            })
+            && !managed_faber_link(path)
         {
             return Err(format!("refusing to overwrite {}", active.display()));
         }

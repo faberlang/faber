@@ -24,8 +24,11 @@ this to reproduce a failure locally, from the private Radix root:
 python3 scripta/validate-release-manifest release-manifest.yaml \
   --expected-version X.Y.Z --source-identity HEAD
 python3 scripta/faber-regen-lock --check
-cargo build --locked --release -p faber --bin faber
-target/release/faber --version
+./scripta/generate-native
+cargo build --locked --release -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
+./scripta/generate-fab-emitters --faber target/release/faber-thin
+cargo build --locked --release -p faber-bundle --bin faber-full --features prebuilt-clif-runtime
+target/release/faber-full --version
 ```
 
 Assemble and smoke one target archive:
@@ -35,7 +38,7 @@ scratch="$(mktemp -d)"
 python3 scripta/assemble-dev-kit \
   --version X.Y.Z \
   --triple TARGET \
-  --binary target/release/faber \
+  --binary target/release/faber-full \
   --out dist \
   --manifest "$scratch"
 # clean-room payload verify: all eight embedded reader locales render a
@@ -72,7 +75,7 @@ report success without proving anything, and both happened on the 1.19.0 cut:
   with `-- locked-release-build` skipped the locked build and the leakage scan
   and ran zero in-tree tests, and still exited 0.
 - Do not set `CARGO_TARGET_DIR`. The leakage scan reads
-  `target/<triple>/release/faber` inside the tree, and finds nothing to scan
+  `target/<triple>/release/faber-full` inside the tree, and finds nothing to scan
   when the build went elsewhere.
 
 Read the result, not only the exit code: the export half and the in-tree
@@ -82,7 +85,7 @@ must be non-zero runs. Classify every failure as described below.
 ### Corpus release legs
 
 `scripta/corpus-release` is the release corpus verifier. It runs one
-`target/debug/faber corpus corpus/<suite> --target <t>` leg per release suite
+`target/debug/faber-full corpus corpus/<suite> --target <t>` leg per release suite
 (`corpus/reference`, `corpus/product`, `corpus/simulations`) and target, and
 exits 0 only when every leg reports `failed: 0`. There are fourteen target
 legs: `runner`, `rust`, `canonical`, `go`, `ts`, `wasm`, `llvm`, `clif`,
