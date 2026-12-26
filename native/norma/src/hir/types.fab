@@ -426,7 +426,9 @@ fn decode_at(envelope.Envelope artifact, signed interner, signed table) → Tabl
 fn symbol(Tables tables, envelope.SymbolId id) → string ⇥ envelope.HirError {
     envelope.check_symbol_owner(tables.artifact.owner, id)
 
-    if id.index ≺ 0 or id.index ≽ tables.symbol_count then throw variant InvalidReference { reason = "symbol index out of range" }
+    if id.index ≺ 0 or id.index ≽ tables.symbol_count {
+        throw variant InvalidReference { reason = "symbol index out of range" }
+    }
 
     do {
         return wire.string_atom(tables.artifact.tree, wire.child(tables.artifact.tree, tables.interner, id.index + 1))
@@ -465,7 +467,9 @@ fn target_index_kind(sexp.Tree tree, signed node, signed count, string message) 
 
     let signed value ↤ raw ⊥ -1
 
-    if value ≺ 0 or value ≽ count then throw variant InvalidReference { reason = message }
+    if value ≺ 0 or value ≽ count {
+        throw variant InvalidReference { reason = message }
+    }
 
     return value
 }
@@ -492,7 +496,9 @@ fn parse_uint_int(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError 
     # is what the old accumulate guard checked digit by digit.
     let signed value ↤ raw ⊥ -1
 
-    if value ≺ 0 or value ≻ 4294967295 then throw variant Malformed { reason = "integer out of range", node = node }
+    if value ≺ 0 or value ≻ 4294967295 {
+        throw variant Malformed { reason = "integer out of range", node = node }
+    }
 
     return value
 }
@@ -512,7 +518,9 @@ fn signed_or_unsigned_text(sexp.Tree tree, signed node) → string ⇥ envelope.
     do {
         let signed kind ← wire.hir_atom_kind(tree, node, 40)
 
-        if kind ≢ 1 and kind ≢ 2 then throw variant Invalid { reason = "expected integer atom", node = node }
+        if kind ≢ 1 and kind ≢ 2 {
+            throw variant Invalid { reason = "expected integer atom", node = node }
+        }
 
         return wire.symbol(tree, node)
     }
@@ -571,7 +579,9 @@ fn shape(sexp.Tree tree, signed node, string tag, signed count) → void ⇥ env
     do {
         wire.expect_tag(tree, node, tag)
 
-        if count ≽ 0 then wire.expect_arity(tree, node, count)
+        if count ≽ 0 {
+            wire.expect_arity(tree, node, count)
+        }
     }
     catch err {
         match err {
@@ -647,7 +657,9 @@ fn decode_runtime_extent(Tables tables, signed node) → RuntimeExtent ⇥ envel
 fn index_of(Tables tables, IndexId id) → IndexNode ⇥ envelope.HirError {
     check_index_owner(tables.artifact.owner, id)
 
-    if tables.indices ≺ 0 or id.index ≺ 0 or id.index ≽ tables.index_count then throw variant InvalidReference { reason = "shape index out of range" }
+    if tables.indices ≺ 0 or id.index ≺ 0 or id.index ≽ tables.index_count {
+        throw variant InvalidReference { reason = "shape index out of range" }
+    }
 
     let sexp.Tree tree ← tables.artifact.tree
     let signed node ← child(tree, tables.indices, id.index + 1)
@@ -731,12 +743,53 @@ fn index_of(Tables tables, IndexId id) → IndexNode ⇥ envelope.HirError {
     throw variant Malformed { reason = "invalid index tag", node = node }
 }
 
+fn provenance_node_ref(sexp.Tree tree, signed extra) → signed ⇥ envelope.HirError {
+    let signed val ← child(tree, extra, 1)
+
+    if is_nil_node(tree, val) then return -1
+
+    return val
+}
+
+fn append_assoc_size_projections(Tables tables, signed extra, mut list<AssocSizeProjection> projections) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
+    for range 1 ‥ arity(tree, extra) let j {
+        let signed proj ← child(tree, extra, j)
+        shape(tree, proj, "projection", 4)
+        projections.append(AssocSizeProjection { path_def = envelope.decode_def(tree, child(tree, proj, 1), owner), base_def = envelope.decode_def(tree, child(tree, proj, 2), owner), index = index_ref(tables, child(tree, proj, 3)) })
+    }
+}
+
+fn decode_policy_word_pairs(sexp.Tree tree, signed words_node) → list<PolicyWordPair> ⇥ envelope.HirError {
+    shape(tree, words_node, "words", -1)
+    mut list<PolicyWordPair> pairs ← []
+
+    for range 1 ‥ arity(tree, words_node) let k {
+        let signed pair ← child(tree, words_node, k)
+        shape(tree, pair, "word", 3)
+        pairs.append(PolicyWordPair { authored = str_at(tree, child(tree, pair, 1)), canonical = str_at(tree, child(tree, pair, 2)) })
+    }
+
+    return pairs
+}
+
+fn append_forwarded_policy_sites(sexp.Tree tree, signed extra, mut list<ForwardedPolicyWordsSite> sites) → void ⇥ envelope.HirError {
+    for range 1 ‥ arity(tree, extra) let j {
+        let signed site ← child(tree, extra, j)
+        shape(tree, site, "site", 3)
+        let signed hir_id ← parse_uint_int(tree, child(tree, site, 1))
+        let list<PolicyWordPair> pairs ← decode_policy_word_pairs(tree, child(tree, site, 2))
+        sites.append(ForwardedPolicyWordsSite { hir_id = hir_id, words = pairs })
+    }
+}
+
 @ public
 fn provenance(Tables tables) → TypeTableProvenance ⇥ envelope.HirError {
     if tables.table_node ≺ 0 then return TypeTableProvenance { has_authored_over_128_int = false, authored_over_128_int_node = -1, has_authored_wide_int = false, authored_wide_int_node = -1, assoc_size_values = [], forwarded_policy_words = [] }
 
     let sexp.Tree tree ← tables.artifact.tree
-    let envelope.OwnerId owner ← tables.artifact.owner
     let signed count ← arity(tree, tables.table_node)
     mut bool has_over ← false
     mut signed over_node ← -1
@@ -749,42 +802,18 @@ fn provenance(Tables tables) → TypeTableProvenance ⇥ envelope.HirError {
         let signed extra ← child(tree, tables.table_node, i)
         let string tag ← tag_at(tree, child(tree, extra, 0))
 
-        if tag ≡ "authored-over-128-int" {
-            has_over ← true
-            let signed val ← child(tree, extra, 1)
-
-            if ¬ is_nil_node(tree, val) then over_node ← val
-        }
-        elif tag ≡ "authored-wide-int" {
-            has_wide ← true
-            let signed val ← child(tree, extra, 1)
-
-            if ¬ is_nil_node(tree, val) then wide_node ← val
-        }
-        elif tag ≡ "assoc-size-values" {
-            for range 1 ‥ arity(tree, extra) let j {
-                let signed proj ← child(tree, extra, j)
-                shape(tree, proj, "projection", 4)
-                projections.append(AssocSizeProjection { path_def = envelope.decode_def(tree, child(tree, proj, 1), owner), base_def = envelope.decode_def(tree, child(tree, proj, 2), owner), index = index_ref(tables, child(tree, proj, 3)) })
+        switch tag {
+            case "authored-over-128-int" {
+                has_over ← true
+                over_node ← provenance_node_ref(tree, extra)
             }
-        }
-        elif tag ≡ "forwarded-policy-words" {
-            for range 1 ‥ arity(tree, extra) let j {
-                let signed site ← child(tree, extra, j)
-                shape(tree, site, "site", 3)
-                let signed hir_id ← parse_uint_int(tree, child(tree, site, 1))
-                let signed words_node ← child(tree, site, 2)
-                shape(tree, words_node, "words", -1)
-                mut list<PolicyWordPair> pairs ← []
-
-                for range 1 ‥ arity(tree, words_node) let k {
-                    let signed pair ← child(tree, words_node, k)
-                    shape(tree, pair, "word", 3)
-                    pairs.append(PolicyWordPair { authored = str_at(tree, child(tree, pair, 1)), canonical = str_at(tree, child(tree, pair, 2)) })
-                }
-
-                sites.append(ForwardedPolicyWordsSite { hir_id = hir_id, words = pairs })
+            case "authored-wide-int" {
+                has_wide ← true
+                wide_node ← provenance_node_ref(tree, extra)
             }
+            case "assoc-size-values" then append_assoc_size_projections(tables, extra, mut projections)
+            case "forwarded-policy-words" then append_forwarded_policy_sites(tree, extra, mut sites)
+            default {}
         }
     }
 
@@ -795,13 +824,9 @@ fn decode_policy_arg(sexp.Tree tree, signed node) → AppliedPolicyArg ⇥ envel
     let string ptag ← tag_at(tree, child(tree, node, 0))
     shape(tree, node, ptag, 2)
 
-    if ptag ∈ ["policy", "param"] {
-        return AppliedPolicyArg { kind = ptag, name = str_at(tree, child(tree, node, 1)), infer_var = -1 }
-    }
+    if ptag ∈ ["policy", "param"] then return AppliedPolicyArg { kind = ptag, name = str_at(tree, child(tree, node, 1)), infer_var = -1 }
 
-    if ptag ≡ "infer" {
-        return AppliedPolicyArg { kind = ptag, name = "", infer_var = parse_uint_int(tree, child(tree, node, 1)) }
-    }
+    if ptag ≡ "infer" then return AppliedPolicyArg { kind = ptag, name = "", infer_var = parse_uint_int(tree, child(tree, node, 1)) }
 
     throw variant Malformed { reason = "invalid applied policy arg", node = node }
 }
@@ -841,7 +866,9 @@ fn function_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError 
     let signed error_node ← child(tree, node, 4)
     mut signed error_index ← -1
 
-    if ¬ is_nil_node(tree, error_node) then error_index ← target_index(tree, error_node, tables.type_count)
+    if ¬ is_nil_node(tree, error_node) {
+        error_index ← target_index(tree, error_node, tables.type_count)
+    }
 
     mut list<bool> flags ← []
 
@@ -852,17 +879,77 @@ fn function_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError 
     return variant Function { params = params, result = envelope.TypeId { owner = owner, index = result }, error_index = error_index, flags = flags, type_params = generic }
 }
 
-@ public
-fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError {
-    envelope.check_type_owner(tables.artifact.owner, id)
+fn ranged_array_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
+    let string min_val ← uint_text(tree, child(tree, node, 2))
+    let signed max_node ← child(tree, node, 3)
+    mut bool has_max ← false
+    mut string max_val ← ""
 
-    if id.index ≺ 0 or id.index ≽ tables.type_count then throw variant InvalidReference { reason = "type index out of range" }
+    if ¬ is_nil_node(tree, max_node) {
+        has_max ← true
+        max_val ← uint_text(tree, max_node)
+    }
 
+    return variant RangedArray { element = element, min = min_val, max = max_val, has_max = has_max }
+}
+
+fn heap_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
-    let signed node ← child(tree, tables.types, id.index + 1)
-    let string tag ← tag_at(tree, child(tree, node, 0))
+    let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
+    let signed cap_node ← child(tree, node, 2)
+    mut bool has_cap ← false
+    mut IndexId cap ← IndexId { owner = owner, index = -1 }
 
+    if ¬ is_nil_node(tree, cap_node) {
+        has_cap ← true
+        cap ← index_ref(tables, cap_node)
+    }
+
+    return variant Heap { element = element, has_capacity = has_cap, capacity = cap, direction = tag_at(tree, child(tree, node, 3)) }
+}
+
+fn record_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    mut list<RecordField> fields ← []
+
+    for range 1 ‥ arity(tree, node) let i {
+        let signed field ← child(tree, node, i)
+        shape(tree, field, "field", 3)
+        fields.append(RecordField { name = str_at(tree, child(tree, field, 1)), ty = type_ref(tables, child(tree, field, 2)) })
+    }
+
+    return variant Record { fields = fields }
+}
+
+fn decode_applied_arg(Tables tables, signed arg) → AppliedArg ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string atag ← tag_at(tree, child(tree, arg, 0))
+
+    if atag ≡ "type" then return variant TypeArg { ty = type_ref(tables, child(tree, arg, 1)) }
+
+    if atag ≡ "size" then return variant SizeArg { size = index_ref(tables, child(tree, arg, 1)) }
+
+    if atag ≡ "policy" then return variant PolicyArg { policy = decode_policy_arg(tree, child(tree, arg, 1)) }
+
+    throw variant Malformed { reason = "invalid applied arg", node = arg }
+}
+
+fn applied_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.TypeId base ← type_ref(tables, child(tree, node, 1))
+    mut list<AppliedArg> args ← []
+
+    for range 2 ‥ arity(tree, node) let i {
+        args.append(decode_applied_arg(tables, child(tree, node, i)))
+    }
+
+    return variant Applied { base = base, args = args }
+}
+
+fn decode_scalar_type(sexp.Tree tree, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
     if tag ≡ "primitive" then return variant Primitive { name = tag_at(tree, child(tree, node, 1)) }
 
     if tag ≡ "tensor-edge-policy" then return variant TensorEdgePolicy { policy = tag_at(tree, child(tree, node, 1)) }
@@ -877,6 +964,13 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ∈ ["sized-numeric", "policy-float", "ranged-int", "witness-ranged-int", "ranged-float"] then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = child(tree, node, 2), node = node }
 
+    return null
+}
+
+fn decode_nominal_or_func_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
     if tag ∈ ["struct", "enum", "interface"] then return variant Nominal { kind = tag, definition = envelope.decode_def(tree, child(tree, node, 1), owner) }
 
     if tag ≡ "alias" {
@@ -886,24 +980,27 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "func" then return function_type(tables, node)
 
+    if tag ≡ "param" then return variant Param { name = str_at(tree, child(tree, node, 1)) }
+
+    if tag ≡ "applied" then return applied_type(tables, node)
+
+    if tag ≡ "infer" then return variant Infer { var_id = parse_uint_int(tree, child(tree, node, 1)) }
+
+    if tag ≡ "infer-union" then return variant InferUnion { var_id = parse_uint_int(tree, child(tree, node, 1)) }
+
+    if tag ≡ "marker-hole" then return variant MarkerHole { family = tag_at(tree, child(tree, node, 1)), var_id = parse_uint_int(tree, child(tree, node, 2)) }
+
+    return null
+}
+
+fn decode_seq_collection_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
     if tag ≡ "array" then return variant Array { element = type_ref(tables, child(tree, node, 1)) }
 
     if tag ≡ "bounded-array" then return variant BoundedArray { element = type_ref(tables, child(tree, node, 1)), capacity = index_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "ranged-array" {
-        let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
-        let string min_val ← uint_text(tree, child(tree, node, 2))
-        let signed max_node ← child(tree, node, 3)
-        mut bool has_max ← false
-        mut string max_val ← ""
-
-        if ¬ is_nil_node(tree, max_node) {
-            has_max ← true
-            max_val ← uint_text(tree, max_node)
-        }
-
-        return variant RangedArray { element = element, min = min_val, max = max_val, has_max = has_max }
-    }
+    if tag ≡ "ranged-array" then return ranged_array_type(tables, node)
 
     if tag ≡ "queue" then return variant Queue { element = type_ref(tables, child(tree, node, 1)) }
 
@@ -913,19 +1010,13 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "bounded-stack" then return variant BoundedStack { element = type_ref(tables, child(tree, node, 1)), capacity = index_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "heap" {
-        let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
-        let signed cap_node ← child(tree, node, 2)
-        mut bool has_cap ← false
-        mut IndexId cap ← IndexId { owner = owner, index = -1 }
+    if tag ≡ "heap" then return heap_type(tables, node)
 
-        if ¬ is_nil_node(tree, cap_node) {
-            has_cap ← true
-            cap ← index_ref(tables, cap_node)
-        }
+    return null
+}
 
-        return variant Heap { element = element, has_capacity = has_cap, capacity = cap, direction = tag_at(tree, child(tree, node, 3)) }
-    }
+fn decode_container_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
 
     if tag ≡ "bounded-string" then return variant BoundedString { capacity = index_ref(tables, child(tree, node, 1)) }
 
@@ -937,19 +1028,19 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "ledger" then return variant Ledger { key = type_ref(tables, child(tree, node, 1)), value = type_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "record" {
-        mut list<RecordField> fields ← []
-
-        for range 1 ‥ arity(tree, node) let i {
-            let signed field ← child(tree, node, i)
-            shape(tree, field, "field", 3)
-            fields.append(RecordField { name = str_at(tree, child(tree, field, 1)), ty = type_ref(tables, child(tree, field, 2)) })
-        }
-
-        return variant Record { fields = fields }
-    }
+    if tag ≡ "record" then return record_type(tables, node)
 
     if tag ≡ "set" then return variant Set { element = type_ref(tables, child(tree, node, 1)) }
+
+    if tag ≡ "atomic" then return variant Atomic { element = type_ref(tables, child(tree, node, 1)) }
+
+    if tag ≡ "complex" then return variant Complex { component = type_ref(tables, child(tree, node, 1)) }
+
+    return null
+}
+
+fn decode_async_and_wrapper_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
 
     if tag ≡ "promise" then return variant Promise { element = type_ref(tables, child(tree, node, 1)) }
 
@@ -959,16 +1050,6 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "async-cursor" then return variant AsyncCursor { item = type_ref(tables, child(tree, node, 1)), alternate = type_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "tensor" then return variant Tensor { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
-
-    if tag ≡ "vector" then return variant Vector { element = type_ref(tables, child(tree, node, 1)), size = index_ref(tables, child(tree, node, 2)) }
-
-    if tag ≡ "matrix" then return variant Matrix { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
-
-    if tag ≡ "sparse" then return variant Sparse { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
-
-    if tag ≡ "atomic" then return variant Atomic { element = type_ref(tables, child(tree, node, 1)) }
-
     if tag ≡ "range" then return variant Range { element = type_ref(tables, child(tree, node, 1)), step = index_ref(tables, child(tree, node, 2)) }
 
     if tag ≡ "pages" then return variant Pages { count = index_ref(tables, child(tree, node, 1)) }
@@ -977,38 +1058,19 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "ref" then return variant Ref { mode = tag_at(tree, child(tree, node, 1)), inner = type_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "param" then return variant Param { name = str_at(tree, child(tree, node, 1)) }
+    return null
+}
 
-    if tag ≡ "applied" {
-        let envelope.TypeId base ← type_ref(tables, child(tree, node, 1))
-        mut list<AppliedArg> args ← []
+fn decode_shaped_or_composite_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
 
-        for range 2 ‥ arity(tree, node) let i {
-            let signed arg ← child(tree, node, i)
-            let string atag ← tag_at(tree, child(tree, arg, 0))
+    if tag ≡ "tensor" then return variant Tensor { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
 
-            if atag ≡ "type" {
-                args.append(variant TypeArg { ty = type_ref(tables, child(tree, arg, 1)) })
-            }
-            elif atag ≡ "size" {
-                args.append(variant SizeArg { size = index_ref(tables, child(tree, arg, 1)) })
-            }
-            elif atag ≡ "policy" {
-                args.append(variant PolicyArg { policy = decode_policy_arg(tree, child(tree, arg, 1)) })
-            }
-            else {
-                throw variant Malformed { reason = "invalid applied arg", node = arg }
-            }
-        }
+    if tag ≡ "vector" then return variant Vector { element = type_ref(tables, child(tree, node, 1)), size = index_ref(tables, child(tree, node, 2)) }
 
-        return variant Applied { base = base, args = args }
-    }
+    if tag ≡ "matrix" then return variant Matrix { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
 
-    if tag ≡ "infer" then return variant Infer { var_id = parse_uint_int(tree, child(tree, node, 1)) }
-
-    if tag ≡ "infer-union" then return variant InferUnion { var_id = parse_uint_int(tree, child(tree, node, 1)) }
-
-    if tag ≡ "marker-hole" then return variant MarkerHole { family = tag_at(tree, child(tree, node, 1)), var_id = parse_uint_int(tree, child(tree, node, 2)) }
+    if tag ≡ "sparse" then return variant Sparse { element = type_ref(tables, child(tree, node, 1)), shape = index_ref(tables, child(tree, node, 2)) }
 
     if tag ≡ "union" then return variant Union { members = decode_type_list(tables, node) }
 
@@ -1016,9 +1078,13 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "tuple" then return variant Tuple { members = decode_type_list(tables, node) }
 
-    if tag ≡ "symbolic-float" then return variant SymbolicFloat { sign = index_ref(tables, child(tree, node, 1)), exp = index_ref(tables, child(tree, node, 2)), mant = index_ref(tables, child(tree, node, 3)) }
+    return null
+}
 
-    if tag ≡ "complex" then return variant Complex { component = type_ref(tables, child(tree, node, 1)) }
+fn decode_symbolic_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    if tag ≡ "symbolic-float" then return variant SymbolicFloat { sign = index_ref(tables, child(tree, node, 1)), exp = index_ref(tables, child(tree, node, 2)), mant = index_ref(tables, child(tree, node, 3)) }
 
     if tag ≡ "symbolic-signed" then return variant SymbolicSigned { width = index_ref(tables, child(tree, node, 1)) }
 
@@ -1027,6 +1093,56 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
     if tag ≡ "symbolic-bits" then return variant SymbolicBits { width = index_ref(tables, child(tree, node, 1)) }
 
     if tag ≡ "symbolic-decimal" then return variant SymbolicDecimal { width = index_ref(tables, child(tree, node, 1)), scale = index_ref(tables, child(tree, node, 2)) }
+
+    return null
+}
+
+fn decode_basic_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let TypeNode ∪ none scalar ← decode_scalar_type(tables.artifact.tree, node, tag)
+
+    if scalar ⊭ none then return scalar
+
+    let TypeNode ∪ none nominal ← decode_nominal_or_func_type(tables, node, tag)
+
+    if nominal ⊭ none then return nominal
+
+    return decode_symbolic_type(tables, node, tag)
+}
+
+fn decode_aggregate_type(Tables tables, signed node, string tag) → TypeNode ∪ none ⇥ envelope.HirError {
+    let TypeNode ∪ none seq ← decode_seq_collection_type(tables, node, tag)
+
+    if seq ⊭ none then return seq
+
+    let TypeNode ∪ none container ← decode_container_type(tables, node, tag)
+
+    if container ⊭ none then return container
+
+    let TypeNode ∪ none wrapper ← decode_async_and_wrapper_type(tables, node, tag)
+
+    if wrapper ⊭ none then return wrapper
+
+    return decode_shaped_or_composite_type(tables, node, tag)
+}
+
+@ public
+fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError {
+    envelope.check_type_owner(tables.artifact.owner, id)
+
+    if id.index ≺ 0 or id.index ≽ tables.type_count {
+        throw variant InvalidReference { reason = "type index out of range" }
+    }
+
+    let sexp.Tree tree ← tables.artifact.tree
+    let signed node ← child(tree, tables.types, id.index + 1)
+    let string tag ← tag_at(tree, child(tree, node, 0))
+    let TypeNode ∪ none basic ← decode_basic_type(tables, node, tag)
+
+    if basic ⊭ none then return basic
+
+    let TypeNode ∪ none aggregate ← decode_aggregate_type(tables, node, tag)
+
+    if aggregate ⊭ none then return aggregate
 
     throw variant Malformed { reason = "unknown type tag", node = node }
 }
@@ -1048,3 +1164,330 @@ fn resolve_alias(Tables tables, envelope.TypeId id) → envelope.TypeId ⇥ enve
     type_of(tables, current)
     throw variant AliasCycle { reason = "alias cycle" }
 }
+
++++ faber test
+import from "./types" let types
+import from "./envelope" let envelope
+import from "norma:ir/wire" let wire
+import from "norma:sexp" let sexp
+
+fn parse_doc(string doc) → sexp.Tree ⇥ envelope.HirError {
+    do {
+        return sexp.parse(doc)
+    }
+    catch err {
+        throw variant Malformed { reason = "test sexp parse failed", node = -1 }
+    }
+}
+
+fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.HirError {
+    do {
+        return wire.child(tree, parent, idx)
+    }
+    catch err {
+        throw variant Malformed { reason = "test child lookup failed", node = parent }
+    }
+}
+
+fn make_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope.HirError {
+    let string doc ← "(unit (interner) §)"(table_sexp)
+    let sexp.Tree tree ← parse_doc(doc)
+    let envelope.OwnerId owner ← envelope.OwnerId { value = owner_id }
+    let envelope.Envelope env ← envelope.Envelope { tree = tree, owner = owner }
+    let signed interner ← nth_child(tree, tree.root, 1)
+    let signed table ← nth_child(tree, tree.root, 2)
+    return types.decode_at(env, interner, table)
+}
+
+fn empty_tables(signed table_node) → types.Tables ⇥ envelope.HirError {
+    let types.Tables base ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types))", 1)
+    return types.Tables { artifact = base.artifact, interner = -1, types = -1, symbol_count = 0, type_count = 0, definitions = base.definitions, table_node = table_node }
+}
+
+describe "hir types provenance and type_of" {
+    test "provenance defaults when table_node is negative" {
+        do {
+            let types.Tables tables ← empty_tables(-1)
+            let types.TypeTableProvenance prov ← types.provenance(tables)
+            assert ¬ prov.has_authored_over_128_int
+            assert prov.authored_over_128_int_node ≡ -1
+            assert ¬ prov.has_authored_wide_int
+            assert prov.authored_wide_int_node ≡ -1
+            assert prov.assoc_size_values.length() ≡ 0
+            assert prov.forwarded_policy_words.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "provenance decodes over-128, wide-int, assoc-size, and forwarded-policy entries" {
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 4)) (types (primitive int)) (authored-over-128-int #nil) (authored-over-128-int 5) (authored-wide-int 7) (assoc-size-values (projection (def user 1) (def user 2) 0)) (forwarded-policy-words (site 42 (words (word "u8" "uint")))))»
+
+        do {
+            let types.Tables tables ← make_tables(table_doc, 1)
+            let types.TypeTableProvenance prov ← types.provenance(tables)
+            assert prov.has_authored_over_128_int
+            assert prov.authored_over_128_int_node ≽ 0
+            assert prov.has_authored_wide_int
+            assert prov.authored_wide_int_node ≽ 0
+            assert prov.assoc_size_values.length() ≡ 1
+            assert prov.assoc_size_values[0].path_def.raw ≡ 4097
+            assert prov.assoc_size_values[0].base_def.raw ≡ 4098
+            assert prov.assoc_size_values[0].index.index ≡ 0
+            assert prov.forwarded_policy_words.length() ≡ 1
+            assert prov.forwarded_policy_words[0].hir_id ≡ 42
+            assert prov.forwarded_policy_words[0].words.length() ≡ 1
+            assert prov.forwarded_policy_words[0].words[0].authored ≡ "u8"
+            assert prov.forwarded_policy_words[0].words[0].canonical ≡ "uint"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "provenance rejects malformed projection and policy site" {
+        mut bool saw_bad_proj ← false
+
+        do {
+            let types.Tables bad_proj ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types) (assoc-size-values (projection (def user 1))))", 1)
+            types.provenance(bad_proj)
+        }
+        catch err {
+            match err {
+                case Malformed let reason, node then saw_bad_proj ← true
+                case _ then assert false
+            }
+        }
+
+        assert saw_bad_proj
+        mut bool saw_bad_site ← false
+
+        do {
+            let types.Tables bad_site ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types) (forwarded-policy-words (site 1)))", 1)
+            types.provenance(bad_site)
+        }
+        catch err {
+            match err {
+                case Malformed let reason, node then saw_bad_site ← true
+                case _ then assert false
+            }
+        }
+
+        assert saw_bad_site
+    }
+
+    test "type_of decodes scalar, nominal, and alias variants" {
+        let string table_doc ← "(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (alias (def user 11) 0)))"
+
+        do {
+            let types.Tables tables ← make_tables(table_doc, 1)
+            let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+            let types.TypeNode t0 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 0 })
+
+            match t0 {
+                case Primitive let name then assert name ≡ "int"
+                case _ then assert false
+            }
+
+            let types.TypeNode t1 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 1 })
+
+            match t1 {
+                case Scalar let kind, detail, width_node, node {
+                    assert kind ≡ "sized-numeric"
+                    assert detail ≡ "signed"
+                    assert width_node ≽ 0
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t2 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 2 })
+
+            match t2 {
+                case Nominal let kind, definition {
+                    assert kind ≡ "struct"
+                    assert definition.raw ≡ 4106
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t3 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 3 })
+
+            match t3 {
+                case Alias let definition, target {
+                    assert definition.raw ≡ 4107
+                    assert target.index ≡ 0
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "type_of decodes ranged-array, heap, and record variants" {
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (ranged-array 0 1 8) (heap 0 #nil min) (heap 0 0 max) (record (field "x" 0))))»
+
+        do {
+            let types.Tables tables ← make_tables(table_doc, 1)
+            let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+            let types.TypeNode t1 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 1 })
+
+            match t1 {
+                case RangedArray let element, min, max, has_max {
+                    assert element.index ≡ 0
+                    assert min ≡ "1"
+                    assert max ≡ "8"
+                    assert has_max
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t2 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 2 })
+
+            match t2 {
+                case Heap let element, has_capacity, capacity, direction {
+                    assert element.index ≡ 0
+                    assert ¬ has_capacity
+                    assert capacity.index ≡ -1
+                    assert direction ≡ "min"
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t3 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 3 })
+
+            match t3 {
+                case Heap let element, has_capacity, capacity, direction {
+                    assert element.index ≡ 0
+                    assert has_capacity
+                    assert capacity.index ≡ 0
+                    assert direction ≡ "max"
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t4 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 4 })
+
+            match t4 {
+                case Record let fields {
+                    assert fields.length() ≡ 1
+                    assert fields[0].name ≡ "x"
+                    assert fields[0].ty.index ≡ 0
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "type_of decodes applied, union, symbolic, and rejects unknown tag" {
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (applied 2 (type 0) (size 0) (policy (policy "wrap")) (policy (infer 3))) (union 0 1) (symbolic-decimal 0 0) (bogus-type 0)))»
+
+        do {
+            let types.Tables tables ← make_tables(table_doc, 1)
+            let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+            let types.TypeNode t3 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 3 })
+
+            match t3 {
+                case Applied let base, args {
+                    assert base.index ≡ 2
+                    assert args.length() ≡ 4
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t4 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 4 })
+
+            match t4 {
+                case Union let members {
+                    assert members.length() ≡ 2
+                    assert members[0].index ≡ 0
+                    assert members[1].index ≡ 1
+                }
+                case _ then assert false
+            }
+
+            let types.TypeNode t5 ← types.type_of(tables, envelope.TypeId { owner = owner, index = 5 })
+
+            match t5 {
+                case SymbolicDecimal let width, scale {
+                    assert width.index ≡ 0
+                    assert scale.index ≡ 0
+                }
+                case _ then assert false
+            }
+
+            mut bool saw_unknown ← false
+
+            do {
+                types.type_of(tables, envelope.TypeId { owner = owner, index = 6 })
+            }
+            catch err {
+                match err {
+                    case Malformed let reason, node then saw_unknown ← reason ≡ "unknown type tag"
+                    case _ then assert false
+                }
+            }
+
+            assert saw_unknown
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "type_of rejects out-of-range index and foreign owner" {
+        mut bool saw_neg ← false
+        mut bool saw_oob ← false
+        mut bool saw_foreign ← false
+
+        do {
+            let types.Tables tables ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))", 1)
+            let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
+
+            do {
+                types.type_of(tables, envelope.TypeId { owner = owner, index = -1 })
+            }
+            catch err {
+                match err {
+                    case InvalidReference let reason then saw_neg ← true
+                    case _ then assert false
+                }
+            }
+
+            do {
+                types.type_of(tables, envelope.TypeId { owner = owner, index = 1 })
+            }
+            catch err {
+                match err {
+                    case InvalidReference let reason then saw_oob ← true
+                    case _ then assert false
+                }
+            }
+
+            let envelope.OwnerId foreign ← envelope.OwnerId { value = 2 }
+
+            do {
+                types.type_of(tables, envelope.TypeId { owner = foreign, index = 0 })
+            }
+            catch err {
+                match err {
+                    case WrongOwner let reason then saw_foreign ← true
+                    case _ then assert false
+                }
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        assert saw_neg
+        assert saw_oob
+        assert saw_foreign
+    }
+}
+
