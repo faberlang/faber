@@ -1,6 +1,18 @@
 # `faber-emit-wasm`
 
-Pure-Faber external emitter plugin targeting WebAssembly 1.0 (`.wasm` binary) with a unified zero-dependency JavaScript host (`runtime/core.mjs`, `runtime/browser.mjs`, `runtime/host.mjs`).
+Pure-Faber emitter targeting WebAssembly 1.0 (`.wasm` binary) with a unified zero-dependency JavaScript host (`runtime/core.mjs`, `runtime/browser.mjs`, `runtime/host.mjs`).
+
+Release builds and the default `faber-all` bundle enable `emit-wasm`. To build
+the default bundle locally after building Stage 1, run these commands from
+the repository root.
+
+```sh
+./scripta/generate-fab-emitters --faber target/debug/faber-stage1 isa wasm
+cargo build --locked -p faber-bundle --bin faber-all
+```
+
+The generated WASM emitter runs in-process. Without generated source, the
+development stub reports that Stage 1 generation is required.
 
 ## Capabilities
 
@@ -13,7 +25,7 @@ Pure-Faber external emitter plugin targeting WebAssembly 1.0 (`.wasm` binary) wi
   - `tela` / `web` browser seams (closed set): `dom.scope`, `dom.text_set`, `canvas2d.context`, `canvas2d.fill_rect`, `audio.context`, `audio.play`, `audio.on_ended`
   - `faber_external`: bind only via `options.external` aliases; otherwise refuse by identity
 
-## Build from the compiler checkout
+## Build a standalone plugin
 
 Use a matching compiler from the repository root. Keep the plugin and its JS
 host together. To try it without changing the installed toolchain, set HOME
