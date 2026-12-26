@@ -738,7 +738,7 @@ Nine Rust emitters — **Rust** (`rust`), **C** (`c`), **Go** (`go`),
 Metal** (`metal`), **NVIDIA CUDA** (`cuda`), and **AMD** (`amd`, LLVM IR +
 direct gfx942 HSACO) — live in-tree under [`emitters-rs/`](emitters-rs/README.md)
 with a strict IR-only dependency boundary (`crates/faber-emitter-protocol`).
-They link **in-process** into `faber-bundle` (`faber-all`) via
+They link **in-process** into `faber-bundle` (`faber-full`) via
 `crates/faber-emitter-api` (including zero-serialization sealed IR handoff) or
 build as standalone `faber-emit-<target>` plugins (`./scripta/build-emitters`).
 
@@ -929,7 +929,7 @@ From a clean checkout, generate the native bootstrap sources first.
 ./scripta/generate-native
 cargo build --release --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
 ./scripta/generate-fab-emitters --faber target/release/faber-thin
-cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters,prebuilt-clif-runtime
+cargo build --release --locked -p faber-bundle --bin faber-full --features all-emitters,prebuilt-clif-runtime
 ```
 
 The generator writes `norma.rs` and one Rust file per emitter under
@@ -939,10 +939,13 @@ target selections still generate Norma. To reuse generated files, set
 build. Missing files and emitters without external Norma reexports are refused.
 Regenerate after changing Stage 1, Norma, or an emitter. Generation can refuse
 constructs the Rust emitter does not yet support. Successful generation alone
-does not verify the resulting emitters. With no generated files in the default
-directory, development builds use unavailable-emitter stubs. The ISA provider
-is registered only when its generated source is present, allowing discovery of
-an external ISA plugin otherwise.
+does not verify the resulting emitters. The full build requires all five
+generated providers and refuses placeholder implementations.
+
+Cargo names the development, bootstrap and complete executables `faber-bare`,
+`faber-thin` and `faber-full`. Managed Unix installations default to
+`bin/faber -> faber-full`. Windows uses a hard link or copy. The release
+archive keeps its regular `bin/faber` or `bin/faber.exe` entry.
 
 The generator stamps `norma.rs` with the Stage 1 input fingerprint and a
 digest of the generated Rust. Both the generated library and the Rust package

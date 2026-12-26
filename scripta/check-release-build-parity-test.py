@@ -35,6 +35,15 @@ class CheckReleaseBuildParity(unittest.TestCase):
         self.assertIn('--stage1-bin', recipe)
         self.assertIn('FABER_STAGE1_BIN', recipe)
 
+    def test_release_packages_the_full_executable(self):
+        recipe = RECIPE.read_text(encoding="utf-8")
+        for before, after in (
+            ("--bin faber-full", "--bin faber-full-partial"),
+            ('BINARY="${RELEASE_BIN_DIR}/faber-full', 'BINARY="${RELEASE_BIN_DIR}/faber-bare'),
+        ):
+            with self.subTest(before=before):
+                self.assertTrue(PARITY.recipe_build_problems(recipe.replace(before, after)))
+
     def test_each_target_build_keeps_release_features(self):
         recipe = RECIPE.read_text(encoding="utf-8")
         self.assertEqual(PARITY.recipe_build_problems(recipe), [])
@@ -94,8 +103,8 @@ class CheckReleaseBuildParity(unittest.TestCase):
                 'mkdir -p "$CARGO_TARGET_DIR/$triple/release"\n'
                 'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
                 'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
-                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
-                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
+                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-full"\n'
+                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-full"\n'
                 "exit 0\n",
                 encoding="utf-8",
             )

@@ -2,7 +2,7 @@
 //!
 //! Intended for two-stage builds: compile `faber_cli` and `faber-emit-rust` as libraries once,
 //! link this binary to emit pure-Faber emitters (`emitters/*`) into Rust, and then link
-//! `faber-all` reusing the exact compiled `.rlib`s without recompiling `faber_cli` or `radix-*`.
+//! `faber-full` reusing the exact compiled `.rlib`s without recompiling `faber_cli` or `radix-*`.
 
 #[path = "../../../emitters-gen/norma_fingerprint.rs"]
 mod norma_fingerprint;

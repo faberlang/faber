@@ -60,13 +60,15 @@ def recipe_build_problems(recipe: str) -> list[str]:
     commands = recipe.replace("\\\n", " ")
     for command in ("build", "zigbuild", "xwin build"):
         match = re.search(
-            rf"cargo {command} --locked --release -p faber-bundle --bin faber-all[^\n]*",
+            rf"cargo {command} --locked --release -p faber-bundle --bin faber-full(?=\s)[^\n]*",
             commands,
         )
         if not match:
             problems.append(f"{RECIPE.name}: missing release cargo {command}")
         elif "--features all-emitters,prebuilt-clif-runtime" not in match.group():
             problems.append(f"{RECIPE.name}: cargo {command} must use the release features")
+    if not re.search(r'(?m)^BINARY="\$\{RELEASE_BIN_DIR\}/faber-full\$\{EXE_SUFFIX\}"(?:\s*#.*)?$', recipe):
+        problems.append(f"{RECIPE.name}: package the faber-full binary")
     return problems
 
 
@@ -240,11 +242,11 @@ def failures() -> list[str]:
         "=/cargo/git",
         "CARGO_MANIFEST_DIR=/faberlang",
         "RUSTC=\"$(command -v rustc)\"",
-        'cargo build --locked --release -p faber-bundle --bin faber-all',
+        'cargo build --locked --release -p faber-bundle --bin faber-full',
         # Linux release builds link against an old glibc through cargo-zigbuild (2026-11-24).
-        'cargo zigbuild --locked --release -p faber-bundle --bin faber-all',
+        'cargo zigbuild --locked --release -p faber-bundle --bin faber-full',
         # Cross-compiled Windows release builds use cargo-xwin from Unix hosts.
-        'cargo xwin build --locked --release -p faber-bundle --bin faber-all',
+        'cargo xwin build --locked --release -p faber-bundle --bin faber-full',
         "scripta/generate-native",
         "FABER_GENERATED_NATIVE_DIR",
         "scripta/generate-fab-emitters",
