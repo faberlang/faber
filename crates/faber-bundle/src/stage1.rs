@@ -8,6 +8,7 @@
 mod norma_fingerprint;
 
 fn main() {
+    faber_cli::emitter_protocol::restrict_first_party_targets(&["rust"]);
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() == Some(std::ffi::OsStr::new("--print-norma-fingerprint")) {
         let root = args.next().expect("missing Norma generation root");
