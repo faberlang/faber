@@ -5,5 +5,6 @@
 //! of in-process emitter libraries without recompiling the compiler or CLI.
 
 fn main() {
+    faber_emitter_protocol::restrict_first_party_targets(&[]);
     faber_cli::run_cli();
 }

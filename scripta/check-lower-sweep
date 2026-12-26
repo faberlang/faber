@@ -107,7 +107,7 @@ def main() -> int:
     args = parser.parse_args()
 
     root = args.root.resolve()
-    faber = (args.faber or root / "target" / "debug" / "faber").resolve()
+    faber = (args.faber or root / "target" / "debug" / "faber-bare").resolve()
     swept = [p.resolve() for p in args.paths] if args.paths else inputs(root)
     if not swept:
         print("check-lower-sweep: no inputs found", file=sys.stderr)

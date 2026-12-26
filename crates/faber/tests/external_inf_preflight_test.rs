@@ -41,8 +41,10 @@ fn external_inf_refuses_before_plugin_or_output() {
         .unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
         for action in ["emit", "build", "cache"] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
-            cmd.current_dir(dir.path()).env("HOME", dir.path());
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
+            cmd.current_dir(dir.path())
+                .env("FABER_BARE_PLUGIN_DIR", &emitters)
+                .env("HOME", dir.path());
             cmd.args([
                 if action == "cache" { "emit" } else { action },
                 "--target",
@@ -69,8 +71,9 @@ fn external_inf_refuses_before_plugin_or_output() {
             assert!(!output.exists());
             if action == "emit" {
                 std::fs::write(&output, "existing").unwrap();
-                let rerun = Command::new(env!("CARGO_BIN_EXE_faber"))
+                let rerun = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
                     .current_dir(dir.path())
+                    .env("FABER_BARE_PLUGIN_DIR", &emitters)
                     .env("HOME", dir.path())
                     .args(["emit", "--target", &target, "-o"])
                     .arg(&output)
@@ -97,8 +100,9 @@ fn external_inf_refuses_before_plugin_or_output() {
     )
     .unwrap();
     std::fs::write(pkg.join("faber.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[build]\ntarget = \"c\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let result = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(dir.path())
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", dir.path())
         .arg("build")
         .arg(&pkg)
@@ -117,8 +121,9 @@ fn external_inf_refuses_before_plugin_or_output() {
     )
     .unwrap();
     std::fs::set_permissions(&wasm_plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let wasm_result = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let wasm_result = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(dir.path())
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", dir.path())
         .args(["emit", "--target", "wasm", "-o"])
         .arg(&output)
@@ -144,8 +149,9 @@ fn external_inf_refuses_before_plugin_or_output() {
     )
     .unwrap();
     std::fs::set_permissions(&python_plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let python_result = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let python_result = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(dir.path())
+        .env("FABER_BARE_PLUGIN_DIR", &emitters)
         .env("HOME", dir.path())
         .args(["emit", "--target", "python", "-o"])
         .arg(&output)

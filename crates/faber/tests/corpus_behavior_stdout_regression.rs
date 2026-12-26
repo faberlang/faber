@@ -9,7 +9,7 @@ use std::process::Command;
 fn deprecated_io_rewrite_read_line_corpus_oracle() {
     let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
     let case = "deprecated-io/read-line/main.fab";
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "run"])
         .arg(suite)
         .args(["--target", "clif-jit", "--case", case])
@@ -35,7 +35,7 @@ fn deprecated_io_rewrite_warn_and_debug_byte_oracles() {
         ("warn-multiple", b"42 73\n"),
         ("debug-multiple", b"62 91\n"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["run", "--target", "clif-jit", "--no-diagnostics"])
             .arg(corpus.join(case).join("main.fab"))
             .output()
@@ -71,7 +71,7 @@ fn deprecated_io_rewrite_warn_and_debug_byte_oracles() {
 #[test]
 fn clif_jit_cpu_corpus_separates_legacy_print_advisories_from_runtime_stderr() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(root)
         .args([

@@ -34,7 +34,7 @@ const RATIONAL_CANONICAL1_SHA256: &str =
     "30e8515b2db8d4eded1bbaf58fd409f9c108cfe76a95cb8d501b66f28831cced";
 
 fn run_faber(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -42,7 +42,7 @@ fn run_faber(args: &[&str]) -> Output {
 }
 
 fn run_faber_with_stdin(args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -585,7 +585,7 @@ fn format2_cli_external_plugin_dispatch_rejects_selector_before_stdin() {
     .expect("write fake plugin");
     fs::set_permissions(&plugin, fs::Permissions::from_mode(0o755)).expect("chmod fake plugin");
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(dir.path())
         .env("HOME", dir.path())
         .env("PATH", dir.path())

@@ -68,7 +68,7 @@ fn fixture_file(label: &str, body: &str) -> (TempDir, std::path::PathBuf) {
 }
 
 fn run_faber_check(args: &[&str], target: &Path) -> (String, String, Option<i32>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command.args(args).arg(target);
     let output = command
         .stdin(Stdio::null())

@@ -24,7 +24,7 @@ struct ExampleFrontmatter {
 
 /// The freshly built `faber` binary that CLI-spawning tests run.
 ///
-/// Integration-test targets get `CARGO_BIN_EXE_faber` from cargo, which builds
+/// Integration-test targets get `CARGO_BIN_EXE_faber-bare` from cargo, which builds
 /// the binary before they run. Unit tests (lib and bin targets) do not, and a
 /// plain `cargo test` never rebuilds `target/<profile>/faber` for them, so a
 /// stale artifact would green or red these tests without testing the code
@@ -37,7 +37,7 @@ struct ExampleFrontmatter {
 fn faber_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-    if let Ok(path) = std::env::var("CARGO_BIN_EXE_faber") {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_faber-bare") {
         return PathBuf::from(path);
     }
     BUILT.get_or_init(build_faber_binary).clone()
@@ -47,17 +47,17 @@ fn build_faber_binary() -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);
     build
-        .args(["build", "--quiet", "-p", "faber", "--bin", "faber"])
+        .args(["build", "--quiet", "-p", "faber", "--bin", "faber-bare"])
         .current_dir(env!("CARGO_MANIFEST_DIR"));
     if !cfg!(debug_assertions) {
         build.arg("--release");
     }
     let status = build
         .status()
-        .expect("spawn `cargo build -p faber --bin faber`");
+        .expect("spawn `cargo build -p faber --bin faber-bare`");
     assert!(
         status.success(),
-        "`cargo build -p faber --bin faber` failed; CLI-spawning tests need a fresh binary"
+        "`cargo build -p faber --bin faber-bare` failed; CLI-spawning tests need a fresh binary"
     );
 
     // The binary sits beside `deps/` of the running test executable (this
@@ -67,7 +67,11 @@ fn build_faber_binary() -> PathBuf {
         .parent()
         .and_then(|deps| deps.parent())
         .expect("test executable lives under <target>/<profile>/deps");
-    let binary = profile_dir.join(if cfg!(windows) { "faber.exe" } else { "faber" });
+    let binary = profile_dir.join(if cfg!(windows) {
+        "faber-bare.exe"
+    } else {
+        "faber-bare"
+    });
     assert!(
         binary.is_file(),
         "built faber binary not found at {}",

@@ -46,7 +46,7 @@ cargo build --release --locked -p faber
 # 2. Unit and integration tests
 python3 -B -m unittest -v emitters/wasm/tests/test_verify_noop_milestone_d5.py
 cargo test --locked -p faber --test integration ir_cache_exact_hit
-cargo test --locked -p faber --bin faber phase_counts_test
+cargo test --locked -p faber --bin faber-bare phase_counts_test
 
 # 3. Full paired benchmark + oracle replays (quiet host, 3 repeats per target)
 python3 -B emitters/wasm/tests/verify_noop_milestone_d5.py \

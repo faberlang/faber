@@ -19,7 +19,8 @@ fi
 "#).unwrap();
     fs::set_permissions(&plugin, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |name: &str, source: &str| {
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+            .env("FABER_BARE_PLUGIN_DIR", dir.path())
             .env("HOME", dir.path())
             .env("PATH", dir.path())
             .env("RECEIPT", &receipt)
@@ -119,7 +120,8 @@ fi
     let input = dir.path().join("library.fab");
     let run = |path: &std::path::Path| {
         let _ = fs::remove_file(&receipt);
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(env!("CARGO_BIN_EXE_faber-bare"))
+            .env("FABER_BARE_PLUGIN_DIR", dir.path())
             .env("HOME", dir.path())
             .env("PATH", dir.path())
             .env("DESCRIPTOR", &descriptor)
@@ -213,8 +215,9 @@ fi
     let input = dir.path().join("unit.fab");
     fs::write(&input, "+++\nlocale = \"en\"\n+++\nfn host(i32 x) → i32 { return x }\n@ faber { lane = \"air\" }\nfn selected(tf32[2] x) → tf32[2] { return x + x }\nmain { let i32 x ← host(1) }\n").unwrap();
     let run = |library: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
         command
+            .env("FABER_BARE_PLUGIN_DIR", dir.path())
             .env("HOME", dir.path())
             .env("PATH", dir.path())
             .args(["emit", "-t", "stablehlo"]);

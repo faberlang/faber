@@ -11,7 +11,7 @@ fn unavailable_hir_routes_are_listed_but_refused_before_input_or_output_checks()
 
     let dir = tempfile::tempdir().unwrap();
     let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
         command
             .current_dir(dir.path())
             .env("HOME", dir.path())

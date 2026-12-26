@@ -2,7 +2,7 @@
 use std::process::Command;
 
 fn faber(root: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(root)
         .args(args)
         .output()
@@ -13,7 +13,7 @@ fn faber(root: &std::path::Path, args: &[&str]) -> std::process::Output {
 fn init_does_not_materialize_cold_runtime_cache() {
     let root = tempfile::tempdir().unwrap();
     let cache = root.path().join("cache");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(root.path())
         .env("HOME", root.path())
         .env("XDG_CACHE_HOME", &cache)

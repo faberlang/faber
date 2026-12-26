@@ -8,7 +8,7 @@ fn check_case(suite: &str, case: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus")
         .join(suite);
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .arg(path)
         .args(["--target", "clif-jit", "--case", case])

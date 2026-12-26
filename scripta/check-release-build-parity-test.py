@@ -119,7 +119,7 @@ class CheckReleaseBuildParity(unittest.TestCase):
 
     def test_inlined_cargo_build_is_reported(self):
         inlined_build = """
-          cargo build --locked --release -p faber --bin faber \\
+          cargo build --locked --release -p faber --bin faber-bare \\
             --features prebuilt-clif-runtime --target triple
         """
         problems = PARITY.workflow_problems(RELEASE, inlined_build)

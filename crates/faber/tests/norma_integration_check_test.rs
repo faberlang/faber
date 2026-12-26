@@ -23,7 +23,7 @@ fn integration_root() -> PathBuf {
 }
 
 fn check_package(package: &Path) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("check")
         .arg(package)
         .stdin(Stdio::null())
@@ -126,7 +126,7 @@ fn tls_integration_exchanges_and_stops() {
         ("na2-https-stack", "na2-port"),
     ] {
         let package = root.join(name);
-        let mut server = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .arg("run")
             .arg(&package)
             .args(["--", "serve"])
@@ -151,7 +151,7 @@ fn tls_integration_exchanges_and_stops() {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
-        let mut client = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let mut client = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .arg("run")
             .arg(&package)
             .current_dir(work.path())

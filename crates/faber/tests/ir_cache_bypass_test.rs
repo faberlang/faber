@@ -139,7 +139,7 @@ fn run_faber(
     extra_env: &[(&str, &str)],
     counts_path: Option<&Path>,
 ) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }

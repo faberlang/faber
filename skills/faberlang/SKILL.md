@@ -68,7 +68,7 @@ rather than on pull-request iterations.
   ```
 - **Rust verification (lean Cargo):** Format touched Rust files
   (`rustfmt --edition 2024 <files>`), check only touched crates, and run
-  targeted tests by filter. Rebuild `target/debug/faber` only when your change
+  targeted tests by filter. Rebuild `target/debug/faber-bare` only when your change
   modifies compiler/CLI Rust code and needs a live CLI probe:
   ```bash
   cargo check --locked -p <crate> --all-targets

@@ -37,7 +37,7 @@ fn trap_suite(cases: &[&str], sexp_recipe: Option<&str>) -> tempfile::TempDir {
 }
 
 fn run(suite: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "sexp"])
         .arg(suite)
         .output()

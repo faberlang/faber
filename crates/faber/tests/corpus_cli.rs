@@ -56,7 +56,7 @@ fn corpus_judges_a_bare_input_by_its_own_sections() {
     let input = temp.path().join("input.fab");
     let run = |source: &str| {
         fs::write(&input, source).expect("write input");
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .arg("corpus")
             .args(["--target", "clif-jit"])
             .arg(&input)
@@ -104,7 +104,7 @@ fn corpus_judges_a_bare_input_by_its_own_sections() {
 
 #[test]
 fn corpus_refuses_the_removed_expected_flag() {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .arg(smoke_case())
         .args(["--expected", "golden.txt"])
@@ -135,7 +135,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     )
     .expect("write package manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .args(["--target", "clif-jit"])
         .arg(temp.path())
@@ -148,7 +148,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     );
 
     fs::write(src.join("main.fab"), hello_with_stdout("wrong output\n")).expect("break golden");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .args(["--target", "clif-jit"])
         .arg(temp.path())
@@ -178,7 +178,7 @@ fn valor_conversio_cases_pass_on_clif_jit() {
     let suite =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/valor-conversio");
     for case in VALOR_CONVERSIO_CLIF_JIT_CASES {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", "--target", "clif-jit"])
             .arg(suite.join(case).join("main.fab"))
             .output()
@@ -211,7 +211,7 @@ fn optional_reassignment_cases_pass_on_clif_jit() {
         "tensor-copy-independence",
         "scalar-reassignment-fallback",
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", "--target", "clif-jit"])
             .arg(suite.join(case).join("main.fab"))
             .output()
@@ -239,7 +239,7 @@ fn optional_reassignment_cases_pass_on_clif_jit() {
 fn optional_reassignment_var_is_refused_with_e0324_on_clif_jit() {
     let case = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/behavior/optional/var-reassignment-retired/main.fab");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(&case)
         .output()
@@ -270,7 +270,7 @@ fn paren_print_cases_pass_on_clif_jit() {
         "decimal-operands/abs-branch-store",
         "scalar-math/norma-reduced-angle",
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", "--target", "clif-jit"])
             .arg(suite.join(case).join("main.fab"))
             .output()
@@ -314,7 +314,7 @@ fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {
     )
     .expect("write case manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(temp.path())
         .output()
@@ -373,7 +373,7 @@ fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_director
     )
     .expect("write package case manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(&suite)
         .output()
@@ -441,7 +441,7 @@ fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     )
     .expect("write case manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(temp.path())
         .output()
@@ -491,7 +491,7 @@ fn corpus_external_target_forwards_case_specific_arguments() {
     )
     .expect("write case manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "probe"])
         .arg(temp.path())
         .output()
@@ -525,7 +525,7 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
     )
     .expect("write case manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(temp.path())
         .output()
@@ -537,6 +537,16 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
 /// Whether an external `faber-emit-rust` emitter plugin is installed and wire-compatible with
 /// this `faber` binary's HIR codec. Tests that execute through the external Rust corpus runner
 /// skip cleanly when the plugin is absent or built against a different HIR wire shape.
+fn full_faber() -> PathBuf {
+    std::env::var_os("FABER_FULL_BIN").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
+                .with_file_name(format!("faber-full{}", std::env::consts::EXE_SUFFIX))
+        },
+        PathBuf::from,
+    )
+}
+
 fn external_rust_emitter_available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| {
@@ -547,7 +557,7 @@ fn external_rust_emitter_available() -> bool {
         if fs::write(&probe, "+++\nlocale = \"en\"\n+++\nmain {}\n").is_err() {
             return false;
         }
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(full_faber())
             .args(["emit", "-t", "rust"])
             .arg(&probe)
             .output()
@@ -588,7 +598,7 @@ fn corpus_rust_reference_regressions_compile_and_match_their_own_sections() {
     let reference = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     // Each case becomes its own generated crate; keep their artifacts private to this test.
     let cargo_target = tempfile::tempdir().expect("private cargo target");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(full_faber());
     command
         .args(["corpus", "--target", "rust"])
         .arg(&reference)
@@ -645,7 +655,7 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
         ),
     )
     .expect("write source");
-    let first = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let first = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .env("CARGO_TARGET_DIR", &cargo_target)
@@ -677,7 +687,7 @@ fn corpus_rust_never_runs_a_stale_executable_after_build_failure() {
         ),
     )
     .expect("switch runtime");
-    let broken = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let broken = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .env("CARGO_TARGET_DIR", &cargo_target)
@@ -725,7 +735,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
     // Corpus suites can inherit the workspace's shared Cargo target directory. Keep this
     // generated crate private to the test so parallel corpus tests cannot race on its artifact.
     let cargo_target = temp.path().join("cargo-target");
-    let first = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let first = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .env("CARGO_TARGET_DIR", &cargo_target)
@@ -745,7 +755,7 @@ fn corpus_rust_replaces_stable_executable_when_emitted_program_changes() {
         source.replace("Salve, Munde!", "Changed output!"),
     )
     .expect("change source and golden together");
-    let changed = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let changed = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .env("CARGO_TARGET_DIR", &cargo_target)
@@ -785,7 +795,7 @@ fn corpus_rust_rejects_a_wrong_golden_after_building() {
     )
     .expect("write case");
     fs::write(case.join("main.fab"), hello_with_stdout("wrong output\n")).expect("write source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .output()
@@ -1076,7 +1086,7 @@ run = ["{{workspace}}/target/debug/native-probe"]
     .expect("write case");
     fs::write(case.join("main.fab"), hello_with_stdout("Salve, Munde!\n")).expect("write source");
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(full_faber())
             .args(["corpus", "--target", "native"])
             .arg(temp.path())
             .output()
@@ -1133,7 +1143,12 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
 }
 
 fn run_corpus(suite: &std::path::Path, target: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    let binary = if matches!(target, "rust" | "canonical") && full_faber().is_file() {
+        full_faber()
+    } else {
+        PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
+    };
+    Command::new(binary)
         .args(["corpus", "--target", target])
         .arg(suite)
         .output()
@@ -1410,7 +1425,7 @@ fn corpus_filter_selects_matching_cases() {
     )
     .expect("write suite manifest");
 
-    let filtered = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let filtered = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit", "--filter", "alpha"])
         .arg(temp.path())
         .output()
@@ -1426,7 +1441,7 @@ fn corpus_filter_selects_matching_cases() {
     assert_eq!(summary["cases"], 1);
     assert_eq!(summary["passed"], 1);
 
-    let none = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let none = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args([
             "corpus",
             "--target",
@@ -1440,7 +1455,7 @@ fn corpus_filter_selects_matching_cases() {
     assert!(!none.status.success(), "a non-matching filter must fail");
     assert!(corpus_error_message(&none).contains("no cases match"));
 
-    let single = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let single = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--filter", "alpha"])
         .arg(smoke_case())
         .output()
@@ -1462,7 +1477,7 @@ fn corpus_embedded_only_ignores_library_home_env() {
     )
     .expect("write suite manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .arg(temp.path())
         .env("FABER_LIBRARY_HOME", "/nonexistent-faber-library-home")
@@ -1500,7 +1515,7 @@ fn corpus_embedded_only_rust_builds_against_materialized_runtime() {
     )
     .expect("write suite manifest");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(full_faber())
         .args(["corpus", "--target", "rust"])
         .arg(temp.path())
         .output()
@@ -1565,7 +1580,7 @@ fn block_corpus_workspace(suite: &Path, target: &str) {
 /// Run `faber corpus` with `args` and return the exit status and the parsed
 /// JSON-lines stdout (every line must parse: a failure keeps the stream valid).
 fn corpus_exit(args: &[&str], input: &std::path::Path) -> (Option<i32>, Vec<serde_json::Value>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .args(args)
         .arg(input)
@@ -1672,7 +1687,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
             &runtime_recipe(target),
             &format!("[expect]\ncheck_only = true\n\n[targets.{target}]\n"),
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", "--target", target])
             .arg(suite.path())
             .env("HOME", empty_home.path())
@@ -1692,7 +1707,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
 fn corpus_retired_interpreter_target_exits_69_with_no_case_rows() {
     let suite = probe_suite("", "[expect]\nstdout_contains = 'Salve'\n");
     for input in [suite.path(), smoke_case().as_path()] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", "--target", "interpreter"])
             .arg(input)
             .output()
@@ -1778,7 +1793,7 @@ fn tagged_selection_suite() -> tempfile::TempDir {
 
 /// Run the suite with selector arguments; the status and the ids of the cases it ran.
 fn selected(suite: &std::path::Path, selectors: &[&str]) -> (Option<i32>, Vec<String>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", "clif-jit"])
         .args(selectors)
         .arg(suite)
@@ -2050,7 +2065,7 @@ fn twice_with_tests(tests: &str, stdout: &str) -> String {
 /// Run `faber corpus` on `source` written to `input` (extra arguments after the input).
 fn corpus_on(input: &std::path::Path, source: &str, extra: &[&str]) -> std::process::Output {
     fs::write(input, source).expect("write input");
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("corpus")
         .args(if extra.contains(&"--target") {
             &[][..]
@@ -2191,7 +2206,7 @@ fn corpus_judges_a_test_only_case_by_its_tests_on_the_runner_alone() {
 
     // Checking analyzes the test without executing its failing assertion; running
     // still requires a program section.
-    let check = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let check = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("check")
         .arg(&input)
         .output()
@@ -2202,14 +2217,14 @@ fn corpus_judges_a_test_only_case_by_its_tests_on_the_runner_alone() {
         "{}",
         String::from_utf8_lossy(&check.stderr)
     );
-    let run = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let run = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&input)
         .output()
         .expect("run test-only file");
     assert_eq!(run.status.code(), Some(65));
     fs::write(&input, "+++ faber test\ntest \"bad\" { missing_name() }\n").unwrap();
-    let bad = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let bad = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("check")
         .arg(&input)
         .output()
@@ -2256,7 +2271,7 @@ fn corpus_refuses_a_reject_case_that_carries_a_test_section() {
 fn declaration_only_schema_cases_pass_without_masking_a_trap() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/schema");
     for name in ["localized-inline-en", "localized-inline-he"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus"])
             .arg(root.join(name).join("main.fab"))
             .output()
@@ -2275,7 +2290,7 @@ fn declaration_only_schema_cases_pass_without_masking_a_trap() {
         "+++ toml\nlocale = \"en\"\n+++ faber\nmain { panic \"broken\" }\n",
     )
     .expect("source");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus"])
         .arg(input)
         .output()

@@ -20,7 +20,7 @@ name = "faber_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "faber"
+name = "faber-bare"
 path = "src/main.rs"
 
 [[test]]

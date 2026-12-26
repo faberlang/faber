@@ -44,7 +44,7 @@ fn body_for_parse(source: &str) -> &str {
 }
 
 fn run_faber_format_stdout(path: &Path) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["format", "--stdout", path.to_str().expect("utf8 path")])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -67,7 +67,7 @@ fn run_faber_format_stdout(path: &Path) -> String {
 }
 
 fn run_faber_format_write(path: &Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["format", "--write"])
         .arg(path)
         .output()
@@ -173,7 +173,7 @@ fn format_convert_and_doc_keep_declaration_member_comments() {
 }
 
 fn run_faber_command(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .output()
         .expect("run faber command");
@@ -188,7 +188,7 @@ fn run_faber_command(args: &[&str]) -> String {
 
 /// Run one `faber` invocation with optional stdin, capturing exit status and both streams.
 fn run_faber_capture(args: &[&str], stdin: Option<&str>) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

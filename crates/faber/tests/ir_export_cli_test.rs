@@ -29,7 +29,7 @@ use radix::program::library::LibraryResolver;
 const SAMPLE_SIG_PAYLOAD: &str = "version = 1\nkey = \"faber-test-key\"\nrole = \"publisher\"\ncreated = \"2026-12-20T00:00:00Z\"\nsignature = \"AAAA\"\n";
 
 fn run_faber(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .output()

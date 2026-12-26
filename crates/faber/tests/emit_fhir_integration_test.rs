@@ -15,10 +15,10 @@ use std::process::Command;
 // ── CLI binary path ──────────────────────────────────────────────────────
 
 /// Path to the compiled `faber` binary, set by Cargo's integration-test harness via
-/// `CARGO_BIN_EXE_faber`.
+/// `CARGO_BIN_EXE_faber-bare`.
 fn faber_binary() -> String {
-    std::env::var("CARGO_BIN_EXE_faber")
-        .unwrap_or_else(|_| panic!("CARGO_BIN_EXE_faber not set; run with `cargo test`"))
+    std::env::var("CARGO_BIN_EXE_faber-bare")
+        .unwrap_or_else(|_| panic!("CARGO_BIN_EXE_faber-bare not set; run with `cargo test`"))
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
