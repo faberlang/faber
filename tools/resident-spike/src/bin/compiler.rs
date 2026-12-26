@@ -81,6 +81,7 @@ fn main() {
     let t = Instant::now();
     let a: Vec<_> = std::env::args().collect();
     let jobs: usize = a[1].parse().unwrap();
+    assert!(jobs > 0, "expected a positive compiler thread count");
     let list = std::fs::read_to_string(&a[2]).unwrap();
     let paths: Vec<_> = list.lines().collect();
     assert_eq!(

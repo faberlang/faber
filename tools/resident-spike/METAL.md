@@ -30,7 +30,7 @@ From the lane root with the existing generated radix-target input, GNU awk, spli
 ```sh
 d=target/spike
 mkdir -p "$d/batch"
-bash tools/resident-spike/build --locked --no-default-features --bin metal --bin control
+bash tools/resident-spike/build --no-default-features --bin metal --bin control
 printf '%s\n' corpus/behavior/ldexp/kernel-ldexp/main.fab corpus/device/{c2-device-smoke,c2-device-scalar}/src/main.fab > "$d/gpu3"
 tools/resident-spike/target/debug/metal 1000 "$d/gpu3"
 bash tools/resident-spike/metal-select > "$d/gpuall"
@@ -38,6 +38,7 @@ split -n r/8 -d "$d/gpuall" "$d/batch/s"
 # The known unsuccessful cases give xargs a nonzero exit.
 printf '%s\n' "$d"/batch/s?? | xargs -n1 -P8 bash -c 'bash tools/resident-spike/metal-batch "$1" 3' _
 cat "$d"/batch/s??.log > "$d/metal.log"
+# Replay the fixed, checked-in cohort rather than selecting by machine timing.
 bash tools/resident-spike/metal-compare
 tools/resident-spike/target/debug/metal 5 "$d/gpu65"
 ```
@@ -47,6 +48,6 @@ If the lane hook has changed the generation fingerprint, regenerate before the I
 ```sh
 cargo build --offline --locked --manifest-path tools/resident-spike/Cargo.toml -p resident-spike --no-default-features --features bootstrap --bin spike-stage1
 ./scripta/generate-fab-emitters --faber "$PWD/tools/resident-spike/target/debug/spike-stage1" --out "$PWD/target/generated-emitters" isa
-bash tools/resident-spike/build --locked --bin compiler
+bash tools/resident-spike/build --bin compiler
 tools/resident-spike/target/debug/compiler 3 target/spike/gpu3 >target/spike/isagpu.frames
 ```

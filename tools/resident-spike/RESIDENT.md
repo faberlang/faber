@@ -8,7 +8,7 @@ Use the existing generated radix-target and current Stage-1 Norma and ISA inputs
 
 ```sh
 mkdir -p target/spike
-bash tools/resident-spike/build --locked
+bash tools/resident-spike/build
 bash tools/resident-spike/select > target/spike/all
 awk 'NR%7==1' target/spike/all | head -256 > target/spike/n256
 bash tools/resident-spike/run 16 target/spike/n256 16

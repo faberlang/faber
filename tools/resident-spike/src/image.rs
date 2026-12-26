@@ -4,6 +4,9 @@ use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTar
 use std::collections::HashMap;
 pub type Symbols = HashMap<&'static str, *const u8>;
 pub fn load(bytes: &[u8], imports: &Symbols) -> Result<faber_rt_clif::Incipit, String> {
+    if !cfg!(all(target_arch = "aarch64", target_os = "macos")) {
+        return Err("resident loader requires macOS arm64".into());
+    }
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     assert_eq!(file.architecture(), object::Architecture::Aarch64);
     let mut buf = vec![];

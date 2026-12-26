@@ -187,7 +187,7 @@ fn main() {
     if resident {
         eprintln!("ingest={ingest:?}");
     }
-    if args.get(4).map(String::as_str) == Some("--inject-failures") {
+    if args.iter().any(|v| v == "--inject-failures") {
         unsafe extern "C" fn hang(_: *const std::ffi::c_void) -> i32 {
             loop {
                 libc::pause();
@@ -199,7 +199,7 @@ fn main() {
     }
     let n = cases.len();
     assert!(n > 0);
-    let total = n * count;
+    let total = n.checked_mul(count).expect("invocation count overflow");
     let loaded = start.elapsed();
     let mut pool = vec![];
     let mut next = 0;

@@ -6,8 +6,10 @@ See [resident compilation](RESIDENT.md) for the distinct-program experiment. The
 
 Local experiment at 033d8978 on macOS arm64 with Faber 1.43.0. Run from the repo root.
 
+This is a trusted-input benchmark for arm64 macOS. Build the native bootstrap sources with `./scripta/generate-native radix-target` first. The standalone executor does not require the generated ISA provider. For in-process ISA compilation, follow the generation steps in [METAL.md](METAL.md). Use GNU awk, sed, split, timeout and jq. Run from the repository root. Large runs and intentional negative controls are opt-in.
+
 ```sh
-cargo build --locked --manifest-path tools/resident-spike/Cargo.toml -p resident-spike
+bash tools/resident-spike/build --no-default-features --bin resident-spike
 bash tools/resident-spike/prepare
 # The full selection intentionally reports the six unavailable objects and exits 1.
 bin=tools/resident-spike/target/debug/resident-spike
