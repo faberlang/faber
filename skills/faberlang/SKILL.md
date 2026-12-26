@@ -1,583 +1,707 @@
 ---
 name: "faberlang"
-description: "Build, test and change the code in the Faber repository: the compiler crates (lexer, parser, semantic, HIR, MIR, runner), the faber CLI and package workflow, Norma, locale packs, grammar sources, and the corpus and corpus suite. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
+description: "Build, test and change the code in the Faber repository: the 80-member Rust workspace (Five-IR + norma:isa pipeline, Cranelift/device/cluster runtimes, in-tree emitters-rs/ and Stage-2 emitters-gen/), pure-Faber emitters/ and tools/, Stage-0/1/2 bootstrap, the faber CLI and v2 IR cache, Norma, locale packs, grammar sources, and the corpus. Use when changing this repository itself. For writing, checking or reviewing .fab source, use the faber skill instead."
 ---
 
 # Faberlang (maintainer)
 
-Use this skill when the task is building or changing the software in this
-repository. Use the `faber` skill (`skills/faber/`) when the task is writing
-Faber source: programs, packages, exempla, translations. When a session does
-both, keep the modes explicit: repository changes follow this skill;
-language-surface questions follow `faber`.
+Use this skill when building or changing the software in this repository. Use
+the `faber` skill (`skills/faber/`) when writing, checking, or translating
+`.fab` source: programs, packages, exempla, emitters, Norma modules, or tools.
+When a session does both, keep the modes explicit: repository and compiler
+changes follow this skill; language-surface questions follow `faber`.
 
 ## Status
 
 Faber 1.x is experimental and unstable. The language changes between minor
 releases, there is no compatibility promise, and a breaking change does not
-need an alias or a migration path to land. This repository takes no outside
-pull requests.
+need an alias or a migration path to land. External pull requests are currently
+closed.
 
-The repository contains the in-tree Faber re-emitter (`radix-hir-faber`),
-the in-tree Rust emitters under `emitters-rs/` (`amd`, `c`, `cuda`, `go`,
-`metal`, `python`, `rust`, `swift`, `ts`), and the pure-Faber emitters under
-`emitters/` (including `wasm`, `metal`, `cuda`, `isa`, `llvm`, `aarch64`,
-`x86_64`, `wasm32`, etc.); see Pipeline below.
+The repository is a **self-contained, 80-member Rust workspace** paired with
+pure-Faber compiler libraries (`native/`), pure-Faber emitters (`emitters/`),
+pure-Faber developer tools (`tools/`), grammar sources (`grammar/`), sealed
+locale packs (`locale/`), and verification suites (`corpus/`).
 
 ## First decision
 
 | Task | Skill | Home |
 | ---- | ----- | ---- |
-| Write, check or translate `.fab` source | `faber` | `corpus/`, `native/norma/` |
-| Lexer, parser, syntax tree, diagnostics | here | `crates/radix-lexer`, `radix-parser`, `radix-syntax`, `radix-diagnostics` |
-| Semantic analysis, typecheck, HIR lowering | here | `crates/radix-semantic`, `radix-types`, `radix-hir` |
-| MIR, Cranelift execution, portable images | here | `crates/radix-mir*` |
-| `faber` CLI and package workflow | here | `crates/faber/` |
-| Grammar text | here | `grammar/sources/` |
-| Norma standard library | here | `native/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
-| Locale packs | here | `locale/<id>/pack.toml`, `native/norma/locale/` |
+| Write, check, or translate `.fab` source | `faber` | `corpus/`, `native/norma/`, `emitters/`, `tools/` |
+| Lexer, parser, syntax tree, diagnostics | here | `crates/radix-{lexer,syntax,parser,diagnostics}` |
+| Semantic analysis, typecheck, `flow_range`, HIR | here | `crates/radix-{types,intrinsics,semantic,hir}` |
+| AIR (compile-time AD) & oracles | here | `crates/radix-air{,-nodes,-bridge,-oracle}` |
+| MIR, Cranelift host JIT/AOT, FMIR | here | `crates/radix-mir*`, `crates/radix-clif-shared`, `runtime/clif` |
+| LIR (low-level SSA host IR) | here | `crates/radix-lir{,-lower,-oracle}`, `crates/faber-lir-bridge` |
+| KIR (device kernel IR) & CPU KIR | here | `crates/radix-kir{,-lower,-math,-clif,-oracle}` |
+| Device, GPU & cluster runtime | here | `crates/radix-device-*`, `crates/faber-device-{runtime,tests}` |
+| Pure-Faber / Rust / Stage-2 emitters | here + `faber` | `emitters/`, `emitters-rs/`, `emitters-gen/`, `crates/faber-bundle` |
+| Stage-0/1/2 bootstrap & native `.fab` crates | here | `bootstrap.toml`, `native/radix-target/`, `crates/radix-target-fab`, `crates/faber-gen-norma` |
+| `faber` CLI, `fsh`, IR cache, IDE/LSP/MCP | here | `crates/faber/`, `crates/radix-{ide,lsp,mcp}` |
+| Pure-Faber tools (Charon, `rust-import`, bench) | here + `faber` | `tools/` |
+| Grammar text & matrices | here | `grammar/sources/` |
+| Norma standard library | here + `faber` | `native/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
+| Locale packs | here | `locale/registry.toml`, `locale/<id>/pack.toml`, `native/norma/locale/` |
 | Corpus and corpus suites | here | `corpus/<suite>/` (each with its `corpus.toml`) |
 
-## Build and run
+## Build, verify, and workflow discipline
 
-Keep local verification lean — this is a large Rust workspace, and full binary builds + corpus sweeps run post-merge (`build-faber-edge.yml` → `corpus.yml`) rather than on pull-request iterations.
+Keep local verification lean. This is an 80-member Rust workspace; full binary
+builds and corpus sweeps run post-merge (`build-faber-edge.yml` → `corpus.yml`)
+rather than on pull-request iterations.
 
-- **Wall-clock discipline (be proactive):** Wall-clock time is the primary currency. Match scope to the ask, engineer tests and scripts for seconds rather than minutes (prefer in-process `+++ faber test`, batched multi-export fixtures, or parallel subprocess fan-out over serial cold CLI loops), and never copy or stack on top of an existing slow pattern just because prior code did it that way. Whenever something that should take seconds takes significantly longer, either fix the bottleneck directly or raise it explicitly as an issue to the managing agent or operator rather than papering over it.
-- **Verification hierarchy:** The **corpus (`corpus/reference`, `corpus/product`, `corpus/behavior`) is the authoritative shipping gate** (Tier 2 promotes `faber-danger-zone` → `faber-edge` on green CLIF-JIT corpus). Add new language, compiler, and runtime coverage as corpus cases rather than new Rust unit tests. Keep existing Rust tests in tree (do not mass-delete them), and **when a Rust test breaks, look at migrating what it checks into a corpus test and removing the broken Rust test** — fix a Rust test in place only when it covers a non-corpus surface (CLI flags/commands, LSP, MCP, installer/update, or low-level host/device plumbing).
-- **Default local verification:** Format touched Rust files (`rustfmt --edition 2024 <files>`), check only touched crates without linking debug test binaries, and run targeted tests or corpus cases by name:
+- **Wall-clock discipline (be proactive):** Optimize for elapsed seconds to a
+  verified result. Engineer tests and harnesses for seconds rather than minutes
+  (prefer in-process `+++ faber test`, batched multi-export fixtures, or
+  parallel subprocess fan-out over serial cold CLI loops). Never copy or stack
+  work on top of an existing slow pattern — fix the bottleneck or raise it
+  explicitly.
+- **Faber-only fast path (do NOT rebuild Rust):** For changes restricted to
+  `.fab` code (`emitters/`, `native/norma/`, `tools/`, scripts, tests), use the
+  installed `faber` (`faber update --edge` or `--danger-zone`) instead of
+  rebuilding the Rust compiler. Format every changed `.fab` file in common mode
+  and gate the complexity budget (`W0046`):
+  ```bash
+  faber format --common --write "$file"
+  faber check --library-home native --deny W0046 "$file"
+  faber test --library-home native "$file"   # for behavior / +++ faber test sections
+  ```
+- **Rust verification (lean Cargo):** Format touched Rust files
+  (`rustfmt --edition 2024 <files>`), check only touched crates, and run
+  targeted tests by filter. Rebuild `target/debug/faber` only when your change
+  modifies compiler/CLI Rust code and needs a live CLI probe:
   ```bash
   cargo check --locked -p <crate> --all-targets
   cargo test --locked -p <crate> <test_filter>
+  cargo build --locked -p faber              # only when Rust compiler/CLI changed
   ```
-- **Avoid in normal PR work:** Workspace-wide `cargo build`, `cargo check --all-targets` (without `-p`), `cargo test --workspace`, workspace-wide `cargo clippy`, `cargo doc`, or `--features full-targets`.
-- **Running `faber` locally:** Use an up-to-date installed `faber` (`faber update --edge` or `--danger-zone`) when probing unchanged compiler behavior. Rebuild `target/debug/faber` (`cargo build --locked -p faber`) only when your change specifically modifies the compiler/CLI binary and needs a live CLI probe:
+- **Avoid in normal PR work:** Workspace-wide `cargo build`,
+  `cargo check --all-targets` (without `-p`), `cargo test --workspace`,
+  workspace-wide `cargo clippy`, `cargo doc`, or `--features full-targets`.
+- **Verification hierarchy:** The **corpus (`corpus/reference`, `corpus/product`,
+  `corpus/behavior`) is the authoritative shipping gate** (post-merge promotion
+  runs CLIF-JIT corpus). Add new language, compiler, and runtime coverage as
+  corpus cases rather than new Rust unit tests. Keep existing Rust tests in
+  tree; when a Rust test breaks, prefer migrating what it proves into a corpus
+  case and removing the broken Rust test, fixing a Rust test in place only for
+  non-corpus surfaces (CLI flags, LSP, MCP, installer/updater, IR cache, or
+  low-level host/device plumbing).
+- **Prefer Faber (`fsh`) + co-located `+++ faber test` over Python / ad-hoc JS:**
+  Python and ad-hoc JavaScript/Node are deprecated for new scripts, tooling,
+  and test harnesses whenever Faber can do the job (write JS only where target
+  runtime code genuinely executes in a browser/JS host, such as
+  `emitters/wasm/runtime/*.mjs`). Write supporting scripts in Faber with a
+  line-1 `#!/usr/bin/env fsh` shebang right before `+++ toml` and execute them
+  via `fsh` (`faber shell`, `fsh -c '<stmts>'`, `fsh -e '<program>'`). For
+  Faber-native packages (`emitters/`, `native/`, `tools/`), co-locate tests in
+  the file being tested using `+++ faber test` (runnable via `faber test`).
+- **Inspect generated target code as text:** For performance-sensitive compiler,
+  lowering, or emitter work, emit representative programs before and after the
+  change and read the target output directly (`faber emit -t rust`, `-t lir`,
+  `-t llvm`, `-t isa --asm`, or disassemble native objects). Passing tests
+  routinely hide width escalation into runtime helpers, repeated overflow or
+  bounds checks, redundant copies, allocations, or opaque runtime calls inside
+  hot loops.
+- **PR CI vs. post-merge & dormant workflows:** PR CI
+  (`.github/workflows/ci.yml`) runs fast (10–30 s), zero-compile discrete
+  checks (`Rust Formatting`, `No Secrets or Oversized Files`,
+  `Grammar & Generated Artifacts`, `Locale Pack Parity & Validity`,
+  `Diagnostic & Fault Registries`, `Explain Coverage`, `Faber Source Layout`,
+  `Corpus Manifests & Oracles`, `Cargo Lockfiles & Crate Boundaries`,
+  `Unwired & Ignored Tests`, and `Tooling Script Tests`). Full compilation and
+  corpus sweeps run post-merge (`build-faber-edge.yml` → `corpus.yml`). Never
+  delete disabled/dormant workflows in `.github/workflows/` as cleanup without
+  explicit approval.
+- **Safe deletion:** Never run `rm` anywhere in the tree; use `trash` if
+  removing temporary or obsolete files.
+
+### Essential CLI probes
 
 ```bash
-cargo build --locked -p faber             # only when testing a modified CLI/compiler locally
-cargo run --locked -p faber -- check <path>
-target/debug/faber doctor                 # resolved library home and library availability
-target/debug/faber targets                # live per-target capabilities of this build
-target/debug/faber skill list             # list skills embedded in the binary
-target/debug/faber skill read faber       # print a skill (optional file path follows)
-target/debug/faber skill install all --dest .agents/skills  # install without overwriting
+faber doctor                           # resolved library home and library availability
+faber targets                          # live per-target capabilities of this build
+faber check --lower <path>             # semantic check + MIR lowering & validation (no exec)
+faber debug <phase> <path>             # lex | parse [--full] | hir | air | mir | cli-ir | abi | device-kernels
+faber emit -t <target> [--asm] <path>  # emit target source/IR/assembly to stdout
+faber cost [--min-class C1] <path>     # static MIR conversion/extern cost classes
+faber perf <path>                      # structured benchmark runner & receipt comparator
+faber cache status|clean|gc|doctor     # inspect or maintain target/faber/ir/v2
+faber ir export-dual|strip-dual|export-standalone  # out-of-place dual/standalone HIR docs
+faber doc norma[:<module>]             # inspect embedded Norma module index or API
+faber format --common --check <path>   # verify common-mode formatting (styles: preserve, --common, --canonical, --compact, --width N)
+faber migrate --list                   # list source migrations
+faber lsp                              # built-in Language Server Protocol server (stdio)
+faber mcp serve                        # built-in read-only Model Context Protocol server (stdio)
+faber skill list|read|install          # inspect or install embedded skills/release/ skills
 ```
 
-Pull-request CI (`.github/workflows/ci.yml`) runs fast (10–30s), zero-compile discrete checks on GitHub-hosted runners (`Rust Formatting`, `Grammar & Generated Artifacts`, `Locale Pack Parity & Validity`, `Diagnostic & Fault Registries`, `Explain Coverage`, `Faber Source Layout`, `Corpus Manifests & Oracles`, `Cargo Lockfiles & Crate Boundaries`, `Unwired & Ignored Tests`, etc.). Do not expect PR CI to compile the Rust workspace or run corpus suites.
+Additional CLI subcommands cover `shell` (`fsh`), `test`, `convert`, `explain`,
+`library`, `lift`, `host`, `model`, `worker`, `controller`, `update`,
+`versions`, and `uninstall` (see `crates/faber/src/cli/mod.rs`). Read
+diagnostics with default expanded output or `faber explain <CODE>`;
+`--no-diagnostics` prints compact code-first lines (`error[E####]`).
 
-Bare `cargo build` builds `workspace.default-members` (the Cranelift path closure,
-including `crates/faber`, `radix-ide`, `radix-lsp`, `radix-mcp`, `faber-leaf`,
-`proba`, and `runtime/clif`). Use `-p faber` to build just the CLI crate.
-The `radix` crate is a library only: it has no binary.
+When searching with ripgrep, remember `-r` means `--replace`, not recursive
+(ripgrep recurses by default): write `rg -n PATTERN`, never `rg -rn PATTERN`.
 
-`faber debug` carries single-file phase commands (`lex`, `parse`, `hir`, `mir`,
-`cli-ir`), alongside `faber emit`, so most probes need only that binary. Use
-`fsh -c` / `fsh -e` to run one-liners on the Cranelift JIT. Read diagnostics with
-the default expanded `faber check` output or `faber explain <CODE>`;
-`--no-diagnostics` selects the compact code-first identity (`error[E####]`).
+The `faber` binary embeds locale packs (`locale/`), the `faber explain`
+reference and opt-in corpus (`corpus/`), runtime sources, Norma
+(`native/norma/{src,locale}`), and `skills/release/`. After editing any of
+those in Rust-built probes, rebuild `-p faber` before judging embedded behavior
+(for `.fab` library edits during iteration, pass `--library-home native`).
 
-`faber check --lower <file-or-package>` also lowers what it checked to MIR (the
-mid-level intermediate representation the runner executes) and runs the MIR
-validator, without running anything. It finds programs that pass semantic
-analysis but cannot be lowered. Failures print as located diagnostics
-(`error[E####]`), and the run ends with `<path>: checks but does not lower`. A
-package with no entry unit, such as a library like Norma, is lowered module by
-module.
+## Crate map (80 workspace members)
 
-When searching, remember that in ripgrep `-r` means `--replace`, not
-"recursive" (directories are searched recursively by default): `rg -rn PATTERN`
-rewrites every match to the letter `n` in the output, so `unwrap_or` looks like
-`n_or`. Write `rg -n PATTERN`.
+The root `Cargo.toml` declares **80 workspace members** (**51**
+`default-members` forming the Cranelift host/device/CLI/IDE closure;
+`cargo build` builds `default-members`, while `-p <crate>` builds one crate).
+Clippy pedantic is denied workspace-wide. Layout moves — verify paths with `ls`
+or `rg`; see `references/source-map.md` for first stops per concern.
 
-The binary embeds the locale packs, the `faber explain` reference (corpus
-exempla whose frontmatter lists `explains`), the runtime support sources,
-Norma (`native/norma/src`, `native/norma/locale`, manifests), and the `skills/release/`
-tree (the user-facing release skills). After editing any of
-those, rebuild `faber` before judging behavior.
-
-## Crate map
-
-All crates live under `crates/` unless noted; the workspace is `Cargo.toml` at
-the root, and clippy pedantic is denied workspace-wide.
-
+### Frontend (4)
 | Crate | Owns |
 | ----- | ---- |
-| `radix-lexer` | tokens, keywords, spans-adjacent lexing, interner |
-| `radix-syntax` | the parsed syntax tree |
-| `radix-parser` | recursive-descent parser and recovery |
-| `radix-diagnostics` | diagnostic transport types and source spans |
-| `radix-types` | semantic type model, `TypeTable`, `DefId` |
-| `radix-intrinsics` | compiler-owned receiver intrinsic catalog |
-| `radix-semantic` | collect, resolve, AST to HIR lowering, typecheck, post-typecheck analyses, the diagnostic catalog, reader-locale loading |
-| `radix-hir` | HIR nodes and visitors |
-| `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
-| `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
-| `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert`. Rust, TypeScript, Go, Swift, Python, and C emitters live in-tree under `emitters-rs/` and are bundled in `faber-bundle` (also invocable via `faber emit -t rust\|ts\|go\|swift\|python\|c`, `faber build -t ...`, and `faber targets`) |
-| `radix-mir-clif`, `radix-kir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift MIR host backend, the Cranelift KIR CPU printer + lane-chunk ABI, and the runtime a CLIF-compiled program links |
-| `radix-device-{core,cpu,cluster,metal,cuda,amd}`, `faber-device-runtime`, `faber-device-tests` | in-tree device runtime facade, CPU/Metal/CUDA/AMD drivers, authenticated worker/cluster protocol, session dispatch, and device integration tests |
-| `faber-emitter-protocol` | shared external emitter plugin (`faber-emit-*`) discovery, capability negotiation, schema check, and refusal parsing protocol |
-| `radix-target` | compilation-target identity, spelling, feature gating |
-| `radix-codegen-shared` | shared text-emit utilities |
-| `radix-runtime-contract`, `radix-abi` | the runtime contract and host ABI table |
-| `radix-module` | the compiler driver: phase ordering, target dispatch, services; re-exports the leaves |
-| `radix-program` | multi-file package analysis and artifact assembly |
-| `radix` | thin library facade over `radix-module` and `radix-program` |
-| `faber` | the CLI and package workflow (`src/commands/`, `src/package/`) |
-| `faber-leaf` | native effect leaves (fs, stdio, process, clock, entropy, tcp, http, websocket) |
-| `proba` | proba inventory and Cranelift JIT case execution (`faber test`) |
-| `handroll` | std-only, zero-dependency primitives (entropy, sha256, the `Magnus` bignum) |
-| `radix-hygiene` | the production-code hygiene budget scanner; each crate's `hygiene.toml` sets its ceilings, enforced by one workspace-wide test |
+| `crates/radix-lexer` | Span-adjacent lexer, canonical Latin keyword table (`TokenKind`, `KeywordId`), string interner |
+| `crates/radix-syntax` | Parsed English-named syntax tree (AST) |
+| `crates/radix-parser` | Recursive-descent parser, recovery, Entry Translation Wall (Latin tokens → English AST) |
+| `crates/radix-diagnostics` | Flat `[EWI]nnnn` diagnostic registry (`registry.rs`), transport types, spans |
 
-Crate layout moves. Search the live tree before trusting this table;
-`references/source-map.md` lists first stops per concern.
+### Analysis & HIR (5)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-types` | Semantic type model, `TypeTable`, `DefId`, parameterized float & numeric types |
+| `crates/radix-intrinsics` | Compiler-owned receiver intrinsic catalog |
+| `crates/radix-semantic` | Collect, resolve, AST→HIR lowering, typecheck (`flow_range`), post-typecheck analyses, diagnostic catalog, `LocalePack` |
+| `crates/radix-hir` | HIR nodes, presentation sidecar, visitors |
+| `crates/radix-hir-faber` | In-tree HIR-backed Faber source re-emitter (`format`, `convert`, `--common`/`--canonical`/`--compact`) |
+
+### AIR — Autograd IR (4)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-air` | Autograd IR data model, compile-time reverse-mode AD transforms, fusion, validation |
+| `crates/radix-air-nodes` | Independent AIR AST nodes and reference executor (structural oracle boundary) |
+| `crates/radix-air-bridge` | AIR→MIR re-lowering and output equivalence proofs |
+| `crates/radix-air-oracle` | Test-side device-path oracle structurally isolated from production AIR→MIR |
+
+### MIR & Cranelift Host (6)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-mir` | MIR model, validator (`MirValidationContext`, `proven_int_ranges`), systems analysis, schema 2 / arena schema 4 S-exp codec |
+| `crates/radix-mir-lower` | HIR→MIR lowering for host, routes, carried reductions, and device kernels |
+| `crates/radix-mir-values` | Runtime value model and host contract shared by native device routes |
+| `crates/radix-mir-fmir` | Portable MIR device wire schema (FMIR) and admission |
+| `crates/radix-mir-clif` | Cranelift MIR host backend (JIT for `run`/`test`/`fsh`, AOT objects for `build -t clif`) |
+| `crates/radix-clif-shared` | Shared Cranelift lane ABI and JIT helpers |
+
+### LIR — Low-Level Host IR (3)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-lir` | Target-free typed SSA CPU IR (schema 1, 8-byte canonical pointers), validator, capability tags |
+| `crates/radix-lir-lower` | MIR→LIR lowering with `proven_range` elisions (overflow, div/mod, shifts, bounds, memzero) |
+| `crates/radix-lir-oracle` | Standalone LIR reference interpreter oracle (depends on `radix-lir` alone) |
+
+### KIR — Kernel IR (5)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-kir` | Typed structured device-kernel IR (schema 1), interval/alignment/uniformity lattices |
+| `crates/radix-kir-lower` | MIR→KIR lowering: record layouts, GEMV/reduction/scan recipes, lane kernels |
+| `crates/radix-kir-math` | Transcendental lowering sequences with bit-exact reference evaluator |
+| `crates/radix-kir-clif` | Cranelift KIR CPU printer and lane-chunk ABI (runs the same KIR on CPU as GPUs) |
+| `crates/radix-kir-oracle` | Test-only host reference executor for staged KIR programs |
+
+### Device, GPU & Cluster Runtime (8)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-device-core` | Platform-neutral `DeviceRuntime`, `DeviceRegistry`, partition & `DeviceMesh` vocabulary |
+| `crates/radix-device-cpu` | CPU `DeviceRuntime` over byte buffers, FIFO queue, N-worker pool |
+| `crates/radix-device-cluster` | Authenticated distributed device worker protocol, mesh collectives |
+| `crates/radix-device-metal` | Apple Metal device driver (`SharedMetalContext`, command queue & pipeline cache) |
+| `crates/radix-device-cuda` | NVIDIA CUDA Driver API device runtime |
+| `crates/radix-device-amd` | AMD HIP device runtime |
+| `crates/faber-device-runtime` | Session kernel dispatcher (`SteadyProbe`), GPU/cluster orchestration facade |
+| `crates/faber-device-tests` | Device, GPU, and cluster integration tests (test-only) |
+
+### Wire, S-exp, ABI, Protocol & Bundle (8)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-sexp` | Canonical S-expression value model, reader/printer, and bounded BFAB v1 binary codec |
+| `crates/radix-hir-fhir` | Portable analyzed-HIR artifact (FHIR schema 169 + canonical S-exp / Format-2 contract) |
+| `crates/radix-abi` | Compiler-owned host ABI contract table (runtime symbols and layout spellings) |
+| `crates/radix-runtime-contract` | Shared runtime contract (display formatting, instants, tensor shape math) |
+| `crates/radix-codegen-shared` | Shared codegen text utilities (`p_`/`l_` binding naming, `for_guards` materialization) |
+| `crates/faber-emitter-api` | Zero-dependency `InProcessEmitter` trait, `EmitterInput::SealedIr`, process-wide registry |
+| `crates/faber-emitter-protocol` | External `faber-emit-*` plugin discovery, capability negotiation, refusal parsing |
+| `crates/faber-bundle` | Composable single-binary CLI linking in-process emitters (`faber-stage1`, `faber-all`) |
+
+### Driver, Package, Target & Bootstrap (7)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-target-fab` | Stage-0 generated target & leaf policy core built from `native/radix-target/` |
+| `crates/radix-target` | Compilation-target identity (`Hir…`, `Mir…`), spelling, feature gating |
+| `crates/radix-module` | Single-module compiler driver: phase ordering, target dispatch, services |
+| `crates/radix-program` | Multi-file package analysis, source selection, default-on `ir_cache` (`V2Store`) |
+| `crates/radix` | Thin library facade over `radix-module` and `radix-program` (no binary) |
+| `crates/faber-gen-norma` | Stage-2 Rust library generated from `native/norma/` (used by `emitters-gen/*`) |
+| `crates/faber-lir-bridge` | Zero-serialization projection from `radix_lir::Program` to `faber_gen_norma::lir` |
+
+### IDE, LSP & MCP (3)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/radix-ide` | Protocol-neutral semantic indexing and IDE analysis core |
+| `crates/radix-lsp` | Language Server Protocol adapter over `radix-ide` (`faber lsp`) |
+| `crates/radix-mcp` | Read-only Model Context Protocol server over `radix-ide` (`faber mcp`) |
+
+### CLI, Effects, Testing & Hygiene (5)
+| Crate | Owns |
+| ----- | ---- |
+| `crates/faber` | The `faber` CLI, package workflow, embedded Norma/locales/corpus/skills (`src/cli/`, `src/commands/`, `src/package/`) |
+| `crates/faber-leaf` | Native effect leaves (fs, stdio, process, clock, entropy, db, tcp, http, websocket) |
+| `crates/proba` | Test inventory, selection, and Cranelift JIT execution (`faber test`) |
+| `crates/handroll` | Std-only zero-dependency primitives (entropy, sha256, `Magnus` bignum) |
+| `crates/radix-hygiene` | Workspace-wide hygiene ratchets (`workspace_budgets`, `naming_hygiene`, `emitter_isolation`, `no_tool_env_reads`, `no_toolchain_command_new`, etc.) |
+
+### Host Runtimes (`runtime/`, 2)
+| Path | Package | Owns |
+| ---- | ------- | ---- |
+| `runtime/clif` | `faber-host-clif` | Root-arena CLIF host runtime linked into `clif-jit` and AOT `clif` executables (`runtime/faults.fab` defines runtime fault table) |
+| `runtime/rt-v1-core` | `faber-rt-v1-core` | Platform-independent arena/region storage primitives (`Region`, `bump_extent`, `chunk`) |
+
+### In-Tree Rust Emitters (`emitters-rs/`, 15)
+| Path | Package | IR Tier / Role |
+| ---- | ------- | -------------- |
+| `emitters-rs/amd` | `faber-emit-amd` | `+++ sexp kir` plugin for AMD gfx942 (LLVM IR and direct HSACO) |
+| `emitters-rs/amd/crates/radix-amd` | `radix-amd` | AMD wavefront register IR |
+| `emitters-rs/amd/crates/radix-amd-gfx942` | `radix-amd-gfx942` | Direct gfx942 instruction encoder |
+| `emitters-rs/amd/crates/radix-amd-hsaco` | `radix-amd-hsaco` | AMDHSA code object writer |
+| `emitters-rs/amd/crates/radix-amd-lower` | `radix-amd-lower` | KIR admission and lowering to AMD wavefront IR |
+| `emitters-rs/amd/crates/radix-kir-llvm` | `radix-kir-llvm` | KIR printer for LLVM GPU IR (AMDGCN, NVPTX) |
+| `emitters-rs/c` | `faber-emit-c` | `+++ sexp hir` C11 emitter & builder plugin |
+| `emitters-rs/cuda` | `faber-emit-cuda` | `+++ sexp kir` direct NVIDIA PTX emitter plugin (no LLVM/clang) |
+| `emitters-rs/go` | `faber-emit-go` | `+++ sexp hir` Go emitter & builder plugin |
+| `emitters-rs/metal` | `faber-emit-metal` | `+++ sexp kir` Apple Metal MSL emitter plugin |
+| `emitters-rs/python` | `faber-emit-python` | `+++ sexp hir` Python emitter & package builder plugin |
+| `emitters-rs/rust` | `faber-emit-rust` | `+++ sexp hir` Rust emitter plugin & `--library` generator |
+| `emitters-rs/rust/runtime/rust` | `faber-rt-rust` | Faber runtime types linked by generated Rust (and `crates/*-fab` / `faber-gen-norma`) |
+| `emitters-rs/swift` | `faber-emit-swift` | `+++ sexp hir` Swift emitter & builder plugin |
+| `emitters-rs/ts` | `faber-emit-ts` | `+++ sexp hir` TypeScript emitter & Node builder plugin |
+
+### Stage-2 Generated Rust Emitter Libraries (`emitters-gen/`, 5)
+| Path | Package | Source |
+| ---- | ------- | ------ |
+| `emitters-gen/fortran` | `faber-gen-fortran` | Stage-2 in-process Rust library generated from `emitters/fortran` |
+| `emitters-gen/haskell` | `faber-gen-haskell` | Stage-2 in-process Rust library generated from `emitters/haskell` |
+| `emitters-gen/isa` | `faber-gen-isa` | Stage-2 in-process native ISA emitter generated from `emitters/isa` (uses `faber-lir-bridge` for sealed LIR) |
+| `emitters-gen/wasm` | `faber-gen-wasm` | Stage-2 in-process Rust library generated from `emitters/wasm` |
+| `emitters-gen/wgsl` | `faber-gen-wgsl` | Stage-2 in-process Rust library generated from `emitters/wgsl` |
+
+## Five-IR + Virtual ISA Pipeline
+
+```text
+Source (.fab) ──► radix-lexer ──► radix-parser ──► radix-syntax (AST)
+                                                         │
+                                                   radix-semantic
+                                  (collect → resolve → lower → typecheck/flow_range
+                                   → post-typecheck analyses)
+                                                         │
+                                                   [1] HIR (schema 169 / Format-2 [2, 0])
+                     ┌───────────────────┬───────────────┴───────────────────┐
+                     ▼                   ▼                                   ▼
+            HIR Source Emitters      [2] AIR (schema 1)                 [3] MIR (schema 2/4)
+         (radix-hir-faber, HIR       (reverse-mode AD,                       │
+          emitters/ & emitters-rs/)   fusion → MIR or          ┌─────────────┼─────────────┐
+                                      emitters/stablehlo)      ▼             ▼             ▼
+                                                        Cranelift Host   [4] LIR (v1)  [5] KIR (v1)
+                                                       (radix-mir-clif   (8B ptrs,     (device kernels)
+                                                        JIT / AOT)       proven_range)     │
+                                                                             │        ┌────┴────┐
+                                                                             ▼        ▼         ▼
+                                                                        norma:isa   CPU KIR   GPU KIR
+                                                                      (30 modules)  (radix-  (metal/cuda/
+                                                                      + norma:object kir-clif) amd/wgsl)
+                                                                             │
+                                                                  isa / llvm / wasm32 /
+                                                                  aarch64 / x86_64
+```
+
+1. **Frontend & Semantic Analysis (`crates/radix-semantic/src/passes/mod.rs`):**
+   Collect, resolve, lower to HIR, typecheck (with flow-sensitive range and null
+   narrowing in `passes/typecheck/flow_range.rs`), then post-typecheck passes
+   including `float_literal_fold`, `float_widen`, `arena`, `kernel_eligibility`,
+   `thread_independence`, `kernel_legality`, `kernel_requirements`,
+   `air_specialize`/`air_unroll`/`air_purity`, `borrow`/`borrow_region`,
+   `definite_assignment`, `exhaustive`, `return_path`, `routes`,
+   `header_comment` (`W0070`/`W0071`), `complexity` (`W0046`), and `lint`
+   (`W0039`, `W0065`–`W0073`, etc.). Collection, resolution, and lowering errors
+   stop the pipeline; typecheck and later passes accumulate diagnostics into one
+   result. `crates/radix-module/src/driver/` sequences everything.
+2. **Five IRs + Virtual ISA:**
+   - **HIR (`crates/radix-hir`, `crates/radix-hir-fhir`):** Typed, resolved
+     source IR. Current wire schema is `169`, with the frozen Format-2 `[2, 0]`
+     all-keyed wire specification in `docs/design/ir-format-2-spec.md`.
+   - **AIR (`crates/radix-air`):** Pure-functional autograd value graph above
+     MIR (schema `1`) for compile-time reverse-mode VJP synthesis and fusion;
+     re-lowers to MIR via `radix-air-bridge` or emits StableHLO via
+     `emitters/stablehlo`.
+   - **MIR (`crates/radix-mir`, `crates/radix-mir-lower`, `crates/radix-mir-fmir`):**
+     Mid-level host/device IR (S-exp schema `2`, arena document schema `4`).
+     Feeds Cranelift JIT/AOT (`radix-mir-clif`), LIR lowering, and KIR lowering.
+   - **LIR (`crates/radix-lir`, `crates/radix-lir-lower`, `crates/radix-lir-oracle`):**
+     Target-free typed SSA CPU IR (schema `1`, canonical 8-byte pointers;
+     `docs/design/lir-wire-v1.md`). Consumes `MirValidationContext::proven_int_ranges`
+     via `proven_range.rs` to elide overflow, division/modulo, shift, and bounds
+     checks. Feeds `emitters/llvm`, `emitters/isa` (`emitters-gen/isa`),
+     `emitters/wasm32`, `emitters/aarch64`, and `emitters/x86_64`.
+   - **KIR (`crates/radix-kir`, `crates/radix-kir-lower`):** Typed, structured
+     device-kernel IR (schema `1`) with interval, alignment, and uniformity
+     lattices; executes on CPU via `radix-kir-clif` and lowers to Metal, CUDA
+     PTX, and AMD LLVM IR / direct gfx942 HSACO.
+   - **`norma:isa` + `norma:object`:** 30 pure-Faber virtual ISA modules
+     (`native/norma/src/isa.fab` + 29 submodules under `native/norma/src/isa/`)
+     paired with zero-dependency Mach-O, ELF, and COFF object writers
+     (`native/norma/src/object/{macho,elf,coff}.fab`).
+   - **Wire encoding (`crates/radix-sexp`):** Canonical S-expression documents
+     (`+++ sexp {hir,air,mir,lir,kir}`) plus opt-in experimental **BFAB v1**
+     binary framing (`--experimental-bfab`, `docs/design/bfab-v1-spec.md`).
+3. **Three in-tree emitter homes:**
+   - **`emitters/` (20 pure-Faber packages, `emitters/faber.toml`):**
+     `isa`, `llvm`, `wasm`, `wasm32`, `metal`, `cuda`, `wgsl`, `stablehlo`,
+     `aarch64`, `x86_64`, `python`, `blood`, `odin`, `basic`, `evm`, `cobol`,
+     `pascal`, `fortran`, `haskell`, `sexp`. Standalone pure-Faber plugins
+     consuming canonical S-exp IR via `norma:sexp` / `norma:{hir,air,mir,lir,kir}`,
+     verified by `python3 scripta/check-public-emitters`.
+   - **`emitters-rs/` (9 Rust plugins + AMD subcrates + `faber-rt-rust`):**
+     `amd`, `c`, `cuda`, `go`, `metal`, `python`, `rust`, `swift`, `ts`. Keep a
+     strict IR-only dependency boundary (no parser, semantic frontend, or device
+     runtime; `crates/radix-hygiene/tests/emitter_isolation.rs` guards compiler
+     ↔ emitter isolation). Build and stage into `target/emitters/` with
+     `./scripta/build-emitters [--release] [<target> ...]`, or link in-process
+     via `faber-emitter-api` / `faber-bundle` (supporting zero-serialization
+     `EmitterInput::SealedIr`).
+   - **`emitters-gen/` (5 Stage-2 generated Rust emitter crates):**
+     `fortran`, `haskell`, `isa`, `wasm`, `wgsl`, generated from `emitters/*`
+     and linked into `faber-bundle` (`faber-all`). `emitters-gen/isa`
+     (`emit-isa`) uses `faber-lir-bridge` to project `radix_lir::Program`
+     directly into generated Norma LIR without S-expression serialization.
+4. **Compiler vs. CLI boundary:** The compiler lowers and serializes artifacts;
+   it never invokes target formatters, linters, compilers, or launchers
+   (`crates/radix-hygiene/tests/no_toolchain_command_new.rs`). Tool orchestration
+   belongs to `crates/faber/` or standalone emitter builders.
+
+## Stage-0 → Stage-1 → Stage-2 Bootstrap
+
+Self-hosted Faber compiler libraries (`native/`) and bundled pure-Faber
+emitters (`emitters-gen/`) build through a deterministic three-stage bootstrap:
+
+1. **Stage-0 (`bootstrap.toml` → `crates/radix-target-fab`):**
+   `bootstrap.toml` pins the Stage-0 `faber` release archive (SHA-256 verified
+   per host triple). `scripta/generate-native` (wrapped by
+   `scripta/regen-fab-crates`) emits `native/radix-target/` to
+   `target/generated-native/radix-target.rs`, compiled by the thin wrapper
+   crate `crates/radix-target-fab` against `faber-rt-rust`
+   (`default-features = false`). No generated `.rs` files are committed in tree.
+   Enforced by `python3 scripta/check-fab-crates` and
+   `./scripta/check-target-fab-generated`.
+2. **Stage-1 (`faber-stage1` → `faber-gen-norma` + `emitters-gen/*`):**
+   Build `cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust`
+   (links `faber_cli` + in-process `faber-emit-rust`). Run
+   `./scripta/generate-fab-emitters --faber target/debug/faber-stage1 [TARGET ...]`
+   to emit `faber-gen-norma` and selected `emitters-gen/{fortran,haskell,isa,wasm,wgsl}`
+   sources into `target/generated-emitters/` (write-if-changed preserves Cargo
+   mtimes).
+3. **Stage-2 (`faber-all`):**
+   Build `faber-bundle --bin faber-all` with the desired emitter feature flags
+   (`all-rs-emitters`, `all-fab-emitters`, `all-emitters`, `emit-isa`,
+   `prebuilt-clif-runtime`) against `FABER_GENERATED_EMITTERS_DIR`.
+
+## Default-on v2 IR Cache & Out-of-Place IR Docs
+
+- **Package-local v2 IR cache (`target/faber/ir/v2`, `crates/radix-program/src/ir_cache/`):**
+  Default-on Zstd-compressed blob store with a unified byte budget and
+  zero-write warm hits. Pass **`--no-ir-cache`** whenever measuring cold compile
+  times or isolating cache bugs. Inspect and maintain with:
+  ```bash
+  faber cache status [PATH] [--json]
+  faber cache clean  [PATH] [--json]
+  faber cache gc     [PATH] [--json]
+  faber cache doctor [PATH] [--json]
+  ```
+- **Dual and standalone IR documents (`crates/faber/src/commands/ir_export.rs`):**
+  `faber ir export-dual`, `faber ir strip-dual`, and
+  `faber ir export-standalone` export or strip out-of-place dual/standalone HIR
+  `.fab` documents (signed documents require `--allow-unsigned-copy`).
+
+## Pure-Faber Tools (`tools/`)
+
+Five pure-Faber packages live under `tools/` (checked with installed `faber`
+and `--library-home native`):
+
+| Directory | Purpose |
+| --------- | ------- |
+| `tools/charon-extract` | Extract Charon ULLBC/LLBC Rust IR fixtures for import testing |
+| `tools/charon-import` | Lift Charon Rust IR into Faber source (`SUPPORTED_SUBSET.md`, `WORKFLOW.md`) |
+| `tools/charon-diff` | Differential comparison harness for Charon-imported Faber output |
+| `tools/rust-import` | Rust-to-Faber source importer (`tools/rust-import/translate`, `extract/`) |
+| `tools/backend-bench` | Backend comparison and store/bootstrap microbenchmarks (`clif`, `llvm`, `isa`) |
+
+## WebAssembly and browser backend
+
+- **Product policy:** WebAssembly is an opt-in browser compute path beside
+  TypeScript (browser-app controller emit stays TypeScript). Browser imports use
+  opaque `i32` handles and linear-memory `(ptr, len)` slices over `faber_rt_v1`.
+- **Two in-tree pure-Faber Wasm emitters:**
+  - **`emitters/wasm/` (`faber-emit-wasm`) + Stage-2 `emitters-gen/wasm` (`faber-gen-wasm`):**
+    HIR-to-`.wasm` binary emitter (direct binary output, no `wat2wasm`) paired
+    with the unified JS host runtime in
+    `emitters/wasm/runtime/{core,browser,host,tensor,vector}.mjs`
+    (`instantiateFaber`).
+  - **`emitters/wasm32/` (`faber-emit-wasm32`):** Greenfield LIR + `norma:isa`
+    stack-planned Wasm 1.0 binary emitter with 64 KiB linear memory and Sermo
+    `__faber_answer` host dispatch (`emitters/wasm32/README.md`).
+- **Scope & execution:** GPU/device kernel launch is out of scope for Wasm
+  (WGSL lives in its own emitter `emitters/wgsl` + `emitters-gen/wgsl`).
+  `faber run --target wasm` stays `false` by design — run emitted `.wasm` via
+  Node `host.mjs` or `instantiateFaber`. Wasm refusals are structured plugin
+  refusals, not HIR-target `E1765`. Check live support with `faber targets`.
 
 ## HIR source binding names
 
-The HIR source emitters use one stable identifier prefix per lexical binding
-kind: `p_` for every parameter and `l_` for every local. The prefix is always
-present, not just for reserved words, builtins or names that shadow generated
-helpers. It keeps bindings distinct from target keywords, builtins and emitter
-runtime names, and prefix-plus-original-name is injective. A target may still
-sanitize characters or resolve collisions when its identifier rules require
-it; name policies for fields, generic type parameters, functions, types and
-modules are separate: fields are serialization keys, generic parameters use
-their target type-name policy, and functions/types/modules are caller-visible
-API.
-
-Swift has two-name parameter declarations: retain the authored external label
-and use `label p_name: Type` internally, so callers continue to write
-`label:`. Python has no external-label form; hand-written keyword-argument
-callers therefore use the emitted `p_name`, while generated calls are
-positional. Diagnostics and runtime messages retain the original Faber name.
-
-Use the per-target emitter tests and toolchain tests to check declaration and
-reference agreement.
-
-## Pipeline
-
-Lex, parse, then in `radix-semantic`: collect, resolve, lower to HIR, typecheck,
-and the post-typecheck analyses (air-unroll, air-purity, borrow,
-definite-assignment, exhaustiveness, return-path, lint; the registry in
-`radix-semantic/src/passes` is the authority). Collection, resolution and
-lowering errors stop the pipeline; typecheck and later passes collect into one
-result. Backends take HIR or MIR from there, and `radix-module/src/driver/`
-sequences it.
-
-After analysis the work splits into two paths. The source-emission path takes
-HIR (the typed, resolved program) and writes source text: `radix-hir-faber`
-serves Faber re-emission, while Rust, TypeScript, Go, Swift, Python, and C live
-in-tree under `emitters-rs/` (bundled via `faber-bundle`) alongside the
-pure-Faber emitters under `emitters/`. The MIR path feeds the
-native Cranelift backend behind `faber run` and `faber test`. `faber targets` lists
-what the current build supports. Target identity lives in `radix-target`: its
-enum variants are prefixed by lowering family (`Hir…` for HIR source backends,
-`Mir…` for MIR backends), while the names users pass to `faber` flags are
-separate spellings. The compiler lowers and serializes target artifacts; it
-never runs target formatters, linters, build tools, host launchers or package
-execution. Those belong to `faber`.
-
-### Wasm and browser backend (operator ruling 2026-11-25; home updated 2026-12-11)
-
-**Product policy (unchanged):** WebAssembly is a real browser compute path
-beside TypeScript. Browser imports use opaque `i32` handles and linear-memory
-`(ptr, len)` slices through `faber_rt_v1`. Browser-app WebAssembly is opt-in;
-TypeScript remains a first-class controller emit.
-
-**Implementation home (post-prior work):** there is **no** in-tree
-`crates/radix-mir-wasm` or `runtime/wasm`. Emission and the unified JS host
-(`core.mjs` / `browser.mjs` / `host.mjs`, `instantiateFaber`) live in the
-external plugin `emitters/wasm/` (`faber-emit-wasm`). `faber
-emit` / `faber build --target wasm` discover that plugin; radix keeps
-`Target::MirWasm` as an external-target row (`is_available() == false`) and
-inlines a `BROWSER_HOST` copy for browser-app compute loaders. The plugin
-emits **`.wasm` binary directly** (no `wat2wasm` on the product path). Any
-corpus recipe that still shells `wat2wasm` is a legacy single-file path and
-must be named as such — not confused with package/`faber-emit-wasm` binary
-output.
-
-**Kernel scope:** Kernel/device launch is out of scope for WASM / browser-native Faber compute for now; WGSL is a separate track. The plugin capability refusal `wasm_unsupported_kernel` and historical `mir_wasm_kernel_*` refusals remain permanent for this product, not a browser-wasm completion burndown.
-
-**`faber run`:** wasm `run` stays **false** on purpose. Execute via Node
-`host.mjs` or `instantiateFaber` in page/worklet; do not expect
-`faber run --target wasm`.
-
-**Diagnostics:** wasm plugin/MIR refusals are **not** HIR-target **E1765**.
-E1765 is the HIR-target “not yet supported” family. External wasm refusals
-surface as the plugin’s structured refusal record; historical in-tree
-MIR-wasm `mir_wasm_…` issues were **CODEGEN001** (E0008–E0018), not E1765.
-Check live support with `faber targets` (and an installed
-`faber-emit-wasm`), not stale WAT-lane prose.
+HIR source emitters use unconditional kind prefixes: `p_` for every parameter
+and `l_` for every local (`radix_codegen_shared::names::prefixed_binding_name`).
+Fields, generic parameters, functions, types, and modules keep their own
+caller-visible or serialization naming rules. Swift keeps authored external
+labels (`label p_name: Type`); Python emits `p_name` (generated calls are
+positional). Diagnostics and runtime messages retain original Faber names. See
+`references/hir-source-naming.md`.
 
 ## Grammar, locales, Norma
 
-- Grammar sources are `grammar/sources/source.fg`, `sidecar.en.toml`,
-  `prose.en.md`, and `glossary.<locale>.toml`. `grammar/sources/grammar.jsonl`
-  is generated from `source.fg`: never edit it by hand. Regenerate with
-  `python3 scripta/grammar-pipeline.py --emit` (Markdown `EBNF*.md` renders
-  are on-demand via `--render` / `--render-locales`, not tracked in git);
-  `scripta/check-grammar` fails on drift (Python 3.11 or newer).
-- `grammar/EBNF_MATRIX.md` and `grammar/CONVERSIO_MATRIX.md` are rendered from
-  `corpus/reference/measurement/` by `python3 scripta/render-matrices.py` (`--check` fails when
-  they are stale). The measurement JSON for the columns whose backends ship here
-  (`faber`) regenerates with `python3 scripta/emit-compat-json.py` and is
-  checked byte for byte by `./scripta/check-compat-json-freshness` (it runs
-  `crates/radix/examples/compat_measure.rs`). The other columns use external
-  emitter plugins (`faber-emit-*`); their JSON is committed here from those
-  measurements and the checker skips them. `corpus/reference/measurement/README.md` has
-  the table.
-- Locale packs live under `locale/<id>/pack.toml` (with optional
-  `locale/<id>/diagnostics/*.toml` shards) and are registered in
-  `locale/registry.toml` as either `role = "core"` (`en`, `la`) or
-  `role = "translated"` (`ar`, `de`, `es`, `fr`, `he`, `hi`, `pt-BR`, `ru`,
-  `th-TH`, `vi`, `zh-Hans`, `zh-Hant`, ...).
+- **Grammar (`grammar/sources/`):** Authoritative files are `source.fg`,
+  `sidecar.en.toml`, `prose.en.md`, and `glossary.<locale>.toml`.
+  `grammar/sources/grammar.jsonl` is generated from `source.fg` — never edit it
+  by hand. Regenerate with `python3 scripta/grammar-pipeline.py --emit`
+  (`--render` / `--render-locales` produce on-demand `EBNF*.md` renders);
+  `./scripta/check-grammar` fails on drift.
+- **Compatibility matrices:** `grammar/EBNF_MATRIX.md` and
+  `grammar/CONVERSIO_MATRIX.md` render from `corpus/reference/measurement/` via
+  `python3 scripta/render-matrices.py` (`--check` fails on drift). Regenerate
+  the in-tree `faber` measurement JSON with
+  `python3 scripta/emit-compat-json.py` (checked by
+  `./scripta/check-compat-json-freshness`, running
+  `crates/radix/examples/compat_measure.rs`).
+- **Locale packs (`locale/registry.toml`):** **14** registered locales —
+  **2 core** (`en`, `la`) and **12 translated** (`ar`, `de`, `es`, `fr`, `he`,
+  `hi`, `pt-BR`, `ru`, `th-TH`, `vi`, `zh-Hans`, `zh-Hant`), each under
+  `locale/<id>/pack.toml` (with optional `diagnostics/*.toml` shards).
   - **Coding / feature PRs** touch only `en` and `la` (plus
-    `grammar/sources/grammar.jsonl` when `source.fg` changes). If a coding PR retires a
-    diagnostic code or surface key, run
-    `python3 scripta/locale-pack-tool.py prune --all --write` to remove dead
-    keys mechanically across translated packs.
-  - **Periodic localization sweeps** drain deferred translated rows in dedicated
-    translation passes: run `python3 scripta/locale-pack-tool.py pending --all --json`,
-    translate per-locale with each pack's `locale/<id>/reader-locale.md` in
-    context, update `grammar/sources/glossary.<id>.toml` when keywords change,
-    and verify zero debt with `./scripta/check-locale-sweep`.
-  Library member rows live beside the library (`native/norma/locale/{en,la}`).
-- Norma is `native/norma/src/`, with exempla in `native/norma/exempla/`; its proof
-  packages are test programs and live in `corpus/norma/`. Imports are flat
-  `norma:*` modules with English names in every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
-  library embedded in the `faber` binary, so no sibling checkout or library-home
-  setting is needed. The native I/O behind them is the shared crate
-  `crates/faber-leaf`; there is no Rust crate for Norma. Compiler-owned
-  collection methods are in `crates/radix-intrinsics/src/`, with exempla in
-  `corpus/reference/` and `corpus/behavior/`.
-- Library method names follow one stem per operation: the form of the stem, not
-  an English suffix such as `Async` or `Stream`, carries time, flow and
-  ownership. Do not invent a second root for the same operation; mirror the
-  neighbouring members in `native/norma/src/`.
+    `grammar/sources/grammar.jsonl` when `source.fg` changes). When retiring a
+    diagnostic code or key, run
+    `python3 scripta/locale-pack-tool.py prune --all --write`.
+  - **Periodic localization sweeps** drain deferred translated rows: run
+    `python3 scripta/locale-pack-tool.py pending --all --json`, translate using
+    each locale's `locale/<id>/reader-locale.md`, update
+    `grammar/sources/glossary.<id>.toml`, and verify with
+    `./scripta/check-locale-sweep`.
+  Library member translations live under `native/norma/locale/{en,la}`.
+- **Norma (`native/norma/src/`):** **125** `.fab` files across **36** top-level
+  namespaces — **26** user-facing namespaces (`console`, `crypto`, `csv`, `db`,
+  `deque`, `encoding`, `fault`, `fs`, `http`, `json`, `kernel`, `machine`,
+  `net`, `order`, `process`, `random`, `sexp`, `sink`, `sorted_map`, `tensor`,
+  `text`, `time`, `toml`, `value`, `vector`, `websocket`), **9**
+  compiler/IR/emitter namespaces (`air`, `emitter`, `hir`, `ir`, `isa`, `kir`,
+  `lir`, `mir`, `object`), and **1** retired `math.fab` (rejected with `E1873`
+  on public import and excluded from `faber doc norma`). Imports accept both
+  `norma:*` and the `faber:*` alias, using English module names in every locale;
+  use `faber doc norma` / `faber doc norma:<module>` to inspect live APIs.
+  Native I/O leaves live in `crates/faber-leaf`; proof packages live in
+  `corpus/norma/`. Compiler-owned receiver intrinsics live in
+  `crates/radix-intrinsics/src/`.
+- **Norma naming:** Follow one stem per operation; mirror neighboring members
+  in `native/norma/src/` rather than inventing `Async`/`Stream` English
+  suffixes.
 
-## Reader-locale contract
+## Reader-locale and format contract
 
-Every source file is assigned its reader `LocalePack` before lexing, per file:
-an explicit override (`check --locale`, `convert --from`) wins, then the file's
-frontmatter `locale`, then the package manifest, then the product default `en`.
-`faber convert --to <LOCALE>` selects only the target pack and never becomes
-the source pack of an untagged input. `faber format` and `faber convert` are
-report-only by default; `--write` applies changed files only.
-Summary lines go to stdout; exit 0 means clean, 1 means drift, 64 means usage
-error, and refusals use their classified nonzero status. Package selection
-lives in
-`radix-program/src/source_files.rs`; the product default and embedded pack
-loader are in `crates/faber/src/package/locale.rs`; the Faber re-emit seam is
-`reemit_faber` in `radix-module/src/driver/faber_format/compile.rs`.
-
-In a package manifest the code locale is the `[locale]` table (`locale = "en"`);
-the older `[reader]` table name is still accepted as an alias. `--locale` (the
-code locale) and `--diagnostics-locale` (the language of diagnostic messages)
-are independent flags. A fallback between locale surfaces must be explicit and
-reported, never silent.
+Every source file gets its reader `LocalePack` before lexing, per file:
+explicit override (`check --locale`, `convert --from`), then file frontmatter
+`locale`, then package manifest `[locale]` (legacy alias `[reader]`), then
+product default `en`. `faber convert --to <LOCALE>` selects only the target
+pack. `--locale` (code) and `--diagnostics-locale` (messages) are independent.
+`faber format` and `faber convert` are report-only by default (`--write` writes
+changed files; exit `0` clean, `1` drift, `64` usage). Format styles are
+mutually exclusive: `preserve` (default), `--common`, `--canonical`, and
+`--compact`, with optional `--width N` wrapping. Package file selection lives
+in `crates/radix-program/src/source_files.rs`, embedded pack loading in
+`crates/faber/src/package/locale.rs`, and the Faber re-emit entry in
+`crates/radix-module/src/driver/faber_format/compile.rs`.
 
 ## Diagnostics
 
-Diagnostics are identified by flat `[EWI]nnnn` code (`E0001`–`E9999`, `W0001`–`W9999`,
-`I0001`–`I9999`) and named arguments, never by prose. A new diagnostic is a registry
-entry in `crates/radix-diagnostics/src/registry.rs`, a catalog entry in
-`radix-semantic/src/catalog*.rs`, and message and help rows in the packs
-(`locale/<id>/pack.toml`, `[diagnostics.<CODE>]`), `en` and `la` together. The
-`*_pack_completeness_test.rs` tests in `radix-module/src/` and
-`scripta/check-diagnostic-registry.py` enforce completeness. Tests assert code
-and args; the hygiene test `non_renderer_tests_do_not_assert_diagnostic_text`
-(`crates/radix-hygiene/tests/`) fails a test that matches diagnostic text. A
-diagnostic that lacks structured facts (code, named arguments) is fixed at the
-emission site; never match English fragments of the message and never add a
-shim.
+Diagnostics are identified by flat `[EWI]nnnn` code (`E0001`–`E9999`,
+`W0001`–`W9999`, `I0001`–`I9999`) and named arguments, never by prose. Adding a
+diagnostic requires:
+
+1. A registry entry in `crates/radix-diagnostics/src/registry.rs`,
+2. A catalog entry in `crates/radix-semantic/src/catalog*.rs`, and
+3. Message and help rows in `locale/{en,la}/pack.toml` (`[diagnostics.<CODE>]`).
+
+Enforced by `crates/radix-module/src/*_pack_completeness_test.rs` and
+`python3 scripta/check-diagnostic-registry.py`. Tests assert code and named
+args; `non_renderer_tests_do_not_assert_diagnostic_text`
+(`crates/radix-hygiene/tests/scanner.rs`) rejects tests matching diagnostic
+prose.
 
 ## Corpus and the public suite
 
-- `corpus/reference/<kind>/<term>/<name>.fab` are single-file exempla (no `faber.toml`); each has
-  a `+++ text stdout` section holding its stdout golden. The TOML header is a
-  `+++ toml` section, or the bare `+++` pair when the file has no other section
-  (`embed`, `term`, `explains`, `kind`, `grammar`, `category`, `summary`,
-  `syntax`, `related`, `locale`). Public exempla opt into the binary's embedded
-  corpus via `embed = true` (validated against `scripta/export-public/paths.txt`
-  in `crates/faber/build.rs`). A file owns the `faber explain` terms it lists,
-  and each term has exactly one owner.
-- `corpus/product/<name>/` are packages with a `faber.toml`.
-- Each suite is a directory under `corpus/` with its own `corpus.toml`
-  (core suites: `reference`, `product`, `behavior`, `device`, `norma`, plus
-  specialized suites `bench`, `bounded`, `narrow-integer-widening`, `training`;
-  see `corpus/README.md`).
-  Cases are discovered: a `.fab` file or a `faber.toml` package is a case, its
-  oracle in its own header and sections. Targets use the harness default
-  recipes. No runtime outcomes are committed: a target that cannot express a
-  construct refuses it by name and reports `refused`, separate from failures.
+- `corpus/reference/<kind>/<term>/<name>.fab`: single-file exempla with
+  `+++ toml` frontmatter (`embed`, `term`, `explains`, `kind`, `grammar`,
+  `category`, `summary`, `syntax`, `related`, `locale`) and a
+  `+++ text stdout` golden. Public entries under `reference`, `norma`, and
+  `product` opt into the binary's embedded corpus via `embed = true` (or
+  `explains = [...]`), collected by `crates/faber/build_support/corpus_embed.rs`
+  (public-path policy in `scripta/public-paths.txt`). Each `faber explain` term
+  has exactly one owner.
+- `corpus/product/<name>/`: multi-file packages with `faber.toml`.
+- Every suite directory under `corpus/` has a `corpus.toml` (core suites:
+  `reference`, `product`, `behavior`, `device`, `norma`, plus specialized
+  suites; see `corpus/README.md`). Cases are auto-discovered; targets refuse
+  unsupported constructs by name (`refused`), distinct from `fail`.
 
 ```bash
-target/debug/faber corpus list --category arithmetic --json
-target/debug/faber corpus search <query> [--diagnostic E0297] [--reject]
-target/debug/faber corpus show <id> [--locale la]
-target/debug/faber corpus emit <id> --target <target>
-target/debug/faber corpus run [--target clif-jit] [--filter <substring>] # embedded corpus by default
-target/debug/faber corpus corpus/reference --target clif-jit             # or shorthand with disk path
-target/debug/faber corpus corpus/reference --target roundtrip
-target/debug/faber corpus corpus/reference --target clif-jit --filter <substring>
-target/debug/faber corpus corpus/reference/<kind>/<term>/<name>.fab      # one file against its stdout section
+faber corpus list --category arithmetic --json
+faber corpus search <query> [--diagnostic E0297] [--reject]
+faber corpus show <id> [--locale la]
+faber corpus emit <id> --target <target>
+faber corpus run [--target clif-jit] [--filter <substring>]
+faber corpus corpus/reference --target clif-jit
+faber corpus corpus/reference --target roundtrip
+faber corpus corpus/reference/<kind>/<term>/<name>.fab
 ```
 
-Targets are chosen per run (`--target`); the public build has `clif-jit`,
-`clif`, `roundtrip` and `mir`. A pass is `failed: 0`. The run log is JSON lines and
-large: redirect it to a file and parse it, never print it.
+Run logs are JSONL and large — redirect to a file and parse them rather than
+printing raw logs. For multi-target sweeps, use `./scripta/corpus-legs` and
+`python3 scripta/corpus-legs-compare.py`.
 
-Add an exemplar:
-
-1. Write `corpus/reference/<kind>/<term>/<name>.fab` with a `+++ text stdout` section for its expected stdout.
-2. Nothing else to register: the reference suite discovers the file, and its
-   stdout section is the oracle. A target that cannot express the construct
-   refuses it by name (`refused` in the summary); an output or exit mismatch
-   is a failure, never an expected one.
-3. A negative exemplar declares `diagnostics = ["E####"]` in its header
-   (and `[case.expect] check_only = true` when it must not run).
-4. Run the targets above with `--filter <term>`.
-
-`corpus/product/` cases are full packages discovered by `faber.toml` (most are
-runnable with `+++ text stdout` goldens; only cases setting `check_only = true`
-are check-only). The case outcomes are `pass`, `rejects` and
-`not-applicable`, and a run the target cannot serve reports `refused`; a
-failing case is a regression or a stale expectation, never something to
-silence.
+To add a reference exemplar:
+1. Write `corpus/reference/<kind>/<term>/<name>.fab` with `+++ text stdout`
+   (or `diagnostics = ["E####"]` and `[case.expect] check_only = true` for
+   negative exempla).
+2. No manual registration is needed; run `--target clif-jit` and
+   `--target roundtrip` with `--filter <term>`.
 
 ## Compiler rules
 
-- Grammar is law: check `grammar/sources/source.fg` and the nearest `corpus/` exempla
-  before inventing a rule. Preserve explicit syntactic distinctions in the AST.
-- Malformed input yields diagnostics and forward motion, never a panic or hang.
-- Production code obeys the hygiene budgets: each crate's `hygiene.toml`
-  gives monotonic ceilings for `unwrap`, `expect`, `panic!`, `todo!` and
-  similar, and requires tests in companion `_test.rs` files, not inline modules.
-  One workspace-wide test (`cargo test -p radix-hygiene --test workspace_budgets`)
-  reads every member's `hygiene.toml`, so a crate adds no hygiene test of its
-  own. Lowering a budget is fine; raising one needs a stated reason.
-- Fix the phase that is wrong. A later phase compensating for an earlier one is
-  a defect.
-- Width limits apply only at the store: host integer arithmetic widens across
-  exact power-of-two static containers (`u64 + u64 → u128`, `u64 - u64 → i128`;
-  `inf` lifts any static bound, while device kernels stay within 64 bits), and
-  a `wrapping`, `saturating` or `trapping` policy is applied once where
-  the value lands in a sized cell. Never clamp or trap per operation.
-- Float rounding differs between host and kernels (operator ruling
-  2026-11-21):
-  - **Host lowering** computes float expressions in `f64` and rounds once at
-    the store. `f64` is the ceiling: `f64` arithmetic rounds per operation, no
-    software double-double or `f128`. Literal-only expressions fold exactly
-    (ruling 31). Built 2026-11-21 as the HIR pass `float_widen`
-    (`radix-semantic/src/passes/float_widen.rs`, run by `qualify_for_target`
-    after the literal fold), so every executable host route follows it. It
-    skips kernel and device-helper bodies, generic callables (instantiated
-    later) and the Faber/FHIR authored forms. Python rounds `f32` stores
-    through `_faber_f32(...)`. See `docs/design/numeric-model.md`.
-  - **Kernels** (every printer and device, the CPU device included) round
-    floats at their declared width per operation. Fused multiply-add and
-    reduction reordering are allowed at the default tier; `--deterministic`
-    pins the defined order and forbids contraction. Results are judged by the
-    tolerance policy, so kernel and host answers may differ in the last bits.
-  - **Tests:** a kernel's float output is checked within tolerance (a
-    self-checking case prints its verdict), never byte-compared against a
-    host-semantics value. Byte-exact expected output is for host semantics or
-    for `--deterministic` kernels on one target.
-- The `size` type is the exact naturals, including zero. Runtime `signed` to
-  `size` conversion is always an explicit lift at its checked store
-  (`let size N ← n`, or `size n` in a tensor extent); a negative value is a
-  recoverable error, and a bare identifier is never an implicit lift. An
-  initialized `let size` is a write-once size witness, while `const size N = 64`
-  is the compile-time form. An `signed`
-  parameter does not become a size by inference: the explicit marker belongs
-  where the run-time value is supplied. Reading a size value as read-only `signed`
-  is safe widening. Keep the lift and force distinct in compiler changes;
-  `corpus/reference/concept/size-law/size-law.fab` is the behavioral exemplar and
-  `grammar/sources/source.fg` is the surface reference.
-- The canonical kernel declaration head is `kernel` (la
-  `nucleum`); legacy `@ kernel fn` stays accepted and is preserved by ordinary
-  formatting, with rewriting reserved for explicit normalization. Both heads
-  together are a named error. Internally either spelling is still a function
-  with the existing kernel flag, fragment and tier.
-- A target that cannot express a feature rejects it by name; the language is not
-  narrowed to fit a target. Grouped arg-extrema are host reductions with one
-  reduced source axis; axis syntax lowers to the same grouped statement. Kernel/AIR,
-  TypeScript and Go remain closed by name. Carried-state reductions
-  (`CarriedReduce`, `ReduceNext`, `ReduceStop`) lower to inline MIR folds in
-  `radix-mir-lower` (no closure allocation) and run on `clif`; all six HIR
-  source targets (`HirRust`, `HirPython`, `HirTypeScript`, `HirGo`, `HirSwift`,
-  `HirC`) bypass the blanket `radix_codegen_shared::reject_carried_reduce` gate,
-  qualify supported carried forms in their own emitters, and emit
-  `reducta_carry_target_unsupported_not_yet` for unsupported shapes.
-- The repository is self-contained: nothing in the tree reads or writes outside
-  it. No test, script, generator, manifest or CI step climbs above the
-  repository root (`../`), names a sibling checkout, hard-codes a home-directory
-  path, or declares a Cargo `path =` dependency that leaves the repository, and
-  no compiler crate depends on `runtime/*`. Inputs the caller supplies by
-  environment variable (a model file, a hardware lane) are not tree content.
-- Backend-specific tests live in the crate that owns the backend, not in the
-  facade crate behind `#[cfg(feature = "…")]`. If a test is too broad to move,
-  split the backend-owned proof out first.
-- Keep a change to what the behavior requires. No opportunistic cleanup during
-  feature work (do it in a change of its own), and keep formatter output in its
-  own commit when practical.
-- No Bun or Node in product work; Cargo only.
-- Tests prove the target. Never weaken a test to get green.
-- When this skill or any prose disagrees with the code, the code wins; fix the
-  prose.
+- **Grammar is law:** Check `grammar/sources/source.fg` and the nearest
+  `corpus/` exempla before inventing a rule. Preserve explicit syntactic
+  distinctions in the AST.
+- **Recover cleanly:** Malformed input yields diagnostics and forward motion,
+  never a panic or hang.
+- **Hygiene budgets:** Each crate's `hygiene.toml` sets monotonic ceilings for
+  `unwrap`, `expect`, `panic!`, `todo!`, and requires companion `_test.rs`
+  files (never inline `#[cfg(test)] mod tests`). Enforced workspace-wide by
+  `cargo test --locked -p radix-hygiene --test workspace_budgets`. Lowering a
+  budget is welcome; raising one needs a stated reason.
+- **Fix the phase that is wrong:** A later phase compensating for an earlier
+  phase is a defect.
+- **Destination-owned numeric semantics:** Host integer arithmetic widens
+  across exact power-of-two static containers (`u64 + u64 → u128`,
+  `u64 - u64 → i128`; `inf` lifts static bounds; device kernels stay within 64
+  bits), applying `wrapping`, `saturating`, or `trapping` once at the store.
+  Host float expressions compute in `f64` via `float_widen`
+  (`crates/radix-semantic/src/passes/float_widen.rs`) and round once at the
+  store (literal-only trees fold exactly via `float_literal_fold`). Kernels on
+  every device (including CPU) round floats at declared width per operation
+  (`--deterministic` pins defined fold order and forbids FMA contraction); test
+  kernel float outputs within tolerance rather than byte-comparing against host
+  values. See `docs/design/numeric-model.md`.
+- **`size` invariants:** `size` is the exact naturals including zero. Runtime
+  `signed` → `size` conversion requires an explicit checked lift
+  (`let size N ← n` or `size n` in a tensor extent), never an implicit bare
+  identifier; `const size N = 64` is compile-time. See
+  `corpus/reference/concept/size-law/size-law.fab`.
+- **Kernel heads & target refusals:** Canonical kernel head is `kernel` (la
+  `nucleum`); legacy `@ kernel fn` remains accepted and preserved unless
+  explicitly normalized. A target that cannot express a feature refuses it by
+  name rather than narrowing the language.
+- **Self-containment:** Nothing in the tree reads or writes outside the
+  repository root (`../`), hard-codes home paths, or lets compiler crates
+  depend on `runtime/*` (checked by `./scripta/check-radix-self-contained`).
+- **Backend tests live with their backend:** Keep backend-owned proofs in the
+  owning crate, never hidden behind `#[cfg(feature = "...")]` in facade crates.
+- **Scope discipline:** Keep changes focused on what the behavior requires;
+  never weaken tests or checks to get green. When prose disagrees with live
+  code, code wins — fix the prose.
 
 ## Code standards
 
-- Doc-comment tags record why a piece of code exists: `GRAMMAR:` (the grammar
-  production it implements), `WHY:` (rationale), `EDGE:` (an edge case it
-  handles), `TARGET:` (a per-target constraint), `PERF:` (a performance
-  decision).
-- Collect errors; never crash on malformed input.
+- Doc-comment tags record why code exists: `GRAMMAR:`, `WHY:`, `EDGE:`,
+  `TARGET:`, `PERF:`.
 - Comments explain why, not what. Prefer guard clauses.
-- A `match` that serves as a proof surface is exhaustive with individual arms;
-  group arms only when the group is a named domain invariant.
-- Match arms route; nontrivial work goes into named helpers, not closures or
-  arm-local blocks.
-- Tests live in dedicated `_test.rs` files, not in inline
-  `#[cfg(test)] mod tests`.
+- Proof-surface `match` arms are exhaustive and explicit; match arms route and
+  delegate nontrivial work to named helpers.
+- Tests live in dedicated companion `*_test.rs` files, not inline test modules
+  (enforced by `./scripta/check-unwired-tests` and `radix-hygiene`).
 
-## Finding complexity hotspots
+## Complexity & file-size hygiene
 
-Use `scripta/hotspots` to deterministically locate high-leverage targets for
-code review, simplification, and structural cleanup without reading the whole
-workspace. It runs with no Cargo build and combines five lenses:
+- **Complexity hotspots (`./scripta/hotspots`):** Zero-compile analyzer
+  combining `cognitive`, `nesting`, `churn`, `state-machine`, `provability`,
+  and `files` lenses (`--core`, `--crate <name>`, `--diff <spec>`, `--brief`,
+  `--format json`). `--lens state-machine` and `--lens provability` need only
+  Python 3; function/file complexity lenses require `rust-code-analysis-cli`.
+- **Rust file-size hygiene (`./scripta/check-file-hygiene`):** Tracks `.rs`
+  LOC on a 4-tier scale (test files get a 2× multiplier): Green `<500`
+  (`<1,000` test), Yellow `500–999`, Orange `1,000–1,999`, Red `≥2,000`
+  (`≥4,000` test, ratcheted in `scripta/check-file-hygiene.allow`). Run
+  `./scripta/check-file-hygiene --by-crate` to inspect and `--lower` after
+  splitting red files.
 
-- **Cognitive complexity & nesting** (`cognitive`, `nesting`): uses
-  `rust-code-analysis-cli` metrics plus scrubbed brace-depth measurement so
-  deeply nested control flow stands out from flat `match` dispatch. Anonymous
-  closures stay folded into their enclosing function while nested named `fn`
-  and `impl` items are subtracted and scored separately.
-- **Git churn × complexity** (`churn`): crosses cognitive load with recent
-  commit and fix-commit counts (`--since`, default `90 days`) to surface
-  complex code that keeps getting patched.
-- **State-machine / struct smells** (`state-machine`): flags braced structs
-  with scattered `bool` flags, `Option<T>` fields, parallel collections, or
-  interior mutability where illegal states may be representable. Runs with
-  stdlib Python alone (does not require `rust-code-analysis-cli`).
-- **Provability / anti-proof signals** (`provability`): flags TLA+-style
-  bounded-model-check blockers — torn-state `&mut self` mutations across early
-  exits, manual save/restore pairs, `..Default::default()`, multi-variant
-  enum wildcard `_ =>` arms, side-effect entanglement on stateful modules,
-  `std::collections::HashMap`/`HashSet` state fields, and active state
-  machines or continuation frames missing a companion `*_proof_test.rs`. Runs
-  with stdlib Python alone (does not require `rust-code-analysis-cli`).
-- **File bloat & test gaps** (`files`): ranks oversized production files by
-  code size, cognitive load, `#[allow(clippy::...)]` / `unwrap` / panic counts,
-  churn, and missing companion `_test.rs` / `_proof_test.rs` files.
+## Refusal & control-flow invariants
 
-```bash
-./scripta/hotspots --core --lens all --top 15              # all lenses across Cargo.toml default-members
-./scripta/hotspots --crate radix-semantic --brief --top 10 # Markdown review packet for one crate
-./scripta/hotspots --core --lens nesting --top 20          # deeply nested control flow (cog/cyc & brace depth)
-./scripta/hotspots --core --lens state-machine --top 20    # struct / state-machine refactor candidates
-./scripta/hotspots --core --lens provability --top 20      # TLA+-style provability / anti-proof hotspots
-./scripta/hotspots --core --lens churn --since "90 days"   # complex code with high recent fix churn
-./scripta/hotspots --core --format json                    # deterministic JSON output
-```
-
-Key flags:
-
-- Scope: `--core` (workspace `default-members`), `--crate <name>` (repeatable,
-  including `runtime/<name>`), `--exclude-crate <name>`, `--path <prefix>`,
-  `--diff <spec>`, `--pr <N>`, `--no-git`, `--include-tests`. Explicit scopes
-  fail closed (exit `2`) when unresolved or empty.
-- Lenses: `--lens composite` (default), `cognitive`, `nesting`, `churn`,
-  `state-machine`, `provability`, `files`, `all`; tune thresholds with
-  `--top N` and `--min-cognitive N`.
-- Output: `--format text` (default), `--brief` / `--format md` (review packet
-  with line spans, flags, recent commits, same-file struct/provability
-  signals, and checklists), `--format json`. Pass `--rca-json <file>` to replay
-  a saved `rust-code-analysis-cli -m -O json` stream.
-- Prerequisite: function and file complexity lenses need
-  `rust-code-analysis-cli` on `PATH` (install command printed on exit `2` if
-  absent); `--lens state-machine` and `--lens provability` need only Python 3.
-
-Treat hotspot output as a starting point for review rather than a mandate to
-rewrite every flagged function. Verify whether complexity reflects genuine
-domain branching (such as exhaustive grammar or IR dispatch) versus accidental
-nesting or scattered state before refactoring, and keep cleanup changes in
-commits of their own.
-
-### Rust file-size hygiene (`scripta/check-file-hygiene`)
-
-Tracked `.rs` files (outside `fixtures/`) follow a 4-tier line-count scale, with
-test files (`*_test.rs`, `*_tests.rs`, `tests/**`) given a 2× multiplier:
-
-| Tier | Production `.rs` | Test `.rs` (2×) | Posture |
-| --- | --- | --- | --- |
-| Green | `< 500` LOC | `< 1,000` LOC | Preferred target |
-| Yellow | `500–999` LOC | `1,000–1,999` LOC | Normal |
-| Orange | `1,000–1,999` LOC | `2,000–3,999` LOC | Acceptable for cohesive dispatchers/registries |
-| Red | `≥ 2,000` LOC | `≥ 4,000` LOC | Strong recommendation to split; ratcheted in `scripta/check-file-hygiene.allow` |
-
-Run `./scripta/check-file-hygiene --by-crate` for a full tier breakdown and
-`./scripta/check-file-hygiene --lower` to tighten ceilings after splitting
-red files.
-
-## Refusal invariants
-
-These current language boundaries have named diagnostics asserted in the tree:
-prefix `static` module/member declarations (`E0319` / `E0320`; postfix `generis` / `static` is the active allocation-free callable modifier),
-run-time `const` (`E0310`), `var` (`E0324`), missing binding type slot (`E0288`),
-`const` binder (`E0286`), `ref` binder (`E0304`), `ref` field (`E0305`),
-missing field modifier (`E0295`), and `E0870` for
-`match` over open scrutinees. Run-time names are `let`, `mut`, `ref`; `const`
-is compile-time only and takes `=`.
-
-## `for`-head termination guards (`while` / `until`)
-
-`itera_stmt` accepts at most one mutually exclusive termination guard — `while` (`dum`, continuation guard: breaks when false, seeds `cond` directly into `flow_range` and type narrowing) or `until` (`donec`, stop guard: breaks when true, seeds `¬cond`) — ahead of at most one `if` (`si`) filter guard, allowed on single-clause and lockstep `cum` heads and refused on comma multi-heads, `filum` loops, and reductions (`E1766`–`E1771`, `E1823`–`E1828`). AST (`ForGuard`/`ForGuardPolarity`) and HIR (`HirLoopGuard`/`HirLoopGuardPolarity` on `For`, `ForLockstep`, and `ForFields`) preserve polarity as a first-class tag so `radix-hir-faber` emits `while` vs `until` verbatim, `radix-mir-lower` branches directly without negating, and non-Faber HIR source emitters materialize both polarities via `radix_codegen_shared::for_guards::materialize_for_guards`.
-
-## Eligibility scope markers
-
-The contextual `idonea` identity (en `eligible`) occupies the single `fac`
-modifier slot alongside `omnia`, `gregatim` (en `batch` / `DoBatch`), and
-`machina`. Syntax, HIR, MIR lowering (`MirIntrinsic::EligibilityScope`), FMIR,
-and CLIF handling are implemented. `DoEligible` marks a regular
-breakable body. Execution permission covers only the body, including
-synchronous callees, and restores surrounding permission on every exit.
-Eligibility is independent of deferred faults: `defers_faults` admits `omnia`
-(`DoAll`), `gregatim` (`DoBatch`), and `machina` (`DoDevice`). HIR enum changes
-update FHIR schema/version and its derived wire-shape gate. Parser, formatter,
-and artifact proofs do not establish device placement or runtime permission
-behavior.
+- **Refusal boundaries:** Prefix `static` declarations (`E0319`/`E0320`;
+  postfix `static` / `generis` is the allocation-free callable modifier),
+  runtime `const` (`E0310`), `var` (`E0324`), missing binding type (`E0288`),
+  `const`/`ref` binders (`E0286`/`E0304`), `ref` fields (`E0305`), missing
+  field modifier (`E0295`), and `match` over open scrutinees (`E0870`).
+- **`for`-head termination guards (`while` / `until`):** `itera_stmt` accepts
+  at most one `while` (`dum`) or `until` (`donec`) termination guard ahead of
+  at most one `if` (`si`) filter on single-clause and lockstep `with` heads
+  (`E1766`–`E1771`, `E1823`–`E1828`). AST (`ForGuard`/`ForGuardPolarity`) and
+  HIR (`HirLoopGuard`/`HirLoopGuardPolarity`) preserve polarity verbatim;
+  non-Faber HIR source emitters materialize both via
+  `radix_codegen_shared::for_guards::materialize_for_guards`.
+- **Eligibility scopes (`do eligible` / `fac idonea`):** Occupies the `do`
+  modifier slot alongside `all`, `batch`, and `device`. Marks a breakable body
+  whose execution permission applies to synchronous callees and restores on
+  every exit, independent of deferred faults (`all`, `batch`, `device`).
 
 ## Language-change checklist
 
-A language change is more than compiler code. Touch, as applicable:
+When changing language surface or semantics, touch as applicable:
 
-1. `grammar/sources/` (the generated grammar files follow, never by hand).
-2. `corpus/` exempla with a `+++ text stdout` section, and negatives for new
-   diagnostics (a `diagnostics` header).
-3. Locale packs: `en` and `la` together (if retiring keys/codes, run
-   `python3 scripta/locale-pack-tool.py prune --all --write`; translated pack
-   additions wait for the periodic localization sweep verified by
-   `./scripta/check-locale-sweep`).
-4. The formatter round trip in `radix-hir-faber`, proven by the `roundtrip`
-   target above.
-5. The `faber` and `faberlang` skills. When updating `skills/faber/**` or other
-   user-facing docs for a language or CLI change, make a clean break: document
-   the current state only, never append "the old `X` is retired/removed/gone",
-   and reserve wrong-guess entries in `skills/faber/**` for mainstream-language
-   priors (`var`, `static`, `T?`, `?:`) rather than retired Faber-internal
-   spellings — a compiler diagnostic already explains a retired form when old
-   code is checked.
+1. `grammar/sources/` (regenerate `grammar.jsonl` via
+   `python3 scripta/grammar-pipeline.py --emit`; never hand-edit).
+2. `corpus/` exempla (`+++ text stdout` goldens and negative `diagnostics` cases).
+3. Locale packs `en` and `la` together (prune retired keys with
+   `python3 scripta/locale-pack-tool.py prune --all --write`).
+4. Formatter round-trip in `crates/radix-hir-faber` (`--target roundtrip`).
+5. `skills/faber/`, `skills/release/`, and `skills/faberlang/`. Apply the
+   clean-break rule in user-facing skills: document current state only, never
+   append retired-form history.
 
 ## More documentation
 
-The public website https://faberlang.org holds the language guide, reference, cheat sheet, targets, toolchain notes and release notes. https://faberlang.org/llms.txt is an index written for language models. If the site and this repository disagree, the repository is the source of truth.
+https://faberlang.org hosts the public guide, reference, targets, and release
+notes (`https://faberlang.org/llms.txt` for LLM indexing). When the site and
+this repository disagree, this repository is the source of truth.
 
 ## References
 
-- `references/naming.md` — Seam 2 Latin/English architectural wall, internal naming rules (R1–R7), and `radix-hygiene` ratchets
-- `references/source-map.md` — first stops per concern, lookup and grep hints
-- `references/compiler-work.md` — parser, AST, diagnostics and lowering work: stance, workflow, review format
-- `references/corpus-triage.md` — iterative corpus failure classification, root-cause analysis and issue filing
+- `references/source-map.md` — first stops per subsystem, lookup and grep hints
+- `references/compiler-work.md` — parser, AST, diagnostics, and lowering workflow & fan-out caveats
+- `references/naming.md` — Seam 2 Latin/English architectural wall, rules R1–R7, live `radix-hygiene` ratchets
+- `references/corpus-triage.md` — iterative corpus failure bucketing, reproduction, and issue filing
 - `references/hir-source-naming.md` — unconditional `p_`/`l_` HIR source binding prefixes and readability rules
-- `references/compiler-source-presentation.md` — charters, roadsigns and rationale comments
-- `references/whitepaper.md` — academic paper thesis, structure, peer comparisons, and reproducible empirical receipts
+- `references/compiler-source-presentation.md` — charters, roadsigns, rationale comments, and `.fab` doc headers
+- `references/whitepaper.md` — technical paper thesis, structure, peer comparisons, and reproducible empirical receipts
 
 Read only the reference the task needs, then inspect the live paths.
