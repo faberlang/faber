@@ -276,7 +276,7 @@ def main() -> int:
     ap.add_argument("--measure", action="store_true", help="run the lanes and the C/Haskell comparison first")
     ap.add_argument("--programs", action="store_true",
                     help="only the C/Haskell comparison (the lanes' corpus-<lane>.jsonl are already in --results)")
-    ap.add_argument("--faber", type=Path, default=ROOT / "target" / "debug" / "faber-full")
+    ap.add_argument("--faber", type=Path, default=ROOT / "target" / "debug" / "faber-all")
     ap.add_argument("--check", action="store_true", help="fail if a file is stale; write nothing")
     args = ap.parse_args()
 

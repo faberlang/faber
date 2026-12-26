@@ -354,7 +354,7 @@ def render(agg: dict, base: dict | None) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--faber", default=str(ROOT / "target/debug/faber-full"), help="faber binary (default target/debug/faber-full)")
+    ap.add_argument("--faber", default=str(ROOT / "target/debug/faber-all"), help="faber binary (default target/debug/faber-all)")
     ap.add_argument("--jobs", type=int, default=8, help="parallel emit jobs (default 8)")
     ap.add_argument("--timeout", type=int, default=30, help="per-file emit timeout seconds (default 30)")
     ap.add_argument("--file", help="scan a single exemplar instead of the corpus")

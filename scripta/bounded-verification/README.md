@@ -15,13 +15,13 @@ cargo test --locked -p radix-semantic --lib bounded_value_inventory_test
 
 ## Corpus on an equipped host
 
-Use a built `target/debug/faber-full`; run all three commands for each supported target,
+Use a built `target/debug/faber-all`; run all three commands for each supported target,
 substituting TARGET:
 
 ```sh
-target/debug/faber-full corpus corpus/behavior --target TARGET --filter bounded-acquisition/
-target/debug/faber-full corpus corpus/behavior --target TARGET --filter bounded-value
-target/debug/faber-full corpus corpus/reference --target TARGET --filter bounded-value
+target/debug/faber-all corpus corpus/behavior --target TARGET --filter bounded-acquisition/
+target/debug/faber-all corpus corpus/behavior --target TARGET --filter bounded-value
+target/debug/faber-all corpus corpus/reference --target TARGET --filter bounded-value
 ```
 
 `--filter` is a case-id substring (48 behavior cases carry the

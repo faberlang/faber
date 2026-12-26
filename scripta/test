@@ -139,7 +139,7 @@
 # Target codegen verification is NOT a ladder stage and not part of this
 # script. It is the corpus verifier, one target per invocation:
 #
-#   target/debug/faber-full corpus corpus/reference --target <t>
+#   target/debug/faber-all corpus corpus/reference --target <t>
 #   ./scripta/corpus-release            every release target (--release)
 #
 # Host-mutating backend smoke is also not a stage:
@@ -243,7 +243,7 @@ Progressive stages (run with --stage; may combine), cheap-first:
 
 Target verification is a separate surface (NOT a stage, NOT part of this
 script). Use the corpus verifier, one target per invocation:
-  target/debug/faber-full corpus corpus/reference --target <t>
+  target/debug/faber-all corpus corpus/reference --target <t>
   ./scripta/corpus-release            every release target (one run per target)
 
 Host smoke (NOT a stage — may install toolchains):
@@ -358,19 +358,19 @@ resolve_stage_token() {
     6)
       echo "error: stage 6 (parity) was removed from the ladder" >&2
       echo "target verification is now the separate corpus surface:" >&2
-      echo "  target/debug/faber-full corpus corpus/reference --target <t>   (e.g. rust)" >&2
+      echo "  target/debug/faber-all corpus corpus/reference --target <t>   (e.g. rust)" >&2
       echo "  ./scripta/corpus-release" >&2
       return 1
       ;;
     matrix|coverage|parity)
       echo "error: $1 is not a stage — the old matrix/parity stages were removed" >&2
       echo "target verification is now the separate corpus surface:" >&2
-      echo "  target/debug/faber-full corpus corpus/reference --target <t>" >&2
+      echo "  target/debug/faber-all corpus corpus/reference --target <t>" >&2
       return 1
       ;;
     e2e)
       echo "error: e2e is not a progressive stage; the e2e driver is retired" >&2
-      echo "use: target/debug/faber-full corpus corpus/reference --target <t>  (e.g. rust)" >&2
+      echo "use: target/debug/faber-all corpus corpus/reference --target <t>  (e.g. rust)" >&2
       echo "     ./scripta/corpus-release" >&2
       return 1
       ;;

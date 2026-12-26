@@ -6,7 +6,7 @@ fn full_faber() -> std::path::PathBuf {
     std::env::var_os("FABER_FULL_BIN").map_or_else(
         || {
             std::path::PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
-                .with_file_name(format!("faber-full{}", std::env::consts::EXE_SUFFIX))
+                .with_file_name(format!("faber-all{}", std::env::consts::EXE_SUFFIX))
         },
         std::path::PathBuf::from,
     )

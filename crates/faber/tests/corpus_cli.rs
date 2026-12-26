@@ -12,7 +12,7 @@ fn smoke_case() -> PathBuf {
 
 fn rust_runtime() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../runtime/rust")
+        .join("../../emitters-rs/rust/runtime/rust")
         .canonicalize()
         .expect("packet Rust runtime")
 }
@@ -541,7 +541,7 @@ fn full_faber() -> PathBuf {
     std::env::var_os("FABER_FULL_BIN").map_or_else(
         || {
             PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
-                .with_file_name(format!("faber-full{}", std::env::consts::EXE_SUFFIX))
+                .with_file_name(format!("faber-all{}", std::env::consts::EXE_SUFFIX))
         },
         PathBuf::from,
     )
@@ -1143,7 +1143,7 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
 }
 
 fn run_corpus(suite: &std::path::Path, target: &str) -> std::process::Output {
-    let binary = if matches!(target, "rust" | "canonical") && full_faber().is_file() {
+    let binary = if matches!(target, "rust" | "canonical") {
         full_faber()
     } else {
         PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
