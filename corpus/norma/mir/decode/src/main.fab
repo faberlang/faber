@@ -249,12 +249,45 @@ fn test_package_composition(string raw_v2, string raw_v4) → void {
     }
 }
 
+fn check_intrinsic_path(string intrinsic_sexp, list<string> expected) → void {
+    let string raw_doc ← "(mir (schema 2) (program ((functions (((id 0) (source ~nil) (name ~nil) (params ()) (locals ()) (temps ()) (blocks (((id 0) (statements (((kind (RuntimeCall (struct ((destination ~nil) (call ((intrinsic §) (args ()) (return_ty ((layout ~nil) (semantic 5))))))))) (span ((start 0) (end 1)))))) (terminator ((kind (Return (newtype ~nil))) (span ((start 0) (end 1))))) (span ((start 0) (end 1)))))) (return_ty ((layout ~nil) (semantic 5))) (error_ty ~nil) (is_async ~false) (is_generator ~false) (is_arena ~false) (shader_stage ~nil) (span ((start 0) (end 1)))))))))"(intrinsic_sexp)
+    let string wire_doc ← raw_doc.replace("~", "#")
+
+    do {
+        let ir.MirProgram prog ← mir.decode_program(wire_doc)
+        let list<ir.MirRuntimeCall> calls ← collect_runtime_calls(prog)
+        assert calls.length() ≡ 1
+        let ir.MirRuntimeCall call ← calls[0]
+        assert call.intrinsic_path.length() ≡ expected.length()
+
+        for exclusive expected.length() let j {
+            assert call.intrinsic_path[j] ≡ expected[j]
+        }
+    }
+    catch err {
+        panic "intrinsic_path decode failed for §: §"(intrinsic_sexp, mir.format_codec_error(err))
+    }
+}
+
+fn test_intrinsic_path_subtags() → void {
+    check_intrinsic_path("(Collection (newtype Length))", ["Collection", "Length"])
+    check_intrinsic_path("(TensorLimes (newtype (Builtin (newtype Wrap))))", ["TensorLimes", "Builtin"])
+    check_intrinsic_path("(DeviceBlock (newtype (Enter (struct ((omnia ~false) (handler 1))))))", ["DeviceBlock", "Enter"])
+    check_intrinsic_path("(TensorPermute (newtype (0 1 2)))", ["TensorPermute"])
+    check_intrinsic_path("(TensorPermute (newtype (0 1)))", ["TensorPermute"])
+    check_intrinsic_path("(Tag (newtype ~nil))", ["Tag"])
+    check_intrinsic_path("(Tag (newtype 42))", ["Tag"])
+    check_intrinsic_path("(Tag (newtype (bytes 1 2)))", ["Tag"])
+    check_intrinsic_path("(Tag (newtype (f64-bits 123)))", ["Tag"])
+}
+
 main {
     let string raw_v2 ← read_fixture("basic_v2.mir")
     let string raw_v4 ← read_fixture("rich_v4.mir")
     test_live_schema2(raw_v2)
     test_live_schema4(raw_v4)
     test_package_composition(raw_v2, raw_v4)
+    test_intrinsic_path_subtags()
     console.out ⇇ "mir-decode ok\n"
 }
 
