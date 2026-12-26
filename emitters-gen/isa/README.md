@@ -15,8 +15,8 @@ Stage1 and checkout:
 STAGE0="/absolute/path/to/installed/faber"
 mkdir -p target/generated-native target/generated-emitters
 "$STAGE0" emit --target rust --library native/radix-target > target/generated-native/radix-target.rs
-cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
-STAGE1="$PWD/target/debug/faber-stage1"
+cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
+STAGE1="$PWD/target/debug/faber-thin"
 GENERATED="$PWD/target/generated-emitters"
 ./scripta/generate-fab-emitters --faber "$STAGE1" --out "$GENERATED" isa
 FABER_GENERATED_EMITTERS_DIR="$GENERATED" cargo build --locked -p faber-bundle --bin faber-all --no-default-features --features emit-isa,prebuilt-clif-runtime

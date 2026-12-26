@@ -7,7 +7,7 @@
 #[cfg(feature = "emit-rust")]
 const _: () = assert!(
     !faber_emit_rust::STALE_NORMA,
-    "stale Norma artifact. Rebuild faber-stage1 and run scripta/generate-fab-emitters"
+    "stale Norma artifact. Rebuild faber-thin and run scripta/generate-fab-emitters"
 );
 
 fn main() {

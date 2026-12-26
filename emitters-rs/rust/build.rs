@@ -117,7 +117,7 @@ fn embed_norma(root: &Path, out_dir: &Path) {
         Ok(payload) => payload,
         Err(reason) => {
             let message = format!(
-                "stale Norma artifact {} ({reason}). Rebuild faber-stage1 and run scripta/generate-fab-emitters",
+                "stale Norma artifact {} ({reason}). Rebuild faber-thin and run scripta/generate-fab-emitters",
                 source.display()
             );
             assert!(explicit.is_none(), "{message}");
@@ -133,7 +133,7 @@ fn embed_norma(root: &Path, out_dir: &Path) {
     };
     assert!(
         validate_generated::valid_norma_library(raw),
-        "invalid generated Norma source {}; regenerate with faber-stage1",
+        "invalid generated Norma source {}; regenerate with faber-thin",
         source.display()
     );
     let prepared: String = raw

@@ -231,7 +231,7 @@ or `rg`; see `references/source-map.md` for first stops per concern.
 | `crates/radix-codegen-shared` | Shared codegen text utilities (`p_`/`l_` binding naming, `for_guards` materialization) |
 | `crates/faber-emitter-api` | Zero-dependency `InProcessEmitter` trait, `EmitterInput::SealedIr`, process-wide registry |
 | `crates/faber-emitter-protocol` | External `faber-emit-*` plugin discovery, capability negotiation, refusal parsing |
-| `crates/faber-bundle` | Composable single-binary CLI linking in-process emitters (`faber-stage1`, `faber-all`) |
+| `crates/faber-bundle` | Composable single-binary CLI linking in-process emitters (`faber-thin`, `faber-all`) |
 
 ### Driver, Package, Target & Bootstrap (7)
 | Crate | Owns |
@@ -401,10 +401,10 @@ emitters (`emitters-gen/`) build through a deterministic three-stage bootstrap:
    (`default-features = false`). No generated `.rs` files are committed in tree.
    Enforced by `python3 scripta/check-fab-crates` and
    `./scripta/check-target-fab-generated`.
-2. **Stage-1 (`faber-stage1` → `faber-gen-norma` + `emitters-gen/*`):**
-   Build `cargo build --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust`
+2. **Stage-1 (`faber-thin` → `faber-gen-norma` + `emitters-gen/*`):**
+   Build `cargo build --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust`
    (links `faber_cli` + in-process `faber-emit-rust`). Run
-   `./scripta/generate-fab-emitters --faber target/debug/faber-stage1 [TARGET ...]`
+   `./scripta/generate-fab-emitters --faber target/debug/faber-thin [TARGET ...]`
    to emit `faber-gen-norma` and selected `emitters-gen/{fortran,haskell,isa,wasm,wgsl}`
    sources into `target/generated-emitters/` (write-if-changed preserves Cargo
    mtimes).
