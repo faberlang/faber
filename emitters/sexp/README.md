@@ -3,8 +3,10 @@
 `faber-emit-sexp` produces a single `#lang racket` module. This plugin
 advertises protocol 1, HIR 169 and self-contained MIR 4. Saved bundles from
 HIR 159 through 161 and standalone MIR 2 documents from `faber emit -t mir`
-are also accepted when arena metadata is not required; MIR 4 remains required
-for method calls, structs, and CLI plans.
+are also accepted when arena tables are not required; arena-dependent
+constructs (integer/decimal constant assignments, array construction,
+parameterized receiver writeback, structs, method calls, and CLI plans)
+fail closed when `types` or `metadata` arenas are absent, requiring MIR 4.
 
 ## Build and verify
 

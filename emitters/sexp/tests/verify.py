@@ -102,6 +102,13 @@ main args args exit args.count {}
     mir2 = run(FABER, "emit", "--target", "mir", "-", data="main { assert 1 + 1 ≡ 2 }\n").stdout
     execute(run(PLUGIN, "emit", data=mir2).stdout, 0)
     refuse(mir2.replace("(schema 2)", "(schema 99)"))
+    for snippet in [
+        "main { let d64 d ← 1.5 }\n",
+        "main { let list<signed> xs ← [1, 2] }\n",
+        "fn inc(signed n) → signed { return n + 1 }\nmain { assert inc(1) ≡ 2 }\n",
+    ]:
+        bad_mir2 = run(FABER, "emit", "--target", "mir", "-", data=snippet).stdout
+        refuse(bad_mir2)
     refuse(doc.replace("(schema 4)", "(schema 99)"))
     refuse(doc.replace(f"(header {version}", "(header 999"))
     refuse(doc + doc)

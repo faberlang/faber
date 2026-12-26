@@ -599,7 +599,7 @@ class Unit {
     }
 
     fn is_bytes_array(signed agg) → bool ⇥ string {
-        if ¬ self.r.has_field(self.r.tree.root, "types") then return false
+        if ¬ self.r.has_field(self.r.tree.root, "types") then throw "missing arena types for array construction"
 
         let _ ty ← self.semantic(self.r.val(agg, "ty"))
 
@@ -610,23 +610,36 @@ class Unit {
         return self.r.tag(item_ty) ≡ "Bits" and self.r.tag(self.r.payload(item_ty)) ≡ "B8"
     }
 
+    fn assign_expr(signed node, signed rhs) → string ⇥ string {
+        if self.r.tag(node) ≢ "Operand" or self.r.tag(self.r.payload(node)) ≢ "Constant" {
+            return self.expr(node)
+        }
+
+        let _ kind ← self.r.tag(self.r.payload(self.r.payload(node)))
+
+        if ¬ self.r.has_field(self.r.tree.root, "types") {
+            if ["Int", "Decimal"].contains(kind) then throw "missing arena types for constant target"
+
+            return self.expr(node)
+        }
+
+        let _ expr ← self.expr(node)
+        let _ target ← self.semantic(self.r.val(rhs, "ty"))
+
+        if self.r.tag(target) ≡ "SizedNumeric" and self.r.tag(self.r.child(self.r.child(target, 1), 2)) ≡ "D64" {
+            return "(decimal §)"(expr)
+        }
+
+        return expr
+    }
+
     fn statement(signed id, bool in_entry) → string ⇥ string {
         let _ kind ← self.r.tag(id)
         let _ body ← self.r.payload(id)
 
         if kind ≡ "Assign" {
             let _ rhs ← self.r.val(body, "value")
-            let _ node ← self.r.val(rhs, "kind")
-            mut string expr ← self.expr(node)
-
-            if self.r.tag(node) ≡ "Operand" and self.r.tag(self.r.payload(node)) ≡ "Constant" and self.r.has_field(self.r.tree.root, "types") {
-                let _ target ← self.semantic(self.r.val(rhs, "ty"))
-
-                if self.r.tag(target) ≡ "SizedNumeric" and self.r.tag(self.r.child(self.r.child(target, 1), 2)) ≡ "D64" {
-                    expr ← "(decimal §)"(expr)
-                }
-            }
-
+            let _ expr ← self.assign_expr(self.r.val(rhs, "kind"), rhs)
             return self.store(self.r.val(body, "place"), expr)
         }
 
@@ -1016,7 +1029,7 @@ class Unit {
     }
 
     fn is_method_def(string source) → bool ⇥ string {
-        if ¬ self.r.has_field(self.r.tree.root, "metadata") then return false
+        if ¬ self.r.has_field(self.r.tree.root, "metadata") then throw "missing arena metadata for receiver writeback"
 
         let _ methods ← self.r.val(self.r.val(self.r.tree.root, "metadata"), "method_defs")
 
@@ -1028,9 +1041,12 @@ class Unit {
     }
 
     fn receiver(signed f) → string ⇥ string {
+        let _ params ← self.r.kids(self.r.val(f, "params"))
+
+        if params.length() ≡ 0 then return "(hash )"
+
         let _ is_method ← self.is_method_def(self.r.prop(f, "source"))
         mut list<string> updates ← []
-        let _ params ← self.r.kids(self.r.val(f, "params"))
 
         for exclusive params.length() let i {
             if (is_method and i ≡ 0) or self.r.prop(params[i], "mode") ≡ "MutRef" {
@@ -1619,6 +1635,18 @@ fn mir_schema_2_fixture() → string {
     return "+++ sexp mir\n(\n  mir\n  (schema 2)\n  (\n    program\n    (\n      (\n        functions\n        (\n          (\n            (\n              blocks\n              (\n                (\n                  (id 0)\n                  (statements\n                    (\n                      (\n                        (kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Binary (struct ((lhs (Constant (newtype (Int (newtype +1))))) (op Add) (rhs (Constant (newtype (Int (newtype +1))))))))) (ty ((layout ~nil) (semantic 1)))))))))\n                      )\n                      (\n                        (kind (Assign (struct ((place ((base (Temp (newtype 1))) (projections ()))) (value ((id 1) (kind (Binary (struct ((lhs (Temp (newtype 0))) (op Eq) (rhs (Constant (newtype (Int (newtype +2))))))))) (ty ((layout ~nil) (semantic 3)))))))))\n                      )\n                      (\n                        (kind (RuntimeCall (struct ((call ((args ((Temp (newtype 1)))) (intrinsic Assert) (return_ty ((layout ~nil) (semantic 5))))) (destination ~nil)))))\n                      )\n                    )\n                  )\n                  (terminator ((kind (Return (newtype ~nil)))))\n                )\n              )\n            )\n            (error_ty ~nil)\n            (id 0)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals ())\n            (name ~nil)\n            (params ())\n            (return_ty ((layout ~nil) (semantic 5)))\n            (shader_stage ~nil)\n            (source ~nil)\n            (temps (((id 0) (ty ((layout ~nil) (semantic 1)))) ((id 1) (ty ((layout ~nil) (semantic 3))))))\n          )\n        )\n      )\n    )\n  )\n)\n".replace("~", "#")
 }
 
+fn mir_schema_2_with_statement(string stmt) → string {
+    return mir_schema_2_fixture().replace("(kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Binary (struct ((lhs (Constant (newtype (Int (newtype +1))))) (op Add) (rhs (Constant (newtype (Int (newtype +1))))))))) (ty ((layout #nil) (semantic 1)))))))))", stmt)
+}
+
+fn mir_schema_2_with_param() → string {
+    return "+++ sexp mir\n(\n  mir\n  (schema 2)\n  (\n    program\n    (\n      (\n        functions\n        (\n          (\n            (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype ~nil))))))))\n            (error_ty ~nil)\n            (id 0)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals (((id 0) (mutable ~false) (name ~nil) (ty ((layout ~nil) (semantic 1))))))\n            (name ~nil)\n            (params (((local 0) (mode Owned) (name ~nil) (ty ((layout ~nil) (semantic 1))))))\n            (return_ty ((layout ~nil) (semantic 5)))\n            (shader_stage ~nil)\n            (source 10)\n            (temps ())\n          )\n          (\n            (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype ~nil))))))))\n            (error_ty ~nil)\n            (id 1)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals ())\n            (name ~nil)\n            (params ())\n            (return_ty ((layout ~nil) (semantic 5)))\n            (shader_stage ~nil)\n            (source ~nil)\n            (temps ())\n          )\n        )\n      )\n    )\n  )\n)\n".replace("~", "#")
+}
+
+fn mir_schema_4_arena_fixture() → string {
+    return "+++ sexp hir\n(artifact (header 169))\n+++ sexp mir\n(\n  mir\n  (schema 4)\n  (types ((types ((Bits (newtype B8)) (Array (newtype 0)) (SizedNumeric (tuple Int D64)) (Primitive Unit)))))\n  (layouts ())\n  (metadata ((display_tokens ((\"true\" \"false\" \"none\"))) (method_defs (10))))\n  (symbols ())\n  (\n    program\n    (\n      (\n        functions\n        (\n          (\n            (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype (Local (newtype 0))))))))))\n            (error_ty ~nil)\n            (id 0)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals (((id 0) (mutable ~false) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (name ~nil)\n            (params (((local 0) (mode Owned) (name ~nil) (ty ((layout ~nil) (semantic 2))))))\n            (return_ty ((layout ~nil) (semantic 2)))\n            (shader_stage ~nil)\n            (source 10)\n            (temps ())\n          )\n          (\n            (\n              blocks\n              (\n                (\n                  (id 0)\n                  (statements\n                    (\n                      (\n                        (kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Int (newtype +150000000))))))) (ty ((layout ~nil) (semantic 2)))))))))\n                      )\n                      (\n                        (kind (Construct (struct ((aggregate ((fields (Ordered (newtype ((Operand (newtype (Constant (newtype (Int (newtype +1)))))))))) (kind Array) (ty ((layout ~nil) (semantic 1))))) (destination ((base (Temp (newtype 1))) (projections ())))))))\n                      )\n                    )\n                  )\n                  (terminator ((kind (Return (newtype ~nil)))))\n                )\n              )\n            )\n            (error_ty ~nil)\n            (id 1)\n            (is_arena ~false)\n            (is_async ~false)\n            (is_generator ~false)\n            (locals ())\n            (name ~nil)\n            (params ())\n            (return_ty ((layout ~nil) (semantic 3)))\n            (shader_stage ~nil)\n            (source ~nil)\n            (temps (((id 0) (ty ((layout ~nil) (semantic 2)))) ((id 1) (ty ((layout ~nil) (semantic 1))))))\n          )\n        )\n      )\n    )\n  )\n)\n".replace("~", "#")
+}
+
 fn translate_result(string doc) → string {
     do {
         let string out ← sexp_main.translate(doc, false)
@@ -1653,5 +1681,33 @@ describe "MIR schema 2 and 4 lowering" {
     test "preserves schema-4 arena and HIR validation checks" {
         let string doc ← mir_schema_2_fixture().replace("(schema 2)", "(schema 4)")
         assert translate_result(doc) ≡ "err:missing IR field types"
+    }
+
+    test "refuses arena-dependent constructs in standalone schema-2 MIR fail-closed" {
+        let string int_assign ← mir_schema_2_with_statement("(kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Int (newtype +150000000))))))) (ty ((layout #nil) (semantic 1)))))))))")
+        assert translate_result(int_assign) ≡ "err:missing arena types for constant target"
+
+        let string dec_assign ← mir_schema_2_with_statement("(kind (Assign (struct ((place ((base (Temp (newtype 0))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Decimal (struct ((bits 64) (carrier +150000000) (scale 8))))))))) (ty ((layout #nil) (semantic 1)))))))))")
+        assert translate_result(dec_assign) ≡ "err:missing arena types for constant target"
+
+        let string array_stmt ← mir_schema_2_with_statement("(kind (Construct (struct ((aggregate ((fields (Ordered (newtype ((Operand (newtype (Constant (newtype (Int (newtype +1)))))))))) (kind Array) (ty ((layout #nil) (semantic 1))))) (destination ((base (Temp (newtype 0))) (projections ())))))))")
+        assert translate_result(array_stmt) ≡ "err:missing arena types for array construction"
+
+        assert translate_result(mir_schema_2_with_param()) ≡ "err:missing arena metadata for receiver writeback"
+    }
+
+    test "allows non-decimal scalar constant assignment in standalone schema-2 MIR" {
+        let string bool_assign ← mir_schema_2_with_statement("(kind (Assign (struct ((place ((base (Temp (newtype 1))) (projections ()))) (value ((id 0) (kind (Operand (newtype (Constant (newtype (Bool (newtype #true))))))) (ty ((layout #nil) (semantic 3)))))))))")
+        let string out ← translate_result(bool_assign)
+        assert out.starts_with("ok:#lang racket\n")
+        assert out.contains("(set! Temp1 #true)")
+    }
+
+    test "lowers d64 constant, b8 array, and method writeback when schema-4 arenas are present" {
+        let string out ← translate_result(mir_schema_4_arena_fixture())
+        assert out.starts_with("ok:#lang racket\n")
+        assert out.contains("(decimal +150000000)")
+        assert out.contains("(bytes +1)")
+        assert out.contains("(hash 0 Local0)")
     }
 }
