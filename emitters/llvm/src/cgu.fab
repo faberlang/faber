@@ -38,6 +38,7 @@ import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let lir_validate
 import from "./cfg"
+import from "./common"
 import from "./entry"
 import from "./module"
 import from "./ops_call"
@@ -157,50 +158,36 @@ fn policy_name(PartitionPolicy policy) → string {
 }
 
 @ public
-fn parse_policy(string raw) → PartitionPolicy ⇥ module.EmitError {
-    if raw ≡ "balanced" then return Balanced
-
-    if raw ≡ "modulo" then return Modulo
-
-    throw module.EmitError { category ← "usage", issue ← "llvm_invalid_option", shape ← "cgu-policy", message ← "invalid CGU partition policy `§`; expected `balanced` or `modulo`"(raw), exit_code ← protocol.EXIT_USAGE }
+fn parse_policy(string raw) → PartitionPolicy ⇥ common.LlvmError {
+    switch raw {
+        case "balanced" then return Balanced
+        case "modulo" then return Modulo
+        default then throw common.make_error("usage", "llvm_invalid_option", "cgu-policy", "invalid CGU partition policy `§`; expected `balanced` or `modulo`"(raw), protocol.EXIT_USAGE)
+    }
 }
 
-fn make_usage_err(string shape, string message) → module.EmitError {
-    return module.EmitError { category ← "usage", issue ← "llvm_invalid_option", shape ← shape, message ← message, exit_code ← protocol.EXIT_USAGE }
+fn make_usage_err(string shape, string message) → common.LlvmError {
+    return common.make_error("usage", "llvm_invalid_option", shape, message, protocol.EXIT_USAGE)
 }
 
 # Fail-closed guard for cache/ThinLTO consumers relying on `cgu_cache_key`.
 # Refuses empty/unknown `producer_build_identity` or unresolved `llvm_major`
 # so cached CGUs can never be reused across unknown producers or LLVM majors.
 @ public
-fn require_cache_identity(CguConfig cfg) → void ⇥ module.EmitError {
+fn require_cache_identity(CguConfig cfg) → void ⇥ common.LlvmError {
     let string prod ← cfg.producer_build_identity.trim()
 
-    if prod.is_empty() or prod ≡ "unknown" {
-        throw module.EmitError { category ← "toolchain", issue ← ISSUE_MISSING_CACHE_IDENTITY, shape ← "producer_build_identity", message ← "CGU cache key requires a non-empty, known `producer_build_identity` (got `§`)"(cfg.producer_build_identity), exit_code ← protocol.EXIT_SOFTWARE }
-    }
+    reject prod.is_empty() or prod ≡ "unknown" throw common.make_error("toolchain", ISSUE_MISSING_CACHE_IDENTITY, "producer_build_identity", "CGU cache key requires a non-empty, known `producer_build_identity` (got `§`)"(cfg.producer_build_identity), protocol.EXIT_SOFTWARE)
 
     let string llvm_ver ← cfg.llvm_major.trim()
 
-    if llvm_ver.is_empty() or llvm_ver ≡ "0" or llvm_ver.starts_with("0.") {
-        throw module.EmitError { category ← "toolchain", issue ← ISSUE_MISSING_CACHE_IDENTITY, shape ← "llvm_major", message ← "CGU cache key requires a resolved LLVM major version (got `§`)"(cfg.llvm_major), exit_code ← protocol.EXIT_SOFTWARE }
-    }
+    reject llvm_ver.is_empty() or llvm_ver ≡ "0" or llvm_ver.starts_with("0.") throw common.make_error("toolchain", ISSUE_MISSING_CACHE_IDENTITY, "llvm_major", "CGU cache key requires a resolved LLVM major version (got `§`)"(cfg.llvm_major), protocol.EXIT_SOFTWARE)
 }
 
 fn feed_u64_be(mut HashBuf buf, signed n) → void {
-    mut signed v ← when n ≺ 0 then 0 else n
-    mut list<b8> tmp ← empty
-
-    for range 0 ‥ 8 {
-        let u8 u ↤ v % 256 ⊥ 0
-        let b8 b ↤ u
-        tmp.append(b)
-        v ← v / 256
-    }
-
-    for reverse 0 ‥ 8 let i {
-        buf.bytes.append(tmp[i])
-    }
+    let u64 u ↤ when n ≺ 0 then 0 else n ⊥ 0
+    let list<b8, [8]> encoded ↤ u via be
+    buf.bytes.extend(encoded)
 }
 
 fn feed_bytes(mut HashBuf buf, list<b8> data) → void {
@@ -280,26 +267,26 @@ fn is_portable_prog_ascii(signed b) → bool {
 
 fn sanitize_with(string raw, string fallback, signed max_len, bool allow_dot_dash) → string {
     let list<b8> bytes ↤ raw
-    mut list<string> parts ← empty
+    mut list<b8> out ← empty
     mut bool last_underscore ← false
 
-    for from bytes at [i] let byte {
-        if parts.length() ≽ max_len then break
+    for from bytes let byte {
+        if out.length() ≽ max_len then break
 
         let signed b ↤ byte ↦ u8
         let bool keep ← when allow_dot_dash then is_portable_prog_ascii(b) else is_ident_ascii(b)
 
         if keep {
-            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
+            out.append(byte)
             last_underscore ← false
         }
         elif ¬ last_underscore {
-            parts.append("_")
+            out.append(0x5F)
             last_underscore ← true
         }
     }
 
-    let string joined ← parts.join("").trim()
+    let string joined ← (out ↦ string ⊥ fallback).trim()
 
     if joined.is_empty() or joined ≡ "_" {
         return fallback
@@ -317,14 +304,6 @@ fn sanitize_slug(string raw, string fallback, signed max_len) → string {
     return sanitize_with(raw, fallback, max_len, false)
 }
 
-fn zero_pad_3(signed n) → string {
-    if n ≺ 10 then return "00§"(n)
-
-    if n ≺ 100 then return "0§"(n)
-
-    return "§"(n)
-}
-
 @ public
 fn cgu_module_id(string prog_name, signed cgu_count, signed cgu_index, bool is_entry) → string {
     let string base ← sanitize_program_name(prog_name)
@@ -333,7 +312,7 @@ fn cgu_module_id(string prog_name, signed cgu_count, signed cgu_index, bool is_e
 
     if cgu_count ≡ 1 then return base
 
-    return "§::cgu-§"(base, zero_pad_3(cgu_index))
+    return "§::cgu-§"(base, cgu_index ¶ "03")
 }
 
 fn sig_key(types.Sig sig) → string {
@@ -654,8 +633,7 @@ fn feed_term(mut HashBuf buf, CanonMaps maps, ir.Term term) → void {
 fn feed_fn_slots(mut HashBuf buf, mut CanonMaps maps, list<program.StackSlot> slots) → void {
     feed_int(mut buf, slots.length())
 
-    for range 0 ‥ slots.length() let i {
-        let program.StackSlot slot ← slots[i]
+    for from slots at [i] let slot {
         maps.slots[slot.id] ← i
         feed_int(mut buf, slot.size)
         feed_int(mut buf, slot.align)
@@ -664,8 +642,7 @@ fn feed_fn_slots(mut HashBuf buf, mut CanonMaps maps, list<program.StackSlot> sl
 }
 
 fn assign_fn_blocks_and_vals(mut CanonMaps maps, list<ir.Block> blocks) → void {
-    for range 0 ‥ blocks.length() let i {
-        let ir.Block bb ← blocks[i]
+    for from blocks at [i] let bb {
         maps.blocks[bb.id] ← i
 
         for from bb.params let p {
@@ -950,7 +927,7 @@ fn assign_functions(list<signed> sorted_fn_ids, map<signed, FnInfo> fn_table, si
     mut map<signed, signed> fn_to_cgu ← empty
     mut list<signed> bin_weights ← empty
 
-    for range 0 ‥ k {
+    for exclusive k {
         bin_weights.append(0)
     }
 
@@ -1126,7 +1103,7 @@ fn place_data_objects(map<string, program.DataObject> reps, map<string, set<sign
     mut map<signed, list<string>> owned_syms ← empty
     mut map<signed, list<string>> ext_syms ← empty
 
-    for range 0 ‥ k let c {
+    for exclusive k let c {
         owned_syms[c] ← empty
         ext_syms[c] ← empty
     }
@@ -1238,7 +1215,7 @@ fn compute_cgu_cache_key(CguConfig cfg, target.LlvmTarget ∪ none profile, sign
 }
 
 fn format_cgu_header(string mod_id, target.LlvmTarget ∪ none profile) → string {
-    let string escaped ← symbols.llvm_escape_string(mod_id)
+    let string escaped ← common.llvm_escape_string(mod_id)
     mut list<string> lines ← [«; ModuleID = "§"»(escaped), «source_filename = "§"»(escaped)]
 
     if profile ≢ null {
@@ -1248,33 +1225,10 @@ fn format_cgu_header(string mod_id, target.LlvmTarget ∪ none profile) → stri
     return lines.join("\n")
 }
 
-fn wrap_mem_err(ops_mem.MemError err) → module.EmitError {
-    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-}
-
-fn wrap_call_err(ops_call.CallError err) → module.EmitError {
-    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-}
-
-fn wrap_cfg_err(cfg.CfgError err) → module.EmitError {
-    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-}
-
-fn wrap_entry_err(entry.EntryError err) → module.EmitError {
-    return module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-}
-
-fn emit_single_cgu_plan(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+fn emit_single_cgu_plan(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ common.LlvmError {
     let string ll ← symbols.attach_fn_attrs(module.emit_module_with_tokens(valid, arch, tokens), cfg.target_cpu, cfg.target_features, cfg.tune_cpu)
     let program.Program prog ← valid.program
-    mut target.LlvmTarget ∪ none profile ← null
-
-    do {
-        profile ← target.resolve_target(arch)
-    }
-    catch err {
-        throw module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-    }
+    let target.LlvmTarget ∪ none profile ← target.resolve_target(arch)
 
     mut symbols.SymbolMap sym_map ← symbols.empty_symbol_map()
     mut map<signed, signed> fn_to_cgu ← empty
@@ -1371,7 +1325,7 @@ fn collect_multi_cgu_refs(program.Program prog, list<signed> sorted_fn_ids, map<
     mut map<signed, set<signed>> cgu_ext_fns ← empty
     mut map<signed, set<string>> cgu_imports ← empty
 
-    for range 0 ‥ k let c {
+    for exclusive k let c {
         cgu_fns[c] ← empty
         cgu_ext_fns[c] ← empty
         cgu_imports[c] ← empty
@@ -1393,50 +1347,32 @@ fn collect_multi_cgu_refs(program.Program prog, list<signed> sorted_fn_ids, map<
     return MultiCguRefs { cgu_fns ← cgu_fns, cgu_ext_fns ← cgu_ext_fns, cgu_imports ← cgu_imports, data_refs ← data_refs, fn_refs ← fn_refs }
 }
 
-fn emit_cgu_globals(list<string> owned_data_syms, list<string> ext_data_syms, map<string, program.DataObject> data_reps, map<string, bool> is_cross, target.LlvmTarget ∪ none profile) → list<string> ⇥ module.EmitError {
+fn emit_cgu_globals(list<string> owned_data_syms, list<string> ext_data_syms, map<string, program.DataObject> data_reps, map<string, bool> is_cross, target.LlvmTarget ∪ none profile) → list<string> ⇥ common.LlvmError {
     mut list<string> globals ← empty
 
     for from owned_data_syms let dsym {
         let program.DataObject d ← data_reps[dsym]
         let string linkage ← symbols.data_linkage(profile, is_cross[dsym])
-
-        do {
-            globals.append(ops_mem.emit_data_object_named(d, dsym, profile, linkage))
-        }
-        catch err {
-            throw wrap_mem_err(err)
-        }
+        globals.append(ops_mem.emit_data_object_named(d, dsym, profile, linkage))
     }
 
     for from ext_data_syms let dsym {
         let program.DataObject d ← data_reps[dsym]
-
-        do {
-            globals.append(ops_mem.emit_data_object_decl(d, dsym, profile))
-        }
-        catch err {
-            throw wrap_mem_err(err)
-        }
+        globals.append(ops_mem.emit_data_object_decl(d, dsym, profile))
     }
 
     return globals
 }
 
-fn register_ext_fn_declares(list<string> sorted_ext_fn_syms, map<string, program.Function> fn_by_sym, mut symbols.DeclareRegistry decls) → void ⇥ module.EmitError {
+fn register_ext_fn_declares(list<string> sorted_ext_fn_syms, map<string, program.Function> fn_by_sym, mut symbols.DeclareRegistry decls) → void ⇥ common.LlvmError {
     for from sorted_ext_fn_syms let sym {
         let program.Function callee ← fn_by_sym[sym]
-
-        do {
-            let string line ← ops_call.fn_declare_line(sym, callee.sig)
-            symbols.note_declare(mut decls, sym, line)
-        }
-        catch err {
-            throw wrap_call_err(err)
-        }
+        let string line ← ops_call.fn_declare_line(sym, callee.sig)
+        symbols.note_declare(mut decls, sym, line)
     }
 }
 
-fn emit_one_code_cgu(program.Program prog, signed c, CguConfig config, target.LlvmTarget ∪ none profile, MultiCguRefs refs, DataPlacement placement, map<string, program.DataObject> data_reps, map<signed, FnInfo> fn_table, map<string, program.Function> fn_by_sym, map<string, program.Import> imp_by_name, symbols.SymbolMap sym_map, map<signed, string> final_fn_keys, map<signed, string> final_data_keys, map<signed, string> final_imp_keys) → CguArtifact ⇥ module.EmitError {
+fn emit_one_code_cgu(program.Program prog, signed c, CguConfig config, target.LlvmTarget ∪ none profile, MultiCguRefs refs, DataPlacement placement, map<string, program.DataObject> data_reps, map<signed, FnInfo> fn_table, map<string, program.Function> fn_by_sym, map<string, program.Import> imp_by_name, symbols.SymbolMap sym_map, map<signed, string> final_fn_keys, map<signed, string> final_data_keys, map<signed, string> final_imp_keys) → CguArtifact ⇥ common.LlvmError {
     let list<program.Function> owned_fns ← refs.cgu_fns[c]
     let list<string> owned_data_syms ← placement.owned_syms[c]
     let list<string> ext_data_syms ← placement.ext_syms[c]
@@ -1458,15 +1394,9 @@ fn emit_one_code_cgu(program.Program prog, signed c, CguConfig config, target.Ll
     for from owned_fns let f {
         let bool cross ← fn_has_external_ref(refs.fn_refs.get(f.id), c)
         def_fn_syms.append(fn_table[f.id].symbol)
-
-        do {
-            let cfg.EmittedFunction emitted ← cfg.emit_function_with_options(prog, f, profile, sym_map, cross, mut decls, next_meta)
-            fn_texts.append(emitted.text)
-            next_meta ← emitted.next_meta
-        }
-        catch err {
-            throw wrap_cfg_err(err)
-        }
+        let cfg.EmittedFunction emitted ← cfg.emit_function_with_options(prog, f, profile, sym_map, cross, mut decls, next_meta)
+        fn_texts.append(emitted.text)
+        next_meta ← emitted.next_meta
     }
 
     let string mod_id ← cgu_module_id(prog.name, config.cgu_count, c, false)
@@ -1487,17 +1417,9 @@ fn emit_one_code_cgu(program.Program prog, signed c, CguConfig config, target.Ll
     return CguArtifact { name ← mod_id, index ← c, is_entry ← false, cacheable ← true, cache_key ← cache_key, ll_text ← ll_text, defined_fns ← def_fn_syms, defined_data ← owned_data_syms, external_fns ← sorted_ext_fn_syms, external_data ← ext_data_syms, imports ← sorted_imports }
 }
 
-fn emit_entry_cgu(program.Program prog, signed k, target.LlvmTarget ∪ none profile, entry.DisplayTokens tokens, symbols.SymbolMap sym_map, CguConfig config) → CguArtifact ⇥ module.EmitError {
+fn emit_entry_cgu(program.Program prog, signed k, target.LlvmTarget ∪ none profile, entry.DisplayTokens tokens, symbols.SymbolMap sym_map, CguConfig config) → CguArtifact ⇥ common.LlvmError {
     mut symbols.DeclareRegistry entry_decls ← symbols.DeclareRegistry {}
-    mut entry.EmittedEntries entries_out ← entry.EmittedEntries { globals ← empty, texts ← empty, next_meta ← 0 }
-
-    do {
-        entries_out ← entry.emit_entries_with_symbols(prog, profile, tokens, sym_map, mut entry_decls, 0)
-    }
-    catch err {
-        throw wrap_entry_err(err)
-    }
-
+    let entry.EmittedEntries entries_out ← entry.emit_entries_with_symbols(prog, profile, tokens, sym_map, mut entry_decls, 0)
     mut set<string> entry_ext_set ← empty
 
     for from prog.entries let ent {
@@ -1527,20 +1449,12 @@ fn emit_entry_cgu(program.Program prog, signed k, target.LlvmTarget ∪ none pro
 }
 
 @ public
-fn emit_cgus_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig config) → CguPlan ⇥ module.EmitError {
+fn emit_cgus_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens, CguConfig config) → CguPlan ⇥ common.LlvmError {
     if config.cgu_count ≺ 1 then throw make_usage_err("cgu-count", "`--cgu-count` must be >= 1, got §"(config.cgu_count))
 
     if config.cgu_count ≡ 1 then return emit_single_cgu_plan(valid, arch, tokens, config)
 
-    mut target.LlvmTarget ∪ none profile ← null
-
-    do {
-        profile ← target.resolve_target(arch)
-    }
-    catch err {
-        throw module.EmitError { category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message, exit_code ← err.exit_code }
-    }
-
+    let target.LlvmTarget ∪ none profile ← target.resolve_target(arch)
     let program.Program prog ← valid.program
     let signed k ← config.cgu_count
     let map<signed, DataInfo> data_table ← build_data_table(prog)
@@ -1577,7 +1491,7 @@ fn emit_cgus_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.Dis
     let DataPlacement placement ← place_data_objects(data_reps, refs.data_refs, k)
     mut list<CguArtifact> artifacts ← empty
 
-    for range 0 ‥ k let c {
+    for exclusive k let c {
         artifacts.append(emit_one_code_cgu(prog, c, config, profile, refs, placement, data_reps, fn_table, fn_by_sym, imp_by_name, sym_map, final_fn_keys, final_data_keys, final_imp_keys))
     }
 
@@ -1589,12 +1503,12 @@ fn emit_cgus_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.Dis
 }
 
 @ public
-fn emit_cgus(lir_validate.ValidatedLir valid, string arch, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+fn emit_cgus(lir_validate.ValidatedLir valid, string arch, CguConfig cfg) → CguPlan ⇥ common.LlvmError {
     return emit_cgus_with_tokens(valid, arch, entry.default_display_tokens(), cfg)
 }
 
 @ public
-fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTokens tokens, CguConfig cfg) → CguPlan ⇥ common.LlvmError {
     let string lir_sexp ← module.extract_lir_section(document)
     mut lir_decode.DecodedLir decoded ← lir_decode.DecodedLir { header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← 1, requires ← empty }, prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty } }
 
@@ -1602,7 +1516,7 @@ fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTok
         decoded ← lir_decode.decode_with_header(lir_sexp)
     }
     catch err {
-        throw module.EmitError { category ← "schema", issue ← "llvm_malformed_lir", shape ← types.codec_error_name(err), message ← types.format_codec_error(err), exit_code ← protocol.EXIT_DATA_ERROR }
+        throw common.make_error("schema", "llvm_malformed_lir", types.codec_error_name(err), types.format_codec_error(err), protocol.EXIT_DATA_ERROR)
     }
 
     let lir_validate.ValidatedLir valid ← module.decode_and_validate(lir_sexp)
@@ -1618,7 +1532,7 @@ fn emit_document_cgus_with_tokens(string document, string arch, entry.DisplayTok
 }
 
 @ public
-fn emit_document_cgus(string document, string arch, CguConfig cfg) → CguPlan ⇥ module.EmitError {
+fn emit_document_cgus(string document, string arch, CguConfig cfg) → CguPlan ⇥ common.LlvmError {
     return emit_document_cgus_with_tokens(document, arch, entry.default_display_tokens(), cfg)
 }
 
@@ -1689,7 +1603,7 @@ describe "deterministic multi-CGU partitioning and stability" {
         assert p1.artifacts.length() ≡ 3
         assert p2.artifacts.length() ≡ 3
 
-        for range 0 ‥ 3 let i {
+        for exclusive 3 let i {
             assert p1.artifacts[i].name ≡ p2.artifacts[i].name
             assert p1.artifacts[i].cacheable ≡ p2.artifacts[i].cacheable
             assert p1.artifacts[i].cache_key ≡ p2.artifacts[i].cache_key
@@ -1713,7 +1627,7 @@ describe "deterministic multi-CGU partitioning and stability" {
         mut signed changed ← 0
         mut signed unchanged ← 0
 
-        for range 0 ‥ 3 let i {
+        for exclusive 3 let i {
             if before.artifacts[i].cache_key ≡ after.artifacts[i].cache_key {
                 unchanged ↑
             }
@@ -1727,7 +1641,8 @@ describe "deterministic multi-CGU partitioning and stability" {
     }
 
     test "modulo policy assigns deterministically and changes cache key vs balanced" {
-        let cgu.CguPlan bal ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced }) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
+        let cgu.CguConfig bal_cfg ← cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Balanced }
+        let cgu.CguPlan bal ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", bal_cfg) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Balanced, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
         let cgu.CguPlan modp ← cgu.emit_document_cgus(three_fn_lir(3), "x86_64-unknown-linux-gnu", cgu.CguConfig { cgu_count ← 2, policy ← cgu.PartitionPolicy.Modulo }) ⊥ cgu.CguPlan { artifacts ← empty, cgu_count ← 0, policy ← cgu.PartitionPolicy.Modulo, fn_to_cgu ← empty, data_sym_to_owner ← empty, sym_map ← sym_empty() }
         assert bal.artifacts[0].cache_key ≢ modp.artifacts[0].cache_key
         assert modp.artifacts[0].ll_text.contains(«; ModuleID = "iso::cgu-000"»)
@@ -1810,7 +1725,7 @@ describe "caller-stable function naming and fail-closed cache identity" {
         mut signed changed ← 0
         mut signed unchanged ← 0
 
-        for range 0 ‥ 3 let i {
+        for exclusive 3 let i {
             if before.artifacts[i].cache_key ≡ after.artifacts[i].cache_key {
                 unchanged ↑
             }
@@ -1831,7 +1746,7 @@ describe "caller-stable function naming and fail-closed cache identity" {
         assert p1.sym_map.fn_syms[0] ≡ p2.sym_map.fn_syms[1]
         assert p1.sym_map.fn_syms[1] ≡ p2.sym_map.fn_syms[0]
 
-        for range 0 ‥ 2 let i {
+        for exclusive 2 let i {
             assert p1.artifacts[i].cache_key ≡ p2.artifacts[i].cache_key
             assert p1.artifacts[i].ll_text ≡ p2.artifacts[i].ll_text
         }

@@ -40,21 +40,13 @@ malformed triples fail closed with \texttt{llvm\_unknown\_target}.
 +++ faber
 # Immutable, validated LLVM 18+ target triple, datalayout, and ABI profiles.
 import from "norma:emitter/protocol"
+import from "./common"
 
 @ public
 enum ObjFormat {
     MachO,
     Elf,
     Coff
-}
-
-@ public
-class TargetError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
 }
 
 @ public
@@ -72,15 +64,6 @@ class LlvmTarget {
     let string default_code_section
     let string default_rodata_section
     let string default_data_section
-}
-
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → TargetError {
-    return TargetError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(TargetError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
 }
 
 @ public
@@ -178,101 +161,56 @@ fn format_target_header(LlvmTarget target) → string {
 }
 
 @ public
-fn validate_profile(LlvmTarget target) → void ⇥ TargetError {
-    if target.triple.trim().is_empty() then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile has an empty triple", protocol.EXIT_UNSUPPORTED)
+fn validate_profile(LlvmTarget target) → void ⇥ common.LlvmError {
+    reject target.triple.trim().is_empty() throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile has an empty triple", protocol.EXIT_UNSUPPORTED)
 
     if target.ptr_bytes ≢ 8 {
-        if target.ptr_bytes ≺ 8 then throw make_error("capability", "llvm_narrow_ptr_unsupported", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
+        reject target.ptr_bytes ≺ 8 throw common.make_error("capability", "llvm_narrow_ptr_unsupported", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
 
-        throw make_error("capability", "llvm_unknown_target", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
+        throw common.make_error("capability", "llvm_unknown_target", target.triple, "LLVM lowering requires 8-byte pointers; target profile § uses §-byte pointers"(target.triple, target.ptr_bytes), protocol.EXIT_UNSUPPORTED)
     }
 
-    if target.ptr_align ≢ 8 then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § must have 8-byte pointer alignment, got §"(target.triple, target.ptr_align), protocol.EXIT_UNSUPPORTED)
+    require target.ptr_align ≡ 8 throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § must have 8-byte pointer alignment, got §"(target.triple, target.ptr_align), protocol.EXIT_UNSUPPORTED)
 
-    if target.stack_align ≼ 0 or target.stack_align % 8 ≢ 0 {
-        throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § has invalid stack alignment §"(target.triple, target.stack_align), protocol.EXIT_UNSUPPORTED)
-    }
+    reject target.stack_align ≼ 0 or target.stack_align % 8 ≢ 0 throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § has invalid stack alignment §"(target.triple, target.stack_align), protocol.EXIT_UNSUPPORTED)
 
-    if target.red_zone_bytes ≺ 0 then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § has negative red zone size §"(target.triple, target.red_zone_bytes), protocol.EXIT_UNSUPPORTED)
+    reject target.red_zone_bytes ≺ 0 throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § has negative red zone size §"(target.triple, target.red_zone_bytes), protocol.EXIT_UNSUPPORTED)
 
-    if ¬ target.datalayout.starts_with("e-") then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § must use little-endian datalayout"(target.triple), protocol.EXIT_UNSUPPORTED)
+    require target.datalayout.starts_with("e-") throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § must use little-endian datalayout"(target.triple), protocol.EXIT_UNSUPPORTED)
 
     let string mangle_tag ← expected_mangling_tag(target.obj_format)
-
-    if ¬ target.datalayout.contains("-§-"(mangle_tag)) and ¬ target.datalayout.ends_with("-" + mangle_tag) {
-        throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § datalayout is missing mangling tag `§`"(target.triple, mangle_tag), protocol.EXIT_UNSUPPORTED)
-    }
+    require target.datalayout.contains("-§-"(mangle_tag)) or target.datalayout.ends_with("-" + mangle_tag) throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § datalayout is missing mangling tag `§`"(target.triple, mangle_tag), protocol.EXIT_UNSUPPORTED)
 
     let string prefix ← expected_symbol_prefix(target.obj_format)
-
-    if target.symbol_prefix ≢ prefix then throw make_error("capability", "llvm_unknown_target", target.triple, "target profile § symbol prefix does not match object format §"(target.triple, obj_format_name(target.obj_format)), protocol.EXIT_UNSUPPORTED)
-}
-
-fn is_printable_section_ascii(string s) → bool {
-    if s.is_empty() then return false
-
-    let list<b8> bytes ↤ s
-
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 33 or b ≻ 126 {
-            return false
-        }
-    }
-
-    return true
+    require target.symbol_prefix ≡ prefix throw common.make_error("capability", "llvm_unknown_target", target.triple, "target profile § symbol prefix does not match object format §"(target.triple, obj_format_name(target.obj_format)), protocol.EXIT_UNSUPPORTED)
 }
 
 @ public
-fn validate_section_name(LlvmTarget target, string section) → string ⇥ TargetError {
-    if ¬ is_printable_section_ascii(section) then throw make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
+fn validate_section_name(LlvmTarget target, string section) → string ⇥ common.LlvmError {
+    require common.is_printable_section_ascii(section) throw common.make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
 
     match target.obj_format {
         case MachO {
             let list<string> parts ← section.split(",")
-
-            if parts.length() ≢ 2 then throw make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` must have `segment,section` form"(section), protocol.EXIT_UNSUPPORTED)
+            require parts.length() ≡ 2 throw common.make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` must have `segment,section` form"(section), protocol.EXIT_UNSUPPORTED)
 
             let string seg ← parts[0]
             let string sect ← parts[1]
-
-            if seg.is_empty() or seg.length() ≻ 16 or sect.is_empty() or sect.length() ≻ 16 {
-                throw make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` components must be 1..16 ASCII bytes"(section), protocol.EXIT_UNSUPPORTED)
-            }
+            reject seg.is_empty() or seg.length() ≻ 16 or sect.is_empty() or sect.length() ≻ 16 throw common.make_error("capability", "llvm_unsupported_section", section, "Mach-O section `§` components must be 1..16 ASCII bytes"(section), protocol.EXIT_UNSUPPORTED)
 
             return section
         }
         case Elf {
-            if section.contains(",") then throw make_error("capability", "llvm_unsupported_section", section, "ELF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
+            reject section.contains(",") throw common.make_error("capability", "llvm_unsupported_section", section, "ELF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
 
             return section
         }
         case Coff {
-            if section.contains(",") then throw make_error("capability", "llvm_unsupported_section", section, "COFF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
+            reject section.contains(",") throw common.make_error("capability", "llvm_unsupported_section", section, "COFF section `§` must not use Mach-O `segment,section` syntax"(section), protocol.EXIT_UNSUPPORTED)
 
             return section
         }
     }
-}
-
-fn ascii_lower(string text) → string {
-    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
-    let list<b8> bytes ↤ text
-    mut list<string> parts ← empty
-
-    for from bytes at [i] let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≽ 65 and b ≼ 90 {
-            parts.append(lowers[b - 65])
-        }
-        else {
-            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
-        }
-    }
-
-    return parts.join("")
 }
 
 fn is_version_suffix(string suffix) → bool {
@@ -317,7 +255,7 @@ fn has_any_versioned_prefix(string lower, list<string> prefixes) → bool {
 
 @ public
 fn normalize_triple(string raw) → string {
-    let string lower ← ascii_lower(raw.trim())
+    let string lower ← common.ascii_lower(raw.trim())
 
     if lower ∈ ["aarch64-apple-darwin", "arm64-apple-darwin"] or has_any_versioned_prefix(lower, ["aarch64-apple-darwin", "arm64-apple-darwin", "aarch64-apple-macosx", "arm64-apple-macosx"]) {
         return "aarch64-apple-darwin"
@@ -348,7 +286,7 @@ fn is_narrow_ptr_triple(string normalized) → bool {
 }
 
 @ public
-fn resolve_target(string arch) → LlvmTarget ∪ none ⇥ TargetError {
+fn resolve_target(string arch) → LlvmTarget ∪ none ⇥ common.LlvmError {
     let string trimmed ← arch.trim()
 
     if trimmed.is_empty() then return null
@@ -370,13 +308,14 @@ fn resolve_target(string arch) → LlvmTarget ∪ none ⇥ TargetError {
         return found
     }
 
-    if is_narrow_ptr_triple(normalized) then throw make_error("capability", "llvm_narrow_ptr_unsupported", trimmed, "LLVM lowering requires 8-byte pointers; target profile § uses 4-byte pointers"(trimmed), protocol.EXIT_UNSUPPORTED)
+    reject is_narrow_ptr_triple(normalized) throw common.make_error("capability", "llvm_narrow_ptr_unsupported", trimmed, "LLVM lowering requires 8-byte pointers; target profile § uses 4-byte pointers"(trimmed), protocol.EXIT_UNSUPPORTED)
 
-    throw make_error("capability", "llvm_unknown_target", trimmed, "unknown target profile `§`"(trimmed), protocol.EXIT_UNSUPPORTED)
+    throw common.make_error("capability", "llvm_unknown_target", trimmed, "unknown target profile `§`"(trimmed), protocol.EXIT_UNSUPPORTED)
 }
 
 +++ faber test
 import from "norma:emitter/protocol"
+import from "./common"
 import from "./target" let tgt
 
 fn expect_resolve_issue(string arch) → string {
@@ -607,7 +546,7 @@ describe "fail-closed target refusals and profile validation" {
             assert false
         }
         catch err {
-            let protocol.Refusal r ← tgt.to_refusal(err)
+            let protocol.Refusal r ← common.to_refusal(err)
             assert r.kind ≡ "target_refusal"
             assert r.category ≡ "capability"
             assert r.code ≡ "llvm_narrow_ptr_unsupported"

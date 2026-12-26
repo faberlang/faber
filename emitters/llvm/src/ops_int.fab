@@ -25,16 +25,8 @@ with \texttt{W-1} for runtime operands). No \texttt{nsw}, \texttt{nuw}, or
 import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/types"
+import from "./common"
 import from "./symbols"
-
-@ public
-class IntError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
 
 @ public
 class SplitBlock {
@@ -57,15 +49,12 @@ class IntCursor {
     mut signed inst_idx
 }
 
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → IntError {
-    return IntError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
 @ public
 fn new_cursor(signed bb_id, string label, signed next_meta) → IntCursor {
     return IntCursor { label ← label, lines ← empty, head_lines ← empty, left_head ← false, extras ← empty, next_meta ← next_meta, metadata ← empty, needs_trap ← false, tmp ← 0, bb_id ← bb_id, inst_idx ← 0 }
 }
 
+@ public
 fn fresh(mut IntCursor cur, string tag) → string {
     let signed n ← cur.tmp
     cur.tmp ← n + 1
@@ -76,6 +65,7 @@ fn fresh_label(mut IntCursor cur, string tag) → string {
     return fresh(mut cur, tag)
 }
 
+@ public
 fn begin_block(mut IntCursor cur, string next) → void {
     if ¬ cur.left_head {
         cur.head_lines ← cur.lines
@@ -103,30 +93,30 @@ fn emit_trap(mut IntCursor cur, signed code) → void {
 }
 
 @ public
-fn int_ty(types.Ty ty) → string ⇥ IntError {
+fn int_ty(types.Ty ty) → string ⇥ common.LlvmError {
     match ty {
         case types.Ty.I8 then return "i8"
         case types.Ty.I16 then return "i16"
         case types.Ty.I32 then return "i32"
         case types.Ty.I64 then return "i64"
         case types.Ty.I128 then return "i128"
-        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
     }
 }
 
-fn shift_width(types.Ty ty) → signed ⇥ IntError {
+fn shift_width(types.Ty ty) → signed ⇥ common.LlvmError {
     match ty {
         case types.Ty.I8 then return 8
         case types.Ty.I16 then return 16
         case types.Ty.I32 then return 32
         case types.Ty.I64 then return 64
         case types.Ty.I128 then return 128
-        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
     }
 }
 
 fn fold_shift_imm(string rhs, signed width) → string ∪ none {
-    let ref list<b8> bytes ← rhs.bytes()
+    let list<b8> bytes ↤ rhs
 
     if bytes.is_empty() then return null
 
@@ -149,7 +139,9 @@ fn fold_shift_imm(string rhs, signed width) → string ∪ none {
     for range start ‥ bytes.length() let i {
         let signed b ↤ bytes[i] ↦ u8
 
-        if b ≺ 48 or b ≻ 57 then return null
+        if b ≺ 48 or b ≻ 57 {
+            return null
+        }
 
         acc ← (acc * 10 + (b - 48)) % width
     }
@@ -161,19 +153,19 @@ fn fold_shift_imm(string rhs, signed width) → string ∪ none {
     return "§"(acc)
 }
 
-fn min_literal(types.Ty ty) → string ⇥ IntError {
+fn min_literal(types.Ty ty) → string ⇥ common.LlvmError {
     match ty {
         case types.Ty.I8 then return "-128"
         case types.Ty.I16 then return "-32768"
         case types.Ty.I32 then return "-2147483648"
         case types.Ty.I64 then return "-9223372036854775808"
         case types.Ty.I128 then return "-170141183460469231731687303715884105728"
-        case _ then throw make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("lowering", "llvm_validation_failed", "int-ty", "expected integer type", protocol.EXIT_DATA_ERROR)
     }
 }
 
 @ public
-fn const_repr(ir.Constant c) → string ⇥ IntError {
+fn const_repr(ir.Constant c) → string ⇥ common.LlvmError {
     match c {
         case ir.Constant.I8 let v then return "§"(v)
         case ir.Constant.I16 let v then return "§"(v)
@@ -185,7 +177,7 @@ fn const_repr(ir.Constant c) → string ⇥ IntError {
             return v
         }
         case ir.Constant.NullPtr then return "null"
-        case _ then throw make_error("not_yet", "llvm_unsupported_const", "const", "floating constant must be lowered via ops_float", protocol.EXIT_UNSUPPORTED)
+        case _ then throw common.make_error("not_yet", "llvm_unsupported_const", "const", "floating constant must be lowered via ops_float", protocol.EXIT_UNSUPPORTED)
     }
 }
 
@@ -201,12 +193,12 @@ fn is_guarded_div(ir.IntBinOp op) → bool {
 }
 
 @ public
-fn emit_add_sub_mul(mut IntCursor cur, ir.IntBinOp op, string ty, string lhs, string rhs, string dest) → void ⇥ IntError {
+fn emit_add_sub_mul(mut IntCursor cur, ir.IntBinOp op, string ty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     match op {
         case ir.IntBinOp.Add then cur.lines.append("  § = add § §, §"(dest, ty, lhs, rhs))
         case ir.IntBinOp.Sub then cur.lines.append("  § = sub § §, §"(dest, ty, lhs, rhs))
         case ir.IntBinOp.Mul then cur.lines.append("  § = mul § §, §"(dest, ty, lhs, rhs))
-        case _ then throw make_error("lowering", "llvm_validation_failed", "int-op", "expected wrapping add/sub/mul", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("lowering", "llvm_validation_failed", "int-op", "expected wrapping add/sub/mul", protocol.EXIT_DATA_ERROR)
     }
 }
 
@@ -221,7 +213,7 @@ fn guard_div0(mut IntCursor cur, string ty, string rhs) → void {
     begin_block(mut cur, ok_lbl)
 }
 
-fn guard_sdiv_min(mut IntCursor cur, string ty, string lhs, string rhs, types.Ty vty) → void ⇥ IntError {
+fn guard_sdiv_min(mut IntCursor cur, string ty, string lhs, string rhs, types.Ty vty) → void ⇥ common.LlvmError {
     let string is_min ← fresh(mut cur, "min")
     let string is_m1 ← fresh(mut cur, "m1")
     let string ovf ← fresh(mut cur, "ov")
@@ -270,7 +262,7 @@ fn emit_srem_floor_arith(mut IntCursor cur, string ty, string lhs, string rhs, s
     cur.lines.append("  § = select i1 §, § §, § §"(dest, fix, ty, radd, ty, rem))
 }
 
-fn emit_srem_min_join(mut IntCursor cur, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+fn emit_srem_min_join(mut IntCursor cur, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     let string ty ← int_ty(vty)
     let string is_min ← fresh(mut cur, "min")
     let string is_m1 ← fresh(mut cur, "m1")
@@ -293,7 +285,7 @@ fn emit_srem_min_join(mut IntCursor cur, types.Ty vty, string lhs, string rhs, s
 }
 
 @ public
-fn emit_guarded_div(mut IntCursor cur, ir.IntBinOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+fn emit_guarded_div(mut IntCursor cur, ir.IntBinOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     let string ty ← int_ty(vty)
     guard_div0(mut cur, ty, rhs)
 
@@ -305,11 +297,11 @@ fn emit_guarded_div(mut IntCursor cur, ir.IntBinOp op, types.Ty vty, string lhs,
             emit_sdiv_floor_arith(mut cur, ty, lhs, rhs, dest)
         }
         case ir.IntBinOp.SRemFloor then emit_srem_min_join(mut cur, vty, lhs, rhs, dest)
-        case _ then throw make_error("lowering", "llvm_validation_failed", "int-op", "expected guarded division", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("lowering", "llvm_validation_failed", "int-op", "expected guarded division", protocol.EXIT_DATA_ERROR)
     }
 }
 
-fn emit_shift(mut IntCursor cur, string mnemonic, types.Ty vty, string ty, string lhs, string rhs, string dest) → void ⇥ IntError {
+fn emit_shift(mut IntCursor cur, string mnemonic, types.Ty vty, string ty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     let signed width ← shift_width(vty)
     let string ∪ none folded ← fold_shift_imm(rhs, width)
 
@@ -324,7 +316,7 @@ fn emit_shift(mut IntCursor cur, string mnemonic, types.Ty vty, string ty, strin
 }
 
 @ public
-fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ IntError {
+fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs, string dest) → void ⇥ common.LlvmError {
     let string ty ← int_ty(vty)
 
     match op {
@@ -338,19 +330,19 @@ fn emit_bit(mut IntCursor cur, ir.BitOp op, types.Ty vty, string lhs, string rhs
 }
 
 @ public
-fn emit_bitnot(mut IntCursor cur, types.Ty vty, string val, string dest) → void ⇥ IntError {
+fn emit_bitnot(mut IntCursor cur, types.Ty vty, string val, string dest) → void ⇥ common.LlvmError {
     let string ty ← int_ty(vty)
     cur.lines.append("  § = xor § §, -1"(dest, ty, val))
 }
 
 @ public
-fn emit_select(mut IntCursor cur, types.Ty vty, string cond, string when_true, string when_false, string dest) → void ⇥ IntError {
+fn emit_select(mut IntCursor cur, types.Ty vty, string cond, string when_true, string when_false, string dest) → void ⇥ common.LlvmError {
     let string c ← fresh(mut cur, "sel")
     cur.lines.append("  § = icmp ne i8 §, 0"(c, cond))
     cur.lines.append("  § = select i1 §, § §, § §"(dest, c, llvm_sel_ty(vty), when_true, llvm_sel_ty(vty), when_false))
 }
 
-fn llvm_sel_ty(types.Ty ty) → string ⇥ IntError {
+fn llvm_sel_ty(types.Ty ty) → string ⇥ common.LlvmError {
     match ty {
         case types.Ty.I8 then return "i8"
         case types.Ty.I16 then return "i16"
@@ -360,7 +352,7 @@ fn llvm_sel_ty(types.Ty ty) → string ⇥ IntError {
         case types.Ty.F32 then return "float"
         case types.Ty.F64 then return "double"
         case types.Ty.Ptr then return "ptr"
-        case _ then throw make_error("not_yet", "llvm_unsupported_op", "select", "vector Select must be lowered via ops_atomic_simd", protocol.EXIT_UNSUPPORTED)
+        case _ then throw common.make_error("not_yet", "llvm_unsupported_op", "select", "vector Select must be lowered via ops_atomic_simd", protocol.EXIT_UNSUPPORTED)
     }
 }
 

@@ -28,171 +28,65 @@ import from "norma:emitter/protocol"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 import from "norma:lir/types"
+import from "./common"
 import from "./ops_int"
 import from "./symbols"
 import from "./target"
-
-const string HEX_DIGITS = "0123456789ABCDEF"
-const string PRINTABLE_ASCII = « !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~»
 
 const string MEMCPY_SYMBOL = "@llvm.memcpy.p0.p0.i64"
 const string MEMCPY_DECLARE = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)"
 const string MEMSET_SYMBOL = "@llvm.memset.p0.i64"
 const string MEMSET_DECLARE = "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)"
 
-@ public
-class MemError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
+fn validate_data_section(target.LlvmTarget ∪ none profile, string section) → string ⇥ common.LlvmError {
+    if profile ≢ null then return target.validate_section_name(profile, section)
 
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → MemError {
-    return MemError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
-@ public
-fn to_refusal(MemError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-fn fresh_tmp(mut ops_int.IntCursor cur, string tag) → string {
-    let signed n ← cur.tmp
-    cur.tmp ← n + 1
-    return "%__§_bb§_§"(tag, cur.bb_id, n)
-}
-
-fn hex_nibble(signed val) → string {
-    return HEX_DIGITS.slice(val, val + 1) ⊥ "0"
-}
-
-fn hex_byte(signed b) → string {
-    return hex_nibble((b / 16) % 16) + hex_nibble(b % 16)
-}
-
-@ public
-fn llvm_ty(types.Ty ty) → string {
-    match ty {
-        case types.Ty.I8 then return "i8"
-        case types.Ty.I16 then return "i16"
-        case types.Ty.I32 then return "i32"
-        case types.Ty.I64 then return "i64"
-        case types.Ty.I128 then return "i128"
-        case types.Ty.F32 then return "float"
-        case types.Ty.F64 then return "double"
-        case types.Ty.Ptr then return "ptr"
-        case types.Ty.V128 let lane {
-            match lane {
-                case types.LaneTy.I8 then return "<16 x i8>"
-                case types.LaneTy.I16 then return "<8 x i16>"
-                case types.LaneTy.I32 then return "<4 x i32>"
-                case types.LaneTy.I64 then return "<2 x i64>"
-                case types.LaneTy.F32 then return "<4 x float>"
-                case types.LaneTy.F64 then return "<2 x double>"
-            }
-        }
-    }
-}
-
-fn is_printable_section_ascii(string s) → bool {
-    if s.is_empty() then return false
-
-    let list<b8> bytes ↤ s
-
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 33 or b ≻ 126 {
-            return false
-        }
-    }
-
-    return true
-}
-
-fn validate_data_section(target.LlvmTarget ∪ none profile, string section) → string ⇥ MemError {
-    if profile ≢ null {
-        do {
-            return target.validate_section_name(profile, section)
-        }
-        catch err {
-            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-        }
-    }
-
-    if ¬ is_printable_section_ascii(section) then throw make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
+    require common.is_printable_section_ascii(section) throw common.make_error("capability", "llvm_unsupported_section", section, "section name `§` must contain only printable non-whitespace ASCII"(section), protocol.EXIT_UNSUPPORTED)
 
     return section
 }
 
 fn all_zero_bytes(list<b8> bytes) → bool {
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≢ 0 then return false
-    }
-
-    return true
+    return bytes.all(fn (b8 raw) capture → bool ∴ raw ↦ u8 ≡ 0)
 }
 
 @ public
-fn escape_bytes(list<b8> bytes) → string {
-    mut list<string> parts ← empty
-
-    for from bytes let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≺ 32 or b ≻ 126 or b ≡ 34 or b ≡ 92 {
-            parts.append("\\" + hex_byte(b))
-        }
-        else {
-            let signed idx ← b - 32
-            parts.append(PRINTABLE_ASCII.slice(idx, idx + 1) ⊥ ("\\" + hex_byte(b)))
-        }
-    }
-
-    return parts.join("")
-}
-
-@ public
-fn emit_data_object_named(program.DataObject d, string sym, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ MemError {
+fn emit_data_object_named(program.DataObject d, string sym, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ common.LlvmError {
     let string kind ← when d.readonly then "constant" else "global"
     let string link_prefix ← when linkage.is_empty() then "" else linkage + " "
     let signed len ← d.bytes.length()
-    let string init ← when all_zero_bytes(d.bytes) then "[§ x i8] zeroinitializer"(len) else «[§ x i8] c"§"»(len, escape_bytes(d.bytes))
+    let string init ← when all_zero_bytes(d.bytes) then "[§ x i8] zeroinitializer"(len) else «[§ x i8] c"§"»(len, common.escape_bytes(d.bytes))
     mut string section_clause ← ""
 
     if d.section ≢ null {
         let string validated ← validate_data_section(profile, d.section)
-        section_clause ← «, section "§"»(symbols.llvm_escape_string(validated))
+        section_clause ← «, section "§"»(common.llvm_escape_string(validated))
     }
 
-    return "§ = §§ §§, align §"(sym, link_prefix, kind, init, section_clause, d.align)
+    return "§{sym} = §{prefix}§{kind} §{init}§{section}, align §{align}"(sym: sym, prefix: link_prefix, kind: kind, init: init, section: section_clause, align: d.align)
 }
 
 @ public
-fn emit_data_object_decl(program.DataObject d, string sym, target.LlvmTarget ∪ none profile) → string ⇥ MemError {
+fn emit_data_object_decl(program.DataObject d, string sym, target.LlvmTarget ∪ none profile) → string ⇥ common.LlvmError {
     let string kind ← when d.readonly then "constant" else "global"
     let signed len ← d.bytes.length()
     mut string section_clause ← ""
 
     if d.section ≢ null {
         let string validated ← validate_data_section(profile, d.section)
-        section_clause ← «, section "§"»(symbols.llvm_escape_string(validated))
+        section_clause ← «, section "§"»(common.llvm_escape_string(validated))
     }
 
-    return "§ = external § [§ x i8]§, align §"(sym, kind, len, section_clause, d.align)
+    return "§{sym} = external §{kind} [§{len} x i8]§{section}, align §{align}"(sym: sym, kind: kind, len: len, section: section_clause, align: d.align)
 }
 
 @ public
-fn emit_data_object_with_linkage(program.DataObject d, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ MemError {
+fn emit_data_object_with_linkage(program.DataObject d, target.LlvmTarget ∪ none profile, string linkage) → string ⇥ common.LlvmError {
     return emit_data_object_named(d, symbols.data_symbol(d.id), profile, linkage)
 }
 
 @ public
-fn emit_data_object(program.DataObject d, target.LlvmTarget ∪ none profile) → string ⇥ MemError {
+fn emit_data_object(program.DataObject d, target.LlvmTarget ∪ none profile) → string ⇥ common.LlvmError {
     return emit_data_object_with_linkage(d, profile, symbols.single_cgu_data_linkage())
 }
 
@@ -219,7 +113,7 @@ fn emit_ptr_add(mut ops_int.IntCursor cur, string base, string offset, string de
 fn emit_offset_ptr(mut ops_int.IntCursor cur, string addr, signed offset) → string {
     if offset ≡ 0 then return addr
 
-    let string ptr_name ← fresh_tmp(mut cur, "gep")
+    let string ptr_name ← ops_int.fresh(mut cur, "gep")
     cur.lines.append("  § = getelementptr i8, ptr §, i32 §"(ptr_name, addr, offset))
     return ptr_name
 }
@@ -229,7 +123,7 @@ fn emit_load(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty,
     let string ptr_repr ← emit_offset_ptr(mut cur, addr, offset)
     let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
     let string vol ← when flags.volatile then "volatile " else ""
-    cur.lines.append("  § = load §§, ptr §, align §"(dest, vol, llvm_ty(ty), ptr_repr, align))
+    cur.lines.append("  §{dest} = load §{vol}§{ty}, ptr §{ptr}, align §{align}"(dest: dest, vol: vol, ty: common.llvm_ty(ty), ptr: ptr_repr, align: align))
 }
 
 @ public
@@ -237,7 +131,7 @@ fn emit_store(mut ops_int.IntCursor cur, string addr, signed offset, types.Ty ty
     let string ptr_repr ← emit_offset_ptr(mut cur, addr, offset)
     let signed align ← types.align_effective_bytes(flags.align, ty, types.CANONICAL_PTR_BYTES)
     let string vol ← when flags.volatile then "volatile " else ""
-    cur.lines.append("  store §§ §, ptr §, align §"(vol, llvm_ty(ty), val, ptr_repr, align))
+    cur.lines.append("  store §{vol}§{ty} §{val}, ptr §{ptr}, align §{align}"(vol: vol, ty: common.llvm_ty(ty), val: val, ptr: ptr_repr, align: align))
 }
 
 @ public
@@ -251,44 +145,45 @@ fn emit_fence(mut ops_int.IntCursor cur, ir.Ordering ordering) → void {
     }
 }
 
-fn normalize_mem_len(mut ops_int.IntCursor cur, types.Ty len_ty, string len_val) → string ⇥ MemError {
+fn normalize_mem_len(mut ops_int.IntCursor cur, types.Ty len_ty, string len_val) → string ⇥ common.LlvmError {
     match len_ty {
         case types.Ty.I8 {
-            let string ext ← fresh_tmp(mut cur, "len64")
+            let string ext ← ops_int.fresh(mut cur, "len64")
             cur.lines.append("  § = zext i8 § to i64"(ext, len_val))
             return ext
         }
         case types.Ty.I16 {
-            let string ext ← fresh_tmp(mut cur, "len64")
+            let string ext ← ops_int.fresh(mut cur, "len64")
             cur.lines.append("  § = zext i16 § to i64"(ext, len_val))
             return ext
         }
         case types.Ty.I32 {
-            let string ext ← fresh_tmp(mut cur, "len64")
+            let string ext ← ops_int.fresh(mut cur, "len64")
             cur.lines.append("  § = zext i32 § to i64"(ext, len_val))
             return ext
         }
         case types.Ty.I64 then return len_val
-        case types.Ty.I128 then throw make_error("lowering", "llvm_unsupported_mem_len_ty", "i128", "bulk memory length type `i128` is wider than i64", protocol.EXIT_DATA_ERROR)
-        case _ then throw make_error("validation", "llvm_validation_failed", "mem-len-ty", "bulk memory length must be an integer type, got `§`"(types.ty_name(len_ty)), protocol.EXIT_DATA_ERROR)
+        case types.Ty.I128 then throw common.make_error("lowering", "llvm_unsupported_mem_len_ty", "i128", "bulk memory length type `i128` is wider than i64", protocol.EXIT_DATA_ERROR)
+        case _ then throw common.make_error("validation", "llvm_validation_failed", "mem-len-ty", "bulk memory length must be an integer type, got `§`"(types.ty_name(len_ty)), protocol.EXIT_DATA_ERROR)
     }
 }
 
 @ public
-fn emit_memcpy(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, string dst, string src, types.Ty len_ty, string len_val) → void ⇥ MemError {
+fn emit_memcpy(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, string dst, string src, types.Ty len_ty, string len_val) → void ⇥ common.LlvmError {
     let string len64 ← normalize_mem_len(mut cur, len_ty, len_val)
     symbols.note_declare(mut decls, MEMCPY_SYMBOL, MEMCPY_DECLARE)
     cur.lines.append("  call void §(ptr §, ptr §, i64 §, i1 false)"(MEMCPY_SYMBOL, dst, src, len64))
 }
 
 @ public
-fn emit_memzero(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, string dst, types.Ty len_ty, string len_val) → void ⇥ MemError {
+fn emit_memzero(mut ops_int.IntCursor cur, mut symbols.DeclareRegistry decls, string dst, types.Ty len_ty, string len_val) → void ⇥ common.LlvmError {
     let string len64 ← normalize_mem_len(mut cur, len_ty, len_val)
     symbols.note_declare(mut decls, MEMSET_SYMBOL, MEMSET_DECLARE)
     cur.lines.append("  call void §(ptr §, i8 0, i64 §, i1 false)"(MEMSET_SYMBOL, dst, len64))
 }
 
 +++ faber test
+import from "./common"
 import from "./ops_int" let oi
 import from "./ops_mem" let om
 import from "./symbols" let sym
@@ -356,7 +251,7 @@ describe "DataObject emission and binary byte escaping" {
             all.append(i)
         }
 
-        let string escaped ← om.escape_bytes(byte_list(all))
+        let string escaped ← common.escape_bytes(byte_list(all))
         assert escaped.contains("\\00\\01")
         assert escaped.contains(«\1F !\22#»)
         assert escaped.contains("[\\5C]")
@@ -426,16 +321,16 @@ describe "Load and Store lowering" {
         let list<signed> aligns ← [1, 2, 4, 8, 16, 4, 8, 8, 16, 16, 16, 16, 16, 16]
         mut oi.IntCursor cur ← oi.new_cursor(0, "%bb0", 0)
 
-        for range 0 ‥ tys.length() let i {
-            om.emit_load(mut cur, "%p", 0, tys[i], types.mem_natural(), "%l§"(i))
-            om.emit_store(mut cur, "%p", 0, tys[i], "%l§"(i), types.mem_natural())
+        for from tys at [i] let ty {
+            om.emit_load(mut cur, "%p", 0, ty, types.mem_natural(), "%l§"(i))
+            om.emit_store(mut cur, "%p", 0, ty, "%l§"(i), types.mem_natural())
         }
 
         let string ll ← cur.lines.join("\n")
 
-        for range 0 ‥ names.length() let i {
-            assert ll.contains("  %l§ = load §, ptr %p, align §"(i, names[i], aligns[i]))
-            assert ll.contains("  store § %l§, ptr %p, align §"(names[i], i, aligns[i]))
+        for from names at [i] let name {
+            assert ll.contains("  %l§ = load §, ptr %p, align §"(i, name, aligns[i]))
+            assert ll.contains("  store § %l§, ptr %p, align §"(name, i, aligns[i]))
         }
     }
 }

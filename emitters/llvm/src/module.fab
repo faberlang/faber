@@ -32,33 +32,16 @@ import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let lir_validate
 import from "./cfg"
+import from "./common"
 import from "./entry"
 import from "./ops_mem"
 import from "./symbols"
 import from "./target"
 
-@ public
-class EmitError {
-    let string category
-    let string issue
-    let string shape
-    let string message
-    let signed exit_code
-}
-
 const list<string> SUPPORTED_FEATURES = ["atomics-v1", "float-32-v1", "float-64-v1", "fma-v1", "func-addr-v1", "i128-arith-v1", "int-64-v1", "int-div-v1", "mul-ovf-64-v1", "multi-return-v1", "saturating-arith-v1", "simd-128-v1"]
 
-fn make_error(string category, string issue, string shape, string message, signed exit_code) → EmitError {
-    return EmitError { category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
-}
-
 @ public
-fn to_refusal(EmitError err) → protocol.Refusal {
-    return protocol.target_refusal("llvm", err.category, err.issue, err.shape, err.message)
-}
-
-@ public
-fn extract_lir_section(string document) → string ⇥ EmitError {
+fn extract_lir_section(string document) → string ⇥ common.LlvmError {
     let string trimmed ← document.trim()
 
     if trimmed.starts_with("(") then return trimmed
@@ -75,7 +58,7 @@ fn extract_lir_section(string document) → string ⇥ EmitError {
             let string header ← line.slice(4, line.length()).trim()
 
             if header ≡ "sexp lir" or header.starts_with("sexp lir ") {
-                if found then throw make_error("schema", "llvm_invalid_envelope", "section", "duplicate `+++ sexp lir` sections", protocol.EXIT_DATA_ERROR)
+                reject found throw common.make_error("schema", "llvm_invalid_envelope", "section", "duplicate `+++ sexp lir` sections", protocol.EXIT_DATA_ERROR)
 
                 in_lir ← true
                 found ← true
@@ -91,38 +74,37 @@ fn extract_lir_section(string document) → string ⇥ EmitError {
         }
     }
 
-    if ¬ found then throw make_error("schema", "llvm_invalid_envelope", "section", "document contains no `+++ sexp lir` section", protocol.EXIT_DATA_ERROR)
+    require found throw common.make_error("schema", "llvm_invalid_envelope", "section", "document contains no `+++ sexp lir` section", protocol.EXIT_DATA_ERROR)
 
     let string payload ← out.join("\n").trim()
-
-    if payload.is_empty() then throw make_error("schema", "llvm_invalid_envelope", "section", "empty `+++ sexp lir` section", protocol.EXIT_DATA_ERROR)
+    reject payload.is_empty() throw common.make_error("schema", "llvm_invalid_envelope", "section", "empty `+++ sexp lir` section", protocol.EXIT_DATA_ERROR)
 
     return payload
 }
 
-fn map_codec_error(types.CodecError err) → EmitError {
+fn map_codec_error(types.CodecError err) → common.LlvmError {
     let string detail ← types.format_codec_error(err)
 
     match err {
-        case InvalidEnvelope then return make_error("schema", "llvm_invalid_envelope", "envelope", detail, protocol.EXIT_DATA_ERROR)
-        case UnsupportedSchema let ? then return make_error("schema", "llvm_unsupported_schema", "schema", detail, protocol.EXIT_DATA_ERROR)
-        case UnsupportedFormat let ? then return make_error("schema", "llvm_unsupported_format", "format", detail, protocol.EXIT_DATA_ERROR)
-        case LegacyTargetField then return make_error("schema", "llvm_legacy_target_field", "target", detail, protocol.EXIT_DATA_ERROR)
-        case LimitExceeded let ? then return make_error("schema", "llvm_limit_exceeded", "limit", detail, protocol.EXIT_DATA_ERROR)
-        case types.CodecError.Syntax let ?, ?, ?, ? then return make_error("schema", "llvm_malformed_lir", "syntax", detail, protocol.EXIT_DATA_ERROR)
-        case Malformed let ? then return make_error("schema", "llvm_malformed_lir", "malformed", detail, protocol.EXIT_DATA_ERROR)
+        case InvalidEnvelope then return common.make_error("schema", "llvm_invalid_envelope", "envelope", detail, protocol.EXIT_DATA_ERROR)
+        case UnsupportedSchema let ? then return common.make_error("schema", "llvm_unsupported_schema", "schema", detail, protocol.EXIT_DATA_ERROR)
+        case UnsupportedFormat let ? then return common.make_error("schema", "llvm_unsupported_format", "format", detail, protocol.EXIT_DATA_ERROR)
+        case LegacyTargetField then return common.make_error("schema", "llvm_legacy_target_field", "target", detail, protocol.EXIT_DATA_ERROR)
+        case LimitExceeded let ? then return common.make_error("schema", "llvm_limit_exceeded", "limit", detail, protocol.EXIT_DATA_ERROR)
+        case types.CodecError.Syntax let ?, ?, ?, ? then return common.make_error("schema", "llvm_malformed_lir", "syntax", detail, protocol.EXIT_DATA_ERROR)
+        case Malformed let ? then return common.make_error("schema", "llvm_malformed_lir", "malformed", detail, protocol.EXIT_DATA_ERROR)
     }
 }
 
 @ public
-fn check_requires(list<string> requires) → void ⇥ EmitError {
+fn check_requires(list<string> requires) → void ⇥ common.LlvmError {
     for from requires let feat {
-        if ¬ SUPPORTED_FEATURES.contains(feat) then throw make_error("capability", "llvm_missing_feature", feat, "required LIR feature `§` is not supported by LLVM schema-1 lowering"(feat), protocol.EXIT_UNSUPPORTED)
+        require SUPPORTED_FEATURES.contains(feat) throw common.make_error("capability", "llvm_missing_feature", feat, "required LIR feature `§` is not supported by LLVM schema-1 lowering"(feat), protocol.EXIT_UNSUPPORTED)
     }
 }
 
 @ public
-fn decode_and_validate(string lir_sexp) → lir_validate.ValidatedLir ⇥ EmitError {
+fn decode_and_validate(string lir_sexp) → lir_validate.ValidatedLir ⇥ common.LlvmError {
     mut program.Program prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty }
     mut list<string> requires ← empty
 
@@ -142,101 +124,23 @@ fn decode_and_validate(string lir_sexp) → lir_validate.ValidatedLir ⇥ EmitEr
     }
     catch errs {
         let lir_validate.ValidationError first ← errs[0]
-        throw make_error("validation", "llvm_validation_failed", lir_validate.error_name(first), lir_validate.format_error(first), protocol.EXIT_DATA_ERROR)
+        throw common.make_error("validation", "llvm_validation_failed", lir_validate.error_name(first), lir_validate.format_error(first), protocol.EXIT_DATA_ERROR)
     }
 }
 
-@ public
-fn llvm_ty(types.Ty ty) → string {
-    match ty {
-        case types.Ty.I8 then return "i8"
-        case types.Ty.I16 then return "i16"
-        case types.Ty.I32 then return "i32"
-        case types.Ty.I64 then return "i64"
-        case types.Ty.I128 then return "i128"
-        case types.Ty.F32 then return "float"
-        case types.Ty.F64 then return "double"
-        case types.Ty.Ptr then return "ptr"
-        case types.Ty.V128 let lane {
-            match lane {
-                case types.LaneTy.I8 then return "<16 x i8>"
-                case types.LaneTy.I16 then return "<8 x i16>"
-                case types.LaneTy.I32 then return "<4 x i32>"
-                case types.LaneTy.I64 then return "<2 x i64>"
-                case types.LaneTy.F32 then return "<4 x float>"
-                case types.LaneTy.F64 then return "<2 x double>"
-            }
-        }
-    }
-}
-
-@ public
-fn llvm_cc(types.CallConv cc) → string {
-    match cc {
-        case FaberFast then return "fastcc"
-        case PlatformC then return "ccc"
-    }
-}
-
-fn hex_byte(signed b) → string {
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
-    return "§"(digits[(b / 16) % 16]) + digits[b % 16]
-}
-
-@ public
-fn llvm_escape_string(string s) → string {
-    let list<b8> bytes ↤ s
-    mut list<string> parts ← empty
-
-    for from bytes at [i] let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≡ 34 or b ≡ 92 or b ≺ 32 or b ≽ 127 {
-            parts.append("\\" + hex_byte(b))
-        }
-        else {
-            parts.append(bytes[i ‥ i + 1] ↦ string ⊥ "")
-        }
-    }
-
-    return parts.join("")
-}
-
-fn emit_function(program.Program prog, program.Function func, target.LlvmTarget ∪ none profile, mut symbols.DeclareRegistry decls, signed meta_start) → cfg.EmittedFunction ⇥ EmitError {
-    do {
-        return cfg.emit_function_in_program(prog, func, profile, mut decls, meta_start)
-    }
-    catch err {
-        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-    }
-}
-
-fn emit_data_globals(program.Program prog, target.LlvmTarget ∪ none profile) → list<string> ⇥ EmitError {
+fn emit_data_globals(program.Program prog, target.LlvmTarget ∪ none profile) → list<string> ⇥ common.LlvmError {
     mut list<string> lines ← empty
 
     for from prog.data let d {
-        do {
-            lines.append(ops_mem.emit_data_object(d, profile))
-        }
-        catch err {
-            throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-        }
+        lines.append(ops_mem.emit_data_object(d, profile))
     }
 
     return lines
 }
 
 @ public
-fn emit_module_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens) → string ⇥ EmitError {
-    mut target.LlvmTarget ∪ none resolved ← null
-
-    do {
-        resolved ← target.resolve_target(arch)
-    }
-    catch err {
-        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-    }
-
+fn emit_module_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.DisplayTokens tokens) → string ⇥ common.LlvmError {
+    let target.LlvmTarget ∪ none resolved ← target.resolve_target(arch)
     let program.Program prog ← valid.program
     let list<string> data_globals ← emit_data_globals(prog, resolved)
     mut symbols.DeclareRegistry decls ← symbols.DeclareRegistry {}
@@ -244,21 +148,13 @@ fn emit_module_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.D
     mut signed next_meta ← 0
 
     for from prog.functions let func {
-        let cfg.EmittedFunction emitted ← emit_function(prog, func, resolved, mut decls, next_meta)
+        let cfg.EmittedFunction emitted ← cfg.emit_function_in_program(prog, func, resolved, mut decls, next_meta)
         fn_texts.append(emitted.text)
         next_meta ← emitted.next_meta
     }
 
-    mut entry.EmittedEntries entries_out ← entry.EmittedEntries { globals ← empty, texts ← empty, next_meta ← next_meta }
-
-    do {
-        entries_out ← entry.emit_entries(prog, resolved, tokens, mut decls, next_meta)
-    }
-    catch err {
-        throw make_error(err.category, err.issue, err.shape, err.message, err.exit_code)
-    }
-
-    let string mod_name ← llvm_escape_string(prog.name)
+    let entry.EmittedEntries entries_out ← entry.emit_entries(prog, resolved, tokens, mut decls, next_meta)
+    let string mod_name ← common.llvm_escape_string(prog.name)
     mut list<string> sections ← empty
     mut list<string> header ← empty
     header.append(«; ModuleID = "§"»(mod_name))
@@ -289,19 +185,19 @@ fn emit_module_with_tokens(lir_validate.ValidatedLir valid, string arch, entry.D
 }
 
 @ public
-fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ EmitError {
+fn emit_module(lir_validate.ValidatedLir valid, string arch) → string ⇥ common.LlvmError {
     return emit_module_with_tokens(valid, arch, entry.default_display_tokens())
 }
 
 @ public
-fn emit_document_with_tokens(string document, string arch, entry.DisplayTokens tokens) → string ⇥ EmitError {
+fn emit_document_with_tokens(string document, string arch, entry.DisplayTokens tokens) → string ⇥ common.LlvmError {
     let string lir_sexp ← extract_lir_section(document)
     let lir_validate.ValidatedLir valid ← decode_and_validate(lir_sexp)
     return emit_module_with_tokens(valid, arch, tokens)
 }
 
 @ public
-fn emit_document(string document, string arch) → string ⇥ EmitError {
+fn emit_document(string document, string arch) → string ⇥ common.LlvmError {
     return emit_document_with_tokens(document, arch, entry.default_display_tokens())
 }
 

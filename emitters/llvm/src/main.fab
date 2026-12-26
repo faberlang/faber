@@ -37,6 +37,7 @@ import from "norma:emitter/protocol"
 import from "norma:fs"
 import from "norma:process"
 import from "./cgu"
+import from "./common"
 import from "./compile"
 import from "./entry"
 import from "./module"
@@ -105,55 +106,85 @@ fn validate_cgu_policy(string val) → string ⇥ string {
     throw "`--cgu-policy` expects `balanced` or `modulo`, got `§`"(val)
 }
 
-fn parse_cgu_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
-    let string arg ← args[idx]
+fn split_eq_arg(string arg) → list<string> ∪ none {
+    if ¬ arg.starts_with("--") then return null
 
-    if arg ≡ "--cgu-count" {
-        out.cgu_count ← validate_cgu_count(require_arg_value(args, idx, arg))
-        return idx + 2
-    }
+    let list<b8> bytes ↤ arg
 
-    if arg.starts_with("--cgu-count=") {
-        out.cgu_count ← validate_cgu_count(require_suffix(arg, 12, "--cgu-count"))
-        return idx + 1
-    }
+    for from bytes at [i] let byte {
+        let signed b ↤ byte ↦ u8
 
-    if arg ≡ "--cgu-policy" {
-        out.cgu_policy ← validate_cgu_policy(require_arg_value(args, idx, arg))
-        return idx + 2
-    }
-
-    if arg.starts_with("--cgu-policy=") {
-        out.cgu_policy ← validate_cgu_policy(require_suffix(arg, 13, "--cgu-policy"))
-        return idx + 1
-    }
-
-    if arg ≡ "--out-dir" {
-        out.out_dir ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--out-dir=") {
-        out.out_dir ← require_suffix(arg, 10, "--out-dir")
-        return idx + 1
-    }
-
-    if arg ≡ "--thinlto" {
-        out.thinlto ← true
-        return idx + 1
-    }
-
-    if arg ≡ "--thinlto-cache-dir" {
-        out.thinlto_cache_dir ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--thinlto-cache-dir=") {
-        out.thinlto_cache_dir ← require_suffix(arg, 20, "--thinlto-cache-dir")
-        return idx + 1
+        if b ≡ 61 {
+            let string flag ← arg.slice(0, i) ⊥ ""
+            let string val ← arg.slice(i + 1, arg.length()) ⊥ ""
+            return [flag, val]
+        }
     }
 
     return null
+}
+
+fn require_nonempty_val(string flag, string val) → string ⇥ string {
+    reject val.is_empty() throw "`§` requires a non-empty value"(flag)
+
+    return val
+}
+
+fn parse_cgu_eq_flag(string arg, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let list<string> ∪ none pair ← split_eq_arg(arg)
+
+    if pair ≡ null then return null
+
+    let string flag ← pair[0]
+    let string val ← pair[1]
+
+    switch flag {
+        case "--cgu-count" {
+            out.cgu_count ← validate_cgu_count(require_nonempty_val(flag, val))
+            return idx + 1
+        }
+        case "--cgu-policy" {
+            out.cgu_policy ← validate_cgu_policy(require_nonempty_val(flag, val))
+            return idx + 1
+        }
+        case "--out-dir" {
+            out.out_dir ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--thinlto-cache-dir" {
+            out.thinlto_cache_dir ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        default then return null
+    }
+}
+
+fn parse_cgu_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let string arg ← args[idx]
+
+    switch arg {
+        case "--cgu-count" {
+            out.cgu_count ← validate_cgu_count(require_arg_value(args, idx, arg))
+            return idx + 2
+        }
+        case "--cgu-policy" {
+            out.cgu_policy ← validate_cgu_policy(require_arg_value(args, idx, arg))
+            return idx + 2
+        }
+        case "--out-dir" {
+            out.out_dir ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--thinlto" {
+            out.thinlto ← true
+            return idx + 1
+        }
+        case "--thinlto-cache-dir" {
+            out.thinlto_cache_dir ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        default then return parse_cgu_eq_flag(arg, idx, mut out)
+    }
 }
 
 fn write_usage_refusal(string message) → void {
@@ -178,172 +209,172 @@ fn require_arg_value(list<string> args, signed idx, string flag) → string ⇥ 
     return args[idx + 1]
 }
 
-fn require_suffix(string arg, signed prefix_len, string flag) → string ⇥ string {
-    let string val ← arg.slice(prefix_len, arg.length()) ⊥ ""
+fn parse_toolchain_eq_flag(string arg, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
+    let list<string> ∪ none pair ← split_eq_arg(arg)
 
-    if val.is_empty() then throw "`§` requires a non-empty value"(flag)
+    if pair ≡ null then return null
 
-    return val
+    let string flag ← pair[0]
+    let string val ← pair[1]
+
+    switch flag {
+        case "--llvm-dir" {
+            out.llvm_dir ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--clang" {
+            out.clang_path ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--target-cpu" {
+            out.target_cpu ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--target-features" {
+            out.target_features ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--tune-cpu" {
+            out.tune_cpu ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        default then return null
+    }
 }
 
 fn parse_toolchain_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
     let string arg ← args[idx]
 
-    if arg ≡ "--llvm-dir" {
-        out.llvm_dir ← require_arg_value(args, idx, arg)
-        return idx + 2
+    switch arg {
+        case "--llvm-dir" {
+            out.llvm_dir ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--clang" {
+            out.clang_path ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--target-cpu" {
+            out.target_cpu ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--target-features" {
+            out.target_features ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--tune-cpu" {
+            out.tune_cpu ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        default then return parse_toolchain_eq_flag(arg, idx, mut out)
     }
+}
 
-    if arg.starts_with("--llvm-dir=") {
-        out.llvm_dir ← require_suffix(arg, 11, "--llvm-dir")
-        return idx + 1
+fn parse_token_eq_flag(string arg, signed idx, mut EmitArgs out) → signed ∪ none {
+    let list<string> ∪ none pair ← split_eq_arg(arg)
+
+    if pair ≡ null then return null
+
+    let string val ← pair[1]
+
+    switch pair[0] {
+        case "--token-true" {
+            out.token_true ← val
+            return idx + 1
+        }
+        case "--token-false" {
+            out.token_false ← val
+            return idx + 1
+        }
+        case "--token-none" {
+            out.token_none ← val
+            return idx + 1
+        }
+        case "--token-tuple" {
+            out.token_tuple ← val
+            return idx + 1
+        }
+        default then return null
     }
-
-    if arg ≡ "--clang" {
-        out.clang_path ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--clang=") {
-        out.clang_path ← require_suffix(arg, 8, "--clang")
-        return idx + 1
-    }
-
-    if arg ≡ "--target-cpu" {
-        out.target_cpu ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--target-cpu=") {
-        out.target_cpu ← require_suffix(arg, 13, "--target-cpu")
-        return idx + 1
-    }
-
-    if arg ≡ "--target-features" {
-        out.target_features ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--target-features=") {
-        out.target_features ← require_suffix(arg, 18, "--target-features")
-        return idx + 1
-    }
-
-    if arg ≡ "--tune-cpu" {
-        out.tune_cpu ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--tune-cpu=") {
-        out.tune_cpu ← require_suffix(arg, 11, "--tune-cpu")
-        return idx + 1
-    }
-
-    return null
 }
 
 fn parse_token_flag(list<string> args, signed idx, mut EmitArgs out) → signed ∪ none ⇥ string {
     let string arg ← args[idx]
 
-    if arg ≡ "--token-true" {
-        out.token_true ← require_arg_value(args, idx, arg)
-        return idx + 2
+    switch arg {
+        case "--token-true" {
+            out.token_true ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--token-false" {
+            out.token_false ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--token-none" {
+            out.token_none ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--token-tuple" {
+            out.token_tuple ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        default then return parse_token_eq_flag(arg, idx, mut out)
     }
-
-    if arg.starts_with("--token-true=") {
-        out.token_true ← arg.slice(13, arg.length()) ⊥ ""
-        return idx + 1
-    }
-
-    if arg ≡ "--token-false" {
-        out.token_false ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--token-false=") {
-        out.token_false ← arg.slice(14, arg.length()) ⊥ ""
-        return idx + 1
-    }
-
-    if arg ≡ "--token-none" {
-        out.token_none ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--token-none=") {
-        out.token_none ← arg.slice(13, arg.length()) ⊥ ""
-        return idx + 1
-    }
-
-    if arg ≡ "--token-tuple" {
-        out.token_tuple ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--token-tuple=") {
-        out.token_tuple ← arg.slice(14, arg.length()) ⊥ ""
-        return idx + 1
-    }
-
-    return null
 }
 
 fn parse_mode_flag(list<string> args, signed idx, mut ParseState state) → signed ∪ none ⇥ string {
     let string arg ← args[idx]
 
-    if arg ≡ "--emit" {
-        state.args.emit_mode ← validate_emit_mode(require_arg_value(args, idx, arg))
-        state.emit_explicit ← true
-        return idx + 2
-    }
+    switch arg {
+        case "--emit" {
+            state.args.emit_mode ← validate_emit_mode(require_arg_value(args, idx, arg))
+            state.emit_explicit ← true
+            return idx + 2
+        }
+        case "--asm" {
+            state.asm_flag ← true
+            return idx + 1
+        }
+        default {
+            let list<string> ∪ none pair ← split_eq_arg(arg)
 
-    if arg.starts_with("--emit=") {
-        state.args.emit_mode ← validate_emit_mode(require_suffix(arg, 7, "--emit"))
-        state.emit_explicit ← true
-        return idx + 1
-    }
+            if pair ≢ null and pair[0] ≡ "--emit" {
+                state.args.emit_mode ← validate_emit_mode(require_nonempty_val("--emit", pair[1]))
+                state.emit_explicit ← true
+                return idx + 1
+            }
 
-    if arg ≡ "--asm" {
-        state.asm_flag ← true
-        return idx + 1
+            return null
+        }
     }
-
-    return null
 }
 
-fn parse_one_emit_arg(list<string> args, signed idx, mut ParseState state) → signed ⇥ string {
-    let string arg ← args[idx]
+fn parse_core_eq_flag(string arg, signed idx, mut ParseState state) → signed ∪ none ⇥ string {
+    let list<string> ∪ none pair ← split_eq_arg(arg)
 
-    if arg ∈ ["-o", "--output"] {
-        state.args.output_path ← require_arg_value(args, idx, arg)
-        return idx + 2
+    if pair ≡ null then return null
+
+    let string flag ← pair[0]
+    let string val ← pair[1]
+
+    switch flag {
+        case "--output" {
+            state.args.output_path ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--arch" {
+            state.args.arch ← require_nonempty_val(flag, val)
+            return idx + 1
+        }
+        case "--opt" {
+            state.args.opt_level ← validate_opt_level(require_nonempty_val(flag, val))
+            return idx + 1
+        }
+        default then return null
     }
+}
 
-    if arg.starts_with("--output=") {
-        state.args.output_path ← require_suffix(arg, 9, "--output")
-        return idx + 1
-    }
-
-    if arg ≡ "--arch" {
-        state.args.arch ← require_arg_value(args, idx, arg)
-        return idx + 2
-    }
-
-    if arg.starts_with("--arch=") {
-        state.args.arch ← require_suffix(arg, 7, "--arch")
-        return idx + 1
-    }
-
-    if arg ≡ "--opt" {
-        state.args.opt_level ← validate_opt_level(require_arg_value(args, idx, arg))
-        return idx + 2
-    }
-
-    if arg.starts_with("--opt=") {
-        state.args.opt_level ← validate_opt_level(require_suffix(arg, 6, "--opt"))
-        return idx + 1
-    }
-
+fn parse_delegated_flag(list<string> args, signed idx, mut ParseState state) → signed ∪ none ⇥ string {
     let signed ∪ none mode_next ← parse_mode_flag(args, idx, mut state)
 
     if mode_next ≢ null then return mode_next
@@ -356,9 +387,35 @@ fn parse_one_emit_arg(list<string> args, signed idx, mut ParseState state) → s
 
     if tc_next ≢ null then return tc_next
 
-    let signed ∪ none tok_next ← parse_token_flag(args, idx, mut state.args)
+    return parse_token_flag(args, idx, mut state.args)
+}
 
-    if tok_next ≢ null then return tok_next
+fn parse_one_emit_arg(list<string> args, signed idx, mut ParseState state) → signed ⇥ string {
+    let string arg ← args[idx]
+
+    switch arg {
+        case "-o", "--output" {
+            state.args.output_path ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--arch" {
+            state.args.arch ← require_arg_value(args, idx, arg)
+            return idx + 2
+        }
+        case "--opt" {
+            state.args.opt_level ← validate_opt_level(require_arg_value(args, idx, arg))
+            return idx + 2
+        }
+        default {}
+    }
+
+    let signed ∪ none eq_next ← parse_core_eq_flag(arg, idx, mut state)
+
+    if eq_next ≢ null then return eq_next
+
+    let signed ∪ none delegated ← parse_delegated_flag(args, idx, mut state)
+
+    if delegated ≢ null then return delegated
 
     if arg.starts_with("-") and arg ≢ "-" {
         throw "unknown flag: §"(arg)
@@ -425,7 +482,9 @@ fn resolve_producer_identity() → string {
     if env_id ≢ null {
         let string trimmed ← env_id.trim()
 
-        if trimmed.is_empty() or trimmed ≡ "unknown" then return ""
+        if trimmed.is_empty() or trimmed ≡ "unknown" {
+            return ""
+        }
 
         return trimmed
     }
@@ -474,7 +533,7 @@ fn emit_cgus_or_exit(string input_doc, string arch, entry.DisplayTokens tokens, 
         return cgu.emit_document_cgus_with_tokens(input_doc, arch, tokens, cfg)
     }
     catch err {
-        protocol.write_refusal(module.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 }
@@ -486,7 +545,7 @@ fn discover_tc_or_exit(EmitArgs opts) → toolchain.Toolchain {
         return toolchain.discover(tc_cfg)
     }
     catch err {
-        protocol.write_refusal(toolchain.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 }
@@ -496,7 +555,7 @@ fn resolve_target_or_exit(string arch) → target.LlvmTarget ∪ none {
         return target.resolve_target(arch)
     }
     catch err {
-        protocol.write_refusal(target.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 }
@@ -510,7 +569,9 @@ fn build_bc_cache_config(string ∪ none read_dir_raw, string ∪ none stage_dir
     let string read_dir ← (read_dir_raw ⁇ "").trim()
     let string stage_dir ← (stage_dir_raw ⁇ "").trim()
 
-    if read_dir.is_empty() and stage_dir.is_empty() then return null
+    if read_dir.is_empty() and stage_dir.is_empty() {
+        return null
+    }
 
     let signed max_stage ← compile.parse_max_stage_bytes(max_stage_raw ⁇ "")
     return compile.BcCacheConfig { read_dir ← read_dir, stage_dir ← stage_dir, max_stage_bytes ← max_stage, read_only_cache ← true }
@@ -520,16 +581,18 @@ fn env_bc_cache_config() → compile.BcCacheConfig ∪ none {
     return build_bc_cache_config(process.read_env(ENV_FRAGMENT_CACHE_DIR), process.read_env(ENV_FRAGMENT_STAGE_DIR), process.read_env(ENV_FRAGMENT_MAX_STAGE_BYTES))
 }
 
-fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) → void {
-    mut cgu.PartitionPolicy policy ← cgu.PartitionPolicy.Balanced
-
+fn parse_policy_or_exit(string raw) → cgu.PartitionPolicy {
     do {
-        policy ← cgu.parse_policy(opts.cgu_policy)
+        return cgu.parse_policy(raw)
     }
     catch err {
-        protocol.write_refusal(module.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
+}
+
+fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) → void {
+    let cgu.PartitionPolicy policy ← parse_policy_or_exit(opts.cgu_policy)
 
     if opts.emit_mode ≡ "ll" {
         let cgu.CguConfig cfg ← cgu.CguConfig { cgu_count ← opts.cgu_count, policy ← policy, opt_level ← opts.opt_level, thinlto ← false, target_cpu ← opts.target_cpu, target_features ← opts.target_features, tune_cpu ← opts.tune_cpu }
@@ -560,7 +623,7 @@ fn run_dir_emit(EmitArgs opts, string input_doc, entry.DisplayTokens tokens) →
         res ← compile.compile_cgus_parallel(plan.artifacts, opts.out_dir, opts.opt_level, profile, tc, opts.thinlto, direct_cache_dir, cfg, stage_cfg)
     }
     catch err {
-        protocol.write_refusal(compile.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 
@@ -579,26 +642,28 @@ main {
 
     let string cmd ← args[0]
 
-    if cmd ∈ ["capabilities", "--capabilities"] {
-        if args.length() ≻ 1 {
-            write_usage_refusal("unexpected argument after capabilities: §"(args[1]))
+    switch cmd {
+        case "capabilities", "--capabilities" {
+            if args.length() ≻ 1 {
+                write_usage_refusal("unexpected argument after capabilities: §"(args[1]))
+                process.exit_process(protocol.EXIT_USAGE)
+            }
+
+            do {
+                console.write_line(capabilities_json())
+            }
+            catch err {
+                let _ ? ← err
+                process.exit_process(protocol.EXIT_IO_ERROR)
+            }
+
+            process.exit_process(protocol.EXIT_OK)
+        }
+        case "emit" {}
+        default {
+            write_usage_refusal("unknown command: §"(cmd))
             process.exit_process(protocol.EXIT_USAGE)
         }
-
-        do {
-            console.write_line(capabilities_json())
-        }
-        catch err {
-            let _ ? ← err
-            process.exit_process(protocol.EXIT_IO_ERROR)
-        }
-
-        process.exit_process(protocol.EXIT_OK)
-    }
-
-    if cmd ≢ "emit" {
-        write_usage_refusal("unknown command: §"(cmd))
-        process.exit_process(protocol.EXIT_USAGE)
     }
 
     mut EmitArgs opts ← EmitArgs {}
@@ -638,7 +703,7 @@ main {
         ll ← module.emit_document_with_tokens(input_doc, opts.arch, tokens)
     }
     catch err {
-        protocol.write_refusal(module.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 
@@ -662,7 +727,7 @@ main {
         profile ← target.resolve_target(opts.arch)
     }
     catch err {
-        protocol.write_refusal(target.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 
@@ -673,7 +738,7 @@ main {
         compiled ← compile.compile_ll(ll, opts.emit_mode, opts.opt_level, profile, tc_cfg, opts.thinlto)
     }
     catch err {
-        protocol.write_refusal(compile.to_refusal(err))
+        protocol.write_refusal(common.to_refusal(err))
         process.exit_process(err.exit_code)
     }
 
