@@ -751,29 +751,37 @@ fn atoms(sexp.Tree tree, signed max_atom) → void ⇥ wire.WireError {
     }
 }
 
+fn list_head_symbol(sexp.Tree tree, signed id) → string {
+    let sexp.SexpNode current ← tree.nodes[id]
+
+    match current {
+        case List let first, count {
+            if count ≻ 0 {
+                let signed head ← tree.kids[first]
+                let sexp.SexpNode head_node ← tree.nodes[head]
+
+                match head_node {
+                    case Symbol let text {
+                        return text
+                    }
+                    case _ {}
+                }
+            }
+        }
+        case _ {}
+    }
+
+    return ""
+}
+
 # Definitions can occur inside any side table. Check their bands even when
 # the containing table is not projected by this compatibility leaf.
 fn definitions(sexp.Tree tree, OwnerId owner, set<signed> skipped) → void ⇥ HirError {
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
-        let sexp.SexpNode current ← tree.nodes[id]
-
-        match current {
-            case List let first, count {
-                if count ≻ 0 {
-                    let signed head ← tree.kids[first]
-                    let sexp.SexpNode head_node ← tree.nodes[head]
-
-                    match head_node {
-                        case Symbol let text {
-                            if text ≡ "def" then decode_def(tree, id, owner)
-                        }
-                        case _ {}
-                    }
-                }
-            }
-            case _ {}
+        if list_head_symbol(tree, id) ≡ "def" {
+            decode_def(tree, id, owner)
         }
     }
 }
@@ -782,49 +790,44 @@ fn tagged_span(sexp.Tree tree, signed root, signed index, bool folded) → void 
     tagged(tree, root, index, "span", span_arity(folded))
 }
 
+fn validate_fixed_span(sexp.Tree tree, signed id, bool folded) → void ⇥ wire.WireError {
+    if folded {
+        wire.expect_arity(tree, id, 1)
+    }
+    else {
+        wire.expect_arity(tree, id, 3)
+        wire.integer(tree, wire.child(tree, id, 1), false)
+        wire.integer(tree, wire.child(tree, id, 2), false)
+    }
+}
+
+fn validate_fixed_node(sexp.Tree tree, signed id, string name, bool folded) → void ⇥ wire.WireError {
+    if name ≡ "span" {
+        validate_fixed_span(tree, id, folded)
+    }
+    elif name ≡ "expression" {
+        wire.expect_arity(tree, id, 5)
+    }
+    elif name ≡ "statement" {
+        wire.expect_arity(tree, id, 4)
+    }
+    elif name ≡ "block" {
+        wire.expect_arity(tree, id, 7)
+    }
+    elif name ≡ "f64-bits" {
+        wire.float_bits(tree, id)
+    }
+}
+
 # Validate fixed record shapes occurring in nested side tables and bodies.
 fn fixed_nodes(sexp.Tree tree, bool folded, set<signed> skipped) → void ⇥ wire.WireError {
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
-        let sexp.SexpNode current ← tree.nodes[id]
+        let string name ← list_head_symbol(tree, id)
 
-        match current {
-            case List let first, count {
-                if count ≻ 0 {
-                    let signed head ← tree.kids[first]
-                    let sexp.SexpNode head_node ← tree.nodes[head]
-
-                    match head_node {
-                        case Symbol let name {
-                            if name ≡ "span" {
-                                if folded {
-                                    wire.expect_arity(tree, id, 1)
-                                }
-                                else {
-                                    wire.expect_arity(tree, id, 3)
-                                    wire.integer(tree, wire.child(tree, id, 1), false)
-                                    wire.integer(tree, wire.child(tree, id, 2), false)
-                                }
-                            }
-                            elif name ≡ "expression" {
-                                wire.expect_arity(tree, id, 5)
-                            }
-                            elif name ≡ "statement" {
-                                wire.expect_arity(tree, id, 4)
-                            }
-                            elif name ≡ "block" {
-                                wire.expect_arity(tree, id, 7)
-                            }
-                            elif name ≡ "f64-bits" {
-                                wire.float_bits(tree, id)
-                            }
-                        }
-                        case _ {}
-                    }
-                }
-            }
-            case _ {}
+        if name ≢ "" {
+            validate_fixed_node(tree, id, name, folded)
         }
     }
 }
@@ -1000,6 +1003,25 @@ fn signed_or_unsigned(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     if kind ≢ 1 and kind ≢ 2 then throw variant Invalid { reason = "expected integer atom", node = id }
 }
 
+fn runtime_axis_extent(sexp.Tree tree, signed id, string tag) → bool ⇥ wire.WireError {
+    if tag ∈ ["expression-axis", "call-argument-axis", "call-argument-element-axis", "function-parameter-axis", "function-parameter-element-axis"] {
+        wire.expect_arity(tree, id, 3)
+        wire.integer(tree, wire.child(tree, id, 1), false)
+        wire.integer(tree, wire.child(tree, id, 2), false)
+        return true
+    }
+
+    if tag ∈ ["expression-field-axis", "call-argument-field-axis", "function-parameter-field-axis"] {
+        wire.expect_arity(tree, id, 4)
+        wire.integer(tree, wire.child(tree, id, 1), false)
+        text_list(tree, wire.child(tree, id, 2), "fields")
+        wire.integer(tree, wire.child(tree, id, 3), false)
+        return true
+    }
+
+    return false
+}
+
 fn runtime_extent(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     let string tag ← wire.symbol(tree, wire.child(tree, id, 0))
 
@@ -1007,11 +1029,11 @@ fn runtime_extent(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
         wire.expect_arity(tree, id, 2)
         def_shape(tree, wire.child(tree, id, 1))
     }
-    elif tag ≡ "scalar-parameter" or tag ≡ "scalar-expression" {
+    elif tag ∈ ["scalar-parameter", "scalar-expression"] {
         wire.expect_arity(tree, id, 2)
         wire.integer(tree, wire.child(tree, id, 1), false)
     }
-    elif tag ≡ "tensor-binding-axis" or tag ≡ "tensor-binding-element-axis" {
+    elif tag ∈ ["tensor-binding-axis", "tensor-binding-element-axis"] {
         wire.expect_arity(tree, id, 3)
         def_shape(tree, wire.child(tree, id, 1))
         wire.integer(tree, wire.child(tree, id, 2), false)
@@ -1022,19 +1044,65 @@ fn runtime_extent(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
         text_list(tree, wire.child(tree, id, 2), "fields")
         wire.integer(tree, wire.child(tree, id, 3), false)
     }
-    elif tag ≡ "expression-axis" or tag ≡ "call-argument-axis" or tag ≡ "call-argument-element-axis" or tag ≡ "function-parameter-axis" or tag ≡ "function-parameter-element-axis" {
-        wire.expect_arity(tree, id, 3)
-        wire.integer(tree, wire.child(tree, id, 1), false)
-        wire.integer(tree, wire.child(tree, id, 2), false)
+    elif ¬ runtime_axis_extent(tree, id, tag) {
+        throw variant Invalid { reason = "invalid runtime extent", node = id }
     }
-    elif tag ≡ "expression-field-axis" or tag ≡ "call-argument-field-axis" or tag ≡ "function-parameter-field-axis" {
-        wire.expect_arity(tree, id, 4)
-        wire.integer(tree, wire.child(tree, id, 1), false)
-        text_list(tree, wire.child(tree, id, 2), "fields")
-        wire.integer(tree, wire.child(tree, id, 3), false)
+}
+
+fn validate_index_length_range(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, item, 4)
+    wire.integer(tree, wire.child(tree, item, 1), false)
+    let signed max_id ← wire.child(tree, item, 2)
+
+    if ¬ is_nil(tree, max_id) {
+        wire.integer(tree, max_id, false)
+    }
+
+    cli_bool(tree, wire.child(tree, item, 3))
+}
+
+fn validate_index_tuple(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    for range 1 ‥ wire.arity(tree, item) let j {
+        wire.integer(tree, wire.child(tree, item, j), false)
+    }
+}
+
+fn validate_index_item(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, item, 0))
+
+    if tag ≡ "unspecified" {
+        wire.expect_arity(tree, item, 1)
+    }
+    elif tag ∈ ["literal", "infer"] {
+        wire.expect_arity(tree, item, 2)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+    }
+    elif tag ≡ "param" {
+        wire.expect_arity(tree, item, 2)
+        wire.string_atom(tree, wire.child(tree, item, 1))
+    }
+    elif tag ≡ "runtime" {
+        wire.expect_arity(tree, item, 2)
+        runtime_extent(tree, wire.child(tree, item, 1))
+    }
+    elif tag ≡ "length-range" {
+        validate_index_length_range(tree, item)
+    }
+    elif tag ≡ "affine" {
+        wire.expect_arity(tree, item, 3)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        signed_or_unsigned(tree, wire.child(tree, item, 2))
+    }
+    elif tag ∈ ["divide", "add", "subtract", "scale"] {
+        wire.expect_arity(tree, item, 3)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+    }
+    elif tag ≡ "tuple" {
+        validate_index_tuple(tree, item)
     }
     else {
-        throw variant Invalid { reason = "invalid runtime extent", node = id }
+        throw variant Invalid { reason = "invalid index tag", node = item }
     }
 }
 
@@ -1043,51 +1111,7 @@ fn validate_indices(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
     let signed count ← wire.arity(tree, items)
 
     for range 1 ‥ count let i {
-        let signed item ← wire.child(tree, items, i)
-        let string tag ← wire.symbol(tree, wire.child(tree, item, 0))
-
-        if tag ≡ "unspecified" {
-            wire.expect_arity(tree, item, 1)
-        }
-        elif tag ≡ "literal" or tag ≡ "infer" {
-            wire.expect_arity(tree, item, 2)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-        }
-        elif tag ≡ "param" {
-            wire.expect_arity(tree, item, 2)
-            wire.string_atom(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "runtime" {
-            wire.expect_arity(tree, item, 2)
-            runtime_extent(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "length-range" {
-            wire.expect_arity(tree, item, 4)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            let signed max_id ← wire.child(tree, item, 2)
-
-            if ¬ is_nil(tree, max_id) then wire.integer(tree, max_id, false)
-
-            cli_bool(tree, wire.child(tree, item, 3))
-        }
-        elif tag ≡ "affine" {
-            wire.expect_arity(tree, item, 3)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            signed_or_unsigned(tree, wire.child(tree, item, 2))
-        }
-        elif tag ≡ "divide" or tag ≡ "add" or tag ≡ "subtract" or tag ≡ "scale" {
-            wire.expect_arity(tree, item, 3)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-        }
-        elif tag ≡ "tuple" {
-            for range 1 ‥ wire.arity(tree, item) let j {
-                wire.integer(tree, wire.child(tree, item, j), false)
-            }
-        }
-        else {
-            throw variant Invalid { reason = "invalid index tag", node = item }
-        }
+        validate_index_item(tree, wire.child(tree, items, i))
     }
 }
 
@@ -4501,3 +4525,38 @@ describe "decode_with_options and decode_text_folded" {
     }
 }
 
+describe "definitions, fixed_nodes, runtime_extent, and validate_indices" {
+    test "validates definitions bands and offsets across nested tables" {
+        let string fixture ← hir_fixture()
+        assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 0) global-invocation-x))")) ≡ "ok"
+        assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def user 1000000) global-invocation-x))")) ≡ "definition offset outside band"
+        assert result(fixture.replace("(gpu-builtins)", "(gpu-builtins (builtin (def bogus 0) global-invocation-x))")) ≡ "unknown definition band"
+    }
+
+    test "validates fixed_nodes shapes in unfolded and folded modes" {
+        let string fixture ← hir_fixture()
+        let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+        assert result(fixture.replace(«(literal (string "Salve, Munde!"))», "(literal (f64-bits 4607182418800017408))")) ≡ "ok"
+        assert result(fixture.replace(«(literal (string "Salve, Munde!"))», «(literal (f64-bits "bad"))»)) ≡ "invalid HIR atom"
+        assert result(fixture.replace("(program-end 0 (span 0 0))", «(program-end 0 (span 0 "bad"))»)) ≡ "invalid HIR atom"
+        assert result(fixture.replace("(program-end 0 (span 0 0))", "(program-end 0 (span))")) ≡ "invalid HIR atom"
+        assert err_tag_with_opts(fixture.replace("(program-end 0 (span 0 0))", "(program-end 0 (span))") ↦ list<b8>, limits, true) ≡ "malformed:invalid span bound"
+        let string lit_node ← «(literal (string "Salve, Munde!"))»
+        assert result(fixture.replace("0\n                    " + lit_node, "0\n                    " + lit_node + "\n                    0")) ≡ "invalid HIR atom"
+        assert result(fixture.replace(lit_node + "\n                  )\n                )\n              )\n            )\n          )\n        )", lit_node + "\n                  )\n                )\n              )\n            )\n          )\n          0\n        )")) ≡ "invalid HIR atom"
+        assert result(fixture.replace("(discipline ~false ~false ~false)\n      ~nil\n      ~nil".replace("~", "#"), "(discipline ~false ~false ~false)\n      ~nil".replace("~", "#"))) ≡ "invalid HIR atom"
+    }
+
+    test "validates runtime_extent and validate_indices forms and boundaries" {
+        let string fixture ← hir_fixture()
+        let string valid_indices ← «(indices (unspecified) (literal 4) (infer 0) (param "N") (length-range 1 ~nil ~true) (length-range 1 2 ~false) (affine 2 -1) (add 0 1) (tuple 0 1) (runtime (scalar-binding (def user 0))) (runtime (expression-axis 0 1)) (runtime (tensor-field-axis (def user 0) (fields "a") 0)))».replace("~", "#")
+        assert result(fixture.replace("(indices)", valid_indices)) ≡ "ok"
+        assert result(fixture.replace("(indices)", "(indices (bogus 1))")) ≡ "invalid index tag"
+        assert result(fixture.replace("(indices)", "(indices (runtime (bogus 1)))")) ≡ "invalid runtime extent"
+        assert result(fixture.replace("(indices)", "(indices (length-range 1 ~nil ~nil))".replace("~", "#"))) ≡ "expected boolean"
+        assert result(fixture.replace("(indices)", «(indices (length-range 1 "bad" ~true))».replace("~", "#"))) ≡ "expected symbol"
+        assert result(fixture.replace("(indices)", «(indices (affine "bad" 0))»)) ≡ "expected symbol"
+        assert result(fixture.replace("(indices)", «(indices (tuple "bad"))»)) ≡ "expected symbol"
+    }
+}
