@@ -142,12 +142,33 @@ fn check_truncated_text_literal() → void {
     }
 }
 
+fn check_header_byte_mismatch() → void {
+    mut list<string> parts ← ["0", "0", "0", "0", "0", "0", "0", "0"]
+
+    for exclusive 256 let i {
+        parts.append((65 + (i % 26)) ↦ string)
+    }
+
+    let string ht ← "#true"
+    let string source ← «(lir (schema 1) (name "header_byte_mismatch")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly §) (bytes §)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»(ht, parts.join(" "))
+    let validator.ValidatedLir valid ← must_validate(source)
+
+    do {
+        let plan_ir.VerifiedPlan ? ← sermo_lower.lower(valid)
+        assert false
+    }
+    catch err {
+        assert err ≡ "incorrect text length"
+    }
+}
+
 main {
     check_linked_handler()
     check_text_literal()
     check_incorrect_text_length()
     check_multibyte_text_literal()
     check_truncated_text_literal()
+    check_header_byte_mismatch()
 }
 
 +++ text stdout
