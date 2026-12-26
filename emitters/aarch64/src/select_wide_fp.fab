@@ -47,6 +47,7 @@ class WideFpSelectContext {
     let list<float_ops.VerifiedFloatConstraint> float_constraints
     let simd_atomic.VerifiedCapabilityPlan ∪ none capability_plan
     let bool enable_fma
+    let bool runtime_trap_calls = false
 }
 
 class I128Pair {
@@ -60,6 +61,7 @@ class FloatIntBounds {
     let bool upper_excl
 }
 
+@ public
 class FrameLayout {
     let map<signed, signed> slot_offsets
     let map<signed, signed> spill_offsets
@@ -336,6 +338,17 @@ fn runtime_helper_sym(profile.TargetProfile p, string base_sym) → string {
     return base_sym
 }
 
+fn emit_wide_fp_trap_call(mut encode.CodeBuf cb, profile.TargetProfile p, bool emit_rt_call, signed kind, signed site, signed brk_code) → void {
+    if emit_rt_call {
+        cb.mov_imm64(0, 0)
+        cb.mov_imm64(1, kind)
+        cb.mov_imm64(2, site)
+        cb.bl_symbol(0, runtime_helper_sym(p, "__faber_rt_v1_trap_kind_site"))
+    }
+
+    cb.brk(brk_code)
+}
+
 fn is_valid_gpr(signed r) → bool {
     return r ≽ 0 and r ≺ 31
 }
@@ -510,7 +523,7 @@ fn emit_i128_unsigned_div_fast(mut encode.CodeBuf cb, bool is_rem, string l_fall
     cb.b_label(l_done)
 }
 
-fn emit_i128_div_rem_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.IntBinOp op, string pfx) → void ⇥ string {
+fn emit_i128_div_rem_core(mut encode.CodeBuf cb, profile.TargetProfile p, bool emit_rt_call, ir.IntBinOp op, string pfx) → void ⇥ string {
     let bool is_signed ← op ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor]
     let bool is_rem ← op ∈ [ir.IntBinOp.SRemFloor, ir.IntBinOp.URem]
     let string l_nz ← pfx + "_nz"
@@ -518,7 +531,7 @@ fn emit_i128_div_rem_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.Int
     let string l_done ← pfx + "_done"
     cb.orr_reg(1, encode.IP0, encode.SCRATCH2, encode.SCRATCH3)
     cb.cbnz(1, encode.IP0, l_nz)
-    cb.brk(4)
+    emit_wide_fp_trap_call(mut cb, p, emit_rt_call, 4, 0, 4)
     cb.bind(l_nz)
 
     if is_signed {
@@ -539,7 +552,7 @@ fn emit_i128_div_rem_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.Int
     cb.bind(l_done)
 }
 
-fn emit_i128_int_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.IntBinOp op, string label_prefix) → void ⇥ string {
+fn emit_i128_int_core(mut encode.CodeBuf cb, profile.TargetProfile p, bool emit_rt_call, ir.IntBinOp op, string label_prefix) → void ⇥ string {
     match op {
         case ir.IntBinOp.Add {
             cb.adds_reg(1, encode.SCRATCH0, encode.SCRATCH0, encode.SCRATCH2)
@@ -557,10 +570,10 @@ fn emit_i128_int_core(mut encode.CodeBuf cb, profile.TargetProfile p, ir.IntBinO
             cb.mov_x64(encode.SCRATCH0, encode.SCRATCH4)
             cb.mov_x64(encode.SCRATCH1, encode.IP0)
         }
-        case ir.IntBinOp.SDivFloor then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
-        case ir.IntBinOp.SRemFloor then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
-        case ir.IntBinOp.UDiv then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
-        case ir.IntBinOp.URem then emit_i128_div_rem_core(mut cb, p, op, label_prefix)
+        case ir.IntBinOp.SDivFloor then emit_i128_div_rem_core(mut cb, p, emit_rt_call, op, label_prefix)
+        case ir.IntBinOp.SRemFloor then emit_i128_div_rem_core(mut cb, p, emit_rt_call, op, label_prefix)
+        case ir.IntBinOp.UDiv then emit_i128_div_rem_core(mut cb, p, emit_rt_call, op, label_prefix)
+        case ir.IntBinOp.URem then emit_i128_div_rem_core(mut cb, p, emit_rt_call, op, label_prefix)
     }
 }
 
@@ -966,7 +979,7 @@ fn select_wide_alu_constraint(mut encode.CodeBuf buf, profile.TargetProfile p, w
         case wide.WideOp.Int let op {
             require_gpr_pair(dst_lo, dst_hi)
             emit_load_abi_i128_pair(mut buf)
-            emit_i128_int_core(mut buf, p, op, pfx)
+            emit_i128_int_core(mut buf, p, false, op, pfx)
             emit_mov_pair(mut buf, dst_lo, dst_hi, encode.SCRATCH0, encode.SCRATCH1)
         }
         case wide.WideOp.IntOvf let op {
@@ -1120,7 +1133,7 @@ fn scalar_int_bounds_for_ty(ir.ScalarTy ty, bool is_signed) → FloatIntBounds �
     return scalar_int_bounds_unsigned(ty)
 }
 
-fn emit_fp_to_int_from_vreg(mut encode.CodeBuf cb, bool src_is64, ir.ScalarTy dst_ty, bool is_signed, types.RoundingMode mode, signed dst_gpr, signed src_vreg, string label_prefix) → void ⇥ string {
+fn emit_fp_to_int_from_vreg(mut encode.CodeBuf cb, profile.TargetProfile p, bool emit_rt_call, bool src_is64, ir.ScalarTy dst_ty, bool is_signed, types.RoundingMode mode, signed dst_gpr, signed src_vreg, string label_prefix) → void ⇥ string {
     if src_is64 {
         cb.fmov_fp(true, encode.FP_SCRATCH0, src_vreg)
     }
@@ -1145,7 +1158,7 @@ fn emit_fp_to_int_from_vreg(mut encode.CodeBuf cb, bool src_is64, ir.ScalarTy ds
     let signed upper_cond ← when bounds.upper_excl then encode.COND_MI else encode.COND_LS
     cb.b_cond_label(upper_cond, l_ok_hi)
     cb.bind(l_trap)
-    cb.brk(1)
+    emit_wide_fp_trap_call(mut cb, p, emit_rt_call, 1, 0, 1)
     cb.bind(l_ok_hi)
 
     if is_signed {
@@ -1225,7 +1238,9 @@ fn select_float_arith(mut encode.CodeBuf buf, bool enable_fma, float_ops.Verifie
     }
 }
 
-fn select_float_conv_cmp(mut encode.CodeBuf buf, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg, string pfx) → void ⇥ string {
+fn select_float_conv_cmp(mut encode.CodeBuf buf, WideFpSelectContext ctx, float_ops.VerifiedFloatConstraint item, signed dst_reg, signed lhs_reg, signed rhs_reg, string pfx) → void ⇥ string {
+    let profile.TargetProfile p ← ctx.target_profile
+
     match item.constraint.op {
         case float_ops.FloatOp.Cmp let op, lhs_ty, ?, ?, ?, ?, ? {
             require is_valid_gpr(dst_reg) and is_valid_vreg(lhs_reg) and is_valid_vreg(rhs_reg) throw "select-wide-fp [float]: invalid FP cmp register"
@@ -1235,7 +1250,7 @@ fn select_float_conv_cmp(mut encode.CodeBuf buf, float_ops.VerifiedFloatConstrai
         case float_ops.FloatOp.FpToInt let is_signed, src_ty, dst_ty, rounding, ?, ?, ? {
             require is_valid_gpr(dst_reg) and is_valid_vreg(lhs_reg) throw "select-wide-fp [float]: invalid fp-to-int register"
             let types.RoundingMode rm ← rounding ⁇ types.RoundingMode.Trunc
-            emit_fp_to_int_from_vreg(mut buf, src_ty ≡ float_ops.FloatTy.F64, int_dest_to_scalar_ty(dst_ty), is_signed, rm, dst_reg, lhs_reg, pfx)
+            emit_fp_to_int_from_vreg(mut buf, p, ctx.runtime_trap_calls, src_ty ≡ float_ops.FloatTy.F64, int_dest_to_scalar_ty(dst_ty), is_signed, rm, dst_reg, lhs_reg, pfx)
         }
         case float_ops.FloatOp.IntToFp let is_signed, src_ty, dst_ty, ?, ? {
             require is_valid_vreg(dst_reg) and is_valid_gpr(lhs_reg) throw "select-wide-fp [float]: invalid int-to-fp register"
@@ -1260,9 +1275,9 @@ fn select_float_constraint(mut encode.CodeBuf buf, WideFpSelectContext ctx, floa
     let string pfx ← "Lf_§"(buf.words.length())
 
     match item.constraint.op {
-        case float_ops.FloatOp.Cmp let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
-        case float_ops.FloatOp.FpToInt let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
-        case float_ops.FloatOp.IntToFp let ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case float_ops.FloatOp.Cmp let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, ctx, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case float_ops.FloatOp.FpToInt let ?, ?, ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, ctx, item, dst_reg, lhs_reg, rhs_reg, pfx)
+        case float_ops.FloatOp.IntToFp let ?, ?, ?, ?, ? then select_float_conv_cmp(mut buf, ctx, item, dst_reg, lhs_reg, rhs_reg, pfx)
         case _ then select_float_arith(mut buf, ctx.enable_fma, item, dst_reg, lhs_reg, rhs_reg)
     }
 
@@ -2844,7 +2859,8 @@ fn emit_convert_int_to_fp(mut encode.CodeBuf cb, profile.TargetProfile p, map<si
     store_fp_val(mut cb, assigns, lay, inst.result, dst64, vd)
 }
 
-fn emit_convert_fp_to_int(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, bool is_signed, types.RoundingMode mode, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+fn emit_convert_fp_to_int(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, bool is_signed, types.RoundingMode mode, signed src, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → void ⇥ string {
+    let profile.TargetProfile p ← ctx.target_profile
     let bool src64 ← src_ty ≡ variant ir.ScalarTy.F64
 
     if is_i128_scalar(dst_ty) {
@@ -2864,11 +2880,12 @@ fn emit_convert_fp_to_int(mut encode.CodeBuf cb, profile.TargetProfile p, map<si
     let signed vs ← load_fp_val(mut cb, assigns, lay, src, src64, encode.FP_SCRATCH1)
     let signed rd ← dst_gpr_or(assigns, inst.result, encode.SCRATCH0)
     let string pfx ← when is_signed then "Lf2i_§"(cb.words.length()) else "Lf2u_§"(cb.words.length())
-    emit_fp_to_int_from_vreg(mut cb, src64, dst_ty, is_signed, mode, rd, vs, pfx)
+    emit_fp_to_int_from_vreg(mut cb, p, ctx.runtime_trap_calls, src64, dst_ty, is_signed, mode, rd, vs, pfx)
     store_gpr_val(mut cb, assigns, lay, inst.result, rd)
 }
 
-fn emit_convert_inst(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+fn emit_convert_inst(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_plan.RegAssignment> assigns, FrameLayout lay, ir.Inst inst, ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → void ⇥ string {
+    let profile.TargetProfile p ← ctx.target_profile
     let reg_plan.RegAssignment sa ← require_assign(assigns, src)
     let ir.ScalarTy src_ty ← sa.ty
 
@@ -2891,8 +2908,8 @@ fn emit_convert_inst(mut encode.CodeBuf cb, profile.TargetProfile p, map<signed,
         case ir.ConvertOp.Bitcast then emit_convert_bitcast(mut cb, assigns, lay, inst, src, src_ty, dst_ty)
         case ir.ConvertOp.SIntToFloat then emit_convert_int_to_fp(mut cb, p, assigns, lay, inst, true, src, src_ty, dst_ty)
         case ir.ConvertOp.UIntToFloat then emit_convert_int_to_fp(mut cb, p, assigns, lay, inst, false, src, src_ty, dst_ty)
-        case ir.ConvertOp.FloatToSInt let mode then emit_convert_fp_to_int(mut cb, p, assigns, lay, inst, true, mode, src, src_ty, dst_ty)
-        case ir.ConvertOp.FloatToUInt let mode then emit_convert_fp_to_int(mut cb, p, assigns, lay, inst, false, mode, src, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToSInt let mode then emit_convert_fp_to_int(mut cb, ctx, assigns, lay, inst, true, mode, src, src_ty, dst_ty)
+        case ir.ConvertOp.FloatToUInt let mode then emit_convert_fp_to_int(mut cb, ctx, assigns, lay, inst, false, mode, src, src_ty, dst_ty)
     }
 }
 
@@ -3090,7 +3107,7 @@ fn emit_wide_arith_or_ovf(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<si
                 load_i128_val(mut cb, assigns, lay, lhs, encode.SCRATCH0, encode.SCRATCH1)
                 load_i128_val(mut cb, assigns, lay, rhs, encode.SCRATCH2, encode.SCRATCH3)
                 let string pfx ← "Li128bin_§"(cb.words.length())
-                emit_i128_int_core(mut cb, ctx.target_profile, op, pfx)
+                emit_i128_int_core(mut cb, ctx.target_profile, ctx.runtime_trap_calls, op, pfx)
                 store_i128_val(mut cb, assigns, lay, inst.result, encode.SCRATCH0, encode.SCRATCH1)
             }
             else {
@@ -3166,7 +3183,7 @@ fn emit_inst(mut encode.CodeBuf cb, WideFpSelectContext ctx, map<signed, reg_pla
         case ir.ScalarOp.Fma let a, b, c then emit_fma_inst(mut cb, ctx, assigns, lay, inst, a, b, c)
         case ir.ScalarOp.Cmp let op, lhs, rhs then emit_scalar_cmp(mut cb, assigns, lay, inst, op, lhs, rhs)
         case ir.ScalarOp.Select let cond, then_val, else_val then emit_select_inst(mut cb, assigns, lay, inst, cond, then_val, else_val)
-        case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_inst(mut cb, ctx.target_profile, assigns, lay, inst, op, src, dst_ty)
+        case ir.ScalarOp.Convert let op, src, dst_ty then emit_convert_inst(mut cb, ctx, assigns, lay, inst, op, src, dst_ty)
         case ir.ScalarOp.Copy let src then emit_copy_inst(mut cb, assigns, lay, inst, src)
         case ir.ScalarOp.StackAddr let slot {
             let signed ∪ none off ← lay.slot_offsets.get(slot)
@@ -3315,6 +3332,26 @@ fn select_func(WideFpSelectContext ctx, encode.TargetOs os, string sym_name, sig
     cb.patch_labels()
     let encode.ObjSym sym ← encode.ObjSym { name ← sym_name, section ← encode.section_text(), offset ← 0, size ← cb.words.length() * 4, global ← true }
     return encode.ObjectUnit { os ← os, text_words ← cb.words, rodata ← empty, rw_data ← empty, defined ← [sym], text_relocs ← cb.relocs, data_relocs ← empty }
+}
+
+@ public
+class WideFpPrepared {
+    let map<signed, reg_plan.RegAssignment> assigns
+    let FrameLayout lay
+}
+
+@ public
+fn prepare_wide_fp_with_frame(WideFpSelectContext ctx, map<signed, signed> slot_offsets, map<signed, signed> spill_offsets, signed frame_bytes) → WideFpPrepared ⇥ string {
+    verify_wide_fp_select_ready(ctx)
+    let reg_plan.RegPlan rp ← ctx.verified_reg_plan.plan
+    let map<signed, reg_plan.RegAssignment> assigns ← index_assignments(rp)
+    let FrameLayout lay ← FrameLayout { slot_offsets ← slot_offsets, spill_offsets ← spill_offsets, fp_save_off ← 0, frame_bytes ← frame_bytes, has_slots ← ¬ slot_offsets.is_empty(), slots_start_off ← 0, slots_bytes ← 0 }
+    return WideFpPrepared { assigns ← assigns, lay ← lay }
+}
+
+@ public
+fn select_inst_with_frame(mut encode.CodeBuf cb, WideFpSelectContext ctx, WideFpPrepared prep, ir.Inst inst) → void ⇥ string {
+    emit_inst(mut cb, ctx, prep.assigns, prep.lay, inst)
 }
 
 +++ faber test

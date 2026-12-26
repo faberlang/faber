@@ -36,11 +36,19 @@ verification, selector verification, or Mach-O/ELF bounds checks fail.
 # End-to-end AArch64 LIR/ISA -> ObjectUnit -> Mach-O / ELF / assembly pipeline.
 import from "./asm"
 import from "./encode"
+import from "./lir_flatten"
+import from "./lir_lower"
 import from "./select_abi"
 import from "./select_int"
 import from "./select_wide_fp"
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/opt_loop"
+import from "norma:isa/opt_scalar"
 import from "norma:isa/profile"
+import from "norma:isa/validate"
 import from "norma:lir/decode" let decoder
+import from "norma:lir/encode" let encoder
 import from "norma:lir/program"
 import from "norma:lir/types"
 import from "norma:lir/validate" let validator
@@ -272,38 +280,106 @@ fn render_assembly(encode.ObjectUnit unit) → string ⇥ PipelineError {
     return asm.render(unit)
 }
 
-fn decode_and_validate_lir(string lir_sexp, profile.TargetProfile prof) → program.Program ⇥ PipelineError {
-    mut program.Program prog ← program.Program { name ← "", data ← empty, imports ← empty, functions ← empty, entries ← empty }
-    mut list<string> requires ← empty
+fn check_header_and_tags(types.LirHeader hdr, program.Program prog, profile.TargetProfile prof) → void ⇥ PipelineError {
+    if hdr.family ≡ types.WireFamily.Canonical {
+        if hdr.version ≢ 1 then throw pipe_err("decode", "unsupported canonical LIR format §"(hdr.version))
+    }
+    elif hdr.version ≢ 1 {
+        throw pipe_err("decode", "unsupported LIR schema §"(hdr.version))
+    }
+
+    let list<string> tags ← when hdr.requires.is_empty() then encoder.required_feature_tags(prog) else hdr.requires
+    let list<profile.ProfileError> req_errs ← profile.check_required_tags(prof, tags)
+    require req_errs.is_empty() throw pipe_err("validate", profile.format_profile_error(req_errs[0]))
+}
+
+fn verify_isa_module(ir.Module mod) → validate.VerifiedModule ⇥ PipelineError {
+    do {
+        return validate.verify_module_proof(mod)
+    }
+    catch errs {
+        throw pipe_err("select", validate.format_error(errs[0]))
+    }
+}
+
+fn verify_isa_func(ir.Func f) → validate.VerifiedFunc ⇥ PipelineError {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw pipe_err("select", validate.format_error(errs[0]))
+    }
+}
+
+fn validate_lir_program(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
+    do {
+        return validator.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("validate", validator.format_error(errs[0]))
+    }
+}
+
+fn validate_and_lower_program(program.Program prog) → validate.VerifiedModule ⇥ PipelineError {
+    let validator.ValidatedLir valid_lir ← validate_lir_program(prog)
 
     do {
-        let decoder.DecodedLir dec ← decoder.decode_with_header(lir_sexp)
-        prog ← dec.prog
-        requires ← dec.header.requires
+        let lir_flatten.FlatProgram fp ← lir_flatten.flatten_program(valid_lir.program)
+        return lir_lower.lower_flat_to_isa(fp)
+    }
+    catch msg {
+        throw pipe_err("select", msg)
+    }
+}
+
+fn apply_opt_passes(validate.VerifiedModule vm_in, profile.TargetProfile prof, bool opt_basic) → validate.VerifiedModule ⇥ PipelineError {
+    if ¬ opt_basic then return vm_in
+
+    let opt_scalar.OptModuleResult sres ← opt_scalar.optimize_module(vm_in, true)
+    let opt_loop.LoopOptModuleResult lres ← opt_loop.optimize_module(sres.verified, true)
+    mut list<ir.Func> ef_funcs ← empty
+
+    for from lres.verified.module.functions let f {
+        let validate.VerifiedFunc vf ← verify_isa_func(f)
+        let effects.SelectResult sr ← effects.if_convert_diamonds(vf, prof, true)
+        ef_funcs.append(sr.verified.func)
+    }
+
+    let ir.Module updated ← ir.Module { revision ← lres.verified.module.revision + 1, functions ← ef_funcs } from lres.verified.module
+    return verify_isa_module(updated)
+}
+
+fn decode_lir_with_header(string lir_sexp) → decoder.DecodedLir ⇥ PipelineError {
+    do {
+        return decoder.decode_with_header(lir_sexp)
     }
     catch err {
         throw pipe_err("decode", types.format_codec_error(err))
     }
+}
 
-    let list<profile.ProfileError> req_errs ← profile.check_required_tags(prof, requires)
-    require req_errs.is_empty() throw pipe_err("validate", profile.format_profile_error(req_errs[0]))
+fn decode_and_validate_lir(string lir_sexp, profile.TargetProfile prof) → program.Program ⇥ PipelineError {
+    let decoder.DecodedLir dec ← decode_lir_with_header(lir_sexp)
+    check_header_and_tags(dec.header, dec.prog, prof)
 
     do {
-        let _ ? ← validator.validate_proof(prog)
+        let _ ? ← validator.validate_proof(dec.prog)
     }
     catch errs {
         throw pipe_err("validate", validator.format_error(errs[0]))
     }
 
-    return prog
+    return dec.prog
 }
 
-fn select_lir_program(program.Program prog, profile.TargetProfile prof, signed opt_level) → encode.ObjectUnit ⇥ PipelineError {
+fn select_lir_program(program.Program prog, profile.TargetProfile prof, signed opt_level, encode.DisplayTokens tokens) → encode.ObjectUnit ⇥ PipelineError {
     require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
     let encode.TargetOs ? ← target_os_for_profile(prof)
+    let validate.VerifiedModule vm0 ← validate_and_lower_program(prog)
+    let validate.VerifiedModule vm ← apply_opt_passes(vm0, prof, opt_level ≻ 0)
 
     do {
-        return select_abi.select_validated_lir(prog, prof)
+        return select_abi.select_verified_module(vm, prof, tokens)
     }
     catch err {
         throw pipe_err("select", err)
@@ -311,65 +387,75 @@ fn select_lir_program(program.Program prog, profile.TargetProfile prof, signed o
 }
 
 @ public
-fn emit_program(program.Program prog, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
+fn emit_program_with_tokens(program.Program prog, string arch, signed opt_level, encode.DisplayTokens tokens) → list<b8> ⇥ PipelineError {
     let profile.TargetProfile prof ← profile_for_arch(arch)
-    require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
-    let encode.TargetOs ? ← target_os_for_profile(prof)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level, tokens)
+    return assemble_object(unit)
+}
 
-    do {
-        let _ ? ← validator.validate_proof(prog)
-    }
-    catch errs {
-        throw pipe_err("validate", validator.format_error(errs[0]))
-    }
+@ public
+fn emit_program(program.Program prog, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
+    return emit_program_with_tokens(prog, arch, opt_level, encode.default_display_tokens())
+}
 
-    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+@ public
+fn emit_payload_with_tokens(string lir_sexp, string arch, signed opt_level, encode.DisplayTokens tokens) → list<b8> ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level, tokens)
     return assemble_object(unit)
 }
 
 @ public
 fn emit_payload(string lir_sexp, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
-    let profile.TargetProfile prof ← profile_for_arch(arch)
-    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
-    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
-    return assemble_object(unit)
+    return emit_payload_with_tokens(lir_sexp, arch, opt_level, encode.default_display_tokens())
+}
+
+@ public
+fn emit_document_with_tokens(string document, string arch, signed opt_level, encode.DisplayTokens tokens) → list<b8> ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_payload_with_tokens(payload, arch, opt_level, tokens)
 }
 
 @ public
 fn emit_document(string document, string arch, signed opt_level) → list<b8> ⇥ PipelineError {
-    let string payload ← extract_lir_sexp(document)
-    return emit_payload(payload, arch, opt_level)
+    return emit_document_with_tokens(document, arch, opt_level, encode.default_display_tokens())
+}
+
+@ public
+fn emit_assembly_program_with_tokens(program.Program prog, string arch, signed opt_level, encode.DisplayTokens tokens) → string ⇥ PipelineError {
+    let profile.TargetProfile prof ← profile_for_arch(arch)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level, tokens)
+    return render_assembly(unit)
 }
 
 @ public
 fn emit_assembly_program(program.Program prog, string arch, signed opt_level) → string ⇥ PipelineError {
+    return emit_assembly_program_with_tokens(prog, arch, opt_level, encode.default_display_tokens())
+}
+
+@ public
+fn emit_assembly_payload_with_tokens(string lir_sexp, string arch, signed opt_level, encode.DisplayTokens tokens) → string ⇥ PipelineError {
     let profile.TargetProfile prof ← profile_for_arch(arch)
-    require opt_level ≽ 0 and opt_level ≼ 3 throw pipe_err("target", "unsupported optimization level O§"(opt_level))
-    let encode.TargetOs ? ← target_os_for_profile(prof)
-
-    do {
-        let _ ? ← validator.validate_proof(prog)
-    }
-    catch errs {
-        throw pipe_err("validate", validator.format_error(errs[0]))
-    }
-
-    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
+    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
+    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level, tokens)
     return render_assembly(unit)
 }
 
 @ public
 fn emit_assembly_payload(string lir_sexp, string arch, signed opt_level) → string ⇥ PipelineError {
-    let profile.TargetProfile prof ← profile_for_arch(arch)
-    let program.Program prog ← decode_and_validate_lir(lir_sexp, prof)
-    let encode.ObjectUnit unit ← select_lir_program(prog, prof, opt_level)
-    return render_assembly(unit)
+    return emit_assembly_payload_with_tokens(lir_sexp, arch, opt_level, encode.default_display_tokens())
+}
+
+@ public
+fn emit_assembly_document_with_tokens(string document, string arch, signed opt_level, encode.DisplayTokens tokens) → string ⇥ PipelineError {
+    let string payload ← extract_lir_sexp(document)
+    return emit_assembly_payload_with_tokens(payload, arch, opt_level, tokens)
 }
 
 @ public
 fn emit_assembly_document(string document, string arch, signed opt_level) → string ⇥ PipelineError {
-    let string payload ← extract_lir_sexp(document)
-    return emit_assembly_payload(payload, arch, opt_level)
+    return emit_assembly_document_with_tokens(document, arch, opt_level, encode.default_display_tokens())
 }
 
 fn select_int_unit(select_int.IntSelectContext ctx, encode.TargetOs os, string sym_name, signed func_idx) → encode.ObjectUnit ⇥ PipelineError {
@@ -589,51 +675,34 @@ describe "aarch64 pipeline Mach-O, ELF, and assembly integration" {
         }
     }
 
-    test "validates LIR input and fails closed at Wave 4b #2699 select boundary" {
+    test "validates LIR input and emits Mach-O, ELF64, and assembly end-to-end" {
         let string sexp ← "(lir (schema 1) (name \"demo\") (functions (fn fn0 \"main\" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 7))) (ret v0)))))"
         let string doc ← "+++ toml\nlocale = \"en\"\n\n+++ sexp lir\n§\n"(sexp)
-        mut string stage ← ""
-        mut string msg ← ""
 
         do {
-            let list<b8> ? ← pipeline.emit_document(doc, "aarch64-apple-darwin", 2)
+            let list<b8> macho_obj ← pipeline.emit_document(doc, "aarch64-apple-darwin", 2)
+            assert macho_obj.length() ≻ 32
+            assert le_u32(macho_obj, 0) ≡ 0xFEEDFACF
+            let string linux_asm ← pipeline.emit_assembly_document(doc, "aarch64-unknown-linux-gnu", 0)
+            assert linux_asm.contains("_main") or linux_asm.contains("main")
+            let program.Program prog ← decode_sample_program(sexp)
+            let list<b8> prog_macho ← pipeline.emit_program(prog, "aarch64-apple-darwin", 2)
+            assert le_u32(prog_macho, 0) ≡ 0xFEEDFACF
+            let string prog_asm ← pipeline.emit_assembly_program(prog, "aarch64-unknown-linux-gnu", 2)
+            assert ¬ prog_asm.is_empty()
         }
         catch err {
-            stage ← err.stage
-            msg ← err.message
+            panic "unexpected pipeline failure: §"(pipeline.format_pipeline_error(err))
         }
-        assert stage ≡ "select"
-        assert msg.contains("Wave 4b #2699")
 
-        mut string asm_stage ← ""
+        mut string bad_arch_stage ← ""
 
         do {
-            let string ? ← pipeline.emit_assembly_document(doc, "aarch64-unknown-linux-gnu", 0)
+            let list<b8> ? ← pipeline.emit_document(doc, "x86_64-unknown-linux-gnu", 0)
         }
         catch err {
-            asm_stage ← err.stage
+            bad_arch_stage ← err.stage
         }
-        assert asm_stage ≡ "select"
-
-        let program.Program prog ← decode_sample_program(sexp)
-        mut string prog_stage ← ""
-
-        do {
-            let list<b8> ? ← pipeline.emit_program(prog, "aarch64-apple-darwin", 2)
-        }
-        catch err {
-            prog_stage ← err.stage
-        }
-        assert prog_stage ≡ "select"
-
-        mut string prog_asm_stage ← ""
-
-        do {
-            let string ? ← pipeline.emit_assembly_program(prog, "aarch64-unknown-linux-gnu", 2)
-        }
-        catch err {
-            prog_asm_stage ← err.stage
-        }
-        assert prog_asm_stage ≡ "select"
+        assert bad_arch_stage ≡ "target"
     }
 }
