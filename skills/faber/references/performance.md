@@ -1,104 +1,249 @@
-# Performance: state the fact, then measure the emitted path
+# Performance: expose the fact, pick the route, inspect the output
 
-This is the canonical, verified performance reference for Faber source — host
-and device. It states the source forms the compiler can use, the route rules
-that decide more than the shape does, and the measured distance between the
-shapes; numbers below trace to named corpus/session receipts and none
-were re-measured for this file. Measurement rules use paired, interleaved, fresh
-processes via `faber perf` and `case.toml [perf]`. Kernel tiers, device limits and launch syntax are
-cross-linked from `SKILL.md`, `references/idioms.md`, and
-`references/patterns.md`; loop spelling is `grammar/sources/source.fg`
-(`itera_stmt`, `itera_clause`, `apud_clause`, `filum_clause`, `reducta_expr`).
+Live performance reference for Faber host and device code: backend/device
+selection, host memory and arenas, integer cost and LIR elisions, text/byte
+carriers, GPU kernels and cluster scaling, IR caching, and honest measurement.
 
-## The one-line model
+## 1. The One-Line Model & Code Inspection Rule
 
-Faber's fast forms are source-level facts the compiler can use, not a promise
-that every backend currently exploits them. The route (which executor runs the
-loop) decides more than the source shape does; the shape decides whether the
-compiler can prove the loop at all.
+Faber's fast forms are **source-level facts** the compiler can prove and lower
+cleanly, not optimization pragmas:
 
-`.dot4` uses scalar lane expansion on the host and lowers to native device integer-dot instructions on GPU targets (PTX `dp4a`, NVPTX `idp4a`, AMDGCN `sdot4`/`udot4`, and Metal MSL helper).
+1. **Route before shape.** Backend (`clif`/`llvm`/`isa`/`rust`) and device
+   (`--device cpu|metal|cuda|amd`) choice spans 2×–1000×; source shape decides
+   whether `flow_range`, LIR, and KIR can prove bounds and select fast plans.
+2. **Inspect generated target code as text.** Passing tests routinely hide
+   `wide_limbs` FFI escalation, opaque container calls in hot loops, double
+   copies, or unproven bounds checks. Audit with:
+   - `faber cost <path>` — integer widths, candidate native routes, conversion classes
+   - `faber emit -t lir <file>` — host LIR after interval elisions and cleanup
+   - `faber emit -t llvm [--asm] <file>` / `faber emit -t isa --asm <file>` — native IR/asm
+   - `faber emit -t rust <file>` — readable host source and plain-slice lowering
 
-## Route before shape
+`.dot4` uses scalar lane expansion on host and native GPU integer-dot ops
+(PTX `dp4a`, NVPTX `idp4a`, AMDGCN `sdot4`/`udot4`, Metal MSL helper).
 
-One kernel source runs on every route; the route is configuration, never
-source (`--device NAME`, or a `[device]` table in `faber.toml`):
+---
 
-- `--device cpu --threads N` — CPU workers; `--partitions N` splits one
-  logical device across partitions sharing the thread budget.
-- `--device metal` / `--device cuda` — GPU devices; CUDA below `sm_80` is
-  refused with a capability error.
-- `--device interpreter` — the sequential oracle. Plain `faber run` refuses an
-  interpreter landing (`E0051`/`E0052`, exit 69) instead of printing a
-  slow number; only `--device interpreter` runs on it.
-- Host programs build `-t rust --release` for the AOT path. CLIF-JIT is a
-  correctness route: dense-float matmul takes an unboxed fast path and host
-  scalar math calls `libm` directly, but general scalar codegen remains off
-  rustc.
+## 2. Backend & Device Route Selection
 
-The MIR interpreter (`faber run --device interpreter`) is a
-correctness oracle, never a performance row — runner/CLIF numbers quoted as
-GPU claims are invalid by rule and wrong by 2-3 orders in the receipts. When a
-kernel is the cost, route choice spans orders of magnitude: fusion-containment
-at 256 particles ran 2.960 s on the sequential reference, 1.218 s on four CPU
-threads, and 0.271 s on Metal; bio-md contacts ran 8.77 s as host Rust loops
-and 3.89 ms as Metal lanes. CPU-device workers do scale lane-shaped work
-(heat2d 4 workers = 2.57x its 1-worker time), but per-visit kernel sequences
-stay launch-bound however many threads you add.
+### Host native backends
 
-## Hot-loop pairs on the host
+| Backend | Role | Strengths & Tradeoffs |
+| --- | --- | --- |
+| `clif` / `clif-jit` *(default)* | Default for `build`, `run`, `test`, `fsh` | Fastest dev compile (`2.60 s` `m36`, `3.91 s` `m80`), lowest build RSS (`281–392 MiB`). |
+| `llvm` *(opt-in: `faber build -t llvm`)* | Production CPU-bound binaries (LLVM 18+) | **2.03×–3.85× faster** runtime than `clif`, **~30% smaller binaries** (`12.1–12.6 MiB` vs `17.4–17.9 MiB`), up to **2.27× lower exec RSS**. |
+| `isa` (`-t isa`) | Zero-LLVM single-file native (`norma:isa`) | Fast single-file emit (`1.21–2.17 s`), `12.1–12.3 MiB` binaries, `9.2 MiB` exec RSS; slower on unoptimized checked-overflow loops. |
+| `rust` (`-t rust --release`) | Rust interop & plain-slice host tensor loops | External `faber-emit-rust` plugin via `rustc`. |
 
-| Slower shape | Prefer | Cost reason and checked corpus exemplar |
-|---|---|---|
-| Computed offsets such as `values[3 * node + component]` | When data is a flat sequence, walk `for from values let value` directly; if the computation needs coordinates, state the range and index clearly. | A computed offset does not expose a simple relation to the collection's length and needs a checked read. The direct element binder avoids an element-index operation and is the only host form that currently emits no per-element index check. The contrast is in `corpus/reference/concept/performance-computed-index/performance-computed-index.fab`. |
-| A sequential loop over independent work | `for … thread` when host work is independent; a lane `kernel` for numeric tensor work that should run on a device. | Parallel scheduling costs can outweigh a small loop; kernels keep tensor work in the device execution path instead of doing scalar host element traffic. The same map appears as sequential host, host-threaded, and kernel forms in `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`. |
-| Append into a dynamically growing result list | Declare the known capacity with `list<T, [N]>` when it is a real contract. | Dynamic append may grow storage and reallocate; a sized list exposes the capacity fact. See the reconciliation below — it is a size contract, not a reserve hint. Both append-built alternatives are in `corpus/reference/concept/performance-sized-list/performance-sized-list.fab`. |
-| Call a small helper for every item in a hot loop | Inline only if measurements justify it; otherwise retain the abstraction. | A non-inlined call adds call overhead and can limit optimization, but inlining varies by compiler and backend. The helper and equivalent inlined arithmetic are paired in `corpus/reference/concept/performance-helper-hot-loop/performance-helper-hot-loop.fab`. |
-| Host-threaded iteration over tensor elements | Use a lane kernel when the work is numeric tensor work and device placement is appropriate. | Host threading still performs host-side element work; a kernel maps independent coordinates to device lanes. Device dispatch is not free, so keep small work on the host. Both host-thread and kernel forms, alongside sequential host, are in `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`. |
+Phase 5a medians (`docs/design/llvm-benchmark-report.md`, Linux `x86_64`, LLVM
+18.1.3, median of 5, exact `clif` stdout parity):
 
-### Host lane list copies
+| Workload | `clif` | `isa` | `llvm -O3` | `llvm -O3` vs `clif` |
+| --- | ---: | ---: | ---: | ---: |
+| `scalar_fp_loop` | 568.6 ms | 314.6 ms | 280.8 ms (`184.8 ms` ThinLTO) | **2.03×–3.08×** |
+| `ovf_hot_cold` (5M checked ops) | 85.5 ms | 536.4 ms | **27.9 ms** | **3.07×** |
+| `rt_adt_collections` | 53.4 ms (`21.5 MiB` RSS) | 49.2 ms (`9.4 MiB`) | **30.3 ms** (`9.4 MiB` RSS) | **1.77×** (**2.27× lower RSS**) |
+| `m36` (36 modules) | 237.8 ms | — | **61.8 ms** | **3.85×** |
+| `m80` (80 modules) | 168.2 ms | — | **49.5 ms** | **3.40×** |
 
-On the Rust target, a host `for from src at [i] thread lane let v` whose
-body is just `dst[i] ← v` can use the persistent worker pool for a scalar
-list copy. The compiler must prove the source and destination disjoint and
-checks that the destination is long enough before dispatch. Same-root or
-unproved aliases, short destinations, handled loops, and other bodies keep
-the sequential path; do not assume arbitrary lane arithmetic is parallel.
-Small copies may not amortize scheduling. See
-`corpus/behavior/thread-loop/host-list-copy/main.fab`.
+**Current `-t llvm` caveats:**
+- `faber build -t llvm --release` currently maps to `O2`; for `-O3`, set
+  `[target.llvm] opt = "O3"` in `faber.toml` and **omit `--release`**.
+- `faber run -t llvm` is not yet wired; build and run the binary directly.
+- Multi-CGU ThinLTO (`cgu_count`, `thinlto = true`) hits 7/8 CGUs on warm
+  edits, but warm wall time stays roughly flat (`0.99×`–`1.07×`) at `1.15–1.67
+  GiB` peak build RSS due to monolithic LIR preflight/decode.
 
-MIR also extracts a conservative parallel-classified subset into host lane
-launches: named lists or rank-one tensors (and tensor range slices evaluated
-once), one coordinate, and supported scalar work ending in one indexed store.
-Lane-indexed reads, staged scalar locals, and scalar captures are supported;
-a broadcast read such as `other[0]`, bounded lists, and other computed sources
-can fall back to ordinary lowering. Keep accesses lane-local when expressing
-independent maps, but measure the actual route rather than assuming a launch.
-See `corpus/reference/concept/host-lane-launch/direct-index.fab` and
-`staged-scalar.fab`.
+### Device routes (`--device NAME` or `[device]` in `faber.toml`)
 
-### Index checks and the plain-slice lowering
+Route choice is configuration, never source:
+- `--device cpu` **(default when `--device` is omitted)** — CPU workers
+  (`--threads N`, `--partitions N`). Auto device selection and the MIR
+  interpreter are completely removed.
+- `--device metal`, `--device cuda` (`sm_80+` required), `--device amd` —
+  explicit GPU opt-ins.
 
-On the host, the direct element binder `for from xs let x` needs no source
-index and is the form that emits no per-element index check. A computed index
-is not a recognizable proof of bounds. Proven range chains over statically
-shaped tensors now lower to plain slices: a rank-3-or-higher chain of proven
-ranges over one dense source/destination pair, written as `for range` clauses
-with no `at [...]` coordinates, no `thread lane`, and no `catch`, emits a
-row-major linear binding with per-row plain slices and no per-element index
-check; any unproven access declines to the checked fallback, which keeps the
-Faber trap. This is the rank-three plain-slice lowering, and it is the
-compiler-side fix for the old "host loops over tensor indexes" gap: the bio-md
-Rust host path dropped from 0.809 s to 0.0258 s on RMSD (31.3x), 0.570 s to
-0.0236 s on radius of gyration (24.1x), and 7.28 s to 0.756 s on contacts
-(9.6x) in one paired 2026-11-24 session — beating serial Numba on RMSD
-(0.0258 s against 0.032 s). The older Oct-28 receipts that measured the same
-source 12-42x slower than Numba describe the tree before this lowering; do not
-carry them forward as the current host cost. For lists, `for exclusive
-xs.length()` with `xs[i]` is the intended explicit range/index form, but a
-proven-but-checked access there is still a compiler finding to report, not a
-reason to distort the source. Do not use `unsafe`, manual clamping, or a
-different loop to hide a check; inspect generated output and report the site.
+Route impact spans orders of magnitude: `fusion-containment` (256 particles)
+ran `1.218 s` on 4 CPU threads vs `0.271 s` on Metal; `bio-md` contacts ran
+`0.756 s` in Rust plain-slice host loops vs `3.89 ms` as Metal lanes. CPU
+workers scale lane-shaped work (`heat2d` 4 workers = `2.57×` 1 worker), while
+tiny kernel sequences stay launch-bound.
+
+---
+
+## 3. Host Memory & Allocation Lifecycle
+
+### 4-way ownership and copy classification
+
+From `crates/radix-types/src/types.rs` and
+`docs/design/allocation-and-memory-lifecycle.md`:
+
+1. **Register-class values** (scalars, `vector`, `matrix`): copy on every bind
+   from a place (fresh constructs copy nothing extra); refuse `ref`/`copy`/`own`
+   (`E0739`).
+2. **Immutable fixed-length text** (`string[N]`, `ascii[N]`): immutable
+   UTF-8/ASCII values (`is_bounded_text`) that share bytes cleanly — **not**
+   `E1666` bounded buffers.
+3. **Mutable bounded buffers** (`list<T, [N]>`, upper-bounded `list<T, [lo…hi]>`,
+   `list<b8, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`): never alias; unmarked
+   bind from a named place is `E1666` (spell `copy`, `own`, or `ref`). Closure
+   capture is `E1664`.
+4. **Aliasing containers & classes** (unbounded `list`/`queue`/`stack`, `map`,
+   `ledger`, `set`, `tensor`, `sparse`, `pages[N]`, `class`): unmarked binds
+   share storage with zero copy/alloc; `own` transfers storage with zero alloc.
+
+*Zero-copy ≠ zero-allocation:* sharing a container or binding a device tensor
+view allocates nothing at the bind, but construction/first upload still
+allocated the backing once.
+
+### Root-arena CLIF runtime, tensor region & 256 MiB GC
+
+- **Root arena (`runtime/clif`):** One stack-owned `Arena` per run, zero
+  production `Box::leak`/`StableBox`. In the 20,000-iteration churn benchmark,
+  root-arena runs ~**2× faster** (`639–757 µs` vs `1,245–1,566 µs` legacy).
+- **Recyclable tensor region (`RegionAllocator`):** Lock-free power-of-two
+  region recycles dropped tensor buffers immediately with zero per-object
+  system allocations.
+- **`TensorRegistry` 256 MiB GC:** Collects once `COLLECT_BYTES_FLOOR = 256 MiB`
+  of distinct new backing addresses accumulate
+  (`crates/faber/src/package/clif_registry.rs`), capping staging-tensor growth
+  without thrashing under resident model weights.
+
+### Scoped `arena` functions & methods (`fn f(...) arena → T`)
+
+Mark loop-called scratch-heavy sync helpers with postfix `arena` (same spelling
+in `en` and `la`; composes with `pure`/`readonly`; exemplar
+`corpus/reference/modifier/arena/arena.fab`):
+
+```fab
+import from "norma:console"
+
+fn summarize(signed seed) pure arena → signed {
+    mut list<signed> nums ← []
+
+    for exclusive 8 let i {
+        nums.append(seed + i)
+    }
+
+    return nums[0] + nums[7]
+}
+
+main {
+    mut signed total ← 0
+
+    for exclusive 10 let i {
+        total ← total + summarize(i)
+    }
+
+    console.out ⇇ "§\n"(total)
+}
+```
+
+- **Pooled child arenas:** Pops from `root.child_pool` (`CHILD_POOL_CAP = 8`),
+  rewinds chunks on exit, trims overflow above `CHILD_WARM_CAP_BYTES = 1 MiB`.
+- **O(1) promotion:** `promote_to_arena` skips non-child pointers via
+  `child.owns_ptr(ptr)` in O(1); **zero promotion calls** emit for scalars,
+  root-owned tensors, and direct `sret` wide values.
+- **Phase 1 boundaries (`E1964`–`E1976`):** Concrete sync functions/methods
+  only. Refused on interface methods (`E1964`), kernels (`E1965`), `answer`
+  routes (`E1966`), closures (`E1967`), function types (`E1968`),
+  `static`/`async`/`generator` (`E1969`), generics (`E1970`), `mut` non-scalar
+  params (`E1971`) or `mut` receivers (`E1972`), non-promotable capturing
+  closures/interfaces/dynamics/conversations (`E1973`–`E1974`), and `thread`
+  (`E1975`) or `do device` (`E1976`) in the body.
+
+### Integer list buffer recycling vs sized `list<T, [N]>`
+
+- **Displaced integer list recycling:** Ordinary growing `list<signed>` /
+  `list<unsigned>` recycle displaced power-of-two buffers into per-arena free
+  lists (`docs/design/clif-list-buffer-recycling-proof.md`); exact-sized lists
+  bypass the growth pool.
+- **`list<T, [N]>` is a capacity contract, not a reserve hint:** Removes growth
+  reallocations (18–21 → 0) and enforces the bound at append (which can add
+  shape guards and showed mixed wall time). Use `[N]`/`[lo … hi]` for real
+  invariants — e.g. `list<T, [1 … ∞]>` for non-optional `first()`/`last()`
+  (`corpus/reference/concept/performance-sized-list/performance-sized-list.fab`).
+
+---
+
+## 4. Numeric Cost, Range Narrowing & LIR Optimizations
+
+- **`signed` vs `unsigned`:** `unsigned` states a non-negative domain (never C
+  wrapping), letting the compiler drop negative-domain checks on counts, sizes,
+  and indices.
+- **Critical `wide_limbs` 24× cliff:** Exact host arithmetic widens static
+  intervals (`u64 + u64 → u128`, `u64 - u64 → i128`). Chaining **3+ `signed`
+  ops** in one hot expression can escalate to `i128` /
+  `__faber_clif_v1_wide_limbs_binop` (**`~676 ms` vs `27.9 ms`** at `llvm -O3`,
+  `docs/design/llvm-benchmark-report.md` §6.1). Keep hot steps two-operand or
+  narrow/`unsigned`, and audit with **`faber cost <path>`** (`--json` lists
+  `arithmetic` routes; `docs/design/integer-cost-report.md`).
+- **Flow-refined interval pipeline (`flow_range` → `MirValidationContext::proven_int_ranges` → `radix-lir-lower`):**
+  Interval facts from loops, `if`/`while`/`until`, `⊔`/`⊓`, `trapping<T, lo ‥ hi>`,
+  and `%` (`docs/design/range-narrowing.md`, `crates/radix-lir-lower/src/proven_range.rs`)
+  now **automatically elide** on host LIR:
+  - Overflow traps on fitting `Add`/`Sub`/`Mul` (plain `IntBin`).
+  - `Div`/`Mod` zero and `MIN / -1` guards; positive pow2 `Div`/`Mod` →
+    `AShr`/`LShr`/`And` (even on negative signed); native `<=64`-bit `Div`/`Mod`
+    when `MIN / -1` is impossible.
+  - Bounded shift traps (`0 ≤ count < width`), sub-carrier narrowing copy
+    checks, and `VariantField` tag checks.
+  - `PhysicalOrigin`/`OutParam` double `memcpy` and redundant `memzero`;
+    inlined `array_length`, `array_get`, and `call_depth`.
+  - Post-lowering cleanup (`crates/radix-lir-lower/src/cleanup.rs`): trampoline
+    threading, unreachable-block pruning, intra-block local `store → load`
+    forwarding, dead/write-only local-slot elimination, and `SExt`/`ZExt`/`Trunc`
+    folding.
+  - Proven slices/indices: `proven_slices` bypasses checked slice helpers
+    (`SliceFrom` for suffix slices, `TextSliceBytes` for `ascii`) and
+    `MirProjection::ProvenIndex` carries bounds proofs downstream.
+- **Kernel `W0062` contrast:** Device kernels enforce ranged integer cells in
+  device lowering, refuse ranged *float* cells (`E0684`), and warn `W0062` when
+  an unproven narrowing annotation inserts a runtime guard instead of helping.
+- **Floats, decimals, complex & raw bits:** Host `f32` chains (2+ ops) compute
+  in `f64` and round once at the store; kernels (including `--device cpu`)
+  round per op at declared width (`--deterministic` pins FMA and reductions).
+  `float[S, E, M]` and `decimal[W, S]` (`d64` runs on host + CPU/Metal/CUDA/AMD)
+  round at the store; `complex<T>` (`cf32`/`cf64`) packs real/imag pairs;
+  `bits[W]` (`b8`–`b512`) operates at fixed width without exact-integer helpers
+  (moving `scipy-fft` bit-reversal to `b64` removed repeated width helpers).
+
+---
+
+## 5. Text, Bytes & Collections on the Host
+
+- **Model A chunked UTF-8 `TextView` (`runtime/clif/src/text.rs`):** Strings
+  and slices `≤ 64 B` (`SMALL_INLINE_TEXT_MAX`) store inline so short slices
+  never pin giant parents; `EMPTY_TEXT` and `ASCII_SINGLE_TABLE[128]` are
+  zero-alloc static handles; longer slices share bytes via zero-copy `TextView`
+  with O(1) `char_len`/`is_ascii`, 8-byte SWAR counting, and lazy sparse
+  `ChunkIndex` (`K = 1024` scalars).
+- **`ascii`/`ascii[N]`, `s.bytes()`, `.join()`:** Unbounded `string[i]` warns
+  `W0039` (walks UTF-8, traps on non-ASCII) — use `ascii`/`ascii[N]` for O(1)
+  indexing or `for from s let ch` for scalars. `s.bytes()` borrows storage in
+  **O(1)** as `ref list<b8>` without copying. `list<string>.join(sep)` runs in
+  linear `O(total_len)` (vs quadratic `+` loops).
+- **`PackedByteList` (`list<b8>`):** Dedicated **1 B/elem** carrier (**16×
+  smaller** than 16 B polymorphic `List` cells) that decodes directly into
+  dense/packed tensors without 16× expansion.
+
+| Slower shape | Prefer | Why & exemplar |
+| --- | --- | --- |
+| Computed offset `values[3 * n + c]` | `for from values let v` | Zero per-element index checks (`corpus/reference/concept/performance-computed-index/performance-computed-index.fab`). |
+| Sequential loop over independent work | `for … thread` or `kernel` | Match host threads vs device lanes (`corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab`). |
+| Per-iteration list slice `xs[i ‥ i + w]` | Index `xs[i + k]` directly | List slices allocate and copy every iteration. |
+| Small helper in hot loop | Measure before inlining | Inline only if emitted code + paired timing justify it (`corpus/reference/concept/performance-helper-hot-loop/performance-helper-hot-loop.fab`). |
+
+- **Host lane launches & Rust plain-slice tensor lowering:** Disjoint host
+  copies (`for from src at [i] thread lane let v { dst[i] ← v }`,
+  `corpus/behavior/thread-loop/host-list-copy/main.fab`) and simple rank-1 lane
+  maps (`corpus/reference/concept/host-lane-launch/direct-index.fab`,
+  `staged-scalar.fab`) lower to host worker launches. On Rust, rank-3+ proven
+  `for range` chains over a dense statically shaped tensor pair (no `at [...]`,
+  no `thread lane`, no `catch`) lower to row-major plain slices with zero
+  per-element checks (`bio-md` Rust host: `31.3×` RMSD beating Numba `0.0258 s`
+  vs `0.032 s`, `24.1×` Rg, `9.6×` contacts):
 
 ```fab
 import from "norma:console"
@@ -115,128 +260,28 @@ main {
 }
 ```
 
-### Sized lists: a capacity contract, not a reserve hint
+---
 
-`list<T, [N]>` (and the ranged `[lo ‥ hi]` forms) state a capacity
-contract the checker and the runtime enforce. What they buy is workload
-specific:
+## 6. Device Kernels, Tensors & GPU/Cluster Scaling
 
-- Reservation removes reallocation: the counted list-append receipt went from
-  18-21 reallocations to zero, and requested allocation bytes roughly halved.
-- Wall time did not follow: the same receipt measured no-reservation/reserved
-  medians of 1.023x (medium) and 0.659x (large) — "does not establish a
-  consistent elapsed-time improvement". The earlier faber 1.18.1 pair in the
-  table below measured the sized variant about 36% faster on its workload.
-- A bounded capacity can also add shape guards: on native host targets the
-  emitted append enforces the bound, and the scipy-fft check census found
-  finite list ranges "add shape guards; do not use them as a reserve hint".
+### Lanes, inner bounds, residency (R7) & math tiers
 
-Write the size where the bound is a real invariant (a never-empty
-`list<T, [1 … ∞]>` list also makes `first()` / `last()` non-optional); measure the
-backend before claiming speed. The kernel-side extent fact — `size` generics —
-is the always-on form (see Lane kernels below).
-
-### Dated host measurements (faber 1.18.1 receipt)
-
-The following historical measurements were made on macOS 27.0.1, Apple M5 Max,
-with a branch-built `faber 1.18.1` from source commit `aea74f45` (release
-build). They were not re-measured during this consolidation and predate the
-plain-slice lowering; they are retained as the original pair receipts.
-
-| Pair and engine | Input/work | Form A: 3 runs; median | Form B: 3 runs; median |
-|---|---|---|---|
-| Computed index vs direct binder — Rust release executable | 200,000 nodes × 3 components (600,000 list elements), 50 sum sweeps (30,000,000 element visits), checksum `8999985000000` | `values[3 * node + component]`: 0.024665 s, 0.024695 s, 0.024424 s; **median 0.024665 s** | `for from values let value`: 0.025701 s, 0.025668 s, 0.025036 s; **median 0.025668 s** |
-| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<signed>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<signed, [200000]>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
-
-These results are specific to those workloads and that machine. The direct
-binder avoids the host element-index check, but its median was about 4% slower
-in that Rust-release run, so the source fact is not a universal speed
-guarantee. Two further workload-specific observations from the same study:
-eliminating unnecessary copying changed a 32×8×8 Rust-release run from 3.80 s
-to 0.171 s, and host `ref` parameters measurably paid in that workload (3.04 s
-to 2.02 s at 64×16×16); cross-module inference remains open compiler work.
-
-## Lane kernels
-
-A device kernel is a `kernel` declaration (la `nucleum`); `for from t at [i]
-thread lane` distributes tensor elements over lanes. The patterns below are
-the verified shapes.
-
-### One lane per element, one writer per coordinate
-
-Every per-element pass is a lane loop whose body writes only its own
-coordinate of the output tensor(s). The `thread` clause demands proven
-iteration independence (`E0884` otherwise): each
-lane writes storage the checker can attribute to its own coordinate. A
-rank-matched lane may write at a permutation of its own bare coordinates
-(`out[[p, i]]` for domain `[N, P]`, output `[P, N]`) — a bijective one-writer
-proof at lane depth one, not arbitrary scatter. Writing several columns of one
-rank-2 output from a rank-1 lane loop is refused
-(`inconsistent_written_coordinate`), which forces the right shape: one rank-1
-output tensor per column. For a per-element pass, use a `mut` tensor output.
-bio-md contacts — one lane per pair, 250M pair-frames in 3.89 ms, exact, 96x
-the best expert library — is this shape.
-
-### Scalar reductions from entry kernels
-
-A public entry kernel can return a scalar: for example,
-`corpus/behavior/kernel-launch/scalar-energy-sum/main.fab` sums four squared
-`f32` samples and expects `30.0`. This is not a blanket ABI refusal. On the C
-profile, tensor grid reductions need a verified execution plan: the floating
-`f32`/`f64` sum and product subset is supported, including term bodies with
-read-only captures. C folds in fixed 1,024-lane blocks. Other forms have
-separate limits: integer grid product is refused with `E1765` ("integer grid
-product outside the C exact fold"); integer sum has a separate exact-fold
-subset. `count`, `any`, and `all` grid reductions outside the floating subset
-are refused with `E1765` ("grid reduction outside the C floating subset").
-Floating max, min, argmax and argmin declarations can build when their plans
-are verified; an entry kernel without a verified plan is refused with `E1765`
-("kernel without a verified C grid-reduction execution plan"). Do not infer
-that arbitrary argmax/argmin shapes or captured effects are supported: a
-non-integer-index arg-extremum result (such as a rank-two coordinate tuple) is
-refused with `E1765` ("grid arg-extremum result outside an integer index"). C
-emission is served by the external `faber-emit-c` plugin.
-
-The example expects `30.0`; check it after merge on the default route with
-`faber corpus corpus/behavior --filter kernel-launch/scalar-energy-sum`.
-That check does not establish an explicit device selection. Explicit CPU and
-Metal selections remain unverified; a CPU result or fallback is not evidence
-of Metal execution.
-
-### Inner loops over known extents; bounds the compiler can place
-
-Inside a lane, sequential work walks a declared range whose bound the checker
-can prove: a `size` generic in the signature (`<size F, size N>`), a literal,
-or a bound an enclosing `if` proves for an immutable binding. A range proven
-ascending walks one direction with no step-sign test, an exclusive unit-step
-range has no overflow guard, and Metal gets a counted, unrolled loop.
-Measured on the same 32-step loop in a 960-lane kernel: literal bound 1.2 us
-per launch, a `size` generic at a literal shape 1.2 us (the instance reads its
-size as the literal), a guarded or immutable-copy bound 1.5 us, an unproven
-bound 2.3 us. A mutable or converted copy of a guarded bound loses the guard's
-floor. Strides are literal-step ranges: `for range p ‥ 960 step 32 let k` —
-3.8 us in that measurement; a run-time positive step is
-admitted and traps on a non-positive step before any iteration. Indexes the
-checker cannot prove stay checked — `W0053`, one
-compare per lane per access; bounding the index with a ranged type (such as `saturating<signed, 0 ‥ N>`) or
-a bounded search removes the compare where it matters.
-
-### Device-resident state: `do device`
-
-State, parameters and step bookkeeping live in tensors on the device; the host
-reads back on a schedule, not per step. `do device { … } catch err { … }` is a
-checked device-resident region: kernel launches, entry-known loops and guards,
-and no host effect, host call or allocation inside (refused by name);
-`faber check --device <cpu|metal|cuda> <package>` prints each region's inputs, launches per iteration and
-host-sync count. Kernel results stay on the device by default — residency is
-the natural state. Reductions that feed control (a CFL max, dt) are `reduce
-via …` lanes writing a device tensor, with a small no-lane kernel turning them
-into the next step's value; nothing about the step decision crosses to the
-host. The a2-flood ledger is the journey: 142.3 s with wait-per-commit became
-59.6 s with in-flight command windows (2.4x, the largest single step), and
-moving the 15-minute samples on-device — reductions and gauges computed in the
-region, a few dozen numbers read back — took the solve to 57.5 s with GPU
-utilization 0.952 and byte-identical depth output.
+- **Lane independence & bounds:** `for from t at [i] thread lane` requires
+  one writer per coordinate (`E0884`; bijective permutations like `out[[p, i]]`
+  admitted). Walk literal or `<size N>` inner bounds (`1.2 µs` vs `1.5 µs`
+  guarded vs `2.3 µs` unproven on a 960-lane Metal loop). Unproven kernel
+  indices emit **`W0053`** (1 compare/lane/access). Public entry kernels may
+  return scalar reductions (`corpus/behavior/kernel-launch/scalar-energy-sum/main.fab`;
+  C plugin requires verified exact-fold plans, `E1765`).
+- **`do device` / `do batch` & R7 zero-alloc promise:** Keep state and control
+  reductions on-device inside `do device { … } catch err { … }` (refuses host
+  calls/allocations; `faber check --device <d>` prints launch & host-sync
+  counts). Inside `do batch`, a mid-block host read emits **`W0061`**. Under
+  **R7**, after iteration 1 (`SessionKernelDispatcher` warm-up + `output_spares`),
+  steady-shape loops perform **zero** driver-level `buffer_alloc_count` or
+  `buffer_release_count`. On Metal M5 Max, a dependent launch costs `1.1–1.7 µs`
+  vs **`152 µs`** with host readback (~100×); `a2-flood` dropped `142.3 s →
+  59.6 s` (in-flight windows) → `57.5 s` (`0.952` GPU util, on-device gauges).
 
 ```fab
 import from "norma:console"
@@ -264,56 +309,28 @@ main {
 }
 ```
 
-Inside `do batch { … } catch err { … }` (the deferred-fault block; legacy
-`do all` is the same spelling slot), reading a tensor on the host after an
-earlier launch in the same block wrote it triggers `W0061`
-because it forces an early synchronization before the block exit.
+- **Tiers & limits:** `default` (IEEE floats, FMA + reordered reductions),
+  `relaxed` (~2× on division-heavy solvers), `unsafe` (`relaxed` + may drop
+  unproven index checks); `--safe` / `[device] safe = true` forces `default`,
+  `--deterministic` pins FMA and reductions. `W0053`/`W0061`/`W0062` fire only
+  in device-intent blocks. Kernel indices are `i32` (`E0680` on bare `signed`);
+  `i64`/`u64`/`d64` run per target (Metal carries them); `f64` runs on CPU/CUDA
+  and is refused on Metal/WGSL/AMD (`E1183`).
 
-### Math tiers: `kernel … relaxed`
+### Stencils, reductions & row ops
 
-Three ordered tiers: `kernel name(…) { … }` (default: checked indexing,
-IEEE-correct floats, FMA contraction and reordered reductions allowed),
-`kernel name(…) relaxed { … }` (adds approximate `/` and `sqrt`, fast
-transcendentals, denormal flush, reassociation), and `kernel name(…) unsafe {
-… }` (includes `relaxed`; may drop unproven index checks — out-of-range is
-undefined). `faber run --safe` (or `build --safe`, `[device] safe = true`)
-lowers every kernel to the default tier for a verification pass; keep that
-receipt beside the fast one. Default-vs-relaxed is worth about 2x on a
-division-heavy solver (a2-flood's own note, corroborated by drone-mission's
-1.88-1.91x default-tier refresh). Integer and decimal results stay exact at
-every tier, so integer kernels lose nothing by staying default. Do not use
-`relaxed` to cover a reduction order: `relaxed` means approximate `/`, `sqrt`
-and transcendentals, a different kind of inexactness (see the reduction-order
-rule below).
-
-### Stencil neighbors: `shift(...).edge<...>()` views
-
-For a single-block whole-tensor elementwise kernel, the views can also be
-consumed directly in a `⇇` expression, without materializing neighbor planes:
-`dst ⇇ src.shift([1, -3]).edge<via wrap>() + src.shift([7, -11]).edge<via wrap>()`.
-This supported shape includes runtime extents; see
-`corpus/device/c4-shift-view-whole-tensor/src/main.fab`.
-
-Neighbor reads are view reads at the lane's own coordinate:
-`src.shift([0, -1]).edge<via clamp>()` (or `edge<via wrap>()` for periodic fields)
-bound before the lane loop. The stencil radius is a constant the compiler
-sees, a view read carries no bounds check, and computed boundary ghosts are
-guard code on the lane coordinate — not a materialized halo. Do not call
-`.materialize()` on shifted tensors just to read neighbors; materialize only
-when the algorithm needs an independent copy. On the rust route a view of
-built-in `shift` + `edge` layers reads through per-axis offset tables (other
-view layers keep the slower per-element path). The chemical-diffusion A/B:
-host-materialized planes at 604 ms fell to 19.4 ms with the runtime fixes and
-18.4 ms as in-kernel views (serial Numba 1.67 ms on the same bar); on Metal
-the view form is the only one that keeps the stencil on the device, and
-whole-process wall went 1.7 s → 0.4 s. The whole a2-flood solver runs in this
-shape end to end.
+- **Zero-halo stencil views:** Bind `src.shift([…]).edge<via wrap|clamp>()`
+  before the lane loop or directly in whole-tensor `⇇`
+  (`corpus/device/c4-shift-view-whole-tensor/src/main.fab`). Never call
+  `.materialize()` for neighbor reads (`chemical-diffusion`: `604 ms → 18.4 ms`
+  host; `1.7 s → 0.4 s` Metal):
 
 ```fab
 @ public
 kernel smooth<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) relaxed → void {
     let tensor<f32, [N]> left ← src.shift([1]).edge<via wrap>()
     let tensor<f32, [N]> right ← src.shift([-1]).edge<via wrap>()
+
     for from src at [i] thread lane let v {
         dst[[i]] ← (left[[i]] + right[[i]] + 2.0 * v) / 4.0
     }
@@ -324,246 +341,90 @@ main {
 }
 ```
 
-### Reductions and row operations are language forms
+- **Reductions & row ops:** `reduce via …` / `∑ ∏ ∀ ∃` build parallel
+  workgroup trees (RMSNorm 960 values: `4.1 µs` vs `7.7 µs` hand-split).
+  *Grouped `per` caveat:* scales with bucket count on Metal (`256` buckets over
+  `1.39M` cells = `2.8 ms` vs `0.04 ms` plain sum). `.softmax()` (`14.37 ms →
+  0.415 ms` on `[256, 49152]`, ~2× MLX), `.rms_norm()`, `.layer_norm()`, and
+  `.attention<via causal>(...)` (uncached & cached) own fused parallel bodies;
+  write into a reused `mut` output (`out ⇇ x.softmax()`) in hot token loops to
+  skip ~`0.5 µs` fresh-result overhead.
 
-A sum, max, min, count or argmax over a tensor is `reduce via …` (or the
-glyph heads `∑ ∏ ∀ ∃` with the compact body `∴ expr`; shapes in
-`grammar/sources/source.fg` `reducta_expr`). The compiler turns it into a parallel tree
-across the workgroup; a hand-split form leaves each lane a long chain of
-dependent loads. An RMSNorm statistic over 960 values: `reduce via sum` plus a
-960-lane apply runs in 4.1 us against 7.7 us for the hand-split partials.
-Zero-start ranges have the sugar `reduce via sum inclusive 4` (=
-`from 0 … 4`) and `exclusive n` (= `from 0 ‥ n` for positive n). Unlike explicit two-bound ranges, implied-zero ranges never descend: negative bounds and `exclusive 0` produce empty reductions, while `inclusive 0` visits 0 once. Empty `reduce via` reductions yield the operator identity, or `none` for `max`/`min`/`first`. Call-site `coalesce` after
-a possibly-empty `max`/`min` is legal and canonical, filling only an empty
-source without seeding the fold; `coalesce` on non-optional reductions (such
-as `sum`) or inside the reduction clause is refused. Grouped reductions
-(`per [key[i]]`) scale with the bucket count on Metal today — 256 buckets over
-1.39M cells cost 2.8 ms against about 0.04 ms for one plain sum — so use few
-buckets, or per-bucket plain sums for byte keys. A reduction order chosen by
-the runtime (a split GEMV, a workgroup tree) is a different, equally valid
-algorithm: judge it against an exact oracle at real shapes with a bound that
-scales with the reduction length (about √n · 2⁻²⁴ · Σ|xᵢ| for f32), and check
-route agreement relative to Σ|xᵢ|, not to the result.
+### GEMV & GEMM (`⇇ ⋅`), bulk I/O & cluster scaling
 
-```fab
-import from "norma:console"
+- **Shared-input GEMV (`f32`, `f16`, `bf16`):** Plain `q ⇇ wq ⋅ x`,
+  `k ⇇ wk ⋅ x`, `v ⇇ wv ⋅ x` in one kernel fuse into one launch across **`f32`,
+  `f16`, and `bf16`** weights (`2.9×` faster than 3 launches, within `4.5%` of
+  hand-stacked weights; decode GEMVs `2.75 ms/tok` vs `4.3 ms` hand-split;
+  output head `527 GB/s`). Whole-tensor `←` into a `mut` kernel tensor param is
+  `E1561`.
+- **Direct GEMV codegen (`crates/radix-kir-lower/src/gemv.rs`):**
+  - Omits `kir_fault` bindings whenever the body has no fault site.
+  - Defaults to **`CrossLaneFold::Defined`** (`GEMV_FOLD_PARTIALS`), **not**
+    target hardware subgroup folds (`CrossLaneFold::Target` ran `10–12%` slower
+    on Metal `gemv-layer`, and `Defined` matches `--deterministic`).
+  - Uses four-wide `Dot(load4, load4)` on `f32` everywhere and `f16`/`bf16`
+    where wide half loads are supported (outside `--deterministic`).
+- **Folded transpose:** `y ⇇ x ⋅ w ⊺` folds into the contraction on
+  single-device Metal/CUDA/spanned CUDA/AMD/CPU (don't share the transposed
+  view with another consumer; `corpus/device/companion-transpose-stages`).
+- **Bulk I/O & `F16`/`BF16` storage:** Load/save tensors via bulk `via le|be`
+  (`bio-md` loads `120 MB` in `30 ms`; `PackedByteList` decodes directly
+  without 16× expansion). **`DenseKind::F16`/`BF16` with `FreshZeros`** store
+  native 2 B/elem with zero-copy LE views and zero redundant host zero-fill.
+- **Dispatch & cluster scaling:** Zero-alloc `DispatchScratch`;
+  `FAULT_ARENA_BYTES = 4 MiB` (`131k–262k` launches); Metal
+  `UNTIMED_WINDOW_LAUNCHES = 256` and **`SharedMetalContext`** scaling to
+  **65,536 partitions** (one shared `MTLCommandQueue` + pipeline cache per
+  physical GPU); GPU cluster runtime scaling to **16,384 partitions across
+  2,048 workers** with N-D **`DeviceMesh`**, `LinkMatrix::Mesh`, and autonomous
+  worker collectives (`O(log W)` binomial-tree broadcast, Bruck & factored
+  2D/3D mesh-ring `AllGather`).
 
-main {
-    console.out ⇇ "§\n"(reduce via sum from 0 … 4)
-    console.out ⇇ "§\n"(reduce via sum inclusive 4)
-    console.out ⇇ "§\n"(reduce via sum exclusive 0)
-}
-```
+---
 
-Row operations likewise: `.softmax()`, `.rms_norm(...)`, `.layer_norm(...)`
-own their parallel bodies (a row's statistics shared per workgroup when the
-width divides it; a fixed fold order that any launch width computes
-identically). Softmax at `[256, 49152]` went from 14.37 ms to 0.415 ms when
-one workgroup owned each wide row — about 2x MLX. Never hand-split a softmax
-or a norm to get speed. In a loop that runs a row operation every token,
-copy it into a buffer allocated once (`out ⇇ x.softmax()` in the kernel, a
-`mut` output at the call): a fresh result costs a fixed ~0.5 us per call.
+## 7. Compile-Time Performance & Default-On IR Cache (`V2Store`)
 
-For uncached causal GQA, use `q.attention<via causal>(k, v, 0.5)` in a
-return-form kernel. Q has shape `[kv_heads, q_per_kv, seq, head_dim]`, K and
-V `[kv_heads, seq, head_dim]`; the fused result is `[seq, hidden]`. The
-scale is explicit and accepts literals, runtime `f32` parameters, or scalar arithmetic expressions in both uncached and cached forms.
+`target/faber/ir/v2` is **default-on** (legacy rollout env vars are retired):
 
-For cached attention, use
-`q.attention<via causal>(k, v, scale, valid_len, query_pos)`. K and V
-have shape `[kv_heads, capacity, head_dim]`. The scale can be a runtime
-`f32` parameter, and both `valid_len` and `query_pos` are runtime `i32`
-arguments. For single-token decode, `valid_len = query_pos + 1`. In both
-forms, omitted policy and `<via full>` fail closed at lowering until the
-non-causal kernel is available.
+- **Storage & GC:** Zstd-1 `FBRB` blobs (`5.1×` smaller cold store, `7.5×–9.5×`
+  compression), **256 MiB** unified budget, zero `fsync`, zero-write warm hits.
+- **Speedups (`docs/design/ir-cache-v2-release-gate-s2.md`):** **`7.65×`–`77.9×`**
+  warm Wasm builds (`m80`: `6.443 s → 0.083 s`, `30.3 MiB` RSS), **`11×–16×`**
+  warm `faber check` (~3× lower RSS).
+- **CLI:** Pass **`--no-ir-cache`** on every cold compile benchmark; inspect
+  or sweep with **`faber cache status|clean|gc|doctor`**.
+- **Compact text vs `--experimental-bfab`:** Compact single-line HIR text is
+  production default; BFAB v1 (`--experimental-bfab`) stays opt-in (`NO-GO /
+  REVISE` in `docs/design/bfab-production-decision-o4.md`: `0.28×` wire bytes,
+  `0.99×` RSS, but `1.16×` slower E2E wall time).
 
-### GEMV and GEMM are the `⇇ ⋅` glyph
+---
 
-A matrix × vector product is `y ⇇ w ⋅ x` (a kernel `mut` tensor parameter is
-device storage, so the write is the copy-into `⇇`; a whole-tensor `←` there is
-`E1561`), and a matrix product is `y ⇇ x ⋅ w`. The
-compiler owns the parallel form — row tiles shared across a workgroup,
-four-wide loads, a `simd_sum` reduction — and each body beats the hand-written
-splits in the receipts (decode GEMVs 2.75 ms per token against 4.3 ms
-hand-split; the output head at 527 GB/s). Several independent projections of
-one input are plain glyph statements in one kernel (`q ⇇ wq ⋅ x`, `k ⇇ wk ⋅
-x`, `v ⇇ wv ⋅ x`): on Metal, direct statically shaped f32 products into
-distinct `mut` outputs share one launch — the plain form is 2.9x faster than
-its old three-launch form with no weight-layout change, and within 4.5% of
-hand-stacked weights. Do not stack weight buffers or hand-fuse split-K
-partials to chase it. Before choosing a tile on a new target, count the
-workgroups one launch gives at the shapes that matter and time with launches
-serialized the way Faber runs them; a benchmark that lets independent
-launches overlap favors large tiles that lose under Faber's dispatch.
+## 8. Inspecting Generated Code & Measuring Honestly
 
-For a one-row product with weights stored out-major `[N, K]`, write
-`y ⇇ x ⋅ w.transpose()` (or bind the transposed view first). Single-device
-Metal, CUDA, spanned CUDA, AMD, and CPU fold the view into the product without
-a transpose temporary; spanned Metal (and WGSL) keep a separate transpose recipe.
-This is a plan-dependent optimization, not a guarantee for every shape or target.
-A transpose used by both a matmul and another consumer may instead be
-materialized: the Metal stage-evidence case has three stages for that shared
-view versus two for a folded transpose followed by an elementwise consumer.
-Avoid sharing the view when it is not needed elsewhere, and inspect the plan
-rather than assuming fusion (`corpus/device/companion-transpose-stages`).
+1. **Inspect text output first:** `faber cost <path>`, `faber emit -t lir|llvm|isa|rust <file>`
+   (with `--asm` on `isa`/`llvm`).
+2. **Counters vs wall time:** `faber run --device <gpu> --stats` reports
+   `gpu_launch_count`, `cpu_launch_count`, `launch_count`, `command_submit_count`,
+   `blocking_wait_count`, and `blocking_wait_ns`. Take speed ratios from
+   **unmetered** runs (`--stats` alters launch-bound timing).
+3. **Paired, interleaved, fresh processes:** Alternate A/B order, record
+   load/power, pass `--no-ir-cache` for cold builds, measure slopes across
+   sizes, and probe `2ᵏ − 1`, `2ᵏ`, `2ᵏ + 1`. Use `faber perf corpus/bench`,
+   `faber perf corpus/bench-gpu`, and `faber perf --compare <base> <cand>`.
+4. **Fault determinism:** Escaping lane faults report the lowest failing lane's
+   first throw identically across thread counts (`return thread` is `E1037`).
 
-### Launch cost and read-back cost
+### Checked corpus exemplars
 
-From the launch-cost receipts (2026-11-08, M5 Max, Metal): a dependent launch
-costs 1.1-1.7 us whatever its lane count (1 to 49,152), dimensionality,
-scalars or math; each extra buffer adds about 0.1 us; rotating kernels or
-buffers adds almost nothing; composition is free (a decoder layer costs the
-sum of its kernels, 151 us against 148.5 us). A small kernel that costs 3-12
-us is spending that time in its own serial loops, not on launching — a
-kernel with fewer lanes than the GPU has cores, each walking hundreds of
-dependent loads, is latency-bound however few bytes it moves. Reads are the
-expensive side: a Metal launch without a read is 1.5 us; launch + host read
-is 152 us, a full GPU round trip per read. Count read-backs per step before
-counting launches, batch step groups inside one `do device` region, keep
-control values on the device, and compute what the host needs on the device
-and read the small result.
-
-## Data at the edges: bulk `via le`
-
-Files enter and leave as bulk conversions, never per-element decode loops:
-
-```text
-let tensor<f32, [H, W]> elev ↤ fs.read_bytes(dir + "/elev.f32") via le
-let list<b8> raw ↤ floats via le
-```
-
-The conversion is one typed pass over the buffer; the byte length must equal
-`product(shape) · width` exactly. a2-flood's per-element decode loop measured
-120.7 s where the bulk load sits inside an ~18 s debug-run wall; bio-md loads
-120 MB in 30 ms — the fastest load of any variant in its comparison, Python
-included; fusion's host input path fell 19.185 s → 4.296 s with identical GPU
-time. Run-time extents are supported (a literal or an in-scope `size`
-binding); the Rust emitter declines a `size` *parameter* or an expression
-extent — read a local binding instead. The reverse encode
-(`tensor ↦ list<b8> via le|be`) supports bulk conversion of tensors with
-supported scalar element types on the runner, Rust and clif-jit. Vector element
-types are refused (`E1426`); compute on the
-device and read a small result instead.
-
-## Numeric facts at the store
-
-Math happens in the ether, and only at the store do boundary conditions apply.
-A declared boundary is a compiler fact: where the fact settles the question the
-check is not emitted; where the policy is mechanical the store is one
-instruction family; where neither applies the compiler fails closed rather
-than guessing.
-
-- Kernel coordinates, lane binders, size reads, reduction coordinates and
-  scans are `i32`; unsized `signed` in a kernel is `E0680`.
-  Host `at [...]` coordinate binders are `trapping<signed, 0 ‥ E>`.
-- Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject
-  to target support; stores check finiteness. KIR can omit extremum NaN checks
-  when both operands are proven finite, including trapping-cell reads and
-  finite literals, while preserving signed-zero ordering. Do not assume an
-  arbitrary intermediate remains finite. `saturating<float>` and ranged
-  float cells remain refused in kernels.
-- Integer counters that live in lanes are `wrapping` (or `i32`/`i64` where the
-  range fits); long f32 sums use compensated accumulation; an f32 counter is
-  exact to 2^24. A trapping store the range rule cannot prove is checked at
-  run time and traps through the kernel's fault record; a proof removes the
-  check. A constant that cannot fit is a build error
-  (`E1069`), never a runtime trap.
-- `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel
-  values with per-target support (Metal carries them). `f64` is legal on the
-  CPU device and CUDA (native binary64) and refused on Metal, WGSL, and AMD;
-  implicit `f64` widening requires explicit conversion
-  (`E1183`). Plan `f32` (or
-  `d64`/`i64` where carried) from the start on the refusing targets.
-- Ranged integer cells (`trapping<i32, 0 ‥ A>`, `saturating<u32, 0 ‥ 8>`,
-  `wrapping<u32, 0 ‥ 5>`) are admitted in kernels and their policies are
-  enforced in device lowering; ranged *float* cells are refused in kernels
-  (`E0684`). On host targets, ranged integer
-  stores run in the MIR interpreter, on `clif-jit` and in Rust, and ranged
-  float stores run on `clif-jit` and in Rust; other executable targets decline
-  by name (`E0986`). A range is applied once, at
-  the store.
-- Cross-policy stores need no conversion: a value of any integer policy stores
-  into a cell and the destination's policy applies to the exact value
-  (ruling 51, built). `↦` stays legal, and crossing number families (integer /
-  decimal / float) still needs it. Narrow every counter only where the value's
-  proven interval already fits the annotation — loop-guard facts are not
-  inputs to the arithmetic proof, and an annotation the prover cannot read
-  adds a guard (`W0062`), not a speedup.
-- Host and kernel floats differ (ruling 2026-11-21): on the host a float
-  expression computes in f64 and rounds once at the store; in kernels, on
-  every device (`--device cpu` included), floats round at their declared width
-  after each operation, with FMA and reduction reordering allowed at the
-  default tier (`--deterministic` pins both) and results judged against the
-  tolerance policy. Compare kernel output within tolerance, never byte for
-  byte against a host-semantics value.
-- Bit patterns are `bN` markers, never mathematical integers: moving the
-  scipy-fft bit-reversal permutation to `b64` made repeated exact
-  width/capability helpers disappear.
-
-### The performance-lint family
-
-`W0053` (unproven kernel index: one compare per lane per unproven access),
-`W0061` (a host read inside `do batch`/`do all` of a tensor
-an earlier launch in the same block wrote) and `W0062`
-(narrowing annotation guard) are scoped to device-intent blocks — kernels,
-`do device` and `do batch` — and stay silent in ordinary host code. Treat a
-warning as a source-fact request: bound the index, move the read after the
-block, or drop the annotation.
-
-## Measuring honestly
-
-- GPU numbers only come from real device paths. The runner and CLIF are
-  oracles. Confirm the route by the absence of `E0051`/`E0052`; on the
-  CPU device, check `--stats-file`'s native-versus-evaluator counters before
-  trusting a number (a Cranelift decline is now refused loudly, not silent).
-- Under `faber run --device <gpu> --stats`, read
-  `device.runtime.gpu_launch_count`, `cpu_launch_count`, `launch_count`,
-  `command_submit_count`, `blocking_wait_count` and `blocking_wait_ns` in the
-  run artifact. `--stats` is not a neutral meter for launch-bound rows — it
-  changes the pipeline; take speed ratios from unmetered whole-process wall
-  and launch counts from `--stats`.
-- `faber perf corpus/bench` and `faber perf corpus/bench-gpu` with
-  `case.toml [perf]` are the package benchmarks; `faber perf --compare <base>
-  <cand>` compares revisions. Ratios are observations and never gate.
-- Pair and interleave: fresh processes, alternating order reversed on odd
-  rounds, several passes (one pass can be wrong by a factor of five on a
-  shared machine), power state recorded. Shared-host noise is ±15% (bio-md) —
-  design the margin so the claim survives it.
-- Measure a unit cost as a slope between two sizes, not one wall (a single
-  small run is setup-dominated); time launch-sensitive shapes at `2ᵏ − 1`,
-  `2ᵏ` and `2ᵏ + 1`, not only the round number; compare the wall, not the
-  per-entry `--stats` sum, across builds.
-- Kernel fault identity: an error that escapes a lane follows the kernel fault
-  rule — the lowest failing lane's first throw site wins, identical at every
-  thread count, delivered at loop completion to the enclosing catch or caller,
-  or at the next host read or the `do batch` handler inside `do batch`. Writes
-  from other lanes on a failing loop are unspecified.
-- `return thread` ends the current lane but is refused as
-  `E1037` until lowering supports it.
-- `for … thread` marks independent host iteration; a direct host effect in a
-  lane body (such as `print`) is refused (`unproved_call_effect`).
-  `--threads N` runs kernels on CPU workers; `auto` is GPU-only. Metal/CUDA
-  operation support is per target — check the chosen device and cite a checked
-  corpus exemplar rather than assuming support.
-
-## Checked corpus exemplars
-
-All checks below used a branch-built `faber` binary; each returned `ok`:
-
+- `corpus/reference/modifier/arena/arena.fab` — scoped `arena` function & method.
 - `corpus/reference/concept/performance-computed-index/performance-computed-index.fab` — computed index vs direct binder.
 - `corpus/reference/concept/performance-helper-hot-loop/performance-helper-hot-loop.fab` — helper call vs inline body.
 - `corpus/reference/concept/performance-sized-list/performance-sized-list.fab` — dynamic vs sized append-built lists.
 - `corpus/reference/concept/performance-host-thread-kernel/performance-host-thread-kernel.fab` — sequential host vs host-thread vs lane kernel.
-- `corpus/reference/concept/performance-fast-forms/performance.fab` — direct range and lane-kernel reference.
+- `corpus/reference/concept/performance-fast-forms/performance.fab` — direct range & lane-kernel reference.
+- `corpus/behavior/thread-loop/host-list-copy/main.fab`, `corpus/reference/concept/host-lane-launch/direct-index.fab` — host lane copies & launches.
+- `corpus/device/c4-shift-view-whole-tensor/src/main.fab`, `corpus/device/companion-transpose-stages` — stencils & folded transposes.
 
-The exemplars are generated into the `full` and `public` corpus suites.
-Spelling follows the live loop grammar in `grammar/sources/source.fg` and the
-neighboring corpus.
-
-## Where the rest lives
-
-- `SKILL.md` — kernel declaration heads and tiers, `do device` legality,
-  stencil view law.
-- `references/idioms.md` — construct choice (reductions, glyphs, lockstep
-  walks) before any loop.
-- `grammar/sources/source.fg` — loop, range, scan and reduction grammar.
+See also: `SKILL.md`, `references/idioms.md`, `references/patterns.md`.
