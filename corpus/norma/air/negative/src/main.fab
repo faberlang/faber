@@ -46,6 +46,112 @@ fn expect_validate_ok(string src) → void {
     }
 }
 
+fn must_decode(string src) → ir.AirDocument {
+    do {
+        return air.decode(src)
+    }
+    catch err {
+        panic "unexpected decode failure: §"(air.format_codec_error(err))
+    }
+}
+
+fn expect_doc_validate_err(ir.AirDocument doc, string expected_name, string expected_substr) → void {
+    let list<validator.ValidationError> errs ← air.validate(doc)
+    assert errs.length() ≻ 0
+    assert air.error_name(errs[0]) ≡ expected_name
+    assert air.format_error(errs[0]).contains(expected_substr)
+}
+
+fn expect_validate_err_msg(string src, string expected_name, string expected_substr) → void {
+    let ir.AirDocument doc ← must_decode(src)
+    expect_doc_validate_err(doc, expected_name, expected_substr)
+}
+
+fn fn_with_parts(ir.AirFunction f, signed orig, signed ret_ty, list<ir.AirParam> ps, list<ir.AirBinding> bs, list<ir.AirExpr> exs) → ir.AirFunction {
+    return ir.AirFunction { id ← f.id, source ← f.source, name ← f.name, params ← ps, body ← f.body, return_ty ← ret_ty, span ← f.span, origin ← orig, role ← f.role, device ← f.device, blocks ← f.blocks, bindings ← bs, exprs ← exs, arms ← f.arms, patterns ← f.patterns }
+}
+
+fn doc_with_fn(ir.AirDocument d, ir.AirFunction f) → ir.AirDocument {
+    return ir.AirDocument { types ← d.types, origins ← d.origins, functions ← [f], companions ← d.companions }
+}
+
+fn check_origin_cases() → signed {
+    mut signed count ← 0
+    let ir.AirDocument base ← must_decode(«(air (schema 1) (types (t0 (f32))) (origins (o0 (def 1) (span 0 1) (role primal))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (bind v1 (ty t0) (origin o0) (span 0 1) (copy v0)) (result v1))))) (companions))»)
+    let ir.AirFunction f ← base.functions[0]
+    let ir.AirBinding b ← f.bindings[0]
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, 99, f.return_ty, f.params, f.bindings, f.exprs)), "invalid-origin", "dangling function origin")
+    count ↑
+    let ir.AirDocument bad_fn_owner ← ir.AirDocument { types ← base.types, origins ← [types.OriginEntry { def_id ← 99, span ← f.span, role ← variant types.OriginRole.Primal }], functions ← base.functions, companions ← base.companions }
+    expect_doc_validate_err(bad_fn_owner, "invalid-origin", "does not own f0")
+    count ↑
+    let ir.AirBinding bad_dang_bind ← ir.AirBinding { value ← b.value, expr ← b.expr, ty ← b.ty, span ← b.span, origin ← 99, role ← b.role }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, f.params, [bad_dang_bind], f.exprs)), "invalid-origin", "dangling binding origin")
+    count ↑
+    let ir.AirBinding bad_span_bind ← ir.AirBinding { value ← b.value, expr ← b.expr, ty ← b.ty, span ← types.Span { start ← 0, end ← 2 }, origin ← b.origin, role ← b.role }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, f.params, [bad_span_bind], f.exprs)), "invalid-origin", "does not own v1 in f0")
+    count ↑
+    expect_validate_err_msg(«(air (schema 1) (types (t0 (f32))) (origins (o0 (def 1) (span 0 1) (role primal)) (o1 (def 1) (span 0 1) (role (vjp (primal_fn f99) (primal_bind v0))))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params (param v0 (source (def 2)) (name "x") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (bind v1 (ty t0) (origin o1) (span 0 1) (copy v0)) (result v1))))) (companions))», "invalid-origin", "missing primal f99")
+    count ↑
+    return count
+}
+
+fn check_companion_cases() → signed {
+    mut signed count ← 0
+    let string two_param_tmpl ← «(air (schema 1) (types (t0 (f32))) (origins (o0 (def 1) (span 0 1) (role primal)) (o1 (def 2) (span 0 1) (role primal))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1)) (param v1 (source (def 11)) (name "y") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (result v0)))) (fn f1 (name "g") (source (def 2)) (origin o1) (span 0 1) (device false) (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1)) (param v1 (source (def 11)) (name "y") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (result v0))))) (companions COMP))»
+    expect_validate_ok(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v0 v1) (explicit_wrt false) (device false))"))
+    count ↑
+    expect_validate_ok(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v1 v0) (explicit_wrt true) (device false))"))
+    count ↑
+    let ir.AirDocument base ← must_decode(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v0) (explicit_wrt false) (device false))"))
+    let ir.AirDocument missing_fn_doc ← ir.AirDocument { types ← base.types, origins ← base.origins, functions ← base.functions, companions ← [types.CompanionLink { primal ← 0, backward ← 99, wrt ← [0], explicit_wrt ← false, device ← false }] }
+    expect_doc_validate_err(missing_fn_doc, "invalid-companion", "missing function")
+    count ↑
+    expect_validate_err_msg(«(air (schema 1) (types (t0 (f32))) (origins (o0 (def 1) (span 0 1) (role primal)) (o1 (def 2) (span 0 1) (role primal)) (o2 (def 2) (span 0 1) (role (vjp (primal_fn f2) (primal_bind v0)))) (o3 (def 3) (span 0 1) (role primal))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (result v0)))) (fn f1 (name "g") (source (def 2)) (origin o1) (span 0 1) (device false) (params (param v0 (source (def 10)) (name "x") (ty t0) (mode owned) (span 0 1)) (param v1 (source (def 11)) (name "dy") (ty t0) (mode owned) (span 0 1))) (ret t0) (body (block (span 0 1) (bind v2 (ty t0) (origin o2) (span 0 1) (copy v1)) (result v2)))) (fn f2 (name "h") (source (def 3)) (origin o3) (span 0 1) (device false) (params) (ret t0) (body (block (span 0 1) (bind v0 (ty t0) (origin o3) (span 0 1) (literal (float (bits |#x3FF0000000000000|)))) (result v0))))) (companions (companion (primal f0) (backward f1) (wrt v0) (explicit_wrt false) (device false))))», "invalid-companion", "result vjp names f2")
+    count ↑
+    expect_validate_err_msg(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v99) (explicit_wrt false) (device false))"), "invalid-companion", "is not a parameter")
+    count ↑
+    expect_validate_err_msg(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v0 v0) (explicit_wrt true) (device false))"), "invalid-companion", "duplicate wrt parameter")
+    count ↑
+    expect_validate_err_msg(two_param_tmpl.replace("COMP", "(companion (primal f0) (backward f1) (wrt v1 v0) (explicit_wrt false) (device false))"), "invalid-companion", "inferred wrt")
+    count ↑
+    return count
+}
+
+fn check_type_handle_cases() → signed {
+    mut signed count ← 0
+    let string valid_contractions ← «(air (schema 1) (types (t0 (f32)) (t1 (record ("a" t0) ("b" t0))) (t2 (tuple t0 t1)) (t3 (tensor t0 (2 2)))) (origins (o0 (def 1) (span 0 1) (role primal))) (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false) (params (param v0 (source (def 2)) (name "a") (ty t3) (mode owned) (span 0 1)) (param v1 (source (def 3)) (name "b") (ty t3) (mode owned) (span 0 1)) (param v2 (source (def 4)) (name "c") (ty t3) (mode owned) (span 0 1)) (param v3 (source (def 5)) (name "d") (ty t3) (mode owned) (span 0 1))) (ret t3) (body (block (span 0 1) (bind v4 (ty t3) (origin o0) (span 0 1) (scaled-contraction (orientation left) (peer t3) (element t0) (operand (weights t3) (scales t3) (biases t3)) (evidence (rows (literal 2)) (contracted (literal 2)) (groups 1) (group-width (literal 32))) v0 v1 v2 v3)) (bind v5 (ty t3) (origin o0) (span 0 1) (routed-contraction t3 t3 t3 t3 t3 (literal 2) (literal 2) (literal 2) (literal 2) (literal 2) v0 v1 v2 v3)) (result v5))))) (companions))»
+    expect_validate_ok(valid_contractions)
+    count ↑
+    let ir.AirDocument base ← must_decode(valid_contractions)
+    let ir.AirFunction f ← base.functions[0]
+    let ir.AirParam p0 ← f.params[0]
+    let ir.AirBinding b0 ← f.bindings[0]
+    let ir.AirDocument fwd_tuple ← ir.AirDocument { types ← [variant types.AirType.Tuple { members ← [1] }, variant types.AirType.Exact], origins ← base.origins, functions ← [], companions ← [] }
+    expect_doc_validate_err(fwd_tuple, "invalid-type-ref", "tuple member")
+    count ↑
+    let ir.AirDocument exact_tensor ← ir.AirDocument { types ← [variant types.AirType.Exact, variant types.AirType.Tensor { element ← variant types.TypeElement.Ref { id ← 0 }, dims ← ["2"] }], origins ← base.origins, functions ← [], companions ← [] }
+    expect_doc_validate_err(exact_tensor, "invalid-type-ref", "cannot reference (exact)")
+    count ↑
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, 99, f.params, f.bindings, f.exprs)), "invalid-type-ref", "function return type")
+    count ↑
+    let ir.AirParam bad_param ← ir.AirParam { value ← p0.value, source ← p0.source, name ← p0.name, ty ← 99, mode ← p0.mode, span ← p0.span }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, [bad_param, f.params[1], f.params[2], f.params[3]], f.bindings, f.exprs)), "invalid-type-ref", "parameter type")
+    count ↑
+    let ir.AirBinding bad_bind ← ir.AirBinding { value ← b0.value, expr ← b0.expr, ty ← 99, span ← b0.span, origin ← b0.origin, role ← b0.role }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, f.params, [bad_bind, f.bindings[1]], f.exprs)), "invalid-type-ref", "binding type")
+    count ↑
+    let ir.ScaledContraction bad_sc ← ir.ScaledContraction { orientation ← ir.ScaledOrientation.Left, peer ← 99, element ← 0, weights ← 3, scales ← 3, biases ← 99, rows ← variant ir.AxisSize.Literal { value ← "2" }, contracted ← variant ir.AxisSize.Literal { value ← "2" }, groups ← "1", group_width ← variant ir.GroupWidth.Literal { value ← "32" } }
+    let ir.AirExpr sc_expr ← variant ir.AirExpr.ScaledContraction { contract ← bad_sc, args ← [0, 1, 2, 3] }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, f.params, f.bindings, [sc_expr, f.exprs[1]])), "invalid-type-ref", "scaled-contraction peer")
+    count ↑
+    let ir.RoutedContraction bad_rc ← ir.RoutedContraction { bank ← 99, ids ← 3, gates ← 3, x ← 3, result ← 99, extents ← [] }
+    let ir.AirExpr rc_expr ← variant ir.AirExpr.RoutedContraction { contract ← bad_rc, args ← [0, 1, 2, 3] }
+    expect_doc_validate_err(doc_with_fn(base, fn_with_parts(f, f.origin, f.return_ty, f.params, f.bindings, [f.exprs[0], rc_expr])), "invalid-type-ref", "routed-contraction bank")
+    count ↑
+    return count
+}
+
 main {
     mut signed checks ← 0
 
@@ -160,9 +266,12 @@ main {
     # 26. Valid nested block, if, and match numeric materializations accepted
     expect_validate_ok(«(air (schema 1)↵  (types (t0 (exact)) (t1 (f32)) (t2 (bool)))↵  (origins (o0 (def 1) (span 0 1) (role primal)))↵  (functions↵    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)↵      (params (param v0 (source (def 2)) (name "flag") (ty t2) (mode owned) (span 0 1)))↵      (ret t1)↵      (body (block (span 0 1)↵        (bind v1 (ty t0) (origin o0) (span 0 1) (literal (exact_dec "1.0")))↵        (bind v2 (ty t1) (origin o0) (span 0 1)↵          (block (span 0 1)↵            (bind v3 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵            (result v3)))↵        (bind v4 (ty t1) (origin o0) (span 0 1)↵          (if v0↵            (block (span 0 1)↵              (bind v5 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵              (result v5))↵            (block (span 0 1)↵              (bind v6 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵              (result v6))))↵        (bind v7 (ty t1) (origin o0) (span 0 1)↵          (match (scrutinees v0)↵            (arm (span 0 1) (patterns (wildcard))↵              (block (span 0 1)↵                (bind v8 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵                (result v8)))))↵        (result v7)))))↵  (companions))»)
     checks ↑
+    checks ← checks + check_origin_cases()
+    checks ← checks + check_companion_cases()
+    checks ← checks + check_type_handle_cases()
 
     console.out ⇇ "air negative ok: § checks\n"(checks)
 }
 
 +++ text stdout
-air negative ok: 26 checks
+air negative ok: 46 checks
