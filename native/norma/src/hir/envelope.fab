@@ -1598,55 +1598,113 @@ fn optional_def(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
     }
 }
 
+fn generic_policy_witness(sexp.Tree tree, signed witness) → void ⇥ wire.WireError {
+    let signed policy ← wire.child(tree, witness, 1)
+    let string policy_tag ← wire.symbol(tree, wire.child(tree, policy, 0))
+    wire.expect_arity(tree, policy, 2)
+
+    if policy_tag ∈ ["policy", "param"] {
+        wire.string_atom(tree, wire.child(tree, policy, 1))
+    }
+    elif policy_tag ≡ "infer" {
+        wire.integer(tree, wire.child(tree, policy, 1), false)
+    }
+    else {
+        throw variant Invalid { reason = "invalid generic policy", node = policy }
+    }
+}
+
+fn generic_call_binding(sexp.Tree tree, signed binding) → void ⇥ wire.WireError {
+    wire.string_atom(tree, wire.child(tree, binding, 1))
+    let signed source_node ← wire.child(tree, binding, 2)
+    let string source ← wire.symbol(tree, source_node)
+
+    if source ∉ ["explicit", "inferred", "defaulted"] then throw variant Invalid { reason = "invalid generic binding source", node = source_node }
+
+    let signed witness ← wire.child(tree, binding, 3)
+    let string tag ← wire.symbol(tree, wire.child(tree, witness, 0))
+    wire.expect_arity(tree, witness, 2)
+
+    if tag ∈ ["type", "size"] {
+        wire.integer(tree, wire.child(tree, witness, 1), false)
+    }
+    elif tag ≡ "policy" {
+        generic_policy_witness(tree, witness)
+    }
+    else {
+        throw variant Invalid { reason = "invalid generic witness", node = witness }
+    }
+}
+
+fn generic_call_row(sexp.Tree tree, signed call_node, bool folded) → void ⇥ wire.WireError {
+    tagged_span(tree, call_node, 1, folded)
+    let signed call_id ← wire.child(tree, call_node, 2)
+
+    if ¬ is_nil(tree, call_id) then wire.integer(tree, call_id, false)
+
+    optional_def(tree, wire.child(tree, call_node, 3))
+    tagged(tree, call_node, 4, "bindings", -1)
+    rows(tree, call_node, 4, "binding", 4)
+    let signed bindings ← wire.child(tree, call_node, 4)
+
+    for range 1 ‥ wire.arity(tree, bindings) let j {
+        generic_call_binding(tree, wire.child(tree, bindings, j))
+    }
+}
+
 fn generic_calls(sexp.Tree tree, signed root, bool folded, signed off) → void ⇥ wire.WireError {
     let signed calls ← wire.child(tree, root, 5 + off)
 
     for range 1 ‥ wire.arity(tree, calls) let i {
-        let signed call_node ← wire.child(tree, calls, i)
-        tagged_span(tree, call_node, 1, folded)
-        let signed call_id ← wire.child(tree, call_node, 2)
+        generic_call_row(tree, wire.child(tree, calls, i), folded)
+    }
+}
 
-        if ¬ is_nil(tree, call_id) then wire.integer(tree, call_id, false)
+fn lane_saved_forward(sexp.Tree tree, signed saved) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, saved, "forward-saved")
+    wire.expect_arity(tree, saved, 5)
+    wire.string_atom(tree, wire.child(tree, saved, 1))
 
-        optional_def(tree, wire.child(tree, call_node, 3))
-        tagged(tree, call_node, 4, "bindings", -1)
-        rows(tree, call_node, 4, "binding", 4)
-        let signed bindings ← wire.child(tree, call_node, 4)
+    for range 2 ‥ 4 let j {
+        let signed saved_def ← wire.child(tree, saved, j)
+        wire.expect_tag(tree, saved_def, "def")
+        wire.expect_arity(tree, saved_def, 3)
+    }
 
-        for range 1 ‥ wire.arity(tree, bindings) let j {
-            let signed binding ← wire.child(tree, bindings, j)
-            wire.string_atom(tree, wire.child(tree, binding, 1))
-            let signed source_node ← wire.child(tree, binding, 2)
-            let string source ← wire.symbol(tree, source_node)
+    optional_text(tree, wire.child(tree, saved, 4))
+}
 
-            if source ≢ "explicit" and source ≢ "inferred" and source ≢ "defaulted" then throw variant Invalid { reason = "invalid generic binding source", node = source_node }
+fn lane_backward(sexp.Tree tree, signed backward_node) → void ⇥ wire.WireError {
+    wire.expect_tag(tree, backward_node, "backward")
+    wire.expect_arity(tree, backward_node, 5)
+    wire.string_atom(tree, wire.child(tree, backward_node, 1))
+    let signed companion ← wire.child(tree, backward_node, 2)
+    wire.expect_tag(tree, companion, "def")
+    wire.expect_arity(tree, companion, 3)
+    let signed selected ← wire.child(tree, backward_node, 3)
 
-            let signed witness ← wire.child(tree, binding, 3)
-            let string tag ← wire.symbol(tree, wire.child(tree, witness, 0))
-            wire.expect_arity(tree, witness, 2)
+    if ¬ is_nil(tree, selected) then text_list(tree, selected, "symbols")
 
-            if tag ≡ "type" or tag ≡ "size" {
-                wire.integer(tree, wire.child(tree, witness, 1), false)
-            }
-            elif tag ≡ "policy" {
-                let signed policy ← wire.child(tree, witness, 1)
-                let string policy_tag ← wire.symbol(tree, wire.child(tree, policy, 0))
-                wire.expect_arity(tree, policy, 2)
+    let signed saved ← wire.child(tree, backward_node, 4)
 
-                if policy_tag ≡ "policy" or policy_tag ≡ "param" {
-                    wire.string_atom(tree, wire.child(tree, policy, 1))
-                }
-                elif policy_tag ≡ "infer" {
-                    wire.integer(tree, wire.child(tree, policy, 1), false)
-                }
-                else {
-                    throw variant Invalid { reason = "invalid generic policy", node = policy }
-                }
-            }
-            else {
-                throw variant Invalid { reason = "invalid generic witness", node = witness }
-            }
-        }
+    if ¬ is_nil(tree, saved) {
+        lane_saved_forward(tree, saved)
+    }
+}
+
+fn lane_row(sexp.Tree tree, signed row) → void ⇥ wire.WireError {
+    let signed def ← wire.child(tree, row, 1)
+    wire.expect_tag(tree, def, "def")
+    wire.expect_arity(tree, def, 3)
+    let signed mode_node ← wire.child(tree, row, 2)
+    let string mode ← wire.symbol(tree, mode_node)
+
+    if mode ∉ ["air", "mir", "hir-direct"] then throw variant Invalid { reason = "invalid lane", node = mode_node }
+
+    let signed backward_node ← wire.child(tree, row, 3)
+
+    if ¬ is_nil(tree, backward_node) {
+        lane_backward(tree, backward_node)
     }
 }
 
@@ -1654,98 +1712,71 @@ fn lane_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.WireErro
     let signed lanes ← wire.child(tree, root, 18 + off)
 
     for range 1 ‥ wire.arity(tree, lanes) let i {
-        let signed row ← wire.child(tree, lanes, i)
-        let signed def ← wire.child(tree, row, 1)
-        wire.expect_tag(tree, def, "def")
-        wire.expect_arity(tree, def, 3)
-        let signed mode_node ← wire.child(tree, row, 2)
-        let string mode ← wire.symbol(tree, mode_node)
-
-        if mode ≢ "air" and mode ≢ "mir" and mode ≢ "hir-direct" then throw variant Invalid { reason = "invalid lane", node = mode_node }
-
-        let signed backward_node ← wire.child(tree, row, 3)
-
-        if ¬ is_nil(tree, backward_node) {
-            wire.expect_tag(tree, backward_node, "backward")
-            wire.expect_arity(tree, backward_node, 5)
-            wire.string_atom(tree, wire.child(tree, backward_node, 1))
-            let signed companion ← wire.child(tree, backward_node, 2)
-            wire.expect_tag(tree, companion, "def")
-            wire.expect_arity(tree, companion, 3)
-            let signed selected ← wire.child(tree, backward_node, 3)
-
-            if ¬ is_nil(tree, selected) then text_list(tree, selected, "symbols")
-
-            let signed saved ← wire.child(tree, backward_node, 4)
-
-            if ¬ is_nil(tree, saved) {
-                wire.expect_tag(tree, saved, "forward-saved")
-                wire.expect_arity(tree, saved, 5)
-                wire.string_atom(tree, wire.child(tree, saved, 1))
-
-                for range 2 ‥ 4 let j {
-                    let signed saved_def ← wire.child(tree, saved, j)
-                    wire.expect_tag(tree, saved_def, "def")
-                    wire.expect_arity(tree, saved_def, 3)
-                }
-
-                optional_text(tree, wire.child(tree, saved, 4))
-            }
-        }
+        lane_row(tree, wire.child(tree, lanes, i))
     }
+}
+
+fn discipline_key(sexp.Tree tree, signed key) → void ⇥ wire.WireError {
+    let string kind ← wire.symbol(tree, wire.child(tree, key, 0))
+
+    if kind ≡ "closure" {
+        wire.expect_arity(tree, key, 2)
+        wire.integer(tree, wire.child(tree, key, 1), false)
+        return
+    }
+
+    if kind ∉ ["function", "method", "interface-method"] {
+        throw variant Invalid { reason = "invalid discipline key", node = key }
+    }
+
+    if kind ≡ "function" {
+        wire.expect_arity(tree, key, 2)
+    }
+    else {
+        wire.expect_arity(tree, key, 3)
+        wire.string_atom(tree, wire.child(tree, key, 2))
+    }
+
+    let signed def ← wire.child(tree, key, 1)
+    wire.expect_tag(tree, def, "def")
+    wire.expect_arity(tree, def, 3)
+}
+
+fn discipline_entry(sexp.Tree tree, signed row) → void ⇥ wire.WireError {
+    discipline_key(tree, wire.child(tree, row, 1))
+
+    for range 2 ‥ 6 let j {
+        cli_bool(tree, wire.child(tree, row, j))
+    }
+}
+
+fn discipline_verdict_row(sexp.Tree tree, signed row) → void ⇥ wire.WireError {
+    wire.integer(tree, wire.child(tree, row, 1), false)
+    let signed mask_node ← wire.child(tree, row, 2)
+    let string mask ← wire.integer(tree, mask_node, false)
+    mut signed magnitude ← 0
+
+    do {
+        magnitude ↤ mask
+    }
+    catch err {
+        throw variant Invalid { reason = "verdict overflow", node = mask_node }
+    }
+
+    if magnitude ≻ 65535 then throw variant Invalid { reason = "verdict overflow", node = mask_node }
 }
 
 fn discipline_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.WireError {
     let signed table ← wire.child(tree, root, 28 + off)
 
     for range 1 ‥ wire.arity(tree, table) let i {
-        let signed row ← wire.child(tree, table, i)
-        let signed key ← wire.child(tree, row, 1)
-        let string kind ← wire.symbol(tree, wire.child(tree, key, 0))
-
-        if kind ≡ "closure" {
-            wire.expect_arity(tree, key, 2)
-            wire.integer(tree, wire.child(tree, key, 1), false)
-        }
-        elif kind ≡ "function" or kind ≡ "method" or kind ≡ "interface-method" {
-            if kind ≡ "function" {
-                wire.expect_arity(tree, key, 2)
-            }
-            else {
-                wire.expect_arity(tree, key, 3)
-                wire.string_atom(tree, wire.child(tree, key, 2))
-            }
-
-            let signed def ← wire.child(tree, key, 1)
-            wire.expect_tag(tree, def, "def")
-            wire.expect_arity(tree, def, 3)
-        }
-        else {
-            throw variant Invalid { reason = "invalid discipline key", node = key }
-        }
-
-        for range 2 ‥ 6 let j {
-            cli_bool(tree, wire.child(tree, row, j))
-        }
+        discipline_entry(tree, wire.child(tree, table, i))
     }
 
     let signed verdicts ← wire.child(tree, root, 29 + off)
 
     for range 1 ‥ wire.arity(tree, verdicts) let i {
-        let signed row ← wire.child(tree, verdicts, i)
-        wire.integer(tree, wire.child(tree, row, 1), false)
-        let signed mask_node ← wire.child(tree, row, 2)
-        let string mask ← wire.integer(tree, mask_node, false)
-        mut signed magnitude ← 0
-
-        do {
-            magnitude ↤ mask
-        }
-        catch err {
-            throw variant Invalid { reason = "verdict overflow", node = mask_node }
-        }
-
-        if magnitude ≻ 65535 then throw variant Invalid { reason = "verdict overflow", node = mask_node }
+        discipline_verdict_row(tree, wire.child(tree, verdicts, i))
     }
 }
 
@@ -1860,42 +1891,78 @@ fn fact_table(sexp.Tree tree, signed facts) → void ⇥ wire.WireError {
     if ¬ is_nil(tree, entry) then fact_node(tree, entry)
 }
 
+fn trivia_owner_kind(sexp.Tree tree, signed kind) → void ⇥ wire.WireError {
+    let sexp.SexpNode kind_node ← wire.node(tree, kind)
+
+    match kind_node {
+        case Symbol let name {
+            if name ∉ ["item", "statement", "member", "entry", "block-end", "program-end", "region", "continuation"] then throw variant Invalid { reason = "invalid trivia owner", node = kind }
+        }
+        case _ {
+            wire.expect_tag(tree, kind, "union-shared-field")
+            wire.expect_arity(tree, kind, 2)
+            wire.integer(tree, wire.child(tree, kind, 1), false)
+        }
+    }
+}
+
+fn trivia_owner_semantic(sexp.Tree tree, signed semantic) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, semantic, 0))
+
+    if tag ≡ "hir" {
+        wire.expect_arity(tree, semantic, 2)
+        wire.integer(tree, wire.child(tree, semantic, 1), false)
+    }
+    elif tag ≡ "def" {
+        wire.expect_arity(tree, semantic, 3)
+    }
+    else {
+        throw variant Invalid { reason = "invalid owner reference", node = semantic }
+    }
+}
+
+fn trivia_owner_row(sexp.Tree tree, signed owner) → void ⇥ wire.WireError {
+    wire.integer(tree, wire.child(tree, owner, 1), false)
+    trivia_owner_kind(tree, wire.child(tree, owner, 2))
+    let signed semantic ← wire.child(tree, owner, 3)
+
+    if ¬ is_nil(tree, semantic) {
+        trivia_owner_semantic(tree, semantic)
+    }
+}
+
+fn trivia_leading_row(sexp.Tree tree, signed row, bool folded) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, row, 0))
+
+    if tag ≡ "comment" {
+        wire.expect_arity(tree, row, 3)
+        wire.string_atom(tree, wire.child(tree, row, 1))
+        tagged_span(tree, row, 2, folded)
+    }
+    elif tag ≡ "newline" {
+        wire.expect_arity(tree, row, 2)
+        tagged_span(tree, row, 1, folded)
+    }
+    else {
+        throw variant Invalid { reason = "invalid trivia", node = row }
+    }
+}
+
+fn trivia_attachment(sexp.Tree tree, signed attachment, bool folded) → void ⇥ wire.WireError {
+    wire.integer(tree, wire.child(tree, attachment, 1), false)
+    tagged(tree, attachment, 2, "leading", -1)
+    let signed leading ← wire.child(tree, attachment, 2)
+
+    for range 1 ‥ wire.arity(tree, leading) let j {
+        trivia_leading_row(tree, wire.child(tree, leading, j), folded)
+    }
+}
+
 fn trivia_rows(sexp.Tree tree, signed trivia, bool folded) → void ⇥ wire.WireError {
     let signed owners ← wire.child(tree, trivia, 1)
 
     for range 1 ‥ wire.arity(tree, owners) let i {
-        let signed owner ← wire.child(tree, owners, i)
-        wire.integer(tree, wire.child(tree, owner, 1), false)
-        let signed kind ← wire.child(tree, owner, 2)
-        let sexp.SexpNode kind_node ← wire.node(tree, kind)
-
-        match kind_node {
-            case Symbol let name {
-                if name ≢ "item" and name ≢ "statement" and name ≢ "member" and name ≢ "entry" and name ≢ "block-end" and name ≢ "program-end" and name ≢ "region" and name ≢ "continuation" then throw variant Invalid { reason = "invalid trivia owner", node = kind }
-            }
-            case _ {
-                wire.expect_tag(tree, kind, "union-shared-field")
-                wire.expect_arity(tree, kind, 2)
-                wire.integer(tree, wire.child(tree, kind, 1), false)
-            }
-        }
-
-        let signed semantic ← wire.child(tree, owner, 3)
-
-        if ¬ is_nil(tree, semantic) {
-            let string tag ← wire.symbol(tree, wire.child(tree, semantic, 0))
-
-            if tag ≡ "hir" {
-                wire.expect_arity(tree, semantic, 2)
-                wire.integer(tree, wire.child(tree, semantic, 1), false)
-            }
-            elif tag ≡ "def" {
-                wire.expect_arity(tree, semantic, 3)
-            }
-            else {
-                throw variant Invalid { reason = "invalid owner reference", node = semantic }
-            }
-        }
+        trivia_owner_row(tree, wire.child(tree, owners, i))
     }
 
     let signed program_end ← wire.child(tree, trivia, 4)
@@ -1912,28 +1979,7 @@ fn trivia_rows(sexp.Tree tree, signed trivia, bool folded) → void ⇥ wire.Wir
     let signed attachments ← wire.child(tree, trivia, 2)
 
     for range 1 ‥ wire.arity(tree, attachments) let i {
-        let signed attachment ← wire.child(tree, attachments, i)
-        wire.integer(tree, wire.child(tree, attachment, 1), false)
-        tagged(tree, attachment, 2, "leading", -1)
-        let signed leading ← wire.child(tree, attachment, 2)
-
-        for range 1 ‥ wire.arity(tree, leading) let j {
-            let signed row ← wire.child(tree, leading, j)
-            let string tag ← wire.symbol(tree, wire.child(tree, row, 0))
-
-            if tag ≡ "comment" {
-                wire.expect_arity(tree, row, 3)
-                wire.string_atom(tree, wire.child(tree, row, 1))
-                tagged_span(tree, row, 2, folded)
-            }
-            elif tag ≡ "newline" {
-                wire.expect_arity(tree, row, 2)
-                tagged_span(tree, row, 1, folded)
-            }
-            else {
-                throw variant Invalid { reason = "invalid trivia", node = row }
-            }
-        }
+        trivia_attachment(tree, wire.child(tree, attachments, i), folded)
     }
 }
 
@@ -4558,5 +4604,37 @@ describe "definitions, fixed_nodes, runtime_extent, and validate_indices" {
         assert result(fixture.replace("(indices)", «(indices (length-range 1 "bad" ~true))».replace("~", "#"))) ≡ "expected symbol"
         assert result(fixture.replace("(indices)", «(indices (affine "bad" 0))»)) ≡ "expected symbol"
         assert result(fixture.replace("(indices)", «(indices (tuple "bad"))»)) ≡ "expected symbol"
+    }
+}
+
+describe "generic_calls, lane_rows, discipline_rows, and trivia_rows" {
+    test "validates generic_calls bindings, sources, policies, and witnesses" {
+        let string fixture ← hir_fixture()
+        let string valid_calls ← «(resolved-generic-calls (call (span 0 0) 0 (def user 0) (bindings (binding "T" explicit (type 0)) (binding "S" inferred (size 0)) (binding "P" defaulted (policy (policy "p"))) (binding "Q" explicit (policy (infer 0))))))»
+        assert result(fixture.replace("(resolved-generic-calls)", valid_calls)) ≡ "ok"
+        assert result(fixture.replace("(resolved-generic-calls)", «(resolved-generic-calls (call (span 0 0) ~nil ~nil (bindings (binding "T" bogus (type 0)))))».replace("~", "#"))) ≡ "invalid generic binding source"
+        assert result(fixture.replace("(resolved-generic-calls)", «(resolved-generic-calls (call (span 0 0) ~nil ~nil (bindings (binding "T" explicit (policy (bogus 0))))))».replace("~", "#"))) ≡ "invalid generic policy"
+        assert result(fixture.replace("(resolved-generic-calls)", «(resolved-generic-calls (call (span 0 0) ~nil ~nil (bindings (binding "T" explicit (bogus 0)))))».replace("~", "#"))) ≡ "invalid generic witness"
+    }
+
+    test "validates lane_rows and discipline_rows keys, modes, and verdict bounds" {
+        let string fixture ← hir_fixture()
+        let string valid_lanes ← «(lanes (lane (def user 0) air ~nil) (lane (def user 0) mir (backward "bw" (def user 0) (symbols "x") (forward-saved "fs" (def user 0) (def user 0) "opt"))) (lane (def user 0) hir-direct ~nil))».replace("~", "#")
+        assert result(fixture.replace("(lanes)", valid_lanes)) ≡ "ok"
+        assert result(fixture.replace("(lanes)", "(lanes (lane (def user 0) bogus ~nil))".replace("~", "#"))) ≡ "invalid lane"
+        let string valid_disc ← «(callable-discipline (row (closure 0) ~true ~false ~false ~false) (row (function (def user 0)) ~false ~true ~false ~false) (row (method (def user 0) "m") ~false ~false ~true ~false) (row (interface-method (def user 0) "im") ~false ~false ~false ~true))».replace("~", "#")
+        assert result(fixture.replace("(callable-discipline)", valid_disc)) ≡ "ok"
+        assert result(fixture.replace("(callable-discipline)", "(callable-discipline (row (bogus 0) ~true ~false ~false ~false))".replace("~", "#"))) ≡ "invalid discipline key"
+        assert result(fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 0 65535))")) ≡ "ok"
+        assert result(fixture.replace("(conversion-policy-verdicts)", "(conversion-policy-verdicts (verdict 0 65536))")) ≡ "verdict overflow"
+    }
+
+    test "validates trivia_rows owners, owner references, and leading attachments" {
+        let string fixture ← hir_fixture()
+        assert result(fixture.replace("(owners)", "(owners (owner 0 item (hir 0)) (owner 1 (union-shared-field 0) (def user 0)) (owner 2 continuation ~nil))".replace("~", "#"))) ≡ "ok"
+        assert result(fixture.replace("(owners)", "(owners (owner 0 bogus ~nil))".replace("~", "#"))) ≡ "invalid trivia owner"
+        assert result(fixture.replace("(owners)", "(owners (owner 0 item (bogus 0)))")) ≡ "invalid owner reference"
+        assert result(fixture.replace("(attachments)", «(attachments (attachment 0 (leading (comment "hi" (span 0 0)) (newline (span 0 0)))))»)) ≡ "ok"
+        assert result(fixture.replace("(attachments)", "(attachments (attachment 0 (leading (bogus))))")) ≡ "invalid trivia"
     }
 }
