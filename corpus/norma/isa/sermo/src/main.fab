@@ -102,10 +102,52 @@ fn check_incorrect_text_length() → void {
     }
 }
 
+fn check_multibyte_text_literal() → void {
+    mut list<string> parts ← ["0", "1", "0", "0", "0", "0", "0", "0"]
+
+    for exclusive 256 let i {
+        parts.append((65 + (i % 26)) ↦ string)
+    }
+
+    let string ht ← "#true"
+    let string source ← «(lir (schema 1) (name "multibyte_text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly §) (bytes §)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»(ht, parts.join(" "))
+
+    do {
+        let plan_ir.VerifiedPlan plan ← sermo_lower.lower(must_validate(source))
+        verifier.check(plan)
+        assert plan.data.length() ≡ 8 + 256
+        assert ((plan.data[8] ↦ u8) ↦ signed) ≡ 65
+        assert ((plan.data[263] ↦ u8) ↦ signed) ≡ 65 + (255 % 26)
+        assert has_const_i32(plan.functions[0].steps, 8)
+        assert has_const_i32(plan.functions[0].steps, 256)
+        assert has_invoke(plan.functions[0].steps, 0)
+    }
+    catch err {
+        let _ ? ← err
+        assert false
+    }
+}
+
+fn check_truncated_text_literal() → void {
+    let string ht ← "#true"
+    let string source ← «(lir (schema 1) (name "truncated_text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly §) (bytes 5 0 0)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»(ht)
+    let validator.ValidatedLir valid ← must_validate(source)
+
+    do {
+        let plan_ir.VerifiedPlan ? ← sermo_lower.lower(valid)
+        assert false
+    }
+    catch err {
+        assert err ≡ "truncated text literal"
+    }
+}
+
 main {
     check_linked_handler()
     check_text_literal()
     check_incorrect_text_length()
+    check_multibyte_text_literal()
+    check_truncated_text_literal()
 }
 
 +++ text stdout
