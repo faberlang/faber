@@ -8,5 +8,5 @@ sed -n '/^pub async fn sleep_async(/,/^}/p' "$d/await.rs" >"$d/sleep.rs"
 sed -n '/^async fn delayed(/,/^}/p; /^async fn job(/,/^}/p' "$d/await.rs" >"$d/jobs.rs"
 grep -q 'try_sermo_materialize_vacuum_async.*await' "$d/sleep.rs"
 grep -q 'sleep_async.*await' "$d/jobs.rs"
-cargo build --locked -p sermo-generator-control --manifest-path control/Cargo.toml --bin stackless
+bash probe-cargo control build --bin stackless
 cp control/target/debug/stackless "$d/stackless"

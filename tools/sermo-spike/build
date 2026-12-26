@@ -10,7 +10,7 @@ for fixture in streams nested; do
 done
 for engine in threads fibers; do
     if [[ $engine == fibers ]]; then cp fibers.rs target/runtime/producer.rs; fi
-    cargo build --locked -p sermo-probe
+    bash probe-cargo native build
     for fixture in streams nested; do
         name="$engine"
         if [[ $fixture == nested ]]; then name="nested-$engine"; fi

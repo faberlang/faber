@@ -27,6 +27,6 @@ grep -q 'compact::register' target/runtime/sermo.rs
 for name in dormant compact; do
     opts=()
     if [[ $name == compact ]]; then opts=(--features compact); fi
-    cargo build --locked -p sermo-probe "${opts[@]}"
+    bash probe-cargo native build "${opts[@]}"
     clang target/dormant.o target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o "target/$name"
 done

@@ -14,5 +14,5 @@ s/unsafe { run_program(capture_arguments(argument_count, argument_values), incip
 sed -i '/fn __faber_clif_v1_sermo_drain(.*{$/r timers/park.inc' target/runtime/sermo.rs
 grep -q 'timer_probe::execute' target/runtime/lib.rs
 grep -q 'Only for the timer fixture' target/runtime/sermo.rs
-cargo build --locked -p sermo-probe
+bash probe-cargo native build
 clang target/timers/await.o target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o target/timers/native

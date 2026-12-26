@@ -8,5 +8,5 @@ sed -i '/^mod producer;/a mod tcp_probe;' target/runtime/lib.rs
 sed -i '/^    fn open_reply(\&self) -> Result<Reply, Fault> {$/r loopback/once.inc' target/runtime/sermo.rs
 grep -q 'tcp_probe::once' target/runtime/sermo.rs
 faber build --library-home ../../native -t clif --out-dir target/tcp loopback/caller.fab
-cargo build --locked -p sermo-probe
+bash probe-cargo native build
 clang target/tcp/caller.o target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o target/tcp/once

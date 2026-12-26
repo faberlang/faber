@@ -2,6 +2,8 @@
 
 Experimental tools for trusted fixtures on macOS arm64. The build scripts work in a scratch runtime copy. They share its target directory, so run one build at a time. The scripts below use Bash, GNU sed, GNU timeout, jq and the repository toolchain. Start with the small controls before running the high-memory trials.
 
+The Cargo projects depend on generated source. `probe-cargo` stages each manifest and lock template under the corresponding ignored `target/package` directory before a locked build or test. Run it through the build scripts so the selected source exists. Neither probe is a member of the compiler workspace.
+
 This local experiment compiles two Faber programs to native CLIF objects. Each object is linked twice against a scratch copy of the checkout runtime. One build uses the standard thread producer. The other substitutes a thread-local fiber table in `producer.rs`. Both use the original Sermo implementation and Faber-generated yield trampolines. The build does not change the workspace runtime or install a toolchain.
 
 ## Run
@@ -20,7 +22,7 @@ target/fibers 512 100
 target/nested-fibers 50000
 time bash parallel 8
 bash cursor
-cargo test --locked -p sermo-probe --lib -- sermo_generator producer::tests:: handler_test:: sermo_child_test:: --test-threads=1
+bash probe-cargo native test --lib -- sermo_generator producer::tests:: handler_test:: sermo_child_test:: --test-threads=1
 ```
 
 The standard runtime starts a thread per producer. Keep that comparison small. The full fiber run used about 11 GB peak RSS. Peak memory depends on page size and frame count. The `parallel` script divides the same number of streams over independent processes, with IDs local to each process. It is a throughput control.
@@ -65,7 +67,7 @@ bash build-stackless
 target/timers/native 2 1 100
 target/timers/native 2 2 100
 target/timers/stackless 2 2 100
-cargo test --manifest-path control/Cargo.toml --locked -p sermo-generator-control --bin stackless cancelling_one_waiter
+bash probe-cargo control test --bin stackless cancelling_one_waiter
 /usr/bin/time -l target/timers/native 100000 2048 20
 /usr/bin/time -l target/timers/stackless 1000000 4096 20
 ```

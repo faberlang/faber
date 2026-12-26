@@ -7,7 +7,7 @@ bash stage-runtime
 cp fibers.rs target/runtime/producer.rs
 sed -i '/let result = body(arena_pointer);/a\    eprintln!("BEFORE_RESET {:?}", arena.alloc_stats());' target/runtime/lib.rs
 grep -q 'BEFORE_RESET' target/runtime/lib.rs
-cargo build --locked -p sermo-probe --features test-counters
+bash probe-cargo native build --features test-counters
 faber format --common --library-home ../../native --check scoped.fab
 faber check --library-home ../../native --deny W0046 scoped.fab
 mkdir -p target/arena
