@@ -1145,7 +1145,7 @@ fn check_structural_regions(signed func_id, ir.Module ∪ none mod, FramePlan pl
         elif slot.kind ≡ FrameSlotKind.CalleeSaved {
             cs_cov ← cs_cov + slot.size_bytes
 
-            if slot.align_bytes ≽ NATIVE_STACK_ALIGN and slot.offset_bytes ≽ 0 and slot.offset_bytes % NATIVE_STACK_ALIGN ≡ 0 {
+            if slot.is_fp_callee_saved and slot.align_bytes ≽ NATIVE_STACK_ALIGN and slot.offset_bytes ≽ 0 and slot.offset_bytes % NATIVE_STACK_ALIGN ≡ 0 {
                 cs_16b_cov ← cs_16b_cov + slot.size_bytes
             }
         }
@@ -1324,6 +1324,14 @@ fn tf_replace_slot(list<frame.FrameSlot> slots, signed idx, frame.FrameSlot next
     return out
 }
 
+fn tf_widen_gpr_callee_saved(frame.FrameSlot slot, signed extra_bytes) → frame.FrameSlot {
+    if slot.kind ≡ frame.FrameSlotKind.CalleeSaved and ¬ slot.is_fp_callee_saved {
+        return frame.FrameSlot { size_bytes ← slot.size_bytes + extra_bytes, align_bytes ← 16 } from slot
+    }
+
+    return slot
+}
+
 describe "norma:isa/frame multi-bank and module layout" {
     test "16-byte aligned i128 and v128 spill slots across all 4 native ABIs" {
         let ir.ScalarTy v128 ← variant ir.ScalarTy.V128 { lane ← types.LaneTy.I32 }
@@ -1415,6 +1423,40 @@ describe "norma:isa/frame multi-bank and module layout" {
                 let list<frame.FrameSlot> no_fp_cs ← fp.slots.filter(fn (frame.FrameSlot s) capture ∴ ¬ s.is_fp_callee_saved)
                 let frame.FramePlan tampered ← frame.FramePlan { slots ← no_fp_cs } from fp
                 assert ¬ frame.verify_frame_plan(tampered, f, rp, null, p, 1).is_empty()
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+    }
+
+    test "rejects missing FP/Vec callee-saved slot when large 16B-aligned GPR slot is present" {
+        let ir.Origin o0 ← ir.origin(74, 0, 0, 0)
+        let ir.Origin o1 ← ir.origin(74, 0, 1, 0)
+        let ir.Origin o2 ← ir.origin(74, 0, 2, 0)
+        let list<ir.FuncParam> params ← [tf_param(0, ir.ScalarTy.I64, 74, 0), tf_param(1, ir.ScalarTy.I64, 74, 0), tf_param(2, ir.ScalarTy.F64, 74, 0)]
+        let list<ir.Inst> insts ← [
+            tf_inst(0, 3, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 2, rhs ← 2 }, o0),
+            ir.make_scalar_inst(1, 4, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0] }, o1),
+            tf_inst(2, 5, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 1, rhs ← 4 }, o2)
+        ]
+        let ir.Block bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [5, 3] }, term_origin ← ir.origin(74, 0, -1, 0) }
+        let ir.Func f ← ir.Func { id ← 74, name ← "fp_missing_with_large_gpr", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.F64], entry_block ← 0, blocks ← [bb] }
+
+        for from [profile.aarch64_apple_darwin(), profile.aarch64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(f, p, reg_plan.AllocMode.Optimized)
+            assert ¬ rp.callee_saved_used.is_empty()
+            assert ¬ rp.callee_saved_fp_used.is_empty()
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, f, rp, null, p, 1)
+                let list<frame.FrameSlot> no_fp_cs ← fp.slots.filter(fn (frame.FrameSlot s) capture ∴ ¬ s.is_fp_callee_saved)
+                let list<frame.FrameSlot> wide_gpr ← no_fp_cs.map(fn (frame.FrameSlot s) capture ∴ tf_widen_gpr_callee_saved(s, fp.saved_fp_regs_bytes))
+                let frame.FramePlan tampered ← frame.FramePlan { slots ← wide_gpr } from fp
+                let list<frame.FrameError> errs ← frame.verify_frame_plan(tampered, f, rp, null, p, 1)
+                assert tf_has_kind(errs, frame.FrameErrorKind.InvalidAlignment)
+                assert errs.length() ≡ 1
             }
             catch errs {
                 panic frame.format_frame_error(errs[0])
