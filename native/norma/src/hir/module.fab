@@ -1246,6 +1246,106 @@ fn generic_parameters(types.Tables tables, signed generic, mut map<signed, bool>
     return result
 }
 
+fn decode_test_modifier(types.Tables tables, signed modifier) → TestModifier ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string kind ← tag(tree, child(tree, modifier, 0))
+
+    if kind ≡ "expected-failure" {
+        shape(tree, modifier, kind, 1)
+        return variant ExpectedFailure
+    }
+
+    if kind ≡ "only" {
+        shape(tree, modifier, kind, 1)
+        return variant Only
+    }
+
+    if kind ≡ "measure" {
+        shape(tree, modifier, kind, 1)
+        return variant Measure
+    }
+
+    if kind ≡ "skip" {
+        shape(tree, modifier, kind, 2)
+        return variant Skip { reason = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "future" {
+        shape(tree, modifier, kind, 2)
+        return variant Future { payload = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "tag" {
+        shape(tree, modifier, kind, 2)
+        return variant Tag { label = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "only-in" {
+        shape(tree, modifier, kind, 2)
+        return variant OnlyIn { target = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "timeout" {
+        shape(tree, modifier, kind, 2)
+        return variant Timeout { value = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "repeat" {
+        shape(tree, modifier, kind, 2)
+        return variant Repeat { count = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+
+    if kind ≡ "flaky" {
+        shape(tree, modifier, kind, 2)
+        return variant Flaky { tolerance = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+
+    throw variant Malformed { reason = "invalid test modifier", node = modifier }
+}
+
+fn decode_test_modifiers(types.Tables tables, signed modifiers) → list<TestModifier> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, modifiers, "modifiers", -1)
+    mut list<TestModifier> decoded_modifiers ← []
+
+    for range 1 ‥ arity(tree, modifiers) let i {
+        decoded_modifiers.append(decode_test_modifier(tables, child(tree, modifiers, i)))
+    }
+
+    return decoded_modifiers
+}
+
+fn decode_test_boundary(sexp.Tree tree, signed boundary) → TestBodyBoundary ∪ none ⇥ envelope.HirError {
+    if nil(tree, boundary) then return null
+
+    shape(tree, boundary, "boundary", 3)
+    let signed start ← unsigned_u32(tree, child(tree, boundary, 1))
+    let signed end ← unsigned_u32(tree, child(tree, boundary, 2))
+
+    if start ≻ end then throw variant Malformed { reason = "reversed test boundary", node = boundary }
+
+    return TestBodyBoundary { start = start, end = end }
+}
+
+fn decode_test_hooks(sexp.Tree tree, signed hooks) → list<TestHookBody> ⇥ envelope.HirError {
+    shape(tree, hooks, "hook-bodies", -1)
+    mut list<TestHookBody> hook_bodies ← []
+
+    for range 1 ‥ arity(tree, hooks) let i {
+        let signed hook ← child(tree, hooks, i)
+        shape(tree, hook, "hook-body", 4)
+        let signed start ← unsigned_u32(tree, child(tree, hook, 1))
+        let signed end ← unsigned_u32(tree, child(tree, hook, 2))
+
+        if start ≻ end then throw variant Malformed { reason = "reversed hook boundary", node = hook }
+
+        let bool hook_async ← boolean(tree, child(tree, hook, 3))
+        hook_bodies.append(TestHookBody { boundary = TestBodyBoundary { start = start, end = end }, is_async = hook_async })
+    }
+
+    return hook_bodies
+}
+
 fn test_metadata(types.Tables tables, signed node) → TestMetadata ∪ none ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -1262,114 +1362,55 @@ fn test_metadata(types.Tables tables, signed node) → TestMetadata ∪ none ⇥
         suite_path.append(symbol_id(tables, child(tree, suite, i)))
     }
 
-    let signed modifiers ← child(tree, node, 3)
-    shape(tree, modifiers, "modifiers", -1)
-    mut list<TestModifier> decoded_modifiers ← []
-
-    for range 1 ‥ arity(tree, modifiers) let i {
-        let signed modifier ← child(tree, modifiers, i)
-        let string kind ← tag(tree, child(tree, modifier, 0))
-
-        if kind ≡ "expected-failure" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant ExpectedFailure)
-        }
-        elif kind ≡ "only" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant Only)
-        }
-        elif kind ≡ "measure" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant Measure)
-        }
-        elif kind ≡ "skip" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Skip { reason = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "future" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Future { payload = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "tag" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Tag { label = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "only-in" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant OnlyIn { target = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "timeout" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Timeout { value = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "repeat" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Repeat { count = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "flaky" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Flaky { tolerance = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        else {
-            throw variant Malformed { reason = "invalid test modifier", node = modifier }
-        }
-    }
-
-    let signed boundary ← child(tree, node, 4)
-    mut TestBodyBoundary ∪ none case_body ← null
-
-    if ¬ nil(tree, boundary) {
-        shape(tree, boundary, "boundary", 3)
-        let signed start ← unsigned_u32(tree, child(tree, boundary, 1))
-        let signed end ← unsigned_u32(tree, child(tree, boundary, 2))
-
-        if start ≻ end then throw variant Malformed { reason = "reversed test boundary", node = boundary }
-
-        case_body ← TestBodyBoundary { start = start, end = end }
-    }
-
+    let list<TestModifier> decoded_modifiers ← decode_test_modifiers(tables, child(tree, node, 3))
+    let TestBodyBoundary ∪ none case_body ← decode_test_boundary(tree, child(tree, node, 4))
     let signed test_span_node ← child(tree, node, 5)
     let Span ∪ none test_span ← span_value(tree, test_span_node, folded)
     let bool is_async ← boolean(tree, child(tree, node, 6))
-    let signed hooks ← child(tree, node, 7)
-    shape(tree, hooks, "hook-bodies", -1)
-    mut list<TestHookBody> hook_bodies ← []
+    let list<TestHookBody> hook_bodies ← decode_test_hooks(tree, child(tree, node, 7))
+    return TestMetadata { name = name, suite_path = suite_path, modifiers = decoded_modifiers, case_body = case_body, is_async = is_async, hook_bodies = hook_bodies, span = test_span, span_node = test_span_node }
+}
 
-    for range 1 ‥ arity(tree, hooks) let i {
-        let signed hook ← child(tree, hooks, i)
-        shape(tree, hook, "hook-body", 4)
-        let signed start ← unsigned_u32(tree, child(tree, hook, 1))
-        let signed end ← unsigned_u32(tree, child(tree, hook, 2))
+fn check_function_shape(sexp.Tree tree, signed node, bool canonical) → signed ⇥ envelope.HirError {
+    if canonical {
+        shape(tree, node, "function", -1)
+        let signed fn_arity ← arity(tree, node)
 
-        if start ≻ end then throw variant Malformed { reason = "reversed hook boundary", node = hook }
+        if fn_arity ∉ [11, 12] {
+            throw variant Malformed { reason = "invalid canonical function arity", node = node }
+        }
 
-        let bool hook_async ← boolean(tree, child(tree, hook, 3))
-        hook_bodies.append(TestHookBody { boundary = TestBodyBoundary { start = start, end = end }, is_async = hook_async })
+        return fn_arity
+    }
+    else {
+        shape(tree, node, "function", 11)
+        return 11
+    }
+}
+
+fn decode_function_flags(sexp.Tree tree, signed flags, bool canonical) → list<bool> ⇥ envelope.HirError {
+    mut signed flag_count ← 11
+
+    if canonical {
+        flag_count ← 10
     }
 
-    return TestMetadata { name = name, suite_path = suite_path, modifiers = decoded_modifiers, case_body = case_body, is_async = is_async, hook_bodies = hook_bodies, span = test_span, span_node = test_span_node }
+    shape(tree, flags, "flags", flag_count)
+    mut list<bool> decoded_flags ← []
+
+    for range 1 ‥ flag_count let i {
+        decoded_flags.append(boolean(tree, child(tree, flags, i)))
+    }
+
+    return decoded_flags
 }
 
 fn function(types.Tables tables, signed node, envelope.DefId def, signed annotations, mut map<signed, bool> seen) → Function ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
     let bool canonical ← envelope.is_canonical(tables.artifact)
-    mut signed fn_arity ← 0
-
-    if canonical {
-        shape(tree, node, "function", -1)
-        fn_arity ← arity(tree, node)
-
-        if fn_arity ≢ 11 and fn_arity ≢ 12 {
-            throw variant Malformed { reason = "invalid canonical function arity", node = node }
-        }
-    }
-    else {
-        shape(tree, node, "function", 11)
-    }
-
+    let signed fn_arity ← check_function_shape(tree, node, canonical)
     let list<TypeParam> type_params ← generic_parameters(tables, child(tree, node, 2), mut seen)
-
     let signed params_node ← child(tree, node, 3)
     shape(tree, params_node, "parameters", -1)
     mut list<Parameter> params ← []
@@ -1384,35 +1425,19 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
         parameter(tables, cli, mut seen)
     }
 
-    let signed flags ← child(tree, node, 9)
-    mut signed flag_count ← 11
-
-    if canonical {
-        flag_count ← 10
-    }
-
-    shape(tree, flags, "flags", flag_count)
-
-    mut list<bool> decoded_flags ← []
-
-    for range 1 ‥ flag_count let i {
-        decoded_flags.append(boolean(tree, child(tree, flags, i)))
-    }
-
+    let list<bool> decoded_flags ← decode_function_flags(tree, child(tree, node, 9), canonical)
     mut bool is_arena ← false
 
-    if canonical {
-        if fn_arity ≡ 12 {
-            is_arena ← envelope.read_meta_bool(tree, child(tree, node, 11), "is-arena", false)
-        }
+    if canonical and fn_arity ≡ 12 {
+        is_arena ← envelope.read_meta_bool(tree, child(tree, node, 11), "is-arena", false)
     }
-    else {
+    elif ¬ canonical {
         is_arena ← decoded_flags[9]
     }
 
     let string posture ← tag(tree, child(tree, node, 8))
 
-    if posture ≢ "sync-finite" and posture ≢ "async-finite" and posture ≢ "sync-stream" and posture ≢ "async-stream" {
+    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] {
         throw variant Malformed { reason = "invalid callable posture", node = node }
     }
 
@@ -1426,7 +1451,6 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
 
     let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
     let TestMetadata ∪ none decoded_test ← test_metadata(tables, child(tree, node, 10))
-
     return Function { definition = def, name = name, parameters = params, return_index = result, error_index = error, return_type = envelope.TypeId { owner = tables.artifact.owner, index = result }, error_type = envelope.TypeId { owner = tables.artifact.owner, index = error }, annotations = annotations, body = child(tree, node, 7), cli_parameter = cli, posture = posture, flags = decoded_flags, is_arena = is_arena, is_async = decoded_flags[0], test_metadata = child(tree, node, 10), test_case = decoded_test, type_params = type_params }
 }
 
@@ -1458,74 +1482,95 @@ fn import_decl(types.Tables tables, signed node, envelope.DefId def, mut map<sig
     return Import { definition = def, path = symbol_id(tables, child(tree, node, 1)), items = items, selective = boolean(tree, child(tree, node, 4)), is_public = vis ≡ "public", target_index = target, target = envelope.SymbolId { owner = tables.artifact.owner, index = target } }
 }
 
-fn annotations(types.Tables tables, signed node) → void ⇥ envelope.HirError {
+fn validate_annotation_float(sexp.Tree tree, signed payload) → void ⇥ envelope.HirError {
+    do {
+        wire.float_bits(tree, payload)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
+}
+
+fn decode_annotation_value(types.Tables tables, signed value) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string kind ← tag(tree, child(tree, value, 0))
+
+    if kind ≡ "nil" {
+        shape(tree, value, kind, 1)
+        return
+    }
+
+    shape(tree, value, kind, 2)
+    let signed payload ← child(tree, value, 1)
+
+    if kind ≡ "type" {
+        type_index(tables, payload)
+        return
+    }
+
+    if kind ∈ ["symbol", "string"] {
+        symbol_index(tables, payload)
+        return
+    }
+
+    if kind ≡ "bool" {
+        boolean(tree, payload)
+        return
+    }
+
+    if kind ≡ "expr" {
+        shape(tree, payload, "expression", 5)
+        return
+    }
+
+    if kind ≡ "int" {
+        let signed ? ← signed_i64(tree, payload)
+        return
+    }
+
+    if kind ≡ "float" {
+        validate_annotation_float(tree, payload)
+        return
+    }
+
+    throw variant Malformed { reason = "invalid annotation value", node = value }
+}
+
+fn decode_annotation_row(types.Tables tables, signed row) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
+    shape(tree, row, "annotation", 7)
+    symbol_index(tables, child(tree, row, 1))
+    let signed fields ← child(tree, row, 2)
+    shape(tree, fields, "fields", -1)
+
+    for range 1 ‥ arity(tree, fields) let j {
+        let signed field ← child(tree, fields, j)
+        shape(tree, field, "field", 4)
+        symbol_index(tables, child(tree, field, 1))
+        decode_annotation_value(tables, child(tree, field, 2))
+        span(tree, child(tree, field, 3), folded)
+    }
+
+    boolean(tree, child(tree, row, 3))
+    boolean(tree, child(tree, row, 4))
+    let signed contract ← child(tree, row, 5)
+
+    if ¬ nil(tree, contract) {
+        envelope.decode_def(tree, contract, tables.artifact.owner)
+    }
+
+    span(tree, child(tree, row, 6), folded)
+}
+
+fn annotations(types.Tables tables, signed node) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "annotations", -1)
 
     for range 1 ‥ arity(tree, node) let i {
-        let signed row ← child(tree, node, i)
-        shape(tree, row, "annotation", 7)
-        symbol_index(tables, child(tree, row, 1))
-        let signed fields ← child(tree, row, 2)
-        shape(tree, fields, "fields", -1)
-
-        for range 1 ‥ arity(tree, fields) let j {
-            let signed field ← child(tree, fields, j)
-            shape(tree, field, "field", 4)
-            symbol_index(tables, child(tree, field, 1))
-            let signed value ← child(tree, field, 2)
-            let string kind ← tag(tree, child(tree, value, 0))
-
-            if kind ≡ "nil" {
-                shape(tree, value, kind, 1)
-            }
-            else {
-                shape(tree, value, kind, 2)
-                let signed payload ← child(tree, value, 1)
-
-                if kind ≡ "type" {
-                    type_index(tables, payload)
-                }
-                elif kind ≡ "symbol" or kind ≡ "string" {
-                    symbol_index(tables, payload)
-                }
-                elif kind ≡ "bool" {
-                    boolean(tree, payload)
-                }
-                elif kind ≡ "expr" {
-                    shape(tree, payload, "expression", 5)
-                }
-                elif kind ≡ "int" {
-                    let signed ? ← signed_i64(tree, payload)
-                }
-                elif kind ≡ "float" {
-                    do {
-                        wire.float_bits(tree, payload)
-                    }
-                    catch err {
-                        match err {
-                            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
-                        }
-                    }
-                }
-                else {
-                    throw variant Malformed { reason = "invalid annotation value", node = value }
-                }
-            }
-
-            span(tree, child(tree, field, 3), folded)
-        }
-
-        boolean(tree, child(tree, row, 3))
-        boolean(tree, child(tree, row, 4))
-        let signed contract ← child(tree, row, 5)
-
-        if ¬ nil(tree, contract) {
-            envelope.decode_def(tree, contract, tables.artifact.owner)
-        }
-
-        span(tree, child(tree, row, 6), folded)
+        decode_annotation_row(tables, child(tree, node, i))
     }
 }
 
@@ -1543,39 +1588,56 @@ fn identity(sexp.Tree tree, signed node) → LibraryIdentity ⇥ envelope.HirErr
     return LibraryIdentity { provider_kind = kind, provider = text(tree, child(tree, provider, 1)), path = parts }
 }
 
+fn is_body_def_record(string name, signed count) → bool {
+    if name ≡ "local" and count ≡ 10 then return true
+
+    if name ≡ "parameter" and count ≡ 9 then return true
+
+    if name ≡ "binding" and count ≡ 3 then return true
+
+    return name ≡ "catch" and count ≡ 6
+}
+
+fn maybe_record_body_def(types.Tables tables, signed first, signed count, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let sexp.SexpNode head ← tree.nodes[tree.kids[first]]
+
+    match head {
+        case Symbol let name {
+            if is_body_def_record(name, count) {
+                declare(mut seen, envelope.decode_def(tree, tree.kids[first + 1], tables.artifact.owner))
+            }
+        }
+        case _ {}
+    }
+}
+
+fn scan_body_node(types.Tables tables, signed node, mut map<signed, bool> seen, mut list<signed> pending) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let sexp.SexpNode value ← tree.nodes[node]
+
+    match value {
+        case List let first, count {
+            if count ≻ 0 {
+                maybe_record_body_def(tables, first, count, mut seen)
+
+                for range 1 ‥ count let i {
+                    pending.append(tree.kids[first + i])
+                }
+            }
+        }
+        case _ {}
+    }
+}
+
 # Scan declaration sites inside opaque bodies without decoding expressions.
 # Only unambiguous local, callable-parameter, and expression-binding records are recognized here.
 fn body_definitions(types.Tables tables, signed root, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
-    let sexp.Tree tree ← tables.artifact.tree
     mut list<signed> pending ← [root]
     mut signed cursor ← 0
 
     for ∞ while cursor ≺ pending.length() {
-        let signed node ← pending[cursor]
-        let sexp.SexpNode value ← tree.nodes[node]
-
-        match value {
-            case List let first, count {
-                if count ≻ 0 {
-                    let sexp.SexpNode head ← tree.nodes[tree.kids[first]]
-
-                    match head {
-                        case Symbol let name {
-                            if (name ≡ "local" and count ≡ 10) or (name ≡ "parameter" and count ≡ 9) or (name ≡ "binding" and count ≡ 3) or (name ≡ "catch" and count ≡ 6) {
-                                declare(mut seen, envelope.decode_def(tree, tree.kids[first + 1], tables.artifact.owner))
-                            }
-                        }
-                        case _ {}
-                    }
-
-                    for range 1 ‥ count let i {
-                        pending.append(tree.kids[first + i])
-                    }
-                }
-            }
-            case _ {}
-        }
-
+        scan_body_node(tables, pending[cursor], mut seen, mut pending)
         cursor ↑
     }
 }
@@ -2969,5 +3031,45 @@ describe "module table decoding" {
         assert decode_status(fixture, -1, 1) ≡ "limit:negative provider budget"
         assert decode_status(fixture, 1, -1) ≡ "limit:negative provider budget"
         assert decode_status(fixture.replace("(providers)", «(providers (provider "./bad" (failed "missing")))»), 4, 4) ≡ "unsupported:failed provider carriage"
+    }
+
+    test "test metadata, function, annotations, and body definitions" {
+        let string test_meta ← "(test \"T\" (suite \"f\" \"m\") (modifiers (expected-failure) (only) (measure) (skip \"c\") (future \"c\") (tag \"v\") (only-in \"m\") (timeout +5) (repeat +2) (flaky +1)) (boundary 1 4) (span 0 0) " + "#true (hook-bodies (hook-body 2 3 " + "#false)))"
+        let string body_block ← "(block (statements (statement 1 (span 0 0) (local-statement (local (def user 10) \"x\" 1 " + "#nil " + "#false " + "#false " + "#false " + "#nil none))) (statement 2 (span 0 0) (expr (expression 3 (span 0 0) 1 (if (expression 4 (span 0 0) 3 (literal (bool " + "#true))) (block (statements) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil) (catch (def user 13) \"v\" 1 (block (statements) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil) (span 0 0)) " + "#nil)))) (statement 3 (span 0 0) (expr (expression 5 (span 0 0) 1 (for-range (expressions) (bindings (binding (def user 12) \"f\")) (block (statements) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil) " + "#false))))) " + "#nil (span 0 0) (discipline " + "#false " + "#false " + "#false) " + "#nil " + "#nil)"
+        let string fn_ann ← "(annotations (annotation \"m\" (fields (field \"c\" (nil) (span 0 0)) (field \"c\" (type 1) (span 0 0)) (field \"c\" (symbol \"m\") (span 0 0)) (field \"c\" (string \"m\") (span 0 0)) (field \"c\" (bool " + "#true) (span 0 0)) (field \"c\" (expr (expression 6 (span 0 0) 1 (literal (int 4)))) (span 0 0)) (field \"c\" (int -7) (span 0 0)) (field \"c\" (float (f64-bits 4615063718147915776)) (span 0 0))) " + "#false " + "#false (def user 0) (span 0 0)))"
+        let string fn_item ← "(item 1 (def user 0) " + fn_ann + " (function \"f\" (type-params) (parameters (parameter (def user 11) \"x\" 1 owned " + "#false " + "#false " + "#nil (span 0 0))) " + "#nil 1 " + "#nil " + body_block + " sync-finite (flags " + "#true " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#true) " + test_meta + ") (span 0 0))"
+        let string full_src ← items_fixture(fn_item)
+        let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+        let envelope.Envelope art ← envelope.decode(full_src ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+        let module.Module decoded ← module.decode(art, 4, 4)
+        let module.Unit u ← decoded.units[0]
+        assert u.functions.length() ≡ 1
+        let module.Function fun ← u.functions[0]
+        assert fun.is_arena
+        assert fun.is_async
+        assert fun.parameters.length() ≡ 1
+
+        let module.TestMetadata ∪ none maybe_meta ← fun.test_case
+        assert maybe_meta ≢ null
+
+        if maybe_meta ≢ null {
+            let module.TestMetadata tm ← maybe_meta
+            assert tm.suite_path.length() ≡ 2
+            assert tm.modifiers.length() ≡ 10
+            assert tm.hook_bodies.length() ≡ 1
+            assert tm.is_async
+        }
+
+        assert u.tables.definitions.has(fun.definition.raw)
+        assert u.tables.definitions.has(fun.parameters[0].definition.raw)
+        assert decode_status(full_src.replace("(def user 10)", "(def user 0)"), 4, 4) ≡ "malformed:duplicate definition"
+        assert decode_status(full_src.replace("(def user 12)", "(def user 0)"), 4, 4) ≡ "malformed:duplicate definition"
+        assert decode_status(full_src.replace("(def user 13)", "(def user 0)"), 4, 4) ≡ "malformed:duplicate definition"
+        assert decode_status(full_src.replace("(only)", "(bogus)"), 4, 4) ≡ "malformed:invalid test modifier"
+        assert decode_status(full_src.replace("(boundary 1 4)", "(boundary 4 1)"), 4, 4) ≡ "malformed:reversed test boundary"
+        assert decode_status(full_src.replace("(hook-body 2 3", "(hook-body 3 2"), 4, 4) ≡ "malformed:reversed hook boundary"
+        assert decode_status(full_src.replace("sync-finite", "bogus"), 4, 4) ≡ "malformed:invalid callable posture"
+        assert decode_status(full_src.replace("(int -7)", "(bogus -7)"), 4, 4) ≡ "malformed:invalid annotation value"
+        assert decode_status(full_src.replace("(f64-bits 4615063718147915776)", "(f64-bits bogus)"), 4, 4) ≡ "malformed:invalid HIR atom"
     }
 }
