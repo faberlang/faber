@@ -968,7 +968,9 @@ enum ValorIntegerTest {
 
 fn value_integer_test(ty: &Type, codegen: &TsCodegen<'_>) -> Option<ValorIntegerTest> {
     match normalize_receiver_type(ty, codegen) {
-        Type::Primitive(Primitive::Int) => Some(ValorIntegerTest::FitsInt),
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => {
+            Some(ValorIntegerTest::FitsInt)
+        }
         Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded() => {
             Some(ValorIntegerTest::Inf)
         }
@@ -2287,7 +2289,8 @@ pub(crate) fn write_display_hint_for_type(
     match resolved {
         Type::Primitive(Primitive::String) => writer.write("\"textus\""),
         Type::Primitive(Primitive::Ascii) => writer.write("\"ascii\""),
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::SizedNumeric(Primitive::Int, _) => {
             writer.write("\"numerus\"");
         }
         Type::ModularWord(_) | Type::SaturatingWord(_) => writer.write("\"numerus\""),

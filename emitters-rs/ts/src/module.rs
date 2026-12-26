@@ -67,11 +67,11 @@ pub(crate) fn entry_fault_report(browser: bool, failable: bool) -> String {
     let node_exit = if browser {
         String::new()
     } else {
-        " (globalThis as any).process.exitCode = __c;".to_owned()
+        " const __faberProcess = (globalThis as any).process; if (__faberProcess) { __faberProcess.exitCode = __c; }".to_owned()
     };
     let fail_arm = if failable {
         format!(
-            r#" else if (__e !== null && typeof __e === "object" && (__e as any).__faberFail === true) {{ const __t = String((__e as any).error); const __c: number = __faberAbortClass(__t); (globalThis as any).console.error({TRAP_PREFIX:?} + __t);{node_exit} return __c; }}"#
+            r#" else if (__e !== null && typeof __e === "object" && (__e as any).__faberFail === true) {{ const __t = globalThis.String((__e as any).error); const __c: number = __faberAbortClass(__t); (globalThis as any).console.error({TRAP_PREFIX:?} + __t);{node_exit} return __c; }}"#
         )
     } else {
         String::new()
@@ -178,6 +178,14 @@ pub struct TsCodegen<'a> {
     /// (web-mig U3: tela-browser.ts carried bare `Scope`/`View` refs and
     /// bare `tela:dom`/`tela:tela` imports).
     external_bindings: FxHashMap<DefId, Symbol>,
+    /// Selectively imported enum definitions mapped to their local binding name
+    /// (`import from "./mod" let { Action }` or `let { Action as A }`), so
+    /// variant paths qualify through the imported enum object (`Action.Set`).
+    selective_enum_bindings: FxHashMap<DefId, Symbol>,
+    /// Selective import-item definitions whose exported symbol is type-only
+    /// (`TypeAlias` or `Interface`), so `import { type X }` erases cleanly
+    /// under type-stripping runtimes.
+    type_only_import_defs: FxHashSet<DefId>,
     /// Resolved path definitions referenced by expressions, used to omit a
     /// dead `norma:text` namespace import from single-file TypeScript output.
     path_uses: FxHashSet<DefId>,
@@ -412,6 +420,7 @@ fn ts_target_binding_name(kind: Option<BindingKind>, def_id: DefId, name: &str) 
 fn collect_target_names<'a>(
     hir: &HirModule,
     interner: &'a Interner,
+    reserve_enum_names: bool,
 ) -> (NameCatalog<'a>, FxHashMap<DefId, String>) {
     let mut names = NameCatalog::new(hir, interner);
     let mut target_names: FxHashMap<DefId, String> = collect_names(hir)
@@ -445,7 +454,21 @@ fn collect_target_names<'a>(
     // the second holder of a spelling would redeclare the first (TS2451).
     // Hand spellings out in declaration order and suffix collisions, so
     // declarations and reads keep sharing one def-keyed catalog entry.
-    let mut variant_spellings: FxHashSet<String> = FxHashSet::default();
+    // Reserve top-level value names (and module enum namespace bindings)
+    // so a variant binding never collides with `const Enum = { ... }` or
+    // another module-scope value declaration.
+    let mut variant_spellings: FxHashSet<String> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Function(func) if func.test.is_none() => Some(func.name),
+            HirItemKind::Struct(strukt) => Some(strukt.name),
+            HirItemKind::Constant(constant) => Some(constant.name),
+            HirItemKind::Enum(enum_item) if reserve_enum_names => Some(enum_item.name),
+            _ => None,
+        })
+        .map(|name| sanitize_typescript_identifier(interner.resolve(name)))
+        .collect();
     for item in &hir.items {
         let HirItemKind::Enum(enum_item) = &item.kind else {
             continue;
@@ -510,7 +533,17 @@ impl<'a> TsCodegen<'a> {
     /// independently.
     #[must_use]
     pub fn new(hir: &HirModule, types: &'a TypeTable, interner: &'a Interner) -> Self {
-        let (names, target_names) = collect_target_names(hir, interner);
+        Self::new_with_mode(hir, types, interner, EntryMode::Script)
+    }
+
+    fn new_with_mode(
+        hir: &HirModule,
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        entry_mode: EntryMode,
+    ) -> Self {
+        let reserve_enum_names = matches!(entry_mode, EntryMode::Module { .. });
+        let (names, target_names) = collect_target_names(hir, interner, reserve_enum_names);
         let path_uses = collect_path_uses(hir);
         Self {
             names,
@@ -518,6 +551,8 @@ impl<'a> TsCodegen<'a> {
             interner,
             target_names,
             external_bindings: FxHashMap::default(),
+            selective_enum_bindings: FxHashMap::default(),
+            type_only_import_defs: FxHashSet::default(),
             path_uses,
             import_paths: collect_import_paths(hir),
             external_failable_fns: FxHashMap::default(),
@@ -618,7 +653,7 @@ impl<'a> TsCodegen<'a> {
             mut_arg_calls_in_flight: RefCell::new(FxHashSet::default()),
             captured_callables: RefCell::new(FxHashMap::default()),
             current_self_def: Cell::new(None),
-            entry_mode: EntryMode::Script,
+            entry_mode,
             host_environment: HostEnvironment::Process,
             served_routes: collect_served_routes(hir, types, interner),
             runtime_refs: RuntimeRefs::new(),
@@ -714,10 +749,7 @@ impl<'a> TsCodegen<'a> {
         interner: &'a Interner,
         namespace: Symbol,
     ) -> Self {
-        Self {
-            entry_mode: EntryMode::Module { namespace },
-            ..Self::new(hir, types, interner)
-        }
+        Self::new_with_mode(hir, types, interner, EntryMode::Module { namespace })
     }
 
     /// Sets the collision-free declaring-module identity for the current unit.
@@ -1409,6 +1441,23 @@ impl<'a> TsCodegen<'a> {
         self.binding_declared_types.get(&binding_def).copied()
     }
 
+    /// Record that `enum_def` was imported selectively under `binding`, so its
+    /// variants resolve as `<binding>.<Variant>`.
+    pub fn register_selective_enum_binding(&mut self, enum_def: DefId, binding: Symbol) {
+        self.selective_enum_bindings.insert(enum_def, binding);
+    }
+
+    /// Record that a selective import item `def_id` names a type-only export
+    /// (`type` alias or `interface`), so import emission marks it `type`.
+    pub fn register_type_only_import(&mut self, def_id: DefId) {
+        self.type_only_import_defs.insert(def_id);
+    }
+
+    /// Whether a selective import item `def_id` names a type-only export.
+    pub(super) fn is_type_only_import(&self, def_id: DefId) -> bool {
+        self.type_only_import_defs.contains(&def_id)
+    }
+
     /// Register a `DefId` spelling without qualifying it through an import
     /// binding. Used for transitive library leaves that have a file-interface
     /// export but no consumer HIR import (the rust DEFID001 class).
@@ -1428,16 +1477,39 @@ impl<'a> TsCodegen<'a> {
     }
 
     /// Qualified spelling for a cross-module reference: the import binding
-    /// that namespaces the member, followed by the member name (`dom.Scope`).
+    /// that namespaces the member, followed by the member name (`dom.Scope`),
+    /// or `<ns>.<Enum>.<Variant>` / `<Enum>.<Variant>` for an imported enum
+    /// variant so colliding variant names across enums stay distinct.
     /// Returns `None` for local definitions and for external defs registered
     /// without a namespace binding.
     pub(super) fn qualified_ref(&self, def_id: DefId) -> Option<String> {
-        let binding = *self.external_bindings.get(&def_id)?;
-        Some(format!(
-            "{}.{}",
-            self.resolve_ident(binding),
-            self.resolve_def(def_id)
-        ))
+        if let Some(binding) = self.external_bindings.get(&def_id).copied() {
+            if let Some(enum_def) = self.variant_enum_def(def_id)
+                && self.known_def_name(enum_def).is_some()
+            {
+                return Some(format!(
+                    "{}.{}.{}",
+                    self.resolve_ident(binding),
+                    self.source_def_name(enum_def),
+                    self.source_def_name(def_id)
+                ));
+            }
+            return Some(format!(
+                "{}.{}",
+                self.resolve_ident(binding),
+                self.resolve_def(def_id)
+            ));
+        }
+        if let Some(enum_def) = self.variant_enum_def(def_id)
+            && let Some(enum_binding) = self.selective_enum_bindings.get(&enum_def).copied()
+        {
+            return Some(format!(
+                "{}.{}",
+                self.resolve_ident(enum_binding),
+                self.source_def_name(def_id)
+            ));
+        }
+        None
     }
 
     /// Whether `def_id` is the compiler-supplied ordering contract (D1.4).
@@ -1800,8 +1872,8 @@ impl<'a> TsCodegen<'a> {
             return false;
         }
         let (_, payload) = self.types.peel_access_marker(ty);
-        let receiver = self.types.get(payload);
-        if let Type::SaturatingWord(width) = crate::expr::normalize_receiver_type(receiver, self) {
+        let receiver = crate::expr::normalize_receiver_type(self.types.get(payload), self);
+        if let Type::SaturatingWord(width) = receiver {
             return !width.is_unbounded()
                 && !width.is_decimal()
                 && matches!(
@@ -1815,8 +1887,8 @@ impl<'a> TsCodegen<'a> {
                 );
         }
         match receiver {
-            Type::Primitive(Primitive::Int) => true,
-            Type::SizedNumeric(Primitive::Int, width) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
+            Type::SizedNumeric(Primitive::Int | Primitive::Signed | Primitive::Unsigned, width) => {
                 !width.is_unbounded() && !width.is_decimal()
             }
             // A float receiver carries `potentia`, `divisa` and `modulata`;
@@ -2859,9 +2931,9 @@ impl TsCodegen<'_> {
                 // trap status 70; the catch formats the failure for stderr.
                 if ends_process && !entry_is_async {
                     if browser {
-                        body.write("((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); } return Number(code); })(");
+                        body.write("((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); } return globalThis.Number(code); })(");
                     } else {
-                        body.write("(globalThis as any).process.exitCode = ((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); (globalThis as any).process.exit(70); } return Number(code); })(");
+                        body.write("((code: number | bigint) => { const __faberProcess = (globalThis as any).process; if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); if (__faberProcess?.exit) { __faberProcess.exit(70); } } if (__faberProcess) { __faberProcess.exitCode = globalThis.Number(code); } return globalThis.Number(code); })(");
                     }
                 }
                 // `generate_block` supplies the braces: the arrow body is the
@@ -2886,7 +2958,7 @@ impl TsCodegen<'_> {
                         if browser {
                             body.writeln("().then((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); } });");
                         } else {
-                            body.writeln("().then((code: number | bigint) => { if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); (globalThis as any).process.exit(70); } (globalThis as any).process.exitCode = Number(code); });");
+                            body.writeln("().then((code: number | bigint) => { const __faberProcess = (globalThis as any).process; if (code < 0 || code > 255) { (globalThis as any).console.error(\"error: main exit code outside 0..255\"); if (__faberProcess?.exit) { __faberProcess.exit(70); } } if (__faberProcess) { __faberProcess.exitCode = globalThis.Number(code); } });");
                         }
                     } else {
                         body.writeln("();");
@@ -2932,7 +3004,7 @@ impl TsCodegen<'_> {
             ));
             if !browser {
                 body.writeln(&format!(
-                    "{indent}(globalThis as any).process.exitCode = 70;"
+                    "{indent}if ((globalThis as any).process) {{ (globalThis as any).process.exitCode = 70; }}"
                 ));
             }
             if node_lane_worker_guard {
@@ -3286,6 +3358,58 @@ fn is_frame_builtin_name(name: &str) -> bool {
     matches!(name, "status" | "scrinium" | "sermo" | "meus" | "tuus")
 }
 
+fn write_export_list(keyword: &str, items: &[(String, String)], writer: &mut CodeWriter) {
+    writer.write(keyword);
+    writer.write(" { ");
+    for (idx, (local, exported)) in items.iter().enumerate() {
+        if idx > 0 {
+            writer.write(", ");
+        }
+        if local == exported {
+            writer.write(local);
+        } else {
+            writer.write(&format!("{local} as {exported}"));
+        }
+    }
+    writer.writeln(" };");
+}
+
+fn write_enum_namespace_objects(
+    codegen: &TsCodegen<'_>,
+    hir: &HirModule,
+    frame_helper: bool,
+    writer: &mut CodeWriter,
+) {
+    for item in &hir.items {
+        if !is_emitted_module_item(codegen, item, frame_helper) {
+            continue;
+        }
+        let HirItemKind::Enum(enum_item) = &item.kind else {
+            continue;
+        };
+        writer.write("const ");
+        writer.write(&codegen.resolve_ident(enum_item.name));
+        if enum_item.variants.is_empty() {
+            writer.writeln(" = {};");
+            continue;
+        }
+        writer.write(" = { ");
+        for (idx, variant) in enum_item.variants.iter().enumerate() {
+            if idx > 0 {
+                writer.write(", ");
+            }
+            let local = codegen.binding_ident(variant.def_id, variant.name);
+            let exported = codegen.resolve_symbol(variant.name);
+            if local == exported {
+                writer.write(&local);
+            } else {
+                writer.write(&format!("{exported}: {local}"));
+            }
+        }
+        writer.writeln(" };");
+    }
+}
+
 fn write_module_exports(
     codegen: &TsCodegen<'_>,
     hir: &HirModule,
@@ -3301,47 +3425,49 @@ fn write_module_exports(
             codegen.resolve_symbol(name).to_owned(),
         )
     };
-    let variants = module_variant_exports(codegen, hir, frame_helper);
-    let exports: Vec<(String, String)> = module_export_names(codegen, hir, frame_helper)
-        .into_iter()
-        .map(pair)
-        .chain(variants.iter().cloned())
-        .collect();
-    let values: Vec<(String, String)> = module_value_export_names(codegen, hir, frame_helper)
-        .into_iter()
-        .map(pair)
-        .chain(variants)
-        .collect();
+    write_enum_namespace_objects(codegen, hir, frame_helper, writer);
 
-    if exports.is_empty() {
-        // A type-only or hollow library module still needs an explicit module
-        // marker. Without one, TypeScript treats an otherwise declaration-only
-        // file as a script and reports TS2306 when a sibling imports it.
+    let top_level_values: Vec<(String, String)> =
+        module_value_export_names(codegen, hir, frame_helper)
+            .into_iter()
+            .map(pair)
+            .collect();
+    let type_exports: Vec<(String, String)> = module_type_export_names(codegen, hir, frame_helper)
+        .into_iter()
+        .map(pair)
+        .collect();
+    let top_level_names: FxHashSet<&str> = top_level_values
+        .iter()
+        .chain(type_exports.iter())
+        .map(|(_, exported)| exported.as_str())
+        .collect();
+    let variants = module_unambiguous_variant_exports(codegen, hir, frame_helper, &top_level_names);
+    let value_exports: Vec<(String, String)> =
+        top_level_values.into_iter().chain(variants).collect();
+
+    if value_exports.is_empty() && type_exports.is_empty() {
+        // A hollow library module still needs an explicit module marker.
+        // Without one, TypeScript treats an otherwise declaration-only file
+        // as a script and reports TS2306 when a sibling imports it.
         writer.writeln("export {};");
     } else {
-        writer.write("export { ");
-        for (idx, (local, exported)) in exports.iter().enumerate() {
-            if idx > 0 {
-                writer.write(", ");
-            }
-            if local == exported {
-                writer.write(local);
-            } else {
-                writer.write(&format!("{local} as {exported}"));
-            }
+        if !value_exports.is_empty() {
+            write_export_list("export", &value_exports, writer);
         }
-        writer.writeln(" };");
+        if !type_exports.is_empty() {
+            write_export_list("export type", &type_exports, writer);
+        }
     }
 
     // Keep the namespace aggregate value-only. Interfaces and aliases are
-    // legal named exports but cannot appear as object properties at runtime.
+    // type-only exports and cannot appear as object properties at runtime.
     writer.write("export const ");
     writer.write(&codegen.resolve_ident(namespace));
-    if values.is_empty() {
+    if value_exports.is_empty() {
         writer.writeln(" = {};");
     } else {
         writer.write(" = { ");
-        for (idx, (local, exported)) in values.iter().enumerate() {
+        for (idx, (local, exported)) in value_exports.iter().enumerate() {
             if idx > 0 {
                 writer.write(", ");
             }
@@ -3355,15 +3481,18 @@ fn write_module_exports(
     }
 }
 
-/// The variant constructors an enum declares as module-level values (a unit
-/// variant is a constant, a payload variant a function), by local binding and
-/// published name, so a sibling module reaches them as `module.Variant`.
-fn module_variant_exports(
+/// Unambiguous bare variant exports (unit constants and payload constructors),
+/// omitting any variant name that collides across multiple enums in this module
+/// or with a top-level item name. Colliding variants are published strictly
+/// through their owning enum namespace object (`Enum.Variant`).
+fn module_unambiguous_variant_exports(
     codegen: &TsCodegen<'_>,
     hir: &HirModule,
     frame_helper: bool,
+    top_level_names: &FxHashSet<&str>,
 ) -> Vec<(String, String)> {
-    hir.items
+    let variants: Vec<(String, String)> = hir
+        .items
         .iter()
         .filter(|item| is_emitted_module_item(codegen, item, frame_helper))
         .filter_map(|item| match &item.kind {
@@ -3377,6 +3506,17 @@ fn module_variant_exports(
                 codegen.resolve_symbol(variant.name).to_owned(),
             )
         })
+        .collect();
+    let mut counts: FxHashMap<String, usize> = FxHashMap::default();
+    for (_, exported) in &variants {
+        *counts.entry(exported.clone()).or_insert(0) += 1;
+    }
+    variants
+        .into_iter()
+        .filter(|(_, exported)| {
+            counts.get(exported.as_str()).copied() == Some(1)
+                && !top_level_names.contains(exported.as_str())
+        })
         .collect()
 }
 
@@ -3385,19 +3525,9 @@ fn module_export_names(
     hir: &HirModule,
     frame_helper: bool,
 ) -> Vec<Symbol> {
-    hir.items
-        .iter()
-        .filter(|item| is_emitted_module_item(codegen, item, frame_helper))
-        .filter_map(|item| match &item.kind {
-            HirItemKind::Function(func) if func.test.is_none() => Some(func.name),
-            HirItemKind::Struct(strukt) => Some(strukt.name),
-            HirItemKind::Enum(enum_item) => Some(enum_item.name),
-            HirItemKind::Interface(interface) => Some(interface.name),
-            HirItemKind::TypeAlias(alias) => Some(alias.name),
-            HirItemKind::Constant(constant) => Some(constant.name),
-            _ => None,
-        })
-        .collect()
+    let mut names = module_value_export_names(codegen, hir, frame_helper);
+    names.extend(module_type_export_names(codegen, hir, frame_helper));
+    names
 }
 
 fn module_value_export_names(
@@ -3411,7 +3541,24 @@ fn module_value_export_names(
         .filter_map(|item| match &item.kind {
             HirItemKind::Function(func) if func.test.is_none() => Some(func.name),
             HirItemKind::Struct(strukt) => Some(strukt.name),
+            HirItemKind::Enum(enum_item) => Some(enum_item.name),
             HirItemKind::Constant(constant) => Some(constant.name),
+            _ => None,
+        })
+        .collect()
+}
+
+fn module_type_export_names(
+    codegen: &TsCodegen<'_>,
+    hir: &HirModule,
+    frame_helper: bool,
+) -> Vec<Symbol> {
+    hir.items
+        .iter()
+        .filter(|item| is_emitted_module_item(codegen, item, frame_helper))
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Interface(interface) => Some(interface.name),
+            HirItemKind::TypeAlias(alias) => Some(alias.name),
             _ => None,
         })
         .collect()

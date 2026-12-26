@@ -18,13 +18,11 @@ releases, there is no compatibility promise, and a breaking change does not
 need an alias or a migration path to land. This repository takes no outside
 pull requests.
 
-The repository contains the in-tree Faber re-emitter (`radix-hir-faber`)
-listed in the crate map below. Rust, TypeScript, Go, Swift, Python, and C
-emission live in external plugins (`faber-emit-rust`, `faber-emit-ts`,
-`faber-emit-go`, `faber-emit-swift`, `faber-emit-python`, and `faber-emit-c`);
-WebAssembly emission and its JS/browser host live in
-`emitters/wasm/` (`faber-emit-wasm`), and Apple Metal KIR-to-MSL emission lives
-in `emitters/metal/` (`faber-emit-metal`); see Pipeline below.
+The repository contains the in-tree Faber re-emitter (`radix-hir-faber`),
+the in-tree Rust emitters under `emitters-rs/` (`amd`, `c`, `cuda`, `go`,
+`metal`, `python`, `rust`, `swift`, `ts`), and the pure-Faber emitters under
+`emitters/` (including `wasm`, `metal`, `cuda`, `isa`, `llvm`, `aarch64`,
+`x86_64`, `wasm32`, etc.); see Pipeline below.
 
 ## First decision
 
@@ -113,7 +111,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
-| `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert`. Rust, TypeScript, Go, Swift, Python, and C emission are external plugins (`faber-emit-rust`, `faber-emit-ts`, `faber-emit-go`, `faber-emit-swift`, `faber-emit-python`, and `faber-emit-c`), discovered via `faber emit -t rust|ts|go|swift|python|c`, `faber build -t rust|ts|go|swift|python|c`, and `faber targets` |
+| `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert`. Rust, TypeScript, Go, Swift, Python, and C emitters live in-tree under `emitters-rs/` and are bundled in `faber-bundle` (also invocable via `faber emit -t rust\|ts\|go\|swift\|python\|c`, `faber build -t ...`, and `faber targets`) |
 | `radix-mir-clif`, `radix-kir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift MIR host backend, the Cranelift KIR CPU printer + lane-chunk ABI, and the runtime a CLIF-compiled program links |
 | `radix-device-{core,cpu,cluster,metal,cuda,amd}`, `faber-device-runtime`, `faber-device-tests` | in-tree device runtime facade, CPU/Metal/CUDA/AMD drivers, authenticated worker/cluster protocol, session dispatch, and device integration tests |
 | `faber-emitter-protocol` | shared external emitter plugin (`faber-emit-*`) discovery, capability negotiation, schema check, and refusal parsing protocol |
@@ -165,9 +163,10 @@ result. Backends take HIR or MIR from there, and `radix-module/src/driver/`
 sequences it.
 
 After analysis the work splits into two paths. The source-emission path takes
-HIR (the typed, resolved program) and writes source text; this repository
-carries `radix-hir-faber` (default), while Rust, TypeScript, Go, Swift, Python,
-and C are served by external `faber-emit-*` plugins. The MIR path feeds the
+HIR (the typed, resolved program) and writes source text: `radix-hir-faber`
+serves Faber re-emission, while Rust, TypeScript, Go, Swift, Python, and C live
+in-tree under `emitters-rs/` (bundled via `faber-bundle`) alongside the
+pure-Faber emitters under `emitters/`. The MIR path feeds the
 native Cranelift backend behind `faber run` and `faber test`. `faber targets` lists
 what the current build supports. Target identity lives in `radix-target`: its
 enum variants are prefixed by lowering family (`Hir…` for HIR source backends,

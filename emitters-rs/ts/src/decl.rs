@@ -985,6 +985,9 @@ pub fn generate_import(
         // bound here under the sanitized one.
         let exported = codegen.resolve_symbol(item.name);
         let local = codegen.resolve_ident(item.alias.unwrap_or(item.name));
+        if codegen.is_type_only_import(item.def_id) {
+            writer.write("type ");
+        }
         if exported == local {
             writer.write(&local);
         } else {

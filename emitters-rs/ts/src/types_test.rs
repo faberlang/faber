@@ -366,3 +366,11 @@ fn ranged_64bit_integer_types_are_dynamic_integer_types() {
         }
     }
 }
+
+#[test]
+fn signed_and_unsigned_are_dynamic_integer_types() {
+    assert!(is_dynamic_integer_type(&Type::Primitive(Primitive::Signed)));
+    assert!(is_dynamic_integer_type(&Type::Primitive(
+        Primitive::Unsigned
+    )));
+}

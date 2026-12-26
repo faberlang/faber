@@ -148,9 +148,9 @@ fn big_kind(codegen: &TsCodegen<'_>, expr: &HirExpression) -> Option<Big> {
         Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded() => Some(Big::Native),
         Type::SizedNumeric(Primitive::Int, width) => width.is_fixed_int().then_some(Big::Number),
         Type::ModularWord(word) if crate::types::is_bigint_word(*word) => Some(Big::Number),
-        Type::Primitive(Primitive::Int) | Type::ModularWord(_) | Type::SaturatingWord(_) => {
-            Some(Big::Number)
-        }
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_) => Some(Big::Number),
         // A ranged cell (`wrapping<u32, lo ‥ hi>`, `saturating<u8, lo ‥ hi>`)
         // is an integer. Narrow widths are `number`; 64-bit widths are the
         // split carrier. Both enter a bigint expression through `BigInt`.
@@ -747,10 +747,12 @@ pub(crate) fn try_write_inf_conversion(
     }
     match target {
         // `inf ↦ int<W>`: magnitude-checked narrowing (failable).
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::SizedNumeric(Primitive::Int, _)
             if !is_decimal_type(target) =>
         {
             let width = match target {
+                Type::Primitive(Primitive::Unsigned) => NumericWidth::U64,
                 Type::SizedNumeric(_, width) => *width,
                 _ => NumericWidth::I64,
             };
