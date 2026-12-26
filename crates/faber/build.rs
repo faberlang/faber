@@ -57,9 +57,9 @@ fn main() {
 
 fn run_build() {
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        // Match Unix's generous main-thread stack on Windows MSVC so deep
-        // recursive compiler passes in `faber.exe` do not hit the 1 MiB default.
-        println!("cargo:rustc-link-arg-bin=faber=/STACK:16777216");
+        // This package owns the bare CLI. The bundled CLIs set the same
+        // reserve in their own package, since Cargo link arguments are local.
+        println!("cargo:rustc-link-arg-bins=/STACK:16777216");
     }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
