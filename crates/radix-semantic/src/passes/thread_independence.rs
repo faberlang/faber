@@ -2730,8 +2730,14 @@ fn discover_writes(
                     .iter()
                     .any(|source_storage| source_storage.root == storage.root)
             });
-            let (axis_owned, flattened_lane_row, ownership, has_serial_channel) =
+            let classification =
                 classify_row(&proof.loops, access, physical.as_deref(), writes_source);
+            let axis_owned = classification.axis_owned;
+            let flattened_lane_row = classification.flattened_lane_row;
+            let ownership = classification.ownership;
+            let has_serial_channel = classification.has_serial_channel;
+            let permuted_prefix = classification.permuted_prefix;
+            let has_inner_prefix = classification.has_inner_prefix;
             let lane_permutation = if access.depth == 1 && !writes_source {
                 physical
                     .as_ref()
@@ -2789,6 +2795,7 @@ fn discover_writes(
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
                 }
                 writes_for_root.record_channel_write(has_serial_channel, access.span);
+                writes_for_root.record_prefix_write(permuted_prefix, has_inner_prefix, access.span);
             }
         }
     }
@@ -2797,6 +2804,11 @@ fn discover_writes(
             proof
                 .errors
                 .push(issue(ISSUE, span, "inconsistent_written_coordinate"));
+        }
+        if let Some(span) = written.finalize_prefix_writes() {
+            proof
+                .errors
+                .push(issue(ISSUE, span, "write_not_own_coordinate"));
         }
     }
     writes

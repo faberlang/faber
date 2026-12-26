@@ -721,3 +721,171 @@ fn inconsistent_swapped_writes<size C>(
         "written_storage_neighbor_read",
     );
 }
+
+#[test]
+fn multi_axis_leading_lane_prefixes_and_rejections() {
+    // Admission: 3D lane `[p, kh, d]` writing 4D `part[[p, kh, d, g]]` inside `for exclusive G let g`.
+    accepted_en(
+        r"@ kernel
+fn prefix_3d<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, KH, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p, kh, d, g]] ← val
+        }
+    }
+}
+",
+    );
+
+    // Admission: bijective permutation of all 3 lane coordinates as leading prefix `[kh, p, d, g]`.
+    accepted_en(
+        r"@ kernel
+fn permuted_prefix_3d<size P, size KH, size D, size G>(
+    mut tensor<f32, [KH, P, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[kh, p, d, g]] ← val
+        }
+    }
+}
+",
+    );
+
+    // Admission: 2D leading prefix `[p, kh]` followed by multiple trailing inner-loop axes `[g, d]`.
+    accepted_en(
+        r"@ kernel
+fn prefix_2d_multi_trailing<size P, size KH, size G, size D>(
+    mut tensor<f32, [P, KH, G, D]> part,
+    ref tensor<f32, [P, KH]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    let i32 d_count ← D ↦ i32 ⊥ 0
+    for from dom at [p, kh] thread lane let val {
+        for exclusive g_count let g {
+            for exclusive d_count let d {
+                part[[p, kh, g, d]] ← val
+            }
+        }
+    }
+}
+",
+    );
+
+    // Admission: reading the lane's own prefix slice across trailing indices.
+    accepted_en(
+        r"@ kernel
+fn prefix_3d_own_slice_read<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, KH, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p, kh, d, g]] ← val
+        }
+        if g_count ≻ 1 {
+            part[[p, kh, d, 0]] ← part[[p, kh, d, 1]]
+        }
+    }
+}
+",
+    );
+
+    // Rejection (E0884): missing enclosing lane coordinate (`[p, kh, g]` under `[p, kh, d]`).
+    rejected_en(
+        r"@ kernel
+fn missing_lane_coord<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, KH, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p, kh, g]] ← val
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): repeated enclosing lane coordinate (`[p, p, d, g]`).
+    rejected_en(
+        r"@ kernel
+fn repeated_lane_coord<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, P, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p, p, d, g]] ← val
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): shifted lane coordinate (`[p + 1, kh, d, g]`).
+    rejected_en(
+        r"@ kernel
+fn shifted_lane_prefix<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, KH, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p + 1, kh, d, g]] ← val
+        }
+    }
+}
+",
+        "write_not_own_coordinate",
+    );
+
+    // Rejection (E0884): cross-lane read (`part[[p + 1, kh, d, g]]`).
+    rejected_en(
+        r"@ kernel
+fn cross_lane_prefix_read<size P, size KH, size D, size G>(
+    mut tensor<f32, [P, KH, D, G]> part,
+    ref tensor<f32, [P, KH, D]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane {
+        for exclusive g_count let g {
+            part[[p, kh, d, g]] ← part[[p + 1, kh, d, g]]
+        }
+    }
+}
+",
+        "written_storage_neighbor_read",
+    );
+
+    // Rejection (E0884): conflicting prefix permutations on the same root.
+    rejected_en(
+        r"@ kernel
+fn conflicting_prefix_permutations<size N, size G>(
+    mut tensor<f32, [N, N, N, G]> part,
+    ref tensor<f32, [N, N, N]> dom
+) → void {
+    let i32 g_count ← G ↦ i32 ⊥ 0
+    for from dom at [p, kh, d] thread lane let val {
+        for exclusive g_count let g {
+            part[[p, kh, d, g]] ← val
+            part[[kh, p, d, g]] ← val
+        }
+    }
+}
+",
+        "inconsistent_written_coordinate",
+    );
+}
