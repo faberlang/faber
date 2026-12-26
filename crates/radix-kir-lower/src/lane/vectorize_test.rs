@@ -2067,3 +2067,615 @@ fn a_body_over_the_statement_cap_stays_scalar() {
     );
     assert_eq!(run(&walk, before.clone()), run(&walk, after));
 }
+
+fn lower_loop_read_kernel(
+    with_prelaunch_upper_bound: bool,
+    tier: radix_kir::KernelTier,
+) -> radix_kir::Program {
+    use crate::lane::{LaneKernel, lower_lane_kernel_with_prelaunch};
+    use radix_kir::{Determinism, Target};
+    use radix_lexer::{Interner, Span, Symbol};
+    use radix_mir::{
+        MirBinOp, MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
+        MirKernelDispatchSize, MirKernelResource, MirKernelResourceAccess, MirKernelResourceKind,
+        MirKernelResourceRole, MirKernelSignature, MirLocal, MirLocalId, MirOperand, MirParam,
+        MirParamMode, MirPlace, MirPlaceBase, MirProjection, MirRuntimeCall, MirStatement,
+        MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind, MirType,
+        MirValidationContext, MirValue, MirValueId, MirValueKind, MirWorkgroupSize,
+    };
+    use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
+
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let bool_id = types.primitive(Primitive::Bool);
+    let void_id = types.primitive(Primitive::Void);
+    let str_id = types.primitive(Primitive::String);
+    let in_shape = types.intern_index(IndexExpr::Literal(16));
+    let out_shape = types.intern_index(IndexExpr::Literal(1));
+    let in_tensor = MirType::semantic(types.tensor_with_shape(f32_id, in_shape));
+    let out_tensor = MirType::semantic(types.tensor_with_shape(f32_id, out_shape));
+    let f32_ty = MirType::semantic(f32_id);
+    let i64_ty = MirType::semantic(i64_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let void_ty = MirType::semantic(void_id);
+    let str_ty = MirType::semantic(str_id);
+    let span = Span::default();
+
+    let params = vec![
+        MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: in_tensor,
+            mode: MirParamMode::Owned,
+            span,
+        },
+        MirParam {
+            local: MirLocalId(1),
+            name: None,
+            ty: out_tensor,
+            mode: MirParamMode::MutRef,
+            span,
+        },
+        MirParam {
+            local: MirLocalId(2),
+            name: None,
+            ty: i64_ty,
+            mode: MirParamMode::Owned,
+            span,
+        },
+    ];
+    let assign_temp = |temp: u32, val_id: u32, kind: MirValueKind, ty: MirType| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::temp(MirTempId(temp)),
+            value: MirValue {
+                id: MirValueId(val_id),
+                kind,
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+    let assign_local = |local: u32, val_id: u32, op: MirOperand, ty: MirType| MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(local)),
+            value: MirValue {
+                id: MirValueId(val_id),
+                kind: MirValueKind::Operand(op),
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+
+    let mut next_val = 0u32;
+    let mut val = || {
+        let id = next_val;
+        next_val += 1;
+        id
+    };
+
+    let device = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: params.clone(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: in_tensor,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: out_tensor,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: i64_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: None,
+                ty: i64_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: None,
+                ty: f32_ty,
+                mutable: true,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: f32_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: f32_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: i64_ty,
+                span,
+            },
+        ],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    assign_local(3, val(), MirOperand::Constant(MirConstant::Int(0)), i64_ty),
+                    assign_local(
+                        4,
+                        val(),
+                        MirOperand::Constant(MirConstant::Float(0.0)),
+                        f32_ty,
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![assign_temp(
+                    0,
+                    val(),
+                    MirValueKind::Binary {
+                        op: MirBinOp::Lt,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                        rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    },
+                    bool_ty,
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    // Unproven `MirProjection::Index` so body lowering marks `(b0, k)`
+                    // unproven in `ReadFacts` and emits a `FAULT_FATAL_BOUNDS` check.
+                    assign_temp(
+                        1,
+                        val(),
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(3)),
+                            ))],
+                        })),
+                        f32_ty,
+                    ),
+                    assign_temp(
+                        2,
+                        val(),
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                            rhs: MirOperand::Temp(MirTempId(1)),
+                        },
+                        f32_ty,
+                    ),
+                    assign_local(4, val(), MirOperand::Temp(MirTempId(2)), f32_ty),
+                    assign_temp(
+                        3,
+                        val(),
+                        MirValueKind::Binary {
+                            op: MirBinOp::Add,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                            rhs: MirOperand::Constant(MirConstant::Int(1)),
+                        },
+                        i64_ty,
+                    ),
+                    assign_local(3, val(), MirOperand::Temp(MirTempId(3)), i64_ty),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(1)),
+                            projections: vec![MirProjection::ProvenIndex(MirOperand::Constant(
+                                MirConstant::Int(0),
+                            ))],
+                        },
+                        value: MirValue {
+                            id: MirValueId(val()),
+                            kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                                MirLocalId(4),
+                            ))),
+                            ty: f32_ty,
+                            span,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            },
+        ],
+        return_ty: void_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    };
+
+    let prelaunch = with_prelaunch_upper_bound.then(|| MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: params.clone(),
+        locals: vec![MirLocal {
+            id: MirLocalId(2),
+            name: None,
+            ty: i64_ty,
+            mutable: false,
+            span,
+        }],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: bool_ty,
+            span,
+        }],
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![assign_temp(
+                    0,
+                    0,
+                    MirValueKind::Binary {
+                        op: MirBinOp::LtEq,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        rhs: MirOperand::Constant(MirConstant::Int(16)),
+                    },
+                    bool_ty,
+                )],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(2),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Panic,
+                            args: vec![MirOperand::Constant(MirConstant::String(Symbol(1)))],
+                            return_ty: void_ty,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::ReturnError(MirOperand::Constant(
+                        MirConstant::String(Symbol(1)),
+                    )),
+                    span,
+                },
+                span,
+            },
+        ],
+        return_ty: void_ty,
+        error_ty: Some(str_ty),
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    });
+
+    let resource = |binding, local, ty, count, role, access| MirKernelResource {
+        group: 0,
+        binding,
+        kind: MirKernelResourceKind::StorageBuffer,
+        role,
+        access,
+        element_ty: ty,
+        element_count: count,
+        source_local: Some(MirLocalId(local)),
+        source_name: None,
+        reduced_projection: None,
+        class_origin: None,
+    };
+    let signature = MirKernelSignature {
+        function: MirFunctionId(0),
+        input: resource(
+            0,
+            0,
+            f32_ty,
+            16,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+        ),
+        output: resource(
+            1,
+            1,
+            f32_ty,
+            1,
+            MirKernelResourceRole::Output,
+            MirKernelResourceAccess::Write,
+        ),
+        extra_inputs: vec![resource(
+            2,
+            2,
+            i64_ty,
+            1,
+            MirKernelResourceRole::Input,
+            MirKernelResourceAccess::Read,
+        )],
+        extra_outputs: vec![],
+        accumulation_buffers: vec![],
+        builtin_inputs: vec![],
+        called_builtins: vec![],
+        workgroup: MirWorkgroupSize { x: 1, y: 1, z: 1 },
+        dispatch_size: MirKernelDispatchSize { x: 1, y: 1, z: 1 },
+    };
+    let _interner = Interner::new();
+    let context = MirValidationContext::new(&types);
+    let kernel = LaneKernel {
+        name: "refresh_read_facts",
+        function: &device,
+        signature: &signature,
+        context: &context,
+        domain: 1,
+        rank: 1,
+        nested_workgroup: None,
+        functions: &[],
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    lower_lane_kernel_with_prelaunch(
+        &kernel,
+        prelaunch.as_ref(),
+        &Target::metal(),
+        tier,
+        Determinism::Bounded,
+    )
+    .expect("loop read kernel lowers")
+}
+
+fn block_has_bounds_fault(block: &Block) -> bool {
+    block.iter().any(|stmt| match stmt {
+        Stmt::Fault(record) => record.code == radix_kir::FAULT_FATAL_BOUNDS,
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => block_has_bounds_fault(then_block) || block_has_bounds_fault(else_block),
+        Stmt::For { body, .. } | Stmt::Loop { body } => block_has_bounds_fault(body),
+        _ => false,
+    })
+}
+
+#[test]
+fn kir_proof_refresh_vectorizes_unproven_unit_stride_read_at_default_and_relaxed_tiers() {
+    for tier in [
+        radix_kir::KernelTier::Default,
+        radix_kir::KernelTier::Relaxed,
+    ] {
+        let program = lower_loop_read_kernel(true, tier);
+        let kernel = program.stages[0].kernel().expect("kernel stage");
+        assert!(
+            !block_has_bounds_fault(&kernel.body),
+            "prelaunch bound proof should eliminate the bounds fault check"
+        );
+        assert_eq!(
+            wide_loads(&kernel.body).len(),
+            1,
+            "KIR-proven unit-stride read should vectorize to width-4 at {tier:?}"
+        );
+        let input: Vec<f32> = (1..=16).map(|i| i as f32).collect();
+        let mut memory = Memory::new()
+            .with_buffer("b0", Buffer::from_f32(&input))
+            .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
+            .with_scalar("b2", Value::Int(13));
+        radix_kir_oracle::run(&program, &mut memory).expect("vectorized kernel executes");
+        let Value::F32(sum) = memory.buffer("b1").unwrap().read(0).unwrap() else {
+            panic!("expected f32 output")
+        };
+        assert_eq!(sum, (1..=13).sum::<i32>() as f32);
+    }
+}
+
+#[test]
+fn kir_proof_refresh_refuses_vectorization_when_bounds_check_remains_live() {
+    for tier in [
+        radix_kir::KernelTier::Default,
+        radix_kir::KernelTier::Relaxed,
+    ] {
+        let program = lower_loop_read_kernel(false, tier);
+        let kernel = program.stages[0].kernel().expect("kernel stage");
+        assert!(
+            block_has_bounds_fault(&kernel.body),
+            "unproven upper bound should preserve the bounds fault check at {tier:?}"
+        );
+        assert!(
+            wide_loads(&kernel.body).is_empty(),
+            "live bounds check must refuse width-4 vectorization at {tier:?}"
+        );
+        let input: Vec<f32> = (1..=16).map(|i| i as f32).collect();
+        let mut ok_mem = Memory::new()
+            .with_buffer("b0", Buffer::from_f32(&input))
+            .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
+            .with_scalar("b2", Value::Int(13));
+        radix_kir_oracle::run(&program, &mut ok_mem).expect("in-bounds scalar run succeeds");
+        let Value::F32(sum) = ok_mem.buffer("b1").unwrap().read(0).unwrap() else {
+            panic!("expected f32 output")
+        };
+        assert_eq!(sum, (1..=13).sum::<i32>() as f32);
+
+        let mut oob_mem = Memory::new()
+            .with_buffer("b0", Buffer::from_f32(&input))
+            .with_buffer("b1", Buffer::zeroed(ScalarType::F32, 1))
+            .with_scalar("b2", Value::Int(17));
+        let oob_exec = radix_kir_oracle::run(&program, &mut oob_mem).expect("oracle runs");
+        assert!(
+            oob_exec.fault.is_some(),
+            "out-of-bounds run must still fault at {tier:?}"
+        );
+    }
+}
+
+#[test]
+fn kir_proof_refresh_keeps_var_unproven_when_any_load_is_unproven_or_checked_live() {
+    use super::super::body::Bindings;
+    use super::super::body::Buffer as LaneBuffer;
+    use super::super::body::IndexBounds;
+    use super::super::types::{Carrier, Cell};
+    use radix_kir::build::expr::var;
+    use radix_kir::ir::FaultRecord;
+    use radix_kir::{FAULT_FATAL_BOUNDS, Launch, Size};
+    use std::collections::HashMap;
+
+    let idx = VarId(10);
+    let idx_expr = var(idx);
+    let load_b0 = Expr::Load {
+        from: radix_kir::ir::Place::Buffer {
+            param: "b0".to_owned(),
+            index: Box::new(idx_expr.clone()),
+        },
+        width: AccessWidth::W1,
+        align: AlignFact::Element,
+    };
+
+    let params = vec![Param::Buffer {
+        name: "b0".to_owned(),
+        elem: ElemType::Value(Type::Scalar(ScalarType::F32)),
+        access: Access::Read,
+        align: AlignFact::Element,
+    }];
+    let mut bindings = Bindings::for_lane();
+    bindings.policy.bounds = IndexBounds::Checked(HashMap::from([(
+        "b0".to_owned(),
+        lit_int(ScalarType::I64, 16),
+    )]));
+    bindings.buffers.map.insert(
+        (radix_mir::MirLocalId(0), None),
+        LaneBuffer {
+            name: "b0".to_owned(),
+            cell: Cell {
+                scalar: ScalarType::F32,
+                policy: StorePolicy::Plain,
+                carrier: Carrier::F32,
+                range: None,
+            },
+            lanes: None,
+            packed: None,
+            record: None,
+        },
+    );
+    let launch = Launch::linear(Size::Literal(32), Size::Literal(1));
+
+    // Case 1: first read is guarded by `idx < 16`, second read is outside the guard.
+    let mixed_body = vec![
+        Stmt::Let {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: lt(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Let {
+                var: VarId(11),
+                value: load_b0.clone(),
+            }],
+            else_block: Vec::new(),
+        },
+        Stmt::Let {
+            var: VarId(12),
+            value: load_b0.clone(),
+        },
+    ];
+    let mut mixed_reads = ReadFacts::default();
+    mixed_reads.record("b0", &idx_expr, false);
+    mixed_reads.refresh(&mixed_body, &params, &launch, &[], &bindings);
+    assert!(
+        !mixed_reads.is_proven("b0", idx),
+        "mixed proven + unproven reads of the same variable must stay unproven"
+    );
+
+    // Case 2: a surviving `FAULT_FATAL_BOUNDS` check right before a load must not self-prove it.
+    let live_check_body = vec![
+        Stmt::Let {
+            var: idx,
+            value: Expr::ThreadId(radix_kir::ir::Axis::X),
+        },
+        Stmt::If {
+            cond: ge(idx_expr.clone(), lit_int(ScalarType::I64, 16)),
+            then_block: vec![Stmt::Fault(FaultRecord {
+                code: FAULT_FATAL_BOUNDS,
+                detail: Some(idx_expr.clone()),
+            })],
+            else_block: Vec::new(),
+        },
+        Stmt::Let {
+            var: VarId(13),
+            value: load_b0,
+        },
+    ];
+    let mut live_reads = ReadFacts::default();
+    live_reads.record("b0", &idx_expr, false);
+    live_reads.refresh(&live_check_body, &params, &launch, &[], &bindings);
+    assert!(
+        !live_reads.is_proven("b0", idx),
+        "surviving bounds fault check must never self-prove the following load"
+    );
+}

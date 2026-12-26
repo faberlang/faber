@@ -85,10 +85,10 @@ use ops::{compare_op, exact, int_const, uint_const};
 pub(super) use ops::{convert, convert_with};
 pub(super) use packed::{PackedExtent, PackedTensor, packed_tensor};
 pub(super) use record_cell::{RecordTensor, record_tensor};
-pub(super) use state::{Bindings, IndexBounds, LaunchMode, LoweredBody};
+pub(super) use state::{Bindings, IndexBounds, LaunchMode, LoweredBody, LoweringFacts};
 use state::{
-    BodyMode, ConstTrack, KirEmitter, LoweringFacts, PrivateArrays, ProvenIndexCapture,
-    RecordSlots, ScalarSlots, VectorSlots,
+    BodyMode, ConstTrack, KirEmitter, PrivateArrays, ProvenIndexCapture, RecordSlots, ScalarSlots,
+    VectorSlots,
 };
 use store::landing;
 pub(super) use store::policy_of;
