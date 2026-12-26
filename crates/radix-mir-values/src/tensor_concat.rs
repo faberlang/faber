@@ -49,7 +49,7 @@ pub enum AxisConcatError {
         /// The offending peer's operand position.
         peer: usize,
     },
-    /// Record-row or deferred storage cannot be copied elementwise here.
+    /// Record-row, deferred-vector, or packed storage cannot be copied elementwise here.
     UnsupportedStorage,
     /// The slice index does not name one of the shape witnesses.
     SliceIndex {
@@ -102,7 +102,12 @@ struct PeerLayout {
 
 fn peer_layout(peer: &TensorValue) -> Result<PeerLayout, AxisConcatError> {
     let data = &peer.data;
-    if data.record_size().is_some() || data.is_deferred_zeros() || data.packed_facts().is_some() {
+    // WHY: Scalar `FreshZeros` synthesizes zero elements on logical reads without
+    // materializing; record-row, deferred-vector, and bit-packed backings are still refused.
+    if data.record_size().is_some()
+        || (data.is_deferred_zeros() && data.kind().is_none())
+        || data.packed_facts().is_some()
+    {
         return Err(AxisConcatError::UnsupportedStorage);
     }
     Ok(PeerLayout {
