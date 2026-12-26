@@ -816,9 +816,9 @@ pub fn contract_shape_signature(
         }
         CollectionOpContract::BatchedAttention {
             kind,
-            kv_heads,
+            kv_heads: _,
             seq,
-            head_dim,
+            head_dim: _,
             hidden,
             output_elements,
             ..
@@ -881,27 +881,15 @@ pub fn contract_shape_signature(
                 if binding == 0 {
                     signature.input = storage_input_with_local(0, operand_ty, extent, local);
                 } else {
-                    let mut extra = storage_input_with_local(
+                    // WHY: batched attention only reads Q/K/V and writes `out`; marking K/V cache
+                    // peers `ReadWrite` turns them into oversized output slots that fail
+                    // `validate_per_output_domains` (`E1747`) when `capacity > q_per_kv * seq`.
+                    signature.extra_inputs.push(storage_input_with_local(
                         u32::try_from(binding).unwrap_or(u32::MAX),
                         operand_ty,
                         extent,
                         local,
-                    );
-                    // Identify persistent K/V peers by the resolved head/width axes and a
-                    // capacity axis distinct from the current sequence. These views can be
-                    // updated by the shader, so their resource access must permit writes.
-                    // A statically empty query cannot update the cache.
-                    if seq != 0
-                        && let Ok(dims) =
-                            radix_mir::tensor_type::tensor_literal_dims(ty, validation)
-                        && dims.len() == 3
-                        && dims[0] == kv_heads
-                        && dims[2] == head_dim
-                        && dims[1] != seq
-                    {
-                        extra.access = MirKernelResourceAccess::ReadWrite;
-                    }
-                    signature.extra_inputs.push(extra);
+                    ));
                 }
             }
             let output_element = if seq == 0
