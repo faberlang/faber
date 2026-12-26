@@ -39,12 +39,6 @@ class CheckoutState {
     mut string live_sha = ""
 }
 
-class CompareResult {
-    mut string status = ""
-    mut signed ahead_by = 0
-    mut signed behind_by = 0
-}
-
 class GhResponse {
     mut signed status = 0
     mut string body = ""
@@ -64,9 +58,7 @@ class ReviewEnv {
     mut string api_key = ""
     mut string model = ""
     mut string job_id = ""
-    mut signed max_issues = DEFAULT_MAX_ISSUES
     mut signed max_steps = 16
-    mut bool dry_run = false
 }
 
 class BugItem {
@@ -652,7 +644,7 @@ fn parse_verdict(string raw) → ReviewVerdict ⇥ string {
         throw "invalid verdict '§'"(verdict)
     }
 
-    let string summary ← clip((value.get(root, "summary") ↦ string ⊥ "").trim(), 200)
+    let string summary ← clip(sanitize_mentions((value.get(root, "summary") ↦ string ⊥ "").trim()), 200)
     let string reason ← clip(sanitize_mentions((value.get(root, "reason") ↦ string ⊥ "").trim()), BODY_CLIP)
 
     if summary ≡ "" {
@@ -873,7 +865,7 @@ main async {
         let string gateway ← env_or(["AIRMADA_MANAGED_LLM_GATEWAY", "AIRMADA_LLM_GATEWAY"], "")
         let string api_key ← env_or(["AIRMADA_MANAGED_LLM_TOKEN", "AIRMADA_LLM_API_KEY"], "")
         let string model ← env_or(["BUG_REVIEW_MODEL"], DEFAULT_MODEL)
-        let ReviewEnv env ← ReviewEnv { workspace ← workspace_abs, tmp_dir ← tmp_dir, legatus_bin ← legatus_bin_path(), gateway ← gateway, api_key ← api_key, model ← model, job_id ← job_id, max_issues ← max_issues, max_steps ← max_steps, dry_run ← dry_run }
+        let ReviewEnv env ← ReviewEnv { workspace ← workspace_abs, tmp_dir ← tmp_dir, legatus_bin ← legatus_bin_path(), gateway ← gateway, api_key ← api_key, model ← model, job_id ← job_id, max_steps ← max_steps }
 
         if ¬ dry_run and (gateway ≡ "" or api_key ≡ "") {
             throw "AIRMADA_LLM_GATEWAY and AIRMADA_LLM_API_KEY are required"
