@@ -5,16 +5,20 @@ const _: () = assert!(
     !faber_emit_rust::STALE_NORMA,
     "stale Norma artifact. Rebuild faber-thin and run scripta/generate-fab-emitters"
 );
-const _: () = assert!(
-    faber_gen_fortran::is_available()
-        && faber_gen_haskell::is_available()
-        && faber_gen_isa::is_available()
-        && faber_gen_wasm::is_available()
-        && faber_gen_wgsl::is_available(),
-    "faber-full requires all generated emitters. Run scripta/generate-fab-emitters with faber-thin"
-);
 
 fn main() {
+    // Evaluate at code generation so metadata-only checks can use the
+    // development stubs, but linking a partial distribution fails.
+    const {
+        assert!(
+            faber_gen_fortran::is_available()
+                && faber_gen_haskell::is_available()
+                && faber_gen_isa::is_available()
+                && faber_gen_wasm::is_available()
+                && faber_gen_wgsl::is_available(),
+            "faber-full requires all generated emitters. Run scripta/generate-fab-emitters with faber-thin"
+        );
+    }
     faber_emitter_api::register(&faber_emit_amd::PLUGIN);
     faber_emitter_api::register(&faber_emit_c::PLUGIN);
     faber_emitter_api::register(&faber_emit_cuda::PLUGIN);

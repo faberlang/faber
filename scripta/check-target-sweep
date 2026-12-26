@@ -164,10 +164,9 @@ def main() -> int:
             print(path.relative_to(root) if root in path.parents else path)
         return 0
     if not faber.is_file():
-        features = "full-targets"
         print(
             f"check-target-sweep: {faber} not found "
-            f"(build it: cargo build -p faber --features {features})",
+            "(build it with ./scripta/build-faber-full)",
             file=sys.stderr,
         )
         return 2

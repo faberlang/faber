@@ -29,7 +29,7 @@ ITERATIONS="${METAL_RESTRICT_MEASURE_ITERATIONS:-200}"
 
 [ "$(uname -s)" = Darwin ] || { echo "metal-restrict-measure: not macOS; no Metal device here" >&2; exit 1; }
 xcrun --find swiftc >/dev/null 2>&1 || { echo "metal-restrict-measure: no swiftc" >&2; exit 1; }
-(cd "$ROOT" && cargo build --quiet --offline -p faber) || { echo "metal-restrict-measure: building the faber product CLI failed" >&2; exit 1; }
+(cd "$ROOT" && CARGO_NET_OFFLINE=true ./scripta/build-faber-full) || { echo "metal-restrict-measure: building the faber product CLI failed" >&2; exit 1; }
 
 FIXTURE="$SCRATCH/step.fab"
 cat >"$FIXTURE" <<FAB
