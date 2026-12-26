@@ -171,8 +171,8 @@
 //!   plain, `precise::*` (and `1.0f / precise::sqrt` for `rsqrt`) at
 //!   `Default` + `Bounded`, `fast::*` under `Relaxed` / `Unsafe` + `Bounded`,
 //!   and `kir_math_*` expansions under `--deterministic` (plus `kir_math_erf`
-//!   at every tier, since MSL has no native `erf`). `hypot` is refused as not
-//!   yet implemented.
+//!   and `kir_math_hypot` at every tier, since MSL has no native `erf` or
+//!   `hypot`).
 //! * **f32 division follows the tier.** `/` prints plain at the default tier
 //!   (IEEE divide) and `fast::divide(a, b)` under `relaxed` and `unsafe`,
 //!   which Metal documents as a single `fast::` operation with reduced
@@ -635,6 +635,8 @@ enum Helper {
     /// Shared sine/cosine reduction used by a same-input quotient.
     SinCosDiv,
     SinCosPair,
+    /// Two-operand hypotenuse `kir_math_hypot(y, x)` helper.
+    Hypot,
     /// Subnormal-safe `bf16` ↔ `f32` integer bit-manipulation helpers.
     Bfloat16,
 }
@@ -690,6 +692,7 @@ impl Helper {
             Self::SaturatingFloatToInt => "KIR_HELPER_SAT_F2I",
             Self::SaturatingFloatToI32 => "KIR_HELPER_SAT_F2I32",
             Self::CheckedArithmetic => "KIR_HELPER_CHECKED_ARITHMETIC",
+            Self::Hypot => "KIR_HELPER_MATH_HYPOT",
             Self::Bfloat16 => "KIR_HELPER_BFLOAT16",
             Self::Decimal | Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "kir_math",
         };
@@ -719,6 +722,7 @@ impl Helper {
             Self::SaturatingFloatToInt => "kir_sat_f2i",
             Self::SaturatingFloatToI32 => "kir_sat_f2i32",
             Self::CheckedArithmetic => "kir_add_overflows",
+            Self::Hypot => "kir_math_hypot",
             Self::Bfloat16 => "kir_f32_to_bf16_rne",
             Self::Decimal => "kir_dec",
             Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "kir_math",
@@ -887,6 +891,7 @@ static inline bool kir_shl_overflows(ulong a, ulong b) {
                  uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);\n    \
                  return static_cast<ushort>((bits + rounding_bias) >> 16u);\n}\n"
             }
+            Self::Hypot => math::HYPOT_HELPER,
             Self::Decimal => decimal::WRAPPERS,
             Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "",
             Self::OrderedClass => {
