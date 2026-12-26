@@ -2616,6 +2616,77 @@ fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, s
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
+fn atomic_byte_size(string ty) → signed ⇥ string {
+    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
+
+    return lir.ty_byte_size(ty)
+}
+
+fn lower_atomic_load(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, string ord) → void ⇥ string {
+    let string rv ← inst.res_names[0]
+    let signed sz ← atomic_byte_size(inst.res_tys[0])
+    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
+
+    if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
+    else then fe.ldar(sz, dst, r_addr)
+
+    store_if_spilled(mut fe, plan, rv, dst)
+}
+
+fn lower_atomic_store(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, string ord) → void ⇥ string {
+    let signed sz ← atomic_byte_size(plan.val_types[inst.b])
+    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
+    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+
+    if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
+    else {
+        fe.stlr(sz, r_val, r_addr)
+
+        if ord ≡ "seq-cst" then fe.dmb_ish()
+    }
+}
+
+fn lower_atomic_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+    let string ord ← inst.ty
+    let bool acq ← ord ∈ ["acquire", "acq-rel", "seq-cst"]
+    let bool rel ← ord ∈ ["release", "acq-rel", "seq-cst"]
+
+    switch inst.subop {
+        case "load" then lower_atomic_load(mut fe, plan, inst, ord)
+        case "store" then lower_atomic_store(mut fe, plan, inst, ord)
+        case "add" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+            let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "xchg" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
+            let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
+            let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
+            fe.swp(sz, acq, rel, r_val, dst, r_addr)
+            store_if_spilled(mut fe, plan, rv, dst)
+        }
+        case "cmpxchg" {
+            let string rv ← inst.res_names[0]
+            let signed sz ← atomic_byte_size(inst.res_tys[0])
+            load_val(mut fe, plan, inst.c, SCRATCH0)
+            load_val(mut fe, plan, inst.b, SCRATCH1)
+            load_val(mut fe, plan, inst.a, SCRATCH2)
+            fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
+            # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
+            store_val(mut fe, plan, rv, SCRATCH0)
+        }
+        default then throw "unsupported atomic op in AArch64: " + inst.subop
+    }
+}
+
 fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, map<string, signed> const_ints, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
@@ -3242,82 +3313,7 @@ fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_cons
             fe.fmov_to_gpr(is64, dst, FP_SCRATCH0)
             store_if_spilled(mut fe, plan, rv, dst)
         }
-        case "atomic" {
-            let string ord ← inst.ty
-            let bool acq ← ord ≡ "acquire" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
-            let bool rel ← ord ≡ "release" or ord ≡ "acq-rel" or ord ≡ "seq-cst"
-
-            switch inst.subop {
-                case "load" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH1)
-
-                    if ord ≡ "relaxed" then fe.ldr_uoff(sz, dst, r_addr, 0)
-                    else then fe.ldar(sz, dst, r_addr)
-
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "store" {
-                    let string ty ← plan.val_types[inst.b]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH0)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-
-                    if ord ≡ "relaxed" then fe.str_uoff(sz, r_val, r_addr, 0)
-                    else then fe.stlr(sz, r_val, r_addr)
-                }
-                case "add" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
-                    fe.ldadd(sz, acq, rel, r_val, dst, r_addr)
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "xchg" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    let signed r_addr ← val_in_reg(mut fe, plan, inst.a, SCRATCH2)
-                    let signed r_val ← val_in_reg(mut fe, plan, inst.b, SCRATCH1)
-                    let signed dst ← dest_reg_or(plan, rv, SCRATCH0)
-                    fe.swp(sz, acq, rel, r_val, dst, r_addr)
-                    store_if_spilled(mut fe, plan, rv, dst)
-                }
-                case "cmpxchg" {
-                    let string rv ← inst.res_names[0]
-                    let string ty ← inst.res_tys[0]
-
-                    if ty ≡ "i128" then throw "unsupported atomic width in AArch64: i128"
-
-                    let signed sz ← lir.ty_byte_size(ty)
-                    load_val(mut fe, plan, inst.c, SCRATCH0)
-                    load_val(mut fe, plan, inst.b, SCRATCH1)
-                    load_val(mut fe, plan, inst.a, SCRATCH2)
-                    fe.cas(sz, acq, rel, SCRATCH0, SCRATCH1, SCRATCH2)
-                    # ARMv8.1 CAS writes the observed memory value back into Rs (SCRATCH0), not Rt.
-                    store_val(mut fe, plan, rv, SCRATCH0)
-                }
-                default then throw "unsupported atomic op in AArch64: " + inst.subop
-            }
-        }
+        case "atomic" then lower_atomic_inst(mut fe, plan, inst)
         case "select" {
             let string rv ← inst.res_names[0]
             let string ty ← inst.res_tys[0]
@@ -4714,6 +4710,63 @@ describe "direct tst w_cond #0xff on select and br" {
                 assert ¬ asm_edge.contains(".long")
                 assert asm_edge.contains("ubfm w9, w9, #0, #7")
                 assert asm_edge.contains("cbnz w9, ")
+            }
+        }
+        catch err { panic err }
+    }
+}
+
+describe "seq-cst atomic store barrier lowering" {
+    test "seq-cst store emits stlr followed by dmb ish while release, acquire, and relaxed omit dmb ish" {
+        let string sc_store_64 ← «(lir (schema 1) (name "sc_st") (entries (entry export "sc_st" fn0)) (functions (fn fn0 "sc_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»
+        let string sc_store_8 ← «(lir (schema 1) (name "sc_st8") (entries (entry export "sc_st8" fn0)) (functions (fn fn0 "sc_st8" (sig (cc fast) (params ptr i8) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i8)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (ret)))))»
+        let string rel_store_64 ← «(lir (schema 1) (name "rel_st") (entries (entry export "rel_st" fn0)) (functions (fn fn0 "rel_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store release v0 v1 #nil)) (ret)))))»
+        let string rlx_store_64 ← «(lir (schema 1) (name "rlx_st") (entries (entry export "rlx_st" fn0)) (functions (fn fn0 "rlx_st" (sig (cc fast) (params ptr i64) (rets)) (slots) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res) (atomic store relaxed v0 v1 #nil)) (ret)))))»
+        let string acq_load_64 ← «(lir (schema 1) (name "acq_ld") (entries (entry export "acq_ld" fn0)) (functions (fn fn0 "acq_ld" (sig (cc fast) (params ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load acquire v0 #nil #nil)) (ret v1)))))»
+        let string rlx_load_64 ← «(lir (schema 1) (name "rlx_ld") (entries (entry export "rlx_ld" fn0)) (functions (fn fn0 "rlx_ld" (sig (cc fast) (params ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load relaxed v0 #nil #nil)) (ret v1)))))»
+        let string sc_store_load ← «(lir (schema 1) (name "sc_sl") (entries (entry export "sc_sl" fn0)) (functions (fn fn0 "sc_sl" (sig (cc fast) (params ptr i64 ptr) (rets i64)) (slots) (block bb0 (params (v0 ptr) (v1 i64) (v2 ptr)) (inst (res) (atomic store seq-cst v0 v1 #nil)) (inst (res (v3 i64)) (atomic load seq-cst v2 #nil #nil)) (ret v3)))))»
+
+        do {
+            for from [false, true] let basic {
+                let string asm_sc64 ← compile_lir_asm(sc_store_64, basic, lir.default_display_tokens())
+                assert ¬ asm_sc64.contains(".long")
+                assert asm_sc64.contains("stlr ")
+                assert asm_sc64.contains("dmb ish")
+                let list<signed> obj_sc64 ← compile_lir_sexp_to_macho(sc_store_64, basic)
+                assert contains_bytes(obj_sc64, [0xbf, 0x3b, 0x03, 0xd5])
+
+                let string asm_sc8 ← compile_lir_asm(sc_store_8, basic, lir.default_display_tokens())
+                assert ¬ asm_sc8.contains(".long")
+                assert asm_sc8.contains("stlrb ")
+                assert asm_sc8.contains("dmb ish")
+
+                let string asm_rel ← compile_lir_asm(rel_store_64, basic, lir.default_display_tokens())
+                assert asm_rel.contains("stlr ")
+                assert ¬ asm_rel.contains("dmb ish")
+                let list<signed> obj_rel ← compile_lir_sexp_to_macho(rel_store_64, basic)
+                assert ¬ contains_bytes(obj_rel, [0xbf, 0x3b, 0x03, 0xd5])
+
+                let string asm_rlx_st ← compile_lir_asm(rlx_store_64, basic, lir.default_display_tokens())
+                assert asm_rlx_st.contains("str ")
+                assert ¬ asm_rlx_st.contains("stlr")
+                assert ¬ asm_rlx_st.contains("dmb ish")
+
+                let string asm_acq_ld ← compile_lir_asm(acq_load_64, basic, lir.default_display_tokens())
+                assert asm_acq_ld.contains("ldar ")
+                assert ¬ asm_acq_ld.contains("dmb ish")
+
+                let string asm_rlx_ld ← compile_lir_asm(rlx_load_64, basic, lir.default_display_tokens())
+                assert asm_rlx_ld.contains("ldr ")
+                assert ¬ asm_rlx_ld.contains("ldar")
+                assert ¬ asm_rlx_ld.contains("dmb ish")
+
+                let string asm_sl ← compile_lir_asm(sc_store_load, basic, lir.default_display_tokens())
+                assert arm_count_substr(asm_sl, "dmb ish") ≡ 1
+                let list<string> sl_parts ← asm_sl.split("dmb ish")
+                assert sl_parts.length() ≡ 2
+                let list<string> before_lines ← sl_parts[0].trim().split("\n")
+                assert before_lines[before_lines.length() - 1].contains("stlr ")
+                assert sl_parts[1].contains("ldar ")
             }
         }
         catch err { panic err }

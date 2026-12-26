@@ -2506,6 +2506,182 @@ def test_cc_fast_wide_register_returns(tmpdir):
                     assert not re.search(r"%r8\b", byte_dis), (arch, opt, byte_dis)
 
 
+AARCH64_SEQCST_ORDERING_LIR = b"""+++ sexp lir
+(lir (schema 1) (name "aarch64_seqcst_ordering")
+  (entries
+    (entry export "sc_store_i64" fn0)
+    (entry export "sc_store_i32" fn1)
+    (entry export "sc_store_i16" fn2)
+    (entry export "sc_store_i8" fn3)
+    (entry export "rel_store_i64" fn4)
+    (entry export "rlx_store_i64" fn5)
+    (entry export "sc_load_i64" fn6)
+    (entry export "acq_load_i64" fn7)
+    (entry export "rlx_load_i64" fn8)
+    (entry export "sc_store_load_i64" fn9))
+  (functions
+    (fn fn0 "sc_store_i64"
+      (sig (cc fast) (params ptr i64) (rets))
+      (block bb0 (params (v0 ptr) (v1 i64))
+        (inst (res) (atomic store seq-cst v0 v1 #nil))
+        (ret)))
+    (fn fn1 "sc_store_i32"
+      (sig (cc fast) (params ptr i32) (rets))
+      (block bb0 (params (v0 ptr) (v1 i32))
+        (inst (res) (atomic store seq-cst v0 v1 #nil))
+        (ret)))
+    (fn fn2 "sc_store_i16"
+      (sig (cc fast) (params ptr i16) (rets))
+      (block bb0 (params (v0 ptr) (v1 i16))
+        (inst (res) (atomic store seq-cst v0 v1 #nil))
+        (ret)))
+    (fn fn3 "sc_store_i8"
+      (sig (cc fast) (params ptr i8) (rets))
+      (block bb0 (params (v0 ptr) (v1 i8))
+        (inst (res) (atomic store seq-cst v0 v1 #nil))
+        (ret)))
+    (fn fn4 "rel_store_i64"
+      (sig (cc fast) (params ptr i64) (rets))
+      (block bb0 (params (v0 ptr) (v1 i64))
+        (inst (res) (atomic store release v0 v1 #nil))
+        (ret)))
+    (fn fn5 "rlx_store_i64"
+      (sig (cc fast) (params ptr i64) (rets))
+      (block bb0 (params (v0 ptr) (v1 i64))
+        (inst (res) (atomic store relaxed v0 v1 #nil))
+        (ret)))
+    (fn fn6 "sc_load_i64"
+      (sig (cc fast) (params ptr) (rets i64))
+      (block bb0 (params (v0 ptr))
+        (inst (res (v1 i64)) (atomic load seq-cst v0 #nil #nil))
+        (ret v1)))
+    (fn fn7 "acq_load_i64"
+      (sig (cc fast) (params ptr) (rets i64))
+      (block bb0 (params (v0 ptr))
+        (inst (res (v1 i64)) (atomic load acquire v0 #nil #nil))
+        (ret v1)))
+    (fn fn8 "rlx_load_i64"
+      (sig (cc fast) (params ptr) (rets i64))
+      (block bb0 (params (v0 ptr))
+        (inst (res (v1 i64)) (atomic load relaxed v0 #nil #nil))
+        (ret v1)))
+    (fn fn9 "sc_store_load_i64"
+      (sig (cc fast) (params ptr i64 ptr) (rets i64))
+      (block bb0 (params (v0 ptr) (v1 i64) (v2 ptr))
+        (inst (res) (atomic store seq-cst v0 v1 #nil))
+        (inst (res (v3 i64)) (atomic load seq-cst v2 #nil #nil))
+        (ret v3)))))
+"""
+
+
+def asm_for_symbol(asm_text, symbol):
+    marker = f"{symbol}:\n"
+    start = asm_text.find(marker)
+    assert start >= 0, (symbol, asm_text[:1000])
+    body = asm_text[start + len(marker):]
+    m = re.search(r"^(?:\.globl |\.section |\.data|\.zerofill |_)", body, re.MULTILINE)
+    return body if m is None else body[:m.start()]
+
+
+def test_aarch64_seqcst_atomic_ordering(tmpdir):
+    """Pin AArch64 seq-cst atomic store `stlr` + `dmb ish` lowering (#1039)."""
+    objdump = shutil.which("llvm-objdump")
+    sc_only_lir = (
+        b'+++ sexp lir\n'
+        b'(lir (schema 1) (name "sc_only")\n'
+        b'  (entries (entry export "sc_st" fn0))\n'
+        b'  (functions (fn fn0 "sc_st" (sig (cc fast) (params ptr i64) (rets))\n'
+        b'    (block bb0 (params (v0 ptr) (v1 i64))\n'
+        b'      (inst (res) (atomic store seq-cst v0 v1 #nil))\n'
+        b'      (ret)))))\n'
+    )
+    rel_only_lir = sc_only_lir.replace(b"seq-cst", b"release")
+
+    for opt in ("none", "basic"):
+        asm_res = run(
+            str(PLUGIN),
+            "emit",
+            "--arch",
+            "aarch64-apple-darwin",
+            "--asm",
+            "--opt",
+            opt,
+            input_bytes=AARCH64_SEQCST_ORDERING_LIR,
+        )
+        asm_text = asm_res.stdout.decode("utf-8")
+        assert ".long" not in asm_text, (opt, asm_text)
+
+        for sym, mnem in [
+            ("_sc_store_i64", "stlr"),
+            ("_sc_store_i32", "stlr"),
+            ("_sc_store_i16", "stlrh"),
+            ("_sc_store_i8", "stlrb"),
+        ]:
+            body = asm_for_symbol(asm_text, sym)
+            assert re.search(rf"\b{mnem}\s+[^\n]+\n\s*dmb ish\b", body), (opt, sym, body)
+
+        rel_body = asm_for_symbol(asm_text, "_rel_store_i64")
+        assert re.search(r"\bstlr\s+", rel_body) and "dmb ish" not in rel_body, (opt, rel_body)
+
+        rlx_st_body = asm_for_symbol(asm_text, "_rlx_store_i64")
+        assert re.search(r"\bstr\s+", rlx_st_body) and "stlr" not in rlx_st_body and "dmb ish" not in rlx_st_body, (opt, rlx_st_body)
+
+        for sym in ("_sc_load_i64", "_acq_load_i64"):
+            body = asm_for_symbol(asm_text, sym)
+            assert re.search(r"\bldar\s+", body) and "dmb ish" not in body, (opt, sym, body)
+
+        rlx_ld_body = asm_for_symbol(asm_text, "_rlx_load_i64")
+        assert re.search(r"\bldr\s+", rlx_ld_body) and "ldar" not in rlx_ld_body and "dmb ish" not in rlx_ld_body, (opt, rlx_ld_body)
+
+        sl_body = asm_for_symbol(asm_text, "_sc_store_load_i64")
+        assert re.search(
+            r"\bstlr\s+[^\n]+\n\s*dmb ish\b(?:\n(?!\s*ldar\b)[^\n]*)*\n\s*ldar\s+",
+            sl_body,
+        ), (opt, sl_body)
+        assert sl_body.count("dmb ish") == 1, (opt, sl_body)
+
+        sc_obj = run(str(PLUGIN), "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, input_bytes=sc_only_lir).stdout
+        rel_obj = run(str(PLUGIN), "emit", "--arch", "aarch64-apple-darwin", "--opt", opt, input_bytes=rel_only_lir).stdout
+        sc_words = [int.from_bytes(sc_obj[i:i + 4], "little") for i in range(0, len(sc_obj) - 3, 4)]
+        rel_words = [int.from_bytes(rel_obj[i:i + 4], "little") for i in range(0, len(rel_obj) - 3, 4)]
+        assert any(
+            (sc_words[i] & 0x3FFFFC00) == 0x089FFC00 and sc_words[i + 1] == 0xD5033BBF
+            for i in range(len(sc_words) - 1)
+        ), (opt, "missing stlr followed by dmb ish (0xd5033bbf) in Mach-O words")
+        assert any((w & 0x3FFFFC00) == 0x089FFC00 for w in rel_words), (opt, "missing stlr in release object")
+        assert 0xD5033BBF not in rel_words, (opt, "unexpected dmb ish in release object")
+
+        if objdump is not None:
+            obj_path = tmpdir / f"aarch64-seqcst-{opt}.o"
+            obj_res = run(
+                str(PLUGIN),
+                "emit",
+                "--arch",
+                "aarch64-apple-darwin",
+                "--opt",
+                opt,
+                input_bytes=AARCH64_SEQCST_ORDERING_LIR,
+            )
+            obj_path.write_bytes(obj_res.stdout)
+            dis = subprocess.check_output([objdump, "-dr", str(obj_path)], text=True, timeout=30)
+            for sym, mnem in [
+                ("_sc_store_i64", "stlr"),
+                ("_sc_store_i32", "stlr"),
+                ("_sc_store_i16", "stlrh"),
+                ("_sc_store_i8", "stlrb"),
+            ]:
+                sym_dis = disasm_for_symbol(dis, sym)
+                assert re.search(rf"\b{mnem}\b[^\n]*\n[^\n]*\bdmb\tish\b", sym_dis), (opt, sym, sym_dis)
+            sl_dis = disasm_for_symbol(dis, "_sc_store_load_i64")
+            assert re.search(
+                r"\bstlr\b[^\n]*\n[^\n]*\bdmb\tish\b[^\n]*\n(?:[^\n]*\n)*?[^\n]*\bldar\b",
+                sl_dis,
+            ), (opt, sl_dis)
+            for sym in ("_rel_store_i64", "_rlx_store_i64", "_sc_load_i64", "_acq_load_i64", "_rlx_load_i64"):
+                sym_dis = disasm_for_symbol(dis, sym)
+                assert "dmb" not in sym_dis, (opt, sym, sym_dis)
+
+
 def main():
     assert PLUGIN.is_file(), f"missing plugin binary: {PLUGIN}"
     caps = subprocess.run([str(PLUGIN), "capabilities"], capture_output=True, timeout=30)
@@ -2670,6 +2846,7 @@ def main():
         test_trap_symbols(tmpdir)
         test_abi_spilled_and_large_frames(tmpdir)
         test_m1_3b_ops(tmpdir)
+        test_aarch64_seqcst_atomic_ordering(tmpdir)
         test_func_addr_and_data_sections(tmpdir)
         test_float_ops(tmpdir)
         test_scalar_int_ops(tmpdir)
