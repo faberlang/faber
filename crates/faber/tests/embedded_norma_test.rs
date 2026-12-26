@@ -54,3 +54,39 @@ main {
         }
     }
 }
+
+#[test]
+fn embedded_norma_emit_hir_resolves_transitive_norma_interfaces() {
+    let root = tempfile::tempdir().expect("temporary workspace");
+    let hello = root.path().join("hello");
+    fs::create_dir_all(hello.join("src")).expect("create hello/src");
+    fs::write(
+        hello.join("faber.toml"),
+        "[package]\nname = \"smoke-hello\"\nversion = \"0.0.0\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"clif\"\nkind = \"bin\"\n",
+    )
+    .expect("write faber.toml");
+    let main = hello.join("src/main.fab");
+    fs::write(&main, "print \"Salve, munde!\"\n").expect("write main.fab");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["emit", "--target", "hir"])
+        .arg(&main)
+        .current_dir(root.path())
+        .env("HOME", root.path())
+        .env_remove("LIBRARY_HOME")
+        .output()
+        .expect("run faber emit --target hir");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "emit --target hir failed:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("W0027"),
+        "embedded Norma transitive imports must not skip exports (W0027):\n{stderr}"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("+++ sexp hir"),
+        "expected portable HIR output"
+    );
+}

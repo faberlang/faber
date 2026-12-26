@@ -1511,3 +1511,54 @@ fn norma_archive_skips_invalid_exports_without_reserving_symbols() {
     assert!(validate_exports(&[binding(0, "new"), binding(1, "taken")], &registered).is_err());
     assert!(validate_exports(&[binding(0, "new")], &registered).is_ok());
 }
+
+#[test]
+fn norma_archive_sanitizes_msvc_coff_longnames_before_embedding() {
+    use clif_std_policy::prepare_embedded_archive;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let unix_archive = dir.path().join("libfaber_std_clif.a");
+    fs::write(&unix_archive, b"!<arch>\n").expect("write unix archive");
+    let mut unix_called = false;
+    let unix_embedded = prepare_embedded_archive(
+        "x86_64-unknown-linux-gnu",
+        &unix_archive,
+        dir.path(),
+        |_| {
+            unix_called = true;
+            0
+        },
+    )
+    .expect("prepare unix archive");
+    assert!(!unix_called);
+    assert_eq!(unix_embedded, unix_archive);
+
+    let msvc_archive = dir.path().join("faber_std_clif.lib");
+    let mut raw = b"!<arch>\n".to_vec();
+    let longname = b"D:\\a\\faber\\faber\\target\\x86_64-pc-windows-msvc\\release\\build\\faber-1234\\out\\norma-clif-objects\\norma_0000.o\0";
+    let mut header = [b' '; 60];
+    header[..2].copy_from_slice(b"//");
+    let size = format!("{}", longname.len());
+    header[48..48 + size.len()].copy_from_slice(size.as_bytes());
+    header[58] = b'`';
+    header[59] = b'\n';
+    raw.extend_from_slice(&header);
+    raw.extend_from_slice(longname);
+    if longname.len() % 2 == 1 {
+        raw.push(b'\n');
+    }
+    fs::write(&msvc_archive, &raw).expect("write msvc archive");
+
+    let embedded = prepare_embedded_archive(
+        "x86_64-pc-windows-msvc",
+        &msvc_archive,
+        dir.path(),
+        crate::build_env::sanitize_coff_archive_paths,
+    )
+    .expect("prepare msvc archive");
+    assert_eq!(embedded, dir.path().join("faber_std_clif.sanitized.lib"));
+    let sanitized = fs::read(&embedded).expect("read sanitized archive");
+    assert_eq!(sanitized.len(), raw.len());
+    let text = String::from_utf8_lossy(&sanitized);
+    assert!(!text.contains("D:\\a\\faber\\faber"), "repo path leaked");
+    assert!(text.contains("norma_0000.o\0"), "object basename preserved");
+}
