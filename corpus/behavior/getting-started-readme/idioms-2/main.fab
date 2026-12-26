@@ -12,13 +12,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut signed n ← 0
-    n ↤ "42"
-    let signed total ↤ "7"
-    n ↤ "x" ⊥ 0
-    mut signed a ← 0
-    mut signed b ← 0
-    a ↤ b ↤ "42"
-    a ↤ b ↤ "x" ⊥ 0
-    console.out ⇇ "§ § § §\n"(n, total, a, b)
+    let vf32[3] a ↤ [1.0, 2.0, 3.0]
+    let vf32[3] b ↤ [4.0, 5.0, 6.0]
+    let _ dot ← a ⋅ b
+    let _ outer ← a ⊗ b
+    let _ had ← a ⊙ b
+    let _ gram ← outer ⋅ outer ⊺
+    console.out ⇇ "§ § §\n"(dot, had, gram)
 }

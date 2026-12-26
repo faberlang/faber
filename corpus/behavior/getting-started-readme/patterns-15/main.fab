@@ -12,13 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<b8> window ← |de ad be ef|
-    let u32 word ↤ window[0 ‥ 4] via le
-    let ascii[4] hex ↤ 255 via hex
-    let tensor<f32, [2]> floats ↤ [1.0, -2.0]
-    let list<b8> raw ↤ floats via le
-    let tensor<f32, [2]> back ↤ raw via le
-    console.out ⇇ "§\n"(word)
-    console.out ⇇ "§\n"(hex)
-    console.out ⇇ "§\n"(back)
+    let f32 width ← 4.0
+    let f32 half ← -(width * 0.5)
+    console.out ⇇ "§\n"(half)
 }

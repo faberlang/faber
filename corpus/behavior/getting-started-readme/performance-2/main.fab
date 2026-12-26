@@ -11,24 +11,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-@ public
-kernel bump(tensor<f32, [4]> src, mut tensor<f32, [4]> dst) → void {
-    for from src at [i] thread lane let v {
-        dst[[i]] ← v + 1.0
-    }
-}
-
 main {
-    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [4]> a ↤ flat
-    mut tensor<f32, [4]> b ← empty
+    let tf32[2, 2, 2] grid ← tf32[2, 2, 2] {}
+    mut f32 total ← 0.0
 
-    do device {
-        bump(a, mut b)
-    }
-    catch err {
-        panic "device fault"
+    for exclusive 2, exclusive 2, exclusive 2 let i, j, k {
+        total ← total + grid[[i, j, k]]
     }
 
-    console.out ⇇ "§\n"(b.flatten())
+    console.out ⇇ "§\n"(total)
 }

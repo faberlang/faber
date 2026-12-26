@@ -9,22 +9,33 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+@ public
+union WireError {
+    @ shared
+    string message
 
-fn factorial(inf n) → inf {
-    if n ≼ 1 then return 1
-
-    return n * factorial(n - 1)
+    Invalid
 }
 
-main {
-    let u64 a ← 5
-    let u64 b ← 7
-    # host u64 - u64 widens to i128 (and a checked store into u64 would trap); opt in to unbounded inf with ↦ inf
-    let inf delta ← (a ↦ inf) - b
-    let inf big ← factorial(30)
-    console.out ⇇ "§\n"(delta)
-    console.out ⇇ "§\n"(big)
-    # narrow back: 30! does not fit u64, so the default 0
-    console.out ⇇ "§\n"(big ↦ u64 ⊥ 0)
+@ public
+union BoundaryError {
+    @ shared
+    string message
+
+    WireFailure { WireError inner }
+}
+
+@ public
+@ conversion
+fn from_wire_error(WireError err) → BoundaryError {
+    return variant WireFailure { message ← err.message, inner ← err }
+}
+
+fn read_wire() → string ⇥ WireError {
+    throw variant Invalid { message ← "wire rejected" }
+}
+
+@ public
+fn inspect() → string ⇥ BoundaryError {
+    return read_wire()
 }

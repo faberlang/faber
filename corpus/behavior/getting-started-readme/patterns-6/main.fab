@@ -9,16 +9,7 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
-
-main {
-    let signed total ↤ "7"
-    let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]
-    let list<b8> raw ↤ t via le
-    mut signed count ← 0
-    count ↤ "42"
-    mut signed a ← 0
-    mut signed b ← 0
-    a ↤ b ↤ "x" ⊥ 7
-    console.out ⇇ "§ § § § § §\n"(total, t, raw, count, a, b)
+@ public
+fn is_privileged(string role) → bool {
+    return role ∈ ["admin", "owner", "editor"]
 }
