@@ -2261,315 +2261,416 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     return Libraries { bindings = library_bindings, items = library_items, exports = library_exports, reexports = library_reexports }
 }
 
-fn unit(types.Tables tables, signed module, signed resolver, signed libraries, signed generic_calls_node, signed local_const_node, signed conversion_verdicts, signed parent, string path) → Unit ⇥ envelope.HirError {
+class UnitItems {
+    mut list<Function> functions = []
+    mut list<Import> imports = []
+    mut list<Struct> structs = []
+    mut list<Enum> enums = []
+    mut list<Interface> interfaces = []
+    mut list<TypeAlias> type_aliases = []
+    mut list<Schema> schemas = []
+    mut list<Constant> constants = []
+    mut list<Item> items = []
+    mut list<signed> opaque_declarations = []
+}
+
+fn decode_struct_field(types.Tables tables, signed field, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → StructField ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
     let envelope.OwnerId owner ← tables.artifact.owner
-    shape(tree, module, "module", 6)
-    let signed rows ← child(tree, module, 1)
-    shape(tree, rows, "items", -1)
-    mut map<signed, bool> seen ← empty
-    mut list<Function> functions ← []
-    mut list<Import> imports ← []
-    mut list<Struct> structs ← []
-    mut list<Enum> enums ← []
-    mut list<Interface> interfaces ← []
-    mut list<TypeAlias> type_aliases ← []
-    mut list<Schema> schemas ← []
-    mut list<Constant> constants ← []
-    mut list<Item> items ← []
-    mut list<signed> opaque_declarations ← []
+    shape(tree, field, "field", 9)
+    let envelope.DefId fdef ← envelope.decode_def(tree, child(tree, field, 1), owner)
+    declare(mut seen, fdef)
+    let envelope.SymbolId fname ← symbol_id(tables, child(tree, field, 2))
+    let envelope.TypeId fty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, field, 3)) }
+    let signed modifier ← child(tree, field, 4)
+    mut string mode ← ""
 
-    for range 1 ‥ arity(tree, rows) let i {
-        let signed row ← child(tree, rows, i)
-        shape(tree, row, "item", 6)
-        let signed item_id ← unsigned_u32(tree, child(tree, row, 1))
-        let envelope.DefId def ← envelope.decode_def(tree, child(tree, row, 2), owner)
-        declare(mut seen, def)
-        let signed item_ann ← child(tree, row, 3)
-        annotations(tables, item_ann)
-        let signed item_span ← child(tree, row, 5)
-        span(tree, item_span, folded)
-        let signed kind ← child(tree, row, 4)
-        let string name ← tag(tree, child(tree, kind, 0))
+    if ¬ nil(tree, modifier) {
+        let string parsed_mode ← tag(tree, modifier)
 
-        if name ≡ "function" {
-            let Function fun ← function(tables, kind, def, item_ann, mut seen)
-            functions.append(fun)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant FunctionItem { value = fun }, span_node = item_span })
+        if parsed_mode ∉ ["let", "mut", "const"] {
+            throw variant Malformed { reason = "invalid field modifier", node = modifier }
         }
-        elif name ≡ "import" {
-            let Import imp ← import_decl(tables, kind, def, mut seen)
-            imports.append(imp)
-            opaque_declarations.append(item_ann)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ImportItemKind { value = imp }, span_node = item_span })
-        }
-        elif name ≡ "struct" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 6)
-            let envelope.SymbolId sname ← symbol_id(tables, child(tree, kind, 1))
-            let list<TypeParam> stps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
-            let signed fields_node ← child(tree, kind, 3)
-            shape(tree, fields_node, "fields", -1)
-            mut list<StructField> sfields ← []
 
-            for range 1 ‥ arity(tree, fields_node) let j {
-                let signed field ← child(tree, fields_node, j)
-                shape(tree, field, "field", 9)
-                let envelope.DefId fdef ← envelope.decode_def(tree, child(tree, field, 1), owner)
-                declare(mut seen, fdef)
-                let envelope.SymbolId fname ← symbol_id(tables, child(tree, field, 2))
-                let envelope.TypeId fty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, field, 3)) }
-                let signed modifier ← child(tree, field, 4)
-                mut string mode ← ""
-
-                if ¬ nil(tree, modifier) {
-                    mode ← tag(tree, modifier)
-
-                    if mode ≢ "let" and mode ≢ "mut" and mode ≢ "const" {
-                        throw variant Malformed { reason = "invalid field modifier", node = modifier }
-                    }
-                }
-
-                let bool sponte ← boolean(tree, child(tree, field, 5))
-                let signed fann ← child(tree, field, 6)
-                annotations(tables, fann)
-                opaque_declarations.append(fann)
-                let signed init ← child(tree, field, 7)
-
-                if ¬ nil(tree, init) {
-                    shape(tree, init, "expression", 5)
-                    opaque_declarations.append(init)
-                }
-
-                let signed fspan ← child(tree, field, 8)
-                span(tree, fspan, folded)
-                sfields.append(StructField { definition = fdef, name = fname, ty = fty, modifier = mode, sponte = sponte, annotations = fann, init_node = init, span_node = fspan })
-            }
-
-            let signed methods_node ← child(tree, kind, 4)
-            shape(tree, methods_node, "methods", -1)
-            mut list<Method> smethods ← []
-
-            for range 1 ‥ arity(tree, methods_node) let j {
-                let signed method ← child(tree, methods_node, j)
-                shape(tree, method, "method", 6)
-                let envelope.DefId method_def ← envelope.decode_def(tree, child(tree, method, 1), owner)
-                declare(mut seen, method_def)
-                let signed method_annotations ← child(tree, method, 3)
-                annotations(tables, method_annotations)
-                let string receiver ← tag(tree, child(tree, method, 4))
-
-                if receiver ≢ "none" and receiver ≢ "ref" and receiver ≢ "mut-ref" and receiver ≢ "owned" {
-                    throw variant Malformed { reason = "invalid receiver", node = method }
-                }
-
-                let signed mspan ← child(tree, method, 5)
-                span(tree, mspan, folded)
-                let Function method_fun ← function(tables, child(tree, method, 2), method_def, method_annotations, mut seen)
-                opaque_declarations.append(method_fun.body)
-                opaque_declarations.append(method_annotations)
-
-                for range 0 ‥ method_fun.parameters.length() let k {
-                    opaque_declarations.append(method_fun.parameters[k].default_value)
-                }
-
-                if ¬ nil(tree, method_fun.cli_parameter) {
-                    opaque_declarations.append(child(tree, method_fun.cli_parameter, 7))
-                }
-
-                smethods.append(Method { definition = method_def, func = method_fun, annotations = method_annotations, receiver = receiver, span_node = mspan })
-            }
-
-            let signed implementations ← child(tree, kind, 5)
-            shape(tree, implementations, "implements", -1)
-            mut list<ContractRef> simpls ← []
-
-            for range 1 ‥ arity(tree, implementations) let j {
-                simpls.append(decode_contract_ref(tables, child(tree, implementations, j)))
-            }
-
-            let Struct s ← Struct { definition = def, name = sname, type_params = stps, fields = sfields, methods = smethods, implements = simpls, annotations = item_ann, span_node = item_span }
-            structs.append(s)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant StructItem { value = s }, span_node = item_span })
-        }
-        elif name ≡ "enum" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 5)
-            let envelope.SymbolId ename ← symbol_id(tables, child(tree, kind, 1))
-            let list<TypeParam> etps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
-            let list<VariantField> common ← variant_fields(tables, child(tree, kind, 3), "common-fields")
-            let signed variants_node ← child(tree, kind, 4)
-            shape(tree, variants_node, "variants", -1)
-            mut list<EnumVariant> evariants ← []
-
-            for range 1 ‥ arity(tree, variants_node) let j {
-                let signed variant_node ← child(tree, variants_node, j)
-                shape(tree, variant_node, "variant", 5)
-                let envelope.DefId vdef ← envelope.decode_def(tree, child(tree, variant_node, 1), owner)
-                declare(mut seen, vdef)
-                let envelope.SymbolId vname ← symbol_id(tables, child(tree, variant_node, 2))
-                let list<VariantField> vfields ← variant_fields(tables, child(tree, variant_node, 3), "fields")
-                let signed vspan ← child(tree, variant_node, 4)
-                span(tree, vspan, folded)
-                evariants.append(EnumVariant { definition = vdef, name = vname, fields = vfields, span_node = vspan })
-            }
-
-            let Enum e ← Enum { definition = def, name = ename, type_params = etps, common_fields = common, variants = evariants, annotations = item_ann, span_node = item_span }
-            enums.append(e)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant EnumItem { value = e }, span_node = item_span })
-        }
-        elif name ≡ "interface" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 5)
-            let envelope.SymbolId iname ← symbol_id(tables, child(tree, kind, 1))
-            let list<TypeParam> itps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
-            let signed sizes_node ← child(tree, kind, 3)
-            shape(tree, sizes_node, "sizes", -1)
-            mut list<InterfaceSize> isizes ← []
-
-            for range 1 ‥ arity(tree, sizes_node) let j {
-                let signed size ← child(tree, sizes_node, j)
-                shape(tree, size, "size", 5)
-                let envelope.DefId sdef ← envelope.decode_def(tree, child(tree, size, 1), owner)
-                declare(mut seen, sdef)
-                let signed sann ← child(tree, size, 2)
-                annotations(tables, sann)
-                opaque_declarations.append(sann)
-                let envelope.SymbolId szname ← symbol_id(tables, child(tree, size, 3))
-                let signed sspan ← child(tree, size, 4)
-                span(tree, sspan, folded)
-                isizes.append(InterfaceSize { definition = sdef, name = szname, annotations = sann, span_node = sspan })
-            }
-
-            let signed methods_node ← child(tree, kind, 4)
-            shape(tree, methods_node, "methods", -1)
-            mut list<InterfaceMethod> imethods ← []
-
-            for range 1 ‥ arity(tree, methods_node) let j {
-                let signed method ← child(tree, methods_node, j)
-                shape(tree, method, "interface-method", 10)
-                let envelope.DefId mdef ← envelope.decode_def(tree, child(tree, method, 1), owner)
-                declare(mut seen, mdef)
-                let signed availability_node ← child(tree, method, 2)
-                shape(tree, availability_node, "availability", -1)
-                mut list<AvailabilityNotYet> avail ← []
-
-                for range 1 ‥ arity(tree, availability_node) let k {
-                    let signed item ← child(tree, availability_node, k)
-                    shape(tree, item, "not-yet", 3)
-                    let signed t_idx ← optional_symbol(tables, child(tree, item, 1))
-                    let signed r_idx ← optional_symbol(tables, child(tree, item, 2))
-                    avail.append(AvailabilityNotYet { target_index = t_idx, target = envelope.SymbolId { owner = owner, index = t_idx }, reason_index = r_idx, reason = envelope.SymbolId { owner = owner, index = r_idx } })
-                }
-
-                let envelope.SymbolId mname ← symbol_id(tables, child(tree, method, 3))
-                let signed params_node ← child(tree, method, 4)
-                shape(tree, params_node, "parameters", -1)
-                mut list<Parameter> mparams ← []
-
-                for range 1 ‥ arity(tree, params_node) let k {
-                    let Parameter param ← parameter(tables, child(tree, params_node, k), mut seen)
-                    opaque_declarations.append(param.default_value)
-                    mparams.append(param)
-                }
-
-                let signed ret_idx ← optional_type(tables, child(tree, method, 5))
-                let signed err_idx ← optional_type(tables, child(tree, method, 6))
-                let string posture ← tag(tree, child(tree, method, 7))
-
-                if posture ≢ "sync-finite" and posture ≢ "async-finite" and posture ≢ "sync-stream" and posture ≢ "async-stream" {
-                    throw variant Malformed { reason = "invalid callable posture", node = method }
-                }
-
-                let signed flags_node ← child(tree, method, 8)
-                shape(tree, flags_node, "flags", 5)
-                mut list<bool> mflags ← []
-
-                for range 1 ‥ 5 let k {
-                    mflags.append(boolean(tree, child(tree, flags_node, k)))
-                }
-
-                let signed mspan ← child(tree, method, 9)
-                span(tree, mspan, folded)
-                imethods.append(InterfaceMethod { definition = mdef, availability = avail, name = mname, parameters = mparams, return_index = ret_idx, error_index = err_idx, return_type = envelope.TypeId { owner = owner, index = ret_idx }, error_type = envelope.TypeId { owner = owner, index = err_idx }, posture = posture, flags = mflags, span_node = mspan })
-            }
-
-            let Interface iface ← Interface { definition = def, name = iname, type_params = itps, sizes = isizes, methods = imethods, annotations = item_ann, span_node = item_span }
-            interfaces.append(iface)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant InterfaceItem { value = iface }, span_node = item_span })
-        }
-        elif name ≡ "type-alias" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 4)
-            let envelope.SymbolId aname ← symbol_id(tables, child(tree, kind, 1))
-            let list<TypeParam> atps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
-            let envelope.TypeId aty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, kind, 3)) }
-            let TypeAlias alias ← TypeAlias { definition = def, name = aname, type_params = atps, ty = aty, annotations = item_ann, span_node = item_span }
-            type_aliases.append(alias)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant TypeAliasItem { value = alias }, span_node = item_span })
-        }
-        elif name ≡ "schema" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 3)
-            let envelope.SymbolId scname ← symbol_id(tables, child(tree, kind, 1))
-            let signed columns_node ← child(tree, kind, 2)
-            shape(tree, columns_node, "columns", -1)
-            mut list<SchemaColumn> cols ← []
-
-            for range 1 ‥ arity(tree, columns_node) let j {
-                let signed column ← child(tree, columns_node, j)
-                shape(tree, column, "column", 6)
-                let envelope.SymbolId cname ← symbol_id(tables, child(tree, column, 1))
-                let envelope.SymbolId csrc ← symbol_id(tables, child(tree, column, 2))
-                let envelope.TypeId cty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, column, 3)) }
-                let bool cnull ← boolean(tree, child(tree, column, 4))
-                let signed corder ← unsigned_u32(tree, child(tree, column, 5))
-                cols.append(SchemaColumn { name = cname, source = csrc, ty = cty, nullable = cnull, order = corder })
-            }
-
-            let Schema sc ← Schema { definition = def, name = scname, columns = cols, annotations = item_ann, span_node = item_span }
-            schemas.append(sc)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant SchemaItem { value = sc }, span_node = item_span })
-        }
-        elif name ≡ "constant" {
-            opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 7)
-            let envelope.SymbolId kname ← symbol_id(tables, child(tree, kind, 1))
-            let signed kty_idx ← optional_type(tables, child(tree, kind, 2))
-            let signed val_node ← child(tree, kind, 3)
-            shape(tree, val_node, "expression", 5)
-            opaque_declarations.append(val_node)
-            let bool kmut ← boolean(tree, child(tree, kind, 4))
-            let bool kawait ← boolean(tree, child(tree, kind, 5))
-            let signed statica ← child(tree, kind, 6)
-            mut bool has_static ← false
-            mut signed static_authored ← -1
-            mut bool static_size ← false
-
-            if ¬ nil(tree, statica) {
-                has_static ← true
-                shape(tree, statica, "static", 3)
-                let signed authored ← child(tree, statica, 1)
-
-                if ¬ nil(tree, authored) {
-                    shape(tree, authored, "expression", 5)
-                    opaque_declarations.append(authored)
-                    static_authored ← authored
-                }
-
-                static_size ← boolean(tree, child(tree, statica, 2))
-            }
-
-            let Constant c ← Constant { definition = def, name = kname, ty_index = kty_idx, ty = envelope.TypeId { owner = owner, index = kty_idx }, value_node = val_node, mutable = kmut, is_await = kawait, has_static = has_static, static_authored_node = static_authored, static_size_decl = static_size, annotations = item_ann, span_node = item_span }
-            constants.append(c)
-            items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ConstantItem { value = c }, span_node = item_span })
-        }
-        else {
-            throw variant Malformed { reason = "invalid item kind", node = kind }
-        }
+        mode ← parsed_mode
     }
 
+    let bool sponte ← boolean(tree, child(tree, field, 5))
+    let signed fann ← child(tree, field, 6)
+    annotations(tables, fann)
+    opaque_declarations.append(fann)
+    let signed init ← child(tree, field, 7)
+
+    if ¬ nil(tree, init) {
+        shape(tree, init, "expression", 5)
+        opaque_declarations.append(init)
+    }
+
+    let signed fspan ← child(tree, field, 8)
+    span(tree, fspan, folded)
+    return StructField { definition = fdef, name = fname, ty = fty, modifier = mode, sponte = sponte, annotations = fann, init_node = init, span_node = fspan }
+}
+
+fn decode_struct_fields(types.Tables tables, signed fields_node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<StructField> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, fields_node, "fields", -1)
+    mut list<StructField> sfields ← []
+
+    for range 1 ‥ arity(tree, fields_node) let j {
+        sfields.append(decode_struct_field(tables, child(tree, fields_node, j), mut seen, mut opaque_declarations))
+    }
+
+    return sfields
+}
+
+fn decode_struct_method(types.Tables tables, signed method, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → Method ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, method, "method", 6)
+    let envelope.DefId method_def ← envelope.decode_def(tree, child(tree, method, 1), owner)
+    declare(mut seen, method_def)
+    let signed method_annotations ← child(tree, method, 3)
+    annotations(tables, method_annotations)
+    let string receiver ← tag(tree, child(tree, method, 4))
+
+    if receiver ∉ ["none", "ref", "mut-ref", "owned"] {
+        throw variant Malformed { reason = "invalid receiver", node = method }
+    }
+
+    let signed mspan ← child(tree, method, 5)
+    span(tree, mspan, folded)
+    let Function method_fun ← function(tables, child(tree, method, 2), method_def, method_annotations, mut seen)
+    opaque_declarations.append(method_fun.body)
+    opaque_declarations.append(method_annotations)
+
+    for range 0 ‥ method_fun.parameters.length() let k {
+        opaque_declarations.append(method_fun.parameters[k].default_value)
+    }
+
+    if ¬ nil(tree, method_fun.cli_parameter) {
+        opaque_declarations.append(child(tree, method_fun.cli_parameter, 7))
+    }
+
+    return Method { definition = method_def, func = method_fun, annotations = method_annotations, receiver = receiver, span_node = mspan }
+}
+
+fn decode_struct_methods(types.Tables tables, signed methods_node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<Method> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, methods_node, "methods", -1)
+    mut list<Method> smethods ← []
+
+    for range 1 ‥ arity(tree, methods_node) let j {
+        smethods.append(decode_struct_method(tables, child(tree, methods_node, j), mut seen, mut opaque_declarations))
+    }
+
+    return smethods
+}
+
+fn decode_struct_implements(types.Tables tables, signed implementations) → list<ContractRef> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, implementations, "implements", -1)
+    mut list<ContractRef> simpls ← []
+
+    for range 1 ‥ arity(tree, implementations) let j {
+        simpls.append(decode_contract_ref(tables, child(tree, implementations, j)))
+    }
+
+    return simpls
+}
+
+fn decode_struct_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → Struct ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "struct", 6)
+    let envelope.SymbolId sname ← symbol_id(tables, child(tree, kind, 1))
+    let list<TypeParam> stps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
+    let list<StructField> sfields ← decode_struct_fields(tables, child(tree, kind, 3), mut seen, mut opaque_declarations)
+    let list<Method> smethods ← decode_struct_methods(tables, child(tree, kind, 4), mut seen, mut opaque_declarations)
+    let list<ContractRef> simpls ← decode_struct_implements(tables, child(tree, kind, 5))
+    return Struct { definition = def, name = sname, type_params = stps, fields = sfields, methods = smethods, implements = simpls, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_enum_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → Enum ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "enum", 5)
+    let envelope.SymbolId ename ← symbol_id(tables, child(tree, kind, 1))
+    let list<TypeParam> etps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
+    let list<VariantField> common ← variant_fields(tables, child(tree, kind, 3), "common-fields")
+    let signed variants_node ← child(tree, kind, 4)
+    shape(tree, variants_node, "variants", -1)
+    mut list<EnumVariant> evariants ← []
+
+    for range 1 ‥ arity(tree, variants_node) let j {
+        let signed variant_node ← child(tree, variants_node, j)
+        shape(tree, variant_node, "variant", 5)
+        let envelope.DefId vdef ← envelope.decode_def(tree, child(tree, variant_node, 1), owner)
+        declare(mut seen, vdef)
+        let envelope.SymbolId vname ← symbol_id(tables, child(tree, variant_node, 2))
+        let list<VariantField> vfields ← variant_fields(tables, child(tree, variant_node, 3), "fields")
+        let signed vspan ← child(tree, variant_node, 4)
+        span(tree, vspan, folded)
+        evariants.append(EnumVariant { definition = vdef, name = vname, fields = vfields, span_node = vspan })
+    }
+
+    return Enum { definition = def, name = ename, type_params = etps, common_fields = common, variants = evariants, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_interface_sizes(types.Tables tables, signed sizes_node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<InterfaceSize> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, sizes_node, "sizes", -1)
+    mut list<InterfaceSize> isizes ← []
+
+    for range 1 ‥ arity(tree, sizes_node) let j {
+        let signed size ← child(tree, sizes_node, j)
+        shape(tree, size, "size", 5)
+        let envelope.DefId sdef ← envelope.decode_def(tree, child(tree, size, 1), owner)
+        declare(mut seen, sdef)
+        let signed sann ← child(tree, size, 2)
+        annotations(tables, sann)
+        opaque_declarations.append(sann)
+        let envelope.SymbolId szname ← symbol_id(tables, child(tree, size, 3))
+        let signed sspan ← child(tree, size, 4)
+        span(tree, sspan, folded)
+        isizes.append(InterfaceSize { definition = sdef, name = szname, annotations = sann, span_node = sspan })
+    }
+
+    return isizes
+}
+
+fn decode_availability(types.Tables tables, signed availability_node) → list<AvailabilityNotYet> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, availability_node, "availability", -1)
+    mut list<AvailabilityNotYet> avail ← []
+
+    for range 1 ‥ arity(tree, availability_node) let k {
+        let signed item ← child(tree, availability_node, k)
+        shape(tree, item, "not-yet", 3)
+        let signed t_idx ← optional_symbol(tables, child(tree, item, 1))
+        let signed r_idx ← optional_symbol(tables, child(tree, item, 2))
+        avail.append(AvailabilityNotYet { target_index = t_idx, target = envelope.SymbolId { owner = owner, index = t_idx }, reason_index = r_idx, reason = envelope.SymbolId { owner = owner, index = r_idx } })
+    }
+
+    return avail
+}
+
+fn decode_interface_method(types.Tables tables, signed method, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → InterfaceMethod ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, method, "interface-method", 10)
+    let envelope.DefId mdef ← envelope.decode_def(tree, child(tree, method, 1), owner)
+    declare(mut seen, mdef)
+    let list<AvailabilityNotYet> avail ← decode_availability(tables, child(tree, method, 2))
+    let envelope.SymbolId mname ← symbol_id(tables, child(tree, method, 3))
+    let signed params_node ← child(tree, method, 4)
+    shape(tree, params_node, "parameters", -1)
+    mut list<Parameter> mparams ← []
+
+    for range 1 ‥ arity(tree, params_node) let k {
+        let Parameter param ← parameter(tables, child(tree, params_node, k), mut seen)
+        opaque_declarations.append(param.default_value)
+        mparams.append(param)
+    }
+
+    let signed ret_idx ← optional_type(tables, child(tree, method, 5))
+    let signed err_idx ← optional_type(tables, child(tree, method, 6))
+    let string posture ← tag(tree, child(tree, method, 7))
+
+    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] {
+        throw variant Malformed { reason = "invalid callable posture", node = method }
+    }
+
+    let signed flags_node ← child(tree, method, 8)
+    shape(tree, flags_node, "flags", 5)
+    mut list<bool> mflags ← []
+
+    for range 1 ‥ 5 let k {
+        mflags.append(boolean(tree, child(tree, flags_node, k)))
+    }
+
+    let signed mspan ← child(tree, method, 9)
+    span(tree, mspan, folded)
+    return InterfaceMethod { definition = mdef, availability = avail, name = mname, parameters = mparams, return_index = ret_idx, error_index = err_idx, return_type = envelope.TypeId { owner = owner, index = ret_idx }, error_type = envelope.TypeId { owner = owner, index = err_idx }, posture = posture, flags = mflags, span_node = mspan }
+}
+
+fn decode_interface_methods(types.Tables tables, signed methods_node, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → list<InterfaceMethod> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    shape(tree, methods_node, "methods", -1)
+    mut list<InterfaceMethod> imethods ← []
+
+    for range 1 ‥ arity(tree, methods_node) let j {
+        imethods.append(decode_interface_method(tables, child(tree, methods_node, j), mut seen, mut opaque_declarations))
+    }
+
+    return imethods
+}
+
+fn decode_interface_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → Interface ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "interface", 5)
+    let envelope.SymbolId iname ← symbol_id(tables, child(tree, kind, 1))
+    let list<TypeParam> itps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
+    let list<InterfaceSize> isizes ← decode_interface_sizes(tables, child(tree, kind, 3), mut seen, mut opaque_declarations)
+    let list<InterfaceMethod> imethods ← decode_interface_methods(tables, child(tree, kind, 4), mut seen, mut opaque_declarations)
+    return Interface { definition = def, name = iname, type_params = itps, sizes = isizes, methods = imethods, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_type_alias_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut map<signed, bool> seen, mut list<signed> opaque_declarations) → TypeAlias ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "type-alias", 4)
+    let envelope.SymbolId aname ← symbol_id(tables, child(tree, kind, 1))
+    let list<TypeParam> atps ← generic_parameters(tables, child(tree, kind, 2), mut seen)
+    let envelope.TypeId aty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, kind, 3)) }
+    return TypeAlias { definition = def, name = aname, type_params = atps, ty = aty, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_schema_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut list<signed> opaque_declarations) → Schema ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "schema", 3)
+    let envelope.SymbolId scname ← symbol_id(tables, child(tree, kind, 1))
+    let signed columns_node ← child(tree, kind, 2)
+    shape(tree, columns_node, "columns", -1)
+    mut list<SchemaColumn> cols ← []
+
+    for range 1 ‥ arity(tree, columns_node) let j {
+        let signed column ← child(tree, columns_node, j)
+        shape(tree, column, "column", 6)
+        let envelope.SymbolId cname ← symbol_id(tables, child(tree, column, 1))
+        let envelope.SymbolId csrc ← symbol_id(tables, child(tree, column, 2))
+        let envelope.TypeId cty ← envelope.TypeId { owner = owner, index = type_index(tables, child(tree, column, 3)) }
+        let bool cnull ← boolean(tree, child(tree, column, 4))
+        let signed corder ← unsigned_u32(tree, child(tree, column, 5))
+        cols.append(SchemaColumn { name = cname, source = csrc, ty = cty, nullable = cnull, order = corder })
+    }
+
+    return Schema { definition = def, name = scname, columns = cols, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_constant_item(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut list<signed> opaque_declarations) → Constant ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    opaque_declarations.append(item_ann)
+    shape(tree, kind, "constant", 7)
+    let envelope.SymbolId kname ← symbol_id(tables, child(tree, kind, 1))
+    let signed kty_idx ← optional_type(tables, child(tree, kind, 2))
+    let signed val_node ← child(tree, kind, 3)
+    shape(tree, val_node, "expression", 5)
+    opaque_declarations.append(val_node)
+    let bool kmut ← boolean(tree, child(tree, kind, 4))
+    let bool kawait ← boolean(tree, child(tree, kind, 5))
+    let signed statica ← child(tree, kind, 6)
+    mut bool has_static ← false
+    mut signed static_authored ← -1
+    mut bool static_size ← false
+
+    if ¬ nil(tree, statica) {
+        has_static ← true
+        shape(tree, statica, "static", 3)
+        let signed authored ← child(tree, statica, 1)
+
+        if ¬ nil(tree, authored) {
+            shape(tree, authored, "expression", 5)
+            opaque_declarations.append(authored)
+            static_authored ← authored
+        }
+
+        static_size ← boolean(tree, child(tree, statica, 2))
+    }
+
+    return Constant { definition = def, name = kname, ty_index = kty_idx, ty = envelope.TypeId { owner = owner, index = kty_idx }, value_node = val_node, mutable = kmut, is_await = kawait, has_static = has_static, static_authored_node = static_authored, static_size_decl = static_size, annotations = item_ann, span_node = item_span }
+}
+
+fn decode_unit_item_row(types.Tables tables, signed row, mut UnitItems acc, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, row, "item", 6)
+    let signed item_id ← unsigned_u32(tree, child(tree, row, 1))
+    let envelope.DefId def ← envelope.decode_def(tree, child(tree, row, 2), owner)
+    declare(mut seen, def)
+    let signed item_ann ← child(tree, row, 3)
+    annotations(tables, item_ann)
+    let signed item_span ← child(tree, row, 5)
+    span(tree, item_span, folded)
+    let signed kind ← child(tree, row, 4)
+    let string name ← tag(tree, child(tree, kind, 0))
+
+    if name ≡ "function" {
+        let Function fun ← function(tables, kind, def, item_ann, mut seen)
+        acc.functions.append(fun)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant FunctionItem { value = fun }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "import" {
+        let Import imp ← import_decl(tables, kind, def, mut seen)
+        acc.imports.append(imp)
+        acc.opaque_declarations.append(item_ann)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ImportItemKind { value = imp }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "struct" {
+        let Struct s ← decode_struct_item(tables, kind, def, item_ann, item_span, mut seen, mut acc.opaque_declarations)
+        acc.structs.append(s)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant StructItem { value = s }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "enum" {
+        let Enum e ← decode_enum_item(tables, kind, def, item_ann, item_span, mut seen, mut acc.opaque_declarations)
+        acc.enums.append(e)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant EnumItem { value = e }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "interface" {
+        let Interface iface ← decode_interface_item(tables, kind, def, item_ann, item_span, mut seen, mut acc.opaque_declarations)
+        acc.interfaces.append(iface)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant InterfaceItem { value = iface }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "type-alias" {
+        let TypeAlias alias ← decode_type_alias_item(tables, kind, def, item_ann, item_span, mut seen, mut acc.opaque_declarations)
+        acc.type_aliases.append(alias)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant TypeAliasItem { value = alias }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "schema" {
+        let Schema sc ← decode_schema_item(tables, kind, def, item_ann, item_span, mut acc.opaque_declarations)
+        acc.schemas.append(sc)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant SchemaItem { value = sc }, span_node = item_span })
+        return
+    }
+
+    if name ≡ "constant" {
+        let Constant c ← decode_constant_item(tables, kind, def, item_ann, item_span, mut acc.opaque_declarations)
+        acc.constants.append(c)
+        acc.items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ConstantItem { value = c }, span_node = item_span })
+        return
+    }
+
+    throw variant Malformed { reason = "invalid item kind", node = kind }
+}
+
+fn decode_unit_bindings(types.Tables tables, signed resolver) → list<Binding> ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
     shape(tree, resolver, "resolver", 9)
     let signed binding_rows ← child(tree, resolver, 7)
     shape(tree, binding_rows, "module-bindings", -1)
@@ -2581,8 +2682,37 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
         bindings.append(Binding { definition = envelope.decode_def(tree, child(tree, row, 1), owner), path = symbol_id(tables, child(tree, row, 2)) })
     }
 
-    let Libraries libs ← decode_libraries_table(tree, owner, libraries, envelope.is_canonical(tables.artifact))
-    annotations(tables, child(tree, module, 3))
+    return bindings
+}
+
+fn collect_function_body_defs(types.Tables tables, Function fun, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    if ¬ nil(tree, fun.body) {
+        body_definitions(tables, fun.body, mut seen)
+    }
+
+    for range 0 ‥ fun.parameters.length() let j {
+        let signed default ← fun.parameters[j].default_value
+
+        if ¬ nil(tree, default) {
+            body_definitions(tables, default, mut seen)
+        }
+    }
+
+    if ¬ nil(tree, fun.cli_parameter) {
+        let signed default ← child(tree, fun.cli_parameter, 7)
+
+        if ¬ nil(tree, default) {
+            body_definitions(tables, default, mut seen)
+        }
+    }
+
+    body_definitions(tables, fun.annotations, mut seen)
+}
+
+fn collect_unit_body_defs(types.Tables tables, signed module, list<signed> opaque_declarations, list<Function> functions, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
 
     for range 0 ‥ opaque_declarations.length() let i {
         if ¬ nil(tree, opaque_declarations[i]) {
@@ -2591,29 +2721,7 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
     }
 
     for range 0 ‥ functions.length() let i {
-        let Function fun ← functions[i]
-
-        if ¬ nil(tree, fun.body) {
-            body_definitions(tables, fun.body, mut seen)
-        }
-
-        for range 0 ‥ fun.parameters.length() let j {
-            let signed default ← fun.parameters[j].default_value
-
-            if ¬ nil(tree, default) {
-                body_definitions(tables, default, mut seen)
-            }
-        }
-
-        if ¬ nil(tree, fun.cli_parameter) {
-            let signed default ← child(tree, fun.cli_parameter, 7)
-
-            if ¬ nil(tree, default) {
-                body_definitions(tables, default, mut seen)
-            }
-        }
-
-        body_definitions(tables, fun.annotations, mut seen)
+        collect_function_body_defs(tables, functions[i], mut seen)
     }
 
     body_definitions(tables, child(tree, module, 3), mut seen)
@@ -2621,16 +2729,9 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
     if ¬ nil(tree, child(tree, module, 2)) {
         body_definitions(tables, child(tree, module, 2), mut seen)
     }
+}
 
-    let signed entry ← child(tree, module, 2)
-
-    if ¬ nil(tree, entry) {
-        block_shape(tree, entry, folded)
-    }
-
-    let signed args ← optional_symbol(tables, child(tree, module, 4))
-    let bool entry_async ← boolean(tree, child(tree, module, 5))
-
+fn record_binding_defs(list<Binding> bindings, Libraries libs, mut map<signed, bool> seen) → void {
     for from bindings let binding {
         seen[binding.definition.raw] ← true
     }
@@ -2644,29 +2745,74 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
         seen[item.definition.raw] ← true
         seen[item.item_definition.raw] ← true
     }
+}
 
+fn unit(types.Tables tables, signed module, signed resolver, signed libraries, signed generic_calls_node, signed local_const_node, signed conversion_verdicts, signed parent, string path) → Unit ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let envelope.OwnerId owner ← tables.artifact.owner
+    shape(tree, module, "module", 6)
+    let signed rows ← child(tree, module, 1)
+    shape(tree, rows, "items", -1)
+    mut map<signed, bool> seen ← empty
+    mut UnitItems acc ← UnitItems {}
+
+    for range 1 ‥ arity(tree, rows) let i {
+        decode_unit_item_row(tables, child(tree, rows, i), mut acc, mut seen)
+    }
+
+    let list<Binding> bindings ← decode_unit_bindings(tables, resolver)
+    let Libraries libs ← decode_libraries_table(tree, owner, libraries, envelope.is_canonical(tables.artifact))
+    annotations(tables, child(tree, module, 3))
+    collect_unit_body_defs(tables, module, acc.opaque_declarations, acc.functions, mut seen)
+    let signed entry ← child(tree, module, 2)
+
+    if ¬ nil(tree, entry) {
+        block_shape(tree, entry, folded)
+    }
+
+    let signed args ← optional_symbol(tables, child(tree, module, 4))
+    let bool entry_async ← boolean(tree, child(tree, module, 5))
+    record_binding_defs(bindings, libs, mut seen)
     let list<ResolvedGenericCall> resolved_generic_calls ← decode_generic_calls_table(tree, owner, generic_calls_node)
     let list<LocalConstantFact> local_constant_facts ← decode_local_constant_facts_table(tree, owner, local_const_node)
     let types.Tables indexed_tables ← types.Tables { artifact = tables.artifact, interner = tables.interner, types = tables.types, symbol_count = tables.symbol_count, type_count = tables.type_count, definitions = seen, table_node = tables.table_node, indices = tables.indices, index_count = tables.index_count, next_index_var = tables.next_index_var, unspecified_shape = tables.unspecified_shape, authored_bits = tables.authored_bits, authored_page_width = tables.authored_page_width }
-    return Unit { tables = indexed_tables, conversion_verdicts = conversion_verdicts, parent = parent, path = path, entry_present = ¬ nil(tree, entry), entry_body = entry, entry_args_index = args, entry_args = envelope.SymbolId { owner = owner, index = args }, entry_async = entry_async, entry_annotations = child(tree, module, 3), functions = functions, imports = imports, bindings = bindings, library_bindings = libs.bindings, library_items = libs.items, structs = structs, enums = enums, interfaces = interfaces, type_aliases = type_aliases, schemas = schemas, constants = constants, items = items, resolved_generic_calls = resolved_generic_calls, local_constant_facts = local_constant_facts }
+    return Unit { tables = indexed_tables, conversion_verdicts = conversion_verdicts, parent = parent, path = path, entry_present = ¬ nil(tree, entry), entry_body = entry, entry_args_index = args, entry_args = envelope.SymbolId { owner = owner, index = args }, entry_async = entry_async, entry_annotations = child(tree, module, 3), functions = acc.functions, imports = acc.imports, bindings = bindings, library_bindings = libs.bindings, library_items = libs.items, structs = acc.structs, enums = acc.enums, interfaces = acc.interfaces, type_aliases = acc.type_aliases, schemas = acc.schemas, constants = acc.constants, items = acc.items, resolved_generic_calls = resolved_generic_calls, local_constant_facts = local_constant_facts }
 }
 
-# Owner IDs occupy the consecutive range beginning at the caller's owner.
-# The caller must reserve this range for the lifetime of all returned handles.
-@ public
-fn decode(envelope.Envelope artifact, signed max_depth, signed max_providers) → Module ⇥ envelope.HirError {
-    if max_depth ≺ 0 or max_providers ≺ 0 {
-        throw variant LimitExceeded { reason = "negative provider budget" }
-    }
-
+fn decode_provider_row(envelope.Envelope artifact, signed row, signed parent, signed depth, mut list<Unit> units, mut list<signed> containers, mut list<signed> parents, mut list<signed> depths) → string ⇥ envelope.HirError {
     let sexp.Tree tree ← artifact.tree
     let envelope.OwnerId root_owner ← artifact.owner
+    shape(tree, row, "provider", 3)
+    let string path ← text(tree, child(tree, row, 1))
+    let signed carriage ← child(tree, row, 2)
+    let string kind ← tag(tree, child(tree, carriage, 0))
+
+    if kind ≡ "failed" {
+        shape(tree, carriage, "failed", 2)
+        text(tree, child(tree, carriage, 1))
+        return "failed provider carriage"
+    }
+
+    shape(tree, carriage, "unit", 14)
+
+    if root_owner.value ≻ 9223372036854775807 - units.length() then throw variant LimitExceeded { reason = "owner range overflow" }
+
+    let envelope.Envelope own ← envelope.Envelope { tree = tree, owner = envelope.OwnerId { value = root_owner.value + units.length() }, spans_folded = artifact.spans_folded, wire_family = artifact.wire_family, format_version = artifact.format_version, requires = artifact.requires }
+    let types.Tables table ← types.decode_at(own, child(tree, carriage, 4), child(tree, carriage, 2))
+    let signed index ← units.length()
+    let Unit decoded ← unit(table, child(tree, carriage, 1), child(tree, carriage, 5), -1, child(tree, carriage, 3), child(tree, carriage, 12), child(tree, carriage, 11), parent, path)
+    units.append(decoded)
+    containers.append(child(tree, carriage, 8))
+    parents.append(index)
+    depths.append(depth + 1)
+    return ""
+}
+
+fn decode_providers(envelope.Envelope artifact, signed max_depth, signed max_providers, mut list<Unit> units) → string ⇥ envelope.HirError {
+    let sexp.Tree tree ← artifact.tree
     let signed off ← envelope.payload_offset(artifact)
-    let bool canonical ← envelope.is_canonical(artifact)
-    let types.Tables root_tables ← types.decode(artifact)
-    let Unit root ← unit(root_tables, child(tree, tree.root, 11 + off), child(tree, tree.root, 14 + off), child(tree, tree.root, 15 + off), child(tree, tree.root, 5 + off), child(tree, tree.root, 30 + off), child(tree, tree.root, 29 + off), -1, "")
     mut string unsupported_reason ← ""
-    mut list<Unit> units ← [root]
     mut signed provider_count ← 0
     mut list<signed> containers ← [child(tree, tree.root, 20 + off)]
     mut list<signed> parents ← [0]
@@ -2685,40 +2831,35 @@ fn decode(envelope.Envelope artifact, signed max_depth, signed max_providers) �
             }
 
             provider_count ↑
+            let string row_reason ← decode_provider_row(artifact, child(tree, container, i), parent, depth, mut units, mut containers, mut parents, mut depths)
 
-            let signed row ← child(tree, container, i)
-            shape(tree, row, "provider", 3)
-            let string path ← text(tree, child(tree, row, 1))
-            let signed carriage ← child(tree, row, 2)
-            let string kind ← tag(tree, child(tree, carriage, 0))
-
-            if kind ≡ "failed" {
-                shape(tree, carriage, "failed", 2)
-                text(tree, child(tree, carriage, 1))
-
-                if unsupported_reason ≡ "" {
-                    unsupported_reason ← "failed provider carriage"
-                }
-            }
-            else {
-                shape(tree, carriage, "unit", 14)
-
-                if root_owner.value ≻ 9223372036854775807 - units.length() then throw variant LimitExceeded { reason = "owner range overflow" }
-
-                let envelope.Envelope own ← envelope.Envelope { tree = tree, owner = envelope.OwnerId { value = root_owner.value + units.length() }, spans_folded = artifact.spans_folded, wire_family = artifact.wire_family, format_version = artifact.format_version, requires = artifact.requires }
-                let types.Tables table ← types.decode_at(own, child(tree, carriage, 4), child(tree, carriage, 2))
-                let signed index ← units.length()
-                let Unit decoded ← unit(table, child(tree, carriage, 1), child(tree, carriage, 5), -1, child(tree, carriage, 3), child(tree, carriage, 12), child(tree, carriage, 11), parent, path)
-                units.append(decoded)
-                containers.append(child(tree, carriage, 8))
-                parents.append(index)
-                depths.append(depth + 1)
+            if unsupported_reason ≡ "" {
+                unsupported_reason ← row_reason
             }
         }
 
         cursor ↑
     }
 
+    return unsupported_reason
+}
+
+# Owner IDs occupy the consecutive range beginning at the caller's owner.
+# The caller must reserve this range for the lifetime of all returned handles.
+@ public
+fn decode(envelope.Envelope artifact, signed max_depth, signed max_providers) → Module ⇥ envelope.HirError {
+    if max_depth ≺ 0 or max_providers ≺ 0 {
+        throw variant LimitExceeded { reason = "negative provider budget" }
+    }
+
+    let sexp.Tree tree ← artifact.tree
+    let envelope.OwnerId root_owner ← artifact.owner
+    let signed off ← envelope.payload_offset(artifact)
+    let bool canonical ← envelope.is_canonical(artifact)
+    let types.Tables root_tables ← types.decode(artifact)
+    let Unit root ← unit(root_tables, child(tree, tree.root, 11 + off), child(tree, tree.root, 14 + off), child(tree, tree.root, 15 + off), child(tree, tree.root, 5 + off), child(tree, tree.root, 30 + off), child(tree, tree.root, 29 + off), -1, "")
+    mut list<Unit> units ← [root]
+    let string unsupported_reason ← decode_providers(artifact, max_depth, max_providers, mut units)
     let signed source ← child(tree, tree.root, 2 + off)
     shape(tree, source, "source", 3)
     let string source_digest ← text(tree, child(tree, source, 1))
@@ -2757,6 +2898,28 @@ fn result(string source) → string {
     }
 }
 
+fn decode_status(string source, signed max_depth, signed max_providers) → string {
+    let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+    do {
+        let envelope.Envelope artifact ← envelope.decode(source ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+        let module.Module decoded ← module.decode(artifact, max_depth, max_providers)
+        return "ok:" + "§"(decoded.units.length())
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { return "malformed:" + reason }
+            case LimitExceeded let reason { return "limit:" + reason }
+            case UnsupportedConstruct let reason { return "unsupported:" + reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+fn items_fixture(string items_body) → string {
+    let string base ← hir_fixture().replace("(interner \"Salve, Munde!\")", "(interner \"Salve, Munde!\" \"x\" \"T\" \"f\" \"m\" \"v\" \"c\")")
+    return base.replace("    (items)", "    (items " + items_body + ")")
+}
+
 describe "module table decoding" {
     test "generic calls and duplicate exports" {
         let string fixture ← hir_fixture()
@@ -2765,5 +2928,46 @@ describe "module table decoding" {
         assert result(fixture.replace("(resolved-generic-calls)", calls)) ≡ "ok"
         let string exports ← «(exports (export (def user 0) (names "a" "a")))»
         assert result(fixture.replace("(exports)", exports)) ≡ "duplicate library export name"
+    }
+
+    test "unit item decoders and boundaries" {
+        let string iface_item ← "(item 1 (def user 0) (annotations) (interface \"T\" (type-params) (sizes (size (def user 1) (annotations) \"v\" (span 0 0))) (methods (interface-method (def user 2) (availability (not-yet \"c\" \"m\")) \"m\" (parameters) 1 " + "#nil sync-finite (flags " + "#false " + "#false " + "#false " + "#false) (span 0 0)))) (span 0 0))"
+        let string struct_item ← "(item 2 (def user 3) (annotations) (struct \"T\" (type-params) (fields (field (def user 4) \"f\" 1 let " + "#false (annotations) " + "#nil (span 0 0))) (methods) (implements (contract (def user 0)))) (span 0 0))"
+        let string enum_item ← "(item 3 (def user 5) (annotations) (enum \"T\" (type-params) (common-fields) (variants (variant (def user 6) \"v\" (fields) (span 0 0)))) (span 0 0))"
+        let string alias_item ← "(item 4 (def user 7) (annotations) (type-alias \"T\" (type-params) 1) (span 0 0))"
+        let string schema_item ← "(item 5 (def user 8) (annotations) (schema \"T\" (columns (column \"f\" \"f\" 1 " + "#false 0))) (span 0 0))"
+        let string const_item ← "(item 6 (def user 9) (annotations) (constant \"c\" 1 (expression 9 (span 0 0) 1 (literal (int 4))) " + "#false " + "#false (static " + "#nil " + "#false)) (span 0 0))"
+        let string full_src ← items_fixture(iface_item + " " + struct_item + " " + enum_item + " " + alias_item + " " + schema_item + " " + const_item)
+        let sexp.Limits budget ← sexp.Limits { bytes = 32768, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+        let envelope.Envelope artifact ← envelope.decode(full_src ↦ list<b8>, envelope.OwnerId { value = 1 }, envelope.Limits { wire = budget, sections = 10 })
+        let module.Module decoded ← module.decode(artifact, 4, 4)
+        let module.Unit u ← decoded.units[0]
+        assert u.interfaces.length() ≡ 1
+        assert u.interfaces[0].sizes.length() ≡ 1
+        assert u.interfaces[0].methods.length() ≡ 1
+        assert u.structs.length() ≡ 1
+        assert u.structs[0].fields.length() ≡ 1
+        assert u.structs[0].implements.length() ≡ 1
+        assert u.enums.length() ≡ 1
+        assert u.type_aliases.length() ≡ 1
+        assert u.schemas.length() ≡ 1
+        assert u.constants.length() ≡ 1
+        assert u.items.length() ≡ 6
+        assert u.tables.definitions.has(u.interfaces[0].definition.raw)
+        assert u.tables.definitions.has(u.constants[0].definition.raw)
+
+        let string bad_mod ← items_fixture("(item 1 (def user 0) (annotations) (struct \"T\" (type-params) (fields (field (def user 1) \"f\" 1 bogus " + "#false (annotations) " + "#nil (span 0 0))) (methods) (implements)) (span 0 0))")
+        assert decode_status(bad_mod, 4, 4) ≡ "malformed:invalid field modifier"
+        let string bad_recv ← items_fixture("(item 1 (def user 0) (annotations) (struct \"T\" (type-params) (fields) (methods (method (def user 1) (function \"m\" (type-params) (parameters) " + "#nil 1 " + "#nil " + "#nil sync-finite (flags " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false " + "#false) " + "#nil) (annotations) bogus (span 0 0))) (implements)) (span 0 0))")
+        assert decode_status(bad_recv, 4, 4) ≡ "malformed:invalid receiver"
+        let string bad_posture ← items_fixture("(item 1 (def user 0) (annotations) (interface \"T\" (type-params) (sizes) (methods (interface-method (def user 1) (availability) \"m\" (parameters) 1 " + "#nil bogus (flags " + "#false " + "#false " + "#false " + "#false) (span 0 0)))) (span 0 0))")
+        assert decode_status(bad_posture, 4, 4) ≡ "malformed:invalid callable posture"
+    }
+
+    test "provider budgets and failed carriage" {
+        let string fixture ← hir_fixture()
+        assert decode_status(fixture, -1, 1) ≡ "limit:negative provider budget"
+        assert decode_status(fixture, 1, -1) ≡ "limit:negative provider budget"
+        assert decode_status(fixture.replace("(providers)", «(providers (provider "./bad" (failed "missing")))»), 4, 4) ≡ "unsupported:failed provider carriage"
     }
 }
