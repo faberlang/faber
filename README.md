@@ -21,6 +21,7 @@
   <a href="#what-it-looks-like"><strong>Tour</strong></a> ·
   <a href="https://faberlang.org/examples/"><strong>Examples (14 locales)</strong></a> ·
   <a href="#design-tenets"><strong>Design Tenets</strong></a> ·
+  <a href="#performance-and-memory"><strong>Performance</strong></a> ·
   <a href="#targets"><strong>Targets</strong></a> ·
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#what-is-in-this-repository"><strong>Repo Map</strong></a> ·
@@ -93,20 +94,26 @@ Targets implement Faber; Faber does not bend to its targets. A target that canno
 ## What it looks like
 
 Every program below is self-contained and runs out of the box with `faber run`,
-`faber test`, or `faber run --device cpu`; the output is shown after each. For
-the full 10-program showcase rendered across all **14 bundled reader locales**
-(`en`, `de`, `es`, `fr`, `la`, `pt-BR`, `ru`, `ar`, `he`, `hi`, `th-TH`, `vi`,
-`zh-Hans`, `zh-Hant`) — plus multi-section IR/Lean proofs, Triga WGSL shaders,
-and Cloudflare/Pagina WebAssembly workers — see
+`faber test`, or `fsh` (`faber shell`); `--device cpu` is the default when
+omitted, and the output is shown after each. For the full 10-program showcase
+rendered across all **14 bundled reader locales** (`en`, `de`, `es`, `fr`, `la`,
+`pt-BR`, `ru`, `ar`, `he`, `hi`, `th-TH`, `vi`, `zh-Hans`, `zh-Hant`) — plus
+multi-section IR/Lean proofs, Triga WGSL shaders, and Cloudflare/Pagina
+WebAssembly workers — see
 **[faberlang.org/examples/](https://faberlang.org/examples/)**.
 
 ### Type-first declarations and error channels
 
 Types precede names everywhere, runtime assignment uses `←`, integer division
 floors mathematically (`-7 / 2 ≡ -4`), and failable functions declare a typed
-error channel after `⇥`. Callers recover inline with `⊥` or handle the union
-exhaustively with `do` / `catch` / `match`. Here `signed[32]` is identical to
-`i32` and generalizes to arbitrary bit widths up to 65,535 bits.
+error channel after `⇥`. Callers recover inline with `⊥` or handle errors
+exhaustively with union-collecting `do` / `catch` / `match` (five built-in
+prelude fault unions — `ConversionFault`, `IndexFault`, `MapFault`,
+`RangeFault`, and `ArithmeticFault` — ship without imports). Standard output
+sinks formatted text with `console.out ⇇ "§\n"(…)` via `norma:console` (aliased
+as `faber:console`), trapping on write failure so infallible helpers need no `⇥`
+channel. Here `signed[32]` is identical to `i32` and generalizes to arbitrary
+bit widths up to 65,535 bits.
 
 ```fab
 import from "faber:console"
@@ -159,7 +166,8 @@ Beyond bare scripts, a `.fab` file organizes metadata, source, and unit tests
 into explicit `+++` sections. `+++ toml` declares the file locale, `+++ faber`
 holds the implementation, and `+++ faber test` runs co-located tests via
 Cranelift JIT with `faber test` (a single `.fab` file can also embed licenses,
-LaTeX docs, expected stdout, compiler IR snapshots, and Lean proofs — see
+LaTeX docs, expected stdout, compiler IR snapshots, Lean proofs, and terminal
+`+++ signature` sections — see
 [the `.fab` document format](https://faberlang.org/examples/#s03)).
 
 ```fab
@@ -327,14 +335,15 @@ mean=150 · clamped=100 · half_open=99 · wrapped=74 · checked=100 · prob=1.0
 </details>
 
 <details>
-<summary><strong>GPU compute kernels and <code>pure static</code> helpers</strong> — one source on <code>--device cpu</code>, <code>--device metal</code>, and <code>--device cuda</code></summary>
+<summary><strong>GPU compute kernels and <code>pure static</code> helpers</strong> — one source on CPU (default), Apple Metal, NVIDIA CUDA, and AMD HIP</summary>
 
 Shaped tensors (`tf32[4]`), parallel `kernel` declarations, allocation-free
 `pure static` functions and non-capturing closures, and structured reductions
-are built into the language. The same source runs on CPU threads with
-`--device cpu`, and on Apple Metal or NVIDIA CUDA with `--device metal` /
-`--device cuda`. Overlapping writable kernel arguments are rejected at compile
-time (`E1559`).
+are built into the language. The same source runs on CPU threads by default
+(`--device cpu`), or explicitly on Apple Metal, NVIDIA CUDA, or AMD HIP via
+`--device metal`, `--device cuda`, or `--device amd` (with `do device` checking
+device residency for zero steady-loop host allocation). Overlapping writable
+kernel arguments are rejected at compile time (`E1559`).
 
 ```fab
 +++ toml
@@ -387,8 +396,10 @@ activations = [0.0, 0.5, 5.0, 0.0] · energy = 25.25
 <summary><strong>Systems, binary framing, and typed routes</strong> — endian decoding, <code>words[N]</code>, <code>pages[N]</code>, and <code>call</code> / <code>answer</code></summary>
 
 Faber pairs explicit endian binary decoding (`via be`, `via hex`), raw
-bit-words (`words[N]`), and 4 KiB page-aligned buffers (`pages[N]`) with typed
-`call` / `answer` routes and built-in standard libraries such as `faber:crypto`.
+bit-words (`words[N]`), and 4 KiB page-aligned buffers (`pages[N]`) with scoped
+typed routes (`answer` / `call`, streaming `open` returning `channel<O, R>`,
+and `external` host contracts) and built-in standard libraries (`norma:*`,
+aliased as `faber:*`, such as `faber:crypto`).
 
 ```fab
 +++ toml
@@ -488,12 +499,13 @@ SALVE, ADA!
 </details>
 
 <details>
-<summary><strong>Bits, rounding modes, and optionality</strong> — width-exact <code>b8</code>…<code>b64</code>, named rounding, and <code>T ∪ none</code></summary>
+<summary><strong>Bits, rounding modes, and optionality</strong> — width-exact <code>b8</code>…<code>b512</code>, named rounding, and <code>T ∪ none</code></summary>
 
-Raw bits (`b8` … `b64`) are a separate domain from numbers: shifts act at the
-type's width, and a float's bit pattern is reached by explicit conversion. A
-float reaches an integer only through a named rounding mode (`E1367` otherwise),
-and absence is a union (`T ∪ none`), never a nullable sigil.
+Raw bits (`bits[1..=65535]`, with shorthands `b8` … `b512`) are a separate
+domain from numbers: shifts act at the type's width, and a float's bit pattern
+is reached by explicit conversion. A float reaches an integer only through a
+named rounding mode (`E1367` otherwise), and absence is a union (`T ∪ none`),
+never a nullable sigil.
 
 ```fab
 +++ toml
@@ -553,20 +565,20 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 
 | Glyph | Meaning |
 | --- | --- |
-| `←` `↤` | store a value at run time (`↤` converts into the destination's type) |
+| `←` `↤` `↢` | store a value at run time (`↤` converts into destination type; `↢` awaits into a binding) |
 | `→` | return / result type |
-| `⇥` `⊥` | the error channel (what a function can fail with) and inline recovery |
-| `↦` | explicit conversion |
-| `⇇` | write into a sink or existing writable storage (`console.out ⇇ …`) |
+| `⇥` `⊥` | the error channel (what a function can fail with) and inline recovery (`⊥ pass` for `void`) |
+| `↦` `⁇` | explicit conversion (`↦`) and `T ∪ none` coalesce (`⁇` / `coalesce`) |
+| `⇇` | write into a sink or existing writable storage (`console.out ⇇ …`, `out ⇇ a ⋅ b`) |
 | `≡` `≢` | equality and its negation (whole values, every type) |
-| `∈` `∉` | membership (`⊂` `⊆` `⊃` `⊇` for set and range inclusion) |
+| `∈` `∉` | membership (`⊂` `⊆` `⊃` `⊇` inclusion; `⊏` `⊑` `⊐` `⊒` fused whole-shape comparisons) |
 | `⊙` `⋅` `⊗` `⊺` | element-wise product, matrix/dot product, outer product, transpose |
 | `∑` `∏` `∀` `∃` | summation, product, universal and existential quantifiers |
 | `⌊x⌋` `⌈x⌉` `⌊x⌉` | floor, ceiling, and round-to-nearest-even (`⊔` / `⊓` for max / min) |
-| `=` `:` | compile-time facts only: defaults, aliases, enum members, labels |
+| `=` `:` `∷` | compile-time facts only: defaults, aliases, enums, labels, static type ascription (`∷`) |
 
 <details>
-<summary>Full design tenets (predictability, types, math, sugar, errors, locales)</summary>
+<summary>Full design tenets (predictability, types, math, memory, control flow, errors, locales)</summary>
 
 - **Written by models, read by people.** Most Faber code is expected to be
   written by language models. That makes predictability the first requirement:
@@ -576,110 +588,202 @@ comparison. Every negation glyph mirrors the glyph it negates (`≡`/`≢`, `≅
 - **Explicit types, explicit conversions.** Declarations are type-first, and
   four binding words say how a name is bound: `let` (fixed), `mut` (writable),
   `ref` (re-pointable, read-only) and `const` (a compile-time fact, set with
-  `=`). Each writes its type slot (`let signed count ← 0`, `mut list<string> names ← []`);
-  `_` in the slot asks for inference (`E0288`
-  otherwise). Nullability is a union (`string ∪ none`), not a sigil. Crossing
-  number families requires `↦`, lossy conversions name their rounding
-  (`x ↦ signed via floor`), and fallible conversions take `⊥` or propagate on `⇥`.
-- **Math happens in the ether; width applies at the store.** Arithmetic is
-  exact (or plain IEEE for floats) for the whole expression, and a width limit
-  is applied once, where the value lands in a sized cell (`wrapping<u8>`,
-  `saturating<u8>`, `trapping<u8>`). Nothing traps, wraps or saturates in the
-  middle of an expression.
+  `=`). Each writes its type slot (`let signed count ← 0`,
+  `mut list<string> names ← []`); `_` in the slot asks for inference (`E0288`
+  otherwise), while `?` discards an unused positional name. Nullability is a
+  union (`string ∪ none`), not a sigil, and `pass` is the unit value of `void`.
+  Crossing number families requires `↦` or `↤`, lossy conversions name their
+  rounding (`x ↦ signed via floor`), and fallible conversions take `⊥` or
+  propagate on `⇥`.
+- **Math happens in the ether; width applies at the store.** Sign domains are
+  explicit (`signed` / `unsigned`, where `unsigned` enforces a non-negative
+  domain without C wrapping; arbitrary bit widths `signed[2..=65535]` and
+  `unsigned[1..=65535]`). Host arithmetic is exact (or `f64` IEEE for floats)
+  for the whole expression, and width/range policy (`wrapping`, `saturating`,
+  `trapping`) applies once at the store. Parameterized `float[E, M]` (`f16`,
+  `bf16`, `f32`, `f64`), `decimal[W, S]` / `d64`, `complex<T>` (`cf32`/`cf64`),
+  opt-in unbounded `inf`, and exact host `rational` are built in.
 - **Mathematics over hardware tradition.** `/` and `%` floor, rounding to
   nearest sends ties to even everywhere, floats follow IEEE 754 including NaN
-  and infinities, and raw bits (`b8` … `b64`) are a separate domain that shifts
-  at width and converts to numbers only via explicit `↦`.
+  and infinities, and raw bits (`bits[1..=65535]`, `b8` … `b512`, `words[N]`,
+  `pages[N]`) are a separate domain that shifts at width and converts to
+  numbers only via explicit `↦`.
+- **Explicit memory and zero-copy text.** Bounded buffers (`list<T, [N]>`,
+  `queue<T, [N]>`, `stack<T, [N]>`) never alias implicitly (`copy`, `own`, or
+  `ref`), while `string[N]` / `ascii[N]` are immutable exact-length text values
+  that share storage cheaply and borrow UTF-8 bytes in O(1) via `s.bytes()`
+  (`ref list<b8>`). Raw guillemet strings (`«…»`) avoid backslash escapes.
+  Synchronous scratch builders opt into scoped child arenas with postfix
+  `arena` (`fn build(...) arena → T`), promoting only their returned value.
 - **Sugar expands to one explicit form.** No hidden defaults: `tf32[3, 2]` is
   `tensor<f32, [3, 2]>`; `t.sum()` is `reduce via sum from t`.
 - **Methods check; operators do what was written.** `m.get(k)` returns
-  `V ∪ none`; `m[k]` on a missing key stops the program because that direct
-  spelling was chosen.
-- **The language owns the bookkeeping.** Iterate over elements rather than
-  counters, reduce over axes rather than hand-writing loops, and let ownership
-  markers decide copies.
+  `V ∪ none`; `m.at(k)` fails on `⇥` (and discharges automatically when
+  `flow_range` proves bounds); `m[k]` on a missing key stops the program
+  because that direct spelling was chosen.
+- **Structured control flow and routes.** `for range a ‥ b` / `a … b` are
+  strictly ascending, `for reverse` walks downward, loops support `while` /
+  `until` termination guards plus `if` filters, and folds include carried-state
+  `reduce … carry` and ordered `scan via`. Scoped routes (`answer` / `call` /
+  `open`, including `external` host contracts and `channel<O, R>`) express
+  typed request/stream boundaries.
 - **Errors are data.** Run-time errors and compiler diagnostics carry a stable
   code/kind and structured data, never prose — so programs behave identically in
-  every locale.
+  every locale. `do` / `catch` automatically collects distinct thrown types into
+  a matchable union, five prelude fault unions (`ConversionFault`, `IndexFault`,
+  `MapFault`, `RangeFault`, `ArithmeticFault`) ship without imports, and
+  `@ conversion` registers explicit single-hop error propagation seams.
 - **Keywords are a locale, not the language.** Keywords, type names, printed
-  words and diagnostics come from 14 bundled locale packs (`en`, `de`, `es`,
-  `fr`, `la`, `pt-BR`, `ru`, `ar`, `he`, `hi`, `th-TH`, `vi`, `zh-Hans`,
-  `zh-Hant`; see [faberlang.org/examples/](https://faberlang.org/examples/)).
-  Every pack compiles to the same program, `faber convert --to <locale>`
-  translates between them, and packs never mix within one file.
+  words and diagnostics come from **14** bundled locale packs (2 core: `en`,
+  `la`; 12 translated: `ar`, `de`, `es`, `fr`, `he`, `hi`, `pt-BR`, `ru`,
+  `th-TH`, `vi`, `zh-Hans`, `zh-Hant`; see
+  [faberlang.org/examples/](https://faberlang.org/examples/)). Every pack
+  compiles to the same program, `faber convert --to <locale>` translates
+  between them, packs never mix within one file, and `faber format` ships four
+  explicit styles (`preserve`, `--common`, `--canonical`, `--compact`) alongside
+  a nesting-weighted cognitive-complexity gate (`W0046`, default budget 12).
 
 </details>
 
+## Performance and memory
+
+Faber exposes performance-critical facts in source — sign domains, ranges,
+shapes, ownership, and arena boundaries — so lowering and codegen can eliminate
+checks and allocations without relying on ad-hoc pragmas.
+
+- **Root-arena runtime & scoped `arena` functions:** The Cranelift host runtime
+  (`runtime/clif`, `runtime/rt-v1-core`) runs inside a stack-owned root arena
+  with a lock-free recyclable tensor region, displaced integer-list buffer
+  recycling, and 256 MiB byte-volume `TensorRegistry` collection (~2× faster on
+  allocation-churn workloads). Loop-called scratch builders can add postfix
+  `arena` (`fn f(...) arena → T`) to run in a pooled child arena (≤ 1 MiB warm)
+  and promote only the return value or `⇥` error payload in O(1) — zero copy
+  for scalars and tensors.
+- **Proven-range elisions (`LIR`) & `faber cost`:** Flow-sensitive interval
+  narrowing (`flow_range`) feeds proven integer bounds into `radix-lir-lower`,
+  automatically eliding fitting overflow traps, division/modulo zero and
+  overflow guards, power-of-two shifts, narrowing checks, double zero-fills,
+  and `.at()` / `.slice()` bounds checks. `faber cost` statically audits MIR
+  cost classes to catch multi-op expressions that widen into multi-limb integer
+  helpers in hot loops.
+- **Compact text and byte carriers:** Model A chunked UTF-8 text inlines
+  strings ≤ 64 B, interns static ASCII singletons, indexes long strings lazily,
+  joins lists in `O(total_len)`, and borrows UTF-8 bytes in O(1) via
+  `s.bytes()`. Byte buffers (`list<b8>`) store 1 B/elem in `PackedByteList`
+  with direct decode into dense/packed tensors.
+- **Native backend choice (`clif`, `llvm`, `isa`):** Cranelift (`clif` /
+  `clif-jit`) gives the fastest edit-check-run turnaround. Opt-in
+  **`faber build -t llvm`** (LLVM 18+ from LIR) runs **2.0×–3.85× faster** than
+  `clif` with **~30% smaller binaries** and lower resident memory, while
+  **`faber build -t isa`** emits single-file native executables with zero LLVM
+  dependency via `norma:isa` and `norma:object`.
+- **GPU & distributed cluster execution:** `--device cpu` is always the default
+  (no hidden auto-switching); `--device metal`, `--device cuda` (`sm_80+`), and
+  `--device amd` are explicit opt-ins. Shared-input GEMV (`out ⇇ w ⋅ x`) fuses
+  `f32`, `f16`, and `bf16` weights over native 2 B/elem `f16`/`bf16` tensors;
+  `do device` eliminates steady-loop host allocation; Apple Metal supports up
+  to 65,536 partitions; and `crates/radix-device-cluster` scales across N-D
+  `DeviceMesh` topologies up to 16,384 partitions / 2,048 workers with
+  collective operations.
+- **Default-on v2 IR cache:** Package builds automatically cache Zstd-compressed
+  IR artifacts in `target/faber/ir/v2` (256 MiB unified budget, zero-write warm
+  hits) for **7.6×–77.9× warm compile speedups**. Manage with
+  `faber cache status|clean|gc|doctor` and pass `--no-ir-cache` when measuring
+  cold builds.
+
 ## Targets
 
-One front end and **four purpose-built IRs** — **HIR** (typed canonical AST),
-**AIR** (shaped tensors and compile-time AD), **MIR** (checked host IR), and
-**KIR** (device kernel IR), plus **LIR** (`radix-lir`) — feed native execution,
-in-process GPU runtimes, and external emitter plugins. A construct a target
-cannot express is rejected by name, never approximated.
+One front end and **five purpose-built IRs** — **HIR** (typed canonical AST),
+**AIR** (shaped tensors and compile-time reverse-mode AD), **MIR** (checked
+host/device IR with proven integer ranges), **LIR** (target-free typed SSA CPU
+IR with interval elisions), and **KIR** (typed structured device-kernel IR) —
+plus **`norma:isa`** (30 pure-Faber virtual ISA modules) and **`norma:object`**
+(Mach-O, ELF, COFF object writers) feed native execution, in-process GPU and
+cluster runtimes, and in-tree or external emitters. A construct a target cannot
+express is rejected by name, never approximated.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pipeline-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/pipeline-light.svg" />
-  <img alt="Faber Compilation Architecture: Front End into HIR, AIR, MIR, and KIR feeding host-language emitters, native Cranelift, WebAssembly, and GPU kernels" src="assets/pipeline-light.svg" width="100%" />
+  <img alt="Faber Compilation Architecture: Front End into HIR, AIR, MIR, LIR, and KIR feeding host-language emitters, native Cranelift/LLVM/ISA, WebAssembly, and GPU kernels" src="assets/pipeline-light.svg" width="100%" />
 </picture>
 
 > [!NOTE]
 > Plain `faber run` compiles and executes in memory with Cranelift (`clif-jit`)
 > with full native stdlib I/O (`fs`, `stdio`, `process`, `clock`, `entropy`,
-> `tcp`, `http`, `websocket`, `machine`). `faber build` produces native host
-> executables via Cranelift (`--target clif`), `faber test` runs co-located
-> `+++ faber test` suites on the JIT, and `fsh -c '<statements>'` /
-> `fsh -e '<program>'` runs inline snippets.
+> `db`, `tcp`, `http`, `websocket`, `machine`). `faber build` defaults to
+> native Cranelift executables (`-t clif`) and also supports opt-in LLVM 18+
+> (`-t llvm`) and zero-LLVM native ISA (`-t isa`) builds. `faber test` runs
+> co-located `+++ faber test` suites on the JIT, and `fsh` (`faber shell`) runs
+> `#!/usr/bin/env fsh` scripts, `-c` / `-e` snippets, or a paste-first TTY
+> sandbox.
 
 ### Built into `faber`
 
 | Target | Flag / Command | Output & Role |
 | --- | --- | --- |
-| **Cranelift** | `faber run`, `faber test`, `faber build` (`-t clif`) | Default native AOT executable (linked against `runtime/clif`) and in-memory JIT (`clif-jit`), with full native stdlib leaves |
-| **CPU Kernels** | `faber run --device cpu` | In-process multi-threaded CPU kernel dispatch via Cranelift KIR (`crates/radix-device-cpu`) |
-| **Apple Metal** | `faber run --device metal`, `-t metal` | In-process Apple Silicon GPU execution (`crates/radix-device-metal`) and Metal Shading Language emission (`emitters/metal/`) |
-| **NVIDIA CUDA** | `faber run --device cuda` | In-process NVIDIA GPU execution (`crates/radix-device-cuda`): prints PTX directly from KIR and loads `libcuda` at run time (no LLVM or CUDA toolkit required; multi-GPU via `--partitions N`) |
-| **AMD HIP** | `faber run --device amd` | In-process AMD GPU device runtime (`crates/radix-device-amd`, in progress) |
-| **Faber** | `faber format`, `faber convert` (`-t faber`) | Canonical Faber re-emission in any of the 14 bundled reader locales |
-| **Portable IRs** | `-t fhir`, `+++ sexp hir\|air\|mir\|kir\|lir` | Versioned S-expression and package IR envelopes consumed by tooling and external emitter plugins |
+| **Cranelift** | `faber run`, `faber test`, `faber build` (`-t clif`), `fsh` | Default native AOT executable (linked against `runtime/clif`) and in-memory JIT (`clif-jit`), with full native stdlib leaves |
+| **CPU Kernels** | `faber run` (`--device cpu`, default) | In-process multi-threaded CPU kernel dispatch via Cranelift KIR (`crates/radix-device-cpu`; `--threads N`, `--partitions N`, `--safe`, `--deterministic`) |
+| **Apple Metal** | `faber run --device metal`, `-t metal` | In-process Apple Silicon GPU execution (`crates/radix-device-metal`) and Metal Shading Language emission (`emitters-rs/metal`, `emitters/metal`) |
+| **NVIDIA CUDA** | `faber run --device cuda`, `-t cuda` | In-process NVIDIA GPU execution (`crates/radix-device-cuda`): prints PTX directly from KIR (`sm_80+`) and loads `libcuda` at run time (no LLVM or CUDA toolkit required) |
+| **AMD HIP** | `faber run --device amd`, `-t amd` | In-process AMD GPU device runtime (`crates/radix-device-amd`) with LLVM IR and direct gfx942 HSACO emission (`emitters-rs/amd`) |
+| **GPU Cluster** | `faber worker`, `crates/radix-device-cluster` | Authenticated distributed execution over N-D `DeviceMesh` topologies with collective operations |
+| **Faber** | `faber format`, `faber convert` (`-t faber`) | Canonical Faber re-emission (`preserve`, `--common`, `--canonical`, `--compact`) in any of the 14 bundled reader locales |
+| **Portable IRs** | `-t fhir`, `+++ sexp hir\|air\|mir\|lir\|kir` | Versioned S-expression IR envelopes, opt-in BFAB v1 binary framing (`--experimental-bfab`), and `faber ir export-dual\|strip-dual\|export-standalone` |
 
-### Pure-Faber emitter plugins in this repository (`emitters/`)
+### In-tree Rust emitters (`emitters-rs/`)
 
-| Target | `-t` | Output & Role |
+Nine Rust emitters — **Rust** (`rust`), **C** (`c`), **Go** (`go`),
+**TypeScript** (`ts`), **Swift** (`swift`), **Python** (`python`), **Apple
+Metal** (`metal`), **NVIDIA CUDA** (`cuda`), and **AMD** (`amd`, LLVM IR +
+direct gfx942 HSACO) — live in-tree under [`emitters-rs/`](emitters-rs/README.md)
+with a strict IR-only dependency boundary (`crates/faber-emitter-protocol`).
+They link **in-process** into `faber-bundle` (`faber-all`) via
+`crates/faber-emitter-api` (including zero-serialization sealed IR handoff) or
+build as standalone `faber-emit-<target>` plugins (`./scripta/build-emitters`).
+
+### Pure-Faber emitters (`emitters/`) & Stage-2 bundled libraries (`emitters-gen/`)
+
+Twenty standalone pure-Faber packages live in [`emitters/`](emitters/README.md)
+and consume versioned S-expression IR via `norma:sexp` and `norma:{hir,air,mir,lir,kir}`.
+Five of them (`fortran`, `haskell`, `isa`, `wasm`, `wgsl`) also compile during
+Stage-2 bootstrap into in-process Rust libraries under `emitters-gen/` (with
+`emitters-gen/isa` projecting LIR directly via `crates/faber-lir-bridge`
+without S-expression serialization):
+
+| Group | `-t` targets | Output & Role |
 | --- | --- | --- |
-| **WebAssembly** | `wasm` | `emitters/wasm/` (`faber-emit-wasm`): direct `.wasm` 1.0 binary emission plus unified JS/browser host (`instantiateFaber` / `host.mjs`) |
-| **GPU shaders** | `metal`, `wgsl` | `emitters/metal/` (MSL from KIR) and `emitters/wgsl/` (WebGPU compute and graphics shaders from HIR) |
-| **Host & specialist** | `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo` | Standalone pure-Faber plugins in `emitters/` (see [emitters/README.md](emitters/README.md) for per-target tier and status) |
+| **Native CPU (LIR)** | `llvm`, `isa`, `aarch64`, `x86_64` | `emitters/llvm` (opt-in LLVM 18+ `.ll`/`.bc`/ThinLTO/`.o`/`.s`), `emitters/isa` (zero-LLVM native objects via `norma:isa` + `norma:object`; Stage-2 `emitters-gen/isa`), and direct `aarch64` / `x86_64` emitters |
+| **WebAssembly** | `wasm`, `wasm32` | `emitters/wasm` (HIR → `.wasm` 1.0 + unified JS/browser host `instantiateFaber`; Stage-2 `emitters-gen/wasm`) and `emitters/wasm32` (greenfield LIR + `norma:isa` Wasm 1.0 emitter) |
+| **GPU & ML IR** | `metal`, `cuda`, `wgsl`, `stablehlo` | `emitters/metal` (MSL from KIR), `emitters/cuda` (PTX from KIR), `emitters/wgsl` (WebGPU shaders from HIR; Stage-2 `emitters-gen/wgsl`), `emitters/stablehlo` (AIR → StableHLO) |
+| **Host & specialist** | `fortran`, `haskell`, `python`, `odin`, `blood`, `basic`, `evm`, `cobol`, `pascal`, `sexp` | Standalone pure-Faber plugins (`fortran` and `haskell` also Stage-2 bundled in `emitters-gen/`; see [emitters/README.md](emitters/README.md) for per-target status) |
 
-### External host-language emitter plugins
-
-**Rust** (`rust`), **C** (`c`), **Go** (`go`), **TypeScript** (`ts`),
-**Swift** (`swift`), and **Python** (`python`) are served by external
-`faber-emit-<target>` plugins speaking the versioned IR protocol
-(`crates/faber-emitter-protocol`). Install or update plugins alongside `faber`:
+Inspect live capabilities or sync optional external plugins:
 
 ```sh
-faber update --with-emitters rust,ts,go   # or `all`
-faber targets                             # live built-in targets, installed plugins, and capabilities
+faber targets                             # live built-in targets, in-process/external plugins, and capabilities
+faber update --with-emitters rust,ts,go   # optionally sync external emitter plugins alongside an update
 ```
 
 <details>
 <summary>Target notes &amp; plugin discovery</summary>
 
 - **Live capabilities (`faber targets`):** Run `faber targets` to inspect every
-  built-in target and discovered external plugin in your environment, including
-  supported commands (`check`, `build`, `run`, `package`) and wired native I/O
-  leaves. Missing targets fail closed with `PKG001:target_not_in_this_build`;
-  there is no silent fallback.
+  built-in target, in-process provider, and discovered external plugin in your
+  environment, including supported commands (`check`, `build`, `run`, `package`)
+  and wired native I/O leaves. Missing targets fail closed with
+  `PKG001:target_not_in_this_build`; there is no silent fallback.
 - **Host vs. device execution:** Ordinary host tensors and matrices execute
   directly under plain `faber run` (Cranelift JIT); `kernel` dispatch uses
-  `--device cpu`, `--device metal`, `--device cuda`, or `--device amd`.
-- **Building in-tree pure-Faber plugins:** Any emitter under `emitters/` can be
-  built natively from a local checkout with
+  `--device cpu` (default), `--device metal`, `--device cuda`, or `--device amd`.
+- **Building in-tree plugins locally:** Build Rust plugins into
+  `target/emitters/` with `./scripta/build-emitters [--release] [<target>...]`
+  (discovered automatically from `<exe_dir>/../emitters/`), or build any
+  pure-Faber plugin under `emitters/` with
   `faber build --target clif --out-dir target/plugins emitters/<target>` and
-  discovered via `~/.faber/emitters` or `PATH` (see
-  [emitters/README.md](emitters/README.md)).
+  place it in `~/.faber/emitters` or `PATH` (see
+  [emitters/README.md](emitters/README.md) and
+  [emitters-rs/README.md](emitters-rs/README.md)).
 
 </details>
 
@@ -687,14 +791,18 @@ faber targets                             # live built-in targets, installed plu
 
 Prebuilt `faber` binaries for **macOS (Apple silicon)** and **Linux (x86-64)**
 are published on the
-[releases page](https://github.com/faberlang/releases/releases); this release is
-[Faber 1.38.0](https://github.com/faberlang/releases/releases/tag/faber-v1.38.0).
-All package-manager channels below expose the `faber` command on `PATH` (and the
-npm and PyPI `faberlang` packages ship the official prebuilt binaries with
-build provenance from `faberlang/releases`).
+[releases page](https://github.com/faberlang/releases/releases); the latest
+tagged release is
+[Faber 1.42.0](https://github.com/faberlang/releases/releases/tag/faber-v1.42.0).
+All package-manager channels below expose `faber` on `PATH` (and the npm and
+PyPI `faberlang` packages ship the official prebuilt binaries with build
+provenance from `faberlang/releases`).
 
-**Shell installer** *(verifies SHA-256, installs `<prefix>/bin/faber-<version>`,
-default prefix `~/.faber` — add `~/.faber/bin` to `PATH`)*
+**Shell installer** *(verifies SHA-256, installs into
+`<prefix>/toolchains/<version>/`, atomically flips `<prefix>/current`, exposes
+`<prefix>/bin/faber` and `<prefix>/bin/fsh`, and installs
+`faber-device-runtime` when published — default prefix `~/.faber`; add
+`~/.faber/bin` to `PATH`)*
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh | sh
@@ -729,40 +837,71 @@ cargo install --git https://github.com/faberlang/faber faber
 ```
 
 <details>
+<summary>Quick start: scripts (<code>fsh</code>), embedded agent skills, LSP/MCP, and diagnostics</summary>
+
+```sh
+# Run scripts, inline snippets, or open the interactive paste-first TTY sandbox
+fsh -c 'import from "norma:console"
+console.out ⇇ "§\n"(6 * 7)'
+fsh script.fab --flag value                # supports line-1 `#!/usr/bin/env fsh` shebang
+
+# Read or install the 8 embedded agent & reference skills shipped inside `faber`
+faber skill list
+faber skill read faber                     # also: faber-types, faber-collections, faber-errors,
+                                           # faber-packages, faber-norma, faber-kernels, faber-ide
+faber skill install --dest <dir> all       # install all 8 skills into a coding-agent skills directory
+
+# Explore the stdlib, grammar, diagnostics, cost classes, and IR cache
+faber doc norma                            # list all 122 embedded Norma modules (`faber doc norma:fs`)
+faber explain E1137                        # explain any keyword, glyph, built-in method, or code
+faber format --common --write src/         # format in idiomatic common mode
+faber check --deny W0046 src/              # enforce the cognitive-complexity budget (default 12)
+faber cost src/                            # audit static MIR cost classes
+faber cache status                         # inspect package-local v2 IR cache (`target/faber/ir/v2`)
+
+# Start built-in editor and agent servers over stdio
+faber lsp                                  # Language Server Protocol server
+faber mcp serve                            # read-only Model Context Protocol server
+```
+
+</details>
+
+<details>
 <summary>Version pinning, updates, and manual tarball install</summary>
 
 **Pin an exact release or custom prefix**
 ```sh
 curl -fsSL https://raw.githubusercontent.com/faberlang/faber/main/install.sh \
-  | sh -s -- --version 1.38.0 --prefix "$HOME/.local"
+  | sh -s -- --version 1.42.0 --prefix "$HOME/.local"
 ```
 
-**Check, update, or switch installed versions**
+**Check, update, verify, or switch installed versions**
 ```sh
 faber update --check
 faber update
 faber update --edge          # latest corpus-verified rolling build of main
 faber update --danger-zone   # latest unverified hourly build of main
-faber versions
+faber versions               # list installed versions and active toolchain
+faber uninstall --version 1.41.0  # remove an unused installed version (or `--edge` / `--all`)
+faber --verify               # verify binary commit against release tags/channels
 ```
 
-Every released version stays in `<prefix>/bin/faber-<version>`, and each
-downloaded rolling build is cached at `<prefix>/bin/faber-<channel>-<hash>` with
-`<prefix>/bin/faber-edge` or `<prefix>/bin/faber-danger-zone` symlinked to the
-latest download for that channel (so you can flip a channel link back to an
-earlier local binary if needed). `faber update` moves the `faber` symlink
-(`faber update --version 1.37.0` switches back). If you installed with an
-earlier installer, run `install.sh` once to adopt the versioned layout.
+`install.sh` installs each release side by side under
+`<prefix>/toolchains/<version>/`, atomically points `<prefix>/current` at the
+active toolchain, and links `<prefix>/bin/faber` and `<prefix>/bin/fsh` through
+`current` so `PATH` never changes (`faber update --version 1.41.0` switches
+back; pass `--no-device` to skip installing `faber-device-runtime`). Rolling
+builds downloaded with `faber update --edge` or `--danger-zone` are cached
+alongside releases so you can switch back at any time.
 
 **Manual tarball install**
 
-The tarball holds a single file, `bin/faber`. Download the archive and its
-`.sha256` file into one directory, verify it, and put `faber` on `PATH` (on
-Linux the platform name is `x86_64-unknown-linux-gnu`):
+Download the archive and its `.sha256` file into one directory, verify it, and
+put `faber` on `PATH` (on Linux the platform name is `x86_64-unknown-linux-gnu`):
 
 ```sh
-shasum -a 256 -c faber-v1.38.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
-tar -xzf faber-v1.38.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c faber-v1.42.0-aarch64-apple-darwin.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf faber-v1.42.0-aarch64-apple-darwin.tar.gz
 sudo mv bin/faber /usr/local/bin/faber
 faber --version
 ```
@@ -772,14 +911,14 @@ faber --version
 <details>
 <summary>Build open-source core from a local checkout (Rust toolchain)</summary>
 
-Requires Rust 1.96 or later (a recent stable Rust toolchain is recommended). The
+Requires a recent stable Rust toolchain (edition 2024; 1.96 or later). The
 default build runs programs with Cranelift (`clif-jit`):
 
 ```sh
 cargo build --release --locked -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
-target/release/faber format program.fab
+target/release/faber format --common --check program.fab
 ```
 
 The Stage 2 build links one Rust library generated from `native/norma/`.
@@ -815,27 +954,33 @@ unstamped file. To generate only Norma, pass `norma` as the target.
 Rust package builds use the verified library through the content-keyed Rust
 dependency cache. Explicit provider overrides retain their own implementation.
 
-The full clean-checkout quick check, the supported test suites, and the
-external emitter plugins are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
+The full clean-checkout quick check and test suites are listed in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 </details>
 
 ## What is in this repository
 
-The compiler, Cranelift and GPU/CPU device runtimes, Norma standard library, IR
-interfaces, and pure-Faber emitters live in this repository. Additional
-host-language emitters install as external plugins.
+This repository is a self-contained **80-member Rust workspace** (`crates/`,
+`runtime/`, `emitters-rs/`, `emitters-gen/`) paired with pure-Faber libraries
+(`native/`), pure-Faber emitters (`emitters/`), pure-Faber developer tools
+(`tools/`), embedded skills (`skills/`), grammar sources (`grammar/`), sealed
+locale packs (`locale/`), and verification suites (`corpus/`).
 
 | Path | Component | Role |
 | --- | --- | --- |
-| `crates/radix-*` | Front end, IRs & IDE | Lexer, parser, semantic analysis, HIR, AIR, MIR, KIR, LIR, built-in LSP (`radix-lsp`), and MCP (`radix-mcp`) |
-| `crates/radix-mir-clif`, `crates/radix-kir-clif`, `runtime/clif` | Cranelift backend | Native AOT executables (`--target clif`), in-memory `clif-jit` (`faber run` / `faber test`), and CPU kernel codegen |
-| `crates/radix-device-*`, `crates/faber-device-runtime` | Device runtimes | In-process CPU, Apple Metal, NVIDIA CUDA (PTX), AMD, and cluster session dispatch |
-| `crates/faber`, `crates/proba`, `crates/faber-leaf` | `faber` CLI & runtime leaves | `init`, `check`, `build`, `run`, `shell`/`fsh`, `test`, `format`, `convert`, `emit`, `doc`, `explain`, `skill`, `lsp`, `mcp`, `corpus`, `perf`, `targets`, `doctor`, `debug`, `update`, `versions` |
-| `emitters/` | Pure-Faber emitters | In-tree external emitter plugins (`wasm`, `metal`, `wgsl`, `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo`) |
-| `native/norma` | Standard library | 68 `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, SQLite, HTTP, and more |
-| `grammar/`, `locale/` | Grammar & locales | Canonical EBNF grammar and 14 bundled reader-locale packs |
-| `corpus/` | Conformance corpus | 9,000+ programs across reference, behavior, product, device, and stdlib suites |
+| `crates/radix-*` | Front end, Five IRs & IDE | Lexer, parser, semantic analysis (`flow_range`), HIR, AIR, MIR, LIR, KIR, Stage-0 target core (`radix-target-fab`), built-in LSP (`radix-lsp`), and MCP (`radix-mcp`) |
+| `crates/radix-mir-clif`, `crates/radix-kir-clif`, `runtime/clif`, `runtime/rt-v1-core` | Cranelift backend & host runtime | Root-arena host runtime, native AOT executables (`-t clif`), in-memory `clif-jit` (`faber run` / `faber test` / `fsh`), recyclable tensor regions, and CPU KIR codegen |
+| `crates/radix-device-*`, `crates/faber-device-runtime` | Device, GPU & cluster runtimes | In-process CPU, Apple Metal, NVIDIA CUDA (PTX), AMD HIP, and authenticated distributed cluster (`DeviceMesh`) execution |
+| `crates/faber`, `crates/faber-bundle`, `crates/proba`, `crates/faber-leaf` | `faber` CLI & native leaves | `init`, `check`, `build`, `cache`, `run`, `shell`/`fsh`, `test`, `format`, `convert`, `migrate`, `emit`, `ir`, `doc`, `explain`, `skill`, `lsp`, `mcp`, `cost`, `corpus`, `perf`, `targets`, `doctor`, `debug`, `worker`, `update`, `versions`, `uninstall`, and native I/O leaves |
+| `emitters/` | Pure-Faber emitters (20) | Standalone pure-Faber packages (`isa`, `llvm`, `wasm`, `wasm32`, `metal`, `cuda`, `wgsl`, `stablehlo`, `aarch64`, `x86_64`, `python`, `blood`, `odin`, `basic`, `evm`, `cobol`, `pascal`, `fortran`, `haskell`, `sexp`) |
+| `emitters-rs/` | In-tree Rust emitters (9) | IR-only Rust emitter plugins (`amd`, `c`, `cuda`, `go`, `metal`, `python`, `rust`, `swift`, `ts`), AMD wavefront subcrates, and `faber-rt-rust` |
+| `emitters-gen/` | Stage-2 generated emitters (5) | In-process Rust emitter libraries compiled from `emitters/` (`fortran`, `haskell`, `isa`, `wasm`, `wgsl`) plus `crates/faber-gen-norma` and `crates/faber-lir-bridge` |
+| `native/norma`, `native/radix-target` | Standard library & Stage-0 core | **125** Norma `.fab` files across 35 active namespaces (**122** modules in `faber doc norma`: 26 user-facing namespaces + 9 compiler/IR/ISA/object namespaces including `norma:isa` and `norma:object`, aliased as `faber:*`) plus Stage-0 target policy library |
+| `tools/` | Pure-Faber tools (5) | `charon-extract`, `charon-import`, `charon-diff`, `rust-import`, and `backend-bench` |
+| `skills/` | Embedded & repo skills | **8** release skills embedded in `faber` (`skills/release/`, served via `faber skill read` and compiled into *The Faber Language Reference* PDF; see [skills/README.md](skills/README.md)) plus repository skills |
+| `grammar/`, `locale/` | Grammar & locales | Canonical EBNF grammar (`grammar/sources/source.fg`) and **14** bundled reader-locale packs (2 core `en`/`la` + 12 translated) |
+| `corpus/` | Conformance corpus | **9,300+** programs across **9** suites (`reference`, `behavior`, `product`, `device`, `norma`, and more) |
 | [faberlang/proof](https://github.com/faberlang/proof) | Papers & benchmarks | Technical papers, simulations, workloads, stencils, and reproducible benchmarks |
 
 ## Status
@@ -855,8 +1000,8 @@ This is the canonical Faber compiler repository. We welcome issues and questions
 (with a minimal `.fab` reproduction and the output of `faber --version`), request
 features, and ask questions at
 [github.com/faberlang/faber/issues](https://github.com/faberlang/faber/issues).
-Plugin problems belong to the plugin's own repository; release and install
-problems to [faberlang/releases](https://github.com/faberlang/releases).
+Third-party plugin problems belong to the plugin's own repository; release and
+install problems to [faberlang/releases](https://github.com/faberlang/releases).
 
 To work on the compiler locally, follow the clean-checkout build and quick check
 in [CONTRIBUTING.md](CONTRIBUTING.md).
