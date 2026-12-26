@@ -2219,7 +2219,12 @@ impl NodeClient {
             .resolve_buffer(dst_partition, dst_buffer.id, dst_offset, src_len)?
             .ok_or_else(|| HostError::invalid_args("cannot peer-copy into zero-byte buffer"))?;
         if self.unretired_completions >= COMPLETION_RETIRE_THRESHOLD {
+            // The span planner registers the entire copy batch up front. A
+            // mid-batch barrier retires completions, but subsequent copies
+            // still need these tokens until the next sync, read or release.
+            let sources = std::mem::take(&mut self.peer_sources);
             self.retire_completions_now()?;
+            self.peer_sources = sources;
         }
         let completion = self.alloc_completion()?;
         self.dirty_partitions.insert(source.endpoint.device);
