@@ -63,7 +63,8 @@ fn check_linked_handler() → void {
 }
 
 fn check_text_literal() → void {
-    let string source ← «(lir (schema 1) (name "text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly #true) (bytes 5 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»
+    let string ht ← "#true"
+    let string source ← «(lir (schema 1) (name "text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly §) (bytes 5 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»(ht)
 
     do {
         let plan_ir.VerifiedPlan plan ← sermo_lower.lower(must_validate(source))
@@ -88,7 +89,8 @@ fn check_text_literal() → void {
 }
 
 fn check_incorrect_text_length() → void {
-    let string source ← «(lir (schema 1) (name "bad_text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly #true) (bytes 4 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»
+    let string ht ← "#true"
+    let string source ← «(lir (schema 1) (name "bad_text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly §) (bytes 4 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»(ht)
     let validator.ValidatedLir valid ← must_validate(source)
 
     do {
