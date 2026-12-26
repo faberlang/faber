@@ -361,6 +361,11 @@ fn check_constraints() → void {
         assert ¬ derived.is_empty()
         let reg_plan.RegPlan dp ← must_plan_constrained(low, profile.x86_64_unknown_linux_gnu(), 1, reg_plan.AllocMode.Optimized, derived)
         assert dp.spill_requests.is_empty()
+        let ir.Func empty_blocks ← ir.Func { id ← 90, name ← "empty_blocks", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I64, 90, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← empty }
+        assert reg_plan.derive_abi_and_op_constraints(empty_blocks, profile.x86_64_unknown_linux_gnu()).is_empty()
+        let ir.Block orphan_bb ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(91, 1, -1, 0) }
+        let ir.Func missing_entry ← ir.Func { id ← 91, name ← "missing_entry", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I64, 91, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [orphan_bb] }
+        assert reg_plan.derive_abi_and_op_constraints(missing_entry, profile.x86_64_unknown_linux_gnu()).is_empty()
     }
     catch err {
         panic reg_plan.format_error(err)
