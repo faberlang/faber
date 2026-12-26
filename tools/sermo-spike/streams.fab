@@ -1,0 +1,57 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+import from "norma:time"
+
+answer '@bench/streams:sequence' (signed id) generator → signed {
+    for exclusive 100 let i {
+        yield id * 100 + i
+    }
+}
+
+fn advance(channel<signed, signed> stream, signed expected) → void {
+    let frame<signed> ∪ none item ← stream.receive<signed>().get()
+    assert item?data ⁇ (-1) ≡ expected
+}
+
+main {
+    let list<string> args ← process.argv()
+    let signed count ↤ args[0] ⊥ 0
+    let signed rounds ↤ args[1] ⊥ -1
+    assert count ≻ 0 and rounds ≽ 0 and rounds ≼ 100
+    mut list<channel<signed, signed>> streams ← []
+    let signed start ← time.monotonic()
+
+    for exclusive count let id {
+        streams.append(open '@bench/streams:sequence' (id))
+    }
+
+    assert streams.length() ≡ count
+    let signed opened ← time.monotonic()
+
+    for exclusive rounds let i {
+        for from streams at [id] let stream {
+            advance(stream, id * 100 + i)
+        }
+    }
+
+    let signed drained ← time.monotonic()
+
+    for from streams let stream {
+        let receive<signed> rx ← stream.receive<signed>()
+
+        if rounds ≡ 100 {
+            assert rx.get() ⊨ none
+            assert rx.finish() ≡ status.done
+        }
+        else {
+            assert rx.finish() ≡ status.cancel
+        }
+    }
+
+    let signed finished ← time.monotonic()
+    console.out ⇇ "streams=§ rounds=§ open_ns=§ pull_ns=§ close_ns=§\n"(count, rounds, opened - start, drained - opened, finished - drained)
+}

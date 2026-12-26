@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bash stage-runtime
+cp fibers.rs target/runtime/producer.rs
+cp compact.rs target/runtime/
+faber format --common --library-home ../../native --check dormant.fab
+faber check --library-home ../../native --deny W0046 dormant.fab
+faber build --library-home ../../native --target clif --out-dir target dormant.fab
+faber emit --library-home ../../native -t rust dormant.fab >target/dormant.rs
+sed -n '/^fn __answer_0__faber_lazy(/,/^}/p' target/dormant.rs >target/runtime/answer.rs
+grep -q 'Gen::new' target/runtime/answer.rs
+# In the scratch copy, check the selected route and its one-signed-opener ABI.
+# The compiler puts the arena in word zero and opener in the next 16-byte word.
+sed -i '/^    let producer =$/,/^        unsafe .*producer_start.*;$/c\
+    #[cfg(feature = "compact")]\
+    let producer = {\
+        assert!(body.is_some() \&\& size == 48 \&\& error_offset == -1 \&\& reply_tag == super::TAG_INT);\
+        let mut table = CONVERSATIONS.lock().unwrap();\
+        let open = slot(\&mut table, handle).unwrap();\
+        assert_eq!(open.conversation.route(), "@bench/streams:sequence");\
+        super::producer::compact::register(words[1] as i64)\
+    };\
+    #[cfg(not(feature = "compact"))]\
+    let producer = unsafe { super::producer::__faber_clif_v1_producer_start(arena, body, copied.cast()) };' target/runtime/sermo.rs
+grep -q 'compact::register' target/runtime/sermo.rs
+for name in dormant compact; do
+    opts=()
+    if [[ $name == compact ]]; then opts=(--features compact); fi
+    bash probe-cargo native build "${opts[@]}"
+    clang target/dormant.o target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o "target/$name"
+done

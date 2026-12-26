@@ -1,0 +1,36 @@
+#!/bin/bash
+# Run from the Sermo spike. Row count specializes the lookup bank only.
+set -euo pipefail
+cd "$(dirname "$0")"
+ulimit -c 0
+rows=$1
+n=$2
+width=$3
+banks=${4:-1}
+for value in "$rows" "$n" "$width" "$banks"; do [[ $value =~ ^[1-9][0-9]*$ ]] || exit 2; done
+((rows>=2 && rows<=2147483647 && n%width==0 && banks<=n/width)) || exit 2
+mkdir -p target/table
+source_file="target/table/rows-$rows.fab"
+sed "/let signed limit/!s/65536/$rows/g" loopback/resident.fab > "$source_file"
+stats="target/tcp/resident-$n-$width-$rows-$banks.json"
+if [[ -f "$stats" ]];then mv "$stats" "$stats.prev";fi
+timeout 48 target/tcp/client resident "$n" "$width" "$rows" "$banks"
+blocks=$((n/width*((width+1023)/1024)))
+jq -c --argjson n "$n" --argjson banks "$banks" --argjson rows "$rows" --argjson blocks "$blocks" '
+ .device as $d | $d.runtime as $r |
+ {rows:$rows,banks:$banks,blocks:$blocks,uploads:$d.uploads,downloads:$d.downloads,
+  writes:$r.host_to_device_bytes,reads:$r.device_to_host_bytes,
+  peak:$r.peak_allocated_bytes,allocs:$r.buffer_alloc_count,hits:$r.buffer_pool_hits,
+  busy_ns:$d.gpu_busy_ns,entries:$d.entries,cpu:$r.cpu_launch_count}' "$stats"
+jq -e --argjson n "$n" --argjson banks "$banks" --argjson rows "$rows" --argjson blocks "$blocks" '
+ .device as $d | $d.runtime as $r |
+ .run.exit==0 and .kernel_engine=="gpu" and
+ $r.cpu_launch_count==0 and $r.gpu_launch_count==($blocks+$banks) and
+ $d.timed_launches==($blocks+$banks) and $d.gpu_busy_ns>0 and
+ ([$d.entries[]|select(.entry=="kir_k0")|.launches]==[$banks]) and
+ ([$d.entries[]|select(.entry=="kir_k1")|.launches]==[$blocks]) and
+ $r.peak_allocated_bytes>=($rows*$banks*4) and
+ $r.host_to_device_bytes==($blocks*4096) and $d.uploaded_bytes==$r.host_to_device_bytes and
+ $d.downloaded_bytes==$r.device_to_host_bytes and
+ $r.device_to_host_bytes>=($n*4) and $r.device_to_host_bytes<=($blocks*4096)
+' "$stats" >/dev/null

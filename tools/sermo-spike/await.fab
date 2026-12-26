@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:time"
+import from "norma:process"
+
+fn delayed(signed id, signed ms) async → signed {
+    let signed saved ← id * 3 + 1
+    await time.sleep_async(ms)
+    return saved + 7
+}
+
+fn job(signed id, signed ms) async → signed {
+    let signed first ← await delayed(id, ms)
+    let signed second ← await delayed(first, 1)
+    return second
+}
+
+main async {
+    let list<string> args ← process.argv()
+    let signed id ↤ args[0] ⊥ -1
+    let signed ms ↤ args[1] ⊥ -1
+    assert id ≽ 0 and ms ≽ 0
+    let signed result ← await job(id, ms)
+    assert result ≡ id * 9 + 32
+}
