@@ -71,14 +71,13 @@ fn emit_private_const(program.Constant c, string target_sc) → string ⇥ proto
             return msl_types.int_literal(ty, c.value)
         }
         case "Float" {
-            let string f32 ← msl_types.float_literal("F32", c.value)
-
             if target_sc ≡ "F16" {
+                let string f32 ← msl_types.float_literal("F32", c.value)
                 return "half(§)"(f32)
             }
 
             if target_sc ≡ "Bf16" {
-                return "bfloat(§)"(f32)
+                return msl_types.bf16_literal(c.value)
             }
 
             return msl_types.float_literal(c.scalar, c.value)
@@ -242,26 +241,41 @@ fn place_mut_addr_space(string kind) → string {
     return "device "
 }
 
+fn emit_store_wide_plain(mut msl_writer.Emitter em, StoreOp op, string elem_msl) → bool ⇥ protocol.EmitError {
+    let string addr_space ← place_mut_addr_space(op.place.kind)
+    let bool packed ← ¬ msl_writer.vector_aligned(op.stmt, op.dst_sc)
+    let string dst_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, packed)
+
+    if op.src_sc ≡ op.dst_sc {
+        em.flush_pre()
+        em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, val: op.val))
+        return true
+    }
+
+    if op.src_sc ≡ "F32" and op.dst_sc ≡ "F16" {
+        let string narrow_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
+        em.flush_pre()
+        em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{nvec}(§{val});"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, nvec: narrow_vec, val: op.val))
+        return true
+    }
+
+    if op.src_sc ≡ "F32" and op.dst_sc ≡ "Bf16" {
+        em.need("bfloat16")
+        let string uvec_ty ← msl_types.msl_vector("ushort", op.stmt.width, packed)
+        let string fn_name ← when op.stmt.width ≡ "W2" then "kir_f32x2_to_bf16_rne" else "kir_f32x4_to_bf16_rne"
+        em.flush_pre()
+        em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{fn}(§{val});"(as: addr_space, vty: uvec_ty, base: op.base, idx: op.idx, fn: fn_name, val: op.val))
+        return true
+    }
+
+    return false
+}
+
 fn emit_store_wide(mut msl_writer.Emitter em, StoreOp op) → void ⇥ protocol.EmitError {
     let string elem_msl ← msl_types.msl_scalar(op.dst_sc)
 
-    if op.policy.kind ≡ "Plain" {
-        let string addr_space ← place_mut_addr_space(op.place.kind)
-        let bool packed ← ¬ msl_writer.vector_aligned(op.stmt, op.dst_sc)
-        let string dst_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, packed)
-
-        if op.src_sc ≡ op.dst_sc {
-            em.flush_pre()
-            em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{val};"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, val: op.val))
-            return
-        }
-
-        if op.src_sc ≡ "F32" and (op.dst_sc ≡ "F16" or op.dst_sc ≡ "Bf16") {
-            let string narrow_vec ← msl_types.msl_vector(elem_msl, op.stmt.width, false)
-            em.flush_pre()
-            em.line("(*(§{as}§{vty}*)(§{base} + (§{idx}))) = §{nvec}(§{val});"(as: addr_space, vty: dst_vec, base: op.base, idx: op.idx, nvec: narrow_vec, val: op.val))
-            return
-        }
+    if op.policy.kind ≡ "Plain" and emit_store_wide_plain(mut em, op, elem_msl) {
+        return
     }
 
     let string src_vec_msl ← msl_types.msl_vector(msl_types.msl_scalar(op.src_sc), op.stmt.width, false)

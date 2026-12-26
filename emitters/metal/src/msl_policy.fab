@@ -46,6 +46,21 @@ fn effective_hi(string dst_ty, PolicySpec pol) → string {
     return when pol.ranged then bound_literal(pol.hi, msl_types.is_unsigned_int(dst_ty)) else msl_types.int_max_literal(dst_ty)
 }
 
+fn to_bfloat16(mut msl_writer.Emitter em, ConvertRequest req) → string {
+    em.need("bfloat16")
+    let string helper ← when req.policy.rounding ≡ "TowardZero" then "kir_f32_to_bf16_rtz" else "kir_f32_to_bf16_rne"
+    let string src_f32 ← when req.src_ty ≡ "F32" then req.val else "static_cast<float>(§)"(req.val)
+
+    if req.policy.kind ≢ "Trapping" {
+        return "as_type<bfloat>(§{fn}(§{v}))"(fn: helper, v: src_f32)
+    }
+
+    let string bits_tmp ← em.tmp()
+    em.pre("const ushort §{bt} = §{fn}(§{v});"(bt: bits_tmp, fn: helper, v: src_f32))
+    em.fault_guard("(§{bt} & 0x7f80u) == 0x7f80u"(bt: bits_tmp))
+    return "as_type<bfloat>(§)"(bits_tmp)
+}
+
 fn to_narrow_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥ protocol.EmitError {
     reject msl_types.is_int(req.src_ty) throw protocol.refusal("unsupported", "metal_unsupported_narrow_int_conv", req.dst_ty, "metal printer: direct integer conversion to `§` is unsupported"(req.dst_ty))
     let string dst_msl ← msl_types.msl_scalar(req.dst_ty)
@@ -62,29 +77,39 @@ fn to_narrow_float(mut msl_writer.Emitter em, ConvertRequest req) → string ⇥
         return tmp
     }
 
+    if req.dst_ty ≡ "Bf16" {
+        return to_bfloat16(mut em, req)
+    }
+
+    mut string src_f32 ← req.val
+
+    if req.src_ty ≡ "Bf16" {
+        em.need("bfloat16")
+        src_f32 ← "kir_bf16_to_f32(§)"(req.val)
+    }
+
     if req.policy.rounding ≡ "TowardZero" {
         em.need("float16")
-        let string helper ← when req.dst_ty ≡ "F16" then "kir_f32_to_f16_rtz" else "kir_f32_to_bf16_rtz"
 
         if req.policy.kind ≢ "Trapping" {
-            return "as_type<§{ty}>(§{fn}(§{v}))"(ty: dst_msl, fn: helper, v: req.val)
+            return "as_type<half>(kir_f32_to_f16_rtz(§))"(src_f32)
         }
 
         let string bits_tmp ← em.tmp()
-        em.pre("const ushort §{bt} = §{fn}(§{v});"(bt: bits_tmp, fn: helper, v: req.val))
-        em.fault_guard("(§{bt} & §{m}) == §{m}"(bt: bits_tmp, m: mask))
-        return "as_type<§{ty}>(§{bt})"(ty: dst_msl, bt: bits_tmp)
+        em.pre("const ushort §{bt} = kir_f32_to_f16_rtz(§{v});"(bt: bits_tmp, v: src_f32))
+        em.fault_guard("(§{bt} & 0x7c00u) == 0x7c00u"(bt: bits_tmp))
+        return "as_type<half>(§)"(bits_tmp)
     }
 
-    let string native ← "§{ty}(§{v})"(ty: dst_msl, v: req.val)
+    let string native ← "half(§)"(src_f32)
 
     if req.policy.kind ≢ "Trapping" {
         return native
     }
 
     let string tmp ← em.tmp()
-    em.pre("const §{ty} §{tmp} = §{v};"(ty: dst_msl, tmp: tmp, v: native))
-    em.fault_guard("(as_type<ushort>(§{tmp}) & §{m}) == §{m}"(tmp: tmp, m: mask))
+    em.pre("const half §{tmp} = §{v};"(tmp: tmp, v: native))
+    em.fault_guard("(as_type<ushort>(§{tmp}) & 0x7c00u) == 0x7c00u"(tmp: tmp))
     return tmp
 }
 
@@ -93,8 +118,13 @@ fn convert_to_f32(mut msl_writer.Emitter em, ConvertRequest req) → string {
         return req.val
     }
 
-    if req.src_ty ≡ "F16" or req.src_ty ≡ "Bf16" {
+    if req.src_ty ≡ "F16" {
         return "float(§)"(req.val)
+    }
+
+    if req.src_ty ≡ "Bf16" {
+        em.need("bfloat16")
+        return "kir_bf16_to_f32(§)"(req.val)
     }
 
     if req.policy.rounding ≡ "TowardZero" and msl_types.is_int(req.src_ty) {

@@ -116,11 +116,7 @@ fn a_gemv_is_one_kernel_and_one_launch_with_a_subgroup_reduction() {
 
 #[test]
 fn an_eligible_gemv_prints_sixteen_byte_weight_and_activation_loads() {
-    for (elem, packed) in [
-        (ScalarType::F32, "packed_float4"),
-        (ScalarType::F16, "packed_half4"),
-        (ScalarType::Bf16, "packed_bfloat4"),
-    ] {
+    for elem in [ScalarType::F32, ScalarType::F16, ScalarType::Bf16] {
         let program = build(
             &spec(
                 "gemv",
@@ -134,11 +130,30 @@ fn an_eligible_gemv_prints_sixteen_byte_weight_and_activation_loads() {
         )
         .expect("lowers");
         let text = msl(&program);
-        let weight = format!("float4(*(device const {packed}*)(&b_w[");
-        let activation = format!("float4(*(device const {packed}*)(&b_x[");
-        assert!(text.contains(&weight), "{elem}: {text}");
-        assert!(text.contains(&activation), "{elem}: {text}");
+        let (packed, weight_prefix, activation_prefix) = match elem {
+            ScalarType::F32 => (
+                "packed_float4",
+                "float4(*(device const packed_float4*)(&b_w[",
+                "float4(*(device const packed_float4*)(&b_x[",
+            ),
+            ScalarType::F16 => (
+                "packed_half4",
+                "float4(*(device const packed_half4*)(&b_w[",
+                "float4(*(device const packed_half4*)(&b_x[",
+            ),
+            ScalarType::Bf16 => (
+                "packed_ushort4",
+                "kir_bf16x4_to_f32(ushort4(*(device const packed_ushort4*)(&b_w[",
+                "kir_bf16x4_to_f32(ushort4(*(device const packed_ushort4*)(&b_x[",
+            ),
+            _ => unreachable!(),
+        };
+        assert!(text.contains(weight_prefix), "{elem}: {text}");
+        assert!(text.contains(activation_prefix), "{elem}: {text}");
         assert!(text.contains("dot("), "{elem}: {text}");
+        if elem == ScalarType::Bf16 {
+            assert!(!text.contains("packed_bfloat4"), "{elem}: {text}");
+        }
         // Exactly the weight and the activation load as sixteen-byte
         // vectors, and no scalar tail: every whole block is proven aligned.
         assert_eq!(

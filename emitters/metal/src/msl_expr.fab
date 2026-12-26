@@ -151,17 +151,35 @@ fn place_const_addr_space(msl_writer.Emitter em, body.Node place) → string {
     return "device const "
 }
 
-fn emit_load_wide(msl_writer.Emitter em, body.Node node, body.Node place, string base, string idx, string elem_sc) → string ⇥ protocol.EmitError {
-    let string elem_msl ← msl_types.msl_scalar(elem_sc)
+fn emit_load_wide_bf16(mut msl_writer.Emitter em, body.Node node, string addr_space, string base, string idx) → string ⇥ protocol.EmitError {
+    em.need("bfloat16")
+    let string fn_name ← when node.width ≡ "W2" then "kir_bf16x2_to_f32" else "kir_bf16x4_to_f32"
+    let string uvec_ty ← msl_types.msl_vector("ushort", node.width, false)
+
+    if msl_writer.vector_aligned(node, "Bf16") {
+        return "§{fn}(*(§{as}§{uvty}*)(§{base} + (§{idx})))"(fn: fn_name, as: addr_space, uvty: uvec_ty, base: base, idx: idx)
+    }
+
+    let string packed_uty ← msl_types.msl_vector("ushort", node.width, true)
+    return "§{fn}(§{uvty}(*(§{as}§{puty}*)(§{base} + (§{idx}))))"(fn: fn_name, uvty: uvec_ty, as: addr_space, puty: packed_uty, base: base, idx: idx)
+}
+
+fn emit_load_wide(mut msl_writer.Emitter em, body.Node node, body.Node place, string base, string idx, string elem_sc) → string ⇥ protocol.EmitError {
     let string addr_space ← place_const_addr_space(em, place)
-    let bool is_narrow_fp ← elem_sc ≡ "F16" or elem_sc ≡ "Bf16"
-    let string out_ty ← when is_narrow_fp then msl_types.msl_vector("float", node.width, false) else msl_types.msl_vector(elem_msl, node.width, false)
+
+    if elem_sc ≡ "Bf16" {
+        return emit_load_wide_bf16(mut em, node, addr_space, base, idx)
+    }
+
+    let string elem_msl ← msl_types.msl_scalar(elem_sc)
+    let bool is_f16 ← elem_sc ≡ "F16"
+    let string out_ty ← when is_f16 then msl_types.msl_vector("float", node.width, false) else msl_types.msl_vector(elem_msl, node.width, false)
 
     if msl_writer.vector_aligned(node, elem_sc) {
         let string vec_ty ← msl_types.msl_vector(elem_msl, node.width, false)
         let string loaded ← "(*(§{as}§{vty}*)(§{base} + (§{idx})))"(as: addr_space, vty: vec_ty, base: base, idx: idx)
 
-        if is_narrow_fp {
+        if is_f16 {
             return "§{fvec}(§{v})"(fvec: out_ty, v: loaded)
         }
 
@@ -195,14 +213,21 @@ fn emit_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.
     if node.width ≡ "W1" {
         let string raw ← "§{base}[§{idx}]"(base: base, idx: idx)
 
-        if elem_vt.kind ≡ "Scalar" and (elem_vt.scalar ≡ "F16" or elem_vt.scalar ≡ "Bf16") {
-            return "float(§)"(raw)
+        if elem_vt.kind ≡ "Scalar" {
+            if elem_vt.scalar ≡ "F16" {
+                return "float(§)"(raw)
+            }
+
+            if elem_vt.scalar ≡ "Bf16" {
+                em.need("bfloat16")
+                return "kir_bf16_to_f32(§)"(raw)
+            }
         }
 
         return raw
     }
 
-    return emit_load_wide(em, node, place, base, idx, elem_vt.scalar)
+    return emit_load_wide(mut em, node, place, base, idx, elem_vt.scalar)
 }
 
 fn emit_packed_load(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
@@ -248,7 +273,8 @@ fn emit_float_to_bits(mut msl_writer.Emitter em, body.Node node) → string ⇥ 
         return "uint(as_type<ushort>(half(§)))"(val)
     }
 
-    return "uint(as_type<ushort>(bfloat(§)))"(val)
+    em.need("bfloat16")
+    return "uint(kir_f32_to_bf16_rne(§))"(val)
 }
 
 fn emit_int_dot(mut msl_writer.Emitter em, body.Node node) → string ⇥ protocol.EmitError {
