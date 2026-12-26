@@ -1,0 +1,21 @@
+#!/bin/bash
+# Use scratch copies so the normal runtime and workspace dependency graph stay intact.
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p target/runtime
+cp -R ../../runtime/clif/src/. target/runtime/
+sed -i 's|\.\./\.\./\.\./crates/|../../../../crates/|g' target/runtime/lib.rs
+for fixture in streams nested; do
+    faber format --common --library-home ../../native --check "$fixture.fab"
+    faber check --library-home ../../native --deny W0046 "$fixture.fab"
+    faber build --library-home ../../native --target clif --out-dir target "$fixture.fab"
+done
+for engine in threads fibers; do
+    if [[ $engine == fibers ]]; then cp fibers.rs target/runtime/producer.rs; fi
+    cargo build --locked -p sermo-probe
+    for fixture in streams nested; do
+        name="$engine"
+        if [[ $fixture == nested ]]; then name="nested-$engine"; fi
+        clang "target/$fixture.o" target/debug/libfaber_rt_clif.a -framework Security -framework CoreFoundation -Wl,-dead_strip -o "target/$name"
+    done
+done

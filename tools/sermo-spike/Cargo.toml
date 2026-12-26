@@ -1,0 +1,29 @@
+[workspace]
+[package]
+name = "sermo-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "faber_rt_clif"
+crate-type = ["staticlib"]
+path = "target/runtime/lib.rs"
+
+[features]
+test-counters = []
+
+[dependencies]
+corosensei = "=0.3.4"
+faber-rt-v1-core = { path = "../../runtime/rt-v1-core" }
+allocator-api2 = "0.2.21"
+faber-leaf = { path = "../../crates/faber-leaf" }
+radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
+regex = "1"
+regex-syntax = "0.8"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.sermo-probe]
+opt-level = 1
