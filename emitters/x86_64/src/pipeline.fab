@@ -464,6 +464,15 @@ fn check_legalize_ready(legalize.LegalizedFunc lf) → void ⇥ PipelineError {
     }
 }
 
+fn plan_regs_step(validate.VerifiedFunc vf, profile.TargetProfile p, reg_plan.AllocMode mode, list<reg_plan.FixedConstraint> cs) → reg_plan.RegPlan ⇥ PipelineError {
+    do {
+        return reg_plan.plan_func_regs_with_constraints(vf, p, 0, mode, cs)
+    }
+    catch errs {
+        throw pipe_err("reg-plan", "register planning/verification failed for fn `§`"(vf.func.name))
+    }
+}
+
 fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p, bool opt_basic) → reg_validate.VerifiedRegPlan ⇥ PipelineError {
     let reg_plan.AllocMode mode ← when opt_basic then reg_plan.AllocMode.Optimized else reg_plan.AllocMode.Baseline
     mut list<reg_plan.FixedConstraint> cs ← empty
@@ -475,8 +484,9 @@ fn plan_and_verify_regs(validate.VerifiedFunc vf, profile.TargetProfile p, bool 
         throw pipe_err("reg-plan", "failed deriving constraints for fn `§`: §"(vf.func.name, err.message))
     }
 
+    let reg_plan.RegPlan rp ← plan_regs_step(vf, p, mode, cs)
+
     do {
-        let reg_plan.RegPlan rp ← reg_plan.plan_func_regs_with_constraints(vf, p, 0, mode, cs)
         return reg_validate.verify_reg_plan_proof(rp, vf.func, p, 0)
     }
     catch errs {

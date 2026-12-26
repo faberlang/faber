@@ -90,11 +90,13 @@ members = [
     "emitters-rs/swift",
     "emitters-rs/ts",
     # Stage-2 generated Rust libraries compiled from pure-Faber `emitters/*`.
+    "emitters-gen/aarch64",
     "emitters-gen/fortran",
     "emitters-gen/haskell",
     "emitters-gen/isa",
     "emitters-gen/wasm",
     "emitters-gen/wgsl",
+    "emitters-gen/x86_64",
 ]
 exclude = []
 resolver = "2"

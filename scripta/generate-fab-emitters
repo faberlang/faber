@@ -28,11 +28,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Pure-Faber emitters wired into `emitters-gen/*` and `faber-bundle`.
 DEFAULT_TARGETS: tuple[str, ...] = (
+    "aarch64",
     "fortran",
     "haskell",
     "isa",
     "wasm",
     "wgsl",
+    "x86_64",
 )
 
 

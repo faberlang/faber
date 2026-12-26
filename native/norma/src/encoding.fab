@@ -368,7 +368,8 @@ fn flush_percent_run(mut PercentDecodeState state, signed end) → void ⇥ stri
 }
 
 @ private
-fn step_percent_escape(mut PercentDecodeState state, string[1] ch) → void ⇥ string {
+fn step_percent_escape(mut PercentDecodeState state, u32 cp) → void ⇥ string {
+    let string[1] ch ↤ cp via code
     let signed value ← percent_digit("§"(ch))
 
     if state.pending ≡ 2 {
@@ -383,14 +384,12 @@ fn step_percent_escape(mut PercentDecodeState state, string[1] ch) → void ⇥ 
 }
 
 @ private
-fn step_percent_char(mut PercentDecodeState state, string[1] ch) → void ⇥ string {
+fn step_percent_char(mut PercentDecodeState state, u32 cp) → void ⇥ string {
     if state.pending ≢ 0 {
-        step_percent_escape(mut state, ch)
+        step_percent_escape(mut state, cp)
         state.pos ↑
         return
     }
-
-    let u32 cp ↤ ch ↦ u32 via code
 
     if state.plus_space and cp ≡ 43 {
         let signed end ← state.pos
@@ -413,7 +412,8 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
     mut PercentDecodeState state ← PercentDecodeState { data ← data, blen ← data.length(), plus_space ← plus_space }
 
     for from data let ch {
-        step_percent_char(mut state, ch)
+        let u32 cp ↤ ch ↦ u32 via code
+        step_percent_char(mut state, cp)
     }
 
     if state.pending ≢ 0 then throw "norma:encoding.decode_url: truncated escape"

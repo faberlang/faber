@@ -726,8 +726,8 @@ dependencies = [
 name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
- "faber-leaf",
  "faber-emitter-protocol",
+ "faber-leaf",
  "handroll",
  "postcard",
  "radix",
@@ -993,6 +993,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-gen-aarch64"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-gen-norma",
+ "faber-lir-bridge",
+ "faber-rt-rust",
+ "radix-lir",
+]
+
+[[package]]
 name = "faber-gen-fortran"
 version = "1.42.0"
 dependencies = [
@@ -1048,6 +1059,17 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-x86_64"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-gen-norma",
+ "faber-lir-bridge",
+ "faber-rt-rust",
+ "radix-lir",
 ]
 
 [[package]]

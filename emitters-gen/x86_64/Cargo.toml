@@ -1,0 +1,15 @@
+[package]
+name = "faber-gen-x86_64"
+version = "1.42.0"
+edition = "2024"
+description = "Stage-2 in-process x86-64 direct-ISA emitter generated from Faber"
+license = "MIT OR Apache-2.0"
+homepage = "https://faberlang.org"
+repository = "https://github.com/faberlang/faber"
+
+[dependencies]
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }
+faber-gen-norma = { path = "../../crates/faber-gen-norma" }
+faber-lir-bridge = { path = "../../crates/faber-lir-bridge" }
+radix-lir = { path = "../../crates/radix-lir" }
