@@ -290,6 +290,13 @@ fn suffix(string s, signed start) → string {
 # DOCUMENT SPLIT (delimiter-leading front block)
 # =========================================================================
 
+# Name: is_closing_fence_end (Latin locale: _est_finis_clausurae) means the delimiter sits at EOF or before LF.
+# Morphologia: Private nominal predicate for frontmatter closing fences.
+@ private
+fn is_closing_fence_end(string document, signed doc_len, signed end) → bool {
+    return end ≡ doc_len or (document.slice(end, end + 1) ⊥ "") ≡ "\n"
+}
+
 # Name: delimiter_end (Latin locale: _finis_delimitris) means the delimiter boundary found while scanning.
 # Morphologia: Private nominal helper; it returns a byte position, not a cord.
 # Why: Find the LF byte before a line whose full content is the delimiter.
@@ -309,7 +316,7 @@ fn delimiter_end(string document, string delimiter) → signed {
         let signed pos ← found ⁇ 0
         let signed end ← pos + needle_len
 
-        if end ≡ doc_len or (document.slice(end, end + 1) ⊥ "") ≡ "\n" {
+        if is_closing_fence_end(document, doc_len, end) {
             let string prefix ← document.slice(0, pos) ⊥ ""
             let list<b8> bytes ↤ prefix
 
@@ -536,6 +543,26 @@ describe "frontmatter boundaries" {
         let list<string> parts ← split_frontmatter("+++\r\nmeta\r\n+++\r\nmore\n+++\nbody\r\n", "+++") ⊥ []
         assert (parts.get(0) ⁇ "missing") ≡ "\r\nmeta\r\n+++\r\nmore"
         assert (parts.get(1) ⁇ "missing") ≡ "body\r\n"
+    }
+
+    test "closing delimiter at mid-document, end, and absent" {
+        let list<string> mid ← split_frontmatter("+++\na\n+++\nb", "+++") ⊥ []
+        assert (mid.get(0) ⁇ "missing") ≡ "a"
+        assert (mid.get(1) ⁇ "missing") ≡ "b"
+
+        let list<string> at_end ← split_frontmatter("+++\na\n+++", "+++") ⊥ []
+        assert (at_end.get(0) ⁇ "missing") ≡ "a"
+        assert (at_end.get(1) ⁇ "missing") ≡ ""
+
+        mut string caught ← ""
+
+        do {
+            let list<string> ? ← split_frontmatter("+++\na\n+++extra", "+++")
+        } catch err {
+            caught ← err
+        }
+
+        assert caught ≡ "missing closing delimiter"
     }
 }
 
