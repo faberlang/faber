@@ -1,9 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-mkdir -p target/runtime
-cp -R ../../runtime/clif/src/. target/runtime/
-sed -i 's|\.\./\.\./\.\./crates/|../../../../crates/|g' target/runtime/lib.rs
+bash stage-runtime
 cp fibers.rs target/runtime/producer.rs
 cp compact.rs target/runtime/
 faber format --common --library-home ../../native --check dormant.fab

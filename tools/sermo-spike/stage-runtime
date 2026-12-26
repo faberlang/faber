@@ -1,0 +1,7 @@
+#!/bin/bash
+# All native probes stage the same host sources before applying local hooks.
+# Invoke from this directory. Never redirect a hook into the checkout runtime.
+set -euo pipefail
+mkdir -p target/runtime
+cp -R ../../runtime/clif/src/. target/runtime/
+sed -i 's|\.\./\.\./\.\./crates/|../../../../crates/|g' target/runtime/lib.rs

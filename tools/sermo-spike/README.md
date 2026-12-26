@@ -1,5 +1,7 @@
 # Sermo stream experiment
 
+Experimental tools for trusted fixtures on macOS arm64. The build scripts work in a scratch runtime copy. They share its target directory, so run one build at a time. The scripts below use Bash, GNU sed, GNU timeout, jq and the repository toolchain. Start with the small controls before running the high-memory trials.
+
 This local experiment compiles two Faber programs to native CLIF objects. Each object is linked twice against a scratch copy of the checkout runtime. One build uses the standard thread producer. The other substitutes a thread-local fiber table in `producer.rs`. Both use the original Sermo implementation and Faber-generated yield trampolines. The build does not change the workspace runtime or install a toolchain.
 
 ## Run
@@ -113,3 +115,9 @@ The server initializes each f32 bank on Metal before accepting lookup work. The 
 The internal block handler takes a query record with a reference to the retained bank and an ordinary list of keys. Allocate its two temporary tensors inside the handler. Placing a fresh key tensor in the record instead pins its backing for the entire run. We check one initializer launch per bank and one lookup per group of up to 1,024 items. The only expected host writes are batches of 1,024 i32 indices. Readback volume ranges from four bytes per lookup to a full output block when the final batch is partial. The checker compares both transfer and device runtime counters, and rejects missing timing or CPU launches.
 
 Allow at least four bytes per row per bank plus headroom for the host, buffers and driver. The 1D initialization kernel hit E0696 at 2,147,483,648 rows before reaching Metal. To check that boundary without allocating a large tensor, specialize the source as in run-resident and use `faber emit -t metal` only. On unified memory the reported device allocations and transfer counters are more useful than process RSS for measuring persistent tensor storage. This is a synthetic read-only lookup workload, without arbitrary uploads, eviction, concurrent clients or updates to stored values.
+
+## Arena lifetime control
+
+Run `bash arena-check` after selecting the compatible compiler. It builds a scratch fiber runtime with test counters and snapshots them just before run teardown. The plain control is derived from `scoped.fab` by removing only the postfix arena modifier. Both variants open and consume 1,000 conversations of 100 frames, checking the values, totals and terminal status. The second control compares one and two pulls on the same 1,000 live streams. It reports the difference in committed root arena bytes per additional frame.
+
+A function can own a local conversation for the whole scope. This does not free a frame within a still-open conversation. The current compiler rejects an arena helper taking an existing channel or receive view (E1973) and an arena modifier directly on an answer (E1966).
