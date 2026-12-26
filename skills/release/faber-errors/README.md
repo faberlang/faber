@@ -11,9 +11,9 @@ $$f : A \longrightarrow (R \;\mid\; E), \qquad \text{written} \quad \texttt{fn }
 Evaluating $f(x)$ exits along exactly one of two disjoint channels:
 
 - **Normal return** (`→ R`): returns a value of type $R$ via `return`.
-- **Checked error** (`⇥ E`): exits with a value of type $E$ via `throw`, `require ... throw`, or `reject ... throw`.
+- **Checked error** (`⇥ E`): exits with a value of type $E$ via `throw`, same-line guarded `throw err if cond`, `require ... throw`, or `reject ... throw`.
 
-Unlike wrapper types in languages that encode failure inside the return slot, the two channels remain distinct until a caller explicitly decides how to handle the error channel. Leaving a failable call unhandled in a function without a compatible `⇥ E` channel is a compile-time error (`E1137`); an unhandled failable call directly inside `main` aborts at runtime unless handled locally.
+Leaving a failable call unhandled in a function without a compatible `⇥ E` channel is a compile-time error (`E1137`); an unhandled failable call directly inside `main` aborts at runtime unless handled locally.
 
 ## Choosing a Handling Form
 
@@ -21,19 +21,30 @@ At any call site of a function returning `→ R ⇥ E`, four recovery forms are 
 
 | Form | Syntax | Result | When to use |
 | --- | --- | --- | --- |
-| Propagate | Enclosing `→ R' ⇥ E` | Forwards $E$ upward | Caller cannot meaningfully recover locally |
-| Inline fallback | `call() ⊥ fallback` | Value of type $R$ | Single call with a clean default value |
-| Scoped handler | `do { ... } catch e { ... }` | Runs recovery block | Multi-step sequence sharing one error type $E$ |
+| Propagate | Enclosing `→ R' ⇥ E` (or `@ conversion`) | Forwards $E$ upward | Caller delegates recovery to its caller |
+| Inline fallback | `call() ⊥ fallback` / `call() ⊥ pass` | Value of type $R$ (or `void`) | Single call with a clean default or `pass` discard |
+| Scoped handler | `do { ... } catch e { ... }` or `if c { ... } catch e { ... }` | Runs recovery block | Multi-step sequence; collects distinct error types into a union |
 | Value capture | `trap { ... }` | `trapped<R, E>` | Need to store, return, or match both exits as data |
 
-Do not confuse `⊥` with optional `coalesce`: `⊥` intercepts a thrown error on the `⇥` channel, whereas `coalesce` handles an absent optional value.
+Never confuse `⊥` with optional `coalesce`: `⊥` intercepts a thrown error on `⇥ E`, whereas `coalesce` handles an absent optional `T ∪ none`. For a failable `void` call whose error you intentionally ignore, write `call() ⊥ pass`.
 
-## Recoverable Guards, Scoped Recovery, and Defaults
+## Union-Collecting `do / catch` and Prelude Fault Unions
 
-Preconditions that callers can reasonably violate belong on the checked error channel using `require cond throw err` or `reject cond throw err`. Inside a `do { ... } catch e { ... }` block, every failable call must share the same error type (`E0879`): compute or bind results inside the block, then perform I/O (which carries its own fault type, such as `IoFault` from `norma:fault`) outside.
+A `do { ... } catch err { ... }` block (and its `if cond { ... } catch err { ... }` shorthand) uses a **union-collecting catch slot**: if the body calls one function throwing `string` and another throwing `IndexFault` (or `fault.IoFault`), `err` receives the merged union type `string ∪ IndexFault` and can be dispatched directly with `match err`. (`E0879` occurs only at monomorphic error sinks that require one exact error type, not in multi-error `do`/`catch`.)
 
-```fab
-import from "norma:console" let console
+Five built-in fault unions live in the implicit prelude (no import required) and can be named in `⇥` signatures and matched with `match`:
+
+| Prelude union | Variants |
+| --- | --- |
+| `ConversionFault` | `Failed { string from, string to }`, `OutOfRange { string from, string to }` |
+| `IndexFault` | `NegativeIndex`, `ListIndexOutOfBounds`, `ListWindowOutOfBounds`, `TextIndexOutOfBounds`, `TextWindowOutOfBounds`, `BytesIndexOutOfBounds`, `TensorStoreOutOfBounds` |
+| `MapFault` | `MissingKey`, `ChangedDuringIteration`, `PushAtCapacity` |
+| `RangeFault` | `RangeStep`, `IntervalStep`, `IntervalBoundsMonotonic`, `IntervalClampEmpty` *(currently fatal traps at runtime)* |
+| `ArithmeticFault` | `DivideByZero`, `Overflow`, `ModulusDivideByZero`, `NegativeShiftCount`, `ShiftCountTooLarge`, `NegativeExponent` |
+
+```fab run
++++ faber
+import from "norma:console"
 
 class Account {
     mut signed balance
@@ -47,35 +58,114 @@ class Account {
     }
 }
 
+fn read_limit(list<signed> limits, signed tier) → signed ⇥ IndexFault {
+    return limits.at(tier)
+}
+
+fn audit_flush(bool broken) → void ⇥ string {
+    throw "audit pipe closed" if broken
+}
+
 main {
     mut Account account ← Account { balance ← 100 }
+    let list<signed> limits ← [35, 90]
     mut string summary ← ""
 
+    # Union-collecting do/catch merges string and IndexFault into string ∪ IndexFault
     do {
-        let signed after_first ← account.withdraw(35)
-        let signed after_second ← account.withdraw(90)
-        summary ← "balances: §, §"(after_first, after_second)
+        let signed first ← account.withdraw(read_limit(limits, 0))
+        let signed second ← account.withdraw(read_limit(limits, 5))
+        summary ← "balances: §, §"(first, second)
     }
     catch err {
-        summary ← "declined: §"(err)
+        match err {
+            case string let reason {
+                summary ← "declined: §"(reason)
+            }
+            case IndexFault let fault_err {
+                summary ← "bad tier: §"(fault_err)
+            }
+        }
     }
 
-    console.print(summary)
-    console.print("fallback ok: §"(account.withdraw(15) ⊥ (-1)))
-    console.print("fallback err: §"(account.withdraw(200) ⊥ (-1)))
+    audit_flush(true) ⊥ pass
+    console.out ⇇ "§\n"(summary)
+    console.out ⇇ "fallback ok: §\n"(account.withdraw(15) ⊥ (-1))
+    console.out ⇇ "fallback err: §\n"(account.withdraw(200) ⊥ (-1))
 }
+
++++ text stdout
+bad tier: [ERR019] array index out of bounds
+fallback ok: 50
+fallback err: -1
+```
+
+## Automatic Error Translation with `@ conversion`
+
+When a function declares a domain error union `⇥ AppError` and calls helpers throwing narrower error types (`⇥ IndexFault`, `⇥ fault.IoFault`), declare a direct `@ conversion` function from the narrower error to `AppError`. The compiler inserts the conversion on propagation automatically (without one, propagating a different error type fails with `E1136`):
+
+```fab run
++++ faber
+import from "norma:console"
+
+union AppError {
+    BadIndex {
+        string detail
+    },
+    Rejected {
+        string detail
+    }
+}
+
+@ conversion
+fn from_index(IndexFault f) → AppError {
+    return variant BadIndex { detail ← "§"(f) }
+}
+
+fn read_slot(list<signed> xs, signed i) → signed ⇥ IndexFault {
+    return xs.at(i)
+}
+
+fn load_item(list<signed> xs, signed i) → signed ⇥ AppError {
+    return read_slot(xs, i)
+}
+
+main {
+    let list<signed> xs ← [10, 20]
+    mut string note ← "ok"
+
+    if xs.length() ≻ 0 {
+        let signed v ← load_item(xs, 9)
+        note ← "§"(v)
+    }
+    catch err {
+        match err {
+            case BadIndex let detail {
+                note ← "app index: §"(detail)
+            }
+            case Rejected let detail {
+                note ← detail
+            }
+        }
+    }
+    console.out ⇇ "§\n"(note)
+}
+
++++ text stdout
+app index: [ERR019] array index out of bounds
 ```
 
 ## Reifying Exits as Values with `trap`
 
-When a caller needs to inspect, store, or return both outcomes as ordinary data, `trap { ... }` collapses the dual-channel exit into a tagged sum (coproduct):
+When a caller needs to inspect, store, or return both outcomes as ordinary data, `trap { ... }` collapses the dual-channel exit into a tagged sum:
 
 $$(\to R \mid \texttt{⇥}\ E) \;\leadsto\; \mathrm{trapped}\langle R, E \rangle = \mathrm{returned}(R) \;\sqcup\; \mathrm{thrown}(E).$$
 
-Because the sum is tagged by variant (`returned` vs. `thrown`) rather than an untagged type union, $R = E$ is completely unambiguous. Destructure a `trapped<R, E>` value exhaustively with `match` on its variant tags:
+Because the sum is tagged (`returned` vs. `thrown`), $R = E$ is completely unambiguous:
 
-```fab
-import from "norma:console" let console
+```fab run
++++ faber
+import from "norma:console"
 
 fn parse_even(signed n) → signed ⇥ string {
     reject n % 2 ≢ 0 throw "expected an even integer"
@@ -89,17 +179,24 @@ main {
 
     match result {
         case returned let half {
-            console.print("half: §"(half))
+            console.out ⇇ "half: §\n"(half)
         }
         case thrown let reason {
-            console.print("rejected: §"(reason))
+            console.out ⇇ "rejected: §\n"(reason)
         }
     }
 }
+
++++ text stdout
+rejected: expected an even integer
 ```
+
+## Deferred Kernel Faults (`do batch` / `do device`)
+
+Device kernels launched asynchronously inside `do batch { ... } catch err { ... }` or `do device { ... } catch err { ... }` defer recoverable kernel faults to the owning `catch` handler at the block's exit (or earlier if a host read synchronizes device memory). Fatal device faults remain uncatchable. See the kernels chapter for complete device-region rules.
 
 ## Checked Recovery vs. Fatal Invariants
 
-- Use `require` / `reject` / `throw` (with `⇥ E`) for expected failure modes — invalid input, missing files, depleted balances, or network timeouts. Standard-library fault types live in `norma:fault` (inspect live module signatures with `faber doc norma:fs` or `faber doc norma:fault`).
-- Use `assert` and `panic` only for impossible internal states. Neither `catch` nor `trap` intercepts them.
-- See the reference entries for `throw`, `catch`, `trap`, `trapped`, `require`, `reject`, and `⊥` in Part II for exact grammar productions, recommended patterns, and diagnostic codes (`E0870`, `E0879`, `E1137`).
+- Use `require` / `reject` / `throw` (and `throw err if cond`) with `⇥ E` for expected failure modes — invalid input, missing files (`fault.IoFault` from `norma:fault`), database faults (`DbFault` from `norma:db`), or index/conversion errors.
+- Use `assert` and `panic` (or `panic "msg" if cond`) only for impossible internal states. Neither `catch` nor `trap` intercepts them.
+- See Part II (`faber explain throw`, `catch`, `trap`, `require`, `reject`, `⊥`) for exact grammar productions and diagnostic codes (`E0870`, `E0879`, `E1136`, `E1137`).
