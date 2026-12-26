@@ -181,6 +181,30 @@ pub struct ClusterTransfer {
     pub len: u64,
 }
 
+/// One partition's written slice participating in a multi-writer `AllGather` over one buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterAllGatherSlice {
+    /// Source partition index (`0..children.len()`).
+    pub from: usize,
+    /// Source child buffer handle on partition `from`.
+    pub source_handle: DeviceHandle,
+    /// Byte offset into the logical buffer (and into each replica).
+    pub offset: u64,
+    /// Nonzero byte length written by partition `from`.
+    pub len: u64,
+}
+
+/// Aggregated transfer counters reported back by an `O(P)` [`ClusterFabric`] collective.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClusterCollectiveStats {
+    /// Total intra-node and inter-worker copy operations executed by the collective.
+    pub transfers: u64,
+    /// Bytes moved over intra-node device-to-device (`Peer` / `SameDevice`) links.
+    pub peer_bytes: u64,
+    /// Bytes moved over inter-worker (`ClusterPeer`) links.
+    pub cluster_peer_bytes: u64,
+}
+
 /// Pluggable inter-worker transfer plane for [`PeerLinkClass::ClusterPeer`] links.
 ///
 /// [`SpanningRuntime`] passes an entire synchronization step's cross-worker
@@ -249,6 +273,19 @@ pub trait ClusterFabric: Send {
         &mut self,
         _handles: &[(usize, DeviceHandle)],
     ) -> Option<Vec<(usize, HostResult<()>)>> {
+        None
+    }
+
+    /// Optionally execute a multi-writer `AllGather` for one replicated buffer in `O(P)`
+    /// host planning work (avoiding `O(P^2)` pairwise [`ClusterTransfer`] expansion),
+    /// copying every slice in `slices` to every replica in `all_replicas` (`0..P`).
+    ///
+    /// Returns `None` to fall back to pairwise [`RangeMovePlan`] + [`Self::transfer_batch`].
+    fn all_gather_buffer(
+        &mut self,
+        _slices: &[ClusterAllGatherSlice],
+        _all_replicas: &[DeviceHandle],
+    ) -> Option<HostResult<ClusterCollectiveStats>> {
         None
     }
 }
@@ -1454,6 +1491,26 @@ impl SpanningRuntime {
         self.sync.transfer(bytes, peer_bytes, cluster_peer_bytes);
     }
 
+    /// Account an aggregated `O(P)` collective returned by [`ClusterFabric::all_gather_buffer`].
+    fn count_collective(&mut self, stats: ClusterCollectiveStats) {
+        let total_bytes = stats.peer_bytes.saturating_add(stats.cluster_peer_bytes);
+        self.span.moved_bytes = self.span.moved_bytes.saturating_add(total_bytes);
+        self.span.transfers = self.span.transfers.saturating_add(stats.transfers);
+        self.span.peer_bytes = self.span.peer_bytes.saturating_add(stats.peer_bytes);
+        self.span.cluster_peer_bytes = self
+            .span
+            .cluster_peer_bytes
+            .saturating_add(stats.cluster_peer_bytes);
+        if stats.transfers > 0 || total_bytes > 0 {
+            self.sync.collective(
+                stats.transfers,
+                total_bytes,
+                stats.peer_bytes,
+                stats.cluster_peer_bytes,
+            );
+        }
+    }
+
     /// Name the entry whose launch is about to sync, for the counters.
     fn begin_entry(&mut self, entry: &str) {
         self.sync.begin_entry(entry);
@@ -1610,39 +1667,107 @@ impl SpanningRuntime {
     /// children) and writes it into each destination.
     fn move_ranges(&mut self, ranges: &[BufferTransfer]) -> HostResult<()> {
         let ranges: Vec<&BufferTransfer> = ranges.iter().filter(|range| range.len != 0).collect();
+        if ranges.is_empty() {
+            return Ok(());
+        }
         for range in &ranges {
             // A replica holding uncombined fault words would overwrite the others.
             self.flush_faults(range.buffer, range.offset, range.len)?;
         }
         let count = self.children.len();
-        let plan = peer_ledger::RangeMovePlan::new(
-            &ranges,
-            count,
-            |range| range.child,
-            |from, to| self.link_class(from, to),
-            |class| class.is_direct(),
-        );
-        for (range, destinations) in plan.host {
-            let from = range.child;
-            let bytes = self.read_child(from, range.buffer, range.offset, range.len)?;
-            for to in destinations {
-                self.transport(from, to, range.buffer, range.offset, &bytes)?;
+        let remaining = if self.fabric.is_some() && !self.any_host_staged && count > 1 {
+            let mut by_buffer: BTreeMap<u64, Vec<&BufferTransfer>> = BTreeMap::new();
+            for &range in &ranges {
+                by_buffer.entry(range.buffer).or_default().push(range);
             }
-        }
-        let mut local_peer = Vec::new();
-        let mut cluster_peer = Vec::new();
-        for pair in plan.peer {
-            if pair.3.is_cluster_peer() {
-                cluster_peer.push((pair.0, pair.1, pair.2));
-            } else {
-                local_peer.push(pair);
+            let mut fallback = Vec::new();
+            for (buffer, group) in by_buffer {
+                if group.len() > 1 {
+                    let mut slices = Vec::with_capacity(group.len());
+                    for &range in &group {
+                        let source_handle = self.replica(buffer, range.child)?;
+                        slices.push(ClusterAllGatherSlice {
+                            from: range.child,
+                            source_handle,
+                            offset: range.offset,
+                            len: range.len,
+                        });
+                    }
+                    let mut all_replicas = Vec::with_capacity(count);
+                    for child in 0..count {
+                        all_replicas.push(self.replica(buffer, child)?);
+                    }
+                    let collective = self
+                        .fabric
+                        .as_mut()
+                        .and_then(|fabric| fabric.all_gather_buffer(&slices, &all_replicas));
+                    match collective {
+                        Some(Ok(stats)) => {
+                            self.count_collective(stats);
+                            continue;
+                        }
+                        Some(Err(error)) => {
+                            return Err(self.poison_child_error(slices[0].from, error));
+                        }
+                        None => {}
+                    }
+                }
+                fallback.extend(group);
             }
+            fallback
+        } else {
+            ranges.clone()
+        };
+        if !remaining.is_empty() {
+            let plan = peer_ledger::RangeMovePlan::new(
+                &remaining,
+                count,
+                |range| range.child,
+                |from, to| self.link_class(from, to),
+                |class| class.is_direct(),
+            );
+            for (range, destinations) in plan.host {
+                let from = range.child;
+                let bytes = self.read_child(from, range.buffer, range.offset, range.len)?;
+                for to in destinations {
+                    self.transport(from, to, range.buffer, range.offset, &bytes)?;
+                }
+            }
+            let mut local_peer = Vec::new();
+            let mut cluster_peer = Vec::new();
+            for pair in plan.peer {
+                if pair.3.is_cluster_peer() {
+                    cluster_peer.push((pair.0, pair.1, pair.2));
+                } else {
+                    local_peer.push(pair);
+                }
+            }
+            self.move_peer(&local_peer)?;
+            self.move_cluster_ranges(&cluster_peer)?;
         }
-        self.move_peer(&local_peer)?;
-        self.move_cluster_ranges(&cluster_peer)?;
-        for range in &ranges {
+        if ranges.len() == 1 {
+            let range = ranges[0];
             for to in (0..count).filter(|to| *to != range.child) {
                 self.note_copied(range.buffer, to, range.offset, range.len);
+            }
+        } else {
+            let mut merged_by_buffer: BTreeMap<u64, RangeSet> = BTreeMap::new();
+            for range in &ranges {
+                merged_by_buffer
+                    .entry(range.buffer)
+                    .or_default()
+                    .insert(range.offset, range.offset.saturating_add(range.len));
+            }
+            for (buffer, merged) in merged_by_buffer {
+                for &(start, end) in merged.ranges() {
+                    let len = end.saturating_sub(start);
+                    if len == 0 {
+                        continue;
+                    }
+                    for to in 0..count {
+                        self.note_copied(buffer, to, start, len);
+                    }
+                }
             }
         }
         Ok(())

@@ -933,6 +933,7 @@ fn check_role(role: ChannelRole, message: &Message) -> Result<(), ProtocolError>
                 | Message::Transfer(_)
                 | Message::BeginTransfer(_)
                 | Message::BeginBroadcastPeer(_)
+                | Message::BeginCollectivePlan(_)
                 | Message::RetireCompleted { .. }
                 | Message::Inspect
                 | Message::ReduceI32 { .. }

@@ -112,6 +112,22 @@ impl SyncLedger {
         self.count(kind, 1, bytes, peer_bytes, cluster_peer_bytes, 0);
     }
 
+    /// Record an aggregated `O(P)` collective inside an active sync scope.
+    pub(super) fn collective(
+        &mut self,
+        count: u64,
+        bytes: u64,
+        peer_bytes: u64,
+        cluster_peer_bytes: u64,
+    ) {
+        let Some(sync) = self.active.as_mut() else {
+            return;
+        };
+        sync.moved = true;
+        let kind = sync.kind;
+        self.count(kind, count, bytes, peer_bytes, cluster_peer_bytes, 0);
+    }
+
     pub(super) fn count(
         &mut self,
         kind: SpanSyncKind,

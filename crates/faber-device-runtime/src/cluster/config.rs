@@ -12,9 +12,10 @@
 //! current protocol/ABI, not remote hardware discovered on the network.
 
 use radix_device_cluster::{
-    ARTIFACT_ABI, Admission, ChannelRole, Credentials, DeviceClass, Digest, FEATURE_GPU_ASYNC,
-    FEATURE_PEER_FANOUT, Identity, Incarnation, JobId, Limits, MAX_COLLECTION_ITEMS,
-    PROTOCOL_VERSION, PartitionDescriptor, SessionId, TlsClientConfig, TlsServerConfig, WorkerId,
+    ARTIFACT_ABI, Admission, ChannelRole, Credentials, DeviceClass, Digest,
+    FEATURE_AXIS_COLLECTIVE, FEATURE_GPU_ASYNC, FEATURE_PEER_FANOUT, Identity, Incarnation, JobId,
+    Limits, MAX_COLLECTION_ITEMS, PROTOCOL_VERSION, PartitionDescriptor, SessionId,
+    TlsClientConfig, TlsServerConfig, WorkerId,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -438,7 +439,7 @@ impl ClusterWorkerConfig {
             .try_fold(0u32, |sum, partition| sum.checked_add(partition.threads))
             .ok_or_else(|| "worker thread budgets overflow".to_owned())?;
         let features = if self.device.is_gpu() {
-            FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT
+            FEATURE_GPU_ASYNC | FEATURE_PEER_FANOUT | FEATURE_AXIS_COLLECTIVE
         } else {
             0
         };

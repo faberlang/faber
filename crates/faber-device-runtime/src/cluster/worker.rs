@@ -55,7 +55,7 @@ use radix_device_metal::{MetalRuntime, SystemMetalDriver, system_devices};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::{
-    Arc, Mutex, PoisonError,
+    Arc, Condvar, Mutex, PoisonError,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::time::Duration;
@@ -329,6 +329,9 @@ struct WorkerState {
     prepared: BTreeMap<ArtifactId, Prepared>,
     /// Explicitly completed operations plus sentinel zero; retirement clears all nonzero IDs.
     completed: BTreeSet<CompletionId>,
+    /// Condition variable notified whenever a completion finishes or the worker closes, so
+    /// autonomous `BeginCollectivePlan` threads wake immediately when peer transfers land.
+    completion_notify: Arc<Condvar>,
     /// Unsynced GPU partitions that produced each asynchronous completion ID.
     /// Stream events are recorded lazily only when a cross-partition wait is actually issued.
     gpu_completion_partitions: BTreeMap<CompletionId, Vec<u32>>,
@@ -688,6 +691,7 @@ impl WorkerState {
             uploads: BTreeMap::new(),
             prepared: BTreeMap::new(),
             completed: BTreeSet::from([CompletionId(0)]),
+            completion_notify: Arc::new(Condvar::new()),
             gpu_completion_partitions: BTreeMap::new(),
             pending_gpu_events: BTreeMap::new(),
             used_completions: BTreeSet::new(),
@@ -734,6 +738,7 @@ impl WorkerState {
             return Err("completion was repeated or completion budget exhausted".to_owned());
         }
         self.completed.insert(completion);
+        self.completion_notify.notify_all();
         Ok(())
     }
     /// Verify an ID is above the retirement watermark, unused, and within the completion budget
@@ -1741,6 +1746,7 @@ impl WorkerState {
         self.uploads.clear();
         self.prepared.clear();
         self.closed = true;
+        self.completion_notify.notify_all();
         (self.peer_pool.clone(), self.config.clone())
     }
 }
@@ -2910,52 +2916,78 @@ impl PeerChannelPool {
         self.connect_count.load(Ordering::Acquire)
     }
 
-    fn connect_peer(
+    fn connect_peer_once(
         &self,
         config: &ClusterWorkerConfig,
         member: &super::config::MemberConfig,
         build: Digest,
-    ) -> Result<PooledPeerChannel, String> {
-        let tls = config.client_tls()?;
+    ) -> Result<PooledPeerChannel, (String, bool)> {
+        let tls = config.client_tls().map_err(|err| (err, false))?;
         let server_name = member.tls_server_name();
+        let addr = member
+            .endpoint
+            .parse()
+            .map_err(|_| ("peer endpoint is invalid".to_owned(), false))?;
         let mut channel = Channel::connect(
-            member
-                .endpoint
-                .parse()
-                .map_err(|_| "peer endpoint is invalid")?,
+            addr,
             &server_name,
             &tls,
             wire::Limits::default(),
             Duration::from_millis(config.timeout_ms),
         )
-        .map_err(|error| error.to_string())?;
-        let peer = authorize(&mut channel, config, build, true)?;
+        .map_err(|error| (error.to_string(), true))?;
+        let peer = authorize(&mut channel, config, build, true).map_err(|err| (err, false))?;
         if peer.worker != member.worker {
-            return Err("peer endpoint certificate has another worker identity".to_owned());
+            return Err((
+                "peer endpoint certificate has another worker identity".to_owned(),
+                false,
+            ));
         }
         let mut own = config.identity();
         own.role = ChannelRole::Peer;
+        let admission = config.admission(own, build).map_err(|err| (err, false))?;
         channel
-            .send(&response(
-                config,
-                RequestId(1),
-                Message::Admit(config.admission(own, build)?),
-            ))
-            .map_err(|error| error.to_string())?;
+            .send(&response(config, RequestId(1), Message::Admit(admission)))
+            .map_err(|error| (error.to_string(), true))?;
         if !matches!(
             channel
                 .receive()
-                .map_err(|error| error.to_string())?
+                .map_err(|error| (error.to_string(), true))?
                 .message,
             Message::Admitted(_)
         ) {
-            return Err("peer did not admit transfer channel".to_owned());
+            return Err(("peer did not admit transfer channel".to_owned(), false));
         }
         self.connect_count.fetch_add(1, Ordering::AcqRel);
         Ok(PooledPeerChannel {
             channel,
             next_request: 1,
         })
+    }
+
+    fn connect_peer(
+        &self,
+        config: &ClusterWorkerConfig,
+        member: &super::config::MemberConfig,
+        build: Digest,
+    ) -> Result<PooledPeerChannel, String> {
+        const RETRY_BACKOFF_MS: [u64; 3] = [15, 40, 100];
+        let jitter_ms = (config.worker.0 % 7).saturating_mul(3);
+        let mut attempt = 0usize;
+        loop {
+            match self.connect_peer_once(config, member, build) {
+                Ok(pooled) => return Ok(pooled),
+                Err((error, false)) => return Err(error),
+                Err((error, true)) => {
+                    if attempt >= RETRY_BACKOFF_MS.len() || self.closed.load(Ordering::Acquire) {
+                        return Err(error);
+                    }
+                    let delay_ms = RETRY_BACKOFF_MS[attempt].saturating_add(jitter_ms);
+                    attempt = attempt.saturating_add(1);
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                }
+            }
+        }
     }
 
     fn with_channel<T>(
@@ -3195,6 +3227,90 @@ fn send_broadcast_to_peer(
             .unreserve_completion(broadcast.completion);
     }
     result.map_err(WorkerError::from)
+}
+
+/// Wait until every completion in `waits` has completed on this worker (or fail if the worker
+/// closes, `stop` is triggered, or `deadline` expires). When `sync_gpu` is true, also
+/// synchronizes any asynchronous GPU stream that produced the awaited completions so
+/// subsequent host snapshots observe finished bytes.
+fn wait_for_completions(
+    state: &Arc<Mutex<WorkerState>>,
+    stop: &Arc<AtomicBool>,
+    waits: &[CompletionId],
+    deadline: std::time::Instant,
+    sync_gpu: bool,
+) -> Result<(), WorkerError> {
+    if waits.is_empty() {
+        return Ok(());
+    }
+    const WAIT_POLL_CAP: Duration = Duration::from_millis(50);
+    let condvar = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .completion_notify
+        .clone();
+    let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if locked.closed || stop.load(Ordering::Acquire) {
+            return Err("worker session closed while awaiting collective dependency".into());
+        }
+        if waits
+            .iter()
+            .all(|completion| locked.completed.contains(completion))
+        {
+            if sync_gpu {
+                for &completion in waits {
+                    locked.sync_gpu_dependency(completion)?;
+                }
+            }
+            return Ok(());
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(WorkerError::with_fault(
+                "collective plan dependency wait deadline exceeded",
+                FaultCode::Dependency,
+                None,
+            ));
+        }
+        let slice = (deadline - now).min(WAIT_POLL_CAP);
+        let (guard, _) = condvar
+            .wait_timeout(locked, slice)
+            .unwrap_or_else(PoisonError::into_inner);
+        locked = guard;
+    }
+}
+
+/// Execute all dependency-ordered rounds of a `CollectivePlan` autonomously on this worker.
+///
+/// Each step waits on its local incoming completion dependencies (syncing GPU streams before
+/// snapshotting) and dispatches its peer broadcasts over the persistent peer channel pool.
+/// After all steps complete, waits for `plan.final_waits` so every expected incoming peer
+/// transfer has landed before reporting plan completion to the coordinator.
+fn execute_collective_plan(
+    state: &Arc<Mutex<WorkerState>>,
+    config: &ClusterWorkerConfig,
+    build: Digest,
+    stop: &Arc<AtomicBool>,
+    plan: &wire::CollectivePlan,
+) -> Result<(), WorkerError> {
+    let deadline = std::time::Instant::now()
+        .checked_add(Duration::from_millis(config.timeout_ms))
+        .ok_or("worker collective deadline overflow")?;
+    for step in &plan.steps {
+        wait_for_completions(state, stop, &step.wait_completions, deadline, true)?;
+        for broadcast in &step.sends {
+            if broadcast.produced.0 != 0 {
+                wait_for_completions(state, stop, &[broadcast.produced], deadline, true)?;
+            }
+            let (snapshot, lease) = snapshot_broadcast_transfer(state, config, broadcast)?;
+            let send_result = send_broadcast_to_peer(state, config, build, broadcast, &snapshot);
+            drop(lease);
+            send_result?;
+        }
+    }
+    wait_for_completions(state, stop, &plan.final_waits, deadline, false)?;
+    Ok(())
 }
 
 /// Send snapshot bytes over a persistent pooled mTLS peer channel and publish source completion.
@@ -3681,6 +3797,96 @@ fn serve_channel(
                                 },
                             ))
                             .map_err(|send_err| send_err.to_string())?;
+                    }
+                }
+            }
+            Message::BeginCollectivePlan(plan) => {
+                let reserve_result = (|| -> Result<(), WorkerError> {
+                    for step in &plan.steps {
+                        for broadcast in &step.sends {
+                            let _member = resolve_remote_broadcast_member(config, broadcast)?;
+                        }
+                    }
+                    let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
+                    if locked.closed {
+                        return Err("collective plan rejected: worker session closed".into());
+                    }
+                    locked.reserve_completion(plan.completion)?;
+                    Ok(())
+                })();
+                if let Err(error) = reserve_result {
+                    let code = error.fault_code(FaultCode::Dependency);
+                    let terminal = error.is_context_lost();
+                    eprintln!("worker collective plan refused: {error}");
+                    channel
+                        .send(&response(
+                            config,
+                            request,
+                            Message::Fault {
+                                code,
+                                logical_call: error.logical_call,
+                                lane: None,
+                            },
+                        ))
+                        .map_err(|send_err| send_err.to_string())?;
+                    if terminal {
+                        close_worker_state(state);
+                        stop.store(true, Ordering::Release);
+                        return Err(error.to_string());
+                    }
+                    continue;
+                }
+                if let Err(error) =
+                    channel.send(&response(config, request, Message::Accepted { request }))
+                {
+                    state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .unreserve_completion(plan.completion);
+                    return Err(error.to_string());
+                }
+                let exec_result = execute_collective_plan(state, config, build, stop, &plan)
+                    .and_then(|()| {
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .complete(plan.completion)
+                            .map_err(WorkerError::from)
+                    });
+                match exec_result {
+                    Ok(()) => channel
+                        .send(&response(
+                            config,
+                            request,
+                            Message::Completed {
+                                completion: plan.completion,
+                            },
+                        ))
+                        .map_err(|error| error.to_string())?,
+                    Err(error) => {
+                        state
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .unreserve_completion(plan.completion);
+                        let code = error.fault_code(FaultCode::Dependency);
+                        let terminal = error.is_context_lost();
+                        eprintln!("worker collective plan failed: {error}");
+                        channel
+                            .send(&response(
+                                config,
+                                request,
+                                Message::Fault {
+                                    code,
+                                    logical_call: error.logical_call,
+                                    lane: None,
+                                },
+                            ))
+                            .map_err(|send_err| send_err.to_string())?;
+                        if terminal {
+                            close_worker_state(state);
+                            stop.store(true, Ordering::Release);
+                            return Err(error.to_string());
+                        }
                     }
                 }
             }
