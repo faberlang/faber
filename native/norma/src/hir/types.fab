@@ -1189,6 +1189,21 @@ fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.
     }
 }
 
+fn make_envelope_doc(string table_sexp) → string {
+    let string resolved_table ← table_sexp.replace("@", "\u{0023}")
+    let string pre ← «(artifact (header 169 8636301201451487047) (source "abc123" "test.faber") (interner "Salve, Munde!") »
+    let string mid ← « (resolved-generic-calls) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) (provenance) (kernel-requirements) (discard-exprs) (module (items) (block (statements (statement 0 (span 0 0) (expr (expression 2 (span 0 0) 5 (output print (arguments (expression 1 (span 0 0) 0 (literal (string "Salve, Munde!"))))))))) @nil (span 0 0) (discipline @false @false @false) @nil @nil) (annotations) @nil @false) (presentation (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil) (exprs (marks) (payloads)) (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords)) (bindings (discards) (destructures) (modifiers)) (decls (dmarks) (ordered-enums) (variant-paths)) (authored-types) (reduction-preludes) (test-hooks)) @nil (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (libraries (bindings) (items) (exports) (reexports)) (function-facts (entries) @nil) (resolved-uses) (lanes) (gpu-builtins) (providers) (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings)) (kernel-eligibility) (display-tokens "true" "false" "none" "tuple") @nil (deprecations (module @nil) (policies) (definitions) (members)) (stamp 42) (portable-policy "") (callable-discipline) (conversion-policy-verdicts) (local-constant-facts))»
+    return pre + resolved_table + mid.replace("@", "\u{0023}")
+}
+
+fn make_envelope_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope.HirError {
+    let string doc ← make_envelope_doc(table_sexp)
+    let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+    let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+    let envelope.Envelope env ← envelope.decode(doc ↦ list<b8>, envelope.OwnerId { value = owner_id }, limits)
+    return types.decode(env)
+}
+
 fn make_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope.HirError {
     let string doc ← "(unit (interner) §)"(table_sexp.replace("@", "\u{0023}"))
     let sexp.Tree tree ← parse_doc(doc)
@@ -1202,6 +1217,17 @@ fn make_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope
 fn empty_tables(signed table_node) → types.Tables ⇥ envelope.HirError {
     let types.Tables base ← make_tables("(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types))", 1)
     return types.Tables { artifact = base.artifact, interner = -1, types = -1, symbol_count = 0, type_count = 0, definitions = base.definitions, table_node = table_node }
+}
+
+fn assert_bits_node(sexp.Tree tree, signed node, string want_tag, string want_bits) → void ⇥ envelope.HirError {
+    do {
+        assert wire.arity(tree, node) ≡ 2
+        assert wire.symbol(tree, wire.child(tree, node, 0)) ≡ want_tag
+        assert wire.integer(tree, wire.child(tree, node, 1), false) ≡ want_bits
+    }
+    catch err {
+        throw variant Malformed { reason = "bits node check failed", node = node }
+    }
 }
 
 describe "hir types provenance and type_of" {
@@ -1222,15 +1248,17 @@ describe "hir types provenance and type_of" {
     }
 
     test "provenance decodes over-128, wide-int, assoc-size, and forwarded-policy entries" {
-        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 4)) (types (primitive int)) (authored-over-128-int (literal 256)) (authored-wide-int (literal 192)) (assoc-size-values (projection (def user 1) (def user 2) 0)) (forwarded-policy-words (site 42 (words (word "u8" "uint")))))»
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 4)) (types (primitive int)) (authored-over-128-int (signed-bits 256)) (authored-wide-int (unsigned-bits 192)) (assoc-size-values (projection (def user 1) (def user 2) 0)) (forwarded-policy-words (site 42 (words (word "u8" "uint")))))»
 
         do {
-            let types.Tables tables ← make_tables(table_doc, 1)
+            let types.Tables tables ← make_envelope_tables(table_doc, 1)
             let types.TypeTableProvenance prov ← types.provenance(tables)
             assert prov.has_authored_over_128_int
             assert prov.authored_over_128_int_node ≽ 0
+            assert_bits_node(tables.artifact.tree, prov.authored_over_128_int_node, "signed-bits", "256")
             assert prov.has_authored_wide_int
             assert prov.authored_wide_int_node ≽ 0
+            assert_bits_node(tables.artifact.tree, prov.authored_wide_int_node, "unsigned-bits", "192")
             assert prov.assoc_size_values.length() ≡ 1
             assert prov.assoc_size_values[0].path_def.raw ≡ 4097
             assert prov.assoc_size_values[0].base_def.raw ≡ 4098
@@ -1248,9 +1276,10 @@ describe "hir types provenance and type_of" {
 
     test "provenance decodes nil width entries" {
         let string table_doc ← "(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types) (authored-over-128-int @nil) (authored-wide-int @nil))"
+        let string over_nil_doc ← "(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types) (authored-over-128-int @nil))"
 
         do {
-            let types.Tables tables ← make_tables(table_doc, 1)
+            let types.Tables tables ← make_envelope_tables(table_doc, 1)
             let types.TypeTableProvenance prov ← types.provenance(tables)
             assert prov.has_authored_over_128_int
             assert prov.authored_over_128_int_node ≡ -1
@@ -1258,6 +1287,13 @@ describe "hir types provenance and type_of" {
             assert prov.authored_wide_int_node ≡ -1
             assert prov.assoc_size_values.length() ≡ 0
             assert prov.forwarded_policy_words.length() ≡ 0
+
+            let types.Tables over_tables ← make_envelope_tables(over_nil_doc, 1)
+            let types.TypeTableProvenance over_prov ← types.provenance(over_tables)
+            assert over_prov.has_authored_over_128_int
+            assert over_prov.authored_over_128_int_node ≡ -1
+            assert ¬ over_prov.has_authored_wide_int
+            assert over_prov.authored_wide_int_node ≡ -1
         }
         catch err {
             assert false
