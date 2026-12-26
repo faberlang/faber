@@ -889,3 +889,131 @@ fn digest_of_file_matches_in_memory_digest() {
     }
     let _ = std::fs::remove_dir(&base);
 }
+
+#[test]
+fn begin_collective_plan_validation_checks_completion_steps_and_targets() {
+    let wrap = |message| Envelope {
+        job: JobId([1; 16]),
+        session: SessionId([2; 16]),
+        request: RequestId(7),
+        message,
+    };
+    let limits = Limits::default();
+    let dst_w4 = RemoteHandle {
+        worker: WorkerId(4),
+        incarnation: Incarnation([8; 16]),
+        id: 10,
+        generation: 1,
+    };
+    let dst_w5 = RemoteHandle {
+        worker: WorkerId(5),
+        incarnation: Incarnation([9; 16]),
+        id: 11,
+        generation: 1,
+    };
+    let valid_send = BroadcastPeerRange {
+        source: handle(),
+        source_byte_offset: 0,
+        destinations: vec![PeerTarget {
+            handle: dst_w4,
+            byte_offset: 64,
+        }],
+        bytes: 128,
+        version: Version(0),
+        produced: CompletionId(0),
+        completion: CompletionId(12),
+    };
+
+    // Valid multi-step plan with waits and final_waits.
+    let valid_plan = CollectivePlan {
+        completion: CompletionId(100),
+        steps: vec![CollectiveStep {
+            wait_completions: vec![CompletionId(11)],
+            sends: vec![valid_send.clone()],
+        }],
+        final_waits: vec![CompletionId(13)],
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(valid_plan.clone())).validate(&limits),
+        Ok(())
+    );
+
+    // Valid leaf-only plan (no sends, waits for incoming transfer).
+    let leaf_plan = CollectivePlan {
+        completion: CompletionId(101),
+        steps: Vec::new(),
+        final_waits: vec![CompletionId(12)],
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(leaf_plan)).validate(&limits),
+        Ok(())
+    );
+
+    // Completion zero is rejected.
+    let mut zero_completion = valid_plan.clone();
+    zero_completion.completion = CompletionId(0);
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(zero_completion)).validate(&limits),
+        Err(ProtocolError::Malformed)
+    );
+
+    // Completely empty plan is rejected.
+    let empty_plan = CollectivePlan {
+        completion: CompletionId(102),
+        steps: Vec::new(),
+        final_waits: Vec::new(),
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(empty_plan)).validate(&limits),
+        Err(ProtocolError::Malformed)
+    );
+
+    // Step with no sends is rejected.
+    let empty_step_plan = CollectivePlan {
+        completion: CompletionId(103),
+        steps: vec![CollectiveStep {
+            wait_completions: vec![CompletionId(11)],
+            sends: Vec::new(),
+        }],
+        final_waits: Vec::new(),
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(empty_step_plan)).validate(&limits),
+        Err(ProtocolError::Malformed)
+    );
+
+    // Send targeting mixed destination workers is rejected.
+    let mut mixed_dests = valid_send.clone();
+    mixed_dests.destinations.push(PeerTarget {
+        handle: dst_w5,
+        byte_offset: 64,
+    });
+    let mixed_plan = CollectivePlan {
+        completion: CompletionId(104),
+        steps: vec![CollectiveStep {
+            wait_completions: Vec::new(),
+            sends: vec![mixed_dests],
+        }],
+        final_waits: Vec::new(),
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(mixed_plan)).validate(&limits),
+        Err(ProtocolError::Identity)
+    );
+
+    // Zero-byte send is rejected.
+    let mut zero_bytes = valid_send;
+    zero_bytes.bytes = 0;
+    let zero_bytes_plan = CollectivePlan {
+        completion: CompletionId(105),
+        steps: vec![CollectiveStep {
+            wait_completions: Vec::new(),
+            sends: vec![zero_bytes],
+        }],
+        final_waits: Vec::new(),
+    };
+    assert_eq!(
+        wrap(Message::BeginCollectivePlan(zero_bytes_plan)).validate(&limits),
+        Err(ProtocolError::Range)
+    );
+}

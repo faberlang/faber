@@ -37,7 +37,10 @@ use radix_device_core::{
         ModuleCacheKey, ModuleId, ModuleSource, PeerEndpoint, PeerLinkClass, PeerSource,
         RuntimeStats, StreamEvent,
     },
-    span::{ClusterFabric, ClusterTransfer, SpanningRuntime},
+    span::{
+        ClusterAllGatherSlice, ClusterCollectiveStats, ClusterFabric, ClusterTransfer,
+        SpanningRuntime,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{
@@ -65,6 +68,11 @@ const MAX_CONCURRENT_SENDS_PER_WORKER: usize = 8;
 /// broadcast switches from 1-hop star fan-out to a binomial tree (`ceil(log2(M + 1))`
 /// rounds, `<= 1` outbound peer transfer per worker per round).
 const TREE_BROADCAST_MIN_PEERS: usize = MAX_CONCURRENT_SENDS_PER_WORKER;
+
+/// Distinct worker threshold above which multi-writer buffer `AllGather` switches from
+/// pairwise 1-hop fan-out to hierarchical 2-level Bruck `O(log W)` `AllGather`.
+/// Small clusters (`<= 4` workers) stay on the direct 1-hop path with zero extra setup.
+const ALLGATHER_MIN_WORKERS: usize = 4;
 
 /// Maximum `Message::Read` or `Message::Release` frames packed into one pipelined
 /// `Channel::send_batch` round trip on a single worker control channel.
@@ -536,6 +544,11 @@ impl NodeClient {
     #[must_use]
     pub fn partition_descriptors(&self) -> &[wire::PartitionDescriptor] {
         &self.admitted.partition_descriptors
+    }
+
+    /// Whether this admitted worker supports autonomous `BeginCollectivePlan` execution.
+    fn supports_axis_collective(&self) -> bool {
+        self.admitted.features & wire::FEATURE_AXIS_COLLECTIVE != 0
     }
 
     fn check_open(&self) -> HostResult<()> {
@@ -2630,6 +2643,157 @@ pub fn plan_binomial_tree_rounds(dest_count: usize) -> Vec<Vec<(usize, usize)>> 
     rounds
 }
 
+/// One directed cross-worker hop inside an `AllGather` collective round.
+///
+/// Worker `sender` forwards the circular block window
+/// `[block_start .. block_start + block_count) mod W` directly into `receiver`'s final
+/// destination offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AllGatherHop {
+    pub sender: usize,
+    pub receiver: usize,
+    pub block_start: usize,
+    pub block_count: usize,
+}
+
+/// Plan `ceil(log2(worker_count))` Bruck `AllGather` rounds for any `worker_count >= 2`.
+///
+/// Every worker begins with its own block `w` and after round `r` (`step = 1 << r`) holds
+/// circular blocks `[w .. w + min(2^(r+1), W)) mod W`. Each worker sends exact `W - 1`
+/// blocks across all rounds (the bandwidth lower bound) in `ceil(log2(W))` latency steps,
+/// opening at most `ceil(log2(W))` peer sockets per worker.
+#[must_use]
+pub fn plan_bruck_allgather_rounds(worker_count: usize) -> Vec<Vec<AllGatherHop>> {
+    if worker_count <= 1 {
+        return Vec::new();
+    }
+    let mut rounds = Vec::new();
+    let mut step = 1usize;
+    while step < worker_count {
+        let block_count = step.min(worker_count - step);
+        let mut round = Vec::with_capacity(worker_count);
+        for sender in 0..worker_count {
+            let receiver = (sender + worker_count - step) % worker_count;
+            round.push(AllGatherHop {
+                sender,
+                receiver,
+                block_start: sender,
+                block_count,
+            });
+        }
+        rounds.push(round);
+        step = step.saturating_mul(2);
+    }
+    rounds
+}
+
+/// Factor a large worker count (`> 32`) into a balanced 2D or 3D virtual mesh `[a_0, ...]`
+/// for multi-axis ring `AllGather` (`<= 3` persistent peer sockets per worker instead of
+/// `log2(W)`), returning `None` for small (`<= 32`) or unfactorable prime counts so callers
+/// use 1D Bruck `AllGather`.
+#[must_use]
+pub fn factor_worker_mesh(workers: usize) -> Option<Vec<usize>> {
+    if workers <= 32 {
+        return None;
+    }
+    let best_2d = |n: usize, max_axis: usize| -> Option<(usize, usize)> {
+        let mut best: Option<(usize, usize)> = None;
+        let mut b = 2usize;
+        while b.saturating_mul(b) <= n {
+            if n.is_multiple_of(b) {
+                let a = n / b;
+                if a <= max_axis && best.is_none_or(|(ba, bb)| a + b < ba + bb) {
+                    best = Some((a, b));
+                }
+            }
+            b += 1;
+        }
+        best
+    };
+    if workers > 256 {
+        let mut best3: Option<(usize, usize, usize)> = None;
+        let mut c = 2usize;
+        while c.saturating_mul(c).saturating_mul(c) <= workers {
+            if workers.is_multiple_of(c) {
+                let rem = workers / c;
+                let mut b = c;
+                while b.saturating_mul(b) <= rem {
+                    if rem.is_multiple_of(b) {
+                        let a = rem / b;
+                        if a <= 64 && best3.is_none_or(|(ba, bb, bc)| a + b + c < ba + bb + bc) {
+                            best3 = Some((a, b, c));
+                        }
+                    }
+                    b += 1;
+                }
+            }
+            c += 1;
+        }
+        if let Some((a, b, c)) = best3 {
+            return Some(vec![a, b, c]);
+        }
+    }
+    if let Some((a, b)) = best_2d(workers, 32) {
+        return Some(vec![a, b]);
+    }
+    None
+}
+
+/// Plan an axis-by-axis multi-dimensional ring `AllGather` over a row-major worker mesh
+/// `axes` (`prod(axes) == W`).
+///
+/// Runs from the innermost axis (`axes.len() - 1`) to the outermost (`0`), so each hop
+/// transfers one contiguous multi-block slab without wrap-around splits. Each worker sends
+/// exact `W - 1` blocks (optimal bandwidth lower bound) in `sum(axis - 1)` autonomous steps
+/// using at most `axes.len()` persistent outbound peer connections (`<= 3` at `W = 2,048`).
+#[must_use]
+pub fn plan_mesh_ring_allgather_rounds(axes: &[usize]) -> Vec<Vec<AllGatherHop>> {
+    let rank = axes.len();
+    if rank == 0 || axes.contains(&0) {
+        return Vec::new();
+    }
+    let Some(total) = axes
+        .iter()
+        .try_fold(1usize, |acc, &dim| acc.checked_mul(dim))
+    else {
+        return Vec::new();
+    };
+    if total <= 1 {
+        return Vec::new();
+    }
+    let mut strides = vec![1usize; rank];
+    for d in (0..rank.saturating_sub(1)).rev() {
+        strides[d] = strides[d + 1].saturating_mul(axes[d + 1]);
+    }
+    let mut rounds = Vec::new();
+    for d in (0..rank).rev() {
+        let axis_size = axes[d];
+        if axis_size <= 1 {
+            continue;
+        }
+        let unit = strides[d];
+        let group_size = axis_size.saturating_mul(unit);
+        for step in 0..(axis_size - 1) {
+            let mut round = Vec::with_capacity(total);
+            for sender in 0..total {
+                let group_base = (sender / group_size) * group_size;
+                let pos = (sender / unit) % axis_size;
+                let intra = sender % unit;
+                let receiver = group_base + ((pos + 1) % axis_size) * unit + intra;
+                let chunk_pos = (pos + axis_size - step) % axis_size;
+                round.push(AllGatherHop {
+                    sender,
+                    receiver,
+                    block_start: group_base + chunk_pos * unit,
+                    block_count: unit,
+                });
+            }
+            rounds.push(round);
+        }
+    }
+    rounds
+}
+
 /// Compute how many concurrent `(src_worker, dst_worker)` broadcast streams one source worker
 /// may dispatch simultaneously without risking snapshot byte or command budget exhaustion.
 #[must_use]
@@ -2932,10 +3096,11 @@ impl ClusterFabric for TcpClusterFabric {
             }
         }
 
-        // Execute wide broadcasts as `O(log W)` binomial trees. Each sender forwards its
-        // already-received primary target buffer to at most one unreached worker per round,
-        // passing the received slice completion IDs as `produced` so the worker syncs its
-        // primary partition before snapshotting.
+        // Execute wide broadcasts as `O(log W)` binomial trees. When all participating workers
+        // advertise `FEATURE_AXIS_COLLECTIVE`, dispatch each worker's full multi-step tree
+        // schedule once via `BeginCollectivePlan` so forwarding hops pipeline autonomously
+        // without per-round coordinator round trips; otherwise fall back to coordinator-stepped
+        // binomial rounds.
         for tree in tree_broadcasts {
             let mut tree_slice_cap = {
                 let limits = self.nodes[&tree.root_worker]
@@ -2946,15 +3111,104 @@ impl ClusterFabric for TcpClusterFabric {
                     .clone();
                 broadcast_slice_cap(limits.max_inflight_bytes, 1)
             };
+            let mut all_autonomous = self.nodes[&tree.root_worker]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .supports_axis_collective();
             for (dst_worker, _) in &tree.dests {
-                let limits = self.nodes[dst_worker]
+                let node = self.nodes[dst_worker]
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .admitted
-                    .limits
-                    .clone();
-                tree_slice_cap =
-                    tree_slice_cap.min(broadcast_slice_cap(limits.max_inflight_bytes, 1));
+                    .unwrap_or_else(PoisonError::into_inner);
+                tree_slice_cap = tree_slice_cap.min(broadcast_slice_cap(
+                    node.admitted.limits.max_inflight_bytes,
+                    1,
+                ));
+                all_autonomous &= node.supports_axis_collective();
+            }
+            if all_autonomous {
+                let total_nodes = tree.dests.len().saturating_add(1);
+                let mut node_workers = Vec::with_capacity(total_nodes);
+                let mut node_sources = Vec::with_capacity(total_nodes);
+                node_workers.push(tree.root_worker);
+                node_sources.push((tree.root_source, tree.root_offset));
+                for (dst_worker, dst_targets) in &tree.dests {
+                    let Some(primary_target) = dst_targets.first().copied() else {
+                        return Err(HostError::internal(
+                            "binomial broadcast destination has no target buffer",
+                        ));
+                    };
+                    node_workers.push(*dst_worker);
+                    node_sources.push((primary_target.handle, primary_target.byte_offset));
+                }
+                let mut incoming: Vec<Vec<CompletionId>> =
+                    (0..total_nodes).map(|_| Vec::new()).collect();
+                let mut waited_incoming = vec![false; total_nodes];
+                waited_incoming[0] = true;
+                let mut node_steps: Vec<Vec<wire::CollectiveStep>> =
+                    (0..total_nodes).map(|_| Vec::new()).collect();
+                for round in plan_binomial_tree_rounds(tree.dests.len()) {
+                    for (sender_idx, receiver_idx) in round {
+                        let src_worker = node_workers[sender_idx];
+                        let (src_handle, src_offset) = node_sources[sender_idx];
+                        let (dst_worker, dst_targets) = &tree.dests[receiver_idx - 1];
+                        let slices = slice_broadcast_ranges(
+                            src_handle,
+                            src_offset,
+                            dst_targets,
+                            tree.bytes,
+                            tree_slice_cap,
+                            || {
+                                let completion = {
+                                    let mut src_node = self.nodes[&src_worker]
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner);
+                                    src_node.alloc_completion()?
+                                };
+                                self.nodes[dst_worker]
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .note_incoming_completion(completion);
+                                Ok(completion)
+                            },
+                        )?;
+                        let received_completions: Vec<CompletionId> =
+                            slices.iter().map(|slice| slice.completion).collect();
+                        let wait_completions = if waited_incoming[sender_idx] {
+                            Vec::new()
+                        } else {
+                            waited_incoming[sender_idx] = true;
+                            incoming[sender_idx].clone()
+                        };
+                        node_steps[sender_idx].push(wire::CollectiveStep {
+                            wait_completions,
+                            sends: slices,
+                        });
+                        incoming[receiver_idx] = received_completions;
+                    }
+                }
+                let mut plans = Vec::with_capacity(total_nodes);
+                for idx in 0..total_nodes {
+                    let worker_id = node_workers[idx];
+                    let plan_completion = self.nodes[&worker_id]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .alloc_completion()?;
+                    let final_waits = if waited_incoming[idx] {
+                        Vec::new()
+                    } else {
+                        std::mem::take(&mut incoming[idx])
+                    };
+                    plans.push((
+                        worker_id,
+                        wire::CollectivePlan {
+                            completion: plan_completion,
+                            steps: std::mem::take(&mut node_steps[idx]),
+                            final_waits,
+                        },
+                    ));
+                }
+                execute_collective_plans(&self.nodes, plans)?;
+                continue;
             }
             let slice_count =
                 usize::try_from(tree.bytes.div_ceil(tree_slice_cap.max(1))).unwrap_or(1);
@@ -3449,6 +3703,499 @@ impl ClusterFabric for TcpClusterFabric {
                 .collect(),
         )
     }
+
+    fn all_gather_buffer(
+        &mut self,
+        slices: &[ClusterAllGatherSlice],
+        all_replicas: &[DeviceHandle],
+    ) -> Option<HostResult<ClusterCollectiveStats>> {
+        if self.nodes.len() <= ALLGATHER_MIN_WORKERS
+            || all_replicas.len() != self.partition_owners.len()
+            || slices.len() <= 1
+        {
+            return None;
+        }
+        let all_support_collective = self.nodes.values().all(|node_arc| {
+            node_arc
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .supports_axis_collective()
+        });
+        if !all_support_collective {
+            return None;
+        }
+
+        struct LocalSlice {
+            part: u32,
+            handle_id: u64,
+            offset: u64,
+            len: u64,
+        }
+        let mut slices_by_worker: BTreeMap<wire::WorkerId, Vec<LocalSlice>> = BTreeMap::new();
+        for slice in slices {
+            let &(worker_id, part) = self.partition_owners.get(slice.from)?;
+            if slice.len == 0 {
+                return None;
+            }
+            slices_by_worker
+                .entry(worker_id)
+                .or_default()
+                .push(LocalSlice {
+                    part,
+                    handle_id: slice.source_handle.id,
+                    offset: slice.offset,
+                    len: slice.len,
+                });
+        }
+        if slices_by_worker.len() != self.nodes.len() {
+            return None;
+        }
+
+        struct WorkerBlock {
+            worker_id: wire::WorkerId,
+            byte_offset: u64,
+            byte_len: u64,
+            slices: Vec<LocalSlice>,
+        }
+        let mut ordered_workers = Vec::with_capacity(slices_by_worker.len());
+        for (worker_id, mut local_slices) in slices_by_worker {
+            local_slices.sort_by_key(|s| s.offset);
+            let start = local_slices.first()?.offset;
+            let mut cursor = start;
+            for slice in &local_slices {
+                if slice.offset != cursor {
+                    return None;
+                }
+                cursor = cursor.checked_add(slice.len)?;
+            }
+            let total_len = cursor.checked_sub(start)?;
+            if total_len == 0 {
+                return None;
+            }
+            ordered_workers.push(WorkerBlock {
+                worker_id,
+                byte_offset: start,
+                byte_len: total_len,
+                slices: local_slices,
+            });
+        }
+        ordered_workers.sort_by_key(|block| block.byte_offset);
+        let global_start = ordered_workers.first()?.byte_offset;
+        let mut global_cursor = global_start;
+        for block in &ordered_workers {
+            if block.byte_offset != global_cursor {
+                return None;
+            }
+            global_cursor = global_cursor.checked_add(block.byte_len)?;
+        }
+        let global_total_bytes = global_cursor.checked_sub(global_start)?;
+        if global_total_bytes == 0 {
+            return None;
+        }
+
+        let mut replicas_by_worker: BTreeMap<wire::WorkerId, Vec<(u32, u64)>> = BTreeMap::new();
+        for (child_idx, handle) in all_replicas.iter().enumerate() {
+            let &(worker_id, part) = self.partition_owners.get(child_idx)?;
+            replicas_by_worker
+                .entry(worker_id)
+                .or_default()
+                .push((part, handle.id));
+        }
+        if replicas_by_worker.len() != ordered_workers.len() {
+            return None;
+        }
+
+        let mut resolved_replicas: Vec<Vec<(u32, wire::RemoteHandle)>> =
+            Vec::with_capacity(ordered_workers.len());
+        let mut slice_cap = MAX_BROADCAST_SLICE_BYTES;
+        for block in &ordered_workers {
+            let raw_reps = replicas_by_worker.get(&block.worker_id)?;
+            if raw_reps.is_empty() || raw_reps.len() > wire::MAX_COLLECTION_ITEMS {
+                return None;
+            }
+            let node_arc = self.nodes.get(&block.worker_id)?;
+            let node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            slice_cap = slice_cap.min(broadcast_slice_cap(
+                node.admitted.limits.max_inflight_bytes,
+                1,
+            ));
+            let mut resolved = Vec::with_capacity(raw_reps.len());
+            for &(part, handle_id) in raw_reps {
+                let remote =
+                    match node.resolve_buffer(part, handle_id, global_start, global_total_bytes) {
+                        Ok(Some(remote)) => remote,
+                        Ok(None) => return None,
+                        Err(err) => return Some(Err(err)),
+                    };
+                resolved.push((part, remote));
+            }
+            resolved_replicas.push(resolved);
+        }
+
+        let started = Instant::now();
+
+        // Stage 1: Intra-worker local gather/fan-out over NVLink + parallel partition sync so
+        // every worker holds its complete contiguous worker block on all K local replicas.
+        let stage1_jobs: Vec<(
+            Arc<Mutex<NodeClient>>,
+            Vec<LocalSlice>,
+            Vec<(u32, wire::RemoteHandle)>,
+        )> = ordered_workers
+            .iter()
+            .enumerate()
+            .map(|(idx, block)| {
+                let node_arc = self.nodes[&block.worker_id].clone();
+                let local_slices: Vec<LocalSlice> = block
+                    .slices
+                    .iter()
+                    .map(|s| LocalSlice {
+                        part: s.part,
+                        handle_id: s.handle_id,
+                        offset: s.offset,
+                        len: s.len,
+                    })
+                    .collect();
+                (node_arc, local_slices, resolved_replicas[idx].clone())
+            })
+            .collect();
+        let stage1_results = run_bounded_parallel(
+            stage1_jobs,
+            MAX_CLUSTER_CONTROL_THREADS,
+            |(node_arc, local_slices, replicas)| {
+                let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut local_transfers = 0u64;
+                let mut local_peer_bytes = 0u64;
+                if replicas.len() > 1 {
+                    for slice in &local_slices {
+                        let src_remote = node
+                            .resolve_buffer(slice.part, slice.handle_id, slice.offset, slice.len)?
+                            .ok_or_else(|| {
+                                HostError::invalid_args(
+                                    "all-gather source slice resolved to zero-byte buffer",
+                                )
+                            })?;
+                        for &(dst_part, dst_remote) in &replicas {
+                            if dst_part == slice.part {
+                                continue;
+                            }
+                            if node.unretired_completions >= COMPLETION_RETIRE_THRESHOLD {
+                                node.retire_completions_now()?;
+                            }
+                            let completion = node.alloc_completion()?;
+                            node.dirty_partitions.insert(slice.part);
+                            node.dirty_partitions.insert(dst_part);
+                            node.inspect_dirty = true;
+                            let _req = node.enqueue_pipelined(Message::LocalPeerCopy {
+                                source: src_remote,
+                                destination: dst_remote,
+                                source_byte_offset: slice.offset,
+                                destination_byte_offset: slice.offset,
+                                bytes: slice.len,
+                                version: Version(0),
+                                completion,
+                            })?;
+                            local_transfers = local_transfers.saturating_add(1);
+                            local_peer_bytes = local_peer_bytes.saturating_add(slice.len);
+                        }
+                    }
+                }
+                let worker_parts: Vec<u32> = replicas.iter().map(|&(part, _)| part).collect();
+                node.sync_partitions(&worker_parts, false, false, 0)?;
+                node.maybe_retire_completions()?;
+                Ok((local_transfers, local_peer_bytes))
+            },
+        );
+        let mut total_transfers = 0u64;
+        let mut total_peer_bytes = 0u64;
+        let mut total_cluster_peer_bytes = 0u64;
+        for result in stage1_results {
+            match result {
+                Ok((transfers, peer_bytes)) => {
+                    total_transfers = total_transfers.saturating_add(transfers);
+                    total_peer_bytes = total_peer_bytes.saturating_add(peer_bytes);
+                }
+                Err(err) => return Some(Err(err)),
+            }
+        }
+
+        // Stage 2: Autonomous worker-side `AllGather` writing directly into final offsets across
+        // all W workers with local NVLink fan-out to all K replicas. Large factorable topologies
+        // (`W > 32`) use a 2D/3D Mesh Ring (`<= 3` peer sockets per worker, 0 wrap-around splits),
+        // while smaller or prime clusters use `ceil(log2(W))`-round Bruck `AllGather`.
+        let worker_count = ordered_workers.len();
+        let rounds = match factor_worker_mesh(worker_count) {
+            Some(axes) => plan_mesh_ring_allgather_rounds(&axes),
+            None => plan_bruck_allgather_rounds(worker_count),
+        };
+        let mut worker_steps: Vec<Vec<wire::CollectiveStep>> = (0..worker_count)
+            .map(|_| Vec::with_capacity(rounds.len()))
+            .collect();
+        let mut prev_incoming: Vec<Vec<CompletionId>> =
+            (0..worker_count).map(|_| Vec::new()).collect();
+
+        for round in rounds {
+            let mut next_incoming: Vec<Vec<CompletionId>> =
+                (0..worker_count).map(|_| Vec::new()).collect();
+            for hop in round {
+                let src_worker = ordered_workers[hop.sender].worker_id;
+                let dst_worker = ordered_workers[hop.receiver].worker_id;
+                let Some(&(_, src_primary)) = resolved_replicas[hop.sender].first() else {
+                    return Some(Err(HostError::internal(
+                        "all-gather sender has no primary replica",
+                    )));
+                };
+                let dst_replicas = &resolved_replicas[hop.receiver];
+                let dst_replica_count = u64::try_from(dst_replicas.len()).unwrap_or(1);
+
+                let mut segments: Vec<(u64, u64)> = Vec::with_capacity(2);
+                let end_unwrapped = hop.block_start.saturating_add(hop.block_count);
+                if end_unwrapped <= worker_count {
+                    let seg_start = ordered_workers[hop.block_start].byte_offset;
+                    let last = &ordered_workers[end_unwrapped - 1];
+                    let seg_end = last.byte_offset.saturating_add(last.byte_len);
+                    segments.push((seg_start, seg_end.saturating_sub(seg_start)));
+                } else {
+                    let seg1_start = ordered_workers[hop.block_start].byte_offset;
+                    let last_tail = &ordered_workers[worker_count - 1];
+                    let seg1_end = last_tail.byte_offset.saturating_add(last_tail.byte_len);
+                    segments.push((seg1_start, seg1_end.saturating_sub(seg1_start)));
+
+                    let wrap_count = end_unwrapped - worker_count;
+                    let seg2_start = ordered_workers[0].byte_offset;
+                    let last_head = &ordered_workers[wrap_count - 1];
+                    let seg2_end = last_head.byte_offset.saturating_add(last_head.byte_len);
+                    segments.push((seg2_start, seg2_end.saturating_sub(seg2_start)));
+                }
+
+                let mut step_sends = Vec::new();
+                for (seg_start, seg_len) in segments {
+                    if seg_len == 0 {
+                        continue;
+                    }
+                    let dst_targets: Vec<PeerTarget> = dst_replicas
+                        .iter()
+                        .map(|&(_, handle)| PeerTarget {
+                            handle,
+                            byte_offset: seg_start,
+                        })
+                        .collect();
+                    let sliced = match slice_broadcast_ranges(
+                        src_primary,
+                        seg_start,
+                        &dst_targets,
+                        seg_len,
+                        slice_cap,
+                        || {
+                            let completion = {
+                                let mut src_node = self.nodes[&src_worker]
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner);
+                                src_node.alloc_completion()?
+                            };
+                            self.nodes[&dst_worker]
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .note_incoming_completion(completion);
+                            Ok(completion)
+                        },
+                    ) {
+                        Ok(s) => s,
+                        Err(err) => return Some(Err(err)),
+                    };
+                    for slice in &sliced {
+                        next_incoming[hop.receiver].push(slice.completion);
+                    }
+                    step_sends.extend(sliced);
+                    total_cluster_peer_bytes = total_cluster_peer_bytes.saturating_add(seg_len);
+                    total_peer_bytes = total_peer_bytes.saturating_add(
+                        seg_len.saturating_mul(dst_replica_count.saturating_sub(1)),
+                    );
+                    total_transfers = total_transfers.saturating_add(dst_replica_count);
+                }
+
+                let wait_completions = std::mem::take(&mut prev_incoming[hop.sender]);
+                worker_steps[hop.sender].push(wire::CollectiveStep {
+                    wait_completions,
+                    sends: step_sends,
+                });
+            }
+            prev_incoming = next_incoming;
+        }
+
+        let mut plans = Vec::with_capacity(worker_count);
+        for (idx, block) in ordered_workers.iter().enumerate() {
+            let plan_completion = match self.nodes[&block.worker_id]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .alloc_completion()
+            {
+                Ok(cid) => cid,
+                Err(err) => return Some(Err(err)),
+            };
+            plans.push((
+                block.worker_id,
+                wire::CollectivePlan {
+                    completion: plan_completion,
+                    steps: std::mem::take(&mut worker_steps[idx]),
+                    final_waits: std::mem::take(&mut prev_incoming[idx]),
+                },
+            ));
+        }
+
+        if let Err(err) = execute_collective_plans(&self.nodes, plans) {
+            return Some(Err(err));
+        }
+
+        for (idx, block) in ordered_workers.iter().enumerate() {
+            let mut node = self.nodes[&block.worker_id]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for &(part, _) in &resolved_replicas[idx] {
+                node.dirty_partitions.insert(part);
+            }
+            node.inspect_dirty = true;
+        }
+
+        let wait_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if let Some(first_block) = ordered_workers.first()
+            && let Some(&(first_part, _)) = resolved_replicas.first().and_then(|reps| reps.first())
+        {
+            let mut node = self.nodes[&first_block.worker_id]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let stats = node.partition_stats.entry(first_part).or_default();
+            stats.blocking_wait_count = stats.blocking_wait_count.saturating_add(1);
+            stats.blocking_wait_ns = stats.blocking_wait_ns.saturating_add(wait_ns);
+        }
+
+        Some(Ok(ClusterCollectiveStats {
+            transfers: total_transfers,
+            peer_bytes: total_peer_bytes,
+            cluster_peer_bytes: total_cluster_peer_bytes,
+        }))
+    }
+}
+
+/// Dispatch a multi-worker autonomous collective using a deadlock-free two-phase handshake
+/// over each worker's existing primary control channel (zero extra auxiliary mTLS handshakes
+/// or sockets):
+///
+/// 1. Phase 1 flushes any pending control ops, sends `BeginCollectivePlan` to every
+///    participating worker across bounded coordinator threads, and awaits ONLY each worker's
+///    immediate `Message::Accepted` receipt.
+/// 2. Phase 2 awaits `Message::Completed` on every worker's control channel and updates
+///    per-node transfer telemetry.
+fn execute_collective_plans(
+    nodes: &BTreeMap<wire::WorkerId, Arc<Mutex<NodeClient>>>,
+    plans: Vec<(wire::WorkerId, wire::CollectivePlan)>,
+) -> HostResult<()> {
+    if plans.is_empty() {
+        return Ok(());
+    }
+    struct PendingCollective {
+        node_arc: Arc<Mutex<NodeClient>>,
+        worker_id: wire::WorkerId,
+        request: RequestId,
+        completion: CompletionId,
+        sent_bytes: u64,
+        sent_ops: u64,
+    }
+    let dispatch_jobs: Vec<(Arc<Mutex<NodeClient>>, wire::WorkerId, wire::CollectivePlan)> = plans
+        .into_iter()
+        .map(|(worker_id, plan)| {
+            let node_arc = nodes
+                .get(&worker_id)
+                .ok_or_else(|| HostError::internal("unknown cluster worker in collective plan"))?
+                .clone();
+            Ok((node_arc, worker_id, plan))
+        })
+        .collect::<HostResult<Vec<_>>>()?;
+
+    let accept_results = run_bounded_parallel(
+        dispatch_jobs,
+        MAX_CLUSTER_CONTROL_THREADS,
+        |(node_arc, worker_id, plan)| {
+            let mut sent_bytes = 0u64;
+            let mut sent_ops = 0u64;
+            for step in &plan.steps {
+                for broadcast in &step.sends {
+                    sent_bytes = sent_bytes.saturating_add(broadcast.bytes);
+                    sent_ops = sent_ops.saturating_add(1);
+                }
+            }
+            let completion = plan.completion;
+            let mut node = node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            let request = node.send_barrier(Message::BeginCollectivePlan(plan))?;
+            match node.receive_for(request, "BeginCollectivePlan accept")? {
+                Message::Accepted { request: r } if r == request => Ok(PendingCollective {
+                    node_arc: node_arc.clone(),
+                    worker_id,
+                    request,
+                    completion,
+                    sent_bytes,
+                    sent_ops,
+                }),
+                other => {
+                    node.closed = true;
+                    node.channel.abort();
+                    Err(HostError::internal(format!(
+                        "worker {} unexpected collective ack: {other:?}",
+                        worker_id.0
+                    )))
+                }
+            }
+        },
+    );
+
+    let mut pending = Vec::with_capacity(accept_results.len());
+    let mut first_error: Option<HostError> = None;
+    for res in accept_results {
+        match res {
+            Ok(item) => pending.push(item),
+            Err(err) => {
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+    }
+    if let Some(err) = first_error {
+        for item in pending {
+            let mut node = item.node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+            node.closed = true;
+            node.channel.abort();
+        }
+        return Err(err);
+    }
+
+    let wait_results = run_bounded_parallel(pending, MAX_CLUSTER_CONTROL_THREADS, |item| {
+        let mut node = item.node_arc.lock().unwrap_or_else(PoisonError::into_inner);
+        match node.receive_for(item.request, "BeginCollectivePlan complete")? {
+            Message::Completed { completion: c } if c == item.completion => {
+                node.cross_node_sent_bytes =
+                    node.cross_node_sent_bytes.saturating_add(item.sent_bytes);
+                node.cross_node_broadcast_count = node
+                    .cross_node_broadcast_count
+                    .saturating_add(item.sent_ops);
+                if item.sent_ops > 0 {
+                    node.inspect_dirty = true;
+                }
+                Ok(())
+            }
+            other => {
+                node.closed = true;
+                node.channel.abort();
+                Err(HostError::internal(format!(
+                    "worker {} unexpected collective completion: {other:?}",
+                    item.worker_id.0
+                )))
+            }
+        }
+    });
+    for res in wait_results {
+        res?;
+    }
+    Ok(())
 }
 
 /// Send a sequence of `BeginBroadcastPeer` operations for one source worker over a pooled

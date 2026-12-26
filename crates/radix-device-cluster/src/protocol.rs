@@ -20,6 +20,9 @@ pub const FEATURE_GPU_ASYNC: u64 = 1 << 0;
 /// Feature bit advertising single-hop multi-destination peer fan-out
 /// (`BeginBroadcastPeer` / `PeerBroadcastChunk`).
 pub const FEATURE_PEER_FANOUT: u64 = 1 << 1;
+/// Feature bit advertising autonomous multi-step worker-side collective execution
+/// (`BeginCollectivePlan`).
+pub const FEATURE_AXIS_COLLECTIVE: u64 = 1 << 2;
 
 macro_rules! id {
     ($($name:ident($inner:ty)),* $(,)?) => {$ (
@@ -498,6 +501,30 @@ pub struct BroadcastPeerRange {
     pub completion: CompletionId,
 }
 
+/// One dependency-ordered round inside an autonomous worker-side [`CollectivePlan`].
+///
+/// The worker waits until every completion in `wait_completions` has finished locally
+/// (synchronizing any asynchronous GPU stream that produced them), then snapshots and
+/// sends each transfer in `sends` to its destination worker.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectiveStep {
+    #[serde(deserialize_with = "bounded_vec")]
+    pub wait_completions: Vec<CompletionId>,
+    #[serde(deserialize_with = "bounded_vec")]
+    pub sends: Vec<BroadcastPeerRange>,
+}
+
+/// Multi-step collective program executed autonomously by one worker without per-round
+/// coordinator round trips.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectivePlan {
+    pub completion: CompletionId,
+    #[serde(deserialize_with = "bounded_vec")]
+    pub steps: Vec<CollectiveStep>,
+    #[serde(deserialize_with = "bounded_vec")]
+    pub final_waits: Vec<CompletionId>,
+}
+
 pub const LAUNCH_LOG_BOUND: usize = 4096;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +716,10 @@ pub enum Message {
     BeginTransfer(PeerRange),
     /// Single-hop cross-node transfer fanning out to one or more local partitions on the destination node.
     BeginBroadcastPeer(BroadcastPeerRange),
+    /// Autonomous multi-step collective executed by the worker without per-round
+    /// coordinator round trips. `Accepted` is sent immediately after reserving
+    /// `plan.completion`; `Completed` follows once all steps and `final_waits` finish.
+    BeginCollectivePlan(CollectivePlan),
     /// Global quiescent barrier; old completion IDs remain invalid for replay.
     RetireCompleted {
         through: CompletionId,
@@ -841,17 +872,34 @@ impl Envelope {
                 }
                 Ok(())
             }
-            Message::BeginBroadcastPeer(b) => {
-                if b.destinations.is_empty() || b.destinations.len() > MAX_COLLECTION_ITEMS {
+            Message::BeginBroadcastPeer(b) => validate_broadcast_peer_range(b),
+            Message::BeginCollectivePlan(plan) => {
+                if plan.completion.0 == 0 || (plan.steps.is_empty() && plan.final_waits.is_empty())
+                {
+                    return Err(ProtocolError::Malformed);
+                }
+                if plan.steps.len() > MAX_COLLECTION_ITEMS
+                    || plan.final_waits.len() > MAX_COLLECTION_ITEMS
+                {
                     return Err(ProtocolError::Budget);
                 }
-                check_range(b.source_byte_offset, b.bytes)?;
-                let dest_worker = b.destinations[0].handle.worker;
-                for target in &b.destinations {
-                    if target.handle.worker != dest_worker {
-                        return Err(ProtocolError::Identity);
+                let mut total_sends = 0usize;
+                for step in &plan.steps {
+                    if step.sends.is_empty() {
+                        return Err(ProtocolError::Malformed);
                     }
-                    check_range(target.byte_offset, b.bytes)?;
+                    if step.wait_completions.len() > MAX_COLLECTION_ITEMS
+                        || step.sends.len() > MAX_COLLECTION_ITEMS
+                    {
+                        return Err(ProtocolError::Budget);
+                    }
+                    total_sends = total_sends.saturating_add(step.sends.len());
+                    if total_sends > MAX_COLLECTION_ITEMS {
+                        return Err(ProtocolError::Budget);
+                    }
+                    for broadcast in &step.sends {
+                        validate_broadcast_peer_range(broadcast)?;
+                    }
                 }
                 Ok(())
             }
@@ -931,6 +979,21 @@ impl Envelope {
             _ => Ok(()),
         }
     }
+}
+
+fn validate_broadcast_peer_range(b: &BroadcastPeerRange) -> Result<(), ProtocolError> {
+    if b.destinations.is_empty() || b.destinations.len() > MAX_COLLECTION_ITEMS {
+        return Err(ProtocolError::Budget);
+    }
+    check_range(b.source_byte_offset, b.bytes)?;
+    let dest_worker = b.destinations[0].handle.worker;
+    for target in &b.destinations {
+        if target.handle.worker != dest_worker {
+            return Err(ProtocolError::Identity);
+        }
+        check_range(target.byte_offset, b.bytes)?;
+    }
+    Ok(())
 }
 
 fn check_chunk(offset: u64, bytes: &[u8], limits: &Limits) -> Result<(), ProtocolError> {
