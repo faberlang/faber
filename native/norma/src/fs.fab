@@ -536,6 +536,35 @@ fn join_two(string base, string segment) → string {
     return "§/§"(base, segment)
 }
 
+@ private
+fn append_glob_entries(string base, mut list<string> out) → void ⇥ string {
+    do {
+        let list<string> entries ← list_dir(base)
+
+        for from entries let entry {
+            out.append(join_two(base, entry))
+        }
+    }
+    catch err {
+        throw "glob: cannot list §"(base)
+    }
+}
+
+@ private
+fn expand_glob_segment(list<string> bases, string segment) → list<string> ⇥ string {
+    if segment ≡ "" then throw "empty path segment in solum.glob pattern"
+
+    if segment ≢ "*" then return bases.map(fn (string base) capture ∴ join_two(base, segment)).filter(fn (string path) capture ∴ exists(path))
+
+    mut list<string> next ← []
+
+    for from bases let base {
+        append_glob_entries(base, mut next)
+    }
+
+    return next
+}
+
 # =========================================================================
 # SHALLOW GLOB (native composition — v1 single-segment star)
 # =========================================================================
@@ -549,27 +578,7 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
     mut list<string> candidatos ← [root]
 
     for from segments at [index] let segment {
-        if segment ≡ "" then throw "empty path segment in solum.glob pattern"
-
-        mut list<string> proximos ← []
-
-        if segment ≡ "*" {
-            for from candidatos let base {
-                do {
-                    let list<string> entries ← list_dir(base)
-
-                    for from entries let entry {
-                        proximos.append(join_two(base, entry))
-                    }
-                }
-                catch err {
-                    throw "glob: cannot list §"(base)
-                }
-            }
-        }
-        else {
-            proximos ← candidatos.map(fn (string base) capture ∴ join_two(base, segment)).filter(fn (string path) capture ∴ exists(path))
-        }
+        let list<string> proximos ← expand_glob_segment(candidatos, segment)
 
         if index ≺ segments.length() - 1 {
             candidatos ← proximos.filter(fn (string path) capture ∴ is_directory(path))
@@ -593,4 +602,65 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
 @ public
 fn digest_file(string path) → string ⇥ fault.IoFault {
     return call 'solum:digere' (path) ↦ string
+}
+
++++ faber test
+import from "./fs" let fs
+
+fn glob_error(string root, string pattern) → string {
+    do {
+        let list<string> ? ← fs.glob(root, pattern)
+        return "success"
+    }
+    catch err {
+        return err
+    }
+}
+
+fn check_glob_boundaries() → bool {
+    do {
+        let string root ← fs.create_temp_dir("", "norma-fs-glob-test-")
+        let string alpha ← fs.join([root, "alpha"])
+        let string beta ← fs.join([root, "beta"])
+        let string leaf_file ← fs.join([root, "leaf"])
+        fs.create_dir(alpha)
+        fs.create_dir(beta)
+        fs.write_file(leaf_file, "f")
+        fs.write_file(fs.join([alpha, "target.txt"]), "a")
+        fs.write_file(fs.join([beta, "target.txt"]), "b")
+
+        let list<string> entries ← fs.list_dir(root)
+        let list<string> expected_star ← entries.map(fn (string e) capture ∴ fs.join([root, e]))
+        let list<string> star_hits ← fs.glob(root, "*") ⊥ []
+        assert star_hits ≡ expected_star
+
+        let list<string> literal_hits ← fs.glob(root, "alpha/target.txt") ⊥ []
+        let list<string> expected_literal ← [fs.join([alpha, "target.txt"])]
+        assert literal_hits ≡ expected_literal
+
+        let list<string> leaf_hits ← fs.glob(root, "leaf/*") ⊥ []
+        let list<string> empty_hits ← []
+        assert leaf_hits ≡ empty_hits
+
+        let list<string> expected_targets ← entries.filter(fn (string e) capture ∴ e ≢ "leaf").map(fn (string e) capture ∴ fs.join([root, e, "target.txt"]))
+        let list<string> target_hits ← fs.glob(root, "*/target.txt") ⊥ []
+        assert target_hits ≡ expected_targets
+
+        assert glob_error(root, "a//b") ≡ "empty path segment in solum.glob pattern"
+        assert glob_error(root, "*/") ≡ "empty path segment in solum.glob pattern"
+
+        let string missing ← fs.join([root, "missing"])
+        assert glob_error(missing, "*") ≡ "glob: cannot list §"(missing)
+        fs.remove_tree(root)
+        return true
+    }
+    catch err {
+        return false
+    }
+}
+
+describe "fs.glob" {
+    test "preserves ordering, directory filtering, and error boundaries" {
+        assert check_glob_boundaries()
+    }
 }

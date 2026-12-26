@@ -25,13 +25,14 @@ main {
     fs.write_file(fs.join([alpha, "SKILL.md"]), "a")
     fs.write_file(fs.join([beta, "SKILL.md"]), "b")
     fs.write_file(fs.join([beta, "README.md"]), "r")
+    let list<string> root_entries ← fs.list_dir(root)
+    let list<string> expected_star ← root_entries.map(fn (string e) capture ∴ fs.join([root, e]))
     let list<string> hits ← fs.glob(root, "*/SKILL.md")
     assert hits.length() ≡ 2
-    assert hits.contains(fs.join([alpha, "SKILL.md"]))
-    assert hits.contains(fs.join([beta, "SKILL.md"]))
+    assert hits ≡ expected_star.map(fn (string dir) capture ∴ fs.join([dir, "SKILL.md"]))
     let list<string> misses ← fs.glob(root, "*/missing.md")
     assert misses.length() ≡ 0
-    assert fs.glob(root, "*").length() ≡ 2
+    assert fs.glob(root, "*") ≡ expected_star
     let string mixed ← fs.join([root, "mixed"])
     let string folder ← fs.join([mixed, "folder"])
     let string item ← fs.join([folder, "item"])
@@ -41,7 +42,7 @@ main {
     fs.write_file(item, "i")
     let list<string> mixed_hits ← fs.glob(mixed, "*/*")
     assert mixed_hits.length() ≡ 1
-    assert mixed_hits.get(0) coalesce "" ≡ item
+    assert mixed_hits.get(0) ⁇ "" ≡ item
     assert fs.glob(mixed, "file/*").length() ≡ 0
     assert fs.glob(mixed, "*").length() ≡ 2
     mut bool refused_middle ← false
@@ -75,7 +76,7 @@ main {
 
     assert refused_missing_root
     fs.remove_tree(root)
-    console.out ⇇ "§\n"( "norma/fs/fs-glob ok")
+    console.out ⇇ "§\n"("norma/fs/fs-glob ok")
 }
 
 +++ text stdout
