@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 functio echo(textus value) → textus {
-  redde value
+    redde value
 }
 
 incipit {
-  console.print(echo("salve"))
+    console.out ⇇ "§\n"(echo("salve"))
 }

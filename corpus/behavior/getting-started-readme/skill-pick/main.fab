@@ -11,18 +11,22 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn pick(tf32[3] xs) → f32 ∪ none {
-    return reduce via first from xs let x { return x ≻ 2.0 }
+fn scratch_sum(signed seed) pure arena → signed {
+    mut list<signed> tmp ← []
+
+    for exclusive 8 let i {
+        tmp.append(seed + i)
+    }
+
+    return tmp[0] + tmp[7]
 }
 
 main {
-    let list<signed, [0 … 3]> pair ← [1, 2]
-    console.print("§"(pair))
-    let list<signed ∪ none> xs ← [null, 7]
-    let signed ∪ none seven ← xs.find(fn (signed ∪ none x) → bool ∴ x ≢ null)
-    console.print("§"(seven))
-    mut list<signed> joined ← [1, 2]
-    let list<signed> tail ← [3, 4, 5]
-    joined.extend(tail)
-    console.print("§"(joined))
+    mut signed acc ← 0
+
+    for exclusive 10 let i {
+        acc ← acc + scratch_sum(i)
+    }
+
+    console.out ⇇ "§\n"(acc)
 }

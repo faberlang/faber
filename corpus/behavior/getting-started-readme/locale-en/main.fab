@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 fn echo(string value) → string {
-  return value
+    return value
 }
 
 main {
-  console.print(echo("hello"))
+    console.out ⇇ "§\n"(echo("hello"))
 }

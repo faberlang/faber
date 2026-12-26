@@ -165,7 +165,7 @@ class ReadmeExampleChecker(unittest.TestCase):
 
     def test_skill_examples_match_hyginus_cases(self):
         examples = (
-            ("skills/faber/SKILL.md", "fn pick(tf32[3]", "skill-pick"),
+            ("skills/faber/SKILL.md", "fn scratch_sum(signed seed)", "skill-pick"),
             ("skills/faber/references/locales.md", "fn echo(string value)", "locale-en"),
             ("skills/faber/references/locales.md", "functio echo(textus value)", "locale-la"),
             ("skills/faber/references/locales.md", "fn greet()", "locale-greet"),
