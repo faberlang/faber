@@ -1467,6 +1467,9 @@ pub(crate) struct StoreCheckState {
     /// Flow-refined constant integer bounds per expression `HirId`, kept separate
     /// from `exact_host_exprs` during typechecking and merged at finalization.
     pub(super) flow_expr_ranges: FxHashMap<HirId, radix_types::numeric_range::ExactRange>,
+    /// Flow-derived symbolic integer intervals for conditional (`If` / `when`)
+    /// expressions, keyed by `HirId` and captured from branch tails before unwinding.
+    pub(super) flow_symbolic_expr_ranges: FxHashMap<HirId, super::flow_range::IntRange>,
     /// For an inferred local (`_`): span of the inferring expression quoted in an implicit-store trap.
     pub(crate) inferred_slot_sources: FxHashMap<DefId, Span>,
 }

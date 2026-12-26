@@ -948,7 +948,7 @@ impl TypeChecker<'_> {
 
     /// A `numerus` or sized integer with no `wrapping`/`saturating` policy: a
     /// store into it keeps the value or traps.
-    fn is_plain_integer(&self, ty: TypeId) -> bool {
+    pub(super) fn is_plain_integer(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         matches!(
             self.types.get(resolved),
@@ -1286,6 +1286,28 @@ impl TypeChecker<'_> {
                         })
                         .unwrap_or_default(),
                 }
+            }
+            HirExpressionKind::If {
+                then_block,
+                then_catch,
+                else_block,
+                ..
+            } => {
+                if let Some(range) = self.store_state.flow_symbolic_expr_ranges.get(&expr.id) {
+                    return range.clone();
+                }
+                // EDGE: fallback for manually constructed HIR expressions that bypassed `check_if`.
+                if then_catch.is_none()
+                    && let Some(else_block) = else_block.as_ref()
+                    && let (Some(then_expr), Some(else_expr)) =
+                        (then_block.expr.as_deref(), else_block.expr.as_deref())
+                {
+                    return self
+                        .range_of_expr(then_expr)
+                        .hull(&self.range_of_expr(else_expr))
+                        .unwrap_or_default();
+                }
+                IntRange::default()
             }
             _ => IntRange::default(),
         }
@@ -2185,17 +2207,17 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// An immutable integer `let` holds its initializer's interval. A `wrapping`
+    /// A plain integer `let` or `mut` local holds its initializer's interval. A `wrapping`
     /// or `saturating` destination reduces at the store, so only a plain
     /// destination qualifies. Call after the local has been registered and its initializer
-    /// checked. Missing initializer/binding metadata and mutable or non-plain slots are no-ops;
+    /// checked. Missing initializer/binding metadata and non-plain slots are no-ops;
     /// ranged cells obtain their bounds from declared types rather than this seed path.
     pub(super) fn seed_let_range(&mut self, local: &radix_hir::HirLocal) {
         let Some(init) = local.init.as_ref() else {
             return;
         };
         self.seed_text_binding_facts(local.def_id, init);
-        let (false, Some(binding)) = (local.mutable, self.lookup_binding(local.def_id)) else {
+        let Some(binding) = self.lookup_binding(local.def_id) else {
             return;
         };
         if self.is_plain_integer(binding.ty) {
@@ -2207,6 +2229,117 @@ impl TypeChecker<'_> {
             self.assume_binder(local.def_id, range);
         }
     }
+
+    /// Re-seed a bare plain-integer binding after an ordinary assignment (`target ← rhs`).
+    /// Projected stores, non-plain slots, and failed stores are skipped; any self-reference
+    /// to `BoundKey::Binding(def_id)` is stripped so a variable never bounds itself.
+    pub(super) fn seed_assigned_integer_range(&mut self, target: &HirExpression, range: IntRange) {
+        let HirExpressionKind::Path(def_id) = &target.kind else {
+            return;
+        };
+        let Some(binding) = self.lookup_binding(*def_id) else {
+            return;
+        };
+        if !self.is_plain_integer(binding.ty) {
+            return;
+        }
+        let sanitized = filter_range_subjects(range, |key_def| key_def != *def_id);
+        self.assume_binder(*def_id, sanitized);
+    }
+
+    /// Static inclusive lower bound known from `def_id`'s size parameter status,
+    /// ranged-cell declaration, or immutable non-decimal integer width (e.g. `u32` -> `0`).
+    pub(super) fn declared_binding_lo(&self, def_id: DefId) -> Option<i128> {
+        self.declared_binding_lo_from_env(def_id)
+    }
+
+    fn declared_binding_lo_from_env(&self, def_id: DefId) -> Option<i128> {
+        declared_binding_lo_fields(
+            &self.fn_scope,
+            &self.scopes,
+            self.types,
+            &self.infer,
+            &self.nominals,
+            self.resolver,
+            def_id,
+        )
+    }
+}
+
+pub(super) fn declared_binding_lo_fields(
+    fn_scope: &super::state::FunctionScopeFrame,
+    scopes: &super::ScopeStack,
+    types: &super::TypeTable,
+    infer: &super::state::InferState,
+    nominals: &super::state::NominalDecls,
+    resolver: &super::Resolver,
+    def_id: DefId,
+) -> Option<i128> {
+    let size_param = fn_scope.size_params.contains_def(def_id)
+        || resolver
+            .get_symbol(def_id)
+            .is_some_and(|sym| sym.kind == crate::SymbolKind::IndexParam);
+    if size_param {
+        return Some(i128::from(
+            nominals.lane_positive_size_params.contains(&def_id),
+        ));
+    }
+    let binding = scopes.lookup(&def_id)?;
+    let mut resolved = binding.ty;
+    while let Type::Infer(var) = types.get(resolved) {
+        let Some(next) = infer.substitutions.borrow().get(var).copied() else {
+            break;
+        };
+        resolved = next;
+    }
+    let resolved_ty = types.peel_access_marker(resolved).1;
+    let cell_lo = match types.get(resolved_ty) {
+        Type::RangedInt { lo, .. } => finite(*lo),
+        Type::WitnessRangedInt { lo, .. } => super::flow_range::witness_endpoint(types, *lo, false)
+            .and_then(|ep| match ep.key {
+                BoundKey::Const(value) => {
+                    if ep.strict {
+                        value.checked_add(1)
+                    } else {
+                        Some(value)
+                    }
+                }
+                _ => None,
+            }),
+        _ => None,
+    };
+    let width_lo = (!binding.mutable)
+        .then(|| match types.get(resolved_ty) {
+            Type::SizedNumeric(Primitive::Int, width) if !width.is_decimal() => {
+                width.integer_range().map(|(lo, _)| lo)
+            }
+            _ => None,
+        })
+        .flatten();
+    match (cell_lo, width_lo) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+pub(super) fn filter_range_subjects(
+    range: IntRange,
+    allow_def: impl Fn(DefId) -> bool,
+) -> IntRange {
+    let keep = |endpoint: &Endpoint| match &endpoint.key {
+        BoundKey::Binding(def_id) | BoundKey::LiveLength { source: def_id, .. } => {
+            allow_def(*def_id)
+        }
+        BoundKey::Const(_) | BoundKey::Axis(_) => true,
+    };
+    let kept_hi: Vec<Endpoint> = range.ceilings().filter(|ep| keep(ep)).cloned().collect();
+    let mut filtered = IntRange {
+        lo: range.lo.filter(&keep),
+        hi: None,
+        extra_hi: Vec::new(),
+    };
+    filtered.set_ceilings(kept_hi);
+    filtered.normalized()
 }
 
 /// `x ⋈ y` read with the operands swapped.

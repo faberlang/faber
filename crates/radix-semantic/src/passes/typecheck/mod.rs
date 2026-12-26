@@ -157,6 +157,9 @@ mod flow_range_index_test;
 #[path = "flow_range_len_offset_test.rs"]
 mod flow_range_len_offset_test;
 #[cfg(test)]
+#[path = "flow_range_mut_when_test.rs"]
+mod flow_range_mut_when_test;
+#[cfg(test)]
 mod flow_range_probe;
 /// Interval facts derived from typed expressions, guards, and loop binders.
 mod flow_range_produce;

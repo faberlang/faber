@@ -372,6 +372,7 @@ impl TypeChecker<'_> {
                 then_catch,
                 else_block,
             } => self.check_if(
+                expr.id,
                 cond,
                 then_block,
                 then_catch.as_deref_mut(),

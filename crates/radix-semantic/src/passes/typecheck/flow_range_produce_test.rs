@@ -155,11 +155,16 @@ fn the_negated_edge_inherits_the_other_operands_origin_floor() {
 fn a_mutable_or_unbounded_operand_gives_no_fact() {
     let mutable = int_fn("signatus x, varia signatus m", "    si x ≺ m { n ← x }");
     assert_eq!(reads(&mutable, "x")[1], None, "nothing is known about `m`");
-    let local = int_fn(
+    let invalidated_local = int_fn(
+        "signatus x",
+        "    varia signatus m ← 3\n    m ← g(m)\n    si x ≺ m { n ← x }",
+    );
+    assert_eq!(reads(&invalidated_local, "x")[1], None);
+    let seeded_local = int_fn(
         "signatus x",
         "    varia signatus m ← 3\n    si x ≺ m { n ← x }",
     );
-    assert_eq!(reads(&local, "x")[1], None);
+    assert_eq!(reads(&seeded_local, "x")[1], Some(at_most(2)));
 }
 
 #[test]
@@ -370,7 +375,7 @@ fn a_proven_empty_explicit_loop_retains_no_fact() {
 fn a_dynamic_negative_endpoint_still_floors_the_implied_binder_at_zero() {
     let source = int_fn(
         "signatus x",
-        "    varia signatus m ← x\n    itera ante m sit i { n ← i }",
+        "    varia signatus m ← g(x)\n    itera ante m sit i { n ← i }",
     );
     assert_eq!(reads(&source, "i"), vec![Some(at_least(0))]);
 }
@@ -688,9 +693,12 @@ fn a_ranged_cell_reads_inside_its_declared_range() {
 }
 
 #[test]
-fn a_mutable_let_keeps_no_initializer_fact() {
-    let source = int_fn("signatus x", "    varia signatus m ← 4\n    n ← m");
-    assert_eq!(reads(&source, "m"), vec![None]);
+fn a_mutable_let_seeds_initializer_fact_until_invalidated() {
+    let source = int_fn(
+        "signatus x",
+        "    varia signatus m ← 4\n    n ← m\n    m ← g(x)\n    n ← m",
+    );
+    assert_eq!(reads(&source, "m"), vec![Some(within(4, 4)), None]);
 }
 
 #[test]
