@@ -199,6 +199,16 @@ fn check_x86_profile(profile.TargetProfile p) → void ⇥ string {
     require p.abi ∈ [profile.Abi.SysVAmd64, profile.Abi.Win64] throw "x86_64 select_int: unsupported ABI §"(profile.abi_name(p.abi))
 }
 
+fn has_fp_callee_saved_slot(frame.FramePlan fp) → bool {
+    return fp.slots.any(fn (frame.FrameSlot s) capture ∴ s.is_fp_callee_saved)
+}
+
+fn check_no_fp_callee_saved(reg_plan.RegPlan rp, frame.FramePlan fp) → void ⇥ string {
+    require rp.callee_saved_fp_used.is_empty() throw "x86_64 select_int: FP callee-saved registers (§) are unsupported"(rp.callee_saved_fp_used.length())
+    require fp.saved_fp_regs_bytes ≡ 0 throw "x86_64 select_int: FP callee-saved frame area (§ bytes) is unsupported"(fp.saved_fp_regs_bytes)
+    require ¬ has_fp_callee_saved_slot(fp) throw "x86_64 select_int: FP callee-saved frame slot is unsupported"
+}
+
 fn verify_proofs_base(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
     check_x86_profile(p)
     require regs.verified_profile_revision ≡ frame_plan.verified_profile_revision throw "x86_64 select_int: mismatched profile revision between reg plan (§) and frame plan (§)"(regs.verified_profile_revision, frame_plan.verified_profile_revision)
@@ -209,6 +219,7 @@ fn verify_proofs_base(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.Ver
     require frame.is_verified_frame_plan_current(frame_plan, func, p, prof_rev) throw "x86_64 select_int: stale or mismatched verified frame plan for fn `§`"(func.name)
     let list<frame.FrameError> ferrs ← frame.verify_frame_plan(frame_plan.plan, func, regs.plan, null, p, prof_rev)
     require ferrs.is_empty() throw "x86_64 select_int: invalid frame plan: §"(frame.format_frame_error(ferrs[0]))
+    check_no_fp_callee_saved(regs.plan, frame_plan.plan)
 }
 
 fn verify_full_proofs(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, profile.TargetProfile p) → void ⇥ string {
@@ -223,7 +234,10 @@ fn verify_full_proofs(validate.VerifiedFunc vf, legalize.LegalizedFunc lf, reg_v
     verify_proofs_base(vf.func, regs, frame_plan, p)
 }
 
-fn compute_body_alloc_bytes(frame.FramePlan fp, signed saved_count) → signed ⇥ string {
+fn compute_body_alloc_bytes(frame.FramePlan fp, signed saved_count, signed saved_fp_count) → signed ⇥ string {
+    require saved_fp_count ≡ 0 throw "x86_64 select_int: FP callee-saved registers (§) are unsupported"(saved_fp_count)
+    require fp.saved_fp_regs_bytes ≡ 0 throw "x86_64 select_int: FP callee-saved frame area (§ bytes) is unsupported"(fp.saved_fp_regs_bytes)
+    require ¬ has_fp_callee_saved_slot(fp) throw "x86_64 select_int: FP callee-saved frame slot is unsupported"
     mut signed body_end ← 0
 
     for from fp.slots let slot {
@@ -1878,7 +1892,8 @@ fn emit_edge_copies(mut encode.CodeBuf buf, SelectCtx ctx, signed edge_id) → v
     }
 }
 
-fn emit_prologue(mut encode.CodeBuf buf, SelectCtx ctx) → void {
+fn emit_prologue(mut encode.CodeBuf buf, SelectCtx ctx) → void ⇥ string {
+    check_no_fp_callee_saved(ctx.regs.plan, ctx.frame_plan.plan)
     buf.push(encode.RBP)
     buf.mov_reg(true, encode.RBP, encode.RSP)
 
@@ -1889,7 +1904,8 @@ fn emit_prologue(mut encode.CodeBuf buf, SelectCtx ctx) → void {
     buf.sub_rsp_imm(ctx.body_alloc_bytes)
 }
 
-fn emit_epilogue(mut encode.CodeBuf buf, SelectCtx ctx) → void {
+fn emit_epilogue(mut encode.CodeBuf buf, SelectCtx ctx) → void ⇥ string {
+    check_no_fp_callee_saved(ctx.regs.plan, ctx.frame_plan.plan)
     buf.add_rsp_imm(ctx.body_alloc_bytes)
     let list<reg_plan.PhysReg> cs ← ctx.regs.plan.callee_saved_used
 
@@ -2453,7 +2469,7 @@ fn find_loop_headers(ir.Func f, list<signed> block_order) → set<signed> {
 
 fn make_ctx(ir.Func func, reg_validate.VerifiedRegPlan regs, frame.VerifiedFramePlan frame_plan, map<signed, EdgeBinding> edge_copies, PeepholeInfo peep, profile.TargetProfile p) → SelectCtx ⇥ string {
     let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
-    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length())
+    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length(), regs.plan.callee_saved_fp_used.length())
     return SelectCtx { func ← func, target ← p, regs ← regs, frame_plan ← frame_plan, locs ← locs, edge_copies ← edge_copies, peep ← peep, body_alloc_bytes ← alloc_bytes }
 }
 
@@ -2529,7 +2545,7 @@ fn select_int_term(mut encode.CodeBuf buf, ir.Func func, ir.Block block, reg_val
     require found ⊭ none throw "x86_64 select_int: block bb§ absent from fn `§`"(block.id, func.name)
     let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
     let map<signed, EdgeBinding> edges ← prepare_edge_bindings(func, [block], edge_copies, locs, p, false)
-    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length())
+    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length(), regs.plan.callee_saved_fp_used.length())
     let SelectCtx ctx ← SelectCtx { func ← func, target ← p, regs ← regs, frame_plan ← frame_plan, locs ← locs, edge_copies ← edges, peep ← empty_peepholes(), body_alloc_bytes ← alloc_bytes }
     emit_term(mut buf, ctx, block.term, -1)
 }
@@ -2542,7 +2558,7 @@ fn select_int_block(mut encode.CodeBuf buf, validate.VerifiedFunc vf, legalize.L
     let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
     let map<signed, EdgeBinding> edges ← prepare_edge_bindings(vf.func, [block], edge_copies, locs, p, false)
     let PeepholeInfo peep ← analyze_peepholes(vf.func)
-    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length())
+    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length(), regs.plan.callee_saved_fp_used.length())
     let SelectCtx ctx ← SelectCtx { func ← vf.func, target ← p, regs ← regs, frame_plan ← frame_plan, locs ← locs, edge_copies ← edges, peep ← peep, body_alloc_bytes ← alloc_bytes }
     buf.bind(block_label(vf.func.id, block.id))
     select_block_body(mut buf, ctx, block, -1)
@@ -2563,7 +2579,7 @@ fn select_int_func(mut encode.CodeBuf buf, validate.VerifiedFunc vf, legalize.Le
     let map<signed, ValLoc> locs ← build_val_locs(regs.plan, frame_plan.plan)
     let map<signed, EdgeBinding> edges ← prepare_edge_bindings(vf.func, rpo_blocks, edge_copies, locs, p, true)
     let PeepholeInfo peep ← analyze_peepholes(vf.func)
-    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length())
+    let signed alloc_bytes ← compute_body_alloc_bytes(frame_plan.plan, regs.plan.callee_saved_used.length(), regs.plan.callee_saved_fp_used.length())
     let SelectCtx ctx ← SelectCtx { func ← vf.func, target ← p, regs ← regs, frame_plan ← frame_plan, locs ← locs, edge_copies ← edges, peep ← peep, body_alloc_bytes ← alloc_bytes }
     let set<signed> loop_headers ← find_loop_headers(vf.func, block_order)
 
@@ -2742,6 +2758,75 @@ describe "x86_64 select_int support predicate and proof gates" {
         }
 
         assert ¬ err_wasm.is_empty()
+        assert buf.bytes.is_empty()
+    }
+
+    test "fails closed with zero bytes when frame or reg plan has FP callee-saved registers" {
+        let profile.TargetProfile win64 ← profile.x86_64_pc_windows_msvc()
+        let list<ir.FuncParam> fp_params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← o(0) }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.F64, origin ← o(0) }]
+        let list<ir.Inst> fp_insts ← [
+            ir.make_scalar_inst(0, 2, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0] }, o(1)),
+            ir.make_scalar_inst(1, 3, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 2 }, o(2)),
+            ir.make_scalar_inst(2, 4, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 1, rhs ← 1 }, o(3))
+        ]
+        let ir.Block fp_bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← fp_insts, term ← variant ir.Term.Return { values ← [3, 4] }, term_origin ← o(4) }
+        let ir.Func fp_fn ← ir.Func { id ← 7, name ← "win64_fp_cs", revision ← 1, params ← fp_params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.F64], entry_block ← 0, blocks ← [fp_bb] }
+        let [vf_fp, lf_fp, vrp_fp, vfp_fp] ← compile_plan(fp_fn, win64, reg_plan.AllocMode.Optimized, true)
+        assert ¬ vrp_fp.plan.callee_saved_fp_used.is_empty()
+        assert vfp_fp.plan.saved_fp_regs_bytes ≻ 0
+
+        mut encode.CodeBuf buf ← encode.new_code_buf()
+        mut string err_ctx ← ""
+
+        do {
+            let select_int.SelectCtx ? ← select_int.prepare_int_ctx(fp_fn, vrp_fp, vfp_fp, win64)
+        }
+        catch msg {
+            err_ctx ← msg
+        }
+
+        assert err_ctx.contains("FP callee-saved")
+
+        mut string err_func ← ""
+
+        do {
+            select_int.select_int_func(mut buf, vf_fp, lf_fp, vrp_fp, vfp_fp, empty, win64)
+        }
+        catch msg {
+            err_func ← msg
+        }
+
+        assert err_func.contains("FP callee-saved")
+        assert buf.bytes.is_empty()
+
+        mut string err_term ← ""
+
+        do {
+            select_int.select_int_term(mut buf, fp_fn, fp_bb, vrp_fp, vfp_fp, empty, win64)
+        }
+        catch msg {
+            err_term ← msg
+        }
+
+        assert err_term.contains("FP callee-saved")
+        assert buf.bytes.is_empty()
+
+        let ir.Inst c_int ← ir.make_scalar_inst(0, 0, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 7 } }, o(0))
+        let ir.Block bb_int ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c_int], term ← variant ir.Term.Return { values ← [0] }, term_origin ← o(1) }
+        let ir.Func f_int ← ir.Func { id ← 8, name ← "shared_fp_frame", revision ← 1, params ← empty, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [bb_int] }
+        let [vf_int, lf_int, vrp_int, vfp_int] ← compile_plan(f_int, win64, reg_plan.AllocMode.Baseline, false)
+        let frame.FramePlan bad_fp_plan ← frame.FramePlan { saved_fp_regs_bytes ← 16 } from vfp_int.plan
+        let frame.VerifiedFramePlan bad_vfp ← frame.VerifiedFramePlan { plan ← bad_fp_plan } from vfp_int
+        mut string err_shared ← ""
+
+        do {
+            select_int.select_int_func(mut buf, vf_int, lf_int, vrp_int, bad_vfp, empty, win64)
+        }
+        catch msg {
+            err_shared ← msg
+        }
+
+        assert err_shared.contains("FP callee-saved")
         assert buf.bytes.is_empty()
     }
 }
