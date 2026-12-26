@@ -2229,6 +2229,27 @@ pub mod device_test_hooks {
 
     pub use super::DefaultKernelRoute;
 
+    /// Lane-only probe for repeated runs through the regular JIT device bridge.
+    pub fn install_resident_probe(
+        session: &crate::device_cli::mir_session::SessionDispatcher,
+        path: &Path,
+        specs: super::DispatchValueSpecs,
+    ) {
+        super::install(
+            session.dispatcher.clone(),
+            Vec::new(),
+            false,
+            path.to_owned(),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+            None,
+            specs,
+            super::JitBuildPhases::default(),
+        );
+    }
+
     type ReceiptHook = fn(&faber_device_runtime::device::DispatcherReceipt);
 
     thread_local! {

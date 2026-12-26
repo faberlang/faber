@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run from the lane root. Explicit subsets must come from the original trusted selection.
+set -euo pipefail
+dir=target/spike
+mkdir -p "$dir/bin" "$dir/obj"
+export PATH="$PWD/$dir/bin:$PATH"
+if [[ ! -x $dir/bin/faber-emit-isa ]]; then
+    faber build -t clif --out-dir "$dir/bin" emitters/isa
+fi
+if [[ $# == 0 ]]; then
+    rg -l '^\+\+\+ text stdout' corpus/behavior/{scalar-*,bits-*,integer-*,modular-word,entry-exit} | LC_ALL=C sort > "$dir/cases"
+fi
+list=${1:-$dir/cases}
+xargs -P 16 -n 1 bash -c '
+  out=target/spike/obj/${1//\//_}
+  if faber emit -t isa "$1" > "$out.tmp" 2>"$out.log"; then
+      mv "$out.tmp" "$out.o"
+      echo "$1"
+  else
+      if [[ -e $out.o ]]; then mv "$out.o" "$out.stale"; fi
+      echo "UNAVAILABLE $1" >&2
+  fi
+' _ < "$list" | LC_ALL=C sort > "$dir/ready.tmp"
+diff_status=0
+cmp -s "$list" "$dir/ready.tmp" || diff_status=1
+mv "$dir/ready.tmp" "$dir/ready"
+grep -L stderr_contains $(cat "$dir/ready") > "$dir/returning"
+wc -l "$dir/ready" "$dir/returning"
+exit "$diff_status"
