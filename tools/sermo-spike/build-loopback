@@ -10,6 +10,9 @@ faber build --library-home ../../native -t clif --out-dir target/tcp loopback/an
 faber emit --library-home ../../native -t rust loopback/caller.fab >target/tcp/caller.rs
 sed -n '/^async fn request(/,/^}/p' target/tcp/caller.rs >target/tcp/request.rs
 grep -q 'try_sermo_materialize_scalar_async.*await' target/tcp/request.rs
+faber emit --library-home ../../native -t rust loopback/lookup.fab >target/tcp/lookup.rs
+sed -n '/^async fn lookup(/,/^}/p' target/tcp/lookup.rs >target/tcp/read.rs
+grep -q 'try_sermo_materialize_scalar_async.*await' target/tcp/read.rs
 cargo build --manifest-path control/Cargo.toml --locked -p sermo-generator-control --bin loopback
 cp control/target/debug/loopback target/tcp/client.next
 mv target/tcp/client.next target/tcp/client
