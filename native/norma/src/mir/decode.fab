@@ -515,8 +515,11 @@ fn decode_param_mode(sexp.Tree tree, signed id) → ir.MirParamMode ⇥ types.Co
 
     switch vp.name {
         case "Owned" then return ir.MirParamMode.Owned
+        case "Ref" then return ir.MirParamMode.Ref
         case "De" then return ir.MirParamMode.Ref
+        case "MutRef" then return ir.MirParamMode.MutRef
         case "In" then return ir.MirParamMode.MutRef
+        case "Move" then return ir.MirParamMode.Move
         case "Ex" then return ir.MirParamMode.Move
         case "Lane" then return ir.MirParamMode.Lane
         case "LaneInherited" then return ir.MirParamMode.LaneInherited
@@ -1052,11 +1055,40 @@ fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimi
     }
 }
 
+fn read_intrinsic_path(sexp.Tree tree, VariantParts vp) → list<string> ⇥ types.CodecError {
+    mut list<string> path ← [vp.name]
+
+    if vp.kind ≢ "newtype" then return path
+
+    let sexp.SexpNode pnode ← w_node_kind(tree, vp.payload)
+
+    match pnode {
+        case Symbol let ? then path.append(w_bare_sym(tree, vp.payload, "MirIntrinsic subtag"))
+        case List let ?, ? {
+            let signed pn ← w_arity(tree, vp.payload, "MirIntrinsic subtag")
+
+            if pn ≻ 0 {
+                let signed head_id ← w_child(tree, vp.payload, 0, "MirIntrinsic subtag")
+                let sexp.SexpNode hnode ← w_node_kind(tree, head_id)
+
+                match hnode {
+                    case Symbol let ? then path.append(w_bare_sym(tree, head_id, "MirIntrinsic subtag"))
+                    case _ {}
+                }
+            }
+        }
+        case _ {}
+    }
+
+    return path
+}
+
 fn decode_runtime_call(sexp.Tree tree, signed id, signed depth, types.MirLimits limits) → ir.MirRuntimeCall ⇥ types.CodecError {
     check_depth(depth, limits)
     let map<string, signed> fields ← read_struct_map(tree, id, ["intrinsic", "args", "return_ty"], "MirRuntimeCall", limits)
     let signed intr_id ← req_field(fields, "intrinsic", "MirRuntimeCall")
     let VariantParts vp ← read_variant(tree, intr_id, "MirIntrinsic")
+    let list<string> intrinsic_path ← read_intrinsic_path(tree, vp)
     let list<ir.MirOperand> args ← decode_operand_list(tree, req_field(fields, "args", "MirRuntimeCall"), depth + 1, limits)
     let types.MirTypeRef return_ty ← decode_mir_type(tree, req_field(fields, "return_ty", "MirRuntimeCall"), "MirRuntimeCall.return_ty", limits)
     mut ir.MirConversion ∪ none conv ← null
@@ -1096,7 +1128,7 @@ fn decode_runtime_call(sexp.Tree tree, signed id, signed depth, types.MirLimits 
         scan_intrinsic_subtree(tree, vp.payload, depth + 1, limits, mut type_refs)
     }
 
-    return ir.MirRuntimeCall { intrinsic_tag ← vp.name, args ← args, return_ty ← return_ty, conversion ← conv, referenced_function ← ref_fn, type_refs ← type_refs, index_refs ← index_refs, symbol_refs ← symbol_refs, extra_operands ← extra_operands }
+    return ir.MirRuntimeCall { intrinsic_tag ← vp.name, intrinsic_path ← intrinsic_path, args ← args, return_ty ← return_ty, conversion ← conv, referenced_function ← ref_fn, type_refs ← type_refs, index_refs ← index_refs, symbol_refs ← symbol_refs, extra_operands ← extra_operands }
 }
 
 fn decode_aggregate_fields(sexp.Tree tree, signed id, signed depth, types.MirLimits limits) → list<ir.MirAggregateEntry> ⇥ types.CodecError {
@@ -2890,6 +2922,8 @@ describe "parse_tree and scan_intrinsic_subtree" {
             match st {
                 case ir.MirStatementKind.RuntimeCall let ?, call {
                     assert call.intrinsic_tag ≡ "IntrinsicOp"
+                    assert call.intrinsic_path.length() ≡ 1
+                    assert call.intrinsic_path[0] ≡ "IntrinsicOp"
                     assert call.type_refs.length() ≡ 2
                     assert call.type_refs[0].semantic ≡ 14 and call.type_refs[0].layout ≡ null
                     assert call.type_refs[1].semantic ≡ 15 and (call.type_refs[1].layout ⁇ -1) ≡ 3
@@ -2905,6 +2939,25 @@ describe "parse_tree and scan_intrinsic_subtree" {
         expect_decode_err(valid_doc ↦ list<b8>, shallow, "limit-exceeded")
         let string bad_ref ← runtime_call_doc(«(IntrinsicOp (newtype ((layout ~nil) (semantic "bad"))))»)
         expect_decode_err(bad_ref ↦ list<b8>, d, "malformed")
+    }
+
+    test "decode_param_mode accepts canonical and compatibility spellings" {
+        let string raw_doc ← "(mir (schema 2) (program ((functions (((id 0) (source ~nil) (name ~nil) (params (((local 0) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode Ref) (span ((start 0) (end 1)))) ((local 1) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode MutRef) (span ((start 0) (end 1)))) ((local 2) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode Move) (span ((start 0) (end 1)))) ((local 3) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode De) (span ((start 0) (end 1)))) ((local 4) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode In) (span ((start 0) (end 1)))) ((local 5) (name ~nil) (ty ((layout ~nil) (semantic 1))) (mode Ex) (span ((start 0) (end 1)))))) (locals ()) (temps ()) (blocks (((id 0) (statements ()) (terminator ((kind (Return (newtype ~nil))) (span ((start 0) (end 1))))) (span ((start 0) (end 1)))))) (return_ty ((layout ~nil) (semantic 5))) (error_ty ~nil) (is_async ~false) (is_generator ~false) (is_arena ~false) (shader_stage ~nil) (span ((start 0) (end 1)))))))))"
+        let string wire_doc ← raw_doc.replace("~", "#")
+
+        do {
+            let ir.MirProgram prog ← decode_program(wire_doc)
+            let list<ir.MirParam> params ← prog.functions[0].params
+            assert ir.param_mode_name(params[0].mode) ≡ "ref"
+            assert ir.param_mode_name(params[1].mode) ≡ "mut-ref"
+            assert ir.param_mode_name(params[2].mode) ≡ "move"
+            assert ir.param_mode_name(params[3].mode) ≡ "ref"
+            assert ir.param_mode_name(params[4].mode) ≡ "mut-ref"
+            assert ir.param_mode_name(params[5].mode) ≡ "move"
+        }
+        catch err {
+            panic "unexpected param mode decode error: §"(types.format_codec_error(err))
+        }
     }
 }
 
