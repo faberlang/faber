@@ -1055,25 +1055,81 @@ fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimi
     }
 }
 
+fn is_variant_tag_name(string s) → bool {
+    let list<b8> bytes ↤ s
+
+    if bytes.length() ≡ 0 then return false
+
+    let signed c ↤ bytes[0] ↦ u8
+    return (c ≽ 65 and c ≼ 90) or (c ≽ 97 and c ≼ 122) or c ≡ 95
+}
+
+fn bare_variant_atom(sexp.Tree tree, signed id) → string ∪ none ⇥ types.CodecError {
+    let sexp.SexpNode node ← w_node_kind(tree, id)
+
+    match node {
+        case Symbol let ? {
+            if tree.quoted_symbols.has(id) then return null
+
+            let string s ← w_bare_sym(tree, id, "MirIntrinsic subtag")
+
+            if is_variant_tag_name(s) then return s
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn is_variant_wrapper_list(sexp.Tree tree, signed id) → bool ⇥ types.CodecError {
+    let sexp.SexpNode node ← w_node_kind(tree, id)
+
+    match node {
+        case List let ?, ? {
+            let signed wn ← w_arity(tree, id, "MirIntrinsic subtag wrapper")
+
+            if wn ≺ 1 then return false
+
+            let signed tag_id ← w_child(tree, id, 0, "MirIntrinsic subtag wrapper")
+            let string ∪ none kind ← bare_variant_atom(tree, tag_id)
+
+            if kind ≡ null then return false
+
+            if kind ≡ "tuple" then return true
+
+            return kind ∈ ["newtype", "struct"] and wn ≡ 2
+        }
+        case _ then return false
+    }
+}
+
+# Extract the 1- or 2-element intrinsic path (`[outer_tag]` or `[outer_tag, inner_tag]`).
+# Only serde-encoded enum subvariants append a second element: either an unquoted
+# identifier unit symbol or a 2-element `(VariantName (newtype|tuple|struct ...))` list.
+# Data lists such as `(0 1 2)`, `(bytes ...)`, `(f64-bits ...)`, and `#nil` stay length 1.
 fn read_intrinsic_path(sexp.Tree tree, VariantParts vp) → list<string> ⇥ types.CodecError {
     mut list<string> path ← [vp.name]
 
     if vp.kind ≢ "newtype" then return path
 
+    let string ∪ none unit_tag ← bare_variant_atom(tree, vp.payload)
+
+    if unit_tag ≢ null {
+        path.append(unit_tag)
+        return path
+    }
+
     let sexp.SexpNode pnode ← w_node_kind(tree, vp.payload)
 
     match pnode {
-        case Symbol let ? then path.append(w_bare_sym(tree, vp.payload, "MirIntrinsic subtag"))
         case List let ?, ? {
-            let signed pn ← w_arity(tree, vp.payload, "MirIntrinsic subtag")
-
-            if pn ≻ 0 {
+            if w_arity(tree, vp.payload, "MirIntrinsic subtag") ≡ 2 {
                 let signed head_id ← w_child(tree, vp.payload, 0, "MirIntrinsic subtag")
-                let sexp.SexpNode hnode ← w_node_kind(tree, head_id)
+                let signed wrap_id ← w_child(tree, vp.payload, 1, "MirIntrinsic subtag")
+                let string ∪ none tag ← bare_variant_atom(tree, head_id)
 
-                match hnode {
-                    case Symbol let ? then path.append(w_bare_sym(tree, head_id, "MirIntrinsic subtag"))
-                    case _ {}
+                if tag ≢ null and is_variant_wrapper_list(tree, wrap_id) {
+                    path.append(tag)
                 }
             }
         }
@@ -2959,5 +3015,51 @@ describe "parse_tree and scan_intrinsic_subtree" {
             panic "unexpected param mode decode error: §"(types.format_codec_error(err))
         }
     }
-}
 
+    test "read_intrinsic_path accepts subvariants and rejects sequence or atom payloads" {
+        let types.MirLimits d ← types.default_limits()
+        let list<string> wires ← [
+            runtime_call_doc("(Collection (newtype Length))"),
+            runtime_call_doc("(TensorLimes (newtype (Builtin (newtype Wrap))))"),
+            runtime_call_doc("(DeviceBlock (newtype (Enter (struct ((omnia ~false) (handler 1))))))"),
+            runtime_call_doc("(TensorPermute (newtype (0 1 2)))"),
+            runtime_call_doc("(TensorPermute (newtype (0 1)))"),
+            runtime_call_doc("(Tag (newtype ~nil))"),
+            runtime_call_doc("(Tag (newtype 42))"),
+            runtime_call_doc("(Tag (newtype (bytes 1 2)))"),
+            runtime_call_doc("(Tag (newtype (f64-bits 123)))")
+        ]
+        let list<list<string>> expected_paths ← [
+            ["Collection", "Length"],
+            ["TensorLimes", "Builtin"],
+            ["DeviceBlock", "Enter"],
+            ["TensorPermute"],
+            ["TensorPermute"],
+            ["Tag"],
+            ["Tag"],
+            ["Tag"],
+            ["Tag"]
+        ]
+
+        for exclusive wires.length() let i {
+            do {
+                let arena.ArenaDocument doc ← decode_arena_bounded(wires[i] ↦ list<b8>, d)
+                let ir.MirStatementKind st ← doc.program.functions[0].blocks[0].statements[0].kind
+
+                match st {
+                    case ir.MirStatementKind.RuntimeCall let ?, call {
+                        assert call.intrinsic_path.length() ≡ expected_paths[i].length()
+
+                        for exclusive expected_paths[i].length() let j {
+                            assert call.intrinsic_path[j] ≡ expected_paths[i][j]
+                        }
+                    }
+                    case _ then panic "expected RuntimeCall"
+                }
+            }
+            catch err {
+                panic "unexpected intrinsic_path decode error at §: §"(i, types.format_codec_error(err))
+            }
+        }
+    }
+}
