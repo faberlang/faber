@@ -22,6 +22,19 @@ fn expect_decode_err(string src, string expected_name) → void {
     }
 }
 
+fn expect_decode_err_msg(string src, string expected_name, string expected_msg) → void {
+    do {
+        air.decode(src)
+        panic "expected decode error " + expected_name
+    }
+    catch err {
+        let string got ← air.codec_error_name(err)
+        let string msg ← air.format_codec_error(err)
+        assert got ≡ expected_name
+        assert msg ≡ expected_msg
+    }
+}
+
 fn expect_validate_err(string src, string expected_name) → void {
     do {
         let ir.AirDocument doc ← air.decode(src)
@@ -168,7 +181,7 @@ main {
     checks ↑
 
     # 4. Bad (device ...) value
-    expect_decode_err(«(air (schema 1)↵  (types (t0 (f32)))↵  (origins (o0 (def 1) (span 0 1) (role primal)))↵  (functions↵    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device maybe)↵      (params) (ret t0) (body (block (span 0 1)))))↵  (companions))», "malformed")
+    expect_decode_err_msg(«(air (schema 1)↵  (types (t0 (f32)))↵  (origins (o0 (def 1) (span 0 1) (role primal)))↵  (functions↵    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device maybe)↵      (params) (ret t0) (body (block (span 0 1)))))↵  (companions))», "malformed", "device expects true or false")
     checks ↑
 
     # 5. Duplicate record field
@@ -266,6 +279,10 @@ main {
     # 26. Valid nested block, if, and match numeric materializations accepted
     expect_validate_ok(«(air (schema 1)↵  (types (t0 (exact)) (t1 (f32)) (t2 (bool)))↵  (origins (o0 (def 1) (span 0 1) (role primal)))↵  (functions↵    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)↵      (params (param v0 (source (def 2)) (name "flag") (ty t2) (mode owned) (span 0 1)))↵      (ret t1)↵      (body (block (span 0 1)↵        (bind v1 (ty t0) (origin o0) (span 0 1) (literal (exact_dec "1.0")))↵        (bind v2 (ty t1) (origin o0) (span 0 1)↵          (block (span 0 1)↵            (bind v3 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵            (result v3)))↵        (bind v4 (ty t1) (origin o0) (span 0 1)↵          (if v0↵            (block (span 0 1)↵              (bind v5 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵              (result v5))↵            (block (span 0 1)↵              (bind v6 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵              (result v6))))↵        (bind v7 (ty t1) (origin o0) (span 0 1)↵          (match (scrutinees v0)↵            (arm (span 0 1) (patterns (wildcard))↵              (block (span 0 1)↵                (bind v8 (ty t1) (origin o0) (span 0 1) (materialize f32 v1))↵                (result v8)))))↵        (result v7)))))↵  (companions))»)
     checks ↑
+
+    # 27. Malformed bool literal token rejected
+    expect_decode_err_msg(«(air (schema 1)↵  (types (t0 (bool)))↵  (origins (o0 (def 1) (span 0 1) (role primal)))↵  (functions↵    (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1) (device false)↵      (params) (ret t0)↵      (body (block (span 0 1)↵        (bind v0 (ty t0) (origin o0) (span 0 1) (literal (bool bogus)))↵        (result v0)))))↵  (companions))», "malformed", "bool expects true or false")
+    checks ↑
     checks ← checks + check_origin_cases()
     checks ← checks + check_companion_cases()
     checks ← checks + check_type_handle_cases()
@@ -274,4 +291,4 @@ main {
 }
 
 +++ text stdout
-air negative ok: 46 checks
+air negative ok: 47 checks
