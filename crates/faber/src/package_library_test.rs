@@ -868,3 +868,327 @@ main {
             .collect::<Vec<_>>()
     );
 }
+
+fn build_library_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut compressed = Vec::new();
+    {
+        let encoder =
+            flate2::write::GzEncoder::new(&mut compressed, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        for (name, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, name, *data)
+                .expect("append library tar entry");
+        }
+        let encoder = builder.into_inner().expect("finish tar");
+        encoder.finish().expect("finish gzip");
+    }
+    compressed
+}
+
+#[test]
+fn managed_any_library_install_aliased_nested_and_offline_locked_rebuild() {
+    use super::release_registry::{
+        FaberCompatibility, FetchError, InstallOptions, PackageRole, RegistryTransport,
+        ScopedInstallOutcome, ScopedSpec, install_scoped, list_installed,
+    };
+    use handroll::sha256_hex;
+    use radix::program::library::LibraryHomeKind;
+    use semver::Version;
+    use std::collections::HashMap;
+
+    struct LocalMirrorTransport {
+        routes: HashMap<String, Vec<u8>>,
+    }
+
+    impl RegistryTransport for LocalMirrorTransport {
+        fn fetch_bytes(&mut self, url: &str) -> Result<Vec<u8>, FetchError> {
+            self.routes
+                .get(url)
+                .cloned()
+                .ok_or_else(|| FetchError::NotFound(format!("404 {url}")))
+        }
+    }
+
+    let root = test_temp_dir("managed-any-library-e2e");
+    let managed_root = root.join("faber-home");
+    let download_base = "https://github.com/acme/releases/releases/download";
+    let catalog_url = "https://github.com/acme/releases/releases/download/catalog/slabkit.json";
+
+    // Synthetic pure-Faber `"any"`-target library with nested `slab/*` modules + self-import.
+    let lib_manifest = br#"[package]
+name = "slabkit"
+version = "1.0.0"
+
+[library]
+provider = "slabkit"
+
+[paths]
+source = "src"
+
+[build]
+kind = "lib"
+targets = ["rust", "clif"]
+"#;
+    let id_fab = r#"+++
+locale = "en"
++++
+@ public
+fn slab_tag() → text {
+    return "slab-001"
+}
+"#
+    .as_bytes();
+    let kernels_fab = r#"+++
+locale = "en"
++++
+import from "slabkit:slab/id" id
+
+@ public
+fn kernel_summary() → text {
+    return id.slab_tag()
+}
+"#
+    .as_bytes();
+    let archive = build_library_tar_gz(&[
+        ("slabkit-v1.0.0/faber.toml", lib_manifest),
+        ("slabkit-v1.0.0/src/slab/id.fab", id_fab),
+        ("slabkit-v1.0.0/src/slab/kernels.fab", kernels_fab),
+    ]);
+    let archive_sha = sha256_hex(&archive);
+    let archive_name = "slabkit-v1.0.0-any.tar.gz";
+    let sha_name = "slabkit-v1.0.0-any.tar.gz.sha256";
+    let id_name = "slabkit-v1.0.0-any.identity.json";
+
+    let mut routes = HashMap::new();
+    routes.insert(
+        format!("{download_base}/slabkit-v1.0.0/{archive_name}"),
+        archive,
+    );
+    routes.insert(
+        format!("{download_base}/slabkit-v1.0.0/{sha_name}"),
+        format!("{archive_sha}  {archive_name}\n").into_bytes(),
+    );
+    routes.insert(
+        format!("{download_base}/slabkit-v1.0.0/{id_name}"),
+        serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "slabkit",
+            "faber": ">=1.35.0, <2.0.0",
+            "protocol_version": 1,
+            "schema_versions": {},
+            "commit": "abcdef01",
+            "target_triple": "any",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        }))
+        .expect("serialize identity json"),
+    );
+    routes.insert(
+        catalog_url.to_owned(),
+        serde_json::to_vec(&serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "role": "library",
+            "provider": "slabkit",
+            "releases": [{
+                "version": "1.0.0",
+                "tag": "slabkit-v1.0.0",
+                "faber": ">=1.35.0, <2.0.0",
+                "protocol_version": 1,
+                "schema_versions": {},
+                "assets": {
+                    "any": {
+                        "archive": archive_name,
+                        "sha256": sha_name,
+                        "identity": id_name,
+                    }
+                }
+            }]
+        }))
+        .expect("serialize catalog json"),
+    );
+
+    let mut transport = LocalMirrorTransport { routes };
+    let spec = ScopedSpec::parse("@acme/slabkit").expect("parse scoped spec");
+    let compat = FaberCompatibility::new(Version::new(1, 39, 0), 167, 2, 4, Some(1));
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some("x86_64-unknown-linux-gnu"),
+        base_url: None,
+    };
+    let ScopedInstallOutcome::Installed(summary) = install_scoped(
+        &managed_root,
+        &spec,
+        &compat,
+        &options,
+        &mut transport,
+        &|_, _| Ok(()),
+    )
+    .expect("install any-target library into clean managed home") else {
+        panic!("expected Installed outcome");
+    };
+    assert_eq!(summary.role, PackageRole::Library);
+    assert_eq!(summary.package, "@acme/slabkit");
+    assert_eq!(summary.version, "1.0.0");
+    let receipts = list_installed(&managed_root).expect("list installed receipts");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].installed_versions[0].target_triple, "any");
+
+    // 1. Unlocked consumer resolving against the managed home (no `--library-home`) via alias + scoped.
+    let unlocked_app = root.join("unlocked-app");
+    fs::create_dir_all(unlocked_app.join("src")).expect("create unlocked app src");
+    fs::write(
+        unlocked_app.join("faber.toml"),
+        r#"[package]
+name = "unlocked-app"
+version = "0.1.0"
+
+[paths]
+entry = "src/main.fab"
+
+[dependencies]
+slab = "@acme/slabkit"
+"#,
+    )
+    .expect("write unlocked app manifest");
+    fs::write(
+        unlocked_app.join("src/main.fab"),
+        r#"import from "slab:slab/kernels" kernels
+import from "@acme/slabkit:slab/id" id
+
+main {
+    print kernels.kernel_summary()
+    print id.slab_tag()
+}
+"#,
+    )
+    .expect("write unlocked app entry");
+
+    let managed_libs = managed_root.join("libraries");
+    thread_local! {
+        static TEST_MANAGED_LIBS: std::cell::RefCell<Option<PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    TEST_MANAGED_LIBS.with(|slot| *slot.borrow_mut() = Some(managed_libs));
+    fn managed_resolver_for_test(
+        _config: &Config,
+        package_root: &Path,
+    ) -> Result<LibraryResolver, Vec<Diagnostic>> {
+        let manifest_path = package_root.join(super::MANIFEST_FILE);
+        let manifest = super::read_manifest(&manifest_path).map_err(|diag| vec![*diag])?;
+        let aliases = radix::program::manifest::validate_dependencies_table(
+            &manifest.dependencies,
+            &manifest_path,
+        )
+        .map_err(|diag| vec![*diag])?;
+        let libs = TEST_MANAGED_LIBS.with(|slot| slot.borrow().clone().expect("managed libs"));
+        Ok(crate::library::with_embedded_norma_fallback(
+            LibraryResolver::new(libs)
+                .with_home_kind(LibraryHomeKind::Managed)
+                .with_dependency_aliases(aliases),
+        ))
+    }
+    // Verify managed home check succeeds without setting `Config.library_home`.
+    let managed_seams = radix::program::analyze::AnalysisSeams {
+        locale_loader: faber_analysis_seams().locale_loader,
+        manifest_validator: faber_analysis_seams().manifest_validator,
+        resolver_for_package: managed_resolver_for_test,
+    };
+    let unlocked_diags =
+        radix::program::analyze::check_package(&Config::default(), &unlocked_app, &managed_seams);
+    TEST_MANAGED_LIBS.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        !unlocked_diags.iter().any(Diagnostic::is_error),
+        "managed home aliased + nested self-import check failed: {unlocked_diags:?}"
+    );
+
+    // Drop transport to enforce offline boundary from here onward.
+    drop(transport);
+
+    // 2. Locked offline rebuild (`faber.lock`, `Config::default()`, NO `--library-home`, NO network).
+    let locked_app = root.join("locked-app");
+    fs::create_dir_all(locked_app.join("src")).expect("create locked app src");
+    fs::write(
+        locked_app.join("faber.toml"),
+        r#"[package]
+name = "locked-app"
+version = "0.1.0"
+
+[paths]
+entry = "src/main.fab"
+
+[build]
+kind = "bin"
+target = "rust"
+
+[dependencies]
+slab = "@acme/slabkit"
+"#,
+    )
+    .expect("write locked app manifest");
+    fs::write(
+        locked_app.join("faber.lock"),
+        format!(
+            r#"[[package]]
+name = "@acme/slabkit"
+version = "1.0.0"
+source = "release:@acme/slabkit"
+package_root = "{}"
+kind = "lib"
+target_language = "faber"
+target_triple = "any"
+target_manifest = ""
+interface_root = "{}"
+artifact = ""
+crate = "slabkit"
+rustc = ""
+content_sha256 = "{archive_sha}"
+"#,
+            summary.active_path.display(),
+            summary.active_path.join("src").display(),
+        ),
+    )
+    .expect("write locked app faber.lock");
+    fs::write(
+        locked_app.join("src/main.fab"),
+        r#"import from "slab:slab/kernels" kernels
+import from "@acme/slabkit:slab/id" id
+
+main {
+    print kernels.kernel_summary()
+    print id.slab_tag()
+}
+"#,
+    )
+    .expect("write locked app entry");
+
+    let locked_check = check_with_faber_seams(&Config::default(), &locked_app);
+    assert!(
+        !locked_check.iter().any(Diagnostic::is_error),
+        "locked offline check failed: {locked_check:?}"
+    );
+
+    let locked_compile = compile_with_faber_seams(&Config::default(), &locked_app);
+    assert!(
+        !locked_compile.diagnostics.iter().any(Diagnostic::is_error),
+        "locked offline compile failed: {:?}",
+        locked_compile.diagnostics
+    );
+    assert!(
+        locked_compile
+            .output
+            .as_deref()
+            .is_some_and(|out| !out.is_empty()),
+        "locked offline compile produced empty output"
+    );
+}

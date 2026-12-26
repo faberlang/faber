@@ -1850,3 +1850,346 @@ fn scoped_emitter_install_update_and_remove_work_cross_platform() {
             .exists()
     );
 }
+
+#[test]
+fn library_identity_missing_and_mismatched_target_triple_diagnostics() {
+    let download_base = "https://github.com/acme/releases/releases/download";
+    let catalog_url = "https://github.com/acme/releases/releases/download/catalog/slabkit.json";
+    let manifest = b"[package]\nname = \"slabkit\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"slabkit\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n";
+    let id_src = b"+++\nlocale = \"en\"\n+++\n@ public\nfn tag() -> text { return \"slab\" }\n";
+    let archive = build_tar_gz(&[
+        ("slabkit-v1.0.0/faber.toml", manifest),
+        ("slabkit-v1.0.0/src/slab/id.fab", id_src),
+    ]);
+    let archive_sha = sha256_hex(&archive);
+    let archive_name = "slabkit-v1.0.0-any.tar.gz";
+    let sha_name = "slabkit-v1.0.0-any.tar.gz.sha256";
+    let id_name = "slabkit-v1.0.0-any.identity.json";
+    let spec = ScopedSpec::parse("@acme/slabkit").expect("parse spec");
+    let compat = test_compat("1.35.0", 158);
+    let verify = |_b: &Path, _t: &str| Ok(());
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some("aarch64-apple-darwin"),
+        base_url: None,
+    };
+
+    let install_with_identity = |asset_key: &str,
+                                 selected_id_name: &str,
+                                 selected_archive_name: &str,
+                                 selected_sha_name: &str,
+                                 identity_json: serde_json::Value| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path().join("faber-home");
+        let mut transport = MemoryTransport::new();
+        transport.insert_bytes(
+            format!("{download_base}/slabkit-v1.0.0/{selected_archive_name}"),
+            archive.clone(),
+        );
+        transport.insert_bytes(
+            format!("{download_base}/slabkit-v1.0.0/{selected_sha_name}"),
+            format!("{archive_sha}  {selected_archive_name}\n").into_bytes(),
+        );
+        transport.insert_json(
+            format!("{download_base}/slabkit-v1.0.0/{selected_id_name}"),
+            &identity_json,
+        );
+        transport.insert_json(
+            catalog_url,
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@acme/slabkit",
+                "component": "slabkit",
+                "role": "library",
+                "provider": "slabkit",
+                "releases": [{
+                    "version": "1.0.0",
+                    "tag": "slabkit-v1.0.0",
+                    "faber": ">=1.35.0, <2.0.0",
+                    "protocol_version": 1,
+                    "schema_versions": {},
+                    "assets": {
+                        asset_key: {
+                            "archive": selected_archive_name,
+                            "sha256": selected_sha_name,
+                            "identity": selected_id_name,
+                        }
+                    }
+                }]
+            }),
+        );
+        install_scoped(&home, &spec, &compat, &options, &mut transport, &verify)
+            .expect_err("invalid identity target_triple must fail")
+    };
+
+    // 1. Missing `target_triple` in catalog `.identity.json` names identity file and expected `any`.
+    let err_missing = install_with_identity(
+        "any",
+        id_name,
+        archive_name,
+        sha_name,
+        serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "slabkit",
+            "faber": ">=1.35.0, <2.0.0",
+            "protocol_version": 1,
+            "schema_versions": {},
+            "commit": "01234567",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        }),
+    );
+    assert!(err_missing.contains(id_name), "{err_missing}");
+    assert!(err_missing.contains("target_triple"), "{err_missing}");
+    assert!(err_missing.contains("any"), "{err_missing}");
+
+    // 2. Mismatched `target_triple` on `"any"` catalog asset names identity file and expected `any`.
+    let err_mismatch_any = install_with_identity(
+        "any",
+        id_name,
+        archive_name,
+        sha_name,
+        serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "slabkit",
+            "faber": ">=1.35.0, <2.0.0",
+            "protocol_version": 1,
+            "schema_versions": {},
+            "commit": "01234567",
+            "target_triple": "x86_64-unknown-linux-gnu",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        }),
+    );
+    assert!(err_mismatch_any.contains(id_name), "{err_mismatch_any}");
+    assert!(
+        err_mismatch_any.contains("x86_64-unknown-linux-gnu"),
+        "{err_mismatch_any}"
+    );
+    assert!(
+        err_mismatch_any.contains("expected `any`"),
+        "{err_mismatch_any}"
+    );
+
+    // 3. Mismatched `target_triple` on host-triple asset names identity file and expected host triple.
+    let host_id_name = "slabkit-v1.0.0-aarch64-apple-darwin.identity.json";
+    let host_archive = "slabkit-v1.0.0-aarch64-apple-darwin.tar.gz";
+    let host_sha = "slabkit-v1.0.0-aarch64-apple-darwin.tar.gz.sha256";
+    let err_mismatch_host = install_with_identity(
+        "aarch64-apple-darwin",
+        host_id_name,
+        host_archive,
+        host_sha,
+        serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "slabkit",
+            "faber": ">=1.35.0, <2.0.0",
+            "protocol_version": 1,
+            "schema_versions": {},
+            "commit": "01234567",
+            "target_triple": "any",
+            "archive": host_archive,
+            "archiveSha256": archive_sha,
+        }),
+    );
+    assert!(
+        err_mismatch_host.contains(host_id_name),
+        "{err_mismatch_host}"
+    );
+    assert!(
+        err_mismatch_host.contains("expected `aarch64-apple-darwin`"),
+        "{err_mismatch_host}"
+    );
+
+    // 4. Repo-releases fallback rejects mismatched `target_triple` naming identity file and `any`.
+    {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path().join("faber-home");
+        let mut transport = MemoryTransport::new();
+        transport.insert_not_found(catalog_url);
+        transport.insert_json(
+            "https://api.github.com/repos/acme/slabkit/releases?per_page=100&page=1",
+            &serde_json::json!([{
+                "tag_name": "v1.0.0",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                    { "name": archive_name },
+                    { "name": sha_name },
+                    { "name": id_name },
+                ]
+            }]),
+        );
+        transport.insert_json(
+            format!("https://github.com/acme/slabkit/releases/download/v1.0.0/{id_name}"),
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "package": "@acme/slabkit",
+                "component": "slabkit",
+                "version": "1.0.0",
+                "role": "library",
+                "provider": "slabkit",
+                "faber": ">=1.35.0, <2.0.0",
+                "protocol_version": 1,
+                "schema_versions": {},
+                "commit": "01234567",
+                "target_triple": "x86_64-unknown-linux-gnu",
+                "archive": archive_name,
+                "archiveSha256": archive_sha,
+            }),
+        );
+        let err_repo = install_scoped(&home, &spec, &compat, &options, &mut transport, &verify)
+            .expect_err("repo release with mismatched target_triple must fail");
+        assert!(err_repo.contains(id_name), "{err_repo}");
+        assert!(err_repo.contains("expected `any`"), "{err_repo}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn managed_library_any_install_in_toolchain_and_reused_local_offline() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let home = dir.path().join("faber-home");
+    let tc_dir = home.join("toolchains/1.39.0");
+    fs::create_dir_all(&tc_dir).expect("toolchain dir");
+    let download_base = "https://github.com/acme/releases/releases/download";
+    let catalog_url = "https://github.com/acme/releases/releases/download/catalog/slabkit.json";
+
+    let manifest = b"[package]\nname = \"slabkit\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"slabkit\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n";
+    let id_src =
+        b"+++\nlocale = \"en\"\n+++\n@ public\nfn slab_tag() -> text { return \"slab-001\" }\n";
+    let kernels_src = b"+++\nlocale = \"en\"\n+++\nimport from \"slabkit:slab/id\" id\n\n@ public\nfn kernel_tag() -> text { return id.slab_tag() }\n";
+    let archive = build_tar_gz(&[
+        ("slabkit-v1.0.0/faber.toml", manifest),
+        ("slabkit-v1.0.0/src/slab/id.fab", id_src),
+        ("slabkit-v1.0.0/src/slab/kernels.fab", kernels_src),
+    ]);
+    let archive_sha = sha256_hex(&archive);
+    let archive_name = "slabkit-v1.0.0-any.tar.gz";
+    let sha_name = "slabkit-v1.0.0-any.tar.gz.sha256";
+    let id_name = "slabkit-v1.0.0-any.identity.json";
+
+    let mut transport = MemoryTransport::new();
+    transport.insert_bytes(
+        format!("{download_base}/slabkit-v1.0.0/{archive_name}"),
+        archive,
+    );
+    transport.insert_bytes(
+        format!("{download_base}/slabkit-v1.0.0/{sha_name}"),
+        format!("{archive_sha}  {archive_name}\n").into_bytes(),
+    );
+    transport.insert_json(
+        format!("{download_base}/slabkit-v1.0.0/{id_name}"),
+        &serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "version": "1.0.0",
+            "role": "library",
+            "provider": "slabkit",
+            "faber": ">=1.35.0, <2.0.0",
+            "protocol_version": 1,
+            "schema_versions": {},
+            "commit": "01234567",
+            "target_triple": "any",
+            "archive": archive_name,
+            "archiveSha256": archive_sha,
+        }),
+    );
+    transport.insert_json(
+        catalog_url,
+        &serde_json::json!({
+            "schemaVersion": 1,
+            "package": "@acme/slabkit",
+            "component": "slabkit",
+            "role": "library",
+            "provider": "slabkit",
+            "releases": [{
+                "version": "1.0.0",
+                "tag": "slabkit-v1.0.0",
+                "faber": ">=1.35.0, <2.0.0",
+                "protocol_version": 1,
+                "schema_versions": {},
+                "assets": {
+                    "any": {
+                        "archive": archive_name,
+                        "sha256": sha_name,
+                        "identity": id_name,
+                    }
+                }
+            }]
+        }),
+    );
+
+    let spec = ScopedSpec::parse("@acme/slabkit").expect("parse spec");
+    let compat = test_compat("1.39.0", 167);
+    let options = InstallOptions {
+        force: false,
+        host_triple: Some("x86_64-unknown-linux-gnu"),
+        base_url: None,
+    };
+    let verify = |_b: &Path, _t: &str| Ok(());
+    let outcome = install_scoped_in_toolchain(
+        &home,
+        &tc_dir,
+        &spec,
+        &compat,
+        &options,
+        &mut transport,
+        &verify,
+    )
+    .expect("install any-target library in toolchain");
+    let ScopedInstallOutcome::Installed(summary) = outcome else {
+        panic!("expected Installed outcome");
+    };
+    assert_eq!(summary.role, PackageRole::Library);
+    assert_eq!(summary.version, "1.0.0");
+    assert!(!summary.reused_local);
+    assert!(summary.active_path.join("faber.toml").is_file());
+    assert!(summary.active_path.join("src/slab/kernels.fab").is_file());
+
+    let receipts = list_installed(&home).expect("list installed");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].role, PackageRole::Library);
+    assert_eq!(receipts[0].provider.as_deref(), Some("slabkit"));
+    assert_eq!(receipts[0].installed_versions[0].target_triple, "any");
+
+    // Re-running with catalog-only metadata reuses the local store copy without downloading archive.
+    let mut catalog_only = MemoryTransport::new();
+    catalog_only.insert_bytes(
+        catalog_url,
+        transport
+            .routes
+            .get(catalog_url)
+            .expect("catalog")
+            .clone()
+            .expect("ok"),
+    );
+    let reused = install_scoped_in_toolchain(
+        &home,
+        &tc_dir,
+        &spec,
+        &compat,
+        &options,
+        &mut catalog_only,
+        &verify,
+    )
+    .expect("reuse local store library");
+    let ScopedInstallOutcome::Installed(reused_summary) = reused else {
+        panic!("expected Installed outcome on reuse");
+    };
+    assert!(reused_summary.reused_local);
+    assert_eq!(catalog_only.requests, vec![catalog_url.to_owned()]);
+}

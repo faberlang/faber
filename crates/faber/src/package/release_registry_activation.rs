@@ -12,14 +12,15 @@ use semver::Version;
 
 use super::{
     EXE_SUFFIX, FaberCompatibility, InstallOptions, InstallSummary, InstalledVersionRecord,
-    PackageRole, PackageSyncReport, PackageSyncStatus, RegistryTransport, ReleaseReceipt,
-    ResolveOutcome, ResolvedRelease, SCHEMA_VERSION, ScopedInstallOutcome, ScopedSpec,
-    check_release_compatibility, device_active_name, device_versioned_name, emitter_active_name,
-    emitter_versioned_name, extract_archive_binary, extract_library_archive, has_dev_link,
-    has_device_dev_link, host_triple, list_installed, parse_checksum, point_relative_symlink,
-    read_active_target, read_receipt, receipt_path, remove_active_slot, resolve_scoped,
-    sha256_file_hex, strip_exe_suffix, validate_device_target, validate_emitter_target,
-    validate_library_provider, verify_identity, write_receipt,
+    PackageRole, PackageSyncReport, PackageSyncStatus, RegistryTransport, ReleaseIdentity,
+    ReleaseReceipt, ResolveOutcome, ResolvedRelease, SCHEMA_VERSION, ScopedInstallOutcome,
+    ScopedSpec, check_release_compatibility, device_active_name, device_versioned_name,
+    emitter_active_name, emitter_versioned_name, extract_archive_binary, extract_library_archive,
+    has_dev_link, has_device_dev_link, host_triple, list_installed, parse_checksum,
+    parse_hex_digest, parse_identity_receipt, point_relative_symlink, read_active_target,
+    read_receipt, receipt_path, remove_active_slot, resolve_scoped, sha256_file_hex,
+    strip_exe_suffix, valid_identifier, validate_device_target, validate_emitter_target,
+    validate_library_provider, write_receipt,
 };
 use crate::package::toolchain;
 
@@ -542,6 +543,100 @@ fn stage_and_activate_library(
     Ok((Some(provider), None, active_path, versioned_path))
 }
 
+/// Validate a downloaded `.identity.json` against the resolved release and active `faber`.
+fn verify_identity(
+    identity: &ReleaseIdentity,
+    resolved: &ResolvedRelease,
+    compat: &FaberCompatibility,
+) -> Result<(String, Option<String>), String> {
+    if identity.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported identity schemaVersion {} (expected {SCHEMA_VERSION})",
+            identity.schema_version
+        ));
+    }
+    if identity.package != resolved.spec.canonical_name() {
+        return Err(format!(
+            "identity package `{}` does not match `{}`",
+            identity.package,
+            resolved.spec.canonical_name()
+        ));
+    }
+    if identity.component != resolved.component || !valid_identifier(&identity.component) {
+        return Err(format!(
+            "identity component `{}` does not match `{}`",
+            identity.component, resolved.component
+        ));
+    }
+    if identity.version != resolved.release.version {
+        return Err(format!(
+            "identity version `{}` does not match release `{}`",
+            identity.version, resolved.release.version
+        ));
+    }
+    if identity.role != resolved.role {
+        return Err(format!(
+            "identity role `{}` does not match expected `{}`",
+            identity.role.as_str(),
+            resolved.role.as_str()
+        ));
+    }
+    if identity.target != resolved.target {
+        return Err(format!(
+            "identity target `{:?}` does not match expected `{:?}`",
+            identity.target, resolved.target
+        ));
+    }
+    if identity.archive != resolved.asset.archive {
+        return Err(format!(
+            "identity archive `{}` does not match expected `{}`",
+            identity.archive, resolved.asset.archive
+        ));
+    }
+    if identity.target_triple != resolved.selected_triple {
+        return Err(format!(
+            "identity receipt `{}` has target_triple `{}`, expected `{}`",
+            resolved.asset.identity, identity.target_triple, resolved.selected_triple
+        ));
+    }
+    let version = Version::parse(&identity.version)
+        .map_err(|err| format!("invalid identity version `{}`: {err}", identity.version))?;
+    if let Err(reasons) = check_release_compatibility(
+        identity.role,
+        &version,
+        &identity.faber,
+        identity.protocol_version,
+        &identity.schema_versions,
+        compat,
+    ) {
+        return Err(format!(
+            "identity receipt for {}@{} is incompatible with {}: {}",
+            identity.package,
+            identity.version,
+            compat.summary(),
+            reasons.join("; ")
+        ));
+    }
+    let archive_sha256 = parse_hex_digest(&identity.archive_sha256, "identity archiveSha256")?;
+    let binary_sha256 = match identity.role {
+        PackageRole::Emitter | PackageRole::Device => {
+            let kind = identity.role.as_str();
+            let raw = identity
+                .binary_sha256
+                .as_deref()
+                .ok_or_else(|| format!("{kind} identity receipt is missing `binarySha256`"))?;
+            Some(parse_hex_digest(raw, "identity binarySha256")?)
+        }
+        PackageRole::Library => match identity.binary_sha256.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => {
+                Some(parse_hex_digest(raw, "identity binarySha256")?)
+            }
+            _ => None,
+        },
+    };
+    Ok((archive_sha256, binary_sha256))
+}
+
 /// Download, verify, stage, and activate a resolved release (emitter, device, or library).
 fn install_resolved_locked(
     home: &Path,
@@ -604,8 +699,12 @@ fn install_resolved_locked(
             let raw = transport
                 .fetch_bytes(&identity_url)
                 .map_err(|err| format!("cannot fetch identity receipt `{identity_url}`: {err}"))?;
-            serde_json::from_slice(&raw)
-                .map_err(|err| format!("cannot parse identity receipt `{identity_url}`: {err}"))?
+            parse_identity_receipt(
+                &raw,
+                &resolved.asset.identity,
+                &identity_url,
+                &resolved.selected_triple,
+            )?
         }
     };
     let (identity_archive_sha, identity_binary_sha) = verify_identity(&identity, resolved, compat)?;

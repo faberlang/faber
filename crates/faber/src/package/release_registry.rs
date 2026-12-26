@@ -954,7 +954,7 @@ fn valid_repo_segment(segment: &str) -> bool {
 }
 
 /// Validate an emitter target, library provider, or component identifier.
-fn valid_identifier(name: &str) -> bool {
+pub(super) fn valid_identifier(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -1470,8 +1470,8 @@ fn evaluate_repo_release_candidate(
     let raw_identity = transport
         .fetch_bytes(&identity_url)
         .map_err(|err| format!("cannot fetch identity receipt {identity_url}: {err}"))?;
-    let identity: ReleaseIdentity = serde_json::from_slice(&raw_identity)
-        .map_err(|err| format!("cannot parse identity receipt {identity_url}: {err}"))?;
+    let identity =
+        parse_identity_receipt(&raw_identity, identity_name, &identity_url, selected_triple)?;
     if identity.schema_version != SCHEMA_VERSION {
         return Ok(CandidateVerdict::Rejected(format!(
             "{version}: unsupported identity schemaVersion {}",
@@ -1489,6 +1489,12 @@ fn evaluate_repo_release_candidate(
         return Ok(CandidateVerdict::Rejected(format!(
             "{version}: identity version `{}` != tag `{version}`",
             identity.version
+        )));
+    }
+    if identity.target_triple != selected_triple {
+        return Ok(CandidateVerdict::Rejected(format!(
+            "{version}: identity receipt `{identity_name}` has target_triple `{}`, expected `{selected_triple}`",
+            identity.target_triple
         )));
     }
     let sha256_name = format!("{}.sha256", identity.archive);
@@ -1705,98 +1711,29 @@ pub fn resolve_scoped(
     }
 }
 
-/// Validate a downloaded `.identity.json` against the resolved release and active `faber`.
-fn verify_identity(
-    identity: &ReleaseIdentity,
-    resolved: &ResolvedRelease,
-    compat: &FaberCompatibility,
-) -> Result<(String, Option<String>), String> {
-    if identity.schema_version != SCHEMA_VERSION {
-        return Err(format!(
-            "unsupported identity schemaVersion {} (expected {SCHEMA_VERSION})",
-            identity.schema_version
-        ));
-    }
-    if identity.package != resolved.spec.canonical_name() {
-        return Err(format!(
-            "identity package `{}` does not match `{}`",
-            identity.package,
-            resolved.spec.canonical_name()
-        ));
-    }
-    if identity.component != resolved.component || !valid_identifier(&identity.component) {
-        return Err(format!(
-            "identity component `{}` does not match `{}`",
-            identity.component, resolved.component
-        ));
-    }
-    if identity.version != resolved.release.version {
-        return Err(format!(
-            "identity version `{}` does not match release `{}`",
-            identity.version, resolved.release.version
-        ));
-    }
-    if identity.role != resolved.role {
-        return Err(format!(
-            "identity role `{}` does not match expected `{}`",
-            identity.role.as_str(),
-            resolved.role.as_str()
-        ));
-    }
-    if identity.target != resolved.target {
-        return Err(format!(
-            "identity target `{:?}` does not match expected `{:?}`",
-            identity.target, resolved.target
-        ));
-    }
-    if identity.archive != resolved.asset.archive {
-        return Err(format!(
-            "identity archive `{}` does not match expected `{}`",
-            identity.archive, resolved.asset.archive
-        ));
-    }
-    if identity.target_triple != resolved.selected_triple {
-        return Err(format!(
-            "identity target_triple `{}` does not match expected `{}`",
-            identity.target_triple, resolved.selected_triple
-        ));
-    }
-    let version = Version::parse(&identity.version)
-        .map_err(|err| format!("invalid identity version `{}`: {err}", identity.version))?;
-    if let Err(reasons) = check_release_compatibility(
-        identity.role,
-        &version,
-        &identity.faber,
-        identity.protocol_version,
-        &identity.schema_versions,
-        compat,
-    ) {
-        return Err(format!(
-            "identity receipt for {}@{} is incompatible with {}: {}",
-            identity.package,
-            identity.version,
-            compat.summary(),
-            reasons.join("; ")
-        ));
-    }
-    let archive_sha256 = parse_hex_digest(&identity.archive_sha256, "identity archiveSha256")?;
-    let binary_sha256 = match identity.role {
-        PackageRole::Emitter | PackageRole::Device => {
-            let kind = identity.role.as_str();
-            let raw = identity
-                .binary_sha256
-                .as_deref()
-                .ok_or_else(|| format!("{kind} identity receipt is missing `binarySha256`"))?;
-            Some(parse_hex_digest(raw, "identity binarySha256")?)
+/// Deserialize a `.identity.json` receipt, naming the identity file and expected target if
+/// `target_triple` is missing or the payload cannot be parsed.
+pub(super) fn parse_identity_receipt(
+    raw: &[u8],
+    identity_name: &str,
+    identity_url: &str,
+    expected_triple: &str,
+) -> Result<ReleaseIdentity, String> {
+    serde_json::from_slice::<ReleaseIdentity>(raw).map_err(|err| {
+        let has_target_triple = match serde_json::from_slice::<serde_json::Value>(raw) {
+            Ok(value) => value.get("target_triple").is_some(),
+            // WHY: malformed JSON should report its syntax error rather than a missing field.
+            Err(_) => true,
+        };
+        if !has_target_triple {
+            return format!(
+                "identity receipt `{identity_name}` ({identity_url}) is missing required `target_triple` (expected `{expected_triple}`)"
+            );
         }
-        PackageRole::Library => match identity.binary_sha256.as_deref() {
-            Some(raw) if !raw.trim().is_empty() => {
-                Some(parse_hex_digest(raw, "identity binarySha256")?)
-            }
-            _ => None,
-        },
-    };
-    Ok((archive_sha256, binary_sha256))
+        format!(
+            "cannot parse identity receipt `{identity_name}` ({identity_url}) for expected target `{expected_triple}`: {err}"
+        )
+    })
 }
 
 /// Extract `bin/<component>` (regular file only) from a verified gzip tar archive into `dest`,

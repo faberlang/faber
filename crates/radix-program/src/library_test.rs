@@ -1435,3 +1435,120 @@ fn rust_library_path_helpers_derive_paths_from_neutral_identity_and_reject_rust_
         );
     }
 }
+
+#[test]
+fn managed_home_resolves_scoped_aliased_and_nested_self_imports() {
+    let root = temp_root("managed-nested-self-import");
+    let managed_home = root.join("libraries");
+    let owner_dir = managed_home.join("@acme");
+    let versioned_root = owner_dir.join("slabkit-1.0.0");
+    fs::create_dir_all(versioned_root.join("src/slab")).expect("mkdir versioned");
+    fs::write(
+        versioned_root.join("faber.toml"),
+        "[package]\nname = \"slabkit\"\nversion = \"1.0.0\"\n\n[library]\nprovider = \"slabkit\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"clif\"]\n",
+    )
+    .expect("write library manifest");
+    write_en_fab_file(
+        &versioned_root.join("src/slab/id.fab"),
+        "@ public\nfn slab_tag() -> text { return \"slab-001\" }\n",
+    );
+    write_en_fab_file(
+        &versioned_root.join("src/slab/kernels.fab"),
+        "import from \"slabkit:slab/id\" id\n@ public\nfn kernel_tag() -> text { return id.slab_tag() }\n",
+    );
+
+    let active_root = owner_dir.join("slabkit");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("slabkit-1.0.0", &active_root).expect("symlink active library");
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(active_root.join("src/slab")).expect("mkdir active");
+        fs::copy(
+            versioned_root.join("faber.toml"),
+            active_root.join("faber.toml"),
+        )
+        .expect("copy manifest");
+        fs::copy(
+            versioned_root.join("src/slab/id.fab"),
+            active_root.join("src/slab/id.fab"),
+        )
+        .expect("copy id");
+        fs::copy(
+            versioned_root.join("src/slab/kernels.fab"),
+            active_root.join("src/slab/kernels.fab"),
+        )
+        .expect("copy kernels");
+    }
+
+    let aliases = BTreeMap::from([("slab".to_owned(), "@acme/slabkit".to_owned())]);
+    let resolver = LibraryResolver::new(&managed_home)
+        .with_home_kind(LibraryHomeKind::Managed)
+        .with_dependency_aliases(aliases.clone());
+
+    let direct = resolver
+        .resolve("@acme/slabkit:slab/kernels")
+        .expect("direct scoped resolve")
+        .expect("resolved");
+    let aliased = resolver
+        .resolve("slab:slab/kernels")
+        .expect("aliased resolve")
+        .expect("resolved");
+    assert_eq!(direct.package, "@acme/slabkit");
+    assert_eq!(aliased.package, "@acme/slabkit");
+    assert_eq!(aliased.import_provider.as_deref(), Some("slab"));
+    assert_eq!(direct.interface_path, aliased.interface_path);
+    assert_eq!(
+        direct.module_path,
+        vec!["slab".to_owned(), "kernels".to_owned()]
+    );
+
+    // Transitive self-import using manifest `[library] provider = "slabkit"` and canonical scope.
+    let via_provider = resolver
+        .resolve_from_library(&aliased, "slabkit:slab/id")
+        .expect("provider self-import resolves")
+        .expect("resolved");
+    let via_scoped = resolver
+        .resolve_from_library(&aliased, "@acme/slabkit:slab/id")
+        .expect("scoped self-import resolves")
+        .expect("resolved");
+    assert_eq!(via_provider.package, "@acme/slabkit");
+    assert_eq!(via_scoped.package, "@acme/slabkit");
+    assert_eq!(via_provider.interface_path, via_scoped.interface_path);
+    assert_eq!(
+        via_provider.module_path,
+        vec!["slab".to_owned(), "id".to_owned()]
+    );
+
+    // Offline locked resolver with no library home (`None`) still resolves alias + self-imports.
+    let locked = BTreeMap::from([(
+        "@acme/slabkit".to_owned(),
+        LockedLibraryPackage {
+            name: "@acme/slabkit".to_owned(),
+            version: "1.0.0".to_owned(),
+            interface_root: active_root.join("src"),
+        },
+    )]);
+    let offline_locked = LibraryResolver::with_optional_home(None)
+        .with_dependency_aliases(aliases)
+        .with_package_lock(BTreeMap::new(), locked);
+    let locked_kernels = offline_locked
+        .resolve("slab:slab/kernels")
+        .expect("locked aliased resolve")
+        .expect("resolved");
+    assert_eq!(locked_kernels.package, "@acme/slabkit");
+    assert_eq!(
+        locked_kernels.interface_path,
+        active_root.join("src/slab/kernels.fab")
+    );
+    let locked_id = offline_locked
+        .resolve_from_library(&locked_kernels, "slabkit:slab/id")
+        .expect("locked nested self-import resolves")
+        .expect("resolved");
+    assert_eq!(locked_id.package, "@acme/slabkit");
+    assert_eq!(
+        locked_id.interface_path,
+        active_root.join("src/slab/id.fab")
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
