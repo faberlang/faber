@@ -597,7 +597,7 @@ fn run_clang_argv(list<string> argv, string clang_path, string emit_mode, string
 #   into an isolated temp output file, read raw bytes, and clean up the scratch
 #   directory on both success and failure.
 @ public
-fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, toolchain.DiscoveryConfig tc_cfg, bool thinlto coalesce false) → list<b8> ⇥ common.LlvmError {
+fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget ∪ none profile, toolchain.DiscoveryConfig tc_cfg, bool thinlto coalesce false, string scratch_parent coalesce "") → list<b8> ⇥ common.LlvmError {
     let string ? ← opt_flag(opt_level)
     let string ext ← output_extension(emit_mode)
 
@@ -612,7 +612,7 @@ fn compile_ll(string ll, string emit_mode, string opt_level, target.LlvmTarget �
     mut string tmp_dir ← ""
 
     do {
-        tmp_dir ← fs.create_temp_dir("", "faber-llvm-compile-")
+        tmp_dir ← fs.create_temp_dir(scratch_parent, "faber-llvm-compile-")
     }
     catch err {
         throw common.make_error("toolchain", ISSUE_TOOLCHAIN_FAILED, emit_mode, "failed to create temp directory: §"(err), protocol.EXIT_SOFTWARE)
@@ -916,17 +916,23 @@ describe "LLVM compile fail-closed guarantees" {
     test "fails closed on non-executable --clang override before creating scratch directories" {
         let string dir ← fs.create_temp_dir("", "faber-llvm-cmp-test-") ⊥ ""
         assert ¬ dir.is_empty()
+        let string scratch_root ← fs.join([dir, "scratch"])
+        fs.create_dir(scratch_root) ⊥ pass
         let string fake_clang ← fs.join([dir, "not_a_clang"])
         fs.write_file(fake_clang, "not executable") ⊥ pass
 
         do {
-            let _ ? ← cmp.compile_ll("; empty\n", "o", "none", null, toolchain.DiscoveryConfig { override_clang ← fake_clang })
+            let _ ? ← cmp.compile_ll("; empty\n", "o", "none", null, toolchain.DiscoveryConfig { override_clang ← fake_clang }, false, scratch_root)
             assert false
         }
         catch err {
             assert err.issue ≡ toolchain.ISSUE_PROBE_FAILED
             assert err.exit_code ≡ protocol.EXIT_SOFTWARE
         }
+
+        let list<string> entries ← fs.list_dir(scratch_root) ⊥ ["__list_failed__"]
+        assert entries.is_empty()
+        assert ¬ entries.any(fn (string entry) capture ∴ entry.contains("faber-llvm-compile-"))
 
         fs.remove_tree(dir) ⊥ pass
     }
