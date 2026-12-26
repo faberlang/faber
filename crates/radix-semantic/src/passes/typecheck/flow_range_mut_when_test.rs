@@ -389,3 +389,222 @@ fn call_default_clears(bool flag) → i32 {
         "call default inner store may be skipped on normal path and must clear n: {seen:?}"
     );
 }
+
+fn collect_binary_expr_ranges(
+    fixture: &AnalyzedFixture,
+) -> Vec<(
+    radix_hir::HirBinOp,
+    Option<radix_types::numeric_range::ExactRange>,
+)> {
+    #[derive(Default)]
+    struct BinIds(Vec<(radix_hir::HirId, radix_hir::HirBinOp)>);
+    impl HirVisitor for BinIds {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::Binary(op, ..) = expr.kind {
+                self.0.push((expr.id, op));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut ids = BinIds::default();
+    ids.visit_program(fixture.hir.as_ref().expect("hir"));
+    ids.0
+        .into_iter()
+        .map(|(id, op)| {
+            (
+                op,
+                fixture.shape_obligations.exact_host_exprs.get(&id).cloned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn convert_store_local_preserves_source_width_bound_like_explicit_conversion() {
+    let explicit = r"
+fn f(signed base) pure → signed {
+    let i32 n32 ← base ↦ i32 ⊥ 0
+    let i32 m32 ← (n32 * 5 - 11) / 2
+    let signed typed_v ← m32 ↦ signed
+    return when typed_v % 2 ≡ 0 then typed_v + 13 else typed_v - 7
+}
+";
+    let convert_store = r"
+fn f(signed base) pure → signed {
+    let i32 n32 ↤ base ⊥ 0
+    let i32 m32 ← (n32 * 5 - 11) / 2
+    let signed typed_v ↤ m32
+    return when typed_v % 2 ≡ 0 then typed_v + 13 else typed_v - 7
+}
+";
+    let explicit_reads = reads_en(explicit, "typed_v");
+    let store_reads = reads_en(convert_store, "typed_v");
+    let expected_i32 = Some(IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MIN)), false)),
+        hi: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MAX)), false)),
+        extra_hi: Vec::new(),
+    });
+    assert_eq!(explicit_reads.len(), 3, "{explicit_reads:?}");
+    assert_eq!(store_reads, explicit_reads);
+    assert!(
+        store_reads.iter().all(|read| *read == expected_i32),
+        "expected i32 bounds on all typed_v reads, got: {store_reads:?}"
+    );
+
+    let explicit_fixture = analyze_en(explicit);
+    let store_fixture = analyze_en(convert_store);
+    assert!(
+        explicit_fixture.is_ok(),
+        "{:?}",
+        explicit_fixture.diagnostics
+    );
+    assert!(store_fixture.is_ok(), "{:?}", store_fixture.diagnostics);
+    assert_eq!(
+        collect_binary_expr_ranges(&store_fixture),
+        collect_binary_expr_ranges(&explicit_fixture),
+        "convert-store and explicit conversion must preserve identical downstream expression bounds"
+    );
+}
+
+#[test]
+fn mutable_convert_init_and_convert_assign_preserve_bounds_and_loop_soundness() {
+    let mut_assign_explicit = r"
+fn assign_width(signed base) → signed {
+    let i32 m32 ← base ↦ i32 ⊥ 0
+    mut signed v ← 0
+    v ← m32 ↦ signed
+    return v
+}
+";
+    let mut_assign_convert_store = r"
+fn assign_width(signed base) → signed {
+    let i32 m32 ↤ base ⊥ 0
+    mut signed v ↤ m32
+    v ↤ m32
+    return v
+}
+";
+    let mut_assign_param = r"
+fn assign_param(i32 p) → signed {
+    mut signed v_exp ← 0
+    v_exp ← p ↦ signed
+    mut signed v_str ↤ p
+    v_str ↤ p
+    return v_exp + v_str
+}
+";
+    let explicit_reads = reads_en(mut_assign_explicit, "v");
+    let store_reads = reads_en(mut_assign_convert_store, "v");
+    let expected_i32 = Some(IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MIN)), false)),
+        hi: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MAX)), false)),
+        extra_hi: Vec::new(),
+    });
+    assert_eq!(explicit_reads, vec![expected_i32.clone()]);
+    assert_eq!(store_reads, vec![expected_i32]);
+    assert_eq!(
+        reads_en(mut_assign_param, "v_str"),
+        reads_en(mut_assign_param, "v_exp")
+    );
+
+    let self_update = r"
+fn step_convert() → signed {
+    mut signed v ↤ 10
+    v ↤ (v + 1) ⊥ v
+    return v
+}
+";
+    let seen = reads_en(self_update, "v");
+    assert_eq!(
+        seen,
+        vec![
+            Some(IntRange {
+                lo: Some(Endpoint::new(BoundKey::Const(10), false)),
+                hi: Some(Endpoint::new(BoundKey::Const(10), false)),
+                extra_hi: Vec::new(),
+            }),
+            Some(IntRange {
+                lo: Some(Endpoint::new(BoundKey::Const(10), false)),
+                hi: Some(Endpoint::new(BoundKey::Const(10), false)),
+                extra_hi: Vec::new(),
+            }),
+            Some(IntRange {
+                lo: Some(Endpoint::new(BoundKey::Const(10), false)),
+                hi: Some(Endpoint::new(BoundKey::Const(11), false)),
+                extra_hi: Vec::new(),
+            }),
+        ]
+    );
+
+    let loop_convert = r"
+fn loop_counter(i32 k) → signed {
+    mut signed acc ↤ 0
+    for range 0 ‥ k let idx {
+        let signed prev ← acc
+        acc ↤ (prev + 1) ⊥ 0
+    }
+    return acc
+}
+";
+    let loop_reads = reads_en(loop_convert, "acc");
+    assert_eq!(
+        loop_reads,
+        vec![None, None],
+        "loop-mutated convert-assign binding must drop pre-loop and body facts: {loop_reads:?}"
+    );
+}
+
+#[test]
+fn convert_store_fallback_and_lossy_policies_do_not_over_claim() {
+    let fallback_widens_source = r"
+fn with_fallback(signed base, signed fallback_val) → signed {
+    let i32 m32 ← base ↦ i32 ⊥ 0
+    let signed v_explicit ← m32 ↦ signed ⊥ fallback_val
+    let signed v_store ↤ m32 ⊥ fallback_val
+    let signed v_const_exp ← m32 ↦ signed ⊥ 0
+    let signed v_const_str ↤ m32 ⊥ 0
+    return v_explicit + v_store + v_const_exp + v_const_str
+}
+";
+    let explicit_reads = reads_en(fallback_widens_source, "v_explicit");
+    let store_reads = reads_en(fallback_widens_source, "v_store");
+    assert_eq!(store_reads, explicit_reads);
+    assert_eq!(
+        store_reads,
+        vec![None],
+        "fallback of wider type must clear i32 width bound: {store_reads:?}"
+    );
+    let expected_i32 = Some(IntRange {
+        lo: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MIN)), false)),
+        hi: Some(Endpoint::new(BoundKey::Const(i128::from(i32::MAX)), false)),
+        extra_hi: Vec::new(),
+    });
+    assert_eq!(
+        reads_en(fallback_widens_source, "v_const_str"),
+        vec![expected_i32.clone()]
+    );
+    assert_eq!(
+        reads_en(fallback_widens_source, "v_const_exp"),
+        vec![expected_i32]
+    );
+
+    let policy_targets = r"
+fn lossy_targets(i32 m32, signed big) → i32 {
+    let wrapping<i8> w ← big ↦ wrapping<i8>
+    let wrapping<i8> ws ↤ big
+    let saturating<i8> s ← big ↦ saturating<i8>
+    let saturating<i8> ss ↤ big
+    let i32 narrow_explicit ← m32 ↦ i32
+    let i32 narrow_store ↤ m32
+    return (w ↦ i32) + (ws ↦ i32) + (s ↦ i32) + (ss ↦ i32) + narrow_explicit + narrow_store
+}
+";
+    assert_eq!(reads_en(policy_targets, "w"), vec![None]);
+    assert_eq!(reads_en(policy_targets, "ws"), vec![None]);
+    assert_eq!(reads_en(policy_targets, "s"), vec![None]);
+    assert_eq!(reads_en(policy_targets, "ss"), vec![None]);
+    assert_eq!(
+        reads_en(policy_targets, "narrow_store"),
+        reads_en(policy_targets, "narrow_explicit")
+    );
+}

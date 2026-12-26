@@ -55,7 +55,7 @@ enum IntrinsicName {
 /// Keep declared/value-range and finite-arithmetic endpoints within `[-2^62, 2^62]`.
 /// Reject an out-of-envelope endpoint without diagnosing overflow or constraining the carrier's
 /// legal range. A bare `numerus` is unbounded for this purpose.
-fn finite(value: i128) -> Option<i128> {
+pub(super) fn finite(value: i128) -> Option<i128> {
     const LIMIT: i128 = 1 << 62;
     (-LIMIT..=LIMIT).contains(&value).then_some(value)
 }
@@ -76,7 +76,7 @@ fn const_of(endpoint: &Endpoint) -> Option<i128> {
 
 /// The lower endpoint to keep from several valid ones: the strongest absolute
 /// floor if any, else the first relation.
-fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
+pub(super) fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
     let candidates: Vec<Endpoint> = candidates.into_iter().collect();
     candidates
         .iter()
@@ -88,7 +88,7 @@ fn pick_lower(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint
 
 /// The upper endpoint to keep from several valid ones: the first relation if
 /// any, else the strongest absolute ceiling.
-fn pick_upper(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
+pub(super) fn pick_upper(candidates: impl IntoIterator<Item = Endpoint>) -> Option<Endpoint> {
     let candidates: Vec<Endpoint> = candidates.into_iter().collect();
     candidates
         .iter()
@@ -960,7 +960,7 @@ impl TypeChecker<'_> {
     /// Whether a conversion target preserves every successful integer value: plain
     /// trapping integers (including `inf`) and trapping ranged integers. Modular or
     /// saturating destinations can change a value and therefore cannot carry its facts.
-    fn is_value_preserving_integer_target(&self, ty: TypeId) -> bool {
+    pub(super) fn is_value_preserving_integer_target(&self, ty: TypeId) -> bool {
         let mut resolved = self.resolve_inferred_type(ty);
         loop {
             resolved = self.types.peel_access_marker(resolved).1;
@@ -1167,11 +1167,10 @@ impl TypeChecker<'_> {
                 implicit: Some(_),
                 ..
             } if self.is_plain_integer(*slot) => self.range_of_expr(source),
-            // A standard integer conversion to a trapping target keeps its source
-            // value on the success edge. A `⊥` recovery is another normal result,
-            // so join it with the successful range rather than letting the source's
-            // proof incorrectly describe the fallback. Custom conversion routes and
-            // `via` hints have no value-preservation contract here.
+            // A standard integer conversion or convert-store (`↦` / `↤`) to a
+            // trapping target keeps its source value on the success edge. A `⊥`
+            // recovery is another normal result, so join it with the successful
+            // range rather than letting the source's proof describe the fallback.
             HirExpressionKind::Conversion {
                 source,
                 target: radix_hir::HirConversionTarget::Type(slot),
@@ -1180,19 +1179,35 @@ impl TypeChecker<'_> {
                 route: None,
                 implicit: None,
                 ..
-            } if params.is_empty()
-                && self.is_value_preserving_integer_target(*slot)
-                && self.is_integer_expr(source) =>
-            {
-                let success = self.range_of_expr(source);
-                recovery.as_deref().map_or_else(
-                    || success.clone(),
-                    |fallback| {
-                        success
-                            .hull(&self.range_of_expr(fallback))
-                            .unwrap_or_default()
-                    },
-                )
+            } => self
+                .integer_conversion_range(*slot, source, recovery.as_deref(), params, true)
+                .unwrap_or_default(),
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                params,
+            } => {
+                let is_builtin = self.value_type(target).is_some_and(|slot| {
+                    let resolved_slot = self.resolve_inferred_type(slot);
+                    self.value_type(source).is_some_and(|src_ty| {
+                        self.resolver
+                            .conversion_row_for(self.resolve_inferred_type(src_ty), resolved_slot)
+                            .and_then(|row| row.fn_def_id)
+                            .is_none()
+                    })
+                });
+                self.value_type(target)
+                    .and_then(|slot| {
+                        self.integer_conversion_range(
+                            slot,
+                            source,
+                            recovery.as_deref(),
+                            params,
+                            is_builtin,
+                        )
+                    })
+                    .unwrap_or_default()
             }
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 self.method_range(receiver, *name, args)
