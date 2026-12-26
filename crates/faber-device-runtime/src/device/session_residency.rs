@@ -4,9 +4,6 @@ use super::*;
 /// readback instead of one blocking range read.
 const CHUNKED_DOWNLOAD_THRESHOLD_BYTES: u64 = 4 << 20;
 
-/// Bytes per async readback piece of a chunked download.
-const DOWNLOAD_CHUNK_BYTES: u64 = 1 << 20;
-
 impl SessionKernelDispatcher {
     /// Construct a test dispatcher without record layouts or extra entry symbols.
     ///
@@ -211,6 +208,9 @@ impl SessionKernelDispatcher {
                 scratch: DispatchScratch::default(),
                 span_audit: span_plan::SpanAudit::default(),
                 placement: None,
+                semantics: None,
+                caller_regions: BTreeMap::new(),
+                handoff_trace: None,
                 releases: Arc::new(ReleaseQueue::new()),
             })
         }))
@@ -911,6 +911,7 @@ impl SessionKernelDispatcher {
         let delivered = self
             .faults
             .deliver_tracked(&mut self.session, &mut self.settlement_proven);
+        self.record_traced_fault(&delivered);
         let replay = self.prefix_replay.take();
         // If fault delivery fails, no winning lane is available for replay.
         // Do not leave the speculative writes visible in a reusable session.
@@ -1998,6 +1999,7 @@ impl SessionKernelDispatcher {
             self.transfers.typed_downloads += 1;
             self.transfers.downloaded_elements += word_count;
             self.transfers.downloaded_bytes += read_bytes;
+            self.record_traced_observation(handle.id(), 0, read_bytes);
             return Ok(true);
         }
         // The write landing the read bytes is where a fresh output's deferred
@@ -2016,6 +2018,7 @@ impl SessionKernelDispatcher {
                 span,
                 read_started,
             )?;
+            self.record_traced_observation(handle.id(), (range.start * width) as u64, read_bytes);
             return Ok(true);
         }
         let read = self
@@ -2034,6 +2037,7 @@ impl SessionKernelDispatcher {
             self.transfers.typed_downloads += 1;
             self.transfers.downloaded_elements += (end - range.start) as u64;
             self.transfers.downloaded_bytes += read_bytes;
+            self.record_traced_observation(handle.id(), (range.start * width) as u64, read_bytes);
             return Ok(true);
         }
         if kind.record_size().is_some() {
@@ -2068,126 +2072,14 @@ impl SessionKernelDispatcher {
             data.set(range.start + offset, value);
         }
         self.account_twin_materialization(&data, backing_before);
+        self.record_traced_observation(handle.id(), (range.start * width) as u64, read_bytes);
         Ok(true)
-    }
-
-    /// Read a large range through [`DeviceSession::read_chunked`], applying
-    /// every piece to the backing as it completes, then commit with
-    /// [`DeviceSession::sync`] so the download stays the read that observes
-    /// queued device work.
-    ///
-    /// Typed storage takes each piece's little-endian bytes directly; other
-    /// scalar/vector storage decodes each piece element-wise. The transfer
-    /// receipt counts one download, the whole byte length, and the staged peak
-    /// of one piece, as the blocking path does for the whole range. Record rows
-    /// require a matching typed backing or fail with `E_DEVICE_UNSUPPORTED`
-    /// before any device I/O.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn download_chunked(
-        &mut self,
-        handle: SessionHandle,
-        start: usize,
-        read_bytes: u64,
-        kind: ElementKind,
-        data: &DenseCell,
-        span: Span,
-        read_started: std::time::Instant,
-    ) -> Result<(), RunnerError> {
-        let typed = backing_is_typed_for(kind, data);
-        if !typed && kind.record_size().is_some() {
-            return Err(not_yet(
-                span,
-                "record tensor readback needs a record-typed host backing of the same row width",
-            ));
-        }
-        let width = kind.width();
-        let width_bytes = width as u64;
-        // Never split an element, including a record wider than the target chunk.
-        let chunk_bytes = (DOWNLOAD_CHUNK_BYTES / width_bytes).max(1) * width_bytes;
-        let offset_bytes = (start * width) as u64;
-        let mut write_failed = false;
-        let mut decode_refusal = None;
-        let backing_before = data.backing_bytes();
-        let mut staged_peak_bytes = 0usize;
-        let mut downloaded_elements = 0u64;
-        let result = {
-            let mut sink = |piece_offset: u64, bytes: &[u8]| {
-                let piece_start = start
-                    + usize::try_from(piece_offset.saturating_sub(offset_bytes)).unwrap_or(0)
-                        / width;
-                let mut staged = bytes.len();
-                if typed {
-                    let piece_end = piece_start + bytes.len() / width;
-                    if !data.write_le_bytes(piece_start..piece_end, bytes) {
-                        write_failed = true;
-                    }
-                    downloaded_elements = downloaded_elements
-                        .saturating_add(u64::try_from(piece_end - piece_start).unwrap_or(u64::MAX));
-                } else {
-                    let values = match kind.decode(bytes) {
-                        Ok(values) => values,
-                        Err(refusal) => {
-                            decode_refusal = Some(refusal);
-                            return;
-                        }
-                    };
-                    downloaded_elements = downloaded_elements
-                        .saturating_add(u64::try_from(values.len()).unwrap_or(u64::MAX));
-                    staged = staged.saturating_add(
-                        values
-                            .capacity()
-                            .saturating_mul(std::mem::size_of::<Value>()),
-                    );
-                    if let Some(lanes) = kind.lanes {
-                        staged = staged.saturating_add(
-                            values
-                                .len()
-                                .saturating_mul(usize::from(lanes))
-                                .saturating_mul(std::mem::size_of::<Value>()),
-                        );
-                    }
-                    for (index, value) in values.iter().enumerate() {
-                        data.set(piece_start + index, value);
-                    }
-                }
-                staged_peak_bytes = staged_peak_bytes.max(staged);
-            };
-            let read =
-                self.session
-                    .read_chunked(handle, offset_bytes, read_bytes, chunk_bytes, &mut sink);
-            self.settled_result(read, span)
-        };
-        self.transfer_timing.read_api_ns = self
-            .transfer_timing
-            .read_api_ns
-            .saturating_add(u64::try_from(read_started.elapsed().as_nanos()).unwrap_or(u64::MAX));
-        result?;
-        if let Some(refusal) = decode_refusal {
-            return Err(not_yet(span, refusal.message));
-        }
-        if write_failed {
-            return Err(not_yet(
-                span,
-                "typed tensor readback could not write host backing",
-            ));
-        }
-        self.peak_host_transfer_staging_bytes =
-            self.peak_host_transfer_staging_bytes.max(staged_peak_bytes);
-        self.transfers.downloads += 1;
-        if typed {
-            self.transfers.typed_downloads += 1;
-        }
-        self.transfers.downloaded_elements += downloaded_elements;
-        self.transfers.downloaded_bytes += read_bytes;
-        self.account_twin_materialization(data, backing_before);
-        let synced = self.session.sync();
-        self.settled_result(synced, span)
     }
 
     /// Add to `Self::host_fresh_output_bytes` whatever backing bytes the
     /// cell gained since `before`: a fresh output twin's deferred zeros
     /// materialize at the download that first writes it, never at launch.
-    fn account_twin_materialization(&mut self, cell: &DenseCell, before: usize) {
+    pub(super) fn account_twin_materialization(&mut self, cell: &DenseCell, before: usize) {
         let grown = cell.backing_bytes().saturating_sub(before);
         self.host_fresh_output_bytes = self
             .host_fresh_output_bytes
@@ -2492,7 +2384,7 @@ pub(super) fn select_kir_class_index(
 }
 
 /// How many genus parameters are bound below `binding`.
-pub(super) fn genus_below(genus_bindings: &[u32], binding: u32) -> usize {
+pub(in crate::device) fn genus_below(genus_bindings: &[u32], binding: u32) -> usize {
     genus_bindings.iter().filter(|b| **b < binding).count()
 }
 

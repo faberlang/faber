@@ -218,3 +218,94 @@ fn second(tf32[4] x) → tf32[4] {
     })
     .expect("fixture lowers");
 }
+
+#[test]
+fn image_retains_device_semantics_and_caller_prepared_regions() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("kv_handoff.fab");
+    std::fs::write(
+        &entry,
+        r#"+++ toml
+locale = "en"
++++ faber
+@ public
+kernel sink_append(tensor<i32, [4]> src, mut tensor<i32, [4]> sink) → void {
+    for from src at [i] thread lane { sink[[i]] ← src[[i]] }
+}
+@ public
+kernel ordinary_append(tensor<i32, [4]> sink, mut tensor<i32, [4]> kv) → void {
+    for from sink at [i] thread lane { kv[[i]] ← sink[[i]] + 1 }
+}
+@ public
+kernel block_flush(tensor<i32, [4]> kv, mut tensor<i32, [4]> out) → void {
+    for from kv at [i] thread lane { out[[i]] ← kv[[i]] }
+}
+fn kv_step(tensor<i32, [4]> src, mut tensor<i32, [4]> sink, mut tensor<i32, [4]> kv, mut tensor<i32, [4]> out) → void {
+    sink_append(src, mut sink)
+    ordinary_append(sink, mut kv)
+    block_flush(kv, mut out)
+}
+main {
+    let tensor<i32, [4]> src ← ti32[4] {}
+    mut tensor<i32, [4]> sink ← ti32[4] {}
+    mut tensor<i32, [4]> kv ← ti32[4] {}
+    mut tensor<i32, [4]> out ← ti32[4] {}
+    kv_step(src, mut sink, mut kv, mut out)
+}
+"#,
+    )
+    .unwrap();
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif);
+    crate::test_support::with_check_lowered_package_mir(&config, &entry, |lowered| {
+        let kv_step = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| {
+                function
+                    .name
+                    .is_some_and(|symbol| lowered.interner.resolve(symbol) == "kv_step")
+            })
+            .expect("kv_step function")
+            .id;
+        let (image, omitted, _, _) = device_image_for_lowered_in(
+            lowered,
+            DeviceImageBackend::Cpu,
+            None,
+            radix_kir::Determinism::Bounded,
+            None,
+        )
+        .expect("image builds");
+        assert!(omitted.is_empty(), "{omitted:?}");
+        assert_eq!(image.launches.len(), 3);
+        assert!(
+            !image.semantics.values.is_empty(),
+            "DeviceSemantics values must be retained on DeviceImage"
+        );
+        assert!(
+            !image.semantics.bindings.is_empty(),
+            "DeviceSemantics bindings must be retained on DeviceImage"
+        );
+        assert!(
+            !image.semantics.generations.is_empty(),
+            "DeviceSemantics write generations must be retained on DeviceImage"
+        );
+        assert!(
+            !image.prepared_regions.is_empty(),
+            "prepared regions must be derived and retained on DeviceImage"
+        );
+        let caller_regions = image
+            .caller_regions
+            .get(&kv_step)
+            .expect("caller_regions must retain scoped regions for kv_step");
+        assert!(!caller_regions.is_empty());
+        let launch_ids: Vec<_> = image.launches.iter().map(|launch| launch.id).collect();
+        image
+            .semantics
+            .validate_regions_for_caller(kv_step, &launch_ids, caller_regions)
+            .expect("retained caller regions pass semantic validation");
+    })
+    .expect("fixture lowers");
+}
