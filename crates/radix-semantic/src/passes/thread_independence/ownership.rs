@@ -3,10 +3,12 @@
 //! A lane nest writes disjointly to shared storage when every write to a root
 //! preserves a common lane-to-slice proof:
 //! - `RowOwnership::Leading`: single-axis leading coordinate `offset + lane`,
+//! - `RowOwnership::LeadingPrefix`: multi-axis leading prefix forming a
+//!   bijective permutation of all bare enclosing lane coordinates, followed by
+//!   inner-loop/serial trailing axes that do not reuse any lane coordinate,
 //! - `RowOwnership::ChannelAxes`: non-leading or multi-axis lane coordinates at
-//!   identical physical axis positions and invariant offsets, with non-lane
-//!   axes restricted to lane-invariant expressions and serial `for range` loop
-//!   binders,
+//!   identical physical axis positions, with non-lane axes restricted to
+//!   lane-invariant expressions and serial `for range` loop binders,
 //! - `RowOwnership::Flattened`: single-axis flattened stride `offset + lane *
 //!   pitch + residual` with bounded residual.
 //!
@@ -102,6 +104,10 @@ pub(super) enum RowOwnership {
     /// The first storage axis is the one-dimensional lane coordinate plus a common
     /// lane-invariant offset.
     Leading { lane: DefId, offset: Coordinate },
+    /// A leading slice prefix `0..prefix.len()` is a bijective permutation of
+    /// all bare enclosing lane coordinates (zero offsets), and trailing axes
+    /// select cells inside that lane-owned slice without reusing lane coords.
+    LeadingPrefix { prefix: Vec<DefId> },
     /// Non-leading or multi-axis lane coordinates sit at fixed physical axes
     /// with common lane-invariant offsets, while non-lane axes use only
     /// lane-invariant expressions and serial `for range` loop binders.
@@ -114,6 +120,16 @@ pub(super) enum RowOwnership {
         pitch: i128,
         offset: Coordinate,
     },
+}
+
+/// Classification outcome for a single write access.
+pub(super) struct RowClassification {
+    pub(super) axis_owned: bool,
+    pub(super) flattened_lane_row: bool,
+    pub(super) ownership: Option<RowOwnership>,
+    pub(super) has_serial_channel: bool,
+    pub(super) permuted_prefix: bool,
+    pub(super) has_inner_prefix: bool,
 }
 
 /// Addresses written through one backing root, plus the ownership proof common to every write.
@@ -134,6 +150,14 @@ pub(super) struct WrittenAccesses {
     /// Span of the second distinct write under `ChannelAxes`, reported if no
     /// serial loop binder ever appears across the root's writes.
     second_channel_write_span: Option<Span>,
+    /// Whether any `LeadingPrefix` write used a permuted lane prefix.
+    permuted_prefix: bool,
+    /// Whether any `LeadingPrefix` write used a non-invariant (inner-loop or
+    /// lane-local) coordinate in its trailing axes.
+    has_inner_prefix: bool,
+    /// Span of the first `LeadingPrefix` write, reported if a permuted prefix
+    /// has only lane-invariant trailing coordinates across the whole write group.
+    first_prefix_write_span: Option<Span>,
 }
 
 impl WrittenAccesses {
@@ -185,6 +209,22 @@ impl WrittenAccesses {
         }
     }
 
+    /// Track whether a `LeadingPrefix` write is permuted and uses an inner
+    /// (non-invariant) trailing coordinate.
+    pub(super) fn record_prefix_write(&mut self, permuted: bool, has_inner: bool, span: Span) {
+        if permuted {
+            self.permuted_prefix = true;
+        }
+        if has_inner {
+            self.has_inner_prefix = true;
+        }
+        if matches!(self.ownership, Some(RowOwnership::LeadingPrefix { .. }))
+            && self.first_prefix_write_span.is_none()
+        {
+            self.first_prefix_write_span = Some(span);
+        }
+    }
+
     /// Drop a `ChannelAxes` certificate across multiple distinct writes if no
     /// serial `for range` loop binder appeared in any write to this root.
     ///
@@ -198,6 +238,20 @@ impl WrittenAccesses {
         {
             self.ownership = None;
             return self.second_channel_write_span;
+        }
+        None
+    }
+
+    /// Drop a permuted `LeadingPrefix` certificate when no write in the group
+    /// used an inner-loop / lane-local trailing coordinate (preserving the
+    /// exact-rank refusal on static `o[[p, i, 0]]` stores).
+    pub(super) fn finalize_prefix_writes(&mut self) -> Option<Span> {
+        if matches!(self.ownership, Some(RowOwnership::LeadingPrefix { .. }))
+            && self.permuted_prefix
+            && !self.has_inner_prefix
+        {
+            self.ownership = None;
+            return self.first_prefix_write_span;
         }
         None
     }
@@ -228,11 +282,66 @@ fn non_lane_axes_serial_or_invariant(
     Some(uses_serial)
 }
 
+struct LeadingPrefixMatch {
+    prefix: Vec<DefId>,
+    permuted: bool,
+    has_inner: bool,
+}
+
+/// Match a multi-axis leading prefix (`lanes.len() >= 2`, `physical.len() >
+/// lanes.len()`) where `physical[..lanes.len()]` is a bijective permutation of
+/// all bare enclosing lane coordinates (no offsets/shifts), and trailing axes
+/// `physical[lanes.len()..]` do not reuse any enclosing lane coordinate.
+fn match_leading_prefix(
+    loops: &[LoopCtx],
+    access: &Access,
+    physical: &[Coordinate],
+) -> Option<LeadingPrefixMatch> {
+    if !access.every_loop_has_coordinates || access.composed.len() < 2 {
+        return None;
+    }
+    let mut lanes = Vec::with_capacity(access.composed.len());
+    for coord in &access.composed {
+        let lane = coord.plain_variable()?;
+        if lanes.contains(&lane) {
+            return None;
+        }
+        lanes.push(lane);
+    }
+    if physical.len() <= lanes.len() {
+        return None;
+    }
+    let (leading, trailing) = physical.split_at(lanes.len());
+    let mut seen = vec![false; lanes.len()];
+    let mut prefix = Vec::with_capacity(lanes.len());
+    for coord in leading {
+        let lane = coord.plain_variable()?;
+        let pos = lanes.iter().position(|candidate| *candidate == lane)?;
+        if seen[pos] {
+            return None;
+        }
+        seen[pos] = true;
+        prefix.push(lane);
+    }
+    if trailing
+        .iter()
+        .any(|coord| lanes.iter().any(|lane| coord.names(*lane)))
+    {
+        return None;
+    }
+    let permuted = prefix != lanes;
+    let has_inner = trailing.iter().any(|coord| !lane_invariant(loops, coord));
+    Some(LeadingPrefixMatch {
+        prefix,
+        permuted,
+        has_inner,
+    })
+}
+
 /// Match every lane coordinate in `access.composed` (in declaration order) to a
 /// distinct physical axis `axis` of `physical`, where `physical[axis]` equals
-/// `offset + lane` with `offset` lane-invariant, and no non-lane axis names
-/// any lane coordinate (nor any lane-local non-serial variable when non-leading
-/// or multi-axis).
+/// the bare coordinate `lane`, and no non-lane axis names any lane coordinate
+/// (nor any lane-local non-serial variable).
 fn match_channel_axes(
     loops: &[LoopCtx],
     access: &Access,
@@ -267,13 +376,15 @@ fn match_channel_axes(
         if lane != expected_lane {
             return None;
         }
-        if lane_terms_only(loops, coord) != Coordinate::variable(lane) {
+        // EDGE: Shifted or offset lane coordinates (e.g. `p + 1` or `c + 1`)
+        // on channel/prefix axes stay refused fail-closed.
+        if coord.plain_variable() != Some(lane) {
             return None;
         }
         matched.push(LaneAxis {
             axis,
             lane,
-            offset: lane_invariant_part(loops, coord),
+            offset: Coordinate::constant(0),
         });
     }
     if matched.len() != lanes.len() {
@@ -317,14 +428,13 @@ fn flattened_row_pitch(
 }
 
 /// Classify the lane-owned row or channel axes independently of diagnostics
-/// and ledger updates. Returns `(axis_valid, flattened_lane_row, ownership,
-/// has_serial_channel)`.
+/// and ledger updates.
 pub(super) fn classify_row(
     loops: &[LoopCtx],
     access: &Access,
     physical: Option<&[Coordinate]>,
     writes_source: bool,
-) -> (bool, bool, Option<RowOwnership>, bool) {
+) -> RowClassification {
     let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
     let leading_lane_offset = if access.depth == 1 && access.composed.len() == 1 {
         physical.and_then(|coords| {
@@ -345,7 +455,16 @@ pub(super) fn classify_row(
         .as_ref()
         .is_some_and(|offset| !writes_source || (offset.terms.is_empty() && offset.offset == 0));
 
-    let channel_match = if leading_lane_offset.is_some() {
+    let prefix_match = if leading_lane_offset.is_none() && !writes_source {
+        physical.and_then(|coords| match_leading_prefix(loops, access, coords))
+    } else {
+        None
+    };
+    let prefix_valid = prefix_match.is_some();
+    let permuted_prefix = prefix_match.as_ref().is_some_and(|m| m.permuted);
+    let has_inner_prefix = prefix_match.as_ref().is_some_and(|m| m.has_inner);
+
+    let channel_match = if leading_lane_offset.is_some() || prefix_match.is_some() {
         None
     } else {
         physical.and_then(|coords| match_channel_axes(loops, access, coords))
@@ -388,6 +507,10 @@ pub(super) fn classify_row(
                 offset,
             })
         }
+    } else if let Some(prefix_match) = prefix_match {
+        Some(RowOwnership::LeadingPrefix {
+            prefix: prefix_match.prefix,
+        })
     } else if let Some((axes, _)) = channel_match
         && let Some(coords) = physical
     {
@@ -415,12 +538,14 @@ pub(super) fn classify_row(
         None
     };
 
-    (
-        leading_lane_coordinate || channel_valid,
+    RowClassification {
+        axis_owned: leading_lane_coordinate || prefix_valid || channel_valid,
         flattened_lane_row,
         ownership,
         has_serial_channel,
-    )
+        permuted_prefix,
+        has_inner_prefix,
+    }
 }
 
 /// Whether a read's physical address stays inside the lane-owned row or channel
@@ -450,6 +575,19 @@ pub(super) fn read_in_certified_row(
                 return false;
             }
             lane_terms_only(loops, leading) == Coordinate::variable(*lane)
+        }
+        RowOwnership::LeadingPrefix { prefix } => {
+            if physical.len() <= prefix.len() {
+                return false;
+            }
+            let (leading, trailing) = physical.split_at(prefix.len());
+            leading
+                .iter()
+                .zip(prefix.iter())
+                .all(|(coord, lane)| coord.plain_variable() == Some(*lane))
+                && trailing
+                    .iter()
+                    .all(|coord| prefix.iter().all(|lane| !coord.names(*lane)))
         }
         RowOwnership::ChannelAxes { rank, axes } => {
             if physical.len() != *rank {
