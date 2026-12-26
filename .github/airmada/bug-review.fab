@@ -528,7 +528,7 @@ fn build_issue_prompt(value issue, string comments_md, string open_issues_path, 
     let string body ← value.get(issue, "body") ↦ string ⊥ ""
     let string labels ← label_names(issue).join(", ")
     mut list<string> lines ← empty
-    lines.append("You are the Bug Reviewer. The checkout is live `§` at commit `§`."(checkout.default_branch, clip(checkout.live_sha, 10)))
+    lines.append("You are the Bug Reviewer. The checkout is live `§` at commit `§`."(checkout.default_branch, clip(checkout.head_sha, 10)))
     lines.append("")
     lines.append("Verify issue #§ and return exactly one verdict JSON object."(num))
     lines.append("")
