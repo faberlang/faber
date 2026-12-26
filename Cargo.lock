@@ -720,6 +720,7 @@ dependencies = [
  "faber-gen-wasm",
  "faber-gen-wgsl",
  "handroll",
+ "serde_json",
 ]
 
 [[package]]
