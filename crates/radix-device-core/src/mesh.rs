@@ -126,7 +126,7 @@ impl MeshCoord {
 ///
 /// Members are ordered by ascending coordinate along `axis`, so adjacent entries
 /// are direct 1D halo/ring neighbors along that axis.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AxisGroup {
     axis: usize,
     members: Vec<usize>,
@@ -620,10 +620,20 @@ impl DeviceMesh {
         Ok(start..(start + stride))
     }
 
-    /// Partition `total_lanes` across the outermost axis so that recursively applying
-    /// [`Self::outer_lane_shares`] along [`Self::split_outer`] down to leaves produces
-    /// the exact same per-leaf `(first, end)` ranges as flat even lane shares over
-    /// `total_partitions`.
+    /// Partition `total_lanes` across the outermost axis using **leaf-balanced**
+    /// flat semantics: `total_lanes` is first balanced evenly across all
+    /// `total_partitions` leaf partitions (the first `total_lanes % total_partitions`
+    /// leaves take one extra lane), and those contiguous leaf shares are summed
+    /// per coordinate along axis `0`.
+    ///
+    /// Recursively applying `outer_lane_shares` along [`Self::split_outer`] down to
+    /// leaves therefore reproduces flat [`lane_shares`](crate::span::SpanningRuntime)
+    /// identically.
+    ///
+    /// Contrast this with [`AxisPlacement::sharded_with_replication`]: for `6` units
+    /// on a `2 × 2` mesh, leaf-balanced shares across 4 leaves are `[2, 2, 1, 1]`,
+    /// yielding outer aggregates `[0, 4)` and `[4, 6)`; whereas axis-local sharding
+    /// over axis `0` (with axis `1` replicated) yields `[0, 3)` and `[3, 6)`.
     #[must_use]
     pub fn outer_lane_shares(&self, total_lanes: u64) -> Vec<(u64, u64)> {
         let total_parts = self.total_partitions as u64;
@@ -640,6 +650,389 @@ impl DeviceMesh {
         }
         shares
     }
+}
+
+/// Partitioning policy for mapping a logical dimension onto a [`DeviceMesh`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PartitionPolicy {
+    /// Balance evenly across all leaf partitions of the mesh and aggregate
+    /// leaves along axis `0` ([`DeviceMesh::outer_lane_shares`]).
+    ///
+    /// Example: `6` units on `[2, 2]` gives leaf counts `[2, 2, 1, 1]` and
+    /// outer aggregates `[0, 4)` and `[4, 6)`.
+    LeafBalanced,
+    /// Partition evenly across the ranks along `partitioned_axis`, while every
+    /// axis in `replicated_axes` holds identical copies of that slice.
+    ///
+    /// Example: `6` units on `[2, 2]` with `partitioned_axis = 0` and
+    /// `replicated_axes = [1]` gives axis-local shares `[0, 3)` and `[3, 6)`
+    /// across both inner replicas.
+    AxisShardedWithReplication,
+}
+
+/// Canonical placement descriptor capturing partitioned axis, unit name,
+/// ordered rank groups, replication axes, alignment quantum, and policy.
+///
+/// WHY: Separating [`PartitionPolicy::LeafBalanced`] from
+/// [`PartitionPolicy::AxisShardedWithReplication`] prevents silent ownership
+/// drift on multi-axis meshes when an outer axis (e.g. context parallelism)
+/// shards a dimension while inner axes (e.g. tensor parallelism) replicate it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AxisPlacement {
+    partitioned_axis: usize,
+    axis_size: u32,
+    total_partitions: usize,
+    outer_stride: usize,
+    unit: String,
+    rank_groups: Vec<AxisGroup>,
+    replicated_axes: Vec<usize>,
+    align_units: u64,
+    policy: PartitionPolicy,
+}
+
+impl AxisPlacement {
+    /// Construct an [`AxisPlacement`] that shards `unit` evenly along
+    /// `partitioned_axis` while replicating each shard identically across
+    /// `replicated_axes`, rounded up to whole `align_units` quanta.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `partitioned_axis >= mesh.rank()`,
+    /// `unit` is blank, `align_units == 0`, or `replicated_axes` contains
+    /// out-of-range axes, duplicates, or `partitioned_axis`.
+    pub fn sharded_with_replication(
+        mesh: &DeviceMesh,
+        partitioned_axis: usize,
+        unit: impl Into<String>,
+        replicated_axes: Vec<usize>,
+        align_units: u64,
+    ) -> HostResult<Self> {
+        let unit = validate_placement_args(mesh, partitioned_axis, unit, align_units)?;
+        let mut seen = BTreeSet::new();
+        for &axis in &replicated_axes {
+            if axis >= mesh.rank() {
+                return Err(HostError::invalid_args(format!(
+                    "replicated axis {axis} out of range for mesh rank {}",
+                    mesh.rank()
+                )));
+            }
+            if axis == partitioned_axis {
+                return Err(HostError::invalid_args(format!(
+                    "replicated axis {axis} cannot match partitioned axis"
+                )));
+            }
+            if !seen.insert(axis) {
+                return Err(HostError::invalid_args(format!(
+                    "duplicate replicated axis {axis}"
+                )));
+            }
+        }
+        let rank_groups = mesh.axis_groups(partitioned_axis)?;
+        Ok(Self {
+            partitioned_axis,
+            axis_size: mesh.axes[partitioned_axis].size,
+            total_partitions: mesh.total_partitions,
+            outer_stride: mesh.strides[0],
+            unit,
+            rank_groups,
+            replicated_axes,
+            align_units,
+            policy: PartitionPolicy::AxisShardedWithReplication,
+        })
+    }
+
+    /// Construct a [`PartitionPolicy::LeafBalanced`] placement descriptor along
+    /// axis `0`, matching [`DeviceMesh::outer_lane_shares`] and `SpanningRuntime`
+    /// `Layout::Slab` alignment rounding.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `unit` is blank or `align_units == 0`.
+    pub fn leaf_balanced(
+        mesh: &DeviceMesh,
+        unit: impl Into<String>,
+        align_units: u64,
+    ) -> HostResult<Self> {
+        let unit = validate_placement_args(mesh, 0, unit, align_units)?;
+        let rank_groups = mesh.axis_groups(0)?;
+        Ok(Self {
+            partitioned_axis: 0,
+            axis_size: mesh.axes[0].size,
+            total_partitions: mesh.total_partitions,
+            outer_stride: mesh.strides[0],
+            unit,
+            rank_groups,
+            replicated_axes: Vec::new(),
+            align_units,
+            policy: PartitionPolicy::LeafBalanced,
+        })
+    }
+
+    /// Partitioning policy (`LeafBalanced` or `AxisShardedWithReplication`).
+    #[must_use]
+    pub const fn policy(&self) -> PartitionPolicy {
+        self.policy
+    }
+
+    /// Mesh axis index along which the logical dimension is partitioned.
+    #[must_use]
+    pub const fn partitioned_axis(&self) -> usize {
+        self.partitioned_axis
+    }
+
+    /// Number of shard coordinates along [`Self::partitioned_axis`].
+    #[must_use]
+    pub const fn axis_size(&self) -> u32 {
+        self.axis_size
+    }
+
+    /// Logical unit name (`"block"`, `"row"`, `"kv_head"`, etc.).
+    #[must_use]
+    pub fn unit(&self) -> &str {
+        &self.unit
+    }
+
+    /// Ordered 1D rank groups along [`Self::partitioned_axis`].
+    #[must_use]
+    pub fn rank_groups(&self) -> &[AxisGroup] {
+        &self.rank_groups
+    }
+
+    /// Distinct mesh axis indices along which each shard is replicated.
+    #[must_use]
+    pub fn replicated_axes(&self) -> &[usize] {
+        &self.replicated_axes
+    }
+
+    /// Minimum unit alignment quantum (`>= 1`).
+    #[must_use]
+    pub const fn align_units(&self) -> u64 {
+        self.align_units
+    }
+
+    /// Number of whole `align_units` quanta needed to cover `total_units`,
+    /// matching `SpanningRuntime::place` (`rows.div_ceil(align_rows)`).
+    #[must_use]
+    pub const fn aligned_chunks(&self, total_units: u64) -> u64 {
+        total_units.div_ceil(self.align_units)
+    }
+
+    /// Convert a chunk range `[first_chunk, end_chunk)` into an aligned item
+    /// range clamped to `total_units` (matching `span.rs::slab_share`).
+    fn align_range(&self, first_chunk: u64, end_chunk: u64, total_units: u64) -> (u64, u64) {
+        let lo = first_chunk
+            .saturating_mul(self.align_units)
+            .min(total_units);
+        let hi = end_chunk.saturating_mul(self.align_units).min(total_units);
+        (lo, hi)
+    }
+
+    /// Contiguous `[start, end)` ranges across `0..axis_size` for `total_units`.
+    ///
+    /// Empty shares (`start == end`) occur cleanly when `aligned_chunks < divisor`.
+    #[must_use]
+    pub fn shares(&self, total_units: u64) -> Vec<(u64, u64)> {
+        let chunks = self.aligned_chunks(total_units);
+        let mut out = Vec::with_capacity(usize::try_from(self.axis_size).unwrap_or(0));
+        for rank in 0..self.axis_size {
+            let (first_chunk, end_chunk) = self.chunk_range_for_rank(u64::from(rank), chunks);
+            out.push(self.align_range(first_chunk, end_chunk, total_units));
+        }
+        out
+    }
+
+    fn chunk_range_for_rank(&self, axis_rank: u64, chunks: u64) -> (u64, u64) {
+        match self.policy {
+            PartitionPolicy::AxisShardedWithReplication => {
+                let count = u64::from(self.axis_size);
+                let base = chunks / count;
+                let rem = chunks % count;
+                let start = axis_rank * base + axis_rank.min(rem);
+                let len = base + u64::from(axis_rank < rem);
+                (start, start + len)
+            }
+            PartitionPolicy::LeafBalanced => {
+                let total_parts = self.total_partitions as u64;
+                let leaf_stride = self.outer_stride as u64;
+                let base = chunks / total_parts;
+                let rem = chunks % total_parts;
+                let prefix_chunks = |leaf_end: u64| leaf_end * base + leaf_end.min(rem);
+                let start_leaf = axis_rank * leaf_stride;
+                let end_leaf = start_leaf + leaf_stride;
+                (prefix_chunks(start_leaf), prefix_chunks(end_leaf))
+            }
+        }
+    }
+
+    /// Contiguous `[start, end)` range owned by `axis_rank` along [`Self::partitioned_axis`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `axis_rank >= self.axis_size()`.
+    pub fn share_for_axis_rank(
+        &self,
+        axis_rank: usize,
+        total_units: u64,
+    ) -> HostResult<(u64, u64)> {
+        let limit = usize::try_from(self.axis_size)
+            .map_err(|_| HostError::invalid_args("axis extent overflows usize"))?;
+        if axis_rank >= limit {
+            return Err(HostError::invalid_args(format!(
+                "axis rank {axis_rank} out of range for axis size {limit}"
+            )));
+        }
+        let rank_u64 = u64::try_from(axis_rank)
+            .map_err(|_| HostError::invalid_args("axis rank overflows u64"))?;
+        let chunks = self.aligned_chunks(total_units);
+        let (first_chunk, end_chunk) = self.chunk_range_for_rank(rank_u64, chunks);
+        Ok(self.align_range(first_chunk, end_chunk, total_units))
+    }
+
+    /// Contiguous `[start, end)` range visible to `linear_rank` in `mesh`.
+    ///
+    /// Under [`PartitionPolicy::AxisShardedWithReplication`], ranks differing only
+    /// along [`Self::replicated_axes`] resolve to the identical shard slice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `linear_rank >= mesh.total_partitions()`
+    /// or `mesh` disagrees on [`Self::partitioned_axis`] size.
+    pub fn share_for_linear_rank(
+        &self,
+        mesh: &DeviceMesh,
+        linear_rank: usize,
+        total_units: u64,
+    ) -> HostResult<(u64, u64)> {
+        let Some(axis) = mesh.axes.get(self.partitioned_axis) else {
+            return Err(HostError::invalid_args(format!(
+                "mesh rank {} has no axis {}",
+                mesh.rank(),
+                self.partitioned_axis
+            )));
+        };
+        if axis.size != self.axis_size {
+            return Err(HostError::invalid_args(format!(
+                "mesh axis {} has size {}, expected {}",
+                self.partitioned_axis, axis.size, self.axis_size
+            )));
+        }
+        let coord = mesh.coord_of(linear_rank)?;
+        let axis_coord = usize::try_from(coord.as_slice()[self.partitioned_axis])
+            .map_err(|_| HostError::invalid_args("axis coordinate overflows usize"))?;
+        self.share_for_axis_rank(axis_coord, total_units)
+    }
+
+    /// Unique owning `axis_rank` (`0..axis_size`) for `unit_index` in `0..total_units`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `total_units == 0` or `unit_index >= total_units`.
+    pub fn owner_of(&self, unit_index: u64, total_units: u64) -> HostResult<usize> {
+        if total_units == 0 || unit_index >= total_units {
+            return Err(HostError::invalid_args(format!(
+                "unit index {unit_index} out of bounds for {total_units} `{}` units",
+                self.unit
+            )));
+        }
+        for (rank, (lo, hi)) in self.shares(total_units).into_iter().enumerate() {
+            if lo <= unit_index && unit_index < hi {
+                return Ok(rank);
+            }
+        }
+        Err(HostError::internal(format!(
+            "unit index {unit_index} not covered by any rank on axis {}",
+            self.partitioned_axis
+        )))
+    }
+
+    /// Replication factor when mapping `total_heads` across [`Self::axis_size`] ranks
+    /// (e.g. `tp_size > kv_heads`): returns `1` when `total_heads >= axis_size`, or
+    /// `axis_size / total_heads` when `axis_size > total_heads`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] if `total_heads == 0` or neither count
+    /// evenly divides the other.
+    pub fn replica_factor(&self, total_heads: u64) -> HostResult<u64> {
+        if total_heads == 0 {
+            return Err(HostError::invalid_args(
+                "replicated head count must be positive",
+            ));
+        }
+        let axis_count = u64::from(self.axis_size);
+        if axis_count <= total_heads {
+            if !total_heads.is_multiple_of(axis_count) {
+                return Err(HostError::invalid_args(format!(
+                    "{total_heads} `{}` units not divisible by axis size {axis_count}",
+                    self.unit
+                )));
+            }
+            return Ok(1);
+        }
+        if !axis_count.is_multiple_of(total_heads) {
+            return Err(HostError::invalid_args(format!(
+                "axis size {axis_count} exceeding {total_heads} `{}` units must be a multiple",
+                self.unit
+            )));
+        }
+        Ok(axis_count / total_heads)
+    }
+
+    /// Per-rank `[start_head, end_head)` ranges across `0..axis_size`, assigning
+    /// identical 1-unit slices to consecutive `replica_factor` ranks when
+    /// `axis_size > total_heads` (e.g. `tp_size = 4, kv_heads = 2` gives
+    /// `[(0, 1), (0, 1), (1, 2), (1, 2)]`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] on the same divisibility rules as
+    /// [`Self::replica_factor`].
+    pub fn replicated_unit_shares(&self, total_heads: u64) -> HostResult<Vec<(u64, u64)>> {
+        let rep = self.replica_factor(total_heads)?;
+        let count = usize::try_from(self.axis_size)
+            .map_err(|_| HostError::invalid_args("axis extent overflows usize"))?;
+        let mut out = Vec::with_capacity(count);
+        if u64::from(self.axis_size) <= total_heads {
+            let per_rank = total_heads / u64::from(self.axis_size);
+            for rank in 0..self.axis_size {
+                let start = u64::from(rank) * per_rank;
+                out.push((start, start + per_rank));
+            }
+        } else {
+            for rank in 0..self.axis_size {
+                let head = u64::from(rank) / rep;
+                out.push((head, head + 1));
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn validate_placement_args(
+    mesh: &DeviceMesh,
+    partitioned_axis: usize,
+    unit: impl Into<String>,
+    align_units: u64,
+) -> HostResult<String> {
+    if partitioned_axis >= mesh.rank() {
+        return Err(HostError::invalid_args(format!(
+            "partitioned axis {partitioned_axis} out of range for mesh rank {}",
+            mesh.rank()
+        )));
+    }
+    let raw = unit.into();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(HostError::invalid_args(
+            "placement unit name must not be empty",
+        ));
+    }
+    if align_units == 0 {
+        return Err(HostError::invalid_args(
+            "placement alignment quantum must be nonzero",
+        ));
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn default_name_for_axis(index: usize, rank: usize) -> String {
