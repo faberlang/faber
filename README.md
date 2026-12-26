@@ -916,9 +916,9 @@ default build runs programs with Cranelift (`clif-jit`):
 
 ```sh
 cargo build --release --locked -p faber
-target/release/faber run program.fab
-target/release/faber check program.fab
-target/release/faber format --common --check program.fab
+target/release/faber-bare run program.fab
+target/release/faber-bare check program.fab
+target/release/faber-bare format --common --check program.fab
 ```
 
 The Stage 2 build links one Rust library generated from `native/norma/`.
@@ -927,7 +927,7 @@ From a clean checkout, generate the native bootstrap sources first.
 
 ```sh
 ./scripta/generate-native
-cargo build --release --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
+cargo build --release --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust,prebuilt-clif-runtime
 ./scripta/generate-fab-emitters --faber target/release/faber-thin
 cargo build --release --locked -p faber-bundle --bin faber-full --features all-emitters,prebuilt-clif-runtime
 ```
@@ -948,6 +948,9 @@ Cargo names the development, bootstrap and complete executables `faber-bare`,
 archive keeps its regular `bin/faber` or `bin/faber.exe` entry.
 For a local release build, `./scripta/use` selects `faber-full` in
 `~/.local/bin`. Pass `bare` or `thin` to select another built variant.
+For a debug bundle, run `./scripta/build-faber-full`. The bare compiler
+ignores installed first-party emitters. Tests can explicitly set
+`FABER_BARE_PLUGIN_DIR` to the directory containing their fixture plugins.
 
 The generator stamps `norma.rs` with the Stage 1 input fingerprint and a
 digest of the generated Rust. Both the generated library and the Rust package

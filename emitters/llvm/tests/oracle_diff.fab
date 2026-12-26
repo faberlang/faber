@@ -515,7 +515,7 @@ fn resolve_faber_bin(Config cfg) → string ⇥ string {
         return fs.resolve(cand)
     }
 
-    for from ["target/debug/faber", "target/release/faber"] let local_bin {
+    for from ["target/debug/faber-full", "target/release/faber-full"] let local_bin {
         if fs.is_regular(local_bin) then return fs.resolve(local_bin)
     }
 

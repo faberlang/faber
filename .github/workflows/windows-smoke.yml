@@ -65,16 +65,16 @@ jobs:
           }
           Write-Host "install.ps1 parsed cleanly."
 
-      - name: Build faber.exe (release, prebuilt-clif-runtime)
+      - name: Build faber-bare.exe (release, prebuilt-clif-runtime)
         shell: pwsh
-        run: cargo build --locked --release -p faber --bin faber
+        run: cargo build --locked --release -p faber --bin faber-bare
 
-      - name: Smoke-test faber.exe
+      - name: Smoke-test faber-bare.exe
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $faber = Join-Path (Get-Location) "target/release/faber.exe"
+          $faber = Join-Path (Get-Location) "target/release/faber-bare.exe"
           & $faber --version
           & $faber doctor
           & $faber check --library-home lib emitters/wasm
@@ -84,7 +84,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $faber = Join-Path (Get-Location) "target/release/faber.exe"
+          $faber = Join-Path (Get-Location) "target/release/faber-bare.exe"
           $outDir = Join-Path $env:RUNNER_TEMP "wasm-bin"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           & $faber build -t clif --library-home lib -o $outDir emitters/wasm
