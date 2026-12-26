@@ -32,21 +32,26 @@ class Query {
 answer '@bench/remote:lookup_block' (Query q) → list<b8> {
     mut tensor<f32, [1024]> output ← tensor<f32, [1024]> {}
     mut tensor<i32, [1024]> keys ← tensor<i32, [1024]> {}
+
     for from q.keys at [i] let key {
         keys[[i]] ← key
     }
+
     lookup_bank(q.table, keys, mut output)
     mut list<b8> results ← ||
+
     for exclusive q.length let i {
         let u8 v ↤ output[[i]] via trunc ⊥ 255
         assert v ≢ 255
         results.append(v ↦ b8)
     }
+
     return results
 }
 
 fn read_exact(connection.Socket peer, signed n) → list<b8> ⇥ fault.IoFault {
     mut list<b8> bytes ← ||
+
     for ∞ while bytes.length() ≺ n {
         let signed remaining ← n - bytes.length()
         let signed limit ← when remaining ≺ 65536 then remaining else 65536
@@ -54,15 +59,18 @@ fn read_exact(connection.Socket peer, signed n) → list<b8> ⇥ fault.IoFault {
         assert chunk.length() ≻ 0
         bytes.extend(chunk)
     }
+
     return bytes
 }
 
 fn decode(list<b8> bytes, signed pos) → signed {
     mut signed key ← 0
+
     for exclusive 4 let i {
         let signed part ↤ bytes[pos + 3 - i] ↦ u8
         key ← key * 256 + part
     }
+
     return key
 }
 
@@ -70,9 +78,11 @@ fn respond(connection.Socket peer, signed size, tensor<f32, [65536]> bank) arena
     let list<b8> bytes ← read_exact(peer, size * 9)
     mut list<b8> replies ← ||
     mut signed base ← 0
+
     for ∞ while base ≺ size {
         let signed length ← when size - base ≺ 1024 then size - base else 1024
         mut list<i32> keys ← empty
+
         for exclusive length let j {
             let signed pos ← (size - 1 - base - j) * 9
             assert bytes[pos] ≡ (2 ↦ u8) ↦ b8
@@ -81,18 +91,24 @@ fn respond(connection.Socket peer, signed size, tensor<f32, [65536]> bank) arena
             let i32 index ↤ key ⊥ -1
             keys.append(index)
         }
+
         let Query q ← Query { table ← bank, keys ← keys, length ← length }
         let list<b8> results ← call '@bench/remote:lookup_block' (q) ⊥ ||
         assert results.length() ≡ length
+
         for exclusive length let j {
             let signed pos ← (size - 1 - base - j) * 9
+
             for exclusive 5 let k {
                 replies.append(bytes[pos + k])
             }
+
             replies.append(results[j])
         }
+
         base ← base + length
     }
+
     peer.write_bytes(replies)
 }
 
@@ -104,16 +120,20 @@ main {
     let signed banks ↤ args[3] ⊥ -1
     assert banks ≻ 0
     mut list<tensor<f32, [65536]>> tables ← empty
+
     for exclusive banks let b {
         mut tensor<f32, [65536]> table ← tensor<f32, [65536]> {}
         let f32 salt ← (b % 251 ↦ f32) + 0.0
         init_bank(mut table, salt)
         tables.append(table)
     }
+
     assert count ≻ 0 and window ≻ 0 and count % window ≡ 0
     let connection.Socket peer ← net.connect("127.0.0.1", port, false)
+
     for exclusive count / window let turn {
         respond(peer, window, tables[turn % banks])
     }
+
     peer.close()
 }

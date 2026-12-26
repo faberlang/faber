@@ -13,6 +13,7 @@ answer '@bench/remote:transform' (signed x) → signed {
 
 fn read_exact(connection.Socket peer, signed n) → list<b8> ⇥ fault.IoFault {
     mut list<b8> bytes ← ||
+
     for ∞ while bytes.length() ≺ n {
         let signed remaining ← n - bytes.length()
         let signed limit ← when remaining ≺ 65536 then remaining else 65536
@@ -20,24 +21,29 @@ fn read_exact(connection.Socket peer, signed n) → list<b8> ⇥ fault.IoFault {
         assert chunk.length() ≻ 0
         bytes.extend(chunk)
     }
+
     return bytes
 }
 
 fn respond(connection.Socket peer, signed size) → void ⇥ fault.IoFault {
     let list<b8> bytes ← read_exact(peer, size * 6)
     mut list<b8> replies ← ||
+
     for exclusive size let i {
         let signed pos ← (size - 1 - i) * 6
         assert bytes[pos] ≡ (1 ↦ u8) ↦ b8
         let signed x ↤ bytes[pos + 5] ↦ u8
         let signed result ← call '@bench/remote:transform' (x) ⊥ -1
+
         for exclusive 5 let k {
             replies.append(bytes[pos + k])
         }
+
         let u8 r ↤ result ⊥ 255
         assert r ≢ 255
         replies.append(r ↦ b8)
     }
+
     peer.write_bytes(replies)
 }
 
@@ -48,8 +54,10 @@ main {
     let signed window ↤ args[2] ⊥ -1
     assert count ≻ 0 and window ≻ 0 and count % window ≡ 0
     let connection.Socket peer ← net.connect("127.0.0.1", port, false)
+
     for exclusive count / window {
         respond(peer, window)
     }
+
     peer.close()
 }
