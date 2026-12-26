@@ -272,6 +272,7 @@ non-preferred · Evidence: `idioms.md` §2, `faber format --common`
 @ public
 fn classify(signed x) → string {
     if x ≺ 0 then return "negative"
+
     return "non-negative"
 }
 
