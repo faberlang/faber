@@ -40,6 +40,7 @@ impl KirRowUnits {
                 .or_insert(class);
         }
         self.not_yet.extend(other.not_yet);
+        self.lane_advisories.extend(other.lane_advisories);
     }
 }
 

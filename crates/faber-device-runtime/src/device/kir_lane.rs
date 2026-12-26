@@ -64,6 +64,7 @@ pub(super) struct PreparedGpuLane<'a> {
     pub(super) target: Target,
     pub(super) program: radix_kir::Program,
     pub(super) reduction_tail_partials: Option<u64>,
+    pub(super) advisories: Vec<radix_kir_lower::lane::LaneAdvisory>,
     pub(super) refusal: GpuLaneRefusalContext<'a>,
 }
 
@@ -74,6 +75,7 @@ struct LoweredLane<'a> {
     target: Target,
     program: radix_kir::Program,
     reduction_tail_partials: Option<u64>,
+    advisories: Vec<radix_kir_lower::lane::LaneAdvisory>,
     cooperative: bool,
 }
 
@@ -142,6 +144,7 @@ pub fn kir_lane_units(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
+                    lane.advisories,
                     classes,
                 );
             }
@@ -200,6 +203,7 @@ pub(super) fn prepare_gpu_lane_units<'a>(
             target: lane.target,
             program: lane.program,
             reduction_tail_partials: lane.reduction_tail_partials,
+            advisories: lane.advisories,
             refusal: GpuLaneRefusalContext {
                 unit,
                 emission: lane.emission,
@@ -390,6 +394,7 @@ fn emit_metal_lane_group(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
+                    lane.advisories,
                     vec![(dispatch, module_index)],
                 );
             }
@@ -429,10 +434,18 @@ fn emit_lane_individually(
     let function = lane.function;
     let entry = lane.entry;
     let reduction_tail_partials = lane.reduction_tail_partials;
+    let advisories = lane.advisories;
     let refusal = lane.refusal;
     match print_programs_classified(&[lane.program], &lane.target, sink, gpu_library) {
         Ok(classes) => {
-            commit_printed_lane(out, function, entry, reduction_tail_partials, classes);
+            commit_printed_lane(
+                out,
+                function,
+                entry,
+                reduction_tail_partials,
+                advisories,
+                classes,
+            );
             Ok(())
         }
         Err(reason) => {
@@ -467,6 +480,7 @@ fn emit_cuda_lane_group(
                     lane.function,
                     lane.entry,
                     lane.reduction_tail_partials,
+                    lane.advisories,
                     vec![class],
                 );
             }
@@ -704,13 +718,60 @@ fn commit_printed_lane(
     function: radix_mir::MirFunctionId,
     entry: &str,
     reduction_tail_partials: Option<u64>,
+    advisories: Vec<radix_kir_lower::lane::LaneAdvisory>,
     classes: Vec<(radix_kir::DispatchRecord, usize)>,
 ) {
     if let Some(partials) = reduction_tail_partials {
         out.reduction_tails.insert(entry.to_owned(), partials);
     }
+    if !advisories.is_empty() {
+        out.lane_advisories.insert(entry.to_owned(), advisories);
+    }
     out.units
         .insert(entry.to_owned(), KirPrinted { function, classes });
+}
+
+/// Collect post-simplify KIR lane advisories (`I0011`, `I0012`) without requiring
+/// the target's text printer binary to be installed on the host.
+///
+/// # Errors
+/// Returns an error if a unit has no emitted body or type restoration fails.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "printer-free lane advisory lowering shares the session's bodies, types, device capabilities and span policy"
+)]
+pub(super) fn kir_lane_advisories(
+    units: &[radix_kir_lower::KernelUnit],
+    emissions: &std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
+    determinism: radix_kir::Determinism,
+    device: (DeviceClass, DeviceCapabilities),
+    spanned: bool,
+) -> Result<std::collections::BTreeMap<String, Vec<radix_kir_lower::lane::LaneAdvisory>>, String> {
+    let mut out = KirRowUnits::default();
+    let mut advisories = std::collections::BTreeMap::new();
+    let mut target: Option<Result<Target, String>> = None;
+    for unit in units {
+        if let Some(lane) = lower_lane_unit_with_printer_gate(
+            unit,
+            emissions,
+            functions,
+            context,
+            metadata,
+            determinism,
+            &device,
+            spanned,
+            false,
+            &mut target,
+            &mut out,
+        )? && !lane.advisories.is_empty()
+        {
+            advisories.insert(lane.entry.to_owned(), lane.advisories);
+        }
+    }
+    Ok(advisories)
 }
 
 #[allow(
@@ -726,6 +787,38 @@ fn lower_lane_unit<'a>(
     determinism: radix_kir::Determinism,
     device: &(DeviceClass, DeviceCapabilities),
     spanned: bool,
+    target_cache: &mut Option<Result<Target, String>>,
+    out: &mut KirRowUnits,
+) -> Result<Option<LoweredLane<'a>>, String> {
+    lower_lane_unit_with_printer_gate(
+        unit,
+        emissions,
+        functions,
+        context,
+        metadata,
+        determinism,
+        device,
+        spanned,
+        true,
+        target_cache,
+        out,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "single-unit lane lowering shares the session's bodies, types, target cache and refusal sink"
+)]
+fn lower_lane_unit_with_printer_gate<'a>(
+    unit: &'a radix_kir_lower::KernelUnit,
+    emissions: &'a std::collections::BTreeMap<String, radix_kir_lower::KernelEmission>,
+    functions: &[radix_mir::MirFunction],
+    context: &radix_mir::MirValidationContext<'_>,
+    metadata: &radix_mir::device::MirDeviceFunctionMetadataMap,
+    determinism: radix_kir::Determinism,
+    device: &(DeviceClass, DeviceCapabilities),
+    spanned: bool,
+    require_printer: bool,
     target_cache: &mut Option<Result<Target, String>>,
     out: &mut KirRowUnits,
 ) -> Result<Option<LoweredLane<'a>>, String> {
@@ -861,7 +954,7 @@ fn lower_lane_unit<'a>(
         }
         // The correctness refusals above must win even if the target's KIR
         // printer is unavailable: the legacy emitter is not transactional.
-        if !printer_built(target) {
+        if require_printer && !printer_built(target) {
             return Err(radix_kir_lower::LowerError::Unsupported {
                 form: format!("a lane kernel on `{}` without its KIR printer", target.id),
                 class: radix_kir_lower::RefusalClass::NotYet,
@@ -875,10 +968,13 @@ fn lower_lane_unit<'a>(
             };
             lower_tensor(kernel, prelaunch, &unit.plan, target, tier, determinism).map(|lowered| {
                 reduction_tail_partials = lowered.reduction_tail_partials;
-                lowered.program
+                radix_kir_lower::lane::LoweredLaneKernel {
+                    program: lowered.program,
+                    advisories: Vec::new(),
+                }
             })
         } else if single {
-            radix_kir_lower::lane::lower_single_lane_kernel_with_prelaunch_and_buffer_alignment(
+            radix_kir_lower::lane::lower_single_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -887,7 +983,7 @@ fn lower_lane_unit<'a>(
                 BUFFER_BINDING_ALIGNMENT_BYTES as u32,
             )
         } else if !axes.is_empty() && spanned {
-            radix_kir_lower::lane::lower_spanned_lane_head_kernel(
+            radix_kir_lower::lane::lower_spanned_lane_head_kernel_with_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -897,7 +993,7 @@ fn lower_lane_unit<'a>(
                 axes,
             )
         } else if !axes.is_empty() {
-            radix_kir_lower::lane::lower_lane_head_kernel(
+            radix_kir_lower::lane::lower_lane_head_kernel_with_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -912,7 +1008,7 @@ fn lower_lane_unit<'a>(
                 class: radix_kir_lower::RefusalClass::NotYet,
             })
         } else if let Some(group_axes) = group {
-            radix_kir_lower::lane::lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment(
+            radix_kir_lower::lane::lower_group_prefix_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -922,7 +1018,7 @@ fn lower_lane_unit<'a>(
                 group_axes,
             )
         } else if spanned {
-            radix_kir_lower::lane::lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment(
+            radix_kir_lower::lane::lower_spanned_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -931,7 +1027,7 @@ fn lower_lane_unit<'a>(
                 BUFFER_BINDING_ALIGNMENT_BYTES as u32,
             )
         } else {
-            radix_kir_lower::lane::lower_lane_kernel_with_prelaunch_and_buffer_alignment(
+            radix_kir_lower::lane::lower_lane_kernel_with_prelaunch_and_buffer_alignment_and_advisories(
                 kernel,
                 prelaunch,
                 target,
@@ -962,8 +1058,8 @@ fn lower_lane_unit<'a>(
         tier,
         determinism,
     );
-    let program = match lowered {
-        Ok(program) => program,
+    let (program, advisories) = match lowered {
+        Ok(lowered) => (lowered.program, lowered.advisories),
         Err(error) => {
             // This refusal is a correctness boundary, not an invitation to
             // run an older emitter which also publishes speculative writes.
@@ -1008,6 +1104,7 @@ fn lower_lane_unit<'a>(
         target: target.clone(),
         program,
         reduction_tail_partials,
+        advisories,
         cooperative,
     }))
 }

@@ -829,6 +829,7 @@ fn printer_refusal_does_not_commit_reduction_tail_metadata() {
             target: lane.target,
             program: lane.program,
             reduction_tail_partials: lane.reduction_tail_partials,
+            advisories: lane.advisories,
             refusal: GpuLaneRefusalContext {
                 unit: lane.refusal.unit,
                 emission: lane.refusal.emission,
@@ -1352,6 +1353,7 @@ fn mixed_recipes_preserve_order_collisions_dispatches_and_isolated_libraries() {
             target: target.clone(),
             program: dup_lane_prog.clone(),
             reduction_tail_partials: None,
+            advisories: Vec::new(),
             refusal: ref_unit,
         });
         mixed_lanes.push(PreparedGpuLane {
@@ -1360,6 +1362,7 @@ fn mixed_recipes_preserve_order_collisions_dispatches_and_isolated_libraries() {
             target: target.clone(),
             program: dup_lane_prog_2.clone(),
             reduction_tail_partials: None,
+            advisories: Vec::new(),
             refusal: ref_unit,
         });
 
@@ -1565,6 +1568,7 @@ fn metal_lane_batch_fails_closed_and_isolates_refused_middle_and_incompatible_ta
                 target,
                 program,
                 reduction_tail_partials: src.reduction_tail_partials,
+                advisories: src.advisories.clone(),
                 refusal: src.refusal,
             }
         }

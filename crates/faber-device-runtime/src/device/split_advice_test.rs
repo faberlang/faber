@@ -155,24 +155,60 @@ fn every_serialized_case_has_its_issue() {
     use radix::module::diagnostics::DiagnosticId;
 
     let cases = [
-        (Serialized::SingleLane, DiagnosticId::SingleLane, None),
+        (
+            Serialized::SingleLane,
+            DiagnosticId::SingleLane,
+            None,
+            None,
+            None,
+        ),
         (
             Serialized::NotSplit(SpanFallback::WritesNotLaneLocal),
             DiagnosticId::NotSplit,
             Some("writes-not-lane-local"),
+            None,
+            None,
         ),
         (
             Serialized::SplitDependsOnShapes,
             DiagnosticId::SplitDependsOnShapes,
+            None,
+            None,
             None,
         ),
         (
             Serialized::NotPlaced("refused".to_owned()),
             DiagnosticId::NotPlaced,
             Some("refused"),
+            None,
+            None,
+        ),
+        (
+            Serialized::SurvivingLoopFault(radix_kir_lower::lane::LoopFaultKind::Bounds),
+            DiagnosticId::SurvivingLoopFault,
+            None,
+            Some("bounds"),
+            None,
+        ),
+        (
+            Serialized::SurvivingLoopFault(radix_kir_lower::lane::LoopFaultKind::Arithmetic),
+            DiagnosticId::SurvivingLoopFault,
+            None,
+            Some("arithmetic"),
+            None,
+        ),
+        (
+            Serialized::DeclinedUnitStrideVectorization {
+                buffer: "src".to_owned(),
+                reason: radix_kir_lower::lane::VectorizeDeclineReason::UnprovenBounds,
+            },
+            DiagnosticId::DeclinedUnitStrideVectorization,
+            Some("unproven-bounds"),
+            None,
+            Some("src"),
         ),
     ];
-    for (serialized, expected_id, reason) in cases {
+    for (serialized, expected_id, reason, kind, buffer) in cases {
         let row = KernelAdvice {
             kernel: "k".to_owned(),
             entry: None,
@@ -181,6 +217,8 @@ fn every_serialized_case_has_its_issue() {
         let diagnostic = advice_diagnostic(&row, AdviceDevice::Cpu, 1, "pkg");
         assert_eq!(diagnostic.diagnostic_id, Some(expected_id));
         assert_eq!(arg(&diagnostic, "reason"), reason);
+        assert_eq!(arg(&diagnostic, "kind"), kind);
+        assert_eq!(arg(&diagnostic, "buffer"), buffer);
         assert_eq!(arg(&diagnostic, "entry"), None);
         assert_eq!(diagnostic.severity, Severity::Info);
     }
@@ -696,4 +734,117 @@ fn metal_half_fma_is_placed() {
             "{partitions}: {advice:?}"
         );
     }
+}
+
+#[test]
+fn kir_loop_fault_and_vectorize_advisories_surface_through_split_advice_until_proven() {
+    use radix::module::diagnostics::DiagnosticId;
+
+    let root = std::env::temp_dir().join(format!("faber-kir-advisories-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).expect("temp dir");
+    std::fs::write(
+        root.join("faber.toml"),
+        "[package]\nname = \"kir_advisories\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        root.join("src/main.fab"),
+        r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel unproven_walk(tensor<f32, [4, 16]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [row] thread lane let v {
+        mut f32 acc ← v * 0.0
+        for exclusive 16 let k {
+            acc ← acc + src[[row, k + 1]]
+        }
+        out[row] ← acc
+    }
+}
+
+@ public
+kernel proven_walk(tensor<f32, [4, 16]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [row] thread lane let v {
+        mut f32 acc ← v * 0.0
+        for exclusive 16 let k {
+            acc ← acc + src[[row, k]]
+        }
+        out[row] ← acc
+    }
+}
+
+@ public
+kernel arithmetic_loop(tensor<f32, [4, 16]> src, mut tensor<f32, [4]> out) → void {
+    for from out at [row] thread lane let v {
+        mut f32 acc ← v * 0.0
+        for exclusive 16 let k {
+            let f32 x ← src[[row, k]]
+            acc ← acc + (x.power(v) ⊥ NaN)
+        }
+        out[row] ← acc
+    }
+}
+
+main {
+}
+"#,
+    )
+    .expect("source");
+
+    let config = radix::module::driver::Config::default()
+        .with_target(radix::module::codegen::Target::MirClif);
+    let rows = crate::test_support::with_check_lowered_package_mir(&config, &root, |lowered| {
+        split_advice(lowered, AdviceDevice::Metal, 1)
+    })
+    .expect("package lowers")
+    .expect("device image builds");
+    std::fs::remove_dir_all(&root).ok();
+
+    let diags: Vec<Diagnostic> = rows
+        .iter()
+        .map(|row| advice_diagnostic(row, AdviceDevice::Metal, 1, "pkg"))
+        .collect();
+
+    assert!(
+        diags.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
+                && arg(d, "kernel") == Some("unproven_walk")
+                && arg(d, "kind") == Some("bounds")
+                && arg(d, "device") == Some("metal")
+        }),
+        "expected I0011 bounds advisory for unproven_walk, got {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::DeclinedUnitStrideVectorization)
+                && arg(d, "kernel") == Some("unproven_walk")
+                && arg(d, "buffer") == Some("src")
+                && arg(d, "reason") == Some("unproven-bounds")
+                && arg(d, "device") == Some("metal")
+        }),
+        "expected I0012 unproven-bounds advisory for unproven_walk, got {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::SurvivingLoopFault)
+                && arg(d, "kernel") == Some("arithmetic_loop")
+                && arg(d, "kind") == Some("arithmetic")
+        }),
+        "expected I0011 arithmetic advisory for arithmetic_loop, got {diags:?}"
+    );
+    assert!(
+        !diags.iter().any(|d| {
+            arg(d, "kernel") == Some("proven_walk")
+                && matches!(
+                    d.diagnostic_id,
+                    Some(
+                        DiagnosticId::SurvivingLoopFault
+                            | DiagnosticId::DeclinedUnitStrideVectorization
+                    )
+                )
+        }),
+        "proven_walk must emit zero I0011/I0012 advisories, got {diags:?}"
+    );
 }

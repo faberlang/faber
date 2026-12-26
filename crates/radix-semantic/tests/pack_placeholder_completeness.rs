@@ -175,6 +175,15 @@ const SUPPLIED: &[(DiagnosticId, &[&str])] = &[
         DiagnosticId::InterfaceExportUnrepresentable,
         &["export", "member", "parameter", "type", "reason"],
     ),
+    // faber-device-runtime/src/device/split_advice.rs: KIR loop-fault and vectorize advisories
+    (
+        DiagnosticId::SurvivingLoopFault,
+        &["kernel", "kind", "device", "partitions"],
+    ),
+    (
+        DiagnosticId::DeclinedUnitStrideVectorization,
+        &["kernel", "buffer", "device", "partitions", "reason"],
+    ),
 ];
 
 /// Known mismatches that are not fixable inside this unit's write scope.
@@ -193,6 +202,8 @@ const ROW_IN_LA_AND_EN_ONLY: &[DiagnosticId] = &[
     DiagnosticId::DeprecatedApiUse,
     DiagnosticId::RadixAnnotationDeprecated,
     DiagnosticId::KernelSerializedOnDevice,
+    DiagnosticId::SurvivingLoopFault,
+    DiagnosticId::DeclinedUnitStrideVectorization,
     DiagnosticId::EngineRefused,
     DiagnosticId::EngineRefused002,
     DiagnosticId::BoundedBufferCapture,
@@ -846,6 +857,8 @@ const BASE_CHECKED_IDS: &[DiagnosticId] = &[
     DiagnosticId::LocaleSpellingDeprecated,
     DiagnosticId::DeprecatedApiUse,
     DiagnosticId::RadixAnnotationDeprecated,
+    DiagnosticId::SurvivingLoopFault,
+    DiagnosticId::DeclinedUnitStrideVectorization,
     DiagnosticId::LocaleKeywordSuggestion,
     DiagnosticId::MixedScriptIdentifier,
     DiagnosticId::FormatterSectionWarning,
