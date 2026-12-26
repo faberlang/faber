@@ -604,6 +604,89 @@ fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) →
     }
 }
 
+fn validate_numeric_literal(ir.AirDocument doc, signed func_id, signed ty_id, ir.AirLiteral lit, mut list<ValidationError> errs) → void {
+    if ir.literal_is_exact(lit) and ¬ is_exact_type(doc.types, ty_id) {
+        errs.append(variant InvalidNumeric { func ← func_id, reason ← "widthless literal must have exact type" })
+    }
+
+    match lit {
+        case Float let ? {
+            if is_exact_type(doc.types, ty_id) {
+                errs.append(variant InvalidNumeric { func ← func_id, reason ← "machine float cannot have exact type" })
+            }
+        }
+        case _ {}
+    }
+}
+
+fn validate_numeric_materialize(ir.AirDocument doc, signed func_id, types.AirType ty, string width, signed value, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    if ¬ visible.has(value) or ¬ is_exact_type(doc.types, visible[value]) {
+        errs.append(variant InvalidNumeric { func ← func_id, reason ← "materialize operand must have exact type" })
+    }
+
+    if ¬ type_matches_materialize_width(ty, width) {
+        errs.append(variant InvalidNumeric { func ← func_id, reason ← "materialize result type must match its width" })
+    }
+}
+
+fn validate_numeric_if(ir.AirDocument doc, ir.AirFunction func, signed then_blk, signed ∪ none else_blk, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    mut map<signed, signed> then_vis ← clone_map(visible)
+    validate_numeric_block(doc, func, then_blk, mut then_vis, mut errs)
+
+    if else_blk ≢ null {
+        mut map<signed, signed> else_vis ← clone_map(visible)
+        validate_numeric_block(doc, func, else_blk, mut else_vis, mut errs)
+    }
+}
+
+fn validate_numeric_match(ir.AirDocument doc, ir.AirFunction func, list<signed> arms, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    for from arms let arm_idx {
+        if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() {
+            continue
+        }
+
+        mut map<signed, signed> arm_vis ← clone_map(visible)
+        validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
+    }
+}
+
+fn validate_numeric_expr(ir.AirDocument doc, ir.AirFunction func, types.AirType ty, signed ty_id, ir.AirExpr expr, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    match expr {
+        case ir.AirExpr.Literal let lit then validate_numeric_literal(doc, func.id, ty_id, lit, mut errs)
+        case Materialize let width, value then validate_numeric_materialize(doc, func.id, ty, width, value, visible, mut errs)
+        case Block let inner {
+            mut map<signed, signed> nested ← clone_map(visible)
+            validate_numeric_block(doc, func, inner, mut nested, mut errs)
+        }
+        case If let ?, then_blk, else_blk then validate_numeric_if(doc, func, then_blk, else_blk, visible, mut errs)
+        case Match let ?, arms then validate_numeric_match(doc, func, arms, visible, mut errs)
+        case _ {}
+    }
+}
+
+fn validate_numeric_binding(ir.AirDocument doc, ir.AirFunction func, signed bind_idx, signed type_count, mut map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() {
+        return
+    }
+
+    let ir.AirBinding bind ← func.bindings[bind_idx]
+
+    if bind.ty ≺ 0 or bind.ty ≽ type_count {
+        visible[bind.value] ← bind.ty
+        return
+    }
+
+    if bind.expr ≺ 0 or bind.expr ≽ func.exprs.length() {
+        visible[bind.value] ← bind.ty
+        return
+    }
+
+    let types.AirType ty ← doc.types[bind.ty]
+    let ir.AirExpr expr ← func.exprs[bind.expr]
+    validate_numeric_expr(doc, func, ty, bind.ty, expr, visible, mut errs)
+    visible[bind.value] ← bind.ty
+}
+
 fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_id, mut map<signed, signed> visible, mut list<ValidationError> errs) → void {
     if block_id ≺ 0 or block_id ≽ func.blocks.length() {
         return
@@ -613,105 +696,53 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_
     let signed type_count ← doc.types.length()
 
     for from blk.bindings let bind_idx {
-        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() {
-            continue
-        }
-
-        let ir.AirBinding bind ← func.bindings[bind_idx]
-
-        if bind.ty ≺ 0 or bind.ty ≽ type_count {
-            visible[bind.value] ← bind.ty
-            continue
-        }
-
-        if bind.expr ≺ 0 or bind.expr ≽ func.exprs.length() {
-            visible[bind.value] ← bind.ty
-            continue
-        }
-
-        let types.AirType ty ← doc.types[bind.ty]
-        let ir.AirExpr expr ← func.exprs[bind.expr]
-
-        match expr {
-            case ir.AirExpr.Literal let lit {
-                if ir.literal_is_exact(lit) and ¬ is_exact_type(doc.types, bind.ty) {
-                    errs.append(variant InvalidNumeric { func ← func.id, reason ← "widthless literal must have exact type" })
-                }
-
-                match lit {
-                    case Float let ? {
-                        if is_exact_type(doc.types, bind.ty) {
-                            errs.append(variant InvalidNumeric { func ← func.id, reason ← "machine float cannot have exact type" })
-                        }
-                    }
-                    case _ {}
-                }
-            }
-            case Materialize let width, value {
-                if ¬ visible.has(value) or ¬ is_exact_type(doc.types, visible[value]) {
-                    errs.append(variant InvalidNumeric { func ← func.id, reason ← "materialize operand must have exact type" })
-                }
-
-                if ¬ type_matches_materialize_width(ty, width) {
-                    errs.append(variant InvalidNumeric { func ← func.id, reason ← "materialize result type must match its width" })
-                }
-            }
-            case Block let inner {
-                mut map<signed, signed> nested ← clone_map(visible)
-                validate_numeric_block(doc, func, inner, mut nested, mut errs)
-            }
-            case If let ?, then_blk, else_blk {
-                mut map<signed, signed> then_vis ← clone_map(visible)
-                validate_numeric_block(doc, func, then_blk, mut then_vis, mut errs)
-
-                if else_blk ≢ null {
-                    mut map<signed, signed> else_vis ← clone_map(visible)
-                    validate_numeric_block(doc, func, else_blk, mut else_vis, mut errs)
-                }
-            }
-            case Match let ?, arms {
-                for from arms let arm_idx {
-                    if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() {
-                        continue
-                    }
-
-                    mut map<signed, signed> arm_vis ← clone_map(visible)
-                    validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
-                }
-            }
-            case _ {}
-        }
-
-        visible[bind.value] ← bind.ty
+        validate_numeric_binding(doc, func, bind_idx, type_count, mut visible, mut errs)
     }
 }
 
-@ public
-fn validate(ir.AirDocument doc) → list<ValidationError> {
-    mut list<ValidationError> errs ← []
-
+fn validate_function_handles(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     for from doc.functions at [i] let func {
         if func.id ≢ i {
             errs.append(variant InvalidFunctionHandle { index ← i, found ← func.id })
         }
     }
+}
 
-    for from doc.functions let func {
-        mut set<signed> bound_anywhere ← empty
-        mut set<signed> visible ← empty
+fn validate_function_scope(ir.AirDocument doc, ir.AirFunction func, mut list<ValidationError> errs) → void {
+    mut set<signed> bound_anywhere ← empty
+    mut set<signed> visible ← empty
 
-        for from func.params let param {
-            if bound_anywhere.has(param.value) {
-                errs.append(variant DuplicateValue { func ← func.id, value ← param.value })
-            }
-            else {
-                bound_anywhere.add(param.value)
-            }
-
-            visible.add(param.value)
+    for from func.params let param {
+        if bound_anywhere.has(param.value) {
+            errs.append(variant DuplicateValue { func ← func.id, value ← param.value })
+        }
+        else {
+            bound_anywhere.add(param.value)
         }
 
-        validate_block_scopes(doc, func, func.body, mut visible, mut bound_anywhere, mut errs)
+        visible.add(param.value)
+    }
+
+    validate_block_scopes(doc, func, func.body, mut visible, mut bound_anywhere, mut errs)
+}
+
+fn validate_function_numeric(ir.AirDocument doc, ir.AirFunction func, mut list<ValidationError> errs) → void {
+    mut map<signed, signed> vis_tys ← empty
+
+    for from func.params let param {
+        vis_tys[param.value] ← param.ty
+    }
+
+    validate_numeric_block(doc, func, func.body, mut vis_tys, mut errs)
+}
+
+@ public
+fn validate(ir.AirDocument doc) → list<ValidationError> {
+    mut list<ValidationError> errs ← []
+    validate_function_handles(doc, mut errs)
+
+    for from doc.functions let func {
+        validate_function_scope(doc, func, mut errs)
     }
 
     validate_origins(doc, mut errs)
@@ -719,13 +750,7 @@ fn validate(ir.AirDocument doc) → list<ValidationError> {
     validate_type_handles(doc, mut errs)
 
     for from doc.functions let func {
-        mut map<signed, signed> vis_tys ← empty
-
-        for from func.params let param {
-            vis_tys[param.value] ← param.ty
-        }
-
-        validate_numeric_block(doc, func, func.body, mut vis_tys, mut errs)
+        validate_function_numeric(doc, func, mut errs)
     }
 
     return errs
