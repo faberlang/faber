@@ -106,6 +106,7 @@ use crate::backend::DeviceClass;
 use crate::device_handle::{DeviceHandle, DeviceHandleKind};
 use crate::discovery::DeviceDiscoverySnapshot;
 use crate::error::{E_DEVICE_OUT_OF_MEMORY, HostError, HostResult};
+use crate::mesh::DeviceMesh;
 use crate::partition::VirtualDevice;
 use crate::range_set::RangeSet;
 use crate::runtime::{
@@ -524,6 +525,12 @@ enum LinkMatrix {
         intra_links: BTreeMap<(usize, usize), PeerLinkClass>,
         counters: BTreeMap<(usize, usize), (u64, u64)>,
     },
+    Mesh {
+        mesh: DeviceMesh,
+        axis_classes: Vec<PeerLinkClass>,
+        intra_inner: BTreeMap<(usize, usize), PeerLinkClass>,
+        counters: BTreeMap<(usize, usize), (u64, u64)>,
+    },
 }
 
 impl LinkMatrix {
@@ -551,6 +558,24 @@ impl LinkMatrix {
                     .unwrap_or(PeerLinkClass::HostStaged),
                 _ => PeerLinkClass::HostStaged,
             },
+            Self::Mesh {
+                mesh,
+                axis_classes,
+                intra_inner,
+                ..
+            } => match mesh.differing_axis(from, to) {
+                Ok(None) => PeerLinkClass::SameDevice,
+                Ok(Some(axis)) if axis + 1 == mesh.rank() => intra_inner
+                    .get(&(from, to))
+                    .copied()
+                    .or_else(|| axis_classes.get(axis).copied())
+                    .unwrap_or(PeerLinkClass::HostStaged),
+                Ok(Some(axis)) => axis_classes
+                    .get(axis)
+                    .copied()
+                    .unwrap_or(PeerLinkClass::HostStaged),
+                Err(_) => PeerLinkClass::HostStaged,
+            },
         }
     }
 
@@ -565,7 +590,7 @@ impl LinkMatrix {
                     *moved = moved.saturating_add(bytes);
                 }
             }
-            Self::Sparse { counters, .. } => {
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
                 let entry = counters.entry((from, to)).or_insert((0, 0));
                 entry.0 = entry.0.saturating_add(1);
                 entry.1 = entry.1.saturating_add(bytes);
@@ -582,7 +607,9 @@ impl LinkMatrix {
                 .and_then(|row| row.get(to))
                 .copied()
                 .unwrap_or((0, 0)),
-            Self::Sparse { counters, .. } => counters.get(&(from, to)).copied().unwrap_or((0, 0)),
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
+                counters.get(&(from, to)).copied().unwrap_or((0, 0))
+            }
         }
     }
 
@@ -595,7 +622,7 @@ impl LinkMatrix {
                     *slot = value;
                 }
             }
-            Self::Sparse { counters, .. } => {
+            Self::Sparse { counters, .. } | Self::Mesh { counters, .. } => {
                 counters.insert((from, to), value);
             }
         }
@@ -638,6 +665,46 @@ impl LinkMatrix {
                     })
                 })
                 .collect(),
+            Self::Mesh { mesh, counters, .. } => {
+                let count = mesh.total_partitions();
+                if count <= SPARSE_LINKS_PARTITION_THRESHOLD {
+                    let mut rows =
+                        Vec::with_capacity(count.saturating_mul(count.saturating_sub(1)));
+                    for from in 0..count {
+                        for to in 0..count {
+                            if from == to {
+                                continue;
+                            }
+                            let (transfers, bytes) =
+                                counters.get(&(from, to)).copied().unwrap_or((0, 0));
+                            rows.push(SpanLinkStats {
+                                from: u32::try_from(from).unwrap_or(u32::MAX),
+                                to: u32::try_from(to).unwrap_or(u32::MAX),
+                                class: self.link_class(from, to),
+                                transfers,
+                                bytes,
+                            });
+                        }
+                    }
+                    rows
+                } else {
+                    counters
+                        .iter()
+                        .filter_map(|(&(from, to), &(transfers, bytes))| {
+                            if transfers == 0 || from == to {
+                                return None;
+                            }
+                            Some(SpanLinkStats {
+                                from: u32::try_from(from).unwrap_or(u32::MAX),
+                                to: u32::try_from(to).unwrap_or(u32::MAX),
+                                class: self.link_class(from, to),
+                                transfers,
+                                bytes,
+                            })
+                        })
+                        .collect()
+                }
+            }
         }
     }
 }
@@ -692,6 +759,8 @@ pub struct SpanningRuntime {
     /// Optional inter-worker transfer fabric used for [`PeerLinkClass::ClusterPeer`]
     /// links when spanning pre-built remote partitions.
     fabric: Option<Box<dyn ClusterFabric>>,
+    /// Optional fixed-shape N-dimensional [`DeviceMesh`] describing the partition grid.
+    mesh: Option<DeviceMesh>,
     /// Live buffers allocated on a 1-child pre-built cluster runtime, so `1x1`
     /// control runs report `capacity` and `placement` consistently with `NxM`.
     single_child_buffers: BTreeMap<u64, (u64, Layout)>,
@@ -745,6 +814,7 @@ impl SpanningRuntime {
             any_host_staged: false,
             gpu_timing: None,
             fabric: None,
+            mesh: None,
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
@@ -816,12 +886,50 @@ impl SpanningRuntime {
             any_host_staged: false,
             gpu_timing: None,
             fabric,
+            mesh: None,
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
             peak_placement_bytes: 0,
             peak_placement: Vec::new(),
         })
+    }
+
+    /// A private-copy spanning runtime over pre-built children organized into a
+    /// fixed-shape N-dimensional [`DeviceMesh`].
+    ///
+    /// When `mesh.is_single()` (`total_partitions == 1`), behaves identically to a
+    /// single-partition runtime with zero link probing or fabric overhead. For larger
+    /// meshes, [`Self::open_partitions`] probes intra-innermost-axis pairs plus one
+    /// representative link per outer axis, keeping link storage and startup `O(P)`
+    /// across arbitrary mesh dimensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::invalid_args`] when `children.len() != mesh.total_partitions()`
+    /// or children mix device classes.
+    pub fn from_mesh(
+        mesh: DeviceMesh,
+        children: Vec<Box<dyn DeviceRuntime>>,
+        fabric: Option<Box<dyn ClusterFabric>>,
+    ) -> HostResult<Self> {
+        if children.len() != mesh.total_partitions() {
+            return Err(HostError::invalid_args(format!(
+                "device mesh expects {} partitions, got {} children",
+                mesh.total_partitions(),
+                children.len()
+            )));
+        }
+        let mut runtime = Self::from_children(children, fabric)?;
+        runtime.mesh = Some(mesh);
+        Ok(runtime)
+    }
+
+    /// The fixed-shape [`DeviceMesh`] attached to this spanning runtime, if constructed
+    /// via [`Self::from_mesh`].
+    #[must_use]
+    pub const fn mesh(&self) -> Option<&DeviceMesh> {
+        self.mesh.as_ref()
     }
 
     /// A spanning runtime that binds every logical partition to one child
@@ -848,6 +956,7 @@ impl SpanningRuntime {
             any_host_staged: false,
             gpu_timing: None,
             fabric: None,
+            mesh: None,
             single_child_buffers: BTreeMap::new(),
             peak_replicated_bytes: 0,
             peak_slab_bytes: 0,
@@ -1777,6 +1886,85 @@ impl SpanningRuntime {
             .iter()
             .map(|child| child.peer_endpoint())
             .collect();
+        if let Some(mesh) = self.mesh.clone() {
+            let rank = mesh.rank();
+            let last_axis = rank.saturating_sub(1);
+            let mut axis_classes = vec![PeerLinkClass::HostStaged; rank];
+            let mut intra_inner = BTreeMap::new();
+            let mut any_host_staged = false;
+
+            // Innermost axis: probe ordered pairs inside each local group so heterogeneous
+            // per-node non-peer GPU pairs remain exact while keeping probes `O(P * K)`.
+            if mesh.axes()[last_axis].size() > 1 {
+                let mut saw_inner = false;
+                for group in mesh.axis_groups(last_axis)? {
+                    let members = group.members();
+                    for &from in members {
+                        for &to in members {
+                            if from == to {
+                                continue;
+                            }
+                            let class = match (endpoints[from], endpoints[to]) {
+                                (Some(source), Some(_)) => {
+                                    let probed = self.children[to].link_to(source)?;
+                                    if probed.is_cluster_peer() && self.fabric.is_none() {
+                                        return Err(HostError::invalid_args(
+                                            "cluster peer links require a ClusterFabric on SpanningRuntime",
+                                        ));
+                                    }
+                                    probed
+                                }
+                                _ => PeerLinkClass::HostStaged,
+                            };
+                            if !saw_inner {
+                                axis_classes[last_axis] = class;
+                                saw_inner = true;
+                            }
+                            if class == PeerLinkClass::HostStaged {
+                                any_host_staged = true;
+                            }
+                            intra_inner.insert((from, to), class);
+                        }
+                    }
+                }
+            } else {
+                axis_classes[last_axis] = PeerLinkClass::SameDevice;
+            }
+
+            // Outer axes: probe one representative pair per axis (`0 -> stride[axis]`).
+            for axis in 0..last_axis {
+                if mesh.axes()[axis].size() <= 1 {
+                    axis_classes[axis] = PeerLinkClass::SameDevice;
+                    continue;
+                }
+                let to = mesh.strides()[axis];
+                let class = match (endpoints[0], endpoints[to]) {
+                    (Some(source), Some(_)) => {
+                        let probed = self.children[to].link_to(source)?;
+                        if probed.is_cluster_peer() && self.fabric.is_none() {
+                            return Err(HostError::invalid_args(
+                                "cluster peer links require a ClusterFabric on SpanningRuntime",
+                            ));
+                        }
+                        probed
+                    }
+                    _ => PeerLinkClass::HostStaged,
+                };
+                if class == PeerLinkClass::HostStaged {
+                    any_host_staged = true;
+                }
+                axis_classes[axis] = class;
+            }
+
+            self.any_host_staged = any_host_staged;
+            self.links = LinkMatrix::Mesh {
+                mesh,
+                axis_classes,
+                intra_inner,
+                counters: BTreeMap::new(),
+            };
+            return Ok(());
+        }
         if count <= SPARSE_LINKS_PARTITION_THRESHOLD {
             let mut probe = peer_ledger::LinkProbe::new(endpoints, PeerLinkClass::HostStaged);
             let links = loop {

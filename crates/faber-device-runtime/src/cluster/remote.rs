@@ -25,6 +25,7 @@ use radix_device_core::{
         ComputeCapability, DeviceCapabilities, DeviceDiscoveryEntry, DeviceDiscoverySnapshot,
         DeviceHealth, DeviceMemory, DtypeSurface, P2pProbeState, ProbeProvenance,
     },
+    mesh::{DeviceMesh, MeshLinkTier},
     partition::{
         MemoryBudget, SafePhysicalLimit, VirtualDevice, VirtualDevicePartitionId,
         WorkerEndpointBinding,
@@ -3855,8 +3856,37 @@ pub fn open_gpu_cluster(
     }
 
     let snapshot = DeviceDiscoverySnapshot::new(0, snapshot_devices, P2pProbeState::Attempted);
+    let uniform_mesh = (worker_count > 0 && count > 0)
+        .then(|| {
+            let w = u32::try_from(worker_count).ok()?;
+            if !count.is_multiple_of(w) {
+                return None;
+            }
+            let k = count / w;
+            let k_usize = usize::try_from(k).ok()?;
+            // Only attach a rectangular `[W, K]` mesh when partitions are grouped contiguously
+            // per worker in linear order (true for standard rendezvous and homogeneous configs).
+            let contiguous_per_worker = partition_owners.chunks_exact(k_usize).all(|chunk| {
+                chunk
+                    .first()
+                    .is_some_and(|&(first_w, _)| chunk.iter().all(|&(w_id, _)| w_id == first_w))
+            });
+            contiguous_per_worker.then(|| {
+                DeviceMesh::hosts_and_devices(
+                    w,
+                    k,
+                    MeshLinkTier::IntraPodFabric,
+                    MeshLinkTier::IntraNodePeer,
+                )
+                .ok()
+            })?
+        })
+        .flatten();
     let fabric = TcpClusterFabric::new(nodes.clone(), partition_owners);
-    let mut spanning = SpanningRuntime::from_children(children, Some(Box::new(fabric)))?;
+    let mut spanning = match uniform_mesh {
+        Some(mesh) => SpanningRuntime::from_mesh(mesh, children, Some(Box::new(fabric)))?,
+        None => SpanningRuntime::from_children(children, Some(Box::new(fabric)))?,
+    };
     spanning.open_partitions(&virtual_devices)?;
 
     let mut parts_iter = virtual_devices.into_iter();
