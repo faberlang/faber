@@ -51,10 +51,18 @@ fn check_depth(signed depth, types.MirLimits limits) → void ⇥ types.CodecErr
     }
 }
 
+fn is_negative_limit(signed value) → bool {
+    return value ≺ 0
+}
+
+fn check_resource_limits(types.MirLimits limits) → void ⇥ types.CodecError {
+    let list<signed> values ← [limits.max_functions, limits.max_blocks, limits.max_statements, limits.max_locals, limits.max_temps, limits.max_types, limits.max_indices, limits.max_layouts, limits.max_symbols, limits.max_fields, limits.max_depth]
+
+    if values.any(is_negative_limit) then throw limit_err("negative MIR resource limit")
+}
+
 fn parse_tree(list<b8> raw, types.MirLimits limits) → sexp.Tree ⇥ types.CodecError {
-    if limits.max_functions ≺ 0 or limits.max_blocks ≺ 0 or limits.max_statements ≺ 0 or limits.max_locals ≺ 0 or limits.max_temps ≺ 0 or limits.max_types ≺ 0 or limits.max_indices ≺ 0 or limits.max_layouts ≺ 0 or limits.max_symbols ≺ 0 or limits.max_fields ≺ 0 or limits.max_depth ≺ 0 {
-        throw limit_err("negative MIR resource limit")
-    }
+    check_resource_limits(limits)
 
     do {
         return wire.parse_mir(raw, limits.wire)
@@ -988,6 +996,45 @@ fn decode_conversion(sexp.Tree tree, signed id, signed depth, types.MirLimits li
     return ir.MirConversion { flavor ← flavor.name, source_ty ← source_ty, target_ty ← target_ty, params ← params, recovery ← recovery, recovery_block ← recovery_block, default_operands ← default_operands, default_symbols ← default_symbols }
 }
 
+fn is_pair_key(sexp.Tree tree, signed node_id, string expected) → bool ⇥ types.CodecError {
+    let sexp.SexpNode node ← w_node_kind(tree, node_id)
+
+    match node {
+        case List let ?, ? {
+            if w_arity(tree, node_id, "pair") ≢ 2 then return false
+
+            let sexp.SexpNode key ← w_node_kind(tree, w_child(tree, node_id, 0, "pair key"))
+
+            match key {
+                case Symbol let name then return name ≡ expected
+                case _ then return false
+            }
+        }
+        case _ then return false
+    }
+}
+
+fn is_intrinsic_type_ref(sexp.Tree tree, signed id, signed n) → bool ⇥ types.CodecError {
+    if n ≢ 2 then return false
+
+    let signed c0 ← w_child(tree, id, 0, "intrinsic payload")
+    let signed c1 ← w_child(tree, id, 1, "intrinsic payload")
+    return is_pair_key(tree, c0, "layout") and is_pair_key(tree, c1, "semantic")
+}
+
+fn scan_intrinsic_list(sexp.Tree tree, signed id, signed depth, types.MirLimits limits, mut list<types.MirTypeRef> type_refs) → void ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "intrinsic payload")
+
+    if is_intrinsic_type_ref(tree, id, n) {
+        type_refs.append(decode_mir_type(tree, id, "MirType", limits))
+        return
+    }
+
+    for exclusive n let i {
+        scan_intrinsic_subtree(tree, w_child(tree, id, i, "intrinsic payload"), depth + 1, limits, mut type_refs)
+    }
+}
+
 # Validate arbitrary serde-encoded subtrees (used for intrinsic payloads that
 # carry compiler-owned metadata) while collecting embedded `MirTypeRef`s.
 fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimits limits, mut list<types.MirTypeRef> type_refs) → void ⇥ types.CodecError {
@@ -995,53 +1042,7 @@ fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimi
     let sexp.SexpNode node ← w_node_kind(tree, id)
 
     match node {
-        case List let ?, ? {
-            let signed n ← w_arity(tree, id, "intrinsic payload")
-
-            if n ≡ 2 {
-                let signed c0 ← w_child(tree, id, 0, "intrinsic payload")
-                let signed c1 ← w_child(tree, id, 1, "intrinsic payload")
-                let sexp.SexpNode n0 ← w_node_kind(tree, c0)
-                let sexp.SexpNode n1 ← w_node_kind(tree, c1)
-                mut bool is_type_ref ← false
-
-                match n0 {
-                    case List let ?, ? {
-                        match n1 {
-                            case List let ?, ? {
-                                if w_arity(tree, c0, "pair") ≡ 2 and w_arity(tree, c1, "pair") ≡ 2 {
-                                    let sexp.SexpNode k0 ← w_node_kind(tree, w_child(tree, c0, 0, "k0"))
-                                    let sexp.SexpNode k1 ← w_node_kind(tree, w_child(tree, c1, 0, "k1"))
-
-                                    match k0 {
-                                        case Symbol let s0 {
-                                            match k1 {
-                                                case Symbol let s1 {
-                                                    if s0 ≡ "layout" and s1 ≡ "semantic" {
-                                                        type_refs.append(decode_mir_type(tree, id, "MirType", limits))
-                                                        is_type_ref ← true
-                                                    }
-                                                }
-                                                case _ {}
-                                            }
-                                        }
-                                        case _ {}
-                                    }
-                                }
-                            }
-                            case _ {}
-                        }
-                    }
-                    case _ {}
-                }
-
-                if is_type_ref then return
-            }
-
-            for exclusive n let i {
-                scan_intrinsic_subtree(tree, w_child(tree, id, i, "intrinsic payload"), depth + 1, limits, mut type_refs)
-            }
-        }
+        case List let ?, ? then scan_intrinsic_list(tree, id, depth, limits, mut type_refs)
         case Symbol let ? {
             let _ ? ← w_raw_sym(tree, id, "intrinsic atom")
         }
@@ -2640,6 +2641,7 @@ fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
 import from "norma:mir/arena"
 import from "norma:mir/ir"
 import from "norma:mir/types"
+import from "norma:sexp"
 
 describe "schema 4 arena decoding" {
     test "record layout and metadata references retain order" {
@@ -2845,3 +2847,64 @@ describe "schema 4 arena decoding" {
         }
     }
 }
+
+fn runtime_call_doc(string intrinsic_payload) → string {
+    let string stmt ← "((kind (RuntimeCall (struct ((destination ~nil) (call ((intrinsic §) (args ()) (return_ty ((layout ~nil) (semantic 1))))))))) (span ((start 0) (end 1))))"(intrinsic_payload)
+    let string func ← «(((id 0) (source ~nil) (name ~nil) (params ()) (locals ()) (temps ()) (blocks (((id 0) (statements (§)) (terminator ((kind Unreachable) (span ((start 0) (end 1))))) (span ((start 0) (end 1)))))) (return_ty ((layout ~nil) (semantic 1))) (error_ty ~nil) (is_async ~false) (is_generator ~false) (shader_stage ~nil) (span ((start 0) (end 1)))))»(stmt)
+    let string wire ← «(mir (schema 4) (program ((functions §))) (types ((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width ~false) (indices ()) (next_index_var 0) (types ()) (unspecified_shape ~nil))) (layouts ((by_type ()) (kinds ()))) (metadata ((ad_routes ()) (closing_contract ~nil) (closure_environments ()) (contract_method_defs ()) (conversion_faults ()) (conversion_policy_verdicts ()) (display_by_function ()) (display_names ()) (display_tokens ()) (enum_type_params ()) (enum_variants ()) (external_function_identities ()) (field_walk_instance_names ()) (field_walk_instance_templates ()) (functions ()) (json_struct_field_keys ()) (method_defs ()) (meus_def ~nil) (mutable_struct_fields ()) (nullable_struct_fields ()) (opaque_structs ()) (optional_struct_fields ()) (ordering_contract ~nil) (ordering_contract_bindings ()) (package_product ~nil) (resolved_generic_calls ()) (scalar_value_domains ()) (sermo_def ~nil) (sinking_contract ~nil) (sinking_contract_bindings ()) (struct_contracts ()) (struct_field_order ()) (struct_fields ()) (struct_type_params ()) (tuus_def ~nil) (type_variant_parent ()) (variant_field_order ()) (variant_fields ()) (variant_parents ()))) (symbols ()))»(func)
+    return wire.replace("~", "#")
+}
+
+fn expect_decode_err(list<b8> raw, types.MirLimits limits, string expected_kind) {
+    do {
+        let _ ? ← decode_arena_bounded(raw, limits)
+        panic "expected decode failure"
+    }
+    catch err {
+        assert types.codec_error_name(err) ≡ expected_kind
+    }
+}
+
+describe "parse_tree and scan_intrinsic_subtree" {
+    test "parse_tree rejects negative limits, wire limits, and syntax errors" {
+        let types.MirLimits d ← types.default_limits()
+        let string doc ← runtime_call_doc("(IntrinsicOp (newtype ((atom sym))))")
+        let types.MirLimits neg_fn ← types.MirLimits { wire ← d.wire, max_functions ← -1, max_blocks ← d.max_blocks, max_statements ← d.max_statements, max_locals ← d.max_locals, max_temps ← d.max_temps, max_types ← d.max_types, max_indices ← d.max_indices, max_layouts ← d.max_layouts, max_symbols ← d.max_symbols, max_fields ← d.max_fields, max_depth ← d.max_depth }
+        let types.MirLimits neg_depth ← types.MirLimits { wire ← d.wire, max_functions ← d.max_functions, max_blocks ← d.max_blocks, max_statements ← d.max_statements, max_locals ← d.max_locals, max_temps ← d.max_temps, max_types ← d.max_types, max_indices ← d.max_indices, max_layouts ← d.max_layouts, max_symbols ← d.max_symbols, max_fields ← d.max_fields, max_depth ← -1 }
+        let types.MirLimits tiny_wire ← types.MirLimits { wire ← sexp.Limits { bytes ← 10, nodes ← d.wire.nodes, children ← d.wire.children, atom_bytes ← d.wire.atom_bytes, depth ← d.wire.depth }, max_functions ← d.max_functions, max_blocks ← d.max_blocks, max_statements ← d.max_statements, max_locals ← d.max_locals, max_temps ← d.max_temps, max_types ← d.max_types, max_indices ← d.max_indices, max_layouts ← d.max_layouts, max_symbols ← d.max_symbols, max_fields ← d.max_fields, max_depth ← d.max_depth }
+
+        expect_decode_err(doc ↦ list<b8>, neg_fn, "limit-exceeded")
+        expect_decode_err(doc ↦ list<b8>, neg_depth, "limit-exceeded")
+        expect_decode_err(doc ↦ list<b8>, tiny_wire, "limit-exceeded")
+        expect_decode_err("(mir" ↦ list<b8>, d, "syntax")
+    }
+
+    test "scan_intrinsic_subtree collects nested type_refs and enforces depth and type shape" {
+        let types.MirLimits d ← types.default_limits()
+        let string valid_doc ← runtime_call_doc(«(IntrinsicOp (newtype ((first ((layout ~nil) (semantic 14))) (non_type ((layout ~nil) (extra 1))) (atom sym) (text "ok") (nested (nested_inner (((layout 3) (semantic 15))))))))»)
+
+        do {
+            let arena.ArenaDocument doc ← decode_arena_bounded(valid_doc ↦ list<b8>, d)
+            let ir.MirStatementKind st ← doc.program.functions[0].blocks[0].statements[0].kind
+
+            match st {
+                case ir.MirStatementKind.RuntimeCall let ?, call {
+                    assert call.intrinsic_tag ≡ "IntrinsicOp"
+                    assert call.type_refs.length() ≡ 2
+                    assert call.type_refs[0].semantic ≡ 14 and call.type_refs[0].layout ≡ null
+                    assert call.type_refs[1].semantic ≡ 15 and (call.type_refs[1].layout ⁇ -1) ≡ 3
+                }
+                case _ then panic "expected RuntimeCall"
+            }
+        }
+        catch err {
+            panic "unexpected intrinsic decode error: §"(types.format_codec_error(err))
+        }
+
+        let types.MirLimits shallow ← types.MirLimits { wire ← d.wire, max_functions ← d.max_functions, max_blocks ← d.max_blocks, max_statements ← d.max_statements, max_locals ← d.max_locals, max_temps ← d.max_temps, max_types ← d.max_types, max_indices ← d.max_indices, max_layouts ← d.max_layouts, max_symbols ← d.max_symbols, max_fields ← d.max_fields, max_depth ← 5 }
+        expect_decode_err(valid_doc ↦ list<b8>, shallow, "limit-exceeded")
+        let string bad_ref ← runtime_call_doc(«(IntrinsicOp (newtype ((layout ~nil) (semantic "bad"))))»)
+        expect_decode_err(bad_ref ↦ list<b8>, d, "malformed")
+    }
+}
+
