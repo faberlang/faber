@@ -1464,9 +1464,10 @@ fn a_wide_bf16_load_is_converted_to_a_float_vector() {
     let printed = print(&program_of(k.finish())).expect("wide bf16 load prints");
     let text = text(&printed);
     assert!(
-        text.contains("float4(*(device const packed_bfloat4*)(&b_input[0u]))"),
+        text.contains("kir_bf16x4_to_f32(ushort4(*(device const packed_ushort4*)(&b_input[0u])))"),
         "{text}"
     );
+    assert!(!text.contains("bfloat4("), "{text}");
 
     let mut k = KernelBuilder::new("bf16_wide_store");
     let input = k.buffer("input", ScalarType::F32, Access::Read);
@@ -2140,9 +2141,10 @@ fn trapping_float_and_bf16_stores_check_nonfinite_before_the_store() {
     let store_f = msl.find("b_out_f[0u] = v1;").expect("the f32 store");
     let check_bf = msl.find(finite_bf16).expect("the bf16 non-finite check");
     let store_bf = msl
-        .find("b_out_bf[0u] = bfloat(v2);")
+        .find("b_out_bf[0u] = as_type<bfloat>(kir_f32_to_bf16_rne(v2));")
         .expect("the bf16 store");
     assert!(check_f < store_f && check_bf < store_bf, "{msl}");
+    assert!(!msl.contains("bfloat("), "{msl}");
     assert!(!msl.contains("isfinite("), "{msl}");
     assert!(
         printed.stages[0]
@@ -2205,7 +2207,54 @@ fn float_from_bits_and_float_to_bits_print_half_and_bfloat_msl() {
         "{msl}"
     );
     assert!(msl.contains("uint(as_type<ushort>(half("), "{msl}");
-    assert!(msl.contains("uint(as_type<ushort>(bfloat("), "{msl}");
+    assert!(msl.contains("uint(kir_f32_to_bf16_rne("), "{msl}");
+    assert!(!msl.contains("bfloat("), "{msl}");
+}
+
+#[test]
+fn bf16_loads_stores_and_constants_avoid_hardware_bfloat_casts() {
+    use radix_kir::ir::Constant;
+
+    let mut k = KernelBuilder::new("bf16_subnormals");
+    let input = k.buffer("in_bf", ScalarType::Bf16, Access::Read);
+    let output = k.buffer("out_bf", ScalarType::Bf16, Access::Write);
+    // Smallest positive bf16 subnormal: 0x0001 << 16 = 2^-133.
+    let subnormal_f64 = f64::from(f32::from_bits(0x0001_0000));
+    let lut = k.const_array(
+        "lut",
+        ScalarType::Bf16,
+        vec![
+            Constant::Float {
+                ty: ScalarType::F32,
+                value: subnormal_f64,
+            },
+            Constant::Float {
+                ty: ScalarType::F32,
+                value: 0.0,
+            },
+        ],
+    );
+    let x = k.bind(input.load(lit_u32(0)));
+    let c = k.bind(lut.load(lit_u32(0)));
+    k.store(output.at(lit_u32(0)), add(x, c));
+    let printed = print(&program_of(k.finish())).expect("prints");
+    let msl = text(&printed);
+    assert!(msl.contains("KIR_HELPER_BFLOAT16"), "{msl}");
+    assert!(
+        msl.contains("as_type<bfloat>(static_cast<ushort>(0x0001u))"),
+        "{msl}"
+    );
+    assert!(msl.contains("kir_bf16_to_f32(b_in_bf[0u])"), "{msl}");
+    assert!(
+        msl.contains("kir_bf16_to_f32(kir_bf16_subnormals_c_lut[0u])"),
+        "{msl}"
+    );
+    assert!(
+        msl.contains("b_out_bf[0u] = as_type<bfloat>(kir_f32_to_bf16_rne("),
+        "{msl}"
+    );
+    assert!(!msl.contains("bfloat("), "{msl}");
+    assert!(!msl.contains("float(b_"), "{msl}");
 }
 
 #[test]

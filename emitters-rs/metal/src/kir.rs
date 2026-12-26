@@ -633,6 +633,8 @@ enum Helper {
     /// Shared sine/cosine reduction used by a same-input quotient.
     SinCosDiv,
     SinCosPair,
+    /// Subnormal-safe `bf16` ↔ `f32` integer bit-manipulation helpers.
+    Bfloat16,
 }
 
 impl Helper {
@@ -686,6 +688,7 @@ impl Helper {
             Self::SaturatingFloatToInt => "KIR_HELPER_SAT_F2I",
             Self::SaturatingFloatToI32 => "KIR_HELPER_SAT_F2I32",
             Self::CheckedArithmetic => "KIR_HELPER_CHECKED_ARITHMETIC",
+            Self::Bfloat16 => "KIR_HELPER_BFLOAT16",
             Self::Decimal | Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "kir_math",
         };
         format!("#ifndef {guard}\n#define {guard}\n{}#endif\n", self.text())
@@ -714,6 +717,7 @@ impl Helper {
             Self::SaturatingFloatToInt => "kir_sat_f2i",
             Self::SaturatingFloatToI32 => "kir_sat_f2i32",
             Self::CheckedArithmetic => "kir_add_overflows",
+            Self::Bfloat16 => "kir_f32_to_bf16_rne",
             Self::Decimal => "kir_dec",
             Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "kir_math",
         }
@@ -867,6 +871,19 @@ static inline bool kir_shl_overflows(ulong a, ulong b) {
     return a > (~0ul >> b);
 }
 "#
+            }
+            Self::Bfloat16 => {
+                "static inline float kir_bf16_to_f32(bfloat x) {\n    \
+                 return as_type<float>(static_cast<uint>(as_type<ushort>(x)) << 16u);\n}\n\
+                 static inline float2 kir_bf16x2_to_f32(ushort2 bits) {\n    \
+                 return as_type<float2>(uint2(bits) << 16u);\n}\n\
+                 static inline float4 kir_bf16x4_to_f32(ushort4 bits) {\n    \
+                 return as_type<float4>(uint4(bits) << 16u);\n}\n\
+                 static inline ushort kir_f32_to_bf16_rne(float x) {\n    \
+                 uint bits = as_type<uint>(x);\n    \
+                 if ((bits & 0x7fffffffu) > 0x7f800000u) { return static_cast<ushort>((bits >> 16u) | 0x0040u); }\n    \
+                 uint rounding_bias = 0x7fffu + ((bits >> 16u) & 1u);\n    \
+                 return static_cast<ushort>((bits + rounding_bias) >> 16u);\n}\n"
             }
             Self::Decimal => decimal::WRAPPERS,
             Self::Math(_) | Self::SinCosDiv | Self::SinCosPair => "",

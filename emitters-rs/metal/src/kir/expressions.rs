@@ -732,9 +732,14 @@ impl KernelPrinter<'_> {
                     return Err(not_yet("vector loads"));
                 }
                 let (place, elem) = self.place(from)?;
-                if matches!(elem, Ty::F16 | Ty::Bf16) {
-                    // f16 and bf16 are storage only: a load widens them to float exactly.
+                if elem == Ty::F16 {
+                    // f16 is storage only: a load widens it to float exactly.
                     return Ok((format!("float({place})"), Ty::F32));
+                }
+                if elem == Ty::Bf16 {
+                    // bf16 widens via integer bit shift so subnormals are never flushed.
+                    self.helpers.insert(Helper::Bfloat16);
+                    return Ok((format!("kir_bf16_to_f32({place})"), Ty::F32));
                 }
                 Ok((place, elem))
             }

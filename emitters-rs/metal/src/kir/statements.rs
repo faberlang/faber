@@ -763,7 +763,10 @@ impl KernelPrinter<'_> {
             }
             (Constant::Float { value, .. }, Ty::Bf16) => {
                 let v = radix_kir::semantics::f64_to_f32(*value, Rounding::NearestEven);
-                Ok(format!("bfloat({})", float_literal(v)))
+                let bits = radix_kir::semantics::f32_to_bf16(v, Rounding::NearestEven);
+                Ok(format!(
+                    "as_type<bfloat>(static_cast<ushort>(0x{bits:04x}u))"
+                ))
             }
             (_, Ty::Decimal) => Err(not_yet("constant private arrays of type decimal128")),
             _ => Err(internal(format!(
