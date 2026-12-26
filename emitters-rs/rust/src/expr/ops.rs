@@ -908,27 +908,69 @@ fn generate_between_expr_with_emitter(
             .write(").clone(); let __result = __map.borrow().contains_key(&__key); __result })");
         return Ok(());
     }
-    emitter.writer.write("(");
-    emitter.generate_narrowed_use(rhs)?;
     let membership_method = membership_method_for_type(rhs.ty, emitter.types);
-    emitter.writer.write(").");
-    emitter.writer.write(membership_method);
     // The arg must borrow the collection's element shape: an unpromoted list
     // of string literals emits `Vec<&str>`, any other string collection
     // carries owned `String` (E0308 when the operand's reference disagrees).
     let str_literal_set = matches!(&rhs.kind, HirExpressionKind::Array(elements)
-        if elements.iter().all(|element| matches!(element, HirArrayElement::Expr(elem)
-            if matches!(elem.kind, HirExpressionKind::Literal(HirLiteral::String(_))))));
+        if !elements.is_empty()
+            && elements.iter().all(|element| matches!(element, HirArrayElement::Expr(elem)
+                if matches!(elem.kind, HirExpressionKind::Literal(HirLiteral::String(_))))));
+    if membership_method == "contains"
+        && !emitter.policy.in_const_item
+        && lhs_is_str_like_membership_operand(emitter, lhs)
+    {
+        if str_literal_set
+            && let HirExpressionKind::Array(elements) = &rhs.kind
+            && (rhs.ty.is_none() || rhs_is_string_list(emitter, rhs))
+        {
+            // WHY: comparing string-literal membership against a static
+            // `&[&str]` slice avoids per-check `Vec<String>` allocations and
+            // accepts `String`, `&String`, `&str`, and `Ascii` operands alike.
+            emitter.writer.write("({ let __haystack: &[&str] = &[");
+            for (index, element) in elements.iter().enumerate() {
+                if index > 0 {
+                    emitter.writer.write(", ");
+                }
+                if let HirArrayElement::Expr(elem) = element {
+                    emitter.expr(elem)?;
+                }
+            }
+            emitter.writer.write("]; let __needle = &(");
+            emitter.generate_narrowed_use(lhs)?;
+            emitter.writer.write(
+                "); __haystack.iter().any(|__elem| *__elem == AsRef::<str>::as_ref(__needle)) })",
+            );
+            return Ok(());
+        }
+        if rhs_is_string_list(emitter, rhs) {
+            // WHY: string lists can be `Vec<String>`, `Vec<&str>`, `&[&str]`,
+            // or `ListaN<String, N>`. Comparing via `AsRef<str>` handles every
+            // carrier combination without E0308 mismatches or repeated lhs eval.
+            emitter.writer.write("({ let __haystack = &(");
+            emitter.generate_narrowed_use(rhs)?;
+            emitter.writer.write("); let __needle = &(");
+            emitter.generate_narrowed_use(lhs)?;
+            emitter.writer.write(
+                "); __haystack.iter().any(|__elem| AsRef::<str>::as_ref(__elem) == AsRef::<str>::as_ref(__needle)) })",
+            );
+            return Ok(());
+        }
+    }
+    emitter.writer.write("(");
+    emitter.generate_narrowed_use(rhs)?;
+    emitter.writer.write(").");
+    emitter.writer.write(membership_method);
     let string_elems = !str_literal_set || str_list_promotes_owned_elements(emitter, rhs);
     let borrowed_operand = matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::String(_)))
         || use_site_ownership(emitter, lhs) == UseSiteOwnership::BorrowedText;
     if membership_method == "contains" && string_elems && borrowed_operand {
         emitter.writer.write("(&(");
-        emitter.expr(lhs)?;
+        emitter.generate_narrowed_use(lhs)?;
         emitter.writer.write(").to_string())");
     } else if membership_method == "contains" && !string_elems && !borrowed_operand {
         emitter.writer.write("(&(");
-        emitter.expr(lhs)?;
+        emitter.generate_narrowed_use(lhs)?;
         emitter.writer.write(").as_str())");
     } else if membership_method == "contains_key"
         && matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::String(_)))
@@ -940,21 +982,75 @@ fn generate_between_expr_with_emitter(
         emitter.writer.write(")");
     } else {
         emitter.writer.write("(&(");
-        emitter.expr(lhs)?;
+        emitter.generate_narrowed_use(lhs)?;
         emitter.writer.write("))");
     }
     Ok(())
 }
 
+/// Whether `rhs` is a list/bounded-list/ranged-list of `textus` elements.
+fn rhs_is_string_list(emitter: &ExprEmitter<'_, '_>, rhs: &HirExpression) -> bool {
+    let Some(ty) = rhs.ty else {
+        return false;
+    };
+    let (_, ty) = emitter.types.peel_access_marker(ty);
+    let ty = crate::type_shape::option_inner_or_self(ty, emitter.types);
+    let inner = match type_from_id(ty, emitter.types) {
+        Type::Ref(_, inner) => type_from_id(inner, emitter.types),
+        other => other,
+    };
+    matches!(
+        inner,
+        Type::Array(elem_ty)
+            | Type::BoundedArray {
+                element: elem_ty, ..
+            }
+            | Type::RangedArray {
+                element: elem_ty, ..
+            }
+            if matches!(
+                type_from_id(elem_ty, emitter.types),
+                Type::Primitive(Primitive::String)
+            )
+    )
+}
+
+/// Whether `lhs` lowers to a Rust type implementing `AsRef<str>` (`String`,
+/// `&str`, `Ascii`, or references to them) after flow narrowing.
+fn lhs_is_str_like_membership_operand(emitter: &ExprEmitter<'_, '_>, lhs: &HirExpression) -> bool {
+    lhs.ty.is_none_or(|ty| {
+        let (_, ty) = emitter.types.peel_access_marker(ty);
+        let ty = if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, lhs)
+        {
+            crate::type_shape::option_inner_or_self(ty, emitter.types)
+        } else {
+            ty
+        };
+        let inner = match type_from_id(ty, emitter.types) {
+            Type::Ref(_, inner) => type_from_id(inner, emitter.types),
+            other => other,
+        };
+        matches!(inner, Type::Primitive(Primitive::String | Primitive::Ascii))
+    })
+}
+
 /// Whether a literal list at a membership site promotes its string elements to
-/// owned `String`: painted `lista<textus>` promotes through `expr_as_type`,
-/// except in `const` items where elements stay borrowed `&str`.
+/// owned `String`: painted `lista<textus>` (including bounded/ranged lists)
+/// promotes through `expr_as_type`, except in `const` items where elements stay
+/// borrowed `&str`.
 fn str_list_promotes_owned_elements(emitter: &ExprEmitter<'_, '_>, rhs: &HirExpression) -> bool {
     !emitter.policy.in_const_item
         && matches!(
             rhs.ty.map(|id| type_from_id(id, emitter.types)),
-            Some(Type::Array(elem_ty))
-                if matches!(emitter.types.get(elem_ty), Type::Primitive(Primitive::String))
+            Some(
+                Type::Array(elem_ty)
+                    | Type::BoundedArray {
+                        element: elem_ty, ..
+                    }
+                    | Type::RangedArray {
+                        element: elem_ty, ..
+                    }
+            ) if matches!(emitter.types.get(elem_ty), Type::Primitive(Primitive::String))
         )
 }
 

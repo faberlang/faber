@@ -417,3 +417,93 @@ main {
 "#,
     );
 }
+
+#[test]
+fn string_between_membership_and_iter_char_code_compile_and_run() {
+    compile_and_run(
+        r##"+++ toml
+locale = "en"
++++ faber
+const list<string> MODES = ["hir", "air", "mir"]
+
+class Tag {
+    let string name
+}
+
+class Counter {
+    mut signed calls
+}
+
+fn next_tag(mut Counter c) → string {
+    c.calls ← c.calls + 1
+    return "beta"
+}
+
+fn check_ref_membership(ref string detail) → bool {
+    if detail ∉ ["from", "ref", "range"] { return false }
+    return detail ∈ ["ref", "range"]
+}
+
+fn check_between_shapes(string text, string ∪ none maybe, Tag tag) → bool {
+    let list<string> inline ← ["alpha", "beta"]
+    let list<string> none_list ← []
+    if text ∈ ["#true", "#t"] { return true }
+    if text ∈ MODES { return true }
+    if text ∈ inline { return true }
+    if text ∈ none_list { return false }
+    if tag.name ∈ ["dup", "ok"] and maybe ≢ null and maybe ∈ ["yes", "ok"] {
+        return true
+    }
+    return false
+}
+
+fn sum_scalar_codes(string wire) → signed ⇥ string {
+    mut signed total ← 0
+    for from wire let scalar {
+        let u32 cp ↤ scalar ↦ u32 via code
+        let signed code ↤ scalar ↦ u32 via code
+        assert cp ≅ code
+        total ← total + code
+    }
+    return total
+}
+
+fn sum_digits(string digits) → signed {
+    mut signed total ← 0
+    for from digits let ch {
+        let signed d ← ch ↦ signed ⊥ -1
+        total ← total + d
+    }
+    return total
+}
+
+main {
+    assert check_ref_membership(ref "ref")
+    assert ¬ check_ref_membership(ref "from")
+    assert ¬ check_ref_membership(ref "other")
+
+    let Tag ok_tag ← Tag { name ← "ok" }
+    let Tag bad_tag ← Tag { name ← "no" }
+    assert check_between_shapes("#t", null, bad_tag)
+    assert check_between_shapes("mir", null, bad_tag)
+    assert check_between_shapes("beta", null, bad_tag)
+    assert check_between_shapes("miss", "yes", ok_tag)
+    assert ¬ check_between_shapes("miss", "no", ok_tag)
+    assert ¬ check_between_shapes("miss", null, ok_tag)
+
+    mut Counter ctr ← Counter { calls ← 0 }
+    assert next_tag(mut ctr) ∈ ["alpha", "beta", "gamma"]
+    assert ctr.calls ≡ 1
+    assert next_tag(mut ctr) ∉ ["xx", "yy", "zz"]
+    assert ctr.calls ≡ 2
+
+    do {
+        assert sum_scalar_codes("AΩ") ≡ 65 + 937
+    } catch err {
+        assert false
+    }
+    assert sum_digits("123") ≡ 6
+}
+"##,
+    );
+}
