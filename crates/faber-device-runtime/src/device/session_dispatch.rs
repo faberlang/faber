@@ -119,12 +119,14 @@ mod partition_dispatch;
 #[path = "session_args.rs"]
 mod session_args;
 use super::{KirRowUnits, kir_target};
+pub(in crate::device) use session_args::LaunchSlot;
 pub use session_args::SCALAR_SLOT_STRIDE_BYTES;
 use session_args::{
-    DispatchScratch, KirRefusal, LaunchSlot, PlannedKirLaunch, ScalarArena, SlotBytes,
-    encode_scalar_slot, encode_vector_slot, fill_kir_extents, grown_buffer, pack_constants,
-    with_launch_args, with_stream_host_inputs,
+    DispatchScratch, KirRefusal, PlannedKirLaunch, ScalarArena, SlotBytes, encode_scalar_slot,
+    encode_vector_slot, fill_kir_extents, grown_buffer, pack_constants, with_launch_args,
+    with_stream_host_inputs,
 };
+pub(in crate::device) use session_residency::genus_below;
 use session_residency::*;
 use session_runtime_checks::*;
 #[cfg(test)]
@@ -275,7 +277,7 @@ struct KirScratchTemplate {
 ///
 /// A name resolves only when it round-trips through the recipe's spelling, so
 /// `"b2"` is binding 2 while `"b02"` is no binding at all.
-fn binding_slot(name: &str) -> Option<u32> {
+pub(in crate::device) fn binding_slot(name: &str) -> Option<u32> {
     let slot: u32 = name.strip_prefix('b')?.parse().ok()?;
     (radix_kir_lower::recipes::buffer_name(slot) == name).then_some(slot)
 }
@@ -886,6 +888,13 @@ pub struct SessionKernelDispatcher {
     /// The placement of every program buffer, from which a buffer is laid out
     /// at first upload. `None` lays every buffer out as a replica.
     placement: Option<span_plan::PlacementPlan>,
+    /// Validated compiler semantic sidecar installed from `DeviceImage`.
+    pub(in crate::device) semantics: Option<radix_kir_lower::device_semantics::DeviceSemantics>,
+    /// Caller-scoped prepared regions installed from `DeviceImage`.
+    pub(in crate::device) caller_regions:
+        BTreeMap<MirFunctionId, Vec<radix_kir_lower::device_program::PreparedRegion>>,
+    /// Optional runtime handoff trace for launch/byte/generation/observation/fault auditing.
+    pub(in crate::device) handoff_trace: Option<super::handoff_trace::HandoffTrace>,
     /// Buffers moved to a new handle by a relayout: old token to new token. A
     /// view that still carries the old token follows it.
     /// Tokens of the buffers whose host backing dropped, reported by the backing itself, so
@@ -3119,6 +3128,14 @@ impl SessionKernelDispatcher {
                 .saturating_add(submit_ns.saturating_sub(submit_wait_ns));
             let id = launch_result.map_err(|e| device_error(span, &e))?;
             self.remember_launch(id);
+            self.trace_unit_launch(
+                function,
+                entry.as_ref(),
+                id,
+                &unit.resources,
+                &bound,
+                &genus_bindings,
+            );
             launch_ids.push(id);
             self.call_launches += 1;
             #[cfg(feature = "test-device")]
@@ -4717,6 +4734,7 @@ impl SessionKernelDispatcher {
             .launch_submit_ns
             .saturating_add(submit_ns.saturating_sub(submit_wait_ns));
         self.remember_launch(launch_id);
+        self.trace_kir_launch(function, entry, launch_id, unit, stage, slots);
         if let Some(record) = record {
             self.faults
                 .enqueue_one(function, &unit.entry, span, record, launch_id);

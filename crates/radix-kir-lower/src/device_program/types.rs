@@ -26,6 +26,7 @@ use radix_mir::abi::{
 };
 use radix_mir::layout::MirTensorStorageLayout;
 use radix_mir::{MirFunction, MirFunctionId, MirType};
+use serde::{Deserialize, Serialize};
 
 /// Program-local identity key of one buffer, independent of its binding or current contents.
 ///
@@ -520,7 +521,7 @@ pub struct KernelEmission {
 /// The public `.0` field holds the numeric key. Construction starts at 1 and preserves IDs when
 /// reordering launches; base validation requires uniqueness but does not reject zero. Repeated
 /// launches of the same kernel must have distinct IDs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct LaunchId(pub u32);
 
 /// One launch occurrence selecting a kernel declaration by index.
@@ -598,7 +599,7 @@ pub struct LoopCarriedRead {
 /// [`crate::device_semantics::DeviceSemantics::derive_prepared_regions`] assigns IDs starting at
 /// zero after deterministic dependency-component and observation splitting. Zero is a valid region
 /// ID. Regions are derived alongside the program, not stored in [`DeviceProgram`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct RegionId(pub u32);
 
 /// An ordered group of launches prepared for submission without interior CPU observation.

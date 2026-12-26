@@ -369,6 +369,9 @@ impl KernelDispatcher for SessionKernelDispatcher {
     }
 }
 
+/// Bytes per async readback piece of a chunked download.
+const DOWNLOAD_CHUNK_BYTES: u64 = 1 << 20;
+
 impl SessionKernelDispatcher {
     /// Sync, deliver the queued faults and keep any error as the deferred
     /// first error (a full arena forces this mid-step).
@@ -388,6 +391,119 @@ impl SessionKernelDispatcher {
         if let Err(error) = result {
             self.deferred.get_or_insert(error);
         }
+    }
+
+    /// Read a large range through [`DeviceSession::read_chunked`], applying
+    /// every piece to the backing as it completes, then commit with
+    /// [`DeviceSession::sync`] so the download stays the read that observes
+    /// queued device work.
+    ///
+    /// Typed storage takes each piece's little-endian bytes directly; other
+    /// scalar/vector storage decodes each piece element-wise. The transfer
+    /// receipt counts one download, the whole byte length, and the staged peak
+    /// of one piece, as the blocking path does for the whole range. Record rows
+    /// require a matching typed backing or fail with `E_DEVICE_UNSUPPORTED`
+    /// before any device I/O.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn download_chunked(
+        &mut self,
+        handle: SessionHandle,
+        start: usize,
+        read_bytes: u64,
+        kind: ElementKind,
+        data: &DenseCell,
+        span: Span,
+        read_started: std::time::Instant,
+    ) -> Result<(), RunnerError> {
+        let typed = backing_is_typed_for(kind, data);
+        if !typed && kind.record_size().is_some() {
+            return Err(not_yet(
+                span,
+                "record tensor readback needs a record-typed host backing of the same row width",
+            ));
+        }
+        let width = kind.width();
+        let width_bytes = width as u64;
+        // Never split an element, including a record wider than the target chunk.
+        let chunk_bytes = (DOWNLOAD_CHUNK_BYTES / width_bytes).max(1) * width_bytes;
+        let offset_bytes = (start * width) as u64;
+        let mut write_failed = false;
+        let mut decode_refusal = None;
+        let backing_before = data.backing_bytes();
+        let mut staged_peak_bytes = 0usize;
+        let mut downloaded_elements = 0u64;
+        let result = {
+            let mut sink = |piece_offset: u64, bytes: &[u8]| {
+                let piece_start = start
+                    + usize::try_from(piece_offset.saturating_sub(offset_bytes)).unwrap_or(0)
+                        / width;
+                let mut staged = bytes.len();
+                if typed {
+                    let piece_end = piece_start + bytes.len() / width;
+                    if !data.write_le_bytes(piece_start..piece_end, bytes) {
+                        write_failed = true;
+                    }
+                    downloaded_elements = downloaded_elements
+                        .saturating_add(u64::try_from(piece_end - piece_start).unwrap_or(u64::MAX));
+                } else {
+                    let values = match kind.decode(bytes) {
+                        Ok(values) => values,
+                        Err(refusal) => {
+                            decode_refusal = Some(refusal);
+                            return;
+                        }
+                    };
+                    downloaded_elements = downloaded_elements
+                        .saturating_add(u64::try_from(values.len()).unwrap_or(u64::MAX));
+                    staged = staged.saturating_add(
+                        values
+                            .capacity()
+                            .saturating_mul(std::mem::size_of::<Value>()),
+                    );
+                    if let Some(lanes) = kind.lanes {
+                        staged = staged.saturating_add(
+                            values
+                                .len()
+                                .saturating_mul(usize::from(lanes))
+                                .saturating_mul(std::mem::size_of::<Value>()),
+                        );
+                    }
+                    for (index, value) in values.iter().enumerate() {
+                        data.set(piece_start + index, value);
+                    }
+                }
+                staged_peak_bytes = staged_peak_bytes.max(staged);
+            };
+            let read =
+                self.session
+                    .read_chunked(handle, offset_bytes, read_bytes, chunk_bytes, &mut sink);
+            self.settled_result(read, span)
+        };
+        self.transfer_timing.read_api_ns = self
+            .transfer_timing
+            .read_api_ns
+            .saturating_add(u64::try_from(read_started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+        result?;
+        if let Some(refusal) = decode_refusal {
+            return Err(not_yet(span, refusal.message));
+        }
+        if write_failed {
+            return Err(not_yet(
+                span,
+                "typed tensor readback could not write host backing",
+            ));
+        }
+        self.peak_host_transfer_staging_bytes =
+            self.peak_host_transfer_staging_bytes.max(staged_peak_bytes);
+        self.transfers.downloads += 1;
+        if typed {
+            self.transfers.typed_downloads += 1;
+        }
+        self.transfers.downloaded_elements += downloaded_elements;
+        self.transfers.downloaded_bytes += read_bytes;
+        self.account_twin_materialization(data, backing_before);
+        let synced = self.session.sync();
+        self.settled_result(synced, span)
     }
 }
 

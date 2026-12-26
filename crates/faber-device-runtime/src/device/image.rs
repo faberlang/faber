@@ -32,7 +32,10 @@ use radix::module::lexer::Symbol;
 use radix::module::mir::{LoweredMirUnit, MirKernelShaderStage};
 use radix::module::semantic::{Type, TypeTable};
 use radix_kir_lower::device_program::launch_geometry::launched_entries;
-use radix_kir_lower::device_program::{BufferId, DeviceProgram, KernelUnit};
+use radix_kir_lower::device_program::{
+    BufferId, DeviceProgram, KernelUnit, LaunchId, LaunchUnit, PreparedRegion,
+};
+use radix_kir_lower::device_semantics::DeviceSemantics;
 use radix_kir_lower::kernel_plan::CollectionKernelPlan;
 use radix_mir::MirFaultKind;
 use radix_mir::MirKernelReflection;
@@ -189,6 +192,17 @@ pub struct DeviceImage {
     /// the backend reject the whole module. The dispatcher fails a call to a
     /// refused function closed with the reason instead.
     pub refused: BTreeMap<MirFunctionId, String>,
+    /// Ordered launch occurrences from `DeviceProgram::launches` preserved for runtime
+    /// prepared-region handoff and dispatch tracing.
+    pub launches: Vec<LaunchUnit>,
+    /// Validated program-level semantic sidecar (`DeviceSemantics`) retained from
+    /// `device_program_with_scoped_emissions`.
+    pub semantics: DeviceSemantics,
+    /// Context-free prepared submission regions derived from `semantics`.
+    pub prepared_regions: Vec<PreparedRegion>,
+    /// Caller-scoped prepared regions (`derive_prepared_regions_for_caller`), validated
+    /// during image construction for each host caller or ordering scope.
+    pub caller_regions: BTreeMap<MirFunctionId, Vec<PreparedRegion>>,
 }
 
 /// Clone and hand each entry's fault sites to the supplied installer in sorted key order.
@@ -309,19 +323,20 @@ fn image_failure(reason: String) -> Vec<Diagnostic> {
     )]
 }
 
-/// One lowered image before the per-function split: the program, the
-/// artifact bytes, the reflected per-entry facts, the build timing, the CPU lane image,
-/// emissions, KIR ownership and recognized step-function IDs.
-type Admitted = (
-    DeviceProgram,
-    Vec<u8>,
-    ReflectedArgs,
-    DeviceImageTiming,
-    Option<Arc<CpuImage>>,
-    BTreeMap<String, radix_kir_lower::KernelEmission>,
-    BTreeSet<String>,
-    Vec<MirFunctionId>,
-);
+/// One lowered image before the per-function split: the program, semantic sidecar,
+/// artifact bytes, reflected per-entry facts, build timing, CPU lane image,
+/// emissions, KIR ownership, and recognized step-function IDs.
+struct AdmittedImage {
+    program: DeviceProgram,
+    semantics: DeviceSemantics,
+    artifact: Vec<u8>,
+    reflected: ReflectedArgs,
+    timing: DeviceImageTiming,
+    cpu: Option<Arc<CpuImage>>,
+    emissions: BTreeMap<String, radix_kir_lower::KernelEmission>,
+    kir_owned: BTreeSet<String>,
+    step_ids: Vec<MirFunctionId>,
+}
 
 /// The reflection of each kernel of `kernels` that KIR owns, derived from the emission KIR
 /// lowers (its body, signature and, for a decomposed group, its type table).
@@ -378,7 +393,7 @@ fn lower_admitted(
     backend: DeviceImageBackend,
     _gpu_library: Option<&Path>,
     reached: Option<&std::collections::HashSet<MirFunctionId>>,
-) -> Result<Option<Admitted>, Vec<Diagnostic>> {
+) -> Result<Option<AdmittedImage>, Vec<Diagnostic>> {
     // The resident transposed-view product is shared by the Metal, CUDA and CPU build choices,
     // including the spanned CUDA image: a one-row product splits over the weight's rows (the
     // output columns), so the weight is a row slab and no transpose temporary is written. The
@@ -415,7 +430,7 @@ fn lower_admitted(
             radix_kir_lower::device_program::ResidentTransposePolicy::PermuteSwapOnly
         },
     });
-    let Some((program, _semantics, step_ids, emissions)) =
+    let Some((program, semantics, step_ids, emissions)) =
         super::program::device_program_with_scoped_emissions(
             &lowered.validated,
             &lowered.interner,
@@ -546,9 +561,17 @@ fn lower_admitted(
     };
     collect_lane_maps(lowered, &program, &folded, &mut reflected);
     timing.kernel_construction_ns = kernel_construction_ns;
-    Ok(Some((
-        program, bytes, reflected, timing, cpu, emissions, kir_owned, step_ids,
-    )))
+    Ok(Some(AdmittedImage {
+        program,
+        semantics,
+        artifact: bytes,
+        reflected,
+        timing,
+        cpu,
+        emissions,
+        kir_owned,
+        step_ids,
+    }))
 }
 
 /// Recover lane-relative read/write facts for device images.
@@ -1008,8 +1031,17 @@ pub fn device_image_for_lowered_in(
     }
     let built = built?;
 
-    let Some((program, artifact, mut reflected, timing, cpu, emissions, kir_owned, step_ids)) =
-        built
+    let Some(AdmittedImage {
+        program,
+        semantics,
+        artifact,
+        mut reflected,
+        timing,
+        cpu,
+        emissions,
+        kir_owned,
+        step_ids,
+    }) = built
     else {
         return Ok((
             DeviceImage {
@@ -1039,12 +1071,50 @@ pub fn device_image_for_lowered_in(
                 return_shapes: BTreeMap::new(),
                 result_buffers: BTreeMap::new(),
                 refused: BTreeMap::new(),
+                launches: Vec::new(),
+                semantics: DeviceSemantics::default(),
+                prepared_regions: Vec::new(),
+                caller_regions: BTreeMap::new(),
             },
             omitted,
             DeviceImageTiming::default(),
             Vec::new(),
         ));
     };
+
+    let launches = program.launches.clone();
+    let launch_ids: Vec<LaunchId> = launches.iter().map(|launch| launch.id).collect();
+    let prepared_regions = if launch_ids.is_empty() {
+        Vec::new()
+    } else {
+        semantics.derive_prepared_regions(&launch_ids)
+    };
+    let mut callers: BTreeSet<MirFunctionId> = semantics
+        .ordering_dependencies
+        .iter()
+        .map(|edge| edge.caller)
+        .collect();
+    callers.extend(program.loop_launches.values().map(|launch| launch.caller));
+    let device_kernel_ids: Vec<MirFunctionId> =
+        program.kernels.iter().map(|unit| unit.function).collect();
+    for call in radix_kir_lower::boundary_abi::derive_boundary_calls(
+        lowered.validated.program(),
+        &device_kernel_ids,
+    ) {
+        callers.insert(call.host);
+    }
+    let mut caller_regions: BTreeMap<MirFunctionId, Vec<PreparedRegion>> = BTreeMap::new();
+    if !launch_ids.is_empty() {
+        for caller in callers {
+            let scoped = semantics.derive_prepared_regions_for_caller(caller, &launch_ids);
+            semantics
+                .validate_regions_for_caller(caller, &launch_ids, &scoped)
+                .map_err(|error| {
+                    image_failure(format!("caller f{} prepared regions: {error}", caller.0))
+                })?;
+            caller_regions.insert(caller, scoped);
+        }
+    }
 
     let mut per_function: BTreeMap<MirFunctionId, Vec<KernelUnit>> = BTreeMap::new();
     for unit in program.kernels {
@@ -1282,6 +1352,10 @@ pub fn device_image_for_lowered_in(
             return_shapes,
             result_buffers,
             refused,
+            launches,
+            semantics,
+            prepared_regions,
+            caller_regions,
         },
         omitted,
         timing,
