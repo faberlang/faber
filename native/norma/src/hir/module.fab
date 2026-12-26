@@ -3072,4 +3072,186 @@ describe "module table decoding" {
         assert decode_status(full_src.replace("(int -7)", "(bogus -7)"), 4, 4) ≡ "malformed:invalid annotation value"
         assert decode_status(full_src.replace("(f64-bits 4615063718147915776)", "(f64-bits bogus)"), 4, 4) ≡ "malformed:invalid HIR atom"
     }
+
+    test "function and import unit items populate unit tables and item kinds" {
+        let string src ← unit_items_and_providers_fixture(false)
+        let module.Module decoded ← decode_fixture_module(src, 4, 4)
+        assert decoded.units.length() ≡ 1
+        let module.Unit u ← decoded.units[0]
+        assert u.functions.length() ≡ 1
+        assert u.imports.length() ≡ 1
+        assert u.items.length() ≡ 2
+
+        let module.Function fun ← u.functions[0]
+        let module.Import imp ← u.imports[0]
+        assert u.tables.definitions.has(fun.definition.raw)
+        assert u.tables.definitions.has(fun.parameters[0].definition.raw)
+        assert u.tables.definitions.has(imp.definition.raw)
+        assert u.tables.definitions.has(imp.items[0].definition.raw)
+        assert imp.is_public
+        assert imp.selective
+        assert imp.items[0].alias_index ≡ 4
+
+        let module.ItemKind kind0 ← u.items[0].kind
+
+        match kind0 {
+            case FunctionItem let decoded_fn then assert decoded_fn.definition.raw ≡ fun.definition.raw
+            case _ then assert false
+        }
+
+        let module.ItemKind kind1 ← u.items[1].kind
+
+        match kind1 {
+            case ImportItemKind let decoded_imp then assert decoded_imp.definition.raw ≡ imp.definition.raw
+            case _ then assert false
+        }
+    }
+
+    test "provider unit carriage propagates owner offsets, nested providers, parents, and depths" {
+        let string src ← unit_items_and_providers_fixture(true)
+        let module.Module decoded ← decode_fixture_module(src, 4, 4)
+        assert decoded.units.length() ≡ 3
+
+        let module.Unit root ← decoded.units[0]
+        let module.Unit child ← decoded.units[1]
+        let module.Unit nested ← decoded.units[2]
+
+        assert root.tables.artifact.owner.value ≡ 1
+        assert root.parent ≡ -1
+        assert child.tables.artifact.owner.value ≡ 2
+        assert child.parent ≡ 0
+        assert child.path ≡ "./p"
+        assert child.tables.symbol_count ≡ 1
+        assert child.tables.type_count ≡ 2
+        assert child.functions.length() ≡ 1
+        assert child.functions[0].name.owner.value ≡ 2
+        assert child.tables.definitions.has(child.functions[0].definition.raw)
+
+        assert nested.tables.artifact.owner.value ≡ 3
+        assert nested.parent ≡ 1
+        assert nested.path ≡ "./nested"
+        assert nested.tables.symbol_count ≡ 1
+        assert nested.tables.type_count ≡ 2
+        assert nested.functions.length() ≡ 1
+        assert nested.functions[0].name.owner.value ≡ 3
+        assert nested.tables.definitions.has(nested.functions[0].definition.raw)
+
+        assert decode_status(src, 1, 4) ≡ "limit:provider budget exceeded"
+        assert decode_status(src, 4, 1) ≡ "limit:provider budget exceeded"
+    }
+}
+
+fn provider_unit_fixture(string sym, string items_src, string child_providers) → string {
+    return «(unit (module § @nil (annotations) @nil @false) (type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types (primitive string) (primitive int))) (resolved-generic-calls) (interner "§") (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles)) (tensor-edge-policies (calls) (shifted-expressions) (shifted-view-expressions) (shifted-bindings) (shifted-view-bindings) (checked-call-contexts) (function-requirements) (provider-impls) (ordering-comparisons) (word-routes)) (shape-obligations (calls) (call-size-bindings) (functions) (stores) (function-size-bindings) (proven-indexes)) § (lanes) (kernel-eligibility) (conversion-policy-verdicts) (local-constant-facts) @nil)»(items_src, sym, child_providers).replace("@", "#")
+}
+
+fn unit_items_and_providers_fixture(bool with_providers) → string {
+    let string base ← «(
+  artifact
+  (header 169 8636301201451487047)
+  (source "abc123" "test.faber")
+  (interner "Salve, Munde!" "./dep" "foo" "x" "bar")
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape @nil)
+    (authored-bits 0)
+    (authored-page-width @f)
+    (indices)
+    (
+      types
+      (primitive string)
+      (primitive int)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (items)
+    @nil
+    (annotations)
+    @nil
+    @false
+  )
+  (
+    presentation
+    (trivia (owners) (attachments) (block-ends) (program-end 0 (span 0 0)) implicit @nil)
+    (exprs (marks) (payloads))
+    (loops (conv-binders) (axis-sugar) (scan-conversions) (range-coords))
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (authored-types)
+    (reduction-preludes)
+    (test-hooks)
+  )
+  @nil
+  (resolver (namespace-exports) (file-interfaces) (symbols) (imported-nominal-types) (ambiguous-nominal-types) (conversions) (module-bindings) (shader-roles))
+  (libraries (bindings) (items) (exports) (reexports))
+  (function-facts (entries) @nil)
+  (resolved-uses)
+  (lanes)
+  (gpu-builtins)
+  (providers)
+  (contract-roles (ordering @nil) (ordering-bindings) (closing @nil) (sinking @nil) (sinking-bindings))
+  (kernel-eligibility)
+  (display-tokens "true" "false" "none" "tuple")
+  @nil
+  (deprecations (module @nil) (policies) (definitions) (members))
+  (stamp 42)
+  (portable-policy "")
+  (callable-discipline)
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)
+».replace("@", "#")
+    let string fn_item ← «(item 0 (def user 1) (annotations) (function "foo" (type-params) (parameters (parameter (def user 2) "x" 1 owned @false @false @nil (span 0 0))) @nil 1 @nil @nil sync-finite (flags @false @false @false @false @false @false @false @false @false @false) @nil) (span 0 0))».replace("@", "#")
+    let string imp_item ← «(item 1 (def user 3) (annotations) (import "./dep" (public) (items (import-item (def user 4) "foo" "bar")) @true @nil) (span 0 0))».replace("@", "#")
+    let string with_items ← base.replace("    (items)", "    (items\n      §\n      §\n    )"(fn_item, imp_item))
+
+    if ¬ with_providers then return with_items
+
+    let string child_fn_item ← «(item 0 (def user 7) (annotations) (function "p_fn" (type-params) (parameters) @nil @nil @nil @nil sync-finite (flags @false @false @false @false @false @false @false @false @false @false) @nil) (span 0 0))».replace("@", "#")
+    let string nested_fn_item ← «(item 0 (def user 8) (annotations) (function "nested_fn" (type-params) (parameters) @nil @nil @nil @nil sync-finite (flags @false @false @false @false @false @false @false @false @false @false) @nil) (span 0 0))».replace("@", "#")
+    let string nested ← «(providers (provider "./nested" §))»(provider_unit_fixture("nested_fn", "(items §)"(nested_fn_item), "(providers)"))
+    let string top_prov ← «(providers (provider "./p" §))»(provider_unit_fixture("p_fn", "(items §)"(child_fn_item), nested))
+    return with_items.replace("  (providers)", "  §"(top_prov))
+}
+
+fn decode_fixture_module(string src, signed max_depth, signed max_providers) → module.Module {
+    let sexp.Limits budget ← sexp.Limits { bytes = 65536, nodes = 8192, children = 8192, atom_bytes = 4096, depth = 128 }
+    let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+
+    do {
+        let envelope.Envelope art ← envelope.decode(src ↦ list<b8>, envelope.OwnerId { value = 1 }, limits)
+        return module.decode(art, max_depth, max_providers)
+    }
+    catch err {
+        assert false
+        return module.Module { source_digest = "", source_path = "", units = [] }
+    }
 }
