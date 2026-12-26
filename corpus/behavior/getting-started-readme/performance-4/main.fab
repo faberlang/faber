@@ -9,10 +9,16 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+@ public
+kernel smooth<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) relaxed → void {
+    let tensor<f32, [N]> left ← src.shift([1]).edge<via wrap>()
+    let tensor<f32, [N]> right ← src.shift([-1]).edge<via wrap>()
+
+    for from src at [i] thread lane let v {
+        dst[[i]] ← (left[[i]] + right[[i]] + 2.0 * v) / 4.0
+    }
+}
 
 main {
-    console.out ⇇ "§\n"(reduce via sum from 0 … 4)
-    console.out ⇇ "§\n"(reduce via sum inclusive 4)
-    console.out ⇇ "§\n"(reduce via sum exclusive 0)
+    pass
 }

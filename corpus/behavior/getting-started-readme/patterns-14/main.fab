@@ -9,10 +9,11 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
-
-main {
-    mut list<u8> out ← empty
-    let tf32[2, 2] dense ↤ [[1.0, 0.0], [0.0, 2.0]]
-    console.out ⇇ "§ §\n"(out.length(), dense.length())
+@ public
+fn choose(signed code) → signed ∪ none {
+    switch code {
+        case 1 then return 10
+        case 2 then return 20
+        default then return null
+    }
 }

@@ -180,8 +180,8 @@ class ReadmeExampleChecker(unittest.TestCase):
     def test_reference_examples_match_hyginus_cases(self):
         indices = {
             "grammar": (1, 3, 4, 5),
-            "idioms": (2, 3, 4, 5, 7, 14),
-            "patterns": (3, 4, 6, 8, 9, 13, 14, 15, 19, 20, 22, 24, 25, 31),
+            "idioms": (1, 2, 3, 4),
+            "patterns": (3, 4, 6, 8, 9, 13, 14, 15, 19, 20, 23, 24, 25, 31),
             "performance": (1, 2, 4),
         }
         for name, numbers in indices.items():

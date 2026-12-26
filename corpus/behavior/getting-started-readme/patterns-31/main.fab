@@ -11,12 +11,15 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
+class Metric {
+    mut f32 loss
+
+    fn is_low() → bool {
+        return self.loss ≺ 0.1
+    }
+}
+
 main {
-    let signed total ← 7
-    let signed count ← 2
-    let signed page_size ← 3
-    let f64 avg ← total ÷ count
-    let signed pages ← total / page_size
-    console.out ⇇ "§\n"(avg)
-    console.out ⇇ "§\n"(pages)
+    let _ m ← Metric { loss ← 0.05 }
+    console.out ⇇ "§ §\n"(m.loss, m.is_low())
 }

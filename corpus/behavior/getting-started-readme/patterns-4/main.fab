@@ -9,9 +9,10 @@ check_only = true
 diagnostics = ["E1765"]
 
 +++ faber
-import from "norma:console"
+fn notify(bool ok) → void ⇥ string {
+    if ¬ ok then throw "failed"
+}
 
 main {
-    let list<signed> items ← empty
-    console.out ⇇ "§\n"(items)
+    notify(false) ⊥ pass
 }
