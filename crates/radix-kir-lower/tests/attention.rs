@@ -11,13 +11,14 @@
 mod common;
 
 use common::parity::Tolerance;
-use radix_kir::ir::ArithOp;
+use radix_kir::ir::{ArithOp, Constant, Place};
 use radix_kir::{
     Determinism, Expr, Feature, KernelTier, Program, ScalarType, SerialLaw, Size, Stmt, Target,
     validate,
 };
 use radix_kir_lower::attention::{
-    AttentionOperand, AttentionScale, AttentionSpec, CursorSource, build, build_classes,
+    AttentionOperand, AttentionScale, AttentionSpec, CursorScalar, CursorSource, build,
+    build_classes,
 };
 use radix_kir_oracle::{Buffer, Memory, run, run_reference};
 
@@ -797,5 +798,84 @@ fn walk_expr(e: &Expr, hit: &mut impl FnMut(&Expr)) {
     hit(e);
     for child in e.children() {
         walk_expr(child, hit);
+    }
+}
+
+#[test]
+fn streaming_softmax_loop_has_no_checked_integer_adds() {
+    fn find_loop(block: &[Stmt]) -> Option<&[Stmt]> {
+        for stmt in block {
+            match stmt {
+                Stmt::For {
+                    law: Some(SerialLaw::StreamingSoftmax),
+                    body,
+                    ..
+                } => return Some(body),
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    if let Some(body) = find_loop(then_block).or_else(|| find_loop(else_block)) {
+                        return Some(body);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    let mut specs: Vec<AttentionSpec> = cases(Determinism::Bounded)
+        .into_iter()
+        .map(|case| case.spec)
+        .collect();
+    let mut gqa_7b = case(4, 7, 128, 1, 16_384, None, false, Determinism::Bounded).spec;
+    gqa_7b.name = "builtin_gqa_decode".to_owned();
+    gqa_7b.cursor = Some(CursorSource::Scalars {
+        valid_len: CursorScalar::Binding("valid_len".to_owned()),
+        pos: CursorScalar::Binding("query_pos".to_owned()),
+    });
+    specs.push(gqa_7b);
+
+    for spec in specs {
+        for target in [
+            Target::metal(),
+            Target::nvptx_sm80(),
+            Target::amdgcn_gfx942(),
+        ] {
+            let p = build(&spec, &target, KernelTier::Default).expect("builds");
+            validate(&p, &target).expect("validates");
+            let body = find_loop(&p.stages[0].kernel().expect("kernel stage").body).expect("loop");
+            let mut checked_loads = Vec::new();
+            let mut hit = |e: &Expr| {
+                if let Expr::Load {
+                    from: Place::Buffer { index, .. },
+                    ..
+                } = e
+                    && !matches!(&**index, Expr::Arith(ArithOp::WrapAdd, _, _))
+                {
+                    checked_loads.push(format!("{e:?}"));
+                }
+                if let Expr::Arith(ArithOp::Add, a, b) = e
+                    && (matches!(
+                        &**a,
+                        Expr::Convert { .. } | Expr::Const(Constant::Int { .. })
+                    ) || matches!(
+                        &**b,
+                        Expr::Convert { .. } | Expr::Const(Constant::Int { .. })
+                    ))
+                {
+                    checked_loads.push(format!("{e:?}"));
+                }
+            };
+            walk_block(body, &mut hit);
+            assert!(
+                checked_loads.is_empty(),
+                "{} {}: inner valid_len loop has checked address/index add: {checked_loads:#?}",
+                target.id,
+                spec.name
+            );
+        }
     }
 }
