@@ -81,11 +81,15 @@ const CONTROL_RPC_BATCH_LIMIT: usize = 64;
 /// Hard ceiling on scoped coordinator helper threads used for parallel worker connect,
 /// sync barriers, and cross-node transfer dispatch so high worker counts (`W >= 256`) never
 /// cause an OS thread storm.
-const MAX_CLUSTER_CONTROL_THREADS: usize = 32;
+pub(super) const MAX_CLUSTER_CONTROL_THREADS: usize = 32;
 
 /// Execute `work` across `items` using at most `max_threads` scoped OS threads, returning
 /// each item's outcome in its original index order.
-fn run_bounded_parallel<T, R, F>(items: Vec<T>, max_threads: usize, work: F) -> Vec<HostResult<R>>
+pub(super) fn run_bounded_parallel<T, R, F>(
+    items: Vec<T>,
+    max_threads: usize,
+    work: F,
+) -> Vec<HostResult<R>>
 where
     T: Send,
     R: Send,
@@ -154,6 +158,10 @@ struct RemoteAllocation {
     /// `None` represents a zero-byte logical buffer that needs no worker-side reservation.
     remote: Option<wire::RemoteHandle>,
     len_bytes: u64,
+    /// Per-leaf byte reservation contributed by this allocation (equals `len_bytes` on leaf
+    /// workers; equals `len_bytes` for replicas or the worst-case leaf share for slab windows on
+    /// recursive sub-cluster controllers).
+    leaf_bytes: u64,
 }
 
 /// Reusable auxiliary coordinator-to-worker mTLS channel carrying its monotonic request counter.
@@ -177,6 +185,7 @@ struct PendingAllocAck {
 pub struct NodeClient {
     config: ClusterWorkerConfig,
     coordinator: IdentityFiles,
+    extra_features: u64,
     admitted: wire::Admission,
     channel: Channel,
     /// Auxiliary authenticated channels for concurrent `BeginBroadcastPeer` transfers.
@@ -215,6 +224,12 @@ pub struct NodeClient {
     partition_ordinals: BTreeMap<u32, u32>,
     /// Map from global partition ID to its configured memory budget in bytes.
     partition_budgets: BTreeMap<u32, u64>,
+    /// For recursive sub-cluster controllers (`FEATURE_SUBCLUSTER`), tracks
+    /// `(leaf_stride, per_leaf_budget_bytes)` so replica allocations enforce the per-leaf memory
+    /// ceiling synchronously while slab windows account for each leaf's share.
+    subcluster_leaf_budget: Option<(u64, u64)>,
+    /// Live per-leaf byte reservation on this sub-cluster controller.
+    subcluster_leaf_used: u64,
     /// Confirmed per-partition high-water allocation bytes for accurate rollback when a
     /// pipelined `AllocZeroed` is rejected by the worker with `FaultCode::Budget`.
     confirmed_peak_bytes: BTreeMap<u32, u64>,
@@ -271,6 +286,14 @@ struct WorkerInspectSummary {
     peer_received_bytes: u64,
     local_transfer_bytes: u64,
     reduction_bytes: u64,
+    sub_span_moved_bytes: u64,
+    sub_span_transfers: u64,
+    sub_span_peer_bytes: u64,
+    sub_span_cluster_peer_bytes: u64,
+    sub_span_host_staged_bytes: u64,
+    sub_configured_workers: u64,
+    sub_global_partitions: u64,
+    sub_max_partition_peak_bytes: u64,
 }
 
 /// Convert a wire fault code into the appropriate `HostError` category.
@@ -302,6 +325,7 @@ fn fault_to_host_error(worker: wire::WorkerId, code: FaultCode, detail: &str) ->
 fn connect_admitted_channel(
     config: &ClusterWorkerConfig,
     coordinator: &IdentityFiles,
+    extra_features: u64,
 ) -> HostResult<(Channel, wire::Admission)> {
     let endpoint = config
         .endpoint
@@ -365,9 +389,10 @@ fn connect_admitted_channel(
         .map_err(|err| HostError::internal(format!("worker timeout: {err:?}")))?;
     let build = executable_digest()
         .map_err(|err| HostError::internal(format!("worker executable digest: {err}")))?;
-    let available = config
+    let mut available = config
         .admission(config.identity(), build)
         .map_err(|err| HostError::invalid_args(format!("worker admission template: {err}")))?;
+    available.features |= extra_features;
     channel
         .authorize(PeerAuthorization {
             job: config.job,
@@ -378,9 +403,10 @@ fn connect_admitted_channel(
         })
         .map_err(|err| HostError::internal(format!("worker authorization: {err:?}")))?;
     let identity = config.member_identity(own.worker, own.incarnation);
-    let admit_payload = config
+    let mut admit_payload = config
         .admission(identity, build)
         .map_err(|err| HostError::invalid_args(format!("coordinator admission: {err}")))?;
+    admit_payload.features |= extra_features;
     channel
         .send(&Envelope {
             job: config.job,
@@ -418,7 +444,27 @@ impl NodeClient {
         colocated_worker: Option<Arc<ColocatedWorkerGuard>>,
         global_completion: Arc<AtomicU64>,
     ) -> HostResult<Self> {
-        let (channel, admitted) = connect_admitted_channel(&config, coordinator)?;
+        Self::connect_with_features(
+            config,
+            coordinator,
+            process,
+            colocated_worker,
+            global_completion,
+            0,
+        )
+    }
+
+    /// Connect to a remote worker or recursive sub-cluster controller with optional extra feature
+    /// bits (such as [`wire::FEATURE_SUBCLUSTER`]).
+    pub(super) fn connect_with_features(
+        config: ClusterWorkerConfig,
+        coordinator: &IdentityFiles,
+        process: Option<WorkerProcess>,
+        colocated_worker: Option<Arc<ColocatedWorkerGuard>>,
+        global_completion: Arc<AtomicU64>,
+        extra_features: u64,
+    ) -> HostResult<Self> {
+        let (channel, admitted) = connect_admitted_channel(&config, coordinator, extra_features)?;
         let mut partition_ordinals = BTreeMap::new();
         let mut partition_budgets = BTreeMap::new();
         let mut partition_stats = BTreeMap::new();
@@ -437,6 +483,7 @@ impl NodeClient {
         Ok(Self {
             config,
             coordinator: coordinator.clone(),
+            extra_features,
             admitted,
             channel,
             data_channels: Vec::new(),
@@ -459,6 +506,8 @@ impl NodeClient {
             dirty_partitions: BTreeSet::new(),
             partition_ordinals,
             partition_budgets,
+            subcluster_leaf_budget: None,
+            subcluster_leaf_used: 0,
             confirmed_peak_bytes: BTreeMap::new(),
             non_peer_pairs,
             modules: BTreeMap::new(),
@@ -655,6 +704,14 @@ impl NodeClient {
                 destination,
                 ..
             } => vec![*source, *destination],
+            Message::SubmitSubSpan(launch) => launch
+                .args
+                .iter()
+                .filter_map(|arg| match arg {
+                    wire::GpuArg::Buffer { handle, .. } => Some(*handle),
+                    wire::GpuArg::Bytes(_) => None,
+                })
+                .collect(),
             _ => Vec::new(),
         };
         let envelope = self.wrap(message)?;
@@ -671,11 +728,11 @@ impl NodeClient {
 
     /// Reconcile a rejected deferred allocation out of local tracking tables.
     fn reconcile_failed_alloc(&mut self, ack: &PendingAllocAck) {
-        if self
-            .allocations
-            .remove(&(ack.partition, ack.handle_id))
-            .is_some()
-        {
+        if let Some(removed) = self.allocations.remove(&(ack.partition, ack.handle_id)) {
+            if self.subcluster_leaf_budget.is_some() {
+                self.subcluster_leaf_used =
+                    self.subcluster_leaf_used.saturating_sub(removed.leaf_bytes);
+            }
             let confirmed_peak = self
                 .confirmed_peak_bytes
                 .get(&ack.partition)
@@ -1002,6 +1059,14 @@ impl NodeClient {
             peer_received_bytes: stats.peer_received_bytes,
             local_transfer_bytes: stats.local_transfer_bytes,
             reduction_bytes: stats.reduction_bytes,
+            sub_span_moved_bytes: stats.sub_span_moved_bytes,
+            sub_span_transfers: stats.sub_span_transfers,
+            sub_span_peer_bytes: stats.sub_span_peer_bytes,
+            sub_span_cluster_peer_bytes: stats.sub_span_cluster_peer_bytes,
+            sub_span_host_staged_bytes: stats.sub_span_host_staged_bytes,
+            sub_configured_workers: stats.sub_configured_workers,
+            sub_global_partitions: stats.sub_global_partitions,
+            sub_max_partition_peak_bytes: stats.sub_max_partition_peak_bytes,
         };
         let mut by_part_entry_gpu: BTreeMap<u32, Vec<EntryGpuStats>> = BTreeMap::new();
         for eg in stats.entry_gpu {
@@ -1035,7 +1100,7 @@ impl NodeClient {
         }
     }
 
-    fn set_gpu_timing(&mut self, enabled: bool) {
+    pub(super) fn set_gpu_timing(&mut self, enabled: bool) {
         if self.gpu_timing_enabled == enabled || self.closed {
             return;
         }
@@ -1044,7 +1109,7 @@ impl NodeClient {
     }
 
     /// Compile `source` once per worker node (deduplicated across all local GPUs).
-    fn compile_for_partition(
+    pub(super) fn compile_for_partition(
         &mut self,
         partition: u32,
         source: &ModuleSource,
@@ -1149,7 +1214,7 @@ impl NodeClient {
         Ok(module_id)
     }
 
-    fn alloc_for_partition(
+    pub(super) fn alloc_for_partition(
         &mut self,
         partition: u32,
         len_bytes: u64,
@@ -1167,6 +1232,14 @@ impl NodeClient {
             .partition_stats
             .get(&partition)
             .map_or(0, |s| s.allocated_bytes);
+        if let Some((_, per_leaf_budget)) = self.subcluster_leaf_budget
+            && self.subcluster_leaf_used.saturating_add(len_bytes) > per_leaf_budget
+        {
+            return Err(HostError::device_out_of_memory(
+                self.subcluster_leaf_used.saturating_add(len_bytes),
+                per_leaf_budget,
+            ));
+        }
         if current_used.saturating_add(len_bytes) > budget {
             return Err(HostError::device_out_of_memory(
                 current_used.saturating_add(len_bytes),
@@ -1182,21 +1255,32 @@ impl NodeClient {
             } else {
                 u32::try_from(BUFFER_BINDING_ALIGNMENT_BYTES).unwrap_or(16)
             };
-            if zeroed {
+            if zeroed || self.subcluster_leaf_budget.is_some() {
                 // Drain before queueing once the deferred-ack window is full so an earlier
                 // allocation failure can never orphan the new allocation.
                 if self.pending_alloc_acks.len() >= PIPELINE_ENVELOPE_FLUSH_THRESHOLD {
                     self.flush_pipelined()?;
                     self.drain_pending_alloc_acks()?;
                 }
-                // Rule 9 pipelining: enqueue `AllocZeroed` without waiting for a per-call reply;
-                // its `Allocated` receipt is drained at the next flush/ordering barrier.
-                let req = self.enqueue_pipelined(Message::AllocZeroed {
-                    partition,
-                    handle,
-                    bytes: len_bytes,
-                    alignment,
-                })?;
+                // Rule 9 pipelining: enqueue `AllocZeroed` (and hierarchical sub-cluster
+                // `Allocate`) without waiting for a per-call reply; its `Allocated` receipt is
+                // drained at the next flush/ordering barrier.
+                let msg = if zeroed {
+                    Message::AllocZeroed {
+                        partition,
+                        handle,
+                        bytes: len_bytes,
+                        alignment,
+                    }
+                } else {
+                    Message::Allocate {
+                        partition,
+                        handle,
+                        bytes: len_bytes,
+                        alignment,
+                    }
+                };
+                let req = self.enqueue_pipelined(msg)?;
                 self.pending_alloc_acks.push_back(PendingAllocAck {
                     request: req,
                     partition,
@@ -1232,15 +1316,22 @@ impl NodeClient {
         );
         self.allocations.insert(
             (partition, handle_id),
-            RemoteAllocation { remote, len_bytes },
+            RemoteAllocation {
+                remote,
+                len_bytes,
+                leaf_bytes: len_bytes,
+            },
         );
+        if self.subcluster_leaf_budget.is_some() {
+            self.subcluster_leaf_used = self.subcluster_leaf_used.saturating_add(len_bytes);
+        }
         let stats = self.partition_stats.entry(partition).or_default();
         stats.live_buffers = stats.live_buffers.saturating_add(1);
         stats.allocated_bytes = stats.allocated_bytes.saturating_add(len_bytes);
         stats.peak_allocated_bytes = stats.peak_allocated_bytes.max(stats.allocated_bytes);
         if len_bytes > 0 {
             stats.buffer_alloc_count = stats.buffer_alloc_count.saturating_add(1);
-            if !zeroed {
+            if !zeroed && self.subcluster_leaf_budget.is_none() {
                 let peak = self.confirmed_peak_bytes.entry(partition).or_insert(0);
                 *peak = (*peak).max(stats.allocated_bytes);
             }
@@ -1278,7 +1369,7 @@ impl NodeClient {
         Ok(alloc.remote)
     }
 
-    fn write_for_partition(
+    pub(super) fn write_for_partition(
         &mut self,
         partition: u32,
         handle_id: u64,
@@ -1339,7 +1430,7 @@ impl NodeClient {
         Ok(())
     }
 
-    fn clear_range_for_partition(
+    pub(super) fn clear_range_for_partition(
         &mut self,
         partition: u32,
         handle_id: u64,
@@ -1506,7 +1597,7 @@ impl NodeClient {
         Ok(outputs)
     }
 
-    fn read_for_partition(
+    pub(super) fn read_for_partition(
         &mut self,
         partition: u32,
         handle_id: u64,
@@ -1821,7 +1912,11 @@ impl NodeClient {
         Ok(())
     }
 
-    fn sync_for_partition(&mut self, partition: u32, refresh_stats: bool) -> HostResult<()> {
+    pub(super) fn sync_for_partition(
+        &mut self,
+        partition: u32,
+        refresh_stats: bool,
+    ) -> HostResult<()> {
         self.check_open()?;
         // Coalesce all dirty partitions on this worker into one pipelined Sync+Inspect batch so
         // `SpanningRuntime::sync()` across K local partitions pays 1 RTT per worker instead of 2*K.
@@ -1877,7 +1972,12 @@ impl NodeClient {
                     if let Some(remote_handle) = remote {
                         wire_releases.push((idx, *partition, handle.id, remote_handle, len_bytes));
                     } else {
-                        self.allocations.remove(&(*partition, handle.id));
+                        if let Some(removed) = self.allocations.remove(&(*partition, handle.id))
+                            && self.subcluster_leaf_budget.is_some()
+                        {
+                            self.subcluster_leaf_used =
+                                self.subcluster_leaf_used.saturating_sub(removed.leaf_bytes);
+                        }
                         let stats = self.partition_stats.entry(*partition).or_default();
                         stats.live_buffers = stats.live_buffers.saturating_sub(1);
                         stats.allocated_bytes = stats.allocated_bytes.saturating_sub(len_bytes);
@@ -1959,7 +2059,12 @@ impl NodeClient {
                         if self.free_handles.len() < wire::MAX_COLLECTION_ITEMS {
                             self.free_handles.push_back(remote_handle.id);
                         }
-                        self.allocations.remove(&(partition, handle_id));
+                        if let Some(removed) = self.allocations.remove(&(partition, handle_id))
+                            && self.subcluster_leaf_budget.is_some()
+                        {
+                            self.subcluster_leaf_used =
+                                self.subcluster_leaf_used.saturating_sub(removed.leaf_bytes);
+                        }
                         let stats = self.partition_stats.entry(partition).or_default();
                         stats.live_buffers = stats.live_buffers.saturating_sub(1);
                         stats.allocated_bytes = stats.allocated_bytes.saturating_sub(len_bytes);
@@ -2001,7 +2106,11 @@ impl NodeClient {
         results
     }
 
-    fn release_for_partition(&mut self, partition: u32, handle: DeviceHandle) -> HostResult<()> {
+    pub(super) fn release_for_partition(
+        &mut self,
+        partition: u32,
+        handle: DeviceHandle,
+    ) -> HostResult<()> {
         self.check_open()?;
         match handle.kind {
             DeviceHandleKind::Module => {
@@ -2042,7 +2151,12 @@ impl NodeClient {
                     }
                     self.inspect_dirty = true;
                 }
-                self.allocations.remove(&(partition, handle.id));
+                if let Some(removed) = self.allocations.remove(&(partition, handle.id))
+                    && self.subcluster_leaf_budget.is_some()
+                {
+                    self.subcluster_leaf_used =
+                        self.subcluster_leaf_used.saturating_sub(removed.leaf_bytes);
+                }
                 self.peer_sources.clear();
                 let stats = self.partition_stats.entry(partition).or_default();
                 stats.live_buffers = stats.live_buffers.saturating_sub(1);
@@ -2125,15 +2239,37 @@ impl NodeClient {
 
     /// Take an idle auxiliary channel from the pool, or return the connection parameters
     /// required to open a fresh one without holding the `NodeClient` lock during handshake.
+    pub(super) fn owns_handle_for_partition(&self, partition: u32, handle: &DeviceHandle) -> bool {
+        match handle.kind {
+            DeviceHandleKind::Buffer { .. } => {
+                self.allocations.contains_key(&(partition, handle.id))
+            }
+            DeviceHandleKind::Module => self
+                .partition_modules
+                .get(&partition)
+                .is_some_and(|set| set.contains(&ModuleId::new(handle.id))),
+        }
+    }
+
+    pub(super) fn blocking_wait_ns_for_partition(&self, partition: u32) -> u64 {
+        self.partition_stats
+            .get(&partition)
+            .map_or(0, |stats| stats.blocking_wait_ns)
+    }
+
     fn try_checkout_data_channel(
         &mut self,
-    ) -> HostResult<Result<AuxChannel, (ClusterWorkerConfig, IdentityFiles)>> {
+    ) -> HostResult<Result<AuxChannel, (ClusterWorkerConfig, IdentityFiles, u64)>> {
         self.check_open()?;
         if let Some(pos) = self.data_channels.iter().position(|(p, _)| p.is_none()) {
             let (_, aux) = self.data_channels.remove(pos);
             return Ok(Ok(aux));
         }
-        Ok(Err((self.config.clone(), self.coordinator.clone())))
+        Ok(Err((
+            self.config.clone(),
+            self.coordinator.clone(),
+            self.extra_features,
+        )))
     }
 
     /// Snapshot one worker's cluster telemetry without issuing network RPCs.
@@ -4217,8 +4353,8 @@ fn execute_source_broadcasts(
     };
     let mut aux = match checkout {
         Ok(aux) => aux,
-        Err((config, coordinator)) => {
-            let (channel, _) = connect_admitted_channel(&config, &coordinator)?;
+        Err((config, coordinator, extra_features)) => {
+            let (channel, _) = connect_admitted_channel(&config, &coordinator, extra_features)?;
             AuxChannel {
                 channel,
                 next_request: 1,
@@ -4367,7 +4503,7 @@ pub fn physical_id_for_remote_partition(
 }
 
 /// Build a `DeviceDiscoveryEntry` for one admitted remote worker partition.
-fn discovery_entry_for_descriptor(
+pub(super) fn discovery_entry_for_descriptor(
     worker: wire::WorkerId,
     kind: WorkerDeviceKind,
     identity: PhysicalDeviceId,
@@ -4656,6 +4792,9 @@ pub fn open_gpu_cluster(
         nodes,
     ))
 }
+
+#[path = "remote_subcluster.rs"]
+mod remote_subcluster;
 
 #[cfg(test)]
 #[path = "remote_test.rs"]

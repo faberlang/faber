@@ -125,7 +125,20 @@ pub struct JoinPartitionSpec {
     pub threads: u32,
 }
 
-/// Unsealed registration payload sent by a joining worker.
+/// Sub-cluster topology metadata reported by a recursive `faber controller` joining its parent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinSubClusterSpec {
+    /// Inner mesh dimensions owned by this controller (e.g. `[64, 8]` or `[2, 2, 2]`).
+    pub mesh_shape: Vec<u32>,
+    /// Total leaf partitions owned by this controller (`product(mesh_shape)`).
+    pub total_partitions: u32,
+    /// Minimum per-leaf partition budget in bytes across this sub-cluster.
+    pub per_partition_budget_bytes: u64,
+    /// Aggregate memory budget in bytes across all leaves in this sub-cluster.
+    pub total_budget_bytes: u64,
+}
+
+/// Unsealed registration payload sent by a joining worker or sub-cluster controller.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinRequest {
     pub protocol: u16,
@@ -136,6 +149,8 @@ pub struct JoinRequest {
     pub device_variant: String,
     pub partitions: Vec<JoinPartitionSpec>,
     pub build: Digest,
+    /// Present when the joining process is a recursive `faber controller` hosting an inner mesh.
+    pub sub_cluster: Option<JoinSubClusterSpec>,
 }
 
 /// HMAC-authenticated join request bound to the connection's challenge nonce.
@@ -433,6 +448,32 @@ pub fn verify_join_request(
         return Err(BootstrapError::Protocol(
             "join request partition count out of bounds",
         ));
+    }
+    if let Some(sub) = &req.sub_cluster {
+        if sub.mesh_shape.is_empty() || sub.mesh_shape.len() > 16 || sub.total_partitions == 0 {
+            return Err(BootstrapError::Protocol(
+                "join request sub-cluster mesh shape out of bounds",
+            ));
+        }
+        let mut product = 1u32;
+        for &dim in &sub.mesh_shape {
+            if dim == 0 {
+                return Err(BootstrapError::Protocol(
+                    "join request sub-cluster mesh dimension must be nonzero",
+                ));
+            }
+            product = product.checked_mul(dim).ok_or(BootstrapError::Protocol(
+                "join request sub-cluster mesh shape overflows",
+            ))?;
+        }
+        if product != sub.total_partitions
+            || sub.per_partition_budget_bytes == 0
+            || sub.total_budget_bytes < sub.per_partition_budget_bytes
+        {
+            return Err(BootstrapError::Protocol(
+                "join request sub-cluster partition count or budget mismatch",
+            ));
+        }
     }
     Ok(req)
 }

@@ -23,6 +23,9 @@ pub mod bootstrap;
 pub mod client;
 /// Per-worker membership, credential paths, and admission budgets.
 pub mod config;
+/// Generic recursive sub-cluster controller daemon (`faber controller`) and hierarchical bootstrap.
+pub mod controller;
+mod controller_server;
 /// In-process worker effects with protocol-compatible receipt observation.
 pub mod local;
 pub mod open;
@@ -31,6 +34,8 @@ mod partition_table;
 pub mod remote;
 /// Device runtime adapter coordinating private stores from compiler-proven access facts.
 pub mod runtime;
+/// Recursive sub-cluster client adapter (`RemoteSubCluster`) and nested mesh opener.
+pub mod subcluster;
 /// Native prepared-artifact dispatch, worker state, and network service.
 pub mod worker;
 
@@ -38,6 +43,8 @@ pub mod worker;
 #[derive(Debug, Clone)]
 pub struct ClusterTopology {
     pub config: client::ClusterConfig,
+    /// Present when opened as a recursive N-dimensional sub-cluster mesh (`--cluster-mesh`).
+    pub mesh: Option<subcluster::SubClusterMeshConfig>,
 }
 
 std::thread_local! {
@@ -53,19 +60,37 @@ impl ClusterTopology {
     pub fn read(path: &std::path::Path) -> Result<Self, String> {
         Ok(Self {
             config: client::ClusterConfig::read(path)?,
+            mesh: None,
         })
     }
 
     /// Parse `--cluster env` rendezvous environment variables, run ephemeral mTLS bootstrap
-    /// with `NUM_NODES - 1` remote workers, start Node 0's co-located worker, and return the
-    /// synthesized validated topology.
+    /// with `NUM_NODES - 1` remote workers (or `D_0` recursive controllers when `--cluster-mesh`
+    /// has rank >= 3), and return the synthesized validated topology.
     ///
     /// # Errors
     /// Returns env-contract, authentication, timeout, device-probe, or topology errors.
     pub fn from_env(options: &bootstrap::EnvBootstrapOptions) -> Result<Self, String> {
+        if let Some(mesh_spec) = options
+            .cluster_mesh
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let parsed =
+                radix_device_core::mesh::DeviceMesh::parse(mesh_spec).map_err(|err| err.message)?;
+            if parsed.rank() >= 3 {
+                let sub = controller::bootstrap_mesh_root(options, mesh_spec)?;
+                return Ok(Self {
+                    config: sub.cluster.clone(),
+                    mesh: Some(sub),
+                });
+            }
+        }
         let spec = bootstrap::EnvRendezvousSpec::from_env(options)?;
         Ok(Self {
             config: spec.bootstrap()?,
+            mesh: None,
         })
     }
 
@@ -74,6 +99,18 @@ impl ClusterTopology {
     /// # Errors
     /// Returns env-contract, token, or device conflict errors.
     pub fn validate_env(options: &bootstrap::EnvBootstrapOptions) -> Result<bool, String> {
+        if let Some(mesh_spec) = options
+            .cluster_mesh
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let parsed =
+                radix_device_core::mesh::DeviceMesh::parse(mesh_spec).map_err(|err| err.message)?;
+            if parsed.rank() >= 3 {
+                return controller::validate_mesh_root_env(options, mesh_spec);
+            }
+        }
         let spec = bootstrap::EnvRendezvousSpec::from_env(options)?;
         Ok(spec.device.is_gpu())
     }
@@ -139,11 +176,15 @@ impl ClusterTopology {
         u32::try_from(self.config.workers.len()).unwrap_or(u32::MAX)
     }
 
-    /// Aggregate declared global partition count across all workers.
+    /// Aggregate declared global partition count across all workers (or leaf partitions in a mesh).
     ///
     /// # Errors
     /// Returns an error if the partition count overflows `u32`.
     pub fn partition_count(&self) -> Result<u32, String> {
+        if let Some(sub) = &self.mesh {
+            return u32::try_from(sub.mesh.total_partitions())
+                .map_err(|_| "mesh total partitions overflow u32".to_owned());
+        }
         self.config.shape().map(|(partitions, _)| partitions)
     }
 
@@ -154,6 +195,9 @@ impl ClusterTopology {
     pub fn open(
         self,
     ) -> radix_device_core::HostResult<(radix_device_core::registry::OpenedDevice, String)> {
+        if let Some(sub) = self.mesh {
+            return subcluster::open_subcluster_mesh(sub);
+        }
         open::open(self.config)
     }
 }
@@ -197,4 +241,13 @@ pub fn run_worker_join(options: &bootstrap::WorkerJoinOptions) -> Result<(), Str
     bootstrap::run_worker_join(options)
 }
 
+/// Run a recursive sub-cluster controller daemon (`faber controller ...`).
+///
+/// # Errors
+/// Returns configuration, rendezvous, device-open, authentication, or service errors as strings.
+pub fn run_controller(options: &controller::ControllerJoinOptions) -> Result<(), String> {
+    controller::run_controller(options)
+}
+
 pub use bootstrap::{EnvBootstrapOptions, WorkerJoinOptions};
+pub use controller::ControllerJoinOptions;

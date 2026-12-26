@@ -15,8 +15,9 @@ use radix_device_core::partition::{
     DeviceBinding, MemoryBudget, SafePhysicalLimit, VirtualDevice, VirtualDevicePartitionId,
 };
 use radix_device_core::runtime::{
-    Arg, DeviceRuntime, FAULT_RECORD_BYTES, InlineWord, LaunchGeometry, LaunchSpan, Layout,
-    ModuleSource, SlabBinding, SlabReadWindow, SlabSpec, UnitExtent, UnitWrite,
+    Arg, BindingWriteRange, DeviceRuntime, FAULT_RECORD_BYTES, InlineWord, LaunchGeometry,
+    LaunchSpan, Layout, ModuleSource, SlabBinding, SlabReadWindow, SlabSpec, SpanFallback,
+    UnitExtent, UnitWrite,
 };
 use radix_device_core::span::SpanningRuntime;
 use std::num::NonZeroUsize;
@@ -178,12 +179,81 @@ fn local_partial_sum_kernel(ctx: &mut LaunchContext) -> Result<(), String> {
     ctx.write(1, 0, &sum.to_le_bytes())
 }
 
+/// Workgroup-split reduction stage 1: each workgroup `w` in `[first_wg, end_wg)` sums its
+/// contiguous `block_size`-element tile of `data` into `partials[w]`.
+fn workgroup_sum_stage1_kernel(ctx: &mut LaunchContext) -> Result<(), String> {
+    let data = ctx.buffer(0)?;
+    let range = ctx.bytes(2)?;
+    let first_wg = u64::from(read_u32(range, 0)?);
+    let end_wg = u64::from(read_u32(range, 4)?);
+    let total = read_u64(ctx.bytes(3)?, 0)?;
+    let tile = read_u64(ctx.bytes(4)?, 0)?;
+    let mut updates = Vec::new();
+    for local in ctx.lanes() {
+        if local % tile != 0 {
+            continue;
+        }
+        let wg = first_wg + local / tile;
+        if wg >= end_wg {
+            continue;
+        }
+        let start = wg * tile;
+        let stop = (start + tile).min(total);
+        let mut sum = 0i64;
+        for idx in start..stop {
+            sum += i64::from(read_i32(data, usize::try_from(idx).map_err(|_| "idx")?)?);
+        }
+        updates.push((
+            usize::try_from(wg).map_err(|_| "wg")? * 8,
+            sum.to_le_bytes(),
+        ));
+    }
+    for (slot, bytes) in updates {
+        ctx.write(1, slot, &bytes)?;
+    }
+    Ok(())
+}
+
+/// Replicated reduction stage 2: sums all `num_groups` `i64` partials into `result[0..8]`.
+fn workgroup_sum_stage2_kernel(ctx: &mut LaunchContext) -> Result<(), String> {
+    if ctx.chunk_index() != 0 {
+        return Ok(());
+    }
+    let partials = ctx.buffer(0)?;
+    let num_groups = read_u64(ctx.bytes(2)?, 0)?;
+    let mut total = 0i64;
+    for wg in 0..num_groups {
+        let off = usize::try_from(wg).map_err(|_| "wg")? * 8;
+        let bytes: [u8; 8] = partials
+            .get(off..off + 8)
+            .ok_or_else(|| "missing partial".to_owned())?
+            .try_into()
+            .map_err(|_| "decode i64".to_owned())?;
+        total += i64::from_le_bytes(bytes);
+    }
+    ctx.write(1, 0, &total.to_le_bytes())
+}
+
+/// First-partition fallback kernel: adds `delta` to `buf[0..4]` on partition 0 only.
+fn first_bump_kernel(ctx: &mut LaunchContext) -> Result<(), String> {
+    if ctx.chunk_index() != 0 {
+        return Ok(());
+    }
+    let buf = ctx.buffer(0)?;
+    let delta = read_u32(ctx.bytes(1)?, 0)?;
+    let current = read_u32(buf, 0)?;
+    ctx.write(0, 0, &(current.wrapping_add(delta)).to_le_bytes())
+}
+
 fn make_engine() -> Arc<ClosureEngine> {
     Arc::new(
         ClosureEngine::new()
             .with_kernel("smooth_slab", smooth_slab_kernel)
             .with_kernel("add_and_fault", add_and_fault_kernel)
-            .with_kernel("local_partial_sum", local_partial_sum_kernel),
+            .with_kernel("local_partial_sum", local_partial_sum_kernel)
+            .with_kernel("workgroup_sum_stage1", workgroup_sum_stage1_kernel)
+            .with_kernel("workgroup_sum_stage2", workgroup_sum_stage2_kernel)
+            .with_kernel("first_bump", first_bump_kernel),
     )
 }
 
@@ -620,5 +690,469 @@ fn axis_by_axis_mesh_reduction_matches_direct_single_cpu_sum() {
             values[0], expected_sum,
             "axis-by-axis mesh reduction mismatch for `{spec}`"
         );
+    }
+}
+
+/// Recursively construct a true nested tree of `SpanningRuntime::from_nested_mesh`
+/// over private `CpuRuntime` leaves, matching arbitrary mesh rank (2D, 3D, 4D, ...).
+fn build_recursive_mesh_cpu(
+    mesh: &DeviceMesh,
+    engine: &Arc<ClosureEngine>,
+    vdevs: &mut Vec<VirtualDevice>,
+    next_index: &mut u32,
+) -> SpanningRuntime {
+    let workers_per_part = NonZeroUsize::new(1).unwrap();
+    match mesh.split_outer() {
+        None => {
+            let count = mesh.total_partitions();
+            let mut children: Vec<Box<dyn DeviceRuntime>> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let mut cpu = CpuRuntime::new(engine.clone(), workers_per_part);
+                let entry = discovered_cpu(&mut cpu);
+                children.push(Box::new(cpu));
+                vdevs.push(make_cpu_vdev(&entry, *next_index, 16 << 20));
+                *next_index += 1;
+            }
+            SpanningRuntime::from_mesh(mesh.clone(), children, None).expect("leaf from_mesh")
+        }
+        Some((outer, inner)) => {
+            let outer_size = usize::try_from(outer.size()).unwrap();
+            let mut children: Vec<Box<dyn DeviceRuntime>> = Vec::with_capacity(outer_size);
+            for _ in 0..outer_size {
+                let child = build_recursive_mesh_cpu(&inner, engine, vdevs, next_index);
+                children.push(Box::new(child));
+            }
+            SpanningRuntime::from_nested_mesh(mesh.clone(), children, None)
+                .expect("from_nested_mesh")
+        }
+    }
+}
+
+fn open_recursive_mesh_cpu(mesh: DeviceMesh, engine: Arc<ClosureEngine>) -> SpanningRuntime {
+    let mut vdevs = Vec::with_capacity(mesh.total_partitions());
+    let mut next_index = 0u32;
+    let mut root = build_recursive_mesh_cpu(&mesh, &engine, &mut vdevs, &mut next_index);
+    assert_eq!(vdevs.len(), mesh.total_partitions());
+    root.open_partitions(&vdevs)
+        .expect("open recursive nested partitions");
+    root
+}
+
+const RECURSIVE_MESH_SHAPES: [&str; 6] = ["2x2", "2x4", "4x2", "2x2x2", "3x2x2", "2x2x2x2"];
+
+#[test]
+fn recursive_nested_mesh_slab_halo_matches_single_cpu_for_even_and_uneven_sizes() {
+    let engine = make_engine();
+    let source = ModuleSource::new(Vec::new(), vec!["smooth_slab".to_owned()]);
+    let slab_layout = Layout::Slab(SlabSpec {
+        row_bytes: 4,
+        align_rows: 1,
+        halo_bytes: 4,
+    });
+
+    // Test both power-of-two (512) and uneven non-divisible (517) element counts.
+    for n in [512usize, 517usize] {
+        const STEPS: usize = 4;
+        let total_bytes = (n * 4) as u64;
+        let initial: Vec<f32> = (0..n)
+            .map(|i| ((i as f32) * 0.125_f32).sin() * 10.0_f32 + (i as f32) * 0.03125_f32)
+            .collect();
+        let initial_bytes = encode_f32s(&initial);
+        let n_bytes = (n as u64).to_le_bytes();
+        let zero_origin = [0u8; 16];
+        let full_range = {
+            let mut r = [0u8; 8];
+            r[0..4].copy_from_slice(&0u32.to_le_bytes());
+            r[4..8].copy_from_slice(&(n as u32).to_le_bytes());
+            r
+        };
+        let geom = LaunchGeometry::new([n.div_ceil(32) as u32, 1, 1], [32, 1, 1]);
+
+        let mut direct = open_direct_single_cpu(engine.clone());
+        let direct_mod = direct.compile(&source).unwrap();
+        let mut da = direct.alloc_zeroed(total_bytes).unwrap();
+        let mut db = direct.alloc_zeroed(total_bytes).unwrap();
+        direct.write(da.clone(), 0, &initial_bytes).unwrap();
+        for _ in 0..STEPS {
+            let args = [
+                Arg::Buffer {
+                    id: da.id,
+                    offset_bytes: 0,
+                    span_bytes: total_bytes,
+                },
+                Arg::Buffer {
+                    id: db.id,
+                    offset_bytes: 0,
+                    span_bytes: total_bytes,
+                },
+                Arg::Bytes(&full_range),
+                Arg::Bytes(&zero_origin),
+                Arg::Bytes(&zero_origin),
+                Arg::Bytes(&n_bytes),
+            ];
+            direct
+                .launch(direct_mod, "smooth_slab", &args, geom)
+                .unwrap();
+            std::mem::swap(&mut da, &mut db);
+        }
+        let golden = decode_f32s(&direct.read(da.clone(), 0, total_bytes).unwrap());
+        direct.release(da).unwrap();
+        direct.release(db).unwrap();
+
+        let span = LaunchSpan::Split {
+            lane_range_arg: InlineWord {
+                argument: 2,
+                offset_bytes: 0,
+            },
+            lanes: n as u64,
+            own_writes: vec![UnitWrite {
+                argument: 1,
+                base_bytes: 0,
+                bytes_per_unit: 4,
+                extent: UnitExtent::Whole,
+            }],
+            min_nonzero_u32: Vec::new(),
+            fault_records: Vec::new(),
+            slab_bindings: vec![
+                SlabBinding {
+                    argument: 0,
+                    origin_argument: InlineWord {
+                        argument: 3,
+                        offset_bytes: 0,
+                    },
+                    element_bytes: 4,
+                    local_stride: 0,
+                    read_window: Some(SlabReadWindow::LocalHalo {
+                        bytes_per_unit: 4,
+                        before_bytes: 4,
+                        after_bytes: 4,
+                        align_units: 1,
+                    }),
+                },
+                SlabBinding {
+                    argument: 1,
+                    origin_argument: InlineWord {
+                        argument: 4,
+                        offset_bytes: 0,
+                    },
+                    element_bytes: 4,
+                    local_stride: 0,
+                    read_window: None,
+                },
+            ],
+        };
+
+        for spec in RECURSIVE_MESH_SHAPES {
+            let mesh = DeviceMesh::parse(spec).unwrap();
+            let total_parts = mesh.total_partitions();
+            let mut rt = open_recursive_mesh_cpu(mesh, engine.clone());
+            assert!(rt.is_nested());
+            let module = rt.compile(&source).unwrap();
+            let mut buf_a = rt.alloc_laid_out_zeroed(total_bytes, &slab_layout).unwrap();
+            let mut buf_b = rt.alloc_laid_out_zeroed(total_bytes, &slab_layout).unwrap();
+            rt.write(buf_a.clone(), 0, &initial_bytes).unwrap();
+            for _ in 0..STEPS {
+                let args = [
+                    Arg::Buffer {
+                        id: buf_a.id,
+                        offset_bytes: 0,
+                        span_bytes: total_bytes,
+                    },
+                    Arg::Buffer {
+                        id: buf_b.id,
+                        offset_bytes: 0,
+                        span_bytes: total_bytes,
+                    },
+                    Arg::Bytes(&full_range),
+                    Arg::Bytes(&zero_origin),
+                    Arg::Bytes(&zero_origin),
+                    Arg::Bytes(&n_bytes),
+                ];
+                rt.launch_spanned(module, "smooth_slab", &args, geom, &span)
+                    .unwrap();
+                std::mem::swap(&mut buf_a, &mut buf_b);
+            }
+            let actual = decode_f32s(&rt.read(buf_a.clone(), 0, total_bytes).unwrap());
+            for (idx, (&got, &exp)) in actual.iter().zip(&golden).enumerate() {
+                assert_eq!(
+                    got.to_bits(),
+                    exp.to_bits(),
+                    "recursive nested mesh `{spec}` (n={n}) diverged at element {idx}: got={got}, exp={exp}"
+                );
+            }
+            let stats = rt.stats().span.expect("span stats");
+            assert_eq!(stats.partitions, total_parts as u64);
+            assert_eq!(
+                stats.capacity.expect("capacity").peak_per_partition.len(),
+                total_parts,
+                "recursive nested mesh `{spec}` must report one peak per leaf partition"
+            );
+            rt.release(buf_a).unwrap();
+            rt.release(buf_b).unwrap();
+            let mod_device = rt
+                .discover()
+                .unwrap()
+                .devices()
+                .values()
+                .next()
+                .unwrap()
+                .identity
+                .clone();
+            rt.release(radix_device_core::device_handle::DeviceHandle {
+                class: DeviceClass::Cpu,
+                kind: radix_device_core::device_handle::DeviceHandleKind::Module,
+                id: module.get(),
+                device: mod_device,
+                partition: VirtualDevicePartitionId::new(0),
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn recursive_nested_mesh_own_write_gather_fault_combine_workgroup_reduce_and_first() {
+    const N: usize = 517;
+    let total_bytes = (N * 4) as u64;
+    let a_vals: Vec<f32> = (0..N).map(|i| (i as f32) * 0.5_f32 - 12.0_f32).collect();
+    let b_vals: Vec<f32> = (0..N).map(|i| ((i * 7) % 19) as f32 * 0.25_f32).collect();
+    let expected_add: Vec<f32> = a_vals
+        .iter()
+        .zip(&b_vals)
+        .map(|(&a, &b)| 2.5_f32 * a + b)
+        .collect();
+    let a_bytes = encode_f32s(&a_vals);
+    let b_bytes = encode_f32s(&b_vals);
+
+    let i32_inputs: Vec<i32> = (0..N).map(|i| ((i as i32 * 37) % 1009) - 500).collect();
+    let expected_sum: i64 = i32_inputs.iter().map(|&v| i64::from(v)).sum();
+    let mut i32_bytes = Vec::with_capacity(N * 4);
+    for &v in &i32_inputs {
+        i32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+
+    let tile = 32u64;
+    let num_groups = (N as u64).div_ceil(tile);
+    let partials_bytes = num_groups * 8;
+    let engine = make_engine();
+    let source = ModuleSource::new(
+        Vec::new(),
+        vec![
+            "add_and_fault".to_owned(),
+            "workgroup_sum_stage1".to_owned(),
+            "workgroup_sum_stage2".to_owned(),
+            "first_bump".to_owned(),
+        ],
+    );
+
+    let full_range = {
+        let mut r = [0u8; 8];
+        r[0..4].copy_from_slice(&0u32.to_le_bytes());
+        r[4..8].copy_from_slice(&(N as u32).to_le_bytes());
+        r
+    };
+    let wg_range = {
+        let mut r = [0u8; 8];
+        r[0..4].copy_from_slice(&0u32.to_le_bytes());
+        r[4..8].copy_from_slice(&(num_groups as u32).to_le_bytes());
+        r
+    };
+    let n_bytes = (N as u64).to_le_bytes();
+    let tile_bytes = tile.to_le_bytes();
+    let groups_bytes = num_groups.to_le_bytes();
+    let delta_bytes = 7u32.to_le_bytes();
+
+    for spec in RECURSIVE_MESH_SHAPES {
+        let mesh = DeviceMesh::parse(spec).unwrap();
+        let mut rt = open_recursive_mesh_cpu(mesh, engine.clone());
+        let module = rt.compile(&source).unwrap();
+
+        // 1. Replicated OwnWriteGather + hierarchical KIR fault combine (lowest lane 137 wins).
+        let buf_a = rt.alloc_zeroed(total_bytes).unwrap();
+        let buf_b = rt.alloc_zeroed(total_bytes).unwrap();
+        let buf_out = rt.alloc_zeroed(total_bytes).unwrap();
+        let buf_fault = rt.alloc_zeroed(FAULT_RECORD_BYTES).unwrap();
+        rt.write(buf_a.clone(), 0, &a_bytes).unwrap();
+        rt.write(buf_b.clone(), 0, &b_bytes).unwrap();
+        let add_args = [
+            Arg::Buffer {
+                id: buf_a.id,
+                offset_bytes: 0,
+                span_bytes: total_bytes,
+            },
+            Arg::Buffer {
+                id: buf_b.id,
+                offset_bytes: 0,
+                span_bytes: total_bytes,
+            },
+            Arg::Buffer {
+                id: buf_out.id,
+                offset_bytes: 0,
+                span_bytes: total_bytes,
+            },
+            Arg::Buffer {
+                id: buf_fault.id,
+                offset_bytes: 0,
+                span_bytes: FAULT_RECORD_BYTES,
+            },
+            Arg::Bytes(&full_range),
+        ];
+        rt.launch_spanned(
+            module,
+            "add_and_fault",
+            &add_args,
+            LaunchGeometry::new([num_groups as u32, 1, 1], [tile as u32, 1, 1]),
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 4,
+                    offset_bytes: 0,
+                },
+                lanes: N as u64,
+                own_writes: vec![UnitWrite {
+                    argument: 2,
+                    base_bytes: 0,
+                    bytes_per_unit: 4,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                fault_records: vec![3],
+                slab_bindings: Vec::new(),
+            },
+        )
+        .unwrap();
+        let got_add = decode_f32s(&rt.read(buf_out.clone(), 0, total_bytes).unwrap());
+        for (idx, (&got, &exp)) in got_add.iter().zip(&expected_add).enumerate() {
+            assert_eq!(
+                got.to_bits(),
+                exp.to_bits(),
+                "recursive `{spec}` add_and_fault mismatch at {idx}"
+            );
+        }
+        let fault = rt.read(buf_fault.clone(), 0, FAULT_RECORD_BYTES).unwrap();
+        assert_eq!(u32::from_le_bytes(fault[0..4].try_into().unwrap()), 42);
+        assert_eq!(u64::from_le_bytes(fault[8..16].try_into().unwrap()), 138);
+        assert_eq!(u64::from_le_bytes(fault[16..24].try_into().unwrap()), 1370);
+
+        // 2. Two-stage reduction: SplitWorkgroups + PartialsAllGather + Replicate.
+        let buf_in = rt.alloc_zeroed(total_bytes).unwrap();
+        let buf_partials = rt.alloc_zeroed(partials_bytes).unwrap();
+        let buf_sum = rt.alloc_zeroed(8).unwrap();
+        rt.write(buf_in.clone(), 0, &i32_bytes).unwrap();
+        let stage1_args = [
+            Arg::Buffer {
+                id: buf_in.id,
+                offset_bytes: 0,
+                span_bytes: total_bytes,
+            },
+            Arg::Buffer {
+                id: buf_partials.id,
+                offset_bytes: 0,
+                span_bytes: partials_bytes,
+            },
+            Arg::Bytes(&wg_range),
+            Arg::Bytes(&n_bytes),
+            Arg::Bytes(&tile_bytes),
+        ];
+        rt.launch_spanned(
+            module,
+            "workgroup_sum_stage1",
+            &stage1_args,
+            LaunchGeometry::new([num_groups as u32, 1, 1], [tile as u32, 1, 1]),
+            &LaunchSpan::SplitWorkgroups {
+                range_arg: InlineWord {
+                    argument: 2,
+                    offset_bytes: 0,
+                },
+                workgroups_per_unit: 1,
+                own_writes: vec![UnitWrite {
+                    argument: 1,
+                    base_bytes: 0,
+                    bytes_per_unit: 8,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                slab_bindings: Vec::new(),
+            },
+        )
+        .unwrap();
+        let stage2_args = [
+            Arg::Buffer {
+                id: buf_partials.id,
+                offset_bytes: 0,
+                span_bytes: partials_bytes,
+            },
+            Arg::Buffer {
+                id: buf_sum.id,
+                offset_bytes: 0,
+                span_bytes: 8,
+            },
+            Arg::Bytes(&groups_bytes),
+        ];
+        rt.launch_spanned(
+            module,
+            "workgroup_sum_stage2",
+            &stage2_args,
+            LaunchGeometry::new([1, 1, 1], [1, 1, 1]),
+            &LaunchSpan::Replicate,
+        )
+        .unwrap();
+        let got_sum =
+            i64::from_le_bytes(rt.read(buf_sum.clone(), 0, 8).unwrap().try_into().unwrap());
+        assert_eq!(
+            got_sum, expected_sum,
+            "recursive `{spec}` SplitWorkgroups+Replicate reduction mismatch"
+        );
+
+        // 3. First fallback + FirstBroadcast (must run EXACTLY ONCE on leaf 0, not per pod!).
+        let buf_counter = rt.alloc_zeroed(4).unwrap();
+        let first_args = [
+            Arg::Buffer {
+                id: buf_counter.id,
+                offset_bytes: 0,
+                span_bytes: 4,
+            },
+            Arg::Bytes(&delta_bytes),
+        ];
+        for _ in 0..3 {
+            rt.launch_spanned(
+                module,
+                "first_bump",
+                &first_args,
+                LaunchGeometry::new([1, 1, 1], [1, 1, 1]),
+                &LaunchSpan::First {
+                    written: vec![BindingWriteRange {
+                        argument: 0,
+                        offset_bytes: 0,
+                        len_bytes: 4,
+                    }],
+                    local: Vec::new(),
+                    reason: SpanFallback::Unstated,
+                },
+            )
+            .unwrap();
+        }
+        let counter = u32::from_le_bytes(
+            rt.read(buf_counter.clone(), 0, 4)
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(
+            counter, 21,
+            "recursive `{spec}` First fallback must execute exactly once per launch (3 * 7 = 21)"
+        );
+
+        for h in [
+            buf_a,
+            buf_b,
+            buf_out,
+            buf_fault,
+            buf_in,
+            buf_partials,
+            buf_sum,
+            buf_counter,
+        ] {
+            rt.release(h).unwrap();
+        }
     }
 }

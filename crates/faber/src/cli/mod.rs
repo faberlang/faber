@@ -349,6 +349,9 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
+    /// Run a recursive sub-cluster controller for multi-tier N-dimensional device meshes
+    Controller(ControllerArgs),
+
     /// Unavailable interpreter REPL; use `fsh -c` or `fsh -e` for snippets.
     #[command(
         long_about = "The MIR interpreter REPL is no longer available. Use `fsh -c` or `fsh -e` to run snippets on the Cranelift JIT."

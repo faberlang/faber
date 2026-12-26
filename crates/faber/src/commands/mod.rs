@@ -870,6 +870,21 @@ fn dispatch(command: Command) {
                 );
             }
         }
+        Command::Controller(args) => {
+            #[cfg(all(feature = "run", feature = "device-runtime"))]
+            {
+                faber_cli::device_cli::commands::cmd_controller(&args);
+                return;
+            }
+            #[cfg(not(all(feature = "run", feature = "device-runtime")))]
+            {
+                let _args = args;
+                device_plugin::forward_to_device_plugin(
+                    Some("cluster"),
+                    &device_plugin::raw_cli_args(),
+                );
+            }
+        }
         Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
         #[cfg(feature = "run")]
         Command::Test(args) => {

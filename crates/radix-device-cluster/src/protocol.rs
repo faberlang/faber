@@ -23,6 +23,9 @@ pub const FEATURE_PEER_FANOUT: u64 = 1 << 1;
 /// Feature bit advertising autonomous multi-step worker-side collective execution
 /// (`BeginCollectivePlan`).
 pub const FEATURE_AXIS_COLLECTIVE: u64 = 1 << 2;
+/// Feature bit advertising a recursive sub-cluster controller endpoint
+/// (`AllocSlabWindow`, `SubmitSubSpan`).
+pub const FEATURE_SUBCLUSTER: u64 = 1 << 3;
 
 macro_rules! id {
     ($($name:ident($inner:ty)),* $(,)?) => {$ (
@@ -262,10 +265,17 @@ impl Admission {
         {
             return Err(ProtocolError::Budget);
         }
+        let is_subcluster = (self.features & FEATURE_SUBCLUSTER) != 0;
         let requires_descriptors =
             self.device != DeviceClass::Cpu && self.identity.role == ChannelRole::Worker;
+        let descriptor_count_valid = if is_subcluster {
+            self.partition_descriptors.len() == 1
+                || self.partition_descriptors.len() == self.partitions as usize
+        } else {
+            self.partition_descriptors.len() == self.partitions as usize
+        };
         if (requires_descriptors || !self.partition_descriptors.is_empty())
-            && self.partition_descriptors.len() != self.partitions as usize
+            && !descriptor_count_valid
         {
             return Err(ProtocolError::Budget);
         }
@@ -525,6 +535,141 @@ pub struct CollectivePlan {
     pub final_waits: Vec<CompletionId>,
 }
 
+/// Wire mirror of `radix_device_core::runtime::InlineWord`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireInlineWord {
+    pub argument: u32,
+    pub offset_bytes: u32,
+}
+
+/// Wire mirror of `radix_device_core::runtime::SlabSpec`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSlabSpec {
+    pub row_bytes: u64,
+    pub align_rows: u64,
+    pub halo_bytes: u64,
+}
+
+/// Wire mirror of `radix_device_core::runtime::UnitExtent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireUnitExtent {
+    Whole,
+    Clipped(u64),
+    Mirrored(u64),
+    Tiled {
+        rows: u64,
+        columns: u64,
+        stride_bytes: u64,
+        total: u64,
+    },
+}
+
+/// Wire mirror of `radix_device_core::runtime::UnitWrite`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireUnitWrite {
+    pub argument: u32,
+    pub base_bytes: u64,
+    pub bytes_per_unit: u64,
+    pub extent: WireUnitExtent,
+}
+
+/// Wire mirror of `radix_device_core::runtime::BindingWriteRange`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireBindingWriteRange {
+    pub argument: u32,
+    pub offset_bytes: u64,
+    pub len_bytes: u64,
+}
+
+/// Wire mirror of `radix_device_core::runtime::SlabReadWindow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireSlabReadWindow {
+    LocalHalo {
+        bytes_per_unit: u64,
+        before_bytes: u64,
+        after_bytes: u64,
+        align_units: u64,
+    },
+    ExplicitGather {
+        offset_bytes: u64,
+        len_bytes: u64,
+    },
+}
+
+/// Wire mirror of `radix_device_core::runtime::SlabBinding`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSlabBinding {
+    pub argument: u32,
+    pub origin_argument: WireInlineWord,
+    pub element_bytes: u64,
+    pub local_stride: u64,
+    pub read_window: Option<WireSlabReadWindow>,
+}
+
+/// Wire mirror of `radix_device_core::runtime::SpanFallback`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireSpanFallback {
+    WritesNotLaneLocal,
+    Recipe,
+    Staged,
+    NoLaneRange,
+    NotLinear,
+    Unstated,
+}
+
+/// Wire mirror of `radix_device_core::runtime::LaunchSpan` dispatched to a recursive
+/// sub-cluster controller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireLaunchSpan {
+    Split {
+        lane_range_arg: WireInlineWord,
+        lanes: u64,
+        #[serde(deserialize_with = "bounded_vec")]
+        own_writes: Vec<WireUnitWrite>,
+        #[serde(deserialize_with = "bounded_vec")]
+        min_nonzero_u32: Vec<u32>,
+        #[serde(deserialize_with = "bounded_vec")]
+        fault_records: Vec<u32>,
+        #[serde(deserialize_with = "bounded_vec")]
+        slab_bindings: Vec<WireSlabBinding>,
+    },
+    SplitWorkgroups {
+        range_arg: WireInlineWord,
+        workgroups_per_unit: u32,
+        #[serde(deserialize_with = "bounded_vec")]
+        own_writes: Vec<WireUnitWrite>,
+        #[serde(deserialize_with = "bounded_vec")]
+        min_nonzero_u32: Vec<u32>,
+        #[serde(deserialize_with = "bounded_vec")]
+        slab_bindings: Vec<WireSlabBinding>,
+    },
+    Replicate,
+    First {
+        #[serde(deserialize_with = "bounded_vec")]
+        written: Vec<WireBindingWriteRange>,
+        #[serde(deserialize_with = "bounded_vec")]
+        local: Vec<u32>,
+        reason: WireSpanFallback,
+    },
+}
+
+/// One recursive sub-span launch dispatched from a parent coordinator/controller to a
+/// child sub-cluster controller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubSpanLaunch {
+    pub artifact: ArtifactId,
+    pub entry: String,
+    pub logical_call: u64,
+    pub grid: [u32; 3],
+    pub block: [u32; 3],
+    #[serde(deserialize_with = "bounded_vec")]
+    pub args: Vec<GpuArg>,
+    pub span: WireLaunchSpan,
+    pub unit_start: u64,
+    pub unit_end: u64,
+    pub completion: CompletionId,
+}
+
 pub const LAUNCH_LOG_BOUND: usize = 4096;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +750,23 @@ pub struct WorkerStats {
     pub peer_connections: u64,
     pub local_transfer_bytes: u64,
     pub reduction_bytes: u64,
+    /// Aggregated inner-tier span counters reported by recursive sub-cluster controllers.
+    #[serde(default)]
+    pub sub_span_moved_bytes: u64,
+    #[serde(default)]
+    pub sub_span_transfers: u64,
+    #[serde(default)]
+    pub sub_span_peer_bytes: u64,
+    #[serde(default)]
+    pub sub_span_cluster_peer_bytes: u64,
+    #[serde(default)]
+    pub sub_span_host_staged_bytes: u64,
+    #[serde(default)]
+    pub sub_configured_workers: u64,
+    #[serde(default)]
+    pub sub_global_partitions: u64,
+    #[serde(default)]
+    pub sub_max_partition_peak_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -633,6 +795,17 @@ pub enum Message {
         handle: RemoteHandle,
         bytes: u64,
         alignment: u32,
+    },
+    /// Allocate a contiguous slab window across a recursive sub-cluster controller.
+    AllocSlabWindow {
+        handle: RemoteHandle,
+        global_len_bytes: u64,
+        spec: WireSlabSpec,
+        owned_lo: u64,
+        owned_hi: u64,
+        extent_lo: u64,
+        extent_hi: u64,
+        zeroed: bool,
     },
     Allocated {
         handle: RemoteHandle,
@@ -692,6 +865,8 @@ pub enum Message {
         #[serde(deserialize_with = "bounded_vec")]
         launches: Vec<GpuLaunch>,
     },
+    /// Dispatch a recursive sub-span launch onto a sub-cluster controller.
+    SubmitSubSpan(SubSpanLaunch),
     /// Explicit stream synchronization point for one partition.
     Sync {
         partition: u32,
@@ -842,6 +1017,29 @@ impl Envelope {
                 }
                 Ok(())
             }
+            Message::AllocSlabWindow {
+                global_len_bytes,
+                spec,
+                owned_lo,
+                owned_hi,
+                extent_lo,
+                extent_hi,
+                ..
+            } => {
+                if *global_len_bytes == 0
+                    || spec.row_bytes == 0
+                    || spec.align_rows == 0
+                    || !global_len_bytes.is_multiple_of(spec.row_bytes)
+                    || *owned_lo > *owned_hi
+                    || *owned_lo < *extent_lo
+                    || *owned_hi > *extent_hi
+                    || *extent_hi > *global_len_bytes
+                    || *extent_lo >= *extent_hi
+                {
+                    return Err(ProtocolError::Range);
+                }
+                Ok(())
+            }
             Message::ClearRange { offset, bytes, .. } | Message::Read { offset, bytes, .. } => {
                 check_range(*offset, *bytes)
             }
@@ -899,6 +1097,79 @@ impl Envelope {
                     }
                     for broadcast in &step.sends {
                         validate_broadcast_peer_range(broadcast)?;
+                    }
+                }
+                Ok(())
+            }
+            Message::SubmitSubSpan(launch) => {
+                if launch.entry.is_empty() || launch.entry.len() > MAX_ENTRY_NAME_BYTES {
+                    return Err(ProtocolError::Malformed);
+                }
+                if launch.grid.contains(&0)
+                    || launch.block.contains(&0)
+                    || launch.unit_start > launch.unit_end
+                {
+                    return Err(ProtocolError::Range);
+                }
+                if launch.args.len() > MAX_COLLECTION_ITEMS {
+                    return Err(ProtocolError::Budget);
+                }
+                for arg in &launch.args {
+                    match arg {
+                        GpuArg::Buffer {
+                            offset_bytes,
+                            span_bytes,
+                            ..
+                        } => {
+                            check_range(*offset_bytes, *span_bytes)?;
+                        }
+                        GpuArg::Bytes(data) => {
+                            if data.is_empty() || data.len() > limits.max_chunk_bytes as usize {
+                                return Err(ProtocolError::Budget);
+                            }
+                        }
+                    }
+                }
+                match &launch.span {
+                    WireLaunchSpan::Split {
+                        own_writes,
+                        min_nonzero_u32,
+                        fault_records,
+                        slab_bindings,
+                        ..
+                    } => {
+                        if own_writes.len() > MAX_COLLECTION_ITEMS
+                            || min_nonzero_u32.len() > MAX_COLLECTION_ITEMS
+                            || fault_records.len() > MAX_COLLECTION_ITEMS
+                            || slab_bindings.len() > MAX_COLLECTION_ITEMS
+                        {
+                            return Err(ProtocolError::Budget);
+                        }
+                    }
+                    WireLaunchSpan::SplitWorkgroups {
+                        workgroups_per_unit,
+                        own_writes,
+                        min_nonzero_u32,
+                        slab_bindings,
+                        ..
+                    } => {
+                        if *workgroups_per_unit == 0 {
+                            return Err(ProtocolError::Range);
+                        }
+                        if own_writes.len() > MAX_COLLECTION_ITEMS
+                            || min_nonzero_u32.len() > MAX_COLLECTION_ITEMS
+                            || slab_bindings.len() > MAX_COLLECTION_ITEMS
+                        {
+                            return Err(ProtocolError::Budget);
+                        }
+                    }
+                    WireLaunchSpan::Replicate => {}
+                    WireLaunchSpan::First { written, local, .. } => {
+                        if written.len() > MAX_COLLECTION_ITEMS
+                            || local.len() > MAX_COLLECTION_ITEMS
+                        {
+                            return Err(ProtocolError::Budget);
+                        }
                     }
                 }
                 Ok(())

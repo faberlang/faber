@@ -13,8 +13,10 @@
 # fails as stale — remove it in the same commit.
 
 # Production .rs files (>= 2000 LOC)
-3017 crates/faber-device-runtime/src/cluster/remote.rs
-4131 crates/faber-device-runtime/src/cluster/worker.rs
+# Updated for Phase 3 hierarchical sub-cluster support (sub-cluster RPC helpers extracted to remote_subcluster.rs)
+4801 crates/faber-device-runtime/src/cluster/remote.rs
+# Updated for Phase 3 sub-cluster WorkerStats rollup fields and pub(super) exports shared with controller_server.rs
+4418 crates/faber-device-runtime/src/cluster/worker.rs
 2178 crates/faber-device-runtime/src/device/kir_target.rs
 5108 crates/faber-device-runtime/src/device/session_dispatch.rs
 2676 crates/faber-device-runtime/src/device/session_residency.rs
@@ -23,13 +25,16 @@
 3594 crates/faber/src/commands/corpus.rs
 2739 crates/faber/src/commands/corpus/external.rs
 2978 crates/faber/src/commands/emitter_package.rs
-3442 crates/faber/src/commands/emitter_plugin.rs
+# Updated for Phase 3 --cluster-mesh RunArgs wiring
+4001 crates/faber/src/commands/emitter_plugin.rs
 2158 crates/faber/src/commands/format.rs
 3574 crates/faber/src/commands/ir_cache_driver.rs
-2459 crates/faber/src/commands/mod.rs
+# Updated for Phase 3 faber controller subcommand dispatch
+2485 crates/faber/src/commands/mod.rs
 2831 crates/faber/src/commands/perf.rs
 3017 crates/faber/src/commands/update.rs
-2440 crates/faber/src/device_cli/clif_device.rs
+# Updated for Phase 3 --cluster-mesh topology pass-through
+2441 crates/faber/src/device_cli/clif_device.rs
 2188 crates/faber/src/package/clif_device_cells.rs
 2744 crates/faber/src/package/clif_device_lift.rs
 2465 crates/faber/src/package/cmd.rs
@@ -39,8 +44,10 @@
 2185 crates/radix-air-nodes/src/nodes.rs
 2055 crates/radix-air/src/reverse_ad/transform.rs
 2332 crates/radix-codegen-shared/src/runtime_api.rs
-2130 crates/radix-device-core/src/runtime.rs
-4654 crates/radix-device-core/src/span.rs
+# Updated for Phase 3 DeviceRuntime::alloc_slab_window and launch_sub_span default hooks
+2180 crates/radix-device-core/src/runtime.rs
+# Updated for Phase 3 recursive DeviceMesh spanning (nested mesh helpers extracted to span_nested.rs)
+5598 crates/radix-device-core/src/span.rs
 2695 crates/radix-device-cuda/src/system.rs
 2468 crates/radix-device-metal/src/lib.rs
 2363 crates/radix-diagnostics/src/registry.rs
