@@ -1376,9 +1376,7 @@ fn check_function_shape(sexp.Tree tree, signed node, bool canonical) → signed 
         shape(tree, node, "function", -1)
         let signed fn_arity ← arity(tree, node)
 
-        if fn_arity ∉ [11, 12] {
-            throw variant Malformed { reason = "invalid canonical function arity", node = node }
-        }
+        if fn_arity ∉ [11, 12] then throw variant Malformed { reason = "invalid canonical function arity", node = node }
 
         return fn_arity
     }
@@ -1437,9 +1435,7 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
 
     let string posture ← tag(tree, child(tree, node, 8))
 
-    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] {
-        throw variant Malformed { reason = "invalid callable posture", node = node }
-    }
+    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] then throw variant Malformed { reason = "invalid callable posture", node = node }
 
     let signed result ← optional_type(tables, child(tree, node, 5))
     let signed error ← optional_type(tables, child(tree, node, 6))
@@ -1589,11 +1585,17 @@ fn identity(sexp.Tree tree, signed node) → LibraryIdentity ⇥ envelope.HirErr
 }
 
 fn is_body_def_record(string name, signed count) → bool {
-    if name ≡ "local" and count ≡ 10 then return true
+    if name ≡ "local" and count ≡ 10 {
+        return true
+    }
 
-    if name ≡ "parameter" and count ≡ 9 then return true
+    if name ≡ "parameter" and count ≡ 9 {
+        return true
+    }
 
-    if name ≡ "binding" and count ≡ 3 then return true
+    if name ≡ "binding" and count ≡ 3 {
+        return true
+    }
 
     return name ≡ "catch" and count ≡ 6
 }
@@ -2351,9 +2353,7 @@ fn decode_struct_field(types.Tables tables, signed field, mut map<signed, bool> 
     if ¬ nil(tree, modifier) {
         let string parsed_mode ← tag(tree, modifier)
 
-        if parsed_mode ∉ ["let", "mut", "const"] {
-            throw variant Malformed { reason = "invalid field modifier", node = modifier }
-        }
+        if parsed_mode ∉ ["let", "mut", "const"] then throw variant Malformed { reason = "invalid field modifier", node = modifier }
 
         mode ← parsed_mode
     }
@@ -2397,9 +2397,7 @@ fn decode_struct_method(types.Tables tables, signed method, mut map<signed, bool
     annotations(tables, method_annotations)
     let string receiver ← tag(tree, child(tree, method, 4))
 
-    if receiver ∉ ["none", "ref", "mut-ref", "owned"] {
-        throw variant Malformed { reason = "invalid receiver", node = method }
-    }
+    if receiver ∉ ["none", "ref", "mut-ref", "owned"] then throw variant Malformed { reason = "invalid receiver", node = method }
 
     let signed mspan ← child(tree, method, 5)
     span(tree, mspan, folded)
@@ -2546,9 +2544,7 @@ fn decode_interface_method(types.Tables tables, signed method, mut map<signed, b
     let signed err_idx ← optional_type(tables, child(tree, method, 6))
     let string posture ← tag(tree, child(tree, method, 7))
 
-    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] {
-        throw variant Malformed { reason = "invalid callable posture", node = method }
-    }
+    if posture ∉ ["sync-finite", "async-finite", "sync-stream", "async-stream"] then throw variant Malformed { reason = "invalid callable posture", node = method }
 
     let signed flags_node ← child(tree, method, 8)
     shape(tree, flags_node, "flags", 5)
