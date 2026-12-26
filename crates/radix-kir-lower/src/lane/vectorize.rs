@@ -49,11 +49,13 @@
 //! `f16`, and `bf16` cells are walked.
 //! Other forms are left exactly as the body lowering wrote them.
 
+use super::body::{Bindings, IndexBounds, LoweringFacts};
 use radix_kir::build::expr;
 use radix_kir::ir::{ArithOp, CompareOp, Constant, Place, StorePolicy};
 use radix_kir::param::{AlignFact, Param};
+use radix_kir::range::{Facts, block_exits_arm};
 use radix_kir::types::{AccessWidth, ElemType, Type};
-use radix_kir::{Block, Expr, ScalarType, Stmt, VarId};
+use radix_kir::{Block, Expr, FAULT_FATAL_BOUNDS, Launch, ScalarType, Stmt, VarId};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Elements per vector load.
@@ -97,6 +99,337 @@ impl ReadFacts {
     fn is_proven(&self, buffer: &str, var: VarId) -> bool {
         let key = (buffer.to_owned(), var);
         self.proven.contains(&key) && !self.unproven.contains(&key)
+    }
+
+    fn promote(&mut self, key: &(String, VarId)) {
+        self.unproven.remove(key);
+        self.proven.insert(key.clone());
+    }
+
+    /// Refresh [`ReadFacts`] from post-simplify KIR interval proofs before load
+    /// vectorization runs.
+    ///
+    /// WHY: Body lowering records [`ReadFacts`] before KIR simplification (`simplify.rs`),
+    /// so reads whose bounds checks are later eliminated by KIR interval proofs
+    /// (from `assumptions`, specialization, or `assert`s) remain marked unproven.
+    ///
+    /// EDGE: Uses `analyze_without_checks_with_assumptions` and declines to push flow
+    /// guards from surviving `FAULT_FATAL_BOUNDS` checks so un-eliminated checks
+    /// never self-prove; only plain scalar-element buffers are promoted.
+    pub(super) fn refresh(
+        &mut self,
+        body: &Block,
+        params: &[Param],
+        launch: &Launch,
+        assumptions: &[Expr],
+        bindings: &Bindings,
+    ) {
+        if self.unproven.is_empty() {
+            return;
+        }
+        let Some(counts) = scalar_checked_counts(bindings) else {
+            return;
+        };
+        let facts =
+            Facts::analyze_without_checks_with_assumptions(body, params, Some(launch), assumptions);
+        let mut walk = ReadRefreshWalk {
+            facts,
+            counts,
+            unproven: &self.unproven,
+            seen_proven: HashSet::new(),
+            seen_failed: HashSet::new(),
+        };
+        walk.walk_block(body);
+        let ReadRefreshWalk {
+            seen_proven,
+            seen_failed,
+            ..
+        } = walk;
+        for key in seen_proven {
+            if !seen_failed.contains(&key) {
+                self.promote(&key);
+            }
+        }
+    }
+}
+
+impl LoweringFacts {
+    pub(super) fn refresh_reads(
+        &mut self,
+        body: &Block,
+        params: &[Param],
+        launch: &Launch,
+        assumptions: &[Expr],
+        bindings: &Bindings,
+    ) {
+        self.reads
+            .refresh(body, params, launch, assumptions, bindings);
+    }
+}
+
+fn scalar_checked_counts(bindings: &Bindings) -> Option<HashMap<String, Expr>> {
+    let counts = match &bindings.policy.bounds {
+        IndexBounds::Checked(counts) => counts,
+        IndexBounds::Printer | IndexBounds::Unchecked => return None,
+    };
+    let mut out = HashMap::new();
+    for buffer in bindings.buffers.map.values() {
+        if buffer.packed.is_none()
+            && buffer.lanes.is_none()
+            && buffer.record.is_none()
+            && let Some(count) = counts.get(&buffer.name)
+        {
+            out.insert(buffer.name.clone(), count.clone());
+        }
+    }
+    Some(out)
+}
+
+fn is_bounds_check_arm(block: &Block) -> bool {
+    matches!(
+        block.last(),
+        Some(Stmt::Fault(record))
+            if record.code == FAULT_FATAL_BOUNDS && record.detail.is_some()
+    )
+}
+
+struct ReadRefreshWalk<'a> {
+    facts: Facts,
+    counts: HashMap<String, Expr>,
+    unproven: &'a HashSet<(String, VarId)>,
+    seen_proven: HashSet<(String, VarId)>,
+    seen_failed: HashSet<(String, VarId)>,
+}
+
+impl ReadRefreshWalk<'_> {
+    fn walk_block(&mut self, block: &Block) {
+        let mut marks = Vec::new();
+        for stmt in block {
+            self.walk_stmt(stmt, &mut marks);
+        }
+        for mark in marks.into_iter().rev() {
+            self.facts.pop_guards(mark);
+        }
+    }
+
+    fn walk_stmt(&mut self, stmt: &Stmt, marks: &mut Vec<radix_kir::range::GuardMark>) {
+        match stmt {
+            Stmt::Let { var, value } => {
+                self.check_expr(value);
+                self.facts.pin_let(*var, value);
+            }
+            Stmt::Assign { var, value } => self.walk_assign(*var, value),
+            Stmt::Store {
+                target,
+                value,
+                width: _,
+                policy: _,
+                align: _,
+            } => {
+                self.check_expr(target.index());
+                self.check_expr(value);
+            }
+            Stmt::If {
+                cond,
+                then_block,
+                else_block,
+            } => self.walk_if(cond, then_block, else_block, marks),
+            Stmt::For {
+                var,
+                from,
+                to,
+                step: _,
+                law: _,
+                body,
+            } => self.walk_for(*var, from, to, body),
+            Stmt::Loop { body } => {
+                let snap = self.facts.snapshot_flow();
+                self.facts.invalidate_assigned_in(body);
+                self.walk_block(body);
+                self.facts.restore_flow(snap);
+                self.facts.invalidate_assigned_in(body);
+            }
+            Stmt::Atomic {
+                op: _,
+                target,
+                value,
+                expected,
+                scope: _,
+                order: _,
+                result: _,
+            } => {
+                self.check_expr(target.index());
+                self.check_expr(value);
+                if let Some(exp) = expected {
+                    self.check_expr(exp);
+                }
+            }
+            Stmt::Fold(fold) => self.check_expr(&fold.domain.elem),
+            Stmt::Scan(scan) => {
+                self.check_expr(&scan.domain.elem);
+                self.check_expr(scan.output.index());
+            }
+            Stmt::FragFill {
+                frag: _,
+                spec: _,
+                value,
+            } => self.check_expr(value),
+            Stmt::FragLoad {
+                frag: _,
+                spec: _,
+                from,
+                pitch,
+                transpose: _,
+            } => {
+                self.check_expr(from.index());
+                self.check_expr(pitch);
+            }
+            Stmt::FragStore {
+                frag: _,
+                to,
+                pitch,
+                epilogue,
+            } => {
+                self.check_expr(to.index());
+                self.check_expr(pitch);
+                if let Some(epi) = epilogue {
+                    for place in epi.places() {
+                        self.check_expr(place.index());
+                    }
+                    for expr in epi.exprs() {
+                        self.check_expr(expr);
+                    }
+                }
+            }
+            Stmt::Matmul2d {
+                a,
+                b,
+                c,
+                m,
+                n,
+                k,
+                tile_row,
+                tile_col,
+                ..
+            } => {
+                self.check_expr(a.index());
+                self.check_expr(b.index());
+                self.check_expr(c.index());
+                self.check_expr(m);
+                self.check_expr(n);
+                self.check_expr(k);
+                self.check_expr(tile_row);
+                self.check_expr(tile_col);
+            }
+            Stmt::Fault(record) => {
+                if let Some(detail) = &record.detail {
+                    self.check_expr(detail);
+                }
+            }
+            Stmt::Var { .. }
+            | Stmt::Break
+            | Stmt::Return
+            | Stmt::Barrier
+            | Stmt::Fence { .. }
+            | Stmt::TileMma { .. } => {}
+        }
+    }
+
+    fn walk_assign(&mut self, var: VarId, value: &Expr) {
+        self.check_expr(value);
+        let (lo, hi) = self.facts.range(value);
+        if lo.is_some() && lo == hi {
+            self.facts.record_flow_assign(var, value);
+        } else {
+            self.facts.invalidate_flow_var(var);
+            if let Expr::Var(src) = value
+                && *src != var
+            {
+                self.facts.pin_let(var, value);
+            }
+        }
+    }
+
+    fn walk_if(
+        &mut self,
+        cond: &Expr,
+        then_block: &Block,
+        else_block: &Block,
+        marks: &mut Vec<radix_kir::range::GuardMark>,
+    ) {
+        self.check_expr(cond);
+        let then_snap = self.facts.snapshot_flow();
+        let then_mark = self.facts.push_flow_guard(cond, true);
+        self.walk_block(then_block);
+        self.facts.pop_guards(then_mark);
+        self.facts.restore_flow(then_snap);
+
+        let else_snap = self.facts.snapshot_flow();
+        let else_mark = self.facts.push_flow_guard(cond, false);
+        self.walk_block(else_block);
+        self.facts.pop_guards(else_mark);
+        self.facts.restore_flow(else_snap);
+
+        let then_exits = block_exits_arm(then_block);
+        let else_exits = block_exits_arm(else_block);
+        if !then_exits {
+            self.facts.invalidate_assigned_in(then_block);
+        }
+        if !else_exits {
+            self.facts.invalidate_assigned_in(else_block);
+        }
+        if then_exits && !else_exits && !is_bounds_check_arm(then_block) {
+            marks.push(self.facts.push_flow_guard(cond, false));
+        } else if else_exits && !then_exits && !is_bounds_check_arm(else_block) {
+            marks.push(self.facts.push_flow_guard(cond, true));
+        }
+    }
+
+    fn walk_for(&mut self, var: VarId, from: &Expr, to: &Expr, body: &Block) {
+        self.check_expr(from);
+        self.check_expr(to);
+        let snap = self.facts.snapshot_flow();
+        self.facts.invalidate_assigned_in(body);
+        let mark = self.facts.push_for_guard(var, from, to);
+        self.walk_block(body);
+        self.facts.pop_guards(mark);
+        self.facts.restore_flow(snap);
+        self.facts.invalidate_assigned_in(body);
+        self.facts.invalidate_flow_var(var);
+    }
+
+    fn check_expr(&mut self, expr: &Expr) {
+        self.check_load(expr);
+        for child in expr.children() {
+            self.check_expr(child);
+        }
+    }
+
+    fn check_load(&mut self, expr: &Expr) {
+        let Expr::Load {
+            from: Place::Buffer { param, index },
+            width: AccessWidth::W1,
+            align: _,
+        } = expr
+        else {
+            return;
+        };
+        let Some((var, _)) = slp::unwrap_slab_load_index(param, index) else {
+            return;
+        };
+        let Some(extent) = self.counts.get(param) else {
+            return;
+        };
+        let key = (param.clone(), var);
+        if !self.unproven.contains(&key) {
+            return;
+        }
+        let var_expr = Expr::Var(var);
+        if self.facts.proven_index(&var_expr, extent) {
+            self.seen_proven.insert(key);
+        } else {
+            self.seen_failed.insert(key);
+        }
     }
 }
 

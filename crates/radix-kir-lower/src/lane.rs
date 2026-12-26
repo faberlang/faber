@@ -1014,7 +1014,7 @@ fn lower_shaped(
         block: body,
         private_arrays: private,
         scratch,
-        facts,
+        mut facts,
         proven,
     } = body::lower_body(
         kernel,
@@ -1055,7 +1055,7 @@ fn lower_shaped(
         &assumptions,
     );
     let body = simplify::promote_single_assign_temps(body, &facts.temp_results);
-    let body = proven_index::wrap_proven_index_definitions_with_assumptions(
+    let mut body = proven_index::wrap_proven_index_definitions_with_assumptions(
         body,
         &proven.vars,
         &facts.temp_results,
@@ -1164,10 +1164,10 @@ fn lower_shaped(
     // A proven unit-stride walk is read through vector loads on every target
     // whose printer takes them (see `vectorize`).
     let body = if target.kind == TargetKind::Wgsl {
-        let mut body = body;
         simplify::narrow_wgsl_place_indices(&mut body);
         body
     } else {
+        facts.refresh_reads(&body, &params, &launch, &assumptions, &bindings);
         vectorize::vectorize_with_zero_slab_origins(body, &facts.reads, &params, &zero_slab_origins)
     };
     // The unroller's copies keep the address computations of the scalar loads

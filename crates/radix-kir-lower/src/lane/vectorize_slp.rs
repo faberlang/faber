@@ -80,7 +80,7 @@ struct Read {
     shifted: bool,
 }
 
-fn unwrap_slab_load_index(param: &str, index: &Expr) -> Option<(VarId, bool)> {
+pub(super) fn unwrap_slab_load_index(param: &str, index: &Expr) -> Option<(VarId, bool)> {
     match index {
         Expr::Var(var) => Some((*var, false)),
         Expr::Arith(ArithOp::WrapSub, inner, rhs) => {
