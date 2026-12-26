@@ -2019,21 +2019,13 @@ pub fn grid_spec(
         target.kind,
         TargetKind::Metal | TargetKind::Nvptx | TargetKind::Amdgcn(_)
     );
-    // A boolean fold and the canonical Metal float fold keep the two-stage
-    // combine. The latter must fold the block partials from left to right.
+    // A boolean fold keeps the two-stage combine.
     let combine = if !operands.ordered
         && determinism != Determinism::Deterministic
         && target.kind != TargetKind::Cranelift
         && operands.group.is_none()
         && !single_pass_d64_sum
         && !bool_fold
-        && !(target.kind == TargetKind::Metal
-            && matches!(operands.op, MirReduceOp::Sum | MirReduceOp::Product)
-            && operands
-                .term
-                .as_ref()
-                .map_or(source, |t| t.stage.value_scalar)
-                .is_float())
         && target_supports_last_workgroup
     {
         GridCombine::LastWorkgroup
