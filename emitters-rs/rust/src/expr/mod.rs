@@ -4121,6 +4121,21 @@ fn generate_expr_as_type(
         return generate_parenthesized_as_cast(emitter, expr, &cast_ty);
     }
 
+    // Text iteration and indexing yield a Rust char. Stored string[1]
+    // values already have the wrapper and must pass through unchanged.
+    if let Type::BoundedString { capacity } = type_from_id(target_ty, emitter.types)
+        && matches!(
+            emitter.types.get_index(capacity),
+            radix_types::IndexExpr::Literal(1)
+        )
+        && is_scalar_char_carrier(emitter, expr)
+    {
+        emitter.writer.write("faber::TextusN::<1>::from(");
+        generate_expr_unwrapped(emitter, expr)?;
+        emitter.writer.write(")");
+        return Ok(());
+    }
+
     generate_expr_unwrapped(emitter, expr)?;
     if matches!(
         type_from_id(target_ty, emitter.types),
