@@ -5,22 +5,24 @@ locale = "en"
 # Conformance suite for canonical schema-2 (bare MirProgram) and schema-4
 # (self-contained arena) MIR decoding, validation, and cross-module package
 # resolution via `norma:mir` / `faber:mir`.
-import from "norma:mir" let mir
-import from "norma:mir/types" let types
-import from "norma:mir/ir" let ir
-import from "norma:mir/arena" let arena
+import from "norma:mir"
+import from "norma:mir/types"
+import from "norma:mir/ir"
+import from "norma:mir/arena"
 import from "norma:mir/decode" let decoder
 import from "norma:mir/validate" let validator
-import from "norma:mir/package" let package
-import from "norma:ir/document" let document
+import from "norma:mir/package"
+import from "norma:ir/document"
 import from "norma:ir/package" let pkg
-import from "norma:fs" let fs
+import from "norma:fs"
 import from "norma:console"
 
 fn read_fixture(string name) → string {
     mut string path ← name
 
-    if ¬ fs.exists(path) then path ← "corpus/norma/mir/decode/" + name
+    if ¬ fs.exists(path) {
+        path ← "corpus/norma/mir/decode/" + name
+    }
 
     let string contents ← fs.read_file(path) ⊥ ""
     assert contents.length() ≻ 0
@@ -31,6 +33,61 @@ fn strip_section_header(string raw) → string {
     if raw.starts_with("+++ sexp mir\n") then return raw[13 ‥ raw.length()]
 
     return raw
+}
+
+fn collect_runtime_calls(ir.MirProgram prog) → list<ir.MirRuntimeCall> {
+    mut list<ir.MirRuntimeCall> calls ← []
+
+    for from prog.functions let f {
+        for from f.blocks let b {
+            for from b.statements let stmt {
+                match stmt.kind {
+                    case ir.MirStatementKind.RuntimeCall let ?, call then calls.append(call)
+                    case _ {}
+                }
+            }
+        }
+    }
+
+    return calls
+}
+
+fn assert_schema2_runtime_calls(ir.MirProgram prog) → void {
+    mut bool saw_assert ← false
+    mut bool saw_convert ← false
+
+    for from collect_runtime_calls(prog) let call {
+        assert call.intrinsic_path.length() ≽ 1
+        assert call.intrinsic_path[0] ≡ call.intrinsic_tag
+
+        if call.intrinsic_tag ≡ "Assert" {
+            assert call.intrinsic_path.length() ≡ 1
+            saw_assert ← true
+        }
+        elif call.intrinsic_tag ≡ "Convert" {
+            assert call.intrinsic_path.length() ≡ 1
+            assert call.conversion ≢ null
+            saw_convert ← true
+        }
+    }
+
+    assert saw_assert
+    assert saw_convert
+}
+
+fn assert_schema4_collection_length(ir.MirProgram prog) → void {
+    mut bool saw_col_len ← false
+
+    for from collect_runtime_calls(prog) let call {
+        if call.intrinsic_tag ≡ "Collection" {
+            assert call.intrinsic_path.length() ≡ 2
+            assert call.intrinsic_path[0] ≡ "Collection"
+            assert call.intrinsic_path[1] ≡ "Length"
+            saw_col_len ← true
+        }
+    }
+
+    assert saw_col_len
 }
 
 fn test_live_schema2(string raw_v2) → void {
@@ -85,11 +142,14 @@ fn test_live_schema2(string raw_v2) → void {
 
         for from prog.functions let f {
             for from f.blocks let b {
-                if ir.terminator_kind_name(b.terminator.kind) ≡ "branch" then saw_branch ← true
+                if ir.terminator_kind_name(b.terminator.kind) ≡ "branch" {
+                    saw_branch ← true
+                }
             }
         }
 
         assert saw_branch
+        assert_schema2_runtime_calls(prog)
     }
     catch err {
         panic "schema-2 decode/validate failed: §"(err)
@@ -127,6 +187,7 @@ fn test_live_schema4(string raw_v4) → void {
         assert errs.length() ≡ 0
         assert validator.validate_arena(adoc).length() ≡ 0
         assert mir.validate(doc).length() ≡ 0
+        assert_schema4_collection_length(adoc.program)
     }
     catch err {
         panic "schema-4 decode/validate failed: §"(err)
@@ -134,12 +195,12 @@ fn test_live_schema4(string raw_v4) → void {
 }
 
 fn test_package_composition(string raw_v2, string raw_v4) → void {
-    let string mir_v2_section ← "+++ sexp mir\n" + strip_section_header(raw_v2) + "\n"
+    let string mir_v2_section ← "+++ sexp mir\n§\n"(strip_section_header(raw_v2))
     let string hir_and_mir ← "+++ sexp hir\n(hir (format 1))\n" + mir_v2_section
-    let string provider_section ← "+++ sexp mir\n" + strip_section_header(raw_v4) + "\n"
-    let string mod_entry ← "{\"source\":\"main.fab\",\"segments\":[\"main\"],\"document\":\"main.ir\",\"imports\":[],\"providers\":[{\"binding\":\"ext\",\"selective\":false,\"provider\":\"extpkg\",\"module\":[\"math\"],\"visibility\":\"public\"}],\"mir_links\":{\"4096\":{\"document\":\"provider.ir\",\"definition\":8000,\"function\":0}},\"mir_nominals\":{\"4097\":{\"document\":\"provider.ir\",\"definition\":8001}}}"
-    let string mod_provider ← "{\"provider\":\"extpkg\",\"module\":[\"math\"],\"document\":\"provider.ir\"}"
-    let string pkg_wire ← "{\"version\":1,\"manifest\":null,\"entry\":\"main.fab\",\"device\":null,\"modules\":[" + mod_entry + "],\"mir_providers\":[" + mod_provider + "]}"
+    let string provider_section ← "+++ sexp mir\n§\n"(strip_section_header(raw_v4))
+    let string mod_entry ← «{"source":"main.fab","segments":["main"],"document":"main.ir","imports":[],"providers":[{"binding":"ext","selective":false,"provider":"extpkg","module":["math"],"visibility":"public"}],"mir_links":{"4096":{"document":"provider.ir","definition":8000,"function":0}},"mir_nominals":{"4097":{"document":"provider.ir","definition":8001}}}»
+    let string mod_provider ← «{"provider":"extpkg","module":["math"],"document":"provider.ir"}»
+    let string pkg_wire ← «{"version":1,"manifest":null,"entry":"main.fab","device":null,"modules":[§],"mir_providers":[§]}»(mod_entry, mod_provider)
     let pkg.Limits pkg_limits ← pkg.Limits { bytes ← 65536, modules ← 16, imports ← 16, providers ← 16 }
     let types.MirLimits mir_limits ← mir.default_limits()
 
