@@ -1598,6 +1598,49 @@ fn zero_ext_to_64(mut ArmEmitter fe, string ty, signed r) → void {
     }
 }
 
+fn switch_bounds_for_ty(string ty) → tuple<signed, signed, signed> ∪ none {
+    switch ty {
+        case "i8" then return tuple<signed, signed, signed> [-128, 127, 255]
+        case "i16" then return tuple<signed, signed, signed> [-32768, 32767, 65535]
+        case "i32" then return tuple<signed, signed, signed> [-2147483648, 2147483647, 4294967295]
+        default then return null
+    }
+}
+
+fn switch_uses_unsigned_ext(string ty, list<lir.LirSwitchCase> cases) → bool ⇥ string {
+    require ty ∈ ["i8", "i16", "i32", "i64", "ptr"] throw "aarch64: unsupported switch scrutinee type " + ty
+    let tuple<signed, signed, signed> ∪ none bounds ← switch_bounds_for_ty(ty)
+
+    if bounds ⊨ none then return false
+
+    let [signed_min, signed_max, unsigned_max] ← bounds
+    mut bool has_neg ← false
+    mut bool has_high_unsigned ← false
+
+    for from cases let sc {
+        require sc.value ≽ signed_min and sc.value ≼ unsigned_max throw "aarch64: switch case key § out of range for §"(sc.value, ty)
+
+        if sc.value ≺ 0 {
+            has_neg ← true
+        }
+        elif sc.value ≻ signed_max {
+            has_high_unsigned ← true
+        }
+    }
+
+    reject has_neg and has_high_unsigned throw "aarch64: switch mixes negative and unsigned case keys for §"(ty)
+    return has_high_unsigned
+}
+
+fn extend_switch_scrutinee(mut ArmEmitter fe, string ty, signed reg, bool use_unsigned_ext) → void {
+    if use_unsigned_ext {
+        zero_ext_to_64(mut fe, ty, reg)
+    }
+    else {
+        sign_ext_to_64(mut fe, ty, reg)
+    }
+}
+
 fn lower_int_sat(mut ArmEmitter fe, string subop, string ty) → void ⇥ string {
     if ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" {
         if subop ≡ "sadd.sat" or subop ≡ "ssub.sat" {
@@ -3740,8 +3783,9 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
         }
         elif blk.term_op ≡ "switch" {
             let string sw_ty ← plan.val_types[blk.term_cond]
+            let bool use_unsigned_ext ← switch_uses_unsigned_ext(sw_ty, blk.term_cases)
             load_val(mut fe, plan, blk.term_cond, SCRATCH0)
-            sign_ext_to_64(mut fe, sw_ty, SCRATCH0)
+            extend_switch_scrutinee(mut fe, sw_ty, SCRATCH0, use_unsigned_ext)
             mut list<signed> tramp_idxs ← []
             mut list<string> tramp_lbls ← []
 
@@ -4347,6 +4391,7 @@ describe "isa-aarch64 encoder regression" {
 
 import from "norma:fs"
 import from "./isa_lir" let lir
+import from "./protocol"
 
 fn contains_bytes(list<signed> haystack, list<signed> needle) → bool {
     if haystack.length() ≺ needle.length() then return false
@@ -4768,6 +4813,73 @@ describe "seq-cst atomic store barrier lowering" {
                 assert before_lines[before_lines.length() - 1].contains("stlr ")
                 assert sl_parts[1].contains("ldar ")
             }
+        }
+        catch err { panic err }
+    }
+}
+
+fn switch_lir_src(string name, string scrut_ty, list<string> keys) → string {
+    mut list<string> arms ← []
+
+    for from keys let k {
+        arms.append("(§ (bb1))"(k))
+    }
+
+    return «(lir (schema 1) (name "§0") (entries (entry export "§0" fn0)) (functions (fn fn0 "§0" (sig (cc fast) (params §1) (rets i64)) (slots) (block bb0 (params (v0 §1)) (switch v0 (cases §2) (bb2))) (block bb1 (params) (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (params) (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))»(name, scrut_ty, arms.join(" "))
+}
+
+fn switch_asm_err(string src, bool basic) → string {
+    do {
+        let string ? ← compile_lir_asm(src, basic, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "aarch64 switch key validation and extension" {
+    test "rejects mixed signed/unsigned and out-of-range switch keys fail-closed" {
+        for from [false, true] let basic {
+            assert switch_asm_err(switch_lir_src("i8_mixed", "i8", ["-1", "200"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i16_mixed", "i16", ["-1", "40000"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i32_mixed", "i32", ["-1", "3000000000"]), basic).contains("mixes negative and unsigned")
+            assert switch_asm_err(switch_lir_src("i8_under", "i8", ["-129"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i8_over", "i8", ["256"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i16_under", "i16", ["-32769"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i16_over", "i16", ["65536"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i32_under", "i32", ["-2147483649"]), basic).contains("out of range")
+            assert switch_asm_err(switch_lir_src("i32_over", "i32", ["4294967296"]), basic).contains("out of range")
+        }
+    }
+
+    test "sign-extends signed switches, zero-extends unsigned switches, and emits scalar-int-ops switch fixtures" {
+        do {
+            for from [false, true] let basic {
+                let string asm_i8_s ← compile_lir_asm(switch_lir_src("i8_s", "i8", ["-1", "127"]), basic, lir.default_display_tokens())
+                assert asm_i8_s.contains("sbfm x9, x9, #0, #7")
+                assert ¬ asm_i8_s.contains("ubfm w9, w9, #0, #7")
+
+                let string asm_i8_u ← compile_lir_asm(switch_lir_src("i8_u", "i8", ["0", "200"]), basic, lir.default_display_tokens())
+                assert asm_i8_u.contains("ubfm w9, w9, #0, #7")
+                assert ¬ asm_i8_u.contains("sbfm x9, x9, #0, #7")
+
+                let string asm_i16_s ← compile_lir_asm(switch_lir_src("i16_s", "i16", ["-1", "32767"]), basic, lir.default_display_tokens())
+                assert asm_i16_s.contains("sbfm x9, x9, #0, #15")
+                assert ¬ asm_i16_s.contains("ubfm w9, w9, #0, #15")
+
+                let string asm_i16_u ← compile_lir_asm(switch_lir_src("i16_u", "i16", ["0", "40000"]), basic, lir.default_display_tokens())
+                assert asm_i16_u.contains("ubfm w9, w9, #0, #15")
+                assert ¬ asm_i16_u.contains("sbfm x9, x9, #0, #15")
+
+                let string asm_i32_u ← compile_lir_asm(switch_lir_src("i32_u", "i32", ["0", "3000000000"]), basic, lir.default_display_tokens())
+                assert ¬ asm_i32_u.contains("sbfm x9, x9, #0, #31")
+            }
+
+            let string scalar_raw ← fs.read_file<string>("emitters/isa/tests/fixtures/scalar-int-ops.lir")
+            let string scalar_ops ← protocol.extract_lir_section(scalar_raw).replace("(functions", «(entries (entry export "switch_i8_signed" fn49) (entry export "switch_i64_args" fn48)) (functions»)
+            let string ops_asm ← compile_lir_asm(scalar_ops, true, lir.default_display_tokens())
+            assert ops_asm.contains("sbfm x9, x9, #0, #7")
         }
         catch err { panic err }
     }
