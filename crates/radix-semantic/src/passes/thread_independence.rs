@@ -39,6 +39,13 @@
 
 mod calls;
 mod ends;
+mod ownership;
+
+#[cfg(test)]
+use ownership::RowOwnership;
+use ownership::{
+    WrittenAccesses, classify_row, lane_invariant, lane_terms_only, read_in_certified_row,
+};
 
 #[cfg(test)]
 #[path = "thread_independence_test.rs"]
@@ -1722,6 +1729,8 @@ struct Access {
     span: Span,
     /// Innermost enclosing `filum` loop (index into `BodyProof::loops`).
     owner: usize,
+    /// Complete enclosing `filum` loop chain (outermost first) at the access.
+    stack: Vec<usize>,
     /// Enclosing `filum` loop count; the coordinates of the whole chain,
     /// outermost first, form the one coordinate an iteration of the innermost
     /// loop owns.
@@ -1736,6 +1745,8 @@ struct Access {
     /// The counted-loop binder ranges in scope at the access: they bound the
     /// residual of a flattened lane row.
     ranges: Vec<(DefId, (i128, i128))>,
+    /// Binders of enclosing sequential `for range` loops in scope at the access.
+    serial_binders: Vec<DefId>,
 }
 
 /// Nested read policies: each child explicitly chooses its policy; leaving it reveals
@@ -1813,6 +1824,8 @@ struct BodyProof<'a> {
     /// Proven constant value ranges of the immutable binders of counted
     /// loops around the cursor, innermost last.
     range_stack: Vec<(DefId, (i128, i128))>,
+    /// Binders of active sequential `for range` loops around the cursor.
+    serial_binders: Vec<DefId>,
     /// Helper calls being analysed as inlined, innermost last, and the nested
     /// read policy. The helper stack is empty in the body that owns the loop.
     /// Address receivers suppress whole-storage reads; arguments restore them.
@@ -1850,6 +1863,42 @@ fn lane_axes(
         vec![Coordinate::variable(binding)]
     } else {
         coordinates
+    }
+}
+
+impl<'a> BodyProof<'a> {
+    /// Create an empty proof cursor reporting declines under `issue`.
+    ///
+    /// Alias and helper tables must describe the same typed module and outlive
+    /// the cursor. No active loop is installed: the caller must populate `loops`
+    /// and `stack` before visiting accesses or inlining a helper. Frames, accesses,
+    /// and errors start empty; ordinary reads and argument visits start enabled.
+    fn new(
+        aliases: &'a Aliases,
+        module: &'a Module<'a>,
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+        issue: DiagnosticId,
+    ) -> Self {
+        Self {
+            aliases,
+            module,
+            types,
+            interner,
+            numeric_params,
+            loops: Vec::new(),
+            stack: Vec::new(),
+            range_stack: Vec::new(),
+            serial_binders: Vec::new(),
+            scope: ScopeState::new(),
+            accesses: Vec::new(),
+            errors: Vec::new(),
+            bound_depth: 0,
+            issue,
+            skip_arguments: false,
+            failable_intrinsic_handler_depth: 0,
+        }
     }
 }
 
@@ -1895,6 +1944,7 @@ impl BodyProof<'_> {
             write,
             span,
             owner: self.current_loop(),
+            stack: self.stack.clone(),
             depth: self.stack.len(),
             composed,
             every_loop_has_coordinates: self
@@ -1903,6 +1953,7 @@ impl BodyProof<'_> {
                 .all(|&index| !self.loops[index].coords.is_empty()),
             bound: self.bound_depth > 0,
             ranges: self.range_stack.clone(),
+            serial_binders: self.serial_binders.clone(),
         });
     }
 
@@ -1947,6 +1998,7 @@ impl BodyProof<'_> {
             // An immutable binder with constant bounds keeps its proven
             // value range for the whole body: a flattened lane row's
             // residual is bounded by it.
+            self.serial_binders.push(binding);
             if let Some(range) = counted_range(
                 self.current(),
                 binding,
@@ -1962,6 +2014,7 @@ impl BodyProof<'_> {
             } else {
                 self.visit_block(body);
             }
+            self.serial_binders.pop();
             return;
         }
         if thread
@@ -2418,9 +2471,18 @@ impl HirVisitor for BodyProof<'_> {
             // The range product walks counted ranges sequentially inside the
             // iteration, like nested `while` loops: bounds are read once, the
             // binders are iteration-local, and the body meets the same rules.
-            HirExpressionKind::ForRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange {
+                ranges,
+                bindings,
+                body,
+                ..
+            } => {
                 self.bounds(ranges.iter());
+                let before = self.serial_binders.len();
+                self.serial_binders
+                    .extend(bindings.iter().map(|(def, _)| *def));
                 self.visit_block(body);
+                self.serial_binders.truncate(before);
             }
             // A threaded lockstep clause nested in a lane is one more axis of
             // the chain: every aligned source is read at its own coordinate,
@@ -2489,220 +2551,6 @@ struct Owned {
 impl HirVisitor for Owned {
     fn visit_def(&mut self, def: DefId, _: Symbol) {
         self.defs.insert(def);
-    }
-}
-
-/// Whether `variable` is invariant across all lanes in `loops`: not declared
-/// inside any lane body and not one of the loops' lane coordinates.
-fn is_lane_invariant_var(loops: &[LoopCtx], variable: DefId) -> bool {
-    !loops.iter().any(|ctx| ctx.owned.contains(&variable))
-        && !loops
-            .iter()
-            .any(|ctx| ctx.coords.iter().any(|c| c.names(variable)))
-}
-
-/// A coordinate component that is the same for every lane: a constant, or a
-/// def declared outside the proved loop. Lane coordinates and the locals a lane
-/// body declares differ per lane. Direct writes to outer locals are refused by `BodyProof::write`,
-/// so treating an outer def as invariant does not authorize a body that changes that def.
-fn lane_invariant(loops: &[LoopCtx], coord: &Coordinate) -> bool {
-    coord
-        .terms
-        .iter()
-        .all(|(variable, _)| is_lane_invariant_var(loops, *variable))
-}
-
-/// Strip lane-invariant terms and constant offset from `coord`, leaving only
-/// the terms that vary across lanes (lane coordinates and lane-local defs).
-fn lane_terms_only(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
-    Coordinate {
-        terms: coord
-            .terms
-            .iter()
-            .copied()
-            .filter(|(variable, _)| !is_lane_invariant_var(loops, *variable))
-            .collect(),
-        offset: 0,
-    }
-}
-
-/// Keep only the lane-invariant terms and constant offset of `coord`.
-fn lane_invariant_part(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
-    Coordinate {
-        terms: coord
-            .terms
-            .iter()
-            .copied()
-            .filter(|(variable, _)| is_lane_invariant_var(loops, *variable))
-            .collect(),
-        offset: coord.offset,
-    }
-}
-
-/// Split `coord` into the two parts of a flattened row: the lane-invariant
-/// terms with no constant offset, and the lane-local terms carrying `coord`'s
-/// constant offset. The parts' terms partition `coord`'s terms.
-fn split_lane_parts(loops: &[LoopCtx], coord: &Coordinate) -> (Coordinate, Coordinate) {
-    (
-        Coordinate {
-            offset: 0,
-            ..lane_invariant_part(loops, coord)
-        },
-        Coordinate {
-            offset: coord.offset,
-            ..lane_terms_only(loops, coord)
-        },
-    )
-}
-
-/// Whether `leading`, the leading storage coordinate of a write of a
-/// one-coordinate lane loop, is that lane's own flattened row: `lane * pitch`
-/// plus a lane-invariant offset (zero constant offset) and a lane-varying
-/// residual whose value interval, over the counted-loop binder ranges in scope
-/// at the write, stays inside `[0, pitch)`. The lane variable must not be named
-/// again by the rest of the address. A stride that does not cover the residual
-/// (`h[[k + j]]` with a wide `j`), an unbounded residual and a reused lane
-/// coordinate all keep the decline. The proved pitch and lane-invariant offset
-/// are returned as part of the common ownership certificate for multiple writes.
-fn flattened_row_pitch(
-    loops: &[LoopCtx],
-    lane_coord: &Coordinate,
-    leading: &Coordinate,
-    rest: &[Coordinate],
-    ranges: &[(DefId, (i128, i128))],
-) -> Option<(i128, Coordinate)> {
-    let lane = lane_coord.plain_variable()?;
-    if !rest.iter().all(|coord| !coord.names(lane)) {
-        return None;
-    }
-    let pitch = leading.coefficient(lane)?;
-    if pitch < 1 {
-        return None;
-    }
-    let without_lane = leading.clone().without(lane);
-    let (offset, local) = split_lane_parts(loops, &without_lane);
-    local
-        .interval(ranges)
-        .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
-        .then_some((pitch, offset))
-}
-
-/// Whether a read's physical address stays inside the lane-owned row that a write group's
-/// certificate proves. Every write to the root names the certificate's lane exactly —
-/// `offset + lane`, or the flattened `offset + lane * pitch` with a bounded residual — so the
-/// row is the lane's alone, and a read that names it the same way only depends on the lane's
-/// own serial execution. A Leading read must name the lane exactly as the writes did; a
-/// Flattened read keeps the same lane-invariant part, no other coordinate may name the lane,
-/// and its residual must stay inside `[0, pitch)` over the counted-loop ranges in scope at
-/// the read. A differing offset, a reused lane term, or an unbounded residual keeps the
-/// decline.
-fn read_in_certified_row(
-    loops: &[LoopCtx],
-    certificate: &RowOwnership,
-    physical: &[Coordinate],
-    ranges: &[(DefId, (i128, i128))],
-) -> bool {
-    let Some((leading, rest)) = physical.split_first() else {
-        return false;
-    };
-    let (lane, offset, pitch) = match certificate {
-        RowOwnership::Leading { lane, offset } => (*lane, offset, None),
-        RowOwnership::Flattened {
-            lane,
-            pitch,
-            offset,
-        } => (*lane, offset, Some(*pitch)),
-    };
-    if rest.iter().any(|coord| coord.names(lane)) {
-        return false;
-    }
-    let invariant = if pitch.is_some() {
-        split_lane_parts(loops, leading).0
-    } else {
-        lane_invariant_part(loops, leading)
-    };
-    if invariant != *offset {
-        return false;
-    }
-    let Some(pitch) = pitch else {
-        // A Leading certificate owns one cell per lane: the read must name
-        // the lane itself, exactly as the writes did.
-        return lane_terms_only(loops, leading) == Coordinate::variable(lane);
-    };
-    let row_base = Coordinate::variable(lane)
-        .scaled(pitch)
-        .and_then(|scaled| offset.clone().plus(&scaled));
-    row_base
-        .and_then(|row_base| leading.clone().minus(&row_base))
-        .and_then(|residual| residual.interval(ranges))
-        .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
-}
-
-/// Common ownership evidence that lets distinct physical writes share one lane-owned row.
-/// Exact-coordinate writes need no such certificate; differing addresses do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum RowOwnership {
-    /// The first storage axis is the one-dimensional lane coordinate plus a common
-    /// lane-invariant offset.
-    Leading { lane: DefId, offset: Coordinate },
-    /// A flattened row has the same positive pitch and lane-invariant offset for every write in
-    /// the group. `lane` is its single lane definition; every lane-varying leading-axis residual
-    /// must lie in `[0, pitch)`.
-    Flattened {
-        lane: DefId,
-        pitch: i128,
-        offset: Coordinate,
-    },
-}
-
-/// Addresses written through one backing root, plus the ownership proof common to every write.
-/// The certificate is discarded as soon as any member lacks the same row ownership.
-#[derive(Clone, Default)]
-struct WrittenAccesses {
-    /// Distinct physical addresses in first-write order, compared by stored coordinate form.
-    coordinates: Vec<Vec<Coordinate>>,
-    /// Common row certificate, or `None` if absent or lost after incompatible writes. Once lost,
-    /// a later differing write cannot restore the certificate for the whole group.
-    ownership: Option<RowOwnership>,
-    /// The axis-to-lane-binder permutation established by exact-coordinate writes. Unlike row
-    /// ownership, this remains meaningful when no leading-axis row certificate exists.
-    lane_permutation: Option<Vec<DefId>>,
-}
-
-impl WrittenAccesses {
-    /// Record one physical write, returning whether it conflicts with earlier writes.
-    /// Coordinates and the first permutation accumulate; row evidence survives only
-    /// while every recorded write has the same certificate.
-    fn record(
-        &mut self,
-        physical: Vec<Coordinate>,
-        ownership: Option<RowOwnership>,
-        lane_permutation: Option<Vec<DefId>>,
-    ) -> bool {
-        let had_writes = !self.coordinates.is_empty();
-        let differing = self.coordinates.iter().any(|old| *old != physical);
-        let permutation_conflict = lane_permutation
-            .as_ref()
-            .zip(self.lane_permutation.as_ref())
-            .is_some_and(|(new, old)| new != old);
-        let conflict = permutation_conflict
-            || (differing
-                && self
-                    .ownership
-                    .as_ref()
-                    .is_none_or(|old| ownership.as_ref() != Some(old)));
-        if self.lane_permutation.is_none() {
-            self.lane_permutation.clone_from(&lane_permutation);
-        }
-        if !self.coordinates.contains(&physical) {
-            self.coordinates.push(physical);
-        }
-        self.ownership = if had_writes && self.ownership != ownership {
-            None
-        } else {
-            ownership
-        };
-        conflict
     }
 }
 
@@ -2835,86 +2683,6 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
     }
 }
 
-/// Classify the lane-owned row independently of diagnostics and ledger updates.
-fn classify_row(
-    loops: &[LoopCtx],
-    access: &Access,
-    physical: Option<&Vec<Coordinate>>,
-    writes_source: bool,
-) -> (bool, bool, Option<RowOwnership>) {
-    // A single-coordinate lane loop may keep a whole private row in
-    // scratch (or a distinct output tensor): once the leading storage
-    // coordinate is the lane coordinate plus a lane-invariant offset
-    // (zero when writing back to the source), and the lane coordinate
-    // is named by no other coordinate of the address, inner coordinates
-    // only select cells within that lane's disjoint row. A lane
-    // coordinate reused inside the address (`scratch[[lane, lane]]`) is
-    // not row ownership, and keeps the composed-coordinate proof, as do
-    // nests and multidimensional lane domains, where the leading
-    // coordinate alone may not distinguish every concurrent lane.
-    let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
-    let leading_lane_offset = if access.depth == 1 && access.composed.len() == 1 {
-        physical.and_then(|coords| {
-            let first = coords.first()?;
-            let lane = lane_variable?;
-            if lane_terms_only(loops, first) == Coordinate::variable(lane)
-                && coords.iter().skip(1).all(|coord| !coord.names(lane))
-            {
-                Some(lane_invariant_part(loops, first))
-            } else {
-                None
-            }
-        })
-    } else {
-        None
-    };
-    let leading_lane_coordinate = leading_lane_offset
-        .as_ref()
-        .is_some_and(|offset| !writes_source || (offset.terms.is_empty() && offset.offset == 0));
-    // The same one-coordinate lane loop may keep that row flattened
-    // into one dimension: the leading storage coordinate is then
-    // `offset + lane * pitch + residual`, where `offset` is
-    // lane-invariant and the counted-loop bounds in scope at the write
-    // prove the lane-varying residual inside `[0, pitch)`, so the lanes
-    // address disjoint index runs, exactly as the leading coordinate of
-    // a 2-D row does. Like the leading coordinate, this is a
-    // one-coordinate lane loop's rule: a multidimensional lane domain
-    // has concurrent lanes that share the leading lane coordinate, so
-    // its writes must name every lane coordinate and keep the
-    // composed-coordinate proof.
-    let flattened_pitch = if access.depth == 1 && access.composed.len() == 1 {
-        access
-            .composed
-            .first()
-            .zip(physical.and_then(|coords| coords.split_first()))
-            .and_then(|(lane_coord, (leading, rest))| {
-                flattened_row_pitch(loops, lane_coord, leading, rest, &access.ranges)
-            })
-    } else {
-        None
-    };
-    let flattened_lane_row = flattened_pitch.as_ref().is_some_and(|(_, offset)| {
-        !writes_source || (offset.terms.is_empty() && offset.offset == 0)
-    });
-    let ownership = if access.depth == 1 {
-        lane_variable.and_then(|lane| {
-            if leading_lane_coordinate {
-                leading_lane_offset.map(|offset| RowOwnership::Leading { lane, offset })
-            } else {
-                flattened_pitch.map(|(pitch, offset)| RowOwnership::Flattened {
-                    lane,
-                    pitch,
-                    offset,
-                })
-            }
-        })
-    } else {
-        None
-    };
-
-    (leading_lane_coordinate, flattened_lane_row, ownership)
-}
-
 fn discover_writes(
     proof: &mut BodyProof<'_>,
     input: &ProveInput<'_, '_>,
@@ -2955,12 +2723,15 @@ fn discover_writes(
                     .collect::<Vec<_>>()
             });
             let source_facts = &owner.source;
-            let writes_source = source_facts
-                .storage
-                .iter()
-                .any(|source_storage| source_storage.root == storage.root);
-            let (leading_lane_coordinate, flattened_lane_row, ownership) =
-                classify_row(&proof.loops, access, physical.as_ref(), writes_source);
+            let writes_source = access.stack.iter().any(|&loop_index| {
+                proof.loops[loop_index]
+                    .source
+                    .storage
+                    .iter()
+                    .any(|source_storage| source_storage.root == storage.root)
+            });
+            let (axis_owned, flattened_lane_row, ownership, has_serial_channel) =
+                classify_row(&proof.loops, access, physical.as_deref(), writes_source);
             let lane_permutation = if access.depth == 1 && !writes_source {
                 physical
                     .as_ref()
@@ -2993,7 +2764,7 @@ fn discover_writes(
                 !access.composed.is_empty()
                     && lane_part.is_some()
                     && (permuted_store
-                        || leading_lane_coordinate
+                        || axis_owned
                         || flattened_lane_row
                         || if expected.is_empty() {
                             lane_part.as_ref() == Some(&access.composed)
@@ -3002,7 +2773,8 @@ fn discover_writes(
                                 && expected.iter().all(|e| e.is_some() && *e == physical)
                         })
             } else {
-                access.every_loop_has_coordinates && lane_part.as_ref() == Some(&access.composed)
+                access.every_loop_has_coordinates
+                    && (axis_owned || lane_part.as_ref() == Some(&access.composed))
             };
             if !valid {
                 proof
@@ -3016,7 +2788,15 @@ fn discover_writes(
                         .errors
                         .push(issue(ISSUE, access.span, "inconsistent_written_coordinate"));
                 }
+                writes_for_root.record_channel_write(has_serial_channel, access.span);
             }
+        }
+    }
+    for written in writes.values_mut() {
+        if let Some(span) = written.finalize_channel_writes() {
+            proof
+                .errors
+                .push(issue(ISSUE, span, "inconsistent_written_coordinate"));
         }
     }
     writes
@@ -3063,6 +2843,8 @@ fn validate_reads(proof: &mut BodyProof<'_>, writes: &FxHashMap<Root, WrittenAcc
                                 certificate,
                                 physical,
                                 &access.ranges,
+                                &access.serial_binders,
+                                written.has_serial_channel,
                             )
                         })
                     });

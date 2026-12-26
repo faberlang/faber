@@ -1,0 +1,508 @@
+//! Lane-axis and row-ownership certificates for shared writes and reads.
+//!
+//! A lane nest writes disjointly to shared storage when every write to a root
+//! preserves a common lane-to-slice proof:
+//! - `RowOwnership::Leading`: single-axis leading coordinate `offset + lane`,
+//! - `RowOwnership::ChannelAxes`: non-leading or multi-axis lane coordinates at
+//!   identical physical axis positions and invariant offsets, with non-lane
+//!   axes restricted to lane-invariant expressions and serial `for range` loop
+//!   binders,
+//! - `RowOwnership::Flattened`: single-axis flattened stride `offset + lane *
+//!   pitch + residual` with bounded residual.
+//!
+//! Reads of a written root are admitted without an exact coordinate match only
+//! when they preserve the group-wide certificate identically (and for
+//! `ChannelAxes`, only when a serial loop binder participates so non-serial
+//! cross-row invariant reads fail closed with `E0884`).
+
+use super::{Access, Coordinate, LoopCtx};
+use radix_hir::DefId;
+use radix_lexer::Span;
+
+/// Whether `variable` is invariant across all lanes in `loops`: not declared
+/// inside any lane body and not one of the loops' lane coordinates.
+fn is_lane_invariant_var(loops: &[LoopCtx], variable: DefId) -> bool {
+    !loops.iter().any(|ctx| ctx.owned.contains(&variable))
+        && !loops
+            .iter()
+            .any(|ctx| ctx.coords.iter().any(|c| c.names(variable)))
+}
+
+/// A coordinate component that is the same for every lane: a constant, or a
+/// def declared outside the proved loop. Lane coordinates and the locals a lane
+/// body declares differ per lane. Direct writes to outer locals are refused by `BodyProof::write`,
+/// so treating an outer def as invariant does not authorize a body that changes that def.
+pub(super) fn lane_invariant(loops: &[LoopCtx], coord: &Coordinate) -> bool {
+    coord
+        .terms
+        .iter()
+        .all(|(variable, _)| is_lane_invariant_var(loops, *variable))
+}
+
+/// Strip lane-invariant terms and constant offset from `coord`, leaving only
+/// the terms that vary across lanes (lane coordinates and lane-local defs).
+pub(super) fn lane_terms_only(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
+    Coordinate {
+        terms: coord
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| !is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: 0,
+    }
+}
+
+/// Keep only the lane-invariant terms and constant offset of `coord`.
+fn lane_invariant_part(loops: &[LoopCtx], coord: &Coordinate) -> Coordinate {
+    Coordinate {
+        terms: coord
+            .terms
+            .iter()
+            .copied()
+            .filter(|(variable, _)| is_lane_invariant_var(loops, *variable))
+            .collect(),
+        offset: coord.offset,
+    }
+}
+
+/// Split `coord` into the two parts of a flattened row: the lane-invariant
+/// terms with no constant offset, and the lane-local terms carrying `coord`'s
+/// constant offset. The parts' terms partition `coord`'s terms.
+fn split_lane_parts(loops: &[LoopCtx], coord: &Coordinate) -> (Coordinate, Coordinate) {
+    (
+        Coordinate {
+            offset: 0,
+            ..lane_invariant_part(loops, coord)
+        },
+        Coordinate {
+            offset: coord.offset,
+            ..lane_terms_only(loops, coord)
+        },
+    )
+}
+
+/// One lane-bound coordinate axis in a physical tensor address.
+///
+/// WHY: Disjointness across concurrent lanes depends on both which physical
+/// axis carries a lane binder and its lane-invariant displacement; differing
+/// axis positions or offsets can collide across lanes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LaneAxis {
+    pub(super) axis: usize,
+    pub(super) lane: DefId,
+    pub(super) offset: Coordinate,
+}
+
+/// Common ownership evidence that lets distinct physical writes share one
+/// lane-owned slice or row. Exact-coordinate writes need no such certificate;
+/// differing addresses do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum RowOwnership {
+    /// The first storage axis is the one-dimensional lane coordinate plus a common
+    /// lane-invariant offset.
+    Leading { lane: DefId, offset: Coordinate },
+    /// Non-leading or multi-axis lane coordinates sit at fixed physical axes
+    /// with common lane-invariant offsets, while non-lane axes use only
+    /// lane-invariant expressions and serial `for range` loop binders.
+    ChannelAxes { rank: usize, axes: Vec<LaneAxis> },
+    /// A flattened row has the same positive pitch and lane-invariant offset for every write in
+    /// the group. `lane` is its single lane definition; every lane-varying leading-axis residual
+    /// must lie in `[0, pitch)`.
+    Flattened {
+        lane: DefId,
+        pitch: i128,
+        offset: Coordinate,
+    },
+}
+
+/// Addresses written through one backing root, plus the ownership proof common to every write.
+/// The certificate is discarded as soon as any member lacks the same row ownership.
+#[derive(Clone, Default)]
+pub(super) struct WrittenAccesses {
+    /// Distinct physical addresses in first-write order, compared by stored coordinate form.
+    pub(super) coordinates: Vec<Vec<Coordinate>>,
+    /// Common row certificate, or `None` if absent or lost after incompatible writes. Once lost,
+    /// a later differing write cannot restore the certificate for the whole group.
+    pub(super) ownership: Option<RowOwnership>,
+    /// The axis-to-lane-binder permutation established by exact-coordinate writes. Unlike row
+    /// ownership, this remains meaningful when no axis/row certificate exists.
+    pub(super) lane_permutation: Option<Vec<DefId>>,
+    /// Whether any write to this root used a serial `for range` loop binder on
+    /// a non-lane axis under a `ChannelAxes` certificate.
+    pub(super) has_serial_channel: bool,
+    /// Span of the second distinct write under `ChannelAxes`, reported if no
+    /// serial loop binder ever appears across the root's writes.
+    second_channel_write_span: Option<Span>,
+}
+
+impl WrittenAccesses {
+    /// Record one physical write, returning whether it conflicts with earlier writes.
+    /// Coordinates and the first permutation accumulate; ownership evidence survives only
+    /// while every recorded write has the same certificate.
+    pub(super) fn record(
+        &mut self,
+        physical: Vec<Coordinate>,
+        ownership: Option<RowOwnership>,
+        lane_permutation: Option<Vec<DefId>>,
+    ) -> bool {
+        let had_writes = !self.coordinates.is_empty();
+        let differing = self.coordinates.iter().any(|old| *old != physical);
+        let permutation_conflict = lane_permutation
+            .as_ref()
+            .zip(self.lane_permutation.as_ref())
+            .is_some_and(|(new, old)| new != old);
+        let conflict = permutation_conflict
+            || (differing
+                && self
+                    .ownership
+                    .as_ref()
+                    .is_none_or(|old| ownership.as_ref() != Some(old)));
+        if self.lane_permutation.is_none() {
+            self.lane_permutation = lane_permutation;
+        }
+        if !self.coordinates.contains(&physical) {
+            self.coordinates.push(physical);
+        }
+        self.ownership = if had_writes && self.ownership != ownership {
+            None
+        } else {
+            ownership
+        };
+        conflict
+    }
+
+    /// Track whether any `ChannelAxes` write used a serial `for range` loop binder.
+    pub(super) fn record_channel_write(&mut self, has_serial: bool, span: Span) {
+        if has_serial {
+            self.has_serial_channel = true;
+        }
+        if matches!(self.ownership, Some(RowOwnership::ChannelAxes { .. }))
+            && self.coordinates.len() > 1
+            && self.second_channel_write_span.is_none()
+        {
+            self.second_channel_write_span = Some(span);
+        }
+    }
+
+    /// Drop a `ChannelAxes` certificate across multiple distinct writes if no
+    /// serial `for range` loop binder appeared in any write to this root.
+    ///
+    /// WHY: Distinct lane-invariant rows on a non-leading axis (e.g. `cache[[pos, j]]`
+    /// and `cache[[0, j]]`) must continue to report `inconsistent_written_coordinate`
+    /// rather than silently merging outside a serial loop.
+    pub(super) fn finalize_channel_writes(&mut self) -> Option<Span> {
+        if matches!(self.ownership, Some(RowOwnership::ChannelAxes { .. }))
+            && self.coordinates.len() > 1
+            && !self.has_serial_channel
+        {
+            self.ownership = None;
+            return self.second_channel_write_span;
+        }
+        None
+    }
+}
+
+/// Check non-lane axes for a `ChannelAxes` access: every variable must be
+/// either lane-invariant or a serial `for range` loop binder in scope, and
+/// return whether at least one serial binder appears.
+fn non_lane_axes_serial_or_invariant(
+    loops: &[LoopCtx],
+    physical: &[Coordinate],
+    axes: &[LaneAxis],
+    serial_binders: &[DefId],
+) -> Option<bool> {
+    let mut uses_serial = false;
+    for (axis, coord) in physical.iter().enumerate() {
+        if axes.iter().any(|entry| entry.axis == axis) {
+            continue;
+        }
+        for (variable, _) in &coord.terms {
+            if serial_binders.contains(variable) {
+                uses_serial = true;
+            } else if !is_lane_invariant_var(loops, *variable) {
+                return None;
+            }
+        }
+    }
+    Some(uses_serial)
+}
+
+/// Match every lane coordinate in `access.composed` (in declaration order) to a
+/// distinct physical axis `axis` of `physical`, where `physical[axis]` equals
+/// `offset + lane` with `offset` lane-invariant, and no non-lane axis names
+/// any lane coordinate (nor any lane-local non-serial variable when non-leading
+/// or multi-axis).
+fn match_channel_axes(
+    loops: &[LoopCtx],
+    access: &Access,
+    physical: &[Coordinate],
+) -> Option<(Vec<LaneAxis>, bool)> {
+    if !access.every_loop_has_coordinates
+        || access.composed.is_empty()
+        || physical.len() < access.composed.len()
+    {
+        return None;
+    }
+    let mut lanes = Vec::with_capacity(access.composed.len());
+    for coord in &access.composed {
+        let lane = coord.plain_variable()?;
+        if lanes.contains(&lane) {
+            return None;
+        }
+        lanes.push(lane);
+    }
+    let mut matched = Vec::with_capacity(lanes.len());
+    for (axis, coord) in physical.iter().enumerate() {
+        let mut named = lanes.iter().copied().filter(|lane| coord.names(*lane));
+        let Some(lane) = named.next() else {
+            continue;
+        };
+        // EDGE: One physical axis naming two distinct lane coordinates cannot
+        // separate concurrent lanes on both axes.
+        if named.next().is_some() {
+            return None;
+        }
+        let expected_lane = *lanes.get(matched.len())?;
+        if lane != expected_lane {
+            return None;
+        }
+        if lane_terms_only(loops, coord) != Coordinate::variable(lane) {
+            return None;
+        }
+        matched.push(LaneAxis {
+            axis,
+            lane,
+            offset: lane_invariant_part(loops, coord),
+        });
+    }
+    if matched.len() != lanes.len() {
+        return None;
+    }
+    let uses_serial =
+        non_lane_axes_serial_or_invariant(loops, physical, &matched, &access.serial_binders)?;
+    Some((matched, uses_serial))
+}
+
+/// Whether `leading`, the leading storage coordinate of a write of a
+/// one-coordinate lane loop, is that lane's own flattened row: `lane * pitch`
+/// plus a lane-invariant offset (zero constant offset) and a lane-varying
+/// residual whose value interval, over the counted-loop binder ranges in scope
+/// at the write, stays inside `[0, pitch)`. The lane variable must not be named
+/// again by the rest of the address. A stride that does not cover the residual
+/// (`h[[k + j]]` with a wide `j`), an unbounded residual and a reused lane
+/// coordinate all keep the decline. The proved pitch and lane-invariant offset
+/// are returned as part of the common ownership certificate for multiple writes.
+fn flattened_row_pitch(
+    loops: &[LoopCtx],
+    lane_coord: &Coordinate,
+    leading: &Coordinate,
+    rest: &[Coordinate],
+    ranges: &[(DefId, (i128, i128))],
+) -> Option<(i128, Coordinate)> {
+    let lane = lane_coord.plain_variable()?;
+    if !rest.iter().all(|coord| !coord.names(lane)) {
+        return None;
+    }
+    let pitch = leading.coefficient(lane)?;
+    if pitch < 1 {
+        return None;
+    }
+    let without_lane = leading.clone().without(lane);
+    let (offset, local) = split_lane_parts(loops, &without_lane);
+    local
+        .interval(ranges)
+        .is_some_and(|(lo, hi)| lo >= 0 && hi < pitch)
+        .then_some((pitch, offset))
+}
+
+/// Classify the lane-owned row or channel axes independently of diagnostics
+/// and ledger updates. Returns `(axis_valid, flattened_lane_row, ownership,
+/// has_serial_channel)`.
+pub(super) fn classify_row(
+    loops: &[LoopCtx],
+    access: &Access,
+    physical: Option<&[Coordinate]>,
+    writes_source: bool,
+) -> (bool, bool, Option<RowOwnership>, bool) {
+    let lane_variable = access.composed.first().and_then(Coordinate::plain_variable);
+    let leading_lane_offset = if access.depth == 1 && access.composed.len() == 1 {
+        physical.and_then(|coords| {
+            let first = coords.first()?;
+            let lane = lane_variable?;
+            if lane_terms_only(loops, first) == Coordinate::variable(lane)
+                && coords.iter().skip(1).all(|coord| !coord.names(lane))
+            {
+                Some(lane_invariant_part(loops, first))
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let leading_lane_coordinate = leading_lane_offset
+        .as_ref()
+        .is_some_and(|offset| !writes_source || (offset.terms.is_empty() && offset.offset == 0));
+
+    let channel_match = if leading_lane_offset.is_some() {
+        None
+    } else {
+        physical.and_then(|coords| match_channel_axes(loops, access, coords))
+    };
+    // EDGE: Non-leading channel writes without a serial `for range` binder
+    // are admitted only when they have no lane-local variables (handled by
+    // `lane_part`); `channel_valid` authorizes serial-loop channel writes (and
+    // `channel_ownership` lets a matching trailing lane-invariant write share
+    // the same `ChannelAxes` certificate).
+    let channel_valid = channel_match
+        .as_ref()
+        .is_some_and(|(_, uses_serial)| *uses_serial && !writes_source);
+    let has_serial_channel = channel_valid;
+
+    let flattened_pitch = if access.depth == 1 && access.composed.len() == 1 {
+        access
+            .composed
+            .first()
+            .zip(physical.and_then(|coords| coords.split_first()))
+            .and_then(|(lane_coord, (leading, rest))| {
+                flattened_row_pitch(loops, lane_coord, leading, rest, &access.ranges)
+            })
+    } else {
+        None
+    };
+    let flattened_lane_row = flattened_pitch.as_ref().is_some_and(|(_, offset)| {
+        !writes_source || (offset.terms.is_empty() && offset.offset == 0)
+    });
+
+    let ownership = if access.depth == 1
+        && let Some(lane) = lane_variable
+        && leading_lane_offset.is_some()
+    {
+        if leading_lane_coordinate {
+            leading_lane_offset.map(|offset| RowOwnership::Leading { lane, offset })
+        } else {
+            flattened_pitch.map(|(pitch, offset)| RowOwnership::Flattened {
+                lane,
+                pitch,
+                offset,
+            })
+        }
+    } else if let Some((axes, _)) = channel_match
+        && let Some(coords) = physical
+    {
+        let source_exact = coords.len() == access.composed.len()
+            && axes
+                .iter()
+                .all(|entry| entry.offset.terms.is_empty() && entry.offset.offset == 0);
+        if !writes_source || source_exact {
+            Some(RowOwnership::ChannelAxes {
+                rank: coords.len(),
+                axes,
+            })
+        } else {
+            None
+        }
+    } else if access.depth == 1 {
+        lane_variable.and_then(|lane| {
+            flattened_pitch.map(|(pitch, offset)| RowOwnership::Flattened {
+                lane,
+                pitch,
+                offset,
+            })
+        })
+    } else {
+        None
+    };
+
+    (
+        leading_lane_coordinate || channel_valid,
+        flattened_lane_row,
+        ownership,
+        has_serial_channel,
+    )
+}
+
+/// Whether a read's physical address stays inside the lane-owned row or channel
+/// axes that a write group's certificate proves. Every write to the root names
+/// the certificate's lane coordinates identically, so the slice is the lane's
+/// alone and a read that names it the same way depends only on the lane's own
+/// serial execution. Any shifted, swapped, or missing lane axis, differing
+/// offset, reused lane term, non-serial local on a channel axis, or unbounded
+/// residual keeps the `E0884` decline.
+pub(super) fn read_in_certified_row(
+    loops: &[LoopCtx],
+    certificate: &RowOwnership,
+    physical: &[Coordinate],
+    ranges: &[(DefId, (i128, i128))],
+    serial_binders: &[DefId],
+    written_has_serial_channel: bool,
+) -> bool {
+    match certificate {
+        RowOwnership::Leading { lane, offset } => {
+            let Some((leading, rest)) = physical.split_first() else {
+                return false;
+            };
+            if rest.iter().any(|coord| coord.names(*lane)) {
+                return false;
+            }
+            if lane_invariant_part(loops, leading) != *offset {
+                return false;
+            }
+            lane_terms_only(loops, leading) == Coordinate::variable(*lane)
+        }
+        RowOwnership::ChannelAxes { rank, axes } => {
+            if physical.len() != *rank {
+                return false;
+            }
+            for entry in axes {
+                let Some(coord) = physical.get(entry.axis) else {
+                    return false;
+                };
+                if lane_invariant_part(loops, coord) != entry.offset {
+                    return false;
+                }
+                if lane_terms_only(loops, coord) != Coordinate::variable(entry.lane) {
+                    return false;
+                }
+            }
+            if !physical.iter().enumerate().all(|(axis, coord)| {
+                axes.iter().any(|entry| entry.axis == axis)
+                    || axes.iter().all(|entry| !coord.names(entry.lane))
+            }) {
+                return false;
+            }
+            let Some(read_uses_serial) =
+                non_lane_axes_serial_or_invariant(loops, physical, axes, serial_binders)
+            else {
+                return false;
+            };
+            // EDGE: Non-leading channel reads without any serial loop binder on
+            // either the write group or the read (e.g. `cache[[pos, j]] ←
+            // cache[[0, j]]`) keep the strict `E0884` refusal.
+            written_has_serial_channel || read_uses_serial
+        }
+        RowOwnership::Flattened {
+            lane,
+            pitch,
+            offset,
+        } => {
+            let Some((leading, rest)) = physical.split_first() else {
+                return false;
+            };
+            if rest.iter().any(|coord| coord.names(*lane)) {
+                return false;
+            }
+            if split_lane_parts(loops, leading).0 != *offset {
+                return false;
+            }
+            let row_base = Coordinate::variable(*lane)
+                .scaled(*pitch)
+                .and_then(|scaled| offset.clone().plus(&scaled));
+            row_base
+                .and_then(|row_base| leading.clone().minus(&row_base))
+                .and_then(|residual| residual.interval(ranges))
+                .is_some_and(|(lo, hi)| lo >= 0 && hi < *pitch)
+        }
+    }
+}
