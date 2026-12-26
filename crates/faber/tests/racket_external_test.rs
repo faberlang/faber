@@ -2,6 +2,16 @@
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+fn full_faber() -> std::path::PathBuf {
+    std::env::var_os("FABER_FULL_BIN").map_or_else(
+        || {
+            std::path::PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
+                .with_file_name(format!("faber-all{}", std::env::consts::EXE_SUFFIX))
+        },
+        std::path::PathBuf::from,
+    )
+}
+
 static TEST_ID: AtomicUsize = AtomicUsize::new(0);
 
 fn test_temp_dir(_: &str) -> tempfile::TempDir {
@@ -12,7 +22,7 @@ fn emit(source: &str) -> Result<String, String> {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("main.fab");
     std::fs::write(&input, source).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let result = Command::new(full_faber())
         .args(["emit", "--target", "sexp"])
         .arg(input)
         .output()
@@ -370,7 +380,7 @@ fn external_racket_build_links_siblings_and_rejects_missing_modules() {
     .unwrap();
     std::fs::write(src.join("main.fab"), "import from \"./util\" util as u\n@ cli { name = \"linked\" }\nmain args args exit u.twice(21) {}\n").unwrap();
     let build = |alias: &str| {
-        Command::new(env!("CARGO_BIN_EXE_faber"))
+        Command::new(full_faber())
             .args(["build", "--target", alias, "--out-dir"])
             .arg(dir.path())
             .arg(&root)

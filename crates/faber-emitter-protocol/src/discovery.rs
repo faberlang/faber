@@ -14,6 +14,72 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+// Executable startup selects the mode. Cargo can unify features across
+// binaries, so a crate feature cannot identify the invoking CLI.
+static FIRST_PARTY: OnceLock<&'static [&'static str]> = OnceLock::new();
+
+/// Limit first-party providers to the named linked emitters. An empty list
+/// selects bare development mode. Unrestricted clients keep normal discovery.
+pub fn restrict_first_party_targets(linked: &'static [&'static str]) {
+    assert!(
+        FIRST_PARTY.set(linked).is_ok(),
+        "discovery already configured"
+    );
+}
+
+fn first_party(name: &str) -> bool {
+    matches!(
+        canonical_external_target(&name.to_ascii_lowercase()),
+        "aarch64"
+            | "amd"
+            | "basic"
+            | "blood"
+            | "c"
+            | "cobol"
+            | "cuda"
+            | "evm"
+            | "fortran"
+            | "go"
+            | "haskell"
+            | "isa"
+            | "llvm"
+            | "metal"
+            | "odin"
+            | "pascal"
+            | "python"
+            | "rust"
+            | "sexp"
+            | "stablehlo"
+            | "swift"
+            | "ts"
+            | "wasm"
+            | "wasm32"
+            | "wgsl"
+            | "x86_64"
+    )
+}
+
+/// Whether a linked provider can participate in lookup and listing.
+#[must_use]
+pub fn allows_linked_target(name: &str) -> bool {
+    FIRST_PARTY.get().is_none_or(|allowed| {
+        !first_party(name) || allowed.contains(&canonical_external_target(name))
+    })
+}
+
+/// Bare developers may explicitly select a directory of fixture emitters.
+/// Never infer this directory from a managed toolchain, HOME or PATH.
+#[must_use]
+fn bare_plugin_dir() -> Option<PathBuf> {
+    if !FIRST_PARTY.get()?.is_empty() {
+        return None;
+    }
+    std::env::var_os("FABER_BARE_PLUGIN_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
 
 /// Environment variable set when `faber` forwards to a device runtime plugin so
 /// the plugin resolves GPU emitters from the invoking `faber` binary's toolchain.
@@ -91,12 +157,16 @@ pub fn search_dirs() -> Vec<PathBuf> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let path_env = std::env::var_os("PATH");
-    search_dirs_from(
+    let mut dirs = search_dirs_from(
         home.as_deref(),
         exe.as_deref(),
         toolchain_dir.as_deref(),
         path_env.as_deref(),
-    )
+    );
+    if let Some(dir) = bare_plugin_dir() {
+        dirs.insert(0, dir);
+    }
+    dirs
 }
 
 /// Executable file check without following platform-specific extension rules beyond `PATH`.
@@ -175,7 +245,8 @@ pub fn development_links_dir() -> Option<PathBuf> {
 
 /// Locate `faber-emit-<name>` for a target spelling.
 ///
-/// Precedence:
+/// Bare and bootstrap binaries restrict first-party discovery at startup.
+/// For unrestricted targets, precedence is:
 /// 1. `<home>/.faber/development-links` (explicit local dev override always wins)
 /// 2. In-process registered emitter library (`faber_emitter_api::get`)
 /// 3. Active toolchain `emitters/`, `~/.faber/current/emitters`, `~/.faber/emitters`, and `PATH`
@@ -183,6 +254,17 @@ pub fn discover(name: &str) -> Result<PathBuf, String> {
     let canonical = canonical_external_target(name);
     if !valid_name(canonical) {
         return Err(format!("invalid external target name `{canonical}`"));
+    }
+    if FIRST_PARTY.get().is_some() && first_party(canonical) {
+        if allows_linked_target(canonical) && faber_emitter_api::get(canonical).is_some() {
+            return Ok(in_process_path(canonical));
+        }
+        if let Some(dir) = bare_plugin_dir() {
+            return discover_in(canonical, &[dir]);
+        }
+        return Err(format!(
+            "unknown target `{name}`: unavailable in this compiler variant"
+        ));
     }
     if let Some(dev_dir) = development_links_dir()
         && let Ok(override_path) = discover_in(canonical, &[dev_dir])
@@ -201,8 +283,13 @@ pub fn discover_in(name: &str, dirs: &[PathBuf]) -> Result<PathBuf, String> {
     if !valid_name(name) {
         return Err(format!("invalid external target name `{name}`"));
     }
+    let explicit = bare_plugin_dir();
+    let restricted = FIRST_PARTY.get().is_some() && first_party(name);
     let file = format!("faber-emit-{name}");
     for dir in dirs {
+        if restricted && explicit.as_ref() != Some(dir) {
+            continue;
+        }
         // Windows installations normally include the executable suffix; keep directory
         // precedence even when both suffixed and unsuffixed files are present.
         #[cfg(windows)]

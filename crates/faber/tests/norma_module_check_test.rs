@@ -95,7 +95,7 @@ fn flat_modules(root: &Path) -> Vec<PathBuf> {
 }
 
 fn check_module(module: &Path) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("check")
         .arg(module)
         .stdin(Stdio::null())
@@ -168,7 +168,7 @@ fn norma_sink_collector_operator_matches_method_on_runner() {
     let probe = dir.path().join("aliased-collector.fab");
     fs::write(&probe, ALIASED_COLLECTOR_OPERATOR_PROBE).expect("write the aliased Collector probe");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&probe)
         .stdin(Stdio::null())
@@ -196,7 +196,7 @@ fn norma_sink_collector_collects_reads_and_copies() {
     let probe = dir.path().join("collector.fab");
     fs::write(&probe, COLLECTOR_PROBE).expect("write the Collector probe");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("run")
         .arg(&probe)
         .stdin(Stdio::null())
@@ -247,7 +247,7 @@ fn norma_console_sinks_write_raw_stdout_and_stderr_on_runner() {
     let probe = dir.path().join("console-sink.fab");
     fs::write(&probe, CONSOLE_SINK_PROBE).expect("write the console sink probe");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["run"])
         .arg(&probe)
         .stdin(Stdio::null())
@@ -302,7 +302,7 @@ fn norma_db_clif_refuses_resource_identity_with_or_without_precompiled_norma() {
         )
         .unwrap();
         for plain in [false, true] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
             command.args(["check", "--target", "clif"]);
             if plain {
                 command.arg("--library-home").arg(&home);

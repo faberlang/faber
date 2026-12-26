@@ -67,18 +67,18 @@ jobs:
           export CARGO_INCREMENTAL=0
           export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/release-check"
           RUSTFLAGS="${RUSTFLAGS:-} -D warnings" \
-            cargo check --locked -p faber --bin faber \
+            cargo check --locked -p faber --bin faber-bare \
               --no-default-features --features full-targets
       - name: Check Faber workspace crates lower to MIR
         working-directory: ${{ env.REPO_DIR }}
         run: |
           set -euo pipefail
-          cargo build --locked -p faber --bin faber --features lir
-          python3 scripta/check-fab-crates-lower --faber "${CARGO_TARGET_DIR:-target}/debug/faber"
+          cargo build --locked -p faber --bin faber-bare --features lir
+          python3 scripta/check-fab-crates-lower --faber "${CARGO_TARGET_DIR:-target}/debug/faber-bare"
 
       - name: Lower and smoke-test all public emitters with the PR compiler
         working-directory: ${{ env.REPO_DIR }}
-        run: python3 scripta/check-public-emitters --faber "${CARGO_TARGET_DIR:-target}/debug/faber"
+        run: python3 scripta/check-public-emitters --faber "${CARGO_TARGET_DIR:-target}/debug/faber-bare"
 
   fmt:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

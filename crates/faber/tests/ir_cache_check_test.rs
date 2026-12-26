@@ -11,7 +11,7 @@ use std::process::{Command, Output, Stdio};
 const PHASE_COUNTS_ENV: &str = "FABER_PHASE_COUNTS_PATH";
 
 fn faber_cmd(home: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     // Empty plugin environment: no `faber-emit-*` binary exists anywhere on PATH.
     cmd.env("HOME", home);
     cmd.env("PATH", "/usr/bin:/bin");

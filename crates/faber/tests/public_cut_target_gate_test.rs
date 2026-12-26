@@ -18,7 +18,7 @@ fn write_source(dir: &TempDir) -> PathBuf {
 }
 
 fn run_faber(args: &[&str], source: &PathBuf) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .arg(source)
         .output()
@@ -44,9 +44,10 @@ fn assert_external_emitter_hint(args: &[&str], expected_hint: &str) {
     let dir = TempDir::new("faber-public-cut", "external");
     let empty_home = TempDir::new("faber-public-cut", "empty-home");
     let source = write_source(&dir);
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .arg(&source)
+        .env("FABER_BARE_PLUGIN_DIR", &*empty_home)
         .env("HOME", &*empty_home)
         .env("PATH", "")
         .output()
@@ -120,7 +121,7 @@ fn emit_rust_prompts_for_external_emitter() {
 
 #[test]
 fn targets_table_marks_private_targets_unavailable() {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("targets")
         .output()
         .expect("spawn faber targets");

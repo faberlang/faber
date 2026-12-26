@@ -142,9 +142,9 @@ def check_quiet_studio() -> str | None:
 
 def check_explain_registry(root: Path) -> str | None:
     """`faber explain` must report a non-empty registry, and say how many."""
-    binary = root / "target/debug/faber"
+    binary = root / "target/debug/faber-bare"
     if not binary.is_file():
-        print("  explain registry: skipped (target/debug/faber is absent)")
+        print("  explain registry: skipped (target/debug/faber-bare is absent)")
         return None
     res = subprocess.run([str(binary), "explain", "--list", "--json"],
                          check=False, capture_output=True, text=True)

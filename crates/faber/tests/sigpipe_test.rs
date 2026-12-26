@@ -20,7 +20,7 @@ fn run_into_closed_pipe(args: &[&str]) -> (String, std::process::ExitStatus) {
     let reader = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     let writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
     drop(reader);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(writer))

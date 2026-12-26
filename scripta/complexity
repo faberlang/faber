@@ -27,12 +27,12 @@ fi
 
 if command -v fsh >/dev/null 2>&1; then
   RUNNER=(fsh)
-elif [ -x target/debug/faber ]; then
-  RUNNER=(target/debug/faber shell)
-elif [ -x target/release/faber ]; then
-  RUNNER=(target/release/faber shell)
+elif [ -x target/debug/faber-bare ]; then
+  RUNNER=(target/debug/faber-bare shell)
+elif [ -x target/release/faber-bare ]; then
+  RUNNER=(target/release/faber-bare shell)
 else
-  echo "error: fsh not on PATH and target/{debug,release}/faber not built" >&2
+  echo "error: fsh not on PATH and target/{debug,release}/faber-bare not built" >&2
   echo "  cargo build -p faber" >&2
   exit 2
 fi

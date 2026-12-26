@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 fn complex_casts_and_endian_io_matches_its_corpus_oracle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let case = root.join("corpus/behavior/complex/casts-and-endian-io/main.fab");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus"])
         .arg(case)
         .args(["--target", "clif-jit"])

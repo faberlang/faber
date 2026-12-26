@@ -161,19 +161,19 @@ def studio_ci_problems(text: str) -> list[str]:
     for blk in step_blocks:
         stripped = "\n".join(ln.split("#", 1)[0] for ln in blk.splitlines())
         collapsed = re.sub(r"\\\n\s*", " ", stripped)
-        if re.search(r"cargo check --locked -p faber --bin faber\b", collapsed):
+        if re.search(r"cargo check --locked -p faber --bin faber-bare\b", collapsed):
             target_block = collapsed
             break
 
     if target_block is None:
         return [
-            f"{STUDIO_CI.name}: `build` job must run `cargo check --locked -p faber --bin faber` "
+            f"{STUDIO_CI.name}: `build` job must run `cargo check --locked -p faber --bin faber-bare` "
             "without `--all-targets` so test-only callers cannot hide release dead-code errors"
         ]
 
     cmd_lines = [ln.strip() for ln in target_block.splitlines() if ln.strip()]
     check_idx = next(
-        (idx for idx, ln in enumerate(cmd_lines) if re.search(r"cargo check --locked -p faber --bin faber\b", ln)),
+        (idx for idx, ln in enumerate(cmd_lines) if re.search(r"cargo check --locked -p faber --bin faber-bare\b", ln)),
         None,
     )
     assert check_idx is not None

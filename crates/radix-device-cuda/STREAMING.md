@@ -124,8 +124,8 @@ cargo test --locked -p radix-device-cuda --lib stream_bracket
 cargo test --locked -p radix-device-cuda --lib stream_idle
 cargo test --locked -p radix-device-cuda --lib system::submission_tests::
 cargo test --locked -p faber --lib stream_dispatch
-cargo test --locked -p faber --bin faber stream_metadata_untimed_and_legacy_defaults
-cargo test --locked -p faber --bin faber device_stats_artifact_round_trips_counters_phases_and_entries
+cargo test --locked -p faber --bin faber-bare stream_metadata_untimed_and_legacy_defaults
+cargo test --locked -p faber --bin faber-bare device_stats_artifact_round_trips_counters_phases_and_entries
 cargo test --locked -p faber --lib cpu_lane_stream_request_falls_back_and_preserves_output
 ```
 

@@ -56,7 +56,7 @@ linker. The latter stages the matching runtime archive and calls the runtime
 entry adapter with the program entry.
 
 On AArch64 macOS, the source CLI built at the pinned revision with
-`cargo build --locked -p faber --bin faber --features lir` selected the fresh
+`cargo build --locked -p faber --bin faber-bare --features lir` selected the fresh
 object-only provider from `PATH`. Both `faber build --target isa` and
 `faber run --target isa` succeeded for `hello.fab`; the resulting executable
 also printed `hello` and exited 0. The object was 17,856 bytes and the executable

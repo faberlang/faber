@@ -45,7 +45,7 @@ fn collect_packages(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
 }
 
 fn check_package(package: &Path) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .arg("check")
         .arg("--target")
         .arg("clif")

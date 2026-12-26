@@ -45,9 +45,10 @@ fn plugin(dir: &Path, name: &str, tiers: &str, extra: &str) {
 }
 
 fn command(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     // Isolate discovery from the operator's installed plugins while retaining POSIX tools.
     let paths = [dir, Path::new("/usr/bin"), Path::new("/bin")];
+    command.env("FABER_BARE_PLUGIN_DIR", dir);
     command.env("HOME", dir);
     command.env("PATH", std::env::join_paths(paths).unwrap());
     command

@@ -150,7 +150,7 @@ def main() -> int:
     args = parser.parse_args()
 
     root = args.root.resolve()
-    faber = (args.faber or root / "target" / "debug" / "faber").resolve()
+    faber = (args.faber or root / "target" / "debug" / "faber-all").resolve()
     targets = [name.strip() for name in args.targets.split(",") if name.strip()]
     if not targets:
         print("check-target-sweep: --targets named no target", file=sys.stderr)

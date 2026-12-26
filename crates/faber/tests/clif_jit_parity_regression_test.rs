@@ -13,7 +13,7 @@ fn root() -> PathBuf {
 }
 
 fn run_clif_jit(source: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["run", "--target", "clif-jit"])
         .arg(source)
         .stdin(Stdio::null())
@@ -86,7 +86,7 @@ fn boxed_tensor_type_checks_on_valor_run_natively_and_match_golden() {
 
 fn assert_refused(source: &Path, shape: &str) {
     let jit = run_clif_jit(source);
-    let object = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let object = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["emit", "--target", "clif"])
         .arg(source)
         .stdin(Stdio::null())
@@ -301,7 +301,7 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
         "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
         "corpus/behavior/dynamic-ranged-tensor-gather/main.fab",
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
             .args(["corpus", case, "--target", "clif-jit"])
             .current_dir(root())
             .stdin(Stdio::null())

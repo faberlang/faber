@@ -27,8 +27,9 @@ fn plugin(home: &Path, distinct: bool, target: &str, failure: bool) {
 
 fn faber(home: &Path, args: &[&str]) -> Output {
     fs::create_dir_all(home.parent().unwrap().join("scratch")).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
+        .env("FABER_BARE_PLUGIN_DIR", home.join(".faber/emitters"))
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("TMPDIR", home.parent().unwrap().join("scratch"))

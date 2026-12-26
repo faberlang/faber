@@ -24,7 +24,7 @@ fn macos_clif_build_links_norma_fs_and_console() {
     )
     .expect("write source");
 
-    let build = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let build = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .current_dir(&package)
         .args(["build", "-o", "dist"])
         .output()

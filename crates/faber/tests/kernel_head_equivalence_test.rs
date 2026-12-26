@@ -65,7 +65,7 @@ mod temp;
 use temp::TempDir;
 
 fn faber() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_faber-bare"));
     command.stdin(std::process::Stdio::null());
     command
 }

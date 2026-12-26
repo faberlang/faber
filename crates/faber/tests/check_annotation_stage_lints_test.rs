@@ -40,7 +40,7 @@ fn write_library(home: &Path) {
 }
 
 fn run_check(home: &Path, file: &Path) -> (String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["check", "--no-diagnostics", "--library-home"])
         .arg(home)
         .arg(file)
@@ -215,7 +215,7 @@ fn unlit_vertex(signed x) → signed {
 
     // 2. Explicit `--target faber`: `faber` binds `Vertex` to non-stage `"marker"`,
     //    so `unlit_vertex` is NOT a stage entry point under `faber` and MUST warn.
-    let faber_output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let faber_output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args([
             "check",
             "--no-diagnostics",
@@ -246,7 +246,7 @@ fn unlit_vertex(signed x) → signed {
 
     // 3. Explicit `--target clif`: `clif` binds `Vertex` to `"vertex"`,
     //    so `unlit_vertex` is a stage entry point and emits no WARN003.
-    let clif_output = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let clif_output = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args([
             "check",
             "--no-diagnostics",

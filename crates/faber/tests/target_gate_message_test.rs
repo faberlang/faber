@@ -24,7 +24,7 @@ fn run_faber(args: &[&str]) -> Output {
     let dir = TempDir::new("faber-target-gate", "refusal");
     let source = dir.join("hello.fab");
     fs::write(&source, SOURCE).expect("write source");
-    Command::new(env!("CARGO_BIN_EXE_faber"))
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .arg(&source)
         .output()

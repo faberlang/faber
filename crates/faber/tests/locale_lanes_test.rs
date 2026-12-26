@@ -22,7 +22,7 @@ use temp::TempDir;
 const LA_SOURCE: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio salve() { }\n";
 
 fn run_faber(dir: &TempDir, args: &[&str]) -> (String, String, bool) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
