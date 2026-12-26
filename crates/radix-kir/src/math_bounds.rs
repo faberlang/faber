@@ -58,16 +58,25 @@ pub const NVPTX_MATH_BOUNDS: &[MathBound] = &[
     bound(MathFn::Hypot, ScalarType::F64, 2),
 ];
 
-/// The `f32` `radix-kir-math` expansion bounds that use `f32` only (no `f64`),
-/// which Metal prints at `KernelTier::Default` (MSL has no `double`).
-pub const METAL_MATH_BOUNDS: &[MathBound] = &[
+/// The `f32` `radix-kir-math` expansion bound Metal publishes at
+/// `KernelTier::Default` + `Determinism::Bounded`: only `erf` lowers to
+/// `kir_math_erf` at Default `Bounded`, while the remaining transcendentals
+/// lower to Metal's native `precise::*` (and `1.0f / precise::sqrt` for
+/// `rsqrt`), which do not publish an `radix-kir-math` ULP bound.
+pub const METAL_MATH_BOUNDS: &[MathBound] = &[bound(MathFn::Erf, ScalarType::F32, 2)];
+
+/// The `f32`-only `radix-kir-math` expansion bounds emitted on Metal under
+/// `--deterministic` (`Determinism::Deterministic`; MSL has no `double`).
+pub const METAL_DETERMINISTIC_MATH_BOUNDS: &[MathBound] = &[
     bound(MathFn::Exp, ScalarType::F32, 2),
     bound(MathFn::Exp2, ScalarType::F32, 2),
     bound(MathFn::Log, ScalarType::F32, 1),
     bound(MathFn::Log2, ScalarType::F32, 1),
     bound(MathFn::Tanh, ScalarType::F32, 2),
     bound(MathFn::Erf, ScalarType::F32, 2),
+    bound(MathFn::Pow, ScalarType::F32, 4),
     bound(MathFn::Rsqrt, ScalarType::F32, 2),
+    bound(MathFn::Atan2, ScalarType::F32, 3),
 ];
 
 /// The `f32` `radix-kir-math` expansion bounds, matching CUDA Math API `f32`
@@ -132,12 +141,17 @@ mod tests {
             Target::nvptx_sm80().math_ulp_bound(MathFn::Tanh, ScalarType::F64),
             Some(1)
         );
+        // At Default Bounded, Metal uses native `precise::*` for covered
+        // transcendentals and reserves `radix-kir-math` for `--deterministic`,
+        // keeping only `kir_math_erf` at Default Bounded.
         assert_eq!(
-            Target::metal().math_ulp_bound(MathFn::Exp, ScalarType::F32),
+            Target::metal().math_ulp_bound(MathFn::Erf, ScalarType::F32),
             Some(2)
         );
-        // Metal has no f64, so f64-backed expansions (sin, cos, pow, atan2)
-        // fall back to precise:: and have no radix-kir-math bound.
+        assert_eq!(
+            Target::metal().math_ulp_bound(MathFn::Exp, ScalarType::F32),
+            None
+        );
         assert_eq!(
             Target::metal().math_ulp_bound(MathFn::Atan2, ScalarType::F32),
             None
@@ -149,6 +163,14 @@ mod tests {
         assert_eq!(
             Target::metal().math_ulp_bound(MathFn::Hypot, ScalarType::F32),
             None
+        );
+        assert_eq!(
+            find_bound(
+                METAL_DETERMINISTIC_MATH_BOUNDS,
+                MathFn::Exp,
+                ScalarType::F32
+            ),
+            Some(2)
         );
         // Cranelift publishes f32 and covered f64 expansion bounds.
         assert_eq!(
@@ -183,14 +205,28 @@ mod tests {
 
     #[test]
     fn every_transcendental_has_both_widths_on_nvptx_and_covered_widths_on_metal_and_clif() {
-        let metal_covered = [
+        let metal_default_precise = [
+            MathFn::Exp,
+            MathFn::Exp2,
+            MathFn::Log,
+            MathFn::Log2,
+            MathFn::Sin,
+            MathFn::Cos,
+            MathFn::Tanh,
+            MathFn::Pow,
+            MathFn::Rsqrt,
+            MathFn::Atan2,
+        ];
+        let metal_det_covered = [
             MathFn::Exp,
             MathFn::Exp2,
             MathFn::Log,
             MathFn::Log2,
             MathFn::Tanh,
             MathFn::Erf,
+            MathFn::Pow,
             MathFn::Rsqrt,
+            MathFn::Atan2,
         ];
         let f32_covered = [
             MathFn::Exp,
@@ -214,11 +250,24 @@ mod tests {
             MathFn::Sin,
             MathFn::Cos,
         ];
-        for func in metal_covered {
+        assert_eq!(
+            Target::metal().math_ulp_bound(MathFn::Erf, ScalarType::F32),
+            Target::nvptx_sm80().math_ulp_bound(MathFn::Erf, ScalarType::F32),
+            "metal erf"
+        );
+        for func in metal_default_precise {
             assert_eq!(
                 Target::metal().math_ulp_bound(func, ScalarType::F32),
+                None,
+                "metal default bounded {} uses precise::*",
+                func.name()
+            );
+        }
+        for func in metal_det_covered {
+            assert_eq!(
+                find_bound(METAL_DETERMINISTIC_MATH_BOUNDS, func, ScalarType::F32),
                 Target::nvptx_sm80().math_ulp_bound(func, ScalarType::F32),
-                "metal {}",
+                "metal deterministic {}",
                 func.name()
             );
         }

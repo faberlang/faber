@@ -1,10 +1,12 @@
 //! Math functions and literal helpers for the MSL KIR printer.
 //!
 //! Exact functions (`fabs`, `floor`, `ceil`, `trunc`, `fmod`, `precise::sqrt`)
-//! print directly. At `KernelTier::Default`, covered transcendentals print as
+//! print directly. Under `Determinism::Deterministic` (and for `erf` at every
+//! tier, since MSL has no native `erf`), covered transcendentals print as
 //! `radix-kir-math` expansions (`kir_math_<name>`) with `#pragma clang fp
-//! contract(off)` so nothing contracts; under `Relaxed` and `Unsafe`, native
-//! `fast::` MSL functions are used where MSL provides them.
+//! contract(off)` so nothing contracts. Under `Determinism::Bounded`,
+//! `KernelTier::Default` prints native `precise::*` (and `(1.0f / precise::sqrt)`
+//! for `rsqrt`), while `Relaxed` and `Unsafe` print native `fast::*`.
 
 use super::*;
 use radix_kir_math::Function;
@@ -81,21 +83,21 @@ impl KernelPrinter<'_> {
             .collect::<Vec<_>>()
             .join(", ");
 
-        // Use radix-kir-math expansions at Default tier (and for Erf at any tier,
-        // since MSL has no native erf), when the expansion needs no `f64`
-        // (MSL has no `double`).
+        let fast = self.determinism != Determinism::Deterministic
+            && matches!(self.tier, KernelTier::Relaxed | KernelTier::Unsafe);
+
+        // Use radix-kir-math expansions under `--deterministic` (and for Erf
+        // at any tier, since MSL has no native erf), when the expansion needs
+        // no `f64` (MSL has no `double`).
         if let Some(function) = expansion_of(func)
-            && (self.tier == KernelTier::Default || func == MathFn::Erf)
+            && (self.determinism == Determinism::Deterministic || func == MathFn::Erf)
             && !function.expand_f32().tys.contains(&MathTy::F64)
         {
             self.helpers.insert(Helper::Math(function));
             return Ok((format!("kir_math_{}({list})", function.name()), Ty::F32));
         }
 
-        let namespace = match self.tier {
-            KernelTier::Default => "precise",
-            KernelTier::Relaxed | KernelTier::Unsafe => "fast",
-        };
+        let namespace = if fast { "fast" } else { "precise" };
         let name = match func {
             // Exact functions need no precision namespace.
             MathFn::Abs => "fabs".to_owned(),
@@ -103,6 +105,9 @@ impl KernelPrinter<'_> {
             MathFn::Ceil => "ceil".to_owned(),
             MathFn::Trunc => "trunc".to_owned(),
             MathFn::Fmod => "fmod".to_owned(),
+            MathFn::Rsqrt if !fast => {
+                return Ok((format!("(1.0f / precise::sqrt({list}))"), Ty::F32));
+            }
             MathFn::Sqrt
             | MathFn::Rsqrt
             | MathFn::Exp

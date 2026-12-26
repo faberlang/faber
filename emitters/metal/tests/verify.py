@@ -763,12 +763,24 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
 
     env_default = make_math_env("math_default", "Default", "Bounded")
     env_det = make_math_env("math_det", "Default", "Deterministic")
+    env_det_relaxed = make_math_env("math_det_relaxed", "Relaxed", "Deterministic")
     env_relaxed = make_math_env("math_relaxed", "Relaxed", "Bounded")
+    env_unsafe = make_math_env("math_unsafe", "Unsafe", "Bounded")
 
     msl_default = run_plugin("emit", stdin_bytes=make_batch_doc([env_default])).stdout.decode("utf-8")
     msl_det = run_plugin("emit", stdin_bytes=make_batch_doc([env_det])).stdout.decode("utf-8")
+    msl_det_relaxed = run_plugin("emit", stdin_bytes=make_batch_doc([env_det_relaxed])).stdout.decode("utf-8")
     msl_relaxed = run_plugin("emit", stdin_bytes=make_batch_doc([env_relaxed])).stdout.decode("utf-8")
-    generated_units.extend([("math_default", msl_default), ("math_det", msl_det), ("math_relaxed", msl_relaxed)])
+    msl_unsafe = run_plugin("emit", stdin_bytes=make_batch_doc([env_unsafe])).stdout.decode("utf-8")
+    generated_units.extend(
+        [
+            ("math_default", msl_default),
+            ("math_det", msl_det),
+            ("math_det_relaxed", msl_det_relaxed),
+            ("math_relaxed", msl_relaxed),
+            ("math_unsafe", msl_unsafe),
+        ]
+    )
 
     for snippet in (
         "fabs(",
@@ -777,15 +789,15 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "trunc(",
         "precise::sqrt(",
         "(1.0f / precise::sqrt(",
-        "kir_math_exp(",
-        "kir_math_exp2(",
-        "kir_math_log(",
-        "kir_math_log2(",
+        "precise::exp(",
+        "precise::exp2(",
+        "precise::log(",
+        "precise::log2(",
         "precise::sin(",
         "precise::cos(",
-        "kir_math_tanh(",
+        "precise::tanh(",
         "kir_math_erf(",
-        "kir_math_pow(",
+        "precise::pow(",
         "fmod(",
         "precise::atan2(",
         "kir_math_hypot(",
@@ -795,39 +807,71 @@ def verify_math_tiers_and_determinism(generated_units: list[tuple[str, str]]):
         "metal::fma(float2(",
     ):
         assert snippet in msl_default, f"missing {snippet!r} in Default/Bounded MSL"
-    assert msl_default.index("KIR_HELPER_MATH_SCALE") < msl_default.index("KIR_HELPER_MATH_EXP")
-    assert msl_default.index("KIR_HELPER_MATH_LOG_PARTS") < msl_default.index("KIR_HELPER_MATH_LOG\n")
     assert "fast::" not in msl_default
+    for forbidden in (
+        "kir_math_exp(",
+        "kir_math_exp2(",
+        "kir_math_log(",
+        "kir_math_log2(",
+        "kir_math_tanh(",
+        "kir_math_pow(",
+        "KIR_HELPER_MATH_EXP",
+    ):
+        assert forbidden not in msl_default, f"unexpected {forbidden!r} in Default/Bounded MSL"
 
+    for det_msl in (msl_det, msl_det_relaxed):
+        for snippet in (
+            "#pragma clang fp contract(off)",
+            "kir_math_exp(",
+            "kir_math_exp2(",
+            "kir_math_log(",
+            "kir_math_log2(",
+            "kir_math_tanh(",
+            "kir_math_erf(",
+            "kir_math_pow(",
+            "kir_math_atan2(",
+            "KIR_HELPER_MATH_SCALE",
+            "KIR_HELPER_MATH_EXP",
+            "KIR_HELPER_MATH_EXP2",
+            "KIR_HELPER_MATH_LOG_PARTS",
+            "KIR_HELPER_MATH_LOG",
+            "KIR_HELPER_MATH_LOG2",
+            "KIR_HELPER_MATH_TANH",
+            "KIR_HELPER_MATH_ERF",
+            "KIR_HELPER_MATH_POW",
+            "KIR_HELPER_MATH_SINCOS",
+            "KIR_HELPER_MATH_ATAN2",
+        ):
+            assert snippet in det_msl, f"missing {snippet!r} in Deterministic MSL"
+        assert "fast::" not in det_msl
     for snippet in (
-        "#pragma clang fp contract(off)",
         "kir_math_sincos(v14).x",
         "kir_math_sincos(v15).y",
         "kir_math_sincos(v24)",
-        "kir_math_atan2(",
-        "KIR_HELPER_MATH_SINCOS",
-        "KIR_HELPER_MATH_ATAN2",
     ):
-        assert snippet in msl_det, f"missing {snippet!r} in Deterministic MSL"
-    assert "fast::" not in msl_det
+        assert snippet in msl_det, f"missing {snippet!r} in Default/Deterministic MSL"
+    assert msl_det.index("KIR_HELPER_MATH_SCALE") < msl_det.index("KIR_HELPER_MATH_EXP")
+    assert msl_det.index("KIR_HELPER_MATH_LOG_PARTS") < msl_det.index("KIR_HELPER_MATH_LOG\n")
 
-    for snippet in (
-        "fast::sqrt(",
-        "fast::rsqrt(",
-        "fast::exp(",
-        "fast::exp2(",
-        "fast::log(",
-        "fast::log2(",
-        "fast::sin(",
-        "fast::cos(",
-        "fast::tanh(",
-        "kir_math_erf(",
-        "fast::pow(",
-        "fast::atan2(",
-        "kir_math_sincos_fast(",
-    ):
-        assert snippet in msl_relaxed, f"missing {snippet!r} in Relaxed/Bounded MSL"
-    assert "kir_math_exp(" not in msl_relaxed
+    for fast_msl in (msl_relaxed, msl_unsafe):
+        for snippet in (
+            "fast::sqrt(",
+            "fast::rsqrt(",
+            "fast::exp(",
+            "fast::exp2(",
+            "fast::log(",
+            "fast::log2(",
+            "fast::sin(",
+            "fast::cos(",
+            "fast::tanh(",
+            "kir_math_erf(",
+            "fast::pow(",
+            "fast::atan2(",
+            "kir_math_sincos_fast(",
+        ):
+            assert snippet in fast_msl, f"missing {snippet!r} in Relaxed/Unsafe Bounded MSL"
+        assert "kir_math_exp(" not in fast_msl
+        assert "precise::exp(" not in fast_msl
 
     mod = json.loads(
         run_plugin("emit", "--json", "--module", stdin_bytes=make_batch_doc([env_default, env_det])).stdout
@@ -1574,7 +1618,35 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
         ],
     )
     tile_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_env])).stdout.decode("utf-8")
-    generated_units.append(("tile_gemm", tile_msl))
+    tile_det_env = build_kernel_envelope(
+        prog_name="tile_gemm_det",
+        stage_name="tile_gemm_det",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        determinism="Deterministic",
+        shared_arrays=[shared_arr("sa", ty_scalar("F32"), 64), shared_arr("sb", ty_scalar("F32"), 64)],
+        params=[param_buf("out_f32", ty_scalar("F32"), "Write")],
+        body=[
+            s_var("FragFill", s_obj(("frag", s_num(0)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+        ],
+    )
+    tile_rel_env = build_kernel_envelope(
+        prog_name="tile_gemm_rel",
+        stage_name="tile_gemm_rel",
+        domain="Cooperative",
+        workgroup=(128, 1, 1),
+        tier="Relaxed",
+        shared_arrays=[shared_arr("sa", ty_scalar("F32"), 64), shared_arr("sb", ty_scalar("F32"), 64)],
+        params=[param_buf("out_f32", ty_scalar("F32"), "Write")],
+        body=[
+            s_var("FragFill", s_obj(("frag", s_num(0)), ("spec", spec_f32), ("value", expr_const_f32_bits(0)))),
+            s_var("FragStore", s_obj(("frag", s_num(0)), ("to", place_buf("out_f32", zero)), ("pitch", pitch8), ("epilogue", s_str("Silu")))),
+        ],
+    )
+    tile_det_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_det_env])).stdout.decode("utf-8")
+    tile_rel_msl = run_plugin("emit", stdin_bytes=make_batch_doc([tile_rel_env])).stdout.decode("utf-8")
+    generated_units.extend([("tile_gemm", tile_msl), ("tile_gemm_det", tile_det_msl), ("tile_gemm_rel", tile_rel_msl)])
 
     for snippet in (
         "simdgroup_float8x8 kir_frag0 = make_filled_simdgroup_matrix<float, 8>(",
@@ -1585,11 +1657,14 @@ def verify_tiles_epilogues_and_matmul2d(generated_units: list[tuple[str, str]]):
         "simdgroup_store(kir_frag0, &b_out_f32[static_cast<uint>(0u)], static_cast<ulong>(8u));",
         ".thread_elements()[",
         ", 0ul);",
-        "kir_math_exp(",
+        "precise::exp(",
         "simdgroup_half8x8 ",
         "half(kir_frag4.thread_elements()[",
     ):
         assert snippet in tile_msl, f"missing {snippet!r} in tile_gemm MSL:\n{tile_msl}"
+    assert "kir_math_exp(" not in tile_msl, tile_msl
+    assert "kir_math_exp(" in tile_det_msl, tile_det_msl
+    assert "fast::exp(" in tile_rel_msl, tile_rel_msl
     assert "kir_ep_stage" not in tile_msl, tile_msl
     assert "kir_ep_gate" not in tile_msl, tile_msl
     assert "simdgroup_barrier(" not in tile_msl, tile_msl

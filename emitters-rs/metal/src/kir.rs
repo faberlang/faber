@@ -167,10 +167,12 @@
 //!   (`tests/kir_metal.rs`, `contraction_probe`), a plain `a * b + c` kernel
 //!   returns the fused bits with no pragma and the separately rounded bits
 //!   with the pragma (`#pragma METAL fp contract(off)` behaves the same).
-//! * **`Math`** prints exact functions (`fabs`, `floor`, `ceil`, `trunc`)
-//!   plain and every other function in `precise::` at the default tier and
-//!   `fast::` under `relaxed` and `unsafe`. `erf` has no MSL spelling and is
-//!   refused.
+//! * **`Math`** prints exact functions (`fabs`, `floor`, `ceil`, `trunc`, `fmod`)
+//!   plain, `precise::*` (and `1.0f / precise::sqrt` for `rsqrt`) at
+//!   `Default` + `Bounded`, `fast::*` under `Relaxed` / `Unsafe` + `Bounded`,
+//!   and `kir_math_*` expansions under `--deterministic` (plus `kir_math_erf`
+//!   at every tier, since MSL has no native `erf`). `hypot` is refused as not
+//!   yet implemented.
 //! * **f32 division follows the tier.** `/` prints plain at the default tier
 //!   (IEEE divide) and `fast::divide(a, b)` under `relaxed` and `unsafe`,
 //!   which Metal documents as a single `fast::` operation with reduced
