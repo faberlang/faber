@@ -808,6 +808,7 @@ fn emit_aarch64_object(ElfInput input) → list<b8> ⇥ ElfError {
 
 +++ faber test
 import from "./elf"
+import from "norma:crypto"
 
 fn rd_u8(list<b8> data, signed off) → signed {
     return (data[off] ↦ u8) ↦ signed
@@ -848,7 +849,7 @@ fn rd_cstr(list<b8> data, signed off) → string {
     return raw ↦ string ⊥ ""
 }
 
-fn find_section_shdr(list<b8> obj, string name) → signed {
+fn find_section_index(list<b8> obj, string name) → signed {
     let signed e_shoff ← rd_u64_le(obj, 40)
     let signed e_shnum ← rd_u16_le(obj, 60)
     let signed e_shstrndx ← rd_u16_le(obj, 62)
@@ -859,10 +860,19 @@ fn find_section_shdr(list<b8> obj, string name) → signed {
         let signed sh ← e_shoff + idx * 64
         let signed sh_name ← rd_u32_le(obj, sh)
 
-        if rd_cstr(obj, shstr_off + sh_name) ≡ name then return sh
+        if rd_cstr(obj, shstr_off + sh_name) ≡ name then return idx
     }
 
     return -1
+}
+
+fn find_section_shdr(list<b8> obj, string name) → signed {
+    let signed idx ← find_section_index(obj, name)
+
+    if idx ≺ 0 then return -1
+
+    let signed e_shoff ← rd_u64_le(obj, 40)
+    return e_shoff + idx * 64
 }
 
 fn collect_rela_entries(list<b8> obj, string sec_name) → list<string> {
@@ -935,6 +945,15 @@ fn must_emit(elf.ElfMachine machine, elf.ElfInput input) → list<b8> {
     }
     catch err {
         panic elf.format_elf_error(err)
+    }
+}
+
+fn sha256_of(list<b8> data) → list<b8> {
+    do {
+        return crypto.digest<via sha256>(data)
+    }
+    catch err {
+        panic err
     }
 }
 
@@ -1197,5 +1216,59 @@ describe "norma:object/elf" {
         catch err {
             panic elf.format_elf_error(err)
         }
+    }
+
+    test "x86-64 full byte parity with ISA emitter and relocation section headers" {
+        let elf.ElfInput input ← elf.ElfInput {
+            text_bytes ← |b8 2a 00 00 00 e8 00 00 00 00 c3|,
+            rodata ← |88 77 66 55 44 33 22 11|,
+            rodata_align ← 16,
+            rw_data ← |01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10|,
+            rw_data_align ← 16,
+            bss_size ← 16,
+            bss_align ← 16,
+            defined ← [
+                elf.DefinedSym { name ← "answer", section ← elf.SectionKind.Text, offset ← 0, size ← 11, global ← true },
+                elf.DefinedSym { name ← ".Lro", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
+                elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true },
+                elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true },
+                elf.DefinedSym { name ← "helper", section ← elf.SectionKind.Text, offset ← 0, size ← 5, global ← false }
+            ],
+            text_relocs ← [
+                elf.ElfReloc { offset ← 1, symbol ← ".Lro", kind ← elf.ElfRelocKind.X86_64Pc32, addend ← -4 },
+                elf.ElfReloc { offset ← 6, symbol ← "ext_fn", kind ← elf.ElfRelocKind.X86_64Plt32, addend ← -4 }
+            ],
+            data_relocs ← [
+                elf.ElfReloc { offset ← 0, symbol ← ".Lro", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 },
+                elf.ElfReloc { offset ← 8, symbol ← "answer", kind ← elf.ElfRelocKind.X86_64Abs64, addend ← 0 }
+            ]
+        }
+        let list<b8> obj ← must_emit(elf.ElfMachine.X86_64, input)
+        assert obj.length() ≡ 1216
+        assert sha256_of(obj) ≅ |06 35 ba 3e 65 ef 93 a5 1d 2a 66 23 70 26 aa e6 25 3e 0e e1 6f 17 14 39 64 da 81 a1 aa a3 bf 03|
+
+        let signed text_idx ← find_section_index(obj, ".text")
+        let signed data_idx ← find_section_index(obj, ".data")
+        let signed symtab_idx ← find_section_index(obj, ".symtab")
+        let signed rela_text_sh ← find_section_shdr(obj, ".rela.text")
+        let signed rela_data_sh ← find_section_shdr(obj, ".rela.data")
+
+        assert text_idx ≡ 1
+        assert data_idx ≡ 3
+        assert symtab_idx ≡ 8
+
+        assert rd_u32_le(obj, rela_text_sh + 4) ≡ elf.SHT_RELA
+        assert rd_u64_le(obj, rela_text_sh + 8) ≡ elf.SHF_INFO_LINK
+        assert rd_u32_le(obj, rela_text_sh + 40) ≡ symtab_idx
+        assert rd_u32_le(obj, rela_text_sh + 44) ≡ text_idx
+        assert rd_u64_le(obj, rela_text_sh + 48) ≡ 8
+        assert rd_u64_le(obj, rela_text_sh + 56) ≡ 24
+
+        assert rd_u32_le(obj, rela_data_sh + 4) ≡ elf.SHT_RELA
+        assert rd_u64_le(obj, rela_data_sh + 8) ≡ elf.SHF_INFO_LINK
+        assert rd_u32_le(obj, rela_data_sh + 40) ≡ symtab_idx
+        assert rd_u32_le(obj, rela_data_sh + 44) ≡ data_idx
+        assert rd_u64_le(obj, rela_data_sh + 48) ≡ 8
+        assert rd_u64_le(obj, rela_data_sh + 56) ≡ 24
     }
 }
