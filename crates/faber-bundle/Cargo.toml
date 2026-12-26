@@ -8,7 +8,7 @@ homepage = "https://faberlang.org"
 repository = "https://github.com/faberlang/faber"
 
 [[bin]]
-name = "faber-stage1"
+name = "faber-thin"
 path = "src/stage1.rs"
 required-features = ["emit-rust"]
 

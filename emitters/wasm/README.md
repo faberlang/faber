@@ -7,7 +7,7 @@ the default bundle locally after building Stage 1, run these commands from
 the repository root.
 
 ```sh
-./scripta/generate-fab-emitters --faber target/debug/faber-stage1 isa wasm
+./scripta/generate-fab-emitters --faber target/debug/faber-thin isa wasm
 cargo build --locked -p faber-bundle --bin faber-all
 ```
 

@@ -927,8 +927,8 @@ From a clean checkout, generate the native bootstrap sources first.
 
 ```sh
 ./scripta/generate-native
-cargo build --release --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
-./scripta/generate-fab-emitters --faber target/release/faber-stage1
+cargo build --release --locked -p faber-bundle --bin faber-thin --no-default-features --features emit-rust
+./scripta/generate-fab-emitters --faber target/release/faber-thin
 cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters,prebuilt-clif-runtime
 ```
 

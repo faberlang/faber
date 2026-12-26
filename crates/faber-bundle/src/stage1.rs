@@ -13,7 +13,7 @@ fn main() {
         let root = args.next().expect("missing Norma generation root");
         let current = norma_fingerprint::inputs(std::path::Path::new(&root), false);
         if current != faber_emit_rust::NORMA_INPUTS {
-            eprintln!("Norma generation inputs changed. Rebuild faber-stage1 before generating.");
+            eprintln!("Norma generation inputs changed. Rebuild faber-thin before generating.");
             std::process::exit(1);
         }
         println!("{current}");

@@ -21,6 +21,20 @@ RECIPE = Path("scripta/locked-release-build")
 
 
 class CheckReleaseBuildParity(unittest.TestCase):
+    def test_stage1_builds_use_thin_for_host_and_release_targets(self):
+        recipe = RECIPE.read_text(encoding="utf-8")
+        commands = recipe.replace("\\\n", " ")
+        for command in ("build", "zigbuild"):
+            matches = [line for line in commands.splitlines()
+                       if f"cargo {command} --locked --release -p faber-bundle --bin faber-thin" in line]
+            self.assertEqual(len(matches), 2 if command == "build" else 1)
+            for line in matches:
+                self.assertIn("--no-default-features --features emit-rust,prebuilt-clif-runtime", line)
+        self.assertIn('STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-thin${EXE_SUFFIX}"', recipe)
+        self.assertIn('/release/faber-thin${HOST_EXE_SUFFIX}', recipe)
+        self.assertIn('--stage1-bin', recipe)
+        self.assertIn('FABER_STAGE1_BIN', recipe)
+
     def test_each_target_build_keeps_release_features(self):
         recipe = RECIPE.read_text(encoding="utf-8")
         self.assertEqual(PARITY.recipe_build_problems(recipe), [])
@@ -67,7 +81,9 @@ class CheckReleaseBuildParity(unittest.TestCase):
             markers.mkdir()
             rustc = bindir / "rustc"
             cargo = bindir / "cargo"
+            stage0 = bindir / "stage0"
             rustc.write_text('#!/bin/sh\necho "rustc 1.99.1 fake"\n', encoding="utf-8")
+            stage0.write_text('#!/bin/sh\necho "pub fn fixture() {}"\n', encoding="utf-8")
             cargo.write_text(
                 "#!/bin/sh\n"
                 'case "$1" in --version) echo "cargo 1.99.1 fake"; exit 0;; esac\n'
@@ -76,8 +92,8 @@ class CheckReleaseBuildParity(unittest.TestCase):
                 "triple=\nprev=\n"
                 'for arg in "$@"; do [ "$prev" = --target ] && triple="$arg"; prev="$arg"; done\n'
                 'mkdir -p "$CARGO_TARGET_DIR/$triple/release"\n'
-                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-stage1"\n'
-                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-stage1"\n'
+                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
+                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-thin"\n'
                 'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
                 'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
                 "exit 0\n",
@@ -85,10 +101,12 @@ class CheckReleaseBuildParity(unittest.TestCase):
             )
             rustc.chmod(0o755)
             cargo.chmod(0o755)
+            stage0.chmod(0o755)
             env = os.environ.copy()
             env.pop("BASH_ENV", None)
             env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
             env["MARKER_DIR"] = str(markers)
+            env["FABER_STAGE0"] = str(stage0)
             env["CARGO_TARGET_DIR"] = str(tmpdir / "target")
             env["CARGO_ENCODED_RUSTFLAGS"] = "--cfg caller_injected"
             env.pop("RUSTFLAGS", None)

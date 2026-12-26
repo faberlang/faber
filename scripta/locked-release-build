@@ -7,7 +7,7 @@
 #   locked-release-build [--stage1-bin <path>] [--generated-emitters-dir <dir>] <target-triple>
 #
 # Optional environment overrides:
-#   FABER_STAGE1_BIN              prebuilt host faber-stage1 binary (skips Stage-1 build)
+#   FABER_STAGE1_BIN              prebuilt host faber-thin binary (skips Stage-1 build)
 #   FABER_GENERATED_EMITTERS_DIR  pre-generated emitters dir (skips Stage-1 build + emit)
 #   FABER_GLIBC_FLOOR             glibc floor for *-linux-gnu builds (default: 2.28)
 #
@@ -327,7 +327,7 @@ if [[ "$HOST_IS_WINDOWS" == true ]]; then
   HOST_EXE_SUFFIX=".exe"
 fi
 RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
-STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-stage1${EXE_SUFFIX}"
+STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-thin${EXE_SUFFIX}"
 # Keep Stage-0 generated native crates and Stage-1 generated emitters at
 # deterministic paths under WRAPPER_DIR (just like RELEASE_RUSTC_WRAPPER) so
 # warm release caches reuse compiled crates whenever generated `.rs` contents
@@ -350,13 +350,13 @@ elif [[ -n "$STAGE1_BIN_OVERRIDE" ]]; then
     --faber "$STAGE1_BIN_OVERRIDE" \
     --out "$GENERATED_EMITTERS_DIR"
 elif [[ "$IS_CROSS" == true ]]; then
-  HOST_STAGE1_BINARY="${CARGO_TARGET_DIR:-target}/$HOST_TRIPLE/release/faber-stage1${HOST_EXE_SUFFIX}"
-  echo "locked-release-build: cross-compile ($HOST_TRIPLE -> $TRIPLE); building host faber-stage1"
+  HOST_STAGE1_BINARY="${CARGO_TARGET_DIR:-target}/$HOST_TRIPLE/release/faber-thin${HOST_EXE_SUFFIX}"
+  echo "locked-release-build: cross-compile ($HOST_TRIPLE -> $TRIPLE); building host faber-thin"
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$HOST_RUSTFLAGS" \
     FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
-    cargo build --locked --release -p faber-bundle --bin faber-stage1 \
+    cargo build --locked --release -p faber-bundle --bin faber-thin \
       --no-default-features --features emit-rust,prebuilt-clif-runtime \
       --target "$HOST_TRIPLE"
   "$PYTHON" scripta/generate-fab-emitters \
@@ -370,7 +370,7 @@ elif [[ "$TRIPLE" == *-linux-gnu ]]; then
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
     FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
-    cargo zigbuild --locked --release -p faber-bundle --bin faber-stage1 \
+    cargo zigbuild --locked --release -p faber-bundle --bin faber-thin \
       --no-default-features --features emit-rust,prebuilt-clif-runtime \
       --target "$TRIPLE.$GLIBC_FLOOR"
   "$PYTHON" scripta/generate-fab-emitters \
@@ -381,7 +381,7 @@ else
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
     FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
-    cargo build --locked --release -p faber-bundle --bin faber-stage1 \
+    cargo build --locked --release -p faber-bundle --bin faber-thin \
       --no-default-features --features emit-rust,prebuilt-clif-runtime \
       --target "$TRIPLE"
   "$PYTHON" scripta/generate-fab-emitters \
