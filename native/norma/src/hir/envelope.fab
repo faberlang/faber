@@ -4186,48 +4186,165 @@ fn validate_tree(sexp.Tree tree, OwnerId owner, Limits limits, bool folded) → 
     return Envelope { tree = tree, owner = owner, spans_folded = folded, wire_family = info.wire_family, format_version = info.format_version, requires = info.requires }
 }
 
-@ public
-fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOptions options) → Envelope ⇥ HirError {
-    mut signed start ← 0
-    mut signed end ← 0
-
+fn select_hir_section(list<b8> bytes, Limits limits) → document.Selection ⇥ HirError {
     do {
-        let document.Selection selection ← document.select(bytes, "hir", limits.wire.bytes, limits.sections)
-        start ← selection.start
-        end ← selection.end
+        return document.select(bytes, "hir", limits.wire.bytes, limits.sections)
     }
     catch err {
-        if err ≡ "input limit exceeded" or err ≡ "section limit exceeded" then throw variant LimitExceeded { reason = err }
+        if err ∈ ["input limit exceeded", "section limit exceeded"] {
+            throw variant LimitExceeded { reason = err }
+        }
 
         throw variant Malformed { reason = err, node = -1 }
     }
+}
 
-    if options.fold_spans {
-        let sexp.Tree tree ← fp_parse_range(bytes, start, end, limits, true)
-        return validate_tree(tree, owner, limits, true)
-    }
-
-    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
-
+fn parse_unfolded_range(list<b8> bytes, signed start, signed end, Limits limits) → sexp.Tree ⇥ HirError {
     do {
-        tree ← wire.parse_hir(bytes[start ‥ end], limits.wire)
+        return wire.parse_hir(bytes[start ‥ end], limits.wire)
     }
     catch err {
         match err {
             case Syntax let line, column, offset, reason {
-                if reason ≡ "byte limit exceeded" or reason ≡ "node limit exceeded" or reason ≡ "child limit exceeded" or reason ≡ "atom limit exceeded" or reason ≡ "depth limit exceeded" or reason ≡ "negative resource limit" or reason ≡ "depth limit exceeds reader maximum" then throw variant LimitExceeded { reason = reason }
+                if reason ∈ ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"] {
+                    throw variant LimitExceeded { reason = reason }
+                }
 
                 throw variant Malformed { reason = reason, node = offset }
             }
         }
     }
+}
 
+@ public
+fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOptions options) → Envelope ⇥ HirError {
+    let document.Selection selection ← select_hir_section(bytes, limits)
+
+    if options.fold_spans {
+        let sexp.Tree tree ← fp_parse_range(bytes, selection.start, selection.end, limits, true)
+        return validate_tree(tree, owner, limits, true)
+    }
+
+    let sexp.Tree tree ← parse_unfolded_range(bytes, selection.start, selection.end, limits)
     return validate_tree(tree, owner, limits, false)
 }
 
 @ public
 fn decode_folded(list<b8> bytes, OwnerId owner, Limits limits) → Envelope ⇥ HirError {
     return decode_with_options(bytes, owner, limits, ParseOptions { fold_spans = true })
+}
+
+fn is_hir_section_header(list<b8> bs, signed line_start, signed line_end) → bool {
+    if line_end - line_start ≽ 13 and eq_literal(bs, line_start, line_start + 13, "+++ sexp hir ") {
+        return true
+    }
+
+    return eq_literal(bs, line_start, line_end, "+++ sexp hir")
+}
+
+fn is_section_prefix(list<b8> bs, signed line_start, signed line_end) → bool {
+    return line_end - line_start ≽ 3 and fp_byte(bs, line_start) ≡ 43 and fp_byte(bs, line_start + 1) ≡ 43 and fp_byte(bs, line_start + 2) ≡ 43
+}
+
+fn scan_line_end(list<b8> bs, signed start_pos, signed n) → signed {
+    mut signed pos ← start_pos
+
+    for ∞ while pos ≺ n and fp_byte(bs, pos) ≢ 10 {
+        pos ↑
+    }
+
+    return pos
+}
+
+class TextFramingScan {
+    mut signed start = 0
+    mut signed end = 0
+    mut signed sections = 0
+    mut bool selected = false
+    mut bool active = false
+    mut bool fallback = false
+    mut bool prev_empty = true
+    mut signed prev_start = 0
+    mut signed section_start = 0
+
+    fn close_active_section(signed line_start) → void {
+        mut signed section_end ← line_start
+
+        if self.sections ≻ 1 and self.prev_empty and self.prev_start ≽ self.section_start {
+            section_end ← self.prev_start
+        }
+
+        if self.active {
+            self.end ← section_end
+            self.active ← false
+        }
+    }
+
+    fn classify_section_header(list<b8> bs, signed line_start, signed line_end, signed next_pos) → void ⇥ HirError {
+        if eq_literal(bs, line_start, line_end, "+++ toml") {
+            if self.sections ≢ 1 {
+                self.fallback ← true
+            }
+        }
+        elif is_hir_section_header(bs, line_start, line_end) {
+            if self.selected {
+                throw variant Malformed { reason = "duplicate IR section", node = line_start }
+            }
+
+            self.selected ← true
+            self.active ← true
+            self.start ← next_pos
+        }
+        else {
+            self.fallback ← true
+        }
+    }
+
+    fn apply_section_header(list<b8> bs, signed line_start, signed line_end, signed next_pos, signed section_limit) → void ⇥ HirError {
+        self.sections ↑
+
+        if self.sections ≻ section_limit {
+            throw variant LimitExceeded { reason = "section limit exceeded" }
+        }
+
+        self.close_active_section(line_start)
+        self.section_start ← next_pos
+        self.classify_section_header(bs, line_start, line_end, next_pos)
+    }
+}
+
+fn scan_text_framing(list<b8> bs, signed n, Limits limits) → TextFramingScan ⇥ HirError {
+    mut TextFramingScan scan ← TextFramingScan { end = n }
+    mut signed pos ← 0
+
+    for ∞ while pos ≺ n {
+        let signed line_start ← pos
+        let signed nl_pos ← scan_line_end(bs, pos, n)
+        pos ← nl_pos
+
+        if pos ≺ n {
+            pos ↑
+        }
+
+        mut signed line_end ← nl_pos
+
+        if line_end ≻ line_start and fp_byte(bs, line_end - 1) ≡ 13 {
+            line_end ↓
+        }
+
+        if is_section_prefix(bs, line_start, line_end) {
+            scan.apply_section_header(bs, line_start, line_end, pos, limits.sections)
+
+            if scan.fallback {
+                break
+            }
+        }
+
+        scan.prev_empty ← line_end ≡ line_start
+        scan.prev_start ← line_start
+    }
+
+    return scan
 }
 
 # Target-neutral low-RSS text decode: converts once into bytes, selects the HIR
@@ -4238,90 +4355,34 @@ fn decode_text_folded(string source, OwnerId owner, Limits limits) → Envelope 
     let list<b8> bs ← source ↦ list<b8>
     let signed n ← bs.length()
 
-    if limits.wire.bytes ≺ 0 or limits.sections ≺ 0 then throw variant LimitExceeded { reason = "negative resource limit" }
-
-    if n ≻ limits.wire.bytes then throw variant LimitExceeded { reason = "input limit exceeded" }
-
-    # Fast path for raw S-expression or standard `+++ toml` / `+++ sexp hir` framing.
-    mut signed pos ← 0
-    mut signed start ← 0
-    mut signed end ← n
-    mut signed sections ← 0
-    mut bool selected ← false
-    mut bool active ← false
-    mut bool fallback ← false
-    mut bool prev_empty ← true
-    mut signed prev_start ← 0
-    mut signed section_start ← 0
-
-    for ∞ while pos ≺ n {
-        let signed line_start ← pos
-
-        for ∞ while pos ≺ n and fp_byte(bs, pos) ≢ 10 {
-            pos ↑
-        }
-
-        mut signed line_end ← pos
-
-        if pos ≺ n then pos ↑
-
-        if line_end ≻ line_start and fp_byte(bs, line_end - 1) ≡ 13 then line_end ↓
-
-        if line_end - line_start ≽ 3 and fp_byte(bs, line_start) ≡ 43 and fp_byte(bs, line_start + 1) ≡ 43 and fp_byte(bs, line_start + 2) ≡ 43 {
-            sections ↑
-
-            if sections ≻ limits.sections then throw variant LimitExceeded { reason = "section limit exceeded" }
-
-            mut signed section_end ← line_start
-
-            if sections ≻ 1 and prev_empty and prev_start ≽ section_start then section_end ← prev_start
-
-            if active {
-                end ← section_end
-                active ← false
-            }
-
-            section_start ← pos
-
-            if eq_literal(bs, line_start, line_end, "+++ toml") {
-                if sections ≢ 1 then fallback ← true
-            }
-            elif line_end - line_start ≽ 13 and eq_literal(bs, line_start, line_start + 13, "+++ sexp hir ") {
-                if selected then throw variant Malformed { reason = "duplicate IR section", node = line_start }
-
-                selected ← true
-                active ← true
-                start ← pos
-            }
-            elif eq_literal(bs, line_start, line_end, "+++ sexp hir") {
-                if selected then throw variant Malformed { reason = "duplicate IR section", node = line_start }
-
-                selected ← true
-                active ← true
-                start ← pos
-            }
-            else {
-                fallback ← true
-            }
-
-            if fallback then break
-        }
-
-        prev_empty ← line_end ≡ line_start
-        prev_start ← line_start
+    if limits.wire.bytes ≺ 0 or limits.sections ≺ 0 {
+        throw variant LimitExceeded { reason = "negative resource limit" }
     }
 
-    if fallback {
+    if n ≻ limits.wire.bytes {
+        throw variant LimitExceeded { reason = "input limit exceeded" }
+    }
+
+    # Fast path for raw S-expression or standard `+++ toml` / `+++ sexp hir` framing.
+    let TextFramingScan scan ← scan_text_framing(bs, n, limits)
+
+    if scan.fallback {
         return decode_folded(bs, owner, limits)
     }
 
-    if sections ≻ 0 {
-        if ¬ selected then throw variant Malformed { reason = "missing IR section", node = -1 }
+    mut signed end ← scan.end
 
-        if active then end ← n
+    if scan.sections ≻ 0 {
+        if ¬ scan.selected {
+            throw variant Malformed { reason = "missing IR section", node = -1 }
+        }
+
+        if scan.active {
+            end ← n
+        }
     }
 
-    let sexp.Tree tree ← fp_parse_range(bs, start, end, limits, true)
+    let sexp.Tree tree ← fp_parse_range(bs, scan.start, end, limits, true)
     return validate_tree(tree, owner, limits, true)
 }
 
@@ -4369,3 +4430,74 @@ describe "envelope validator boundaries" {
         assert result(fixture.replace("(primitive decimal)\n    )\n  )", "(primitive decimal)\n    )\n    (authored-wide-int " + "#nil)\n    (authored-over-128-int " + "#nil)\n  )")) ≡ "invalid type-table provenance order"
     }
 }
+
+fn err_tag_with_opts(list<b8> bs, envelope.Limits limits, bool fold) → string {
+    do {
+        let envelope.Envelope env ← envelope.decode_with_options(bs, envelope.OwnerId { value = 1 }, limits, envelope.ParseOptions { fold_spans = fold })
+
+        if env.spans_folded ≡ fold {
+            return "ok"
+        }
+
+        return "fold-mismatch"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { return "limit:" + reason }
+            case Malformed let reason, node { return "malformed:" + reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+fn err_tag_text_folded(string src, envelope.Limits limits) → string {
+    do {
+        let envelope.Envelope env ← envelope.decode_text_folded(src, envelope.OwnerId { value = 1 }, limits)
+
+        if env.spans_folded {
+            return "ok"
+        }
+
+        return "not-folded"
+    }
+    catch err {
+        match err {
+            case LimitExceeded let reason { return "limit:" + reason }
+            case Malformed let reason, node { return "malformed:" + reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+describe "decode_with_options and decode_text_folded" {
+    test "accepts unfolded, folded, framed, CRLF, and fallback section inputs" {
+        let string hir ← hir_fixture()
+        let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+        assert err_tag_with_opts(hir ↦ list<b8>, limits, false) ≡ "ok"
+        assert err_tag_with_opts(hir ↦ list<b8>, limits, true) ≡ "ok"
+        assert err_tag_text_folded("+++ toml\nschema = 1\n\n+++ sexp hir\n" + hir, limits) ≡ "ok"
+        assert err_tag_text_folded("+++ toml\r\nschema = 1\r\n\r\n+++ sexp hir meta\r\n" + hir, limits) ≡ "ok"
+        assert err_tag_text_folded("+++ toml\nschema = 1\n\n+++ sexp hir\n" + hir + "\n+++ faber\nfn main() {}\n", limits) ≡ "ok"
+    }
+
+    test "preserves limit and framing failure channels and diagnostics" {
+        let string hir ← hir_fixture()
+        let sexp.Limits budget ← sexp.Limits { bytes = 16384, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }
+        let envelope.Limits limits ← envelope.Limits { wire = budget, sections = 10 }
+        let envelope.Limits tight_bytes ← envelope.Limits { wire = sexp.Limits { bytes = 10, nodes = 4096, children = 4096, atom_bytes = 4096, depth = 128 }, sections = 10 }
+        let envelope.Limits tight_nodes ← envelope.Limits { wire = sexp.Limits { bytes = 16384, nodes = 5, children = 4096, atom_bytes = 4096, depth = 128 }, sections = 10 }
+        let envelope.Limits tight_sec ← envelope.Limits { wire = budget, sections = 1 }
+        let envelope.Limits neg_sec ← envelope.Limits { wire = budget, sections = -1 }
+        assert err_tag_with_opts(hir ↦ list<b8>, tight_bytes, false) ≡ "limit:input limit exceeded"
+        assert err_tag_with_opts(hir ↦ list<b8>, tight_nodes, false) ≡ "limit:node limit exceeded"
+        assert err_tag_with_opts("(artifact" ↦ list<b8>, limits, false) ≡ "malformed:unterminated list: expected ')'"
+        assert err_tag_with_opts(("+++ toml\nx = 1\n\n+++ sexp hir\n" + hir) ↦ list<b8>, tight_sec, false) ≡ "limit:section limit exceeded"
+        assert err_tag_text_folded(hir, neg_sec) ≡ "limit:negative resource limit"
+        assert err_tag_text_folded(hir, tight_bytes) ≡ "limit:input limit exceeded"
+        assert err_tag_text_folded("+++ toml\nx = 1\n\n+++ sexp hir\n" + hir, tight_sec) ≡ "limit:section limit exceeded"
+        assert err_tag_text_folded("+++ toml\nx = 1\n", limits) ≡ "malformed:missing IR section"
+        assert err_tag_text_folded("+++ sexp hir\n" + hir + "\n+++ sexp hir\n" + hir, limits) ≡ "malformed:duplicate IR section"
+    }
+}
+
