@@ -1092,9 +1092,30 @@ fn region_span(FramePlan plan, FrameSlotKind kind, bool include_record) → sign
     return high - low
 }
 
+fn fp_callee_saved_slot_bytes(FramePlan plan) → signed {
+    mut signed total ← 0
+
+    for from plan.slots let slot {
+        if slot.kind ≡ FrameSlotKind.CalleeSaved and slot.is_fp_callee_saved {
+            total ← total + slot.size_bytes
+        }
+    }
+
+    return total
+}
+
 fn check_region_metadata(signed func_id, FramePlan plan, ir.Origin orig, mut list<FrameError> errors) → void {
     if plan.saved_regs_bytes ≢ region_span(plan, FrameSlotKind.CalleeSaved, true) {
         emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "saved registers metadata disagrees with slot region")
+    }
+
+    let signed fp_cs_bytes ← fp_callee_saved_slot_bytes(plan)
+
+    if plan.saved_fp_regs_bytes ≺ 0 {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "FP callee-saved registers metadata cannot be negative, got §"(plan.saved_fp_regs_bytes))
+    }
+    elif plan.saved_fp_regs_bytes ≢ fp_cs_bytes {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "FP callee-saved registers metadata (§{got} bytes) disagrees with FP callee-saved slot total (§{want} bytes)"(got: plan.saved_fp_regs_bytes, want: fp_cs_bytes))
     }
 
     if plan.locals_bytes ≢ region_span(plan, FrameSlotKind.LocalStorage, false) {
@@ -1453,10 +1474,69 @@ describe "norma:isa/frame multi-bank and module layout" {
                 let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, f, rp, null, p, 1)
                 let list<frame.FrameSlot> no_fp_cs ← fp.slots.filter(fn (frame.FrameSlot s) capture ∴ ¬ s.is_fp_callee_saved)
                 let list<frame.FrameSlot> wide_gpr ← no_fp_cs.map(fn (frame.FrameSlot s) capture ∴ tf_widen_gpr_callee_saved(s, fp.saved_fp_regs_bytes))
-                let frame.FramePlan tampered ← frame.FramePlan { slots ← wide_gpr } from fp
+                let frame.FramePlan tampered ← frame.FramePlan { slots ← wide_gpr, saved_fp_regs_bytes ← 0 } from fp
                 let list<frame.FrameError> errs ← frame.verify_frame_plan(tampered, f, rp, null, p, 1)
                 assert tf_has_kind(errs, frame.FrameErrorKind.InvalidAlignment)
                 assert errs.length() ≡ 1
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+    }
+
+    test "rejects tampered or negative saved_fp_regs_bytes with and without FP callee-saved slots" {
+        let ir.Origin o0 ← ir.origin(75, 0, 0, 0)
+        let ir.Origin o1 ← ir.origin(75, 0, 1, 0)
+        let ir.Origin o2 ← ir.origin(75, 0, 2, 0)
+        let list<ir.FuncParam> fp_params ← [tf_param(0, ir.ScalarTy.I64, 75, 0), tf_param(1, ir.ScalarTy.F64, 75, 0)]
+        let list<ir.Inst> fp_insts ← [
+            tf_inst(0, 2, ir.ScalarTy.F64, variant ir.ScalarOp.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 1, rhs ← 1 }, o0),
+            ir.make_scalar_inst(1, 3, ir.ScalarTy.I64, variant ir.ScalarOp.Call { func ← 1, args ← [0] }, o1),
+            tf_inst(2, 4, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 3 }, o2)
+        ]
+        let ir.Block fp_bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← fp_insts, term ← variant ir.Term.Return { values ← [4, 2] }, term_origin ← ir.origin(75, 0, -1, 0) }
+        let ir.Func fp_fn ← ir.Func { id ← 75, name ← "fp_meta_check", revision ← 1, params ← fp_params, rets ← [ir.ScalarTy.I64, ir.ScalarTy.F64], entry_block ← 0, blocks ← [fp_bb] }
+
+        for from [profile.aarch64_apple_darwin(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(fp_fn, p, reg_plan.AllocMode.Optimized)
+            assert ¬ rp.callee_saved_fp_used.is_empty()
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(fp_fn, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, fp_fn, rp, null, p, 1)
+                assert fp.saved_fp_regs_bytes ≻ 0
+
+                for from [fp.saved_fp_regs_bytes + 16, fp.saved_fp_regs_bytes - 8, 0, -16] let bad_bytes {
+                    let frame.FramePlan bad_fp ← frame.FramePlan { saved_fp_regs_bytes ← bad_bytes } from fp
+                    let list<frame.FrameError> errs ← frame.verify_frame_plan(bad_fp, fp_fn, rp, null, p, 1)
+                    assert ¬ errs.is_empty()
+                    assert tf_has_kind(errs, frame.FrameErrorKind.OutOfFrameSlot)
+                }
+            }
+            catch errs {
+                panic frame.format_frame_error(errs[0])
+            }
+        }
+
+        let ir.Block gpr_bb ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [tf_inst(0, 1, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 0 }, ir.origin(76, 0, 0, 0))], term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(76, 0, -1, 0) }
+        let ir.Func gpr_fn ← ir.Func { id ← 76, name ← "no_fp_meta_check", revision ← 1, params ← [tf_param(0, ir.ScalarTy.I64, 76, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [gpr_bb] }
+
+        for from [profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc()] let p {
+            let reg_plan.RegPlan rp ← tf_must_reg_plan(gpr_fn, p, reg_plan.AllocMode.Optimized)
+            assert rp.callee_saved_fp_used.is_empty()
+
+            do {
+                let frame.FramePlan fp ← frame.build_frame_plan(gpr_fn, rp, null, 0, p, 1)
+                let frame.VerifiedFramePlan ? ← frame.verify_frame_plan_proof(fp, gpr_fn, rp, null, p, 1)
+                assert fp.saved_fp_regs_bytes ≡ 0
+
+                for from [16, -16] let bad_bytes {
+                    let frame.FramePlan bad_fp ← frame.FramePlan { saved_fp_regs_bytes ← bad_bytes } from fp
+                    let list<frame.FrameError> errs ← frame.verify_frame_plan(bad_fp, gpr_fn, rp, null, p, 1)
+                    assert ¬ errs.is_empty()
+                    assert tf_has_kind(errs, frame.FrameErrorKind.OutOfFrameSlot)
+                }
             }
             catch errs {
                 panic frame.format_frame_error(errs[0])
