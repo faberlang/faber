@@ -11,19 +11,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-main {
-    mut signed count ← 0
-    mut signed a ← 0
-    mut signed b ← 0
-    # string → signed conversion, then store
-    count ↤ "42"
-    # typed initializer: convert to the written type (scalars, tensors, vectors, bytes)
-    let signed typed ↤ "7"
-    let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
-    let list<b8> raw ↤ weights via le
-    # ⊥ default stored only on conversion failure
-    count ↤ "x" ⊥ 0
-    # right-associated: inner converts first
-    a ↤ b ↤ "42"
-    console.out ⇇ "§ § § § § §\n"(count, typed, weights, raw, a, b)
+@ public
+fn greet() → void {
+    console.out ⇇ "Hello\n"
+}
+
+@ public
+fn double(signed n) → signed {
+    return n * 2
 }
