@@ -1190,7 +1190,7 @@ fn nth_child(sexp.Tree tree, signed parent, signed idx) → signed ⇥ envelope.
 }
 
 fn make_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope.HirError {
-    let string doc ← "(unit (interner) §)"(table_sexp)
+    let string doc ← "(unit (interner) §)"(table_sexp.replace("@", "\u{0023}"))
     let sexp.Tree tree ← parse_doc(doc)
     let envelope.OwnerId owner ← envelope.OwnerId { value = owner_id }
     let envelope.Envelope env ← envelope.Envelope { tree = tree, owner = owner }
@@ -1200,7 +1200,7 @@ fn make_tables(string table_sexp, signed owner_id) → types.Tables ⇥ envelope
 }
 
 fn empty_tables(signed table_node) → types.Tables ⇥ envelope.HirError {
-    let types.Tables base ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types))", 1)
+    let types.Tables base ← make_tables("(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types))", 1)
     return types.Tables { artifact = base.artifact, interner = -1, types = -1, symbol_count = 0, type_count = 0, definitions = base.definitions, table_node = table_node }
 }
 
@@ -1222,7 +1222,7 @@ describe "hir types provenance and type_of" {
     }
 
     test "provenance decodes over-128, wide-int, assoc-size, and forwarded-policy entries" {
-        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 4)) (types (primitive int)) (authored-over-128-int #nil) (authored-over-128-int 5) (authored-wide-int 7) (assoc-size-values (projection (def user 1) (def user 2) 0)) (forwarded-policy-words (site 42 (words (word "u8" "uint")))))»
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 4)) (types (primitive int)) (authored-over-128-int @nil) (authored-over-128-int 5) (authored-wide-int 7) (assoc-size-values (projection (def user 1) (def user 2) 0)) (forwarded-policy-words (site 42 (words (word "u8" "uint")))))»
 
         do {
             let types.Tables tables ← make_tables(table_doc, 1)
@@ -1250,7 +1250,7 @@ describe "hir types provenance and type_of" {
         mut bool saw_bad_proj ← false
 
         do {
-            let types.Tables bad_proj ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types) (assoc-size-values (projection (def user 1))))", 1)
+            let types.Tables bad_proj ← make_tables("(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types) (assoc-size-values (projection (def user 1))))", 1)
             types.provenance(bad_proj)
         }
         catch err {
@@ -1264,7 +1264,7 @@ describe "hir types provenance and type_of" {
         mut bool saw_bad_site ← false
 
         do {
-            let types.Tables bad_site ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types) (forwarded-policy-words (site 1)))", 1)
+            let types.Tables bad_site ← make_tables("(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types) (forwarded-policy-words (site 1)))", 1)
             types.provenance(bad_site)
         }
         catch err {
@@ -1278,7 +1278,7 @@ describe "hir types provenance and type_of" {
     }
 
     test "type_of decodes scalar, nominal, and alias variants" {
-        let string table_doc ← "(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (alias (def user 11) 0)))"
+        let string table_doc ← "(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (alias (def user 11) 0)))"
 
         do {
             let types.Tables tables ← make_tables(table_doc, 1)
@@ -1327,7 +1327,7 @@ describe "hir types provenance and type_of" {
     }
 
     test "type_of decodes ranged-array, heap, and record variants" {
-        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (ranged-array 0 1 8) (heap 0 #nil min) (heap 0 0 max) (record (field "x" 0))))»
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 8)) (types (primitive int) (ranged-array 0 1 8) (heap 0 @nil min) (heap 0 0 max) (record (field "x" 0))))»
 
         do {
             let types.Tables tables ← make_tables(table_doc, 1)
@@ -1385,7 +1385,7 @@ describe "hir types provenance and type_of" {
     }
 
     test "type_of decodes applied, union, symbolic, and rejects unknown tag" {
-        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (applied 2 (type 0) (size 0) (policy (policy "wrap")) (policy (infer 3))) (union 0 1) (symbolic-decimal 0 0) (bogus-type 0)))»
+        let string table_doc ← «(type-table (next-index-var 1) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices (literal 8)) (types (primitive int) (sized-numeric signed 0) (struct (def user 10)) (applied 2 (type 0) (size 0) (policy (policy "wrap")) (policy (infer 3))) (union 0 1) (symbolic-decimal 0 0) (bogus-type 0)))»
 
         do {
             let types.Tables tables ← make_tables(table_doc, 1)
@@ -1446,7 +1446,7 @@ describe "hir types provenance and type_of" {
         mut bool saw_foreign ← false
 
         do {
-            let types.Tables tables ← make_tables("(type-table (next-index-var 0) (unspecified-shape #nil) (authored-bits 0) (authored-page-width #f) (indices) (types (primitive int)))", 1)
+            let types.Tables tables ← make_tables("(type-table (next-index-var 0) (unspecified-shape @nil) (authored-bits 0) (authored-page-width @f) (indices) (types (primitive int)))", 1)
             let envelope.OwnerId owner ← envelope.OwnerId { value = 1 }
 
             do {
