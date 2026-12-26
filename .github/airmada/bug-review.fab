@@ -558,6 +558,7 @@ fn build_issue_prompt(value issue, string comments_md, string open_issues_path, 
 
 fn extract_json_object(string raw) → string {
     let string s ← raw.trim()
+
     if s.starts_with("{") and s.ends_with("}") {
         return s
     }
