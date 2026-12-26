@@ -98,6 +98,16 @@ impl TypeChecker<'_> {
             }
             _ => None,
         };
+        let saved_target_range = match &target.kind {
+            HirExpressionKind::Path(def_id)
+                if self
+                    .lookup_binding(*def_id)
+                    .is_some_and(|info| self.is_plain_integer(info.ty)) =>
+            {
+                self.flow.range_flow.get(*def_id).cloned()
+            }
+            _ => None,
+        };
         if let HirExpressionKind::Path(def_id) = &target.kind
             && self.is_external_sermo_source(value)
         {
@@ -136,6 +146,11 @@ impl TypeChecker<'_> {
         let site = self.assignment_store_site(target);
         if let Some((def_id, info)) = saved_target_fact {
             self.reinstate_flow_fact(def_id, info);
+            // WHY: the RHS is evaluated before the store overwrites `def_id`, so plain
+            // integer reads in `value` (e.g. `acc ← acc + 1`) observe the pre-store interval.
+            if let Some(range) = saved_target_range.as_ref() {
+                self.flow.range_flow.assume(def_id, range);
+            }
         }
         if let Some((key, ty)) = saved_field_fact {
             self.flow.field_facts.insert(key, ty);
@@ -158,10 +173,17 @@ impl TypeChecker<'_> {
         {
             self.reject_explicit_named_store(value, value_ty, Some(target_ty));
         }
+        // Compute the post-evaluation RHS range before invalidating `target` so
+        // self-updates (`acc ← acc + 1`) see pre-store bounds, while any call/mutation
+        // inside `value` has already taken effect on `range_flow`.
+        let assigned_range = (!refused_value).then(|| self.range_of_expr(value));
         // The store happens after its right-hand side: prove an indexed target
         // against the facts that survive it.
         self.record_store_index_proof(target);
         self.invalidate_assignment_target(target);
+        if let Some(range) = assigned_range {
+            self.seed_assigned_integer_range(target, range);
+        }
         if let HirExpressionKind::Path(def_id) = &target.kind {
             self.seed_text_binding_facts(*def_id, value);
         }

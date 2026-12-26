@@ -720,6 +720,203 @@ impl RangeSnapshot {
             origin.haystack_version == versions.get(&origin.haystack).copied().unwrap_or(0)
         });
     }
+
+    fn min_length_for(&self, source: DefId, version: u32) -> i128 {
+        if self.versions.get(&source).copied().unwrap_or(0) != version {
+            return 0;
+        }
+        self.min_lengths
+            .get(&(source, version))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn binding_known_lo(
+        &self,
+        def_id: DefId,
+        binding_lo: &impl Fn(DefId) -> Option<i128>,
+    ) -> Option<i128> {
+        let fact_lo = self
+            .facts
+            .get(&def_id)
+            .and_then(|range| range.lo.as_ref())
+            .and_then(|ep| match ep.key {
+                BoundKey::Const(value) => {
+                    if ep.strict {
+                        value.checked_add(1)
+                    } else {
+                        Some(value)
+                    }
+                }
+                _ => None,
+            });
+        match (fact_lo, binding_lo(def_id)) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn lower_const_inclusive(
+        &self,
+        range: &IntRange,
+        binding_lo: &impl Fn(DefId) -> Option<i128>,
+    ) -> Option<i128> {
+        let lo = range.lo.as_ref()?;
+        let base = match &lo.key {
+            BoundKey::Const(value) => *value,
+            BoundKey::Axis(axis) => axis_min_offset(axis)?,
+            BoundKey::LiveLength {
+                source,
+                version,
+                offset,
+            } => {
+                if self.versions.get(source).copied().unwrap_or(0) != *version {
+                    return None;
+                }
+                self.min_length_for(*source, *version)
+                    .checked_add(*offset)?
+            }
+            BoundKey::Binding(def_id) => self.binding_known_lo(*def_id, binding_lo)?,
+        };
+        if lo.strict {
+            base.checked_add(1)
+        } else {
+            Some(base)
+        }
+    }
+
+    fn proves_ceiling_from_edge(
+        &self,
+        range: &IntRange,
+        key: &BoundKey,
+        strict: bool,
+        binding_lo: &impl Fn(DefId) -> Option<i128>,
+    ) -> bool {
+        if range.proves_at_most(key, strict) {
+            return true;
+        }
+        range.ceilings().any(|ep| {
+            let BoundKey::Const(c_val) = ep.key else {
+                return false;
+            };
+            let Some(v_eff) = (if ep.strict {
+                c_val.checked_sub(1)
+            } else {
+                Some(c_val)
+            }) else {
+                return false;
+            };
+            match key {
+                BoundKey::Const(k) => {
+                    if strict {
+                        v_eff < *k
+                    } else {
+                        v_eff <= *k
+                    }
+                }
+                BoundKey::Axis(axis) => axis_min_offset(axis)
+                    .is_some_and(|min| if strict { v_eff < min } else { v_eff <= min }),
+                BoundKey::LiveLength {
+                    source,
+                    version,
+                    offset,
+                } => {
+                    self.versions.get(source).copied().unwrap_or(0) == *version
+                        && self
+                            .min_length_for(*source, *version)
+                            .checked_add(*offset)
+                            .is_some_and(|bound| {
+                                if strict {
+                                    v_eff < bound
+                                } else {
+                                    v_eff <= bound
+                                }
+                            })
+                }
+                BoundKey::Binding(def_id) => self
+                    .binding_known_lo(*def_id, binding_lo)
+                    .is_some_and(|b_lo| if strict { v_eff < b_lo } else { v_eff <= b_lo }),
+            }
+        })
+    }
+
+    /// Join `IntRange`s across edges while consulting each edge's `RangeSnapshot`
+    /// so constant clamps (e.g. `n ← 0`) keep symbolic ceilings known `>= 0` on that edge.
+    pub(super) fn hull_with_edges(
+        edges: &[(&IntRange, &Self)],
+        binding_lo: &impl Fn(DefId) -> Option<i128>,
+    ) -> Option<IntRange> {
+        let (first, rest) = edges.split_first()?;
+        if rest.is_empty() {
+            let normalized = first.0.clone().normalized();
+            return (!normalized.is_unbounded()).then_some(normalized);
+        }
+        let mut lo = first.0.lo.clone();
+        for (edge_range, _) in rest {
+            lo = hull_side(lo.as_ref(), edge_range.lo.as_ref(), Ordering::Less);
+            if lo.is_none() {
+                break;
+            }
+        }
+        if lo.is_none() {
+            let fallback_lo = edges
+                .iter()
+                .map(|(edge_range, snap)| snap.lower_const_inclusive(edge_range, binding_lo))
+                .try_fold(None::<i128>, |acc, item| {
+                    let val = item?;
+                    Some(Some(acc.map_or(val, |cur| cur.min(val))))
+                })
+                .flatten();
+            lo = fallback_lo.map(|val| Endpoint::new(BoundKey::Const(val), false));
+        }
+
+        let mut kept: Vec<Endpoint> = first.0.ceilings().cloned().collect();
+        for (edge_range, _) in rest {
+            let mut next = Vec::new();
+            for left_hi in &kept {
+                for right_hi in edge_range.ceilings() {
+                    if let Some(weaker) =
+                        hull_side(Some(left_hi), Some(right_hi), Ordering::Greater)
+                    {
+                        absorb_weaker(&mut next, weaker);
+                    }
+                }
+            }
+            kept = next;
+        }
+        // WHY: a branch assigning `0` carries ceiling `Const(0)`, which `BoundKey::compare`
+        // considers incomparable to `Axis(C)`, `LiveLength(c)`, or `Binding(c_len)`. When the
+        // branch edge proves `0 <= ceiling`, retaining that ceiling preserves clamp invariants.
+        for (edge_range, _) in edges {
+            for candidate in edge_range.ceilings() {
+                if edges.iter().all(|(r, snap)| {
+                    snap.proves_ceiling_from_edge(r, &candidate.key, candidate.strict, binding_lo)
+                }) {
+                    absorb_weaker(&mut kept, candidate.clone());
+                }
+            }
+        }
+        drop_less_useful(&mut kept);
+
+        let mut joined = IntRange {
+            lo,
+            hi: None,
+            extra_hi: Vec::new(),
+        };
+        joined.set_ceilings(kept);
+        (!joined.is_unbounded()).then_some(joined)
+    }
+}
+
+fn axis_min_offset(axis: &AxisIdentity) -> Option<i128> {
+    match axis {
+        AxisIdentity::Param(_) | AxisIdentity::Runtime(_) => Some(0),
+        AxisIdentity::Affine { base, offset } => axis_min_offset(base)?.checked_add(*offset),
+        AxisIdentity::Divide { numerator, divisor } => {
+            let min = axis_min_offset(numerator)?;
+            (min >= 0 && *divisor > 0).then(|| min / i128::from(*divisor))
+        }
+    }
 }
 
 /// Undo record for one `RangeFlow::assume` on the same subject and engine.
@@ -1567,6 +1764,17 @@ impl RangeFlow {
         incoming: &RangeSnapshot,
         edges: &[&RangeSnapshot],
     ) -> RangeSnapshot {
+        self.join_with_binding_floor(incoming, edges, |_| None)
+    }
+
+    /// Join `edges` while consulting each edge's snapshot and `binding_lo` so constant
+    /// clamps (such as `n ← 0`) preserve symbolic ceilings provably `>= 0` on that edge.
+    pub(super) fn join_with_binding_floor(
+        &mut self,
+        incoming: &RangeSnapshot,
+        edges: &[&RangeSnapshot],
+        binding_lo: impl Fn(DefId) -> Option<i128>,
+    ) -> RangeSnapshot {
         let Some((first, rest)) = edges.split_first() else {
             return incoming.clone();
         };
@@ -1585,11 +1793,14 @@ impl RangeFlow {
             versions.insert(source, if agree { version } else { self.fresh_version() });
         }
         let mut facts = FxHashMap::default();
-        for (subject, range) in &first.facts {
-            let joined = rest.iter().try_fold(range.clone(), |acc, edge| {
-                edge.facts.get(subject).and_then(|other| acc.hull(other))
-            });
-            if let Some(joined) = joined {
+        for subject in first.facts.keys() {
+            let subject_edges: Option<Vec<(&IntRange, &RangeSnapshot)>> = edges
+                .iter()
+                .map(|edge| edge.facts.get(subject).map(|range| (range, *edge)))
+                .collect();
+            if let Some(subject_edges) = subject_edges
+                && let Some(joined) = RangeSnapshot::hull_with_edges(&subject_edges, &binding_lo)
+            {
                 facts.insert(*subject, joined);
             }
         }
