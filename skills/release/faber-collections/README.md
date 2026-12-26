@@ -315,7 +315,10 @@ main {
         let signed current ← counts.get(service) coalesce 0
         counts[service] ← current + 1
     }
-    console.out ⇇ "auth=§ db=§ cache=§\n"(counts.get("auth") coalesce 0, counts.get("db") coalesce 0, counts.get("cache") coalesce 0)
+    let signed auth ← counts.get("auth") coalesce 0
+    let signed db ← counts.get("db") coalesce 0
+    let signed cache ← counts.get("cache") coalesce 0
+    console.out ⇇ "auth=§ db=§ cache=§\n"(auth, db, cache)
 
     mut ledger<string, signed> journal ← empty
     journal["z"] ← 1
