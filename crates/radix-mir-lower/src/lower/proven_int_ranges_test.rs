@@ -3,14 +3,16 @@
 
 use super::{ProvenIntRangeCandidates, exact_range_to_mir, finalize_proven_int_ranges};
 use handroll::Magnus;
-use radix_lexer::Span;
+use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirIntRange, MirLocal,
-    MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirProgram, MirStatement, MirStatementKind, MirTemp,
+    MirBinOp, MirBlock, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFilumForm,
+    MirFilumReduceOp, MirFunction, MirFunctionId, MirHostLaneCaptureMode, MirHostLaneLaunch, MirIntRange, MirIntrinsic,
+    MirLocal, MirLocalId, MirOperand, MirOptionChainLink, MirOptionOp, MirParam, MirParamMode, MirPlace, MirProgram,
+    MirProjection, MirProvider, MirProviderKind, MirReduceOp, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp,
     MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::numeric_range::ExactRange;
-use radix_types::{Primitive, TypeTable};
+use radix_types::{Primitive, TypeTable, WordBitOp};
 
 #[test]
 fn exact_range_to_mir_rejects_out_of_i128_and_inverted_bounds() {
@@ -212,6 +214,266 @@ fn finalize_drops_multi_def_temps_mutable_locals_and_mut_ref_args() {
     assert!(!kept.locals.contains_key(&MirLocalId(2)));
     assert_eq!(kept.temps.get(&MirTempId(0)), Some(&MirIntRange { min: 4, max: 4 }));
     assert!(!kept.temps.contains_key(&MirTempId(1)));
+}
+
+fn assign_const(place: MirPlace, value_id: u32, val: i64, ty: MirType) -> MirStatement {
+    let span = Span::default();
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place,
+            value: MirValue {
+                id: MirValueId(value_id),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(val))),
+                ty,
+                span,
+            },
+        },
+        span,
+    }
+}
+
+fn runtime_call_stmt(intrinsic: MirIntrinsic, args: Vec<MirOperand>, return_ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall { destination: None, call: MirRuntimeCall { intrinsic, args, return_ty } },
+        span: Span::default(),
+    }
+}
+
+fn empty_function(id: u32, return_ty: MirType) -> MirFunction {
+    let span = Span::default();
+    MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
+            span,
+        }],
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span,
+    }
+}
+
+#[test]
+fn finalize_poisons_runtime_call_args_unless_by_value() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let field_sym = interner.intern("field");
+    let provider_sym = interner.intern("op");
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let span = Span::default();
+
+    // Locals 0..=8 are all immutable and single-assigned:
+    // l0: passed by value to WordBit::Ones -> KEPT
+    // l1: passed to DeviceBlock::Enter -> DROPPED (mutated error place)
+    // l2: projected place passed to Provider -> DROPPED (base poisoned)
+    // l3: item arg (index 1) passed to Collection::Append -> KEPT
+    // l4: receiver arg (index 0) passed to Collection::Append -> DROPPED
+    // l5: Owned capture to HostLaneLaunch -> KEPT
+    // l6: Ref capture to HostLaneLaunch -> KEPT
+    // l7: MutRef capture to HostLaneLaunch -> DROPPED
+    // l8: passed to OptionChainLink::Call with unknown value callee -> DROPPED
+    let locals = (0..=8)
+        .map(|id| MirLocal { id: MirLocalId(id), name: None, ty: int_ty, mutable: false, span })
+        .collect();
+    // t0: passed to Provider -> DROPPED
+    // t1: extent arg (index 0) passed to HostLaneLaunch -> KEPT
+    // t2: passed to Assert -> KEPT
+    let temps = (0..=2)
+        .map(|id| MirTemp { id: MirTempId(id), ty: int_ty, span })
+        .collect();
+
+    let mut statements: Vec<MirStatement> = (0..=8)
+        .map(|id| assign_const(MirPlace::local(MirLocalId(id)), id, i64::from(id) + 1, int_ty))
+        .collect();
+    statements
+        .extend((0..=2).map(|id| assign_const(MirPlace::temp(MirTempId(id)), 20 + id, i64::from(id) + 10, int_ty)));
+    statements.extend([
+        runtime_call_stmt(
+            MirIntrinsic::WordBit(WordBitOp::Ones),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            int_ty,
+        ),
+        runtime_call_stmt(
+            MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Enter { omnia: false, handler: MirBlockId(0) }),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+            void_ty,
+        ),
+        runtime_call_stmt(
+            MirIntrinsic::Provider(MirProvider { kind: MirProviderKind::Package, module: vec![], name: provider_sym }),
+            vec![
+                MirOperand::Place(MirPlace {
+                    base: radix_mir::MirPlaceBase::Local(MirLocalId(2)),
+                    projections: vec![MirProjection::Field(field_sym)],
+                }),
+                MirOperand::Temp(MirTempId(0)),
+            ],
+            void_ty,
+        ),
+        runtime_call_stmt(
+            MirIntrinsic::Collection(MirCollectionOp::Append),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                MirOperand::Place(MirPlace::local(MirLocalId(3))),
+            ],
+            void_ty,
+        ),
+        runtime_call_stmt(
+            MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                body: MirFunctionId(1),
+                captures: vec![
+                    MirHostLaneCaptureMode::Owned,
+                    MirHostLaneCaptureMode::Ref,
+                    MirHostLaneCaptureMode::MutRef,
+                ],
+                min_parallel_lanes: 1,
+            }),
+            vec![
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                MirOperand::Place(MirPlace::local(MirLocalId(6))),
+                MirOperand::Place(MirPlace::local(MirLocalId(7))),
+            ],
+            void_ty,
+        ),
+        runtime_call_stmt(MirIntrinsic::Assert, vec![MirOperand::Temp(MirTempId(2))], void_ty),
+        MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(9)),
+                value: MirValue {
+                    id: MirValueId(50),
+                    kind: MirValueKind::Option(MirOptionOp::Chain {
+                        base: MirOperand::Constant(MirConstant::Nil),
+                        link: MirOptionChainLink::Call {
+                            callee: MirCallee::Value(MirOperand::Constant(MirConstant::Nil)),
+                            args: vec![MirOperand::Place(MirPlace::local(MirLocalId(8)))],
+                        },
+                    }),
+                    ty: int_ty,
+                    span,
+                },
+            },
+            span,
+        },
+    ]);
+
+    let mut caller = empty_function(0, void_ty);
+    caller.locals = locals;
+    caller
+        .locals
+        .push(MirLocal { id: MirLocalId(9), name: None, ty: int_ty, mutable: false, span });
+    caller.temps = temps;
+    caller.blocks[0].statements = statements;
+
+    let mut fn_ranges = radix_mir::MirFunctionIntRanges::default();
+    for id in 0..=8 {
+        fn_ranges
+            .locals
+            .insert(MirLocalId(id), MirIntRange { min: 1, max: 10 });
+    }
+    for id in 0..=2 {
+        fn_ranges
+            .temps
+            .insert(MirTempId(id), MirIntRange { min: 10, max: 20 });
+    }
+    let mut raw = handroll::FxHashMap::default();
+    raw.insert(MirFunctionId(0), fn_ranges);
+
+    let program = MirProgram { functions: vec![caller, empty_function(1, void_ty)] };
+    let filtered = finalize_proven_int_ranges(&program, raw);
+    let kept = filtered.get(&MirFunctionId(0)).expect("caller ranges kept");
+
+    for expected_kept in [0, 3, 5, 6] {
+        assert!(
+            kept.locals.contains_key(&MirLocalId(expected_kept)),
+            "expected l{expected_kept} retained"
+        );
+    }
+    for expected_dropped in [1, 2, 4, 7, 8] {
+        assert!(
+            !kept.locals.contains_key(&MirLocalId(expected_dropped)),
+            "expected l{expected_dropped} poisoned"
+        );
+    }
+    assert!(!kept.temps.contains_key(&MirTempId(0)));
+    assert!(kept.temps.contains_key(&MirTempId(1)));
+    assert!(kept.temps.contains_key(&MirTempId(2)));
+}
+
+#[test]
+fn finalize_poisons_mismatched_host_lane_and_thread_reduce_term_body() {
+    let types = TypeTable::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let span = Span::default();
+
+    let locals: Vec<_> = (0..=4)
+        .map(|id| MirLocal { id: MirLocalId(id), name: None, ty: int_ty, mutable: false, span })
+        .collect();
+    let mut statements: Vec<MirStatement> = (0..=3)
+        .map(|id| assign_const(MirPlace::local(MirLocalId(id)), id, 1, int_ty))
+        .collect();
+    // Mismatched HostLaneLaunch arity fails closed across both args (l0, l1).
+    statements.push(runtime_call_stmt(
+        MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+            body: MirFunctionId(1),
+            captures: vec![MirHostLaneCaptureMode::Owned, MirHostLaneCaptureMode::Owned],
+            min_parallel_lanes: 1,
+        }),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        ],
+        void_ty,
+    ));
+    // ThreadReduce poisons l2 (capture arg) and scans term_body writing l3 a second time.
+    statements.push(runtime_call_stmt(
+        MirIntrinsic::ThreadReduce(MirFilumReduceOp {
+            ordered: false,
+            op: MirReduceOp::Sum,
+            form: MirFilumForm::Declared,
+            filum_binder: None,
+            term_binder: MirLocalId(4),
+            term_binder_name: None,
+            coordinates: vec![],
+            lane_width: 1,
+            term_body: vec![assign_const(MirPlace::local(MirLocalId(3)), 99, 2, int_ty)],
+            term_captures: None,
+            term_result: MirLocalId(4),
+            term_ty: int_ty,
+            group: None,
+        }),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+        int_ty,
+    ));
+
+    let mut caller = empty_function(0, void_ty);
+    caller.locals = locals;
+    caller.blocks[0].statements = statements;
+
+    let mut fn_ranges = radix_mir::MirFunctionIntRanges::default();
+    for id in 0..=3 {
+        fn_ranges
+            .locals
+            .insert(MirLocalId(id), MirIntRange { min: 1, max: 5 });
+    }
+    let mut raw = handroll::FxHashMap::default();
+    raw.insert(MirFunctionId(0), fn_ranges);
+
+    let program = MirProgram { functions: vec![caller, empty_function(1, void_ty)] };
+    let filtered = finalize_proven_int_ranges(&program, raw);
+    assert!(filtered.is_empty(), "expected all candidate ranges to be dropped: {filtered:?}");
 }
 
 #[cfg(feature = "private-tests")]
