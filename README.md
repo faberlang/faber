@@ -883,7 +883,7 @@ faber update --edge          # latest corpus-verified rolling build of main
 faber update --danger-zone   # latest unverified hourly build of main
 faber versions               # list installed versions and active toolchain
 faber uninstall --version 1.41.0  # remove an unused installed version (or `--edge` / `--all`)
-faber --verify               # verify binary commit against release tags/channels
+faber --version --verify     # verify binary commit against release tags/channels
 ```
 
 `install.sh` installs each release side by side under
