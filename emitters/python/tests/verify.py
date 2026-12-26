@@ -45,7 +45,7 @@ main { console.out ⇇ "§\\n"(greeting()) }
     assert run(FABER, "run", source).stdout == "hello\n"
     assert run(PLUGIN, "build", data=hir).stdout == code
     scalar = root / "scalar.fab"
-    scalar.write_text("fn twice(int n) → int { return n * 2 }\nmain { let int x ← twice(21) }\n")
+    scalar.write_text("fn twice(signed n) → signed { return n * 2 }\nmain { let signed x ← twice(21) }\n")
     scalar_hir = run(FABER, "emit", "--target", "hir", scalar).stdout
     scalar_script = root / "scalar.py"
     scalar_script.write_text(run(PLUGIN, "emit", data=scalar_hir).stdout)
@@ -106,7 +106,7 @@ main { console.out ⇇ "§\\n"(greeting()) }
         return result.stdout, result.stderr
 
     assert execute("branches", r'''
-fn label(int n) → string {
+fn label(signed n) → string {
     if n ≺ 0 { return "low" }
     elif n ≡ 0 { return "middle" }
     else { return "high" }
@@ -121,7 +121,7 @@ main {
 
     assert execute("bool_comparisons", r'''
 main {
-    let int n ← 2
+    let signed n ← 2
     let bool at_most ← n ≼ 2
     let bool at_least ← n ≽ 2
     let bool below ← n ≼ 1
@@ -134,7 +134,7 @@ main {
 
     assert execute("stream", r'''
 main {
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ {
         let string ∪ none line ← console.read_line()
         if line ≡ null { break }
@@ -146,9 +146,9 @@ main {
 
     assert execute("store", r'''
 main {
-    let int large ← 9223372036854775807
+    let signed large ← 9223372036854775807
     console.out ⇇ "§\n"(large + 1 - 1)
-    let int limit ← large + 1
+    let signed limit ← large + 1
     console.out ⇇ "§"(limit)
 }
 ''', status=70) == (
@@ -922,9 +922,9 @@ assert _expand({}, [2], f"ranged-float:saturating:f64:{one_bits}:{two_bits}:0") 
     # PR #1288 review-suggested end-to-end checks: single-hit _sz_* size param,
     # tensor axis dims, negative sleep duration refusal, and void local.
     assert execute("single_hit_sz_param", r'''
-fn check_idx<size N>(tensor<i32, [N]> xs, int v) → int {
+fn check_idx<size N>(tensor<i32, [N]> xs, signed v) → signed {
     let trapping<i32, 0 ‥ N> idx ← v ↦ trapping<i32, 0 ‥ N>
-    return idx ↦ int
+    return idx ↦ signed
 }
 main {
     let tensor<i32, [2]> a ← [1, 2] ↦ tensor<i32, [2]>
@@ -935,7 +935,7 @@ main {
 ''', status=65) == (b"3\n", b"error[ERR017]: integer conversion out of range\n")
 
     assert execute("tensor_axis_dims", r'''
-fn get_shape<size M>(tensor<i32, [M, 3]> m) → int {
+fn get_shape<size M>(tensor<i32, [M, 3]> m) → signed {
     return m.shape()[0] * 10 + m.shape()[1]
 }
 main {
@@ -946,9 +946,9 @@ main {
 ''') == (b"23,13\n", b"")
 
     assert execute("tensor_axis_dim_witness", r'''
-fn axis_of<size M>(tensor<i32, [M, 3]> m) → int {
+fn axis_of<size M>(tensor<i32, [M, 3]> m) → signed {
     let trapping<i32, 0 ‥ M> r ← 1
-    return r ↦ int
+    return r ↦ signed
 }
 main {
     let tensor<i32, [2, 3]> a ← [[1, 2, 3], [4, 5, 6]] ↦ tensor<i32, [2, 3]>
@@ -978,9 +978,9 @@ main {
 
     assert execute("for_fields_break", r'''
 class Pair {
-    let int a
-    let int b
-    let int c
+    let signed a
+    let signed b
+    let signed c
 }
 main {
     let Pair p ← Pair { a ← 10, b ← 20, c ← 30 }
@@ -993,11 +993,11 @@ main {
 ''') == (b"a=10\nafter\n", b"")
 
     assert execute("witness_ranged_local", r'''
-fn ext(int v) → int { return v }
+fn ext(signed v) → signed { return v }
 main {
     let size N ← ext(6)
     mut trapping<i32, 0 ‥ N> ok ← 3
-    let int marker ← 1
+    let signed marker ← 1
     console.out ⇇ "§\n"(marker)
     let trapping<i32, 0 ‥ N> bad ← 6
 }
@@ -1014,7 +1014,7 @@ main args args exit 7 {
 ''', status=7) == (b"done\n", b"")
 
     assert execute("cli_exit_dynamic", r'''
-fn code() → int {
+fn code() → signed {
     return 5
 }
 @ cli { name = "x" }
@@ -1026,10 +1026,23 @@ main args args exit code() + 1 {
     json_src = root / "json_shim.fab"
     json_src.write_text('''import from "norma:console"
 import from "norma:json"
+@ json
+class FloatBox {
+    let float val
+}
 fn rejects(string wire) → bool {
     do {
         let json ? ← json.parse(wire)
         return false
+    }
+    catch err {
+        return true
+    }
+}
+fn rejects_stringify(json doc) → bool {
+    do {
+        let string s ← json.stringify(doc)
+        return s.length() ≺ 0
     }
     catch err {
         return true
@@ -1049,12 +1062,16 @@ main {
     }
     let json finite ← json.parse("[0.0,-0.0,1e308,1e-308,{\\"n\\":-1.5e2}]") ⊥ {}
     console.out ⇇ "§\\n"(json.try_parse("1e308") ≢ null and json.stringify(finite).starts_with("[0.0,"))
+    let FloatBox nan_box ← FloatBox { val ← 0.0 / 0.0 }
+    let FloatBox inf_box ← FloatBox { val ← 1.0 / 0.0 }
+    console.out ⇇ "§\\n"(rejects_stringify(nan_box ↦ json))
+    console.out ⇇ "§\\n"(rejects_stringify(inf_box ↦ json))
 }
 ''')
     json_hir = run(FABER, "emit", "--target", "hir", json_src).stdout
     json_py = root / "json_shim.py"
     json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
-    assert run("python3", json_py).stdout == '{"k":1}\ntrue\ntrue\n' + ('true\n' * 13)
+    assert run("python3", json_py).stdout == '{"k":1}\n' + ('true\n' * 17)
 
     fs_target = root / "sample.txt"
     fs_missing = root / "missing.txt"
@@ -1188,7 +1205,7 @@ fi
     # Both libraries export the same spelling and use module-local DefIds.
     for module, delta in [("first", 1), ("second", 2)]:
         (package / f"src/{module}.fab").write_text(
-            f"module {module}\n@ public\nfn shift(int x) → int {{ return x + {delta} }}\n")
+            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n")
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first"
 import from "./second"
@@ -1245,7 +1262,7 @@ main {
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first" let { shift }
 import from "./first"
-fn apply((int) → int callback) → int { return callback(6) }
+fn apply((signed) → signed callback) → signed { return callback(6) }
 main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
 ''')
     env["CAPTURE"] = str(root / "selective")
@@ -1258,7 +1275,7 @@ main { console.out ⇇ "§ §\n"(apply(shift), apply(first.shift)) }
     (package / "src/second.fab").write_text('''module second
 import from "./first"
 @ public
-fn nested(int n) → int { return first.shift(n) }
+fn nested(signed n) → signed { return first.shift(n) }
 ''')
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./second"
@@ -1285,7 +1302,7 @@ main { console.out ⇇ "§\n"(second.nested(10)) }
     # A failure thrown from a sibling must share the handler's class.
     (package / "src/first.fab").write_text("""module first
 @ public
-fn accept(int code) → int ⇥ string {
+fn accept(signed code) → signed ⇥ string {
     if code ≺ 1 { throw «size "small"» }
     return code
 }
@@ -1310,11 +1327,11 @@ main {
     # The exported class ID in the interface differs from the import binding.
     (package / "src/first.fab").write_text("""module first
 @ public
-class Ticket { let int number }
+class Ticket { let signed number }
 @ public
-const int OFFSET = 8
+const signed OFFSET = 8
 @ public
-fn adjust(int amount) → int { return amount + OFFSET }
+fn adjust(signed amount) → signed { return amount + OFFSET }
 """)
     (package / "src/main.fab").write_text(r"""import from "norma:console"
 import from "./first" first as source
