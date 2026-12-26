@@ -27,7 +27,7 @@
 //!       emitters/...
 //!   current -> toolchains/1.38.0
 //!   bin/
-//!     faber -> ../current/bin/faber
+//!     faber -> faber-full -> ../current/bin/faber
 //!     fsh -> ../current/bin/fsh
 //!     faber-edge -> ../toolchains/edge-<sha256-12>/bin/faber
 //!     faber-danger-zone -> ../toolchains/danger-zone-<sha256-12>/bin/faber
@@ -472,7 +472,7 @@ pub fn ensure_toolchain_fsh(tc_dir: &Path) -> Result<(), String> {
 }
 
 /// Atomically point `<prefix>/current` at `toolchains/<id>` and ensure `<prefix>/bin/{faber,fsh}`
-/// route through `../current/bin/` (plus `<prefix>/bin/faber-<channel>` for rolling channels).
+/// route through `faber-full` and `../current/bin/` (plus channel slots for rolling channels).
 ///
 /// # Errors
 /// Returns an error if staging or renaming any symlink/entrypoint fails.
@@ -480,9 +480,41 @@ pub fn activate_toolchain(prefix: &Path, id: &ToolchainId) -> Result<(), String>
     let target_rel = format!("toolchains/{}", id.dir_name());
     #[cfg(unix)]
     {
-        atomic_symlink(prefix, "current", &target_rel)?;
         let bin_dir = prefix.join("bin");
-        atomic_symlink(&bin_dir, "faber", "../current/bin/faber")?; // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        let full = bin_dir.join("faber-full");
+        if fs::symlink_metadata(&full).is_ok()
+            && fs::read_link(&full).ok().as_deref() != Some(Path::new("../current/bin/faber"))
+        // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        {
+            return Err(format!("refusing to overwrite {}", full.display()));
+        }
+        let active = bin_dir.join("faber");
+        let existing = match fs::symlink_metadata(&active) {
+            Ok(meta) if meta.file_type().is_symlink() => fs::read_link(&active).ok(),
+            Ok(_) => return Err(format!("refusing to overwrite {}", active.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(format!("cannot inspect {}: {err}", active.display())),
+        };
+        let selected_variant = existing
+            .as_deref()
+            .is_some_and(|path| path == Path::new("faber-thin") || path == Path::new("faber-bare"));
+        if let Some(path) = existing.as_deref()
+            && !selected_variant
+            && path != Path::new("faber-full")
+            && path != Path::new("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
+            && !path.to_str().is_some_and(|name| {
+                name.strip_prefix("faber-").is_some_and(|suffix| {
+                    ToolchainId::parse(suffix).is_some() || suffix == "edge" || suffix == "danger-zone"
+                })
+            })
+        {
+            return Err(format!("refusing to overwrite {}", active.display()));
+        }
+        atomic_symlink(prefix, "current", &target_rel)?;
+        atomic_symlink(&bin_dir, "faber-full", "../current/bin/faber")?; // radix-self-contained: allow(relative symlink inside installed PREFIX)
+        if !selected_variant {
+            atomic_symlink(&bin_dir, "faber", "faber-full")?;
+        }
         let fsh_path = bin_dir.join("fsh");
         let update_fsh = match fs::symlink_metadata(&fsh_path) {
             Ok(meta) => meta.file_type().is_symlink(),
@@ -503,14 +535,25 @@ pub fn activate_toolchain(prefix: &Path, id: &ToolchainId) -> Result<(), String>
     }
     #[cfg(windows)]
     {
+        let bin_dir = prefix.join("bin");
+        let managed = bin_dir.join(".faber-active").is_file();
+        let active = bin_dir.join("faber.exe");
+        let full = bin_dir.join("faber-full.exe");
+        if (active.exists() && !managed)
+            || (full.exists() && !bin_dir.join(".faber-full-managed").is_file())
+        {
+            return Err("refusing to overwrite an unrelated faber executable".to_owned());
+        }
         fs::create_dir_all(prefix)
             .map_err(|err| format!("cannot create {}: {err}", prefix.display()))?;
         fs::write(current_marker_path(prefix), format!("{target_rel}\n"))
             .map_err(|err| format!("cannot record active toolchain: {err}"))?;
         let tc_dir = toolchain_dir(prefix, id);
         let source_faber = toolchain_faber_path(&tc_dir);
-        let bin_dir = prefix.join("bin");
-        replace_windows_exe(&source_faber, &bin_dir.join("faber.exe"))?;
+        replace_windows_exe(&source_faber, &bin_dir.join("faber-full.exe"))?;
+        fs::write(bin_dir.join(".faber-full-managed"), b"managed\n")
+            .map_err(|err| format!("cannot record managed faber-full: {err}"))?;
+        replace_windows_exe(&bin_dir.join("faber-full.exe"), &bin_dir.join("faber.exe"))?;
         replace_windows_exe(&source_faber, &bin_dir.join("fsh.exe"))?;
         fs::write(
             bin_dir.join(".faber-active"),

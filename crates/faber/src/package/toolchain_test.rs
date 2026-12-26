@@ -70,6 +70,10 @@ fn activate_toolchain_flips_current_and_preserves_bin_entrypoints() {
     );
     assert_eq!(
         fs::read_link(prefix.join("bin/faber")).expect("bin/faber"),
+        PathBuf::from("faber-full")
+    );
+    assert_eq!(
+        fs::read_link(prefix.join("bin/faber-full")).expect("bin/faber-full"),
         PathBuf::from("../current/bin/faber") // radix-self-contained: allow(relative symlink inside installed PREFIX)
     );
     assert_eq!(
@@ -97,6 +101,34 @@ fn activate_toolchain_flips_current_and_preserves_bin_entrypoints() {
         Some(id_edge.clone())
     );
     assert_eq!(installed_toolchains(prefix), vec![id_edge, id_38]);
+}
+
+#[cfg(unix)]
+#[test]
+fn activation_preserves_variant_selection_and_refuses_unrelated_full() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let prefix = tmp.path();
+    let id = ToolchainId::Release(Version::new(1, 38, 0));
+    write_exec(&toolchain_faber_path(&toolchain_dir(prefix, &id)), "full");
+    fs::create_dir_all(prefix.join("bin")).expect("bin");
+    std::os::unix::fs::symlink("faber-thin", prefix.join("bin/faber")).expect("selection");
+    fs::write(prefix.join("bin/faber-full"), "unrelated").expect("unrelated");
+    assert!(activate_toolchain(prefix, &id).is_err());
+    assert!(fs::symlink_metadata(current_link_path(prefix)).is_err());
+    assert_eq!(
+        fs::read(prefix.join("bin/faber-full")).expect("file"),
+        b"unrelated"
+    );
+    fs::remove_file(prefix.join("bin/faber-full")).expect("remove fixture");
+    activate_toolchain(prefix, &id).expect("activate");
+    assert_eq!(
+        fs::read_link(prefix.join("bin/faber")).expect("selection"),
+        PathBuf::from("faber-thin")
+    );
+    assert_eq!(
+        fs::read(prefix.join("bin/faber-full")).expect("full"),
+        b"full"
+    );
 }
 
 #[cfg(unix)]
