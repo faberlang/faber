@@ -1026,6 +1026,15 @@ main args args exit code() + 1 {
     json_src = root / "json_shim.fab"
     json_src.write_text('''import from "norma:console"
 import from "norma:json"
+fn rejects(string wire) → bool {
+    do {
+        let json ? ← json.parse(wire)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
 main {
     let json parsed ← json.parse("{\\"k\\":1}") ⊥ {}
     console.out ⇇ "§\\n"(json.stringify(parsed))
@@ -1033,12 +1042,19 @@ main {
     console.out ⇇ "§\\n"(maybe ≡ null)
     let json ∪ none ok ← json.try_parse("[1,2]")
     console.out ⇇ "§\\n"(ok ≢ null)
+    for from ["1e9999", "-1e9999", "{\\"number\\":1e9999}", "[NaN]", "{\\"a\\":Infinity}", "-Infinity"] let bad {
+        console.out ⇇ "§\\n"(rejects(bad))
+        let json ∪ none res ← json.try_parse(bad)
+        console.out ⇇ "§\\n"(res ≡ null)
+    }
+    let json finite ← json.parse("[0.0,-0.0,1e308,1e-308,{\\"n\\":-1.5e2}]") ⊥ {}
+    console.out ⇇ "§\\n"(json.try_parse("1e308") ≢ null and json.stringify(finite).starts_with("[0.0,"))
 }
 ''')
     json_hir = run(FABER, "emit", "--target", "hir", json_src).stdout
     json_py = root / "json_shim.py"
     json_py.write_text(run(PLUGIN, "emit", data=json_hir).stdout)
-    assert run("python3", json_py).stdout == '{"k":1}\ntrue\ntrue\n'
+    assert run("python3", json_py).stdout == '{"k":1}\ntrue\ntrue\n' + ('true\n' * 13)
 
     fs_target = root / "sample.txt"
     fs_missing = root / "missing.txt"
