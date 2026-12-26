@@ -2390,6 +2390,29 @@ fn emit_inst(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, ir.Inst inst) → void 
     }
 }
 
+fn emit_switch_term(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, signed val, list<ir.SwitchCase> cases, ir.Edge def_e) → void ⇥ string {
+    let ValLocInfo sw_info ← require_val_loc(ctx, val)
+    let bool use_unsigned_ext ← select_int.switch_uses_unsigned_ext(sw_info.ty, cases)
+    let signed key_r ← load_val_gpr_in_reg(mut cb, ctx, val, encode.SCRATCH0)
+
+    if key_r ≢ encode.SCRATCH0 {
+        cb.mov_x64(encode.SCRATCH0, key_r)
+    }
+
+    select_int.extend_switch_scrutinee(mut cb, sw_info.ty, encode.SCRATCH0, use_unsigned_ext)
+
+    for from cases let sc {
+        let string lbl_next ← next_mem_label(mut ctx, "sw_next")
+        cb.mov_imm64(encode.SCRATCH1, sc.value)
+        cb.cmp_reg(1, encode.SCRATCH0, encode.SCRATCH1)
+        cb.b_cond_label(encode.COND_NE, lbl_next)
+        emit_edge_branch(mut cb, ctx, sc.edge)
+        cb.bind(lbl_next)
+    }
+
+    emit_edge_branch(mut cb, ctx, def_e)
+}
+
 fn emit_block_term(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, ir.Block b) → void ⇥ string {
     match b.term {
         case ir.Term.Jump let e then emit_edge_branch(mut cb, ctx, e)
@@ -2402,20 +2425,7 @@ fn emit_block_term(mut encode.CodeBuf cb, mut AbiLowerCtx ctx, ir.Block b) → v
             cb.bind(lbl_true)
             emit_edge_branch(mut cb, ctx, te)
         }
-        case ir.Term.Switch let val, cases, def_e {
-            let signed key_r ← load_val_gpr_in_reg(mut cb, ctx, val, encode.SCRATCH0)
-
-            for from cases let sc {
-                let string lbl_next ← next_mem_label(mut ctx, "sw_next")
-                cb.mov_imm64(encode.SCRATCH1, sc.value)
-                cb.cmp_reg(1, key_r, encode.SCRATCH1)
-                cb.b_cond_label(encode.COND_NE, lbl_next)
-                emit_edge_branch(mut cb, ctx, sc.edge)
-                cb.bind(lbl_next)
-            }
-
-            emit_edge_branch(mut cb, ctx, def_e)
-        }
+        case ir.Term.Switch let val, cases, def_e then emit_switch_term(mut cb, mut ctx, val, cases, def_e)
         case ir.Term.Return let values then emit_return_term(mut cb, ctx, values)
         case ir.Term.Trap let kind, site then select_int.emit_trap_kind_site(mut cb, ctx.prep.target_profile, kind, site)
         case ir.Term.Unreachable then cb.brk(0)
@@ -4242,6 +4252,25 @@ describe "aarch64 select_abi" {
         assert rendered.contains("mix_cycle:")
         assert ¬ rendered.contains("d11")
         assert ¬ rendered.contains("q11")
+    }
+
+    test "select_validated_lir switch validates case keys and extends scrutinee signed or unsigned" {
+        let profile.TargetProfile dp ← profile.aarch64_apple_darwin()
+        let string mixed_i8 ← "(lir (schema 1) (name \"sw_mix\") (entries) (functions (fn fn0 \"sw\" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (switch v0 (cases (-1 (bb1)) (200 (bb1))) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))"
+        assert select_lir_err(mixed_i8, dp).contains("mixes negative and unsigned")
+
+        let string over_i8 ← "(lir (schema 1) (name \"sw_over\") (entries) (functions (fn fn0 \"sw\" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (switch v0 (cases (256 (bb1))) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))"
+        assert select_lir_err(over_i8, dp).contains("out of range")
+
+        let string uns_i8 ← "(lir (schema 1) (name \"sw_u8\") (entries) (functions (fn fn0 \"sw_u8\" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (switch v0 (cases (0 (bb1)) (200 (bb1))) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))"
+        let string asm_u8 ← asm.render(select_lir_ok(uns_i8, dp))
+        assert asm_u8.contains("ubfm w9, w9, #0, #7")
+        assert ¬ asm_u8.contains("sbfm x9, x9, #0, #7")
+
+        let string sgn_i8 ← "(lir (schema 1) (name \"sw_s8\") (entries) (functions (fn fn0 \"sw_s8\" (sig (cc fast) (params i8) (rets i64)) (block bb0 (params (v0 i8)) (switch v0 (cases (-1 (bb1)) (127 (bb1))) (bb2))) (block bb1 (inst (res (v1 i64)) (const (i64 +1))) (ret v1)) (block bb2 (inst (res (v2 i64)) (const (i64 +0))) (ret v2)))))"
+        let string asm_s8 ← asm.render(select_lir_ok(sgn_i8, dp))
+        assert asm_s8.contains("sbfm x9, x9, #0, #7")
+        assert ¬ asm_s8.contains("ubfm w9, w9, #0, #7")
     }
 }
 
