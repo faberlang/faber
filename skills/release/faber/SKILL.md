@@ -1,6 +1,6 @@
 ---
 name: faber
-description: "Write, check, and run Faber source with the installed toolchain."
+description: "Write, check, run, and review Faber source with the installed toolchain."
 ---
 
 # Writing Faber
@@ -12,45 +12,69 @@ past an error. `faber check --help`, `faber run --help`, and `faber --help`
 show the available options.
 
 ```fab
-import from "norma:console" let console
+import from "norma:console"
 
 main {
-    console.print("hello")
+    console.out ⇇ "Hello, world!\n"
 }
 ```
 
 Faber has localized reader surfaces. Use one locale consistently per file:
 English is the default; a Latin file declares `locale = "la"` in frontmatter.
-Keywords, types and methods from different locales cannot be freely mixed.
+Keywords, types, and methods from different locales cannot be freely mixed.
 
 Declarations include a type slot: `let signed n ← 1` or `let _ n ← 1` to infer
-the type. `mut` declares a mutable binding. `_` is a type hole, while `?`
-is a name hole that discards a value. Assignment uses `←`; `const` uses `=`.
-Ranges use `‥` for an exclusive end and `…` for an inclusive end, not ASCII
-periods. Optional values use `T ∪ none`, not `T?`. For an optional `x`,
-`x?field` accesses safely and `x!field` asserts non-null; `if x ≢ null`
-narrows `x` in the branch. `x coalesce 42` yields `x` when non-null and `42`
-otherwise. This is a general expression, not just a parameter default; Latin
-spells it `vel` (and uses `T ∪ nihil` / `nulla`). Do not use `??`.
+the type. `mut` declares a mutable binding. `_` is a type hole, while `?` is a
+name hole that discards a value. Runtime assignment uses `←`, conversion-directed
+assignment uses `↤` (converts into the destination type without repeating it),
+and `const` uses `=`. `pass` is both the explicit no-op statement and the unit
+value literal of `void` (`flush() ⊥ pass`). Ranges use `‥` for an exclusive end
+and `…` for an inclusive end, not ASCII periods. Optional values use `T ∪ none`,
+not `T?`. For an optional `x`, `x?field` accesses safely and `x!field` asserts
+non-null; `if x ≢ null` narrows `x` in the branch. `x coalesce 42` yields `x`
+when non-null and `42` otherwise (Latin: `vel`, `T ∪ nihil` / `nulla`). Do not
+use `??`.
 
 Find examples shipped with this version using `faber corpus --help`, then
-`faber corpus search <term>` and `faber corpus show <id>`; check the command
-help for supported options. Adapt a complete example and check your result.
-For an idiom review of existing source, read the review section below; check each proposed replacement with the installed compiler. The language
-reference and guides are also available at https://faberlang.org/.
+`faber corpus search <term>` and `faber corpus show <id>`. Adapt a complete
+example and check your result. For an idiom review of existing source, read the
+review section below; check each proposed replacement with the installed
+compiler. The language reference and guides live at https://faberlang.org/.
+
+## Console output and imports
+
+A bare `import from "norma:console"` binds the namespace `console` implicitly
+(same for any module: `import from "norma:fs"` binds `fs`; add `let name` only
+to rename or `let { member }` for selective imports).
+
+Choose the output contract deliberately:
+
+- `console.out ⇇ "§\n"(x)` and `console.err ⇇ "§\n"(x)`: **preferred default**.
+  Raw sink write (no automatic newline) that traps on write failure — requires
+  no `⇥` channel, so it works directly inside infallible helper functions.
+- `console.print("§"(x))`: appends `\n` and returns `void ⇥ fault.IoFault`
+  (requires `⇥ fault.IoFault`, `do`/`catch`, or `⊥ pass` outside `main`).
+- `console.out.sink("§\n"(x))`: raw write returning `void ⇥ fault.IoFault` when
+  you want explicit broken-pipe handling.
+- Bare `print x` is deprecated (`W0064`).
 
 ## Core syntax
 
-Functions are declared at top level as `fn double(signed n) → signed { return n * 2 }`;
-parameters have types and `return` carries the value. `let` is write-once,
-`mut` permits assignment with `←`, and `const` uses `=`. Comments use `#`
-(on their own line or after a complete statement or `{`); `//` is not a comment. Conditions use `if`, `elif`,
-`else`; `for from xs let x`, `for exclusive n let i`, and `for ∞ while cond` loop.
-`"§"(value)` formats a value into text. This complete example walks a map
-and a list, collecting and sorting formatted rows:
+Functions declare typed parameters and a return type: `fn double(signed n) → signed { return n * 2 }`.
+Add the contextual `arena` modifier (`fn build(...) arena → T`) to run a
+function or method in a pooled child arena and promote only its exit values.
+Comments use `#` (on their own line or after a complete statement or `{`); `//`
+is not a comment. Use `«…»` guillemets when text contains double quotes to avoid
+unnecessary `\"` escapes (`W0055`). `"§"(value)` formats values into text.
+
+Loops take optional head guards in order: `for from xs let x until stop(x) if keep(x) { … }`
+(`until` breaks when true; `if` skips false iterations; `while` continues while
+true). `for exclusive n let i`, `for inclusive n let i`, `for range a ‥ b let i`,
+and `for reverse a ‥ b let i` walk integer spans. This complete example walks a
+map and list, sorting and writing formatted rows:
 
 ```fab
-import from "norma:console" let console
+import from "norma:console"
 
 main {
     mut map<string, signed> stock ← empty
@@ -65,7 +89,7 @@ main {
 
     rows.sort()
     for from rows let row {
-        console.print(row)
+        console.out ⇇ "§\n"(row)
     }
 }
 ```
@@ -80,65 +104,115 @@ main {
 | `==`, `!=` | `≡`, `≢` |
 | `<`, `>`, `<=`, `>=` | `≺`, `≻`, `≼`, `≽` |
 | `&&`, `||`, `!` | `and`, `or`, `¬` |
-| `condition ? a : b` | `when condition then a else b` (la `ubi condition ergo a secus b`) |
-| `// comment` | `# comment` (on its own line or after a complete statement or `{`) |
-| `a..b` | `a ‥ b` (exclusive) or `a … b` (inclusive) |
+| `condition ? a : b` | `when condition then a else b` (la `ubi … ergo … secus`) |
+| `// comment` | `# comment` (own line or after complete statement or `{`) |
+| `a..b`, `a..=b` | `a ‥ b` (exclusive), `a … b` (inclusive) |
 | `T?`, `??` | `T ∪ none`, `coalesce` |
-| `while c { … }` | `for ∞ while c { … }` (`while` is a `for`-head guard) |
+| `while c { … }` | `for ∞ while c { … }` (`while`/`until`/`if` are `for`-head guards) |
+| `x = s as T` | `let T x ↤ s` (convert-then-store; `s ↦ T` in expressions) |
+| `\"quoted\"` | `«quoted»` (`W0055`) |
+| `()` unit / no-op | `pass` (`void` unit literal and no-op statement) |
 
 Read `faber-types`, `faber-collections`, `faber-packages`, `faber-errors`,
-`faber-norma`, `faber-kernels`, or `faber-ide` with `faber skill read <name>`
-for the task at hand. `faber skill list` shows the installed menu.
+`faber-norma`, `faber-kernels`, or `faber-ide` with `faber skill read <name>`.
+`faber skill list` shows the installed menu.
+
+## Scripts, tests, and tooling (`fsh`)
+
+- **Run scripts directly with `fsh` (`faber shell`):** executes `.fab` or
+  extensionless scripts directly on the Cranelift JIT with `#!/usr/bin/env fsh`
+  on line 1 (before `+++ toml`), forwarding trailing CLI arguments verbatim to
+  `process.argv()`. Use `fsh -c '<statements>'` for quick statements, `fsh -e '<program>'`
+  for a complete snippet, or bare `fsh` on a TTY for the interactive paste
+  sandbox.
+- **Co-located tests:** place `test "name" { assert cond }` inside a
+  `+++ faber test` section in the same `.fab` file and run `faber test`.
+- **Format, convert, migrate:**
+  - `faber format` checks drift (exit 1 on drift; `--write` applies). Styles:
+    default preserve, `--common` (idiomatic middle ground), `--canonical`
+    (explicit whitespace-irrelevant), `--compact` (maximum shorthand).
+  - `faber convert --to <locale>` translates a complete file between reader
+    locales (`--check`, `--stdout`, `--write`).
+  - `faber migrate --list` / `--to-edition <ed>` applies verified upgrades.
+
+## Performance essentials
+
+- **Scope scratch allocations with `arena`:** mark loop-called helpers
+  `fn work(...) arena → T` so temporary records, strings, lists, and maps reset
+  in a pooled child arena on return and only the returned/thrown graph is
+  promoted (scalars and root-owned tensors promote with zero copies).
+- **Use `unsigned` for counts, sizes, and indices:** `unsigned` expresses a
+  non-negative domain invariant (never C wrapping) so the compiler elides
+  negative-domain checks.
+- **Avoid 3+-operator `signed` chains in hot expressions:** chaining 3+ `signed`
+  arithmetic operators in one expression can widen intermediates into software
+  `wide_limbs` calls. Keep hot arithmetic two-operand, narrow proven widths, or
+  use `unsigned`.
+- **Zero-copy text bytes & packed bytes:** borrow UTF-8 storage in O(1) with
+  `s.bytes()` (`ref list<b8>`); store byte buffers in `list<b8>` (1 B/element
+  packed storage); join string lists with `pieces.join(sep)` rather than loop `+`.
+- **Choose the right backend & measure cleanly:** `clif` / `clif-jit` is the
+  fast default for development, `faber run`, `faber test`, and `fsh`. For
+  maximum native throughput (~2–3.8× faster than `clif`), build with
+  `faber build -t llvm` and `[target.llvm] opt = "O3"` in `faber.toml`; use
+  `-t isa` for fast zero-LLVM native builds. Audit static runtime cost classes
+  with `faber cost <path>`, inspect generated code with
+  `faber emit -t lir|llvm|isa|rust`, and pass `--no-ir-cache` for clean cold
+  compile timings (`faber cache status|clean|gc|doctor` manages the default-on
+  local IR cache).
 
 ## Working loop
 
 1. Read the relevant topic skill (`faber-types`, `faber-collections`,
    `faber-packages`, `faber-errors`, `faber-norma`, `faber-kernels`, or
-   `faber-ide`) and
-   start writing your `.fab` files immediately.
-2. Run `faber check` early and often. Read the diagnostic and run
-   `faber explain <code|term|type>` only when you hit an unfamiliar error or
-   method; use `faber corpus search <term>` when you need a full reference
-   program.
-3. Run with `faber run program.fab` or `faber test`; use `--device cpu` when
-   running kernels on a CPU. `faber format program.fab` reports formatting drift
-   without writing; `faber format program.fab --write` applies formatting.
+   `faber-ide`) and start writing `.fab` files immediately.
+2. Run `faber check` early and often. Read diagnostics and run
+   `faber explain <code|term|type>` on unfamiliar codes or methods; use
+   `faber corpus search <term>` when you need a complete reference program.
+3. Run with `faber run program.fab`, `fsh script.fab`, or `faber test`.
+   Kernels default to `--device cpu` when `--device` is omitted; explicit GPU
+   selections (`metal`, `cuda`, `amd`) never silently fall back.
 
-For Norma standard-library modules, run `faber doc norma:<module>` directly
-rather than guessing signatures. Unbounded lists need the host heap and cannot
-be used inside a kernel. Inspect the result of any operation that can fail and
-handle its error with `do`/`catch`, `⊥`, or a declared `⇥ E` channel.
+For Norma standard-library modules, run `faber doc norma:<module>` rather than
+guessing signatures. Unbounded lists live on the host heap and cannot be used
+inside a kernel. Handle every failable call (`⇥ E`) with `do`/`catch`, `⊥`, or
+a declared `⇥ E` channel.
 
-## Common language traps
+## Common language traps and active lints
 
-- Bindings have an explicit type slot even when inferred: use `let _ value ← 1`,
-  not `let value ← 1`. `?` discards a name; it is not the inference type.
-  Parameters have declared types.
-- `‥` excludes its end, while `…` includes it. All ranges (`for range`,
-  `for exclusive`, `for inclusive`) are ascending; use `for reverse a ‥ b` or
-  `for reverse a … b` to walk downward.
-- On lists and text, bracket indexing terminates on an invalid index; `.get`
-  returns an optional value, and `.at` reports a bounds error on the error channel.
-  Read `faber corpus show reads-three-ways` (or `faber corpus search --reject reads-three-ways`) for a complete example.
-- Numeric equality and conversion are typed. When a diagnostic reports a type
-  mismatch, use the compiler's explanation and a matching corpus example;
-  do not assume another language's implicit conversion rules.
-- For kernels, prefer shaped tensor data over host-heap collections. Device
-  support can vary; `faber targets` and `faber run --help` show available
-  targets and options for the installed build.
+- Bindings require a type slot even when inferred: `let _ value ← 1`, not
+  `let value ← 1`. `?` discards a name; it is not an inference type.
+- `‥` excludes its end, `…` includes it. All two-bound ranges (`for range`,
+  `for exclusive`, `for inclusive`) are strictly ascending and empty when
+  inverted; use `for reverse a ‥ b` or `for reverse a … b` to walk downward.
+- On lists and text, `xs[i]` traps out of range, `.get(i)` returns `T ∪ none`,
+  and `.at(i)` reports on the error channel (`IndexFault`/`MapFault`). Read
+  `faber corpus show reads-three-ways` for a complete example.
+- Key warnings to keep clean: `W0039` (unbounded `string` scalar index walks
+  UTF-8 and traps on non-ASCII; use `for from`, `string[N]`, or `s.bytes()`),
+  `W0046` (nesting-weighted cognitive complexity, default budget 12), `W0055`
+  (use `«…»` instead of `\"`), `W0070` (file-header comment <= 10 lines),
+  `W0071` (put license headers in `+++ license`), `W0072` (replace unit-step
+  `for ∞` counter loops with `for range`/`exclusive`), `W0073` (use `∈`/`∉`
+  membership instead of repeated `≡`/`≢` chains).
+- Numeric equality and conversion are typed; never assume implicit casts.
+- For kernels, prefer shaped tensors over host collections; `faber targets`
+  and `faber run --help` show available targets and device flags.
 
 ## Reviewing existing source
 
-Review existing Faber source for clarity and idiomatic constructs, without
+Review existing Faber source for clarity and idiomatic constructs without
 changing behavior. First check the source with `faber check`; use
 `faber explain E####` for diagnostics. For writing guidance, run
-`faber skill read faber`.
+`faber skill read faber`; for the full idiom guide, run
+`faber skill read faber IDIOMS.md`.
 
 Prefer constructs that express intent: collection `map`, `filter`, and
 `reduce` instead of manual accumulation when they preserve semantics; a range
-or collection `for` instead of a managed counter; and tensor operations instead
-of scalar loops where their shapes and behavior match. Do not force a rewrite
-when effects, ordering, empty inputs, or error behavior would differ.
+or collection `for` (with `until`/`if` guards where appropriate) instead of a
+managed counter; and tensor operations instead of scalar loops where their
+shapes and behavior match. Do not force a rewrite when effects, ordering, empty
+inputs, or error behavior would differ.
 
 Find version-matched examples with `faber corpus --help` and
 `faber corpus search <term>`, then inspect one with `faber corpus show <id>`.
@@ -147,28 +221,22 @@ any proposed replacement with the installed compiler.
 
 ## Review checklist
 
-- Use `for exclusive n` or `for inclusive n` for a zero-start range, and
-  `for from xs` for a collection walk. Aligned collections can be walked with
-  `with`; nested ranges can be expressed in one loop head. Search the corpus
-  for `lockstep` and inspect the example before changing a loop.
-- Use `.map`, `.filter`, or `.reduce` when the operation and its ordering are
-  equivalent; Faber closure parameters are typed. For tensor reductions,
-  investigate `reduce via sum` or `reduce via max` and use the appropriate
-  number of `at` indices. Empty-input behavior matters.
-- Prefer the language's range glyphs (`‥` exclusive, `…` inclusive), explicit
-  optional union (`T ∪ none`), and inference type hole (`_`) over syntax from
-  another language. For conversions and fallible calls, search the corpus for
-  the operation and preserve its error handling rather than assuming a cast.
-- Pick one reader locale per file. Keep its keywords, types, and methods in that
-  locale, including in any proposed replacement.
+- Use `for exclusive n` or `for inclusive n` for zero-start ranges, `for reverse`
+  for descending intervals, and `for from xs` for collection walks. Aligned
+  collections walk together with `with`; nested ranges share one loop head.
+  Search the corpus for `lockstep` before changing a loop.
+- Use `.map`, `.filter`, or `.reduce` when operation and ordering match; Faber
+  closure parameters are typed. For tensor reductions, use `reduce via sum` /
+  `reduce via max` with matching `at` indices; mind empty-input behavior.
+- Prefer range glyphs (`‥`/`…`), `T ∪ none`, `_` type holes, `↤` when the
+  destination fixes the type, `console.out ⇇`, `«…»`, `pass`, and `unsigned`
+  for non-negative counts/indices. Preserve error handling on failable calls.
+- Pick one reader locale per file and keep keywords, types, and methods in that
+  locale, including in proposed replacements.
 
 A style finding is not a compiler error: distinguish invalid code from a legal
-but less direct form. If the more direct construct cannot preserve the original
-semantics, explain the constraint rather than proposing it as a mechanical fix.
-
-For each finding, name the source location and classify it as invalid or
-non-preferred; cite an installed corpus example or compiler diagnostic and
-show the smallest behavior-preserving change. Check rewritten code rather than
-assuming a proposed form compiles. Do not report a hand-written loop merely
-because it is a loop: a deliberate ordering, mutation, early exit, or error
-boundary can make a more compact expression inappropriate.
+but less direct form. Classify each finding as invalid or non-preferred, cite
+an installed corpus example or compiler diagnostic, and show the smallest
+behavior-preserving change checked by the compiler. Do not flag a hand-written
+loop solely for being a loop when ordering, mutation, early exit, or an error
+boundary depends on it.
