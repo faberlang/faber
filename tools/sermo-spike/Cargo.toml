@@ -11,9 +11,11 @@ crate-type = ["staticlib"]
 path = "target/runtime/lib.rs"
 
 [features]
+compact = ["dep:faber-rt-rust"]
 test-counters = []
 
 [dependencies]
+faber-rt-rust = { path = "../../emitters-rs/rust/runtime/rust", optional = true, default-features = false }
 corosensei = "=0.3.4"
 faber-rt-v1-core = { path = "../../runtime/rt-v1-core" }
 allocator-api2 = "0.2.21"

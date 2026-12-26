@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+import from "norma:time"
+
+answer '@bench/streams:sequence' (signed id) generator → signed {
+    for exclusive 100 let i {
+        yield id * 100 + i
+    }
+}
+
+fn advance(channel<signed, signed> stream, signed expected) → void {
+    let frame<signed> ∪ none item ← stream.receive<signed>().get()
+    assert item?data ⁇ (-1) ≡ expected
+}
+
+fn sweep(list<channel<signed, signed>> streams, signed stride, signed round) → void {
+    let signed total ← streams.length() / stride
+    for exclusive total let i {
+        let signed id ← (total - 1 - i) * stride + stride - 1
+        advance(streams[id], id * 100 + round)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    let signed count ↤ args[0] ⊥ 0
+    let signed stride ↤ args[1] ⊥ 0
+    let signed ms ↤ args[2] ⊥ 0
+    assert count ≻ 0 and stride ≻ 0 and count % stride ≡ 0 and ms ≻ 0
+    mut list<channel<signed, signed>> streams ← []
+    let signed start ← time.monotonic()
+
+    for exclusive count let id {
+        streams.append(open '@bench/streams:sequence' (id))
+    }
+    assert streams.length() ≡ count
+    let signed opened ← time.monotonic()
+    sweep(streams, stride, 0)
+    let signed idle ← time.monotonic()
+    time.sleep(ms)
+    let signed wake ← time.monotonic()
+    sweep(streams, stride, 1)
+    let signed swept ← time.monotonic()
+
+    for from streams let stream {
+        assert stream.receive<signed>().finish() ≡ status.cancel
+    }
+    let signed end ← time.monotonic()
+    console.out ⇇ "streams=§ stride=§ open_ns=§ first_ns=§ idle_ns=§ resume_ns=§ close_ns=§\n"(count, stride, opened - start, idle - opened, wake - idle, swept - wake, end - swept)
+}

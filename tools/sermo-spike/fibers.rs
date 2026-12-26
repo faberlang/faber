@@ -2,6 +2,9 @@
 //! No coroutine may migrate or outlive its Faber arena. Native Faber frames
 //! must return via their cancellation branch, never by unwinding across C.
 use super::Arena;
+#[cfg(feature = "compact")]
+#[path = "compact.rs"]
+pub(crate) mod compact;
 use corosensei::{Coroutine, CoroutineResult, Yielder, stack::DefaultStack};
 use std::{
     cell::{Cell, RefCell},
@@ -83,6 +86,8 @@ impl Stream {
     }
 }
 pub(crate) fn reset_producers() {
+    #[cfg(feature = "compact")]
+    compact::reset();
     let left = LIVE.with_borrow(HashMap::len);
     loop {
         let entries = LIVE.with_borrow_mut(std::mem::take);
@@ -138,6 +143,14 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
     id: i64,
     out: *mut i64,
 ) -> i8 {
+    #[cfg(feature = "compact")]
+    if id < 0 {
+        let item = compact::next(id);
+        if !out.is_null() {
+            unsafe { out.write(item.unwrap_or(0)) }
+        }
+        return i8::from(item.is_some());
+    }
     // No borrow across switches. A producer may pull another producer.
     let stream = LIVE.with_borrow_mut(|live| live.remove(&id));
     let (status, value) = if let Some(mut stream) = stream {
@@ -178,6 +191,11 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_fail(_: *const Arena, value: i
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_producer_finish(_: *const Arena, id: i64) {
+    #[cfg(feature = "compact")]
+    if id < 0 {
+        compact::finish(id);
+        return;
+    }
     if let Some(stream) = LIVE.with_borrow_mut(|live| live.remove(&id)) {
         stream.cancel();
     }
