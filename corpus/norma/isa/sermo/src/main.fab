@@ -4,15 +4,52 @@ locale = "en"
 +++ faber
 # A linked handler and its dispatcher must agree on the call index and stack.
 import from "norma:lir"
+import from "norma:lir/validate" let validator
 import from "norma:isa/sermo" let plan_ir
 import from "norma:isa/sermo_lower"
 import from "norma:isa/sermo_validate" let verifier
 
-main {
+fn must_validate(string source) → validator.ValidatedLir {
+    do {
+        return lir.validate_proof(lir.decode(source))
+    }
+    catch err {
+        let _ ? ← err
+        panic "expected valid LIR"
+    }
+}
+
+fn has_const_i32(list<plan_ir.Step> steps, signed want) → bool {
+    for from steps let step {
+        match step {
+            case ConstI32 let value {
+                if value ≡ want then return true
+            }
+            case _ { }
+        }
+    }
+
+    return false
+}
+
+fn has_invoke(list<plan_ir.Step> steps, signed want) → bool {
+    for from steps let step {
+        match step {
+            case Invoke let index {
+                if index ≡ want then return true
+            }
+            case _ { }
+        }
+    }
+
+    return false
+}
+
+fn check_linked_handler() → void {
     let string source ← «(lir (schema 1) (name "answer")↵(entries (entry export "__faber_answer" fn1))↵(functions↵(fn fn0 "echo" (sig (cc fast) (params i32) (rets i32))↵(block bb0 (params (v0 i32)) (ret v0)))↵(fn fn1 "__faber_answer" (sig (cc c) (params i32 i32) (rets i32))↵(block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i32)) (call fn0 v1)) (ret v2)))))»
 
     do {
-        let plan_ir.VerifiedPlan plan ← sermo_lower.lower(lir.validate_proof(lir.decode(source)))
+        let plan_ir.VerifiedPlan plan ← sermo_lower.lower(must_validate(source))
         verifier.check(plan)
         assert plan.functions.length() ≡ 2
         assert plan.exports.length() ≡ 1
@@ -20,8 +57,53 @@ main {
         assert plan.exports[0].index ≡ plan.imports.length() + 1
     }
     catch err {
+        let _ ? ← err
         assert false
     }
+}
+
+fn check_text_literal() → void {
+    let string source ← «(lir (schema 1) (name "text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly #true) (bytes 5 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»
+
+    do {
+        let plan_ir.VerifiedPlan plan ← sermo_lower.lower(must_validate(source))
+        verifier.check(plan)
+        assert plan.imports.length() ≡ 1
+        assert plan.imports[0].name ≡ "__faber_rt_v1_text_from_mem"
+        assert plan.data.length() ≡ 13
+        assert ((plan.data[8] ↦ u8) ↦ signed) ≡ 104
+        assert ((plan.data[12] ↦ u8) ↦ signed) ≡ 111
+        assert plan.functions.length() ≡ 1
+        assert has_const_i32(plan.functions[0].steps, 8)
+        assert has_const_i32(plan.functions[0].steps, 5)
+        assert has_invoke(plan.functions[0].steps, 0)
+        assert plan.exports.length() ≡ 1
+        assert plan.exports[0].name ≡ "hello"
+        assert plan.exports[0].index ≡ plan.imports.length()
+    }
+    catch err {
+        let _ ? ← err
+        assert false
+    }
+}
+
+fn check_incorrect_text_length() → void {
+    let string source ← «(lir (schema 1) (name "bad_text_literal")↵(data↵(obj data0 "__faber_str_0" (align 8) (readonly #true) (bytes 4 0 0 0 0 0 0 0 104 101 108 108 111)))↵(entries (entry export "hello" fn0))↵(functions↵(fn fn0 "hello" (sig (cc fast) (params) (rets ptr))↵(block bb0 (inst (res (v0 ptr)) (data.addr data0)) (ret v0)))))»
+    let validator.ValidatedLir valid ← must_validate(source)
+
+    do {
+        let plan_ir.VerifiedPlan ? ← sermo_lower.lower(valid)
+        assert false
+    }
+    catch err {
+        assert err ≡ "incorrect text length"
+    }
+}
+
+main {
+    check_linked_handler()
+    check_text_literal()
+    check_incorrect_text_length()
 }
 
 +++ text stdout
