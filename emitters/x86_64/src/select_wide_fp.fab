@@ -57,6 +57,11 @@ import from "norma:isa/wide"
 import from "norma:lir/types"
 import from "./encode"
 
+@ conversion
+fn string_from_encode_error(encode.EncodeError err) → string {
+    return encode.format_encode_error(err)
+}
+
 const signed SIGN_BIT_I64 = -9223372036854775807 - 1
 const signed I64_MAX_VAL = 9223372036854775807
 const inf I64_SIGN_INF = 9223372036854775808
@@ -1150,7 +1155,7 @@ fn emit_wide_logic(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs
     store_pair_from(mut buf, dst, encode.SCRATCH1, encode.SCRATCH2)
 }
 
-fn emit_wide_shift(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs, PairLoc amt) → void {
+fn emit_wide_shift(mut encode.CodeBuf buf, ir.BitOp op, PairLoc dst, PairLoc lhs, PairLoc amt) → void ⇥ string {
     let string l_ge64 ← next_label(buf, "wsh_ge64")
     let string l_done ← next_label(buf, "wsh_done")
     push_wide_scratch(mut buf)
