@@ -847,7 +847,7 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
     let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
-    let output = run_corpus(suite.path(), "rust");
+    let output = run_full_corpus(suite.path(), "rust");
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -866,7 +866,7 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
         hello_with_stdout("Salve, Munde!\n"),
     )
     .expect("valid program");
-    let output = run_corpus(suite.path(), "rust");
+    let output = run_full_corpus(suite.path(), "rust");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
@@ -884,7 +884,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
     let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
-    let output = run_corpus(suite.path(), "canonical");
+    let output = run_full_corpus(suite.path(), "canonical");
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -903,7 +903,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
         hello_with_stdout("Salve, Munde!\n"),
     )
     .expect("valid program");
-    let output = run_corpus(suite.path(), "canonical");
+    let output = run_full_corpus(suite.path(), "canonical");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         records(&output.stdout)[0]["status"],
@@ -1142,13 +1142,17 @@ fn probe_suite(suite_extra: &str, case_extra: &str) -> tempfile::TempDir {
     temp
 }
 
+fn run_full_corpus(suite: &std::path::Path, target: &str) -> std::process::Output {
+    Command::new(full_faber())
+        .args(["corpus", "--target", target])
+        .arg(suite)
+        .output()
+        .expect("run full corpus suite")
+}
+
+// Loader diagnostics must work before emitter discovery, even in a bare-only build.
 fn run_corpus(suite: &std::path::Path, target: &str) -> std::process::Output {
-    let binary = if matches!(target, "rust" | "canonical") {
-        full_faber()
-    } else {
-        PathBuf::from(env!("CARGO_BIN_EXE_faber-bare"))
-    };
-    Command::new(binary)
+    Command::new(env!("CARGO_BIN_EXE_faber-bare"))
         .args(["corpus", "--target", target])
         .arg(suite)
         .output()
@@ -1179,7 +1183,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
     )
     .expect("write nullable-list regression");
 
-    let passed = run_corpus(suite.path(), "canonical");
+    let passed = run_full_corpus(suite.path(), "canonical");
     assert!(
         passed.status.success(),
         "{}\n{}",
@@ -1199,7 +1203,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
         with_stdout(regression, "false\nfalse\n"),
     )
     .expect("wrong golden");
-    let failed = run_corpus(suite.path(), "canonical");
+    let failed = run_full_corpus(suite.path(), "canonical");
     assert!(failed.status.success());
     let rows = records(&failed.stdout);
     assert_eq!(rows[0]["phase"], "run");
@@ -1207,7 +1211,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
     assert_eq!(rows.last().expect("summary")["failed"], 1);
 
     // Canonical always judges the program oracle, not merely formatting and lint.
-    let again = run_corpus(suite.path(), "canonical");
+    let again = run_full_corpus(suite.path(), "canonical");
     assert_eq!(again.status.code(), Some(0));
     assert_eq!(records(&again.stdout)[0]["status"], "fail");
     assert_eq!(records(&again.stdout)[0]["phase"], "run");
@@ -1697,6 +1701,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
             .args(["corpus", "--target", target])
             .arg(suite.path())
             .env("HOME", empty_home.path())
+            .env("FABER_BARE_PLUGIN_DIR", empty_home.path())
             .env("PATH", "")
             .output()
             .expect("run corpus");
