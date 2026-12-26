@@ -1370,6 +1370,60 @@ impl WindowOps<metal::CommandBuffer, metal::ComputeCommandEncoder, SampleStore>
 /// that last names them completes; retired buffers reclaim asynchronously by
 /// noticing that completion, with no byte cap and no host wait. Handle ids
 /// are never reused, so a retired id cannot alias a later allocation.
+/// Per-process Metal device, bounded command queues, and compiled pipeline cache shared
+/// across logical partitions hosted by one worker process on the same physical Metal GPU.
+///
+/// Sharing `MTLDevice`, command queues, and compiled `MTLComputePipelineState`s keeps
+/// `MTLCommandQueue` counts and MSL shader compilations bounded (`O(K / 64)` queues and
+/// 1 compile per worker) while preserving strict per-partition private buffers, memory
+/// budgets, window machines, and staging rings.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct SharedMetalContext {
+    device: metal::Device,
+    queue: metal::CommandQueue,
+    pipelines: std::sync::Arc<
+        std::sync::Mutex<BTreeMap<Vec<u8>, BTreeMap<String, metal::ComputePipelineState>>>,
+    >,
+    zero_fill: std::sync::Arc<std::sync::Mutex<Option<metal::ComputePipelineState>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl SharedMetalContext {
+    /// Open one shared Metal context sized for `partitions` logical partitions on `registry_id`.
+    ///
+    /// Allocates a single `MTLCommandQueue` with `max(64, partitions * 4)` command-buffer slots
+    /// so lazy per-partition encoding never exhausts Metal's default 64-buffer queue cap while
+    /// keeping system-wide live Metal queues strictly `1` per worker process.
+    ///
+    /// # Errors
+    ///
+    /// Returns `E_METAL_UNAVAILABLE` when no physical device reports `registry_id`.
+    pub fn open_for_partitions(registry_id: u64, partitions: u32) -> MetalResult<Self> {
+        const SLOTS_PER_PARTITION: u64 = 4;
+        let device = metal::Device::all()
+            .into_iter()
+            .find(|device| device.registry_id() == registry_id)
+            .ok_or_else(|| {
+                MetalError::new(
+                    E_METAL_UNAVAILABLE,
+                    format!("Metal device {registry_id} is unavailable"),
+                    false,
+                )
+            })?;
+        let max_buffers = u64::from(partitions.max(1))
+            .saturating_mul(SLOTS_PER_PARTITION)
+            .max(64);
+        let queue = device.new_command_queue_with_max_command_buffer_count(max_buffers);
+        Ok(Self {
+            device,
+            queue,
+            pipelines: std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new())),
+            zero_fill: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        })
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub struct SystemMetalDriver {
     device: metal::Device,
@@ -1377,6 +1431,8 @@ pub struct SystemMetalDriver {
     /// Counter resolves are independent of newer launch windows and must not
     /// be ordered behind them on the window queue.
     resolve_queue: metal::CommandQueue,
+    /// Optional per-process shared pipeline/queue context for multi-partition workers.
+    shared: Option<SharedMetalContext>,
     modules: BTreeMap<HandleId, MetalModule>,
     buffers: BTreeMap<HandleId, MetalBufferSlot>,
     next: u64,
@@ -1427,6 +1483,7 @@ impl SystemMetalDriver {
             device,
             queue,
             resolve_queue,
+            shared: None,
             modules: BTreeMap::new(),
             buffers: BTreeMap::new(),
             next: 1,
@@ -1444,6 +1501,34 @@ impl SystemMetalDriver {
             counters: DriverCounters::default(),
             compile_timing: radix_device_core::runtime::ModuleCompileTiming::default(),
         })
+    }
+
+    /// Construct a private-buffer [`SystemMetalDriver`] sharing its `MTLDevice`, bounded
+    /// command queue, and compiled pipeline cache from `shared`.
+    #[must_use]
+    pub fn open_shared(shared: &SharedMetalContext, _slot: usize) -> Self {
+        Self {
+            device: shared.device.clone(),
+            queue: shared.queue.clone(),
+            resolve_queue: shared.queue.clone(),
+            shared: Some(shared.clone()),
+            modules: BTreeMap::new(),
+            buffers: BTreeMap::new(),
+            next: 1,
+            windows: WindowMachine::new(WindowConfig {
+                timed_window_cap: GPU_SAMPLE_LAUNCH_CAPACITY,
+                untimed_window_cap: UNTIMED_WINDOW_LAUNCHES,
+                max_in_flight: MAX_IN_FLIGHT_WINDOWS,
+            }),
+            pending_bound: BTreeSet::new(),
+            retired_buffers: Vec::new(),
+            retired_modules: Vec::new(),
+            staging: StagingRing::default(),
+            counter_set: None,
+            zero_fill_pipeline: None,
+            counters: DriverCounters::default(),
+            compile_timing: radix_device_core::runtime::ModuleCompileTiming::default(),
+        }
     }
 
     /// Whether this driver could create its timestamp counter sample buffer,
@@ -1691,6 +1776,17 @@ impl SystemMetalDriver {
         if let Some(pipeline) = &self.zero_fill_pipeline {
             return Ok(pipeline.clone());
         }
+        let cached = self.shared.as_ref().and_then(|shared| {
+            shared
+                .zero_fill
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        });
+        if let Some(cached) = cached {
+            self.zero_fill_pipeline = Some(cached.clone());
+            return Ok(cached);
+        }
         let options = metal::CompileOptions::new();
         options.set_fast_math_enabled(false);
         let library = self
@@ -1720,6 +1816,12 @@ impl SystemMetalDriver {
                     false,
                 )
             })?;
+        if let Some(shared) = &self.shared {
+            *shared
+                .zero_fill
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pipeline.clone());
+        }
         self.zero_fill_pipeline = Some(pipeline.clone());
         Ok(pipeline)
     }
@@ -1882,6 +1984,21 @@ impl MetalDriver for SystemMetalDriver {
     }
 
     fn load_module(&mut self, source: &[u8]) -> MetalResult<HandleId> {
+        let cached = self.shared.as_ref().and_then(|shared| {
+            shared
+                .pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(source)
+                .cloned()
+        });
+        if let Some(cached) = cached {
+            let id = self.token()?;
+            self.modules.insert(id, MetalModule { pipelines: cached });
+            self.counters.module_loads += 1;
+            return Ok(id);
+        }
+        let raw_key = source;
         let (source, entries) = msl_source_and_entries(source)?;
         let options = metal::CompileOptions::new();
         // Fast math stays off for the whole module: it conforms to the device float
@@ -1940,6 +2057,13 @@ impl MetalDriver for SystemMetalDriver {
                     u64::try_from(pipeline_started.elapsed().as_nanos()).unwrap_or(u64::MAX),
                 );
             pipelines.insert(entry, pipeline);
+        }
+        if let Some(shared) = &self.shared {
+            shared
+                .pipelines
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(raw_key.to_vec(), pipelines.clone());
         }
         let id = self.token()?;
         self.modules.insert(id, MetalModule { pipelines });

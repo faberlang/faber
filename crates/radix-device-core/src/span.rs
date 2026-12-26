@@ -1923,7 +1923,9 @@ impl SpanningRuntime {
                             if class == PeerLinkClass::HostStaged {
                                 any_host_staged = true;
                             }
-                            intra_inner.insert((from, to), class);
+                            if class != axis_classes[last_axis] {
+                                intra_inner.insert((from, to), class);
+                            }
                         }
                     }
                 }

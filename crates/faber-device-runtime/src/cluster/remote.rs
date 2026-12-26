@@ -2202,8 +2202,10 @@ impl NodeClient {
     }
     /// Close control and pooled auxiliary channels gracefully (idempotent).
     fn close_now(&mut self) {
+        const MAX_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
         if !self.closed {
             self.closed = true;
+            drop(self.channel.set_timeout(MAX_CLOSE_TIMEOUT));
             if let Ok(req) = self.alloc_request()
                 && self
                     .channel
@@ -2441,13 +2443,13 @@ impl DeviceRuntime for RemotePartition {
         if peer.context != self.worker_id.0 {
             return Ok(PeerLinkClass::ClusterPeer);
         }
-        if self.device_kind == WorkerDeviceKind::Metal {
-            return Ok(PeerLinkClass::HostStaged);
-        }
         let node = self.lock_node();
         let peer_ordinal = node.partition_ordinals.get(&peer.device).copied();
         if peer_ordinal == Some(self.ordinal) {
             return Ok(PeerLinkClass::SameDevice);
+        }
+        if self.device_kind == WorkerDeviceKind::Metal {
+            return Ok(PeerLinkClass::HostStaged);
         }
         if node
             .non_peer_pairs
