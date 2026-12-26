@@ -1711,6 +1711,61 @@ fn prelude_conversion_raw(prelude: &[HirStatement], authored: DefId) -> Option<D
     })
 }
 
+/// Bound every prefix of a statically counted product without widening the
+/// arithmetic inside its term. Only inferred wide arithmetic participates:
+/// bounded machine-word products keep their existing checked accumulator.
+fn wide_product_accumulator(
+    checker: &mut TypeChecker<'_>,
+    source: &HirExpression,
+    body: &HirBlock,
+    term: TypeId,
+) -> Option<TypeId> {
+    use super::flow_range_produce::{hi_const, lo_const};
+    use radix_types::numeric_range::ExactRange;
+    use radix_types::numeric_width::MAX_STATIC_BIT_WIDTH;
+
+    let Type::SizedNumeric(Primitive::Int, width) = *checker.types.get(term) else {
+        return None;
+    };
+    if !width.is_wide_int() || !checker.exact_host_intervals() {
+        return None;
+    }
+    let [statement] = body.statements.as_slice() else {
+        return None;
+    };
+    let HirStatementKind::Return(Some(value)) = &statement.kind else {
+        return None;
+    };
+    let HirExpressionKind::Binary(op, lhs, rhs) = &value.kind else {
+        return None;
+    };
+    let count = super::lockstep::range_length_wide(source, checker.types)?;
+    if count <= handroll::Magnus::one() {
+        return None;
+    }
+    // The binder's scoped interval can be much tighter than its carrier.
+    // Large literal factors can themselves exceed the flow analysis envelope.
+    let operand = |expr: &HirExpression| {
+        let range = checker.range_of_expr(expr);
+        match (lo_const(&range), hi_const(&range)) {
+            (Some(lo), Some(hi)) if lo <= hi => Some(ExactRange::from_int_range((lo, hi))),
+            _ => checker.value_range(expr, None),
+        }
+    };
+    let factor = TypeChecker::binary_value_range(*op, &operand(lhs)?, &operand(rhs)?)?;
+    let max = factor.abs().hi.max(handroll::Magnus::one());
+    let hi = max
+        .potentia_within(&count, u64::from(MAX_STATIC_BIT_WIDTH))
+        .ok()?;
+    let lo = if width.is_signed_int() {
+        -&hi
+    } else {
+        handroll::Magnus::zero()
+    };
+    let required = ExactRange { lo, hi }.smallest_width();
+    (required.int_bit_width()? > width.int_bit_width()?).then(|| checker.width_type(required))
+}
+
 /// Type a reduction whose source is a written range: `reduce via sum from a ‥ b let k { … }`.
 ///
 /// The binder walks the range as a `for range` binder does, with the same type and the same
@@ -1784,6 +1839,7 @@ fn check_range_reduction_expr(
     }
     let boolean = checker.types.primitive(Primitive::Bool);
     let bodyless_value = binding.is_none() && body.is_none();
+    let mut product_accumulator = None;
     let term_ty = match (binding, body) {
         (None, None)
             if matches!(
@@ -1910,6 +1966,9 @@ fn check_range_reduction_expr(
                     term_ty = returns.checker.types.inferred_int(width);
                 }
             }
+            if op == HirReductionOp::Product {
+                product_accumulator = wide_product_accumulator(checker, source, body, term_ty);
+            }
             let released = match raw_binding {
                 Some((raw_id, _)) if !prelude.is_empty() => raw_id,
                 _ => binding.0,
@@ -1962,7 +2021,9 @@ fn check_range_reduction_expr(
         {
             term_ty
         }
-        HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
+        HirReductionOp::Sum | HirReductionOp::Product => {
+            product_accumulator.unwrap_or_else(|| checker.sum_result_type(term_ty))
+        }
         // First selects an integer range member, not its boolean predicate term.
         HirReductionOp::First => bound,
         _ => term_ty,
