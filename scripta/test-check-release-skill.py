@@ -38,7 +38,14 @@ class ReleaseSkillExamples(unittest.TestCase):
         self.assertTrue(CHECKER["contract_for"](blocks[0].info).skipped)
         self.assertFalse(CHECKER["contract_for"](blocks[1].info).ok)
 
-    def _make_stub_faber(self, root: Path, log_path: Path, fail_test: bool = False) -> Path:
+    def _make_stub_faber(
+        self,
+        root: Path,
+        log_path: Path,
+        fail_test: bool = False,
+        fail_run: bool = False,
+        run_stdout: str = "",
+    ) -> Path:
         stub = root / "fake-faber"
         script = (
             f"#!{sys.executable}\n"
@@ -54,6 +61,11 @@ class ReleaseSkillExamples(unittest.TestCase):
             f"if cmd == 'test' and ({fail_test!r} or 'BROKEN' in sibling_text or 'FAIL_THIS' in target_text):\n"
             "    print('error: test failed', file=sys.stderr)\n"
             "    sys.exit(65)\n"
+            "if cmd == 'run':\n"
+            f"    if {fail_run!r} or 'BROKEN' in sibling_text or 'FAIL_RUN' in target_text:\n"
+            "        print('error: runtime trap', file=sys.stderr)\n"
+            "        sys.exit(70)\n"
+            f"    sys.stdout.write({run_stdout!r})\n"
         )
         stub.write_text(script, encoding="utf-8")
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
@@ -122,6 +134,55 @@ class ReleaseSkillExamples(unittest.TestCase):
             )
             checked, failed = CHECKER["check_file"](str(stub), md, tmp_path / "stage")
             self.assertEqual((checked, failed), (2, 1))
+
+    def test_fab_run_contract_checks_execution_and_stdout(self):
+        self.assertTrue(CHECKER["contract_for"]("fab run").run)
+        self.assertFalse(CHECKER["contract_for"]("fab run reject=E1038").valid)
+        self.assertFalse(CHECKER["contract_for"]("fab run fragment").valid)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log = tmp_path / "calls.log"
+            stub = self._make_stub_faber(tmp_path, log, run_stdout="10\n6\n2\n")
+            md = tmp_path / "skill.md"
+            md.write_text(
+                "```fab run\n+++ faber\nmain {}\n\n+++ text stdout\n10\n6\n2\n```\n",
+                encoding="utf-8",
+            )
+            checked, failed = CHECKER["check_file"](str(stub), md, tmp_path / "stage-ok")
+            self.assertEqual((checked, failed), (1, 0))
+            calls = [line.split(":")[0] for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(calls, ["check", "run"])
+
+            bad_md = tmp_path / "bad.md"
+            bad_md.write_text(
+                "```fab run\n+++ faber\nmain {}\n\n+++ text stdout\nwrong\n```\n",
+                encoding="utf-8",
+            )
+            checked, failed = CHECKER["check_file"](str(stub), bad_md, tmp_path / "stage-bad")
+            self.assertEqual((checked, failed), (1, 1))
+
+            trap_stub = self._make_stub_faber(tmp_path, tmp_path / "trap.log", fail_run=True)
+            plain_md = tmp_path / "plain.md"
+            plain_md.write_text("```fab run\nmain {}\n```\n", encoding="utf-8")
+            checked, failed = CHECKER["check_file"](str(trap_stub), plain_md, tmp_path / "stage-trap")
+            self.assertEqual((checked, failed), (1, 1))
+
+    def test_fab_run_waits_for_later_sibling_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            log = tmp_path / "calls.log"
+            stub = self._make_stub_faber(tmp_path, log)
+            md = tmp_path / "skill.md"
+            md.write_text(
+                "```fab run file=src/main.fab\nmain {}\n```\n"
+                "```fab file=src/lib.fab\n# BROKEN\n```\n",
+                encoding="utf-8",
+            )
+            checked, failed = CHECKER["check_file"](str(stub), md, tmp_path / "stage")
+            self.assertEqual((checked, failed), (2, 1))
+            calls = log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls[-1], "run:main.fab:# BROKEN")
 
 
 if __name__ == "__main__":
