@@ -46,7 +46,7 @@ tools/resident-spike/target/debug/metal 5 "$d/gpu65"
 If the lane hook has changed the generation fingerprint, regenerate before the ISA comparison.
 
 ```sh
-cargo build --offline --locked --manifest-path tools/resident-spike/Cargo.toml -p resident-spike --no-default-features --features bootstrap --bin spike-stage1
+bash tools/resident-spike/build --no-default-features --features bootstrap --bin spike-stage1
 ./scripta/generate-fab-emitters --faber "$PWD/tools/resident-spike/target/debug/spike-stage1" --out "$PWD/target/generated-emitters" isa
 bash tools/resident-spike/build --bin compiler
 tools/resident-spike/target/debug/compiler 3 target/spike/gpu3 >target/spike/isagpu.frames

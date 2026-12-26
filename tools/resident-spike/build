@@ -1,4 +1,15 @@
 #!/bin/bash
-set -eu
+# Materialize the standalone experiment in the ignored output tree.
+set -euo pipefail
+probe=tools/resident-spike
+dir="$probe/target/package"
+mkdir -p "$dir/src/bin"
+for f in Cargo.toml Cargo.lock; do
+    cmp -s "$probe/$f.in" "$dir/$f" || cp "$probe/$f.in" "$dir/$f"
+done
+for src in "$probe"/src/*.rs "$probe"/src/bin/*.rs; do
+    dest="$dir/${src#"$probe/"}"
+    cmp -s "$src" "$dest" || cp "$src" "$dest"
+done
 export FABER_GENERATED_EMITTERS_DIR="$PWD/target/generated-emitters"
-cargo build --locked --manifest-path tools/resident-spike/Cargo.toml -p resident-spike "$@"
+cargo build --locked --manifest-path "$dir/Cargo.toml" --target-dir "$PWD/$probe/target" -p resident-spike "$@"

@@ -8,6 +8,8 @@ Local experiment at 033d8978 on macOS arm64 with Faber 1.43.0. Run from the repo
 
 This is a trusted-input benchmark for arm64 macOS. Build the native bootstrap sources with `./scripta/generate-native radix-target` first. The standalone executor does not require the generated ISA provider. For in-process ISA compilation, follow the generation steps in [METAL.md](METAL.md). Use GNU awk, sed, split, timeout and jq. Run from the repository root. Large runs and intentional negative controls are opt-in.
 
+The build script stages source and pinned Cargo templates under `tools/resident-spike/target/package` for a standalone locked build. Run it again after source edits. This keeps the experiment separate from the compiler workspace and its default build.
+
 ```sh
 bash tools/resident-spike/build --no-default-features --bin resident-spike
 bash tools/resident-spike/prepare
