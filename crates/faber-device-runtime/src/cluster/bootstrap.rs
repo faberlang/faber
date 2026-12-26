@@ -33,7 +33,7 @@ use wire::{Credentials, WorkerId};
 const DEFAULT_JOIN_TIMEOUT_MS: u64 = 60_000;
 const MIN_JOIN_TIMEOUT_MS: u64 = 1_000;
 const MAX_JOIN_TIMEOUT_MS: u64 = 600_000;
-const DEFAULT_WORKER_TIMEOUT_MS: u64 = 30_000;
+pub(super) const DEFAULT_WORKER_TIMEOUT_MS: u64 = 30_000;
 const MAX_TOKEN_FILE_BYTES: u64 = 4096;
 
 /// Load the shared cluster bootstrap token from `--token-file`, failing closed if absent,
@@ -88,7 +88,7 @@ fn strip_ipv6_brackets(host: &str) -> &str {
         .unwrap_or(host)
 }
 
-fn format_host_port(host: &str, port: u16) -> String {
+pub(super) fn format_host_port(host: &str, port: u16) -> String {
     if host.starts_with('[') && host.ends_with(']') {
         format!("{host}:{port}")
     } else if host.contains(':') {
@@ -151,7 +151,7 @@ fn resolve_node0_endpoint_config(
     Ok((advertise_ip, node0_port, advertise_overridden))
 }
 
-fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
+pub(super) fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
     let ms = explicit_ms.unwrap_or(DEFAULT_JOIN_TIMEOUT_MS);
     if !(MIN_JOIN_TIMEOUT_MS..=MAX_JOIN_TIMEOUT_MS).contains(&ms) {
         return Err(format!(
@@ -161,7 +161,7 @@ fn resolve_join_timeout(explicit_ms: Option<u64>) -> Result<Duration, String> {
     Ok(Duration::from_millis(ms))
 }
 
-fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
+pub(super) fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
     let unbracketed = strip_ipv6_brackets(host);
     if let Ok(ip) = unbracketed.parse::<IpAddr>() {
         return Ok(ip);
@@ -175,7 +175,7 @@ fn resolve_host_ip(host: &str, port: u16) -> Result<IpAddr, String> {
         .ok_or_else(|| format!("MASTER_ADDR `{host}` resolved to no addresses"))
 }
 
-fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, String> {
+pub(super) fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, String> {
     let preferred = SocketAddr::new(preferred_ip, port);
     match TcpListener::bind(preferred) {
         Ok(listener) => Ok(listener),
@@ -194,7 +194,10 @@ fn bind_with_fallback(preferred_ip: IpAddr, port: u16) -> Result<TcpListener, St
     }
 }
 
-fn san_entries_for_endpoint(endpoint: SocketAddr, server_name: Option<&str>) -> Vec<String> {
+pub(super) fn san_entries_for_endpoint(
+    endpoint: SocketAddr,
+    server_name: Option<&str>,
+) -> Vec<String> {
     let mut entries = vec![endpoint.ip().to_string()];
     if let Some(name) = server_name
         && !name.is_empty()
@@ -213,6 +216,7 @@ fn san_entries_for_endpoint(endpoint: SocketAddr, server_name: Option<&str>) -> 
 pub struct EnvBootstrapOptions {
     pub cli_device: Option<String>,
     pub cluster_device: Option<String>,
+    pub cluster_mesh: Option<String>,
     pub local_partitions: Option<u32>,
     pub expected_partitions: Option<usize>,
     pub token_file: Option<PathBuf>,
@@ -1025,7 +1029,7 @@ fn parse_optional_worker_node_rank() -> Result<Option<u32>, String> {
     }
 }
 
-fn bind_worker_listener(
+pub(super) fn bind_worker_listener(
     explicit_bind: Option<&str>,
     routed_local_ip: IpAddr,
 ) -> Result<(TcpListener, SocketAddr, bool, Option<String>), String> {
@@ -1200,6 +1204,7 @@ pub fn run_worker_join(opts: &WorkerJoinOptions) -> Result<(), String> {
         device_variant: device.as_str().to_owned(),
         partitions,
         build,
+        sub_cluster: None,
     };
     let auth = authenticate_join_request(&request, &challenge.nonce, &token)
         .map_err(|err| err.to_string())?;

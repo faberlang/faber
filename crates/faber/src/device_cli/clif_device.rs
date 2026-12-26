@@ -480,7 +480,7 @@ fn run_clif_jit_on_device_with(
                 Route::Default {
                     cluster: Some(topology),
                     ..
-                } => AdmittedDeviceSession::open_cluster(&input_path, topology.config.clone()),
+                } => AdmittedDeviceSession::open_cluster_topology(&input_path, (*topology).clone()),
                 _ => open_selected_device_session(&input_path, selection, shape),
             };
             let mut admitted = match admitted {

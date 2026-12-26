@@ -1017,3 +1017,118 @@ fn begin_collective_plan_validation_checks_completion_steps_and_targets() {
         Err(ProtocolError::Range)
     );
 }
+
+#[test]
+fn subcluster_admission_slab_window_and_subspan_messages_validate() {
+    let limits = Limits::default();
+
+    // Sub-cluster controller reporting 512 leaf partitions with 1 representative descriptor.
+    let sub_admission = Admission {
+        protocol: PROTOCOL_VERSION,
+        artifact_abi: ARTIFACT_ABI,
+        build: Digest([9; 32]),
+        identity: Identity {
+            worker: WorkerId(1),
+            incarnation: Incarnation([1; 16]),
+            role: ChannelRole::Worker,
+        },
+        device: DeviceClass::Cuda,
+        partitions: 512,
+        memory_bytes: 512 * 1024 * 1024,
+        threads: 0,
+        features: FEATURE_GPU_ASYNC
+            | FEATURE_PEER_FANOUT
+            | FEATURE_AXIS_COLLECTIVE
+            | FEATURE_SUBCLUSTER,
+        limits: limits.clone(),
+        partition_descriptors: vec![gpu_descriptor(0)],
+        non_peer_pairs: Vec::new(),
+    };
+    sub_admission
+        .validate_self()
+        .expect("valid sub-cluster admission");
+
+    // Valid AllocSlabWindow round-trips and passes validation.
+    let slab_msg = Message::AllocSlabWindow {
+        handle: handle(),
+        global_len_bytes: 4096,
+        spec: WireSlabSpec {
+            row_bytes: 4,
+            align_rows: 1,
+            halo_bytes: 4,
+        },
+        owned_lo: 1024,
+        owned_hi: 2048,
+        extent_lo: 1020,
+        extent_hi: 2052,
+        zeroed: true,
+    };
+    wrap(slab_msg.clone())
+        .validate(&limits)
+        .expect("valid AllocSlabWindow");
+    let encoded = postcard::to_allocvec(&slab_msg).expect("encode");
+    let decoded: Message = postcard::from_bytes(&encoded).expect("decode");
+    assert_eq!(decoded, slab_msg);
+
+    // Inverted slab window is rejected.
+    let bad_slab = Message::AllocSlabWindow {
+        handle: handle(),
+        global_len_bytes: 4096,
+        spec: WireSlabSpec {
+            row_bytes: 4,
+            align_rows: 1,
+            halo_bytes: 4,
+        },
+        owned_lo: 2048,
+        owned_hi: 1024,
+        extent_lo: 1020,
+        extent_hi: 2052,
+        zeroed: false,
+    };
+    assert_eq!(wrap(bad_slab).validate(&limits), Err(ProtocolError::Range));
+
+    // Valid SubmitSubSpan passes validation; inverted unit range is rejected.
+    let sub_launch = SubSpanLaunch {
+        artifact: ArtifactId(1),
+        entry: "smooth_slab".to_owned(),
+        logical_call: 3,
+        grid: [16, 1, 1],
+        block: [32, 1, 1],
+        args: vec![GpuArg::Buffer {
+            handle: handle(),
+            offset_bytes: 0,
+            span_bytes: 1032,
+            write_version: None,
+        }],
+        span: WireLaunchSpan::Split {
+            lane_range_arg: WireInlineWord {
+                argument: 1,
+                offset_bytes: 0,
+            },
+            lanes: 512,
+            own_writes: vec![WireUnitWrite {
+                argument: 0,
+                base_bytes: 0,
+                bytes_per_unit: 4,
+                extent: WireUnitExtent::Whole,
+            }],
+            min_nonzero_u32: Vec::new(),
+            fault_records: Vec::new(),
+            slab_bindings: Vec::new(),
+        },
+        unit_start: 128,
+        unit_end: 256,
+        completion: CompletionId(7),
+    };
+    wrap(Message::SubmitSubSpan(sub_launch.clone()))
+        .validate(&limits)
+        .expect("valid SubmitSubSpan");
+
+    let mut bad_sub = sub_launch;
+    bad_sub.unit_start = 300;
+    bad_sub.unit_end = 256;
+    assert_eq!(
+        wrap(Message::SubmitSubSpan(bad_sub)).validate(&limits),
+        Err(ProtocolError::Range)
+    );
+}

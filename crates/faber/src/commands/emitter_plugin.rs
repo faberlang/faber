@@ -3868,6 +3868,7 @@ pub(crate) fn dispatch_external_run(
         || args.worker_port.is_some()
         || args.advertise_addr.is_some()
         || args.cluster_device.is_some()
+        || args.cluster_mesh.is_some()
         || diagnostics.no_diagnostics
         || diagnostics.diagnostics_locale.is_some()
         || diagnostics.deny_warnings

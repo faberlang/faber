@@ -70,7 +70,7 @@ use wire::{
 /// Local error text plus an optional protocol or explicit wire fault category.
 /// Converting plain text loses category information; operation-specific fallbacks cover that case.
 #[derive(Debug)]
-struct WorkerError {
+pub(super) struct WorkerError {
     /// Detail for stderr or the local caller; not included in a wire `Fault` response.
     message: String,
     /// Original protocol failure, or `None` for runtime and other text-only failures.
@@ -2754,7 +2754,11 @@ impl Drop for LocalWorker {
 
 /// Wrap a response in the configured session and the originating request ID.
 /// This constructs metadata only; the channel still enforces session and message limits.
-fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) -> Envelope {
+pub(super) fn response(
+    config: &ClusterWorkerConfig,
+    request: RequestId,
+    message: Message,
+) -> Envelope {
     Envelope {
         job: config.job,
         session: config.session,
@@ -2770,7 +2774,7 @@ fn response(config: &ClusterWorkerConfig, request: RequestId, message: Message) 
 /// metadata in the channel; admission messages are subsequently checked by the transport.
 /// Returns the certificate-bound identity, or text on absent membership, capability
 /// construction failure, or channel authorization failure. Does not itself exchange frames.
-fn authorize(
+pub(super) fn authorize(
     channel: &mut Channel,
     config: &ClusterWorkerConfig,
     build: Digest,
@@ -2952,13 +2956,13 @@ fn transfer_to_peer(
 }
 
 /// Persistent per-destination mTLS peer channel reused across transfer steps.
-struct PooledPeerChannel {
-    channel: Channel,
+pub(super) struct PooledPeerChannel {
+    pub(super) channel: Channel,
     next_request: u64,
 }
 
 impl PooledPeerChannel {
-    fn next_request_id(&mut self) -> Result<RequestId, String> {
+    pub(super) fn next_request_id(&mut self) -> Result<RequestId, String> {
         self.next_request = self
             .next_request
             .checked_add(1)
@@ -2973,7 +2977,7 @@ impl PooledPeerChannel {
 /// run in parallel without head-of-line blocking, while repeated steps to the same remote
 /// worker reuse one TLS 1.3 connection with zero extra handshakes.
 #[derive(Default)]
-struct PeerChannelPool {
+pub(super) struct PeerChannelPool {
     slots: Mutex<BTreeMap<wire::WorkerId, Arc<Mutex<Option<PooledPeerChannel>>>>>,
     connect_count: AtomicU64,
     closed: AtomicBool,
@@ -2989,7 +2993,7 @@ impl PeerChannelPool {
             .clone()
     }
 
-    fn connect_count(&self) -> u64 {
+    pub(super) fn connect_count(&self) -> u64 {
         self.connect_count.load(Ordering::Acquire)
     }
 
@@ -3067,7 +3071,7 @@ impl PeerChannelPool {
         }
     }
 
-    fn with_channel<T>(
+    pub(super) fn with_channel<T>(
         &self,
         config: &ClusterWorkerConfig,
         member: &super::config::MemberConfig,
@@ -3109,7 +3113,7 @@ impl PeerChannelPool {
         result
     }
 
-    fn close_all(&self, config: &ClusterWorkerConfig) {
+    pub(super) fn close_all(&self, config: &ClusterWorkerConfig) {
         const MAX_SHUTDOWN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
         const SLOT_POLL_INTERVAL: Duration = Duration::from_millis(5);
         self.closed.store(true, Ordering::Release);
