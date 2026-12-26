@@ -376,49 +376,65 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, signed expr_id,
     }
 }
 
+fn validate_function_origin(ir.AirDocument doc, ir.AirFunction func, signed len, mut list<ValidationError> errs) → void {
+    if func.origin ≺ 0 or func.origin ≽ len {
+        errs.append(variant InvalidOrigin { reason ← "dangling function origin o§"(func.origin) })
+        return
+    }
+
+    let types.OriginEntry entry ← doc.origins[func.origin]
+
+    if entry.def_id ≢ func.source or entry.span.start ≢ func.span.start or entry.span.end ≢ func.span.end {
+        errs.append(variant InvalidOrigin { reason ← "function origin o§ does not own f§"(func.origin, func.id) })
+    }
+}
+
+fn validate_binding_origin(ir.AirDocument doc, ir.AirFunction func, ir.AirBinding bind, signed len, mut list<ValidationError> errs) → void {
+    if bind.origin ≺ 0 or bind.origin ≽ len {
+        errs.append(variant InvalidOrigin { reason ← "dangling binding origin o§"(bind.origin) })
+        return
+    }
+
+    let types.OriginEntry entry ← doc.origins[bind.origin]
+
+    if entry.def_id ≢ func.source or entry.span.start ≢ bind.span.start or entry.span.end ≢ bind.span.end {
+        errs.append(variant InvalidOrigin { reason ← "binding origin o§ does not own v§ in f§"(bind.origin, bind.value, func.id) })
+    }
+}
+
+fn validate_function_origins(ir.AirDocument doc, ir.AirFunction func, signed len, mut list<ValidationError> errs) → void {
+    validate_function_origin(doc, func, len, mut errs)
+
+    for from func.bindings let bind {
+        validate_binding_origin(doc, func, bind, len, mut errs)
+    }
+}
+
+fn validate_vjp_origin(ir.AirDocument doc, signed idx, types.OriginEntry entry, mut list<ValidationError> errs) → void {
+    match entry.role {
+        case Vjp let primal_fn, primal_bind {
+            let ir.AirFunction ∪ none primal ← find_function_by_id(doc.functions, primal_fn)
+
+            if primal ≡ null {
+                errs.append(variant InvalidOrigin { reason ← "vjp origin o§ references missing primal f§"(idx, primal_fn) })
+            }
+            elif ¬ block_contains_binding(primal, primal.body, primal_bind) {
+                errs.append(variant InvalidOrigin { reason ← "vjp origin o§ references missing primal binding v§ in f§"(idx, primal_bind, primal_fn) })
+            }
+        }
+        case _ {}
+    }
+}
+
 fn validate_origins(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     let signed len ← doc.origins.length()
 
     for from doc.functions let func {
-        if func.origin ≺ 0 or func.origin ≽ len {
-            errs.append(variant InvalidOrigin { reason ← "dangling function origin o§"(func.origin) })
-        }
-        else {
-            let types.OriginEntry entry ← doc.origins[func.origin]
-
-            if entry.def_id ≢ func.source or entry.span.start ≢ func.span.start or entry.span.end ≢ func.span.end {
-                errs.append(variant InvalidOrigin { reason ← "function origin o§ does not own f§"(func.origin, func.id) })
-            }
-        }
-
-        for from func.bindings let bind {
-            if bind.origin ≺ 0 or bind.origin ≽ len {
-                errs.append(variant InvalidOrigin { reason ← "dangling binding origin o§"(bind.origin) })
-            }
-            else {
-                let types.OriginEntry entry ← doc.origins[bind.origin]
-
-                if entry.def_id ≢ func.source or entry.span.start ≢ bind.span.start or entry.span.end ≢ bind.span.end {
-                    errs.append(variant InvalidOrigin { reason ← "binding origin o§ does not own v§ in f§"(bind.origin, bind.value, func.id) })
-                }
-            }
-        }
+        validate_function_origins(doc, func, len, mut errs)
     }
 
     for from doc.origins at [i] let entry {
-        match entry.role {
-            case Vjp let primal_fn, primal_bind {
-                let ir.AirFunction ∪ none primal ← find_function_by_id(doc.functions, primal_fn)
-
-                if primal ≡ null {
-                    errs.append(variant InvalidOrigin { reason ← "vjp origin o§ references missing primal f§"(i, primal_fn) })
-                }
-                elif ¬ block_contains_binding(primal, primal.body, primal_bind) {
-                    errs.append(variant InvalidOrigin { reason ← "vjp origin o§ references missing primal binding v§ in f§"(i, primal_bind, primal_fn) })
-                }
-            }
-            case _ {}
-        }
+        validate_vjp_origin(doc, i, entry, mut errs)
     }
 }
 
@@ -451,69 +467,80 @@ fn returned_binding_vjp_primal(ir.AirFunction func) → signed ∪ none {
     return null
 }
 
+fn build_param_positions(ir.AirFunction primal) → map<signed, signed> {
+    mut map<signed, signed> param_pos ← empty
+
+    for from primal.params at [pos] let param {
+        param_pos[param.value] ← pos
+    }
+
+    return param_pos
+}
+
+fn validate_companion_wrt(types.CompanionLink link, ir.AirFunction primal, mut list<ValidationError> errs) → void {
+    let map<signed, signed> param_pos ← build_param_positions(primal)
+    mut set<signed> seen_wrt ← empty
+    mut signed last_pos ← -1
+
+    for from link.wrt let v {
+        if ¬ param_pos.has(v) {
+            errs.append(variant InvalidCompanion { reason ← "companion wrt v§ is not a parameter of f§"(v, link.primal) })
+            continue
+        }
+
+        if seen_wrt.has(v) {
+            errs.append(variant InvalidCompanion { reason ← "duplicate wrt parameter v§"(v) })
+            continue
+        }
+
+        seen_wrt.add(v)
+        let signed pos ← param_pos[v]
+
+        if ¬ link.explicit_wrt and last_pos ≽ 0 and pos ≼ last_pos {
+            errs.append(variant InvalidCompanion { reason ← "inferred wrt v§ is not in declaration order"(v) })
+        }
+
+        last_pos ← pos
+    }
+}
+
+fn validate_companion_link(ir.AirDocument doc, types.CompanionLink link, mut set<signed> seen_primals, mut list<ValidationError> errs) → void {
+    if seen_primals.has(link.primal) {
+        errs.append(variant InvalidCompanion { reason ← "duplicate companion for primal f§"(link.primal) })
+        return
+    }
+
+    seen_primals.add(link.primal)
+
+    if link.primal ≡ link.backward {
+        errs.append(variant InvalidCompanion { reason ← "companion primal and backward are both f§"(link.primal) })
+        return
+    }
+
+    let ir.AirFunction ∪ none primal_fn ← find_function_by_id(doc.functions, link.primal)
+    let ir.AirFunction ∪ none backward_fn ← find_function_by_id(doc.functions, link.backward)
+
+    if primal_fn ≡ null or backward_fn ≡ null {
+        errs.append(variant InvalidCompanion { reason ← "companion references missing function f§/f§"(link.primal, link.backward) })
+        return
+    }
+
+    let ir.AirFunction primal ← primal_fn
+    let ir.AirFunction backward ← backward_fn
+    let signed ∪ none ret_vjp ← returned_binding_vjp_primal(backward)
+
+    if ret_vjp ≢ null and ret_vjp ≢ link.primal {
+        errs.append(variant InvalidCompanion { reason ← "companion primal f§ result vjp names f§"(link.primal, ret_vjp) })
+    }
+
+    validate_companion_wrt(link, primal, mut errs)
+}
+
 fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     mut set<signed> seen_primals ← empty
 
     for from doc.companions let link {
-        if seen_primals.has(link.primal) {
-            errs.append(variant InvalidCompanion { reason ← "duplicate companion for primal f§"(link.primal) })
-            continue
-        }
-
-        seen_primals.add(link.primal)
-
-        if link.primal ≡ link.backward {
-            errs.append(variant InvalidCompanion { reason ← "companion primal and backward are both f§"(link.primal) })
-            continue
-        }
-
-        let ir.AirFunction ∪ none primal_fn ← find_function_by_id(doc.functions, link.primal)
-        let ir.AirFunction ∪ none backward_fn ← find_function_by_id(doc.functions, link.backward)
-
-        if primal_fn ≡ null or backward_fn ≡ null {
-            errs.append(variant InvalidCompanion { reason ← "companion references missing function f§/f§"(link.primal, link.backward) })
-            continue
-        }
-
-        let ir.AirFunction primal ← primal_fn
-        let ir.AirFunction backward ← backward_fn
-        let signed ∪ none ret_vjp ← returned_binding_vjp_primal(backward)
-
-        if ret_vjp ≢ null and ret_vjp ≢ link.primal {
-            errs.append(variant InvalidCompanion { reason ← "companion primal f§ result vjp names f§"(link.primal, ret_vjp) })
-        }
-
-        mut map<signed, signed> param_pos ← empty
-
-        for from primal.params at [pos] let param {
-            param_pos[param.value] ← pos
-        }
-
-        mut set<signed> seen_wrt ← empty
-        mut signed last_pos ← -1
-
-        for from link.wrt let v {
-            if ¬ param_pos.has(v) {
-                errs.append(variant InvalidCompanion { reason ← "companion wrt v§ is not a parameter of f§"(v, link.primal) })
-                continue
-            }
-
-            if seen_wrt.has(v) {
-                errs.append(variant InvalidCompanion { reason ← "duplicate wrt parameter v§"(v) })
-                continue
-            }
-
-            seen_wrt.add(v)
-            let signed pos ← param_pos[v]
-
-            if ¬ link.explicit_wrt {
-                if last_pos ≽ 0 and pos ≼ last_pos {
-                    errs.append(variant InvalidCompanion { reason ← "inferred wrt v§ is not in declaration order"(v) })
-                }
-
-                last_pos ← pos
-            }
-        }
+        validate_companion_link(doc, link, mut seen_primals, mut errs)
     }
 }
 
@@ -534,73 +561,87 @@ fn check_type_id(signed type_count, signed id, string what, mut list<ValidationE
     }
 }
 
+fn validate_record_type_fields(list<types.AirType> type_table, signed ty_idx, list<types.RecordFieldType> fields, mut list<ValidationError> errs) → void {
+    mut string prev ← ""
+    mut bool has_prev ← false
+
+    for from fields let f {
+        if has_prev and f.name ≼ prev {
+            errs.append(variant UnsortedRecordFields { ty ← ty_idx, field ← f.name })
+        }
+
+        prev ← f.name
+        has_prev ← true
+        check_prior_type(type_table, f.ty, ty_idx, "record field", mut errs)
+    }
+}
+
+fn validate_type_entry(list<types.AirType> type_table, signed idx, types.AirType entry, mut list<ValidationError> errs) → void {
+    match entry {
+        case Tensor let elem, ? {
+            match elem {
+                case types.TypeElement.Ref let target then check_prior_type(type_table, target, idx, "tensor element", mut errs)
+                case _ {}
+            }
+        }
+        case types.AirType.Tuple let members {
+            for from members let target {
+                check_prior_type(type_table, target, idx, "tuple member", mut errs)
+            }
+        }
+        case types.AirType.Record let fields then validate_record_type_fields(type_table, idx, fields, mut errs)
+        case _ {}
+    }
+}
+
+fn validate_expr_type_handles(signed count, ir.AirExpr expr, mut list<ValidationError> errs) → void {
+    match expr {
+        case ScaledContraction let contract, ? {
+            check_type_id(count, contract.peer, "scaled-contraction peer", mut errs)
+            check_type_id(count, contract.element, "scaled-contraction element", mut errs)
+            check_type_id(count, contract.weights, "scaled-contraction weights", mut errs)
+            check_type_id(count, contract.scales, "scaled-contraction scales", mut errs)
+
+            if contract.biases ≢ null {
+                check_type_id(count, contract.biases, "scaled-contraction biases", mut errs)
+            }
+        }
+        case RoutedContraction let contract, ? {
+            check_type_id(count, contract.bank, "routed-contraction bank", mut errs)
+            check_type_id(count, contract.ids, "routed-contraction ids", mut errs)
+            check_type_id(count, contract.gates, "routed-contraction gates", mut errs)
+            check_type_id(count, contract.x, "routed-contraction x", mut errs)
+            check_type_id(count, contract.result, "routed-contraction result", mut errs)
+        }
+        case _ {}
+    }
+}
+
+fn validate_function_type_handles(signed count, ir.AirFunction func, mut list<ValidationError> errs) → void {
+    check_type_id(count, func.return_ty, "function return", mut errs)
+
+    for from func.params let param {
+        check_type_id(count, param.ty, "parameter", mut errs)
+    }
+
+    for from func.bindings let bind {
+        check_type_id(count, bind.ty, "binding", mut errs)
+    }
+
+    for from func.exprs let expr {
+        validate_expr_type_handles(count, expr, mut errs)
+    }
+}
+
 fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     let signed count ← doc.types.length()
 
     for from doc.types at [i] let entry {
-        match entry {
-            case Tensor let elem, ? {
-                match elem {
-                    case types.TypeElement.Ref let target then check_prior_type(doc.types, target, i, "tensor element", mut errs)
-                    case _ {}
-                }
-            }
-            case types.AirType.Tuple let members {
-                for from members let target {
-                    check_prior_type(doc.types, target, i, "tuple member", mut errs)
-                }
-            }
-            case types.AirType.Record let fields {
-                mut string prev ← ""
-                mut bool has_prev ← false
-
-                for from fields let f {
-                    if has_prev and f.name ≼ prev {
-                        errs.append(variant UnsortedRecordFields { ty ← i, field ← f.name })
-                    }
-
-                    prev ← f.name
-                    has_prev ← true
-                    check_prior_type(doc.types, f.ty, i, "record field", mut errs)
-                }
-            }
-            case _ {}
-        }
+        validate_type_entry(doc.types, i, entry, mut errs)
     }
 
     for from doc.functions let func {
-        check_type_id(count, func.return_ty, "function return", mut errs)
-
-        for from func.params let param {
-            check_type_id(count, param.ty, "parameter", mut errs)
-        }
-
-        for from func.bindings let bind {
-            check_type_id(count, bind.ty, "binding", mut errs)
-        }
-
-        for from func.exprs let expr {
-            match expr {
-                case ScaledContraction let contract, ? {
-                    check_type_id(count, contract.peer, "scaled-contraction peer", mut errs)
-                    check_type_id(count, contract.element, "scaled-contraction element", mut errs)
-                    check_type_id(count, contract.weights, "scaled-contraction weights", mut errs)
-                    check_type_id(count, contract.scales, "scaled-contraction scales", mut errs)
-
-                    if contract.biases ≢ null {
-                        check_type_id(count, contract.biases, "scaled-contraction biases", mut errs)
-                    }
-                }
-                case RoutedContraction let contract, ? {
-                    check_type_id(count, contract.bank, "routed-contraction bank", mut errs)
-                    check_type_id(count, contract.ids, "routed-contraction ids", mut errs)
-                    check_type_id(count, contract.gates, "routed-contraction gates", mut errs)
-                    check_type_id(count, contract.x, "routed-contraction x", mut errs)
-                    check_type_id(count, contract.result, "routed-contraction result", mut errs)
-                }
-                case _ {}
-            }
-        }
+        validate_function_type_handles(count, func, mut errs)
     }
 }
 
