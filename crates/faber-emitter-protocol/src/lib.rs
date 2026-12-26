@@ -10,9 +10,10 @@ mod discovery;
 mod exit_status;
 
 pub use discovery::{
-    Discovered, TOOLCHAIN_DIR_ENV, canonical_exe_parent_root, canonical_external_target,
-    development_links_dir, discover, discover_in, in_process_emitter, in_process_path,
-    is_executable, search_dirs, search_dirs_from, valid_name,
+    Discovered, TOOLCHAIN_DIR_ENV, allows_linked_target, canonical_exe_parent_root,
+    canonical_external_target, development_links_dir, discover, discover_in, in_process_emitter,
+    in_process_path, is_executable, restrict_first_party_targets, search_dirs, search_dirs_from,
+    valid_name,
 };
 pub use faber_emitter_api;
 
