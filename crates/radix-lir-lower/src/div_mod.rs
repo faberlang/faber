@@ -56,6 +56,23 @@ pub(super) fn const_int_operand(op: &MirOperand) -> Option<ConstInt> {
     }
 }
 
+/// Choose the expected scalar hint for a `div`/`mod` operand so a non-negative
+/// constant does not inherit a signed destination policy against an unsigned
+/// peer (for example `u128 / 2 -> i8` or `u128 % 10 -> i128`).
+pub(super) fn div_mod_const_hint(
+    const_val: Option<ConstInt>,
+    peer_info: Option<ScalarInfo>,
+    dst_info: ScalarInfo,
+) -> Option<ScalarInfo> {
+    if matches!(const_val, Some(ConstInt::Pos(_) | ConstInt::Zero))
+        && let Some(peer) = peer_info
+        && peer.is_unsigned()
+    {
+        return Some(peer);
+    }
+    Some(dst_info)
+}
+
 /// Mirror `lower_constant` / `lower_magnus_scalar_fallback` scalar info selection
 /// without emitting an `Op::Const` instruction.
 fn const_int_scalar_info(op: &MirOperand, expected: Option<ScalarInfo>) -> Option<ScalarInfo> {
@@ -66,7 +83,7 @@ fn const_int_scalar_info(op: &MirOperand, expected: Option<ScalarInfo>) -> Optio
         MirConstant::Int(n) => {
             let info = expected.unwrap_or(scalar(Ty::I64, ScalarPolicy::TrappingSigned, 64));
             if info.is_unsigned() && info.bit_width == 128 {
-                return None;
+                return (*n >= 0).then_some(info);
             }
             if !info.ty.is_float()
                 && info.int_range().is_some_and(|(lo, hi)| {
