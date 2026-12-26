@@ -99,7 +99,10 @@ main args args exit args.count {}
     assert "Usage: tool" in execute(code, 0, "--help")
     for bad in ["--count", "--count=abc", "--unknown", "--count=9223372036854775808"]:
         execute(code, 2, bad)
-    refuse(doc.replace("(schema 4)", "(schema 2)"))
+    mir2 = run(FABER, "emit", "--target", "mir", "-", data="main { assert 1 + 1 ≡ 2 }\n").stdout
+    execute(run(PLUGIN, "emit", data=mir2).stdout, 0)
+    refuse(mir2.replace("(schema 2)", "(schema 99)"))
+    refuse(doc.replace("(schema 4)", "(schema 99)"))
     refuse(doc.replace(f"(header {version}", "(header 999"))
     refuse(doc + doc)
     refuse(doc.split("+++ sexp mir")[0])
