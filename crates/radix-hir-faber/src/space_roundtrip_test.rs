@@ -1,0 +1,909 @@
+//! Round-trip formatting and locale conversion tests for computational spaces,
+//! axes, constraints, `∴` expression methods, point types/constructors, and
+//! derived space algebra (#3031).
+
+use crate::{FaberCodegen, FormatStyle, KeywordSurface, TypeBindingKind, wrap_faber_source};
+use radix_hir::{
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
+    HirObjectField, HirObjectKey, HirSpaceConstraint, HirSpaceExpr, HirSpaceExprKind,
+};
+use radix_lexer::{Interner, KeywordId, Span, TokenKind, lex_with_locale_pack};
+use radix_semantic::locale::{
+    KeywordSurface as PackSurface, LocalePack, workspace_locale_pack_path,
+};
+use radix_syntax::{CallablePosture, GenericParamKind, SpaceBinOp, SpaceConstraintPolarity};
+use radix_types::{AppliedArg, IndexExpr, Primitive, SpaceRef, TypeTable, USER_DEF_ID_BASE};
+
+struct Surface<'a>(PackSurface<'a>);
+
+impl KeywordSurface for Surface<'_> {
+    fn keyword(&self, kind: TokenKind) -> &str {
+        self.0.keyword(kind)
+    }
+
+    fn contextual_keyword(&self, id: KeywordId) -> &str {
+        self.0.contextual_keyword(id)
+    }
+
+    fn preserve_template_application_sugar(&self) -> bool {
+        self.0.preserve_template_application_sugar()
+    }
+
+    fn intrinsic_surface(&self, canonical: &str) -> Option<String> {
+        self.0.intrinsic_surface(canonical).map(str::to_owned)
+    }
+
+    fn type_surface(&self, kind: TypeBindingKind) -> &str {
+        self.0.type_surface(kind)
+    }
+}
+
+fn load_pack(locale: &str) -> LocalePack {
+    LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack")
+}
+
+fn analyze_and_emit(
+    source: &str,
+    from_locale: &str,
+    to_locale: &str,
+    style: FormatStyle,
+) -> (String, radix_hir::HirModule, Interner) {
+    let from_pack = load_pack(from_locale);
+    let to_pack = load_pack(to_locale);
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &from_pack));
+    assert!(
+        parsed.success(),
+        "parse failed ({from_locale}): {:?}\n{source}",
+        parsed.errors
+    );
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(from_pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(
+        analysis.success(),
+        "analysis failed ({from_locale}): {:?}\n{source}",
+        analysis.diagnostics
+    );
+    let surface = Surface(PackSurface::locale(&to_pack));
+    let hir = analysis.hir.expect("hir");
+    let code = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .with_format_style(style)
+        .generate(&hir, &analysis.presentation, &surface)
+        .expect("codegen")
+        .code;
+    (code, hir, parsed.interner)
+}
+
+fn space_expr_shape(interner: &Interner, expr: &HirSpaceExpr) -> String {
+    match &expr.kind {
+        HirSpaceExprKind::Named { path, .. } => path
+            .iter()
+            .map(|sym| interner.resolve(*sym))
+            .collect::<Vec<_>>()
+            .join("."),
+        HirSpaceExprKind::Paren(inner) => format!("({})", space_expr_shape(interner, inner)),
+        HirSpaceExprKind::Specialize { base, .. } => {
+            format!("{}<..>", space_expr_shape(interner, base))
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            let polarities: Vec<&str> = constraints
+                .iter()
+                .map(|c| match c.polarity {
+                    SpaceConstraintPolarity::With => "with",
+                    SpaceConstraintPolarity::Without => "without",
+                })
+                .collect();
+            format!(
+                "{}{{{}}}",
+                space_expr_shape(interner, base),
+                polarities.join(",")
+            )
+        }
+        HirSpaceExprKind::Binary { left, op, right } => {
+            let op_s = match op {
+                SpaceBinOp::Product => "×",
+                SpaceBinOp::Intersection => "∩",
+                SpaceBinOp::Union => "∪",
+                SpaceBinOp::Difference => "∖",
+            };
+            format!(
+                "[{} {op_s} {}]",
+                space_expr_shape(interner, left),
+                space_expr_shape(interner, right)
+            )
+        }
+    }
+}
+
+fn space_ref_shape(
+    names: &handroll::FxHashMap<DefId, radix_lexer::Symbol>,
+    interner: &Interner,
+    space: &SpaceRef,
+) -> String {
+    match space {
+        SpaceRef::Named(def_id) => names
+            .get(def_id)
+            .map_or("?".to_owned(), |sym| interner.resolve(*sym).to_owned()),
+        SpaceRef::Specialize { base, .. } => {
+            format!("{}<..>", space_ref_shape(names, interner, base))
+        }
+        SpaceRef::Refine { base, .. } => {
+            format!("{}{{..}}", space_ref_shape(names, interner, base))
+        }
+        SpaceRef::Binary { left, op, right } => {
+            let op_s = match op {
+                SpaceBinOp::Product => "×",
+                SpaceBinOp::Intersection => "∩",
+                SpaceBinOp::Union => "∪",
+                SpaceBinOp::Difference => "∖",
+            };
+            format!(
+                "[{} {op_s} {}]",
+                space_ref_shape(names, interner, left),
+                space_ref_shape(names, interner, right)
+            )
+        }
+    }
+}
+
+fn collect_def_names(
+    hir: &radix_hir::HirModule,
+) -> handroll::FxHashMap<DefId, radix_lexer::Symbol> {
+    let mut map = handroll::FxHashMap::default();
+    for item in &hir.items {
+        if let HirItemKind::Space(space) = &item.kind {
+            map.insert(item.def_id, space.name);
+        }
+    }
+    map
+}
+
+#[test]
+fn space_formatting_is_idempotent_and_preserves_grouping_polarity_and_therefore() {
+    let source = "\
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+
+    fn samples() → size ∴ edge * edge * channels
+}
+
+space A {
+    axis size x ∈ [1, 2]
+}
+
+space B {
+    axis size y ∈ [3, 4]
+}
+
+space C {
+    axis size z ∈ [5, 6]
+}
+
+space Small = Patch<size 8> {
+    with edge ≼ 4
+    without channels ≡ 3
+}
+
+space SingleRefine = Patch<size 8> { with edge ≼ 4 }
+
+space Grouped = (A ∪ B) × C
+
+space Ungrouped = A ∪ B × C
+
+space LeftDiff = A ∖ B ∖ C
+
+space RightDiff = A ∖ (B ∖ C)
+
+space RefineProduct = (A × B) { with x ≡ 1 }
+
+space ProductWithRefine = A × B { with y ≡ 3 }
+
+fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A ∪ B × C> r) → point<A ∖ (B ∖ C)> {
+    let point<Patch<size 8>> updated ← point<Patch<size 8>> { edge ← 4 } from p
+    let point<Small> refined ← point<Small> { edge ← 4, channels ← 1 }
+    let point<A ∖ B> empty ← point<A ∖ B> {}
+    return point<A ∖ (B ∖ C)> { x ← 1 }
+}
+";
+
+    for style in [
+        FormatStyle::Preserve,
+        FormatStyle::Common,
+        FormatStyle::Canonical,
+        FormatStyle::Compact,
+    ] {
+        let (first, hir1, interner1) = analyze_and_emit(source, "en", "en", style);
+        let (second, hir2, interner2) = analyze_and_emit(&first, "en", "en", style);
+        assert_eq!(
+            first, second,
+            "formatting must be idempotent under {style:?}\n--- first ---\n{first}\n--- second ---\n{second}"
+        );
+
+        assert!(
+            first.contains("∴"),
+            "must retain ∴ under {style:?}:\n{first}"
+        );
+        assert!(
+            first.contains("with Side % edge ≡ 0"),
+            "must retain `with` under {style:?}:\n{first}"
+        );
+        assert!(
+            first.contains("without edge ≡ 4 and channels ≡ 3"),
+            "must retain `without` under {style:?}:\n{first}"
+        );
+        assert!(
+            first.contains(
+                "space Small = Patch<size 8> {\n    with edge ≼ 4\n    without channels ≡ 3\n}"
+            ),
+            "must retain multiline derived refinement:\n{first}"
+        );
+        assert!(
+            first.contains("space SingleRefine = Patch<size 8> { with edge ≼ 4 }"),
+            "must retain single-line derived refinement:\n{first}"
+        );
+        assert!(
+            first.contains("space Grouped = (A ∪ B) × C"),
+            "must retain `(A ∪ B) × C` grouping:\n{first}"
+        );
+        assert!(
+            first.contains("space Ungrouped = A ∪ B × C"),
+            "must retain `A ∪ B × C` grouping:\n{first}"
+        );
+        assert!(
+            first.contains("space LeftDiff = A ∖ B ∖ C"),
+            "must retain `A ∖ B ∖ C`:\n{first}"
+        );
+        assert!(
+            first.contains("space RightDiff = A ∖ (B ∖ C)"),
+            "must retain `A ∖ (B ∖ C)`:\n{first}"
+        );
+        assert!(
+            first.contains("space RefineProduct = (A × B) { with x ≡ 1 }"),
+            "must retain `(A × B) {{ with x ≡ 1 }}`:\n{first}"
+        );
+        assert!(
+            first.contains("space ProductWithRefine = A × B { with y ≡ 3 }"),
+            "must retain `A × B {{ with y ≡ 3 }}`:\n{first}"
+        );
+        assert!(
+            first.contains("point<(A ∪ B) × C>"),
+            "must retain grouping in point<(A ∪ B) × C>:\n{first}"
+        );
+        assert!(
+            first.contains("point<A ∪ B × C>"),
+            "must retain precedence in point<A ∪ B × C>:\n{first}"
+        );
+        assert!(
+            first.contains("point<A ∖ (B ∖ C)>"),
+            "must retain right-assoc grouping in point<A ∖ (B ∖ C)>:\n{first}"
+        );
+        assert!(
+            first.contains("point<Patch<size 8>> { edge ← 4 } from p"),
+            "must retain PointConstruct with from spread:\n{first}"
+        );
+        assert!(
+            first.contains("point<Small> { edge ← 4, channels ← 1 }"),
+            "must retain PointConstruct on derived refinement:\n{first}"
+        );
+
+        let find_derived = |hir: &radix_hir::HirModule, interner: &Interner, name: &str| {
+            hir.items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    HirItemKind::Space(s) if interner.resolve(s.name) == name => {
+                        s.derived.as_ref().map(|d| space_expr_shape(interner, d))
+                    }
+                    _ => None,
+                })
+                .expect("derived space")
+        };
+
+        assert_eq!(
+            find_derived(&hir1, &interner1, "Grouped"),
+            "[([A ∪ B]) × C]"
+        );
+        assert_eq!(
+            find_derived(&hir2, &interner2, "Grouped"),
+            "[([A ∪ B]) × C]"
+        );
+        assert_eq!(
+            find_derived(&hir1, &interner1, "Ungrouped"),
+            "[A ∪ [B × C]]"
+        );
+        assert_eq!(
+            find_derived(&hir2, &interner2, "Ungrouped"),
+            "[A ∪ [B × C]]"
+        );
+        assert_eq!(find_derived(&hir1, &interner1, "LeftDiff"), "[[A ∖ B] ∖ C]");
+        assert_eq!(find_derived(&hir2, &interner2, "LeftDiff"), "[[A ∖ B] ∖ C]");
+        assert_eq!(
+            find_derived(&hir1, &interner1, "RightDiff"),
+            "[A ∖ ([B ∖ C])]"
+        );
+        assert_eq!(
+            find_derived(&hir2, &interner2, "RightDiff"),
+            "[A ∖ ([B ∖ C])]"
+        );
+        assert_eq!(
+            find_derived(&hir1, &interner1, "RefineProduct"),
+            "([A × B]){with}"
+        );
+        assert_eq!(
+            find_derived(&hir1, &interner1, "ProductWithRefine"),
+            "[A × B{with}]"
+        );
+    }
+}
+
+#[test]
+fn space_en_la_en_roundtrip_recovers_equivalent_declarations() {
+    let source_en = "\
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+
+    fn samples() → size ∴ edge * edge * channels
+}
+
+space A {
+    axis size x ∈ [1, 2]
+}
+
+space B {
+    axis size y ∈ [3, 4]
+}
+
+space C {
+    axis size z ∈ [5, 6]
+}
+
+space Small = Patch<size 8> {
+    with edge ≼ 4
+    without channels ≡ 3
+}
+
+space Grouped = (A ∪ B) × C
+
+space Ungrouped = A ∪ B × C
+
+space MultilineDiff = A
+    ∖ B
+    ∖ C
+
+fn use_points(point<Patch<size 8>> p, list<point<Patch<size 16>>> ps) → point<(A ∪ B) × C> {
+    let point<Patch<size 8>> next ← point<Patch<size 8>> { edge ← 4 } from p
+    let point<Small> refined ← point<Small> { edge ← 4, channels ← 1 }
+    let point<A ∖ B> empty ← point<A ∖ B> {}
+    return point<(A ∪ B) × C> { x ← 1 }
+}
+";
+
+    let (en_canonical, _, _) = analyze_and_emit(source_en, "en", "en", FormatStyle::Preserve);
+    let (la_code, _, _) = analyze_and_emit(source_en, "en", "la", FormatStyle::Preserve);
+
+    assert!(
+        la_code.contains("spatium Patch<magnitudo Side>"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("axis insignatus edge ∈ [2, 4, 8]"),
+        "{la_code}"
+    );
+    assert!(la_code.contains("cum Side % edge ≡ 0"), "{la_code}");
+    assert!(
+        la_code.contains("sine edge ≡ 4 et channels ≡ 3"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("functio samples() → insignatus ∴ edge * edge * channels"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains(
+            "spatium Small = Patch<magnitudo 8> {\n    cum edge ≼ 4\n    sine channels ≡ 3\n}"
+        ),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("spatium Grouped = (A ∪ B) × C"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("spatium Ungrouped = A ∪ B × C"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("spatium MultilineDiff = A ∖ B ∖ C"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("lista<punctum<Patch<magnitudo 16>>> ps"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("punctum<Patch<magnitudo 8>> { edge ← 4 } ex p"),
+        "{la_code}"
+    );
+    assert!(
+        la_code.contains("punctum<Small> { edge ← 4, channels ← 1 }"),
+        "{la_code}"
+    );
+
+    let (en_roundtrip, hir_rt, interner_rt) =
+        analyze_and_emit(&la_code, "la", "en", FormatStyle::Preserve);
+    assert_eq!(
+        en_roundtrip, en_canonical,
+        "en → la → en must match en → en\n--- en_canonical ---\n{en_canonical}\n--- en_roundtrip ---\n{en_roundtrip}"
+    );
+
+    // Verify structural preservation on the reparsed & re-analyzed HIR.
+    let patch = hir_rt
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(s) if interner_rt.resolve(s.name) == "Patch" => Some(s),
+            _ => None,
+        })
+        .expect("Patch space");
+    assert_eq!(patch.type_params.len(), 1);
+    assert_eq!(patch.type_params[0].kind, GenericParamKind::Size);
+    assert_eq!(interner_rt.resolve(patch.type_params[0].name), "Side");
+    assert_eq!(
+        patch
+            .axes
+            .iter()
+            .map(|a| interner_rt.resolve(a.name))
+            .collect::<Vec<_>>(),
+        vec!["edge", "channels"]
+    );
+    assert_eq!(patch.constraints.len(), 2);
+    assert_eq!(patch.constraints[0].polarity, SpaceConstraintPolarity::With);
+    assert_eq!(
+        patch.constraints[1].polarity,
+        SpaceConstraintPolarity::Without
+    );
+    assert_eq!(patch.methods.len(), 1);
+    assert_eq!(interner_rt.resolve(patch.methods[0].name), "samples");
+
+    let small = hir_rt
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(s) if interner_rt.resolve(s.name) == "Small" => Some(s),
+            _ => None,
+        })
+        .expect("Small space");
+    assert_eq!(
+        space_expr_shape(&interner_rt, small.derived.as_ref().unwrap()),
+        "Patch<..>{with,without}"
+    );
+
+    let diff = hir_rt
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Space(s) if interner_rt.resolve(s.name) == "MultilineDiff" => Some(s),
+            _ => None,
+        })
+        .expect("MultilineDiff space");
+    assert_eq!(
+        space_expr_shape(&interner_rt, diff.derived.as_ref().unwrap()),
+        "[[A ∖ B] ∖ C]"
+    );
+
+    // Check Type::Point and PointConstruct in `use_points`.
+    let en_pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(&en_roundtrip, &en_pack));
+    assert!(parsed.success());
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(en_pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success());
+    let rt_hir = analysis.hir.as_ref().unwrap();
+    let rt_names = collect_def_names(rt_hir);
+    let rt_fn = rt_hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if parsed.interner.resolve(f.name) == "use_points" => Some(f),
+            _ => None,
+        })
+        .unwrap();
+    let radix_types::Type::Point(ret_space) = analysis.types.get(rt_fn.ret_ty.unwrap()) else {
+        panic!("expected Type::Point");
+    };
+    assert_eq!(
+        space_ref_shape(&rt_names, &parsed.interner, ret_space),
+        "[[A ∪ B] × C]"
+    );
+
+    let body_stmts = &rt_fn.body.as_ref().unwrap().statements;
+    assert_eq!(body_stmts.len(), 4);
+    assert!(matches!(
+        &body_stmts[0].kind,
+        radix_hir::HirStatementKind::Local(l)
+            if matches!(
+                l.init.as_ref().map(|e| &e.kind),
+                Some(HirExpressionKind::PointConstruct { fields, .. })
+                    if fields.iter().any(|f| matches!(f.key, HirObjectKey::Spread(_)))
+            )
+    ));
+}
+
+#[test]
+fn point_construct_preserves_inline_refinement_and_spread_member_parens() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let span = Span::new(0, 0);
+
+    let patch_sym = interner.intern("Patch");
+    let edge_sym = interner.intern("edge");
+    let p_sym = interner.intern("p");
+    let f_sym = interner.intern("f");
+    let patch_def = DefId(USER_DEF_ID_BASE + 1);
+    let edge_def = DefId(USER_DEF_ID_BASE + 2);
+    let p_def = DefId(USER_DEF_ID_BASE + 3);
+    let fn_def = DefId(USER_DEF_ID_BASE + 4);
+
+    let size_8 = types.intern_index(IndexExpr::Literal(8));
+    let unsigned_ty = types.primitive(Primitive::Unsigned);
+    let point_ty = types.point(SpaceRef::Specialize {
+        base: Box::new(SpaceRef::Named(patch_def)),
+        args: vec![AppliedArg::Size(size_8)],
+    });
+
+    let space_expr = HirSpaceExpr {
+        id: HirId(1),
+        kind: HirSpaceExprKind::Refine {
+            base: Box::new(HirSpaceExpr {
+                id: HirId(2),
+                kind: HirSpaceExprKind::Specialize {
+                    base: Box::new(HirSpaceExpr {
+                        id: HirId(3),
+                        kind: HirSpaceExprKind::Named {
+                            def_id: Some(patch_def),
+                            path: vec![patch_sym],
+                        },
+                        span,
+                    }),
+                    args: vec![AppliedArg::Size(size_8)],
+                },
+                span,
+            }),
+            constraints: vec![HirSpaceConstraint {
+                polarity: SpaceConstraintPolarity::With,
+                annotations: Vec::new(),
+                predicate: HirExpression {
+                    id: HirId(4),
+                    kind: HirExpressionKind::Binary(
+                        radix_hir::HirBinOp::LtEq,
+                        Box::new(HirExpression {
+                            id: HirId(5),
+                            kind: HirExpressionKind::Path(edge_def),
+                            ty: Some(unsigned_ty),
+                            span,
+                        }),
+                        Box::new(HirExpression {
+                            id: HirId(6),
+                            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(4)),
+                            ty: Some(unsigned_ty),
+                            span,
+                        }),
+                    ),
+                    ty: Some(types.primitive(Primitive::Bool)),
+                    span,
+                },
+                span,
+            }],
+        },
+        span,
+    };
+
+    let construct_with_spread = HirExpression {
+        id: HirId(7),
+        kind: HirExpressionKind::PointConstruct {
+            space: space_expr,
+            target: point_ty,
+            fields: vec![
+                HirObjectField {
+                    key: HirObjectKey::Ident(edge_sym),
+                    value: Some(HirExpression {
+                        id: HirId(8),
+                        kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(4)),
+                        ty: Some(unsigned_ty),
+                        span,
+                    }),
+                },
+                HirObjectField {
+                    key: HirObjectKey::Spread(HirExpression {
+                        id: HirId(9),
+                        kind: HirExpressionKind::Path(p_def),
+                        ty: Some(point_ty),
+                        span,
+                    }),
+                    value: None,
+                },
+            ],
+        },
+        ty: Some(point_ty),
+        span,
+    };
+
+    let member_expr = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::Field(Box::new(construct_with_spread), edge_sym),
+        ty: Some(unsigned_ty),
+        span,
+    };
+
+    let module = radix_hir::HirModule {
+        items: vec![
+            HirItem {
+                annotations: Vec::new(),
+                id: HirId(11),
+                def_id: patch_def,
+                kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
+                    name: patch_sym,
+                    type_params: Vec::new(),
+                    derived: None,
+                    axes: vec![radix_hir::HirSpaceAxis {
+                        def_id: edge_def,
+                        name: edge_sym,
+                        ty: unsigned_ty,
+                        domain: HirExpression {
+                            id: HirId(12),
+                            kind: HirExpressionKind::Array(Vec::new()),
+                            ty: None,
+                            span,
+                        },
+                        annotations: Vec::new(),
+                        order: 0,
+                        span,
+                    }],
+                    axis_lookup: [(edge_sym, edge_def)].into_iter().collect(),
+                    constraints: Vec::new(),
+                    methods: Vec::new(),
+                    method_lookup: handroll::FxHashMap::default(),
+                }),
+                span,
+            },
+            HirItem {
+                annotations: Vec::new(),
+                id: HirId(13),
+                def_id: fn_def,
+                kind: HirItemKind::Function(Box::new(HirFunction {
+                    name: f_sym,
+                    type_params: Vec::new(),
+                    params: vec![radix_hir::HirParam {
+                        def_id: p_def,
+                        name: p_sym,
+                        ty: point_ty,
+                        mode: radix_hir::HirParamMode::Owned,
+                        optional: false,
+                        sponte: false,
+                        default: None,
+                        span,
+                    }],
+                    cli_args: None,
+                    ret_ty: Some(unsigned_ty),
+                    err_ty: None,
+                    body: Some(HirBlock {
+                        statements: vec![radix_hir::HirStatement {
+                            id: HirId(14),
+                            kind: radix_hir::HirStatementKind::Return(Some(member_expr)),
+                            span,
+                        }],
+                        expr: None,
+                        span,
+                        ..Default::default()
+                    }),
+                    posture: CallablePosture::SyncFinite,
+                    is_async: false,
+                    is_generator: false,
+                    is_readonly: false,
+                    is_capturing: false,
+                    is_pure: false,
+                    is_static: false,
+                    is_arena: false,
+                    is_kernel: false,
+                    field_walk_instance: false,
+                    field_walk_template: false,
+                    test: None,
+                })),
+                span,
+            },
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_is_async: false,
+        entry_args_name: None,
+    };
+
+    for (locale, expected) in [
+        (
+            "en",
+            "return (point<Patch<size 8> { with edge ≼ 4 }> { edge ← 4 } from p).edge",
+        ),
+        (
+            "la",
+            "redde (punctum<Patch<magnitudo 8> { cum edge ≼ 4 }> { edge ← 4 } ex p).edge",
+        ),
+    ] {
+        let pack = load_pack(locale);
+        let surface = Surface(PackSurface::locale(&pack));
+        let emitted = FaberCodegen::new(&types, &interner)
+            .generate(&module, &crate::empty_presentation(), &surface)
+            .expect("codegen")
+            .code;
+        assert!(emitted.contains(expected), "{locale}:\n{emitted}");
+        let reparsed = radix_parser::parse(lex_with_locale_pack(&emitted, &pack));
+        assert!(
+            reparsed.success(),
+            "{locale} reparse failed: {:?}\n{emitted}",
+            reparsed.errors
+        );
+    }
+}
+
+#[test]
+fn space_declarations_survive_wrapping() {
+    let source = "\
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    with Side % edge ≡ 0
+    fn samples() → size ∴ edge * edge
+}
+
+space Combined = (Patch<size 8> ∪ Patch<size 16>) { with edge ≼ 4 }
+
+fn make_pt(point<Patch<size 8>> p) → point<Patch<size 8>> {
+    return point<Patch<size 8>> { edge ← 4 } from p
+}
+";
+    let (emitted, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let en_pack = load_pack("en");
+    let wrapped = wrap_faber_source(&emitted, 36, Some(&en_pack));
+    let (reemitted, _, _) = analyze_and_emit(&wrapped, "en", "en", FormatStyle::Preserve);
+    assert_eq!(reemitted, emitted, "wrapped output:\n{wrapped}");
+}
+
+#[test]
+fn space_la_en_la_roundtrip_and_unparenthesized_hir_precedence() {
+    let source_la = "\
+spatium A {
+    axis magnitudo x ∈ [1, 2]
+}
+
+spatium B {
+    axis magnitudo y ∈ [3, 4]
+}
+
+spatium C {
+    axis magnitudo z ∈ [5, 6]
+}
+
+spatium InterUnion = A ∩ (B ∪ C)
+
+spatium UnionInter = (A ∪ B) ∩ C
+
+spatium TrailDiff = A ∖
+    B ∖
+    C
+
+functio pick(punctum<(A ∪ B) ∩ C> p, punctum<A ∩ (B ∪ C)> q) → punctum<A ∖ B ∖ C> {
+    redde punctum<A ∖ B ∖ C> { x ← 1 }
+}
+";
+
+    let (la_canonical, _, _) = analyze_and_emit(source_la, "la", "la", FormatStyle::Preserve);
+    let (en_code, _, _) = analyze_and_emit(source_la, "la", "en", FormatStyle::Preserve);
+    assert!(
+        en_code.contains("space InterUnion = A ∩ (B ∪ C)"),
+        "{en_code}"
+    );
+    assert!(
+        en_code.contains("space UnionInter = (A ∪ B) ∩ C"),
+        "{en_code}"
+    );
+    assert!(en_code.contains("space TrailDiff = A ∖ B ∖ C"), "{en_code}");
+    assert!(
+        en_code.contains("fn pick(point<(A ∪ B) ∩ C> p, point<A ∩ (B ∪ C)> q) → point<A ∖ B ∖ C>"),
+        "{en_code}"
+    );
+    let (la_roundtrip, _, _) = analyze_and_emit(&en_code, "en", "la", FormatStyle::Preserve);
+    assert_eq!(la_roundtrip, la_canonical);
+
+    // Verify unparenthesized HIR `HirSpaceExprKind::Binary` under `Specialize` / `Binary`
+    // emits necessary parens without `Paren` wrapper nodes.
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let span = Span::new(0, 0);
+    let a_sym = interner.intern("A");
+    let b_sym = interner.intern("B");
+    let c_sym = interner.intern("C");
+    let derived_sym = interner.intern("Derived");
+    let a_def = DefId(USER_DEF_ID_BASE + 10);
+    let b_def = DefId(USER_DEF_ID_BASE + 11);
+    let c_def = DefId(USER_DEF_ID_BASE + 12);
+    let derived_def = DefId(USER_DEF_ID_BASE + 13);
+    let size_8 = types.intern_index(IndexExpr::Literal(8));
+
+    let mk_named = |def_id, sym| HirSpaceExpr {
+        id: HirId(1),
+        kind: HirSpaceExprKind::Named {
+            def_id: Some(def_id),
+            path: vec![sym],
+        },
+        span,
+    };
+    let unparen_expr = HirSpaceExpr {
+        id: HirId(2),
+        kind: HirSpaceExprKind::Specialize {
+            base: Box::new(HirSpaceExpr {
+                id: HirId(3),
+                kind: HirSpaceExprKind::Binary {
+                    left: Box::new(HirSpaceExpr {
+                        id: HirId(4),
+                        kind: HirSpaceExprKind::Binary {
+                            left: Box::new(mk_named(a_def, a_sym)),
+                            op: SpaceBinOp::Union,
+                            right: Box::new(mk_named(b_def, b_sym)),
+                        },
+                        span,
+                    }),
+                    op: SpaceBinOp::Product,
+                    right: Box::new(mk_named(c_def, c_sym)),
+                },
+                span,
+            }),
+            args: vec![AppliedArg::Size(size_8)],
+        },
+        span,
+    };
+
+    let module = radix_hir::HirModule {
+        items: vec![HirItem {
+            annotations: Vec::new(),
+            id: HirId(5),
+            def_id: derived_def,
+            kind: HirItemKind::Space(radix_hir::HirSpaceDecl {
+                name: derived_sym,
+                type_params: Vec::new(),
+                derived: Some(unparen_expr),
+                axes: Vec::new(),
+                axis_lookup: handroll::FxHashMap::default(),
+                constraints: Vec::new(),
+                methods: Vec::new(),
+                method_lookup: handroll::FxHashMap::default(),
+            }),
+            span,
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_is_async: false,
+        entry_args_name: None,
+    };
+
+    let en_pack = load_pack("en");
+    let surface = Surface(PackSurface::locale(&en_pack));
+    let emitted = FaberCodegen::new(&types, &interner)
+        .generate(&module, &crate::empty_presentation(), &surface)
+        .expect("codegen")
+        .code;
+    assert_eq!(emitted, "space Derived = ((A ∪ B) × C)<size 8>\n");
+}

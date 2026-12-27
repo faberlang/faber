@@ -355,6 +355,14 @@ impl FaberCodegen<'_> {
                         member_only_defs.insert(method.def_id);
                     }
                 }
+                HirItemKind::Space(space) => {
+                    for axis in &space.axes {
+                        member_only_defs.insert(axis.def_id);
+                    }
+                    for method in &space.methods {
+                        member_only_defs.insert(method.def_id);
+                    }
+                }
                 _ => {}
             }
         }

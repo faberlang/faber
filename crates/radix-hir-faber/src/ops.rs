@@ -167,6 +167,13 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Ascribe { .. }
             | HirExpressionKind::Range { .. } => 13,
+            HirExpressionKind::PointConstruct { fields, .. }
+                if fields
+                    .iter()
+                    .any(|field| matches!(field.key, radix_hir::HirObjectKey::Spread(_))) =>
+            {
+                13
+            }
             // Postfix (call/method/field/index/optional/nonnull/readline)
             // and residual forms share precedence 14.
             _ => 14,

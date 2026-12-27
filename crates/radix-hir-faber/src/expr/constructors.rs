@@ -706,6 +706,16 @@ impl crate::FaberCodegen<'_> {
             .expr_surface
             .has_flag(owner, ExprWitnessFlags::INFERRED_CONSTRUCTOR);
         writer.write(if inferred { "_" } else { head_name });
+        self.write_braced_constructor_entries(entries, env, writer);
+    }
+
+    /// Emit `{ fields... } [ex spread...]` after a constructor head has been written.
+    pub(super) fn write_braced_constructor_entries<S: KeywordSurface>(
+        &self,
+        entries: &[HirObjectField],
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
         // A copy-with-changes source is stored as a `Spread` entry,
         // but source grammar places it after the braces as `ex source`.
         let (sources, fields): (Vec<_>, Vec<_>) = entries
