@@ -13,7 +13,7 @@ Both fields use the source's rank, extents and zero-based **positions**, includi
 
 Admit only body result types `T` for which existing tensor storage and a usable initialized default are supported. An explicit map result annotation, when present, determines `T` under the existing map typing rules; otherwise infer it from the body. An empty space still requires an inferable or explicit `T`. Refuse unsupported result types by name rather than silently narrow them, invent a default, or introduce nullable tensor elements. For example, `i32` and `f32` tensors have an initialized zero in the focused host check described below. This evidence is not a claim that every tensor element type or target is supported.
 
-The map source is evaluated once, membership is checked before the body, and the body runs exactly once for each member and never for a hole. If an admitted evaluation fails, ordinary map failure behavior applies; no partially completed result is returned. The existing head is the intended spelling, for example `map from Patches at [i, j] let p → i32 { return p.samples() ↦ i32 ⊥ 0 }`. Dispatch on a space produces the record above. Dispatch on a record or rebuildable class remains the existing field map, including its field typing, reconstruction, purity and rejection rules: `map from r let x { return x }` still maps the fields of `r`. Multiple or mixed space sources are outside this contract; do not infer positional alignment between unrelated domains.
+The map source is evaluated once, membership is checked before the body, and the body runs exactly once for each member and never for a hole. If an admitted evaluation fails, ordinary map failure behavior applies; no partially completed result is returned. The existing head is the intended spelling, for example `map from Patches at [i, j] let p → signed { return p.edge * p.edge * p.channels }`. Dispatch on a space produces the record above. Dispatch on a record or rebuildable class remains the existing field map, including its field typing, reconstruction, purity and rejection rules: `map from r let x { return x }` still maps the fields of `r`. Multiple or mixed space sources are outside this contract; do not infer positional alignment between unrelated domains.
 
 ## Consuming saved values
 
@@ -22,8 +22,8 @@ The result is a record of ordinary tensors, not a new iterable domain. To reduce
 For the bounded example from [#3018](https://github.com/faberlang/faber/issues/3018), the intended #3061 usage is:
 
 ```fab
-let record<values: tensor<i32, [3, 3]>, valid: tensor<bool, [3, 3]>> observations ← map from Patches at [i, j] let p → i32 {
-    return p.samples() ↦ i32 ⊥ 0
+let record<values: tensor<signed, [3, 3]>, valid: tensor<bool, [3, 3]>> observations ← map from Patches at [i, j] let p → signed {
+    return p.edge * p.edge * p.channels
 }
 let signed total ← reduce via sum from Patches at [i, j] let p {
     return observations.values[[i, j]]
@@ -33,13 +33,13 @@ let signed minimum ← (reduce via min from Patches at [i, j] let p {
 }) coalesce 0
 ```
 
-This is a future execution expectation, not a tested program. The `i32` conversion fallback is unreachable for this bounded example's values (4 through 256). The reductions visit only valid positions, read saved cells, and do not invoke `p.samples()` again. Grouping by a positional coordinate uses the original space's buckets and existing empty-bucket behavior. The bound positions suffice for these tensor accesses; no point-to-position call is needed inside the loop.
+This is a future execution expectation, not a tested program. The reductions visit only valid positions, read saved cells, and do not recompute the mapped expression. Grouping by a positional coordinate uses the original space's buckets and existing empty-bucket behavior. The bound positions suffice for these tensor accesses; no point-to-position call is needed inside the loop.
 
 Space lookup and tensor positions are separate. `Patches[k]` is the kth **compact member ordinal**, with the rightmost axis varying fastest; `Patches.indices(p)` gives point `p`'s original position. For the example below, `Patches[4]` is `(edge = 4, channels = 4)` at `[1, 2]`, not `[1, 1]`. The latter is a hole. An invalid ordinal or an empty space cannot manufacture a point. Use the returned position to index either ordinary tensor when starting from a point; do not interpret a compact ordinal as a position.
 
 ## Verification oracle
 
-Use the domain from #3018: `edge = [2, 4, 8]`, `channels = [1, 3, 4]`, with `(4, 3)` excluded. Map `p.samples()` (`edge * edge * channels`) to `i32`. The base shape is `[3, 3]`, capacity 9 and cardinality 8. Each table entry is `(values, valid)`; rows and columns follow axis order.
+Use the domain from #3018: `edge = [2, 4, 8]`, `channels = [1, 3, 4]`, with `(4, 3)` excluded. Map `edge * edge * channels` to `signed`. The base shape is `[3, 3]`, capacity 9 and cardinality 8. Each table entry is `(values, valid)`; rows and columns follow axis order.
 
 | `edge` position / `channels` position | 0 | 1 | 2 |
 | --- | --- | --- | --- |

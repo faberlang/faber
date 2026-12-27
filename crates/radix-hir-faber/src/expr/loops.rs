@@ -567,6 +567,7 @@ impl crate::FaberCodegen<'_> {
             binder_name,
             additional,
             name_binding,
+            coordinates,
             conversion,
             authored_body,
             ..
@@ -591,6 +592,10 @@ impl crate::FaberCodegen<'_> {
             writer.write(env.surface.keyword(TokenKind::Apud));
             writer.write(" [");
             writer.write(&self.symbol_to_string(*name));
+            for (_, name) in coordinates {
+                writer.write(", ");
+                writer.write(&self.symbol_to_string(*name));
+            }
             writer.write("]");
         }
         writer.write(" ");

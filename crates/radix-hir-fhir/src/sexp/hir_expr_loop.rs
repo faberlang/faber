@@ -301,12 +301,13 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
             binder_name,
             additional,
             name_binding,
+            coordinates,
+            space_map,
             conversion,
             authored_body,
             steps,
-        } => Ok(node(
-            "map-fields",
-            [
+        } => {
+            let mut encoded = vec![
                 encode_hir_expression(source, i)?,
                 encode_def_id(*binder)?,
                 encode_symbol(*binder_name, i),
@@ -335,8 +336,26 @@ pub(super) fn encode_loop(v: &HirExpressionKind, i: &Interner) -> Result<Sexp, H
                     }
                     None => Sexp::Nil,
                 },
-            ],
-        )),
+            ];
+            if !coordinates.is_empty() || *space_map {
+                encoded.push(node(
+                    "map-coordinates",
+                    coordinates
+                        .iter()
+                        .map(|(def, name)| {
+                            Ok(node(
+                                "binding",
+                                [encode_def_id(*def)?, encode_symbol(*name, i)],
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                ));
+            }
+            if *space_map {
+                encoded.push(node("space-map", []));
+            }
+            Ok(node("map-fields", encoded))
+        }
         _ => Err(invalid("expected iteration expression")),
     }
 }
@@ -481,6 +500,70 @@ pub(super) fn decode_loop(
                 additional,
                 name_binding,
             ],
+        ) => {
+            return decode_loop(
+                tag,
+                &[
+                    source.clone(),
+                    binder.clone(),
+                    spelling.clone(),
+                    conversion.clone(),
+                    authored.clone(),
+                    steps.clone(),
+                    additional.clone(),
+                    name_binding.clone(),
+                    node("map-coordinates", []),
+                ],
+                i,
+                types,
+            );
+        }
+        (
+            "map-fields",
+            [
+                source,
+                binder,
+                spelling,
+                conversion,
+                authored,
+                steps,
+                additional,
+                name_binding,
+                coordinates,
+            ],
+        ) => {
+            return decode_loop(
+                tag,
+                &[
+                    source.clone(),
+                    binder.clone(),
+                    spelling.clone(),
+                    conversion.clone(),
+                    authored.clone(),
+                    steps.clone(),
+                    additional.clone(),
+                    name_binding.clone(),
+                    coordinates.clone(),
+                    Sexp::Nil,
+                ],
+                i,
+                types,
+            );
+        }
+        (
+            "map-fields",
+            [
+                source,
+                binder,
+                spelling,
+                conversion,
+                authored,
+                steps,
+                additional,
+                name_binding,
+                coordinates,
+                space_map,
+            ],
         ) => K::MapFields {
             source: Box::new(decode_hir_expression(source, i, types)?),
             binder: decode_def_id(binder)?,
@@ -507,6 +590,25 @@ pub(super) fn decode_loop(
             } else {
                 let a = children(name_binding, "binding", 2)?;
                 Some((decode_def_id(&a[0])?, decode_symbol(&a[1], i)?))
+            },
+            coordinates: {
+                let (tag, values) = index_tag(coordinates)?;
+                if tag != "map-coordinates" {
+                    return Err(invalid("expected map coordinates"));
+                }
+                values
+                    .iter()
+                    .map(|v| {
+                        let a = children(v, "binding", 2)?;
+                        Ok((decode_def_id(&a[0])?, decode_symbol(&a[1], i)?))
+                    })
+                    .collect::<Result<Vec<_>, HirArtifactError>>()?
+            },
+            space_map: if matches!(space_map, Sexp::Nil) {
+                false
+            } else {
+                children(space_map, "space-map", 0)?;
+                true
             },
             conversion: if matches!(conversion, Sexp::Nil) {
                 None
