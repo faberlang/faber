@@ -1310,6 +1310,7 @@ impl TypeChecker<'_> {
             HirStatementKind::Local(local) => {
                 if let Some(ty) = local.ty {
                     self.check_hashable_keys(ty, stmt.span);
+                    self.validate_point_types_in_type(ty, stmt.span);
                 }
                 self.check_local(local);
             }

@@ -875,6 +875,7 @@ impl TypeChecker<'_> {
                     }
                 }
                 check_space_expr(self, space);
+                self.validate_point_types_in_type(*target, expr.span);
                 for field in fields {
                     match &mut field.key {
                         radix_hir::HirObjectKey::Ident(_) | radix_hir::HirObjectKey::String(_) => {}

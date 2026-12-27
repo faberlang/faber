@@ -317,6 +317,8 @@ mod sort_expr;
 #[cfg(test)]
 #[path = "sort_expr_test.rs"]
 mod sort_expr_test;
+/// Typed finite axis domains and specialization for computational spaces.
+pub mod space;
 mod words;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
@@ -425,6 +427,9 @@ mod scan_test;
 #[cfg(test)]
 #[path = "sinking_test.rs"]
 mod sinking_test;
+#[cfg(test)]
+#[path = "space_axis_type_test.rs"]
+mod space_axis_type_test;
 /// Block scopes, local stores, returns, and other statement checks.
 pub mod stmt;
 /// Tensor shape relations and index constraints used by operator/intrinsic checks.
@@ -1358,7 +1363,42 @@ impl<'a> TypeChecker<'a> {
         self.collect_ad_route_types(hir);
         field_walk_specialize::mark_field_walk_templates(hir, self.types);
         for item in &mut hir.items {
-            self.check_item(item);
+            if let HirItemKind::Space(space) = &mut item.kind
+                && space.derived.is_none()
+            {
+                self.check_base_space_decl(item.def_id, space);
+            }
+        }
+        let mut derived_indices: Vec<usize> = hir
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| {
+                matches!(&item.kind, HirItemKind::Space(space) if space.derived.is_some())
+                    .then_some(idx)
+            })
+            .collect();
+        let max_rounds = derived_indices.len();
+        for round in 0..=max_rounds {
+            let final_pass = round == max_rounds;
+            let mut remaining = Vec::new();
+            for idx in derived_indices {
+                let def_id = hir.items[idx].def_id;
+                if let HirItemKind::Space(space) = &mut hir.items[idx].kind
+                    && !self.try_check_derived_space_decl(def_id, space, final_pass)
+                {
+                    remaining.push(idx);
+                }
+            }
+            derived_indices = remaining;
+            if derived_indices.is_empty() {
+                break;
+            }
+        }
+        for item in &mut hir.items {
+            if !matches!(&item.kind, HirItemKind::Space(_)) {
+                self.check_item(item);
+            }
         }
         self.warn_closable_cycles(hir);
 

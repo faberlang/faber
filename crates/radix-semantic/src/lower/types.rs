@@ -1161,7 +1161,7 @@ impl Lowerer<'_> {
     /// may be omitted, and a required omission returns `None` after an arity diagnostic. Argument
     /// kind errors can instead produce recovery arguments in `Some`. Without descriptors, the
     /// declaration-kind list (if present) directs lowering but supplies no defaults.
-    fn lower_declared_applied_args(
+    pub(super) fn lower_declared_applied_args(
         &mut self,
         def_id: crate::DefId,
         params: &[GenericArgExpr],
@@ -3195,7 +3195,12 @@ impl Lowerer<'_> {
             radix_syntax::SpaceExprKind::Paren(inner) => self.lower_space_expr_to_ref(inner),
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
                 let base_ref = self.lower_space_expr_to_ref(base)?;
-                let lowered_args = args.iter().map(|arg| self.lower_applied_arg(arg)).collect();
+                let lowered_args = match &base_ref {
+                    radix_types::SpaceRef::Named(base_def) => {
+                        self.lower_declared_applied_args(*base_def, args)?
+                    }
+                    _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
+                };
                 Some(radix_types::SpaceRef::Specialize {
                     base: Box::new(base_ref),
                     args: lowered_args,

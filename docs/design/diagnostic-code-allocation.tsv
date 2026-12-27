@@ -2082,3 +2082,10 @@ E1997	SpaceDuplicateAxis	Error			active
 E1998	SpaceDuplicateMethod	Error			active
 E1999	SpaceDerivedCycle	Error			active
 E2000	SpaceRequiresPointType	Error			active
+E2001	SpaceAxisDuplicateCoordinate	Error			active
+E2002	SpaceAxisDomainUnbounded	Error			active
+E2003	SpaceAxisDomainRuntimeDependent	Error			active
+E2004	SpaceAxisDomainShapeUnsupported	Error			active
+E2005	SpaceAxisRangeRequiresInteger	Error			active
+E2006	SpaceAxisElementTypeMismatch	Error			active
+E2007	SpaceSpecializationInvalid	Error			active

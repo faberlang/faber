@@ -1769,6 +1769,23 @@ impl Lowerer<'_> {
     /// Lower a syntactic [`SpaceExpr`] into [`HirSpaceExpr`], preserving operator structure
     /// without expanding combinations and binding base axes inside inline refinements.
     pub(super) fn lower_space_expr(&mut self, expr: &radix_syntax::SpaceExpr) -> HirSpaceExpr {
+        self.lower_space_expr_inner(expr, true)
+    }
+
+    /// Lower a syntactic [`SpaceExpr`] for `PointConstruct`, reusing validation already
+    /// performed when lowering the point's `target` type.
+    pub(super) fn lower_space_expr_for_point(
+        &mut self,
+        expr: &radix_syntax::SpaceExpr,
+    ) -> HirSpaceExpr {
+        self.lower_space_expr_inner(expr, false)
+    }
+
+    fn lower_space_expr_inner(
+        &mut self,
+        expr: &radix_syntax::SpaceExpr,
+        validate_args: bool,
+    ) -> HirSpaceExpr {
         let id = self.next_hir_id();
         let kind = match &expr.kind {
             radix_syntax::SpaceExprKind::Named(path) => HirSpaceExprKind::Named {
@@ -1776,18 +1793,31 @@ impl Lowerer<'_> {
                 path: path.iter().map(|segment| segment.name).collect(),
             },
             radix_syntax::SpaceExprKind::Paren(inner) => {
-                HirSpaceExprKind::Paren(Box::new(self.lower_space_expr(inner)))
+                HirSpaceExprKind::Paren(Box::new(self.lower_space_expr_inner(inner, validate_args)))
             }
             radix_syntax::SpaceExprKind::Specialize { base, args } => {
-                let lowered_base = self.lower_space_expr(base);
-                let lowered_args = args.iter().map(|arg| self.lower_applied_arg(arg)).collect();
+                let lowered_base = self.lower_space_expr_inner(base, validate_args);
+                let lowered_args = match (&lowered_base.kind, validate_args) {
+                    (
+                        HirSpaceExprKind::Named {
+                            def_id: Some(base_def),
+                            ..
+                        },
+                        true,
+                    ) => self
+                        .lower_declared_applied_args(*base_def, args)
+                        .unwrap_or_else(|| {
+                            args.iter().map(|arg| self.lower_applied_arg(arg)).collect()
+                        }),
+                    _ => args.iter().map(|arg| self.lower_applied_arg(arg)).collect(),
+                };
                 HirSpaceExprKind::Specialize {
                     base: Box::new(lowered_base),
                     args: lowered_args,
                 }
             }
             radix_syntax::SpaceExprKind::Refine { base, refinement } => {
-                let lowered_base = self.lower_space_expr(base);
+                let lowered_base = self.lower_space_expr_inner(base, validate_args);
                 let axes = self.resolver.space_expr_axes(base);
                 self.push_scope();
                 for (axis_def_id, axis_name) in axes {
@@ -1811,9 +1841,9 @@ impl Lowerer<'_> {
                 }
             }
             radix_syntax::SpaceExprKind::Binary { left, op, right } => HirSpaceExprKind::Binary {
-                left: Box::new(self.lower_space_expr(left)),
+                left: Box::new(self.lower_space_expr_inner(left, validate_args)),
                 op: *op,
-                right: Box::new(self.lower_space_expr(right)),
+                right: Box::new(self.lower_space_expr_inner(right, validate_args)),
             },
         };
         HirSpaceExpr {
