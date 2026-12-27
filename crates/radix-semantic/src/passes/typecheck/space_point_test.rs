@@ -56,6 +56,91 @@ fn expect_error_diag<'a>(
 }
 
 #[test]
+fn space_loop_whole_point_with_and_without_positions() {
+    analyze_ok_en(
+        r#"
+space Grid {
+    axis u32 edge ∈ [2, 4, 8]
+    axis bool enabled ∈ [true, false]
+}
+
+fn visit() → void {
+    for from Grid { pass }
+    for from Grid at [i, j] { pass }
+    for from Grid let p {
+        let u32 e ← p.edge
+        let bool b ← p.enabled
+    }
+    for from Grid at [i, j] let p {
+        let u32 e ← p.edge
+        let bool b ← p.enabled
+    }
+    for from Grid let [edge, enabled] {
+        let u32 e ← edge
+        let bool b ← enabled
+    }
+    for from Grid at [i, j] let [edge, enabled] {
+        let u32 e ← edge
+        let bool b ← enabled
+    }
+    for from Grid let [?, enabled] {
+        let bool b ← enabled
+        let list<u32> xs ← [1, 2]
+        let u32 first ← xs[0]
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn space_loop_rejects_wrong_binder_and_position_arity() {
+    let prefix = "space Grid {\n axis u32 x ∈ [2, 4]\n axis bool y ∈ [true, false]\n}\n";
+    for (body, expected) in [
+        (
+            "for from Grid let [x] { pass }",
+            DiagnosticId::SpaceLoopBinderArity,
+        ),
+        (
+            "for from Grid at [i] let p { pass }",
+            DiagnosticId::ForLoopApudArityMismatch,
+        ),
+        (
+            "for from Grid let [x, x] { pass }",
+            DiagnosticId::DuplicateDefinition,
+        ),
+        (
+            "for from Grid at [i, i] let p { pass }",
+            DiagnosticId::DuplicateDefinition,
+        ),
+    ] {
+        let fixture = analyze_source_en(&format!("{prefix} fn visit() → void {{ {body} }}"));
+        expect_error_diag(&fixture, expected);
+    }
+}
+
+#[test]
+fn space_loop_positions_prove_extents_not_axis_values() {
+    let fixture = analyze_ok_en(
+        r#"
+space Grid {
+    axis u32 x ∈ [2, 4, 8]
+    axis bool y ∈ [true, false]
+}
+fn visit(tensor<u32, [3, 2]> values, mut tensor<u32, [3, 2]> out) → void {
+    for from Grid at [i, j] let [x, y] {
+        out[[i, j]] ← values[[i, j]]
+    }
+}
+"#,
+    );
+    assert!(
+        !fixture.result.shape_obligations.proven_indexes.is_empty(),
+        "the tensor read should be proven by axis extents"
+    );
+}
+
+#[test]
 fn valid_point_construction_pass_return_storage_and_typed_reads() {
     let fixture = analyze_ok_en(
         r#"

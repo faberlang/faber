@@ -1841,6 +1841,8 @@ pub(crate) struct ConstValueDecls {
 /// Cohesive `TypeChecker` sub-table: PresentationOutputs.
 #[derive(Default)]
 pub(crate) struct PresentationOutputs {
+    /// Authored destructuring runs retained to resolve space loop projections.
+    pub(crate) destructures: Vec<radix_hir::HirDestructureBinding>,
     /// Node IDs of expressions normalized from numeric twin methods: the outer operator,
     /// assignment, or effect-hoisted block retains the authored call's identity. Appended to
     /// presentation when supplied, even after diagnostics; empty means no rewrite was recorded,

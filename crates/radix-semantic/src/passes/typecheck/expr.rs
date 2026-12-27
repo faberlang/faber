@@ -272,6 +272,12 @@ fn itera_apud_coordinates(
     coordinate_count: usize,
 ) -> IteraApud {
     let index_types = match types.get(dispatch_ty) {
+        Type::Space(def_id) => {
+            let Some(domain) = types.space_domain(*def_id) else {
+                return IteraApud::RequiresIndexed;
+            };
+            vec![number; domain.axes.len()]
+        }
         Type::Array(_) => vec![number],
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
@@ -1849,7 +1855,14 @@ impl TypeChecker<'_> {
         let enum_source_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             None
         } else {
-            self.enum_iteration_source_type(iter)
+            self.enum_iteration_source_type(iter).or_else(|| {
+                let HirExpressionKind::Path(def_id) = &iter.kind else {
+                    return None;
+                };
+                let symbol = self.resolver.get_symbol(*def_id)?;
+                (symbol.kind == crate::SymbolKind::Space)
+                    .then(|| self.types.intern(Type::Space(*def_id)))
+            })
         };
         let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
@@ -2165,6 +2178,72 @@ impl TypeChecker<'_> {
         } else {
             self.itera_element_type(dispatch_ty, mode, iter.span)
         };
+
+        // Array loop binders lower to numeric projections of a hidden element.
+        // For a point, those positions denote named axes in declaration order.
+        if let Type::Space(def_id) = self.types.get(dispatch_ty).clone()
+            && let Some(domain) = self.types.space_domain(def_id)
+        {
+            let axes: Vec<_> = domain.axes.iter().map(|axis| axis.name).collect();
+            let witness = block.statements.first().and_then(|first| {
+                self.presentation
+                    .destructures
+                    .iter()
+                    .find(|entry| {
+                        entry.stmt_ids.first() == Some(&first.id)
+                            && entry.stmt_ids.len() <= *guard_prelude_len
+                            && block
+                                .statements
+                                .iter()
+                                .zip(&entry.stmt_ids)
+                                .all(|(stmt, id)| stmt.id == *id)
+                    })
+                    .cloned()
+            });
+            if let Some(witness) = witness
+                && let radix_hir::HirDestructurePattern::Array { elements, rest } = witness.pattern
+            {
+                if elements.len() != axes.len() || rest.is_some() {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::SpaceLoopBinderArity,
+                        iter.span,
+                    );
+                }
+                let subject = if witness.hoisted {
+                    match &block.statements[0].kind {
+                        HirStatementKind::Local(local)
+                            if local.init.as_ref().is_some_and(|init|
+                                matches!(init.kind, HirExpressionKind::Path(id) if id == binding)) => Some(local.def_id),
+                        _ => None,
+                    }
+                } else {
+                    Some(binding)
+                };
+                for stmt in block.statements.iter_mut().take(witness.stmt_ids.len()) {
+                    let HirStatementKind::Local(local) = &mut stmt.kind else {
+                        continue;
+                    };
+                    let Some(init) = &mut local.init else {
+                        continue;
+                    };
+                    let HirExpressionKind::Index(object, index) = &mut init.kind else {
+                        continue;
+                    };
+                    if !matches!(object.kind, HirExpressionKind::Path(id) if Some(id) == subject) {
+                        continue;
+                    }
+                    let HirExpressionKind::Literal(radix_hir::HirLiteral::Int(position)) =
+                        &index.kind
+                    else {
+                        continue;
+                    };
+                    if let Some(&name) = axes.get(*position as usize) {
+                        init.kind = HirExpressionKind::Field(object.clone(), name);
+                    }
+                }
+            }
+        }
 
         // A valid zero-origin unstepped range coordinate lowers as an immutable
         // local at the top of the loop body initialized from the range binder,

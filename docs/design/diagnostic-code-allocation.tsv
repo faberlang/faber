@@ -2110,3 +2110,4 @@ E2025	SpacePointDuplicateCoordinate	Error			active
 E2026	SpacePointCoordinateOutOfDomain	Error			active
 E2027	SpacePointExcludedByPredicate	Error			active
 E2028	SpacePointCoordinateImmutable	Error			active
+E2029	SpaceLoopBinderArity	Error			active

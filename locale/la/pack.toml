@@ -8899,3 +8899,7 @@ help = "elige coordinatas quae condicionibus `cum` et `sine` `{spatium}` satisfa
 [diagnostics.E2028]
 message = "coordinata `{axis}` in valore puncti mutari non potest"
 help = "construe novum punctum cum expressione propagationis `ex`"
+
+[diagnostics.E2029]
+message = "vinculum iterationis spatii numerum valorum axium falsum habet"
+help = "vinculum unum pro quoque axe ordine declarationis scribe"

@@ -2206,6 +2206,7 @@ define_diagnostic_registry! {
     (SpacePointCoordinateOutOfDomain, "E2026", Error),
     (SpacePointExcludedByPredicate, "E2027", Error),
     (SpacePointCoordinateImmutable, "E2028", Error),
+    (SpaceLoopBinderArity, "E2029", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
