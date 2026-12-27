@@ -1326,6 +1326,8 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
+    /// Function-local stack arrays for nonescaping fixed-arity tensor coordinates.
+    tensor_coordinate_words: FxHashMap<MirTempId, (Value, Value)>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1423,6 +1425,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             protocol,
             wide_stack_slots: FxHashMap::default(),
             scalar_pairs: FxHashMap::default(),
+            tensor_coordinate_words: FxHashMap::default(),
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
@@ -1494,6 +1497,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
             }
+            let coordinate_temps =
+                self.fixed_tensor_coordinate_temps(&block.statements, &temp_uses);
             let mut index = 0;
             while index < block.statements.len() {
                 if position == 0 {
@@ -1530,6 +1535,21 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
                 let statement = &block.statements[index];
+                if let MirStatementKind::Construct {
+                    destination,
+                    aggregate,
+                } = &statement.kind
+                    && let MirPlaceBase::Temp(temp) = destination.base
+                    && coordinate_temps.contains(&temp)
+                    && destination.projections.is_empty()
+                {
+                    if self.device.shape_error.is_pending() {
+                        self.trap_pending_shape_error()?;
+                    }
+                    self.construct_tensor_coordinate_words(temp, aggregate)?;
+                    index += 1;
+                    continue;
+                }
                 if !self.device.shape_error.is_pending()
                     && self.scalar_wide_eligible(statement, &temp_uses)
                     && let MirStatementKind::Assign { place, value } = &statement.kind

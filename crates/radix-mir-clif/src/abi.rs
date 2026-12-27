@@ -3542,6 +3542,12 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// Checked read from a caller-owned stack array of signed coordinates.
+    pub const TENSOR_GET_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_coords",
+        params: &[I64, Ptr, I64],
+        ret: Some(I64),
+    };
     /// Checked rank-one projection (handle, index) -> element carrier bits.
     /// The embedder reads the cell directly, without allocating a coordinate list.
     pub const TENSOR_GET_RANK1: RuntimeSymbol = RuntimeSymbol {
@@ -3586,6 +3592,12 @@ pub mod device {
     pub const TENSOR_SET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_set",
         params: &[I64, Ptr, I32, I64],
+        ret: None,
+    };
+    /// Checked store from a caller-owned stack array of signed coordinates.
+    pub const TENSOR_SET_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_set_coords",
+        params: &[I64, Ptr, I64, I32, I64],
         ret: None,
     };
     /// Unchecked linear logical store (handle, index, value bits) for a MIR-proven index into
@@ -5009,11 +5021,13 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     // route (the JIT bridge serves the same names from the embedder's table).
     device::TENSOR_CREATE,
     device::TENSOR_GET,
+    device::TENSOR_GET_COORDS,
     device::TENSOR_INDEX,
     device::TENSOR_INDEX_UNCHECKED,
     device::TENSOR_UNBACKED_SEED,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
+    device::TENSOR_SET_COORDS,
     device::TENSOR_SET_INDEX_UNCHECKED,
     device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,

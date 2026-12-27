@@ -9,6 +9,22 @@ use crate::lower::{
     packed_tensor_kind_code, record_tensor_kind_code, rep_of, resolve, tensor_kind_code, trap_text,
     types,
 };
+use handroll::FxHashSet;
+use radix_mir::{
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirIntrinsic,
+    MirPlaceBase, MirStatement, MirStatementKind, MirTempId,
+};
+
+fn coordinate_temp(operand: &MirOperand) -> Option<MirTempId> {
+    match operand {
+        MirOperand::Temp(temp) => Some(*temp),
+        MirOperand::Place(place) if place.projections.is_empty() => match place.base {
+            MirPlaceBase::Temp(temp) => Some(temp),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 impl FunctionLower<'_, '_> {
     /// Lower `tensor.max([identity])` and `tensor.min([identity])`.
@@ -413,6 +429,89 @@ impl FunctionLower<'_, '_> {
             values.push(handle);
         }
         self.lower_word_array(&values)
+    }
+
+    /// Select arrays constructed before their sole use in this block. Ordinary list temporaries
+    /// and lists of coordinates with dynamic arity continue through the list ABI.
+    pub(in crate::lower) fn fixed_tensor_coordinate_temps(
+        &self,
+        statements: &[MirStatement],
+        uses: &crate::lower::fast_store::TempUses,
+    ) -> FxHashSet<MirTempId> {
+        let table = self.state.input.types;
+        let mut constructed = FxHashSet::default();
+        let mut coordinates = FxHashSet::default();
+        for statement in statements {
+            match &statement.kind {
+                MirStatementKind::Construct {
+                    destination,
+                    aggregate,
+                } if let MirPlaceBase::Temp(temp) = destination.base
+                    && destination.projections.is_empty()
+                    && uses.read_count(temp) == 1
+                    && uses.write_count(temp) == 1
+                    && aggregate.kind == MirAggregateKind::Array
+                    && let MirAggregateFields::Ordered(items) = &aggregate.fields
+                    && !items.is_empty()
+                    && items.len() <= (i32::MAX as usize) / 8
+                    && items
+                        .iter()
+                        .all(|item| matches!(item, MirAggregateItem::Operand(_)))
+                    && let Ok(element) = self.element_type(aggregate.ty)
+                    && rep_of(table, element).is_ok_and(|rep| rep == Rep::Int)
+                    && Self::cell_tag(table, Rep::Int, element)
+                        .is_ok_and(|tag| tag == abi::TAG_INT) =>
+                {
+                    constructed.insert(temp);
+                }
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(
+                        call.intrinsic,
+                        MirIntrinsic::Collection(
+                            MirCollectionOp::TensorGet | MirCollectionOp::TensorSet
+                        )
+                    ) && !matches!(
+                        resolve(table, call.return_ty.semantic_id()),
+                        Type::Option(_)
+                    ) && let [receiver, index, ..] = call.args.as_slice()
+                        && let Some(temp) = coordinate_temp(index)
+                        && constructed.contains(&temp)
+                        && let Ok(receiver) = self.operand_type(receiver)
+                        && let Type::Tensor(element, _) =
+                            resolve(table, receiver.semantic_id())
+                        && crate::lower::dense_kind_code(table, *element).is_some()
+                        && rep_of(table, MirType::semantic(*element))
+                            .is_ok_and(|rep| rep != Rep::Dec) =>
+                {
+                    coordinates.insert(temp);
+                }
+                _ => {}
+            }
+        }
+        coordinates
+    }
+
+    pub(in crate::lower) fn construct_tensor_coordinate_words(
+        &mut self,
+        temp: MirTempId,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("fixed tensor coordinate fields"));
+        };
+        let element = self.element_type(aggregate.ty)?;
+        let mut words = Vec::with_capacity(items.len());
+        for item in items {
+            let MirAggregateItem::Operand(operand) = item else {
+                return Err(Decline::new("spread in fixed tensor coordinates"));
+            };
+            let (value, rep) = self.element_operand(operand, element)?;
+            words.push(self.element_bits(value, rep)?);
+        }
+        // Snapshot here, before intervening statements can change any operand.
+        let array = self.lower_word_array(&words)?;
+        self.tensor_coordinate_words.insert(temp, array);
+        Ok(())
     }
 
     /// Store `values` in order in one fresh explicit stack slot: (pointer, count).
@@ -820,6 +919,17 @@ impl FunctionLower<'_, '_> {
             Type::Option(_)
         );
         let handle = self.tensor_receiver(receiver, "tensor get receiver")?;
+        if let Some((pointer, count)) =
+            coordinate_temp(index).and_then(|temp| self.tensor_coordinate_words.get(&temp).copied())
+        {
+            let element = self.tensor_element_type(receiver)?;
+            let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
+            let bits = self
+                .call_runtime(&abi::device::TENSOR_GET_COORDS, &[handle, pointer, count])?
+                .ok_or_else(|| Decline::new("tensor coordinate get result"))?;
+            let value = self.element_value(bits, rep);
+            return self.define_result(destination, Some(value), rep);
+        }
         let (index, index_rep) = self.scalar(index)?;
         if index_rep != Rep::List {
             return Err(Decline::new("tensor get index operand"));
@@ -912,6 +1022,15 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(value, element_ty)?;
         let (tag, bits) = self.tensor_cell(value, rep, element_ty, element, "tensor cell store")?;
+        if let Some((pointer, count)) =
+            coordinate_temp(index).and_then(|temp| self.tensor_coordinate_words.get(&temp).copied())
+        {
+            self.call_runtime(
+                &abi::device::TENSOR_SET_COORDS,
+                &[handle, pointer, count, tag, bits],
+            )?;
+            return Ok(());
+        }
         let (index, index_rep) = self.scalar(index)?;
         if index_rep != Rep::List {
             return Err(Decline::new("tensor set index operand"));
