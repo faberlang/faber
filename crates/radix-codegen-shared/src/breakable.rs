@@ -100,7 +100,7 @@ pub fn is_breakable(block: &HirBlock) -> bool {
 #[must_use]
 pub fn block_is_immediate_rumpe(block: &HirBlock) -> bool {
     block.statements.len() == 1
-        && matches!(block.statements[0].kind, HirStatementKind::Break(_))
+        && matches!(block.statements[0].kind, HirStatementKind::Break(None))
         && block.expr.is_none()
 }
 

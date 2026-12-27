@@ -666,6 +666,8 @@ pub(crate) struct TypeChecker<'a> {
     comma_head_coord_stack: Vec<expr::CommaHeadCoordState>,
     /// Active lane domains and the owner of each shared logical destination.
     lane_destination_stack: Vec<(u32, HirId)>,
+    /// Active enclosing control destinations and forbidden boundaries.
+    control_stack: Vec<expr::ControlFrame>,
 
     /// Lowering-produced error expressions already reported during checking.
     pub errored_exprs: FxHashSet<HirId>,
@@ -1139,6 +1141,7 @@ impl<'a> TypeChecker<'a> {
             member_name_spans: FxHashMap::default(),
             comma_head_coord_stack: Vec::new(),
             lane_destination_stack: Vec::new(),
+            control_stack: Vec::new(),
             errored_exprs: FxHashSet::default(),
             error_type,
         }

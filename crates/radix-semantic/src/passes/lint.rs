@@ -630,7 +630,8 @@ impl<'a> LintContext<'a> {
             }
             self.check_stmt(stmt, in_loop);
             let exits = ExitAnalysis::new(self.types).stmt(stmt);
-            let invalid_jump = !in_loop && exits.has(Exits::BREAK.or(Exits::CONTINUE));
+            let invalid_jump = !in_loop
+                && (exits.has(Exits::BREAK.or(Exits::CONTINUE)) || exits.has_any_targeted_jump());
             if !invalid_jump && !exits.has(Exits::NORMAL) {
                 terminator = Some(index);
             }
