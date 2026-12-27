@@ -563,15 +563,15 @@ impl TypeTable {
     }
 
     /// Allocate a fresh `IndexVar` for surface `_` / inference holes in types.
-    pub fn fresh_index_infer_var(&mut self) -> super::index::IndexVar {
-        let var = super::index::IndexVar(self.next_index_var);
+    pub fn fresh_index_infer_var(&mut self) -> crate::index::IndexVar {
+        let var = crate::index::IndexVar(self.next_index_var);
         self.next_index_var += 1;
         var
     }
 
     /// Allocate a fresh `PolicyVar` for surface `via _` policy inference holes.
-    pub fn fresh_policy_var(&self) -> super::policy_inference::PolicyVar {
-        super::policy_inference::PolicyVar::from_index(
+    pub fn fresh_policy_var(&self) -> crate::policy_inference::PolicyVar {
+        crate::policy_inference::PolicyVar::from_index(
             self.next_policy_var.replace(self.next_policy_var.get() + 1) as usize,
         )
     }

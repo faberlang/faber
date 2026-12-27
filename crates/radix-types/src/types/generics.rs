@@ -110,7 +110,7 @@ pub enum GenericPolicyArg {
     Param(LexSymbol),
     /// An unsolved policy inference hole (`via _`). Never falls back to a
     /// default policy: it is solved from context or refused.
-    Infer(super::policy_inference::PolicyVar),
+    Infer(crate::policy_inference::PolicyVar),
 }
 
 impl GenericPolicyArg {
