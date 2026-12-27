@@ -148,15 +148,7 @@ impl FnLowerer<'_> {
                     &[regex_ptr, text, repl],
                     Ty::Ptr,
                 );
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             MirCollectionOp::RegexReplaceEach => {
                 let [_, text_op, repls_op] = args else {
@@ -174,15 +166,7 @@ impl FnLowerer<'_> {
                     &[regex_ptr, text, repls_ptr],
                     Ty::Ptr,
                 );
-                self.write_opt_dest(
-                    destination,
-                    LoweredValue::Handle {
-                        ptr: out,
-                        kind: HandleKind::Text,
-                    },
-                    cursor,
-                    completed,
-                )
+                self.write_text_or_ascii_dest(destination, out, cursor, completed)
             }
             _ => Err(refuse("runtime-call-regex", &self.name)),
         }
@@ -282,15 +266,7 @@ impl FnLowerer<'_> {
     ) -> Result<(), LowerError> {
         let imp = self.imports.text_escape();
         let out = self.call_rt_import_val(&mut cursor.insts, imp, &[text_ptr], Ty::Ptr);
-        self.write_opt_dest(
-            destination,
-            LoweredValue::Handle {
-                ptr: out,
-                kind: HandleKind::Text,
-            },
-            cursor,
-            completed,
-        )
+        self.write_text_or_ascii_dest(destination, out, cursor, completed)
     }
 
     fn write_opt_from_nullable_handle(
