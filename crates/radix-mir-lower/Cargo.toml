@@ -33,6 +33,9 @@ radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+radix-lir = { path = "../radix-lir" }
+radix-lir-oracle = { path = "../radix-lir-oracle" }
+radix-lir-lower = { path = "../radix-lir-lower" }
 radix-kir-clif = { path = "../radix-kir-clif" }
 radix-kir = { path = "../radix-kir" }
 radix-kir-lower = { path = "../radix-kir-lower" }
