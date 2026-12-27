@@ -683,3 +683,90 @@ fn rejects_wrong_kind_variant_ambiguous_absent_and_stale_identities() {
         } if provider_local_id == ext_id
     ));
 }
+
+#[test]
+fn space_external_def_validates_and_rejects_kind_mismatch() {
+    let prov_pkg = pkg("space-prov", "1.0.0");
+    let prov_mod = module(&prov_pkg, "src/grid.fab");
+    let cons_pkg = pkg("space-cons", "1.0.0");
+    let cons_mod = module(&cons_pkg, "src/main.fab");
+
+    let ext_space_id = DefId(USER_DEF_ID_BASE + 700);
+    let space_digest = Sha256Hex::of_bytes(b"space:Grid");
+
+    let mut prov_exports =
+        ProviderModuleExports::new(prov_pkg.clone(), prov_mod.clone(), payload_digest("snap"))
+            .expect("prov");
+    prov_exports
+        .insert_export(ProviderExportEntry {
+            declaration_kind: RelocationDeclKind::Space,
+            owner_path: Vec::new(),
+            canonical_name: "Grid".to_owned(),
+            disambiguator: None,
+            id_space: LocalIdSpace::DefId,
+            local_id: ext_space_id.0,
+            contract_digest: space_digest.clone(),
+            synthetic_kind: None,
+        })
+        .expect("insert space export");
+    let mut providers = ProviderExportMap::new();
+    providers
+        .insert_provider(prov_exports)
+        .expect("insert prov");
+
+    let table = ImportedReferenceTable::new(
+        cons_mod.clone(),
+        vec![ImportedReferenceRecord {
+            id_space: LocalIdSpace::DefId,
+            consumer_local_id: ext_space_id.0,
+            import_alias: None,
+            binding: ReferenceBindingMode::Relocatable(reloc_descriptor(
+                &prov_pkg,
+                &prov_mod,
+                RelocationDeclKind::Space,
+                &[],
+                "Grid",
+                space_digest.clone(),
+            )),
+        }],
+    )
+    .expect("table");
+
+    let mut artifact = minimal_artifact();
+    let mut tt = TypeTable::new();
+    let space_ty = tt.intern(Type::Space(ext_space_id));
+    let point_ty = tt.intern(Type::Point(radix_types::SpaceRef::Named(ext_space_id)));
+    artifact.types = tt.snapshot();
+    if let HirItemKind::Function(func) = &mut artifact.hir.items[0].kind {
+        func.ret_ty = Some(point_ty);
+    }
+    let _ = space_ty;
+    let sexp = encode_sexp(&artifact).expect("encode");
+
+    let (_decoded, validated) = decode_package_hir_sexp(&sexp, &table, &providers)
+        .expect("space external def must validate");
+    assert_eq!(validated.external_defs.len(), 1);
+
+    // Mismatched provider export kind (Struct instead of Space) must fail validation.
+    let mut bad_prov =
+        ProviderModuleExports::new(prov_pkg.clone(), prov_mod.clone(), payload_digest("bad"))
+            .expect("bad prov");
+    bad_prov
+        .insert_export(ProviderExportEntry {
+            declaration_kind: RelocationDeclKind::Struct,
+            owner_path: Vec::new(),
+            canonical_name: "Grid".to_owned(),
+            disambiguator: None,
+            id_space: LocalIdSpace::DefId,
+            local_id: ext_space_id.0,
+            contract_digest: space_digest,
+            synthetic_kind: None,
+        })
+        .expect("insert bad struct");
+    let mut bad_providers = ProviderExportMap::new();
+    bad_providers.insert_provider(bad_prov).expect("ins");
+    assert!(
+        decode_package_hir_sexp(&sexp, &table, &bad_providers).is_err(),
+        "mismatched kind for imported space must fail closed"
+    );
+}

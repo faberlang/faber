@@ -48,7 +48,8 @@ use super::{
     SummaryGenericParamDefault, SummaryIndex, SummaryMemberDeprecation, SummaryMemberKind,
     SummaryMethodExport, SummaryNominalExport, SummaryNominalKind, SummaryNominalType,
     SummaryOrphanMetadata, SummaryParam, SummaryPolicyArg, SummaryQualifiedIdentity,
-    SummaryRouteExport, SummaryRouteHandlerKind, SummaryStructExport, SummaryStructField,
+    SummaryRouteExport, SummaryRouteHandlerKind, SummarySpaceAxis, SummarySpaceExport,
+    SummarySpaceMethod, SummaryStructExport, SummaryStructField,
     SummaryTensorEdgePolicyRequirement, SummaryType, SummaryTypeParamConstraint,
     SummaryUnavailable, SummaryUnboundSizeParam, SummaryVisibility, SummaryWordPolicyParam,
 };
@@ -486,8 +487,9 @@ impl ProvenanceTable {
                 HirItemKind::Struct(strukt) => (SummaryDeclarationKind::Struct, strukt.name),
                 HirItemKind::Enum(enm) => (SummaryDeclarationKind::Enum, enm.name),
                 HirItemKind::Interface(iface) => (SummaryDeclarationKind::Interface, iface.name),
+                HirItemKind::Space(space) => (SummaryDeclarationKind::Space, space.name),
                 HirItemKind::Constant(constant) => (SummaryDeclarationKind::Const, constant.name),
-                HirItemKind::Schema(_) | HirItemKind::Import(_) | HirItemKind::Space(_) => continue,
+                HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
             };
             let name = analysis.interner.resolve(name_sym);
             if !allowed.contains(name) {
@@ -565,12 +567,35 @@ impl ProvenanceTable {
                         );
                     }
                 }
+                HirItemKind::Space(space) => {
+                    for axis in &space.axes {
+                        let member_id = MemberId {
+                            owner: decl_id.clone(),
+                            kind: SummaryMemberKind::Axis,
+                            name: analysis.interner.resolve(axis.name).to_owned(),
+                        };
+                        table.insert_member(
+                            member_id,
+                            SourceLocation::from_span(file, axis.span, source_file),
+                        );
+                    }
+                    for method in &space.methods {
+                        let member_id = MemberId {
+                            owner: decl_id.clone(),
+                            kind: SummaryMemberKind::Method,
+                            name: analysis.interner.resolve(method.name).to_owned(),
+                        };
+                        table.insert_member(
+                            member_id,
+                            SourceLocation::from_span(file, method.span, source_file),
+                        );
+                    }
+                }
                 HirItemKind::Function(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Schema(_)
-                | HirItemKind::Import(_)
-                | HirItemKind::Space(_) => {}
+                | HirItemKind::Import(_) => {}
             }
         }
 
@@ -752,6 +777,7 @@ fn check_required_metadata(summary: &DeclarationSummary) -> Result<(), Unprovabl
             | SummaryExportKind::Struct { .. }
             | SummaryExportKind::Enum { .. }
             | SummaryExportKind::Interface { .. }
+            | SummaryExportKind::Space { .. }
             | SummaryExportKind::Const { .. } => {}
         }
     }
@@ -957,6 +983,7 @@ fn write_declaration_kind<S: SemanticFrameSink>(
         SummaryDeclarationKind::Enum => 3,
         SummaryDeclarationKind::Interface => 4,
         SummaryDeclarationKind::Const => 5,
+        SummaryDeclarationKind::Space => 6,
     };
     write_u8(sink, tag)
 }
@@ -970,6 +997,7 @@ fn write_member_kind<S: SemanticFrameSink>(
         SummaryMemberKind::Method => 1,
         SummaryMemberKind::Variant => 2,
         SummaryMemberKind::Unknown => 3,
+        SummaryMemberKind::Axis => 4,
     };
     write_u8(sink, tag)
 }
@@ -1083,6 +1111,7 @@ fn write_inventory<S: SemanticFrameSink>(
     write_usize(sink, inv.structs)?;
     write_usize(sink, inv.enums)?;
     write_usize(sink, inv.interfaces)?;
+    write_usize(sink, inv.spaces)?;
     write_usize(sink, inv.consts)?;
     write_usize(sink, inv.reexports)?;
     write_usize(sink, inv.routes)
@@ -1179,12 +1208,37 @@ fn write_export_kind<S: SemanticFrameSink>(
             })?;
             write_presence(sink, comparable_type_params, write_bool_slice)
         }
+        SummaryExportKind::Space {
+            space,
+            comparable_type_params,
+        } => {
+            write_u8(sink, 6)?;
+            write_space(sink, space)?;
+            write_presence(sink, comparable_type_params, write_bool_slice)
+        }
         SummaryExportKind::Const { ty, value } => {
             write_u8(sink, 5)?;
             write_type(sink, ty)?;
             write_presence(sink, value, write_const_value)
         }
     }
+}
+
+fn write_space<S: SemanticFrameSink>(
+    sink: &mut S,
+    space: &SummarySpaceExport,
+) -> Result<(), SemanticDigestError> {
+    write_str(sink, &space.name)?;
+    write_slice(sink, &space.params, write_generic_param)?;
+    write_slice(sink, &space.axes, |s, axis: &SummarySpaceAxis| {
+        write_str(s, &axis.name)?;
+        write_type(s, &axis.ty)
+    })?;
+    write_slice(sink, &space.methods, |s, method: &SummarySpaceMethod| {
+        write_str(s, &method.name)?;
+        write_type(s, &method.ret)
+    })?;
+    write_bool(sink, space.is_derived)
 }
 
 fn write_bool_slice<S: SemanticFrameSink>(

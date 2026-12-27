@@ -987,3 +987,78 @@ fn param_has_default_changes_semantic_digest() {
         "param.has_default change must invalidate semantic digest"
     );
 }
+
+#[test]
+fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() {
+    use radix_semantic::file_interface::{
+        InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod,
+    };
+
+    let mod_id = module_id("spaces", "1.0.0", "root", "src/grid.fab");
+    let make_space_iface =
+        |axes: Vec<InterfaceSpaceAxis>, methods: Vec<InterfaceSpaceMethod>, is_derived: bool| {
+            let mut iface = FileInterface::new();
+            iface.insert(FileExport {
+                name: "Grid".to_owned(),
+                kind: FileExportKind::Space(InterfaceSpaceExport {
+                    name: "Grid".to_owned(),
+                    params: Vec::new(),
+                    axes,
+                    methods,
+                    is_derived,
+                }),
+            });
+            iface
+        };
+
+    let base_axes = vec![
+        InterfaceSpaceAxis {
+            name: "row".to_owned(),
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        },
+        InterfaceSpaceAxis {
+            name: "col".to_owned(),
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        },
+    ];
+    let base_methods = vec![InterfaceSpaceMethod {
+        name: "area".to_owned(),
+        ret: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+    }];
+
+    let base_sum = DeclarationSummary::from_file_interface(
+        mod_id.clone(),
+        &make_space_iface(base_axes.clone(), base_methods.clone(), false),
+    )
+    .expect("base summary");
+    let base_digest = expect_provable(&base_sum);
+
+    // 1. Axis reordering must invalidate digest.
+    let reordered_axes = vec![base_axes[1].clone(), base_axes[0].clone()];
+    let reordered_sum = DeclarationSummary::from_file_interface(
+        mod_id.clone(),
+        &make_space_iface(reordered_axes, base_methods.clone(), false),
+    )
+    .expect("reordered summary");
+    assert_ne!(base_digest, expect_provable(&reordered_sum));
+
+    // 2. Method return type edit must invalidate digest.
+    let changed_methods = vec![InterfaceSpaceMethod {
+        name: "area".to_owned(),
+        ret: InterfaceTypeSnapshot::Primitive(Primitive::Float),
+    }];
+    let method_sum = DeclarationSummary::from_file_interface(
+        mod_id.clone(),
+        &make_space_iface(base_axes.clone(), changed_methods, false),
+    )
+    .expect("method summary");
+    assert_ne!(base_digest, expect_provable(&method_sum));
+
+    // 3. Derived flag change must invalidate digest.
+    let derived_sum = DeclarationSummary::from_file_interface(
+        mod_id,
+        &make_space_iface(base_axes, base_methods, true),
+    )
+    .expect("derived summary");
+    assert_ne!(base_digest, expect_provable(&derived_sum));
+}

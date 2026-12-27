@@ -308,6 +308,8 @@ const fn map_decl_kind(kind: RelocationDeclKind) -> ExternalDefKind {
         RelocationDeclKind::Enum => ExternalDefKind::Enum,
         RelocationDeclKind::Variant => ExternalDefKind::Variant,
         RelocationDeclKind::Interface => ExternalDefKind::Interface,
+        RelocationDeclKind::Space => ExternalDefKind::Space,
+        RelocationDeclKind::Axis => ExternalDefKind::Axis,
         RelocationDeclKind::TypeAlias => ExternalDefKind::TypeAlias,
         RelocationDeclKind::Const => ExternalDefKind::Const,
         RelocationDeclKind::Field => ExternalDefKind::Field,

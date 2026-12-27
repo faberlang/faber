@@ -1,0 +1,718 @@
+//! Round-trip and fail-closed rejection tests for HIR space declarations,
+//! space algebra expressions, point construction, and `Type::Space` /
+//! `Type::Point` across all FHIR artifact paths (`#3030`).
+
+use std::collections::BTreeMap;
+
+use handroll::FxHashMap;
+use radix_hir::{
+    HirAnnotation, HirAnnotationField, HirAnnotationValue, HirBinOp, HirBlock, HirExpression,
+    HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirObjectField,
+    HirObjectKey, HirParam, HirParamMode, HirPresentation, HirRangeKind, HirRangeStepFact,
+    HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind, HirSpaceMethod,
+    HirStatement, HirStatementKind, HirTypeParam, HirTypeParamConstraint, LibraryRegistry,
+};
+use radix_hir_fhir::{
+    ContractRolesWire, DisplayTokensWire, EligibilityStatusWire, ExternalDefExpectation,
+    ExternalDefKind, ExternalDefinitionMap, FunctionEligibilityWire, FunctionFactTableWire,
+    FunctionProvenanceTableWire, HirArtifact, HirArtifactError, KernelEligibilityWire,
+    KernelRequirementsWire, ResolverSnapshot, SCHEMA_VERSION, ShapeObligationTableWire,
+    SourceIdentity, TensorEdgePolicyTableWire, decode_canonical_bfab_with_external_defs,
+    decode_canonical_sexp_with_external_defs, decode_sexp, decode_sexp_with_external_defs,
+    encode_canonical_bfab, encode_canonical_sexp, encode_format2_sexp, encode_sexp,
+    sexp::parse_text, validate_hir_artifact, validate_hir_artifact_with_external_defs,
+    wire_shape_hash,
+};
+use radix_lexer::{Span, Symbol};
+use radix_sexp::sexp::Sexp;
+use radix_syntax::{CallablePosture, GenericParamKind, SpaceBinOp, SpaceConstraintPolarity};
+use radix_types::{
+    AppliedArg, DefId, IndexExpr, Primitive, SpaceRef, Type, TypeTable, USER_DEF_ID_BASE,
+};
+
+fn build_interner() -> Vec<String> {
+    [
+        "Grid",     // 0
+        "N",        // 1
+        "row",      // 2
+        "col",      // 3
+        "area",     // 4
+        "SubGrid",  // 5
+        "provider", // 6
+        "sample",   // 7
+        "p",        // 8
+        "axis_tag", // 9
+        "bound",    // 10
+        "pure",     // 11
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+fn sym(idx: u32) -> Symbol {
+    Symbol(idx)
+}
+
+fn lit_int(id: u32, ty: radix_types::TypeId, value: u64, span: Span) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(value)),
+        ty: Some(ty),
+        span,
+    }
+}
+
+fn path_expr(id: u32, ty: radix_types::TypeId, def_id: DefId, span: Span) -> HirExpression {
+    HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(def_id),
+        ty: Some(ty),
+        span,
+    }
+}
+
+fn sample_space_fixture(
+    provider_space_def: DefId,
+) -> (HirArtifact, ExternalDefinitionMap, DefId, DefId, DefId) {
+    let mut types = TypeTable::new();
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
+    let bool_ty = types.intern(Type::Primitive(Primitive::Bool));
+    let size_idx = types.intern_index(IndexExpr::Literal(4));
+    let provider_space_ty = types.intern(Type::Space(provider_space_def));
+    let point_ty = types.intern(Type::Point(SpaceRef::Refine {
+        base: Box::new(SpaceRef::Specialize {
+            base: Box::new(SpaceRef::Binary {
+                left: Box::new(SpaceRef::Named(provider_space_def)),
+                op: SpaceBinOp::Intersection,
+                right: Box::new(SpaceRef::Named(provider_space_def)),
+            }),
+            args: vec![AppliedArg::Size(size_idx)],
+        }),
+        span: (20, 40),
+    }));
+
+    let local_grid_def = DefId(USER_DEF_ID_BASE + 1);
+    let n_param_def = DefId(USER_DEF_ID_BASE + 2);
+    let row_axis_def = DefId(USER_DEF_ID_BASE + 3);
+    let col_axis_def = DefId(USER_DEF_ID_BASE + 4);
+    let area_method_def = DefId(USER_DEF_ID_BASE + 5);
+    let subgrid_def = DefId(USER_DEF_ID_BASE + 6);
+    let fn_def = DefId(USER_DEF_ID_BASE + 7);
+    let param_def = DefId(USER_DEF_ID_BASE + 8);
+
+    let mut axis_lookup = FxHashMap::default();
+    axis_lookup.insert(sym(2), row_axis_def);
+    axis_lookup.insert(sym(3), col_axis_def);
+
+    let mut method_lookup = FxHashMap::default();
+    method_lookup.insert(sym(4), area_method_def);
+
+    let domain_row = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Range {
+            start: Box::new(lit_int(2, int_ty, 0, Span::new(10, 11))),
+            end: Box::new(lit_int(3, int_ty, 8, Span::new(13, 14))),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Exclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        ty: Some(int_ty),
+        span: Span::new(10, 14),
+    };
+    let domain_col = HirExpression {
+        id: HirId(4),
+        kind: HirExpressionKind::Range {
+            start: Box::new(lit_int(5, int_ty, 0, Span::new(20, 21))),
+            end: Box::new(lit_int(6, int_ty, 16, Span::new(23, 25))),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Inclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        ty: Some(int_ty),
+        span: Span::new(20, 25),
+    };
+
+    let constraint_with = HirSpaceConstraint {
+        polarity: SpaceConstraintPolarity::With,
+        annotations: vec![HirAnnotation::with_fields(
+            sym(10),
+            vec![HirAnnotationField {
+                name: sym(10),
+                value: HirAnnotationValue::Bool(true),
+                span: Span::new(26, 32),
+            }],
+            Span::new(26, 32),
+        )],
+        predicate: HirExpression {
+            id: HirId(7),
+            kind: HirExpressionKind::Binary(
+                HirBinOp::Lt,
+                Box::new(path_expr(8, int_ty, row_axis_def, Span::new(33, 36))),
+                Box::new(path_expr(9, int_ty, col_axis_def, Span::new(39, 42))),
+            ),
+            ty: Some(bool_ty),
+            span: Span::new(33, 42),
+        },
+        span: Span::new(26, 42),
+    };
+    let constraint_without = HirSpaceConstraint {
+        polarity: SpaceConstraintPolarity::Without,
+        annotations: Vec::new(),
+        predicate: HirExpression {
+            id: HirId(10),
+            kind: HirExpressionKind::Binary(
+                HirBinOp::Eq,
+                Box::new(path_expr(11, int_ty, row_axis_def, Span::new(45, 48))),
+                Box::new(lit_int(12, int_ty, 0, Span::new(52, 53))),
+            ),
+            ty: Some(bool_ty),
+            span: Span::new(45, 53),
+        },
+        span: Span::new(43, 53),
+    };
+
+    let area_body = HirExpression {
+        id: HirId(13),
+        kind: HirExpressionKind::Binary(
+            HirBinOp::Mul,
+            Box::new(path_expr(14, int_ty, row_axis_def, Span::new(60, 63))),
+            Box::new(path_expr(15, int_ty, col_axis_def, Span::new(66, 69))),
+        ),
+        ty: Some(int_ty),
+        span: Span::new(60, 69),
+    };
+
+    let grid_item = HirItem {
+        id: HirId(16),
+        def_id: local_grid_def,
+        annotations: Vec::new(),
+        kind: HirItemKind::Space(HirSpaceDecl {
+            name: sym(0),
+            type_params: vec![HirTypeParam {
+                def_id: n_param_def,
+                kind: GenericParamKind::Size,
+                name: sym(1),
+                span: Span::new(5, 6),
+                constraint: HirTypeParamConstraint::Any,
+                default: None,
+                domain: None,
+            }],
+            derived: None,
+            axes: vec![
+                HirSpaceAxis {
+                    def_id: row_axis_def,
+                    name: sym(2),
+                    ty: int_ty,
+                    domain: domain_row,
+                    annotations: vec![HirAnnotation::with_fields(
+                        sym(9),
+                        Vec::new(),
+                        Span::new(7, 10),
+                    )],
+                    order: 0,
+                    span: Span::new(7, 14),
+                },
+                HirSpaceAxis {
+                    def_id: col_axis_def,
+                    name: sym(3),
+                    ty: int_ty,
+                    domain: domain_col,
+                    annotations: Vec::new(),
+                    order: 1,
+                    span: Span::new(16, 25),
+                },
+            ],
+            axis_lookup,
+            constraints: vec![constraint_with.clone(), constraint_without],
+            methods: vec![HirSpaceMethod {
+                def_id: area_method_def,
+                name: sym(4),
+                ret_ty: int_ty,
+                body: area_body,
+                annotations: vec![HirAnnotation::with_fields(
+                    sym(11),
+                    Vec::new(),
+                    Span::new(55, 59),
+                )],
+                span: Span::new(55, 69),
+                axis_deps: vec![row_axis_def, col_axis_def],
+            }],
+            method_lookup,
+        }),
+        span: Span::new(0, 70),
+    };
+
+    // Derived space referencing imported provider space (`provider.Grid`) via Paren + Binary + Specialize + Refine.
+    let derived_expr = HirSpaceExpr {
+        id: HirId(20),
+        kind: HirSpaceExprKind::Refine {
+            base: Box::new(HirSpaceExpr {
+                id: HirId(21),
+                kind: HirSpaceExprKind::Specialize {
+                    base: Box::new(HirSpaceExpr {
+                        id: HirId(22),
+                        kind: HirSpaceExprKind::Paren(Box::new(HirSpaceExpr {
+                            id: HirId(23),
+                            kind: HirSpaceExprKind::Binary {
+                                left: Box::new(HirSpaceExpr {
+                                    id: HirId(24),
+                                    kind: HirSpaceExprKind::Named {
+                                        def_id: Some(provider_space_def),
+                                        path: vec![sym(6), sym(0)],
+                                    },
+                                    span: Span::new(80, 93),
+                                }),
+                                op: SpaceBinOp::Intersection,
+                                right: Box::new(HirSpaceExpr {
+                                    id: HirId(25),
+                                    kind: HirSpaceExprKind::Named {
+                                        def_id: Some(local_grid_def),
+                                        path: vec![sym(0)],
+                                    },
+                                    span: Span::new(96, 100),
+                                }),
+                            },
+                            span: Span::new(80, 100),
+                        })),
+                        span: Span::new(79, 101),
+                    }),
+                    args: vec![AppliedArg::Size(size_idx)],
+                },
+                span: Span::new(79, 104),
+            }),
+            constraints: vec![constraint_with],
+        },
+        span: Span::new(79, 120),
+    };
+
+    let subgrid_item = HirItem {
+        id: HirId(26),
+        def_id: subgrid_def,
+        annotations: Vec::new(),
+        kind: HirItemKind::Space(HirSpaceDecl {
+            name: sym(5),
+            type_params: Vec::new(),
+            derived: Some(derived_expr.clone()),
+            axes: Vec::new(),
+            axis_lookup: FxHashMap::default(),
+            constraints: Vec::new(),
+            methods: Vec::new(),
+            method_lookup: FxHashMap::default(),
+        }),
+        span: Span::new(75, 120),
+    };
+
+    let point_construct = HirExpression {
+        id: HirId(27),
+        kind: HirExpressionKind::PointConstruct {
+            space: derived_expr,
+            target: point_ty,
+            fields: vec![
+                HirObjectField {
+                    key: HirObjectKey::Ident(sym(2)),
+                    value: Some(lit_int(28, int_ty, 1, Span::new(135, 136))),
+                },
+                HirObjectField {
+                    key: HirObjectKey::Ident(sym(3)),
+                    value: Some(lit_int(29, int_ty, 2, Span::new(142, 143))),
+                },
+            ],
+        },
+        ty: Some(point_ty),
+        span: Span::new(125, 145),
+    };
+
+    let sample_fn = HirItem {
+        id: HirId(30),
+        def_id: fn_def,
+        annotations: Vec::new(),
+        kind: HirItemKind::Function(Box::new(HirFunction {
+            name: sym(7),
+            type_params: Vec::new(),
+            params: vec![HirParam {
+                def_id: param_def,
+                name: sym(8),
+                ty: provider_space_ty,
+                mode: HirParamMode::Owned,
+                optional: false,
+                default: None,
+                sponte: false,
+                span: Span::new(122, 124),
+            }],
+            cli_args: None,
+            ret_ty: Some(point_ty),
+            err_ty: None,
+            body: Some(HirBlock {
+                statements: vec![HirStatement {
+                    id: HirId(31),
+                    kind: HirStatementKind::Return(Some(point_construct)),
+                    span: Span::new(125, 146),
+                }],
+                expr: None,
+                discipline: Default::default(),
+                breakable: None,
+                end: None,
+                span: Span::new(121, 147),
+            }),
+            posture: CallablePosture::SyncFinite,
+            is_async: false,
+            is_generator: false,
+            is_kernel: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+        })),
+        span: Span::new(120, 148),
+    };
+
+    let artifact = HirArtifact {
+        schema_version: SCHEMA_VERSION,
+        portable_policy: String::new(),
+        shape_hash: wire_shape_hash(),
+        source_identity: SourceIdentity {
+            content_hash: "space-fixture-hash".to_owned(),
+            relative_path: "src/consumer.fab".to_owned(),
+        },
+        hir: radix_hir::HirModule {
+            items: vec![grid_item, subgrid_item, sample_fn],
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        },
+        presentation: HirPresentation::empty(),
+        cli_program: None,
+        types: types.snapshot(),
+        authored_wide_int: None,
+        resolved_generic_calls: Vec::new(),
+        conversion_policy_verdicts: Vec::new(),
+        radix_lanes: Vec::new(),
+        interner: build_interner(),
+        resolver: ResolverSnapshot {
+            namespace_exports: Vec::new(),
+            file_interfaces: Vec::new(),
+            used_namespaces: Vec::new(),
+            imported_nominal_types: Vec::new(),
+            ambiguous_imported_nominal_types: Vec::new(),
+            conversion_rows: Vec::new(),
+            module_bindings: Vec::new(),
+            selective_shader_contract_roles: Vec::new(),
+        },
+        libraries: LibraryRegistry::default(),
+        function_facts: FunctionFactTableWire {
+            entries: Vec::new(),
+            entry: None,
+        },
+        callable_discipline: Vec::new(),
+        resolved_uses: Vec::new(),
+        analysis_stamp: 0,
+        gpu_builtins: Vec::new(),
+        capability_provenance: FunctionProvenanceTableWire::default(),
+        provider_units: BTreeMap::new(),
+        local_constant_facts: Vec::new(),
+        shape_obligations: ShapeObligationTableWire::default(),
+        contract_roles: ContractRolesWire::default(),
+        kernel_requirements: KernelRequirementsWire::default(),
+        kernel_eligibility: KernelEligibilityWire {
+            functions: vec![(
+                fn_def,
+                FunctionEligibilityWire {
+                    status: EligibilityStatusWire::Proven,
+                    reasons: Vec::new(),
+                    dependencies: Vec::new(),
+                },
+            )],
+        },
+        tensor_edge_policies: TensorEdgePolicyTableWire::default(),
+        display_tokens: DisplayTokensWire {
+            true_: "true".to_owned(),
+            false_: "false".to_owned(),
+            none: "none".to_owned(),
+            tuple: "tuple".to_owned(),
+        },
+        conversation_constructor: None,
+        discard_binding_exprs: Vec::new(),
+        deprecations: Default::default(),
+    };
+
+    let mut ext = ExternalDefinitionMap::default();
+    ext.insert(
+        provider_space_def,
+        ExternalDefExpectation {
+            kind: ExternalDefKind::Space,
+            provider: "pkg::provider".to_owned(),
+            target: "space:Grid".to_owned(),
+        },
+    )
+    .expect("insert external space def");
+    (artifact, ext, local_grid_def, row_axis_def, area_method_def)
+}
+
+#[test]
+fn multi_module_space_roundtrips_all_formats_preserving_identities_and_order() {
+    let provider_space_def = DefId(USER_DEF_ID_BASE + 900);
+    let (artifact, ext, local_grid_def, row_axis_def, area_method_def) =
+        sample_space_fixture(provider_space_def);
+
+    validate_hir_artifact_with_external_defs(&artifact, &ext).expect("fresh fixture validates");
+
+    // 1. Legacy schema-170 S-expression round-trip (package scoped).
+    let sexp_text = encode_sexp(&artifact).expect("encode legacy sexp");
+    let decoded_sexp =
+        decode_sexp_with_external_defs(&sexp_text, &ext).expect("decode package sexp");
+    assert_eq!(decoded_sexp.hir, artifact.hir);
+    assert_eq!(decoded_sexp.types, artifact.types);
+
+    // 2. Canonical format 1 text & BFAB v1 round-trip (package scoped).
+    let canon_text = encode_canonical_sexp(&artifact).expect("encode canonical sexp");
+    let canon_doc =
+        decode_canonical_sexp_with_external_defs(&canon_text, &ext).expect("decode canonical sexp");
+    assert_eq!(canon_doc.artifact.hir, artifact.hir);
+    assert_eq!(canon_doc.artifact.types, artifact.types);
+
+    let canon_bfab = encode_canonical_bfab(&artifact).expect("encode canonical bfab");
+    let bfab_doc =
+        decode_canonical_bfab_with_external_defs(&canon_bfab, &ext).expect("decode canonical bfab");
+    assert_eq!(bfab_doc.artifact.hir, artifact.hir);
+    assert_eq!(bfab_doc.artifact.types, artifact.types);
+
+    // 3. Format 2 keyed pretty-text encoder validates all new records (using binary/literal
+    //    domain expressions supported by the Format 2 expression spike).
+    let mut fmt2_artifact = artifact.clone();
+    if let HirItemKind::Space(grid) = &mut fmt2_artifact.hir.items[0].kind {
+        let int_ty = grid.axes[0].ty;
+        grid.axes[0].domain = lit_int(1, int_ty, 8, Span::new(10, 14));
+        grid.axes[1].domain = lit_int(4, int_ty, 16, Span::new(20, 25));
+    }
+    let fmt2 = encode_format2_sexp(&fmt2_artifact).expect("encode format2");
+    parse_text(&fmt2).expect("parse format2 sexp");
+    assert!(
+        fmt2.contains("space-decl"),
+        "format2 must encode space item"
+    );
+    assert!(
+        fmt2.contains("point-construct"),
+        "format2 must encode point-construct"
+    );
+    assert!(
+        fmt2.contains("axis-deps"),
+        "format2 must encode space method axis-deps"
+    );
+
+    // Verify preserved DefIds, axis order, polarity, method bodies, and point<S> types.
+    let HirItemKind::Space(restored_grid) = &decoded_sexp.hir.items[0].kind else {
+        panic!("expected restored Grid space");
+    };
+    assert_eq!(decoded_sexp.hir.items[0].def_id, local_grid_def);
+    assert_eq!(restored_grid.axes.len(), 2);
+    assert_eq!(restored_grid.axes[0].def_id, row_axis_def);
+    assert_eq!(restored_grid.axes[0].order, 0);
+    assert_eq!(restored_grid.axes[1].order, 1);
+    assert_eq!(
+        restored_grid.constraints[0].polarity,
+        SpaceConstraintPolarity::With
+    );
+    assert_eq!(
+        restored_grid.constraints[1].polarity,
+        SpaceConstraintPolarity::Without
+    );
+    assert_eq!(restored_grid.methods[0].def_id, area_method_def);
+    assert_eq!(
+        restored_grid.methods[0].axis_deps,
+        vec![restored_grid.axes[0].def_id, restored_grid.axes[1].def_id]
+    );
+    assert!(matches!(
+        restored_grid.methods[0].body.kind,
+        HirExpressionKind::Binary(HirBinOp::Mul, _, _)
+    ));
+}
+
+#[test]
+fn self_contained_space_rejects_old_corrupt_and_incomplete_records() {
+    let self_def = DefId(USER_DEF_ID_BASE + 1);
+    let (mut artifact, _, _, _, _) = sample_space_fixture(self_def);
+    // Point imported reference at our own local Grid so validate_hir_artifact succeeds standalone.
+    if let HirItemKind::Space(sub) = &mut artifact.hir.items[1].kind
+        && let Some(HirSpaceExpr {
+            kind: HirSpaceExprKind::Refine { base, .. },
+            ..
+        }) = &mut sub.derived
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { left, .. } = &mut bin.kind
+        && let HirSpaceExprKind::Named { def_id, .. } = &mut left.kind
+    {
+        *def_id = Some(self_def);
+    }
+    let mut types = TypeTable::new();
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
+    let bool_ty = types.intern(Type::Primitive(Primitive::Bool));
+    let size_idx = types.intern_index(IndexExpr::Literal(4));
+    let space_ty = types.intern(Type::Space(self_def));
+    let point_ty = types.intern(Type::Point(SpaceRef::Refine {
+        base: Box::new(SpaceRef::Specialize {
+            base: Box::new(SpaceRef::Binary {
+                left: Box::new(SpaceRef::Named(self_def)),
+                op: SpaceBinOp::Intersection,
+                right: Box::new(SpaceRef::Named(self_def)),
+            }),
+            args: vec![AppliedArg::Size(size_idx)],
+        }),
+        span: (20, 40),
+    }));
+    let _ = (int_ty, bool_ty, space_ty, point_ty);
+    artifact.types = types.snapshot();
+    validate_hir_artifact(&artifact).expect("standalone space fixture validates");
+
+    // Postcard binary round-trip.
+    let bin = postcard::to_allocvec(&artifact).expect("encode postcard");
+    let decoded_bin: HirArtifact = postcard::from_bytes(&bin).expect("decode postcard");
+    validate_hir_artifact(&decoded_bin).expect("validate postcard");
+    assert_eq!(decoded_bin.hir, artifact.hir);
+    assert_eq!(decoded_bin.types, artifact.types);
+
+    // 1. Old schema version rejected cleanly.
+    let mut old = artifact.clone();
+    old.schema_version = SCHEMA_VERSION - 1;
+    let old_text = encode_sexp(&old).expect("encode old schema");
+    assert!(matches!(
+        decode_sexp(&old_text),
+        Err(HirArtifactError::UnsupportedSchemaVersion { found, expected })
+            if found == SCHEMA_VERSION - 1 && expected == SCHEMA_VERSION
+    ));
+
+    // 2. Corrupt axis order silently altering domain order is rejected cleanly.
+    let text = encode_sexp(&artifact).expect("encode sexp");
+    let mut order_root = parse_text(&text).expect("parse sexp");
+    fn corrupt_axis_order(sexp: &mut Sexp) -> bool {
+        if let Sexp::List(items) = sexp {
+            if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "axis")
+                && items.len() == 8
+                && matches!(items.get(6), Some(Sexp::Uint(0)))
+            {
+                items[6] = Sexp::Uint(1);
+                return true;
+            }
+            for child in items {
+                if corrupt_axis_order(child) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    assert!(corrupt_axis_order(&mut order_root));
+    assert!(matches!(
+        decode_sexp(&order_root.to_string_pretty()),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+
+    // 3. Unknown constraint polarity is rejected cleanly.
+    let mut polarity_root = parse_text(&text).expect("parse sexp");
+    fn corrupt_polarity(sexp: &mut Sexp) -> bool {
+        if let Sexp::List(items) = sexp {
+            if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "constraint")
+                && matches!(items.get(1), Some(Sexp::Symbol(p)) if p == "with")
+            {
+                items[1] = Sexp::Symbol("must".to_owned());
+                return true;
+            }
+            for child in items {
+                if corrupt_polarity(child) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    assert!(corrupt_polarity(&mut polarity_root));
+    assert!(matches!(
+        decode_sexp(&polarity_root.to_string_pretty()),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+
+    // 4. Incomplete/empty Named space path is rejected cleanly.
+    let mut bad_path = artifact.clone();
+    if let HirItemKind::Space(sub) = &mut bad_path.hir.items[1].kind
+        && let Some(HirSpaceExpr {
+            kind: HirSpaceExprKind::Refine { base, .. },
+            ..
+        }) = &mut sub.derived
+        && let HirSpaceExprKind::Specialize { base: paren, .. } = &mut base.kind
+        && let HirSpaceExprKind::Paren(bin) = &mut paren.kind
+        && let HirSpaceExprKind::Binary { left, .. } = &mut bin.kind
+        && let HirSpaceExprKind::Named { path, .. } = &mut left.kind
+    {
+        path.clear();
+    }
+    let bad_path_text = encode_sexp(&bad_path).expect("encode bad path");
+    assert!(matches!(
+        decode_sexp(&bad_path_text),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+
+    // 5. Missing axis_lookup entry is rejected cleanly.
+    let mut bad_lookup = artifact.clone();
+    if let HirItemKind::Space(grid) = &mut bad_lookup.hir.items[0].kind {
+        grid.axis_lookup.clear();
+    }
+    let bad_lookup_text = encode_sexp(&bad_lookup).expect("encode bad lookup");
+    assert!(matches!(
+        decode_sexp(&bad_lookup_text),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+
+    // 6. Truncated (space ...) sexp record fails cleanly.
+    let mut root = parse_text(&text).expect("parse sexp");
+    fn truncate_space_node(sexp: &mut Sexp) -> bool {
+        if let Sexp::List(items) = sexp {
+            if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "space")
+                && items.len() == 9
+            {
+                items.pop();
+                return true;
+            }
+            for child in items {
+                if truncate_space_node(child) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    assert!(truncate_space_node(&mut root));
+    let truncated_text = root.to_string_pretty();
+    assert!(matches!(
+        decode_sexp(&truncated_text),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+
+    // 7. Wrong external def kind for an imported space is rejected cleanly.
+    let ext_def = DefId(USER_DEF_ID_BASE + 900);
+    let (pkg_artifact, _, _, _, _) = sample_space_fixture(ext_def);
+    let mut wrong_ext = ExternalDefinitionMap::default();
+    wrong_ext
+        .insert(
+            ext_def,
+            ExternalDefExpectation {
+                kind: ExternalDefKind::Struct,
+                provider: "pkg::provider".to_owned(),
+                target: "struct:Grid".to_owned(),
+            },
+        )
+        .expect("insert wrong external def");
+    assert!(matches!(
+        validate_hir_artifact_with_external_defs(&pkg_artifact, &wrong_ext),
+        Err(HirArtifactError::MalformedSnapshot { .. })
+    ));
+}

@@ -203,6 +203,16 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         optional: &["message"],
     },
     RecordSchema {
+        tag: "array-lit",
+        required: &[],
+        optional: &["elements"],
+    },
+    RecordSchema {
+        tag: "range-expr",
+        required: &["end", "kind", "start", "step-fact"],
+        optional: &["descending", "implied-start", "step"],
+    },
+    RecordSchema {
         tag: "store",
         required: &["kind"],
         optional: &["inferred-from", "inferred-text", "slot"],
@@ -402,6 +412,79 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         tag: "analysis-stamp",
         required: &["value"],
         optional: &[],
+    },
+    RecordSchema {
+        tag: "space-decl",
+        required: &["name"],
+        optional: &[
+            "axes",
+            "axis-lookup",
+            "constraints",
+            "derived",
+            "method-lookup",
+            "methods",
+            "type-params",
+        ],
+    },
+    RecordSchema {
+        tag: "space-axis",
+        required: &["def", "domain", "name", "order", "span", "ty"],
+        optional: &["annotations"],
+    },
+    RecordSchema {
+        tag: "space-constraint",
+        required: &["polarity", "predicate", "span"],
+        optional: &["annotations"],
+    },
+    RecordSchema {
+        tag: "space-method",
+        required: &["body", "def", "name", "ret-ty", "span"],
+        optional: &["annotations", "axis-deps"],
+    },
+    RecordSchema {
+        tag: "space-lookup",
+        required: &["def", "name"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "space-expr",
+        required: &["id", "kind", "span"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "space-named",
+        required: &["path"],
+        optional: &["def"],
+    },
+    RecordSchema {
+        tag: "space-paren",
+        required: &["expr"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "space-specialize",
+        required: &["base"],
+        optional: &["args"],
+    },
+    RecordSchema {
+        tag: "space-refine",
+        required: &["base"],
+        optional: &["constraints"],
+    },
+    RecordSchema {
+        tag: "space-binary",
+        required: &["left", "op", "right"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "point-construct",
+        required: &["space", "target"],
+        optional: &["fields"],
+    },
+    RecordSchema {
+        tag: "object-field",
+        required: &["key"],
+        optional: &["value"],
     },
 ];
 

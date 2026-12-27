@@ -30,9 +30,10 @@ use radix_semantic::file_interface::{
     InterfaceEligibilityProof, InterfaceEnumVariant, InterfaceGenericParam,
     InterfaceGenericParamDefault, InterfaceIndexSnapshot, InterfaceLibraryIdentity,
     InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceNominalType,
-    InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceStructExport,
-    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint,
-    InterfaceTypeSnapshot, InterfaceUnavailable, RouteExport, RouteHandlerKind,
+    InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
+    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceStructExport, InterfaceStructField,
+    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
+    InterfaceUnavailable, RouteExport, RouteHandlerKind,
 };
 use radix_semantic::scope::FileInterfaceSkippedExport;
 use radix_semantic::{Resolver, TypeTable};
@@ -161,6 +162,8 @@ pub enum SummaryDeclarationKind {
     Enum,
     /// Exported interface/contract (`implendum`).
     Interface,
+    /// Exported computational space (`spatium`).
+    Space,
     /// Exported constant / `praefixum` binding.
     Const,
 }
@@ -171,7 +174,9 @@ pub enum SummaryDeclarationKind {
 pub enum SummaryMemberKind {
     /// Data field on a struct or union commune.
     Field,
-    /// Callable method on a struct or interface.
+    /// Coordinate axis on a computational space (`spatium`).
+    Axis,
+    /// Callable method on a struct, interface, or space.
     Method,
     /// Variant of an enum or union.
     Variant,
@@ -391,6 +396,9 @@ pub struct DeclarationInventory {
     pub enums: usize,
     /// Number of exported interfaces/contracts.
     pub interfaces: usize,
+    /// Number of exported computational spaces (`spatium`).
+    #[serde(default)]
+    pub spaces: usize,
     /// Number of exported constants.
     pub consts: usize,
     /// Number of exports carrying a dotted re-export prefix.
@@ -555,6 +563,13 @@ pub enum SummaryExportKind {
         nominal: SummaryNominalExport,
         /// Required associated-size names (`Known([])` vs `Unavailable`).
         assoc_size_requirements: MetadataPresence<Vec<String>>,
+        /// Comparable type-parameter flags in declaration order.
+        comparable_type_params: MetadataPresence<Vec<bool>>,
+    },
+    /// Exported computational space (`spatium`).
+    Space {
+        /// Space declaration surface in declaration order.
+        space: SummarySpaceExport,
         /// Comparable type-parameter flags in declaration order.
         comparable_type_params: MetadataPresence<Vec<bool>>,
     },
@@ -887,6 +902,42 @@ pub struct SummaryNominalExport {
     /// Optional `@ radix contract "<role>"` role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radix_contract: Option<String>,
+}
+
+/// Computational space (`spatium`) declaration summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceExport {
+    /// Declaration name in its home module.
+    pub name: String,
+    /// Generic parameters in declaration order.
+    pub params: Vec<SummaryGenericParam>,
+    /// Coordinate axes in declaration order.
+    pub axes: Vec<SummarySpaceAxis>,
+    /// Zero-argument expression methods in declaration order.
+    pub methods: Vec<SummarySpaceMethod>,
+    /// Whether this space is derived from another space expression.
+    pub is_derived: bool,
+}
+
+/// One coordinate axis summary in a computational space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceAxis {
+    /// Axis coordinate name.
+    pub name: String,
+    /// Axis coordinate type snapshot.
+    pub ty: SummaryType,
+}
+
+/// One zero-argument method summary in a computational space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceMethod {
+    /// Method name.
+    pub name: String,
+    /// Method return type snapshot.
+    pub ret: SummaryType,
 }
 
 /// One enum/union variant summary.
@@ -2421,12 +2472,50 @@ impl DeclarationSummary {
                         SummaryMemberMap::default(),
                     )
                 }
-                FileExportKind::Space(_) => {
-                    return Err(DeclarationSummaryError::InvalidSummary {
-                        detail: format!(
-                            "IR cache declaration summary does not yet support space export `{export_name}` (pending #3030)"
-                        ),
-                    });
+                FileExportKind::Space(space) => {
+                    let mut member_map = SummaryMemberMap::default();
+                    for axis in &space.axes {
+                        member_map.insert(axis.name.clone(), SummaryMemberKind::Axis);
+                    }
+                    for method in &space.methods {
+                        member_map.insert(method.name.clone(), SummaryMemberKind::Method);
+                    }
+                    let summary_space = SummarySpaceExport {
+                        name: space.name.clone(),
+                        params: ctx.build_generic_params(export_name, &space.params),
+                        axes: space
+                            .axes
+                            .iter()
+                            .map(|axis| SummarySpaceAxis {
+                                name: axis.name.clone(),
+                                ty: ctx
+                                    .build_type(&format!("{export_name}.{}", axis.name), &axis.ty),
+                            })
+                            .collect(),
+                        methods: space
+                            .methods
+                            .iter()
+                            .map(|method| SummarySpaceMethod {
+                                name: method.name.clone(),
+                                ret: ctx.build_type(
+                                    &format!("{export_name}.{}", method.name),
+                                    &method.ret,
+                                ),
+                            })
+                            .collect(),
+                        is_derived: space.is_derived,
+                    };
+                    let comparable_type_params = presence_from_opt(
+                        interface.comparable_type_params.get(export_name).cloned(),
+                    );
+                    (
+                        SummaryDeclarationKind::Space,
+                        SummaryExportKind::Space {
+                            space: summary_space,
+                            comparable_type_params,
+                        },
+                        member_map,
+                    )
                 }
             };
 
@@ -2605,6 +2694,10 @@ impl DeclarationSummary {
                     | (
                         SummaryDeclarationKind::Interface,
                         SummaryExportKind::Interface { .. }
+                    )
+                    | (
+                        SummaryDeclarationKind::Space,
+                        SummaryExportKind::Space { .. }
                     )
                     | (
                         SummaryDeclarationKind::Const,
@@ -2900,6 +2993,37 @@ impl DeclarationSummary {
                     }
                     FileExportKind::Interface(rebuild_nominal(nominal))
                 }
+                SummaryExportKind::Space {
+                    space,
+                    comparable_type_params,
+                } => {
+                    if let MetadataPresence::Known(flags) = comparable_type_params {
+                        interface
+                            .comparable_type_params
+                            .insert(export_name.clone(), flags.clone());
+                    }
+                    FileExportKind::Space(InterfaceSpaceExport {
+                        name: space.name.clone(),
+                        params: rebuild_generic_params(&space.params),
+                        axes: space
+                            .axes
+                            .iter()
+                            .map(|axis| InterfaceSpaceAxis {
+                                name: axis.name.clone(),
+                                ty: rebuild_type(&axis.ty),
+                            })
+                            .collect(),
+                        methods: space
+                            .methods
+                            .iter()
+                            .map(|method| InterfaceSpaceMethod {
+                                name: method.name.clone(),
+                                ret: rebuild_type(&method.ret),
+                            })
+                            .collect(),
+                        is_derived: space.is_derived,
+                    })
+                }
                 SummaryExportKind::Const { ty, value } => FileExportKind::Const(
                     rebuild_type(ty),
                     value.as_known().map(rebuild_const_value),
@@ -3008,6 +3132,7 @@ fn compute_inventory(
             SummaryExportKind::Struct { .. } => inventory.structs += 1,
             SummaryExportKind::Enum { .. } => inventory.enums += 1,
             SummaryExportKind::Interface { .. } => inventory.interfaces += 1,
+            SummaryExportKind::Space { .. } => inventory.spaces += 1,
             SummaryExportKind::Const { .. } => inventory.consts += 1,
         }
     }

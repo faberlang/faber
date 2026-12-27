@@ -107,11 +107,7 @@ fn item(
         HirItemKind::Schema(s) => encode_hir_schema(s, i),
         HirItemKind::Constant(c) => hir_decl::constant(c, i)?,
         HirItemKind::Import(import) => encode_hir_import(import, i)?,
-        HirItemKind::Space(_) => {
-            return Err(invalid(
-                "space declarations are not yet supported in FHIR serialization",
-            ));
-        }
+        HirItemKind::Space(space) => hir_decl::space(space, i)?,
     };
     Ok(node(
         "item",
@@ -142,6 +138,7 @@ fn read_item(
         "schema" => HirItemKind::Schema(decode_hir_schema(&a[3], i, t)?),
         "constant" => HirItemKind::Constant(hir_decl::read_constant(&a[3], i, t)?),
         "import" => HirItemKind::Import(decode_hir_import(&a[3], i)?),
+        "space" => HirItemKind::Space(hir_decl::read_space(&a[3], i, t)?),
         _ => return Err(invalid("unknown item kind")),
     };
     Ok(HirItem {

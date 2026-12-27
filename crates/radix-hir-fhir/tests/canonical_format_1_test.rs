@@ -392,8 +392,8 @@ fn collect_function_nodes(root: &Sexp) -> Vec<&[Sexp]> {
 #[test]
 fn canonical_format_1_roundtrips_text_and_bfab_without_wire_shape_or_legacy_slots() {
     assert_eq!(CANONICAL_FORMAT_VERSION, 1);
-    assert_eq!(SCHEMA_VERSION, 169);
-    assert_eq!(wire_shape_hash(), 8_636_301_201_451_487_047);
+    assert_eq!(SCHEMA_VERSION, 170);
+    assert_eq!(wire_shape_hash(), 8_886_903_966_102_475_540);
 
     for is_arena in [false, true] {
         let artifact = sample_canonical_artifact(is_arena, false, false);
@@ -517,12 +517,12 @@ fn canonical_format_1_roundtrips_text_and_bfab_without_wire_shape_or_legacy_slot
         };
         assert_eq!(decoded_struct.methods[0].func.is_arena, is_arena);
 
-        // Legacy schema-169 codec continues working unchanged on the same artifact.
-        let legacy_text = encode_sexp(&artifact).expect("encode legacy 169");
+        // Legacy schema-170 codec continues working unchanged on the same artifact.
+        let legacy_text = encode_sexp(&artifact).expect("encode legacy 170");
         assert!(legacy_text.contains("artifact"));
-        assert!(legacy_text.contains("(header 169"));
-        let decoded_legacy = decode_sexp(&legacy_text).expect("decode legacy 169");
-        assert_eq!(decoded_legacy.schema_version, 169);
+        assert!(legacy_text.contains("(header 170"));
+        let decoded_legacy = decode_sexp(&legacy_text).expect("decode legacy 170");
+        assert_eq!(decoded_legacy.schema_version, 170);
     }
 }
 

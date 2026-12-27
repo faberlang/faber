@@ -376,6 +376,9 @@ pub struct UnitSnapshot {
     /// Optional tracked linked compile-time read closure and republished folded facts (`G1`, #345).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comptime_reads: Option<ComptimeReadManifest>,
+    /// Canonical SHA-256 digest over domain/predicate/method bodies of `spatium` items in this unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_bodies_digest: Option<Sha256Hex>,
     /// Sorted public export names produced by this unit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub export_names: Vec<String>,
@@ -682,7 +685,11 @@ pub fn plan_invalidation(
             let base_digest = base_unit.and_then(|u| u.semantic_freshness.digest());
             let cur_digest = cur_unit.semantic_freshness.digest();
             let base_exports = base_unit.map(|u| u.export_names.as_slice());
-            base_digest != cur_digest || base_exports != Some(cur_unit.export_names.as_slice())
+            let base_space_bodies = base_unit.and_then(|u| u.space_bodies_digest.as_ref());
+            let cur_space_bodies = cur_unit.space_bodies_digest.as_ref();
+            base_digest != cur_digest
+                || base_exports != Some(cur_unit.export_names.as_slice())
+                || base_space_bodies != cur_space_bodies
         };
 
         if let SummaryEligibility::RequiresLiveProvider { reasons } = &cur_unit.summary_eligibility
@@ -1505,6 +1512,7 @@ pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
                         unknown_body_reads: lib_unknown_reads,
                         comptime_reads: comptime_reads
                             .and_then(|map| map.get(&lib_logical).cloned()),
+                        space_bodies_digest: None,
                         export_names: lib_exports,
                         namespace_exports: BTreeMap::new(),
                     },
@@ -1603,6 +1611,11 @@ pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
         raw_transport_parts.insert(logical.clone(), tr_gt);
 
         let unit_comptime_reads = comptime_reads.and_then(|map| map.get(&logical).cloned());
+        let space_bodies_digest = compute_space_bodies_digest(
+            &node.analysis.hir,
+            &node.analysis.types,
+            &node.analysis.interner,
+        )?;
         units.insert(
             logical.clone(),
             UnitSnapshot {
@@ -1617,6 +1630,7 @@ pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
                 dependencies,
                 unknown_body_reads,
                 comptime_reads: unit_comptime_reads,
+                space_bodies_digest,
                 export_names,
                 namespace_exports,
             },
@@ -1947,6 +1961,373 @@ fn compute_local_transport_base_gt(
         }
     }
     finish_sha256("local_transport_base_gt", hasher)
+}
+
+fn compute_space_bodies_digest(
+    hir: &HirModule,
+    types: &radix_module::semantic::TypeTable,
+    interner: &Interner,
+) -> Result<Option<Sha256Hex>, String> {
+    use radix_module::hir::visit::{
+        HirVisitor, walk_annotation, walk_expr, walk_object_field, walk_space, walk_space_axis,
+        walk_space_constraint, walk_space_expr, walk_space_method,
+    };
+    use radix_module::hir::{
+        HirAnnotation, HirAnnotationValue, HirExpression, HirExpressionKind, HirLiteral,
+        HirObjectField, HirObjectKey, HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr,
+        HirSpaceExprKind, HirSpaceMethod, HirTypeParamDomain,
+    };
+    use radix_module::syntax::{GenericParamKind, SpaceConstraintPolarity};
+    use radix_types::{AppliedArg, GenericPolicyArg, TypeId};
+
+    let mut spaces: Vec<&HirSpaceDecl> = hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            HirItemKind::Space(space) => Some(space),
+            _ => None,
+        })
+        .collect();
+    if spaces.is_empty() {
+        return Ok(None);
+    }
+    spaces.sort_by_key(|space| interner.resolve(space.name));
+
+    struct SpaceBodyHasher<'a> {
+        hasher: handroll::Sha256,
+        types: &'a radix_module::semantic::TypeTable,
+        interner: &'a Interner,
+    }
+
+    impl<'a> SpaceBodyHasher<'a> {
+        fn hash_str(&mut self, value: &str) {
+            hash_len_prefixed_str(&mut self.hasher, value);
+        }
+
+        fn hash_sym(&mut self, sym: radix_module::lexer::Symbol) {
+            self.hash_str(self.interner.resolve(sym));
+        }
+
+        fn hash_type(&mut self, ty: TypeId) {
+            let entry = self.types.get(ty);
+            self.hash_str(&format!("{entry:?}"));
+        }
+
+        fn hash_applied_arg(&mut self, arg: &AppliedArg) {
+            match arg {
+                AppliedArg::Type(ty) => {
+                    self.hasher.update(&[1]);
+                    self.hash_type(*ty);
+                }
+                AppliedArg::Size(idx) => {
+                    self.hasher.update(&[2]);
+                    self.hash_str(&format!("{:?}", self.types.get_index(*idx)));
+                }
+                AppliedArg::Policy(policy) => {
+                    self.hasher.update(&[3]);
+                    match policy {
+                        GenericPolicyArg::Policy(sym) | GenericPolicyArg::Param(sym) => {
+                            self.hash_sym(*sym);
+                        }
+                        GenericPolicyArg::Infer(id) => {
+                            self.hash_str(&format!("{id:?}"));
+                        }
+                    }
+                }
+            }
+        }
+
+        fn hash_literal(&mut self, lit: &HirLiteral) {
+            match lit {
+                HirLiteral::Int(v) => {
+                    self.hasher.update(&[1]);
+                    self.hasher.update(&v.to_be_bytes());
+                }
+                HirLiteral::IntText { value, text } => {
+                    self.hasher.update(&[2]);
+                    self.hasher.update(&value.to_be_bytes());
+                    self.hash_sym(*text);
+                }
+                HirLiteral::BigInt(s) => {
+                    self.hasher.update(&[3]);
+                    self.hash_str(s);
+                }
+                HirLiteral::Infinity => self.hasher.update(&[4]),
+                HirLiteral::NaN => self.hasher.update(&[5]),
+                HirLiteral::Float(v) => {
+                    self.hasher.update(&[6]);
+                    self.hasher.update(&v.to_bits().to_be_bytes());
+                }
+                HirLiteral::FloatText { value, text, atom } => {
+                    self.hasher.update(&[7]);
+                    self.hasher.update(&value.to_bits().to_be_bytes());
+                    self.hash_sym(*text);
+                    self.hash_str(&format!("{atom:?}"));
+                }
+                HirLiteral::String(sym) => {
+                    self.hasher.update(&[8]);
+                    self.hash_sym(*sym);
+                }
+                HirLiteral::Ascii(sym) => {
+                    self.hasher.update(&[9]);
+                    self.hash_sym(*sym);
+                }
+                HirLiteral::Bytes(sym) => {
+                    self.hasher.update(&[10]);
+                    self.hash_sym(*sym);
+                }
+                HirLiteral::JsonValue(val) => {
+                    self.hasher.update(&[11]);
+                    self.hash_str(&format!("{val:?}"));
+                }
+                HirLiteral::Regex(pat, flags) => {
+                    self.hasher.update(&[12]);
+                    self.hash_sym(*pat);
+                    if let Some(f) = flags {
+                        self.hasher.update(&[1]);
+                        self.hash_sym(*f);
+                    } else {
+                        self.hasher.update(&[0]);
+                    }
+                }
+                HirLiteral::Bool(b) => self.hasher.update(&[13, u8::from(*b)]),
+                HirLiteral::Nil => self.hasher.update(&[14]),
+            }
+        }
+    }
+
+    impl HirVisitor for SpaceBodyHasher<'_> {
+        fn visit_space(&mut self, space: &HirSpaceDecl) {
+            self.hash_str("space");
+            self.hash_sym(space.name);
+            self.hasher
+                .update(&(space.type_params.len() as u64).to_be_bytes());
+            for tp in &space.type_params {
+                self.hash_sym(tp.name);
+                let kind_tag = match tp.kind {
+                    GenericParamKind::Type => 1u8,
+                    GenericParamKind::Size => 2u8,
+                    GenericParamKind::Policy => 3u8,
+                };
+                self.hasher.update(&[kind_tag]);
+                match &tp.domain {
+                    None => self.hasher.update(&[0]),
+                    Some(HirTypeParamDomain::Named { enum_name, members }) => {
+                        self.hasher.update(&[1]);
+                        self.hash_sym(*enum_name);
+                        self.hasher.update(&(members.len() as u64).to_be_bytes());
+                        for m in members {
+                            self.hash_sym(*m);
+                        }
+                    }
+                    Some(HirTypeParamDomain::Members(members)) => {
+                        self.hasher.update(&[2]);
+                        self.hasher.update(&(members.len() as u64).to_be_bytes());
+                        for m in members {
+                            self.hash_sym(*m);
+                        }
+                    }
+                }
+            }
+            self.hasher.update(&[u8::from(space.derived.is_some())]);
+            walk_space(self, space);
+        }
+
+        fn visit_space_axis(&mut self, axis: &HirSpaceAxis) {
+            self.hash_str("axis");
+            self.hasher.update(&axis.order.to_be_bytes());
+            self.hash_sym(axis.name);
+            self.hash_type(axis.ty);
+            self.hasher
+                .update(&(axis.annotations.len() as u64).to_be_bytes());
+            walk_space_axis(self, axis);
+        }
+
+        fn visit_space_constraint(&mut self, constraint: &HirSpaceConstraint) {
+            self.hash_str("constraint");
+            let polarity_tag = match constraint.polarity {
+                SpaceConstraintPolarity::With => 1u8,
+                SpaceConstraintPolarity::Without => 2u8,
+            };
+            self.hasher.update(&[polarity_tag]);
+            self.hasher
+                .update(&(constraint.annotations.len() as u64).to_be_bytes());
+            walk_space_constraint(self, constraint);
+        }
+
+        fn visit_space_method(&mut self, method: &HirSpaceMethod) {
+            self.hash_str("method");
+            self.hash_sym(method.name);
+            self.hash_type(method.ret_ty);
+            self.hasher
+                .update(&(method.annotations.len() as u64).to_be_bytes());
+            self.hasher
+                .update(&(method.axis_deps.len() as u64).to_be_bytes());
+            for dep in &method.axis_deps {
+                self.hasher.update(&dep.0.to_be_bytes());
+            }
+            walk_space_method(self, method);
+        }
+
+        fn visit_space_expr(&mut self, space: &HirSpaceExpr) {
+            self.hash_str("space-expr");
+            match &space.kind {
+                HirSpaceExprKind::Named { path, .. } => {
+                    self.hasher.update(&[1]);
+                    self.hasher.update(&(path.len() as u64).to_be_bytes());
+                    for seg in path {
+                        self.hash_sym(*seg);
+                    }
+                }
+                HirSpaceExprKind::Paren(_) => {
+                    self.hasher.update(&[2]);
+                }
+                HirSpaceExprKind::Specialize { args, .. } => {
+                    self.hasher.update(&[3]);
+                    self.hasher.update(&(args.len() as u64).to_be_bytes());
+                    for arg in args {
+                        self.hash_applied_arg(arg);
+                    }
+                }
+                HirSpaceExprKind::Refine { constraints, .. } => {
+                    self.hasher.update(&[4]);
+                    self.hasher
+                        .update(&(constraints.len() as u64).to_be_bytes());
+                }
+                HirSpaceExprKind::Binary { op, .. } => {
+                    self.hasher.update(&[5]);
+                    self.hash_str(&format!("{op:?}"));
+                }
+            }
+            walk_space_expr(self, space);
+        }
+
+        fn visit_annotation(&mut self, annotation: &HirAnnotation) {
+            self.hash_str("annotation");
+            self.hash_sym(annotation.family);
+            self.hasher.update(&[
+                u8::from(annotation.brace_authored),
+                u8::from(annotation.has_unpromoted_args),
+            ]);
+            self.hasher
+                .update(&(annotation.fields.len() as u64).to_be_bytes());
+            for field in &annotation.fields {
+                self.hash_sym(field.name);
+                match &field.value {
+                    HirAnnotationValue::Expr(_) => self.hasher.update(&[1]),
+                    HirAnnotationValue::Type(ty) => {
+                        self.hasher.update(&[2]);
+                        self.hash_type(*ty);
+                    }
+                    HirAnnotationValue::Symbol(sym) => {
+                        self.hasher.update(&[3]);
+                        self.hash_sym(*sym);
+                    }
+                    HirAnnotationValue::String(sym) => {
+                        self.hasher.update(&[4]);
+                        self.hash_sym(*sym);
+                    }
+                    HirAnnotationValue::Bool(val) => {
+                        self.hasher.update(&[5, u8::from(*val)]);
+                    }
+                    HirAnnotationValue::Int(val) => {
+                        self.hasher.update(&[6]);
+                        self.hasher.update(&val.to_be_bytes());
+                    }
+                    HirAnnotationValue::Float(val) => {
+                        self.hasher.update(&[7]);
+                        self.hasher.update(&val.to_bits().to_be_bytes());
+                    }
+                    HirAnnotationValue::Nil => {
+                        self.hasher.update(&[8]);
+                    }
+                }
+            }
+            walk_annotation(self, annotation);
+        }
+
+        fn visit_object_field(&mut self, field: &HirObjectField) {
+            match &field.key {
+                HirObjectKey::Ident(sym) => {
+                    self.hasher.update(&[1]);
+                    self.hash_sym(*sym);
+                }
+                HirObjectKey::String(sym) => {
+                    self.hasher.update(&[2]);
+                    self.hash_sym(*sym);
+                }
+                HirObjectKey::Computed(_) => {
+                    self.hasher.update(&[3]);
+                }
+                HirObjectKey::Spread(_) => {
+                    self.hasher.update(&[4]);
+                }
+            }
+            self.hasher.update(&[u8::from(field.value.is_some())]);
+            walk_object_field(self, field);
+        }
+
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            self.hash_str(&format!("{:?}", std::mem::discriminant(&expr.kind)));
+            match expr.ty {
+                Some(ty) => {
+                    self.hasher.update(&[1]);
+                    self.hash_type(ty);
+                }
+                None => self.hasher.update(&[0]),
+            }
+            match &expr.kind {
+                HirExpressionKind::Literal(lit) => self.hash_literal(lit),
+                HirExpressionKind::Path(def_id) => {
+                    self.hasher.update(&def_id.0.to_be_bytes());
+                }
+                HirExpressionKind::Binary(op, _, _) => {
+                    self.hash_str(&format!("{op:?}"));
+                }
+                HirExpressionKind::Unary(op, _) => {
+                    self.hash_str(&format!("{op:?}"));
+                }
+                HirExpressionKind::Field(_, sym) => {
+                    self.hash_sym(*sym);
+                }
+                HirExpressionKind::MethodCall(_, sym, type_args, _, _) => {
+                    self.hash_sym(*sym);
+                    self.hasher.update(&(type_args.len() as u64).to_be_bytes());
+                    for ty in type_args {
+                        self.hash_type(*ty);
+                    }
+                }
+                HirExpressionKind::Range {
+                    implied_start,
+                    descending,
+                    kind,
+                    ..
+                } => {
+                    self.hasher
+                        .update(&[u8::from(*implied_start), u8::from(*descending)]);
+                    self.hash_str(&format!("{kind:?}"));
+                }
+                HirExpressionKind::PointConstruct { target, .. } => {
+                    self.hash_type(*target);
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut hasher = handroll::Sha256::new();
+    hasher.update(b"faber.ir-cache.space-bodies.v1\0");
+    hasher.update(&(spaces.len() as u64).to_be_bytes());
+    let mut visitor = SpaceBodyHasher {
+        hasher,
+        types,
+        interner,
+    };
+    for space in spaces {
+        visitor.visit_space(space);
+    }
+    finish_sha256("space_bodies_digest", visitor.hasher).map(Some)
 }
 
 #[cfg(test)]

@@ -3375,6 +3375,7 @@ impl Resolver {
             init: field.init,
         };
         let mut imported_enums = Vec::new();
+        let mut imported_spaces = Vec::new();
         let file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface> = snapshot
             .file_interfaces
             .into_iter()
@@ -3518,6 +3519,20 @@ impl Resolver {
                                     type_params,
                                 })
                             }
+                            FileExportSnapshot::Space {
+                                def_id,
+                                ty,
+                                axes,
+                                methods,
+                            } => {
+                                imported_spaces.push((member, def_id, ty, axes, methods));
+                                ImportedFileExport::Type(ImportedFileType {
+                                    ty,
+                                    def_id: Some(def_id),
+                                    methods: Vec::new(),
+                                    decl_param_kinds: Vec::new(),
+                                })
+                            }
                         };
                         (member, imported)
                     })
@@ -3658,6 +3673,43 @@ impl Resolver {
                     .collect(),
             );
         }
+        for (space_name, space_def, space_ty, axes, methods) in imported_spaces {
+            resolver.register_unbound_symbol(Symbol {
+                def_id: space_def,
+                name: space_name,
+                kind: SymbolKind::Space,
+                ty: Some(space_ty),
+                mutable: false,
+                span: Span::default(),
+            });
+            let meta = resolver.declarations.spaces.entry(space_def).or_default();
+            if meta.axes.is_empty() && meta.methods.is_empty() {
+                for (axis_name, axis_def) in axes {
+                    resolver.symbols.entry(axis_def).or_insert(Symbol {
+                        def_id: axis_def,
+                        name: axis_name,
+                        kind: SymbolKind::SpaceAxis,
+                        ty: None,
+                        mutable: false,
+                        span: Span::default(),
+                    });
+                    meta.axes.push((axis_def, axis_name));
+                    meta.axis_lookup.insert(axis_name, axis_def);
+                }
+                for (method_name, method_def) in methods {
+                    resolver.symbols.entry(method_def).or_insert(Symbol {
+                        def_id: method_def,
+                        name: method_name,
+                        kind: SymbolKind::Method,
+                        ty: None,
+                        mutable: false,
+                        span: Span::default(),
+                    });
+                    meta.methods.push((method_def, method_name));
+                    meta.method_lookup.insert(method_name, method_def);
+                }
+            }
+        }
         // Module bindings are what a `module.NAME` read resolves through to
         // reach the namespace's file interface. The names are not bound in any
         // scope: no resolution runs against a restored resolver.
@@ -3773,6 +3825,28 @@ impl Resolver {
                                                 modifier: None,
                                                 visibility: radix_syntax::MemberVisibility::Public,
                                                 init: None,
+                                            })
+                                            .collect(),
+                                    }
+                                } else if let Some(def_id) = ty.def_id
+                                    && self
+                                        .get_symbol(def_id)
+                                        .is_some_and(|sym| sym.kind == SymbolKind::Space)
+                                    && let Some(meta) = self.declarations.spaces.get(&def_id)
+                                {
+                                    FileExportSnapshot::Space {
+                                        def_id,
+                                        ty: ty.ty,
+                                        axes: meta
+                                            .axes
+                                            .iter()
+                                            .map(|&(axis_def, axis_name)| (axis_name, axis_def))
+                                            .collect(),
+                                        methods: meta
+                                            .methods
+                                            .iter()
+                                            .map(|&(method_def, method_name)| {
+                                                (method_name, method_def)
                                             })
                                             .collect(),
                                     }

@@ -458,6 +458,7 @@ fn collect_exported_comparable_type_params(
             radix_module::hir::HirItemKind::Enum(enum_item) => enum_item.name,
             radix_module::hir::HirItemKind::Interface(iface) => iface.name,
             radix_module::hir::HirItemKind::TypeAlias(alias) => alias.name,
+            radix_module::hir::HirItemKind::Space(space) => space.name,
             _ => continue,
         };
         let name = analysis.interner.resolve(name_sym).to_owned();

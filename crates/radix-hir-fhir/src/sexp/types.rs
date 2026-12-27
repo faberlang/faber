@@ -161,11 +161,8 @@ pub fn encode_type(value: &Type, interner: &Interner) -> Result<Sexp, HirArtifac
         Type::SymbolicUnsigned { width } => node("symbolic-unsigned", [ix(width)]),
         Type::SymbolicBits { width } => node("symbolic-bits", [ix(width)]),
         Type::SymbolicDecimal { width, scale } => node("symbolic-decimal", [ix(width), ix(scale)]),
-        Type::Space(_) | Type::Point(_) => {
-            return Err(invalid(
-                "space and point types are not yet supported in FHIR serialization",
-            ));
-        }
+        Type::Space(def_id) => node("space", [encode_def_id(*def_id)?]),
+        Type::Point(space_ref) => node("point", [encode_space_ref(space_ref, interner)?]),
     })
 }
 
@@ -318,6 +315,90 @@ pub fn decode_type(value: &Sexp, interner: &mut Interner) -> Result<Type, HirArt
             width: ix(width)?,
             scale: ix(scale)?,
         },
+        ("space", [def_id]) => Type::Space(decode_def_id(def_id)?),
+        ("point", [space_ref]) => Type::Point(decode_space_ref(space_ref, interner)?),
         _ => return Err(invalid("unexpected type tag or arity")),
+    })
+}
+
+fn encode_space_ref(
+    value: &radix_types::SpaceRef,
+    interner: &Interner,
+) -> Result<Sexp, HirArtifactError> {
+    use radix_types::SpaceRef;
+
+    Ok(match value {
+        SpaceRef::Named(def_id) => node("named", [encode_def_id(*def_id)?]),
+        SpaceRef::Specialize { base, args } => node(
+            "specialize",
+            [
+                encode_space_ref(base, interner)?,
+                node(
+                    "args",
+                    args.iter()
+                        .map(|arg| super::generic::encode_applied_arg(arg, interner))
+                        .collect::<Vec<_>>(),
+                ),
+            ],
+        ),
+        SpaceRef::Refine { base, span } => node(
+            "refine",
+            [
+                encode_space_ref(base, interner)?,
+                encode_u64(u64::from(span.0)),
+                encode_u64(u64::from(span.1)),
+            ],
+        ),
+        SpaceRef::Binary { left, op, right } => node(
+            "binary",
+            [
+                encode_space_ref(left, interner)?,
+                super::leaf::encode_space_bin_op(*op),
+                encode_space_ref(right, interner)?,
+            ],
+        ),
+    })
+}
+
+fn decode_space_ref(
+    value: &Sexp,
+    interner: &mut Interner,
+) -> Result<radix_types::SpaceRef, HirArtifactError> {
+    use radix_types::SpaceRef;
+
+    let (tag, args) = index_tag(value)?;
+    Ok(match (tag, args) {
+        ("named", [def_id]) => SpaceRef::Named(decode_def_id(def_id)?),
+        ("specialize", [base, args_node]) => {
+            let (args_tag, raw_args) = index_tag(args_node)?;
+            if args_tag != "args" {
+                return Err(invalid("expected args list in space specialize"));
+            }
+            let decoded_args = raw_args
+                .iter()
+                .map(|item| super::generic::decode_applied_arg(item, interner))
+                .collect::<Result<Vec<_>, _>>()?;
+            SpaceRef::Specialize {
+                base: Box::new(decode_space_ref(base, interner)?),
+                args: decoded_args,
+            }
+        }
+        ("refine", [base, start, end]) => {
+            let start = index_number(start)?;
+            let end = index_number(end)?;
+            if start > end {
+                return Err(invalid("invalid space refine span"));
+            }
+            SpaceRef::Refine {
+                base: Box::new(decode_space_ref(base, interner)?),
+                span: (start, end),
+            }
+        }
+        ("binary", [left, op, right]) => SpaceRef::Binary {
+            left: Box::new(decode_space_ref(left, interner)?),
+            op: super::leaf::decode_space_bin_op(op)?,
+            right: Box::new(decode_space_ref(right, interner)?),
+        },
+        _ => return Err(invalid("unexpected space ref tag or arity")),
     })
 }
