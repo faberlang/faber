@@ -266,6 +266,7 @@ _Failure, _recover, _tensor = m["_Failure"], m["_recover"], m["_tensor"]
 _lockstep, _range_len = m["_lockstep"], m["_range_len"]
 _order, _show, _equal = m["_order"], m["_show"], m["_equal"]
 _cell, _expand, _Byte, _Bits = m["_cell"], m["_expand"], m["_Byte"], m["_Bits"]
+_f32, _get, _filled = m["_f32"], m["_get"], m["_filled"]
 
 calls = 0
 def _foo_defaults():
