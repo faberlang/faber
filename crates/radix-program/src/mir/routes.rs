@@ -92,7 +92,7 @@ pub fn with_interpreted_bound_package_mir_with_timing<R, H: Host + ?Sized>(
         })?;
         // This in-memory binding clone uses the same type and symbol identities as the source.
         // Portable snapshots intentionally do not contain checked space metadata.
-        types.copy_space_metadata_from(lowered.validated.validation().types);
+        types.copy_space_metadata_from(&lowered.validated.validation().types);
         let interner = super::Interner::from_strings(interner_strings);
         let program = lowered.validated.program().clone();
         let mut validation = radix_mir::MirValidationContext::new(&types);
