@@ -2216,6 +2216,103 @@ fn direct_fault_enum_nuntius_projection_returns_carrier_text() {
 }
 
 #[test]
+fn direct_fault_union_nuntius_projection_returns_carrier_text() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let nuntius_sym = interner.intern("nuntius");
+    let fault_def = DefId(9001);
+    let neg_def = DefId(9002);
+    let oob_def = DefId(9003);
+    let fault_t = MirType::semantic(types.intern(Type::Enum(fault_def)));
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let union_t = MirType::semantic(types.intern(Type::Union(vec![
+        text_t.semantic_id(),
+        fault_t.semantic_id(),
+    ])));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let expected =
+        radix_runtime_contract::trap::Trap::carrier_text("IndexFault", "NegativeIndex", "", "")
+            .unwrap();
+    let expected_sym = interner.intern(&expected);
+
+    let prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![
+                local(0, fault_t),
+                local(1, text_t),
+                local(2, bool_t),
+                local(3, union_t),
+            ],
+            bool_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::EnumVariant(neg_def),
+                                ty: fault_t,
+                                fields: MirAggregateFields::Named(vec![]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(3)),
+                        2,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                        union_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        0,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(3)),
+                            projections: vec![radix_mir::MirProjection::Field(nuntius_sym)],
+                        })),
+                        text_t,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        1,
+                        MirValueKind::Binary {
+                            op: MirBinOp::Eq,
+                            lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            rhs: MirOperand::Constant(MirConstant::String(expected_sym)),
+                        },
+                        bool_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_variants.insert(fault_def, vec![neg_def, oob_def]);
+    ctx.variant_parents.insert(neg_def, fault_def);
+    ctx.variant_parents.insert(oob_def, fault_def);
+    ctx.variant_field_order.insert(neg_def, vec![]);
+    ctx.variant_field_order.insert(oob_def, vec![]);
+    ctx.variant_fields.insert(neg_def, Default::default());
+    ctx.variant_fields.insert(oob_def, Default::default());
+    ctx.display_names.insert(fault_def, "IndexFault".to_owned());
+    ctx.display_names
+        .insert(neg_def, "IndexFault.NegativeIndex".to_owned());
+    ctx.display_names
+        .insert(oob_def, "IndexFault.ListWindowOutOfBounds".to_owned());
+
+    let mut host = Wave10CHost::default();
+    let (_, out) = lower_decode_run_wave10c(prog, ctx, &[], &mut host);
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I8(1)]));
+}
+
+#[test]
 fn map_dot_key_lookup_reads_string_key_via_map_get() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
