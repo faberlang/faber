@@ -124,3 +124,36 @@ kernel pixels(mut tensor<u32, [3, 2]> out) → void {{
         collision.diagnostics
     );
 }
+
+#[test]
+fn authored_bare_unsigned_inside_space_lane_still_requires_width() {
+    use crate::PassConfig;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+    use crate::test_support::analyze_source_with_config;
+    use radix_diagnostics::DiagnosticId;
+    use radix_target::Target;
+
+    let source = r#"space Points {
+    axis size edge ∈ [2, 4]
+}
+@ public
+kernel pixels(mut tensor<u32, [2]> out) → void {
+    for from Points at [i] thread lane let [edge] {
+        let unsigned unrelated ← 1
+        out[[i]] ← edge
+    }
+}
+"#;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap());
+    let fixture = analyze_source_with_config(source, config);
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::KernelNumericWidthRequired)),
+        "{:?}",
+        fixture.diagnostics
+    );
+}
