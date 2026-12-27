@@ -42,6 +42,7 @@ role_table = [
   "return_type",
   "rounding",
   "separator",
+  "set_difference",
   "shift",
   "string_delimiter",
   "template_hole",
@@ -185,7 +186,7 @@ glyph = "×"
 codepoint = "U+00D7"
 unicode_name = "MULTIPLICATION SIGN"
 role = "tensor_product"
-claiming_slots = ["multiplicative_expr"]
+claiming_slots = ["multiplicative_expr", "space_product_expr"]
 
 [[glyphs]]
 glyph = "÷"
@@ -360,14 +361,21 @@ glyph = "∩"
 codepoint = "U+2229"
 unicode_name = "INTERSECTION"
 role = "type_intersection"
-claiming_slots = ["generic_bound", "genus_decl"]
+claiming_slots = ["generic_bound", "genus_decl", "space_inter_expr"]
 
 [[glyphs]]
 glyph = "∪"
 codepoint = "U+222A"
 unicode_name = "UNION"
 role = "type_union"
-claiming_slots = ["type_annotation", "union_hole_type"]
+claiming_slots = ["type_annotation", "union_hole_type", "space_union_expr"]
+
+[[glyphs]]
+glyph = "∖"
+codepoint = "U+2216"
+unicode_name = "SET MINUS"
+role = "set_difference"
+claiming_slots = ["space_union_expr"]
 
 [[glyphs]]
 glyph = "∴"
@@ -816,6 +824,7 @@ tree_sitter_missing = []
 # | Declarations | `publica` | public visibility |
 # | Declarations | `regio` | file module name (contextual) |
 # | Declarations | `schema` | relational heading (experimental; census-types) |
+# | Declarations | `spatium` | computational space declaration (en `space`; contextual) |
 # | Declarations | `columna` | relational column (experimental; census-types) |
 # | Declarations | `sit` | write-once local |
 # | Declarations | `sponte` | optional declaration slot |
@@ -883,7 +892,8 @@ tree_sitter_missing = []
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
 # | Expression | `mapa` | field map expression head (en `map`; contextual; single-source subset live) |
-# | Expression | `cum` | lockstep pairing and multi-subject match separator (en `with`; contextual) |
+# | Expression | `cum` | lockstep pairing, multi-subject match separator, and positive space constraint (en `with`; contextual) |
+# | Expression | `sine` | negative space constraint clause (en `without`; contextual) |
 # | Expression | `fer` | carried-reduction initializer introducer (en `carry`; contextual) |
 # | Statement | `siste` | carried-reduction stop statement (en `stop`; contextual) |
 # | Expression | `summa` | sum reduction operator (en `sum`) |
@@ -905,6 +915,7 @@ tree_sitter_missing = []
 # | Type | `modulus` | modular-word policy type head (en `wrapping`) |
 # | Type | `nihil` | none (the null type; design note) |
 # | Type | `own` | owned |
+# | Type | `punctum` | typed point in a computational space (en `point`; contextual) |
 # | Iteration | `ab` | range iteration |
 # | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 # | Iteration | `ex` | for-of / import from / reduction source |
@@ -913,7 +924,7 @@ tree_sitter_missing = []
 # | Iteration | `usque` | zero-start inclusive (en `inclusive`) |
 # | Params | `arena` | scoped child-arena function modifier (en `arena`); contextual in `func_modifier` only |
 # | Params | `argumenta` | CLI arguments modifier |
-# | Params | `axis` | axis marker word: a parameter declares it (`axis signed a`), a call echoes it (`t.mean(axis 1)`); shared source spelling; contextual |
+# | Params | `axis` | axis marker word (`axis signed a`, `t.mean(axis 1)`) and space axis introducer (`axis size edge ∈ ...`); shared source spelling; contextual |
 # | Params | `ceteri` | rest |
 # | Params | `errata` | error channel |
 # | Params | `exitus` | exit code |
@@ -1222,7 +1233,7 @@ ad_handler_decl := annotation* ad_annotation annotation* functio_decl
 # part of this grammar).
 nondum_functio_decl := annotation* nondum_annotation annotation* 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 statement_core := importa_decl | binding_decl | functio_decl | genus_decl | implendum_decl
-               | typus_decl | ordo_decl | discretio_decl | schema_decl
+               | typus_decl | ordo_decl | discretio_decl | schema_decl | spatium_decl
                | si_stmt | itera_stmt
                | elige_stmt | discerne_stmt | custodi_stmt | fac_stmt
                | redde_stmt | exspecta_stmt | cede_stmt
@@ -1543,6 +1554,50 @@ variant_fields := (type_annotation IDENTIFIER)*
 schema_decl   := 'schema' IDENTIFIER '{' (schema_column (NEWLINE schema_column)*)? '}'
 schema_column := 'columna' type_annotation IDENTIFIER (':' IDENTIFIER)?
 
+# Computational spaces and typed points (Phase 1, #3026; parser/lowering in #3027/#3028).
+# `spatium` (en `space`) is contextual: claimed only at statement-initial
+# declaration position (`spatium Name ...`); text `.space()`, bindings, and
+# calls keep their readings.
+# `axis` in `space_axis_decl` is contextual inside a `spatium` body;
+# parameter/call-site `axis` markers keep their readings.
+# `cum` (en `with`) and `sine` (en `without`) in `space_constraint` are
+# contextual inside a `spatium` body or `space_refinement` block; lockstep
+# `cum` and ordinary identifiers keep their readings.
+@status planned
+spatium_decl       := 'spatium' IDENTIFIER generic_params? ('{' space_member* '}' | '=' space_expr)
+@status planned
+space_member       := annotation* (space_axis_decl | space_constraint | functio_method_decl)
+@status planned
+space_axis_decl    := 'axis' ('magnitudo' | type_annotation) IDENTIFIER '∈' space_axis_domain
+@status planned
+space_axis_domain  := expression
+@status planned
+space_constraint   := ('cum' | 'sine') expression
+
+# Space domain algebra (tightest to loosest):
+#   1. Postfix specialization / refinement (`S<...>`, `S { ... }`)
+#   2. Product (`×`)
+#   3. Intersection (`∩`)
+#   4. Union (`∪`) and Difference (`∖`, U+2216), same precedence, left-associative
+# Binary operators (`×`, `∩`, `∪`, `∖`) permit multiline continuations; a
+# postfix `space_refinement` opens on the same line (`NO_NEWLINE '{' ... '}'`).
+# Existing tensor `×` (`multiplicative_expr`) and type `∪`/`∩` (`type_annotation`)
+# keep their readings outside space-expression slots.
+@status planned
+space_expr         := space_union_expr
+@status planned
+space_union_expr   := space_inter_expr (('∪' | '∖') space_inter_expr)*
+@status planned
+space_inter_expr   := space_product_expr ('∩' space_product_expr)*
+@status planned
+space_product_expr := space_postfix_expr ('×' space_postfix_expr)*
+@status planned
+space_postfix_expr := space_primary (type_arguments | space_refinement)*
+@status planned
+space_refinement   := NO_NEWLINE '{' space_constraint+ '}'
+@status planned
+space_primary      := qualified_ident | '(' space_expr ')'
+
 importa_decl     := importa_record | importa_sugar
 importa_record   := 'importa' '{' import_field_list '}'
 # A record needs its `ex = STRING` source (`missing_import_source`); `omnia`
@@ -1593,7 +1648,13 @@ intersection_type := owned_type ('∩' owned_type)*
 owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # In type position `(` opens a function type, not a grouping.
 # Put access markers on each union member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | punctum_type | 'magnitudo' | 'flumen' '<' type_annotation alternate_exit_clause? '>' | failable_promissum_type | qualified_type type_arguments?
+# `punctum<S>` (en `point<S>`) is the typed point over space `S` (#3026).
+# `punctum` is contextual: claimed in type position when followed by `<`
+# and as a braced constructor head `punctum<S> { ... }` via `typed_constructor`;
+# calls (`point(x)`, `point<T>(x)`) and ordinary identifiers keep their readings.
+@status planned
+punctum_type    := 'punctum' '<' space_expr '>'
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
@@ -1737,6 +1798,10 @@ unbounded_range := '∞' ('per' additive_expr)?
 # binder plus a leading `↦` local at the top of the body). Pattern and name-hole
 # binders take no tail and are refused by name; `carried_reducta_expr` shares
 # this production and refuses a written tail (`reducta_carry_binder_conversio_refused`).
+# For computational spaces (`spatium`), `itera_binding` supplies the point binder
+# (`sit p`, en `let p`) and ordered-axis coordinate destructuring (`sit [e, c]`,
+# en `let [e, c]`; `array_destruct` also binds `sit [e, c] ← p`), while
+# `apud_clause` (`apud [i, j]`, en `at [i, j]`) names coordinate slots.
 itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
 # `apud` (C7, design note-design note): one name binds a `lista` position, a `tabula` key,
 # or (for a composite `tabula<iuncta<K1, …, Kn>, V>`) N names for the parts of
@@ -2023,6 +2088,8 @@ iuncta_expr := 'iuncta' type_arguments '[' argument_list? ']'
 # word before `[` is the retired bare type form and stays
 # `PARSE030 constructor_requires_empty_braces`. A heap typed constructor
 # accepts only empty braces: `heap<T> {}`.
+# A typed point constructor uses `punctum_type` as its `type_annotation`
+# head (`punctum<S> { edge ← 4, channels ← 1 }`, en `point<S> { ... }`).
 json_literal := '{' (json_member (',' json_member)*)? '}'
 json_member  := STRING ':' json_value
 typed_constructor := (type_annotation | hole_type) ('{' field_list? '}' construction_source? | json_literal) | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'

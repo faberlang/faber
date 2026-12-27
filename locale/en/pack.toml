@@ -267,6 +267,10 @@ interleaved = "interleaved"
 half = "half"
 full = "full"
 causal = "causal"
+# Computational spaces and typed points (contextual).
+spatium = "space"
+punctum = "point"
+sine = "without"
 
 [types]
 signatus = "signed"
