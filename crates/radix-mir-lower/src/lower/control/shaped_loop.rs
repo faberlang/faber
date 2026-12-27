@@ -140,8 +140,28 @@ impl FunctionBuilder<'_> {
                 .guard_ceilings
                 .push((coordinate_def, i128::from(*bound) - 1));
         }
+        let axis_target_id = match iter.target_id {
+            Some(radix_hir::ControlTargetId::Lane(_)) => (level + 1 == bounds.len())
+                .then_some(iter.target_id)
+                .flatten(),
+            None => None,
+            Some(_) => iter
+                .hir_id
+                .map(|id| radix_hir::ControlTargetId::Sequential(id, level)),
+        };
         let lowered = if level + 1 < bounds.len() {
-            self.lower_shaped_level(iter, collection, element, binding, bounds, matrix, level + 1, increment_id)
+            self.scopes.breakables.push(BreakableContext {
+                perge_target: Some(increment_id),
+                rumpe_target: loop_after_id,
+                rumpe_used: false,
+                resource_depth: self.scopes.resource_scopes.len(),
+                hir_id: None,
+                target_id: axis_target_id,
+            });
+            let inner =
+                self.lower_shaped_level(iter, collection, element, binding, bounds, matrix, level + 1, increment_id);
+            self.scopes.breakables.pop();
+            inner
         } else if let Some(dimensions) = matrix {
             self.lower_shaped_matrix_body(
                 iter,
@@ -153,9 +173,19 @@ impl FunctionBuilder<'_> {
                 dimensions,
                 increment_id,
                 loop_after_id,
+                axis_target_id,
             )
         } else {
-            self.lower_shaped_tensor_body(iter, collection, element, binding, bounds, increment_id, loop_after_id)
+            self.lower_shaped_tensor_body(
+                iter,
+                collection,
+                element,
+                binding,
+                bounds,
+                increment_id,
+                loop_after_id,
+                axis_target_id,
+            )
         };
         self.aux.guard_ceilings.truncate(ceilings);
         lowered?;
@@ -180,6 +210,7 @@ impl FunctionBuilder<'_> {
     /// Device bodies read through a row-major linear `Index` projection; host bodies build
     /// the coordinate list and call `TensorGet` plus an assumed unwrap. Continue/break target
     /// this innermost axis only.
+    #[expect(clippy::too_many_arguments, reason = "shaped tensor body carries axis target id")]
     pub(super) fn lower_shaped_tensor_body(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
@@ -189,6 +220,7 @@ impl FunctionBuilder<'_> {
         bounds: &[MirOperand],
         increment_id: MirBlockId,
         loop_after_id: MirBlockId,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<()> {
         let numerus = self.bindings.get(&iter.coordinates.first()?.0)?.ty;
         if matches!(iter.mode, super::HirForMode::Ref) {
@@ -289,6 +321,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
@@ -299,6 +332,7 @@ impl FunctionBuilder<'_> {
     /// Switch a row-major offset into literal `MatrixCell` projections before one body.
     /// Requires two dimensions fitting `u8` and the row binding. The default skips to
     /// increment; loop bounds are responsible for keeping it dynamically unreachable.
+    #[expect(clippy::too_many_arguments, reason = "matrix body carries axis target id")]
     pub(super) fn lower_shaped_matrix_body(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
@@ -310,6 +344,7 @@ impl FunctionBuilder<'_> {
         dimensions: &[i64],
         increment_id: MirBlockId,
         loop_after_id: MirBlockId,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<()> {
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let Some(row) = self.bindings.get(&row_def).map(|binding| binding.local) else {
@@ -372,6 +407,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();

@@ -1921,6 +1921,7 @@ impl<'a> FunctionBuilder<'a> {
                     prelude: conversion.map(|(prelude, _)| prelude),
                     fold_counter: body.is_none(),
                     hir_id: None,
+                    target_id: None,
                     span: expr.span,
                 },
                 |builder, index, end, stride, index_ty| {
@@ -2353,6 +2354,7 @@ impl<'a> FunctionBuilder<'a> {
                 rumpe_used: false,
                 resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: None,
+                target_id: None,
             });
             if let Some(body) = body {
                 self.visit_block(body);

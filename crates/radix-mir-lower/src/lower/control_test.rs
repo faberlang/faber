@@ -1136,6 +1136,7 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
             rumpe_used: false,
             resource_depth: builder.scopes.resource_scopes.len(),
             hir_id: None,
+            target_id: None,
         });
         let local = HirLocal {
             def_id: local_def,
@@ -1384,9 +1385,10 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
         rumpe_used: false,
         resource_depth: loop_depth,
         hir_id: None,
+        target_id: None,
     });
 
-    builder.lower_perge(Span::default());
+    builder.lower_perge(None, Span::default());
     assert_eq!(
         builder.scopes.resource_scopes.len(),
         2,
@@ -1396,7 +1398,7 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
     assert_eq!(builder.scopes.resource_scopes[1].temps, vec![body_temp]);
 
     builder.switch_to(second_iteration);
-    builder.lower_rumpe(Span::default());
+    builder.lower_rumpe(None, Span::default());
     assert_eq!(
         builder.scopes.resource_scopes.len(),
         2,
@@ -3684,6 +3686,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
             prelude: None,
             fold_counter: false,
             hir_id: None,
+            target_id: None,
             span: Span::default(),
         })
         .expect("nested range lowers");
@@ -3766,6 +3769,7 @@ fn lockstep_range_extra_building_block_binds_signed_stride() {
             prelude: None,
             fold_counter: false,
             hir_id: None,
+            target_id: None,
             span: Span::default(),
         })
         .expect("aligned walk builds");
@@ -3858,6 +3862,7 @@ fn lockstep_range_extra_building_block_folds_a_bodyless_head() {
         prelude: None,
         fold_counter: true,
         hir_id: None,
+        target_id: None,
         span: Span::default(),
     });
     assert!(result.is_some(), "{:?}", builder.errors);
@@ -4586,6 +4591,7 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
             prelude: None,
             fold_counter: false,
             hir_id: None,
+            target_id: None,
             span: Span::default(),
         })
         .expect("stepped range with coordinate ceiling lowers");

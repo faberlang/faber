@@ -281,7 +281,7 @@ impl FunctionBuilder<'_> {
         }
         self.device.lane.as_mut()?.coordinate_locals = Some((first_local, self.next_local_id()));
         let (lowered, _) = self.with_lane_positive_size_params(positive_sizes, |builder| {
-            builder.with_breakable(Some(done), done, None, |builder| {
+            builder.with_breakable(Some(done), done, None, None, |builder| {
                 let mut offset = 0;
                 for (clause_index, clause) in clauses.iter().enumerate() {
                     if !clause.elements.is_empty() {
