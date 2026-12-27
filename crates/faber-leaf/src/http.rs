@@ -17,25 +17,21 @@
 //! a process-wide TLS provider. HTTP status failures remain successful responses; only [`fetch`]
 //! follows redirects. Framing checks are partial, not a strict HTTP conformance or security gate.
 //! [`crate::serve`] owns registration; [`crate::websocket`] consumes accepted upgrade requests.
-
-#[cfg(test)]
-#[path = "http_persistence_test.rs"]
-mod persistence_tests;
-
+#[path = "http_chunk_extensions.rs"]
+mod chunk_extensions;
+#[path = "http_intake.rs"]
+mod intake;
 #[cfg(test)]
 #[path = "http_intake_test.rs"]
 mod intake_tests;
-
+#[cfg(test)]
+#[path = "http_persistence_test.rs"]
+mod persistence_tests;
 #[cfg(test)]
 #[path = "http_test.rs"]
 mod tests;
-
-#[path = "http_chunk_extensions.rs"]
-mod chunk_extensions;
-
-#[path = "http_intake.rs"]
-mod intake;
-
+#[path = "http_upload.rs"]
+mod upload;
 use crate::error::LeafError;
 use crate::value::{Arg, Reply};
 use chunk_extensions::valid_chunk_extensions;
@@ -47,7 +43,6 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
 /// Default buffered-body ceiling, also used for declared lengths when opening a reader (1 MiB).
 const DEFAULT_MAX_BODY: usize = 1_048_576;
 /// Default socket read/write timeout; not a connection or whole-operation deadline.
@@ -56,7 +51,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CHUNK_LINE: usize = 64;
 /// Maximum completed transports retained by a listener for subsequent requests.
 const MAX_IDLE_CONNECTIONS: usize = 64;
-
 // Allocation counters survive reset; ids are process-local, not persistent resource identities.
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 static NEXT_CONN: AtomicI64 = AtomicI64::new(1);
@@ -64,7 +58,6 @@ static NEXT_REQUEST: AtomicI64 = AtomicI64::new(1);
 // None means the table has not been allocated yet, not that the transport is unavailable.
 static HANDLES: Mutex<Option<HashMap<i64, Handle>>> = Mutex::new(None);
 static REQUESTS: Mutex<Option<HashMap<String, RequestSlot>>> = Mutex::new(None);
-
 /// Resources sharing the integer-id namespace; variant checks prevent using the wrong kind.
 /// Active streams are temporarily removed during I/O, so another call can observe them as closed.
 enum Handle {
@@ -112,13 +105,14 @@ enum Handle {
         /// Stream whose response head has already announced chunked transfer encoding.
         connection: ServerStream,
     },
+    /// Client upload in progress.
+    ClientUpload { stream: IoStream },
     /// Client request already sent; no response head has been consumed yet.
     ClientPending {
         /// Stream retained between `request_send` and the consuming `request_head` call.
         stream: IoStream,
     },
 }
-
 /// Accepted request awaiting exactly one response or upgrade; headers accompany the upgrade.
 struct RequestSlot {
     /// One accepted request and its reusable transport.
@@ -249,6 +243,9 @@ pub(crate) const ROUTES: &[&str] = &[
     "http:request_open",
     "http:read",
     "http:request_send",
+    "http:upload_open",
+    "http:upload_chunk",
+    "http:upload_finish",
     "http:request_head",
     "http:listen",
     "http:listen_tls",
@@ -358,6 +355,9 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "http:request_open" => generic(args, true),
         "http:read" => read_chunk(args),
         "http:request_send" => request_send(args),
+        "http:upload_open" => upload::open(args),
+        "http:upload_chunk" => upload::chunk(args),
+        "http:upload_finish" => upload::finish(args),
         "http:request_head" => request_head(args),
         "http:listen" => listen(args, false),
         "http:listen_tls" => listen(args, true),
