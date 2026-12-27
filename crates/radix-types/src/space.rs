@@ -1350,6 +1350,1486 @@ impl SpaceDomainSpec {
 
         SpaceCardinality::Exact(valid_count)
     }
+
+    /// Resolve all concrete `SizeExpr` nodes in axes and predicate into `SpaceAxisValue::Int`,
+    /// returning `Err(SpaceDecodeError::SymbolicDomain)` if any axis extent, coordinate value,
+    /// range bound, or predicate expression still depends on an unbound `size` parameter.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if any axis or predicate expression remains symbolic or
+    /// fails concrete arithmetic.
+    pub fn resolve_concrete(&self, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        let mut resolved_axes = Vec::with_capacity(self.axes.len());
+        for axis in &self.axes {
+            let Some(_) = axis
+                .concrete_extent(types)
+                .map_err(SpaceDecodeError::from)?
+            else {
+                return Err(SpaceDecodeError::SymbolicDomain);
+            };
+            let resolved_domain = axis.domain.resolve_concrete(types)?;
+            resolved_axes.push(SpaceAxisSpec {
+                def_id: axis.def_id,
+                name: axis.name,
+                order: axis.order,
+                ty: axis.ty,
+                domain: resolved_domain,
+                extent: axis.extent,
+                requires_runtime_uniqueness_check: false,
+            });
+        }
+        let resolved_predicate = match self.predicate.constant_bool(Some(types)) {
+            Some(value) => SpacePredicateExpr::bool(value),
+            None => self.predicate.resolve_concrete(types)?,
+        };
+        Ok(Self {
+            space_def_id: self.space_def_id,
+            type_param_names: Vec::new(),
+            axes: resolved_axes,
+            methods: self.methods.clone(),
+            predicate: resolved_predicate,
+        })
+    }
+
+    /// Build the `O(rank)` checked row-major dense layout for this space without materializing
+    /// any product table.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::SymbolicDomain`] if any axis extent is symbolic, or
+    /// [`SpaceDecodeError::Overflow`] / [`SpaceDecodeError::Arithmetic`] if computing extents
+    /// or dense strides overflows `u128`.
+    pub fn dense_layout(&self, types: &TypeTable) -> Result<SpaceDenseLayout, SpaceDecodeError> {
+        SpaceDenseLayout::from_spec(self, types)
+    }
+
+    /// Build a reusable [`SpaceCoordinateCodec`] over this domain and `types`.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] under the same conditions as [`Self::dense_layout`].
+    pub fn coordinate_codec<'a>(
+        &'a self,
+        types: &'a TypeTable,
+    ) -> Result<SpaceCoordinateCodec<'a>, SpaceDecodeError> {
+        SpaceCoordinateCodec::new(self, types)
+    }
+
+    /// Compute row-major checked dense strides (`[S_0, ..., S_{n-1}]`) in `O(rank)` without
+    /// materializing any product table.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::SymbolicDomain`] if any axis extent is symbolic, or
+    /// [`SpaceDecodeError::Overflow`] / [`SpaceDecodeError::Arithmetic`] if extent or stride
+    /// multiplication overflows `u128`.
+    pub fn dense_strides(&self, types: &TypeTable) -> Result<Vec<u128>, SpaceDecodeError> {
+        Ok(self.dense_layout(types)?.strides)
+    }
+
+    /// Decode a dense linear position (`0..capacity`) into zero-based axis indices in
+    /// declaration order without materializing a product table.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::SymbolicDomain`], [`SpaceDecodeError::EmptyDomain`],
+    /// [`SpaceDecodeError::DensePositionOutOfRange`], or [`SpaceDecodeError::Overflow`].
+    pub fn decode_dense_indices(
+        &self,
+        dense_pos: DensePosition,
+        types: &TypeTable,
+    ) -> Result<Vec<u64>, SpaceDecodeError> {
+        self.dense_layout(types)?.decode_indices(dense_pos)
+    }
+
+    /// Encode zero-based axis indices in declaration order into a dense linear position
+    /// (`0..capacity`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::SymbolicDomain`], [`SpaceDecodeError::RankMismatch`],
+    /// [`SpaceDecodeError::AxisIndexOutOfRange`], or [`SpaceDecodeError::Overflow`].
+    pub fn encode_dense_indices(
+        &self,
+        indices: &[u64],
+        types: &TypeTable,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        self.dense_layout(types)?.encode_indices(indices)
+    }
+
+    /// Decode zero-based axis indices in declaration order into typed [`SpaceAxisValue`]
+    /// coordinates, preserving authored axis value order.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::RankMismatch`], [`SpaceDecodeError::AxisIndexOutOfRange`],
+    /// [`SpaceDecodeError::SymbolicDomain`], [`SpaceDecodeError::Overflow`], or
+    /// [`SpaceDecodeError::Arithmetic`].
+    pub fn decode_axis_indices(
+        &self,
+        indices: &[u64],
+        types: &TypeTable,
+    ) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
+        decode_axis_indices_impl(&self.axes, indices, Some(types))
+    }
+
+    /// Encode typed coordinate values in declaration order into their dense linear position
+    /// (`0..capacity`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::RankMismatch`], [`SpaceDecodeError::CoordinateNotInDomain`],
+    /// [`SpaceDecodeError::SymbolicDomain`], [`SpaceDecodeError::Overflow`], or
+    /// [`SpaceDecodeError::Arithmetic`].
+    pub fn encode_coordinates(
+        &self,
+        coords: &[SpaceAxisValue],
+        types: &TypeTable,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        let layout = self.dense_layout(types)?;
+        let indices = encode_coordinates_impl(&self.axes, coords, Some(types))?;
+        layout.encode_indices(&indices)
+    }
+
+    /// Decode a dense linear position into zero-based axis indices, typed coordinate values,
+    /// and checked predicate membership (`is_member`), allowing traversals to test membership
+    /// before executing user code.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `dense_pos` is out of
+    /// range, extent arithmetic overflows, or evaluating the predicate fails.
+    pub fn decode_dense_position(
+        &self,
+        dense_pos: DensePosition,
+        types: &TypeTable,
+    ) -> Result<DecodedSpacePoint, SpaceDecodeError> {
+        self.coordinate_codec(types)?.decode_position(dense_pos)
+    }
+
+    /// Check whether zero-based axis indices in declaration order lie within each axis and
+    /// satisfy the space's normalized membership predicate.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any index is out of range, the domain
+    /// is symbolic, or predicate evaluation fails.
+    pub fn check_membership_indices(
+        &self,
+        indices: &[u64],
+        types: &TypeTable,
+    ) -> Result<bool, SpaceDecodeError> {
+        let coords = self.decode_axis_indices(indices, types)?;
+        self.eval_predicate_with_types(&coords, types)
+            .map_err(SpaceDecodeError::from_predicate_error)
+    }
+
+    /// Check whether typed coordinate values in declaration order belong to their respective
+    /// axis domains and satisfy the space's normalized membership predicate.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any coordinate is not in its axis
+    /// domain, the domain is symbolic, or predicate evaluation fails.
+    pub fn check_membership_coords(
+        &self,
+        coords: &[SpaceAxisValue],
+        types: &TypeTable,
+    ) -> Result<bool, SpaceDecodeError> {
+        let _ = encode_coordinates_impl(&self.axes, coords, Some(types))?;
+        self.eval_predicate_with_types(coords, types)
+            .map_err(SpaceDecodeError::from_predicate_error)
+    }
+
+    /// Convert a rectangular [`DensePosition`] into its compact [`MemberOrdinal`] using
+    /// [`EXACT_COUNT_BUDGET`] for constrained domains.
+    ///
+    /// Returns `Ok(None)` when `dense_pos` is in the rectangular bounding box (`0..capacity`)
+    /// but masked out by the space predicate. Unconstrained domains resolve in `O(1)` time
+    /// as an exact identity without iteration.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `dense_pos` is out of
+    /// range, capacity overflows, a constrained domain exceeds `EXACT_COUNT_BUDGET`, or
+    /// predicate evaluation fails.
+    pub fn dense_position_to_member_ordinal(
+        &self,
+        dense_pos: DensePosition,
+        types: &TypeTable,
+    ) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+        self.dense_position_to_member_ordinal_with_budget(dense_pos, types, EXACT_COUNT_BUDGET)
+    }
+
+    /// Convert a rectangular [`DensePosition`] into its compact [`MemberOrdinal`] with an
+    /// explicit `budget` bound for non-trivial constrained domains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] under the same conditions as
+    /// [`Self::dense_position_to_member_ordinal`].
+    pub fn dense_position_to_member_ordinal_with_budget(
+        &self,
+        dense_pos: DensePosition,
+        types: &TypeTable,
+        budget: u128,
+    ) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+        self.coordinate_codec(types)?
+            .dense_position_to_member_ordinal_with_budget(dense_pos, budget)
+    }
+
+    /// Convert a compact [`MemberOrdinal`] into its rectangular [`DensePosition`] using
+    /// [`EXACT_COUNT_BUDGET`] for constrained domains.
+    ///
+    /// Unconstrained domains resolve in `O(1)` time as an exact identity without iteration.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `ordinal >= cardinality`,
+    /// capacity overflows, a constrained domain exceeds `EXACT_COUNT_BUDGET`, or predicate
+    /// evaluation fails.
+    pub fn member_ordinal_to_dense_position(
+        &self,
+        ordinal: MemberOrdinal,
+        types: &TypeTable,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        self.member_ordinal_to_dense_position_with_budget(ordinal, types, EXACT_COUNT_BUDGET)
+    }
+
+    /// Convert a compact [`MemberOrdinal`] into its rectangular [`DensePosition`] with an
+    /// explicit `budget` bound for non-trivial constrained domains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] under the same conditions as
+    /// [`Self::member_ordinal_to_dense_position`].
+    pub fn member_ordinal_to_dense_position_with_budget(
+        &self,
+        ordinal: MemberOrdinal,
+        types: &TypeTable,
+        budget: u128,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        self.coordinate_codec(types)?
+            .member_ordinal_to_dense_position_with_budget(ordinal, budget)
+    }
+}
+
+/// Row-major dense linear position (`0..capacity`) within a space's rectangular bounding box,
+/// including coordinates masked out by `with`/`without` constraints.
+///
+/// Kept as a distinct newtype from [`MemberOrdinal`] so dense traversal indices and compact
+/// valid-member ordinals cannot be confused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DensePosition(pub u128);
+
+impl DensePosition {
+    /// Return the underlying linear dense position index.
+    #[must_use]
+    pub const fn get(self) -> u128 {
+        self.0
+    }
+}
+
+/// Compact zero-based ordinal (`0..cardinality`) counting only valid space members that
+/// satisfy the space's membership predicate.
+///
+/// Kept as a distinct newtype from [`DensePosition`] so compact member ordinals and rectangular
+/// dense positions cannot be confused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct MemberOrdinal(pub u128);
+
+impl MemberOrdinal {
+    /// Return the underlying compact member ordinal.
+    #[must_use]
+    pub const fn get(self) -> u128 {
+        self.0
+    }
+}
+
+/// Failure while computing dense strides, decoding/encoding coordinates, checking domain
+/// membership, or converting between [`DensePosition`] and [`MemberOrdinal`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceDecodeError {
+    /// An axis extent, coordinate value, range bound, or membership predicate still depends
+    /// on an unbound `size` generic parameter or unresolved symbolic expression.
+    SymbolicDomain,
+    /// The space's rectangular bounding box is empty (`capacity == 0`), so no dense positions
+    /// exist to decode.
+    EmptyDomain,
+    /// Checked `u128` or `i128` stride, capacity, or coordinate arithmetic overflowed.
+    Overflow,
+    /// Evaluating an axis extent or bound failed with an index arithmetic error.
+    Arithmetic(IndexArithmeticError),
+    /// Supplied axis-index or coordinate slice length did not match the space's rank.
+    RankMismatch {
+        /// Expected number of axes (`axes.len()`).
+        expected: usize,
+        /// Provided slice length.
+        actual: usize,
+    },
+    /// Dense linear position was outside `0..capacity`.
+    DensePositionOutOfRange {
+        /// Supplied dense linear position.
+        position: DensePosition,
+        /// Concrete rectangular bounding capacity.
+        capacity: u128,
+    },
+    /// Compact member ordinal was outside `0..cardinality`.
+    MemberOrdinalOutOfRange {
+        /// Supplied compact member ordinal.
+        ordinal: MemberOrdinal,
+        /// Exact number of valid members in the space.
+        cardinality: u128,
+    },
+    /// Zero-based axis index was outside `0..extent` on axis `axis_order`.
+    AxisIndexOutOfRange {
+        /// Zero-based axis declaration order (`0..axes.len()`).
+        axis_order: u32,
+        /// Supplied axis index.
+        index: u64,
+        /// Concrete extent of that axis.
+        extent: u64,
+    },
+    /// Supplied typed coordinate value does not belong to the finite domain of axis `axis_order`.
+    CoordinateNotInDomain {
+        /// Zero-based axis declaration order (`0..axes.len()`).
+        axis_order: u32,
+        /// Supplied coordinate value.
+        value: SpaceAxisValue,
+    },
+    /// Constrained domain's rectangular bounding `bound` exceeded `limit` while converting
+    /// between [`DensePosition`] and [`MemberOrdinal`].
+    BudgetExceeded {
+        /// Concrete rectangular bounding capacity of the domain.
+        bound: u128,
+        /// Configured iteration budget limit.
+        limit: u128,
+    },
+    /// Evaluating the space's normalized membership predicate failed.
+    PredicateError(SpacePredicateEvalError),
+}
+
+impl From<SpaceCapacityError> for SpaceDecodeError {
+    fn from(err: SpaceCapacityError) -> Self {
+        match err {
+            SpaceCapacityError::Overflow
+            | SpaceCapacityError::Arithmetic(IndexArithmeticError::Overflow) => Self::Overflow,
+            SpaceCapacityError::Arithmetic(err) => Self::Arithmetic(err),
+        }
+    }
+}
+
+impl SpaceDecodeError {
+    /// Convert a [`SpacePredicateEvalError`] into the matching [`SpaceDecodeError`].
+    #[must_use]
+    pub const fn from_predicate_error(err: SpacePredicateEvalError) -> Self {
+        match err {
+            SpacePredicateEvalError::UnboundSizeParam => Self::SymbolicDomain,
+            SpacePredicateEvalError::ArityMismatch { expected, actual } => {
+                Self::RankMismatch { expected, actual }
+            }
+            other => Self::PredicateError(other),
+        }
+    }
+}
+
+/// Decoded point at one dense linear position in a [`SpaceDomainSpec`].
+///
+/// Always carries rectangular `axis_indices` and typed `coordinates` together with
+/// `is_member`, allowing traversals to test membership before running user code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedSpacePoint {
+    /// Row-major dense linear position (`0..capacity`).
+    pub dense_position: DensePosition,
+    /// Zero-based axis indices (`0..extent_i`) in declaration order.
+    pub axis_indices: Vec<u64>,
+    /// Typed axis coordinate values in declaration order.
+    pub coordinates: Vec<SpaceAxisValue>,
+    /// Whether `coordinates` satisfies the space's normalized membership predicate.
+    pub is_member: bool,
+}
+
+/// Checked row-major rectangular layout for a concrete [`SpaceDomainSpec`], stored in `O(rank)`
+/// memory without materializing a product table.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpaceDenseLayout {
+    /// Concrete per-axis extents in declaration order (`0..rank`).
+    pub extents: Vec<u64>,
+    /// Row-major dense strides in declaration order (`strides[n - 1] = 1` for non-empty
+    /// domains; unreachable suffixes on empty domains fall back to `0` on overflow).
+    pub strides: Vec<u128>,
+    /// Checked product of all axis extents (`1` for rank 0; `0` when any axis extent is `0`).
+    pub capacity: u128,
+}
+
+impl SpaceDenseLayout {
+    /// Construct a checked row-major layout from concrete per-axis extents.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::Overflow`] if the rectangular capacity or any reachable
+    /// row-major stride overflows `u128`.
+    pub fn from_extents(extents: Vec<u64>) -> Result<Self, SpaceDecodeError> {
+        let rank = extents.len();
+        let has_zero = extents.contains(&0);
+        let mut strides = vec![0_u128; rank];
+        if has_zero {
+            let mut running = 1_u128;
+            for i in (0..rank).rev() {
+                strides[i] = running;
+                running = running.checked_mul(u128::from(extents[i])).unwrap_or(0);
+            }
+            return Ok(Self {
+                extents,
+                strides,
+                capacity: 0,
+            });
+        }
+        let mut running = 1_u128;
+        for i in (0..rank).rev() {
+            strides[i] = running;
+            running = running
+                .checked_mul(u128::from(extents[i]))
+                .ok_or(SpaceDecodeError::Overflow)?;
+        }
+        Ok(Self {
+            extents,
+            strides,
+            capacity: running,
+        })
+    }
+
+    /// Construct a checked row-major layout from a [`SpaceDomainSpec`] and [`TypeTable`].
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::SymbolicDomain`] if any axis extent is symbolic, or
+    /// [`SpaceDecodeError::Overflow`] / [`SpaceDecodeError::Arithmetic`] if computing extents
+    /// or dense strides overflows `u128`.
+    pub fn from_spec(spec: &SpaceDomainSpec, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        let shape = spec.shape(types).map_err(SpaceDecodeError::from)?;
+        let mut extents = Vec::with_capacity(shape.len());
+        for ext in shape {
+            let Some(concrete) = ext else {
+                return Err(SpaceDecodeError::SymbolicDomain);
+            };
+            extents.push(concrete);
+        }
+        Self::from_extents(extents)
+    }
+
+    /// Number of axes (`rank`) in this layout.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.extents.len()
+    }
+
+    /// Checked rectangular bounding capacity (`∏ extents`).
+    #[must_use]
+    pub const fn capacity(&self) -> u128 {
+        self.capacity
+    }
+
+    /// Return `true` when the rectangular bounding box is empty (`capacity == 0`).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.capacity == 0
+    }
+
+    /// First dense position (`DensePosition(0)`), or `None` when the domain is empty.
+    #[must_use]
+    pub const fn first_position(&self) -> Option<DensePosition> {
+        if self.capacity > 0 {
+            Some(DensePosition(0))
+        } else {
+            None
+        }
+    }
+
+    /// Last dense position (`DensePosition(capacity - 1)`), or `None` when the domain is empty.
+    #[must_use]
+    pub const fn last_position(&self) -> Option<DensePosition> {
+        match self.capacity.checked_sub(1) {
+            Some(last) => Some(DensePosition(last)),
+            None => None,
+        }
+    }
+
+    /// Decode a dense linear position (`0..capacity`) into zero-based axis indices in
+    /// declaration order.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::EmptyDomain`] when `capacity == 0`,
+    /// [`SpaceDecodeError::DensePositionOutOfRange`] when `pos >= capacity`, or
+    /// [`SpaceDecodeError::Overflow`] if an index exceeds `u64`.
+    pub fn decode_indices(&self, pos: DensePosition) -> Result<Vec<u64>, SpaceDecodeError> {
+        if self.capacity == 0 {
+            return Err(SpaceDecodeError::EmptyDomain);
+        }
+        if pos.0 >= self.capacity {
+            return Err(SpaceDecodeError::DensePositionOutOfRange {
+                position: pos,
+                capacity: self.capacity,
+            });
+        }
+        let mut rem = pos.0;
+        let mut indices = Vec::with_capacity(self.extents.len());
+        for (&stride, &extent) in self.strides.iter().zip(self.extents.iter()) {
+            let q = rem / stride;
+            rem %= stride;
+            let idx = u64::try_from(q).map_err(|_| SpaceDecodeError::Overflow)?;
+            debug_assert!(idx < extent);
+            indices.push(idx);
+        }
+        Ok(indices)
+    }
+
+    /// Encode zero-based axis indices in declaration order into a dense linear position
+    /// (`0..capacity`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError::RankMismatch`] if `indices.len() != rank()`,
+    /// [`SpaceDecodeError::AxisIndexOutOfRange`] if any `indices[i] >= extents[i]`, or
+    /// [`SpaceDecodeError::Overflow`] if `u128` arithmetic overflows.
+    pub fn encode_indices(&self, indices: &[u64]) -> Result<DensePosition, SpaceDecodeError> {
+        if indices.len() != self.extents.len() {
+            return Err(SpaceDecodeError::RankMismatch {
+                expected: self.extents.len(),
+                actual: indices.len(),
+            });
+        }
+        let mut pos = 0_u128;
+        for (axis_idx, ((&idx, &extent), &stride)) in indices
+            .iter()
+            .zip(self.extents.iter())
+            .zip(self.strides.iter())
+            .enumerate()
+        {
+            if idx >= extent {
+                let axis_order = u32::try_from(axis_idx).map_err(|_| SpaceDecodeError::Overflow)?;
+                return Err(SpaceDecodeError::AxisIndexOutOfRange {
+                    axis_order,
+                    index: idx,
+                    extent,
+                });
+            }
+            let term = u128::from(idx)
+                .checked_mul(stride)
+                .ok_or(SpaceDecodeError::Overflow)?;
+            pos = pos.checked_add(term).ok_or(SpaceDecodeError::Overflow)?;
+        }
+        Ok(DensePosition(pos))
+    }
+}
+
+/// Precomputed checked coordinate codec borrowing a [`SpaceDomainSpec`] and [`TypeTable`].
+///
+/// Caches [`SpaceDenseLayout`] in `O(rank)` memory so repeated decoding, encoding, and
+/// membership tests avoid recomputing extents or strides and never materialize a product table.
+#[derive(Clone)]
+pub struct SpaceCoordinateCodec<'a> {
+    spec: &'a SpaceDomainSpec,
+    types: &'a TypeTable,
+    layout: SpaceDenseLayout,
+}
+
+impl std::fmt::Debug for SpaceCoordinateCodec<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpaceCoordinateCodec")
+            .field("spec", &self.spec)
+            .field("layout", &self.layout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> SpaceCoordinateCodec<'a> {
+    /// Construct a checked codec for `spec`, validating concrete axis extents and computing
+    /// row-major strides in `O(rank)`.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if any axis extent is symbolic or stride multiplication
+    /// overflows `u128`.
+    pub fn new(spec: &'a SpaceDomainSpec, types: &'a TypeTable) -> Result<Self, SpaceDecodeError> {
+        let layout = SpaceDenseLayout::from_spec(spec, types)?;
+        Ok(Self {
+            spec,
+            types,
+            layout,
+        })
+    }
+
+    /// Borrow the underlying [`SpaceDomainSpec`].
+    #[must_use]
+    pub const fn spec(&self) -> &'a SpaceDomainSpec {
+        self.spec
+    }
+
+    /// Borrow the precomputed [`SpaceDenseLayout`].
+    #[must_use]
+    pub const fn layout(&self) -> &SpaceDenseLayout {
+        &self.layout
+    }
+
+    /// Number of axes (`rank`) in the space.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.layout.rank()
+    }
+
+    /// Concrete per-axis extents in declaration order.
+    #[must_use]
+    pub fn extents(&self) -> &[u64] {
+        &self.layout.extents
+    }
+
+    /// Row-major checked dense strides in declaration order.
+    #[must_use]
+    pub fn strides(&self) -> &[u128] {
+        &self.layout.strides
+    }
+
+    /// Checked rectangular bounding capacity (`∏ extents`).
+    #[must_use]
+    pub const fn capacity(&self) -> u128 {
+        self.layout.capacity()
+    }
+
+    /// Return `true` when the rectangular bounding box is empty (`capacity == 0`).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.layout.is_empty()
+    }
+
+    /// Decode a dense linear position (`0..capacity`) into zero-based axis indices.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is empty or `pos >= capacity`.
+    pub fn decode_indices(&self, pos: DensePosition) -> Result<Vec<u64>, SpaceDecodeError> {
+        self.layout.decode_indices(pos)
+    }
+
+    /// Encode zero-based axis indices into a dense linear position (`0..capacity`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches or any index exceeds its axis extent.
+    pub fn encode_indices(&self, indices: &[u64]) -> Result<DensePosition, SpaceDecodeError> {
+        self.layout.encode_indices(indices)
+    }
+
+    /// Decode zero-based axis indices into typed [`SpaceAxisValue`] coordinates in declaration
+    /// order.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any index is out of range, or any axis
+    /// value remains symbolic.
+    pub fn decode_axis_indices(
+        &self,
+        indices: &[u64],
+    ) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
+        decode_axis_indices_impl(&self.spec.axes, indices, Some(self.types))
+    }
+
+    /// Encode typed coordinates in declaration order into their dense linear position.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any coordinate is absent from its axis
+    /// domain, or any axis value remains symbolic.
+    pub fn encode_coordinates(
+        &self,
+        coords: &[SpaceAxisValue],
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        let indices = encode_coordinates_impl(&self.spec.axes, coords, Some(self.types))?;
+        self.layout.encode_indices(&indices)
+    }
+
+    /// Decode a dense linear position into indices, typed coordinates, and checked predicate
+    /// membership (`is_member`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is empty or symbolic, `pos >= capacity`, or
+    /// evaluating the predicate fails.
+    pub fn decode_position(
+        &self,
+        pos: DensePosition,
+    ) -> Result<DecodedSpacePoint, SpaceDecodeError> {
+        let axis_indices = self.layout.decode_indices(pos)?;
+        let coordinates = self.decode_axis_indices(&axis_indices)?;
+        let is_member = self
+            .spec
+            .eval_predicate_with_types(&coordinates, self.types)
+            .map_err(SpaceDecodeError::from_predicate_error)?;
+        Ok(DecodedSpacePoint {
+            dense_position: pos,
+            axis_indices,
+            coordinates,
+            is_member,
+        })
+    }
+
+    /// Decode the first rectangular point (`DensePosition(0)`), or `Ok(None)` when empty.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if decoding or predicate evaluation fails.
+    pub fn first_point(&self) -> Result<Option<DecodedSpacePoint>, SpaceDecodeError> {
+        match self.layout.first_position() {
+            Some(pos) => self.decode_position(pos).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Decode the last rectangular point (`DensePosition(capacity - 1)`), or `Ok(None)` when
+    /// empty.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if decoding or predicate evaluation fails.
+    pub fn last_point(&self) -> Result<Option<DecodedSpacePoint>, SpaceDecodeError> {
+        match self.layout.last_position() {
+            Some(pos) => self.decode_position(pos).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Check whether zero-based axis indices satisfy each axis bound and the normalized
+    /// membership predicate.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any index is out of range, the domain
+    /// is symbolic, or predicate evaluation fails.
+    pub fn check_membership_indices(&self, indices: &[u64]) -> Result<bool, SpaceDecodeError> {
+        let coords = self.decode_axis_indices(indices)?;
+        self.spec
+            .eval_predicate_with_types(&coords, self.types)
+            .map_err(SpaceDecodeError::from_predicate_error)
+    }
+
+    /// Check whether typed coordinates belong to their axis domains and satisfy the normalized
+    /// membership predicate.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if rank mismatches, any coordinate is absent from its axis
+    /// domain, the domain is symbolic, or predicate evaluation fails.
+    pub fn check_membership_coords(
+        &self,
+        coords: &[SpaceAxisValue],
+    ) -> Result<bool, SpaceDecodeError> {
+        let _ = encode_coordinates_impl(&self.spec.axes, coords, Some(self.types))?;
+        self.spec
+            .eval_predicate_with_types(coords, self.types)
+            .map_err(SpaceDecodeError::from_predicate_error)
+    }
+
+    /// Convert a [`DensePosition`] into its compact [`MemberOrdinal`] using [`EXACT_COUNT_BUDGET`].
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] under the same conditions as
+    /// [`SpaceDomainSpec::dense_position_to_member_ordinal`].
+    pub fn dense_position_to_member_ordinal(
+        &self,
+        pos: DensePosition,
+    ) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+        self.dense_position_to_member_ordinal_with_budget(pos, EXACT_COUNT_BUDGET)
+    }
+
+    /// Convert a [`DensePosition`] into its compact [`MemberOrdinal`] with an explicit
+    /// iteration `budget` for non-trivial constrained domains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `pos >= capacity`,
+    /// `capacity > budget` for a non-trivial constrained domain, or predicate evaluation fails.
+    pub fn dense_position_to_member_ordinal_with_budget(
+        &self,
+        pos: DensePosition,
+        budget: u128,
+    ) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+        dense_position_to_member_ordinal_impl(
+            self.spec,
+            &self.layout,
+            pos,
+            Some(self.types),
+            budget,
+        )
+    }
+
+    /// Convert a compact [`MemberOrdinal`] into its rectangular [`DensePosition`] using
+    /// [`EXACT_COUNT_BUDGET`].
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] under the same conditions as
+    /// [`SpaceDomainSpec::member_ordinal_to_dense_position`].
+    pub fn member_ordinal_to_dense_position(
+        &self,
+        ordinal: MemberOrdinal,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        self.member_ordinal_to_dense_position_with_budget(ordinal, EXACT_COUNT_BUDGET)
+    }
+
+    /// Convert a compact [`MemberOrdinal`] into its rectangular [`DensePosition`] with an
+    /// explicit iteration `budget` for non-trivial constrained domains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `ordinal >= cardinality`,
+    /// `capacity > budget` for a non-trivial constrained domain, or predicate evaluation fails.
+    pub fn member_ordinal_to_dense_position_with_budget(
+        &self,
+        ordinal: MemberOrdinal,
+        budget: u128,
+    ) -> Result<DensePosition, SpaceDecodeError> {
+        member_ordinal_to_dense_position_impl(
+            self.spec,
+            &self.layout,
+            ordinal,
+            Some(self.types),
+            budget,
+        )
+    }
+}
+
+impl SpaceAxisDomain {
+    /// Resolve any `SizeExpr` nodes in this axis domain into concrete `SpaceAxisValue::Int`,
+    /// returning `Err(SpaceDecodeError::SymbolicDomain)` if any unbound parameter remains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if an expression remains symbolic or arithmetic fails.
+    pub fn resolve_concrete(&self, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        match self {
+            Self::Values(values) => {
+                let mut resolved = Vec::with_capacity(values.len());
+                for val in values {
+                    resolved.push(resolve_concrete_axis_value(val, Some(types))?);
+                }
+                Ok(Self::Values(resolved))
+            }
+            Self::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                if *step == 0 {
+                    return Err(SpaceDecodeError::Arithmetic(
+                        IndexArithmeticError::DivideByZero,
+                    ));
+                }
+                let lo = resolve_concrete_int(start, Some(types))?;
+                let hi = resolve_concrete_int(end, Some(types))?;
+                let _ =
+                    compute_int_range_count(lo, hi, *inclusive, *step).map_err(map_index_error)?;
+                Ok(Self::IntRange {
+                    start: SpaceAxisValue::Int(lo),
+                    end: SpaceAxisValue::Int(hi),
+                    inclusive: *inclusive,
+                    step: *step,
+                })
+            }
+        }
+    }
+
+    /// Decode a zero-based axis index (`0..extent`) into its typed coordinate value,
+    /// preserving authored value order for `Values` lists and using checked arithmetic for
+    /// `IntRange`.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if `idx >= extent`, the domain is symbolic, or arithmetic
+    /// overflows.
+    pub fn decode_index(
+        &self,
+        axis_order: u32,
+        idx: u64,
+        types: Option<&TypeTable>,
+    ) -> Result<SpaceAxisValue, SpaceDecodeError> {
+        match self {
+            Self::Values(values) => {
+                let extent = u64::try_from(values.len()).map_err(|_| SpaceDecodeError::Overflow)?;
+                if idx >= extent {
+                    return Err(SpaceDecodeError::AxisIndexOutOfRange {
+                        axis_order,
+                        index: idx,
+                        extent,
+                    });
+                }
+                let slot = usize::try_from(idx).map_err(|_| SpaceDecodeError::Overflow)?;
+                resolve_concrete_axis_value(&values[slot], types)
+            }
+            Self::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                if *step == 0 {
+                    return Err(SpaceDecodeError::Arithmetic(
+                        IndexArithmeticError::DivideByZero,
+                    ));
+                }
+                let lo = resolve_concrete_int(start, types)?;
+                let hi = resolve_concrete_int(end, types)?;
+                let extent =
+                    compute_int_range_count(lo, hi, *inclusive, *step).map_err(map_index_error)?;
+                if idx >= extent {
+                    return Err(SpaceDecodeError::AxisIndexOutOfRange {
+                        axis_order,
+                        index: idx,
+                        extent,
+                    });
+                }
+                let offset = u128::from(idx)
+                    .checked_mul(u128::from(*step))
+                    .ok_or(SpaceDecodeError::Overflow)?;
+                let coord = lo
+                    .checked_add_unsigned(offset)
+                    .ok_or(SpaceDecodeError::Overflow)?;
+                Ok(SpaceAxisValue::Int(coord))
+            }
+        }
+    }
+
+    /// Encode a typed coordinate value into its zero-based axis index (`0..extent`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the domain is symbolic or `val` does not belong to
+    /// this axis domain.
+    pub fn encode_value(
+        &self,
+        axis_order: u32,
+        val: &SpaceAxisValue,
+        types: Option<&TypeTable>,
+    ) -> Result<u64, SpaceDecodeError> {
+        let candidate = resolve_concrete_axis_value(val, types)?;
+        match self {
+            Self::Values(values) => {
+                let mut resolved_values = Vec::with_capacity(values.len());
+                for elem in values {
+                    resolved_values.push(resolve_concrete_axis_value(elem, types)?);
+                }
+                for (pos, elem) in resolved_values.iter().enumerate() {
+                    if axis_values_strictly_equal(elem, &candidate) {
+                        return u64::try_from(pos).map_err(|_| SpaceDecodeError::Overflow);
+                    }
+                }
+                Err(SpaceDecodeError::CoordinateNotInDomain {
+                    axis_order,
+                    value: candidate,
+                })
+            }
+            Self::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                if *step == 0 {
+                    return Err(SpaceDecodeError::Arithmetic(
+                        IndexArithmeticError::DivideByZero,
+                    ));
+                }
+                let lo = resolve_concrete_int(start, types)?;
+                let hi = resolve_concrete_int(end, types)?;
+                let extent =
+                    compute_int_range_count(lo, hi, *inclusive, *step).map_err(map_index_error)?;
+                let SpaceAxisValue::Int(v) = candidate else {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: candidate,
+                    });
+                };
+                if extent == 0 {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: SpaceAxisValue::Int(v),
+                    });
+                }
+                let in_bounds = if *inclusive {
+                    lo <= v && v <= hi
+                } else {
+                    lo <= v && v < hi
+                };
+                if !in_bounds {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: SpaceAxisValue::Int(v),
+                    });
+                }
+                let diff = lo.abs_diff(v);
+                if diff % u128::from(*step) != 0 {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: SpaceAxisValue::Int(v),
+                    });
+                }
+                let idx = u64::try_from(diff / u128::from(*step))
+                    .map_err(|_| SpaceDecodeError::Overflow)?;
+                if idx >= extent {
+                    return Err(SpaceDecodeError::CoordinateNotInDomain {
+                        axis_order,
+                        value: SpaceAxisValue::Int(v),
+                    });
+                }
+                Ok(idx)
+            }
+        }
+    }
+}
+
+impl SpaceAxisSpec {
+    /// Concrete cardinality of this axis, or `Ok(None)` if symbolic.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating the axis extent fails.
+    pub fn concrete_extent(&self, types: &TypeTable) -> Result<Option<u64>, SpaceCapacityError> {
+        axis_concrete_extent(self, types)
+    }
+
+    /// Decode zero-based index `idx` (`0..extent`) on this axis into its typed coordinate
+    /// value, preserving authored value order for list domains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the axis is symbolic, `idx >= extent`, or arithmetic
+    /// overflows.
+    pub fn decode_index(
+        &self,
+        idx: u64,
+        types: &TypeTable,
+    ) -> Result<SpaceAxisValue, SpaceDecodeError> {
+        let Some(extent) = self
+            .concrete_extent(types)
+            .map_err(SpaceDecodeError::from)?
+        else {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        };
+        if idx >= extent {
+            return Err(SpaceDecodeError::AxisIndexOutOfRange {
+                axis_order: self.order,
+                index: idx,
+                extent,
+            });
+        }
+        self.domain.decode_index(self.order, idx, Some(types))
+    }
+
+    /// Encode typed coordinate `val` into its zero-based axis index (`0..extent`).
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if the axis is symbolic or `val` does not belong to this
+    /// axis domain.
+    pub fn encode_value(
+        &self,
+        val: &SpaceAxisValue,
+        types: &TypeTable,
+    ) -> Result<u64, SpaceDecodeError> {
+        let Some(_) = self
+            .concrete_extent(types)
+            .map_err(SpaceDecodeError::from)?
+        else {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        };
+        self.domain.encode_value(self.order, val, Some(types))
+    }
+}
+
+impl SpacePredicateExpr {
+    /// Resolve any concrete `SizeExpr` leaves in this predicate into `SpaceAxisValue::Int`,
+    /// returning `Err(SpaceDecodeError::SymbolicDomain)` if any unbound parameter remains.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if an unbound `SizeExpr` remains or index evaluation fails.
+    pub fn resolve_concrete(&self, types: &TypeTable) -> Result<Self, SpaceDecodeError> {
+        match self {
+            Self::Value(val) => resolve_concrete_axis_value(val, Some(types)).map(Self::Value),
+            Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Unary { op, operand } => Ok(Self::Unary {
+                op: *op,
+                operand: Box::new(operand.resolve_concrete(types)?),
+            }),
+            Self::Binary { op, lhs, rhs } => Ok(Self::Binary {
+                op: *op,
+                lhs: Box::new(lhs.resolve_concrete(types)?),
+                rhs: Box::new(rhs.resolve_concrete(types)?),
+            }),
+            Self::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => Ok(Self::InRange {
+                value: Box::new(value.resolve_concrete(types)?),
+                start: Box::new(start.resolve_concrete(types)?),
+                end: Box::new(end.resolve_concrete(types)?),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            }),
+            Self::InList {
+                value,
+                elements,
+                negated,
+            } => {
+                let mut resolved_elements = Vec::with_capacity(elements.len());
+                for elem in elements {
+                    resolved_elements.push(elem.resolve_concrete(types)?);
+                }
+                Ok(Self::InList {
+                    value: Box::new(value.resolve_concrete(types)?),
+                    elements: resolved_elements,
+                    negated: *negated,
+                })
+            }
+        }
+    }
+}
+
+/// Decode zero-based axis indices into typed coordinate values across `axes`.
+///
+/// Exposed in `radix-types::space` for concrete lowering descriptors whose `axes` already have
+/// resolved concrete domains.
+///
+/// # Errors
+/// Returns [`SpaceDecodeError`] if `indices.len() != axes.len()`, any index exceeds its axis
+/// extent, or any axis value remains symbolic.
+pub fn decode_axis_indices_with_optional_types(
+    axes: &[SpaceAxisSpec],
+    indices: &[u64],
+    types: Option<&TypeTable>,
+) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
+    decode_axis_indices_impl(axes, indices, types)
+}
+
+/// Encode typed coordinate values into zero-based axis indices across `axes`.
+///
+/// # Errors
+/// Returns [`SpaceDecodeError`] if `coords.len() != axes.len()`, any coordinate is not in
+/// its axis domain, or any axis value remains symbolic.
+pub fn encode_coordinates_with_optional_types(
+    axes: &[SpaceAxisSpec],
+    coords: &[SpaceAxisValue],
+    types: Option<&TypeTable>,
+) -> Result<Vec<u64>, SpaceDecodeError> {
+    encode_coordinates_impl(axes, coords, types)
+}
+
+/// Convert a [`DensePosition`] into its compact [`MemberOrdinal`] given `spec`, `layout`,
+/// optional `types`, and constrained-domain iteration `budget`.
+///
+/// # Errors
+/// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `pos >= capacity`,
+/// `capacity > budget` for a non-trivial constrained domain, or predicate evaluation fails.
+pub fn dense_position_to_member_ordinal_with_layout(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    pos: DensePosition,
+    types: Option<&TypeTable>,
+    budget: u128,
+) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+    dense_position_to_member_ordinal_impl(spec, layout, pos, types, budget)
+}
+
+/// Convert a compact [`MemberOrdinal`] into its rectangular [`DensePosition`] given `spec`,
+/// `layout`, optional `types`, and constrained-domain iteration `budget`.
+///
+/// # Errors
+/// Returns [`SpaceDecodeError`] if the domain is symbolic or empty, `ordinal >= cardinality`,
+/// `capacity > budget` for a non-trivial constrained domain, or predicate evaluation fails.
+pub fn member_ordinal_to_dense_position_with_layout(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    ordinal: MemberOrdinal,
+    types: Option<&TypeTable>,
+    budget: u128,
+) -> Result<DensePosition, SpaceDecodeError> {
+    member_ordinal_to_dense_position_impl(spec, layout, ordinal, types, budget)
+}
+
+fn map_index_error(err: IndexArithmeticError) -> SpaceDecodeError {
+    match err {
+        IndexArithmeticError::Overflow => SpaceDecodeError::Overflow,
+        other => SpaceDecodeError::Arithmetic(other),
+    }
+}
+
+fn resolve_concrete_axis_value(
+    value: &SpaceAxisValue,
+    types: Option<&TypeTable>,
+) -> Result<SpaceAxisValue, SpaceDecodeError> {
+    match value {
+        SpaceAxisValue::SizeExpr(index_id) => {
+            let Some(types) = types else {
+                return Err(SpaceDecodeError::SymbolicDomain);
+            };
+            match evaluate_index_dimension(*index_id, types) {
+                Ok(Some(concrete)) => Ok(SpaceAxisValue::Int(i128::from(concrete))),
+                Ok(None) => Err(SpaceDecodeError::SymbolicDomain),
+                Err(err) => Err(map_index_error(err)),
+            }
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+fn resolve_concrete_int(
+    value: &SpaceAxisValue,
+    types: Option<&TypeTable>,
+) -> Result<i128, SpaceDecodeError> {
+    match resolve_concrete_axis_value(value, types)? {
+        SpaceAxisValue::Int(v) => Ok(v),
+        _ => Err(SpaceDecodeError::PredicateError(
+            SpacePredicateEvalError::TypeMismatch,
+        )),
+    }
+}
+
+fn axis_values_strictly_equal(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue) -> bool {
+    match (lhs, rhs) {
+        (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => a == b,
+        (SpaceAxisValue::FloatBits(a), SpaceAxisValue::FloatBits(b)) => {
+            let fa = f64::from_bits(*a);
+            let fb = f64::from_bits(*b);
+            !fa.is_nan()
+                && !fb.is_nan()
+                && SpaceAxisValue::canonical_f64_bits(fa) == SpaceAxisValue::canonical_f64_bits(fb)
+        }
+        (SpaceAxisValue::Bool(a), SpaceAxisValue::Bool(b)) => a == b,
+        (SpaceAxisValue::Text(a), SpaceAxisValue::Text(b)) => a == b,
+        (SpaceAxisValue::EnumVariant(a), SpaceAxisValue::EnumVariant(b)) => a == b,
+        (SpaceAxisValue::Nil, SpaceAxisValue::Nil) => true,
+        _ => false,
+    }
+}
+
+fn ensure_all_axis_values_concrete(
+    axes: &[SpaceAxisSpec],
+    types: Option<&TypeTable>,
+) -> Result<(), SpaceDecodeError> {
+    for axis in axes {
+        match &axis.domain {
+            SpaceAxisDomain::Values(values) => {
+                for val in values {
+                    let _ = resolve_concrete_axis_value(val, types)?;
+                }
+            }
+            SpaceAxisDomain::IntRange { start, end, .. } => {
+                let _ = resolve_concrete_int(start, types)?;
+                let _ = resolve_concrete_int(end, types)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_axis_indices_impl(
+    axes: &[SpaceAxisSpec],
+    indices: &[u64],
+    types: Option<&TypeTable>,
+) -> Result<Vec<SpaceAxisValue>, SpaceDecodeError> {
+    if indices.len() != axes.len() {
+        return Err(SpaceDecodeError::RankMismatch {
+            expected: axes.len(),
+            actual: indices.len(),
+        });
+    }
+    let mut coords = Vec::with_capacity(axes.len());
+    for (axis, &idx) in axes.iter().zip(indices.iter()) {
+        if let Some(types) = types
+            && axis
+                .concrete_extent(types)
+                .map_err(SpaceDecodeError::from)?
+                .is_none()
+        {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        coords.push(axis.domain.decode_index(axis.order, idx, types)?);
+    }
+    Ok(coords)
+}
+
+fn encode_coordinates_impl(
+    axes: &[SpaceAxisSpec],
+    coords: &[SpaceAxisValue],
+    types: Option<&TypeTable>,
+) -> Result<Vec<u64>, SpaceDecodeError> {
+    if coords.len() != axes.len() {
+        return Err(SpaceDecodeError::RankMismatch {
+            expected: axes.len(),
+            actual: coords.len(),
+        });
+    }
+    let mut indices = Vec::with_capacity(axes.len());
+    for (axis, val) in axes.iter().zip(coords.iter()) {
+        if let Some(types) = types
+            && axis
+                .concrete_extent(types)
+                .map_err(SpaceDecodeError::from)?
+                .is_none()
+        {
+            return Err(SpaceDecodeError::SymbolicDomain);
+        }
+        indices.push(axis.domain.encode_value(axis.order, val, types)?);
+    }
+    Ok(indices)
+}
+
+fn dense_position_to_member_ordinal_impl(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    pos: DensePosition,
+    types: Option<&TypeTable>,
+    budget: u128,
+) -> Result<Option<MemberOrdinal>, SpaceDecodeError> {
+    if layout.capacity == 0 {
+        return Err(SpaceDecodeError::EmptyDomain);
+    }
+    if pos.0 >= layout.capacity {
+        return Err(SpaceDecodeError::DensePositionOutOfRange {
+            position: pos,
+            capacity: layout.capacity,
+        });
+    }
+    ensure_all_axis_values_concrete(&spec.axes, types)?;
+
+    match spec.predicate.constant_bool(types) {
+        Some(true) => return Ok(Some(MemberOrdinal(pos.0))),
+        Some(false) => return Ok(None),
+        None => {}
+    }
+
+    if spec.predicate.has_unbound_size_param(types) {
+        return Err(SpaceDecodeError::SymbolicDomain);
+    }
+    if layout.capacity > budget {
+        return Err(SpaceDecodeError::BudgetExceeded {
+            bound: layout.capacity,
+            limit: budget,
+        });
+    }
+
+    let rank = spec.axes.len();
+    let mut indices = vec![0_u64; rank];
+    let mut coords = Vec::with_capacity(rank);
+    for axis in &spec.axes {
+        coords.push(axis.domain.decode_index(axis.order, 0, types)?);
+    }
+
+    let mut cur_dense = 0_u128;
+    let mut member_count = 0_u128;
+    loop {
+        let is_member = spec
+            .eval_predicate_inner(&coords, types)
+            .map_err(SpaceDecodeError::from_predicate_error)?;
+        if cur_dense == pos.0 {
+            return Ok(if is_member {
+                Some(MemberOrdinal(member_count))
+            } else {
+                None
+            });
+        }
+        if is_member {
+            member_count += 1;
+        }
+        cur_dense += 1;
+
+        if !advance_odometer(
+            &spec.axes,
+            &layout.extents,
+            &mut indices,
+            &mut coords,
+            types,
+        )? {
+            break;
+        }
+    }
+
+    Err(SpaceDecodeError::DensePositionOutOfRange {
+        position: pos,
+        capacity: layout.capacity,
+    })
+}
+
+fn member_ordinal_to_dense_position_impl(
+    spec: &SpaceDomainSpec,
+    layout: &SpaceDenseLayout,
+    ordinal: MemberOrdinal,
+    types: Option<&TypeTable>,
+    budget: u128,
+) -> Result<DensePosition, SpaceDecodeError> {
+    if layout.capacity == 0 {
+        return Err(SpaceDecodeError::EmptyDomain);
+    }
+    ensure_all_axis_values_concrete(&spec.axes, types)?;
+
+    match spec.predicate.constant_bool(types) {
+        Some(true) => {
+            if ordinal.0 >= layout.capacity {
+                return Err(SpaceDecodeError::MemberOrdinalOutOfRange {
+                    ordinal,
+                    cardinality: layout.capacity,
+                });
+            }
+            return Ok(DensePosition(ordinal.0));
+        }
+        Some(false) => {
+            return Err(SpaceDecodeError::MemberOrdinalOutOfRange {
+                ordinal,
+                cardinality: 0,
+            });
+        }
+        None => {}
+    }
+
+    if spec.predicate.has_unbound_size_param(types) {
+        return Err(SpaceDecodeError::SymbolicDomain);
+    }
+    if layout.capacity > budget {
+        return Err(SpaceDecodeError::BudgetExceeded {
+            bound: layout.capacity,
+            limit: budget,
+        });
+    }
+
+    let rank = spec.axes.len();
+    let mut indices = vec![0_u64; rank];
+    let mut coords = Vec::with_capacity(rank);
+    for axis in &spec.axes {
+        coords.push(axis.domain.decode_index(axis.order, 0, types)?);
+    }
+
+    let mut cur_dense = 0_u128;
+    let mut member_count = 0_u128;
+    loop {
+        let is_member = spec
+            .eval_predicate_inner(&coords, types)
+            .map_err(SpaceDecodeError::from_predicate_error)?;
+        if is_member {
+            if member_count == ordinal.0 {
+                return Ok(DensePosition(cur_dense));
+            }
+            member_count += 1;
+        }
+        cur_dense += 1;
+
+        if !advance_odometer(
+            &spec.axes,
+            &layout.extents,
+            &mut indices,
+            &mut coords,
+            types,
+        )? {
+            break;
+        }
+    }
+
+    Err(SpaceDecodeError::MemberOrdinalOutOfRange {
+        ordinal,
+        cardinality: member_count,
+    })
+}
+
+fn advance_odometer(
+    axes: &[SpaceAxisSpec],
+    extents: &[u64],
+    indices: &mut [u64],
+    coords: &mut [SpaceAxisValue],
+    types: Option<&TypeTable>,
+) -> Result<bool, SpaceDecodeError> {
+    let rank = axes.len();
+    if rank == 0 {
+        return Ok(false);
+    }
+    for dim in (0..rank).rev() {
+        indices[dim] += 1;
+        if indices[dim] < extents[dim] {
+            coords[dim] = axes[dim]
+                .domain
+                .decode_index(axes[dim].order, indices[dim], types)?;
+            return Ok(true);
+        }
+        indices[dim] = 0;
+        coords[dim] = axes[dim].domain.decode_index(axes[dim].order, 0, types)?;
+    }
+    Ok(false)
 }
 
 fn axis_concrete_extent(
