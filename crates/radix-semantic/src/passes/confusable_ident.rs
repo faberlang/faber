@@ -702,6 +702,9 @@ impl Visitor for Checker<'_> {
                 if let Some(binding) = &reduce.binding {
                     self.declare_ident(binding);
                 }
+                if let Some(pattern) = &reduce.binding_pattern {
+                    self.declare_binding_pattern(pattern);
+                }
                 for binding in &reduce.lockstep_bindings {
                     self.declare_ident(binding);
                 }

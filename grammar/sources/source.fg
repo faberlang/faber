@@ -2185,7 +2185,8 @@ implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reverse_range_tight := 'retro' unary_expr ('‥' | '…' | 'ante') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
-reducta_body := ('sit' | 'varia') IDENTIFIER conversio_expr? ('cum' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
+# A space point may be bound whole or destructured in axis order, as in `itera`.
+reducta_body := ('sit' | 'varia') (array_pattern | IDENTIFIER conversio_expr? ('cum' IDENTIFIER conversio_expr?)*) ('si' expression)* (block_stmt | '∴' expression)
 # A carried reduction folds each term into an explicit accumulator initialized
 # before the walk. `siste` is a contextual statement only inside its block.
 # `carried_reducta_expr` shares `itera_binding`, so a head binder tail parses

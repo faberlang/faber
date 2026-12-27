@@ -56,6 +56,53 @@ fn expect_error_diag<'a>(
 }
 
 #[test]
+fn space_reduction_accepts_whole_and_positional_points() {
+    analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [2, 4, 8] axis size y ∈ [1, 2] }
+fn whole() → unsigned { return ∑ from Grid let p ∴ p.x * p.y }
+fn positional() → unsigned { return reduce via sum from Grid let [x, y] if x ≻ 2 ∴ x * y }
+fn mutable() → unsigned { return ∑ from Grid mut [x, y] { x ← x + 1 return x * y } }
+fn rows() → tensor<unsigned, [3]> {
+    return ∑ from Grid at [i, j] per i let [x, y] ∴ x * y
+}
+"#,
+    );
+}
+
+#[test]
+fn space_reduction_rejects_bad_patterns_and_effects() {
+    let prefix = "space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 2] }\n";
+    for (body, expected) in [
+        (
+            "∑ from Grid let [x] ∴ x",
+            DiagnosticId::SpaceReductionBinderArity,
+        ),
+        (
+            "∑ from Grid let [x, x] ∴ x",
+            DiagnosticId::DuplicateDefinition,
+        ),
+        (
+            "∑ from Grid at [i] let [x, y] ∴ x",
+            DiagnosticId::ForLoopApudArityMismatch,
+        ),
+        (
+            "∑ from Grid let [x, y] { print x return y }",
+            DiagnosticId::ReductionBodyEffect,
+        ),
+    ] {
+        let fixture = analyze_source_en(&format!(
+            "{prefix} fn test() → unsigned {{ return {body} }}"
+        ));
+        expect_error_diag(&fixture, expected);
+    }
+    let joined = analyze_source_en(&format!(
+        "{prefix} fn test(tensor<unsigned, [2, 2]> xs) → unsigned {{ return ∑ from Grid with xs let p with x ∴ x }}"
+    ));
+    expect_error_diag(&joined, DiagnosticId::ReductionLockstepUnsupported);
+}
+
+#[test]
 fn space_loop_whole_point_with_and_without_positions() {
     analyze_ok_en(
         r#"

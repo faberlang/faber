@@ -9223,3 +9223,7 @@ help = "bind one value for each axis in declaration order"
 [diagnostics.E2030]
 message = "space set operands have incompatible coordinates or method bindings"
 help = "combine spaces with the same axes, coordinate positions, and method bindings"
+
+[diagnostics.E2031]
+message = "space reduction binder has the wrong number of axis values"
+help = "bind one value for each axis in declaration order"

@@ -8907,3 +8907,7 @@ help = "vinculum unum pro quoque axe ordine declarationis scribe"
 [diagnostics.E2030]
 message = "operandi operationis spatiorum coordinatas vel vincula methodorum incompatibilia habent"
 help = "coniunge spatia cum eisdem axibus, positionibus coordinatarum, et vinculis methodorum"
+
+[diagnostics.E2031]
+message = "vinculum reductionis spatii numerum valorum axium falsum habet"
+help = "vinculum unum pro quoque axe ordine declarationis scribe"

@@ -559,7 +559,12 @@ fn resolve_reducta_expr(
     reducta: &radix_syntax::ReduceExpr,
     errors: &mut Vec<SemanticError>,
 ) {
-    resolve_expr(resolver, interner, &reducta.source, errors);
+    let space_source = matches!(&reducta.source.kind, ExprKind::Ident(ident)
+        if resolver.lookup(ident.name).and_then(|id| resolver.get_symbol(id))
+            .is_some_and(|symbol| symbol.kind == SymbolKind::Space));
+    if !space_source {
+        resolve_expr(resolver, interner, &reducta.source, errors);
+    }
     for source in &reducta.lockstep {
         resolve_expr(resolver, interner, source, errors);
     }
@@ -581,6 +586,9 @@ fn resolve_reducta_expr(
         resolve_expr(resolver, interner, group, errors);
     }
     let mutable = reducta.mutability == radix_syntax::AstMutability::Mutable;
+    if let Some(pattern) = &reducta.binding_pattern {
+        super::stmt::define_binding_pattern(resolver, pattern, mutable, errors);
+    }
     // The `filum` word is a directive, not a binding: it defines no
     // symbol, so a body reference to it stays an unknown identifier.
     if let Some(binding) = &reducta.binding {

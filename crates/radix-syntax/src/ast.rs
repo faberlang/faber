@@ -2040,8 +2040,10 @@ pub struct ReduceExpr {
     pub filum: Option<Ident>,
     /// Binder reassignment policy; parser uses `Immutable` when there is no body.
     pub mutability: AstMutability,
-    /// Optional per-element binder; parser construction pairs it with `body`.
+    /// Optional single-name binder; a body uses this or `binding_pattern`.
     pub binding: Option<Ident>,
+    /// Positional point binder, when written instead of a single name.
+    pub binding_pattern: Option<BindingPattern>,
     /// Additional lockstep binders joined by `with`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
     /// Conversion tail on the primary binder, or `None` when unwritten.
