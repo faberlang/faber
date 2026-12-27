@@ -1615,6 +1615,22 @@ fn hash_hir_callable(
                     item_names.insert(entry.def_id.0, format!("import:{path}:{alias}"));
                 }
             }
+            HirItemKind::Space(space) => {
+                let sname = interner.resolve(space.name);
+                item_names.insert(item.def_id.0, format!("space:{sname}"));
+                for axis in &space.axes {
+                    item_names.insert(
+                        axis.def_id.0,
+                        format!("space-axis:{sname}.{}", interner.resolve(axis.name)),
+                    );
+                }
+                for method in &space.methods {
+                    item_names.insert(
+                        method.def_id.0,
+                        format!("space-method:{sname}.{}", interner.resolve(method.name)),
+                    );
+                }
+            }
             HirItemKind::Schema(_) => {}
         }
     }
@@ -2905,6 +2921,37 @@ impl<'a> BodyHasher<'a> {
                     self.hash_expr(r);
                 } else {
                     self.tag(0);
+                }
+            }
+            HirExpressionKind::PointConstruct { target, fields, .. } => {
+                self.tag(64);
+                self.hash_opt_type(Some(*target));
+                self.hash_usize(fields.len());
+                for field in fields {
+                    match &field.key {
+                        radix_module::hir::HirObjectKey::Ident(s) => {
+                            self.tag(1);
+                            self.hash_sym(*s);
+                        }
+                        radix_module::hir::HirObjectKey::String(s) => {
+                            self.tag(2);
+                            self.hash_sym(*s);
+                        }
+                        radix_module::hir::HirObjectKey::Computed(e) => {
+                            self.tag(3);
+                            self.hash_expr(e);
+                        }
+                        radix_module::hir::HirObjectKey::Spread(e) => {
+                            self.tag(4);
+                            self.hash_expr(e);
+                        }
+                    }
+                    if let Some(value) = &field.value {
+                        self.tag(1);
+                        self.hash_expr(value);
+                    } else {
+                        self.tag(0);
+                    }
                 }
             }
         }

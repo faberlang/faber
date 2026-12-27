@@ -2076,3 +2076,9 @@ E1991	SpaceExprParenthesisEnd	Error			active
 E1992	SpaceRefinementEmpty	Error			active
 E1993	SpaceRefinementConstraintExpected	Error			active
 E1994	SpaceRefinementEnd	Error			active
+E1995	SpaceUnknown	Error			active
+E1996	SpaceNameNotSpace	Error			active
+E1997	SpaceDuplicateAxis	Error			active
+E1998	SpaceDuplicateMethod	Error			active
+E1999	SpaceDerivedCycle	Error			active
+E2000	SpaceRequiresPointType	Error			active

@@ -627,6 +627,8 @@ impl TypeName for Type {
             Type::MarkerHole { .. } => "marker_hole",
             Type::Tuple(_) => "tuple",
             Type::Rational => "rational",
+            Type::Space(_) => "space",
+            Type::Point(_) => "point",
             Type::Error => "error",
         }
     }

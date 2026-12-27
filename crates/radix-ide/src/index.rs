@@ -1024,6 +1024,9 @@ fn collect_nominal_maps(hir: &HirModule, interner: &Interner, body_len: usize) -
             HirItemKind::Schema(schema) => {
                 type_defs_by_name.insert(interner.resolve(schema.name).to_owned(), item.def_id);
             }
+            HirItemKind::Space(space) => {
+                type_defs_by_name.insert(interner.resolve(space.name).to_owned(), item.def_id);
+            }
             HirItemKind::Function(_) | HirItemKind::Constant(_) | HirItemKind::Import(_) => {}
         }
     }
@@ -1396,7 +1399,102 @@ impl HirIndexer<'_> {
             HirItemKind::Import(import) => {
                 self.register_import_item(item, import);
             }
+            HirItemKind::Space(space) => {
+                self.register_space_item(item, space, doc.as_deref());
+            }
         }
+    }
+
+    fn register_space_item(
+        &mut self,
+        item: &HirItem,
+        space: &radix_module::hir::HirSpaceDecl,
+        doc: Option<&str>,
+    ) {
+        let name = self.interner.resolve(space.name).to_owned();
+        let selection_span = self.exact_decl_name_span(item.span, &name);
+        let header = format!(
+            "spatium {name}{}",
+            self.format_type_params(&space.type_params)
+        );
+        let hover = build_hover_markdown(&header, doc, None);
+        self.register_def(
+            item.def_id,
+            DefRecord {
+                name: name.clone(),
+                qualified_name: None,
+                kind: SymbolKind::Struct,
+                selection_span,
+                hover_markdown: hover,
+            },
+        );
+        let mut children = Vec::new();
+        for axis in &space.axes {
+            let aname = self.interner.resolve(axis.name).to_owned();
+            let aspan = self.exact_decl_name_span(axis.span, &aname);
+            let a_hover = build_hover_markdown(
+                &format!("{aname}: {}", self.format_type(axis.ty)),
+                self.def_docs.get(&axis.def_id.0).map(String::as_str),
+                None,
+            );
+            self.register_def(
+                axis.def_id,
+                DefRecord {
+                    name: aname.clone(),
+                    qualified_name: Some(format!("{name}.{aname}")),
+                    kind: SymbolKind::Field,
+                    selection_span: aspan,
+                    hover_markdown: a_hover,
+                },
+            );
+            let full_span = self.raw_span(axis.span);
+            children.push(OutlineSymbol {
+                name: aname,
+                detail: Some(self.format_type(axis.ty)),
+                kind: SymbolKind::Field,
+                full_span,
+                selection_span: clamp_selection_span(full_span, self.raw_span(aspan)),
+                children: Vec::new(),
+            });
+        }
+        for method in &space.methods {
+            let mname = self.interner.resolve(method.name).to_owned();
+            let mspan = self.exact_decl_name_span(method.span, &mname);
+            let m_hover = build_hover_markdown(
+                &format!("{mname}() -> {}", self.format_type(method.ret_ty)),
+                self.def_docs.get(&method.def_id.0).map(String::as_str),
+                None,
+            );
+            self.register_def(
+                method.def_id,
+                DefRecord {
+                    name: mname.clone(),
+                    qualified_name: Some(format!("{name}.{mname}")),
+                    kind: SymbolKind::Method,
+                    selection_span: mspan,
+                    hover_markdown: m_hover,
+                },
+            );
+            let full_span = self.raw_span(method.span);
+            children.push(OutlineSymbol {
+                name: mname,
+                detail: Some(self.format_type(method.ret_ty)),
+                kind: SymbolKind::Method,
+                full_span,
+                selection_span: clamp_selection_span(full_span, self.raw_span(mspan)),
+                children: Vec::new(),
+            });
+        }
+        let full_span = self.raw_span(item.span);
+        let selection_raw = clamp_selection_span(full_span, self.raw_span(selection_span));
+        self.symbols.push(OutlineSymbol {
+            name,
+            detail: None,
+            kind: SymbolKind::Struct,
+            full_span,
+            selection_span: selection_raw,
+            children,
+        });
     }
 
     fn register_function_item(&mut self, item: &HirItem, func: &HirFunction, doc: Option<&str>) {

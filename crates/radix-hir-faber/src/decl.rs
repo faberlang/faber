@@ -151,6 +151,13 @@ impl super::FaberCodegen<'_> {
                 writer.write("}");
                 writer.newline();
             }
+            HirItemKind::Space(space) => {
+                // Full space declaration formatting is tracked by #3031.
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Spatium));
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(space.name));
+                writer.writeln(" {}");
+            }
             HirItemKind::Constant(c) => {
                 self.write_constant_item(c, item.def_id, names, surface, writer);
             }

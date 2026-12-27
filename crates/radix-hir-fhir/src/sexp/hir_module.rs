@@ -107,6 +107,11 @@ fn item(
         HirItemKind::Schema(s) => encode_hir_schema(s, i),
         HirItemKind::Constant(c) => hir_decl::constant(c, i)?,
         HirItemKind::Import(import) => encode_hir_import(import, i)?,
+        HirItemKind::Space(_) => {
+            return Err(invalid(
+                "space declarations are not yet supported in FHIR serialization",
+            ));
+        }
     };
     Ok(node(
         "item",

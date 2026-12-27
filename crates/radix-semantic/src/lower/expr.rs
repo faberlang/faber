@@ -2802,6 +2802,20 @@ impl Lowerer<'_> {
                 target,
                 entries: Some(Vec::new()),
             }
+        } else if let radix_syntax::TypeExprKind::Point(space_expr) = &verte.ty.kind
+            && let radix_syntax::ExprKind::Object(object) = &verte.expr.kind
+        {
+            let space = self.lower_space_expr(space_expr);
+            let fields = object
+                .fields
+                .iter()
+                .map(|field| self.lower_object_field(field))
+                .collect();
+            HirExpressionKind::PointConstruct {
+                space,
+                target,
+                fields,
+            }
         } else if let Some(object) = match &verte.expr.kind {
             radix_syntax::ExprKind::Object(object) => Some(object),
             // WHY: `{ f = v } ∷ Genus` is `Genus { f = v }` (constructor =

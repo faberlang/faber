@@ -41,17 +41,18 @@ use radix_hir::{
     DefId, HirAnnotation, HirBlock, HirConst, HirEnum, HirExpression, HirExpressionKind, HirField,
     HirFunction, HirImport, HirImportItem, HirInterface, HirInterfaceMethod, HirInterfaceSize,
     HirItem, HirItemKind, HirLocal, HirMethod, HirOwnerRef, HirParam, HirParamMode, HirReceiver,
-    HirSchema, HirSchemaColumn, HirStatement, HirStatementKind, HirStruct, HirTriviaOwnerKind,
-    HirTypeAlias, HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain, HirTypeSlot,
-    HirVariant, HirVariantField,
+    HirSchema, HirSchemaColumn, HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr,
+    HirSpaceExprKind, HirSpaceMethod, HirStatement, HirStatementKind, HirStruct,
+    HirTriviaOwnerKind, HirTypeAlias, HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain,
+    HirTypeSite, HirTypeSlot, HirVariant, HirVariantField,
     visit::{HirVisitor, walk_expr, walk_stmt},
 };
 use radix_lexer::{Span, Symbol};
 use radix_syntax::{
     AstMutability, AstParamMode, BindingPattern, CallablePosture, ClassDecl, ClassMember,
     ClassMemberKind, EnumDecl, EnumValue, FuncDecl, ImportClause, ImportDecl, ImportKind,
-    InterfaceDecl, InterfaceMethod, Param, SchemaDecl, SizeDecl, Stmt, TypeAliasDecl, TypeParam,
-    UnionDecl, VarDecl, Variant,
+    InterfaceDecl, InterfaceMethod, Param, SchemaDecl, SizeDecl, SpaceDecl, Stmt, TypeAliasDecl,
+    TypeParam, UnionDecl, VarDecl, Variant,
 };
 
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
@@ -1627,6 +1628,199 @@ impl Lowerer<'_> {
             }),
             span: stmt.span,
         })
+    }
+
+    /// Lower one `spatium` declaration while retaining space, axis, and method `DefId`s,
+    /// preserving axis declaration order separately from lookup maps, and keeping domain
+    /// algebra operands unexpanded.
+    pub fn lower_space(&mut self, stmt: &Stmt, decl: &SpaceDecl) -> Option<HirItem> {
+        let def_id = self.def_id_for(decl.name.name);
+        let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
+
+        let type_params = self.lower_type_params(&decl.type_params);
+        self.reject_type_declaration_bounds(&decl.type_params);
+
+        self.push_type_params(
+            type_params
+                .iter()
+                .map(|param| (param.def_id, param.name, param.kind)),
+        );
+
+        let mut axes = Vec::with_capacity(decl.axes.len());
+        let mut axis_lookup = handroll::FxHashMap::default();
+        let mut seen_axes = handroll::FxHashSet::default();
+        for (order, axis) in decl.axes.iter().enumerate() {
+            let axis_def_id = if seen_axes.insert(axis.name.name) {
+                self.resolver
+                    .space_axis_def_id(def_id, axis.name.name)
+                    .unwrap_or_else(|| self.next_def_id())
+            } else {
+                self.next_def_id()
+            };
+            let ty = self.lower_authored_type(
+                HirTypeSite {
+                    owner: HirOwnerRef::Def(axis_def_id),
+                    slot: HirTypeSlot::Field(crate::ordinal_u32(order)),
+                },
+                &axis.ty,
+                false,
+                false,
+            );
+            let domain = super::expr::lower_expr(self, &axis.domain);
+            let axis_annotations = self.lower_annotations(&axis.annotations);
+            axis_lookup.entry(axis.name.name).or_insert(axis_def_id);
+            axes.push(HirSpaceAxis {
+                def_id: axis_def_id,
+                name: axis.name.name,
+                ty,
+                domain,
+                annotations: axis_annotations,
+                order: crate::ordinal_u32(order),
+                span: axis.span,
+            });
+        }
+
+        let derived = decl
+            .derived
+            .as_ref()
+            .map(|expr| self.lower_space_expr(expr));
+
+        self.push_scope();
+        for (axis_def_id, axis_name) in self.resolver.space_axes_for_def_id(def_id) {
+            self.bind_local(axis_name, axis_def_id);
+        }
+        if let Some(methods) = self
+            .resolver
+            .space_metadata(def_id)
+            .map(|meta| meta.methods.clone())
+        {
+            for (method_def_id, method_name) in methods {
+                self.bind_local(method_name, method_def_id);
+            }
+        }
+
+        let constraints = decl
+            .constraints
+            .iter()
+            .map(|constraint| HirSpaceConstraint {
+                polarity: constraint.polarity,
+                annotations: self.lower_annotations(&constraint.annotations),
+                predicate: super::expr::lower_expr(self, &constraint.predicate),
+                span: constraint.span,
+            })
+            .collect();
+
+        let mut methods = Vec::with_capacity(decl.methods.len());
+        let mut method_lookup = handroll::FxHashMap::default();
+        let mut seen_methods = handroll::FxHashSet::default();
+        for method in &decl.methods {
+            let method_def_id = if seen_methods.insert(method.name.name) {
+                self.resolver
+                    .space_method_def_id(def_id, method.name.name)
+                    .unwrap_or_else(|| self.next_def_id())
+            } else {
+                self.next_def_id()
+            };
+            let ret_ty = self.lower_authored_type(
+                HirTypeSite {
+                    owner: HirOwnerRef::Def(method_def_id),
+                    slot: HirTypeSlot::Return,
+                },
+                &method.ret,
+                false,
+                false,
+            );
+            let body = super::expr::lower_expr(self, &method.body);
+            let method_annotations = self.lower_annotations(&method.annotations);
+            method_lookup
+                .entry(method.name.name)
+                .or_insert(method_def_id);
+            methods.push(HirSpaceMethod {
+                def_id: method_def_id,
+                name: method.name.name,
+                ret_ty,
+                body,
+                annotations: method_annotations,
+                span: method.span,
+            });
+        }
+
+        self.pop_scope();
+        self.pop_type_params();
+
+        Some(HirItem {
+            annotations,
+            id: self.next_hir_id(),
+            def_id,
+            kind: HirItemKind::Space(HirSpaceDecl {
+                name: decl.name.name,
+                type_params,
+                derived,
+                axes,
+                axis_lookup,
+                constraints,
+                methods,
+                method_lookup,
+            }),
+            span: stmt.span,
+        })
+    }
+
+    /// Lower a syntactic [`SpaceExpr`] into [`HirSpaceExpr`], preserving operator structure
+    /// without expanding combinations and binding base axes inside inline refinements.
+    pub(super) fn lower_space_expr(&mut self, expr: &radix_syntax::SpaceExpr) -> HirSpaceExpr {
+        let id = self.next_hir_id();
+        let kind = match &expr.kind {
+            radix_syntax::SpaceExprKind::Named(path) => HirSpaceExprKind::Named {
+                def_id: self.resolver.resolve_space_path_def_id(path),
+                path: path.iter().map(|segment| segment.name).collect(),
+            },
+            radix_syntax::SpaceExprKind::Paren(inner) => {
+                HirSpaceExprKind::Paren(Box::new(self.lower_space_expr(inner)))
+            }
+            radix_syntax::SpaceExprKind::Specialize { base, args } => {
+                let lowered_base = self.lower_space_expr(base);
+                let lowered_args = args.iter().map(|arg| self.lower_applied_arg(arg)).collect();
+                HirSpaceExprKind::Specialize {
+                    base: Box::new(lowered_base),
+                    args: lowered_args,
+                }
+            }
+            radix_syntax::SpaceExprKind::Refine { base, refinement } => {
+                let lowered_base = self.lower_space_expr(base);
+                let axes = self.resolver.space_expr_axes(base);
+                self.push_scope();
+                for (axis_def_id, axis_name) in axes {
+                    self.bind_local(axis_name, axis_def_id);
+                }
+                let constraints = refinement
+                    .0
+                    .constraints
+                    .iter()
+                    .map(|constraint| HirSpaceConstraint {
+                        polarity: constraint.polarity,
+                        annotations: self.lower_annotations(&constraint.annotations),
+                        predicate: super::expr::lower_expr(self, &constraint.predicate),
+                        span: constraint.span,
+                    })
+                    .collect();
+                self.pop_scope();
+                HirSpaceExprKind::Refine {
+                    base: Box::new(lowered_base),
+                    constraints,
+                }
+            }
+            radix_syntax::SpaceExprKind::Binary { left, op, right } => HirSpaceExprKind::Binary {
+                left: Box::new(self.lower_space_expr(left)),
+                op: *op,
+                right: Box::new(self.lower_space_expr(right)),
+            },
+        };
+        HirSpaceExpr {
+            id,
+            kind,
+            span: expr.span,
+        }
     }
 
     // IMPORTS

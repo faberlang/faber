@@ -269,6 +269,14 @@ impl HirVisitor for RationalSpanFinder<'_> {
             }
             HirItemKind::Constant(constant) => self.check_opt(constant.ty, item.span),
             HirItemKind::TypeAlias(alias) => self.check(alias.ty, item.span),
+            HirItemKind::Space(space) => {
+                for axis in &space.axes {
+                    self.check(axis.ty, axis.span);
+                }
+                for method in &space.methods {
+                    self.check(method.ret_ty, method.span);
+                }
+            }
             HirItemKind::Struct(_)
             | HirItemKind::Enum(_)
             | HirItemKind::Interface(_)

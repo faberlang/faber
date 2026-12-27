@@ -99,6 +99,7 @@ fn item_kind_name(kind: &HirItemKind) -> &'static str {
         HirItemKind::TypeAlias(_) => "type-alias",
         HirItemKind::Schema(_) => "schema",
         HirItemKind::Constant(_) => "constant",
+        HirItemKind::Space(_) => "space",
         HirItemKind::Import(_) => "import",
     }
 }

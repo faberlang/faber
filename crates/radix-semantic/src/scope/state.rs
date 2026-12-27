@@ -900,6 +900,23 @@ pub(super) struct LocaleWordTables {
     pub(super) siste_word_symbols: FxHashSet<LexSymbol>,
 }
 
+/// Semantic metadata retained for one computational space (`spatium`) declaration.
+#[derive(Debug, Clone, Default)]
+pub struct SpaceMetadata {
+    /// Declared axes in declaration order (`(DefId, Name)`), empty for derived spaces.
+    pub axes: Vec<(DefId, LexSymbol)>,
+    /// Fast lookup from axis name to its resolved `DefId`.
+    pub axis_lookup: FxHashMap<LexSymbol, DefId>,
+    /// Declared methods in declaration order (`(DefId, Name)`), empty for derived spaces.
+    pub methods: Vec<(DefId, LexSymbol)>,
+    /// Fast lookup from method name to its resolved `DefId`.
+    pub method_lookup: FxHashMap<LexSymbol, DefId>,
+    /// True when the space is defined by a derived domain algebra expression (`= ...`).
+    pub is_derived: bool,
+    /// Direct space `DefId`s referenced by a derived space definition (for cycle detection and axis lookup).
+    pub derived_deps: Vec<DefId>,
+}
+
 /// Declaration-level semantic metadata stored alongside the symbol table.
 #[derive(Clone, Default)]
 pub(super) struct DeclarationMetadata {
@@ -908,6 +925,7 @@ pub(super) struct DeclarationMetadata {
         FxHashMap<DefId, Vec<radix_types::GenericParamDescriptor>>,
     pub(super) commune_fields: FxHashMap<DefId, Vec<CommuneField>>,
     pub(super) schemas: FxHashMap<DefId, crate::SchemaDef>,
+    pub(super) spaces: FxHashMap<DefId, SpaceMetadata>,
     pub(super) conversion_rows: FxHashMap<ConversionPair, Vec<ConversionRow>>,
 }
 

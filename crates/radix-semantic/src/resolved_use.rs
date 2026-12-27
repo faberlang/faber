@@ -392,6 +392,40 @@ pub fn analyze_resolved_uses(
                 }
                 visitor.visit_expr(&konst.value);
             }
+            HirItemKind::Space(space) => {
+                for tp in &space.type_params {
+                    if let Some(crate::SemanticGenericParamDefault::Type(ty)) = tp.default {
+                        visitor.record_type(ty);
+                    }
+                    if let radix_hir::HirTypeParamConstraint::OneOf(members) = &tp.constraint {
+                        for ty in members {
+                            visitor.record_type(*ty);
+                        }
+                    }
+                    if let radix_hir::HirTypeParamConstraint::Implements(contracts) = &tp.constraint
+                    {
+                        for contract in contracts {
+                            for arg in &contract.args {
+                                visitor.record_type(*arg);
+                            }
+                        }
+                    }
+                }
+                for axis in &space.axes {
+                    visitor.record_type(axis.ty);
+                    visitor.visit_expr(&axis.domain);
+                }
+                for constraint in &space.constraints {
+                    visitor.visit_expr(&constraint.predicate);
+                }
+                for method in &space.methods {
+                    visitor.record_type(method.ret_ty);
+                    visitor.visit_expr(&method.body);
+                }
+                if let Some(derived) = &space.derived {
+                    visitor.visit_space_expr(derived);
+                }
+            }
             HirItemKind::Import(_) => {}
         }
     }
@@ -477,9 +511,43 @@ impl UseVisitor<'_> {
         // Own the child handles before recursive calls borrow the visitor mutably. Nominal
         // declarations are recorded by ID, not expanded through their declaration bodies.
         let children = match self.types.get(ty).clone() {
-            Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => {
+            Type::Struct(def_id)
+            | Type::Enum(def_id)
+            | Type::Interface(def_id)
+            | Type::Space(def_id) => {
                 self.record_local(def_id, ResolvedUseKind::TypeRef);
                 Vec::new()
+            }
+            Type::Point(space) => {
+                fn collect_space_defs(
+                    space: &radix_types::SpaceRef,
+                    collector: &mut UseVisitor<'_>,
+                    children: &mut Vec<TypeId>,
+                ) {
+                    match space {
+                        radix_types::SpaceRef::Named(def_id) => {
+                            collector.record_local(*def_id, ResolvedUseKind::TypeRef);
+                        }
+                        radix_types::SpaceRef::Specialize { base, args } => {
+                            collect_space_defs(base, collector, children);
+                            for arg in args {
+                                if let radix_types::AppliedArg::Type(id) = arg {
+                                    children.push(*id);
+                                }
+                            }
+                        }
+                        radix_types::SpaceRef::Refine { base, .. } => {
+                            collect_space_defs(base, collector, children);
+                        }
+                        radix_types::SpaceRef::Binary { left, right, .. } => {
+                            collect_space_defs(left, collector, children);
+                            collect_space_defs(right, collector, children);
+                        }
+                    }
+                }
+                let mut children = Vec::new();
+                collect_space_defs(&space, self, &mut children);
+                children
             }
             Type::Alias(def_id, inner) => {
                 self.record_local(def_id, ResolvedUseKind::TypeRef);

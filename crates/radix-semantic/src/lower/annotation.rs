@@ -1342,7 +1342,9 @@ impl Lowerer<'_> {
             | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)
-            | Type::Interface(_) => true,
+            | Type::Interface(_)
+            | Type::Space(_)
+            | Type::Point(_) => true,
         }
     }
 }

@@ -2621,9 +2621,9 @@ pub fn portable_hir_has_carried_entry_graph(unit: &AnalyzedModule) -> bool {
             | HirItemKind::Interface(_)
             | HirItemKind::Constant(_)
             | HirItemKind::TypeAlias(_) => item.annotations.is_empty(),
-            // Schema declarations require package-level relational view resolution
+            // Schema and space declarations require higher-level/pending lowering
             // and are not admitted as standalone carried entry graphs.
-            HirItemKind::Schema(_) => false,
+            HirItemKind::Schema(_) | HirItemKind::Space(_) => false,
         })
 }
 

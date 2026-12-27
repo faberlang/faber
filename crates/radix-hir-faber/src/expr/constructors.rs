@@ -693,7 +693,7 @@ impl crate::FaberCodegen<'_> {
     }
 
     /// Emit `Head { fields... } [ex spread...]` for struct, record, and complex constructors.
-    fn write_braced_constructor<S: KeywordSurface>(
+    pub(super) fn write_braced_constructor<S: KeywordSurface>(
         &self,
         owner: HirId,
         head_name: &str,

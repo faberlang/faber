@@ -9079,3 +9079,27 @@ help = "space refinements accept only `{cum}` and `{sine}` constraints"
 [diagnostics.E1994]
 message = "expected `}}` to close `{spatium}` refinement"
 help = "close the refinement block with `}}` after its constraints"
+
+[diagnostics.E1995]
+message = "unknown `{spatium}` `{name}`"
+help = "declare `{spatium} {name}` or import it before referencing it here"
+
+[diagnostics.E1996]
+message = "`{name}` is not a `{spatium}`"
+help = "reference a declared `{spatium}` rather than a type, function, or value"
+
+[diagnostics.E1997]
+message = "duplicate `{spatium}` axis `{name}`"
+help = "give each axis in a `{spatium}` a distinct coordinate name"
+
+[diagnostics.E1998]
+message = "duplicate `{spatium}` member `{name}`"
+help = "give each method and axis in a `{spatium}` a distinct name"
+
+[diagnostics.E1999]
+message = "cyclic `{spatium}` definition `{name}`"
+help = "break the cycle so each derived `{spatium}` resolves to non-cyclic base domains"
+
+[diagnostics.E2000]
+message = "`{spatium}` `{name}` cannot be used directly as a value type"
+help = "wrap the domain in `{punctum}<{name}>` for points of that `{spatium}`"

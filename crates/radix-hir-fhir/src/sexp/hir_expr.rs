@@ -318,7 +318,7 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::ShapedConversion(_)
         | K::ShapedConversionAssign(_)
         | K::ShapedCompare(..) => super::hir_expr_places::encode(&v.kind, i)?,
-        K::Error => {
+        K::PointConstruct { .. } | K::Error => {
             return Err(invalid("unsupported expression kind"));
         }
     };

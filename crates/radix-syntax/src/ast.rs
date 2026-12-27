@@ -840,7 +840,7 @@ pub struct SpaceDecl {
 }
 
 /// Binary set-algebra operator on computational spaces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SpaceBinOp {
     /// Cartesian product `×` (tightest binary space operator).
     Product,

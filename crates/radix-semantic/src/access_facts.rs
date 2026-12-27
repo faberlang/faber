@@ -776,6 +776,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }
@@ -792,6 +793,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }

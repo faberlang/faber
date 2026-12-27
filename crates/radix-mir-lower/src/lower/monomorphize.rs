@@ -1157,7 +1157,8 @@ fn authored_param_count(hir: &radix_hir::HirModule, source: DefId) -> Option<usi
         | radix_hir::HirItemKind::TypeAlias(_)
         | radix_hir::HirItemKind::Schema(_)
         | radix_hir::HirItemKind::Constant(_)
-        | radix_hir::HirItemKind::Import(_) => None,
+        | radix_hir::HirItemKind::Import(_)
+        | radix_hir::HirItemKind::Space(_) => None,
     }
 }
 
@@ -3207,7 +3208,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         | radix_hir::HirItemKind::TypeAlias(_)
                         | radix_hir::HirItemKind::Schema(_)
                         | radix_hir::HirItemKind::Constant(_)
-                        | radix_hir::HirItemKind::Import(_) => None,
+                        | radix_hir::HirItemKind::Import(_)
+                        | radix_hir::HirItemKind::Space(_) => None,
                     })
             })
         })
@@ -5039,7 +5041,8 @@ fn contract_dispatch_tables(
             | radix_hir::HirItemKind::TypeAlias(_)
             | radix_hir::HirItemKind::Schema(_)
             | radix_hir::HirItemKind::Constant(_)
-            | radix_hir::HirItemKind::Import(_) => {}
+            | radix_hir::HirItemKind::Import(_)
+            | radix_hir::HirItemKind::Space(_) => {}
         }
     }
     (contract_methods, genus_methods)
@@ -5076,7 +5079,8 @@ fn generic_param_order(hir: &radix_hir::HirModule) -> FxHashMap<DefId, Vec<Order
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
             | HirItemKind::Constant(_)
-            | HirItemKind::Import(_) => {}
+            | HirItemKind::Import(_)
+            | HirItemKind::Space(_) => {}
         }
     }
     order

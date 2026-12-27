@@ -3256,6 +3256,39 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
+        HirExpressionKind::PointConstruct { fields, .. } => {
+            for field in fields {
+                match &mut field.key {
+                    radix_module::hir::HirObjectKey::Computed(expr)
+                    | radix_module::hir::HirObjectKey::Spread(expr) => {
+                        rewrite_expr(
+                            unit_path,
+                            expr,
+                            interner,
+                            targets,
+                            data_member_targets,
+                            namespaces,
+                            tensor_bindings,
+                            diagnostics,
+                        );
+                    }
+                    radix_module::hir::HirObjectKey::Ident(_)
+                    | radix_module::hir::HirObjectKey::String(_) => {}
+                }
+                if let Some(value) = &mut field.value {
+                    rewrite_expr(
+                        unit_path,
+                        value,
+                        interner,
+                        targets,
+                        data_member_targets,
+                        namespaces,
+                        tensor_bindings,
+                        diagnostics,
+                    );
+                }
+            }
+        }
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
         | HirExpressionKind::Embed(_)

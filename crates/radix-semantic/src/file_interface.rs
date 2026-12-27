@@ -397,6 +397,41 @@ pub enum FileExportKind {
     /// Constant type and optional folded scalar, text, or flat-list value. `None` means no folded
     /// value was attached; a consumer cannot treat that export as a known compile-time value.
     Const(InterfaceTypeSnapshot, Option<InterfaceConstValue>),
+    /// Computational space declaration (`spatium`) with ordered axes and methods.
+    Space(InterfaceSpaceExport),
+}
+
+/// One exported axis of a computational space declaration.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceAxis {
+    /// Coordinate name in its home module.
+    pub name: String,
+    /// Coordinate type.
+    pub ty: InterfaceTypeSnapshot,
+}
+
+/// One exported zero-argument method of a computational space declaration.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceMethod {
+    /// Method name in its home module.
+    pub name: String,
+    /// Result type.
+    pub ret: InterfaceTypeSnapshot,
+}
+
+/// Portable contract for an exported `spatium` declaration.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceSpaceExport {
+    /// Declaration name in its home module.
+    pub name: String,
+    /// Ordered generic parameters (`typus`/`magnitudo`); empty when non-generic.
+    pub params: Vec<InterfaceGenericParam>,
+    /// Ordered coordinate axes in declaration order; empty for derived spaces.
+    pub axes: Vec<InterfaceSpaceAxis>,
+    /// Zero-argument methods in declaration order; empty for derived spaces.
+    pub methods: Vec<InterfaceSpaceMethod>,
+    /// Whether this space is a derived domain algebra declaration (`spatium Name = ...`).
+    pub is_derived: bool,
 }
 
 /// Folded compile-time value of an exported constant: the scalar or text the
@@ -732,6 +767,38 @@ pub enum InterfaceTypeSnapshot {
         Option<InterfaceIndexSnapshot>,
         radix_types::HeapDirection,
     ),
+    /// Typed point in a computational space (`punctum<S>` / `point<S>`).
+    Point(Box<InterfaceSpaceRef>),
+}
+
+/// Portable representation of a computational space reference inside [`InterfaceTypeSnapshot::Point`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum InterfaceSpaceRef {
+    /// Nominal space reference resolved by home-module identity or legacy name lookup.
+    Named(InterfaceNominalType),
+    /// Postfix generic specialization (`Patch<size 8>`).
+    Specialize {
+        /// Base space reference.
+        base: Box<InterfaceSpaceRef>,
+        /// Applied generic arguments in declaration order.
+        args: Vec<InterfaceAppliedArg>,
+    },
+    /// Postfix inline constraint refinement (`Patches { with edge <= 4 }`).
+    Refine {
+        /// Base space reference.
+        base: Box<InterfaceSpaceRef>,
+        /// Refinement block byte range `(start, end)`.
+        span: (u32, u32),
+    },
+    /// Binary domain algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
+    Binary {
+        /// Left operand.
+        left: Box<InterfaceSpaceRef>,
+        /// Binary space operator.
+        op: radix_syntax::SpaceBinOp,
+        /// Right operand.
+        right: Box<InterfaceSpaceRef>,
+    },
 }
 
 /// Portable compile-time policy argument in an interface snapshot.
@@ -963,7 +1030,8 @@ impl InterfaceCallable {
                     | InterfaceTypeSnapshot::Union(..)
                     | InterfaceTypeSnapshot::Intersection(..)
                     | InterfaceTypeSnapshot::Tuple(..)
-                    | InterfaceTypeSnapshot::BuiltinNominal(..) => false,
+                    | InterfaceTypeSnapshot::BuiltinNominal(..)
+                    | InterfaceTypeSnapshot::Point(..) => false,
                 };
                 contract.body == InterfaceBodyChannel::Source
                     && self.is_pure
@@ -1322,6 +1390,8 @@ pub enum InterfaceNominalKind {
     Enum,
     /// Contract nominal identity.
     Interface,
+    /// Computational space nominal identity.
+    Space,
 }
 
 /// Structured failure from snapshot or import operations.
@@ -1747,6 +1817,20 @@ fn snapshot_interface_type_inner(
             resolver,
             module_identity,
         ),
+        Type::Space(def_id) => snapshot_nominal_type(
+            *def_id,
+            InterfaceNominalKind::Space,
+            interner,
+            resolver,
+            module_identity,
+        ),
+        Type::Point(space) => Ok(InterfaceTypeSnapshot::Point(Box::new(snapshot_space_ref(
+            space,
+            types,
+            interner,
+            resolver,
+            module_identity,
+        )?))),
         Type::Alias(_, aliased) => {
             snapshot_interface_type_inner(*aliased, types, interner, resolver, module_identity)
         }
@@ -1765,34 +1849,7 @@ fn snapshot_interface_type_inner(
                 module_identity,
             )?),
             args.iter()
-                .map(|arg| match arg {
-                    radix_types::AppliedArg::Type(id) => snapshot_interface_type_inner(
-                        *id,
-                        types,
-                        interner,
-                        resolver,
-                        module_identity,
-                    )
-                    .map(InterfaceAppliedArg::Type),
-                    radix_types::AppliedArg::Size(index) => {
-                        snapshot_interface_index(*index, types, interner)
-                            .map(InterfaceAppliedArg::Size)
-                    }
-                    radix_types::AppliedArg::Policy(policy) => {
-                        Ok(InterfaceAppliedArg::Via(match policy {
-                            radix_types::GenericPolicyArg::Policy(sym) => {
-                                InterfacePolicyArg::Policy(interner.resolve(*sym).to_owned())
-                            }
-                            radix_types::GenericPolicyArg::Param(sym) => {
-                                InterfacePolicyArg::Param(interner.resolve(*sym).to_owned())
-                            }
-                            // An unsolved `via _` hole has no export witness.
-                            radix_types::GenericPolicyArg::Infer(_) => {
-                                return Err(FileInterfaceError::InferenceTypeUnsupported);
-                            }
-                        }))
-                    }
-                })
+                .map(|arg| snapshot_applied_arg(arg, types, interner, resolver, module_identity))
                 .collect::<FileInterfaceResult<Vec<_>>>()?,
         )),
         Type::Infer(_)
@@ -1823,6 +1880,96 @@ fn snapshot_interface_type_inner(
             .map(InterfaceTypeSnapshot::Tuple),
         Type::Rational => Err(FileInterfaceError::RationalTypeUnsupported),
         Type::Error => Err(FileInterfaceError::ErrorTypeUnsupported),
+    }
+}
+
+fn snapshot_applied_arg(
+    arg: &radix_types::AppliedArg,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceAppliedArg> {
+    match arg {
+        radix_types::AppliedArg::Type(id) => {
+            snapshot_interface_type_inner(*id, types, interner, resolver, module_identity)
+                .map(InterfaceAppliedArg::Type)
+        }
+        radix_types::AppliedArg::Size(index) => {
+            snapshot_interface_index(*index, types, interner).map(InterfaceAppliedArg::Size)
+        }
+        radix_types::AppliedArg::Policy(policy) => Ok(InterfaceAppliedArg::Via(match policy {
+            radix_types::GenericPolicyArg::Policy(sym) => {
+                InterfacePolicyArg::Policy(interner.resolve(*sym).to_owned())
+            }
+            radix_types::GenericPolicyArg::Param(sym) => {
+                InterfacePolicyArg::Param(interner.resolve(*sym).to_owned())
+            }
+            // An unsolved `via _` hole has no export witness.
+            radix_types::GenericPolicyArg::Infer(_) => {
+                return Err(FileInterfaceError::InferenceTypeUnsupported);
+            }
+        })),
+    }
+}
+
+fn snapshot_space_ref(
+    space: &radix_types::SpaceRef,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceSpaceRef> {
+    match space {
+        radix_types::SpaceRef::Named(def_id) => {
+            Ok(InterfaceSpaceRef::Named(snapshot_nominal_descriptor(
+                *def_id,
+                InterfaceNominalKind::Space,
+                interner,
+                resolver,
+                module_identity,
+            )?))
+        }
+        radix_types::SpaceRef::Specialize { base, args } => Ok(InterfaceSpaceRef::Specialize {
+            base: Box::new(snapshot_space_ref(
+                base,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            args: args
+                .iter()
+                .map(|arg| snapshot_applied_arg(arg, types, interner, resolver, module_identity))
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+        }),
+        radix_types::SpaceRef::Refine { base, span } => Ok(InterfaceSpaceRef::Refine {
+            base: Box::new(snapshot_space_ref(
+                base,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            span: *span,
+        }),
+        radix_types::SpaceRef::Binary { left, op, right } => Ok(InterfaceSpaceRef::Binary {
+            left: Box::new(snapshot_space_ref(
+                left,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            op: *op,
+            right: Box::new(snapshot_space_ref(
+                right,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+        }),
     }
 }
 
@@ -1928,6 +2075,30 @@ pub fn import_contract_ref_with_resolver(
 /// compiler-injected frame declaration would prevent consumer-side builtin lookup. Semantic
 /// snapshots always record an authoritative kind; this helper does not re-check the symbol's
 /// declaration kind.
+fn snapshot_nominal_descriptor(
+    def_id: DefId,
+    kind: InterfaceNominalKind,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceNominalType> {
+    let Some(resolver) = resolver else {
+        return Err(FileInterfaceError::NominalTypeUnsupported { kind });
+    };
+    let Some(symbol) = resolver.get_symbol(def_id) else {
+        return Err(FileInterfaceError::NominalTypeUnsupported { kind });
+    };
+    let identity = resolver
+        .nominal_module_identity(def_id)
+        .or_else(|| module_identity.cloned());
+    Ok(InterfaceNominalType {
+        kind,
+        name: interner.resolve(symbol.name).to_owned(),
+        identity,
+        kind_guessed: false,
+    })
+}
+
 fn snapshot_nominal_type(
     def_id: DefId,
     kind: InterfaceNominalKind,
@@ -1935,24 +2106,14 @@ fn snapshot_nominal_type(
     resolver: Option<&Resolver>,
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceTypeSnapshot> {
-    let Some(resolver) = resolver else {
+    let Some(resolver_ref) = resolver else {
         return Err(FileInterfaceError::NominalTypeUnsupported { kind });
     };
-    if let Some(builtin) = resolver.builtin_nominal_for_def_id(kind, def_id) {
+    if let Some(builtin) = resolver_ref.builtin_nominal_for_def_id(kind, def_id) {
         return Ok(InterfaceTypeSnapshot::BuiltinNominal(builtin));
     }
-    let Some(symbol) = resolver.get_symbol(def_id) else {
-        return Err(FileInterfaceError::NominalTypeUnsupported { kind });
-    };
-    let identity = resolver
-        .nominal_module_identity(def_id)
-        .or_else(|| module_identity.cloned());
-    Ok(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
-        kind,
-        name: interner.resolve(symbol.name).to_owned(),
-        identity,
-        kind_guessed: false,
-    }))
+    snapshot_nominal_descriptor(def_id, kind, interner, resolver, module_identity)
+        .map(InterfaceTypeSnapshot::Nominal)
 }
 
 // TYPE IMPORT
@@ -2176,27 +2337,7 @@ fn import_interface_type_inner(
             let base = import_interface_type_inner(base, types, interner, resolver)?;
             let args = args
                 .iter()
-                .map(|arg| match arg {
-                    InterfaceAppliedArg::Type(ty) => {
-                        import_interface_type_inner(ty, types, interner, resolver)
-                            .map(radix_types::AppliedArg::Type)
-                    }
-                    InterfaceAppliedArg::Size(index) => {
-                        import_interface_index(index, types, interner)
-                            .map(radix_types::AppliedArg::Size)
-                    }
-                    InterfaceAppliedArg::Via(policy) => {
-                        let lowered = match policy {
-                            InterfacePolicyArg::Policy(name) => {
-                                radix_types::GenericPolicyArg::Policy(interner.intern(name))
-                            }
-                            InterfacePolicyArg::Param(name) => {
-                                radix_types::GenericPolicyArg::Param(interner.intern(name))
-                            }
-                        };
-                        Ok(radix_types::AppliedArg::Policy(lowered))
-                    }
-                })
+                .map(|arg| import_applied_arg(arg, types, interner, resolver))
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
             Ok(types.intern(Type::Applied(base, args)))
         }
@@ -2236,12 +2377,78 @@ fn import_interface_type_inner(
                 InterfaceNominalKind::Struct => Type::Struct(def_id),
                 InterfaceNominalKind::Enum => Type::Enum(def_id),
                 InterfaceNominalKind::Interface => Type::Interface(def_id),
+                InterfaceNominalKind::Space => Type::Space(def_id),
             };
             Ok(types.intern(ty))
         }
         InterfaceTypeSnapshot::Nominal(nominal) => {
             import_nominal_type(nominal, types, interner, resolver)
         }
+        InterfaceTypeSnapshot::Point(space) => {
+            let space = import_space_ref(space, types, interner, resolver)?;
+            Ok(types.point(space))
+        }
+    }
+}
+
+fn import_applied_arg(
+    arg: &InterfaceAppliedArg,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+) -> FileInterfaceResult<radix_types::AppliedArg> {
+    match arg {
+        InterfaceAppliedArg::Type(ty) => import_interface_type_inner(ty, types, interner, resolver)
+            .map(radix_types::AppliedArg::Type),
+        InterfaceAppliedArg::Size(index) => {
+            import_interface_index(index, types, interner).map(radix_types::AppliedArg::Size)
+        }
+        InterfaceAppliedArg::Via(policy) => {
+            let lowered = match policy {
+                InterfacePolicyArg::Policy(name) => {
+                    radix_types::GenericPolicyArg::Policy(interner.intern(name))
+                }
+                InterfacePolicyArg::Param(name) => {
+                    radix_types::GenericPolicyArg::Param(interner.intern(name))
+                }
+            };
+            Ok(radix_types::AppliedArg::Policy(lowered))
+        }
+    }
+}
+
+fn import_space_ref(
+    space: &InterfaceSpaceRef,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    resolver: Option<&Resolver>,
+) -> FileInterfaceResult<radix_types::SpaceRef> {
+    match space {
+        InterfaceSpaceRef::Named(nominal) => {
+            let ty = import_nominal_type(nominal, types, interner, resolver)?;
+            match types.get(ty) {
+                Type::Space(def_id) => Ok(radix_types::SpaceRef::Named(*def_id)),
+                _ => Err(FileInterfaceError::NominalTypeUnsupported {
+                    kind: InterfaceNominalKind::Space,
+                }),
+            }
+        }
+        InterfaceSpaceRef::Specialize { base, args } => Ok(radix_types::SpaceRef::Specialize {
+            base: Box::new(import_space_ref(base, types, interner, resolver)?),
+            args: args
+                .iter()
+                .map(|arg| import_applied_arg(arg, types, interner, resolver))
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
+        }),
+        InterfaceSpaceRef::Refine { base, span } => Ok(radix_types::SpaceRef::Refine {
+            base: Box::new(import_space_ref(base, types, interner, resolver)?),
+            span: *span,
+        }),
+        InterfaceSpaceRef::Binary { left, op, right } => Ok(radix_types::SpaceRef::Binary {
+            left: Box::new(import_space_ref(left, types, interner, resolver)?),
+            op: *op,
+            right: Box::new(import_space_ref(right, types, interner, resolver)?),
+        }),
     }
 }
 
@@ -2270,6 +2477,7 @@ fn import_nominal_type(
                 InterfaceNominalKind::Enum,
                 InterfaceNominalKind::Struct,
                 InterfaceNominalKind::Interface,
+                InterfaceNominalKind::Space,
             ] {
                 if let Some(type_id) =
                     resolver.imported_nominal_type_by_identity(candidate, Some(identity), name)
@@ -2307,6 +2515,7 @@ fn import_nominal_type(
             InterfaceNominalKind::Enum,
             InterfaceNominalKind::Struct,
             InterfaceNominalKind::Interface,
+            InterfaceNominalKind::Space,
         ] {
             if candidate == nominal.kind
                 || resolver.imported_nominal_type_is_ambiguous(candidate, name)
@@ -2334,6 +2543,9 @@ fn import_nominal_type(
         (InterfaceNominalKind::Interface, SymbolKind::Interface) => Ok(symbol
             .ty
             .unwrap_or_else(|| types.intern(Type::Interface(def_id)))),
+        (InterfaceNominalKind::Space, SymbolKind::Space) => Ok(symbol
+            .ty
+            .unwrap_or_else(|| types.intern(Type::Space(def_id)))),
         _ => Err(FileInterfaceError::NominalTypeUnsupported { kind: nominal.kind }),
     }
 }

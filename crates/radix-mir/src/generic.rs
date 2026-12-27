@@ -1876,6 +1876,69 @@ fn instantiate_type_id<W: InstantiateWalk>(
             };
             resolve_type(types, &Type::Func(sig), span, index)
         }
+        Type::Point(space) => {
+            fn instantiate_space<W: InstantiateWalk>(
+                types: &mut W,
+                space: &radix_types::SpaceRef,
+                env: &InstantiateEnv<'_>,
+                span: Span,
+                index: &ExistingTypeIndex,
+            ) -> Result<radix_types::SpaceRef, MirGenericError> {
+                match space {
+                    radix_types::SpaceRef::Named(def_id) => {
+                        Ok(radix_types::SpaceRef::Named(*def_id))
+                    }
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        let base = instantiate_space(types, base, env, span, index)?;
+                        let args = args
+                            .iter()
+                            .map(|arg| match arg {
+                                radix_types::AppliedArg::Type(id) => {
+                                    instantiate_type_id(types, *id, env, span, index)
+                                        .map(radix_types::AppliedArg::Type)
+                                }
+                                radix_types::AppliedArg::Size(id) => types
+                                    .substitute_index(*id, env.shape, span, index)
+                                    .map(radix_types::AppliedArg::Size),
+                                radix_types::AppliedArg::Policy(policy) => {
+                                    let substituted = match policy {
+                                        radix_types::GenericPolicyArg::Param(name) => env
+                                            .policy
+                                            .and_then(|map| map.get(name).copied())
+                                            .map(radix_types::GenericPolicyArg::Policy)
+                                            .unwrap_or(*policy),
+                                        _ => *policy,
+                                    };
+                                    Ok(radix_types::AppliedArg::Policy(substituted))
+                                }
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok(radix_types::SpaceRef::Specialize {
+                            base: Box::new(base),
+                            args,
+                        })
+                    }
+                    radix_types::SpaceRef::Refine { base, span: rspan } => {
+                        let base = instantiate_space(types, base, env, span, index)?;
+                        Ok(radix_types::SpaceRef::Refine {
+                            base: Box::new(base),
+                            span: *rspan,
+                        })
+                    }
+                    radix_types::SpaceRef::Binary { left, op, right } => {
+                        let left = instantiate_space(types, left, env, span, index)?;
+                        let right = instantiate_space(types, right, env, span, index)?;
+                        Ok(radix_types::SpaceRef::Binary {
+                            left: Box::new(left),
+                            op: *op,
+                            right: Box::new(right),
+                        })
+                    }
+                }
+            }
+            let space = instantiate_space(types, &space, env, span, index)?;
+            resolve_type(types, &Type::Point(space), span, index)
+        }
         Type::Rational
         | Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
@@ -1891,6 +1954,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
@@ -2645,6 +2709,41 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         Type::Union(members) | Type::Intersection(members) => members
             .iter()
             .any(|member| type_contains_param_inner(types, *member, seen)),
+        Type::Point(space) => {
+            fn space_contains_param(
+                types: &TypeTable,
+                space: &radix_types::SpaceRef,
+                seen: &mut FxHashSet<TypeId>,
+            ) -> bool {
+                match space {
+                    radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        space_contains_param(types, base, seen)
+                            || args.iter().any(|arg| match arg {
+                                radix_types::AppliedArg::Type(id) => {
+                                    type_contains_param_inner(types, *id, seen)
+                                }
+                                radix_types::AppliedArg::Size(id) => {
+                                    index_contains_param(types, *id)
+                                }
+                                radix_types::AppliedArg::Policy(policy) => matches!(
+                                    policy,
+                                    radix_types::GenericPolicyArg::Param(_)
+                                        | radix_types::GenericPolicyArg::Infer(_)
+                                ),
+                            })
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        space_contains_param(types, base, seen)
+                    }
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        space_contains_param(types, left, seen)
+                            || space_contains_param(types, right, seen)
+                    }
+                }
+            }
+            space_contains_param(types, space, seen)
+        }
         Type::Rational
         | Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
@@ -2660,6 +2759,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }

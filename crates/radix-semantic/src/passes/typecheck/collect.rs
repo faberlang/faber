@@ -739,9 +739,9 @@ impl TypeChecker<'_> {
                         alias.type_params.iter().map(|param| param.name).collect(),
                     );
                 }
-                HirItemKind::Schema(_) => {
-                    // Schema declarations contribute relational type metadata
-                    // during resolution, not callable or value rows here.
+                HirItemKind::Schema(_) | HirItemKind::Space(_) => {
+                    // Schema and space declarations contribute metadata during
+                    // resolution, not callable or value rows here.
                 }
             }
         }
