@@ -459,6 +459,16 @@ space Other { axis size x ∈ [1, 2] fn value() → size ∴ x }
         combined.methods[0].axis_deps,
         domains[0].methods[0].axis_deps
     );
+    let reexport = crate::file_interface::snapshot_space_domain_with_identity(
+        domains[0],
+        &types,
+        &interner,
+        &resolver,
+        Some(&other_identity),
+    )
+    .unwrap();
+    assert_eq!(reexport.axes[0].origin, snapshots[0].axes[0].origin);
+    assert_eq!(reexport.methods[0].origin, snapshots[0].methods[0].origin);
     for other in &domains[2..] {
         assert_eq!(
             domains[0].set_operation(other, radix_syntax::SpaceBinOp::Union, &types),
