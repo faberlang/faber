@@ -778,8 +778,8 @@ fn bulk_elem_spec(
     }
 
     if head ≡ "modular-word" {
-        let signed bw ← et.word_width(htree, type_nodes, mut resolved_types, ty_id)
-        return when bw ≻ 0 then [2, bw, 0, 0] else [0, 0, 0, 0]
+        let list<signed> spec ← et.modular_word_spec(htree, type_nodes, mut resolved_types, ty_id)
+        return when spec[0] ≻ 0 then [2, spec[0], 0, 0] else [0, 0, 0, 0]
     }
 
     if head ≡ "saturating-word" {
