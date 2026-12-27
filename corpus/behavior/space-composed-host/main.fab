@@ -38,25 +38,31 @@ fn identity(point<Product> p) → point<Product> {
 fn verify_grid() → void {
     mut unsigned order ← 0
     mut unsigned count ← 0
+
     for from Both at [i, j] let [x, y] {
         order ← order * 10 + i * 2 + j + 1
         assert y ≡ 3
         assert x ≡ 2 or x ≡ 8
         count ← count + 1
     }
+
     assert count ≡ 2
     assert order ≡ 26
     mut unsigned difference ← 0
+
     for from OnlyA at [i, j] let p {
         assert j ≡ 0
         assert p.y ≡ 1
         difference ← difference * 10 + i + 1
     }
+
     assert difference ≡ 13
     mut unsigned untouched ← 99
+
     for from Empty let p {
         untouched ← p.x
     }
+
     assert untouched ≡ 99
 }
 
@@ -64,12 +70,15 @@ fn check_coordinates(signed i, signed j, u32 z, u8 a) → void {
     if i ≡ 0 {
         assert z ≡ 10
     }
+
     if i ≡ 2 {
         assert z ≡ 30
     }
+
     if j ≡ 0 {
         assert a ≡ 1
     }
+
     if j ≡ 2 {
         assert a ≡ 3
     }
@@ -79,17 +88,21 @@ fn verify_product() → void {
     mut unsigned hole ← 99
     mut unsigned sequence ← 0
     mut unsigned cells ← 0
+
     for from Product at [i, j] let p {
         let point<Product> copy_point ← identity(p)
         let u32 z ← copy_point.z
         let u8 a ← copy_point.a
         check_coordinates(i, j, z, a)
+
         if i ≡ 1 or j ≡ 1 {
             hole ← 0
         }
+
         sequence ← sequence * 10 + i * 3 + j + 1
         cells ← cells + z + a
     }
+
     assert hole ≡ 99
     assert sequence ≡ reference_product()
     assert sequence ≡ 1379
@@ -98,6 +111,7 @@ fn verify_product() → void {
 
 fn reference_product() → unsigned {
     mut unsigned reference ← 0
+
     for exclusive 3 let i {
         for exclusive 3 let j {
             if i ≢ 1 and j ≢ 1 {
@@ -105,6 +119,7 @@ fn reference_product() → unsigned {
             }
         }
     }
+
     return reference
 }
 
