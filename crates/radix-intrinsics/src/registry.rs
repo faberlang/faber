@@ -302,6 +302,8 @@ pub enum IntrinsicReceiver {
     Decimal,
     /// Tensor methods whose element/shape legality is established during semantic analysis.
     Tensor,
+    /// Finite computational space introspection.
+    Space,
     /// Fixed-shape, rank-two register values; numeric element and shape rules are separate.
     Matrix,
     /// Sparse tensor methods; semantic analysis requires numeric elements.
@@ -1856,6 +1858,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "rank", 0, &[], Int, collection TensorRank),
     intrinsic!(Tensor, "norm", 0, &[], Inner, collection TensorNorm),
     intrinsic!(Tensor, "shape", 0, &[], ArrayInner, collection TensorShape),
+    intrinsic!(Space, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Space, "rank", 0, &[], Int, collection TensorRank),
+    intrinsic!(Space, "shape", 0, &[], ArrayInner, collection TensorShape),
     intrinsic!(
         Tensor,
         "reshape",

@@ -3605,6 +3605,7 @@ fn resolve_return_type(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
                     | radix_intrinsics::IntrinsicReceiver::Sparse
+                    | radix_intrinsics::IntrinsicReceiver::Space
             ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Shape)
             {
                 // A known rank fixes the shape list's capacity even when the
@@ -3618,6 +3619,10 @@ fn resolve_return_type(
                             let shape = checker.resolve_index(*shape);
                             static_shape_rank(checker.types, shape)
                         }
+                        Type::Space(def_id) => checker
+                            .types
+                            .space_domain(*def_id)
+                            .map(|domain| domain.axes.len()),
                         _ => None,
                     });
                 let Some(rank) = rank else {

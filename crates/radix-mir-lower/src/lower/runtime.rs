@@ -466,6 +466,54 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if let Some(ty) = receiver.ty
+            && let Type::Space(def_id) = self
+                .normalized_type(self.method_receiver_payload_id(ty))
+                .clone()
+        {
+            let name = self.resolve_method_name(method)?.to_owned();
+            let descriptor = match super::space::SpaceLoweringDescriptor::from_space_def(def_id, self.types) {
+                Some(Ok(descriptor)) => descriptor,
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "space introspection requires a concrete domain"));
+                    return None;
+                }
+            };
+            let ty = self.expr_ty(expr)?;
+            return match name.as_str() {
+                "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(descriptor.rank()).ok()?))),
+                "shape" => {
+                    let fields = descriptor
+                        .extents()
+                        .iter()
+                        .map(|extent| {
+                            i64::try_from(*extent)
+                                .ok()
+                                .map(|n| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(n))))
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(self.construct_temp(
+                        MirAggregateKind::Array,
+                        MirAggregateFields::Ordered(fields),
+                        ty,
+                        expr.span,
+                    ))
+                }
+                "longitudo" => {
+                    let count = descriptor.spec.cardinality(self.types).ok()?.exact();
+                    match count.and_then(|count| i64::try_from(count).ok()) {
+                        Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
+                        None => self.lower_space_cardinality(&descriptor, expr),
+                    }
+                }
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "unsupported space method"));
+                    None
+                }
+            };
+        }
+        if let Some(ty) = receiver.ty
             && let Type::Point(space_ref) = self
                 .normalized_type(self.method_receiver_payload_id(ty))
                 .clone()

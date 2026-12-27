@@ -754,6 +754,7 @@ space Patch<size Side> {
     with Side % edge ≡ 0
     without edge ≡ 4 and channels ≡ 3
 }
+
 space Patches = Patch<size 16>
 space Empty {
     axis size x ∈ 0 ‥ 0
@@ -875,4 +876,73 @@ fn demo() {
     }), "space traversal must not construct a product array");
     let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
     assert!(stdout.is_empty());
+}
+
+#[test]
+fn space_introspection_and_compact_lookup_execute() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+space Patches = Patch<size 16>
+space Rect {
+    axis size x ∈ [3, 7, 9]
+    axis size y ∈ [2, 6]
+}
+space EmptyLookup {
+    axis size x ∈ 0 ‥ 0
+}
+space Grid { axis signed x ∈ [10, 3, -5, 8] }
+space Left = Grid { with x ≡ 10 }
+space Right = Grid { with x ≡ -5 }
+space Chain = Grid ∖ Left ∖ Right
+space Large {
+    axis size x ∈ 0 ‥ 257
+    axis size y ∈ 0 ‥ 257
+    without x ≡ 0
+}
+fn empty_lookup(signed i) → point<EmptyLookup> {
+    return EmptyLookup[i]
+}
+fn checked_lookup(signed i) → point<Patches> {
+    return Patches[i]
+}
+fn demo() {
+    assert Patches.rank() ≡ 2
+    assert Patches.shape()[0] ≡ 3
+    assert Patches.shape()[1] ≡ 3
+    assert Patches.length() ≡ 8
+    mut signed ordinal ← 0
+    for from Patches let p {
+        let _ q ← Patches[ordinal]
+        assert p.edge ≡ q.edge
+        assert p.channels ≡ q.channels
+        ordinal ← ordinal + 1
+    }
+    let _ after ← Patches[4]
+    assert after.edge ≡ 4
+    assert after.channels ≡ 4
+    let _ rectangle ← Rect[4]
+    assert rectangle.x ≡ 9
+    assert rectangle.y ≡ 2
+    assert Chain.length() ≡ 2
+    assert Chain[0].x ≡ 3
+    assert Chain[1].x ≡ 8
+    assert Large.length() ≡ 65792
+}
+"#,
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    let empty = find_mir_function(&lowered, "empty_lookup");
+    assert!(count_panic_traps(empty) > 0);
+    assert!(!empty.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point)));
+    assert!(count_panic_traps(find_mir_function(&lowered, "checked_lookup")) > 0);
+    if std::env::var_os("FABER_DUMP_SPACE_LOOKUP_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
+    assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
 }
