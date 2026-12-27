@@ -560,6 +560,149 @@ impl SpacePredicateExpr {
             }
         }
     }
+
+    /// Return `true` if this predicate references any coordinate axis.
+    #[must_use]
+    pub fn mentions_axis(&self) -> bool {
+        match self {
+            Self::Value(_) => false,
+            Self::Axis(_) => true,
+            Self::Unary { operand, .. } => operand.mentions_axis(),
+            Self::Binary { lhs, rhs, .. } => lhs.mentions_axis() || rhs.mentions_axis(),
+            Self::InRange {
+                value, start, end, ..
+            } => value.mentions_axis() || start.mentions_axis() || end.mentions_axis(),
+            Self::InList {
+                value, elements, ..
+            } => value.mentions_axis() || elements.iter().any(Self::mentions_axis),
+        }
+    }
+
+    /// Return `true` if this predicate contains an unresolved `size`-parameterized expression.
+    #[must_use]
+    pub fn has_unbound_size_param(&self, types: Option<&TypeTable>) -> bool {
+        match self {
+            Self::Value(SpaceAxisValue::SizeExpr(index_id)) => types
+                .and_then(|t| evaluate_index_dimension(*index_id, t).ok().flatten())
+                .is_none(),
+            Self::Value(_) | Self::Axis(_) => false,
+            Self::Unary { operand, .. } => operand.has_unbound_size_param(types),
+            Self::Binary { lhs, rhs, .. } => {
+                lhs.has_unbound_size_param(types) || rhs.has_unbound_size_param(types)
+            }
+            Self::InRange {
+                value, start, end, ..
+            } => {
+                value.has_unbound_size_param(types)
+                    || start.has_unbound_size_param(types)
+                    || end.has_unbound_size_param(types)
+            }
+            Self::InList {
+                value, elements, ..
+            } => {
+                value.has_unbound_size_param(types)
+                    || elements
+                        .iter()
+                        .any(|elem| elem.has_unbound_size_param(types))
+            }
+        }
+    }
+
+    /// Return `true` if this expression contains operations that could trap at evaluation time
+    /// (division, modulo, bit-shifts, or non-positive range strides).
+    #[must_use]
+    fn may_trap_in_short_circuit(&self) -> bool {
+        match self {
+            Self::Value(_) | Self::Axis(_) => false,
+            Self::Unary { operand, .. } => operand.may_trap_in_short_circuit(),
+            Self::Binary { op, lhs, rhs } => {
+                matches!(
+                    op,
+                    SpacePredicateBinOp::Div
+                        | SpacePredicateBinOp::TrueDiv
+                        | SpacePredicateBinOp::Mod
+                        | SpacePredicateBinOp::Shl
+                        | SpacePredicateBinOp::Shr
+                ) || lhs.may_trap_in_short_circuit()
+                    || rhs.may_trap_in_short_circuit()
+            }
+            Self::InRange {
+                value,
+                start,
+                end,
+                step,
+                ..
+            } => {
+                *step == 0
+                    || value.may_trap_in_short_circuit()
+                    || start.may_trap_in_short_circuit()
+                    || end.may_trap_in_short_circuit()
+            }
+            Self::InList {
+                value, elements, ..
+            } => {
+                value.may_trap_in_short_circuit()
+                    || elements.iter().any(Self::may_trap_in_short_circuit)
+            }
+        }
+    }
+
+    /// Fold this predicate to a static boolean if its truth value is known without
+    /// enumerating axis coordinates (for example `true`, `false`, `!true`, `with false`,
+    /// `without true`, or constant scalar comparisons).
+    #[must_use]
+    pub fn constant_bool(&self, types: Option<&TypeTable>) -> Option<bool> {
+        if !self.mentions_axis() && !self.has_unbound_size_param(types) {
+            return match eval_predicate_expr(self, &[], types) {
+                Ok(SpaceAxisValue::Bool(b)) => Some(b),
+                _ => None,
+            };
+        }
+        match self {
+            Self::Value(SpaceAxisValue::Bool(b)) => Some(*b),
+            Self::Unary {
+                op: SpacePredicateUnOp::Not,
+                operand,
+            } => operand.constant_bool(types).map(|b| !b),
+            Self::Binary {
+                op: SpacePredicateBinOp::And,
+                lhs,
+                rhs,
+            } => match lhs.constant_bool(types) {
+                Some(false) => Some(false),
+                Some(true) => rhs.constant_bool(types),
+                None => {
+                    if rhs.constant_bool(types) == Some(false)
+                        && !lhs.has_unbound_size_param(types)
+                        && !lhs.may_trap_in_short_circuit()
+                    {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                }
+            },
+            Self::Binary {
+                op: SpacePredicateBinOp::Or,
+                lhs,
+                rhs,
+            } => match lhs.constant_bool(types) {
+                Some(true) => Some(true),
+                Some(false) => rhs.constant_bool(types),
+                None => {
+                    if rhs.constant_bool(types) == Some(true)
+                        && !lhs.has_unbound_size_param(types)
+                        && !lhs.may_trap_in_short_circuit()
+                    {
+                        Some(true)
+                    } else {
+                        None
+                    }
+                }
+            },
+            _ => None,
+        }
+    }
 }
 
 /// Failure while evaluating a [`SpaceDomainSpec`]'s normalized membership predicate.
@@ -639,6 +782,108 @@ pub enum SpaceSpecializeError {
         /// Duplicate coordinate value.
         value: SpaceAxisValue,
     },
+}
+
+/// Default maximum rectangular bounding capacity (`65_536`) for exact constrained-domain
+/// cardinality counting via streaming odometer iteration.
+pub const EXACT_COUNT_BUDGET: u128 = 65_536;
+
+/// Failure while computing the shape or rectangular bounding capacity of a [`SpaceDomainSpec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceCapacityError {
+    /// Multiplying concrete axis extents overflowed `u128`.
+    Overflow,
+    /// Evaluating an axis extent failed with an index arithmetic error.
+    Arithmetic(IndexArithmeticError),
+}
+
+/// Reason why a [`SpaceDomainSpec`]'s exact valid-member count (`cardinality`) was not
+/// computed statically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceCardinalityUnknownReason {
+    /// Axis extents or the membership predicate still depend on unbound `size` parameters
+    /// or unresolved symbolic expressions.
+    Symbolic,
+    /// Constrained space's rectangular capacity `bound` exceeds the counting iteration `limit`.
+    BudgetExceeded {
+        /// Concrete rectangular product (`capacity`) of the bounding box.
+        bound: u128,
+        /// Configured iteration budget limit.
+        limit: u128,
+    },
+    /// Evaluating the membership predicate on a coordinate tuple failed (for example,
+    /// division by zero or arithmetic overflow).
+    PredicateError(SpacePredicateEvalError),
+}
+
+/// Exact or explicitly deferred valid-member count (`cardinality`) of a [`SpaceDomainSpec`].
+///
+/// Bounding rectangular `capacity` is never substituted for an unknown constrained count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceCardinality {
+    /// Exact number of domain coordinates satisfying the space predicate.
+    Exact(u128),
+    /// Exact count was not determined; carries the explicit reason without approximation.
+    Unknown {
+        /// Why the exact count is unknown or deferred.
+        reason: SpaceCardinalityUnknownReason,
+    },
+}
+
+impl SpaceCardinality {
+    /// Return the exact valid-member count if known.
+    #[must_use]
+    pub const fn exact(&self) -> Option<u128> {
+        match self {
+            Self::Exact(count) => Some(*count),
+            Self::Unknown { .. } => None,
+        }
+    }
+
+    /// Return `true` when the exact valid-member count is known.
+    #[must_use]
+    pub const fn is_exact(&self) -> bool {
+        matches!(self, Self::Exact(_))
+    }
+
+    /// Return `true` when the valid-member count is unknown or deferred.
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown { .. })
+    }
+
+    /// Return the reason why the exact count is unknown, if applicable.
+    #[must_use]
+    pub const fn reason(&self) -> Option<&SpaceCardinalityUnknownReason> {
+        match self {
+            Self::Exact(_) => None,
+            Self::Unknown { reason } => Some(reason),
+        }
+    }
+}
+
+/// Combined rank, symbolic/concrete extents, rectangular capacity, and valid-member
+/// cardinality derived from one shared [`SpaceDomainSpec`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceDomainMetrics {
+    /// Number of coordinate axes (`rank`) in declaration order.
+    pub rank: usize,
+    /// Symbolic or concrete extent `IndexId` per axis in declaration order.
+    pub extents: Vec<IndexId>,
+    /// Concrete per-axis extent when statically known (`None` for symbolic axes).
+    pub shape: Vec<Option<u64>>,
+    /// Rectangular product of all axis extents when every axis is concrete (`None` when symbolic).
+    pub capacity: Option<u128>,
+    /// Exact valid-member count when known, or explicit `Unknown { reason }` when deferred.
+    pub cardinality: SpaceCardinality,
+}
+
+impl SpaceDomainMetrics {
+    /// Return the concrete shape vector when every axis extent is statically known.
+    #[must_use]
+    pub fn concrete_shape(&self) -> Option<Vec<u64>> {
+        self.shape.iter().copied().collect()
+    }
 }
 
 impl SpaceDomainSpec {
@@ -869,6 +1114,308 @@ impl SpaceDomainSpec {
         match eval_predicate_expr(&self.predicate, coords, types)? {
             SpaceAxisValue::Bool(result) => Ok(result),
             _ => Err(SpacePredicateEvalError::NonBooleanResult),
+        }
+    }
+
+    /// Per-axis concrete extents (`Some(len)` when known, `None` when symbolic) in declaration order.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating any concrete axis extent fails.
+    pub fn shape(&self, types: &TypeTable) -> Result<Vec<Option<u64>>, SpaceCapacityError> {
+        let mut out = Vec::with_capacity(self.axes.len());
+        for axis in &self.axes {
+            out.push(axis_concrete_extent(axis, types)?);
+        }
+        Ok(out)
+    }
+
+    /// Concrete shape vector when every axis extent is statically known, or `Ok(None)` if any
+    /// axis remains symbolic.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError::Arithmetic`] if evaluating any axis extent fails.
+    pub fn concrete_shape(
+        &self,
+        types: &TypeTable,
+    ) -> Result<Option<Vec<u64>>, SpaceCapacityError> {
+        Ok(self.shape(types)?.into_iter().collect())
+    }
+
+    /// Rectangular bounding capacity (product of axis extents) when every axis extent is concrete,
+    /// or `Ok(None)` when any axis extent remains symbolic.
+    ///
+    /// Computed in `O(rank)` time using checked `u128` multiplication without point enumeration.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError::Overflow`] if multiplying concrete axis extents overflows
+    /// `u128`, or [`SpaceCapacityError::Arithmetic`] if evaluating an axis extent fails.
+    pub fn capacity(&self, types: &TypeTable) -> Result<Option<u128>, SpaceCapacityError> {
+        let shape = self.shape(types)?;
+        compute_capacity_from_shape(&shape)
+    }
+
+    /// Exact or explicitly deferred valid-member count (`cardinality`) using [`EXACT_COUNT_BUDGET`].
+    ///
+    /// Never substitutes rectangular `capacity` for an unknown constrained count.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    pub fn cardinality(&self, types: &TypeTable) -> Result<SpaceCardinality, SpaceCapacityError> {
+        self.cardinality_with_budget(types, EXACT_COUNT_BUDGET)
+    }
+
+    /// Exact or explicitly deferred valid-member count (`cardinality`) with an explicit
+    /// iteration `budget` for constrained non-trivial predicates.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    pub fn cardinality_with_budget(
+        &self,
+        types: &TypeTable,
+        budget: u128,
+    ) -> Result<SpaceCardinality, SpaceCapacityError> {
+        Ok(self.metrics_with_budget(types, budget)?.cardinality)
+    }
+
+    /// Compute rank, extents, concrete/symbolic shape, rectangular capacity, and valid-member
+    /// cardinality from this domain using [`EXACT_COUNT_BUDGET`].
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    pub fn metrics(&self, types: &TypeTable) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
+        self.metrics_with_budget(types, EXACT_COUNT_BUDGET)
+    }
+
+    /// Compute rank, extents, concrete/symbolic shape, rectangular capacity, and valid-member
+    /// cardinality from this domain with an explicit iteration `budget` for constrained spaces.
+    ///
+    /// # Errors
+    /// Returns [`SpaceCapacityError`] if computing axis extents or rectangular capacity fails/overflows.
+    pub fn metrics_with_budget(
+        &self,
+        types: &TypeTable,
+        budget: u128,
+    ) -> Result<SpaceDomainMetrics, SpaceCapacityError> {
+        let rank = self.rank();
+        let extents = self.extents();
+        let shape = self.shape(types)?;
+        let capacity = compute_capacity_from_shape(&shape)?;
+        let cardinality = self.compute_cardinality_from_parts(&shape, capacity, types, budget);
+        Ok(SpaceDomainMetrics {
+            rank,
+            extents,
+            shape,
+            capacity,
+            cardinality,
+        })
+    }
+
+    fn compute_cardinality_from_parts(
+        &self,
+        shape: &[Option<u64>],
+        capacity: Option<u128>,
+        types: &TypeTable,
+        budget: u128,
+    ) -> SpaceCardinality {
+        match self.predicate.constant_bool(Some(types)) {
+            Some(false) => return SpaceCardinality::Exact(0),
+            Some(true) => {
+                return match capacity {
+                    Some(cap) => SpaceCardinality::Exact(cap),
+                    None => SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::Symbolic,
+                    },
+                };
+            }
+            None => {}
+        }
+
+        let Some(cap) = capacity else {
+            return SpaceCardinality::Unknown {
+                reason: SpaceCardinalityUnknownReason::Symbolic,
+            };
+        };
+
+        if self.predicate.has_unbound_size_param(Some(types)) {
+            return SpaceCardinality::Unknown {
+                reason: SpaceCardinalityUnknownReason::Symbolic,
+            };
+        }
+
+        if cap > budget {
+            return SpaceCardinality::Unknown {
+                reason: SpaceCardinalityUnknownReason::BudgetExceeded {
+                    bound: cap,
+                    limit: budget,
+                },
+            };
+        }
+
+        if cap == 0 {
+            return SpaceCardinality::Exact(0);
+        }
+
+        let concrete_extents: Vec<u64> = shape
+            .iter()
+            .map(|e| e.expect("capacity is Some so every axis extent is concrete"))
+            .collect();
+        self.count_constrained_streaming(&concrete_extents, types)
+    }
+
+    /// Stream over the concrete rectangular product using a single O(rank) odometer buffer
+    /// (zero point-table allocation) and count points satisfying `self.predicate`.
+    fn count_constrained_streaming(
+        &self,
+        concrete_extents: &[u64],
+        types: &TypeTable,
+    ) -> SpaceCardinality {
+        let rank = self.axes.len();
+        let mut indices = vec![0_u64; rank];
+        let mut coords = Vec::with_capacity(rank);
+        for axis in &self.axes {
+            match axis_value_at(&axis.domain, 0, types) {
+                Ok(val) => coords.push(val),
+                Err(SpacePredicateEvalError::UnboundSizeParam) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::Symbolic,
+                    };
+                }
+                Err(err) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::PredicateError(err),
+                    };
+                }
+            }
+        }
+
+        let mut valid_count = 0_u128;
+        loop {
+            match self.eval_predicate_with_types(&coords, types) {
+                Ok(true) => valid_count += 1,
+                Ok(false) => {}
+                Err(SpacePredicateEvalError::UnboundSizeParam) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::Symbolic,
+                    };
+                }
+                Err(err) => {
+                    return SpaceCardinality::Unknown {
+                        reason: SpaceCardinalityUnknownReason::PredicateError(err),
+                    };
+                }
+            }
+
+            if rank == 0 {
+                break;
+            }
+            let mut advanced = false;
+            for dim in (0..rank).rev() {
+                indices[dim] += 1;
+                if indices[dim] < concrete_extents[dim] {
+                    match axis_value_at(&self.axes[dim].domain, indices[dim], types) {
+                        Ok(val) => coords[dim] = val,
+                        Err(SpacePredicateEvalError::UnboundSizeParam) => {
+                            return SpaceCardinality::Unknown {
+                                reason: SpaceCardinalityUnknownReason::Symbolic,
+                            };
+                        }
+                        Err(err) => {
+                            return SpaceCardinality::Unknown {
+                                reason: SpaceCardinalityUnknownReason::PredicateError(err),
+                            };
+                        }
+                    }
+                    advanced = true;
+                    break;
+                }
+                indices[dim] = 0;
+                match axis_value_at(&self.axes[dim].domain, 0, types) {
+                    Ok(val) => coords[dim] = val,
+                    Err(SpacePredicateEvalError::UnboundSizeParam) => {
+                        return SpaceCardinality::Unknown {
+                            reason: SpaceCardinalityUnknownReason::Symbolic,
+                        };
+                    }
+                    Err(err) => {
+                        return SpaceCardinality::Unknown {
+                            reason: SpaceCardinalityUnknownReason::PredicateError(err),
+                        };
+                    }
+                }
+            }
+            if !advanced {
+                break;
+            }
+        }
+
+        SpaceCardinality::Exact(valid_count)
+    }
+}
+
+fn axis_concrete_extent(
+    axis: &SpaceAxisSpec,
+    types: &TypeTable,
+) -> Result<Option<u64>, SpaceCapacityError> {
+    if matches!(types.get_index(axis.extent), IndexExpr::Unspecified) {
+        return Ok(None);
+    }
+    match evaluate_index_dimension(axis.extent, types) {
+        Ok(opt) => Ok(opt),
+        Err(IndexArithmeticError::NotScalar) => Ok(None),
+        Err(err) => Err(SpaceCapacityError::Arithmetic(err)),
+    }
+}
+
+fn compute_capacity_from_shape(shape: &[Option<u64>]) -> Result<Option<u128>, SpaceCapacityError> {
+    let mut all_concrete = true;
+    let mut has_zero = false;
+    for extent in shape {
+        match extent {
+            Some(0) => has_zero = true,
+            Some(_) => {}
+            None => all_concrete = false,
+        }
+    }
+    if !all_concrete {
+        return Ok(None);
+    }
+    if has_zero {
+        return Ok(Some(0));
+    }
+    let mut product = 1_u128;
+    for extent in shape.iter().flatten() {
+        product = product
+            .checked_mul(u128::from(*extent))
+            .ok_or(SpaceCapacityError::Overflow)?;
+    }
+    Ok(Some(product))
+}
+
+fn axis_value_at(
+    domain: &SpaceAxisDomain,
+    index: u64,
+    types: &TypeTable,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    match domain {
+        SpaceAxisDomain::Values(values) => {
+            let idx =
+                usize::try_from(index).map_err(|_| SpacePredicateEvalError::ArithmeticOverflow)?;
+            values
+                .get(idx)
+                .cloned()
+                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)
+        }
+        SpaceAxisDomain::IntRange { start, step, .. } => {
+            let Some(lo) = start.as_i128(types) else {
+                return Err(SpacePredicateEvalError::UnboundSizeParam);
+            };
+            let offset = u128::from(index)
+                .checked_mul(u128::from(*step))
+                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
+            let coord = lo
+                .checked_add_unsigned(offset)
+                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
+            Ok(SpaceAxisValue::Int(coord))
         }
     }
 }
@@ -1433,5 +1980,30 @@ impl TypeTable {
                 Ok(None)
             }
         }
+    }
+
+    /// Compute domain metrics (rank, extents, shape, capacity, cardinality) for a registered
+    /// `spatium` declaration using [`EXACT_COUNT_BUDGET`], if registered.
+    #[must_use]
+    pub fn space_domain_metrics(
+        &self,
+        space_def_id: DefId,
+    ) -> Option<Result<SpaceDomainMetrics, SpaceCapacityError>> {
+        self.space_domains
+            .get(&space_def_id)
+            .map(|spec| spec.metrics(self))
+    }
+
+    /// Compute domain metrics for a registered `spatium` declaration with a custom iteration
+    /// `budget` for constrained spaces, if registered.
+    #[must_use]
+    pub fn space_domain_metrics_with_budget(
+        &self,
+        space_def_id: DefId,
+        budget: u128,
+    ) -> Option<Result<SpaceDomainMetrics, SpaceCapacityError>> {
+        self.space_domains
+            .get(&space_def_id)
+            .map(|spec| spec.metrics_with_budget(self, budget))
     }
 }

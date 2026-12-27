@@ -172,9 +172,10 @@ pub use schema_subset::{
 };
 /// Typed space axis domain specifications, defined in `space.rs`.
 pub use space::{
-    SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec, SpaceMethodSpec,
-    SpacePredicateBinOp, SpacePredicateEvalError, SpacePredicateExpr, SpacePredicateUnOp,
-    SpaceSpecializeError,
+    EXACT_COUNT_BUDGET, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceCapacityError,
+    SpaceCardinality, SpaceCardinalityUnknownReason, SpaceDomainMetrics, SpaceDomainSpec,
+    SpaceMethodSpec, SpacePredicateBinOp, SpacePredicateEvalError, SpacePredicateExpr,
+    SpacePredicateUnOp, SpaceSpecializeError,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

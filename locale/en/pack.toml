@@ -9187,3 +9187,7 @@ help = "use a boolean comparison, logical expression, or `{bivalens}` axis predi
 [diagnostics.E2021]
 message = "expression is not supported inside a `{spatium}` predicate"
 help = "use compiler-visible arithmetic, comparison, membership, and boolean operations over axes, constants, and `{magnitudo}` parameters"
+
+[diagnostics.E2022]
+message = "`{spatium}` rectangular capacity overflows representable range"
+help = "reduce axis extents so the product of all axis sizes fits within 128-bit unsigned integers"

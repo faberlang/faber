@@ -475,7 +475,7 @@ impl TypeChecker<'_> {
                 if space.derived.is_some() {
                     let _ = self.try_check_derived_space_decl(item.def_id, space, true);
                 } else {
-                    self.check_base_space_decl(item.def_id, space);
+                    self.check_base_space_decl(item.def_id, item.span, space);
                 }
             }
             _ => {}

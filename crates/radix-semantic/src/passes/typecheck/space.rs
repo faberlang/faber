@@ -21,9 +21,9 @@ use radix_lexer::{Span, Symbol};
 use radix_syntax::SpaceConstraintPolarity;
 use radix_types::{
     IndexArithmeticError, IndexExpr, IndexId, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue,
-    SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateUnOp,
-    SpaceRef, SpaceSpecializeError, add_index_terms, divide_index_exact, scale_index,
-    subtract_index_terms,
+    SpaceCapacityError, SpaceDomainSpec, SpaceMethodSpec, SpacePredicateBinOp, SpacePredicateExpr,
+    SpacePredicateUnOp, SpaceRef, SpaceSpecializeError, add_index_terms, divide_index_exact,
+    scale_index, subtract_index_terms,
 };
 
 enum StaticValueError {
@@ -56,7 +56,12 @@ impl TypeChecker<'_> {
     /// Check a non-derived `spatium` declaration's finite axes, expression-only
     /// methods, and static membership constraints, then record its
     /// [`SpaceDomainSpec`] on [`TypeTable::space_domains`].
-    pub(crate) fn check_base_space_decl(&mut self, space_def_id: DefId, space: &mut HirSpaceDecl) {
+    pub(crate) fn check_base_space_decl(
+        &mut self,
+        space_def_id: DefId,
+        space_span: Span,
+        space: &mut HirSpaceDecl,
+    ) {
         if space.derived.is_some() {
             return;
         }
@@ -101,7 +106,9 @@ impl TypeChecker<'_> {
                     methods: method_specs,
                     predicate,
                 };
-                tc.types.register_space_domain(space_def_id, spec);
+                if tc.validate_space_domain_metrics(&spec, space_span) {
+                    tc.types.register_space_domain(space_def_id, spec);
+                }
             }
         });
     }
@@ -235,10 +242,50 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Validate specialization of a [`SpaceRef`] inside `Type::Point`.
+    /// Validate specialization and rectangular capacity metrics of a [`SpaceRef`] inside
+    /// `Type::Point`.
     pub(crate) fn validate_space_ref(&mut self, space_ref: &SpaceRef, span: Span) {
-        if let Err(err) = self.types.resolve_space_ref_domain(space_ref) {
-            self.emit_space_specialize_error(None, &err, span);
+        match self.types.resolve_space_ref_domain(space_ref) {
+            Ok(Some(spec)) => {
+                let _ = self.validate_space_domain_metrics(&spec, span);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                self.emit_space_specialize_error(None, &err, span);
+            }
+        }
+    }
+
+    /// Compute and validate domain metrics (extents, checked capacity, cardinality) for `spec`,
+    /// emitting a structured diagnostic if checked capacity multiplication overflows.
+    pub(crate) fn validate_space_domain_metrics(
+        &mut self,
+        spec: &SpaceDomainSpec,
+        span: Span,
+    ) -> bool {
+        match spec.metrics(self.types) {
+            Ok(_) => true,
+            Err(SpaceCapacityError::Overflow) => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceCapacityOverflow,
+                    span,
+                );
+                false
+            }
+            Err(SpaceCapacityError::Arithmetic(arith)) => {
+                let reason = index_arithmetic_reason(arith);
+                self.errors.push(
+                    SemanticError::from_id(
+                        DiagnosticId::SpaceSpecializationInvalid,
+                        SemanticErrorKind::TypeMismatch,
+                        span,
+                    )
+                    .with_arg("axis", "capacity")
+                    .with_arg("reason", reason),
+                );
+                false
+            }
         }
     }
 
@@ -264,7 +311,9 @@ impl TypeChecker<'_> {
             HirSpaceExprKind::Specialize { base, args } => {
                 let base_spec = self.resolve_and_check_hir_space_expr(base, space_name)?;
                 match base_spec.specialize(args, self.types) {
-                    Ok(spec) => Some(spec),
+                    Ok(spec) => self
+                        .validate_space_domain_metrics(&spec, span)
+                        .then_some(spec),
                     Err(err) => {
                         self.emit_space_specialize_error(space_name, &err, span);
                         None
@@ -301,7 +350,8 @@ impl TypeChecker<'_> {
                 match (base_spec, refined_pred) {
                     (Some(mut spec), Some(pred)) => {
                         spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
-                        Some(spec)
+                        self.validate_space_domain_metrics(&spec, span)
+                            .then_some(spec)
                     }
                     _ => None,
                 }
