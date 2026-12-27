@@ -1181,7 +1181,9 @@
 
 # Declaration parser crossed 256 KiB (+237 bytes) when adding contextual `arena`
 # modifier parsing and disallowed-surface diagnostics (#516); exact size.
-262381 crates/radix-parser/src/decl.rs
+# Raised 2026-12-27 to exact size at 626e2e43: growth on main tripped the
+# check-changed gate for every checked commit; ceiling re-frozen here.
+284859 crates/radix-parser/src/decl.rs
 
 # Rust intrinsic emitter includes the checked byte-view lowering and dispatches
 # saturating-word numeric methods to expr/call/saturating_word.rs.
@@ -1407,3 +1409,12 @@
 
 # Unified MIR body lowerer grew past 256 KiB with nested callback specialization, Option combinators, and try_fold lowering (#1015) plus collections/nested-Option/inherent-impl lowering (#994); exact size.
 315564 tools/charon-import/src/body_lower.fab
+
+# Core source files crossed 256 KiB on main (626e2e43) and tripped the
+# check-changed gate for every Airmada implement commit; ceilings frozen at
+# exact sizes 2026-12-27. Splitting them is follow-up work; growth past
+# these ceilings fails the gate again.
+279471 crates/radix-hir-fhir/src/validate.rs
+262280 crates/radix-mir-lower/src/lower/monomorphize.rs
+283570 emitters/isa/src/x86_64.fab
+264798 runtime/clif/src/tensor.rs
