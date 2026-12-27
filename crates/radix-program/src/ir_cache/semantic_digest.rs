@@ -60,7 +60,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 1;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 2;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
@@ -1276,7 +1276,11 @@ fn write_space_domain_method<S: SemanticFrameSink>(
 ) -> Result<(), SemanticDigestError> {
     write_str(sink, &method.name)?;
     write_type(sink, &method.return_ty)?;
-    write_slice(sink, &method.axis_deps, |s, ord| write_u32(s, *ord))
+    write_slice(sink, &method.axis_deps, |s, ord| write_u32(s, *ord))?;
+    write_slice(sink, &method.size_bindings, |s, (name, index)| {
+        write_str(s, name)?;
+        write_index(s, index)
+    })
 }
 
 fn write_space_axis_value<S: SemanticFrameSink>(

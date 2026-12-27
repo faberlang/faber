@@ -349,6 +349,19 @@ pub struct SpaceMethodSpec {
     /// Enclosing space axes referenced by this method (direct or transitive),
     /// deduplicated and ordered by axis declaration order.
     pub axis_deps: Vec<DefId>,
+    /// Original method size parameters and their current specialized index expressions.
+    pub size_bindings: Vec<(LexSymbol, IndexId)>,
+}
+
+/// Name collision in a Cartesian product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceProductError {
+    /// A generic operand has not been specialized.
+    Unspecialized,
+    /// Both sides expose the same axis name or identity.
+    Axis(LexSymbol),
+    /// A method conflicts with another method or an axis.
+    Method(LexSymbol),
 }
 
 /// Unary operator in a normalized static `spatium` membership predicate.
@@ -459,6 +472,34 @@ pub enum SpacePredicateExpr {
 }
 
 impl SpacePredicateExpr {
+    /// Shift axis references when this predicate becomes the right side of a product.
+    pub fn offset_axes(&mut self, offset: u32) {
+        match self {
+            Self::Value(_) => {}
+            Self::Axis(axis) => *axis += offset,
+            Self::Unary { operand, .. } => operand.offset_axes(offset),
+            Self::Binary { lhs, rhs, .. } => {
+                lhs.offset_axes(offset);
+                rhs.offset_axes(offset);
+            }
+            Self::InRange {
+                value, start, end, ..
+            } => {
+                value.offset_axes(offset);
+                start.offset_axes(offset);
+                end.offset_axes(offset);
+            }
+            Self::InList {
+                value, elements, ..
+            } => {
+                value.offset_axes(offset);
+                for element in elements {
+                    element.offset_axes(offset);
+                }
+            }
+        }
+    }
+
     /// Construct a constant boolean predicate leaf.
     #[must_use]
     pub const fn bool(value: bool) -> Self {
@@ -996,6 +1037,59 @@ impl SpaceDomainMetrics {
 }
 
 impl SpaceDomainSpec {
+    /// Combine independent axes, methods, and predicates in Cartesian product order.
+    /// Rejects unspecialized operands and conflicting axis or method names.
+    pub fn product(&self, right: &Self) -> Result<Self, SpaceProductError> {
+        if !self.type_param_names.is_empty() || !right.type_param_names.is_empty() {
+            return Err(SpaceProductError::Unspecialized);
+        }
+        for axis in &right.axes {
+            if self
+                .axes
+                .iter()
+                .any(|left| left.name == axis.name || left.def_id == axis.def_id)
+            {
+                return Err(SpaceProductError::Axis(axis.name));
+            }
+        }
+        for method in &self.methods {
+            if right.axes.iter().any(|axis| axis.name == method.name)
+                || right
+                    .methods
+                    .iter()
+                    .any(|other| other.name == method.name || other.def_id == method.def_id)
+            {
+                return Err(SpaceProductError::Method(method.name));
+            }
+        }
+        for method in &right.methods {
+            if self.axes.iter().any(|axis| axis.name == method.name) {
+                return Err(SpaceProductError::Method(method.name));
+            }
+        }
+        let mut axes = self.axes.clone();
+        let offset = axes.len() as u32;
+        axes.extend(right.axes.iter().cloned().map(|mut axis| {
+            axis.order += offset;
+            axis
+        }));
+        let mut predicate = right.predicate.clone();
+        predicate.offset_axes(offset);
+        let mut methods = self.methods.clone();
+        let method_offset = methods.len() as u32;
+        methods.extend(right.methods.iter().cloned().map(|mut method| {
+            method.order += method_offset;
+            method
+        }));
+        Ok(Self {
+            space_def_id: self.space_def_id,
+            type_param_names: self.type_param_names.clone(),
+            axes,
+            methods,
+            predicate: SpacePredicateExpr::conjoin(self.predicate.clone(), predicate),
+        })
+    }
+
     /// Number of coordinate axes (rank) in this space.
     #[must_use]
     pub fn rank(&self) -> usize {
@@ -1171,11 +1265,19 @@ impl SpaceDomainSpec {
             .substitute(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
 
+        let mut methods = self.methods.clone();
+        for method in &mut methods {
+            for (_, index) in &mut method.size_bindings {
+                *index = substitute_index_expr(types, *index, &subst)
+                    .map_err(SpaceSpecializeError::PredicateArithmetic)?;
+            }
+        }
+
         Ok(Self {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
-            methods: self.methods.clone(),
+            methods,
             predicate,
         })
     }
@@ -1308,11 +1410,24 @@ impl SpaceDomainSpec {
             .substitute_readonly(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
 
+        let mut methods = self.methods.clone();
+        for method in &mut methods {
+            for (_, index) in &mut method.size_bindings {
+                if let IndexExpr::Param(name) = types.get_index(*index) {
+                    *index = subst.get(name).copied().unwrap_or(*index);
+                } else if index_expr_references_subst(*index, types, &subst) {
+                    return Err(SpaceSpecializeError::PredicateArithmetic(
+                        IndexArithmeticError::NotScalar,
+                    ));
+                }
+            }
+        }
+
         Ok(Self {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
-            methods: self.methods.clone(),
+            methods,
             predicate,
         })
     }

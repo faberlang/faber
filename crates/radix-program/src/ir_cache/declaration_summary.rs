@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 1;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 2;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -966,6 +966,8 @@ pub struct SummarySpaceDomainMethod {
     pub return_ty: SummaryType,
     /// Axis dependencies encoded as zero-based axis ordinals.
     pub axis_deps: Vec<u32>,
+    /// Original size parameter names and specialized index expressions.
+    pub size_bindings: Vec<(String, SummaryIndex)>,
 }
 
 /// Summarized unit enum variant used as a constant axis value.
@@ -2338,6 +2340,11 @@ impl BuildContext<'_> {
                     return_ty: self
                         .build_type(&format!("{owner_name}.{}", method.name), &method.return_ty),
                     axis_deps: method.axis_deps.clone(),
+                    size_bindings: method
+                        .size_bindings
+                        .iter()
+                        .map(|(name, index)| (name.clone(), build_index(index)))
+                        .collect(),
                 })
                 .collect(),
             predicate: self.build_space_predicate_expr(owner_name, &domain.predicate),
@@ -3955,6 +3962,11 @@ fn rebuild_space_domain(domain: &SummarySpaceDomain) -> InterfaceSpaceDomain {
                 name: method.name.clone(),
                 return_ty: rebuild_type(&method.return_ty),
                 axis_deps: method.axis_deps.clone(),
+                size_bindings: method
+                    .size_bindings
+                    .iter()
+                    .map(|(name, index)| (name.clone(), rebuild_index(index)))
+                    .collect(),
             })
             .collect(),
         predicate: rebuild_space_predicate_expr(&domain.predicate),

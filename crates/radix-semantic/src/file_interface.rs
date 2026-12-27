@@ -541,6 +541,8 @@ pub struct InterfaceSpaceDomainMethod {
     pub return_ty: InterfaceTypeSnapshot,
     /// Axis dependencies encoded as zero-based axis ordinals (`0..axes.len()`).
     pub axis_deps: Vec<u32>,
+    /// Original size parameter names and specialized index expressions.
+    pub size_bindings: Vec<(String, InterfaceIndexSnapshot)>,
 }
 
 /// Portable checked domain specification for an exported `spatium` (base or derived).
@@ -2990,6 +2992,16 @@ pub fn snapshot_space_domain_with_identity(
                     module_identity,
                 )?,
                 axis_deps,
+                size_bindings: method
+                    .size_bindings
+                    .iter()
+                    .map(|(name, index)| {
+                        Ok((
+                            interner.resolve(*name).to_owned(),
+                            snapshot_interface_index(*index, types, interner)?,
+                        ))
+                    })
+                    .collect::<FileInterfaceResult<Vec<_>>>()?,
             })
         })
         .collect::<FileInterfaceResult<Vec<_>>>()?;
@@ -3187,6 +3199,7 @@ pub(crate) struct ImportedSpaceDomainMethod {
     pub(crate) order: u32,
     pub(crate) return_ty: TypeId,
     pub(crate) axis_deps: Vec<u32>,
+    pub(crate) size_bindings: Vec<(radix_lexer::Symbol, IndexId)>,
 }
 
 pub(crate) struct ImportedSpaceDomainParts {
@@ -3232,6 +3245,16 @@ pub(crate) fn import_space_domain_parts(
                 resolver,
             )?,
             axis_deps: method.axis_deps.clone(),
+            size_bindings: method
+                .size_bindings
+                .iter()
+                .map(|(name, index)| {
+                    Ok((
+                        interner.intern(name),
+                        import_interface_index(index, types, interner)?,
+                    ))
+                })
+                .collect::<FileInterfaceResult<Vec<_>>>()?,
         });
     }
     let predicate = import_space_predicate_expr(&snapshot.predicate, types, interner, resolver)?;

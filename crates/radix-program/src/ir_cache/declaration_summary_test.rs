@@ -764,9 +764,9 @@ genus WithDefault {
 #[test]
 fn unknown_missing_and_invalid_schema_versions_are_refused() {
     assert_eq!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":2,"future":"ignored"}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":3,"future":"ignored"}"#),
         Err(DeclarationSummaryError::UnsupportedVersion {
-            found: 2,
+            found: 3,
             expected: DECLARATION_SUMMARY_SCHEMA_VERSION,
         })
     );
@@ -786,7 +786,7 @@ fn unknown_missing_and_invalid_schema_versions_are_refused() {
         Err(DeclarationSummaryError::InvalidVersion { .. })
     ));
     assert!(matches!(
-        DeclarationSummary::from_canonical_json(r#"{"schema_version":1,"unexpected":true}"#),
+        DeclarationSummary::from_canonical_json(r#"{"schema_version":2,"unexpected":true}"#),
         Err(DeclarationSummaryError::InvalidEncoding { .. })
     ));
 

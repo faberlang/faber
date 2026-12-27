@@ -950,6 +950,7 @@ impl Resolver {
                 order: method.order,
                 return_ty: method.return_ty,
                 axis_deps,
+                size_bindings: method.size_bindings,
             });
         }
         types.register_space_domain(
