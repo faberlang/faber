@@ -2537,9 +2537,19 @@ pub fn lane_head_elements(
     if extents.contains(&0) {
         return Ok(0);
     }
-    extents.into_iter().try_fold(1_u64, |count, extent| {
+    let count = extents.into_iter().try_fold(1_u64, |count, extent| {
         count.checked_mul(extent).ok_or_else(bad_axis)
-    })
+    })?;
+    if count > u64::from(u32::MAX) {
+        return Err(GeometryError::new(
+            GEOMETRY_EXTENT_OVERFLOW,
+            vec![(
+                "reason",
+                "lane head exceeds the u32 invocation domain".to_owned(),
+            )],
+        ));
+    }
+    Ok(count)
 }
 
 /// Clone a matmul plan and resolve its runtime body class from the first two operand shapes.

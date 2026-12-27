@@ -562,7 +562,7 @@ fn thirty_output_spanned_program(target: &Target) -> radix_kir::Program {
             function: &emission.function,
             signature: &emission.signature,
             context,
-            domain: Some(*source_resource),
+            domain: *source_resource,
             rank: *rank,
             nested_workgroup: None,
             functions: &[],

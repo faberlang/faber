@@ -170,7 +170,7 @@ main {
             function: &emission.function,
             signature: &emission.signature,
             context: lowered.validated.validation(),
-            domain: Some(*source_resource),
+            domain: *source_resource,
             rank: *rank,
             nested_workgroup: *nested_workgroup,
             functions: &lowered.validated.program().functions,

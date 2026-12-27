@@ -79,7 +79,7 @@ fn an_f16_const_tensor_lookup_in_a_lane_kernel_prints_for_cranelift() {
             function: &emission.function,
             signature: &emission.signature,
             context,
-            domain: Some(*source_resource),
+            domain: *source_resource,
             rank: *rank,
             nested_workgroup: *nested_workgroup,
             functions: &lowered.validated.program().functions,

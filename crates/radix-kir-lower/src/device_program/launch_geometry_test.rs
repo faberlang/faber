@@ -2238,6 +2238,20 @@ fn lane_head_geometry_counts_each_aligned_axis_once() {
     );
     assert!(super::lane_head_elements(&axes, &[vec![99]]).is_err());
     assert!(super::lane_head_elements(&axes, &[vec![99], vec![u64::MAX]]).is_err());
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(1)], &[]).unwrap(),
+        u64::from(u32::MAX)
+    );
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(2)], &[])
+            .unwrap_err()
+            .code,
+        GEOMETRY_EXTENT_OVERFLOW
+    );
+    assert_eq!(
+        super::lane_head_elements(&[Literal(u32::MAX), Literal(0)], &[]).unwrap(),
+        0
+    );
 }
 
 #[test]

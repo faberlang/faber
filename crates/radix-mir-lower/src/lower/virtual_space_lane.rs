@@ -93,8 +93,7 @@ impl FunctionBuilder<'_> {
         }
         self.device.lane.as_mut()?.coordinate_locals = Some((start, self.next_local_id()));
         let mut values = Vec::with_capacity(extents.len());
-        for (axis, position) in descriptor.spec.axes.iter().zip(&positions) {
-            let index = axis.order as usize;
+        for (index, (axis, position)) in descriptor.spec.axes.iter().zip(&positions).enumerate() {
             values.push(self.lower_virtual_axis_at(axis, position.clone(), extents[index], span)?);
         }
         let (prelude, guard, filter) = super::control::loop_guards(expr);

@@ -98,7 +98,7 @@ fn generic_gather_placement_from_source() {
         function: &emission.function,
         signature: &emission.signature,
         context,
-        domain: Some(*source_resource),
+        domain: *source_resource,
         rank: *rank,
         nested_workgroup: *nested_workgroup,
         functions: &lowered.validated.program().functions,

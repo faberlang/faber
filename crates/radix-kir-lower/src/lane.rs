@@ -2173,7 +2173,7 @@ fn lane_head_size(
         .resources_by_binding()
         .filter(|resource| resource.kind == MirKernelResourceKind::StorageBuffer)
         .collect();
-    axes.iter().try_fold(Size::lit(1), |total, axis| {
+    let total = axes.iter().try_fold(Size::lit(1), |total, axis| {
         let extent = match *axis {
             LaneGridAxis::Literal(n) => Size::lit(u64::from(n)),
             LaneGridAxis::Tensor {
@@ -2198,7 +2198,20 @@ fn lane_head_size(
             }
         };
         Ok(total.times(extent))
-    })
+    })?;
+    if axes
+        .iter()
+        .any(|axis| matches!(axis, LaneGridAxis::Literal(0)))
+    {
+        return Ok(Size::lit(0));
+    }
+    match total.literal() {
+        Ok(Some(count)) if count > u64::from(u32::MAX) => {
+            Err(not_yet("a lane head exceeding the u32 invocation domain"))
+        }
+        Err(_) => Err(not_yet("an overflowing lane head")),
+        _ => Ok(total),
+    }
 }
 
 /// The product of the domain tensor's first `axes` extents: the outer coordinates a
