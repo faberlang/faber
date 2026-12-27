@@ -175,6 +175,16 @@ pub trait HirVisitor: Sized {
         walk_space_axis(self, axis);
     }
 
+    /// Visit a statically declared axis domain expression (`axis T name ∈ domain`),
+    /// distinct from a runtime value bound.
+    ///
+    /// Defaults to [`Self::visit_expr`] so expression-wide visitors keep descending,
+    /// while visitors that distinguish static domain declarations from runtime value
+    /// bounds can override this hook.
+    fn visit_space_axis_domain(&mut self, domain: &HirExpression) {
+        self.visit_expr(domain);
+    }
+
     /// Visit a `spatium` constraint predicate through [`walk_space_constraint`].
     fn visit_space_constraint(&mut self, constraint: &HirSpaceConstraint) {
         walk_space_constraint(self, constraint);
@@ -315,13 +325,13 @@ pub fn walk_space<V: HirVisitor>(visitor: &mut V, space: &HirSpaceDecl) {
     }
 }
 
-/// Report an axis definition, then visit its annotations and domain expression.
+/// Report an axis definition, then visit its annotations and statically declared domain.
 pub fn walk_space_axis<V: HirVisitor>(visitor: &mut V, axis: &HirSpaceAxis) {
     visitor.visit_def(axis.def_id, axis.name);
     for annotation in &axis.annotations {
         visitor.visit_annotation(annotation);
     }
-    visitor.visit_expr(&axis.domain);
+    visitor.visit_space_axis_domain(&axis.domain);
 }
 
 /// Visit a `spatium` constraint's annotations and predicate expression.
@@ -1230,6 +1240,15 @@ pub trait HirVisitorMut: Sized {
         walk_space_axis_mut(self, axis);
     }
 
+    /// Visit a mutable statically declared axis domain expression (`axis T name ∈ domain`),
+    /// distinct from a runtime value bound.
+    ///
+    /// Defaults to [`Self::visit_expr_mut`]; override to handle static axis domains
+    /// separately from runtime value expressions.
+    fn visit_space_axis_domain_mut(&mut self, domain: &mut HirExpression) {
+        self.visit_expr_mut(domain);
+    }
+
     /// Visit a mutable `spatium` constraint predicate through [`walk_space_constraint_mut`].
     fn visit_space_constraint_mut(&mut self, constraint: &mut HirSpaceConstraint) {
         walk_space_constraint_mut(self, constraint);
@@ -1363,13 +1382,13 @@ pub fn walk_space_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpaceDec
     }
 }
 
-/// Report an axis definition, then visit its mutable annotations and domain expression.
+/// Report an axis definition, then visit its mutable annotations and statically declared domain.
 pub fn walk_space_axis_mut<V: HirVisitorMut>(visitor: &mut V, axis: &mut HirSpaceAxis) {
     visitor.visit_def(axis.def_id, axis.name);
     for annotation in &mut axis.annotations {
         visitor.visit_annotation_mut(annotation);
     }
-    visitor.visit_expr_mut(&mut axis.domain);
+    visitor.visit_space_axis_domain_mut(&mut axis.domain);
 }
 
 /// Visit a mutable `spatium` constraint's annotations and predicate expression.

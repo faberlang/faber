@@ -252,6 +252,11 @@ pub struct TypeTable {
     /// propagated across specialization clones so AIR and MIR lowering read the same map.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub tensor_permutations: FxHashMap<u32, Vec<u8>>,
+    /// Checked declaration-ordered axis domains for each `spatium` declaration (`DefId`).
+    /// Populated during typechecking so constraints, methods, shape/capacity queries, and
+    /// specialization read one shared domain model.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -529,6 +534,7 @@ impl TypeTable {
             forwarded_builtin_policy_words: FxHashMap::default(),
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
+            space_domains: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -1212,6 +1218,7 @@ impl TypeTable {
                 .collect(),
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
+            space_domains: FxHashMap::default(),
         })
     }
 

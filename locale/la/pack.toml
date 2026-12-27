@@ -8787,3 +8787,31 @@ help = "rumpe cyclum ut quodque `{spatium}` derivatum ad dominia basica non cycl
 [diagnostics.E2000]
 message = "`{spatium}` `{name}` directe ut typus valoris adhiberi non potest"
 help = "involve dominium in `{punctum}<{name}>` pro punctis illius `{spatium}`"
+
+[diagnostics.E2001]
+message = "coordinata duplicata `{value}` in axe `{spatium}` `{axis}`"
+help = "da cuique elemento in dominio axis valorem coordinatae distinctum"
+
+[diagnostics.E2002]
+message = "axis `{spatium}` `{axis}` dominio infinito `∞` uti non potest"
+help = "praebe indicem finitum aut intervallum integrum finitum pro axe"
+
+[diagnostics.E2003]
+message = "dominium axis `{spatium}` `{axis}` ex valoribus temporis executionis pendere non potest"
+help = "utere constantibus temporis compilationis, parametris `{magnitudo}`, aut intervallis finitis super eis"
+
+[diagnostics.E2004]
+message = "forma dominii non sustenta pro axe `{spatium}` `{axis}`"
+help = "declara dominium axis ut indicem literalem finitum `[...]` aut intervallum integrum finitum"
+
+[diagnostics.E2005]
+message = "dominium intervalli in axe `{spatium}` `{axis}` typum coordinatae integrum requirit"
+help = "utere typo axis integro aut `{magnitudo}` pro dominiis intervalli, aut praebe indicem finitum `[...]`"
+
+[diagnostics.E2006]
+message = "discordia typi valoris axis `{spatium}`"
+help = "fac ut quaeque coordinata aut finis intervalli cum typo declarato axis congruat"
+
+[diagnostics.E2007]
+message = "specializatio invalida `{spatium}` in axe `{axis}`: {reason}"
+help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis validam servent"

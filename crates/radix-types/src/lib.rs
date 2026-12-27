@@ -74,6 +74,8 @@ mod schema_subset;
 /// Internal reference contract for fused shaped comparisons.
 pub mod shaped_compare;
 pub mod shaped_conversion;
+/// Typed finite axis domains and specialization for computational spaces.
+pub mod space;
 /// Strongly connected components of declaration graphs keyed by definition identity.
 pub mod type_graph;
 mod types;
@@ -167,6 +169,10 @@ pub use schema::{SchemaColumnDef, SchemaDef};
 /// Relational input/output compatibility checks, defined in `schema_subset.rs`.
 pub use schema_subset::{
     SchemaSubsetError, extra_input_columns, schema_column_count, schema_subset,
+};
+/// Typed space axis domain specifications, defined in `space.rs`.
+pub use space::{
+    SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue, SpaceDomainSpec, SpaceSpecializeError,
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{

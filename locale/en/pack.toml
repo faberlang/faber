@@ -9103,3 +9103,31 @@ help = "break the cycle so each derived `{spatium}` resolves to non-cyclic base 
 [diagnostics.E2000]
 message = "`{spatium}` `{name}` cannot be used directly as a value type"
 help = "wrap the domain in `{punctum}<{name}>` for points of that `{spatium}`"
+
+[diagnostics.E2001]
+message = "duplicate coordinate `{value}` in `{spatium}` axis `{axis}`"
+help = "give each entry in the axis domain a distinct coordinate value"
+
+[diagnostics.E2002]
+message = "`{spatium}` axis `{axis}` cannot use an unbounded `∞` domain"
+help = "provide a finite list or a bounded integer range for the axis"
+
+[diagnostics.E2003]
+message = "`{spatium}` axis `{axis}` domain cannot depend on runtime values"
+help = "use compile-time constants, `{magnitudo}` parameters, or bounded ranges over them"
+
+[diagnostics.E2004]
+message = "unsupported domain shape for `{spatium}` axis `{axis}`"
+help = "declare the axis domain as a finite list literal `[...]` or a bounded integer range"
+
+[diagnostics.E2005]
+message = "range domain on `{spatium}` axis `{axis}` requires an integer coordinate type"
+help = "use an integer or `{magnitudo}` axis type for range domains, or provide a finite list `[...]`"
+
+[diagnostics.E2006]
+message = "`{spatium}` axis value type mismatch"
+help = "make each coordinate or range bound match the axis's declared type"
+
+[diagnostics.E2007]
+message = "invalid `{spatium}` specialization on axis `{axis}`: {reason}"
+help = "supply `{magnitudo}` arguments that keep every axis domain expression valid"

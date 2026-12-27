@@ -2805,7 +2805,7 @@ impl Lowerer<'_> {
         } else if let radix_syntax::TypeExprKind::Point(space_expr) = &verte.ty.kind
             && let radix_syntax::ExprKind::Object(object) = &verte.expr.kind
         {
-            let space = self.lower_space_expr(space_expr);
+            let space = self.lower_space_expr_for_point(space_expr);
             let fields = object
                 .fields
                 .iter()
