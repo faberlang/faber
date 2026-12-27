@@ -1126,7 +1126,7 @@ impl FnLowerer<'_> {
         let Some(arg) = args.first() else {
             return Err(refuse("runtime-call-convert", &self.name));
         };
-        let (src, _) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
+        let (src, src_info) = self.lower_scalar_operand(arg, cursor, completed, Some(src_info))?;
         let store_trap_info = conv.store.as_ref().map(|site| StoreTrapInfo {
             suffix: self.store_trap_suffix(site, resolved_target, dst_info, true),
             unsigned_slot: dst_info.is_unsigned(),

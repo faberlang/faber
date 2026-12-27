@@ -84,8 +84,8 @@ pub(crate) fn extend_wide_exact_slots(
         return;
     }
 
-    // Track backward dataflow from `Convert(_, policy_int)` back through copies and `Add`/`Sub`/`Mul`,
-    // disqualifying any slot read in comparisons, non-additive arithmetic, calls, aggregates, or
+    // Track backward dataflow from `Convert(_, policy_int)` through wide-propagating values,
+    // disqualifying any slot read in comparisons, calls, aggregates, or
     // terminators so promoted `i128` slots never meet non-promoted `i64` operands.
     let mut edges: HashMap<SlotKey, Vec<SlotKey>> = HashMap::new();
     let mut seeded = HashSet::new();
@@ -161,10 +161,7 @@ pub(crate) fn extend_wide_exact_slots(
                             }
                         }
                         MirValueKind::Binary { op, lhs, rhs }
-                            if matches!(
-                                op.without_word_route(),
-                                MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul
-                            ) =>
+                            if crate::wide_int_ops::is_wide_propagating_binop(*op) =>
                         {
                             for side in [lhs, rhs] {
                                 if let Some(src) = slot_of_op(side) {
@@ -176,7 +173,7 @@ pub(crate) fn extend_wide_exact_slots(
                             true
                         }
                         MirValueKind::Unary {
-                            op: MirUnOp::Neg,
+                            op: MirUnOp::Neg | MirUnOp::BitNot,
                             operand,
                         } => {
                             if let Some(src) = slot_of_op(operand) {

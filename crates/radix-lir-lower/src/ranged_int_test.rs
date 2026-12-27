@@ -1645,3 +1645,121 @@ fn signed_i64_to_u128_with_recovery_takes_fallback_on_negative() {
         Outcome::Returned(vec![Scalar::I128(7)])
     );
 }
+
+#[test]
+fn wide_shift_accumulator_promotes_unless_returned_as_int() {
+    let mut types = TypeTable::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let wrap_ty = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+    let acc = MirLocalId(0);
+    let out = MirLocalId(1);
+    let mut func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![
+            MirLocal {
+                id: acc,
+                name: None,
+                ty: int_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: out,
+                name: None,
+                ty: wrap_ty,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(acc),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                        ty: int_ty,
+                        span: span(),
+                    },
+                }),
+                stmt(MirStatementKind::Assign {
+                    place: MirPlace::local(acc),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Shl,
+                            lhs: MirOperand::Place(MirPlace::local(acc)),
+                            rhs: MirOperand::Constant(MirConstant::Int(63)),
+                        },
+                        ty: int_ty,
+                        span: span(),
+                    },
+                }),
+                stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(out)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            source_ty: int_ty,
+                            target_ty: wrap_ty,
+                            flavor: MirConversionFlavor::Cast,
+                            params: vec![],
+                            recovery: None,
+                            recovery_block: None,
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Place(MirPlace::local(acc))],
+                        return_ty: wrap_ty,
+                    },
+                }),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(out)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: wrap_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        shader_stage: None,
+        is_generator: false,
+        span: span(),
+    };
+    let slots = |func: &MirFunction| {
+        let mut wide = std::collections::HashSet::new();
+        super::extend_wide_exact_slots(
+            func,
+            &MirValidationContext::new(&types),
+            &crate::closures::SpecialSlots::default(),
+            &std::collections::HashSet::new(),
+            &mut wide,
+        );
+        wide
+    };
+    assert!(slots(&func).contains(&crate::closures::SlotKey::Local(acc)));
+    let decoded = decode_and_validate(&types, func.clone());
+    let checked = validate(&decoded).expect("LIR valid");
+    assert_eq!(
+        run(
+            &checked,
+            decoded.functions[0].id,
+            &[Scalar::Ptr(0)],
+            &mut RangedHost::default()
+        )
+        .expect("run"),
+        Outcome::Returned(vec![Scalar::I64(i64::MIN)])
+    );
+
+    func.return_ty = int_ty;
+    func.blocks[0].terminator.kind =
+        MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(acc))));
+    assert!(!slots(&func).contains(&crate::closures::SlotKey::Local(acc)));
+    decode_and_validate(&types, func);
+}
