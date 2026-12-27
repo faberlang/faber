@@ -841,7 +841,29 @@ impl Parser {
     /// the loop-body bar and checks the binder/source arity by name.
     pub(super) fn inline_lockstep_body_head(&self) -> bool {
         if self.binder_head_word_at(0) && self.peek_at(1).kind == TokenKind::LBracket {
-            return true;
+            let mut offset = 1;
+            let mut depth = 0usize;
+            loop {
+                match self.peek_at(offset).kind {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => {
+                        depth -= 1;
+                        if depth == 0 {
+                            offset += 1;
+                            break;
+                        }
+                    }
+                    TokenKind::Eof => return false,
+                    _ => {}
+                }
+                offset += 1;
+            }
+            return matches!(
+                self.peek_at(offset).kind,
+                TokenKind::LBrace | TokenKind::Therefore
+            ) || self.keyword_ident_at(offset) == Some(TokenKind::Si)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Donec)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Dum);
         }
         if !self.binder_head_word_at(0) || !matches!(self.peek_at(1).kind, TokenKind::Ident(_)) {
             return false;

@@ -114,6 +114,18 @@ fn reduction_point_pattern_is_retained_in_both_locales() {
 }
 
 #[test]
+fn bodyless_reduction_does_not_claim_following_destructure() {
+    let result = parse_ok_en("∑ from xs\nlet [a, b] ← pair");
+    let statements = &result.program.as_ref().expect("program").statements;
+    assert_eq!(statements.len(), 2);
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
+        panic!("reduction")
+    };
+    assert!(reduction.body.is_none());
+    assert!(reduction.binding_pattern.is_none());
+}
+
+#[test]
 fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
     let missing_via = "functio t(tensor<signatus, [4]> xs) → signatus { reducta ex xs }";
     crate::test_support::assert_parse_error_id_la(
