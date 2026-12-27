@@ -220,7 +220,11 @@ fn narrow_int_to_f32_carrier(bits: i64) -> i64 {
         .cast_signed()
 }
 
-fn convert_dyn_map_value(value_target: i32, value_tag: i32, value_bits: i64) -> Option<(i32, i64)> {
+pub(crate) fn convert_dyn_map_value(
+    value_target: i32,
+    value_tag: i32,
+    value_bits: i64,
+) -> Option<(i32, i64)> {
     match value_target {
         // Open-data maps retain heterogeneous payload tags, including absent values.
         // Map projection boxes these raw cells when they are read as `valor`.
