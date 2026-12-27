@@ -931,7 +931,19 @@ pub(super) fn check_reduction_expr(
         return checker.error_type;
     }
     let has_filter = filter.is_some();
-    let source_ty = if matches!(source.kind, HirExpressionKind::Range { .. }) {
+    let space_source = if let HirExpressionKind::Path(id) = source.kind {
+        checker
+            .resolver
+            .get_symbol(id)
+            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Space)
+            .then(|| checker.types.intern(Type::Space(id)))
+    } else {
+        None
+    };
+    let source_ty = if let Some(ty) = space_source {
+        source.ty = Some(ty);
+        ty
+    } else if matches!(source.kind, HirExpressionKind::Range { .. }) {
         checker.check_expr_as_direct_walk_source(source)
     } else {
         checker.check_expr(source)
@@ -1029,22 +1041,50 @@ pub(super) fn check_reduction_expr(
         checker.body.preserve_wide_integers = previous;
         return result;
     }
-    let dispatch = checker
+    let source_dispatch = checker
         .types
         .peel_access_marker(checker.resolve_inferred_type(source_ty))
         .1;
-    let (element, shape) = match checker.types.get(dispatch) {
-        Type::Tensor(element, shape) | Type::Matrix(element, shape) => (*element, *shape),
-        _ => {
-            for extra in lockstep.iter_mut() {
-                checker.check_expr_as_direct_walk_source(&mut extra.source);
+    let space_domain = match checker.types.get(source_dispatch) {
+        Type::Space(def) => checker.types.space_domain(*def).cloned(),
+        _ => None,
+    };
+    if space_domain.is_some() && !lockstep.is_empty() {
+        for extra in lockstep.iter_mut() {
+            checker.check_expr_as_direct_walk_source(&mut extra.source);
+        }
+        checker.error_id(
+            SemanticErrorKind::LoweringError,
+            radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
+            span,
+        );
+        return checker.error_type;
+    }
+    let (element, shape, dispatch) = if let Some(domain) = &space_domain {
+        let element = checker
+            .types
+            .point(radix_types::SpaceRef::Named(domain.space_def_id));
+        let shape = checker
+            .types
+            .intern_index(radix_types::IndexExpr::Tuple(domain.extents()));
+        let dispatch = checker.types.intern(Type::Tensor(element, shape));
+        (element, shape, dispatch)
+    } else {
+        match checker.types.get(source_dispatch) {
+            Type::Tensor(element, shape) | Type::Matrix(element, shape) => {
+                (*element, *shape, source_dispatch)
             }
-            checker.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
-                span,
-            );
-            return checker.error_type;
+            _ => {
+                for extra in lockstep.iter_mut() {
+                    checker.check_expr_as_direct_walk_source(&mut extra.source);
+                }
+                checker.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
+                    span,
+                );
+                return checker.error_type;
+            }
         }
     };
     let extra_bindings = super::reduction_lockstep::check_sources(checker, shape, lockstep);
@@ -1095,7 +1135,9 @@ pub(super) fn check_reduction_expr(
         }
     }
     let mut suffix_bind = false;
-    let arity = if !lockstep.is_empty() && coordinates.is_empty() {
+    let arity = if space_domain.is_some() && coordinates.is_empty() {
+        ApudArity::Admitted
+    } else if !lockstep.is_empty() && coordinates.is_empty() {
         ApudArity::Admitted
     } else if group.is_none()
         && directive == Some(radix_hir::HirFilumDirective::Lane)
@@ -1268,8 +1310,56 @@ pub(super) fn check_reduction_expr(
         );
     }
     let converted = prelude_binder_defs(prelude);
+    let mut point_pattern_defs = Vec::new();
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
-        if prelude.is_empty() {
+        let pattern = prelude
+            .first()
+            .and_then(|first| {
+                checker.presentation.destructures.iter().find(|entry| {
+                    entry.stmt_ids.first() == Some(&first.id)
+                        && entry.stmt_ids.len() == prelude.len()
+                        && prelude
+                            .iter()
+                            .zip(&entry.stmt_ids)
+                            .all(|(stmt, id)| stmt.id == *id)
+                })
+            })
+            .cloned();
+        if let Some(witness) = pattern {
+            if let Some(domain) = &space_domain {
+                point_pattern_defs.extend(prelude_binder_defs(prelude));
+                if let radix_hir::HirDestructurePattern::Array { elements, rest } = &witness.pattern
+                {
+                    if elements.len() != domain.axes.len() || rest.is_some() {
+                        checker.error_id(
+                            SemanticErrorKind::TypeMismatch,
+                            radix_diagnostics::DiagnosticId::SpaceReductionBinderArity,
+                            span,
+                        );
+                    }
+                }
+                checker.insert_binding(binding.0, element);
+                for stmt in prelude.iter_mut() {
+                    if let HirStatementKind::Local(local) = &mut stmt.kind
+                        && let Some(init) = &mut local.init
+                        && let HirExpressionKind::Index(object, index) = &init.kind
+                        && matches!(object.kind, HirExpressionKind::Path(id) if id == binding.0)
+                        && let HirExpressionKind::Literal(radix_hir::HirLiteral::Int(position)) =
+                            index.kind
+                        && let Some(axis) = domain.axes.get(position as usize)
+                    {
+                        init.kind = HirExpressionKind::Field(object.clone(), axis.name);
+                    }
+                    checker.check_stmt(stmt);
+                }
+            } else {
+                checker.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::ForLoopBinderPatternUnsupported,
+                    span,
+                );
+            }
+        } else if prelude.is_empty() {
             checker.insert_binding(binding.0, element);
         } else {
             // Synthesized conversion metadata: bind each raw member first, check the
@@ -1306,11 +1396,22 @@ pub(super) fn check_reduction_expr(
         }
         // A term's `redde` infers the fold value, not the enclosing function's return type.
         // Restore these channels before checking an identity in the outer scope.
+        checker
+            .control_stack
+            .push(super::expr::ControlFrame::Boundary);
         let ((), inferred) = checker.with_inferred_return(|tc| {
             tc.check_block(body, None);
         });
+        checker.control_stack.pop();
         let term = inferred.unwrap_or(checker.error_type);
-        check_reducta_body_laws(checker, coordinates, binding, body);
+        check_term_body_laws(
+            checker,
+            coordinates,
+            binding,
+            body,
+            false,
+            &point_pattern_defs,
+        );
         checker.resolve_inferred_type(term)
     } else {
         // A shaped prelude without a term is malformed metadata: the ordered
@@ -1336,7 +1437,14 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
-    check_reduction_term_type(checker, op, term_ty, body_missing, span);
+    check_reduction_term_type(
+        checker,
+        op,
+        term_ty,
+        body_missing,
+        space_domain.is_some(),
+        span,
+    );
     let result = reduction_result_type(
         checker,
         op,
@@ -1425,6 +1533,7 @@ fn check_reduction_term_type(
     op: HirReductionOp,
     term_ty: TypeId,
     body_missing: bool,
+    space_source: bool,
     span: Span,
 ) {
     let bool_op = matches!(
@@ -1440,7 +1549,13 @@ fn check_reduction_term_type(
                 span,
             );
         }
-    } else if !is_numeric_scalar(checker.types, term_ty) {
+    } else if !is_numeric_scalar(checker.types, term_ty)
+        && !(space_source
+            && matches!(
+                checker.types.get(term_ty),
+                Type::Primitive(Primitive::Unsigned)
+            ))
+    {
         checker.error_id(
             SemanticErrorKind::TypeMismatch,
             radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
@@ -1902,9 +2017,13 @@ fn check_range_reduction_expr(
                 checker.check_condition(filter);
             }
             // A term's `redde` infers the fold value, not the enclosing function's return type.
+            checker
+                .control_stack
+                .push(super::expr::ControlFrame::Boundary);
             let ((), inferred) = checker.with_inferred_return(|tc| {
                 tc.check_block(body, None);
             });
+            checker.control_stack.pop();
             let term = inferred.unwrap_or(checker.error_type);
             check_reducta_body_laws(checker, &[], binding, body);
             let mut term_ty = checker.resolve_inferred_type(term);
@@ -2431,7 +2550,7 @@ fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) 
 impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
-            HirStatementKind::Break if self.scope.is_body() => {
+            HirStatementKind::Break(None) if self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak)
             }
             HirStatementKind::Return(None) if self.scope.is_body() => {
@@ -2515,7 +2634,11 @@ pub(super) fn check_carried_reduction_expr(
         .loop_facts
         .carried_reduce_stack
         .push((state, vec![walk.id]));
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
+    checker.control_stack.pop();
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     if let Some(term) = term {
@@ -2568,7 +2691,11 @@ pub(super) fn check_carried_reduce_expr(
         state,
         super::expr::collect_comma_head_clause_ids(nest, levels),
     ));
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     checker.check_expr(nest);
+    checker.control_stack.pop();
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     state
@@ -2613,7 +2740,7 @@ pub(super) fn check_reducta_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
-    check_term_body_laws(checker, coordinates, binding, body, false);
+    check_term_body_laws(checker, coordinates, binding, body, false, &[]);
 }
 
 /// Apply the shared term return and control laws to a pure field map.
@@ -2623,7 +2750,7 @@ pub(super) fn check_map_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
-    check_term_body_laws(checker, coordinates, binding, body, true);
+    check_term_body_laws(checker, coordinates, binding, body, true, &[]);
 }
 
 fn check_term_body_laws(
@@ -2632,13 +2759,15 @@ fn check_term_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
     map_term: bool,
+    extra_roots: &[DefId],
 ) {
     let mut state = ReductionBodyState {
         machine: TermBodyMachine::new(
             coordinates
                 .iter()
                 .map(|(def_id, _)| *def_id)
-                .chain(std::iter::once(binding.0)),
+                .chain(std::iter::once(binding.0))
+                .chain(extra_roots.iter().copied()),
             map_term,
         ),
     };
@@ -2779,13 +2908,14 @@ impl ReductionBodyState {
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
-            HirStatementKind::Break if self.machine.permits_break() => {}
-            HirStatementKind::Break => checker.error_id(
+            HirStatementKind::Break(_) if self.machine.permits_break() => {}
+            HirStatementKind::Break(None) => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
                 stmt.span,
             ),
-            HirStatementKind::Continue | HirStatementKind::Pass => {}
+            HirStatementKind::Break(Some(_)) => {}
+            HirStatementKind::Continue(_) | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.walk_place(checker, &inc_dec.target),
             HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {

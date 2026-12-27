@@ -588,7 +588,7 @@ fn post_loop_rules_are_unchanged() {
                 HirStatementKind::Expr(loop_expr.clone()),
                 loop_expr.span,
             ),
-            statement(42, HirStatementKind::Break, Span::new(5, 6)),
+            statement(42, HirStatementKind::Break(None), Span::new(5, 6)),
         ],
         None,
     );
@@ -604,7 +604,7 @@ fn post_loop_rules_are_unchanged() {
         select_lane_region(&block(
             vec![
                 statement(44, HirStatementKind::Expr(reduce), Span::new(1, 2)),
-                statement(45, HirStatementKind::Break, Span::new(5, 6)),
+                statement(45, HirStatementKind::Break(None), Span::new(5, 6)),
             ],
             None
         ))

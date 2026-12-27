@@ -644,3 +644,6 @@ mod contiguous_window_test;
 #[cfg(test)]
 #[path = "text_bytes_view_test.rs"]
 mod text_bytes_view_test;
+
+#[cfg(test)]
+mod targeted_control_test;

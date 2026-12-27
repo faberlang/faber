@@ -272,8 +272,11 @@ fn generate_stmt(
                 writer.writeln("return");
             }
         }
-        HirStatementKind::Break => writer.writeln("break"),
-        HirStatementKind::Continue => writer.writeln("continue"),
+        HirStatementKind::Break(None) => writer.writeln("break"),
+        HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+            return Err(radix_codegen_shared::targeted_control_target_unsupported_named("python"));
+        }
+        HirStatementKind::Continue(None) => writer.writeln("continue"),
         HirStatementKind::Pass => writer.writeln("pass"),
         HirStatementKind::IncDec(inc_dec) => {
             crate::store::generate_inc_dec(codegen, stmt, inc_dec, writer)?;

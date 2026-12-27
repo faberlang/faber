@@ -1647,18 +1647,22 @@ pub struct ReturnThreadStmt {
     pub value: Option<Box<Expr>>,
 }
 
-/// Unlabeled break syntax; an enclosing breakable context is checked later.
-#[derive(Debug, Serialize)]
+/// Unlabeled or coordinate-targeted break syntax; enclosing targets are checked later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BreakStmt {
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Optional targeted coordinate group (`break at [...]`); `None` for unlabeled breaks.
+    pub target: Option<Vec<Ident>>,
 }
 
-/// Unlabeled continue syntax; an enclosing loop is checked later.
-#[derive(Debug, Serialize)]
+/// Unlabeled or coordinate-targeted continue syntax; enclosing targets are checked later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContinueStmt {
     /// Source byte span covering this construct.
     pub span: Span,
+    /// Optional targeted coordinate group (`continue at [...]`); `None` for unlabeled continues.
+    pub target: Option<Vec<Ident>>,
 }
 
 /// A thrown error value for the enclosing recoverable error channel.
@@ -2040,8 +2044,10 @@ pub struct ReduceExpr {
     pub filum: Option<Ident>,
     /// Binder reassignment policy; parser uses `Immutable` when there is no body.
     pub mutability: AstMutability,
-    /// Optional per-element binder; parser construction pairs it with `body`.
+    /// Optional single-name binder; a body uses this or `binding_pattern`.
     pub binding: Option<Ident>,
+    /// Positional point binder, when written instead of a single name.
+    pub binding_pattern: Option<BindingPattern>,
     /// Additional lockstep binders joined by `with`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
     /// Conversion tail on the primary binder, or `None` when unwritten.
@@ -2240,7 +2246,7 @@ impl ExprKind {
 /// The lexer normalizes identifier text, and annotation parsing can canonicalize
 /// keyword names; use the span and source for exact authored bytes. Cloning an
 /// identifier does not allocate a new symbol or semantic definition.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Ident {
     /// Name symbol in this tree's associated lexer interner.
     pub name: Symbol,

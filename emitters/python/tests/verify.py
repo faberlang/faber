@@ -105,6 +105,21 @@ main { console.out ⇇ "§\\n"(greeting()) }
         assert result.returncode == status, (name, result)
         return result.stdout, result.stderr
 
+    assert execute("decimal_sqrt", r'''
+main {
+    let d64 two ← 2
+    let d64 tiny ← 0.00000003
+    let bool sixth_matches ← (tiny * tiny * tiny * tiny * tiny * tiny).sqrt() ≡ tiny * tiny * tiny
+    let d64 two_e8 ← 0.00000002
+    let d64 stored ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt()
+    console.out ⇇ "§\n"(two.sqrt())
+    console.out ⇇ "§\n"(sixth_matches)
+    console.out ⇇ "§\n"(√ (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8))
+    console.out ⇇ "§\n"(stored)
+}
+''') == (b"1.41421356\ntrue\n"
+        b"0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001\n0\n", b"")
+
     assert execute("branches", r'''
 fn label(signed n) → string {
     if n ≺ 0 { return "low" }
@@ -395,6 +410,29 @@ except SystemExit as exc:
     assert exc.code == 70, exc.code
 assert buf.getvalue() == "error: 3 does not fit in `trapping<i32, -2‥3>` (declaration of `boom`) (integer overflow)\n", buf.getvalue()
 
+# The same formatting applies to ordinary, shifted, witness and collection stores.
+def trapped(fn):
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            fn()
+        raise AssertionError("expected trap")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    return buf.getvalue()
+
+note = " (a negative value cannot be stored in an unsigned slot)"
+for context in (" (declaration of `x`)", " (assignment to `x`)", " (collection element)"):
+    suffix = note + " (integer overflow)" if context.startswith(" (declaration of ") else " (integer overflow)" + note
+    expected = "error: -1 does not fit in `trapping<u8, 0‥11>`" + context + suffix + "\n"
+    assert trapped(lambda: _store_ranged(-1, "u8", "trapping", 0, 10, context)) == expected
+    assert trapped(lambda: _store_ranged(_shift(-1, 1025, True), "u8", "trapping", 0, 10, context)).endswith(context + suffix + "\n")
+assert trapped(lambda: _cell(-1, "ranged:trapping:u8:0:10")) == (
+    "error: -1 does not fit in `trapping<u8, 0‥11>` (collection element) (integer overflow)" + note + "\n")
+_store_witness_ranged = m["_store_witness_ranged"]
+assert trapped(lambda: _store_witness_ranged(-1, "u8", "trapping", 300, 400, " (declaration of `x`)")) == (
+    "error: -1 does not fit in `trapping<u8, witness range>` (declaration of `x`)" + note + " (integer overflow)\n")
+
 u64_max = (1 << 64) - 1
 u64_hi = 1 << 63
 buf = io.StringIO()
@@ -640,7 +678,19 @@ from contextlib import redirect_stderr
 m = runpy.run_path(sys.argv[1])
 _store, _store_inf, _store_ranged = m["_store"], m["_store_inf"], m["_store_ranged"]
 _shift, _show, _cell, _expand = m["_shift"], m["_show"], m["_cell"], m["_expand"]
+_Byte = m["_Byte"]
 words = ("true", "false", "none", "tuple")
+
+# Ranged integer slots display bytes and overflow values in decimal.
+assert _show(_store_ranged(_Byte(65), "u8", "trapping", 0, 255, ""), words) == "65"
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(_Byte(200), "i8", "trapping", -128, 127, " (declaration of `x`)")
+    raise AssertionError("expected ranged byte overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 200 does not fit in `trapping<i8, -128‥128>` (declaration of `x`) (integer overflow)\n", buf.getvalue()
 
 # _show formatting for range values.
 assert _show(range(2, 5), words) == "2‥5"
@@ -1205,18 +1255,20 @@ fi
     # Both libraries export the same spelling and use module-local DefIds.
     for module, delta in [("first", 1), ("second", 2)]:
         (package / f"src/{module}.fab").write_text(
-            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n")
+            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n@ public\nfn default_shift(signed x coalesce 10) → signed {{ return x + {delta} }}\n")
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first"
 import from "./second"
 main {
-    console.out ⇇ "§/§\n"(first.shift(10), second.shift(10))
+    console.out ⇇ "§/§\n"(first.default_shift(), second.shift(10))
 }
 ''')
     bundle = root / "linked"
     env["CAPTURE"] = str(bundle)
     linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
     assert linked.stdout == run(PLUGIN, "build", bundle).stdout
+    assert linked.stdout.count("_UNSET = object()") == 1
+    assert linked.stdout.index("_UNSET = object()") < linked.stdout.index("=_UNSET")
     script.write_text(linked.stdout)
     assert run("python3", script).stdout == "11/12\n"
     assert run(FABER, "run", package).stdout == "11/12\n"
@@ -1226,6 +1278,11 @@ main {
     def package_files(directory, expected, stdout, status=0, stderr=""):
         result = json.loads(run(PLUGIN, "build-files", directory).stdout)
         assert result["entry"] == "main.py"
+        texts = {item["path"]: item["text"] for item in result["files"]}
+        assert sum(text.count("_UNSET = object()") for text in texts.values()) == 1
+        assert "_UNSET = object()" in texts["_faber_error.py"]
+        if directory == bundle:
+            assert any("=_UNSET" in text for path, text in texts.items() if path != "main.py")
         assert sorted(f["path"] for f in result["files"]) == sorted(expected)
         with tempfile.TemporaryDirectory() as temp:
             for item in result["files"]:

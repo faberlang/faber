@@ -512,6 +512,7 @@ fn checked_capacity_overflow_and_predicate_errors_report_cleanly() {
     for order in 0..3_u32 {
         axes.push(SpaceAxisSpec {
             def_id: radix_hir::DefId(100 + order),
+            origin: None,
             name: radix_lexer::Symbol(order + 1),
             order,
             ty: types.primitive(radix_types::Primitive::Unsigned),
@@ -545,6 +546,7 @@ fn checked_capacity_overflow_and_predicate_errors_report_cleanly() {
     let zero_extent = types.intern_index(IndexExpr::Literal(0));
     axes.push(SpaceAxisSpec {
         def_id: radix_hir::DefId(103),
+        origin: None,
         name: radix_lexer::Symbol(4),
         order: 3,
         ty: types.primitive(radix_types::Primitive::Unsigned),

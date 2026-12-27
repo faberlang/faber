@@ -274,6 +274,8 @@ pub struct Scope {
     /// Each `None` means the name was previously absent. Exiting replays this list backwards
     /// and empties it, so repeated bindings in one frame restore the original outer state.
     pub shadow_deltas: Vec<(LexSymbol, Option<DefId>)>,
+    /// Undo log for active enclosing `apud` coordinate spellings introduced in this frame.
+    pub apud_deltas: Vec<(LexSymbol, Option<ScopeId>)>,
 }
 
 impl Scope {
@@ -290,6 +292,7 @@ impl Scope {
             symbols: FxHashMap::default(),
             shadowed_types: FxHashMap::default(),
             shadow_deltas: Vec::new(),
+            apud_deltas: Vec::new(),
         }
     }
 }
@@ -2700,6 +2703,17 @@ impl Resolver {
         self.lexical.exit_scope();
     }
 
+    /// Record an `apud` coordinate spelling introduced in the current lexical frame.
+    pub(crate) fn record_apud_coordinate(&mut self, name: LexSymbol) {
+        self.lexical.record_apud_coordinate(name);
+    }
+
+    /// Return `true` if `name` is an active `apud` coordinate owned by a strictly enclosing frame.
+    #[must_use]
+    pub(crate) fn is_enclosing_apud_coordinate(&self, name: LexSymbol) -> bool {
+        self.lexical.is_enclosing_apud_coordinate(name)
+    }
+
     /// Bind a symbol's name in the current frame and store its definition metadata.
     ///
     /// Uses [`Self::bind_name_in_current_scope`], including its same-frame type-spelling
@@ -3103,6 +3117,22 @@ impl Resolver {
             .method_lookup
             .get(&name)
             .copied()
+    }
+
+    /// Find the defining space of an axis or method declared in this resolver.
+    #[must_use]
+    pub fn space_member_owner(&self, member: DefId) -> Option<DefId> {
+        self.declarations
+            .spaces
+            .iter()
+            .find_map(|(&space, metadata)| {
+                metadata
+                    .axes
+                    .iter()
+                    .chain(&metadata.methods)
+                    .any(|(def_id, _)| *def_id == member)
+                    .then_some(space)
+            })
     }
 
     /// Return the space metadata recorded for `space_def_id`.

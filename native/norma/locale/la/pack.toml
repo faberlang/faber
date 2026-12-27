@@ -3563,3 +3563,18 @@ module_path = ["fs"]
 kind = "function"
 canonical = "create_temp_dir"
 surface = "crea_temporarium"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "ed25519_public_key"
+surface = "ed25519_public_key"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "ed25519_public_key"
+surface = "ed25519_public_key"

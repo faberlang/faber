@@ -522,6 +522,8 @@ pub enum InterfaceSpacePredicateExpr {
 pub struct InterfaceSpaceDomainAxis {
     /// Coordinate name in its home module.
     pub name: String,
+    /// Canonical source member identity, if the defining module is known.
+    pub origin: Option<radix_types::space::SpaceMemberOrigin>,
     /// Resolved coordinate type.
     pub ty: InterfaceTypeSnapshot,
     /// Finite domain definition (values list or bounded integer range).
@@ -537,6 +539,8 @@ pub struct InterfaceSpaceDomainAxis {
 pub struct InterfaceSpaceDomainMethod {
     /// Method name in its home module.
     pub name: String,
+    /// Canonical source member identity, if the defining module is known.
+    pub origin: Option<radix_types::space::SpaceMemberOrigin>,
     /// Resolved result type.
     pub return_ty: InterfaceTypeSnapshot,
     /// Axis dependencies encoded as zero-based axis ordinals (`0..axes.len()`).
@@ -2924,6 +2928,42 @@ fn import_interface_index(
     }
 }
 
+fn snapshot_space_member_origin(
+    member: DefId,
+    existing: &Option<radix_types::space::SpaceMemberOrigin>,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> Option<radix_types::space::SpaceMemberOrigin> {
+    if existing.is_some() {
+        return existing.clone();
+    }
+    let owner = resolver.space_member_owner(member)?;
+    // An imported member without recorded provenance must not acquire the
+    // re-exporting module's identity: that could equate unrelated sources.
+    if resolver
+        .imported_space_surfaces()
+        .iter()
+        .any(|surface| surface.space_def_id == owner)
+    {
+        return None;
+    }
+    let identity = resolver
+        .nominal_module_identity(owner)
+        .or_else(|| module_identity.cloned())?;
+    Some(radix_types::space::SpaceMemberOrigin {
+        provider: identity.provider,
+        package: identity.package,
+        module_path: identity.module_path,
+        space: interner
+            .resolve(resolver.get_symbol(owner)?.name)
+            .to_owned(),
+        member: interner
+            .resolve(resolver.get_symbol(member)?.name)
+            .to_owned(),
+    })
+}
+
 /// Snapshot a checked [`SpaceDomainSpec`] into a portable [`InterfaceSpaceDomain`].
 ///
 /// Replaces producer `DefId`, `TypeId`, `IndexId`, and interned symbol handles with owned
@@ -2954,6 +2994,13 @@ pub fn snapshot_space_domain_with_identity(
         .map(|axis| {
             Ok(InterfaceSpaceDomainAxis {
                 name: interner.resolve(axis.name).to_owned(),
+                origin: snapshot_space_member_origin(
+                    axis.def_id,
+                    &axis.origin,
+                    interner,
+                    resolver,
+                    module_identity,
+                ),
                 ty: snapshot_interface_type_inner(
                     axis.ty,
                     types,
@@ -2984,6 +3031,13 @@ pub fn snapshot_space_domain_with_identity(
                 .collect();
             Ok(InterfaceSpaceDomainMethod {
                 name: interner.resolve(method.name).to_owned(),
+                origin: snapshot_space_member_origin(
+                    method.def_id,
+                    &method.origin,
+                    interner,
+                    resolver,
+                    module_identity,
+                ),
                 return_ty: snapshot_interface_type_inner(
                     method.return_ty,
                     types,
@@ -3187,6 +3241,7 @@ fn snapshot_space_predicate_expr(
 
 pub(crate) struct ImportedSpaceDomainAxis {
     pub(crate) name: radix_lexer::Symbol,
+    pub(crate) origin: Option<radix_types::space::SpaceMemberOrigin>,
     pub(crate) order: u32,
     pub(crate) ty: TypeId,
     pub(crate) domain: SpaceAxisDomain,
@@ -3196,6 +3251,7 @@ pub(crate) struct ImportedSpaceDomainAxis {
 
 pub(crate) struct ImportedSpaceDomainMethod {
     pub(crate) name: radix_lexer::Symbol,
+    pub(crate) origin: Option<radix_types::space::SpaceMemberOrigin>,
     pub(crate) order: u32,
     pub(crate) return_ty: TypeId,
     pub(crate) axis_deps: Vec<u32>,
@@ -3225,6 +3281,7 @@ pub(crate) fn import_space_domain_parts(
         let order = u32::try_from(idx).unwrap_or(u32::MAX);
         axes.push(ImportedSpaceDomainAxis {
             name: interner.intern(&axis.name),
+            origin: axis.origin.clone(),
             order,
             ty: import_interface_type_with_resolver(&axis.ty, types, interner, resolver)?,
             domain: import_space_axis_domain(&axis.domain, types, interner, resolver)?,
@@ -3237,6 +3294,7 @@ pub(crate) fn import_space_domain_parts(
         let order = u32::try_from(idx).unwrap_or(u32::MAX);
         methods.push(ImportedSpaceDomainMethod {
             name: interner.intern(&method.name),
+            origin: method.origin.clone(),
             order,
             return_ty: import_interface_type_with_resolver(
                 &method.return_ty,

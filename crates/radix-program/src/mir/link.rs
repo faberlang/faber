@@ -2059,8 +2059,8 @@ pub(super) fn rewrite_stmt(
         | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop
         | HirStatementKind::UnsupportedReduceStop
-        | HirStatementKind::Break
-        | HirStatementKind::Continue
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Pass => {}
     }
 }

@@ -147,6 +147,7 @@ fn rebuild_scope_state(model: &ScopeStateModel) -> ControlScopeState {
             rumpe_used: false,
             resource_depth: res_depth,
             hir_id: None,
+            target_id: None,
         });
     }
     // Replay monotonic capture depth: advance `capture_depth` through 1..=model.capture_depth,
@@ -275,7 +276,7 @@ fn apply_scope_op(state: &mut ControlScopeState, model: &mut ScopeStateModel, op
             if model.breakables.len() >= 2 {
                 return false;
             }
-            state.push_breakable(Some(MirBlockId(0)), MirBlockId(0), None);
+            state.push_breakable(Some(MirBlockId(0)), MirBlockId(0), None, None);
             model.breakables.push(model.resource_scopes.len());
             true
         }

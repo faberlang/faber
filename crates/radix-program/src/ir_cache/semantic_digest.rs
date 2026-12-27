@@ -60,7 +60,7 @@ use super::{
 };
 
 /// Schema version of the semantic interface digest framing contract.
-pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 2;
+pub const SEMANTIC_DIGEST_SCHEMA_VERSION: u32 = 3;
 
 const SEMANTIC_DIGEST_DOMAIN_V1: &[u8] = b"faber.ir-cache.semantic-digest.v1\0";
 
@@ -1264,6 +1264,7 @@ fn write_space_domain_axis<S: SemanticFrameSink>(
     axis: &SummarySpaceDomainAxis,
 ) -> Result<(), SemanticDigestError> {
     write_str(sink, &axis.name)?;
+    write_opt(sink, axis.origin.as_ref(), write_space_member_origin)?;
     write_type(sink, &axis.ty)?;
     write_space_axis_domain(sink, &axis.domain)?;
     write_index(sink, &axis.extent)?;
@@ -1275,12 +1276,26 @@ fn write_space_domain_method<S: SemanticFrameSink>(
     method: &SummarySpaceDomainMethod,
 ) -> Result<(), SemanticDigestError> {
     write_str(sink, &method.name)?;
+    write_opt(sink, method.origin.as_ref(), write_space_member_origin)?;
     write_type(sink, &method.return_ty)?;
     write_slice(sink, &method.axis_deps, |s, ord| write_u32(s, *ord))?;
     write_slice(sink, &method.size_bindings, |s, (name, index)| {
         write_str(s, name)?;
         write_index(s, index)
     })
+}
+
+fn write_space_member_origin<S: SemanticFrameSink>(
+    sink: &mut S,
+    origin: &radix_types::space::SpaceMemberOrigin,
+) -> Result<(), SemanticDigestError> {
+    write_str(sink, &origin.provider)?;
+    write_opt(sink, origin.package.as_ref(), |s, package| {
+        write_str(s, package)
+    })?;
+    write_slice(sink, &origin.module_path, |s, part| write_str(s, part))?;
+    write_str(sink, &origin.space)?;
+    write_str(sink, &origin.member)
 }
 
 fn write_space_axis_value<S: SemanticFrameSink>(

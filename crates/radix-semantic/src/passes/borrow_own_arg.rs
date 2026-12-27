@@ -375,10 +375,11 @@ impl BorrowChecker<'_> {
 /// returns from the closure, so neither stops the outer body from repeating. Any qualifying exit
 /// is enough: this visitor does not prove reachability or that every path leaves. Only loop depth
 /// is tracked; a breakable non-loop block does not establish a separate break target here.
-fn block_may_leave(block: &HirBlock) -> bool {
+pub(crate) fn block_may_leave(block: &HirBlock) -> bool {
     let mut finder = LeaveFinder {
         found: false,
         loop_depth: 0,
+        inner_loops: Vec::new(),
     };
     finder.visit_block(block);
     finder.found
@@ -390,14 +391,26 @@ struct LeaveFinder {
     found: bool,
     /// Zero denotes the loop body being checked, not the absence of an enclosing loop.
     loop_depth: u32,
+    /// Owning expression IDs of loops opened inside the visited subtree.
+    inner_loops: Vec<radix_hir::HirId>,
 }
 
 impl HirVisitor for LeaveFinder {
-    /// Treat a return at any loop depth as an exit, but count breaks only at depth zero.
+    /// Treat a return at any loop depth as an exit, count unlabeled breaks only
+    /// at depth zero, and count targeted jumps whose owner lies outside `inner_loops`.
     fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
-        let leaves = match stmt.kind {
+        let leaves = match &stmt.kind {
             HirStatementKind::Return(_) => true,
-            HirStatementKind::Break => self.loop_depth == 0,
+            HirStatementKind::Break(None) => self.loop_depth == 0,
+            HirStatementKind::Break(Some(target)) | HirStatementKind::Continue(Some(target)) => {
+                match target.target_id {
+                    Some(id) => {
+                        let owner = crate::passes::normal_exit::control_target_owner(id);
+                        !self.inner_loops.contains(&owner)
+                    }
+                    None => self.loop_depth == 0,
+                }
+            }
             _ => false,
         };
         if leaves {
@@ -416,7 +429,9 @@ impl HirVisitor for LeaveFinder {
             | HirExpressionKind::ForFields { .. }
             | HirExpressionKind::ForRange { .. } => {
                 self.loop_depth += 1;
+                self.inner_loops.push(expr.id);
                 walk_expr(self, expr);
+                self.inner_loops.pop();
                 self.loop_depth -= 1;
             }
             _ => walk_expr(self, expr),

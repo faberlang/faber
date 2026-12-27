@@ -2557,3 +2557,7 @@ mod record_param_tests;
 #[cfg(test)]
 #[path = "lane/return_target_test.rs"]
 mod return_target_tests;
+
+#[cfg(test)]
+#[path = "lane/targeted_control_test.rs"]
+mod targeted_control_tests;

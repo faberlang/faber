@@ -3661,3 +3661,26 @@ fn validate_hir_artifact_accepts_derived_space_with_inline_refine() {
     crate::validate_hir_artifact(&artifact)
         .expect("derived space with inline Refine constraint must validate cleanly");
 }
+
+#[test]
+fn validate_rejects_targeted_jump_with_empty_coordinates() {
+    let mut artifact = crate::test_support::text_stub_artifact();
+    stub_function(&mut artifact).body = Some(HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(90),
+            kind: HirStatementKind::Break(Some(radix_hir::HirControlTarget {
+                coordinates: Vec::new(),
+                target_id: None,
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    let err = crate::validate_hir_artifact(&artifact)
+        .expect_err("empty targeted jump coordinates must be rejected");
+    assert!(matches!(
+        err,
+        crate::error::HirArtifactError::MalformedSnapshot { kind: "hir", .. }
+    ));
+}

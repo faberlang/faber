@@ -265,6 +265,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id: iter.target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
@@ -949,6 +950,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
+            target_id: iter.target_id,
         });
         self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
@@ -1013,6 +1015,37 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::ForLockstep { thread: Some(_), .. }) {
             return self.refuse_lockstep_lane(expr.span, "lockstep lane is not the selected launch region");
         }
+        let thread = match &expr.kind {
+            HirExpressionKind::ForLockstep { thread, .. } => *thread,
+            _ => None,
+        };
+        self.with_lane_owner(thread, expr.id, |builder, target_id| {
+            builder.lower_itera_lockstep_expr_with_target(
+                sources,
+                coordinates,
+                bindings,
+                body,
+                expr,
+                capture,
+                target_id,
+            )
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lockstep entry threads optional capture and control target id"
+    )]
+    fn lower_itera_lockstep_expr_with_target(
+        &mut self,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        expr: &HirExpression,
+        capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
+    ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
@@ -1026,7 +1059,7 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
         {
-            return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         // Mixed direct range and collection heads share the guarded cursor path.
         if !self.is_device_lowering()
@@ -1040,7 +1073,7 @@ impl FunctionBuilder<'_> {
                 .iter()
                 .any(|source| !matches!(source.kind, HirExpressionKind::Range { .. }))
         {
-            return self.lower_mixed_lockstep(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_mixed_lockstep(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         // Inspect the entire head before evaluating any source, including
         // ranges held in bindings rather than written as literals.
@@ -1359,6 +1392,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -1393,6 +1427,10 @@ impl FunctionBuilder<'_> {
     /// Nonliteral entries, large counts, and out-of-carrier endpoints use
     /// guarded cursors so entry evaluation and overflow checks are retained.
     /// The indexed path refuses unrepresentable literal starts or strides.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lockstep range lowering carries optional capture and target id"
+    )]
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1401,6 +1439,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         let span = expr.span;
         if coordinates.len() > 1 {
@@ -1429,7 +1468,7 @@ impl FunctionBuilder<'_> {
             }
             _ => false,
         }) {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
@@ -1488,7 +1527,15 @@ impl FunctionBuilder<'_> {
             // The indexed path elides constant endpoint evaluation. An endpoint
             // outside the walk carrier must instead take the checked entry path.
             if i64::try_from(end_value).is_err() {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+                return self.lower_dynamic_lockstep_ranges(
+                    sources,
+                    coordinates,
+                    bindings,
+                    body,
+                    expr,
+                    capture,
+                    target_id,
+                );
             }
             axes.push(LockstepRangeAxis { start, stride, authored, ascending: !*descending, length });
             // Inspect every axis before emitting a trap. A later dynamic bound or
@@ -1518,7 +1565,7 @@ impl FunctionBuilder<'_> {
             .map(|axis| axis.length)
             .collect::<Option<Vec<_>>>()
         else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         };
         if !lengths.iter().all(|length| *length == lengths[0]) {
             self.errors
@@ -1526,7 +1573,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let Ok(shared_length) = i64::try_from(lengths[0]) else {
-            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture, target_id);
         };
         // The indexed offset is multiplied in signed i64 before the start is
         // applied. A representable final member alone does not prove that
@@ -1539,7 +1586,15 @@ impl FunctionBuilder<'_> {
                 i128::from(axis.start) - offset
             };
             if i64::try_from(offset).is_err() || (shared_length > 0 && i64::try_from(last).is_err()) {
-                return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr, capture);
+                return self.lower_dynamic_lockstep_ranges(
+                    sources,
+                    coordinates,
+                    bindings,
+                    body,
+                    expr,
+                    capture,
+                    target_id,
+                );
             }
         }
 
@@ -1644,6 +1699,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -1723,6 +1779,10 @@ impl FunctionBuilder<'_> {
         });
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mixed lockstep lowering carries optional capture and target id"
+    )]
     fn lower_mixed_lockstep(
         &mut self,
         sources: &[HirExpression],
@@ -1731,6 +1791,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         enum Axis {
             Range(
@@ -2041,6 +2102,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -2096,6 +2158,10 @@ impl FunctionBuilder<'_> {
 
     // Compare exact extent keys before walking guarded cursors in parallel.
     // The keys avoid overflowing signed counts spanning the integer carrier.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "dynamic lockstep lowering carries optional capture and target id"
+    )]
     fn lower_dynamic_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -2104,6 +2170,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
         capture: Option<&[(&HirExpression, MirType)]>,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<MirOperand> {
         use super::range_loop::RangeAdmission;
         let span = expr.span;
@@ -2369,6 +2436,7 @@ impl FunctionBuilder<'_> {
             rumpe_used: false,
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
+            target_id,
         });
         let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
         self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
@@ -2579,6 +2647,7 @@ impl FunctionBuilder<'_> {
                 rumpe_used: false,
                 resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: Some(expr.id),
+                target_id: Some(radix_hir::ControlTargetId::Sequential(expr.id, 0)),
             });
             self.visit_block(&step.body);
             self.scopes.breakables.pop();
@@ -2725,7 +2794,7 @@ impl FunctionBuilder<'_> {
                 span: expr.span,
             });
             let exit = self.fresh_block(expr.span);
-            self.with_breakable(Some(exit), exit, None, |builder| {
+            self.with_breakable(Some(exit), exit, None, None, |builder| {
                 builder.with_return_target(
                     super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result: result, ty: result_ty }),
                     |builder| builder.visit_block(&step.body),
@@ -2950,6 +3019,7 @@ impl FunctionBuilder<'_> {
                     rumpe_used: false,
                     resource_depth: self.scopes.resource_scopes.len(),
                     hir_id: iter.hir_id,
+                    target_id: iter.target_id,
                 });
                 self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
                 let Some(ctx) = self.scopes.breakables.pop() else {

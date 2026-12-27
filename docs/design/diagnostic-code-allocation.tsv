@@ -2111,3 +2111,9 @@ E2026	SpacePointCoordinateOutOfDomain	Error			active
 E2027	SpacePointExcludedByPredicate	Error			active
 E2028	SpacePointCoordinateImmutable	Error			active
 E2029	SpaceLoopBinderArity	Error			active
+E2030	SpaceSetIncompatible	Error			active
+E2031	SpaceReductionBinderArity	Error			active
+E2032	ApudCoordinateShadowing	Error	SEM010	apud_coordinate_shadowing	active
+E2033	TargetedControlUnknownCoordinate	Error	SEM010	targeted_control_unknown_coordinate	active
+E2034	TargetedControlGroupMismatch	Error	SEM010	targeted_control_group_mismatch	active
+E2035	TargetedControlCrossesBoundary	Error	SEM010	targeted_control_crosses_boundary	active

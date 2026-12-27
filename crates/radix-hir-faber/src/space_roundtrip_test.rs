@@ -163,6 +163,25 @@ fn collect_def_names(
 }
 
 #[test]
+fn space_relations_roundtrip_across_core_locales() {
+    let source = r#"
+space Grid { axis size x ∈ [1, 2, 3] }
+space Small = Grid { with x ≼ 2 }
+fn check(point<Grid> p) → bool {
+    return (p ∈ Small) and (p ∉ Small) and (Small ⊂ Grid) and (Small ⊆ Grid)
+        and (Grid ⊃ Small) and (Grid ⊇ Small) and (Small ≢ Grid)
+}
+"#;
+    let (canonical, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Preserve);
+    let (latin, _, _) = analyze_and_emit(source, "en", "la", FormatStyle::Preserve);
+    for glyph in ["∈", "∉", "⊂", "⊆", "⊃", "⊇", "≢"] {
+        assert!(latin.contains(glyph), "missing {glyph}: {latin}");
+    }
+    let (roundtrip, _, _) = analyze_and_emit(&latin, "la", "en", FormatStyle::Preserve);
+    assert_eq!(roundtrip, canonical);
+}
+
+#[test]
 fn space_formatting_is_idempotent_and_preserves_grouping_polarity_and_therefore() {
     let source = "\
 space Patch<size Side> {
@@ -179,13 +198,12 @@ space A {
     axis size x ∈ [1, 2]
 }
 
-space B {
-    axis size y ∈ [3, 4]
-}
+space B = A { with x ≡ 0 }
 
 space C {
     axis size z ∈ [5, 6]
 }
+space D = A { with x ≡ 2 }
 
 space Small = Patch<size 8> {
     with edge ≼ 4
@@ -196,21 +214,21 @@ space SingleRefine = Patch<size 8> { with edge ≼ 4 }
 
 space Grouped = (A ∪ B) × C
 
-space Ungrouped = A ∪ B × C
+space Ungrouped = A × C ∪ B × C
 
-space LeftDiff = A ∖ B ∖ C
+space LeftDiff = A ∖ B ∖ D
 
-space RightDiff = A ∖ (B ∖ C)
+space RightDiff = A ∖ (B ∖ D)
 
-space RefineProduct = (A × B) { with x ≡ 1 }
+space RefineProduct = (A × C) { with x ≡ 1 }
 
-space ProductWithRefine = A × B { with y ≡ 3 }
+space ProductWithRefine = A × C { with z ≡ 5 }
 
-fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A ∪ B × C> r) → point<A ∖ (B ∖ C)> {
+fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A × C ∪ B × C> r) → point<A ∖ (B ∖ D)> {
     let point<Patch<size 8>> updated ← point<Patch<size 8>> { edge ← 4 } from p
     let point<Small> refined ← point<Small> { edge ← 4, channels ← 1 }
-    let point<A ∖ B> empty ← point<A ∖ B> {}
-    return point<A ∖ (B ∖ C)> { x ← 1 }
+    let point<A ∖ B> empty ← point<A ∖ B> { x ← 1 }
+    return point<A ∖ (B ∖ D)> { x ← 1 }
 }
 ";
 
@@ -254,23 +272,23 @@ fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A ∪ B × C> r)
             "must retain `(A ∪ B) × C` grouping:\n{first}"
         );
         assert!(
-            first.contains("space Ungrouped = A ∪ B × C"),
-            "must retain `A ∪ B × C` grouping:\n{first}"
+            first.contains("space Ungrouped = A × C ∪ B × C"),
+            "must retain `A × C ∪ B × C` grouping:\n{first}"
         );
         assert!(
-            first.contains("space LeftDiff = A ∖ B ∖ C"),
-            "must retain `A ∖ B ∖ C`:\n{first}"
+            first.contains("space LeftDiff = A ∖ B ∖ D"),
+            "must retain `A ∖ B ∖ D`:\n{first}"
         );
         assert!(
-            first.contains("space RightDiff = A ∖ (B ∖ C)"),
-            "must retain `A ∖ (B ∖ C)`:\n{first}"
+            first.contains("space RightDiff = A ∖ (B ∖ D)"),
+            "must retain `A ∖ (B ∖ D)`:\n{first}"
         );
         assert!(
-            first.contains("space RefineProduct = (A × B) { with x ≡ 1 }"),
-            "must retain `(A × B) {{ with x ≡ 1 }}`:\n{first}"
+            first.contains("space RefineProduct = (A × C) { with x ≡ 1 }"),
+            "must retain `(A × C) {{ with x ≡ 1 }}`:\n{first}"
         );
         assert!(
-            first.contains("space ProductWithRefine = A × B { with y ≡ 3 }"),
+            first.contains("space ProductWithRefine = A × C { with z ≡ 5 }"),
             "must retain `A × B {{ with y ≡ 3 }}`:\n{first}"
         );
         assert!(
@@ -278,12 +296,12 @@ fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A ∪ B × C> r)
             "must retain grouping in point<(A ∪ B) × C>:\n{first}"
         );
         assert!(
-            first.contains("point<A ∪ B × C>"),
-            "must retain precedence in point<A ∪ B × C>:\n{first}"
+            first.contains("point<A × C ∪ B × C>"),
+            "must retain precedence in point<A × C ∪ B × C>:\n{first}"
         );
         assert!(
-            first.contains("point<A ∖ (B ∖ C)>"),
-            "must retain right-assoc grouping in point<A ∖ (B ∖ C)>:\n{first}"
+            first.contains("point<A ∖ (B ∖ D)>"),
+            "must retain right-assoc grouping in point<A ∖ (B ∖ D)>:\n{first}"
         );
         assert!(
             first.contains("point<Patch<size 8>> { edge ← 4 } from p"),
@@ -316,29 +334,29 @@ fn build(point<Patch<size 8>> p, point<(A ∪ B) × C> q, point<A ∪ B × C> r)
         );
         assert_eq!(
             find_derived(&hir1, &interner1, "Ungrouped"),
-            "[A ∪ [B × C]]"
+            "[[A × C] ∪ [B × C]]"
         );
         assert_eq!(
             find_derived(&hir2, &interner2, "Ungrouped"),
-            "[A ∪ [B × C]]"
+            "[[A × C] ∪ [B × C]]"
         );
-        assert_eq!(find_derived(&hir1, &interner1, "LeftDiff"), "[[A ∖ B] ∖ C]");
-        assert_eq!(find_derived(&hir2, &interner2, "LeftDiff"), "[[A ∖ B] ∖ C]");
+        assert_eq!(find_derived(&hir1, &interner1, "LeftDiff"), "[[A ∖ B] ∖ D]");
+        assert_eq!(find_derived(&hir2, &interner2, "LeftDiff"), "[[A ∖ B] ∖ D]");
         assert_eq!(
             find_derived(&hir1, &interner1, "RightDiff"),
-            "[A ∖ ([B ∖ C])]"
+            "[A ∖ ([B ∖ D])]"
         );
         assert_eq!(
             find_derived(&hir2, &interner2, "RightDiff"),
-            "[A ∖ ([B ∖ C])]"
+            "[A ∖ ([B ∖ D])]"
         );
         assert_eq!(
             find_derived(&hir1, &interner1, "RefineProduct"),
-            "([A × B]){with}"
+            "([A × C]){with}"
         );
         assert_eq!(
             find_derived(&hir1, &interner1, "ProductWithRefine"),
-            "[A × B{with}]"
+            "[A × C{with}]"
         );
     }
 }
@@ -360,9 +378,7 @@ space A {
     axis size x ∈ [1, 2]
 }
 
-space B {
-    axis size y ∈ [3, 4]
-}
+space B = A { with x ≡ 0 }
 
 space C {
     axis size z ∈ [5, 6]
@@ -375,17 +391,17 @@ space Small = Patch<size 8> {
 
 space Grouped = (A ∪ B) × C
 
-space Ungrouped = A ∪ B × C
+space Ungrouped = A × C ∪ B × C
 
 space MultilineDiff = A
     ∖ B
-    ∖ C
+    ∖ B
 
 fn use_points(point<Patch<size 8>> p, list<point<Patch<size 16>>> ps) → point<(A ∪ B) × C> {
     let point<Patch<size 8>> next ← point<Patch<size 8>> { edge ← 4 } from p
     let point<Small> refined ← point<Small> { edge ← 4, channels ← 1 }
-    let point<A ∖ B> empty ← point<A ∖ B> {}
-    return point<(A ∪ B) × C> { x ← 1 }
+    let point<A ∖ B> empty ← point<A ∖ B> { x ← 1 }
+    return point<(A ∪ B) × C> { x ← 1, z ← 5 }
 }
 ";
 
@@ -420,11 +436,11 @@ fn use_points(point<Patch<size 8>> p, list<point<Patch<size 16>>> ps) → point<
         "{la_code}"
     );
     assert!(
-        la_code.contains("spatium Ungrouped = A ∪ B × C"),
+        la_code.contains("spatium Ungrouped = A × C ∪ B × C"),
         "{la_code}"
     );
     assert!(
-        la_code.contains("spatium MultilineDiff = A ∖ B ∖ C"),
+        la_code.contains("spatium MultilineDiff = A ∖ B ∖ B"),
         "{la_code}"
     );
     assert!(
@@ -499,7 +515,7 @@ fn use_points(point<Patch<size 8>> p, list<point<Patch<size 16>>> ps) → point<
         .expect("MultilineDiff space");
     assert_eq!(
         space_expr_shape(&interner_rt, diff.derived.as_ref().unwrap()),
-        "[[A ∖ B] ∖ C]"
+        "[[A ∖ B] ∖ B]"
     );
 
     // Check Type::Point and PointConstruct in `use_points`.
@@ -769,7 +785,7 @@ space Patch<size Side> {
     fn samples() → size ∴ edge * edge
 }
 
-space Combined = (Patch<size 8> ∪ Patch<size 16>) { with edge ≼ 4 }
+space Combined = (Patch<size 8> ∪ Patch<size 8>) { with edge ≼ 4 }
 
 fn make_pt(point<Patch<size 8>> p) → point<Patch<size 8>> {
     return point<Patch<size 8>> { edge ← 4 } from p
@@ -789,13 +805,8 @@ spatium A {
     axis magnitudo x ∈ [1, 2]
 }
 
-spatium B {
-    axis magnitudo y ∈ [3, 4]
-}
-
-spatium C {
-    axis magnitudo z ∈ [5, 6]
-}
+spatium B = A { cum x ≡ 2 }
+spatium C = A { cum x ≡ 0 }
 
 spatium InterUnion = A ∩ (B ∪ C)
 

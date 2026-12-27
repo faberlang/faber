@@ -918,6 +918,7 @@ impl Resolver {
             axis_defs_by_order.push(axis_def_id);
             axes.push(radix_types::SpaceAxisSpec {
                 def_id: axis_def_id,
+                origin: axis.origin,
                 name: axis.name,
                 order: axis.order,
                 ty: axis.ty,
@@ -946,6 +947,7 @@ impl Resolver {
                 .collect();
             methods.push(radix_types::SpaceMethodSpec {
                 def_id: method_def_id,
+                origin: method.origin,
                 name: method.name,
                 order: method.order,
                 return_ty: method.return_ty,

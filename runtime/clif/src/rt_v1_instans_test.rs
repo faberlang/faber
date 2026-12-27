@@ -360,3 +360,57 @@ fn valor_get_array_or_preserves_typed_and_normalizes_value_elements() {
         });
     }
 }
+
+#[test]
+fn genus_field_extraction_is_atomic_and_bare_getters_reject_invalid_values() {
+    unsafe {
+        with_run_arena(Vec::new(), |raw| {
+            let arena = raw.cast::<Arena>();
+            let name = text_new(arena, b"x");
+            let missing = text_new(arena, b"missing");
+            let record = crate::values::__faber_clif_v1_record_new(arena, std::ptr::null(), 0);
+            crate::values::__faber_clif_v1_record_set(arena, record, 0, name, TAG_INT, 42);
+            let value = Present {
+                tag: crate::values::TAG_STRUCT,
+                bits: record as i64,
+            };
+            let names = [name, missing];
+            let kinds = [4, 4];
+            let mut policies = [0, 0];
+            let mut outs = [7, 9];
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    2,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr()
+                ),
+                0
+            );
+            assert_eq!(outs, [7, 9]);
+            policies[1] = 1;
+            assert_eq!(
+                __faber_rt_v1_valor_get_genus(
+                    arena,
+                    &value,
+                    2,
+                    names.as_ptr(),
+                    kinds.as_ptr(),
+                    policies.as_ptr(),
+                    outs.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(outs, [42, 9]);
+            assert!(
+                !__faber_rt_v1_valor_get_genus_or(arena, &value, std::ptr::null_mut()).is_null()
+            );
+            assert!(__faber_rt_v1_valor_get_ascii(arena, &value).is_null());
+            assert!(__faber_rt_v1_valor_get_octeti(arena, &value).is_null());
+            assert!(__faber_rt_v1_valor_get_array(arena, &value).is_null());
+        });
+    }
+}

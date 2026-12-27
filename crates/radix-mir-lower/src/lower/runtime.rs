@@ -465,6 +465,27 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if receiver
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            && let Some(arg) = args.first()
+            && arg
+                .expr
+                .ty
+                .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+            && let Some(interner) = self.context.interner
+        {
+            let relation = match interner.resolve(method) {
+                "subset" | "__faber_glyph_inclusion:subset" => Some(radix_types::space::SpaceRelation::Subset),
+                "subseteq" | "__faber_glyph_inclusion:subseteq" => Some(radix_types::space::SpaceRelation::SubsetEq),
+                "supset" | "__faber_glyph_inclusion:supset" => Some(radix_types::space::SpaceRelation::Superset),
+                "supseteq" | "__faber_glyph_inclusion:supseteq" => Some(radix_types::space::SpaceRelation::SupersetEq),
+                _ => None,
+            };
+            if let Some(relation) = relation {
+                return self.lower_space_relation(receiver, &arg.expr, relation, expr);
+            }
+        }
         if let Some(ty) = receiver.ty
             && let Type::Point(space_ref) = self
                 .normalized_type(self.method_receiver_payload_id(ty))
