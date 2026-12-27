@@ -110,6 +110,9 @@ function makeDirectHarness() {
   imports.push(["faber_rt_v1", "__faber_rt_v1_err_leave", errClearTypeIdx]);
   imports.push(["faber_rt_v1", "__faber_rt_v1_err_is_set", errTypeIdx]);
   imports.push(["faber_rt_v1", "__faber_rt_v1_err_take", errTextTypeIdx]);
+  imports.push(["faber_rt_v1", "__faber_rt_v1_val_to_json", 0]);
+  imports.push(["faber_rt_v1", "__faber_rt_v1_json_to_val", 0]);
+  imports.push(["faber_rt_v1", "__faber_rt_v1_display_desc", 11]);
 
   const typeBody = [
     ...encUleb(types.length),
@@ -153,6 +156,9 @@ function makeDirectHarness() {
     "err_leave",
     "err_is_set",
     "err_take",
+    "val_to_json",
+    "json_to_val",
+    "display_desc",
   ];
   const exportBody = [
     ...encUleb(exportNames.length + 1),
@@ -285,6 +291,30 @@ async function runDirectUnitTests() {
   ex.schema_register(11, intern("PriceDef"), intern("amount\tamount\t0\td64\td:9.75"));
   const defaultedDef = Number(ex.val_to_desc(emptyBox, intern("rec:11"), 0));
   assert.equal(readText(ex.d64_to_string(ex.field_get_i32(defaultedDef, 0))), "9.75");
+  assert.equal(inst.handles.get(unboxedPrice).fieldKinds, "h");
+  assert.equal(readText(ex.display_desc(BigInt(unboxedPrice), intern("rec:9"))), "Price { amount = 12.345 }");
+
+  // Convert an anonymous JSON-compatible record into an optional d64 field,
+  // then round-trip it through the runtime's JSON/value bridge.
+  ex.schema_register(12, intern("__record_12"), intern("amount\tamount\t0\td64"));
+  ex.schema_register(13, intern("OptionalPrice"), intern("amount\tamount\t1\td64"));
+  const source = ex.val_from_desc(BigInt(ex.struct_d64(12, priceD)), intern("rec:12"));
+  const jsonValue = ex.json_to_val(ex.val_to_json(source));
+  const optionalPrice = Number(ex.val_to_desc(jsonValue, intern("rec:13"), 1));
+  const optional = inst.handles.get(ex.field_get_i32(optionalPrice, 0));
+  assert.equal(inst.handles.get(optionalPrice).fieldKinds, "h");
+  assert.equal(optional.elemKind, 3);
+  assert.equal(optional.present, true);
+  assert.equal(readText(ex.d64_to_string(Number(optional.value))), "12.345");
+  const optionalBox = ex.val_from_desc(BigInt(optionalPrice), intern("rec:13"));
+  const optionalAgain = Number(ex.val_to_desc(ex.json_to_val(ex.val_to_json(optionalBox)), intern("rec:13"), 1));
+  const again = inst.handles.get(ex.field_get_i32(optionalAgain, 0));
+  assert.equal(again.elemKind, 3);
+  assert.equal(readText(ex.d64_to_string(Number(again.value))), "12.345");
+  const absentPrice = Number(ex.val_to_desc(emptyBox, intern("rec:13"), 0));
+  const absent = inst.handles.get(ex.field_get_i32(absentPrice, 0));
+  assert.equal(absent.elemKind, 3);
+  assert.equal(absent.present, false);
 
   console.log("[PASS] d64_ranged_and_fixes direct runtime tests");
 }
