@@ -1,7 +1,7 @@
 use super::*;
 
 /// How a math value image computes its one result.
-enum MathCompute {
+pub(super) enum MathCompute {
     /// A `ScalarMath` collection intrinsic.
     Scalar(MirMathFunction),
     /// A unary `Exp`/`Log` construct.
@@ -50,7 +50,7 @@ unsafe extern "C" fn reference_math_f64(
 }
 
 /// One float local holding the grid value, one computed result, returned.
-fn math_value_program(float: MirType, value: f64, compute: MathCompute) -> MirProgram {
+pub(super) fn math_value_program(float: MirType, value: f64, compute: MathCompute) -> MirProgram {
     let load = MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace::local(MirLocalId(0)),
@@ -122,7 +122,7 @@ fn math_value_program(float: MirType, value: f64, compute: MathCompute) -> MirPr
 }
 
 /// Lower a math value image against the MATH_F64 reference and return its cell.
-fn run_math_image(
+pub(super) fn run_math_image(
     types: &TypeTable,
     interner: &Interner,
     structs: &crate::StructMeta,

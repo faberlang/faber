@@ -2951,3 +2951,10 @@ mod wide_index_test;
 
 /// The call-boundary pair the entry frame declares; neither side runs here.
 unsafe extern "C" fn call_boundary_value(_arena: *const std::ffi::c_void) {}
+
+use jit_bare_test::{
+    BareIntPresent, bare_int_dyn_box, bare_int_opt_bits_or, bare_int_opt_some, bare_int_read_text,
+    bare_int_store_stmt, bare_int_union_has_tag,
+};
+use jit_math_test::{MathCompute, math_value_program, run_math_image};
+use jit_nonnative_test::trap_conversion_probe;

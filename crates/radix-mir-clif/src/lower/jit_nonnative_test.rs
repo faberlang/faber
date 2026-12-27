@@ -1582,7 +1582,7 @@ const TRAP_CONVERSION_EXIT: i32 = 87;
 /// emitted backstop trap ends the process with a signal. The flag is the
 /// failure class the interpreter also reports for a float truncation outside
 /// the exact width range (out of range, not a generic failure).
-unsafe extern "C" fn trap_conversion_probe(
+pub(super) unsafe extern "C" fn trap_conversion_probe(
     _arena: *mut std::ffi::c_void,
     _from: *const u8,
     _to: *const u8,

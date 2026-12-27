@@ -1,6 +1,6 @@
 use super::*;
 
-fn bare_int_store_stmt(
+pub(super) fn bare_int_store_stmt(
     destination: MirPlace,
     source: MirOperand,
     source_ty: MirType,
@@ -161,12 +161,12 @@ fn bare_int_unsigned_max_plus_one_traps_integer_overflow() {
 }
 
 #[repr(C)]
-struct BareIntPresent {
+pub(super) struct BareIntPresent {
     tag: i32,
-    bits: i64,
+    pub(super) bits: i64,
 }
 
-unsafe extern "C" fn bare_int_opt_some(
+pub(super) unsafe extern "C" fn bare_int_opt_some(
     _arena: *mut std::ffi::c_void,
     tag: i32,
     bits: i64,
@@ -174,7 +174,7 @@ unsafe extern "C" fn bare_int_opt_some(
     Box::into_raw(Box::new(BareIntPresent { tag, bits }))
 }
 
-unsafe extern "C" fn bare_int_opt_bits_or(
+pub(super) unsafe extern "C" fn bare_int_opt_bits_or(
     _arena: *mut std::ffi::c_void,
     handle: *const BareIntPresent,
     fallback: i64,
@@ -182,7 +182,7 @@ unsafe extern "C" fn bare_int_opt_bits_or(
     unsafe { handle.as_ref() }.map_or(fallback, |present| present.bits)
 }
 
-unsafe extern "C" fn bare_int_union_has_tag(
+pub(super) unsafe extern "C" fn bare_int_union_has_tag(
     _arena: *mut std::ffi::c_void,
     handle: *const BareIntPresent,
     tag: i32,
@@ -387,7 +387,7 @@ struct BareIntJsonProbe {
     forced_open_entry: Option<(i32, i64)>,
 }
 
-fn bare_int_read_text(ptr: *const u8) -> String {
+pub(super) fn bare_int_read_text(ptr: *const u8) -> String {
     if ptr.is_null() {
         return String::new();
     }
@@ -420,7 +420,7 @@ unsafe extern "C" fn bare_int_map_set(
         .push((key, val_tag, val_bits));
 }
 
-unsafe extern "C" fn bare_int_dyn_box(
+pub(super) unsafe extern "C" fn bare_int_dyn_box(
     _arena: *mut std::ffi::c_void,
     tag: i32,
     bits: i64,
