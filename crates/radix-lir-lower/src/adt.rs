@@ -1178,6 +1178,19 @@ impl FnLowerer<'_> {
         let Some(peeled) = peel_aliases(self.mir_ctx, raw_target) else {
             return Err(refuse("recursive-type-alias", &self.name));
         };
+        if let Some(res) = crate::extra_types::interface::expand_interface_target_defs(
+            self.mir_ctx,
+            peeled,
+            &self.name,
+        ) {
+            for def in res? {
+                let atom = TargetAtom::StructDef(def);
+                if !out.contains(&atom) {
+                    out.push(atom);
+                }
+            }
+            return Ok(());
+        }
         match self.types.get(peeled) {
             Type::Union(members) => {
                 for &m in members {
@@ -1195,20 +1208,6 @@ impl FnLowerer<'_> {
                 let atom = TargetAtom::Primitive(*p);
                 if !out.contains(&atom) {
                     out.push(atom);
-                }
-            }
-            Type::Interface(_) | Type::Intersection(_) => {
-                if let Some(res) = crate::extra_types::interface::expand_interface_target_defs(
-                    self.mir_ctx,
-                    peeled,
-                    &self.name,
-                ) {
-                    for def in res? {
-                        let atom = TargetAtom::StructDef(def);
-                        if !out.contains(&atom) {
-                            out.push(atom);
-                        }
-                    }
                 }
             }
             _ => {
@@ -1714,7 +1713,11 @@ impl FnLowerer<'_> {
                 matches!(self.types.get(b), Type::Struct(db) if da == *db)
             }
             (TargetAtom::Ty(a), TargetAtom::StructDef(db)) => {
-                matches!(self.types.get(a), Type::Struct(da) if *da == db)
+                match self.types.get(a) {
+                    Type::Struct(da) => *da == db,
+                    Type::Applied(..) => matches!(crate::extra_types::interface::expand_interface_target_defs(self.mir_ctx, a, &self.name), Some(Ok(defs)) if defs.contains(&db)),
+                    _ => false,
+                }
             }
             (TargetAtom::StructDef(da), TargetAtom::StructDef(db)) => da == db,
             _ => false,
