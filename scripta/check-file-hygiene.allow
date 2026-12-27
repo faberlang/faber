@@ -167,7 +167,6 @@
 3408 crates/radix-types/src/numeric_width.rs
 2236 runtime/clif/src/list.rs
 2982 runtime/clif/src/sermo.rs
-6854 runtime/clif/src/tensor.rs
 
 # Test .rs files (>= 4000 LOC)
 4168 crates/faber-device-runtime/src/device/session_dispatch_test.rs
