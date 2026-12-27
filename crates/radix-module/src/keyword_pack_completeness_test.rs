@@ -130,7 +130,7 @@ fn every_installed_pack_covers_grammar_keyword_rows() {
         let pack = owned_installed_pack(locale);
         for &key in &required {
             if !pack.keywords.contains_key(key)
-                && !super::tests::is_allowed_keyword_row_omission(locale, "keyword", key)
+                && !super::keyword_omissions_tests::is_allowed_keyword_row_omission(locale, "keyword", key)
             {
                 missing.push(format!("{locale}:{key}"));
             }
@@ -155,7 +155,7 @@ fn locale_sweep_translated_packs_cover_grammar_keyword_rows() {
         let pack = owned_installed_pack(locale);
         for &key in &required {
             if !pack.keywords.contains_key(key)
-                && !super::tests::is_allowed_keyword_row_omission(locale, "keyword", key)
+                && !super::keyword_omissions_tests::is_allowed_keyword_row_omission(locale, "keyword", key)
             {
                 missing.push(format!("{locale}:{key}"));
             }
@@ -258,7 +258,7 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
             .filter(|key| !keys.contains(**key))
             .filter(|key| {
                 !(section == "keywords"
-                    && super::tests::is_allowed_keyword_row_omission(locale, "keyword", key.as_str()))
+                    && super::keyword_omissions_tests::is_allowed_keyword_row_omission(locale, "keyword", key.as_str()))
                     && !(section == "intrinsics" && *locale != "en" && key.as_str() == "scatter")
             })
             .collect();
