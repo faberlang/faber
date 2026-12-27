@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./owner"
+import from "./middle"
+
++++ faber test
+import from "./owner" let owner
+import from "./middle" let middle
+
+test "private list before public scalar" {
+    mut owner.Catalog catalog ← owner.make_catalog()
+    assert middle.read(mut catalog) ≡ 21
+    assert catalog.marker ≡ 11
+}
