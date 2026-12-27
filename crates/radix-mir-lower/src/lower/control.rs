@@ -1047,11 +1047,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "unresolved_targeted_control"));
             return;
         };
-        if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) && self.is_device_lowering() {
-            self.errors
-                .push(MirError::unsupported(span, "device_targeted_lane_continue_pending"));
-            return;
-        }
         if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) {
             self.errors
                 .push(MirError::unsupported(span, "targeted_break_lane_refused"));
@@ -1248,11 +1243,6 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "unresolved_targeted_control"));
             return;
         };
-        if matches!(target_id, radix_hir::ControlTargetId::Lane(_)) && self.is_device_lowering() {
-            self.errors
-                .push(MirError::unsupported(span, "device_targeted_lane_continue_pending"));
-            return;
-        }
         let Some(idx) = self
             .scopes
             .breakables

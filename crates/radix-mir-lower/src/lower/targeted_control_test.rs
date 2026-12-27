@@ -610,4 +610,140 @@ fn bad(tensor<f32, [2, 2]> grid, mut tensor<f32, [2, 2]> out) {
             .any(|e| e.issue.ends_with("targeted_break_lane_refused")),
         "unexpected errors: {errs:?}"
     );
+
+    let device_break_lane = r#"
+kernel bad_device(tensor<f32, [2, 2]> grid, mut tensor<f32, [2, 2]> out) → void {
+    for from grid at [r, c] thread lane let cell {
+        for range 0 ‥ 2 at [t] {
+            let i64 _tb_r_c ← 0
+            break
+        }
+        out[[r, c]] ← cell
+    }
+}
+"#;
+    let errs = lower_patched(device_break_lane).expect_err("targeted break on device lane must fail");
+    assert!(
+        errs.iter()
+            .any(|e| e.issue.ends_with("targeted_break_lane_refused")),
+        "unexpected errors: {errs:?}"
+    );
+    assert!(
+        !errs
+            .iter()
+            .any(|e| e.issue.ends_with("device_targeted_lane_continue_pending")),
+        "must not emit stale pending error: {errs:?}"
+    );
+}
+
+#[test]
+fn device_targeted_lane_continue_lowers_all_lane_forms() {
+    let source = r#"
+kernel lane_range_1d(mut tensor<i64, [6]> out) → void {
+    for range 0 ‥ 6 at [i] thread lane {
+        if i % 2 ≡ 1 {
+            out[[i]] ← 100 + i
+            let i64 _tc_i ← 0
+            continue
+        }
+        out[[i]] ← i
+    }
+}
+
+kernel lane_range_2d(mut tensor<i64, [2, 3]> out) → void {
+    for range 0 ‥ 2, range 0 ‥ 3 at [r, c] thread lane {
+        for range 0 ‥ 3 at [k] {
+            if c ≡ 1 and k ≡ 1 {
+                out[[r, c]] ← 500 + r * 10 + c
+                let i64 _tc_r_c ← 0
+                continue
+            }
+        }
+        out[[r, c]] ← r * 10 + c
+    }
+}
+
+kernel lane_shaped_2d_nested(tensor<i32, [2, 3]> grid, mut tensor<i64, [2, 3]> out) → void {
+    for from grid at [r, c] thread lane let cell {
+        for range 0 ‥ 4 at [k] {
+            if cell ≡ 2 and k ≡ 1 {
+                out[[r, c]] ← 900 + k
+                let i64 _tc_r_c ← 0
+                continue
+            }
+        }
+        out[[r, c]] ← cell
+    }
+}
+
+kernel lane_comma_head_nested(tensor<i32, [2, 3]> grid, mut tensor<i64, [2, 3, 2]> out) → void {
+    for from grid, range 0 ‥ 2 at [r, c, d] thread lane let cell, step {
+        for range 0 ‥ 3 at [k] {
+            if d ≡ 1 and k ≡ 1 {
+                out[[r, c, d]] ← 700 + cell
+                let i64 _tc_r_c_d ← 0
+                continue
+            }
+        }
+        out[[r, c, d]] ← cell * 10 + step
+    }
+}
+
+kernel lane_lockstep_1d(tensor<i32, [4]> a, tensor<i32, [4]> b, mut tensor<i64, [4]> out) → void {
+    for from a with b at [i] thread lane let x with y {
+        if i ≡ 2 {
+            out[[i]] ← x + 100
+            let i64 _tc_i ← 0
+            continue
+        }
+        out[[i]] ← x + y
+    }
+}
+
+kernel group_suffix_continue(tensor<i32, [2, 4]> src, mut tensor<i64, [2, 4]> dst) → void {
+    for from src at [r] thread group {
+        for from src at [c] thread lane let v {
+            if c ≡ 2 {
+                dst[[r, c]] ← 99
+                let i64 _tc_c ← 0
+                continue
+            }
+            dst[[r, c]] ← v
+        }
+    }
+}
+
+kernel lane_multilevel_seq(tensor<i32, [4]> grid, mut tensor<i64, [4]> out) → void {
+    for from grid at [i] thread lane let cell {
+        mut i32 acc ← 0
+        for range 0 ‥ 4 at [a] {
+            for range 0 ‥ 4 at [b] {
+                if a ≡ 1 and b ≡ 1 {
+                    let i64 _tc_a ← 0
+                    continue
+                }
+                if a ≡ 3 and b ≡ 2 {
+                    let i64 _tb_a ← 0
+                    break
+                }
+                acc ← acc + a * 10 + b
+            }
+            acc ← acc + 1
+        }
+        out[[i]] ← acc + cell
+    }
+}
+"#;
+    let unit = lower_patched(source).expect("all device targeted lane continue forms must lower and validate");
+    for name in [
+        "lane_range_1d",
+        "lane_range_2d",
+        "lane_shaped_2d_nested",
+        "lane_comma_head_nested",
+        "lane_lockstep_1d",
+        "group_suffix_continue",
+        "lane_multilevel_seq",
+    ] {
+        let _ = find_fn(&unit, name);
+    }
 }
