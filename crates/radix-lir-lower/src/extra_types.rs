@@ -1216,16 +1216,16 @@ impl FnLowerer<'_> {
                 true
             }
             ValueRepr::Handle(HandleKind::BoxedStruct(def)) => {
-                let Ok(layout) = crate::deep_copy::unbox_nominal_for_ty(
+                let layout = crate::deep_copy::unbox_nominal_for_ty(
                     self.mir_ctx,
                     HandleKind::BoxedStruct(*def),
                     key_ty,
                     &self.name,
                     self.channel_handles,
-                ) else {
-                    return handle;
-                };
-                encode_key_desc_node_ext(self, &ValueRepr::Physical(layout), &mut buf, 0)
+                );
+                layout.is_ok_and(|layout| {
+                    encode_key_desc_node_ext(self, &ValueRepr::Physical(layout), &mut buf, 0)
+                })
             }
             ValueRepr::Physical(l)
                 if matches!(
@@ -1237,14 +1237,15 @@ impl FnLowerer<'_> {
             {
                 encode_key_desc_node_ext(self, key_repr, &mut buf, 0)
             }
-            _ => false,
+            _ => return handle,
         };
-        if !ok {
-            return handle;
-        }
-        let data_id = self.data.intern_bytes(&buf);
-        let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
-        let desc_ptr = self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8);
+        let desc_ptr = if ok {
+            let data_id = self.data.intern_bytes(&buf);
+            let base_ptr = self.emit_data_addr(&mut cursor.insts, data_id);
+            self.emit_ptr_offset(&mut cursor.insts, base_ptr, 8)
+        } else {
+            self.emit_const(&mut cursor.insts, radix_lir::Constant::NullPtr)
+        };
         let imp = self.imports.map_set_key_desc();
         self.call_rt_import_val(&mut cursor.insts, imp, &[handle, desc_ptr], Ty::Ptr)
     }
