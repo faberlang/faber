@@ -3105,6 +3105,22 @@ impl Resolver {
             .copied()
     }
 
+    /// Find the defining space of an axis or method declared in this resolver.
+    #[must_use]
+    pub fn space_member_owner(&self, member: DefId) -> Option<DefId> {
+        self.declarations
+            .spaces
+            .iter()
+            .find_map(|(&space, metadata)| {
+                metadata
+                    .axes
+                    .iter()
+                    .chain(&metadata.methods)
+                    .any(|(def_id, _)| *def_id == member)
+                    .then_some(space)
+            })
+    }
+
     /// Return the space metadata recorded for `space_def_id`.
     #[must_use]
     pub fn space_metadata(&self, space_def_id: DefId) -> Option<&state::SpaceMetadata> {

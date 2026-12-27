@@ -315,11 +315,29 @@ impl SpaceAxisDomain {
     }
 }
 
+/// Portable identity of an axis or method in its defining space and module.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpaceMemberOrigin {
+    /// Provider identity.
+    pub provider: String,
+    /// Optional package identity.
+    pub package: Option<String>,
+    /// Defining module path.
+    pub module_path: Vec<String>,
+    /// Defining space name.
+    pub space: String,
+    /// Original axis or method name.
+    pub member: String,
+}
+
 /// Typed, declaration-ordered metadata for one axis of a `spatium`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SpaceAxisSpec {
     /// Resolved axis definition identity (`HirSpaceAxis::def_id`).
     pub def_id: DefId,
+    /// Defining member identity when reconstructed from a portable interface.
+    #[serde(default)]
+    pub origin: Option<SpaceMemberOrigin>,
     /// Axis coordinate name in the matching interner.
     pub name: LexSymbol,
     /// Zero-based declaration position matching `HirSpaceDecl::axes`.
@@ -340,6 +358,9 @@ pub struct SpaceAxisSpec {
 pub struct SpaceMethodSpec {
     /// Resolved method definition identity (`HirSpaceMethod::def_id`).
     pub def_id: DefId,
+    /// Defining member identity when reconstructed from a portable interface.
+    #[serde(default)]
+    pub origin: Option<SpaceMemberOrigin>,
     /// Method name in the matching interner.
     pub name: LexSymbol,
     /// Zero-based declaration position matching `HirSpaceDecl::methods`.
@@ -362,6 +383,17 @@ pub enum SpaceProductError {
     Axis(LexSymbol),
     /// A method conflicts with another method or an axis.
     Method(LexSymbol),
+}
+
+/// Incompatible operands for a set operation on space coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceSetError {
+    /// A generic operand has not been specialized.
+    Unspecialized,
+    /// The operands do not describe the same axes and positions.
+    IncompatibleAxes,
+    /// The operands do not expose the same method bindings.
+    IncompatibleMethods,
 }
 
 /// Unary operator in a normalized static `spatium` membership predicate.
@@ -894,13 +926,15 @@ pub struct SpaceDomainSpec {
     pub predicate: SpacePredicateExpr,
 }
 
-/// Failure while specializing a parameterized `spatium` domain.
+/// Failure while resolving or specializing a `spatium` domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceSpecializeError {
     /// Generic argument count did not match `type_param_names`.
     ArityMismatch,
     /// A `size` parameter received a non-`Size` applied argument.
     SortMismatch,
+    /// A set expression combines incompatible axes or method bindings.
+    IncompatibleSpaceOperands,
     /// Substituting a concrete `size` caused invalid index arithmetic (e.g. negative or non-integral).
     Arithmetic {
         /// Name of the failing axis.
@@ -1037,6 +1071,70 @@ impl SpaceDomainMetrics {
 }
 
 impl SpaceDomainSpec {
+    /// Combine membership on the same typed, positioned axes.
+    pub fn set_operation(
+        &self,
+        right: &Self,
+        op: radix_syntax::SpaceBinOp,
+        types: &TypeTable,
+    ) -> Result<Self, SpaceSetError> {
+        if !self.type_param_names.is_empty() || !right.type_param_names.is_empty() {
+            return Err(SpaceSetError::Unspecialized);
+        }
+        if self.axes.len() != right.axes.len()
+            || !self.axes.iter().zip(&right.axes).all(|(a, b)| {
+                same_space_member(a.def_id, &a.origin, b.def_id, &b.origin)
+                    && a.name == b.name
+                    && a.order == b.order
+                    && types.equals(a.ty, b.ty)
+                    && compatible_axis_domains(&a.domain, &b.domain, types)
+            })
+        {
+            return Err(SpaceSetError::IncompatibleAxes);
+        }
+        if self.methods.len() != right.methods.len()
+            || !self.methods.iter().zip(&right.methods).all(|(a, b)| {
+                same_space_member(a.def_id, &a.origin, b.def_id, &b.origin)
+                    && a.name == b.name
+                    && types.equals(a.return_ty, b.return_ty)
+                    && a.axis_deps.len() == b.axis_deps.len()
+                    && a.axis_deps
+                        .iter()
+                        .zip(&b.axis_deps)
+                        .all(|(left, right_dep)| {
+                            let left_pos = self.axes.iter().position(|axis| axis.def_id == *left);
+                            let right_pos =
+                                right.axes.iter().position(|axis| axis.def_id == *right_dep);
+                            left_pos.is_some() && left_pos == right_pos
+                        })
+                    && a.size_bindings.len() == b.size_bindings.len()
+                    && a.size_bindings
+                        .iter()
+                        .zip(&b.size_bindings)
+                        .all(|((an, ai), (bn, bi))| {
+                            an == bn && compatible_size_indices(*ai, *bi, types)
+                        })
+            })
+        {
+            return Err(SpaceSetError::IncompatibleMethods);
+        }
+        let mut result = self.clone();
+        result.predicate = match op {
+            radix_syntax::SpaceBinOp::Union => {
+                SpacePredicateExpr::or(self.predicate.clone(), right.predicate.clone())
+            }
+            radix_syntax::SpaceBinOp::Intersection => {
+                SpacePredicateExpr::conjoin(self.predicate.clone(), right.predicate.clone())
+            }
+            radix_syntax::SpaceBinOp::Difference => SpacePredicateExpr::conjoin(
+                self.predicate.clone(),
+                SpacePredicateExpr::not(right.predicate.clone()),
+            ),
+            radix_syntax::SpaceBinOp::Product => return Err(SpaceSetError::IncompatibleAxes),
+        };
+        Ok(result)
+    }
+
     /// Combine independent axes, methods, and predicates in Cartesian product order.
     /// Rejects unspecialized operands and conflicting axis or method names.
     pub fn product(&self, right: &Self) -> Result<Self, SpaceProductError> {
@@ -1044,20 +1142,24 @@ impl SpaceDomainSpec {
             return Err(SpaceProductError::Unspecialized);
         }
         for axis in &right.axes {
-            if self
-                .axes
-                .iter()
-                .any(|left| left.name == axis.name || left.def_id == axis.def_id)
-            {
+            if self.axes.iter().any(|left| {
+                left.name == axis.name
+                    || same_space_member(left.def_id, &left.origin, axis.def_id, &axis.origin)
+            }) {
                 return Err(SpaceProductError::Axis(axis.name));
             }
         }
         for method in &self.methods {
             if right.axes.iter().any(|axis| axis.name == method.name)
-                || right
-                    .methods
-                    .iter()
-                    .any(|other| other.name == method.name || other.def_id == method.def_id)
+                || right.methods.iter().any(|other| {
+                    other.name == method.name
+                        || same_space_member(
+                            other.def_id,
+                            &other.origin,
+                            method.def_id,
+                            &method.origin,
+                        )
+                })
             {
                 return Err(SpaceProductError::Method(method.name));
             }
@@ -1251,6 +1353,7 @@ impl SpaceDomainSpec {
 
             specialized_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
+                origin: axis.origin.clone(),
                 name: axis.name,
                 order: axis.order,
                 ty: axis.ty,
@@ -1396,6 +1499,7 @@ impl SpaceDomainSpec {
 
             specialized_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
+                origin: axis.origin.clone(),
                 name: axis.name,
                 order: axis.order,
                 ty: axis.ty,
@@ -1731,6 +1835,7 @@ impl SpaceDomainSpec {
             let resolved_domain = axis.domain.resolve_concrete(types)?;
             resolved_axes.push(SpaceAxisSpec {
                 def_id: axis.def_id,
+                origin: axis.origin.clone(),
                 name: axis.name,
                 order: axis.order,
                 ty: axis.ty,
@@ -3017,6 +3122,79 @@ fn resolve_concrete_int(
     }
 }
 
+fn space_set_specialize_error(error: SpaceSetError) -> SpaceSpecializeError {
+    match error {
+        SpaceSetError::Unspecialized => SpaceSpecializeError::ArityMismatch,
+        SpaceSetError::IncompatibleAxes | SpaceSetError::IncompatibleMethods => {
+            SpaceSpecializeError::IncompatibleSpaceOperands
+        }
+    }
+}
+
+fn same_space_member(
+    a: DefId,
+    a_origin: &Option<SpaceMemberOrigin>,
+    b: DefId,
+    b_origin: &Option<SpaceMemberOrigin>,
+) -> bool {
+    a == b || matches!((a_origin, b_origin), (Some(a), Some(b)) if a == b)
+}
+
+fn compatible_size_indices(a: IndexId, b: IndexId, types: &TypeTable) -> bool {
+    match (
+        evaluate_index_dimension(a, types),
+        evaluate_index_dimension(b, types),
+    ) {
+        (Ok(Some(a)), Ok(Some(b))) => a == b,
+        _ => types.index_equals(a, b),
+    }
+}
+
+fn compatible_axis_values(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue, types: &TypeTable) -> bool {
+    if let (Some(a), Some(b)) = (lhs.as_i128(types), rhs.as_i128(types)) {
+        return a == b;
+    }
+    match (lhs, rhs) {
+        (SpaceAxisValue::SizeExpr(a), SpaceAxisValue::SizeExpr(b)) => types.index_equals(*a, *b),
+        _ => axis_values_strictly_equal(lhs, rhs),
+    }
+}
+
+fn compatible_axis_domains(
+    lhs: &SpaceAxisDomain,
+    rhs: &SpaceAxisDomain,
+    types: &TypeTable,
+) -> bool {
+    match (lhs, rhs) {
+        (SpaceAxisDomain::Values(a), SpaceAxisDomain::Values(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(x, y)| compatible_axis_values(x, y, types))
+        }
+        (
+            SpaceAxisDomain::IntRange {
+                start: a,
+                end: b,
+                inclusive: ai,
+                step: as_,
+            },
+            SpaceAxisDomain::IntRange {
+                start: c,
+                end: d,
+                inclusive: bi,
+                step: bs,
+            },
+        ) => {
+            ai == bi
+                && as_ == bs
+                && compatible_axis_values(a, c, types)
+                && compatible_axis_values(b, d, types)
+        }
+        _ => false,
+    }
+}
+
 fn axis_values_strictly_equal(lhs: &SpaceAxisValue, rhs: &SpaceAxisValue) -> bool {
     match (lhs, rhs) {
         (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => a == b,
@@ -4153,20 +4331,27 @@ impl TypeTable {
                 }
                 Ok(Some(base_spec))
             }
-            SpaceRef::Binary { left, right, .. } => {
-                let _ = self.resolve_space_ref_domain_readonly(left)?;
-                let _ = self.resolve_space_ref_domain_readonly(right)?;
-                Ok(None)
+            SpaceRef::Binary { left, op, right } => {
+                let left = self.resolve_space_ref_domain_readonly(left)?;
+                let right = self.resolve_space_ref_domain_readonly(right)?;
+                match (left, right, op) {
+                    (Some(left), Some(right), radix_syntax::SpaceBinOp::Product) => {
+                        Ok(left.product(&right).ok())
+                    }
+                    (Some(left), Some(right), op) => left
+                        .set_operation(&right, *op, self)
+                        .map(Some)
+                        .map_err(space_set_specialize_error),
+                    _ => Ok(None),
+                }
             }
         }
     }
 
     /// Resolve a [`SpaceRef`] (named, specialized, or refined) to its specialized [`SpaceDomainSpec`].
     ///
-    /// Returns `Ok(None)` when the underlying space declaration has no registered local
-    /// domain (for example, an imported space without domain metadata or a binary algebra
-    /// expression handled by later passes), while still validating any nested `Specialize`
-    /// operands inside binary expressions.
+    /// Returns `Ok(None)` when a declaration has no registered domain, while still
+    /// checking nested specializations and compatible set operands.
     ///
     /// # Errors
     /// Returns [`SpaceSpecializeError`] if specializing a parameterized space fails.
@@ -4192,10 +4377,19 @@ impl TypeTable {
                 }
                 Ok(Some(base_spec))
             }
-            SpaceRef::Binary { left, right, .. } => {
-                let _ = self.resolve_space_ref_domain(left)?;
-                let _ = self.resolve_space_ref_domain(right)?;
-                Ok(None)
+            SpaceRef::Binary { left, op, right } => {
+                let left = self.resolve_space_ref_domain(left)?;
+                let right = self.resolve_space_ref_domain(right)?;
+                match (left, right, op) {
+                    (Some(left), Some(right), radix_syntax::SpaceBinOp::Product) => {
+                        Ok(left.product(&right).ok())
+                    }
+                    (Some(left), Some(right), op) => left
+                        .set_operation(&right, *op, self)
+                        .map(Some)
+                        .map_err(space_set_specialize_error),
+                    _ => Ok(None),
+                }
             }
         }
     }

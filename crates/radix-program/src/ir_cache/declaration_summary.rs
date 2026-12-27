@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use super::{LogicalModuleId, Sha256Hex, StoreContractError};
 
 /// Schema version of the internal v1 declaration summary payload.
-pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 2;
+pub const DECLARATION_SUMMARY_SCHEMA_VERSION: u32 = 3;
 
 const INTERNAL_PROVIDER_NAME: &str = "ir-cache";
 const SUMMARY_PKG_DOMAIN_V1: &[u8] = b"faber.ir-cache.declaration-summary.pkg.v1\0";
@@ -946,6 +946,8 @@ pub struct SummarySpaceDomain {
 pub struct SummarySpaceDomainAxis {
     /// Coordinate name.
     pub name: String,
+    /// Canonical source member identity when available.
+    pub origin: Option<radix_types::space::SpaceMemberOrigin>,
     /// Resolved coordinate type.
     pub ty: SummaryType,
     /// Finite domain definition.
@@ -962,6 +964,8 @@ pub struct SummarySpaceDomainAxis {
 pub struct SummarySpaceDomainMethod {
     /// Method name.
     pub name: String,
+    /// Canonical source member identity when available.
+    pub origin: Option<radix_types::space::SpaceMemberOrigin>,
     /// Resolved return type.
     pub return_ty: SummaryType,
     /// Axis dependencies encoded as zero-based axis ordinals.
@@ -2326,6 +2330,7 @@ impl BuildContext<'_> {
                 .iter()
                 .map(|axis| SummarySpaceDomainAxis {
                     name: axis.name.clone(),
+                    origin: axis.origin.clone(),
                     ty: self.build_type(&format!("{owner_name}.{}", axis.name), &axis.ty),
                     domain: self.build_space_axis_domain(owner_name, &axis.domain),
                     extent: build_index(&axis.extent),
@@ -2337,6 +2342,7 @@ impl BuildContext<'_> {
                 .iter()
                 .map(|method| SummarySpaceDomainMethod {
                     name: method.name.clone(),
+                    origin: method.origin.clone(),
                     return_ty: self
                         .build_type(&format!("{owner_name}.{}", method.name), &method.return_ty),
                     axis_deps: method.axis_deps.clone(),
@@ -3949,6 +3955,7 @@ fn rebuild_space_domain(domain: &SummarySpaceDomain) -> InterfaceSpaceDomain {
             .iter()
             .map(|axis| InterfaceSpaceDomainAxis {
                 name: axis.name.clone(),
+                origin: axis.origin.clone(),
                 ty: rebuild_type(&axis.ty),
                 domain: rebuild_space_axis_domain(&axis.domain),
                 extent: rebuild_index(&axis.extent),
@@ -3960,6 +3967,7 @@ fn rebuild_space_domain(domain: &SummarySpaceDomain) -> InterfaceSpaceDomain {
             .iter()
             .map(|method| InterfaceSpaceDomainMethod {
                 name: method.name.clone(),
+                origin: method.origin.clone(),
                 return_ty: rebuild_type(&method.return_ty),
                 axis_deps: method.axis_deps.clone(),
                 size_bindings: method

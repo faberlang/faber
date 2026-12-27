@@ -11,6 +11,7 @@ fn make_int_values_axis(types: &mut TypeTable, order: u32, values: Vec<i128>) ->
     let extent = types.intern_index(IndexExpr::Literal(values.len() as u64));
     SpaceAxisSpec {
         def_id: DefId(100 + order),
+        origin: None,
         name: Symbol(order + 1),
         order,
         ty: types.primitive(Primitive::Int),
@@ -37,6 +38,7 @@ fn make_int_range_axis(
     let extent = domain.compute_extent(types).expect("range extent");
     SpaceAxisSpec {
         def_id: DefId(200 + order),
+        origin: None,
         name: Symbol(order + 1),
         order,
         ty: types.primitive(Primitive::Int),
@@ -264,6 +266,7 @@ fn nonconsecutive_and_descending_value_lists_preserve_authored_order() {
     let f_extent = types.intern_index(IndexExpr::Literal(2));
     let float_axis = SpaceAxisSpec {
         def_id: DefId(300),
+        origin: None,
         name: Symbol(10),
         order: 0,
         ty: types.primitive(Primitive::Float),
@@ -518,6 +521,7 @@ fn empty_extents_out_of_range_and_checked_overflow_errors() {
     let sym_param = types.intern_index(IndexExpr::Param(Symbol(99)));
     let sym_axis = SpaceAxisSpec {
         def_id: DefId(400),
+        origin: None,
         name: Symbol(1),
         order: 0,
         ty: types.primitive(Primitive::Unsigned),
