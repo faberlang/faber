@@ -905,9 +905,7 @@ fn int_u64_and_inf_pack_to_bounded_ascii() {
     ));
     assert_eq!(host.last_ascii.as_deref(), Some("ffffffffffffffff"));
 
-    // Inf -> BoundedAscii via hex/bin/oct currently hits `numerics.rs:3393` (`inf-convert`
-    // refusal before `containers.rs` / `extra_converts.rs` runs). Keep the `Int`/`u64` pack
-    // checks active and assert the `inf` path is exercised cleanly once `numerics.rs` delegates.
+    // Inf -> BoundedAscii via hex is handed off by `inf_convert.rs` to `extra_converts.rs`.
     let p_inf = mk_fn(
         vec![param(0, inf_t)],
         vec![local(1, a2_t)],
@@ -925,20 +923,19 @@ fn int_u64_and_inf_pack_to_bounded_ascii() {
     let mut ctx = MirValidationContext::new(&types);
     ctx.interner = MirInterner::Borrowed(&interner);
     let validated = ValidatedMir::new(p_inf, ctx).expect("valid MIR");
-    if let Ok(lir_inf) = lower_program(&validated) {
-        let checked = validate(&lir_inf).expect("LIR validates");
-        let encoded = sexp::encode(&lir_inf).to_string_pretty();
-        let decoded = sexp::decode(&encoded).expect("decode LIR");
-        drop(checked);
-        let mut host = ExtraHost::default();
-        let inf_id = host.alloc_id();
-        host.infs.insert(inf_id, 0xAB);
-        assert!(matches!(
-            run_decoded(&decoded, &[Scalar::Ptr(inf_id)], &mut host),
-            Outcome::Returned(_)
-        ));
-        assert_eq!(host.last_ascii.as_deref(), Some("ab"));
-    }
+    let lir_inf = lower_program(&validated).expect("inf -> ascii pack lowers");
+    let checked = validate(&lir_inf).expect("LIR validates");
+    let encoded = sexp::encode(&lir_inf).to_string_pretty();
+    let decoded = sexp::decode(&encoded).expect("decode LIR");
+    drop(checked);
+    let mut host = ExtraHost::default();
+    let inf_id = host.alloc_id();
+    host.infs.insert(inf_id, 0xAB);
+    assert!(matches!(
+        run_decoded(&decoded, &[Scalar::Ptr(inf_id)], &mut host),
+        Outcome::Returned(_)
+    ));
+    assert_eq!(host.last_ascii.as_deref(), Some("ab"));
 }
 
 #[test]
