@@ -50,6 +50,7 @@ class ShapedEmitter {
 
     fn emit_int_operand(mut es.FnState st, signed expr) → void {
         self.emit_expr(expr)
+
         if self.type_kind(self.expr_type(expr)) ≡ "wide" {
             st.i32_const(64)
             st.call(self.mod.imp_wide_narrow)
