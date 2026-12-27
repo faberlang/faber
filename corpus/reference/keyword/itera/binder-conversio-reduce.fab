@@ -6,7 +6,7 @@ grammar = ["reducta_expr", "conversio_tail"]
 category = "loop"
 canonical = false
 summary = "A reduction converts each range element before its filter and term."
-syntax = "reducta via summa ex 253 … 256 sit j ↦ u8 ⊥ 7 si j ≻ 253 ∴ j ↦ numerus"
+syntax = "reducta via summa ex 253 … 256 sit j ↦ u8 ⊥ 7 si j ≻ 253 ∴ j ↦ signatus"
 related = ["reducta", "conversio"]
 locale = "la"
 
