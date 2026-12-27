@@ -504,7 +504,7 @@ fn imported_space_point_members_navigate_to_declarations() {
     )
     .unwrap();
     let provider = src.join("domain.fab");
-    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nclass Other { fn samples() → unsigned { return 7 } }\n\n@ public\nfn local() → unsigned { let unsigned edge ← 1\n    return edge }\n\n@ private\nspace Hidden { axis size x ∈ [1, 2] }\n";
+    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nclass Other { fn samples() → unsigned { return 7 } }\n\n@ public\nfn local_point(point<Small> p) → unsigned { return p.samples() + p.edge }\n\n@ public\nfn local() → unsigned { let unsigned edge ← 1\n    return edge }\n\n@ private\nspace Hidden { axis size x ∈ [1, 2] }\n";
     fs::write(&provider, provider_text).unwrap();
     let consumer = src.join("main.fab");
     let consumer_text = "import from \"./domain\" let { Patch }\n\nfn read(point<Patch<size 16>> p) → unsigned {\n    let unsigned e ← p.edge\n    return p.samples() + e\n}\n\nmain {}\n";
@@ -539,6 +539,26 @@ fn imported_space_point_members_navigate_to_declarations() {
                 .unwrap()
                 .markdown
                 .contains(member)
+        );
+        let local_offset = provider_text.find(&format!("p.{member}")).unwrap() + 2;
+        let local_def = session.definition(&provider, local_offset).expect(member);
+        assert_eq!(local_def.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[local_def.span.start..local_def.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&provider, local_offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        assert!(
+            session
+                .references(&provider, local_offset, true)
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer))
         );
     }
     let qualified = src.join("qualified.fab");

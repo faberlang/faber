@@ -2233,6 +2233,13 @@ impl HirIndexer<'_> {
     }
 
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
+        if let Some(owner) =
+            def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
+            && let Some(&member) = self.space_member_aliases.get(&format!("{owner}.{name}"))
+        {
+            self.register_ref(member, span);
+            return;
+        }
         for surface in self.semantic.resolver.imported_space_surfaces() {
             if surface.space_def_id == struct_def {
                 let namespace = self.interner.resolve(surface.namespace);
