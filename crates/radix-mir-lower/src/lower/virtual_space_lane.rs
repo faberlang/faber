@@ -154,8 +154,13 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "virtual space point binder"));
             return None;
         }
-        let (lowered, _) = self.with_breakable(Some(done), done, None, |builder| {
-            builder.lower_guarded_loop_body(&remainder, 0, guard, filter)
+        let filum = radix_codegen_shared::lane_region::iteration_thread(expr);
+        let lowered = self.with_lane_owner(filum, expr.id, |builder, target_id| {
+            builder
+                .with_breakable(Some(done), done, None, target_id, |builder| {
+                    builder.lower_guarded_loop_body(&remainder, 0, guard, filter)
+                })
+                .0
         });
         lowered?;
         self.terminate_open_current(MirTerminatorKind::Goto(done), span);

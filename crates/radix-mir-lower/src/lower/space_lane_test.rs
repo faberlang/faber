@@ -357,3 +357,30 @@ kernel pixels(mut tensor<u32, [2, 3]> out) → void {
         u32::try_from(row).unwrap()
     });
 }
+
+#[test]
+fn targeted_continue_skips_only_the_selected_space_lane() {
+    let source = r#"+++ faber
+space Pixels {
+    axis u32 row ∈ 0 ‥ 2
+    axis u32 col ∈ 0 ‥ 3
+}
+@ public
+kernel pixels(mut tensor<u32, [2, 3]> out) → void {
+    for from Pixels at [i, j] thread lane let [row, col] {
+        if i ≡ 1 and j ≡ 1 { continue at [i, j] }
+        out[[i, j]] ← row
+    }
+}
+"#;
+    run_space_grid(source, |point| {
+        if point.axis_indices == [1, 1] {
+            0
+        } else {
+            let radix_types::space::SpaceAxisValue::Int(row) = point.coordinates[0] else {
+                panic!("integer coordinate")
+            };
+            u32::try_from(row).unwrap()
+        }
+    });
+}
