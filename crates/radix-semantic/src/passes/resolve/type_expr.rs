@@ -54,7 +54,10 @@ pub(super) fn resolve_type_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     match &ty.kind {
-        TypeExprKind::Infer | TypeExprKind::FieldListHole | TypeExprKind::UnionHole => {}
+        TypeExprKind::Infer
+        | TypeExprKind::FieldListHole
+        | TypeExprKind::UnionHole
+        | TypeExprKind::Point(_) => {}
         TypeExprKind::Vector(elem, figura) => {
             resolve_vector_type_expr(resolver, interner, ty, elem, figura, errors);
         }

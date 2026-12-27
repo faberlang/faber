@@ -2967,6 +2967,27 @@ impl Parser {
         )
     }
 
+    /// Whether the cursor sits at a top-level declaration keyword that cannot
+    /// continue a `spatium` expression across a newline.
+    pub(super) fn at_space_expr_decl_boundary(&self) -> bool {
+        self.at_space_closing_recovery_boundary()
+            || matches!(
+                self.current_keyword_ident(),
+                Some(TokenKind::Functio | TokenKind::Fixum | TokenKind::Varia | TokenKind::Sit)
+            )
+    }
+
+    /// Whether a required space-expression operand is absent before a delimiter
+    /// or the next top-level declaration on a new line.
+    fn at_space_expr_operand_missing(&self) -> bool {
+        self.is_at_end()
+            || self.check(&TokenKind::GtAscii)
+            || self.check(&TokenKind::RParen)
+            || self.check(&TokenKind::RBrace)
+            || self.check(&TokenKind::At)
+            || (self.raw_newline_before_next_word() && self.at_space_expr_decl_boundary())
+    }
+
     /// Whether a required space-member expression (`domain`, `predicate`, or
     /// `∴` method body) is absent before the next boundary.
     fn at_space_expr_missing(&self) -> bool {
@@ -2977,12 +2998,13 @@ impl Parser {
                 && (self.at_space_member_head() || self.at_space_closing_recovery_boundary()))
     }
 
-    /// Parse a named computational space declaration (`spatium Name<magnitudo Side> { ... }`).
+    /// Parse a named computational space declaration (`spatium Name<magnitudo Side> { ... }`
+    /// or `spatium Name = space_expr`).
     ///
     /// Grammar sketch:
     ///
     /// ```text
-    /// spatium-decl     := 'spatium' ident generic-params? '{' space-member* '}'
+    /// spatium-decl     := 'spatium' ident generic-params? ('{' space-member* '}' | '=' space-expr)
     /// space-member     := annotation* (space-axis | space-constraint | space-method)
     /// space-axis       := 'axis' ('magnitudo' | type) ident '∈' expr
     /// space-constraint := ('cum' | 'sine') expr
@@ -2992,6 +3014,20 @@ impl Parser {
         self.advance(); // consume `spatium` / `space`
         let name = self.parse_decl_name()?;
         let type_params = self.parse_generic_params()?;
+
+        if self.eat(&TokenKind::Eq) {
+            let derived = self.parse_space_expr()?;
+            return Ok(StmtKind::Space(SpaceDecl {
+                name,
+                type_params,
+                derived: Some(derived),
+                axes: Vec::new(),
+                constraints: Vec::new(),
+                methods: Vec::new(),
+                end_trivia: Vec::new(),
+                opener_comment: None,
+            }));
+        }
 
         if !self.check(&TokenKind::LBrace) {
             return Err(ParseError::from_id(
@@ -3030,6 +3066,7 @@ impl Parser {
             return Ok(StmtKind::Space(SpaceDecl {
                 name,
                 type_params,
+                derived: None,
                 axes,
                 constraints,
                 methods,
@@ -3044,12 +3081,235 @@ impl Parser {
         Ok(StmtKind::Space(SpaceDecl {
             name,
             type_params,
+            derived: None,
             axes,
             constraints,
             methods,
             end_trivia,
             opener_comment,
         }))
+    }
+
+    /// Parse a computational space domain algebra expression (`space_expr`).
+    ///
+    /// Precedence (tightest to loosest):
+    /// 1. Postfix specialization / refinement (`S<...>`, `S { ... }`)
+    /// 2. Product (`×`)
+    /// 3. Intersection (`∩`)
+    /// 4. Union (`∪`) and Difference (`∖`), same precedence, left-associative
+    pub(super) fn parse_space_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        self.nested(
+            ParseErrorKind::TypeInvalid,
+            start,
+            Self::parse_space_union_expr,
+        )
+    }
+
+    fn parse_space_union_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        let mut expr = self.parse_space_inter_expr()?;
+        loop {
+            let op = if self.eat(&TokenKind::Cup) {
+                SpaceBinOp::Union
+            } else if self.eat(&TokenKind::SetMinus) {
+                SpaceBinOp::Difference
+            } else {
+                break;
+            };
+            self.charge_fold(start)?;
+            let right = self.parse_space_inter_expr()?;
+            let span = expr.span.merge(right.span);
+            expr = SpaceExpr {
+                kind: SpaceExprKind::Binary {
+                    left: Box::new(expr),
+                    op,
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_space_inter_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        let mut expr = self.parse_space_product_expr()?;
+        while self.eat(&TokenKind::Cap) {
+            self.charge_fold(start)?;
+            let right = self.parse_space_product_expr()?;
+            let span = expr.span.merge(right.span);
+            expr = SpaceExpr {
+                kind: SpaceExprKind::Binary {
+                    left: Box::new(expr),
+                    op: SpaceBinOp::Intersection,
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_space_product_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let start = self.current_span();
+        let mut expr = self.parse_space_postfix_expr()?;
+        while self.eat(&TokenKind::Cross) {
+            self.charge_fold(start)?;
+            let right = self.parse_space_postfix_expr()?;
+            let span = expr.span.merge(right.span);
+            expr = SpaceExpr {
+                kind: SpaceExprKind::Binary {
+                    left: Box::new(expr),
+                    op: SpaceBinOp::Product,
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(expr)
+    }
+
+    fn parse_space_postfix_expr(&mut self) -> Result<SpaceExpr, ParseError> {
+        let mut expr = self.parse_space_primary()?;
+        loop {
+            if self.check(&TokenKind::LtAscii) {
+                let args = self.parse_space_type_arguments()?;
+                let span = expr.span.merge(self.previous_span());
+                expr = SpaceExpr {
+                    kind: SpaceExprKind::Specialize {
+                        base: Box::new(expr),
+                        args,
+                    },
+                    span,
+                };
+            } else if !self.raw_newline_before_next_word() && self.check(&TokenKind::LBrace) {
+                let refinement = self.parse_space_refinement()?;
+                let span = expr.span.merge(refinement.span);
+                expr = SpaceExpr {
+                    kind: SpaceExprKind::Refine {
+                        base: Box::new(expr),
+                        refinement,
+                    },
+                    span,
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
+    }
+
+    fn parse_space_primary(&mut self) -> Result<SpaceExpr, ParseError> {
+        if self.at_space_expr_operand_missing() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceExprExpected,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let start = self.current_span();
+        if self.eat(&TokenKind::LParen) {
+            let inner = self.parse_space_expr()?;
+            self.expect_issue(&TokenKind::RParen, DiagnosticId::SpaceExprParenthesisEnd)?;
+            let span = start.merge(self.previous_span());
+            return Ok(SpaceExpr {
+                kind: SpaceExprKind::Paren(Box::new(inner)),
+                span,
+            });
+        }
+        if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceExprExpected,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let mut path = vec![self.parse_ident()?];
+        while self.eat(&TokenKind::Dot) {
+            path.push(self.parse_ident()?);
+        }
+        let span = start.merge(self.previous_span());
+        Ok(SpaceExpr {
+            kind: SpaceExprKind::Named(path),
+            span,
+        })
+    }
+
+    fn parse_space_type_arguments(&mut self) -> Result<Vec<GenericArgExpr>, ParseError> {
+        self.advance(); // consume `<`
+        if self.check(&TokenKind::GtAscii) {
+            return Err(ParseError::from_id(
+                DiagnosticId::ExpectedTypeName,
+                ParseErrorKind::TypeInvalid,
+                self.current_span(),
+            ));
+        }
+        let mut args = Vec::new();
+        loop {
+            args.push(self.parse_type_argument()?);
+            if !self.consume_item_separator(&TokenKind::GtAscii, "type_arguments")? {
+                break;
+            }
+        }
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+        Ok(args)
+    }
+
+    fn parse_space_refinement(&mut self) -> Result<SpaceRefinement, ParseError> {
+        let start = self.current_span();
+        self.advance(); // consume `{`
+        let opener_comment = self.parse_inline_comment();
+        let mut constraints = Vec::new();
+
+        while !self.check(&TokenKind::RBrace) && !self.is_at_end() && !self.budget_exhausted {
+            if self.check(&TokenKind::GtAscii)
+                || (self.raw_newline_before_next_word() && self.at_space_expr_decl_boundary())
+            {
+                break;
+            }
+            let leading_trivia = self.parse_leading_trivia();
+            let item_start = self.current_span();
+            let annotations = self.parse_annotations()?;
+            if self.is_keyword_key(radix_lexer::KeywordId::Cum) {
+                constraints.push(self.parse_space_constraint(
+                    SpaceConstraintPolarity::With,
+                    leading_trivia,
+                    annotations,
+                    item_start,
+                )?);
+            } else if self.is_keyword_key(radix_lexer::KeywordId::Sine) {
+                constraints.push(self.parse_space_constraint(
+                    SpaceConstraintPolarity::Without,
+                    leading_trivia,
+                    annotations,
+                    item_start,
+                )?);
+            } else {
+                return Err(ParseError::from_id(
+                    DiagnosticId::SpaceRefinementConstraintExpected,
+                    ParseErrorKind::DeclarationInvalid,
+                    self.current_span(),
+                ));
+            }
+        }
+
+        let end_trivia = self.parse_block_end_trivia();
+        self.expect_issue(&TokenKind::RBrace, DiagnosticId::SpaceRefinementEnd)?;
+        let span = start.merge(self.previous_span());
+        if constraints.is_empty() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceRefinementEmpty,
+                ParseErrorKind::DeclarationInvalid,
+                span,
+            ));
+        }
+        Ok(SpaceRefinement::new(
+            constraints,
+            opener_comment,
+            end_trivia,
+            span,
+        ))
     }
 
     /// Synchronize inside a `spatium` body after a malformed member.

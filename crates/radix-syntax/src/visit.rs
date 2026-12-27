@@ -40,8 +40,8 @@ use super::ast::{
     MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
     OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
     RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, SpaceAxis, SpaceConstraint,
-    SpaceDecl, SpaceMethod, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr, TypeExpr,
-    TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
+    SpaceDecl, SpaceExpr, SpaceExprKind, SpaceMethod, Stmt, StmtKind, TernaryExpr, TupleExpr,
+    TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -206,6 +206,11 @@ pub trait Visitor: Sized {
     /// Visit a `spatium` expression method, defaulting to [`walk_space_method`].
     fn visit_space_method(&mut self, method: &SpaceMethod) {
         walk_space_method(self, method);
+    }
+
+    /// Visit a computational space domain algebra expression, defaulting to [`walk_space_expr`].
+    fn visit_space_expr(&mut self, space: &SpaceExpr) {
+        walk_space_expr(self, space);
     }
 }
 
@@ -542,7 +547,8 @@ fn walk_describe_body<V: Visitor>(visitor: &mut V, body: &DescribeBody) {
     }
 }
 
-/// Walk a `spatium` declaration's name, generic parameters, axes, constraints, and methods.
+/// Walk a `spatium` declaration's name, generic parameters, derived expression, axes,
+/// constraints, and methods.
 pub fn walk_space_decl<V: Visitor>(visitor: &mut V, decl: &SpaceDecl) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
@@ -550,6 +556,9 @@ pub fn walk_space_decl<V: Visitor>(visitor: &mut V, decl: &SpaceDecl) {
     visitor.visit_ident(&decl.name);
     for param in &decl.type_params {
         walk_type_param(visitor, param);
+    }
+    if let Some(derived) = &decl.derived {
+        visitor.visit_space_expr(derived);
     }
     for axis in &decl.axes {
         visitor.visit_space_axis(axis);
@@ -559,6 +568,37 @@ pub fn walk_space_decl<V: Visitor>(visitor: &mut V, decl: &SpaceDecl) {
     }
     for method in &decl.methods {
         visitor.visit_space_method(method);
+    }
+}
+
+/// Walk a computational space domain algebra expression in source order.
+pub fn walk_space_expr<V: Visitor>(visitor: &mut V, space: &SpaceExpr) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    match &space.kind {
+        SpaceExprKind::Named(path) => {
+            for segment in path {
+                visitor.visit_ident(segment);
+            }
+        }
+        SpaceExprKind::Paren(inner) => visitor.visit_space_expr(inner),
+        SpaceExprKind::Specialize { base, args } => {
+            visitor.visit_space_expr(base);
+            for arg in args {
+                walk_generic_arg_expr(visitor, arg);
+            }
+        }
+        SpaceExprKind::Refine { base, refinement } => {
+            visitor.visit_space_expr(base);
+            for constraint in &refinement.constraints {
+                visitor.visit_space_constraint(constraint);
+            }
+        }
+        SpaceExprKind::Binary { left, right, .. } => {
+            visitor.visit_space_expr(left);
+            visitor.visit_space_expr(right);
+        }
     }
 }
 
@@ -1161,6 +1201,7 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
             }
             walk_figura_expr(visitor, scale);
         }
+        TypeExprKind::Point(space) => visitor.visit_space_expr(space),
     }
 }
 

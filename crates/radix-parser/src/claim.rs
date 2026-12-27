@@ -209,6 +209,18 @@ impl Visitor for ExpressionBlockTrivia<'_> {
             self.visit_stmt(stmt);
         }
     }
+
+    fn visit_space_expr(&mut self, space: &radix_syntax::SpaceExpr) {
+        if let radix_syntax::SpaceExprKind::Refine { refinement, .. } = &space.kind {
+            claim_trivia(&refinement.end_trivia, self.claimed);
+            claim_comment(refinement.opener_comment.as_ref(), self.claimed);
+            for constraint in &refinement.constraints {
+                claim_trivia(&constraint.leading_trivia, self.claimed);
+                claim_comment(constraint.trailing_comment.as_ref(), self.claimed);
+            }
+        }
+        radix_syntax::walk_space_expr(self, space);
+    }
 }
 
 /// Claim a statement's leading trivia and explicitly modeled declaration/body carriers.

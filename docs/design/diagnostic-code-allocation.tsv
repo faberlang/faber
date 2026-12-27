@@ -2071,3 +2071,8 @@ E1986	SpaceConstraintMissingPredicate	Error			active
 E1987	SpaceMethodParamsNotAllowed	Error			active
 E1988	SpaceMethodReturnTypeRequired	Error			active
 E1989	SpaceMethodThereforeBodyRequired	Error			active
+E1990	SpaceExprExpected	Error			active
+E1991	SpaceExprParenthesisEnd	Error			active
+E1992	SpaceRefinementEmpty	Error			active
+E1993	SpaceRefinementConstraintExpected	Error			active
+E1994	SpaceRefinementEnd	Error			active

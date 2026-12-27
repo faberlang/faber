@@ -9059,3 +9059,23 @@ help = "add `→` and a result type before `∴`, as in `→ {magnitudo} ∴ ...
 [diagnostics.E1989]
 message = "`{spatium}` method requires a `∴` expression body"
 help = "write `∴` followed by a single expression instead of a block or omitted body"
+
+[diagnostics.E1990]
+message = "expected a `{spatium}` expression"
+help = "provide a space name, specialization, refinement, or set expression (`×`, `∩`, `∪`, `∖`)"
+
+[diagnostics.E1991]
+message = "expected `)` to close parenthesized `{spatium}` expression"
+help = "add `)` after the grouped space expression"
+
+[diagnostics.E1992]
+message = "empty refinement block on `{spatium}` expression"
+help = "add at least one `{cum}` or `{sine}` constraint inside `{{ ... }}`"
+
+[diagnostics.E1993]
+message = "unexpected item inside `{spatium}` refinement"
+help = "space refinements accept only `{cum}` and `{sine}` constraints"
+
+[diagnostics.E1994]
+message = "expected `}}` to close `{spatium}` refinement"
+help = "close the refinement block with `}}` after its constraints"

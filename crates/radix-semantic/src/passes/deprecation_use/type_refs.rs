@@ -88,6 +88,9 @@ impl DeprecationUseChecker<'_> {
                 }
             }
             StmtKind::Space(decl) => {
+                if let Some(derived) = &decl.derived {
+                    self.walk_space_expr(derived);
+                }
                 for axis in &decl.axes {
                     self.walk_type_expr(&axis.ty);
                 }
@@ -256,6 +259,7 @@ impl DeprecationUseChecker<'_> {
                     self.walk_type_expr(member);
                 }
             }
+            TypeExprKind::Point(space) => self.walk_space_expr(space),
             TypeExprKind::Infer
             | TypeExprKind::UnionHole
             | TypeExprKind::FieldListHole
@@ -265,6 +269,26 @@ impl DeprecationUseChecker<'_> {
             | TypeExprKind::ParamPages { .. }
             | TypeExprKind::ParamFloat { .. }
             | TypeExprKind::ParamDecimal { .. } => {}
+        }
+    }
+
+    fn walk_space_expr(&mut self, space: &radix_syntax::SpaceExpr) {
+        match &space.kind {
+            radix_syntax::SpaceExprKind::Named(_) => {}
+            radix_syntax::SpaceExprKind::Paren(inner) => self.walk_space_expr(inner),
+            radix_syntax::SpaceExprKind::Specialize { base, args } => {
+                self.walk_space_expr(base);
+                for arg in args {
+                    if let GenericArgExpr::Type(inner) = arg {
+                        self.walk_type_expr(inner);
+                    }
+                }
+            }
+            radix_syntax::SpaceExprKind::Refine { base, .. } => self.walk_space_expr(base),
+            radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+                self.walk_space_expr(left);
+                self.walk_space_expr(right);
+            }
         }
     }
 }

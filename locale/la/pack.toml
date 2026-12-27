@@ -8743,3 +8743,23 @@ help = "adde `→` et typum reditus ante `∴`, ut `→ {magnitudo} ∴ ...`"
 [diagnostics.E1989]
 message = "methodus `{spatium}` corpus expressionis `∴` requirit"
 help = "scribe `∴` sequente una expressione pro trunco aut corpore omisso"
+
+[diagnostics.E1990]
+message = "exspectabatur expressio `{spatium}`"
+help = "praebe nomen spatii, specializationem, refectionem, aut expressionem copiae (`×`, `∩`, `∪`, `∖`)"
+
+[diagnostics.E1991]
+message = "exspectabatur `)` ad expressionem `{spatium}` claudendam"
+help = "adde `)` post expressionem spatii inclusam"
+
+[diagnostics.E1992]
+message = "truncus refectionis vacuus in expressione `{spatium}`"
+help = "adde saltem unam condicionem `{cum}` aut `{sine}` intra `{{ ... }}`"
+
+[diagnostics.E1993]
+message = "res inopinata intra refectionem `{spatium}`"
+help = "refectiones spatii solum condiciones `{cum}` et `{sine}` accipiunt"
+
+[diagnostics.E1994]
+message = "exspectabatur `}}` ad refectionem `{spatium}` claudendam"
+help = "claude truncum refectionis per `}}` post condiciones eius"

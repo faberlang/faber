@@ -62,6 +62,6 @@ pub use trivia::{CommentLine, Newline, Trivia};
 /// Read-only visitor callbacks, selected walkers, and depth reports from `visit.rs`.
 pub use visit::{
     DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_map_expr, walk_shaped_conversio_expr,
-    walk_space_axis, walk_space_constraint, walk_space_decl, walk_space_method, walk_stmt,
-    walk_type_expr,
+    walk_space_axis, walk_space_constraint, walk_space_decl, walk_space_expr, walk_space_method,
+    walk_stmt, walk_type_expr,
 };
