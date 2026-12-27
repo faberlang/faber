@@ -638,7 +638,14 @@ impl FunctionBuilder<'_> {
                         .insert(axis.def_id, LocalBinding { local, ty: axis_ty }),
                 ));
             }
-            let result = self.lower_expr_value(&body.body);
+            let result = if lane_point.is_some()
+                && matches!(self.normalized_type(spec.return_ty), Type::Primitive(Primitive::Unsigned))
+            {
+                self.lower_proven_point_size_method(&body.body, &domain)
+                    .or_else(|| self.lower_expr_value(&body.body))
+            } else {
+                self.lower_expr_value(&body.body)
+            };
             for (def, previous) in saved {
                 if let Some(binding) = previous {
                     self.bindings.insert(def, binding);

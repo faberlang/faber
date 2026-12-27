@@ -33,7 +33,17 @@ radix-target = { path = "../radix-target" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
+faber-emit-metal = { path = "../../emitters-rs/metal" }
+
 radix-lir = { path = "../radix-lir" }
 radix-lir-oracle = { path = "../radix-lir-oracle" }
 radix-lir-lower = { path = "../radix-lir-lower" }
-faber-emit-metal = { path = "../../emitters-rs/metal" }
+radix-kir-clif = { path = "../radix-kir-clif" }
+radix-kir = { path = "../radix-kir" }
+radix-kir-lower = { path = "../radix-kir-lower" }
+radix-parser = { path = "../radix-parser" }
+radix-mir-clif = { path = "../radix-mir-clif" }
+
+[features]
+default = []
+private-tests = []
