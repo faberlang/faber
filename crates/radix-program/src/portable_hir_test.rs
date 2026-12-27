@@ -1215,3 +1215,105 @@ fn space_imported_specializations_reload_domain_facts_and_track_edits() {
     assert_eq!(reloaded_meth_hir_deps, fresh_meth_hir_deps);
     assert_eq!(reloaded_meth_hir_deps, edited_deps);
 }
+
+#[test]
+fn imported_space_loop_destructures_in_provider_axis_order() {
+    use radix_module::hir::visit::{HirVisitor, walk_expr, walk_program};
+    use radix_module::hir::{HirExpression, HirExpressionKind, HirStatementKind};
+
+    let dir = temp_root("imported-space-loop-order");
+    fs::write(
+        dir.join("geom.fab"),
+        "@ public\nspace Grid {\n axis u32 row ∈ [2, 4]\n axis bool col ∈ [true, false]\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.fab"), "import from \"./geom\" let geom\nfn visit() → void {\n for from geom.Grid at [i, j] let [r, c] {\n  let u32 x ← r\n  let bool y ← c\n }\n}\n").unwrap();
+    let config = Config::default().with_locale_pack(
+        radix_module::locale::LocalePack::from_toml_path(
+            radix_module::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap(),
+    );
+    let package = analyze_package(&config, &dir.join("main.fab"), &test_seams())
+        .expect("imported space loop must analyze");
+    let unit = &package
+        .nodes
+        .values()
+        .find(|node| node.is_entry)
+        .unwrap()
+        .analysis;
+    struct Fields(Vec<radix_module::lexer::Symbol>);
+    impl HirVisitor for Fields {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::For { body, .. } = &expr.kind {
+                for stmt in &body.statements {
+                    if let HirStatementKind::Local(local) = &stmt.kind
+                        && let Some(HirExpression {
+                            kind: HirExpressionKind::Field(_, name),
+                            ..
+                        }) = &local.init
+                    {
+                        self.0.push(*name);
+                    }
+                }
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut fields = Fields(Vec::new());
+    walk_program(&mut fields, &unit.hir);
+    let names: Vec<_> = fields
+        .0
+        .iter()
+        .map(|name| unit.interner.resolve(*name))
+        .collect();
+    assert_eq!(names, ["row", "col"]);
+    let pack = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let surface = radix_module::locale::KeywordSurface::new(&pack);
+    let radix_module::Output::Faber(output) = radix_module::codegen::generate_from_analyzed(
+        radix_module::codegen::Target::HirFaber,
+        unit,
+        &surface,
+    )
+    .expect("imported loop re-emits") else {
+        panic!("expected Faber output")
+    };
+    assert!(
+        output
+            .code
+            .contains("for from geom.Grid at [i, j] let [r, c]"),
+        "{}",
+        output.code
+    );
+
+    fs::write(dir.join("main.fab"), "import from \"./geom\" let geom\nfn identity(point<geom.Grid> p) → point<geom.Grid> { return p }\n").unwrap();
+    let package = analyze_package(&config, &dir.join("main.fab"), &test_seams())
+        .expect("imported point signature must analyze");
+    let unit = &package
+        .nodes
+        .values()
+        .find(|node| node.is_entry)
+        .unwrap()
+        .analysis;
+    let pack = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let surface = radix_module::locale::KeywordSurface::new(&pack);
+    let Err(error) = radix_module::codegen::generate_from_analyzed(
+        radix_module::codegen::Target::HirRust,
+        unit,
+        &surface,
+    ) else {
+        panic!("imported point must be refused before source emission");
+    };
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "space_loop_target_unsupported_not_yet")
+    );
+}

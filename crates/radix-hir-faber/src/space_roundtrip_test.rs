@@ -907,3 +907,84 @@ functio pick(punctum<(A ∪ B) ∩ C> p, punctum<A ∩ (B ∪ C)> q) → punctum
         .code;
     assert_eq!(emitted, "space Derived = ((A ∪ B) × C)<size 8>\n");
 }
+
+#[test]
+fn space_loop_binders_roundtrip_across_core_locales() {
+    let source = r#"
+space Grid {
+    axis u32 edge ∈ [2, 4]
+    axis bool enabled ∈ [true, false]
+}
+fn visit() → void {
+    for from Grid at [i, j] let [edge, enabled] {
+        let u32 e ← edge
+        let bool b ← enabled
+        let unsigned row ← i
+        let unsigned col ← j
+    }
+}
+"#;
+    let (en, _, _) = analyze_and_emit(source, "en", "en", FormatStyle::Common);
+    assert!(
+        en.contains("for from Grid at [i, j] let [edge, enabled]"),
+        "{en}"
+    );
+    let (la, _, _) = analyze_and_emit(&en, "en", "la", FormatStyle::Common);
+    let (back, _, _) = analyze_and_emit(&la, "la", "en", FormatStyle::Common);
+    assert!(
+        back.contains("for from Grid at [i, j] let [edge, enabled]"),
+        "{la}\n{back}"
+    );
+}
+
+#[test]
+fn analyzed_space_loop_is_refused_by_rust_source_target() {
+    let source = "space Grid { axis u32 x ∈ [1, 2] }\nfn visit() → void { for from Grid let p { let u32 n ← p.x } }";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let error = radix_codegen_shared::reject_space_loop(
+        analysis.hir.as_ref().unwrap(),
+        &analysis.types,
+        radix_codegen_shared::unsupported::Target::HirRust,
+    )
+    .expect_err("Rust source emission must refuse space loops");
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "space_loop_target_unsupported_not_yet")
+    );
+}
+
+#[test]
+fn unused_space_does_not_block_source_targets() {
+    let source = "space Grid { axis u32 x ∈ [1, 2] }\nfn value() → u32 { return 7 }";
+    let pack = load_pack("en");
+    let mut parsed = radix_parser::parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = radix_semantic::PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    assert!(
+        radix_codegen_shared::reject_space_loop(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.types,
+            radix_codegen_shared::unsupported::Target::HirRust,
+        )
+        .is_ok()
+    );
+}

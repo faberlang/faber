@@ -1379,6 +1379,11 @@ fn generate_expr_with_emitter_inner(
     }
 
     match &expr.kind {
+        HirExpressionKind::PointConstruct { .. } => {
+            return Err(radix_codegen_shared::space_loop_unsupported(
+                radix_target::Target::HirRust,
+            ));
+        }
         // inf-wn: the bounded operand keeps its own type; widen it exactly.
         HirExpressionKind::Widen { operand, .. } => big_integer_int::write_owned(emitter, operand)?,
         HirExpressionKind::Path(def_id) => {

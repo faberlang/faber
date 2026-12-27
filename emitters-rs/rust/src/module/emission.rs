@@ -112,6 +112,7 @@ impl<'a> RustCodegen<'a> {
         module_mode: bool,
     ) -> Result<(), CodegenError> {
         match &item.kind {
+            HirItemKind::Space(_) => {}
             HirItemKind::Function(func) => {
                 if func.field_walk_template || self.should_elide_library_decl(item.def_id) {
                     return Ok(());

@@ -1057,6 +1057,7 @@ fn generate_output(
     radix_codegen_shared::reject_carried_reduce(&analysis.hir, target)?;
     radix_codegen_shared::reject_reduction_binder_conversion(&analysis.hir, target)?;
     radix_codegen_shared::reject_unbounded_range_loop(&analysis.hir, target)?;
+    radix_codegen_shared::reject_space_loop(&analysis.hir, &analysis.types, target)?;
     match target {
         Target::MirStepper => Err(codegen::CodegenError {
             message: "stepper is the core interpreter target; run through the MIR stepper, not codegen emit".to_owned(),

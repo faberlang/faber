@@ -1889,14 +1889,8 @@ impl TypeChecker<'_> {
         let enum_source_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             None
         } else {
-            self.enum_iteration_source_type(iter).or_else(|| {
-                let HirExpressionKind::Path(def_id) = &iter.kind else {
-                    return None;
-                };
-                let symbol = self.resolver.get_symbol(*def_id)?;
-                (symbol.kind == crate::SymbolKind::Space)
-                    .then(|| self.types.intern(Type::Space(*def_id)))
-            })
+            self.enum_iteration_source_type(iter)
+                .or_else(|| self.space_iteration_source_type(iter))
         };
         let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
@@ -2460,15 +2454,29 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Enum type of an `itera ex` / `itera de` source that is exactly a bare
-    /// `ordo` name, or `None` for every other expression.
-    ///
-    /// `Color` in `itera ex Color` names the enum's member series, not a
-    /// value; the ordinary expression checker would reject the type-kind name
-    /// before element dispatch could type the members. The caller uses this to
-    /// keep the source type and let `itera_element_type` decide the mode
-    /// (members for `ex`, refusal for `de`). This helper interns the enum type
-    /// but does not check or annotate the source expression itself.
+    /// Resolve a bare or module-qualified space iteration source without treating it as a value.
+    fn space_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
+        let def_id = match &iter.kind {
+            HirExpressionKind::Path(def_id) => *def_id,
+            HirExpressionKind::Field(base, member) => {
+                let HirExpressionKind::Path(namespace_def) = &base.kind else {
+                    return None;
+                };
+                let namespace = self.resolver.get_symbol(*namespace_def)?;
+                if namespace.kind != crate::SymbolKind::Module {
+                    return None;
+                }
+                self.resolver.namespace_file_type(namespace.name, *member)?;
+                self.resolver
+                    .namespace_file_type_def(namespace.name, *member)?
+            }
+            _ => return None,
+        };
+        let symbol = self.resolver.get_symbol(def_id)?;
+        (symbol.kind == crate::SymbolKind::Space).then(|| self.types.intern(Type::Space(def_id)))
+    }
+
+    /// Resolve a bare enum iteration source before ordinary value checking.
     fn enum_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
         let HirExpressionKind::Path(def_id) = &iter.kind else {
             return None;

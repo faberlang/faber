@@ -971,6 +971,7 @@ impl RustCodegen<'_> {
         cli_program: Option<&radix_codegen_shared::cli_ir::CliProgram>,
     ) -> Result<RustOutput, CodegenError> {
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_space_loop(hir, types, radix_target::Target::HirRust)?;
         radix_codegen_shared::reject_bits_type(
             types,
             radix_codegen_shared::unsupported::Target::HirRust,

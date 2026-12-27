@@ -125,6 +125,7 @@ pub(super) fn binary_name(op: HirBinOp) -> &'static str {
 /// can admit a restricted shape before falling back to this exhaustive naming table.
 pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
     match kind {
+        HirExpressionKind::PointConstruct { .. } => "space point",
         HirExpressionKind::Path(_) => "path",
         HirExpressionKind::Literal(_) => "literal",
         HirExpressionKind::Empty => "empty collection (vacua)",
