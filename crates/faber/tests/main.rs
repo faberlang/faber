@@ -109,6 +109,8 @@ mod runtime_size_witness_test;
 mod shell_cli_test;
 mod signed_input_cli_test;
 mod sigpipe_test;
+#[cfg(feature = "mir-clif")]
+mod space_reduction_test;
 mod target_gate_message_test;
 mod tensor_lift_jit_test;
 #[cfg(all(feature = "run", feature = "mir-clif"))]

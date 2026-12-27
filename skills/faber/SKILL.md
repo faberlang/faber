@@ -354,7 +354,8 @@ main {
     `⁇ each v` / `coalesce each v`. Bodies are pure fold terms (`E0991`/`E0992`).
     Space sources also accept `let p` for a point or `let [x, y]` for
     axis values in declaration order; `at [i, j]` binds positions. Space
-    reduction heads are checked and round-trip, but MIR execution is pending.
+    Host MIR executes ungrouped space sum, product, min, max, count, all,
+    any and first; grouped, arg-extremum and device space reductions remain pending.
   - **Carried-state reduction:** `reduce <head> carry <init> as <c> [let …] { … }`
     folds over immutable `<c>`, ending every path in `return <next>` or `stop`
     (la `siste`; immediate exit returning last accepted state).

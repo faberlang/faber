@@ -1411,6 +1411,7 @@ pub(super) fn check_reduction_expr(
             body,
             false,
             &point_pattern_defs,
+            space_domain.is_some() && !checker.body.posture.is_device_function(),
         );
         checker.resolve_inferred_type(term)
     } else {
@@ -1459,6 +1460,16 @@ pub(super) fn check_reduction_expr(
         HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::ArgMax | HirReductionOp::ArgMin
     );
     let identity_absent = identity.is_none();
+    let space_may_be_empty = extremum
+        && !grouped
+        && !has_filter
+        && space_domain.as_ref().is_some_and(|domain| {
+            domain
+                .cardinality(checker.types)
+                .ok()
+                .and_then(|count| count.exact())
+                .is_none_or(|count| count == 0)
+        });
     if let Some(identity) = identity {
         if !extremum {
             checker.error_id(
@@ -1477,7 +1488,9 @@ pub(super) fn check_reduction_expr(
     } else if (op == HirReductionOp::First && !grouped)
         || (extremum
             && !grouped
-            && (has_filter || dimensions.is_none_or(|d| d.is_empty() || d.contains(&0))))
+            && (has_filter
+                || space_may_be_empty
+                || dimensions.is_none_or(|d| d.is_empty() || d.contains(&0))))
     {
         // First can reject every element even in a nonempty source. Extrema need an
         // optional result only when nonemptiness is not proven; an option/union expectation
@@ -2375,6 +2388,7 @@ pub(crate) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
 /// This walk counts syntax, including nested branches; it does not prove a return on every path.
 struct ReductionBodyState {
     machine: TermBodyMachine<DefId>,
+    space_term: bool,
 }
 
 /// Pure term-body frame. Loop children inherit all visibility and accumulated returns;
@@ -2740,7 +2754,7 @@ pub(super) fn check_reducta_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
-    check_term_body_laws(checker, coordinates, binding, body, false, &[]);
+    check_term_body_laws(checker, coordinates, binding, body, false, &[], false);
 }
 
 /// Apply the shared term return and control laws to a pure field map.
@@ -2750,7 +2764,7 @@ pub(super) fn check_map_body_laws(
     binding: (DefId, Symbol),
     body: &HirBlock,
 ) {
-    check_term_body_laws(checker, coordinates, binding, body, true, &[]);
+    check_term_body_laws(checker, coordinates, binding, body, true, &[], false);
 }
 
 fn check_term_body_laws(
@@ -2760,6 +2774,7 @@ fn check_term_body_laws(
     body: &HirBlock,
     map_term: bool,
     extra_roots: &[DefId],
+    space_term: bool,
 ) {
     let mut state = ReductionBodyState {
         machine: TermBodyMachine::new(
@@ -2770,6 +2785,7 @@ fn check_term_body_laws(
                 .chain(extra_roots.iter().copied()),
             map_term,
         ),
+        space_term,
     };
     state.walk_block(checker, body);
     if !state.machine.returns().satisfies_single_valued_return() {
@@ -2867,6 +2883,7 @@ impl ReductionBodyState {
     fn walk_loop_block(&mut self, checker: &mut TypeChecker<'_>, block: &HirBlock) {
         let mut child = Self {
             machine: self.machine.enter_loop(),
+            space_term: self.space_term,
         };
         child.walk_block(checker, block);
         self.machine = self.machine.finish_loop(child.machine);
@@ -3470,6 +3487,14 @@ impl ReductionBodyState {
         if self.machine.map_term {
             // Purity analysis classifies host callables for maps; the device
             // reduction whitelist does not apply to a host field map.
+        } else if self.space_term && args.is_empty()
+            && receiver.ty.is_some_and(|ty| {
+                let ty = checker.types.peel_access_marker(checker.resolve_inferred_type(ty)).1;
+                matches!(checker.types.get(ty), Type::Point(space)
+                    if checker.types.space_ref_base_domain(space).is_some_and(|domain| domain.method(method).is_some()))
+            })
+        {
+            // Space methods have already passed the expression-only, no-effects checker.
         } else if is_kernel_method(checker, receiver, method) {
             // A kernel the thread pass inlines into its caller is a term
             // function here; other kernels diagnose as entry callees.
