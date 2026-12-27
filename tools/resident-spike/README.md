@@ -46,3 +46,9 @@ All 65,572 invocations passed in each configuration. A mixed 61 × 20 run with e
 ## Limits
 
 Trusted small local fixtures only. No sandbox, general Mach-O validation, device programs, arbitrary I/O, CLI semantics or full corpus judging. Output is drained after completion, so large writes can block until the deadline. No guarantee that process-global state is clean for arbitrary programs. Parent must remain single threaded before fork.
+
+## BFAB encoder comparison
+
+Run `bash tools/resident-spike/compare-bfab <baseline-ref> <save-directory>` from the checkout root against trusted, paired canonical HIR files. Each entry directory must contain a compact text file named `compact` and its corresponding indexed BFAB v1 file named `bfab`. The tool stages both versions of the encoder with the same S-expression reader and release digest library in an ignored directory.
+
+Each pass alternates which encoder runs first on a single parsed tree. The second pass reverses the order for each entry. Timings cover only the binary encoding calls, including string-table construction, framing and checksums. Every call must reproduce the original bytes. The result excludes file reads, text parsing, equality assertions, HIR construction and program execution. Use a baseline revision with the same codec API and canonical schema.
