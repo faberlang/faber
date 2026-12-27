@@ -11,5 +11,10 @@ for src in "$probe"/src/*.rs "$probe"/src/bin/*.rs; do
     dest="$dir/${src#"$probe/"}"
     cmp -s "$src" "$dest" || cp "$src" "$dest"
 done
-export FABER_GENERATED_EMITTERS_DIR="$PWD/target/generated-emitters"
+# Stage 1 can regenerate missing or stale Norma only with the implicit input directory.
+if [[ " $* " == *" --bin spike-stage1 "* ]]; then
+    unset FABER_GENERATED_EMITTERS_DIR
+else
+    export FABER_GENERATED_EMITTERS_DIR="$PWD/target/generated-emitters"
+fi
 cargo build --locked --manifest-path "$dir/Cargo.toml" --target-dir "$PWD/$probe/target" -p resident-spike "$@"

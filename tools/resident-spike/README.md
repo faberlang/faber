@@ -1,5 +1,7 @@
 # Resident corpus spike
 
+See [four-target fan-out](FOUR.md) for one frontend analysis followed by parallel ISA, CLIF, C and Go execution.
+
 See [the Metal experiment](METAL.md) for resident kernel execution and ISA coverage.
 
 See [resident compilation](RESIDENT.md) for the distinct-program experiment. The following measurements describe the earlier execution-only spike.

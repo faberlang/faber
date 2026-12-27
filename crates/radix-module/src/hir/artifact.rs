@@ -373,6 +373,17 @@ pub fn load_package_unit_sexp_with_external_defs(
     reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
+/// Restore a decoded canonical module including its separate neutral kernel facts.
+///
+/// # Errors
+/// Fails on invalid snapshots or unsupported portable inputs.
+#[doc(hidden)]
+pub fn load_canonical_snapshot(doc: radix_hir_fhir::CanonicalHirDocument) -> Result<AnalyzedModule, HirArtifactError> {
+    radix_hir_fhir::validate_hir_artifact(&doc.artifact)?;
+    portable_validity::check(&doc.artifact)?;
+    reconstruct_unit_with_kernel_facts(doc.artifact, &doc.kernel_facts)
+}
+
 /// Validate and reconstruct a standalone in-memory package artifact.
 ///
 /// # Errors

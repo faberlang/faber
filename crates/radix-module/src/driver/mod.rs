@@ -3647,6 +3647,11 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     let mut pass_config = PassConfig::base();
     pass_config.edition = edition;
     pass_config.target = session.config.target;
+    if let Some((entry, views)) = &session.config.entry_views
+        && entry == std::path::Path::new(name)
+    {
+        pass_config.view_requirements = Some(views.clone());
+    }
     // The TypeScript, Go, C, Python, Swift, wasm-text and metal targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
     // range to the plain integer carrier. A genuinely declared ranged store still refuses by

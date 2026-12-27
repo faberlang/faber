@@ -1,0 +1,32 @@
+#!/bin/bash
+# Run at the repository root. Each input row is an ID, a tab and a trusted fixture path.
+set -euo pipefail
+mode=$1
+root=$2
+jobs=$3
+workers=$4
+case "$mode" in
+  memory|artifact|carried|save) ;;
+  compact|bfab) export FOUR_SNAPSHOTS=${5:?snapshot directory required};;
+  *) exit 2;;
+esac
+export FOUR_MODE=$mode FOUR_TIMEOUT_MS=${FOUR_TIMEOUT_MS:-45000} FOUR_NATIVE=0
+mkdir "$root"
+cp "$jobs" "$root/jobs"
+awk -F '\t' 'NF!=2||$1!~/^[0-9]+$/||seen[$1]++{exit 1}' "$root/jobs"
+split -n "r/$workers" -d "$root/jobs" "$root/shard"
+printf '%s\n' "$root"/shard?? | xargs -P "$workers" -n1 bash -c '
+ tools/resident-spike/target/debug/four-way "$1" "$2" >"$2.tsv" 2>"$2.err"
+' _ "$root"
+sort -n "$root"/shard??.tsv >"$root/results.tsv"
+cut -f1,2 "$root/results.tsv" | diff "$root/jobs" -
+case "$mode" in
+  memory|artifact|carried) bash tools/resident-spike/four-report "$root";;
+  save) awk -F '\t' '$3!=1||$5!=0{exit 1}' "$root/results.tsv";;
+  compact|bfab) bash tools/resident-spike/four-report "$root" replay;;
+esac
+awk -F '\t' -v mode="$mode" '
+{modules+=$3;libs+=$4; branches+=$5; prep+=$10; if($5==4)all++
+for(i=6;i<=9;i++)if($i=="pass")p[i]++
+if($6=="pass"&&$7=="pass"&&$8=="pass"&&$9=="pass")pass++}
+END{print mode,NR,"cases",modules,"modules",libs,"libraries",branches,"branches",all+0,"all launched",pass+0,"all matched","passes",p[6]+0,p[7]+0,p[8]+0,p[9]+0,"summed prep us",prep}' "$root/results.tsv"

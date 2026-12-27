@@ -1420,6 +1420,7 @@ pub(crate) struct CheckerConfig<'a> {
     pub(crate) target: Target,
     /// Whether backend-specific refusals apply, independently of rewrite policy.
     pub(crate) check_backend: bool,
+    pub(crate) view_requirements: Option<crate::view_qualification::ViewRequirements>,
     /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range.
     pub(crate) erase_coordinate_ranges: bool,
     /// Active Faber language edition for edition-gated semantic checks.
@@ -1443,6 +1444,7 @@ impl CheckerConfig<'_> {
         Self {
             target,
             check_backend: true,
+            view_requirements: None,
             erase_coordinate_ranges: false,
             edition: radix_diagnostics::Edition::DEFAULT,
             locale_pack: None,

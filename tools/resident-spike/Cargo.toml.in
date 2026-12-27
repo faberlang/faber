@@ -9,6 +9,8 @@ objc = "0.2.7"
 faber-emit-rust = { path = "../../../../emitters-rs/rust", optional = true }
 handroll = { path = "../../../../crates/handroll", optional = true }
 faber-emit-metal = { path = "../../../../emitters-rs/metal" }
+faber-emit-c = { path = "../../../../emitters-rs/c", optional = true }
+faber-emit-go = { path = "../../../../emitters-rs/go", optional = true }
 faber-device-runtime = { path = "../../../../crates/faber-device-runtime", default-features = false }
 radix-device-metal = { path = "../../../../crates/radix-device-metal" }
 radix-mir-clif = { path = "../../../../crates/radix-mir-clif" }
@@ -16,6 +18,8 @@ radix-mir-values = { path = "../../../../crates/radix-mir-values" }
 faber = { path = "../../../../crates/faber", default-features = false, features = ["run", "hir-faber", "hir-fhir", "lir"] }
 radix = { path = "../../../../crates/radix", default-features = false, features = ["lir"] }
 radix-lir = { path = "../../../../crates/radix-lir" }
+radix-hir-fhir = { path = "../../../../crates/radix-hir-fhir", optional = true }
+postcard = { version = "1", features = ["alloc"], default-features = false, optional = true }
 faber-gen-isa = { path = "../../../../emitters-gen/isa", optional = true }
 faber-emitter-api = { path = "../../../../crates/faber-emitter-api" }
 rayon = "1"
@@ -30,6 +34,7 @@ debug = 0
 bootstrap = ["dep:faber-emit-rust", "dep:handroll"]
 default = ["isa"]
 isa = ["dep:faber-gen-isa"]
+four-way = ["dep:radix-hir-fhir", "dep:postcard", "dep:handroll", "isa", "dep:faber-emit-c", "dep:faber-emit-go"]
 
 [[bin]]
 name = "compiler"
@@ -40,3 +45,8 @@ required-features = ["isa"]
 name = "spike-stage1"
 path = "../../../../crates/faber-bundle/src/stage1.rs"
 required-features = ["bootstrap"]
+
+[[bin]]
+name = "four-way"
+path = "src/bin/four_way.rs"
+required-features = ["four-way"]

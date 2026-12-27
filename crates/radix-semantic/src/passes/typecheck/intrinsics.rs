@@ -28,6 +28,7 @@ use super::store::argument_site;
 use crate::tensor_type_directed::{
     CountProof, CountTerm, complete_tensor_type, count_term, is_tensor_type, normalized_type,
 };
+use crate::view_qualification::View;
 use crate::{
     FuncSig, GenericParamDescriptor, IndexExpr, IndexId, NumericWidth, ParamType, Primitive,
     SemanticErrorKind, SemanticGenericParamDefault, SemanticParamMode, Type, TypeId,
@@ -1250,7 +1251,7 @@ pub(super) fn check_intrinsic_method_call(
     // cannot lower `TextBytesView` refuse it by name.
     if matches!(entry.mir_kind, IntrinsicMirKind::TextBytesView)
         && checker.config.check_backend
-        && !supports_byte_view(checker.config.target)
+        && View::Bytes.refusal(checker.config.target).is_some()
         && checker.config.target != radix_target::Target::HirFhir
     {
         checker.invalid_operand_types(
@@ -1769,11 +1770,10 @@ fn check_tensor_slice_view(
         if let IndexExpr::Tuple(dims) = checker.types.get_index(shape)
             && !dims.is_empty()
         {
-            if checker.config.target != radix_target::Target::MirClif {
-                checker.invalid_operand_types(
-                    radix_diagnostics::DiagnosticId::TensorSliceViewTargetUnsupported,
-                    span,
-                );
+            if let Some(views) = &checker.config.view_requirements {
+                views.record(View::Tensor, span);
+            } else if let Some(id) = View::Tensor.refusal(checker.config.target) {
+                checker.invalid_operand_types(id, span);
                 return checker.error_type;
             }
             let mut dims = dims.clone();
@@ -2171,13 +2171,6 @@ fn check_plain_scalar_extremum_join(
     Some(checker.numeric_arithmetic_bin(payload_ty, argument_ty, span))
 }
 
-fn supports_byte_view(target: radix_target::Target) -> bool {
-    matches!(
-        target,
-        radix_target::Target::HirRust | radix_target::Target::MirClif
-    )
-}
-
 /// Check `lista<b8>.sectio<magnitudo N>(off)` / `list<b8>.slice<size N>(off)`.
 ///
 /// The receiver must be a byte list, `N` must be a compile-time literal or a
@@ -2246,12 +2239,13 @@ fn check_byte_slice_view(
     }
     // The receiver and size refusals above are language rules and hold on every
     // target; only a well-formed view is refused for its lowering.
-    if checker.config.check_backend && !supports_byte_view(checker.config.target) {
+    if let Some(views) = &checker.config.view_requirements {
+        views.record(View::Bytes, span);
+    } else if checker.config.check_backend
+        && let Some(id) = View::Bytes.refusal(checker.config.target)
+    {
         checker.typecheck_call_arg_exprs(args);
-        checker.invalid_operand_types(
-            radix_diagnostics::DiagnosticId::SliceViewTargetUnsupported,
-            span,
-        );
+        checker.invalid_operand_types(id, span);
         return checker.error_type;
     }
     let bounded = checker.types.bounded_array(byte, size);
