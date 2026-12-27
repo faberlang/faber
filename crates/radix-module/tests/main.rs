@@ -47,6 +47,8 @@ mod wide_signed_promotion_test;
 
 mod intersection_map_test;
 
+#[cfg(feature = "mir-clif")]
+mod apud_admission_clif_test;
 mod value_ascii_clif_test;
 
 mod family_record_variant_clif_test;

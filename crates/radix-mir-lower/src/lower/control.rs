@@ -1318,6 +1318,10 @@ fn handled_body_is_omnia(body: &HirBlock) -> bool {
 }
 
 #[cfg(test)]
+#[path = "control/apud_admission_test.rs"]
+mod apud_admission_test;
+
+#[cfg(test)]
 #[path = "control_test.rs"]
 mod control_tests;
 

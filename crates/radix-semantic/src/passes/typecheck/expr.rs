@@ -195,7 +195,26 @@ fn comma_head_source_rank(types: &TypeTable, dispatch_ty: TypeId) -> SourceCoord
         Type::Error | Type::Infer(_) => SourceCoordRank::Error,
         Type::Param(_) => SourceCoordRank::UnresolvedParam,
         Type::Record(_) | Type::Struct(_) => SourceCoordRank::RecordOrStruct,
-        Type::Array(_) => SourceCoordRank::Rank(1),
+        Type::Space(def_id) => match types.space_domain(*def_id) {
+            Some(domain) => SourceCoordRank::Rank(domain.axes.len()),
+            None => SourceCoordRank::Unindexed,
+        },
+        Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Set(_)
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::Heap { .. }
+        | Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Enum(_) => SourceCoordRank::Rank(1),
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -278,7 +297,22 @@ fn itera_apud_coordinates(
             };
             vec![number; domain.axes.len()]
         }
-        Type::Array(_) => vec![number],
+        Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Set(_)
+        | Type::Queue(_)
+        | Type::BoundedQueue { .. }
+        | Type::Stack(_)
+        | Type::BoundedStack { .. }
+        | Type::Heap { .. }
+        | Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. }
+        | Type::BoundedBytes { .. }
+        | Type::Cursor(_)
+        | Type::AsyncCursor(_, _)
+        | Type::Enum(_) => vec![number],
         Type::Map(key, _) | Type::Ledger(key, _) => {
             let mut peeled = *key;
             while let Type::Alias(_, inner) = types.get(peeled) {
@@ -1893,7 +1927,7 @@ impl TypeChecker<'_> {
                     *coordinate_bindings = claimed;
                     comma_head_unclaimed = unclaimed;
                 }
-                radix_hir::HirForMode::From => {
+                radix_hir::HirForMode::From | radix_hir::HirForMode::Ref => {
                     match comma_head_source_rank(self.types, dispatch_ty) {
                         SourceCoordRank::Rank(rank) => {
                             let (claimed, unclaimed) =
@@ -1933,14 +1967,6 @@ impl TypeChecker<'_> {
                         }
                     }
                 }
-                radix_hir::HirForMode::Ref => {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
-                        iter.span,
-                    );
-                    comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
-                }
             }
             if self.has_more_comma_head_clauses() {
                 let prefix_len = block.statements.len().saturating_sub(1);
@@ -1958,8 +1984,6 @@ impl TypeChecker<'_> {
                     HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
                 ) && step.is_none()
         );
-        let has_range_coord = matches!(mode, radix_hir::HirForMode::Range)
-            && (!coordinate_bindings.is_empty() || in_comma_head);
         if matches!(mode, radix_hir::HirForMode::Range) {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
             let is_unbounded = radix_hir::is_unbounded_intervallum(iter);
@@ -1978,16 +2002,6 @@ impl TypeChecker<'_> {
                     SemanticErrorKind::LoweringError,
                     iter.span,
                 ));
-            } else if !lane_domain
-                && has_range_coord
-                && self.intervallum_bound_type(iter_ty).is_some()
-                && !is_zero_origin_unstepped
-            {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    radix_diagnostics::DiagnosticId::ForLoopApudRangeRequiresZeroOrigin,
-                    iter.span,
-                );
             }
         }
         let has_coordinates = !coordinate_bindings.is_empty();
@@ -2044,16 +2058,6 @@ impl TypeChecker<'_> {
             return self.vacuum_type();
         }
 
-        // Mode checking is independent of source/arity checking so a bad
-        // coordinate clause does not prevent binding and checking the body.
-        if has_coordinates && matches!(mode, radix_hir::HirForMode::Ref) {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
-                iter.span,
-            );
-        }
-
         if !in_comma_head
             && matches!(mode, radix_hir::HirForMode::Range)
             && has_coordinates
@@ -2079,9 +2083,11 @@ impl TypeChecker<'_> {
         // reject `apud` fail-closed.
         let number = self.number_type();
         let mut coordinate_types = vec![number; coordinate_bindings.len()];
-        let check_ex_coordinates = matches!(mode, radix_hir::HirForMode::From)
-            && (!in_comma_head
-                || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
+        let check_ex_coordinates = matches!(
+            mode,
+            radix_hir::HirForMode::From | radix_hir::HirForMode::Ref
+        ) && (!in_comma_head
+            || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
         // Strict-prefix group admission records `(rank, prefix)`; the storage root
         // is resolved when the frame is pushed so a nested suffix lane matches by
         // source identity, not TypeId alone.
@@ -2259,8 +2265,7 @@ impl TypeChecker<'_> {
         let mut materialized_range_coord: Option<DefId> = None;
         if matches!(mode, radix_hir::HirForMode::Range)
             && coordinate_bindings.len() == 1
-            && is_zero_origin_unstepped
-            && !(lane_domain && is_descending_range)
+            && !(lane_domain && (!is_zero_origin_unstepped || is_descending_range))
             && self.intervallum_bound_type(iter_ty).is_some()
         {
             let (coord_def, coord_name) = coordinate_bindings[0];
@@ -2355,7 +2360,9 @@ impl TypeChecker<'_> {
                     self.loop_facts.computed_range_binders.insert(binding);
                 }
             }
-            radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
+            radix_hir::HirForMode::From | radix_hir::HirForMode::Ref
+                if !coordinate_bindings.is_empty() =>
+            {
                 self.seed_coordinates_partial(
                     dispatch_ty,
                     Some(iter),
@@ -2402,7 +2409,14 @@ impl TypeChecker<'_> {
                         .map(|(def_id, _)| *def_id)
                         .collect()
                 }
-                radix_hir::HirForMode::Ref if !mutable => vec![binding],
+                radix_hir::HirForMode::Ref => {
+                    let mut keys = Vec::new();
+                    if !mutable {
+                        keys.push(binding);
+                    }
+                    keys.extend(coordinate_bindings.iter().map(|(def_id, _)| *def_id));
+                    keys
+                }
                 _ => Vec::new(),
             }
         } else {
