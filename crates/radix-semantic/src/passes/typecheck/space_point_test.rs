@@ -196,6 +196,10 @@ fn space_reduction_rejects_bad_patterns_and_effects() {
         "{prefix} fn test(tensor<unsigned, [2, 2]> xs) → unsigned {{ return ∑ from Grid with xs let p with x ∴ x }}"
     ));
     expect_error_diag(&joined, DiagnosticId::ReductionLockstepUnsupported);
+    let invalid_group = analyze_source_en(&format!(
+        "{prefix} fn test() → tensor<unsigned, [2]> {{ return ∑ from Grid at [i, j] per [i + 1] let [x, y] ∴ x * y }}"
+    ));
+    expect_error_diag(&invalid_group, DiagnosticId::ReductionGroupOpUnsupported);
 }
 
 #[test]

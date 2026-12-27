@@ -4701,7 +4701,7 @@ help = "write `per [i, j]` with the keys spelled out; a list held in a variable 
 
 [diagnostics.E1010]
 message = "this grouped positional reduction needs unsupported coordinate selection"
-help = "use `first` without grouping, or keep a grouped arg-extremum to one source axis"
+help = "for a space, group by its positional coordinates; use `first` without grouping, and keep a grouped arg-extremum to one source axis"
 
 [diagnostics.E1011]
 message = "a grouped reduction with N keys produces a result tensor of rank N"
