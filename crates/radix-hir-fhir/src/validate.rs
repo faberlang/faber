@@ -3164,6 +3164,9 @@ fn validate_referential_integrity_inner(
                 for method in &space.methods {
                     checks.check_symbol(method.name)?;
                     checks.check_type(method.ret_ty)?;
+                    for &dep in &method.axis_deps {
+                        checks.check_def(dep)?;
+                    }
                     validate_expr(&method.body, checks)?;
                 }
             }

@@ -299,6 +299,22 @@ pub struct SpaceAxisSpec {
     pub requires_runtime_uniqueness_check: bool,
 }
 
+/// Typed metadata for one zero-argument expression method of a `spatium`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpaceMethodSpec {
+    /// Resolved method definition identity (`HirSpaceMethod::def_id`).
+    pub def_id: DefId,
+    /// Method name in the matching interner.
+    pub name: LexSymbol,
+    /// Zero-based declaration position matching `HirSpaceDecl::methods`.
+    pub order: u32,
+    /// Resolved declared result type.
+    pub return_ty: TypeId,
+    /// Enclosing space axes referenced by this method (direct or transitive),
+    /// deduplicated and ordered by axis declaration order.
+    pub axis_deps: Vec<DefId>,
+}
+
 /// Typed axis-domain signature of a `spatium` (declaration or specialized domain).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SpaceDomainSpec {
@@ -308,6 +324,8 @@ pub struct SpaceDomainSpec {
     pub type_param_names: Vec<LexSymbol>,
     /// Axes in declaration order (`0..axes.len()`).
     pub axes: Vec<SpaceAxisSpec>,
+    /// Zero-argument expression methods in declaration order (`0..methods.len()`).
+    pub methods: Vec<SpaceMethodSpec>,
 }
 
 /// Failure while specializing a parameterized `spatium` domain.
@@ -371,6 +389,18 @@ impl SpaceDomainSpec {
     #[must_use]
     pub fn axis_by_def(&self, def_id: DefId) -> Option<&SpaceAxisSpec> {
         self.axes.iter().find(|axis| axis.def_id == def_id)
+    }
+
+    /// Look up a method specification by its method name.
+    #[must_use]
+    pub fn method(&self, name: LexSymbol) -> Option<&SpaceMethodSpec> {
+        self.methods.iter().find(|method| method.name == name)
+    }
+
+    /// Look up a method specification by its resolved `DefId`.
+    #[must_use]
+    pub fn method_by_def(&self, def_id: DefId) -> Option<&SpaceMethodSpec> {
+        self.methods.iter().find(|method| method.def_id == def_id)
     }
 
     /// Specialize this parameterized domain with concrete or symbolic applied arguments.
@@ -510,6 +540,7 @@ impl SpaceDomainSpec {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
+            methods: self.methods.clone(),
         })
     }
 }

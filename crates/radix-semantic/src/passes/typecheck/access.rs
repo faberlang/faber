@@ -656,6 +656,22 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         access: MemberAccess,
     ) -> TypeId {
+        if access == MemberAccess::Write {
+            let resolved = self.resolve_inferred_type(object_ty);
+            let (_, payload) = self.types.peel_access_marker(resolved);
+            if let Type::Point(space_ref) = self.types.get(payload).clone()
+                && let Ok(Some(domain)) = self.types.resolve_space_ref_domain(&space_ref)
+                && domain.method(name).is_some()
+            {
+                self.error_id_with_args(
+                    SemanticErrorKind::AssignmentTargetInvalid,
+                    radix_diagnostics::DiagnosticId::SpaceMethodNotWritableField,
+                    span,
+                    &[("method", self.member_display_name(name))],
+                );
+                return self.error_type;
+            }
+        }
         self.check_field_visibility(object_ty, name, access, span);
         self.field_type_from_type(object_ty, name, span)
     }

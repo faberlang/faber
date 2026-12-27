@@ -1241,6 +1241,9 @@ impl HirVisitorMut for TypeChecker<'_> {
                 for axis in &mut space.axes {
                     self.visit_space_axis_mut(axis);
                 }
+                for method in &mut space.methods {
+                    self.visit_space_method_mut(method);
+                }
             }
             _ => {}
         }
@@ -1255,6 +1258,12 @@ impl HirVisitorMut for TypeChecker<'_> {
     /// Canonicalize expression types inside a statically declared axis domain.
     fn visit_space_axis_domain_mut(&mut self, domain: &mut HirExpression) {
         self.visit_expr_mut(domain);
+    }
+
+    /// Finalize a space method's return slot and body expression types.
+    fn visit_space_method_mut(&mut self, method: &mut radix_hir::HirSpaceMethod) {
+        self.finalize_non_inferred_policy_slot(&mut method.ret_ty, method.span);
+        self.visit_expr_mut(&mut method.body);
     }
 
     /// Finalize function return and alternate-exit contracts before body nodes.

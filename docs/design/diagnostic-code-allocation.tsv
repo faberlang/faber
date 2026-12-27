@@ -2089,3 +2089,12 @@ E2004	SpaceAxisDomainShapeUnsupported	Error			active
 E2005	SpaceAxisRangeRequiresInteger	Error			active
 E2006	SpaceAxisElementTypeMismatch	Error			active
 E2007	SpaceSpecializationInvalid	Error			active
+E2008	SpaceMethodInvalidReturnType	Error			active
+E2009	SpaceMethodReturnTypeMismatch	Error			active
+E2010	SpaceMethodCycle	Error			active
+E2011	SpaceMethodCallDisallowed	Error			active
+E2012	SpaceMethodExternalCapture	Error			active
+E2013	SpaceMethodMutationDisallowed	Error			active
+E2014	SpaceMethodAllocationDisallowed	Error			active
+E2015	SpaceMethodControlFlowDisallowed	Error			active
+E2016	SpaceMethodNotWritableField	Error			active

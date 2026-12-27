@@ -430,6 +430,9 @@ mod sinking_test;
 #[cfg(test)]
 #[path = "space_axis_type_test.rs"]
 mod space_axis_type_test;
+#[cfg(test)]
+#[path = "space_method_test.rs"]
+mod space_method_test;
 /// Block scopes, local stores, returns, and other statement checks.
 pub mod stmt;
 /// Tensor shape relations and index constraints used by operator/intrinsic checks.

@@ -1686,7 +1686,9 @@ impl Lowerer<'_> {
             .map(|expr| self.lower_space_expr(expr));
 
         self.push_scope();
+        let mut axis_name_set = handroll::FxHashSet::default();
         for (axis_def_id, axis_name) in self.resolver.space_axes_for_def_id(def_id) {
+            axis_name_set.insert(axis_name);
             self.bind_local(axis_name, axis_def_id);
         }
         if let Some(methods) = self
@@ -1695,7 +1697,9 @@ impl Lowerer<'_> {
             .map(|meta| meta.methods.clone())
         {
             for (method_def_id, method_name) in methods {
-                self.bind_local(method_name, method_def_id);
+                if !axis_name_set.contains(&method_name) {
+                    self.bind_local(method_name, method_def_id);
+                }
             }
         }
 
@@ -1742,6 +1746,7 @@ impl Lowerer<'_> {
                 body,
                 annotations: method_annotations,
                 span: method.span,
+                axis_deps: Vec::new(),
             });
         }
 
