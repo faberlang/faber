@@ -989,7 +989,9 @@ fn emit_bulk_bits_list_conv(
 
     let signed be ← conv_endian_be(htree, conv_node)
 
-    if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 then return false
+    if src_spec[0] ≢ 1 and dst_spec[0] ≢ 1 and be ≺ 0 {
+        if src_spec[0] ≢ 2 or dst_spec[0] ≢ 2 or sbw ≢ dbw then return false
+    }
 
     if sbw ≢ dbw {
         if be ≺ 0 or ¬is_byte_aligned_width(sbw) or ¬is_byte_aligned_width(dbw) then return false

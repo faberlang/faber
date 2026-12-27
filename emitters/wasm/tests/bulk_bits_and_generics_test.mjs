@@ -109,6 +109,10 @@ main {
     let list<b16> w16 ← |01 02 ff fe| ↦ list<b16> via be
     console.out ⇇ "§\\n"(w16 ↦ list<i16>)
     console.out ⇇ "§\\n"(w16 ↦ list<u16>)
+    let list<u16> unsigned_values ← [0, 32767, 32768, 65535]
+    let list<i16> signed_values ← [0, 32767, -32768, -1]
+    console.out ⇇ "§\\n"(unsigned_values ↦ list<i16>)
+    console.out ⇇ "§\\n"(signed_values ↦ list<u16>)
     let list<b32> w32 ← |00 00 80 3f| ↦ list<b32> via le
     console.out ⇇ "§\\n"(w32 ↦ list<f32>)
     let list<b64> w64 ← |00 00 00 00 00 00 f0 3f| ↦ list<b64> via le
@@ -125,6 +129,8 @@ main {
         "[0x01, 0x7f, 0x80, 0xff]",
         "[258, -2]",
         "[258, 65534]",
+        "[0, 32767, -32768, -1]",
+        "[0, 32767, 32768, 65535]",
         "[1.0]",
         "[1.0]",
         "",
