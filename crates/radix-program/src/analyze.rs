@@ -37,6 +37,8 @@
 
 #[path = "analyze_carried.rs"]
 pub(crate) mod analyze_carried;
+#[doc(hidden)]
+pub use analyze_carried::link_snapshot_entry;
 #[path = "analyze_frontend_skip.rs"]
 mod analyze_frontend_skip;
 /// Opt-in thread-local counters for package analysis phases.

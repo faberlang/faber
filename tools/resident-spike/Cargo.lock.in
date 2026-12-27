@@ -702,6 +702,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-emit-c"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "handroll",
+ "radix-codegen-shared",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "faber-emit-go"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "handroll",
+ "radix-codegen-shared",
+ "radix-diagnostics",
+ "radix-hir",
+ "radix-hir-fhir",
+ "radix-intrinsics",
+ "radix-lexer",
+ "radix-runtime-contract",
+ "radix-syntax",
+ "radix-target",
+ "radix-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unicode-ident",
+]
+
+[[package]]
 name = "faber-emit-metal"
 version = "1.42.0"
 dependencies = [
@@ -1990,6 +2033,8 @@ version = "0.0.0"
 dependencies = [
  "faber",
  "faber-device-runtime",
+ "faber-emit-c",
+ "faber-emit-go",
  "faber-emit-metal",
  "faber-emit-rust",
  "faber-emitter-api",
@@ -1999,8 +2044,10 @@ dependencies = [
  "libc",
  "objc",
  "object 0.39.1",
+ "postcard",
  "radix",
  "radix-device-metal",
+ "radix-hir-fhir",
  "radix-lir",
  "radix-mir-clif",
  "radix-mir-values",

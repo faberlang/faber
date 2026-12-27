@@ -1,0 +1,25 @@
+#!/bin/bash
+# Trusted local inputs only. A run directory must be new to avoid stale verdicts.
+set -euo pipefail
+root=$1
+n=$2
+workers=$3
+mkdir "$root"
+awk -v n="$n" 'NR<=n{print NR-1"\t"$0}' target/four/list >"$root/jobs"
+test "$(wc -l < "$root/jobs")" -eq "$n"
+split -n "r/$workers" -d "$root/jobs" "$root/shard"
+printf '%s\n' "$root"/shard?? | xargs -P "$workers" -n 1 bash -c '
+  tools/resident-spike/target/debug/four-way "$1" "$2" >"$2.tsv" 2>"$2.err"
+' _ "$root"
+sort -n "$root"/shard??.tsv >"$root/results.tsv"
+cut -f1,2 "$root/results.tsv" | diff "$root/jobs" -
+awk -F '\t' '
+{ analyzed+=$3; n[$3]++;branches[$5]++;for(k=6;k<=9;k++)results[k,$k]++
+ if($6=="pass"&&$7=="pass"&&$8=="pass"&&$9=="pass")all++ }
+END{ print "inputs",NR,"modules",analyzed,"four passes",all+0
+ for(i in n)print i,"modules per input",n[i]
+ for(i in branches)print i,"branches",branches[i]
+ split("isa clif c go",name," ")
+ for(k=6;k<=9;k++){printf "%s",name[k-5]; for(i in results){split(i,a,SUBSEP);if(a[1]==k)printf " %s=%d",a[2],results[i]}print ""}
+}' "$root/results.tsv"
+bash tools/resident-spike/four-report "$root"

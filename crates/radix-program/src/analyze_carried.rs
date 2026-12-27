@@ -266,3 +266,48 @@ pub(crate) fn expand_carried_provider_nodes(
         .insert(parent_path.to_path_buf(), unit_links);
     Ok(parent_namespace_exports)
 }
+
+/// Recreate the carried import edges of one reconstructed single-file entry.
+/// This probe expects a fresh graph, without any ambient source discovery.
+///
+/// # Errors
+/// Rejects missing or ambiguous entry units and unresolved provider links.
+#[doc(hidden)]
+pub fn link_snapshot_entry(graph: &mut super::AnalyzedProgram) -> Result<(), Vec<Diagnostic>> {
+    let Some(id) = graph
+        .entry
+        .clone()
+        .filter(|id| graph.nodes.len() == 1 && graph.nodes.contains_key(id))
+    else {
+        return Err(vec![crate::package_diagnostic_error(
+            "expected one loaded entry",
+        )]);
+    };
+    let mut node = graph.nodes.remove(&id).unwrap();
+    let mut edges = BTreeMap::new();
+    node.namespace_exports = expand_carried_provider_nodes(
+        &mut CarriedExpandCtx {
+            spec: &graph.spec,
+            package_name: None,
+            locale_pack: node.locale_pack.as_ref(),
+            nodes: &mut graph.nodes,
+            real_nodes: &BTreeMap::from([(id.clone(), node.path.clone())]),
+            imports: &mut graph.imports,
+            carried_links: &mut edges,
+            visited: &mut BTreeSet::from([node.path.clone()]),
+        },
+        &id,
+        &node.path,
+        &node.analysis,
+    )?;
+    graph.nodes.insert(id, node);
+    graph.carried_links = Some(edges);
+    graph.routes = crate::route_table::local_route_table(
+        graph
+            .nodes
+            .values()
+            .map(|n| (n.path.as_path(), &n.analysis)),
+        None,
+    )?;
+    Ok(())
+}
