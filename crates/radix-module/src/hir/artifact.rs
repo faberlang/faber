@@ -437,6 +437,12 @@ pub(crate) fn reconstruct_unit_with_kernel_facts(
     // registrations. Do not resume source resolution against the resulting reset counters.
     let mut resolver = Resolver::from_snapshot(artifact.resolver);
     resolver.restore_artifact_nominals(&artifact.hir, &types, &interner);
+    resolver
+        .restore_artifact_sizes(&artifact.hir, &artifact.presentation, &types)
+        .map_err(|id| HirArtifactError::InvalidPresentation {
+            issue: "invalid_associated_size_supply",
+            anchor: id.0,
+        })?;
     if let Some(def_id) = artifact.conversation_constructor {
         resolver.restore_artifact_conversation_constructor(def_id);
     }

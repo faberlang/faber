@@ -35,6 +35,7 @@
 //! must check [`crate::SemanticResult::success`] before treating returned HIR and companion facts
 //! as successfully analyzed input.
 
+mod artifact_sizes;
 mod interface;
 #[cfg(feature = "hir-fhir")]
 mod interface_wire;
