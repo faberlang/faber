@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "arithmetic"
 canonical = true
 summary = "A statically fitting wide arithmetic chain stores into i64 locals without a conversion."
-syntax = "<int> % <int>"
+syntax = "<signed> % <signed>"
 related = ["numerus", "%", "*", "wrapping"]
 locale = "en"
 
@@ -25,7 +25,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Wide intermediates — `i * 7` and `i * i` are exact 128-bit intermediates
-#     over an `int` operand; they are carried as wide integers, not `int`.
+#     over a `signed` operand; they are carried as wide integers, not `signed`.
 #   • A fitting chain stores bare — the floor remainder bounds `small` to
 #     [-20, 20] and `big` to [0, 2^62 - 1], so both fit `i64` statically, no
 #     store node is inserted, and the plain `let i64` assignment stores the

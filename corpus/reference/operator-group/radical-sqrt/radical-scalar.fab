@@ -40,7 +40,7 @@ for \texttt{d64}. The formatter writes the glyph spaced from its operand.
   \item \textbf{Expecting the root to cover a sum:} \texttt{√ 81.0 + 1.0} is
         \texttt{10.0}; write \texttt{√ (81.0 + 63.0)} for \texttt{12.0}.
   \item \textbf{Using a radical on an integer (\texttt{E0547}):}
-        \texttt{√ n} with an \texttt{int} has no \texttt{sqrt} method;
+        \texttt{√ n} with a \texttt{signed} has no \texttt{sqrt} method;
         convert to a float first.
   \item \textbf{Feeding it a negative float:} the result is \texttt{NaN} with
         no diagnostic, except for \texttt{∛}, which is defined on negatives.

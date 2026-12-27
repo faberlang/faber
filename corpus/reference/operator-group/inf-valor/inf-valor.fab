@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • A `valor` that holds an integer converts to `inf` exactly, whatever the
-#     size: a small `int`, a bounded `u8`, or an `inf` far beyond 64 bits.
+#     size: a small `signed`, a bounded `u8`, or an `inf` far beyond 64 bits.
 #   • A `valor` that holds anything else — a float (even a whole one), text,
 #     a `bool`, or `null` — does not convert; `⊥` supplies the fallback.
 #

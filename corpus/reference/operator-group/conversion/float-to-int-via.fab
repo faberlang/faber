@@ -24,7 +24,7 @@ import from "norma:console"
 #   • A fractional number converts to an integer only with a rounding choice:
 #     `via floor` (toward -inf), `via ceil` (toward +inf), `via half_even`
 #     (nearest, ties to the even neighbour) or `via trunc` (toward zero).
-#   • The bare conversion `x ↦ int` is a compile error (SEM016
+#   • The bare conversion `x ↦ signed` is a compile error (SEM016
 #     float_to_integer_requires_rounding); see float-to-int-reject.fab.
 #   • The same four words apply to a `d64` source.
 #

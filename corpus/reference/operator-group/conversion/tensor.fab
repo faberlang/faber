@@ -22,7 +22,7 @@ import from "norma:console"
 #
 # What this teaches:
 #   • Collection↔tensor — `lista ↦ tensor` with literal target shape or 1-d fallback; `tensor ↦ lista` flattens.
-#   • Element-width lattice — `tensor ↠ ElemType` widens/narrows every element following the scalar signed int (i8→i16→i32→i64), unsigned int, and float (f32→f64) lattices.
+#   • Element-width lattice — `tensor ↠ ElemType` widens/narrows every element following the scalar signed integer (i8→i16→i32→i64), unsigned integer, and float (f32→f64) lattices.
 #   • Conversion boundaries — scalar extraction, reshape, and broadcast construction reject at typecheck (use `accipe`, `forma`, `crea` instead).
 #
 # Common mistakes:
@@ -40,9 +40,9 @@ import from "norma:console"
 # trunc` truncates toward zero. The scalar arrow `↦` refuses a same-shape
 # tensor pair and names `↠`. Sized integer / float width-marker
 # pairs mirror the scalar lattice element-wise on each chain:
-#   signed int: i8 → i16 → i32 → i64
-#   unsigned int: u8 → u16 → u32 → u64
-#   float: f32 → f64; signed int may widen to f64 (bare `fractus`)
+#   signed integer: i8 → i16 → i32 → i64
+#   unsigned integer: u8 → u16 → u32 → u64
+#   float: f32 → f64; signed integer may widen to f64 (bare `fractus`)
 #   fractus → numerus is an explicit narrow (any width) that names its rounding rule
 # Exhaustive pair regression lives in radix lattice matrix tests (100 cells).
 # Scalar extraction, reshape, and broadcast construction reject at typecheck —
