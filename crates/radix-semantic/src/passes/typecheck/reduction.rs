@@ -1264,6 +1264,17 @@ pub(super) fn check_reduction_expr(
         let group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(group_ty);
         let key_count = check_group_keys(checker, group, group_ty);
+        if space_domain.is_some()
+            && radix_hir::reduction_group_keys(group).iter().any(|key| {
+                !matches!(key.kind, HirExpressionKind::Path(id) if coordinates.iter().any(|(coordinate, _)| *coordinate == id))
+            })
+        {
+            checker.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
+                group.span,
+            );
+        }
         let expected_rank = expected_group_rank.or_else(|| {
             expected_group.and_then(|(_, shape)| match checker.types.get_index(shape) {
                 radix_types::IndexExpr::Tuple(dims) => Some(dims.len()),
@@ -1289,7 +1300,8 @@ pub(super) fn check_reduction_expr(
         }
         if op == HirReductionOp::First
             || (matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
-                && (checker.body.posture.is_device_function()
+                && (space_domain.is_some()
+                    || checker.body.posture.is_device_function()
                     || (rank > 1 && grouped_arg_axis.is_none())))
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
