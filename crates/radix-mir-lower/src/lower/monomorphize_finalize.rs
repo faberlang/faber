@@ -605,14 +605,14 @@ const UNRESOLVED_SHAPE_SIZE_SURVIVOR: &str = "unresolved shape-size constant sur
 
 /// Borrowed context for mutable type/shape finalization of one monomorphized
 /// instance.
-struct ShapeFinalizer<'a> {
-    types: &'a mut TypeTable,
+pub(super) struct ShapeFinalizer<'a> {
+    pub(super) types: &'a mut TypeTable,
     type_bindings: &'a MirGenericBindings,
     shape_bindings: &'a MirShapeBindings,
     policy_bindings: &'a MirPolicyBindings,
     span: Span,
     index: &'a ExistingTypeIndex,
-    errors: &'a mut Vec<MirError>,
+    pub(super) errors: &'a mut Vec<MirError>,
 }
 
 impl ShapeFinalizer<'_> {
@@ -686,7 +686,7 @@ impl ShapeFinalizer<'_> {
 
     /// Finalize term and group-key types on a `FilumReduce` intrinsic and
     /// resolve its grouped output dimensions.
-    fn finalize_filum_reduce(
+    pub(super) fn finalize_filum_reduce(
         &mut self,
         call_return_ty: MirType,
         filum: &mut MirFilumReduceOp,
@@ -713,7 +713,7 @@ impl ShapeFinalizer<'_> {
     }
 
     /// Intern one type/shape substitution in place using the batch index.
-    fn finalize_type_in_place(&mut self, ty: &mut MirType) -> bool {
+    pub(super) fn finalize_type_in_place(&mut self, ty: &mut MirType) -> bool {
         match instantiate_generic_type_with_policies(
             self.types,
             *ty,
