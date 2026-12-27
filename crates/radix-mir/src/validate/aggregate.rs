@@ -133,6 +133,9 @@ impl Validator<'_, '_> {
             (MirAggregateKind::Complex, MirAggregateFields::Ordered(items)) => {
                 self.validate_complex_aggregate(scope, aggregate.ty, items, span);
             }
+            (MirAggregateKind::Point, MirAggregateFields::Ordered(items)) => {
+                self.validate_point_aggregate(scope, aggregate.ty, items, span);
+            }
             (MirAggregateKind::Interval { .. }, MirAggregateFields::Ordered(items)) => {
                 self.validate_interval_aggregate(scope, aggregate.ty, items, span);
             }
@@ -222,6 +225,54 @@ impl Validator<'_, '_> {
                     MirType::semantic(expected_ty),
                     span,
                     "tuple aggregate element type mismatch",
+                );
+            }
+        }
+    }
+
+    fn validate_point_aggregate(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        aggregate_ty: MirType,
+        items: &[MirAggregateItem],
+        span: Span,
+    ) {
+        let Type::Point(space_ref) = self.type_kind(aggregate_ty).clone() else {
+            self.error(span, "point aggregate type is not point");
+            return;
+        };
+        let Some(domain) = self
+            .context
+            .types
+            .space_ref_base_domain(&space_ref)
+            .cloned()
+        else {
+            self.error(span, "point aggregate is missing space domain metadata");
+            return;
+        };
+        if items.len() != domain.axes.len() {
+            self.error(
+                span,
+                format!(
+                    "point aggregate coordinate count {} does not match space rank {}",
+                    items.len(),
+                    domain.axes.len()
+                ),
+            );
+        }
+        for (i, item) in items.iter().enumerate() {
+            let (value, is_spread) = unpack_aggregate_item(item);
+            let value_ty = self.validate_operand(scope, value, span);
+            if is_spread {
+                self.error(span, "point aggregate spread is unsupported");
+                continue;
+            }
+            if let (Some(value_ty), Some(axis)) = (value_ty, domain.axes.get(i)) {
+                self.require_assignable(
+                    value_ty,
+                    MirType::semantic(axis.ty),
+                    span,
+                    "point aggregate coordinate type mismatch",
                 );
             }
         }

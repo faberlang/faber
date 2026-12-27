@@ -289,16 +289,19 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Validate specialization and inline `Refine` constraints of a [`HirSpaceExpr`]
-    /// (used in `PointConstruct`).
-    pub(crate) fn validate_hir_space_expr(&mut self, space: &mut HirSpaceExpr) {
-        let _ = self.resolve_and_check_hir_space_expr(space, None);
-    }
-
     fn resolve_and_check_hir_space_expr(
         &mut self,
         expr: &mut HirSpaceExpr,
         space_name: Option<Symbol>,
+    ) -> Option<SpaceDomainSpec> {
+        self.resolve_and_check_hir_space_expr_inner(expr, space_name, None)
+    }
+
+    fn resolve_and_check_hir_space_expr_inner(
+        &mut self,
+        expr: &mut HirSpaceExpr,
+        space_name: Option<Symbol>,
+        space_ref: Option<&SpaceRef>,
     ) -> Option<SpaceDomainSpec> {
         let span = expr.span;
         match &mut expr.kind {
@@ -306,10 +309,15 @@ impl TypeChecker<'_> {
                 def_id.and_then(|id| self.types.space_domain(id).cloned())
             }
             HirSpaceExprKind::Paren(inner) => {
-                self.resolve_and_check_hir_space_expr(inner, space_name)
+                self.resolve_and_check_hir_space_expr_inner(inner, space_name, space_ref)
             }
             HirSpaceExprKind::Specialize { base, args } => {
-                let base_spec = self.resolve_and_check_hir_space_expr(base, space_name)?;
+                let inner_ref = match space_ref {
+                    Some(SpaceRef::Specialize { base: ref_base, .. }) => Some(ref_base.as_ref()),
+                    _ => None,
+                };
+                let base_spec =
+                    self.resolve_and_check_hir_space_expr_inner(base, space_name, inner_ref)?;
                 match base_spec.specialize(args, self.types) {
                     Ok(spec) => self
                         .validate_space_domain_metrics(&spec, span)
@@ -321,7 +329,15 @@ impl TypeChecker<'_> {
                 }
             }
             HirSpaceExprKind::Refine { base, constraints } => {
-                let base_spec = self.resolve_and_check_hir_space_expr(base, space_name);
+                let (inner_ref, refine_span) = match space_ref {
+                    Some(SpaceRef::Refine {
+                        base: ref_base,
+                        span: ref_span,
+                    }) => (Some(ref_base.as_ref()), Some(*ref_span)),
+                    _ => (None, None),
+                };
+                let base_spec =
+                    self.resolve_and_check_hir_space_expr_inner(base, space_name, inner_ref);
                 let (axis_bindings, axis_map) = if let Some(spec) = &base_spec {
                     let bindings: Vec<(DefId, Symbol, TypeId)> = spec
                         .axes
@@ -347,6 +363,10 @@ impl TypeChecker<'_> {
                     self.check_and_normalize_space_constraints(constraints, axis_map.as_ref());
                 self.pop_scope();
 
+                if let (Some(ref_span), Some(pred)) = (refine_span, &refined_pred) {
+                    self.types.register_space_refinement(ref_span, pred.clone());
+                }
+
                 match (base_spec, refined_pred) {
                     (Some(mut spec), Some(pred)) => {
                         spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
@@ -357,8 +377,16 @@ impl TypeChecker<'_> {
                 }
             }
             HirSpaceExprKind::Binary { left, right, .. } => {
-                let _ = self.resolve_and_check_hir_space_expr(left, space_name);
-                let _ = self.resolve_and_check_hir_space_expr(right, space_name);
+                let (left_ref, right_ref) = match space_ref {
+                    Some(SpaceRef::Binary {
+                        left: ref_left,
+                        right: ref_right,
+                        ..
+                    }) => (Some(ref_left.as_ref()), Some(ref_right.as_ref())),
+                    _ => (None, None),
+                };
+                let _ = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
+                let _ = self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
                 None
             }
         }
@@ -2988,6 +3016,264 @@ fn reconstruct_hir_space_expr(
             spec.metrics(types).is_ok().then_some(spec)
         }
         HirSpaceExprKind::Binary { .. } => None,
+    }
+
+    pub(crate) fn space_def_display_name(&self, space_def_id: DefId) -> String {
+        self.path_namespace_name(space_def_id)
+            .and_then(|sym| self.interner.map(|i| i.resolve(sym).to_owned()))
+            .unwrap_or_else(|| format!("spatium#{}", space_def_id.0))
+    }
+
+    pub(crate) fn check_point_construct(
+        &mut self,
+        space: &mut HirSpaceExpr,
+        target: TypeId,
+        fields: &mut [radix_hir::HirObjectField],
+        expr_span: Span,
+    ) -> TypeId {
+        let target_space_ref = match self.types.get(self.resolve_inferred_type(target)).clone() {
+            Type::Point(space_ref) => Some(space_ref),
+            _ => None,
+        };
+        let resolved_domain =
+            self.resolve_and_check_hir_space_expr_inner(space, None, target_space_ref.as_ref());
+        let domain = match resolved_domain {
+            Some(spec) => Some(spec),
+            None => {
+                if target_space_ref.is_none() {
+                    self.validate_point_types_in_type(target, expr_span);
+                }
+                None
+            }
+        };
+
+        let Some(domain) = domain else {
+            for field in fields.iter_mut() {
+                match &mut field.key {
+                    radix_hir::HirObjectKey::Computed(key_expr)
+                    | radix_hir::HirObjectKey::Spread(key_expr) => {
+                        self.check_expr(key_expr);
+                    }
+                    radix_hir::HirObjectKey::Ident(_) | radix_hir::HirObjectKey::String(_) => {}
+                }
+                if let Some(value) = &mut field.value {
+                    self.check_expr(value);
+                }
+            }
+            return target;
+        };
+
+        let space_label = self.space_def_display_name(domain.space_def_id);
+        let mut supplied_axes = FxHashSet::default();
+        let mut const_coords: Vec<Option<SpaceAxisValue>> = vec![None; domain.axes.len()];
+        let mut has_source = false;
+
+        for field in fields.iter_mut() {
+            let is_ident = matches!(field.key, radix_hir::HirObjectKey::Ident(_));
+            match &mut field.key {
+                radix_hir::HirObjectKey::Ident(name) | radix_hir::HirObjectKey::String(name) => {
+                    let name = *name;
+                    let field_span = field.value.as_ref().map_or(expr_span, |v| v.span);
+                    if let Some(axis_idx) = domain.axes.iter().position(|axis| axis.name == name) {
+                        let axis = domain.axes[axis_idx].clone();
+                        if !supplied_axes.insert(axis_idx) {
+                            self.error_id_with_args(
+                                SemanticErrorKind::DefinitionDuplicate,
+                                DiagnosticId::SpacePointDuplicateCoordinate,
+                                field_span,
+                                &[
+                                    ("axis", self.member_display_name(name)),
+                                    ("spatium", space_label.clone()),
+                                ],
+                            );
+                            if let Some(value) = &mut field.value {
+                                let site = StoreSite::new(HirStoreKind::Field).named(name);
+                                let _ = self.check_store_expr(value, axis.ty, site);
+                            }
+                            continue;
+                        }
+                        let Some(value) = &mut field.value else {
+                            self.undefined_member(
+                                DiagnosticId::StructFieldRequiresValue,
+                                expr_span,
+                            );
+                            continue;
+                        };
+                        let site = StoreSite::new(HirStoreKind::Field).named(name);
+                        let value_ty = self.check_store_expr(value, axis.ty, site);
+                        self.unify_carrier_assign(
+                            value_ty,
+                            axis.ty,
+                            value.span,
+                            DiagnosticId::FieldInitializerTypeMismatch,
+                        );
+                        if self.resolve_inferred_type(value_ty) == self.error_type {
+                            continue;
+                        }
+                        match self.extract_static_axis_value(value, axis.ty) {
+                            Ok(axis_val) => {
+                                match axis
+                                    .domain
+                                    .contains_value_static(&axis_val, Some(self.types))
+                                {
+                                    Ok(Some(false)) => {
+                                        let value_str = self.interner.map_or_else(
+                                            || format!("{axis_val:?}"),
+                                            |interner| axis_val.display_key(interner, self.types),
+                                        );
+                                        self.error_id_with_args(
+                                            SemanticErrorKind::TypeMismatch,
+                                            DiagnosticId::SpacePointCoordinateOutOfDomain,
+                                            value.span,
+                                            &[
+                                                ("axis", self.member_display_name(name)),
+                                                ("value", value_str),
+                                                ("spatium", space_label.clone()),
+                                            ],
+                                        );
+                                    }
+                                    Ok(Some(true)) | Ok(None) => {
+                                        const_coords[axis_idx] = Some(axis_val);
+                                    }
+                                    Err(err) => {
+                                        let reason = format!("{err:?}");
+                                        self.errors.push(
+                                            SemanticError::from_id(
+                                                DiagnosticId::SpaceSpecializationInvalid,
+                                                SemanticErrorKind::TypeMismatch,
+                                                value.span,
+                                            )
+                                            .with_arg("axis", self.member_display_name(name))
+                                            .with_arg("reason", reason),
+                                        );
+                                    }
+                                }
+                            }
+                            Err(StaticValueError::Unbounded) => {
+                                self.error_id_with_args(
+                                    SemanticErrorKind::TypeMismatch,
+                                    DiagnosticId::SpacePointCoordinateOutOfDomain,
+                                    value.span,
+                                    &[
+                                        ("axis", self.member_display_name(name)),
+                                        ("value", "unbounded".to_owned()),
+                                        ("spatium", space_label.clone()),
+                                    ],
+                                );
+                            }
+                            Err(StaticValueError::RuntimeDependent) => {}
+                            Err(StaticValueError::Arithmetic(arith)) => {
+                                self.emit_axis_arithmetic_error(name, arith, value.span);
+                            }
+                        }
+                    } else if is_ident && domain.method(name).is_some() {
+                        self.error_id_with_args(
+                            SemanticErrorKind::AssignmentTargetInvalid,
+                            DiagnosticId::SpaceMethodNotWritableField,
+                            field_span,
+                            &[("method", self.member_display_name(name))],
+                        );
+                        if let Some(value) = &mut field.value {
+                            self.check_expr(value);
+                        }
+                    } else {
+                        self.undefined_member_with_args(
+                            DiagnosticId::SpacePointUnknownAxis,
+                            field_span,
+                            &[
+                                ("spatium", space_label.clone()),
+                                ("axis", self.member_display_name(name)),
+                            ],
+                        );
+                        if let Some(value) = &mut field.value {
+                            self.check_expr(value);
+                        }
+                    }
+                }
+                radix_hir::HirObjectKey::Computed(key_expr) => {
+                    self.check_expr(key_expr);
+                    self.invalid_operand_types(
+                        DiagnosticId::StructComputedKeyForbidden,
+                        key_expr.span,
+                    );
+                    if let Some(value) = &mut field.value {
+                        self.check_expr(value);
+                    }
+                }
+                radix_hir::HirObjectKey::Spread(source_expr) => {
+                    has_source = true;
+                    self.check_point_construction_source(source_expr, target);
+                    if let Some(value) = &mut field.value {
+                        self.check_expr(value);
+                    }
+                }
+            }
+        }
+
+        if !has_source {
+            for (idx, axis) in domain.axes.iter().enumerate() {
+                if !supplied_axes.contains(&idx) {
+                    self.undefined_member_with_args(
+                        DiagnosticId::SpacePointMissingCoordinate,
+                        expr_span,
+                        &[
+                            ("axis", self.member_display_name(axis.name)),
+                            ("spatium", space_label.clone()),
+                        ],
+                    );
+                }
+            }
+        }
+
+        if domain
+            .predicate
+            .eval_partial(&const_coords, Some(self.types))
+            == Some(false)
+        {
+            self.error_id_with_args(
+                SemanticErrorKind::TypeMismatch,
+                DiagnosticId::SpacePointExcludedByPredicate,
+                expr_span,
+                &[("spatium", space_label)],
+            );
+        }
+
+        target
+    }
+
+    fn check_point_construction_source(&mut self, source: &mut HirExpression, target: TypeId) {
+        let source_ty = self.check_expr(source);
+        let resolved = self.resolve_inferred_type(source_ty);
+        let resolved = match self.types.get(resolved) {
+            Type::Ref(_, inner) => self.resolve_inferred_type(*inner),
+            _ => resolved,
+        };
+        if resolved == self.error_type {
+            return;
+        }
+        let target_resolved = self.resolve_inferred_type(target);
+        if let (Type::Point(src_space), Type::Point(tgt_space)) = (
+            self.types.get(resolved).clone(),
+            self.types.get(target_resolved).clone(),
+        ) {
+            if self.types.space_refs_equal(&src_space, &tgt_space) {
+                return;
+            }
+            if let SpaceRef::Refine { base, .. } = &tgt_space {
+                let src_base = match &src_space {
+                    SpaceRef::Refine { base: sbase, .. } => sbase.as_ref(),
+                    other => other,
+                };
+                if self.types.space_refs_equal(src_base, base) {
+                    return;
+                }
+            }
+        }
+        self.error_id(
+            SemanticErrorKind::TypeMismatch,
+            DiagnosticId::ConstructionSourceTypeMismatch,
+            source.span,
+        );
     }
 }
 

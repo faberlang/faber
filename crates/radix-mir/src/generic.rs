@@ -2536,6 +2536,7 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         }
         (Type::Param(a), Type::Param(b)) => a == b,
         (Type::Infer(a), Type::Infer(b)) => a == b,
+        (Type::Point(a), Type::Point(b)) => types.space_refs_equal(a, b),
         (Type::Error, Type::Error) => true,
         _ => false,
     }

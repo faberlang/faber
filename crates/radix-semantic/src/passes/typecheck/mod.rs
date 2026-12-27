@@ -440,6 +440,9 @@ mod space_domain_metrics_test;
 #[path = "space_method_test.rs"]
 mod space_method_test;
 #[cfg(test)]
+#[path = "space_point_test.rs"]
+mod space_point_test;
+#[cfg(test)]
 #[path = "space_predicate_test.rs"]
 mod space_predicate_test;
 /// Block scopes, local stores, returns, and other statement checks.

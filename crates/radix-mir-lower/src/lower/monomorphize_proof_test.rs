@@ -536,6 +536,7 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         ranged_push_past_maximum: s,
         ranged_remove_below_minimum: s,
         bounded_push_past_capacity: s,
+        point_membership_failed: s,
         rounding_hints: [s; 4],
     };
 

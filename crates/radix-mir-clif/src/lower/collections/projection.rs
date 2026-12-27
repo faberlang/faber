@@ -412,6 +412,30 @@ impl FunctionLower<'_, '_> {
             }
             return Err(Decline::new("fault message carrier"));
         }
+        if current_rep == Rep::Tuple
+            && let Type::Point(space_ref) = resolve(self.state.input.types, ty.semantic_id())
+        {
+            let domain = self
+                .state
+                .input
+                .types
+                .space_ref_base_domain(space_ref)
+                .ok_or_else(|| Decline::new("point space domain"))?;
+            let axis = domain
+                .axis(name)
+                .ok_or_else(|| Decline::new("point unknown axis"))?;
+            for member in &domain.axes {
+                let rep = rep_of(self.state.input.types, MirType::semantic(member.ty))?;
+                if crate::lower::wide_limbs::is_wide_rep(rep) {
+                    return Err(crate::lower::decline_not_yet!(
+                        "point_wide_axis",
+                        "point with wide axis"
+                    ));
+                }
+            }
+            let index = self.builder.ins().iconst(types::I64, i64::from(axis.order));
+            return self.inline_list_get_unchecked(current, index).map(Some);
+        }
         if current_rep != Rep::Record {
             return Err(Decline::new("field of a non-genus"));
         }

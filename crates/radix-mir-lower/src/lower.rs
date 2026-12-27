@@ -659,6 +659,9 @@ pub fn lower_analyzed_unit(
     types.resolved_generic_calls = unit.types.resolved_generic_calls.clone();
     // The scaled-view evidence is keyed by HIR identity and is not in the arena snapshot.
     types.scaled_contractions = unit.types.scaled_contractions.clone();
+    // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
+    types.space_domains = unit.types.space_domains.clone();
+    types.space_refinements = unit.types.space_refinements.clone();
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this
     // clone, so the analyzed unit's interner keeps exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();
@@ -772,6 +775,7 @@ pub fn lower_analyzed_unit(
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
         bounded_push_past_capacity: interner
             .intern(radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY),
+        point_membership_failed: interner.intern("point coordinate fails space membership"),
         rounding_hints: [
             interner.intern("floor"),
             interner.intern("ceil"),
@@ -1995,6 +1999,8 @@ struct DiagnosticSymbols {
     ranged_remove_below_minimum: Symbol,
     /// A push at the fixed capacity of a bounded collection.
     bounded_push_past_capacity: Symbol,
+    /// A runtime coordinate violates space domain or membership predicate rules.
+    point_membership_failed: Symbol,
     /// Pre-interned rounding hints `[floor, ceil, half_even, trunc]` for failable float rounding.
     rounding_hints: [Symbol; 4],
 }
@@ -2027,6 +2033,7 @@ impl DiagnosticSymbols {
             ranged_push_past_maximum: Symbol(0),
             ranged_remove_below_minimum: Symbol(0),
             bounded_push_past_capacity: Symbol(0),
+            point_membership_failed: Symbol(0),
             rounding_hints: [Symbol(0); 4],
         }
     }
@@ -4403,8 +4410,8 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         | HirExpressionKind::SinkInto { .. }
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::ShapedConversionAssign(_)
-        | HirExpressionKind::TypeCheck { .. } => "primitive expression",
-        | HirExpressionKind::PointConstruct { .. } => "point construction",
+        | HirExpressionKind::TypeCheck { .. }
+        | HirExpressionKind::PointConstruct { .. } => "primitive expression",
     }
 }
 

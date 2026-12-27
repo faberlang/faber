@@ -221,6 +221,17 @@ impl TypeChecker<'_> {
             );
             return;
         }
+        if let Type::Point(space_ref) = self.types.get(peeled)
+            && let Some(domain) = self.types.space_ref_base_domain(space_ref)
+            && domain.axis(name).is_some()
+        {
+            self.immutable_assignment_with_args(
+                radix_diagnostics::DiagnosticId::SpacePointCoordinateImmutable,
+                span,
+                &[("axis", self.member_display_name(name))],
+            );
+            return;
+        }
         if let Some(members) = self.union_members_of(object_ty) {
             // A write through the overlap reaches every member's field, so each
             // one that declares a modifier must declare `varia`.
@@ -785,6 +796,25 @@ impl TypeChecker<'_> {
             );
             return self.error_type;
         }
+        if let Type::Point(space_ref) = self.types.get(payload).clone()
+            && let Some(domain) = self.types.space_ref_base_domain(&space_ref)
+        {
+            if let Some(axis) = domain.axis(name) {
+                return self.project_ref_view(object_ty, axis.ty);
+            }
+            if domain.method(name).is_none() {
+                let space_label = self.space_def_display_name(domain.space_def_id);
+                self.undefined_member_with_args(
+                    radix_diagnostics::DiagnosticId::SpacePointUnknownAxis,
+                    span,
+                    &[
+                        ("spatium", space_label),
+                        ("axis", self.member_display_name(name)),
+                    ],
+                );
+                return self.error_type;
+            }
+        }
         // A union field is useful only when every constituent exposes it with
         // an agreeing type. Attribute failure to the disagreeing constituents
         // instead of returning an unchecked unknown type.
@@ -1186,6 +1216,7 @@ impl TypeChecker<'_> {
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Struct(_, _)
             | HirExpressionKind::Tuple(_, _)
+            | HirExpressionKind::PointConstruct { .. }
             | HirExpressionKind::Call(_, _, _, _)
             | HirExpressionKind::MethodCall(_, _, _, _, _)
             | HirExpressionKind::Gradient { .. }
