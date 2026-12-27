@@ -545,10 +545,19 @@ fn inf_left_shift_accepts_unbounded_shift_counts() {
 #[test]
 fn inf_list_sum_is_exact_and_handles_empty_input() {
     let arena = crate::test_arena_ptr();
+    let arr = crate::rt_v1::__faber_rt_v1_array_new(arena, 19 /* VALUE_KIND_MAGNUS */);
+    let empty_sum = unsafe { crate::rt_v1_numerics::__faber_rt_v1_inf_list_sum(arena, arr) };
+    assert_eq!(unsafe { inf::text(empty_sum) }, "0");
     let one = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1")) };
     let large = unsafe {
         inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1267650600228229401496703205376"))
     };
+    unsafe {
+        crate::rt_v1::__faber_rt_v1_array_push(arena, arr, one as i64);
+        crate::rt_v1::__faber_rt_v1_array_push(arena, arr, large as i64);
+    }
+    let sum = unsafe { crate::rt_v1_numerics::__faber_rt_v1_inf_list_sum(arena, arr) };
+    assert_eq!(unsafe { inf::text(sum) }, "1267650600228229401496703205377");
     let items = [
         (TAG_INT, 2),
         (TAG_U64, 3),
