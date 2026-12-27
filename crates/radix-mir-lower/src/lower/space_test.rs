@@ -295,6 +295,9 @@ space Patch<size Side> {
     fn limit() → size ∴ Side
     fn double_edge() → size ∴ edge_only() * 2
 }
+space P8 = Patch<size 8>
+space Modes { axis size mode ∈ [1, 2] fn tag() → size ∴ mode * 2 }
+space Product = P8 × Modes
 fn read(point<Patch<size 8>> p) → unsigned { return p.samples() }
 fn projection(point<Patch<size 8>> p) → unsigned { return p.edge_only() }
 fn extent<size Q>(tensor<f32, [size Q]> t) → unsigned { return Q }
@@ -308,6 +311,12 @@ fn demo() {
     assert b.edge_only() ≡ c.edge_only()
     assert b.limit() ≡ 8
     assert produce().double_edge() ≡ 32
+    let _ derived ← point<P8> { edge ← 4, channels ← 1 }
+    assert derived.limit() ≡ 8
+    let _ product ← point<Product> { edge ← 4, channels ← 1, mode ← 2 }
+    assert product.limit() ≡ 8
+    assert product.samples() ≡ 16
+    assert product.tag() ≡ 4
 }
 fn extent_demo(point<Patch<size 8>> a) {
     let size Length ← a.samples()
