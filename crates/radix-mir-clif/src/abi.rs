@@ -3542,6 +3542,13 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// (handle, expected extents, rank, writable) -> borrowed FP64 base or null.
+    /// Valid only in a compiler-proven region without collection or backing changes.
+    pub const TENSOR_F64_LOOP_BASE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_f64_loop_base",
+        params: &[I64, Ptr, I64, I32],
+        ret: Some(Ptr),
+    };
     /// Checked read from a caller-owned stack array of signed coordinates.
     pub const TENSOR_GET_COORDS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_get_coords",
@@ -5029,6 +5036,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_CREATE,
     device::TENSOR_GET,
     device::TENSOR_GET_COORDS,
+    device::TENSOR_F64_LOOP_BASE,
     device::TENSOR_INDEX,
     device::TENSOR_INDEX_UNCHECKED,
     device::TENSOR_UNBACKED_SEED,

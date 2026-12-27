@@ -337,7 +337,7 @@ struct MatchedStep<'a> {
 }
 
 /// Extract an unprojected temporary operand, if `operand` names one.
-fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
+pub(super) fn operand_temp(operand: &MirOperand) -> Option<MirTempId> {
     match operand {
         MirOperand::Temp(temp) => Some(*temp),
         MirOperand::Place(place) if place.projections.is_empty() => match place.base {

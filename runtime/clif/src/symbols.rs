@@ -515,6 +515,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_create),
         sym!(tensor, __faber_clif_v1_tensor_get),
         sym!(tensor, __faber_clif_v1_tensor_get_coords),
+        sym!(tensor, __faber_clif_v1_tensor_f64_loop_base),
         sym!(tensor, __faber_clif_v1_tensor_index),
         sym!(tensor, __faber_clif_v1_tensor_index_unchecked),
         sym!(tensor, __faber_clif_v1_tensor_unbacked_seed),

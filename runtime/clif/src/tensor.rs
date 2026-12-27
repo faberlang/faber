@@ -2331,6 +2331,62 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
     unsafe { tensor_get_at(arena, handle, &index) }
 }
 
+/// Borrow a dense FP64 base for an effect-free host loop, or return null.
+/// # Safety
+/// The arena and rank extents are live. The caller must keep the tensor rooted,
+/// exclude backing changes and honor the requested access mode throughout use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_f64_loop_base(
+    arena: *const Arena,
+    handle: i64,
+    dims: *const i64,
+    rank: u64,
+    writable: i32,
+) -> *mut f64 {
+    // SAFETY: the arena and stack shape are live for the call.
+    let (registry, dims) =
+        unsafe { (host(arena), std::slice::from_raw_parts(dims, rank as usize)) };
+    let null = std::ptr::null_mut();
+    let Some(index) = registry.live(handle) else {
+        return null;
+    };
+    let Some(TensorSlot::Dense(tensor)) = registry.entries[index].tensor.as_deref() else {
+        return null;
+    };
+    if tensor.edges.is_some()
+        || tensor.lanes.is_some()
+        || tensor.offset != 0
+        || tensor.shape.as_slice() != dims
+        || tensor.strides.len() != dims.len()
+    {
+        return null;
+    }
+    let mut count = 1isize;
+    for (&extent, &stride) in dims.iter().zip(&tensor.strides).rev() {
+        if stride != count || extent <= 0 {
+            return null;
+        }
+        let Some(next) = count.checked_mul(extent as isize) else {
+            return null;
+        };
+        count = next;
+    }
+    let Ok(mut cells) = tensor.cells.try_borrow_mut() else {
+        return null;
+    };
+    let Cells::F64(values, shadows) = &mut *cells else {
+        return null;
+    };
+    if !shadows.is_empty() || values.len() != count as usize {
+        return null;
+    }
+    if writable != 0 {
+        values.as_mut_ptr()
+    } else {
+        values.as_ptr().cast_mut()
+    }
+}
+
 /// Checked read of a coordinate array owned by the caller.
 /// # Safety
 /// The arena is live and `index` points to `count` initialized i64s for this call.
