@@ -459,6 +459,34 @@ pub enum SpacePredicateExpr {
 }
 
 impl SpacePredicateExpr {
+    /// Shift axis references when this predicate becomes the right side of a product.
+    pub fn offset_axes(&mut self, offset: u32) {
+        match self {
+            Self::Value(_) => {}
+            Self::Axis(axis) => *axis += offset,
+            Self::Unary { operand, .. } => operand.offset_axes(offset),
+            Self::Binary { lhs, rhs, .. } => {
+                lhs.offset_axes(offset);
+                rhs.offset_axes(offset);
+            }
+            Self::InRange {
+                value, start, end, ..
+            } => {
+                value.offset_axes(offset);
+                start.offset_axes(offset);
+                end.offset_axes(offset);
+            }
+            Self::InList {
+                value, elements, ..
+            } => {
+                value.offset_axes(offset);
+                for element in elements {
+                    element.offset_axes(offset);
+                }
+            }
+        }
+    }
+
     /// Construct a constant boolean predicate leaf.
     #[must_use]
     pub const fn bool(value: bool) -> Self {
@@ -996,6 +1024,35 @@ impl SpaceDomainMetrics {
 }
 
 impl SpaceDomainSpec {
+    /// Combine independent axes and predicates in Cartesian product order.
+    /// Returns the first conflicting axis name when either identity or name overlaps.
+    pub fn product_axes_and_predicate(
+        &self,
+        right: &Self,
+    ) -> Result<(Vec<SpaceAxisSpec>, SpacePredicateExpr), LexSymbol> {
+        for axis in &right.axes {
+            if self
+                .axes
+                .iter()
+                .any(|left| left.name == axis.name || left.def_id == axis.def_id)
+            {
+                return Err(axis.name);
+            }
+        }
+        let mut axes = self.axes.clone();
+        let offset = axes.len() as u32;
+        axes.extend(right.axes.iter().cloned().map(|mut axis| {
+            axis.order += offset;
+            axis
+        }));
+        let mut predicate = right.predicate.clone();
+        predicate.offset_axes(offset);
+        Ok((
+            axes,
+            SpacePredicateExpr::conjoin(self.predicate.clone(), predicate),
+        ))
+    }
+
     /// Number of coordinate axes (rank) in this space.
     #[must_use]
     pub fn rank(&self) -> usize {

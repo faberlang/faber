@@ -376,7 +376,7 @@ impl TypeChecker<'_> {
                     _ => None,
                 }
             }
-            HirSpaceExprKind::Binary { left, right, .. } => {
+            HirSpaceExprKind::Binary { left, op, right } => {
                 let (left_ref, right_ref) = match space_ref {
                     Some(SpaceRef::Binary {
                         left: ref_left,
@@ -385,8 +385,35 @@ impl TypeChecker<'_> {
                     }) => (Some(ref_left.as_ref()), Some(ref_right.as_ref())),
                     _ => (None, None),
                 };
-                let _ = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
-                let _ = self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
+                let left = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
+                let right =
+                    self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
+                if let (radix_syntax::SpaceBinOp::Product, Some(mut left), Some(right)) =
+                    (op, left, right)
+                {
+                    match left.product_axes_and_predicate(&right) {
+                        Ok((axes, predicate))
+                            if left.methods.is_empty() && right.methods.is_empty() =>
+                        {
+                            left.axes = axes;
+                            left.predicate = predicate;
+                            return self
+                                .validate_space_domain_metrics(&left, span)
+                                .then_some(left);
+                        }
+                        Err(name) => self.error_id_with_args(
+                            SemanticErrorKind::DefinitionDuplicate,
+                            DiagnosticId::SpaceDuplicateAxis,
+                            span,
+                            &[(
+                                "name",
+                                self.interner
+                                    .map_or_else(String::new, |i| i.resolve(name).to_owned()),
+                            )],
+                        ),
+                        _ => {}
+                    }
+                }
                 None
             }
         }
@@ -3014,6 +3041,37 @@ fn reconstruct_hir_space_expr(
             )?;
             spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
             spec.metrics(types).is_ok().then_some(spec)
+        }
+        HirSpaceExprKind::Binary {
+            left,
+            op: radix_syntax::SpaceBinOp::Product,
+            right,
+        } => {
+            let mut left = reconstruct_hir_space_expr(
+                left,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            )?;
+            let right = reconstruct_hir_space_expr(
+                right,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            )?;
+            if !left.methods.is_empty() || !right.methods.is_empty() {
+                return None;
+            }
+            let (axes, predicate) = left.product_axes_and_predicate(&right).ok()?;
+            left.axes = axes;
+            left.predicate = predicate;
+            left.metrics(types).is_ok().then_some(left)
         }
         HirSpaceExprKind::Binary { .. } => None,
     }

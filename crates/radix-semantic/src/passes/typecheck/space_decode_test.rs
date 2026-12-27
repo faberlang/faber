@@ -64,6 +64,147 @@ fn space_spec<'a>(fixture: &'a AnalyzedFixture, name: &str) -> &'a SpaceDomainSp
 }
 
 #[test]
+fn derived_refinement_preserves_original_positions() {
+    let fixture = analyze_ok_en(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+
+space Patches = Patch<size 16>
+space Edge4 = Patches { with edge ≡ 4 }
+"#,
+    );
+    let types = &fixture.result.types;
+    let spec = space_spec(&fixture, "Edge4");
+    let members: Vec<_> = (0..9)
+        .filter_map(|pos| {
+            let point = spec
+                .decode_dense_position(DensePosition(pos), types)
+                .unwrap();
+            point
+                .is_member
+                .then_some((pos, point.axis_indices, point.coordinates))
+        })
+        .collect();
+    assert_eq!(
+        members,
+        vec![
+            (
+                3,
+                vec![1, 0],
+                vec![SpaceAxisValue::Int(4), SpaceAxisValue::Int(1)]
+            ),
+            (
+                5,
+                vec![1, 2],
+                vec![SpaceAxisValue::Int(4), SpaceAxisValue::Int(4)]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn product_axis_composition_preserves_positions_and_both_predicates() {
+    let mut fixture = analyze_ok_en(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+space Patches = Patch<size 16>
+space Modes {
+    axis size mode ∈ [10, 20, 30]
+    without mode ≡ 20
+}
+space Product = Patches × Modes
+space RefinedProduct = (Patches { with edge ≡ 4 }) × Modes
+"#,
+    );
+    let types = &fixture.result.types;
+    let left = space_spec(&fixture, "Patches");
+    let right = space_spec(&fixture, "Modes");
+    let product = space_spec(&fixture, "Product");
+    let mut count = 0;
+    for left_pos in 0..9 {
+        let l = left
+            .decode_dense_position(DensePosition(left_pos), types)
+            .unwrap();
+        for right_pos in 0..3 {
+            let r = right
+                .decode_dense_position(DensePosition(right_pos), types)
+                .unwrap();
+            let p = product
+                .decode_dense_position(DensePosition(left_pos * 3 + right_pos), types)
+                .unwrap();
+            assert_eq!(
+                p.axis_indices,
+                [l.axis_indices.clone(), r.axis_indices.clone()].concat()
+            );
+            assert_eq!(
+                p.coordinates,
+                [l.coordinates.clone(), r.coordinates.clone()].concat()
+            );
+            assert_eq!(p.is_member, l.is_member && r.is_member);
+            count += usize::from(p.is_member);
+        }
+    }
+    assert_eq!(count, 16);
+    let refined = space_spec(&fixture, "RefinedProduct");
+    let members: Vec<_> = (0..27)
+        .filter(|&pos| {
+            refined
+                .decode_dense_position(DensePosition(pos), types)
+                .unwrap()
+                .is_member
+        })
+        .collect();
+    assert_eq!(members, [9, 11, 15, 17]);
+    assert!(left.product_axes_and_predicate(left).is_err());
+
+    let product_id = space_def_id(&fixture, "Product");
+    let expected = space_spec(&fixture, "Product").clone();
+    let refined_id = space_def_id(&fixture, "RefinedProduct");
+    let expected_refined = space_spec(&fixture, "RefinedProduct").clone();
+    fixture.result.types.space_domains.remove(&product_id);
+    fixture.result.types.space_domains.remove(&refined_id);
+    super::space::reconstruct_space_domains_from_hir(
+        fixture.result.hir.as_ref().unwrap(),
+        &mut fixture.result.types,
+        &fixture.result.resolver,
+    );
+    assert_eq!(
+        fixture.result.types.space_domain(product_id),
+        Some(&expected)
+    );
+    assert_eq!(
+        fixture.result.types.space_domain(refined_id),
+        Some(&expected_refined)
+    );
+}
+
+#[test]
+fn product_rejects_overlapping_axis_names() {
+    let mut config = PassConfig::for_checking();
+    config.locale_pack = Some(en_pack());
+    let fixture = analyze_source_with_config(
+        r#"
+space A { axis size x ∈ [1, 2] }
+space B { axis size x ∈ [3, 4] }
+space Clash = A × B
+space SelfProduct = A × A
+"#,
+        config,
+    );
+    assert_eq!(fixture.result.diagnostics.iter().filter(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SpaceDuplicateAxis)).count(), 2);
+}
+
+#[test]
 fn patch16_and_patch6_match_manual_reference_tables() {
     let fixture = analyze_ok_en(
         r#"
