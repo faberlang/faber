@@ -368,6 +368,8 @@ class GraphBuilder {
 
             let signed pty_id ← hir.parse_int_atom(trees[self.tree_idx], pk[3])
 
+            if self.refuse_applied_type(trees, pty_id, «param ty §»(pty_id)) then return
+
             if self.refuse_unsupported_kind(self.type_kind(trees, pty_id), «param ty §»(pty_id)) then return
 
             if self.type_kind(trees, pty_id) ≡ "fn" then self.mod.register_closure_imports()
@@ -385,6 +387,8 @@ class GraphBuilder {
         let signed ret_ty_id ← hir.parse_int_atom(trees[self.tree_idx], ks[5])
         let string ret_kind ← self.type_kind(trees, ret_ty_id)
         let bool is_failable ← ¬hir.is_nil(trees[self.tree_idx], ks[6])
+
+        if self.refuse_applied_type(trees, ret_ty_id, «return ty §»(ret_ty_id)) then return
 
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) then return
 
@@ -816,6 +820,11 @@ class GraphBuilder {
 
             let signed pty_id ← hir.parse_int_atom(trees[self.tree_idx], pk[3])
 
+            if self.refuse_applied_type(trees, pty_id, «param ty §»(pty_id)) {
+                self.select_unit(prev_unit)
+                return
+            }
+
             if self.refuse_unsupported_kind(self.type_kind(trees, pty_id), «param ty §»(pty_id)) {
                 self.select_unit(prev_unit)
                 return
@@ -834,6 +843,11 @@ class GraphBuilder {
         let signed ret_ty_id ← hir.parse_int_atom(trees[self.tree_idx], ks[5])
         let string ret_kind ← self.type_kind(trees, ret_ty_id)
         let bool is_failable ← ¬hir.is_nil(trees[self.tree_idx], ks[6])
+
+        if self.refuse_applied_type(trees, ret_ty_id, «return ty §»(ret_ty_id)) {
+            self.select_unit(prev_unit)
+            return
+        }
 
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) {
             self.select_unit(prev_unit)
@@ -994,7 +1008,11 @@ class GraphBuilder {
             }
             case "ascribe" {
                 if kn ≽ 4 {
-                    self.ensure_type_structs(trees, hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2)))
+                    let signed ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2))
+
+                    if self.refuse_applied_type(trees, ty, «ascribe ty §»(ty)) then return
+
+                    self.ensure_type_structs(trees, ty)
                     self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 3))
                 }
             }
@@ -1028,7 +1046,11 @@ class GraphBuilder {
             }
             case "type-check" {
                 if kn ≽ 4 {
-                    self.ensure_type_structs(trees, hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3)))
+                    let signed ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3))
+
+                    if self.refuse_applied_type(trees, ty, «type-check ty §»(ty)) then return
+
+                    self.ensure_type_structs(trees, ty)
                     self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 2))
                 }
             }
