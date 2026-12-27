@@ -12,12 +12,15 @@ fn visit(mut tensor<u32, [3, 2]> out) → void {
     for from Grid let p {
         let u32 x ← p.x
     }
+
     for from Grid at [i, j] let p {
         out[[i, j]] ← p.x
     }
+
     for from Grid let [x, enabled] {
         let bool b ← enabled
     }
+
     for from Grid at [i, j] let [x, enabled] {
         out[[i, j]] ← x
     }
