@@ -339,6 +339,14 @@ impl Parser {
                 ));
             }
             TypeExprKind::UnionHole
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Punctum)
+            && self.peek_at(1).kind == TokenKind::LtAscii
+        {
+            self.advance();
+            self.advance();
+            let space = self.parse_space_expr()?;
+            self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+            TypeExprKind::Point(Box::new(space))
         } else {
             let is_stream = self.check_keyword_ident(TokenKind::Flumen);
             let (name, path, name_str, authored_word, head_kind) = self.parse_type_head()?;

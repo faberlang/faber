@@ -361,3 +361,39 @@ fn math_atom_digits_round_to_the_f64_constant() {
         assert_eq!(parsed.to_bits(), atom.value().to_bits(), "{atom:?}");
     }
 }
+
+#[test]
+fn set_minus_glyph_lexes_as_dedicated_operator() {
+    let result = crate::lex("A ∖ B");
+    assert!(
+        result.errors.is_empty(),
+        "U+2216 must lex cleanly: {:?}",
+        result.errors
+    );
+    let kinds: Vec<_> = result
+        .tokens
+        .iter()
+        .filter(|t| !t.kind.is_trivia())
+        .map(|t| &t.kind)
+        .collect();
+    assert!(matches!(
+        kinds.as_slice(),
+        [
+            TokenKind::Ident(_),
+            TokenKind::SetMinus,
+            TokenKind::Ident(_),
+            TokenKind::Eof
+        ]
+    ));
+    assert_eq!(
+        crate::keyword_spelling_for_token(&TokenKind::SetMinus),
+        None
+    );
+    assert!(!TokenKind::SetMinus.is_comment());
+    assert!(!TokenKind::SetMinus.is_trivia());
+
+    // ASCII backslash must never become SetMinus.
+    let ascii = crate::lex("A \\ B");
+    assert!(!ascii.errors.is_empty());
+    assert!(!ascii.tokens.iter().any(|t| t.kind == TokenKind::SetMinus));
+}

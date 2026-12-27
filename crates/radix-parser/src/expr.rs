@@ -4295,6 +4295,11 @@ impl Parser {
                     && self.record_constructor_head()
                 {
                     self.parse_record_constructor(ident)?
+                } else if self.is_point_constructor_surface(ident.name)
+                    && self.check(&TokenKind::LtAscii)
+                    && self.point_angle_followed_by_brace()
+                {
+                    self.parse_point_constructor(ident)?
                 } else if let Some(constructor) =
                     self.try_parse_qualified_typed_constructor(&ident)?
                 {
@@ -4576,6 +4581,106 @@ impl Parser {
             mode: None,
             kind: ty_kind,
             builtin_head,
+            span: type_span,
+            form: TypeFormLevel::LONG,
+            iuncta_label: None,
+        };
+        Ok(ExprKind::Ascribe(AscribeExpr {
+            expr: Box::new(object),
+            ty,
+        }))
+    }
+
+    /// Whether `sym` claims the contextual `punctum` / `point` constructor head.
+    fn is_point_constructor_surface(&self, sym: radix_lexer::Symbol) -> bool {
+        self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Punctum)
+    }
+
+    /// Whether `< ... >` after `punctum`/`point` closes directly before a constructor
+    /// `{` that is not reserved for an enclosing statement or loop body.
+    ///
+    /// Preserves `point(x)`, `point<T>(x)` generic calls, and `point < y` comparisons.
+    fn point_angle_followed_by_brace(&self) -> bool {
+        if !self.check(&TokenKind::LtAscii)
+            || self.typed_constructor_brace_barred()
+            || self.empty_brace_starts_loop_body()
+        {
+            return false;
+        }
+        let mut offset = 0usize;
+        let mut angles = 0u32;
+        let mut parens = 0u32;
+        let mut brackets = 0u32;
+        let mut braces = 0u32;
+        loop {
+            let kind = &self.peek_at(offset).kind;
+            match kind {
+                TokenKind::Eof | TokenKind::Semicolon | TokenKind::At => return false,
+                TokenKind::LParen => parens = parens.saturating_add(1),
+                TokenKind::RParen => {
+                    if parens == 0 {
+                        return false;
+                    }
+                    parens -= 1;
+                }
+                TokenKind::LBracket => brackets = brackets.saturating_add(1),
+                TokenKind::RBracket => {
+                    if brackets == 0 {
+                        return false;
+                    }
+                    brackets -= 1;
+                }
+                TokenKind::LBrace => braces = braces.saturating_add(1),
+                TokenKind::RBrace => {
+                    if braces == 0 {
+                        return false;
+                    }
+                    braces -= 1;
+                }
+                TokenKind::LtAscii if parens == 0 && brackets == 0 && braces == 0 => {
+                    angles = angles.saturating_add(1);
+                }
+                TokenKind::GtAscii if parens == 0 && brackets == 0 && braces == 0 => {
+                    if angles == 0 {
+                        return false;
+                    }
+                    angles -= 1;
+                    if angles == 0 {
+                        return matches!(self.peek_at(offset + 1).kind, TokenKind::LBrace);
+                    }
+                }
+                _ => {}
+            }
+            offset += 1;
+            if offset > 2048 {
+                return false;
+            }
+        }
+    }
+
+    /// Parse `punctum<space_expr> { field_list? } construction_source?`.
+    fn parse_point_constructor(&mut self, name: Ident) -> Result<ExprKind, ParseError> {
+        let head_span = name.span;
+        self.advance(); // consume `<`
+        let space = self.parse_space_expr()?;
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+        let type_span = head_span.merge(self.previous_span());
+
+        self.advance(); // consume `{`
+        let mut fields = self.parse_object_fields()?;
+        self.expect_issue(&TokenKind::RBrace, DiagnosticId::TypeConstructorFieldsEnd)?;
+        self.parse_construction_source(&mut fields)?;
+
+        let object = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Object(ObjectExpr { fields }),
+            span: type_span.merge(self.previous_span()),
+        };
+        let ty = TypeExpr {
+            nullable: false,
+            mode: None,
+            kind: TypeExprKind::Point(Box::new(space)),
+            builtin_head: None,
             span: type_span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -5554,6 +5659,9 @@ impl Parser {
         let mut fields = Vec::new();
 
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+            if self.at_object_field_decl_recovery_boundary() {
+                break;
+            }
             let start = self.current_span();
             if let Some(error) = self.nested_await_refusal() {
                 return Err(error);
@@ -5620,12 +5728,25 @@ impl Parser {
                 });
             }
 
+            if self.at_object_field_decl_recovery_boundary() {
+                break;
+            }
             if !self.consume_item_separator(&TokenKind::RBrace, "object_fields")? {
                 break;
             }
         }
 
         Ok(fields)
+    }
+
+    /// Whether the cursor sits on a new line at a top-level declaration boundary
+    /// rather than a field name, so an unclosed constructor does not consume the
+    /// next declaration.
+    fn at_object_field_decl_recovery_boundary(&self) -> bool {
+        self.raw_newline_before_next_word()
+            && self.at_space_expr_decl_boundary()
+            && !Self::is_field_value_separator(&self.peek_at(1).kind)
+            && !matches!(self.peek_at(1).kind, TokenKind::Comma | TokenKind::RBrace)
     }
 
     // JSON literal parser (bare `{` in expression position)

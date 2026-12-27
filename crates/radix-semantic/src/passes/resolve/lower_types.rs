@@ -543,6 +543,7 @@ fn lower_type_expr_with_context(
         }
         TypeExprKind::ParamWords { count } => lower_param_words_type_expr(count, resolver, types)?,
         TypeExprKind::ParamPages { count } => lower_param_pages_type_expr(count, resolver, types)?,
+        TypeExprKind::Point(_) => types.intern(Type::Error),
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::AsyncCursor(item, alternate) => {
             let item = lower_type_expr(item, resolver, interner, types)?;

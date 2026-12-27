@@ -813,17 +813,20 @@ pub struct SchemaColumn {
     pub span: Span,
 }
 
-/// A named computational space declaration (`spatium Name<magnitudo Side> { ... }`).
+/// A named computational space declaration (`spatium Name<magnitudo Side> { ... }`
+/// or `spatium Name = space_expr`).
 ///
-/// Axes retain declaration order, constraints retain stacked evaluation order and
-/// polarity (`cum`/`with` vs `sine`/`without`), and methods record zero-argument
-/// expression bodies with explicit result types.
+/// Defined declarations populate `axes`, `constraints`, `methods`, `end_trivia`, and
+/// `opener_comment` with `derived: None`. Derived declarations populate `derived: Some(...)`
+/// with empty member lists.
 #[derive(Debug, Serialize)]
 pub struct SpaceDecl {
     /// Declared space name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
     /// Generic parameters in declaration order; empty when omitted.
     pub type_params: Vec<TypeParam>,
+    /// Derived space domain algebra expression (`spatium Name = ...`), when present.
+    pub derived: Option<SpaceExpr>,
     /// Ordered typed coordinate axes in declaration order.
     pub axes: Vec<SpaceAxis>,
     /// Stacked positive (`cum`/`with`) and negative (`sine`/`without`) constraints in order.
@@ -834,6 +837,110 @@ pub struct SpaceDecl {
     pub end_trivia: Vec<Trivia>,
     /// Inline comment after the opening `{`, if any.
     pub opener_comment: Option<super::CommentLine>,
+}
+
+/// Binary set-algebra operator on computational spaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceBinOp {
+    /// Cartesian product `×` (tightest binary space operator).
+    Product,
+    /// Set intersection `∩`.
+    Intersection,
+    /// Set union `∪`.
+    Union,
+    /// Set difference `∖` (`U+2216`), same precedence as `∪`, left-associative.
+    Difference,
+}
+
+/// Shared body of an inline space refinement (`{ with ... without ... }`) so
+/// [`SpaceExpr`] and [`TypeExpr`] remain `Clone` without cloning `Expr` trees.
+#[derive(Debug, Serialize)]
+pub struct SpaceRefinementBody {
+    /// One or more stacked `cum`/`with` or `sine`/`without` constraints in order.
+    pub constraints: Vec<SpaceConstraint>,
+    /// Inline comment after the opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
+    /// Comments and newlines collected immediately before the closing `}`.
+    pub end_trivia: Vec<Trivia>,
+    /// Source byte span covering `{ ... }`.
+    pub span: Span,
+}
+
+/// Inline constraint refinement block (`{ with ... without ... }`) on a [`SpaceExpr`].
+#[derive(Debug, Clone)]
+pub struct SpaceRefinement(pub std::sync::Arc<SpaceRefinementBody>);
+
+impl SpaceRefinement {
+    /// Construct a new shared space refinement body.
+    #[must_use]
+    pub fn new(
+        constraints: Vec<SpaceConstraint>,
+        opener_comment: Option<super::CommentLine>,
+        end_trivia: Vec<Trivia>,
+        span: Span,
+    ) -> Self {
+        Self(std::sync::Arc::new(SpaceRefinementBody {
+            constraints,
+            opener_comment,
+            end_trivia,
+            span,
+        }))
+    }
+}
+
+impl std::ops::Deref for SpaceRefinement {
+    type Target = SpaceRefinementBody;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl serde::Serialize for SpaceRefinement {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+/// An expression in the computational space domain algebra (`space_expr`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SpaceExpr {
+    /// Syntax node kind.
+    pub kind: SpaceExprKind,
+    /// Source byte span covering this space expression.
+    pub span: Span,
+}
+
+/// Syntax forms of a computational space expression.
+#[derive(Debug, Clone, Serialize)]
+pub enum SpaceExprKind {
+    /// Named or module-qualified space reference (`Patch`, `pkg.Patch`).
+    Named(Vec<Ident>),
+    /// Parenthesized grouping (`(A ∪ B)`).
+    Paren(Box<SpaceExpr>),
+    /// Postfix generic specialization (`Patch<size 8>`, `Patch<16, 3>`).
+    Specialize {
+        /// Base space expression being specialized.
+        base: Box<SpaceExpr>,
+        /// Applied generic arguments in source order.
+        args: Vec<GenericArgExpr>,
+    },
+    /// Postfix inline constraint refinement (`Patches { with edge ≼ 4 }`).
+    Refine {
+        /// Base space expression being refined.
+        base: Box<SpaceExpr>,
+        /// Non-empty inline refinement block.
+        refinement: SpaceRefinement,
+    },
+    /// Binary set-algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
+    Binary {
+        /// Left operand.
+        left: Box<SpaceExpr>,
+        /// Binary space operator.
+        op: SpaceBinOp,
+        /// Right operand.
+        right: Box<SpaceExpr>,
+    },
 }
 
 /// One ordered typed coordinate axis in a `spatium` declaration.
@@ -3400,6 +3507,8 @@ pub enum TypeExprKind {
         /// Static page-count expression (`1..=65535` or symbolic `size` extent).
         count: Box<ShapeExpr>,
     },
+    /// Typed point in a computational space: `punctum<S>` (en `point<S>`).
+    Point(Box<SpaceExpr>),
 }
 
 /// A written function type with ordered parameter types and separate success/error channels.

@@ -276,6 +276,7 @@ impl Lowerer<'_> {
             }
             TypeExprKind::ParamWords { count } => self.lower_param_words_type(count),
             TypeExprKind::ParamPages { count } => self.lower_param_pages_type(count),
+            TypeExprKind::Point(_) => self.types.intern(Type::Error),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::AsyncCursor(item, alternate) => {
                 let item = self.lower_nested_type(item);
