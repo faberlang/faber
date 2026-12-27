@@ -174,3 +174,6 @@ mod library_member_projection_test;
 
 #[cfg(test)]
 mod assoc_size_projection_test;
+
+#[cfg(test)]
+mod space_roundtrip_test;

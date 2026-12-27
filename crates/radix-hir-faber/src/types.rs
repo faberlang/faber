@@ -641,7 +641,7 @@ impl super::FaberCodegen<'_> {
                 .types
                 .get(&type_id)
                 .cloned()
-                .unwrap_or_else(|| self.name_for_def(*def_id, names)),
+                .unwrap_or_else(|| self.name_for_def_imported(*def_id, names)),
             Type::Point(space) => {
                 let punctum = surface.contextual_keyword(radix_lexer::KeywordId::Punctum);
                 let inner = self.format_space_ref(space, names, surface);
@@ -656,44 +656,49 @@ impl super::FaberCodegen<'_> {
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
     ) -> String {
+        self.format_space_ref_prec(space, 0, names, surface)
+    }
+
+    fn format_space_ref_prec(
+        &self,
+        space: &radix_types::SpaceRef,
+        parent_prec: u8,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+    ) -> String {
         match space {
-            radix_types::SpaceRef::Named(def_id) => self.name_for_def(*def_id, names),
+            radix_types::SpaceRef::Named(def_id) => self.name_for_def_imported(*def_id, names),
             radix_types::SpaceRef::Specialize { base, args } => {
-                let base_s = self.format_space_ref(base, names, surface);
-                let via = surface.keyword(radix_lexer::TokenKind::Via);
+                let base_s = self.format_space_ref_prec(base, 4, names, surface);
                 let args_s: Vec<String> = args
                     .iter()
                     .map(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => {
                             self.type_to_faber(*id, names, surface)
                         }
-                        radix_types::AppliedArg::Size(id) => self.format_figura(*id, surface),
-                        radix_types::AppliedArg::Policy(
-                            radix_types::GenericPolicyArg::Policy(sym)
-                            | radix_types::GenericPolicyArg::Param(sym),
-                        ) => format!("{via} {}", self.symbol_to_string(*sym)),
-                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
-                            _,
-                        )) => {
-                            format!("{via} _")
+                        radix_types::AppliedArg::Size(id) => {
+                            self.generic_size_arg_to_faber(*id, surface)
+                        }
+                        radix_types::AppliedArg::Policy(policy) => {
+                            self.generic_policy_arg_to_faber(*policy, surface)
                         }
                     })
                     .collect();
                 format!("{base_s}<{}>", args_s.join(", "))
             }
             radix_types::SpaceRef::Refine { base, .. } => {
-                self.format_space_ref(base, names, surface)
+                self.format_space_ref_prec(base, parent_prec, names, surface)
             }
             radix_types::SpaceRef::Binary { left, op, right } => {
-                let l = self.format_space_ref(left, names, surface);
-                let r = self.format_space_ref(right, names, surface);
-                let op_s = match op {
-                    radix_syntax::SpaceBinOp::Product => "×",
-                    radix_syntax::SpaceBinOp::Intersection => "∩",
-                    radix_syntax::SpaceBinOp::Union => "∪",
-                    radix_syntax::SpaceBinOp::Difference => "∖",
-                };
-                format!("{l} {op_s} {r}")
+                let my_prec = space_binop_precedence(*op);
+                let l = self.format_space_ref_prec(left, my_prec, names, surface);
+                let r = self.format_space_ref_prec(right, my_prec + 1, names, surface);
+                let op_s = space_binop_symbol(*op);
+                if my_prec < parent_prec {
+                    format!("({l} {op_s} {r})")
+                } else {
+                    format!("{l} {op_s} {r}")
+                }
             }
         }
     }
@@ -1933,7 +1938,11 @@ impl super::FaberCodegen<'_> {
     /// Render a size actual in a generic type-argument slot using the same marker policy as a
     /// vector width: literal/parameter terms need an explicit marker, compound terms are grouped,
     /// while holes, shapes, and already-lifted runtime extents retain their own spelling.
-    fn generic_size_arg_to_faber(&self, index: IndexId, surface: &impl KeywordSurface) -> String {
+    pub(super) fn generic_size_arg_to_faber(
+        &self,
+        index: IndexId,
+        surface: &impl KeywordSurface,
+    ) -> String {
         self.vector_width_to_faber(index, surface)
     }
 
@@ -1961,7 +1970,7 @@ impl super::FaberCodegen<'_> {
             .collect()
     }
 
-    fn generic_policy_arg_to_faber(
+    pub(super) fn generic_policy_arg_to_faber(
         &self,
         policy: radix_types::GenericPolicyArg,
         surface: &impl KeywordSurface,
@@ -2610,5 +2619,25 @@ fn policy_word_binding(policy: radix_types::FloatPolicy) -> TypeBindingKind {
     match policy {
         radix_types::FloatPolicy::Trapping => TypeBindingKind::TrappingWord,
         radix_types::FloatPolicy::Saturating => TypeBindingKind::SaturatingWord,
+    }
+}
+
+/// Precedence level of a binary computational space operator (tightest → loosest:
+/// postfix 4 > product `×` 3 > intersection `∩` 2 > union/difference `∪`/`∖` 1).
+pub(super) const fn space_binop_precedence(op: radix_syntax::SpaceBinOp) -> u8 {
+    match op {
+        radix_syntax::SpaceBinOp::Product => 3,
+        radix_syntax::SpaceBinOp::Intersection => 2,
+        radix_syntax::SpaceBinOp::Union | radix_syntax::SpaceBinOp::Difference => 1,
+    }
+}
+
+/// Canonical Faber infix glyph for a binary computational space operator.
+pub(super) const fn space_binop_symbol(op: radix_syntax::SpaceBinOp) -> &'static str {
+    match op {
+        radix_syntax::SpaceBinOp::Product => "×",
+        radix_syntax::SpaceBinOp::Intersection => "∩",
+        radix_syntax::SpaceBinOp::Union => "∪",
+        radix_syntax::SpaceBinOp::Difference => "∖",
     }
 }

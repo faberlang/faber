@@ -668,13 +668,23 @@ impl super::FaberCodegen<'_> {
                     writer.write(")");
                 }
             }
-            HirExpressionKind::PointConstruct { target, fields, .. } => {
-                let site = HirTypeSite {
-                    owner: HirOwnerRef::Hir(expr.id),
-                    slot: HirTypeSlot::AscriptionTarget,
-                };
-                let rendered_target = self.render_type_at(&site, *target, env.names, env.surface);
-                self.write_braced_constructor(expr.id, &rendered_target, fields, env, writer);
+            HirExpressionKind::PointConstruct { space, fields, .. } => {
+                let inferred = self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::INFERRED_CONSTRUCTOR);
+                if inferred {
+                    writer.write("_");
+                } else {
+                    writer.write(
+                        env.surface
+                            .contextual_keyword(radix_lexer::KeywordId::Punctum),
+                    );
+                    writer.write("<");
+                    self.write_space_expr(space, env.names, env.surface, writer);
+                    writer.write(">");
+                }
+                self.write_braced_constructor_entries(fields, env, writer);
             }
             HirExpressionKind::Error => writer.write(
                 env.surface
