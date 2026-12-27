@@ -499,7 +499,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn alloc_point_coord_local(&mut self, ty: MirType, value: MirOperand, span: Span) -> MirLocalId {
+    pub(super) fn alloc_point_coord_local(&mut self, ty: MirType, value: MirOperand, span: Span) -> MirLocalId {
         let local = self.next_local_id();
         self.storage
             .locals
