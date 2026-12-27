@@ -134,6 +134,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_duplicate(
         val_tag: src.val_tag,
         map: cloned,
         key_desc: src.key_desc,
+        key_desc_required: src.key_desc_required,
     })
 }
 
@@ -508,7 +509,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_contains(
     key: i64,
 ) -> i8 {
     let map = unsafe { &*handle };
-    if !map.key_desc.is_null() {
+    if map.key_desc_required {
         let inner = unsafe { &*map.map };
         return i8::from(
             unsafe { crate::rt_v1::rt_map_find_desc(inner, map.key_desc, key) }.is_some(),
@@ -529,7 +530,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_delete(
     key: i64,
 ) -> i8 {
     let map = unsafe { &*handle };
-    if !map.key_desc.is_null() {
+    if map.key_desc_required {
         return unsafe { crate::rt_v1::rt_map_remove_desc(map, key) };
     }
     unsafe { __faber_clif_v1_map_remove(arena, map.map, map.key_tag, key) }
@@ -613,7 +614,7 @@ pub unsafe extern "C" fn __faber_rt_v1_map_get_opt_out(
     out_val: *mut i64,
 ) -> i8 {
     let map = unsafe { &*handle };
-    if !map.key_desc.is_null() {
+    if map.key_desc_required {
         let inner = unsafe { &*map.map };
         return if let Some(at) = unsafe { crate::rt_v1::rt_map_find_desc(inner, map.key_desc, key) }
         {

@@ -1289,6 +1289,7 @@ fn rt_v1_valor_struct_converts_to_map_preserving_order_and_class_semantics() {
             val_tag: TAG_OPT,
             map: inner_map,
             key_desc: std::ptr::null(),
+            key_desc_required: false,
         });
         let boxed_inner =
             __faber_rt_v1_valor_struct_from_ledger(arena_ptr, inner_name, inner_ledger);
@@ -1333,6 +1334,7 @@ fn rt_v1_valor_struct_converts_to_map_preserving_order_and_class_semantics() {
             val_tag: TAG_OPT,
             map: outer_map,
             key_desc: std::ptr::null(),
+            key_desc_required: false,
         });
         let boxed_outer =
             __faber_rt_v1_valor_struct_from_ledger(arena_ptr, outer_name, outer_ledger);
@@ -1544,5 +1546,31 @@ fn rt_v1_valor_struct_converts_to_map_preserving_order_and_class_semantics() {
             );
             assert!(__faber_rt_v1_valor_get_map(arena_ptr, bad, 14, 15).is_null());
         }
+    }
+}
+
+#[test]
+fn rt_v1_missing_required_key_desc_never_matches_identity() {
+    use crate::rt_v1::__faber_rt_v1_map_set_key_desc;
+    use crate::rt_v1_collections::{
+        __faber_rt_v1_map_contains, __faber_rt_v1_map_delete, __faber_rt_v1_map_get_opt_out,
+    };
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    let key = [42i64];
+    let key = key.as_ptr() as i64;
+    unsafe {
+        let map = __faber_rt_v1_map_new(arena_ptr, 7, 4);
+        __faber_rt_v1_map_put(arena_ptr, map, key, 9);
+        __faber_rt_v1_map_set_key_desc(arena_ptr, map, std::ptr::null());
+        assert_eq!(__faber_rt_v1_map_contains(arena_ptr, map, key), 0);
+        let mut value = 0;
+        assert_eq!(
+            __faber_rt_v1_map_get_opt_out(arena_ptr, map, key, &mut value),
+            0
+        );
+        assert_eq!(__faber_rt_v1_map_delete(arena_ptr, map, key), 0);
+        __faber_rt_v1_map_put(arena_ptr, map, key, 10);
+        assert_eq!(__faber_rt_v1_map_contains(arena_ptr, map, key), 0);
     }
 }
