@@ -2483,6 +2483,50 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set_coords(
     unsafe { tensor_set_at(arena, handle, index, value_tag, value_bits) };
 }
 
+/// Attempt one finite FP64 add at caller-owned coordinates.
+/// # Safety
+/// The arena is live and `index` points to `count` initialized i64s for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_try_add_f64_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+    delta: f64,
+) -> i32 {
+    // SAFETY: the caller supplies a live arena and coordinate array.
+    let (tensor, index) = unsafe {
+        (
+            host(arena).get(handle),
+            std::slice::from_raw_parts(index, count as usize),
+        )
+    };
+    if tensor.edges.is_some()
+        || tensor.lanes.is_some()
+        || index.len() != tensor.shape.len()
+        || index.len() != tensor.strides.len()
+    {
+        return 0;
+    }
+    let Some(offset) = tensor.raw_physical_offset_for_coords(index) else {
+        return 0;
+    };
+    let mut backing = tensor.cells.borrow_mut();
+    let Cells::F64(values, shadows) = &mut *backing else {
+        return 0;
+    };
+    if !shadows.is_empty() {
+        return 0;
+    }
+    let cell = &mut values[offset];
+    let sum = *cell + delta;
+    if !sum.is_finite() {
+        return 0;
+    }
+    *cell = sum;
+    1
+}
+
 unsafe fn tensor_set_at(
     arena: *const Arena,
     handle: i64,

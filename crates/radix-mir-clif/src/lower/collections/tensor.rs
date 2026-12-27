@@ -509,13 +509,28 @@ impl FunctionLower<'_, '_> {
             words.push(self.element_bits(value, rep)?);
         }
         // Snapshot here, before intervening statements can change any operand.
-        let array = self.lower_word_array(&words)?;
-        self.tensor_coordinate_words.insert(temp, array);
+        self.tensor_coordinate_words.insert(temp, words);
         Ok(())
     }
 
+    pub(in crate::lower) fn fixed_coordinate_words(&self, index: &MirOperand) -> Option<&[Value]> {
+        self.tensor_coordinate_words
+            .get(&coordinate_temp(index)?)
+            .map(Vec::as_slice)
+    }
+
+    fn tensor_coordinate_array(&mut self, index: &MirOperand) -> Lowered<Option<(Value, Value)>> {
+        let Some(words) = self.fixed_coordinate_words(index).map(<[Value]>::to_vec) else {
+            return Ok(None);
+        };
+        self.lower_word_array(&words).map(Some)
+    }
+
     /// Store `values` in order in one fresh explicit stack slot: (pointer, count).
-    fn lower_word_array(&mut self, values: &[Value]) -> Lowered<(Value, Value)> {
+    pub(in crate::lower) fn lower_word_array(
+        &mut self,
+        values: &[Value],
+    ) -> Lowered<(Value, Value)> {
         let count = values.len();
         let slot = self
             .builder
@@ -919,9 +934,7 @@ impl FunctionLower<'_, '_> {
             Type::Option(_)
         );
         let handle = self.tensor_receiver(receiver, "tensor get receiver")?;
-        if let Some((pointer, count)) =
-            coordinate_temp(index).and_then(|temp| self.tensor_coordinate_words.get(&temp).copied())
-        {
+        if let Some((pointer, count)) = self.tensor_coordinate_array(index)? {
             let element = self.tensor_element_type(receiver)?;
             let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
             let bits = self
@@ -1022,9 +1035,7 @@ impl FunctionLower<'_, '_> {
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(value, element_ty)?;
         let (tag, bits) = self.tensor_cell(value, rep, element_ty, element, "tensor cell store")?;
-        if let Some((pointer, count)) =
-            coordinate_temp(index).and_then(|temp| self.tensor_coordinate_words.get(&temp).copied())
-        {
+        if let Some((pointer, count)) = self.tensor_coordinate_array(index)? {
             self.call_runtime(
                 &abi::device::TENSOR_SET_COORDS,
                 &[handle, pointer, count, tag, bits],
