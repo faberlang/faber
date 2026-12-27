@@ -153,6 +153,8 @@ pub enum StmtKind {
     TypeAlias(TypeAliasDecl),
     /// Relational schema declaration.
     Schema(SchemaDecl),
+    /// `spatium` computational space declaration.
+    Space(SpaceDecl),
     /// `ordo` enumeration.
     Enum(EnumDecl),
     /// `discretio` tagged union.
@@ -808,6 +810,95 @@ pub struct SchemaColumn {
     /// when absent.
     pub source_alias: Option<Ident>,
     /// Source byte span covering this construct.
+    pub span: Span,
+}
+
+/// A named computational space declaration (`spatium Name<magnitudo Side> { ... }`).
+///
+/// Axes retain declaration order, constraints retain stacked evaluation order and
+/// polarity (`cum`/`with` vs `sine`/`without`), and methods record zero-argument
+/// expression bodies with explicit result types.
+#[derive(Debug, Serialize)]
+pub struct SpaceDecl {
+    /// Declared space name, unresolved and scoped by the enclosing declaration.
+    pub name: Ident,
+    /// Generic parameters in declaration order; empty when omitted.
+    pub type_params: Vec<TypeParam>,
+    /// Ordered typed coordinate axes in declaration order.
+    pub axes: Vec<SpaceAxis>,
+    /// Stacked positive (`cum`/`with`) and negative (`sine`/`without`) constraints in order.
+    pub constraints: Vec<SpaceConstraint>,
+    /// Zero-argument expression methods in declaration order.
+    pub methods: Vec<SpaceMethod>,
+    /// Comments and newlines collected immediately before the closing `}`.
+    pub end_trivia: Vec<Trivia>,
+    /// Inline comment after the opening `{`, if any.
+    pub opener_comment: Option<super::CommentLine>,
+}
+
+/// One ordered typed coordinate axis in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceAxis {
+    /// Comments and newlines before this axis, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this axis on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Written coordinate type (`magnitudo` / `size` or an ordinary type annotation).
+    pub ty: TypeExpr,
+    /// Declared axis coordinate name.
+    pub name: Ident,
+    /// Finite domain expression after `∈` (for example `[2, 4, 8]`).
+    pub domain: Box<Expr>,
+    /// Source byte span covering this axis declaration.
+    pub span: Span,
+}
+
+/// Polarity of a space constraint predicate (`cum`/`with` vs `sine`/`without`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpaceConstraintPolarity {
+    /// Positive inclusion constraint (`cum` / en `with`).
+    With,
+    /// Negative exclusion constraint (`sine` / en `without`).
+    Without,
+}
+
+/// One constraint predicate in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceConstraint {
+    /// Comments and newlines before this constraint, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this constraint on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Whether the constraint is positive (`cum`/`with`) or negative (`sine`/`without`).
+    pub polarity: SpaceConstraintPolarity,
+    /// Source span of the constraint introducer keyword (`cum`/`with` or `sine`/`without`).
+    pub keyword_span: Span,
+    /// Boolean predicate expression for this constraint.
+    pub predicate: Box<Expr>,
+    /// Source byte span covering this constraint (`keyword_span` through `predicate`).
+    pub span: Span,
+}
+
+/// One zero-argument expression method in a `spatium` declaration.
+#[derive(Debug, Serialize)]
+pub struct SpaceMethod {
+    /// Comments and newlines before this method, in source order; empty when none attach.
+    pub leading_trivia: Vec<Trivia>,
+    /// Inline comment after this method on its terminating source line, if any.
+    pub trailing_comment: Option<super::CommentLine>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
+    /// Declared method name.
+    pub name: Ident,
+    /// Explicit result type (`magnitudo` / `size` or an ordinary type annotation).
+    pub ret: TypeExpr,
+    /// Expression body after `∴`.
+    pub body: Box<Expr>,
+    /// Source byte span covering this method declaration.
     pub span: Span,
 }
 

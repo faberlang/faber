@@ -39,9 +39,9 @@ use super::ast::{
     GenericParamDefault, GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MapExpr,
     MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
     OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
-    RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, Stmt, StmtKind, TernaryExpr,
-    TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr,
-    VariantExpr,
+    RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, SpaceAxis, SpaceConstraint,
+    SpaceDecl, SpaceMethod, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr, TypeExpr,
+    TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -186,6 +186,26 @@ pub trait Visitor: Sized {
     /// descent; this method does not signal semantic scope entry or exit.
     fn visit_block(&mut self, block: &BlockStmt) {
         walk_block(self, block);
+    }
+
+    /// Visit a `spatium` space declaration, defaulting to [`walk_space_decl`].
+    fn visit_space_decl(&mut self, space: &SpaceDecl) {
+        walk_space_decl(self, space);
+    }
+
+    /// Visit a `spatium` axis declaration, defaulting to [`walk_space_axis`].
+    fn visit_space_axis(&mut self, axis: &SpaceAxis) {
+        walk_space_axis(self, axis);
+    }
+
+    /// Visit a `spatium` constraint predicate, defaulting to [`walk_space_constraint`].
+    fn visit_space_constraint(&mut self, constraint: &SpaceConstraint) {
+        walk_space_constraint(self, constraint);
+    }
+
+    /// Visit a `spatium` expression method, defaulting to [`walk_space_method`].
+    fn visit_space_method(&mut self, method: &SpaceMethod) {
+        walk_space_method(self, method);
     }
 }
 
@@ -391,6 +411,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 }
             }
         }
+        StmtKind::Space(decl) => visitor.visit_space_decl(decl),
         StmtKind::Enum(decl) => visitor.visit_ident(&decl.name),
         StmtKind::Union(decl) => {
             visitor.visit_ident(&decl.name);
@@ -519,6 +540,54 @@ fn walk_describe_body<V: Visitor>(visitor: &mut V, body: &DescribeBody) {
     for nested in &body.nested {
         walk_describe_body(visitor, &nested.body);
     }
+}
+
+/// Walk a `spatium` declaration's name, generic parameters, axes, constraints, and methods.
+pub fn walk_space_decl<V: Visitor>(visitor: &mut V, decl: &SpaceDecl) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    visitor.visit_ident(&decl.name);
+    for param in &decl.type_params {
+        walk_type_param(visitor, param);
+    }
+    for axis in &decl.axes {
+        visitor.visit_space_axis(axis);
+    }
+    for constraint in &decl.constraints {
+        visitor.visit_space_constraint(constraint);
+    }
+    for method in &decl.methods {
+        visitor.visit_space_method(method);
+    }
+}
+
+/// Walk a `spatium` axis declaration's coordinate type, name, and domain expression.
+pub fn walk_space_axis<V: Visitor>(visitor: &mut V, axis: &SpaceAxis) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    visitor.visit_type_expr(&axis.ty);
+    visitor.visit_ident(&axis.name);
+    visitor.visit_expr(&axis.domain);
+}
+
+/// Walk a `spatium` constraint's predicate expression.
+pub fn walk_space_constraint<V: Visitor>(visitor: &mut V, constraint: &SpaceConstraint) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    visitor.visit_expr(&constraint.predicate);
+}
+
+/// Walk a `spatium` method's name, explicit result type, and expression body.
+pub fn walk_space_method<V: Visitor>(visitor: &mut V, method: &SpaceMethod) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    visitor.visit_ident(&method.name);
+    visitor.visit_type_expr(&method.ret);
+    visitor.visit_expr(&method.body);
 }
 
 /// Continue traversal into the selected children of an expression.

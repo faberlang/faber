@@ -9023,3 +9023,39 @@ help = "upgrade the emitter plugin or remove constructs requiring `{missing}`"
 [diagnostics.E1980]
 message = "the integer type spelling `{spelling}` is retired"
 help = "use `{signatus}` when the value may be negative, or `{insignatus}` for counts, sizes, and extents that cannot be negative; `int` is rejected because it mixed sign with an unspecified width, while Faber numbers are exact expression values and width plus `trapping`, `wrapping`, or `saturating` store policy belong at the destination"
+
+[diagnostics.E1981]
+message = "expected `{{` to open `{spatium}` declaration body"
+help = "start the `{spatium}` body with `{{ ... }}`"
+
+[diagnostics.E1982]
+message = "expected `}}` to close `{spatium}` declaration body"
+help = "close the `{spatium}` body with `}}` after its members"
+
+[diagnostics.E1983]
+message = "unexpected member inside `{spatium}` declaration"
+help = "declare `{axis}`, a `{cum}` or `{sine}` constraint, or a `{functio}` method"
+
+[diagnostics.E1984]
+message = "expected `∈` after `{axis}` coordinate name"
+help = "specify a finite domain with `∈`, as in `{axis} {magnitudo} edge ∈ [2, 4, 8]`"
+
+[diagnostics.E1985]
+message = "missing domain expression after `∈` in `{axis}` declaration"
+help = "provide a finite domain expression after `∈`, as in `[2, 4, 8]`"
+
+[diagnostics.E1986]
+message = "missing predicate expression in `{spatium}` constraint"
+help = "provide a boolean predicate after `{cum}` or `{sine}`"
+
+[diagnostics.E1987]
+message = "`{spatium}` methods take no parameters"
+help = "remove parameters from `()` and read axis coordinates directly in the `∴` expression"
+
+[diagnostics.E1988]
+message = "`{spatium}` method requires an explicit `→` result type"
+help = "add `→` and a result type before `∴`, as in `→ {magnitudo} ∴ ...`"
+
+[diagnostics.E1989]
+message = "`{spatium}` method requires a `∴` expression body"
+help = "write `∴` followed by a single expression instead of a block or omitted body"

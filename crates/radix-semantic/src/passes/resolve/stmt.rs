@@ -53,7 +53,11 @@ pub(super) fn resolve_stmt(
         // type is refused here exactly as it would be in any other type
         // position.
         StmtKind::Schema(decl) => resolve_schema_column_types(resolver, interner, decl, errors),
-        StmtKind::Enum(_) | StmtKind::Pass(_) | StmtKind::Stop | StmtKind::Import(_) => {}
+        StmtKind::Space(_)
+        | StmtKind::Enum(_)
+        | StmtKind::Pass(_)
+        | StmtKind::Stop
+        | StmtKind::Import(_) => {}
         StmtKind::Union(decl) => resolve_union_decl(resolver, interner, decl, errors),
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
         StmtKind::Expr(expr) => resolve_expr_stmt(resolver, interner, expr, errors),

@@ -143,6 +143,7 @@ pub fn collect(
                     SymbolKind::Schema,
                 );
             }
+            StmtKind::Space(_) => {}
             StmtKind::Enum(decl) => {
                 let enum_def = define_symbol(
                     resolver,
