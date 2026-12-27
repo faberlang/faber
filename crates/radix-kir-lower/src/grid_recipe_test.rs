@@ -2090,3 +2090,44 @@ fn metal_float_grid_sum_lowers_through_parallel_multi_workgroup_pipeline() {
         );
     }
 }
+
+#[test]
+fn coordinate_key_recognizes_only_an_exact_copy_of_the_returned_axis() {
+    let (_, _, _, mut key) = reduction_conversion_emission(MirReduceOp::Sum, false, true);
+    let ty = key.return_ty;
+    let span = key.span;
+    assert_eq!(super::coordinate_key_axis(&key), Some(1));
+    let copy = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: temp(0),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Operand(MirOperand::Place(local(2))),
+                ty,
+                span,
+            },
+        },
+        span,
+    };
+    key.temps.push(MirTemp {
+        id: MirTempId(0),
+        ty,
+        span,
+    });
+    key.blocks[0].statements.push(copy.clone());
+    // The assignment must be the only statement and its temp must be returned.
+    assert_eq!(super::coordinate_key_axis(&key), None);
+    key.blocks[0].terminator.kind = MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+    assert_eq!(super::coordinate_key_axis(&key), Some(1));
+    key.blocks[0].statements.push(copy);
+    assert_eq!(super::coordinate_key_axis(&key), None);
+    key.blocks[0].statements.pop();
+    key.temps[0].ty = key.params[0].ty;
+    assert_eq!(super::coordinate_key_axis(&key), None);
+    key.temps[0].ty = ty;
+    let MirStatementKind::Assign { value, .. } = &mut key.blocks[0].statements[0].kind else {
+        unreachable!()
+    };
+    value.kind = MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0)));
+    assert_eq!(super::coordinate_key_axis(&key), None);
+}
