@@ -443,14 +443,14 @@ fn store_ranged_array(state.Emitter em, signed type_atom, string value, string c
 
     if em.tag(node) ≢ "ranged-array" or fields.length() ≢ 4 then return value
 
-    let _ lo ← parse_signed_int_atom(em, fields[2])
+    let _ lo ← em.atom(fields[2])
     let _ has_hi ← ¬ hir.is_nil(em.tree, fields[3])
 
     if ¬ has_hi {
         return "(lambda _v: _v if len(_v) >= § else _trap(f'ranged list length {len(_v)} below minimum §' + §))(§)"(lo, lo, state.literal(context), value)
     }
 
-    let _ hi ← parse_signed_int_atom(em, fields[3])
+    let _ hi ← em.atom(fields[3])
     return "(lambda _v: _v if § <= len(_v) <= § else _trap(f'ranged list length {len(_v)} outside §..§' + §))(§)"(lo, hi, lo, hi, state.literal(context), value)
 }
 
