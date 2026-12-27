@@ -4134,6 +4134,21 @@ main {
             "[1, 2, 3]\n",
         ),
         (
+            "wrapping_i64_bulk_bits",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<wrapping<i64>> values ← [-1, 0, 1]
+    let list<b64> bits ← values ↦ list<b64>
+    let list<b64> expected ← |ff ff ff ff ff ff ff ff 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00| ↦ list<b64> via le
+    console.out ⇇ "§\\n"(bits ≡ expected)
+}
+""",
+            "true\n",
+        ),
+        (
             "wrapping_i64_dec",
             """+++ toml
 locale = "en"
