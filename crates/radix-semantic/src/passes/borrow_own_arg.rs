@@ -397,7 +397,7 @@ impl HirVisitor for LeaveFinder {
     fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
         let leaves = match stmt.kind {
             HirStatementKind::Return(_) => true,
-            HirStatementKind::Break => self.loop_depth == 0,
+            HirStatementKind::Break(_) => self.loop_depth == 0,
             _ => false,
         };
         if leaves {

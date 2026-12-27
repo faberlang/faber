@@ -1191,7 +1191,7 @@ impl Parser {
     pub(super) fn parse_break_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Rumpe)?;
-        Ok(StmtKind::Break(BreakStmt { span }))
+        Ok(StmtKind::Break(BreakStmt { span, target: None }))
     }
 
     /// Parse `perge` (loop continue).
@@ -1207,7 +1207,7 @@ impl Parser {
     pub(super) fn parse_continue_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Perge)?;
-        Ok(StmtKind::Continue(ContinueStmt { span }))
+        Ok(StmtKind::Continue(ContinueStmt { span, target: None }))
     }
 
     /// Parse `cede value` as a yield statement.

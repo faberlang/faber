@@ -183,8 +183,8 @@ impl<'a> ExitAnalysis<'a> {
             Stmt::ReturnThread(expr) => optional(expr.as_ref()).then(Exits::LANE),
             Stmt::ReduceNext(expr) => self.expr(expr).then(Exits::REDUCE),
             Stmt::ReduceStop | Stmt::UnsupportedReduceStop => Exits::REDUCE,
-            Stmt::Break => Exits::BREAK,
-            Stmt::Continue => Exits::CONTINUE,
+            Stmt::Break(_) => Exits::BREAK,
+            Stmt::Continue(_) => Exits::CONTINUE,
             Stmt::IncDec(inc) => self.expr(&inc.target),
             Stmt::Guard(guard) => self.sequence(guard.clauses.iter().map(|clause| {
                 self.expr(&clause.cond)

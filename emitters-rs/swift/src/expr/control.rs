@@ -200,7 +200,9 @@ fn is_value_branch(block: &HirBlock) -> bool {
         && !block.statements.iter().any(|stmt| {
             matches!(
                 stmt.kind,
-                HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue
+                HirStatementKind::Return(_)
+                    | HirStatementKind::Break(_)
+                    | HirStatementKind::Continue(_)
             )
         })
 }

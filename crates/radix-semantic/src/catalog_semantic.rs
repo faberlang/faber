@@ -447,6 +447,9 @@ pub fn semantic_help_for_id(
         Some(radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding) => {
             Some("float_to_integer_requires_rounding")
         }
+        Some(radix_diagnostics::DiagnosticId::ApudCoordinateShadowing) => {
+            Some("apud_coordinate_shadowing")
+        }
         _ => None,
     };
     if let Some(issue) = issue {
@@ -511,6 +514,9 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
             Some("itera_apud_head_arity_mismatch") => Some(
                 "give `at` one name for each axis of every clause in the loop head, outer clause first",
             ),
+            Some("apud_coordinate_shadowing") => {
+                Some("rename the inner binding so the enclosing `at` coordinate stays unambiguous")
+            }
             Some("assoc_size_param_unbounded") => {
                 Some("add an interface bound that requires this associated size")
             }

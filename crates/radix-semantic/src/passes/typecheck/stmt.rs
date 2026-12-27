@@ -1395,8 +1395,8 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.check_inc_dec(inc_dec.op, &mut inc_dec.target, stmt.span);

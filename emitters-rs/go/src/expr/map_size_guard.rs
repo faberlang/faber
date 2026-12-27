@@ -130,7 +130,7 @@ impl BodyScan {
 
 impl HirVisitor for BodyScan {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if matches!(stmt.kind, HirStatementKind::Break) {
+        if matches!(stmt.kind, HirStatementKind::Break(_)) {
             self.breaks = true;
         }
         radix_hir::visit::walk_stmt(self, stmt);

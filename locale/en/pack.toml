@@ -9227,3 +9227,7 @@ help = "combine spaces with the same axes, coordinate positions, and method bind
 [diagnostics.E2031]
 message = "space reduction binder has the wrong number of axis values"
 help = "bind one value for each axis in declaration order"
+
+[diagnostics.E2032]
+message = "cannot shadow enclosing `at` coordinate"
+help = "rename the inner binding so the enclosing `at` coordinate stays unambiguous"

@@ -2209,6 +2209,7 @@ define_diagnostic_registry! {
     (SpaceLoopBinderArity, "E2029", Error),
     (SpaceSetIncompatible, "E2030", Error),
     (SpaceReductionBinderArity, "E2031", Error),
+    (ApudCoordinateShadowing, "E2032", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

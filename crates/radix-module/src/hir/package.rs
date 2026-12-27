@@ -897,8 +897,8 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
             | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
         }
     }

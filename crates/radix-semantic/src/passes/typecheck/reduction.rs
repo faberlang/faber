@@ -2542,7 +2542,7 @@ fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) 
 impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
-            HirStatementKind::Break if self.scope.is_body() => {
+            HirStatementKind::Break(_) if self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak)
             }
             HirStatementKind::Return(None) if self.scope.is_body() => {
@@ -2892,13 +2892,13 @@ impl ReductionBodyState {
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
-            HirStatementKind::Break if self.machine.permits_break() => {}
-            HirStatementKind::Break => checker.error_id(
+            HirStatementKind::Break(_) if self.machine.permits_break() => {}
+            HirStatementKind::Break(_) => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
                 stmt.span,
             ),
-            HirStatementKind::Continue | HirStatementKind::Pass => {}
+            HirStatementKind::Continue(_) | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.walk_place(checker, &inc_dec.target),
             HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {

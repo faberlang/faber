@@ -2113,3 +2113,4 @@ E2028	SpacePointCoordinateImmutable	Error			active
 E2029	SpaceLoopBinderArity	Error			active
 E2030	SpaceSetIncompatible	Error			active
 E2031	SpaceReductionBinderArity	Error			active
+E2032	ApudCoordinateShadowing	Error	SEM010	apud_coordinate_shadowing	active
