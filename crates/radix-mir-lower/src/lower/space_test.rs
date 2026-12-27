@@ -735,6 +735,23 @@ fn demo() {
         selected ← selected + 1
     }
     assert selected ≡ 2
+    mut unsigned early_count ← 0
+    for from Patches at [i, j] let p {
+        if i ≡ 0 and j ≡ 1 { break }
+        early_count ← early_count + 1
+    }
+    assert early_count ≡ 1
+    mut unsigned outer_count ← 0
+    mut unsigned inner_count ← 0
+    for exclusive 2 let outer {
+        for from Patches at [i, j] let p {
+            if i ≡ 0 and j ≡ 1 { break }
+            inner_count ← inner_count + 1
+        }
+        outer_count ← outer_count + 1
+    }
+    assert outer_count ≡ 2
+    assert inner_count ≡ 2
     for from Empty let p { assert false }
     mut signed stride_sum ← 0
     for from Stride let p { stride_sum ← stride_sum + p.x }
