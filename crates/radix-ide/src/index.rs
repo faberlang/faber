@@ -2233,17 +2233,22 @@ impl HirIndexer<'_> {
     }
 
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
+        let mut member_owner = struct_def;
         if let Some(owner) =
             def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
             && self.type_defs_by_name.get(&owner) == Some(&struct_def)
             && let Some(&member) = self.space_member_aliases.get(&format!("{owner}.{name}"))
-            && self.defs.contains_key(&member.0)
         {
-            self.register_ref(member, span);
-            return;
+            if self.defs.contains_key(&member.0) {
+                self.register_ref(member, span);
+                return;
+            }
+            if let Some(imported_owner) = self.semantic.resolver.space_member_owner(member) {
+                member_owner = imported_owner;
+            }
         }
         for surface in self.semantic.resolver.imported_space_surfaces() {
-            if surface.space_def_id == struct_def {
+            if surface.space_def_id == member_owner {
                 let namespace = self.interner.resolve(surface.namespace);
                 if let Some(path) = self
                     .resolved_imports

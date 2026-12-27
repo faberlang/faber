@@ -562,7 +562,7 @@ fn imported_space_point_members_navigate_to_declarations() {
         );
     }
     let qualified = src.join("qualified.fab");
-    let qualified_text = "import from \"./domain\" let domain\n\nclass Other { fn samples() → unsigned { return 7 } }\nspace Local { axis size edge ∈ [1, 2] fn samples() → size ∴ edge }\nspace Small = Local { with edge ≼ 2 }\nfn read(point<domain.Patch<size 16>> p) → unsigned { return p.samples() + p.edge }\nfn local_derived(point<Small> x) → unsigned { return x.samples() + x.edge }\nfn derived(point<domain.Small> q) → unsigned { return q.samples() + q.edge }\nfn other(Other p) → unsigned { return p.samples() }\nmain {}\n";
+    let qualified_text = "import from \"./domain\" let domain\n\nclass Other { fn samples() → unsigned { return 7 } }\nspace Local { axis size edge ∈ [1, 2] fn samples() → size ∴ edge }\nspace Small = Local { with edge ≼ 2 }\nspace Derived = domain.Patch<size 16> { with edge ≼ 4 }\nfn read(point<domain.Patch<size 16>> p) → unsigned { return p.samples() + p.edge }\nfn imported_derived(point<Derived> z) → unsigned { return z.samples() + z.edge }\nfn local_derived(point<Small> x) → unsigned { return x.samples() + x.edge }\nfn derived(point<domain.Small> q) → unsigned { return q.samples() + q.edge }\nfn other(Other p) → unsigned { return p.samples() }\nmain {}\n";
     fs::write(&qualified, qualified_text).unwrap();
     let (_, analysis) = session.analyze_file(&qualified).unwrap();
     assert!(
@@ -633,6 +633,28 @@ fn imported_space_point_members_navigate_to_declarations() {
             refs.iter()
                 .any(|r| r.path == normalize_workspace_path(&qualified) && r.span.start == offset),
             "{refs:?}"
+        );
+    }
+    for member in ["edge", "samples"] {
+        let offset = qualified_text.find(&format!("z.{member}")).unwrap() + 2;
+        let location = session.definition(&qualified, offset).expect(member);
+        assert_eq!(location.path, normalize_workspace_path(&provider));
+        assert_eq!(
+            &provider_text[location.span.start..location.span.end],
+            member
+        );
+        assert!(
+            session
+                .hover(&qualified, offset)
+                .unwrap()
+                .markdown
+                .contains(member)
+        );
+        assert!(
+            session
+                .references(&qualified, offset, true)
+                .iter()
+                .any(|r| r.path == normalize_workspace_path(&consumer))
         );
     }
     let other_call = qualified_text.rfind("p.samples()").unwrap() + 2;
