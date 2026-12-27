@@ -253,7 +253,7 @@ fn a_lane_kernel_prints_through_the_kir_llvm_printer_for_amd() {
                     function: &emission.function,
                     signature: &emission.signature,
                     context: lowered.validated.validation(),
-                    domain: *source_resource,
+                    domain: Some(*source_resource),
                     rank: *rank,
                     nested_workgroup: None,
                     functions: &[],

@@ -186,7 +186,7 @@ fn a2_package_decomposition_trace() {
             let radix_kir_lower::CollectionKernelPlan::LaneGrid {source_resource, rank, nested_workgroup, group_outer_axes: None, head_axes} = &unit.plan else { panic!("{name}: {:?}", unit.plan) };
             assert!(head_axes.is_empty());
             let (recoverable, checked_slots) = radix_kir_lower::profile::fault_slots(unit, emission, folded.validation());
-            let kernel = radix_kir_lower::lane::LaneKernel { name: &unit.entry, function: &emission.function, signature: &emission.signature, context: folded.validation(), domain: *source_resource, rank: *rank, nested_workgroup: *nested_workgroup, functions: &folded.program().functions, recoverable: &recoverable, checked_slots: &checked_slots };
+            let kernel = radix_kir_lower::lane::LaneKernel { name: &unit.entry, function: &emission.function, signature: &emission.signature, context: folded.validation(), domain: Some(*source_resource), rank: *rank, nested_workgroup: *nested_workgroup, functions: &folded.program().functions, recoverable: &recoverable, checked_slots: &checked_slots };
             let row = metadata.get(&function.id).unwrap();
             let prelaunch = row.prelaunch.and_then(|id| folded.program().functions.iter().find(|f| f.id == id));
             let target = radix_kir::Target::nvptx_sm80();

@@ -177,7 +177,7 @@ fn run_native(
             function: &emissions[index].function,
             signature: &emissions[index].signature,
             context: validated.validation(),
-            domain: 0,
+            domain: Some(0),
             rank: 2,
             nested_workgroup: None,
             functions: &[],

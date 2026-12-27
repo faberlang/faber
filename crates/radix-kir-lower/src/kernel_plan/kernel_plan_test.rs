@@ -1347,7 +1347,7 @@ fn elementwise_plan_validates() {
 fn lane_grid_validates_nested_workgroup_width() {
     for workgroup_x in [0, 3] {
         let plan = CollectionKernelPlan::LaneGrid {
-            source_resource: 0,
+            source_resource: Some(0),
             rank: 1,
             nested_workgroup: Some(workgroup_x),
             group_outer_axes: None,
@@ -1363,7 +1363,7 @@ fn lane_grid_validates_nested_workgroup_width() {
 #[test]
 fn lane_grid_validates_group_axes_and_nested_exclusion() {
     let make = |rank, group_outer_axes, nested_workgroup| CollectionKernelPlan::LaneGrid {
-        source_resource: 0,
+        source_resource: Some(0),
         rank,
         nested_workgroup,
         group_outer_axes,

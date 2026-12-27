@@ -124,7 +124,7 @@ fn pipeline(text: &str, mode: u8) {
         function: &emission.function,
         signature: &emission.signature,
         context: lowered.validated.validation(),
-        domain: *source_resource,
+        domain: Some(*source_resource),
         rank: *rank,
         nested_workgroup: *nested_workgroup,
         functions: &lowered.validated.program().functions,

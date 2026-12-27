@@ -155,7 +155,7 @@ fn linked_bit_helpers_and_fault_policy() {
             function: &caller,
             signature: &signature,
             context: &context,
-            domain: 1,
+            domain: Some(1),
             rank: 1,
             nested_workgroup: None,
             functions: &functions,
