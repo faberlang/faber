@@ -590,6 +590,45 @@ impl FunctionBuilder<'_> {
                 };
                 size_values.push((param.def_id, value));
             }
+            let cache = self.space_projection_caches.get(&expr.id).copied();
+            let cache_join = if let Some(cache) = cache {
+                let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+                let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+                let current_key = self.binary_temp(
+                    MirBinOp::Div,
+                    MirOperand::Place(MirPlace::local(cache.index)),
+                    MirOperand::Constant(MirConstant::Int(cache.stride)),
+                    integer,
+                    expr.span,
+                );
+                let same = self.binary_temp(
+                    MirBinOp::Eq,
+                    MirOperand::Place(MirPlace::local(cache.key)),
+                    current_key.clone(),
+                    boolean,
+                    expr.span,
+                );
+                let hit = self.binary_temp(
+                    MirBinOp::And,
+                    MirOperand::Place(MirPlace::local(cache.valid)),
+                    same,
+                    boolean,
+                    expr.span,
+                );
+                let hit_block = self.fresh_block(expr.span);
+                let miss_block = self.fresh_block(expr.span);
+                let join_block = self.fresh_block(expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: hit, then_block: hit_block, else_block: miss_block },
+                    expr.span,
+                );
+                self.switch_to(hit_block);
+                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                self.switch_to(miss_block);
+                Some((cache, current_key, join_block))
+            } else {
+                None
+            };
             let recv = self.lower_expr_value(receiver)?;
             let recv_ty = MirType::semantic(ty);
             let place = self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span);
@@ -624,6 +663,22 @@ impl FunctionBuilder<'_> {
                 } else {
                     self.bindings.remove(&def);
                 }
+            }
+            if let Some((cache, key, join_block)) = cache_join {
+                let value = result?;
+                self.assign(MirPlace::local(cache.value), value, cache.value_ty, expr.span);
+                let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+                let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+                self.assign(MirPlace::local(cache.key), key, integer, expr.span);
+                self.assign(
+                    MirPlace::local(cache.valid),
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    boolean,
+                    expr.span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(join_block), expr.span);
+                self.switch_to(join_block);
+                return Some(MirOperand::Place(MirPlace::local(cache.value)));
             }
             return result;
         }

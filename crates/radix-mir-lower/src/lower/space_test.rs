@@ -554,6 +554,185 @@ fn demo() {
 }
 
 #[test]
+fn space_projection_reuses_prefix_dependencies() {
+    let source = r#"
+space Image {
+    axis u16 width ∈ [1, 2, 255, 512, 65535]
+    axis u16 height ∈ [1, 2, 3]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn geometry() → size ∴ width * height
+    fn varying() → size ∴ width * height + display
+}
+space Safe {
+    axis u16 width ∈ [0, 1, 2]
+    axis u16 display ∈ [0, 1, 2, 3]
+    without width ≡ 0
+    fn quotient() → size ∴ 10 / width
+}
+space Filtered {
+    axis u16 width ∈ [0, 1, 2]
+    axis u16 display ∈ [0, 1, 2, 3]
+    fn quotient() → size ∴ 10 / width
+}
+fn seed() → signed ∴ 0
+fn demo() {
+    mut signed geometry_count ← seed()
+    mut signed varying_count ← seed()
+    assert (∀ from Image let p ∴ p.geometry() ≡ p.width * p.height)
+    assert geometry_count ≡ 15
+    assert (∀ from Image let p ∴ p.varying() ≡ p.width * p.height + p.display)
+    assert varying_count ≡ 60
+    assert (∀ from Safe let p ∴ p.quotient() ≻ 0)
+    assert (∀ from Filtered let p if p.width ≢ 0 ∴ p.quotient() ≻ 0)
+}
+main { demo() }
+"#;
+    let baseline = source
+        .replace("from Image let p", "from Image mut p")
+        .replace("geometry_count ≡ 15", "geometry_count ≡ 60");
+    let optimized = lower_source_to_mir(source);
+    let unoptimized = lower_source_to_mir(&baseline);
+    let optimized_demo = find_mir_function(&optimized, "demo");
+    let unoptimized_demo = find_mir_function(&unoptimized, "demo");
+    assert_eq!(
+        optimized_demo.locals.len(),
+        unoptimized_demo.locals.len() + 3,
+        "one cache uses a validity flag, key and value"
+    );
+    let object_sizes = |unit: &crate::lower::LoweredMirUnit<'_>| {
+        use object::{Object, ObjectSection};
+        let artifact = radix_mir_clif::emit_object(&unit.validated, &unit.interner).unwrap();
+        let parsed = object::File::parse(artifact.bytes.as_slice()).unwrap();
+        let text: u64 = parsed
+            .sections()
+            .filter(|section| section.kind() == object::SectionKind::Text)
+            .map(|section| section.size())
+            .sum();
+        (text, artifact.bytes.len())
+    };
+    let optimized_size = object_sizes(&optimized);
+    let unoptimized_size = object_sizes(&unoptimized);
+    for (unit, text, expected_geometry) in [(&optimized, source, 15), (&unoptimized, baseline.as_str(), 60)] {
+        let demo = find_mir_function(unit, "demo");
+        let instrumented = instrument_projection_counts(unit, demo.id, text);
+        let stdout = crate::clif_jit_test::run_clif_jit_function(&instrumented, &unit.interner, demo.id);
+        assert!(stdout.is_empty());
+        eprintln!("measured projection evaluations: geometry={expected_geometry}, varying=60");
+    }
+    eprintln!(
+        "text/object bytes: optimized={optimized_size:?}, baseline={unoptimized_size:?}; cache: 1 bool + 1 signed + 1 unsigned local"
+    );
+    if std::env::var_os("FABER_BENCH_SPACE_REUSE").is_some() {
+        let clean = |text: &str| {
+            text.replace("assert geometry_count ≡ 15", "pass")
+                .replace("assert geometry_count ≡ 60", "pass")
+                .replace("assert varying_count ≡ 60", "pass")
+        };
+        let fast = lower_source_to_mir(&clean(source));
+        let slow = lower_source_to_mir(&clean(&baseline));
+        let measure = |unit: &crate::lower::LoweredMirUnit<'_>| {
+            let demo = find_mir_function(unit, "demo");
+            let symbols = crate::clif_jit_test::clif_jit_symbols();
+            let image =
+                radix_mir_clif::emit_jit_function(&unit.validated, &unit.interner, &symbols, None, demo.id).unwrap();
+            let mut host = crate::clif_jit_test::ClifJitHost::default();
+            let entry = image.incipit();
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                // SAFETY: the JIT image and its live host remain owned for every invocation.
+                assert_eq!(unsafe { entry((&raw mut host).cast()) }, 0);
+            }
+            start.elapsed().as_nanos() / 100
+        };
+        eprintln!(
+            "uncontrolled end-to-end ns/run (100 runs): optimized={}, baseline={}",
+            measure(&fast),
+            measure(&slow)
+        );
+    }
+}
+
+/// Count actual executions immediately before each inlined method multiplication.
+fn instrument_projection_counts<'a>(
+    unit: &'a crate::lower::LoweredMirUnit<'a>,
+    demo: radix_mir::MirFunctionId,
+    source: &str,
+) -> radix_mir::ValidatedMir<'a> {
+    let offsets: Vec<_> = source
+        .match_indices("width * height")
+        .take(2)
+        .map(|(offset, _)| offset as u32)
+        .collect();
+    assert_eq!(offsets.len(), 2);
+    let mut program = unit.validated.program().clone();
+    let function = program
+        .functions
+        .iter_mut()
+        .find(|function| function.id == demo)
+        .unwrap();
+    let counter = |name: &str| {
+        function
+            .locals
+            .iter()
+            .find(|local| {
+                local
+                    .name
+                    .is_some_and(|name_id| unit.interner.resolve(name_id) == name)
+            })
+            .map(|local| (local.id, local.ty))
+            .unwrap()
+    };
+    let counters = [counter("geometry_count"), counter("varying_count")];
+    let mut next_id = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Assign { value, .. } => Some(value.id.0),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let mut inserted = [0, 0];
+    for block in &mut function.blocks {
+        let mut statements = Vec::new();
+        for statement in std::mem::take(&mut block.statements) {
+            if let MirStatementKind::Assign { value, .. } = &statement.kind
+                && matches!(value.kind, MirValueKind::Binary { op: MirBinOp::Mul, .. })
+                && let Some(index) = offsets
+                    .iter()
+                    .position(|offset| *offset == value.span.start)
+            {
+                let (local, ty) = counters[index];
+                statements.push(MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(local),
+                        value: radix_mir::MirValue {
+                            id: radix_mir::MirValueId(next_id),
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(local)),
+                                rhs: MirOperand::Constant(MirConstant::Int(1)),
+                            },
+                            ty,
+                            span: statement.span,
+                        },
+                    },
+                    span: statement.span,
+                });
+                next_id += 1;
+                inserted[index] += 1;
+            }
+            statements.push(statement);
+        }
+        block.statements = statements;
+    }
+    assert_eq!(inserted, [1, 1], "instrument the unique inlined operation at each method site");
+    radix_mir::ValidatedMir::new(program, unit.validated.validation().clone()).expect("instrumented MIR validates")
+}
+
+#[test]
 fn runtime_point_construct_lowers_membership_checks_and_trap_cfg() {
     let lowered = lower_source_to_mir(
         r#"

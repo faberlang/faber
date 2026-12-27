@@ -3,6 +3,76 @@
 use super::*;
 use crate::lower::space::SpaceLoweringDescriptor;
 
+/// Cache only expression-bodied, immutable point reductions whose method depends on a
+/// proper prefix of the row-major axes. Each cache is filled lazily at the callsite.
+fn projection_candidates(
+    body: &HirBlock,
+    binding: DefId,
+    descriptor: &SpaceLoweringDescriptor,
+    types: &radix_types::TypeTable,
+) -> Vec<(radix_hir::HirId, i64, TypeId)> {
+    let [HirStatement { kind: HirStatementKind::Return(Some(term)), .. }] = body.statements.as_slice() else {
+        return Vec::new();
+    };
+    struct Find<'a> {
+        binding: DefId,
+        descriptor: &'a SpaceLoweringDescriptor,
+        types: &'a radix_types::TypeTable,
+        found: Vec<(radix_hir::HirId, i64, TypeId)>,
+    }
+    impl HirVisitor for Find<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(
+                expr.kind,
+                radix_hir::HirExpressionKind::Closure(..)
+                    | radix_hir::HirExpressionKind::Reduction { .. }
+                    | radix_hir::HirExpressionKind::CarriedReduction { .. }
+            ) {
+                return;
+            }
+            if let radix_hir::HirExpressionKind::MethodCall(receiver, name, generics, args, _) = &expr.kind
+                && matches!(receiver.kind, radix_hir::HirExpressionKind::Path(id) if id == self.binding)
+                && generics.is_empty()
+                && args.is_empty()
+                && let Some(spec) = self.descriptor.spec.method(*name)
+                && let Some(ty) = expr.ty
+                && matches!(
+                    self.types.get(ty),
+                    Type::Primitive(Primitive::Unsigned | Primitive::Signed | Primitive::Int)
+                )
+                && spec
+                    .size_bindings
+                    .iter()
+                    .all(|(_, index)| matches!(radix_types::evaluate_index_dimension(*index, self.types), Ok(Some(_))))
+            {
+                let count = spec.axis_deps.len();
+                if count < self.descriptor.rank()
+                    && spec
+                        .axis_deps
+                        .iter()
+                        .zip(&self.descriptor.spec.axes)
+                        .all(|(dep, axis)| *dep == axis.def_id)
+                {
+                    let stride = if count == 0 {
+                        self.descriptor.capacity()
+                    } else {
+                        self.descriptor.dense_strides()[count - 1]
+                    };
+                    if let Ok(stride) = i64::try_from(stride)
+                        && stride > 1
+                    {
+                        self.found.push((expr.id, stride, ty));
+                    }
+                }
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut visitor = Find { binding, descriptor, types, found: Vec::new() };
+    visitor.visit_expr(term);
+    visitor.found
+}
+
 /// A point pattern's generated prelude only reads the hidden point's named fields.
 fn axis_pattern(prelude: &[HirStatement], binding: DefId, domain: &radix_types::SpaceDomainSpec) -> bool {
     !prelude.is_empty()
@@ -157,7 +227,16 @@ impl FunctionBuilder<'_> {
             && !uses_binding(body, filter, binding.0)
             && conversion
                 .is_some_and(|(prelude, raw)| raw.is_none() && axis_pattern(prelude, binding.0, &descriptor.spec));
-        self.with_bindings_snapshot(|builder| {
+        let candidates = if matches!(&expr.kind, radix_hir::HirExpressionKind::Reduction { mutable: false, .. })
+            && !matches!(op, Op::First | Op::ArgMax | Op::ArgMin)
+            && conversion.is_none_or(|(prelude, raw)| prelude.is_empty() && raw.is_none())
+        {
+            projection_candidates(body, binding.0, &descriptor, self.types)
+        } else {
+            Vec::new()
+        };
+        let previous_caches = self.space_projection_caches.clone();
+        let lowered = self.with_bindings_snapshot(|builder| {
             let index = builder.next_local_id();
             builder.storage.locals.push(MirLocalDecl {
                 id: index,
@@ -172,6 +251,21 @@ impl FunctionBuilder<'_> {
                 integer,
                 expr.span,
             );
+            for (site, stride, ty) in &candidates {
+                let valid = builder.projection_cache_local(boolean, MirConstant::Bool(false), expr.span);
+                let key = builder.projection_cache_local(integer, MirConstant::Int(0), expr.span);
+                let value_ty = MirType::semantic(*ty);
+                let zero = if matches!(builder.types.get(*ty), Type::Primitive(Primitive::Unsigned)) {
+                    MirConstant::UInt(0)
+                } else {
+                    MirConstant::Int(0)
+                };
+                let value = builder.projection_cache_local(value_ty, zero, expr.span);
+                builder.space_projection_caches.insert(
+                    *site,
+                    crate::lower::SpaceProjectionCache { index, stride: *stride, valid, key, value, value_ty },
+                );
+            }
             let point = builder.next_local_id();
             builder.storage.locals.push(MirLocalDecl {
                 id: point,
@@ -374,7 +468,9 @@ impl FunctionBuilder<'_> {
             builder.assign(MirPlace::local(index), next, integer, expr.span);
             builder.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
             Some(())
-        })?;
+        });
+        self.space_projection_caches = previous_caches;
+        lowered?;
         self.switch_to(after);
         if matches!(op, Op::ArgMax | Op::ArgMin) {
             return self.finish_space_arg_extremum(
@@ -409,5 +505,14 @@ impl FunctionBuilder<'_> {
             dimensions: known_nonempty.then_some(&dimensions),
             span: expr.span,
         })
+    }
+
+    fn projection_cache_local(&mut self, ty: MirType, initial: MirConstant, span: Span) -> MirLocalId {
+        let id = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id, name: None, ty, mutable: true, span });
+        self.assign(MirPlace::local(id), MirOperand::Constant(initial), ty, span);
+        id
     }
 }
