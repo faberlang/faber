@@ -105,6 +105,21 @@ main { console.out ⇇ "§\\n"(greeting()) }
         assert result.returncode == status, (name, result)
         return result.stdout, result.stderr
 
+    assert execute("decimal_sqrt", r'''
+main {
+    let d64 two ← 2
+    let d64 tiny ← 0.00000003
+    let bool sixth_matches ← (tiny * tiny * tiny * tiny * tiny * tiny).sqrt() ≡ tiny * tiny * tiny
+    let d64 two_e8 ← 0.00000002
+    let d64 stored ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt()
+    console.out ⇇ "§\n"(two.sqrt())
+    console.out ⇇ "§\n"(sixth_matches)
+    console.out ⇇ "§\n"(√ (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8))
+    console.out ⇇ "§\n"(stored)
+}
+''') == (b"1.41421356\ntrue\n"
+        b"0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001\n0\n", b"")
+
     assert execute("branches", r'''
 fn label(signed n) → string {
     if n ≺ 0 { return "low" }

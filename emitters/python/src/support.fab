@@ -722,6 +722,21 @@ fn prelude() → string {
                 text = text.rstrip('0').rstrip('.')
             return '0' if text in ('', '-0') else text
 
+        def _decimal_sqrt(value):
+            if value < 0:
+                return _trap('decimal sqrt of negative value', 70, 'ERR032')
+            parts = value.as_tuple()
+            scale = max(0, -parts.exponent)
+            carrier = 0
+            for digit in parts.digits:
+                carrier = carrier * 10 + digit
+            carrier *= 10 ** max(0, parts.exponent)
+            radicand = carrier * 10 ** scale
+            root = math.isqrt(radicand)
+            if radicand - root * root > root:
+                root += 1
+            return Decimal((0, tuple(int(digit) for digit in str(root)), -scale))
+
         def _decimal_store(value, context=''):
             with localcontext() as ctx:
                 if value.is_finite():
