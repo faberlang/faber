@@ -2882,3 +2882,34 @@ main {
         ag.imported_interface_digests.keys().collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn local_host_mir_cache_reuses_imported_default_params() {
+    let _serial = serialized();
+    let fixture = crate::test_support::test_temp_dir("local-host-mir-params");
+    let pkg_root = fixture.join("pkg");
+    write_local_pkg_manifest(&pkg_root);
+    let src = pkg_root.join("src");
+    fs::write(src.join("dep.fab"), "+++\nlocale = \"en\"\n+++\n@ public\nfn value(signed x coalesce 42) → signed { return x }\n").unwrap();
+    fs::write(src.join("helper.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"./dep\" dep\n@ public\nfn run() → signed { return dep.value() }\n").unwrap();
+    let entry = src.join("main.fab");
+    fs::write(
+        &entry,
+        "+++\nlocale = \"en\"\n+++\nimport from \"./helper\" helper\nmain { print helper.run() }\n",
+    )
+    .unwrap();
+    let config = Config::default().with_host_kernels();
+    let fresh = merged_local_mir_document(&config, &entry, None);
+    let _ = crate::mir::lower::take_local_host_mir_cache_hits();
+    let _ = crate::mir::lower::take_local_host_mir_lowering_calls();
+    let cache = open_host_mir_cache(&fixture.join("cache"));
+    let ctx = host_mir_cache_ctx(&cache, &pkg_root);
+    let cold = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(cold, fresh);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 0);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 2);
+    let repeat = merged_local_mir_document(&config, &entry, Some(&ctx));
+    assert_eq!(repeat, fresh);
+    assert_eq!(crate::mir::lower::take_local_host_mir_cache_hits(), 2);
+    assert_eq!(crate::mir::lower::take_local_host_mir_lowering_calls(), 0);
+}
