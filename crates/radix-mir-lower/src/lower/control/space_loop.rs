@@ -489,6 +489,13 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
+        // The device lane counter is narrowed to the KIR lane word on advance.
+        // Refuse domains that would wrap it instead of emitting a nonterminating walk.
+        if device && u32::try_from(capacity).is_err() {
+            self.errors
+                .push(MirError::not_yet(iter.span, "device space traversal capacity"));
+            return None;
+        }
         let point = match &expr.kind {
             HirExpressionKind::For { binding_ty: Some(ty), .. } => MirType::semantic(*ty),
             HirExpressionKind::MapFields { .. } => {
