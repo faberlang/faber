@@ -2506,7 +2506,7 @@ impl Lowerer<'_> {
             );
             return HirStatementKind::Pass;
         }
-        HirStatementKind::Break
+        HirStatementKind::Break(None)
     }
 
     /// Lower `perge` (`continue`), refusing continues that target a carried reduction.
@@ -2514,7 +2514,7 @@ impl Lowerer<'_> {
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Breakable => {}
-                BodyFrame::Loop | BodyFrame::Thread => return HirStatementKind::Continue,
+                BodyFrame::Loop | BodyFrame::Thread => return HirStatementKind::Continue(None),
                 BodyFrame::Carried => {
                     self.push_error(
                         radix_diagnostics::DiagnosticId::ReductionCarryContinueRefused,
@@ -2536,7 +2536,7 @@ impl Lowerer<'_> {
                 BodyFrame::Closure | BodyFrame::SortKey => break,
             }
         }
-        HirStatementKind::Continue
+        HirStatementKind::Continue(None)
     }
 
     /// Lower recoverable `iace` as a throw expression statement.

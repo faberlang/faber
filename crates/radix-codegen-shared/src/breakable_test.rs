@@ -34,7 +34,7 @@ fn plain_block(statements: Vec<HirStatement>) -> HirBlock {
 fn break_statement() -> HirStatement {
     HirStatement {
         id: HirId(1),
-        kind: HirStatementKind::Break,
+        kind: HirStatementKind::Break(None),
         span: Span::new(0, 0),
     }
 }
@@ -42,7 +42,7 @@ fn break_statement() -> HirStatement {
 fn continue_statement() -> HirStatement {
     HirStatement {
         id: HirId(2),
-        kind: HirStatementKind::Continue,
+        kind: HirStatementKind::Continue(None),
         span: Span::new(0, 0),
     }
 }

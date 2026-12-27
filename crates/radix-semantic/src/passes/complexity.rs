@@ -531,8 +531,8 @@ fn statement_is_exit(stmt: &HirStatement) -> bool {
     match &stmt.kind {
         HirStatementKind::Return(_)
         | HirStatementKind::ReturnThread(_)
-        | HirStatementKind::Break
-        | HirStatementKind::Continue
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::ReduceStop => true,
         HirStatementKind::Expr(expr) => expression_is_exit(expr),
         _ => false,

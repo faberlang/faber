@@ -489,8 +489,8 @@ pub(super) fn collect_stmt_expr_defs(
                 collect_block_defs(&clause.body, registry);
             }
         }
-        HirStatementKind::Break
-        | HirStatementKind::Continue
+        HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::Return(None)
         | HirStatementKind::ReturnThread(None)

@@ -1441,7 +1441,7 @@ fn generate_stmt_hygienic(
         HirStatementKind::Return(value) => {
             generate_redde(codegen, value.as_ref(), types, writer, policy, None)?;
         }
-        HirStatementKind::Break => {
+        HirStatementKind::Break(None) => {
             // Inside a handled loop body the bare `break` would hit the
             // handled result block's label (E0695); the policy carries the
             // enclosing loop's label instead.
@@ -1453,7 +1453,10 @@ fn generate_stmt_hygienic(
                 writer.writeln("break;");
             }
         }
-        HirStatementKind::Continue => {
+        HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+            return Err(radix_codegen_shared::targeted_control_target_unsupported_named("HirRust"));
+        }
+        HirStatementKind::Continue(None) => {
             write_perge(codegen, writer, codegen.perge_routes().route(stmt.id));
         }
         HirStatementKind::Pass => {

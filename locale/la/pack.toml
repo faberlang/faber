@@ -8911,3 +8911,7 @@ help = "coniunge spatia cum eisdem axibus, positionibus coordinatarum, et vincul
 [diagnostics.E2031]
 message = "vinculum reductionis spatii numerum valorum axium falsum habet"
 help = "vinculum unum pro quoque axe ordine declarationis scribe"
+
+[diagnostics.E2032]
+message = "coordinata `apud` circumdans obumbrari non potest"
+help = "renomina vinculum interius ut coordinata `apud` circumdans clara maneat"

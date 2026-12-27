@@ -866,7 +866,7 @@ fn warns_on_unreachable_after_break() {
         statements: vec![
             HirStatement {
                 id: radix_hir::HirId(1),
-                kind: HirStatementKind::Break,
+                kind: HirStatementKind::Break(None),
                 span: test_span(),
             },
             HirStatement {

@@ -309,11 +309,11 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
             | HirStatementKind::Pass => {}
-            HirStatementKind::Break | HirStatementKind::Continue => {
+            HirStatementKind::Break(_) | HirStatementKind::Continue(_) => {
                 if self.promise_reachable
                     && let Some(frame) = self.promise_loops.last_mut()
                 {
-                    let slot = if matches!(stmt.kind, HirStatementKind::Break) {
+                    let slot = if matches!(stmt.kind, HirStatementKind::Break(_)) {
                         &mut frame.breaks
                     } else {
                         &mut frame.continues

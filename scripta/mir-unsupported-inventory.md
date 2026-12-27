@@ -8,7 +8,7 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 
 ## Counts
 
-- `radix-mir-lower`: 191 sites (reachable: 3, internal: 97, unknown: 91).
+- `radix-mir-lower`: 193 sites (reachable: 3, internal: 97, unknown: 93).
 
 ## Site rows
 
@@ -200,6 +200,8 @@ Checked-source reachability is claimed only where the evidence records a probe; 
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:134` | `visit_stmt` | `MirError::unsupported` | `filum redde outside its captured term body` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:161` | `visit_stmt` | `MirError::unsupported` | `filum reduction redde without a term value` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:177` | `visit_stmt` | `MirError::unsupported` | `carried_stop_source_shape_not_lowered` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
+| radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:181` | `visit_stmt` | `MirError::unsupported` | `targeted_break_lowering_pending` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
+| radix-mir-lower | `crates/radix-mir-lower/src/lower/stmt.rs:185` | `visit_stmt` | `MirError::unsupported` | `targeted_continue_lowering_pending` | unknown | Deferred lowerer classification: later unit must probe checked source with `faber check` and `faber check --lower`, or identify an upstream guard. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/tensor_lift.rs:186` | `lower_tensor_select` | `MirError::unsupported` | `tensor select branch without a value before MIR lowering` | internal | Guard: crates/radix-semantic/src/passes/typecheck/ops/tensor_lift.rs::check_tensor_select requires both branches to be plain blocks with tail expressions before accepting a tensor select. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/zero_value.rs:53` | `type_zero_enum_operand` | `MirError::unsupported` | `enum type zero-init before MIR lowering completed: enum has no variants` | internal | Guard: crates/radix-parser/src/decl.rs::parse_union_decl requires at least one variant (E1880 union_requires_variant), so a variant-less discretio never reaches the MIR zero initializer; crates/radix-mir-lower/src/lower/unsupported_probe_test.rs::unsupported_probe_empty_discretio_refuses_at_parse verifies it. |
 | radix-mir-lower | `crates/radix-mir-lower/src/lower/zero_value.rs:60` | `type_zero_enum_operand` | `MirError::unsupported` | `enum type zero-init before MIR lowering completed: variant payload metadata missing` | internal | Guard: crates/radix-mir-lower/src/lower/context.rs::record_enum_item and record_imported_enum_items populate variant names and payload types together with variant parents and enum variant lists. |

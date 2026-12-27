@@ -618,7 +618,7 @@ impl HirVisitor for BreakFinder {
     /// Using the shared walker covers breaks in nested expressions without a
     /// separate list of expression kinds in the optimization probe.
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if matches!(stmt.kind, HirStatementKind::Break) {
+        if matches!(stmt.kind, HirStatementKind::Break(_)) {
             self.found = true;
         }
         walk_stmt(self, stmt);

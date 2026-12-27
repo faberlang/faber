@@ -2092,8 +2092,14 @@ impl<'a> BodyHasher<'a> {
             }
             HirStatementKind::ReduceStop => self.tag(6),
             HirStatementKind::UnsupportedReduceStop => self.tag(7),
-            HirStatementKind::Break => self.tag(8),
-            HirStatementKind::Continue => self.tag(9),
+            HirStatementKind::Break(target) => {
+                self.tag(8);
+                self.hash_control_target(target.as_ref());
+            }
+            HirStatementKind::Continue(target) => {
+                self.tag(9);
+                self.hash_control_target(target.as_ref());
+            }
             HirStatementKind::Pass => self.tag(10),
             HirStatementKind::IncDec(inc) => {
                 self.tag(11);
@@ -2108,6 +2114,35 @@ impl<'a> BodyHasher<'a> {
                     self.hash_expr(&clause.cond);
                     self.hash_block(&clause.body);
                 }
+            }
+        }
+    }
+
+    fn hash_control_target(&mut self, target: Option<&radix_module::hir::HirControlTarget>) {
+        let Some(target) = target else {
+            self.tag(0);
+            return;
+        };
+        self.tag(1);
+        self.hash_usize(target.coordinates.len());
+        for (def_id, sym) in &target.coordinates {
+            self.hash_def(*def_id);
+            self.hash_sym(*sym);
+        }
+        match target.target_id {
+            None => self.tag(0),
+            Some(radix_module::hir::ControlTargetId::Sequential(id, level)) => {
+                self.tag(1);
+                self.hash_usize(id.0 as usize);
+                self.hash_usize(level);
+            }
+            Some(radix_module::hir::ControlTargetId::Lane(id)) => {
+                self.tag(2);
+                self.hash_usize(id.0 as usize);
+            }
+            Some(radix_module::hir::ControlTargetId::Breakable(id)) => {
+                self.tag(3);
+                self.hash_usize(id.0 as usize);
             }
         }
     }

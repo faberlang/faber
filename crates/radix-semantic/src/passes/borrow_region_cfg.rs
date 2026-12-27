@@ -587,7 +587,7 @@ impl Builder {
                 fragment.entry = Some(node);
                 Ok(fragment)
             }
-            HirStatementKind::Break => {
+            HirStatementKind::Break(_) => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
@@ -604,7 +604,7 @@ impl Builder {
                     normal: Vec::new(),
                 })
             }
-            HirStatementKind::Continue => {
+            HirStatementKind::Continue(_) => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),

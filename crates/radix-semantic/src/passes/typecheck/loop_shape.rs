@@ -256,10 +256,10 @@ fn loop_transfer_sites(
         }
         fn visit_stmt(&mut self, stmt: &HirStatement) {
             match stmt.kind {
-                HirStatementKind::Break if self.scope_depth == 0 => {
+                HirStatementKind::Break(_) if self.scope_depth == 0 => {
                     self.sites.insert(stmt.id);
                 }
-                HirStatementKind::Continue => {
+                HirStatementKind::Continue(_) => {
                     self.sites.insert(stmt.id);
                 }
                 _ => radix_hir::visit::walk_stmt(self, stmt),

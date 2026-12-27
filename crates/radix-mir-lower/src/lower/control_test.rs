@@ -79,7 +79,7 @@ fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pul
         span: Span::default(),
     };
     let body = HirBlock::simple(
-        vec![HirStatement { id: HirId(3), kind: HirStatementKind::Break, span: Span::default() }],
+        vec![HirStatement { id: HirId(3), kind: HirStatementKind::Break(None), span: Span::default() }],
         None,
         Span::default(),
     );
@@ -1114,7 +1114,7 @@ fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
 
 #[test]
 fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once() {
-    for (case, exit_kind) in [HirStatementKind::Break, HirStatementKind::Continue]
+    for (case, exit_kind) in [HirStatementKind::Break(None), HirStatementKind::Continue(None)]
         .into_iter()
         .enumerate()
     {

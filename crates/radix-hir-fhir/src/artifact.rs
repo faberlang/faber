@@ -1043,7 +1043,7 @@ pub struct FunctionProvenanceTableWire {
 /// and retires `Primitive::Char`.
 /// Version 169 adds `is_arena` to `HirFunction` flags in the FHIR sexp wire format.
 /// Version 170 serializes space declarations, space expressions, `PointConstruct`, and `Type::Space` / `Type::Point`.
-pub const SCHEMA_VERSION: u32 = 170;
+pub const SCHEMA_VERSION: u32 = 171;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

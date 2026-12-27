@@ -2536,8 +2536,8 @@ fn scan_block_for_predicate_errors_with(
             | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
         }
     }

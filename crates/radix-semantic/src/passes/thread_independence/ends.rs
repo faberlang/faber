@@ -83,7 +83,7 @@ impl HirVisitor for Ends {
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Break if self.targets.last() == Some(&Target::Thread) => {
+            HirStatementKind::Break(_) if self.targets.last() == Some(&Target::Thread) => {
                 // Only while the thread body is the innermost exit scope:
                 // deeper scopes take the `_` arm and stay legal.
                 self.refuse(radix_diagnostics::DiagnosticId::BreakInThreadBody, stmt);

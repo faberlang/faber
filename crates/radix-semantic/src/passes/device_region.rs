@@ -250,14 +250,14 @@ impl HirVisitor for ExitScan<'_> {
                     &[("construct", "redde")],
                 );
             }
-            HirStatementKind::Break if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Break(_) if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
                     &[("construct", "rumpe")],
                 );
             }
-            HirStatementKind::Continue if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Continue(_) if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,

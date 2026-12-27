@@ -759,7 +759,7 @@ impl HirVisitor for GuardedLoopShape {
     }
 
     fn visit_stmt(&mut self, statement: &radix_hir::HirStatement) {
-        if matches!(statement.kind, radix_hir::HirStatementKind::Continue) {
+        if matches!(statement.kind, radix_hir::HirStatementKind::Continue(_)) {
             self.perges.push(statement.id);
         }
         radix_hir::visit::walk_stmt(self, statement);

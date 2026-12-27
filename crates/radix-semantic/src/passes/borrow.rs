@@ -954,8 +954,8 @@ impl<'a> BorrowChecker<'a> {
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr),
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
-            | HirStatementKind::Break
-            | HirStatementKind::Continue
+            | HirStatementKind::Break(_)
+            | HirStatementKind::Continue(_)
             | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.check_lvalue(&inc_dec.target),
             HirStatementKind::Guard(custodi) => {

@@ -355,8 +355,8 @@ pub(super) fn contains_rumpe_block(block: &HirBlock) -> bool {
 /// and `ReddeFilum` does not supply a normal function result or a loop break.
 pub(super) fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
     match &stmt.kind {
-        HirStatementKind::Break => true,
-        HirStatementKind::Continue
+        HirStatementKind::Break(_) => true,
+        HirStatementKind::Continue(_)
         | HirStatementKind::Pass
         | HirStatementKind::Return(_)
         | HirStatementKind::ReturnThread(_)

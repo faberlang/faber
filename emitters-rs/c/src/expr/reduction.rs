@@ -139,8 +139,8 @@ impl Emitter<'_> {
                     stmt.kind,
                     radix_hir::HirStatementKind::Return(_)
                         | radix_hir::HirStatementKind::ReturnThread(_)
-                        | radix_hir::HirStatementKind::Break
-                        | radix_hir::HirStatementKind::Continue
+                        | radix_hir::HirStatementKind::Break(_)
+                        | radix_hir::HirStatementKind::Continue(_)
                         | radix_hir::HirStatementKind::ReduceNext(_)
                         | radix_hir::HirStatementKind::ReduceStop
                         | radix_hir::HirStatementKind::UnsupportedReduceStop

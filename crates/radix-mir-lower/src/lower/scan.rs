@@ -633,7 +633,7 @@ fn scan_term_is_total(body: &HirBlock) -> bool {
     impl HirVisitor for Escapes {
         /// Reject explicit loop escapes even when an inner loop could consume them.
         fn visit_stmt(&mut self, statement: &HirStatement) {
-            if matches!(statement.kind, HirStatementKind::Continue | HirStatementKind::Break) {
+            if matches!(statement.kind, HirStatementKind::Continue(_) | HirStatementKind::Break(_)) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);

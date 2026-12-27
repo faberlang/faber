@@ -573,14 +573,7 @@ fn resolve_reducta_expr(
     }
     resolver.enter_scope(ScopeKind::Block);
     for coordinate in &reducta.apud {
-        define_symbol(
-            resolver,
-            coordinate.name,
-            coordinate.span,
-            SymbolKind::Local,
-            false,
-            errors,
-        );
+        super::stmt::define_apud_symbol(resolver, coordinate.name, coordinate.span, errors);
     }
     if let Some(group) = &reducta.group {
         resolve_expr(resolver, interner, group, errors);
@@ -641,7 +634,10 @@ fn resolve_map_expr(
         resolve_expr(resolver, interner, source, errors);
     }
     resolver.enter_scope(ScopeKind::Block);
-    for ident in map.apud.iter().flatten().chain(&map.binders) {
+    for ident in map.apud.iter().flatten() {
+        super::stmt::define_apud_symbol(resolver, ident.name, ident.span, errors);
+    }
+    for ident in &map.binders {
         define_symbol(
             resolver,
             ident.name,
@@ -668,14 +664,7 @@ fn resolve_scan_expr(
     resolve_expr(resolver, interner, &scan.source, errors);
     resolver.enter_scope(ScopeKind::Block);
     for coordinate in &scan.apud {
-        define_symbol(
-            resolver,
-            coordinate.name,
-            coordinate.span,
-            SymbolKind::Local,
-            false,
-            errors,
-        );
+        super::stmt::define_apud_symbol(resolver, coordinate.name, coordinate.span, errors);
     }
     if let Some(group) = &scan.group {
         resolve_expr(resolver, interner, group, errors);
