@@ -3565,3 +3565,99 @@ fn imported_tensor_edge_policy_accepts_policy_sort_generic_param() {
         1
     );
 }
+
+#[test]
+fn validate_hir_artifact_accepts_derived_space_with_inline_refine() {
+    use radix_hir::{
+        HirItem, HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind,
+    };
+    use radix_syntax::SpaceConstraintPolarity;
+
+    let mut artifact = stub_artifact();
+    let base_sym = Symbol(artifact.interner.len() as u32);
+    artifact.interner.push("Grid".to_owned());
+    let axis_sym = Symbol(artifact.interner.len() as u32);
+    artifact.interner.push("col".to_owned());
+    let derived_sym = Symbol(artifact.interner.len() as u32);
+    artifact.interner.push("Local".to_owned());
+
+    let types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    artifact.types = types.snapshot();
+
+    let base_def = DefId(USER_DEF_ID_BASE + 2);
+    let axis_def = DefId(USER_DEF_ID_BASE + 3);
+    let derived_def = DefId(USER_DEF_ID_BASE + 4);
+
+    let axis_lookup = [(axis_sym, axis_def)].into_iter().collect();
+
+    artifact.hir.items.push(HirItem {
+        annotations: Vec::new(),
+        id: HirId(10),
+        def_id: base_def,
+        kind: HirItemKind::Space(HirSpaceDecl {
+            name: base_sym,
+            type_params: Vec::new(),
+            derived: None,
+            axes: vec![HirSpaceAxis {
+                def_id: axis_def,
+                name: axis_sym,
+                ty: int_ty,
+                domain: lit(11, 2),
+                annotations: Vec::new(),
+                order: 0,
+                span: Span::default(),
+            }],
+            axis_lookup,
+            constraints: Vec::new(),
+            methods: Vec::new(),
+            method_lookup: Default::default(),
+        }),
+        span: Span::default(),
+    });
+
+    artifact.hir.items.push(HirItem {
+        annotations: Vec::new(),
+        id: HirId(20),
+        def_id: derived_def,
+        kind: HirItemKind::Space(HirSpaceDecl {
+            name: derived_sym,
+            type_params: Vec::new(),
+            derived: Some(HirSpaceExpr {
+                id: HirId(21),
+                kind: HirSpaceExprKind::Refine {
+                    base: Box::new(HirSpaceExpr {
+                        id: HirId(22),
+                        kind: HirSpaceExprKind::Named {
+                            def_id: Some(base_def),
+                            path: vec![base_sym],
+                        },
+                        span: Span::default(),
+                    }),
+                    constraints: vec![HirSpaceConstraint {
+                        polarity: SpaceConstraintPolarity::With,
+                        predicate: HirExpression {
+                            id: HirId(23),
+                            kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                            ty: Some(bool_ty),
+                            span: Span::default(),
+                        },
+                        annotations: Vec::new(),
+                        span: Span::default(),
+                    }],
+                },
+                span: Span::default(),
+            }),
+            axes: Vec::new(),
+            axis_lookup: Default::default(),
+            constraints: Vec::new(),
+            methods: Vec::new(),
+            method_lookup: Default::default(),
+        }),
+        span: Span::default(),
+    });
+
+    crate::validate_hir_artifact(&artifact)
+        .expect("derived space with inline Refine constraint must validate cleanly");
+}

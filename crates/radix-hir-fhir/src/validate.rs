@@ -1913,32 +1913,6 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 }
             }
             HirExpressionKind::PointConstruct { space, fields, .. } => {
-                fn collect_space_expr_ids(
-                    space: &radix_hir::HirSpaceExpr,
-                    registry: &mut FxHashSet<radix_hir::HirId>,
-                ) {
-                    registry.insert(space.id);
-                    match &space.kind {
-                        radix_hir::HirSpaceExprKind::Named { .. } => {}
-                        radix_hir::HirSpaceExprKind::Paren(inner)
-                        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
-                            collect_space_expr_ids(inner, registry);
-                        }
-                        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
-                            collect_space_expr_ids(base, registry);
-                            for constraint in constraints {
-                                for ann in &constraint.annotations {
-                                    collect_annotation(ann, registry);
-                                }
-                                collect_expr(&constraint.predicate, registry);
-                            }
-                        }
-                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
-                            collect_space_expr_ids(left, registry);
-                            collect_space_expr_ids(right, registry);
-                        }
-                    }
-                }
                 collect_space_expr_ids(space, registry);
                 for entry in fields {
                     if let radix_hir::HirObjectKey::Computed(ref e)
@@ -1996,6 +1970,33 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
         for field in &ann.fields {
             if let radix_hir::HirAnnotationValue::Expr(ref e) = field.value {
                 collect_expr(e, registry);
+            }
+        }
+    }
+
+    fn collect_space_expr_ids(
+        space: &radix_hir::HirSpaceExpr,
+        registry: &mut FxHashSet<radix_hir::HirId>,
+    ) {
+        registry.insert(space.id);
+        match &space.kind {
+            radix_hir::HirSpaceExprKind::Named { .. } => {}
+            radix_hir::HirSpaceExprKind::Paren(inner)
+            | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
+                collect_space_expr_ids(inner, registry);
+            }
+            radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+                collect_space_expr_ids(base, registry);
+                for constraint in constraints {
+                    for ann in &constraint.annotations {
+                        collect_annotation(ann, registry);
+                    }
+                    collect_expr(&constraint.predicate, registry);
+                }
+            }
+            radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                collect_space_expr_ids(left, registry);
+                collect_space_expr_ids(right, registry);
             }
         }
     }
@@ -2076,6 +2077,9 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                 }
             }
             radix_hir::HirItemKind::Space(space) => {
+                if let Some(derived) = &space.derived {
+                    collect_space_expr_ids(derived, &mut registry);
+                }
                 for axis in &space.axes {
                     for ann in &axis.annotations {
                         collect_annotation(ann, &mut registry);
@@ -3171,6 +3175,7 @@ fn validate_referential_integrity_inner(
         space: &radix_hir::HirSpaceExpr,
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
+        checks.check_hir(space.id)?;
         match &space.kind {
             radix_hir::HirSpaceExprKind::Named { def_id, path } => {
                 if let Some(def_id) = def_id {
