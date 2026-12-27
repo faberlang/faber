@@ -1428,6 +1428,9 @@ fn package_numeric_gate_preserves_manifest_stage_helper_rounding() {
 #[path = "portable_hir_test.rs"]
 mod portable_hir_tests;
 
+#[path = "space_set_import_test.rs"]
+mod space_set_import_test;
+
 #[test]
 fn retired_norma_math_package_import_reports_migration_diagnostic() {
     for import in [

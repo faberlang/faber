@@ -270,6 +270,256 @@ space MissingSpecialization = Generic × C
 }
 
 #[test]
+fn space_set_operations_match_position_truth_table() {
+    let mut fixture = analyze_ok_en(
+        r#"
+space Grid {
+    axis size x ∈ [0, 1, 2]
+    axis size y ∈ [0, 1]
+    fn total() → size ∴ x + y
+}
+space A = Grid { with x ≼ 1 }
+space B = Grid { with y ≡ 1 }
+space D = Grid { with x ≡ 2 and y ≡ 0 }
+space Z { axis size z ∈ [7, 8] }
+space ProductUnion = A × Z ∪ B × Z
+space Union = A ∪ B
+space Intersection = A ∩ B
+space Difference = A ∖ B
+space Empty = A ∖ A
+space Disjoint = A ∪ D
+space Chain = Grid
+    ∖ A
+    ∖ B
+"#,
+    );
+    let expected: [(&str, &[u128]); 6] = [
+        ("Union", &[0, 1, 2, 3, 5]),
+        ("Intersection", &[1, 3]),
+        ("Difference", &[0, 2]),
+        ("Empty", &[]),
+        ("Disjoint", &[0, 1, 2, 3, 4]),
+        ("Chain", &[4]),
+    ];
+    let types = &fixture.result.types;
+    let grid = space_spec(&fixture, "Grid");
+    for (name, positions) in expected {
+        let spec = space_spec(&fixture, name);
+        assert_eq!(spec.axes, grid.axes);
+        assert_eq!(spec.methods, grid.methods);
+        let actual: Vec<_> = (0..6)
+            .filter(|&p| {
+                spec.decode_dense_position(DensePosition(p), types)
+                    .unwrap()
+                    .is_member
+            })
+            .collect();
+        assert_eq!(actual, positions, "{name}");
+        assert_eq!(
+            spec.metrics(types).unwrap().cardinality,
+            radix_types::SpaceCardinality::Exact(positions.len() as u128)
+        );
+    }
+    let a = space_def_id(&fixture, "A");
+    let b = space_def_id(&fixture, "B");
+    let union = radix_types::SpaceRef::Binary {
+        left: Box::new(radix_types::SpaceRef::Named(a)),
+        op: radix_syntax::SpaceBinOp::Union,
+        right: Box::new(radix_types::SpaceRef::Named(b)),
+    };
+    let resolved = fixture
+        .result
+        .types
+        .resolve_space_ref_domain_readonly(&union)
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.predicate, space_spec(&fixture, "Union").predicate);
+    assert_eq!(
+        fixture
+            .result
+            .types
+            .resolve_space_ref_domain(&union)
+            .unwrap()
+            .unwrap()
+            .predicate,
+        resolved.predicate
+    );
+    let z = space_def_id(&fixture, "Z");
+    let product = |left| radix_types::SpaceRef::Binary {
+        left: Box::new(radix_types::SpaceRef::Named(left)),
+        op: radix_syntax::SpaceBinOp::Product,
+        right: Box::new(radix_types::SpaceRef::Named(z)),
+    };
+    let product_union = radix_types::SpaceRef::Binary {
+        left: Box::new(product(a)),
+        op: radix_syntax::SpaceBinOp::Union,
+        right: Box::new(product(b)),
+    };
+    let nested = fixture
+        .result
+        .types
+        .resolve_space_ref_domain_readonly(&product_union)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        nested.predicate,
+        space_spec(&fixture, "ProductUnion").predicate
+    );
+    assert_eq!(
+        fixture
+            .result
+            .types
+            .resolve_space_ref_domain(&product_union)
+            .unwrap()
+            .unwrap()
+            .predicate,
+        nested.predicate
+    );
+    let union_id = space_def_id(&fixture, "Union");
+    let chain_id = space_def_id(&fixture, "Chain");
+    let union_spec = space_spec(&fixture, "Union").clone();
+    let chain_spec = space_spec(&fixture, "Chain").clone();
+    fixture.result.types.space_domains.remove(&union_id);
+    fixture.result.types.space_domains.remove(&chain_id);
+    super::space::reconstruct_space_domains_from_hir(
+        fixture.result.hir.as_ref().unwrap(),
+        &mut fixture.result.types,
+        &fixture.result.resolver,
+    );
+    assert_eq!(
+        fixture.result.types.space_domain(union_id),
+        Some(&union_spec)
+    );
+    assert_eq!(
+        fixture.result.types.space_domain(chain_id),
+        Some(&chain_spec)
+    );
+}
+
+#[test]
+fn space_set_operations_preserve_imported_member_provenance() {
+    let fixture = analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [1, 2] fn value() → size ∴ x }
+space A = Grid { with x ≡ 1 }
+space B = Grid { with x ≡ 2 }
+space Other { axis size x ∈ [1, 2] fn value() → size ∴ x }
+"#,
+    );
+    let identity = crate::file_interface::InterfaceLibraryIdentity {
+        provider: "provider".into(),
+        package: Some("pkg".into()),
+        module_path: vec!["grid".into()],
+    };
+    let other_identity = crate::file_interface::InterfaceLibraryIdentity {
+        module_path: vec!["other".into()],
+        ..identity.clone()
+    };
+    let snapshot = |name, identity: Option<&crate::file_interface::InterfaceLibraryIdentity>| {
+        crate::file_interface::snapshot_space_domain_with_identity(
+            space_spec(&fixture, name),
+            &fixture.result.types,
+            &fixture.interner,
+            &fixture.result.resolver,
+            identity,
+        )
+        .unwrap()
+    };
+    let snapshots = [
+        snapshot("A", Some(&identity)),
+        snapshot("B", Some(&identity)),
+        snapshot("Other", Some(&identity)),
+        snapshot("A", Some(&other_identity)),
+        snapshot("A", None),
+        snapshot("B", None),
+    ];
+    let mut resolver = crate::Resolver::new();
+    let mut types = radix_types::TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let ids: Vec<_> = (0..snapshots.len())
+        .map(|i| DefId(radix_types::USER_DEF_ID_BASE + 1000 + i as u32))
+        .collect();
+    for (id, snapshot) in ids.iter().zip(&snapshots) {
+        resolver.install_space_domain_snapshot(*id, snapshot, &mut types, &mut interner);
+    }
+    let domains: Vec<_> = ids
+        .iter()
+        .map(|id| types.space_domain(*id).unwrap())
+        .collect();
+    assert_ne!(domains[0].axes[0].def_id, domains[1].axes[0].def_id);
+    let combined = domains[0]
+        .set_operation(domains[1], radix_syntax::SpaceBinOp::Union, &types)
+        .unwrap();
+    assert_eq!(
+        combined.metrics(&types).unwrap().cardinality,
+        radix_types::SpaceCardinality::Exact(2)
+    );
+    assert_eq!(combined.axes[0].def_id, domains[0].axes[0].def_id);
+    assert_eq!(
+        combined.methods[0].axis_deps,
+        domains[0].methods[0].axis_deps
+    );
+    for other in &domains[2..] {
+        assert_eq!(
+            domains[0].set_operation(other, radix_syntax::SpaceBinOp::Union, &types),
+            Err(radix_types::space::SpaceSetError::IncompatibleAxes)
+        );
+    }
+    assert_eq!(
+        domains[4].set_operation(domains[5], radix_syntax::SpaceBinOp::Union, &types),
+        Err(radix_types::space::SpaceSetError::IncompatibleAxes)
+    );
+}
+
+#[test]
+fn space_set_operations_reject_incompatible_domains_and_methods() {
+    let mut config = PassConfig::for_checking();
+    config.locale_pack = Some(en_pack());
+    let fixture = analyze_source_with_config(
+        r#"
+space One { axis size x ∈ [1, 2] }
+space Other { axis size x ∈ [1, 2] }
+space WrongAxis = One ∪ Other
+space Generic<size N> { axis size x ∈ [1, N] }
+space Two = Generic<size 2>
+space Three = Generic<size 3>
+space WrongPositions = Two ∩ Three
+space Methods<size N> { axis size x ∈ [1, 2] fn value() → size ∴ N }
+space M1 = Methods<size 1>
+space M2 = Methods<size 2>
+space WrongMethods = M1 ∖ M2
+"#,
+        config,
+    );
+    assert_eq!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter(
+                |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SpaceSetIncompatible)
+            )
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn space_set_operations_reject_incompatible_point_type() {
+    let mut config = PassConfig::for_checking();
+    config.locale_pack = Some(en_pack());
+    let fixture = analyze_source_with_config(
+        r#"
+space One { axis size x ∈ [1, 2] }
+space Other { axis size x ∈ [1, 2] }
+fn consume(point<One ∪ Other> p) → void {}
+"#,
+        config,
+    );
+    assert!(fixture.result.diagnostics.iter().any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SpaceSetIncompatible)), "{:?}", fixture.result.diagnostics);
+}
+
+#[test]
 fn patch16_and_patch6_match_manual_reference_tables() {
     let fixture = analyze_ok_en(
         r#"

@@ -388,6 +388,35 @@ impl TypeChecker<'_> {
                 let left = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
                 let right =
                     self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
+                if *op != radix_syntax::SpaceBinOp::Product {
+                    let (Some(left), Some(right)) = (left, right) else {
+                        return None;
+                    };
+                    return match left.set_operation(&right, *op, self.types) {
+                        Ok(spec) => self
+                            .validate_space_domain_metrics(&spec, span)
+                            .then_some(spec),
+                        Err(radix_types::space::SpaceSetError::Unspecialized) => {
+                            self.emit_space_specialize_error(
+                                space_name,
+                                &SpaceSpecializeError::ArityMismatch,
+                                span,
+                            );
+                            None
+                        }
+                        Err(
+                            radix_types::space::SpaceSetError::IncompatibleAxes
+                            | radix_types::space::SpaceSetError::IncompatibleMethods,
+                        ) => {
+                            self.error_id(
+                                SemanticErrorKind::TypeMismatch,
+                                DiagnosticId::SpaceSetIncompatible,
+                                span,
+                            );
+                            None
+                        }
+                    };
+                }
                 if let (radix_syntax::SpaceBinOp::Product, Some(left), Some(right)) =
                     (op, left, right)
                 {
@@ -606,6 +635,7 @@ impl TypeChecker<'_> {
                 let requires_runtime_uniqueness_check = domain.has_symbolic_list_values();
                 Some(SpaceAxisSpec {
                     def_id: axis.def_id,
+                    origin: None,
                     name: axis_name,
                     order: axis.order,
                     ty: axis_ty,
@@ -738,6 +768,7 @@ impl TypeChecker<'_> {
                 };
                 Some(SpaceAxisSpec {
                     def_id: axis.def_id,
+                    origin: None,
                     name: axis_name,
                     order: axis.order,
                     ty: axis_ty,
@@ -944,6 +975,13 @@ impl TypeChecker<'_> {
                     span,
                 );
             }
+            SpaceSpecializeError::IncompatibleSpaceOperands => {
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    DiagnosticId::SpaceSetIncompatible,
+                    span,
+                );
+            }
             SpaceSpecializeError::Arithmetic {
                 axis_name, error, ..
             } => {
@@ -1128,6 +1166,7 @@ impl TypeChecker<'_> {
         let resolved_ret = self.resolve_inferred_type(method.ret_ty);
         ctx.specs[idx] = Some(SpaceMethodSpec {
             def_id: method.def_id,
+            origin: None,
             name: method.name,
             order: u32::try_from(idx).unwrap_or(u32::MAX),
             return_ty: resolved_ret,
@@ -2844,6 +2883,7 @@ fn reconstruct_base_space_domain(
         .enumerate()
         .map(|(idx, method)| SpaceMethodSpec {
             def_id: method.def_id,
+            origin: None,
             name: method.name,
             order: u32::try_from(idx).unwrap_or(u32::MAX),
             return_ty: method.ret_ty,
@@ -2953,6 +2993,7 @@ fn reconstruct_space_axis(
     let requires_runtime_uniqueness_check = domain.has_symbolic_list_values();
     Some(SpaceAxisSpec {
         def_id: axis.def_id,
+        origin: None,
         name: axis.name,
         order: axis.order,
         ty: axis.ty,
@@ -3074,11 +3115,7 @@ fn reconstruct_hir_space_expr(
             spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
             spec.metrics(types).is_ok().then_some(spec)
         }
-        HirSpaceExprKind::Binary {
-            left,
-            op: radix_syntax::SpaceBinOp::Product,
-            right,
-        } => {
+        HirSpaceExprKind::Binary { left, op, right } => {
             let left = reconstruct_hir_space_expr(
                 left,
                 size_params,
@@ -3097,10 +3134,12 @@ fn reconstruct_hir_space_expr(
                 resolver,
                 error_type,
             )?;
-            let product = left.product(&right).ok()?;
-            product.metrics(types).is_ok().then_some(product)
+            let result = match op {
+                radix_syntax::SpaceBinOp::Product => left.product(&right).ok()?,
+                _ => left.set_operation(&right, *op, types).ok()?,
+            };
+            result.metrics(types).is_ok().then_some(result)
         }
-        HirSpaceExprKind::Binary { .. } => None,
     }
 }
 

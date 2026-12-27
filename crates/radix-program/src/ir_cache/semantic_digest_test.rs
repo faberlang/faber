@@ -882,7 +882,7 @@ fn injected_serialization_failures_fail_closed_and_never_hash_error_text() {
     ));
 
     // Also verify schema version constant is pinned at v1.
-    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 2);
+    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 3);
     assert_eq!(
         SummaryConstValue::FloatBits(0.0_f64.to_bits()),
         SummaryConstValue::FloatBits(0)
@@ -1070,7 +1070,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
         InterfaceIndexSnapshot, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
         InterfaceSpaceDomainMethod, InterfaceSpaceExport, InterfaceSpacePredicateExpr,
     };
-    let make_summary = |value| {
+    let make_summary = |value, defining_space: &str| {
         let mut iface = FileInterface::new();
         iface.insert(FileExport {
             name: "Product".into(),
@@ -1085,6 +1085,13 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
                     axes: vec![],
                     methods: vec![InterfaceSpaceDomainMethod {
                         name: "limit".into(),
+                        origin: Some(radix_types::space::SpaceMemberOrigin {
+                            provider: "spaces".into(),
+                            package: None,
+                            module_path: vec!["grid".into()],
+                            space: defining_space.into(),
+                            member: "limit".into(),
+                        }),
                         return_ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
                         axis_deps: vec![],
                         size_bindings: vec![(
@@ -1104,7 +1111,7 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
         )
         .unwrap()
     };
-    let original = make_summary(16);
+    let original = make_summary(16, "Grid");
     let encoded = original.to_canonical_json().unwrap();
     let decoded = DeclarationSummary::from_canonical_json(&encoded).unwrap();
     assert_eq!(original, decoded);
@@ -1118,8 +1125,20 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
         space.domain.as_ref().unwrap().methods[0].size_bindings,
         vec![("Side".into(), InterfaceIndexSnapshot::Literal(16))]
     );
+    assert_eq!(
+        space.domain.as_ref().unwrap().methods[0]
+            .origin
+            .as_ref()
+            .unwrap()
+            .space,
+        "Grid"
+    );
     assert_ne!(
         expect_provable(&original),
-        expect_provable(&make_summary(3))
+        expect_provable(&make_summary(3, "Grid"))
+    );
+    assert_ne!(
+        expect_provable(&original),
+        expect_provable(&make_summary(16, "Other"))
     );
 }

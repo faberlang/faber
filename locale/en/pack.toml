@@ -9219,3 +9219,7 @@ help = "construct a new point with a `from` spread expression instead"
 [diagnostics.E2029]
 message = "space loop binder has the wrong number of axis values"
 help = "bind one value for each axis in declaration order"
+
+[diagnostics.E2030]
+message = "space set operands have incompatible coordinates or method bindings"
+help = "combine spaces with the same axes, coordinate positions, and method bindings"
