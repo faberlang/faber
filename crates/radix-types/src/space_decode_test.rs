@@ -82,6 +82,59 @@ fn patch16_spec(types: &mut TypeTable) -> SpaceDomainSpec {
 }
 
 #[test]
+fn point_widening_memo_tracks_domain_updates() {
+    let mut types = TypeTable::new();
+    let source_def = DefId(1001);
+    let parent_def = DefId(1002);
+    let source = types.point(crate::SpaceRef::Named(source_def));
+    let parent = types.point(crate::SpaceRef::Named(parent_def));
+    let source_optional = types.option(source);
+    let parent_optional = types.option(parent);
+    assert!(!types.is_assignable(source, parent));
+    assert!(!types.is_assignable(source_optional, parent_optional));
+    let mut source_spec = patch16_spec(&mut types);
+    source_spec.space_def_id = source_def;
+    let equal_def = DefId(1003);
+    let equal = types.point(crate::SpaceRef::Named(equal_def));
+    let mut equal_spec = source_spec.clone();
+    equal_spec.space_def_id = equal_def;
+    let mut parent_spec = source_spec.clone();
+    parent_spec.space_def_id = parent_def;
+    parent_spec.predicate = SpacePredicateExpr::bool(true);
+    types.register_space_domain(source_def, source_spec);
+    types.register_space_domain(parent_def, parent_spec.clone());
+    types.register_space_domain(equal_def, equal_spec);
+    assert!(
+        !types.equals(source, equal),
+        "equal membership does not imply type identity"
+    );
+    assert!(types.is_assignable(source, equal));
+    assert!(types.is_assignable(equal, source));
+    assert!(types.is_assignable(source, parent));
+    let extent = types.intern_index(IndexExpr::Literal(9));
+    let tensor = types.tensor_with_shape(types.primitive(Primitive::Unsigned), extent);
+    assert!(!types.is_assignable(tensor, parent));
+    assert!(!types.is_assignable(parent, tensor));
+    assert!(types.is_assignable(source_optional, parent_optional));
+    assert!(!types.is_assignable(parent, source));
+    parent_spec.predicate = SpacePredicateExpr::bool(false);
+    types.register_space_domain(parent_def, parent_spec);
+    assert!(!types.is_assignable(source, parent));
+    assert!(!types.is_assignable(source_optional, parent_optional));
+    let refined = types.point(crate::SpaceRef::Refine {
+        base: Box::new(crate::SpaceRef::Named(source_def)),
+        span: (10, 20),
+    });
+    assert!(!types.is_assignable(source, refined));
+    types.register_space_refinement((10, 20), SpacePredicateExpr::bool(true));
+    assert!(types.is_assignable(source, refined));
+    types.register_space_refinement((10, 20), SpacePredicateExpr::bool(false));
+    assert!(!types.is_assignable(source, refined));
+    types.remove_space_domain(parent_def);
+    assert!(!types.is_assignable(source, parent));
+}
+
+#[test]
 fn patch16_dense_decoding_membership_and_compact_member_ordinals() {
     let mut types = TypeTable::new();
     let spec = patch16_spec(&mut types);

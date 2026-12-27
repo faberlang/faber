@@ -660,8 +660,7 @@ pub fn lower_analyzed_unit(
     // The scaled-view evidence is keyed by HIR identity and is not in the arena snapshot.
     types.scaled_contractions = unit.types.scaled_contractions.clone();
     // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
-    types.space_domains = unit.types.space_domains.clone();
-    types.space_refinements = unit.types.space_refinements.clone();
+    types.copy_space_metadata_from(unit.types);
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this
     // clone, so the analyzed unit's interner keeps exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();

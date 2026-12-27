@@ -9,7 +9,8 @@
 //! structured `SEM010` diagnostics rather than dispatching to unrelated
 //! methods.
 //!
-//! Valid matching-element `set<T>` pairs and matching-bound unit-step `range<T>`
+//! Valid matching-element `set<T>` pairs, matching-bound unit-step `range<T>` pairs,
+//! and compatible named spaces
 //! pairs rewrite the marker symbol to the canonical intrinsic (`subset`,
 //! `subseteq`, `supset`, `supseteq`), so every downstream pass and backend
 //! lowers glyphs and methods identically while `radix-hir-faber` preserves the
@@ -76,7 +77,7 @@ impl TypeChecker<'_> {
     /// its marker symbol to the canonical intrinsic.
     ///
     /// Both operands must resolve (after peeling aliases and access markers) to
-    /// either `copia<T>` with invariant matching element types or unit-step
+    /// compatible spaces, `copia<T>` with invariant matching element types, or unit-step
     /// `intervallum<T>` with invariant matching bound types. An `empty` literal
     /// on one side adopts a `set<T>` peer; a range peer rejects `empty` as an
     /// invalid range literal; any non-set/non-range peer is diagnosed
@@ -103,6 +104,10 @@ impl TypeChecker<'_> {
             return self.bool_type();
         };
         let rhs = &mut rhs_arg.expr;
+
+        if self.check_space_relation_operands(lhs, rhs) {
+            return self.bool_type();
+        }
 
         let lhs_is_empty = matches!(lhs.kind, HirExpressionKind::Empty);
         let rhs_is_empty = matches!(rhs.kind, HirExpressionKind::Empty);
@@ -243,7 +248,7 @@ impl TypeChecker<'_> {
     }
 
     /// Resolve aliases, substitutions, and outer access markers on one operand.
-    fn peeled_value_carrier(&mut self, ty: TypeId) -> TypeId {
+    pub(super) fn peeled_value_carrier(&mut self, ty: TypeId) -> TypeId {
         let carrier = self.value_carrier_type(ty);
         let (_, payload) = self.types.peel_access_marker(carrier);
         self.resolve_inferred_type(payload)
