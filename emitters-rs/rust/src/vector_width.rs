@@ -281,6 +281,8 @@ fn visit_type_indices(
         | Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Error => {}
     }
 }

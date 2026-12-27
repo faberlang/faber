@@ -729,7 +729,7 @@ fn carrier_supports_debug(
     }
     match types.get(ty) {
         Type::Error => Err(CapabilityReason::Error),
-        Type::TensorEdgePolicy(_) | Type::Func(_) => {
+        Type::TensorEdgePolicy(_) | Type::Func(_) | Type::Space(_) | Type::Point(_) => {
             Err(CapabilityReason::UnsupportedRepresentation)
         }
         Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => {

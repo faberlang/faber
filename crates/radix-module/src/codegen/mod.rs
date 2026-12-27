@@ -258,6 +258,7 @@ pub fn generate_from_analyzed_with_host(
     // Omitted declarations must not hide recovery HIR from admission. Type guards
     // use the original arena; Python rational admission follows HIR type roots.
     radix_codegen_shared::reject_hir_errors(analysis.hir())?;
+    radix_codegen_shared::reject_space_loop(analysis.hir(), analysis.types(), target)?;
     analysis.reject_rational_route(target.as_str(), radix_codegen_shared::target_admits_rational(target))?;
     radix_codegen_shared::reject_bits_type(analysis.types(), target)?;
     radix_codegen_shared::reject_pages_type(analysis.types(), target)?;

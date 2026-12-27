@@ -3494,6 +3494,7 @@ impl<'a> SwiftCodegen<'a> {
         writer: &mut CodeWriter,
     ) -> Result<(), CodegenError> {
         match &item.kind {
+            HirItemKind::Space(_) => {}
             HirItemKind::Function(func) => {
                 if func.field_walk_template || item.is_external_route(self.names.interner()) {
                     return Ok(());
@@ -4291,6 +4292,7 @@ impl SwiftCodegen<'_> {
         reject_hir_promissum(self, hir)?;
 
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_space_loop(hir, self.types, radix_target::Target::HirSwift)?;
         radix_codegen_shared::reject_complex_type(
             self.types,
             radix_codegen_shared::unsupported::Target::HirSwift,

@@ -4423,6 +4423,7 @@ impl<'a> RustCodegen<'a> {
         module_mode: bool,
     ) -> Result<(), CodegenError> {
         match &item.kind {
+            HirItemKind::Space(_) => {}
             HirItemKind::Function(func) => {
                 if func.field_walk_template || self.should_elide_library_decl(item.def_id) {
                     return Ok(());
@@ -5297,6 +5298,7 @@ impl RustCodegen<'_> {
         cli_program: Option<&radix_codegen_shared::cli_ir::CliProgram>,
     ) -> Result<RustOutput, CodegenError> {
         radix_codegen_shared::reject_hir_errors(hir)?;
+        radix_codegen_shared::reject_space_loop(hir, types, radix_target::Target::HirRust)?;
         radix_codegen_shared::reject_bits_type(
             types,
             radix_codegen_shared::unsupported::Target::HirRust,

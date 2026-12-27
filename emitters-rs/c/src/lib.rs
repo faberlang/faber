@@ -787,6 +787,7 @@ impl CCodegen<'_> {
         types: &TypeTable,
         arena: bool,
     ) -> Result<(String, bool), CodegenError> {
+        radix_codegen_shared::reject_space_loop(hir, types, radix_target::Target::HirC)?;
         radix_codegen_shared::reject_complex_type(
             types,
             radix_codegen_shared::unsupported::Target::HirC,

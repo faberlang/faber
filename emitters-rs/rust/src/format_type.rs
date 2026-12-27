@@ -22,6 +22,11 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
     let ty = types.get(type_id);
 
     match ty {
+        Type::Space(def_id) => resolve_def(*def_id),
+        Type::Point(space) => format!(
+            "punctum<{}>",
+            format_space_ref(space, types, interner, resolve_def)
+        ),
         Type::Primitive(prim) => primitive_to_faber(*prim),
         Type::TensorEdgePolicy(policy) => policy.latin().to_owned(),
 
@@ -337,6 +342,50 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
         }
         Type::Rational => "ratio".to_owned(),
         Type::Error => "<error>".to_owned(),
+    }
+}
+
+fn format_space_ref<F: Fn(DefId) -> String>(
+    space: &radix_types::SpaceRef,
+    types: &TypeTable,
+    interner: &Interner,
+    resolve_def: &F,
+) -> String {
+    use radix_types::{AppliedArg, GenericPolicyArg, SpaceRef};
+    match space {
+        SpaceRef::Named(def_id) => resolve_def(*def_id),
+        SpaceRef::Specialize { base, args } => {
+            let args = args
+                .iter()
+                .map(|arg| match arg {
+                    AppliedArg::Type(id) => format_faber_type(*id, types, interner, resolve_def),
+                    AppliedArg::Size(id) => format_figura(*id, types, interner),
+                    AppliedArg::Policy(
+                        GenericPolicyArg::Policy(sym) | GenericPolicyArg::Param(sym),
+                    ) => format!("via {}", interner.resolve(*sym)),
+                    AppliedArg::Policy(GenericPolicyArg::Infer(_)) => "via _".to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{}<{args}>",
+                format_space_ref(base, types, interner, resolve_def)
+            )
+        }
+        SpaceRef::Refine { base, .. } => format_space_ref(base, types, interner, resolve_def),
+        SpaceRef::Binary { left, op, right } => {
+            let op = match op {
+                radix_syntax::SpaceBinOp::Product => "×",
+                radix_syntax::SpaceBinOp::Intersection => "∩",
+                radix_syntax::SpaceBinOp::Union => "∪",
+                radix_syntax::SpaceBinOp::Difference => "∖",
+            };
+            format!(
+                "({} {op} {})",
+                format_space_ref(left, types, interner, resolve_def),
+                format_space_ref(right, types, interner, resolve_def)
+            )
+        }
     }
 }
 

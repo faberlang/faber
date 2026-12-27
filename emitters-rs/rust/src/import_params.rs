@@ -1597,6 +1597,11 @@ fn remap_type(
     remap: &TypeRemap<'_>,
 ) -> TypeId {
     match from_types.get(from_ty) {
+        Type::Space(def) => to_types.space(*remap.nominal_defs.get(def).unwrap_or(def)),
+        Type::Point(space) => {
+            let space = remap_space_ref(space, from_types, to_types, remap);
+            to_types.point(space)
+        }
         Type::TensorEdgePolicy(policy) => to_types.tensor_edge_policy(*policy),
         Type::Primitive(primitive) => to_types.primitive(*primitive),
         Type::SizedNumeric(primitive, width) => to_types.sized_numeric(*primitive, *width),
@@ -1867,6 +1872,31 @@ fn remap_type(
         Type::Infer(_) | Type::InferUnion(_) | Type::MarkerHole { .. } => {
             to_types.primitive(Primitive::Unknown)
         }
+    }
+}
+
+fn remap_space_ref(
+    space: &radix_types::SpaceRef,
+    from_types: &TypeTable,
+    to_types: &mut TypeTable,
+    remap: &TypeRemap<'_>,
+) -> radix_types::SpaceRef {
+    use radix_types::SpaceRef;
+    match space {
+        SpaceRef::Named(def) => SpaceRef::Named(*remap.nominal_defs.get(def).unwrap_or(def)),
+        SpaceRef::Specialize { base, args } => SpaceRef::Specialize {
+            base: Box::new(remap_space_ref(base, from_types, to_types, remap)),
+            args: remap_applied_args(args, from_types, to_types, remap),
+        },
+        SpaceRef::Refine { base, span } => SpaceRef::Refine {
+            base: Box::new(remap_space_ref(base, from_types, to_types, remap)),
+            span: *span,
+        },
+        SpaceRef::Binary { left, op, right } => SpaceRef::Binary {
+            left: Box::new(remap_space_ref(left, from_types, to_types, remap)),
+            op: *op,
+            right: Box::new(remap_space_ref(right, from_types, to_types, remap)),
+        },
     }
 }
 
