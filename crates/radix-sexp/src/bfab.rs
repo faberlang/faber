@@ -22,11 +22,11 @@
 //! are tightly packed with zero alignment padding. Decoding and encoding are strictly iterative
 //! and never recurse on input nesting depth.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::sexp::{MAX_DEPTH, Sexp, bare_symbol};
 use handroll::sha256::{Sha256, sha256};
+use handroll::{FxHashMap, FxHashSet};
 
 /// Exact ASCII container header magic (`42 46 41 42`).
 pub const MAGIC: &[u8; 4] = b"BFAB";
@@ -790,9 +790,12 @@ pub fn encode_sexp_container_with_limits(
 fn build_string_table<'a, N: BfabNode>(
     root: &'a N,
     limits: &BfabLimits,
-) -> Result<(Vec<&'a str>, BTreeMap<&'a str, u32>, u32), BfabError> {
-    let mut bare_counts: BTreeMap<&'a str, u64> = BTreeMap::new();
-    let mut other_strings: BTreeSet<&'a str> = BTreeSet::new();
+) -> Result<(Vec<&'a str>, FxHashMap<&'a str, u32>, u32), BfabError> {
+    // Keep the traversal maps hash-based. Canonical ordering is imposed once below, after all
+    // counts are known. This avoids a logarithmic tree lookup for every atom while retaining the
+    // exact Group 1 and Group 2 ordering required by the wire format.
+    let mut bare_counts: FxHashMap<&'a str, u64> = FxHashMap::default();
+    let mut other_strings: FxHashSet<&'a str> = FxHashSet::default();
     let mut stack: Vec<(&'a N, usize)> = vec![(root, 0)];
     let mut nodes = 0_u64;
 
@@ -851,12 +854,15 @@ fn build_string_table<'a, N: BfabNode>(
     for (text, _) in group1 {
         table.push(text);
     }
-    // Group 2: remaining QuotedSym/Str values in ascending UTF-8 bytes (BTreeSet order).
-    for text in other_strings {
-        if !bare_counts.contains_key(text) {
-            table.push(text);
-        }
-    }
+    // Group 2: remaining QuotedSym/Str values in ascending UTF-8 bytes. The sort restores the
+    // deterministic order that the old BTreeSet supplied without paying tree costs while walking
+    // the input.
+    let mut group2: Vec<&'a str> = other_strings
+        .into_iter()
+        .filter(|text| !bare_counts.contains_key(text))
+        .collect();
+    group2.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    table.extend(group2);
 
     let string_count = u32::try_from(table.len()).map_err(|_| {
         BfabError::new(
@@ -872,7 +878,7 @@ fn build_string_table<'a, N: BfabNode>(
     }
 
     let mut total_bytes = 0_u64;
-    let mut index: BTreeMap<&'a str, u32> = BTreeMap::new();
+    let mut index: FxHashMap<&'a str, u32> = FxHashMap::default();
     for (idx, &text) in table.iter().enumerate() {
         total_bytes = total_bytes.saturating_add(text.len() as u64);
         if total_bytes > u64::from(limits.max_string_bytes) {
@@ -902,7 +908,7 @@ fn build_string_table<'a, N: BfabNode>(
 
 fn encode_token_stream<N: BfabNode>(
     root: &N,
-    str_index: &BTreeMap<&str, u32>,
+    str_index: &FxHashMap<&str, u32>,
     collect_index: bool,
 ) -> Result<(Vec<u8>, Vec<u32>), BfabError> {
     let mut out = Vec::new();
