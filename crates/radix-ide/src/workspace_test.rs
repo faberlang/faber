@@ -504,7 +504,7 @@ fn imported_space_point_members_navigate_to_declarations() {
     )
     .unwrap();
     let provider = src.join("domain.fab");
-    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nclass Other { fn samples() → unsigned { return 7 } }\n\n@ private\nspace Hidden { axis size x ∈ [1, 2] }\n";
+    let provider_text = "@ public\nspace Patch<size Side> {\n    axis size edge ∈ [2, 4]\n    fn samples() → size ∴ edge * edge\n}\n\n@ public\nspace Small = Patch<size 16> { with edge ≼ 4 }\n\n@ public\nclass Other { fn samples() → unsigned { return 7 } }\n\n@ public\nfn local() → unsigned { let unsigned edge ← 1\n    return edge }\n\n@ private\nspace Hidden { axis size x ∈ [1, 2] }\n";
     fs::write(&provider, provider_text).unwrap();
     let consumer = src.join("main.fab");
     let consumer_text = "import from \"./domain\" let { Patch }\n\nfn read(point<Patch<size 16>> p) → unsigned {\n    let unsigned e ← p.edge\n    return p.samples() + e\n}\n\nmain {}\n";
@@ -616,6 +616,14 @@ fn imported_space_point_members_navigate_to_declarations() {
         );
     }
     let other_call = qualified_text.rfind("p.samples()").unwrap() + 2;
+    let local_edge = provider_text.find("let unsigned edge").unwrap() + "let unsigned ".len();
+    let local_refs = session.references(&provider, local_edge, true);
+    assert!(
+        local_refs
+            .iter()
+            .all(|r| r.path == normalize_workspace_path(&provider)),
+        "{local_refs:?}"
+    );
     let other_def = session
         .definition(&qualified, other_call)
         .expect("ordinary method");

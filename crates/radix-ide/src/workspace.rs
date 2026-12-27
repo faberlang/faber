@@ -302,7 +302,9 @@ impl WorkspaceSession {
         // or by the same file's `+++ faber test` section via a package-qualified self-import.
         if let Some(hit) = symbol_hit {
             let target_name = hit.qualified_name.as_deref().unwrap_or(&hit.name);
-            let target_names = analysis.index.equivalent_reference_names(target_name);
+            let target_names = analysis
+                .index
+                .equivalent_reference_names_at_byte(raw_byte, target_name);
             let candidates = self.candidate_workspace_files(Some(&key));
             for candidate in candidates {
                 if !self.candidate_may_contain(&candidate, &hit.name) {

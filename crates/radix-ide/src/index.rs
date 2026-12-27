@@ -716,7 +716,39 @@ impl DocumentIndex {
     }
 
     pub(crate) fn equivalent_reference_names(&self, name: &str) -> Vec<String> {
-        let ids = self.matching_def_ids(name);
+        let ids = if name.contains('.') {
+            self.matching_def_ids(name)
+        } else {
+            self.defs
+                .iter()
+                .filter_map(|(&id, record)| {
+                    (record.qualified_name.is_none() && record.name == name).then_some(DefId(id))
+                })
+                .collect()
+        };
+        self.reference_names_for_ids(name, ids)
+    }
+
+    pub(crate) fn equivalent_reference_names_at_byte(
+        &self,
+        raw_byte: usize,
+        fallback: &str,
+    ) -> Vec<String> {
+        let id =
+            raw_byte_to_body(self.body_coords, raw_byte).and_then(|offset| self.def_at(offset));
+        if let Some(id) = id {
+            return self.reference_names_for_ids(fallback, vec![id]);
+        }
+        if let Some(test) = self.test_section.as_deref()
+            && let Some(offset) = raw_byte_to_body(test.body_coords, raw_byte)
+            && let Some(id) = test.def_at(offset)
+        {
+            return test.reference_names_for_ids(fallback, vec![id]);
+        }
+        self.equivalent_reference_names(fallback)
+    }
+
+    fn reference_names_for_ids(&self, name: &str, ids: Vec<DefId>) -> Vec<String> {
         let mut names = BTreeSet::from([name.to_owned()]);
         for id in ids {
             if let Some(record) = self.defs.get(&id.0) {
