@@ -431,6 +431,9 @@ mod sinking_test;
 #[path = "space_axis_type_test.rs"]
 mod space_axis_type_test;
 #[cfg(test)]
+#[path = "space_decode_test.rs"]
+mod space_decode_test;
+#[cfg(test)]
 #[path = "space_domain_metrics_test.rs"]
 mod space_domain_metrics_test;
 #[cfg(test)]
