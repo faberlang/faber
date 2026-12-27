@@ -2327,8 +2327,33 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
 ) -> i64 {
     // SAFETY: live index list handle and arena for the call.
     let index = unsafe { index_list(index, ERR_ACCIPE_INVALID_INDEX) };
+    // SAFETY: the arena remains live.
+    unsafe { tensor_get_at(arena, handle, &index) }
+}
+
+/// Checked read of a coordinate array owned by the caller.
+/// # Safety
+/// The arena is live and `index` points to `count` initialized i64s for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_get_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+) -> i64 {
+    // SAFETY: the arena and coordinates remain live for the call.
+    unsafe {
+        tensor_get_at(
+            arena,
+            handle,
+            std::slice::from_raw_parts(index, count as usize),
+        )
+    }
+}
+
+unsafe fn tensor_get_at(arena: *const Arena, handle: i64, index: &[i64]) -> i64 {
     let tensor = unsafe { host(arena) }.get(handle);
-    let offset = tensor.physical_offset_for_coords(&index);
+    let offset = tensor.physical_offset_for_coords(index);
     match (tensor.lanes.as_ref(), offset) {
         // A lane cell crosses as one fresh list of its lane cells.
         (Some(lanes), Some(offset)) => list_new_from(arena, &lanes.borrow()[offset]) as i64,
@@ -2433,12 +2458,44 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     // SAFETY: live index list handle and arena for the call. A negative coordinate is a
     // store failure, so it traps with the store's text rather than the read's.
     let index = unsafe { index_list(index, ERR_PONDE_INVALID_INDEX) };
+    // SAFETY: the arena remains live.
+    unsafe { tensor_set_at(arena, handle, &index, value_tag, value_bits) };
+}
+
+/// Checked store at coordinates in an array owned by the caller.
+/// # Safety
+/// The arena is live and `index` points to `count` initialized i64s for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_set_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+    value_tag: i32,
+    value_bits: i64,
+) {
+    // SAFETY: the caller keeps the coordinates live.
+    let index = unsafe { std::slice::from_raw_parts(index, count as usize) };
+    if index.iter().any(|coordinate| *coordinate < 0) {
+        exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic);
+    }
+    // SAFETY: the arena remains live.
+    unsafe { tensor_set_at(arena, handle, index, value_tag, value_bits) };
+}
+
+unsafe fn tensor_set_at(
+    arena: *const Arena,
+    handle: i64,
+    index: &[i64],
+    value_tag: i32,
+    value_bits: i64,
+) {
     // A lane tensor stores one whole lane vector per element, by copy: the value
     // is a list of lane cells, and the stored cells never share its buffer.
     // SAFETY: live arena; the handle names a registry tensor.
     if unsafe { host(arena) }.get(handle).lanes.is_some() {
         // SAFETY: a list-tagged value cell carries a live list handle.
-        unsafe { store_lane_vector(arena, handle, &index, value_tag, value_bits) };
+        unsafe { store_lane_vector(arena, handle, index, value_tag, value_bits) };
         return;
     }
     // SAFETY: live arena; the handle names a registry tensor.
@@ -2446,7 +2503,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
         let tensor = unsafe { host(arena) }.get(handle);
         let cell = Tensor::store_cell(tensor.kind(), (value_tag, value_bits))
             .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
-        let offset = tensor.physical_offset_for_coords(&index);
+        let offset = tensor.physical_offset_for_coords(index);
         (cell, offset)
     };
     match offset {
