@@ -465,7 +465,21 @@ impl FnLowerer<'_> {
             MirOperand::Value(id) => block_vals
                 .get(id)
                 .and_then(Self::peek_value_repr)
-                .or_else(|| self.val_reprs.get(id).cloned()),
+                .or_else(|| self.val_reprs.get(id).cloned())
+                .or_else(|| {
+                    let ty = *self.block_val_tys.get(id)?;
+                    match crate::layout::classify_repr_with_channels(
+                        self.mir_ctx,
+                        radix_mir::MirType::semantic(ty),
+                        &self.name,
+                        self.channel_handles,
+                    )
+                    .ok()?
+                    {
+                        repr @ ValueRepr::RuntimeArray(_) => Some(repr),
+                        _ => None,
+                    }
+                }),
             MirOperand::Temp(id) => self.temp_storage.get(id).map(Self::repr_of_storage),
             MirOperand::Place(place) => {
                 let storage = self.base_storage(&place.base).ok()?;
