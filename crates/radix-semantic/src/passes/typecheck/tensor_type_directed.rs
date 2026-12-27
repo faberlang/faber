@@ -26,9 +26,10 @@
 //! result for subsequent semantic analyses and HIR consumers.
 
 use super::TypeChecker;
+use super::store::StoreSite;
 use crate::tensor_type_directed::complete_tensor_type;
 use crate::{Type, TypeId, numeric_width};
-use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
+use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind, HirStoreKind};
 use radix_lexer::{Span, Symbol};
 
 impl TypeChecker<'_> {
@@ -184,6 +185,34 @@ impl TypeChecker<'_> {
             args[0].span,
             radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
         );
+        // Constructor extents are synthesized from checked shape terms. A size
+        // witness can retain an unsigned carrier, while the tensor runtime shape
+        // list uses signed indices. Fit that witness with a checked store rather
+        // than changing the admission rule for authored index vectors.
+        if let HirExpressionKind::Array(elements) = &mut args[1].expr.kind {
+            for element in elements {
+                let HirArrayElement::Expr(expr) = element else {
+                    continue;
+                };
+                if !matches!(expr.kind, HirExpressionKind::Path(_)) {
+                    continue;
+                }
+                let ty = self.check_expr(expr);
+                let resolved = self.resolve_inferred_type(ty);
+                if !self.is_index_scalar(resolved)
+                    && numeric_width::numerus_integer_width(self.types, resolved)
+                        .is_some_and(|width| width.is_unsigned_int())
+                {
+                    let number = self.number_type();
+                    self.wrap_implicit_store(
+                        expr,
+                        ty,
+                        number,
+                        StoreSite::new(HirStoreKind::Element),
+                    );
+                }
+            }
+        }
         let extents = self.check_expr(&mut args[1].expr);
         if !numeric_width::is_integer_index_vector(self.types, extents) {
             self.invalid_operand_types(

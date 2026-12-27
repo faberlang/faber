@@ -722,6 +722,21 @@ fn prelude() → string {
                 text = text.rstrip('0').rstrip('.')
             return '0' if text in ('', '-0') else text
 
+        def _decimal_sqrt(value):
+            if value < 0:
+                return _trap('decimal sqrt of negative value', 70, 'ERR032')
+            parts = value.as_tuple()
+            scale = max(0, -parts.exponent)
+            carrier = 0
+            for digit in parts.digits:
+                carrier = carrier * 10 + digit
+            carrier *= 10 ** max(0, parts.exponent)
+            radicand = carrier * 10 ** scale
+            root = math.isqrt(radicand)
+            if radicand - root * root > root:
+                root += 1
+            return Decimal((0, tuple(int(digit) for digit in str(root)), -scale))
+
         def _decimal_store(value, context=''):
             with localcontext() as ctx:
                 if value.is_finite():
@@ -927,7 +942,13 @@ fn prelude() → string {
             return {i: x for i, x in enumerate(values) if x != 0}
 
         def _expand(cells, shape, element):
-            if element == 'b8':
+            if element.startswith('vector:'):
+                _, count, lane = element.split(':', 2)
+                zero = _expand({}, [int(count)], lane)
+            elif element.startswith('matrix:'):
+                _, rows, cols, lane = element.split(':', 3)
+                zero = [_expand({}, [int(cols)], lane) for _ in range(int(rows))]
+            elif element == 'b8':
                 zero = _Byte(0)
             elif element in ('b16', 'b32', 'b64'):
                 zero = _Bits(0, int(element[1:]))
@@ -969,7 +990,8 @@ fn prelude() → string {
                     'ascii': '',
                     'char': '',
                 }.get(element, 0)
-            return [cells.get(i, zero) for i in range(math.prod(shape))]
+            return [cells[i] if i in cells else (copy.deepcopy(zero) if isinstance(zero, list) else zero)
+                    for i in range(math.prod(shape))]
 
         def _tensor(values, shape):
             count = math.prod(shape)
@@ -981,6 +1003,12 @@ fn prelude() → string {
             return _f32(sum(items) / len(items)) if items else math.nan
 
         def _cell(value, element):
+            if element.startswith('vector:'):
+                _, _, lane = element.split(':', 2)
+                return [_cell(item, lane) for item in value]
+            if element.startswith('matrix:'):
+                _, _, _, lane = element.split(':', 3)
+                return [[_cell(item, lane) for item in row] for row in value]
             if element == 'f32':
                 return _f32(value)
             if element == 'f16':

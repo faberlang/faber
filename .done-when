@@ -1,0 +1,4 @@
+# Issue 1254 verification
+
+- Operand-scale square root: implemented with integer square root and deferred store rounding.
+- Python emitter runtime regression: added to emitters/python/tests/verify.py; not run in-lane per maintainer ruling. It requires a matching HIR-169 compiler (shape hash 8636301201451487047) and built Python emitter; post-merge/human verification.

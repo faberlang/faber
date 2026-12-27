@@ -793,6 +793,10 @@ impl TypeTable {
         result
     }
 
+    pub(crate) fn invalidate_assignability_memo(&self) {
+        self.assignable_memo.borrow_mut().clear();
+    }
+
     /// Unmemoized recursion core of [`Self::is_assignable`].
     ///
     /// Holds the structural match body; recursive calls re-enter the memoized
@@ -805,6 +809,9 @@ impl TypeTable {
         let to_ty = self.get(to);
 
         match (from_ty, to_ty) {
+            (Type::Point(source), Type::Point(destination)) => {
+                self.space_ref_subset(source, destination) == Some(true)
+            }
             // Peel alias wrappers so numeric/instans carrier rules fire on
             // the underlying type.
             (Type::Alias(_, a_inner), _) => self.is_assignable(*a_inner, to),

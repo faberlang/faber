@@ -100,6 +100,8 @@ main {
     let list<signed, [0 … 3]> same ← copy sized
     console.out ⇇ "§\n"(open)
     console.out ⇇ "§\n"(same)
+    let list<signed, [1 … 18446744073709551615]> wide ← [42]
+    console.out ⇇ "§\n"(wide)
 }
 
 +++ text stdout
@@ -115,3 +117,4 @@ min: list length range: removal below the minimum
 [10, 20]
 [7, 8]
 [1, 2, 3]
+[42]

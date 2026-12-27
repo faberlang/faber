@@ -14,6 +14,8 @@ use super::{
 use crate::lower::ordered_reduction::{DynamicPartials, HostFoldPlan, HostPartials};
 use std::sync::Arc;
 
+mod space;
+
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";
 const REDUCTION_RANK_ZERO_UNSUPPORTED: &str = "reducta_rank_zero_not_lowered";
@@ -384,6 +386,13 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn lower_reduction_expr_staged(&mut self, reduction: ReductionExpr<'_>) -> Option<MirOperand> {
+        if reduction
+            .source
+            .ty
+            .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+        {
+            return self.lower_space_reduction(reduction);
+        }
         let ReductionExpr {
             op,
             source,
@@ -2643,12 +2652,25 @@ impl<'a> FunctionBuilder<'a> {
             );
             self.switch_to(selected);
             if let Some(element) = fold.element {
-                self.assign(
-                    MirPlace::temp(bucket.accumulator),
-                    MirOperand::Place(MirPlace::local(element)),
-                    fold.accumulator_ty,
-                    span,
-                );
+                let element_value = MirOperand::Place(MirPlace::local(element));
+                let element_ty = self
+                    .storage
+                    .locals
+                    .iter()
+                    .find(|local| local.id == element)
+                    .map(|local| local.ty);
+                let value = if let Type::Option(inner) = self.types.get(fold.accumulator_ty.semantic_id())
+                    && element_ty.is_some_and(|ty| self.types.equals(*inner, ty.semantic_id()))
+                {
+                    self.assign_temp(
+                        MirValueKind::Option(MirOptionOp::Some(element_value)),
+                        fold.accumulator_ty,
+                        span,
+                    )
+                } else {
+                    element_value
+                };
+                self.assign(MirPlace::temp(bucket.accumulator), value, fold.accumulator_ty, span);
             }
             self.assign(
                 MirPlace::temp(bucket.seen),
