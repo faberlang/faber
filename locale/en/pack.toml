@@ -2418,7 +2418,7 @@ help = "each import field may appear once; remove the repeated field"
 
 [diagnostics.E0442]
 message = "could not infer import name from {path}"
-help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding after the path"
+help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding, e.g. `import from \"./review-history\" review_history`"
 
 [diagnostics.E0443]
 message = "`{privata}` on imports was removed; imports do not re-export by default"
@@ -2948,7 +2948,7 @@ help = "use at most one hole in an import path"
 
 [diagnostics.E0570]
 message = "import path traverses to a parent directory"
-help = "import from inside the package root"
+help = "parent traversal is not supported; configure [paths] library_home and import a library provider, e.g. `import from \"shared:helper\"`"
 
 [diagnostics.E0571]
 message = "positional hole in import path"
