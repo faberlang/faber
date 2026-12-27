@@ -1562,6 +1562,19 @@ fn tensor_shape_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::I
     }
 }
 
+/// The physical grid for a space uses axis positions, not the coordinate values.
+fn lane_domain_dims(ty: TypeId, types: &TypeTable) -> Option<Vec<radix_types::IndexId>> {
+    let mut ty = types.peel_access_marker(ty).1;
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, target) => ty = *target,
+            Type::Space(space) => return Some(types.space_domain(*space)?.extents()),
+            Type::Tensor(..) => return tensor_shape_dims(ty, types),
+            _ => return None,
+        }
+    }
+}
+
 /// The binder at each physical axis when the address is exactly a permutation of the lane's bare
 /// coordinates. This shape-only fact is also recorded for legacy-accepted identity stores, so a
 /// second write cannot silently use a different permutation just because that write used the
@@ -1607,7 +1620,7 @@ fn permuted_lane_store(
     let Some(source_ty) = source.ty else {
         return false;
     };
-    let Some(domain) = tensor_shape_dims(source_ty, types) else {
+    let Some(domain) = lane_domain_dims(source_ty, types) else {
         return false;
     };
     let Some(root_ty) = aliases.root_types.get(&root).copied() else {

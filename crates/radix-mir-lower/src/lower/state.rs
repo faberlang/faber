@@ -693,6 +693,8 @@ pub(in crate::lower) struct DeviceBodyState {
     /// Kernel-local tensor range slices, keyed by binding. A slice is an alias:
     /// it has no local storage, and an access composes into its base's address.
     pub(in crate::lower) slice_views: FxHashMap<DefId, place::DeviceSliceView>,
+    /// Scalarized coordinates of point binders in a virtual space lane.
+    pub(in crate::lower) lane_point_fields: FxHashMap<(DefId, Symbol), MirLocalId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body. Owns
     /// `returned_grid_reduction` so a grid-reduction flag cannot exist without a lane region.
     pub(in crate::lower) lane: Option<lane_form::LaneRegion>,
@@ -709,6 +711,7 @@ impl DeviceBodyState {
             kernel_slice_aliases_admitted: false,
             air_coordinates: false,
             slice_views: FxHashMap::default(),
+            lane_point_fields: FxHashMap::default(),
             lane: None,
             lane_positive_size_params: FxHashSet::default(),
         }

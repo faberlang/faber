@@ -269,6 +269,10 @@ pub(super) fn carrier(types: &TypeTable, ty: MirType) -> Result<Carrier, LowerEr
     match types.get(id) {
         Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => Ok(Carrier::D64),
         Type::Primitive(Primitive::Int | Primitive::Signed) => Ok(Carrier::Int),
+        // Size-axis coordinates use the language's unsigned 64-bit value
+        // representation. Source-level width legality remains enforced by
+        // semantic analysis before this MIR boundary.
+        Type::Primitive(Primitive::Unsigned) => Ok(Carrier::UInt),
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
@@ -323,6 +327,7 @@ pub(super) fn carrier(types: &TypeTable, ty: MirType) -> Result<Carrier, LowerEr
 pub(super) fn plain_int_width(types: &TypeTable, ty: MirType) -> Option<NumericWidth> {
     match types.get(resolve(types, ty)) {
         Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
             Some(*width)
         }
@@ -486,6 +491,7 @@ pub(super) fn cell(types: &TypeTable, ty: MirType) -> Result<Cell, LowerError> {
         Type::Primitive(Primitive::Int | Primitive::Signed) => {
             int(NumericWidth::I64, StorePolicy::Plain, None)
         }
+        Type::Primitive(Primitive::Unsigned) => int(NumericWidth::U64, StorePolicy::Plain, None),
         Type::SizedNumeric(Primitive::Int, width) => {
             if let Some(scalar) = int_scalar(*width) {
                 Ok(Cell {

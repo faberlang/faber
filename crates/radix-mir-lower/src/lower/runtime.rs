@@ -590,9 +590,25 @@ impl FunctionBuilder<'_> {
                 };
                 size_values.push((param.def_id, value));
             }
-            let recv = self.lower_expr_value(receiver)?;
-            let recv_ty = MirType::semantic(ty);
-            let place = self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span);
+            let lane_point = match receiver.kind {
+                HirExpressionKind::Path(binding)
+                    if domain.axes.iter().all(|axis| {
+                        self.device
+                            .lane_point_fields
+                            .contains_key(&(binding, axis.name))
+                    }) =>
+                {
+                    Some(binding)
+                }
+                _ => None,
+            };
+            let place = if lane_point.is_none() {
+                let recv = self.lower_expr_value(receiver)?;
+                let recv_ty = MirType::semantic(ty);
+                Some(self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span))
+            } else {
+                None
+            };
             let mut saved = Vec::new();
             for (def, value) in size_values {
                 let size_ty = MirType::semantic(self.types.primitive(Primitive::Unsigned));
@@ -607,8 +623,13 @@ impl FunctionBuilder<'_> {
                 if !spec.axis_deps.contains(&axis.def_id) {
                     continue;
                 }
-                let mut field = place.clone();
-                field.projections.push(MirProjection::Field(axis.name));
+                let field = if let Some(binding) = lane_point {
+                    MirPlace::local(*self.device.lane_point_fields.get(&(binding, axis.name))?)
+                } else {
+                    let mut field = place.clone()?;
+                    field.projections.push(MirProjection::Field(axis.name));
+                    field
+                };
                 let axis_ty = MirType::semantic(axis.ty);
                 let local = self.alloc_point_coord_local(axis_ty, MirOperand::Place(field), expr.span);
                 saved.push((

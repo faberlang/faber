@@ -36,12 +36,4 @@ radix-types = { path = "../radix-types" }
 radix-lir = { path = "../radix-lir" }
 radix-lir-oracle = { path = "../radix-lir-oracle" }
 radix-lir-lower = { path = "../radix-lir-lower" }
-radix-kir-clif = { path = "../radix-kir-clif" }
-radix-kir = { path = "../radix-kir" }
-radix-kir-lower = { path = "../radix-kir-lower" }
-radix-parser = { path = "../radix-parser" }
-radix-mir-clif = { path = "../radix-mir-clif" }
-
-[features]
-default = []
-private-tests = []
+faber-emit-metal = { path = "../../emitters-rs/metal" }
