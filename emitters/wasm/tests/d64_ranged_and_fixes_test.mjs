@@ -559,6 +559,27 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
     ].join("\n"),
     "3.75\n"
   );
+  runInlineCase(
+    [
+      "+++ toml",
+      'locale = "en"',
+      "+++ faber",
+      'import from "norma:console"',
+      "fn show(d64 ∪ none value) → void {",
+      "    match value {",
+      '        case d64 let d { console.out ⇇ "§\\n"(d) }',
+      '        case none { console.out ⇇ "none\\n" }',
+      "    }",
+      "}",
+      "main {",
+      "    let d64 x ← 1.25",
+      "    show(x)",
+      "    show(null)",
+      "}",
+      "",
+    ].join("\n"),
+    "1.25\nnone\n"
+  );
   console.log("[PASS] d64_ranged_and_fixes end-to-end corpus tests");
 } else {
   console.log("[SKIP] end-to-end corpus tests (faber or faber-emit-wasm not built)");
