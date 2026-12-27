@@ -2199,6 +2199,7 @@ define_diagnostic_registry! {
     (SpacePredicateMutationForbidden, "E2019", Error),
     (SpacePredicateNotBoolean, "E2020", Error),
     (SpacePredicateUnsupportedExpr, "E2021", Error),
+    (SpaceCapacityOverflow, "E2022", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

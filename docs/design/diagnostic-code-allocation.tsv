@@ -2103,3 +2103,4 @@ E2018	SpacePredicateRuntimeInput	Error			active
 E2019	SpacePredicateMutationForbidden	Error			active
 E2020	SpacePredicateNotBoolean	Error			active
 E2021	SpacePredicateUnsupportedExpr	Error			active
+E2022	SpaceCapacityOverflow	Error			active

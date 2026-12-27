@@ -431,6 +431,9 @@ mod sinking_test;
 #[path = "space_axis_type_test.rs"]
 mod space_axis_type_test;
 #[cfg(test)]
+#[path = "space_domain_metrics_test.rs"]
+mod space_domain_metrics_test;
+#[cfg(test)]
 #[path = "space_method_test.rs"]
 mod space_method_test;
 #[cfg(test)]
@@ -1374,7 +1377,7 @@ impl<'a> TypeChecker<'a> {
             if let HirItemKind::Space(space) = &mut item.kind
                 && space.derived.is_none()
             {
-                self.check_base_space_decl(item.def_id, space);
+                self.check_base_space_decl(item.def_id, item.span, space);
             }
         }
         let mut derived_indices: Vec<usize> = hir

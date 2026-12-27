@@ -8871,3 +8871,7 @@ help = "adhibe comparationem bivalens, expressionem logicam, aut praedicatum axi
 [diagnostics.E2021]
 message = "expressio intra praedicatum `{spatium}` non sustinetur"
 help = "adhibe operationes arithmeticas, comparationes, pertinentias, et operationes logicas compilatori visibiles super axibus, constantibus, et parametris `{magnitudo}`"
+
+[diagnostics.E2022]
+message = "capacitas rectangula `{spatium}` modum repraesentabilem superat"
+help = "minue mensuras axium ut productum omnium magnitudinum axium intra integros 128-bit sine signo maneat"
