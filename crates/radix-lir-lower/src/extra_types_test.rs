@@ -2377,6 +2377,7 @@ struct Wave11DHost {
     key_desc_words: Vec<Vec<u32>>,
     tuple_keys: Vec<(String, i64)>,
     map_puts: Vec<(i64, i64)>,
+    desc_at_map_put: Vec<Vec<Vec<u32>>>,
     map_vals: BTreeMap<(String, i64), i64>,
     set_items: Vec<(String, i64)>,
     set_new_kind: Vec<i32>,
@@ -2435,6 +2436,7 @@ impl RuntimeHost for Wave11DHost {
                 Ok(Some(Scalar::Ptr(s_ptr(args[1]))))
             }
             radix_abi::SYMBOL_MAP_PUT => {
+                self.desc_at_map_put.push(self.key_desc_words.clone());
                 let key = Self::read_tuple_key(mem, s_i64(args[2]));
                 let val = s_i64(args[3]);
                 self.tuple_keys.push(key.clone());
@@ -2482,6 +2484,103 @@ impl RuntimeHost for Wave11DHost {
             other => panic!("unexpected Wave11DHost import: {other}"),
         }
     }
+}
+
+#[test]
+fn tuple_key_map_literal_attaches_desc_before_put_and_index_read() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let east_sym = interner.intern("east");
+    let text_t = MirType::semantic(types.primitive(Primitive::String));
+    let i64_t = MirType::semantic(types.primitive(Primitive::Int));
+    let tup_id = types.intern(Type::Tuple(vec![text_t.semantic_id(), i64_t.semantic_id()]));
+    let tup_t = MirType::semantic(tup_id);
+    let map_t = MirType::semantic(types.intern(Type::Map(tup_id, i64_t.semantic_id())));
+    let expected_desc = vec![2u32, 2, 0, 1, 14, 8, 1, 4];
+
+    let map_prog = MirProgram {
+        functions: vec![simple_fn(
+            0,
+            vec![],
+            vec![local(0, map_t), local(1, tup_t), local(2, i64_t)],
+            i64_t,
+            vec![blk(
+                0,
+                vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Tuple,
+                                ty: tup_t,
+                                fields: MirAggregateFields::Ordered(vec![
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::String(east_sym),
+                                    )),
+                                    radix_mir::MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(2024),
+                                    )),
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Map,
+                                ty: map_t,
+                                fields: MirAggregateFields::Keyed(vec![
+                                    radix_mir::MirKeyValueOperand {
+                                        key: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                        value: MirOperand::Constant(MirConstant::Int(5)),
+                                    },
+                                ]),
+                            },
+                        },
+                        span: span(),
+                    },
+                    assign(
+                        MirPlace::local(MirLocalId(2)),
+                        1,
+                        MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: radix_mir::MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![radix_mir::MirProjection::Index(MirOperand::Place(
+                                MirPlace::local(MirLocalId(1)),
+                            ))],
+                        })),
+                        i64_t,
+                    ),
+                ],
+                ret(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+            )],
+        )],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    let validated = ValidatedMir::new(map_prog, ctx).expect("valid MIR");
+    let lir = crate::lower_program_with_config(&validated, crate::LowerConfig::canonical())
+        .expect("lower tuple-key map");
+    let enc = sexp::encode(&lir).to_string_pretty();
+    let dec = sexp::decode(&enc).expect("decode LIR");
+    let checked = validate(&dec).expect("validate LIR");
+    let mut host = Wave11DHost::default();
+    let out = run(&checked, FuncId(0), &[Scalar::Ptr(0)], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(5)]));
+    assert!(
+        !host.key_desc_words.is_empty() && host.key_desc_words.iter().all(|w| w == &expected_desc),
+        "expected KEY_DESC_STRUCT words {expected_desc:?}, got {:?}",
+        host.key_desc_words
+    );
+    assert_eq!(
+        host.tuple_keys,
+        vec![("east".to_owned(), 2024), ("east".to_owned(), 2024)]
+    );
+
+    assert_eq!(host.desc_at_map_put, vec![vec![expected_desc]]);
+    assert_ne!(host.map_puts[0].0, 0);
 }
 
 #[test]
