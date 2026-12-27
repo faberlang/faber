@@ -119,9 +119,7 @@ fn is_channel_type(
     channel_handles: &HashSet<TypeId>,
     ty: radix_mir::MirType,
 ) -> bool {
-    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| {
-        channel_handles.contains(&id) || crate::sermo_ops::is_sermo_struct_type(ctx, id)
-    })
+    peel_aliases(ctx, ty.semantic_id()).is_some_and(|id| channel_handles.contains(&id))
 }
 
 fn join_state_into(
