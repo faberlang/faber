@@ -15,6 +15,7 @@ use crate::lower::ordered_reduction::{DynamicPartials, HostFoldPlan, HostPartial
 use std::sync::Arc;
 
 mod space;
+mod space_arg_extrema;
 
 /// Issue id for a joined reduction head the MIR range walk cannot align.
 const REDUCTA_LOCKSTEP_UNSUPPORTED: &str = "reducta_lockstep_unsupported";

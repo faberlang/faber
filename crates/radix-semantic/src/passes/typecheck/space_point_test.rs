@@ -152,6 +152,21 @@ fn rows() → tensor<unsigned, [3]> {
 }
 
 #[test]
+fn space_arg_extrema_return_typed_points_without_changing_tensor_positions() {
+    analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 3] fn total() → size ∴ x * y }
+space Empty { axis size x ∈ 0 ‥ 0 }
+fn high() → point<Grid> { return reduce via argmax from Grid let p ∴ p.total() }
+fn low() → point<Grid> { return reduce via argmin from Grid let [x, y] ∴ x * y }
+fn absent() → point<Grid> ∪ none { return reduce via argmax from Grid let p if false ∴ p.total() }
+fn empty() → point<Empty> ∪ none { return reduce via argmin from Empty let p ∴ p.x }
+fn tensor_index(tensor<f32, [2]> t) → signed { return reduce via argmax from t let x ∴ x }
+"#,
+    );
+}
+
+#[test]
 fn space_reduction_rejects_bad_patterns_and_effects() {
     let prefix = "space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 2] }\n";
     for (body, expected) in [
