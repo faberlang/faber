@@ -105,4 +105,20 @@ fn method_hidden_size_witness_uses_absolute_parameter_ordinal() {
         arguments,
         vec![MirOperand::Place(MirPlace::local(builder.storage.params[2].local))]
     );
+
+    let mut authored_arguments = Vec::new();
+    let authored = builder
+        .lower_runtime_shape_source(
+            RuntimeExtentId::ScalarParameter { parameter: 0 },
+            &mut authored_arguments,
+            None,
+            ShapeRelationBoundary::FunctionEntry,
+            0,
+        )
+        .expect("authored parameter should resolve after the receiver");
+    assert_eq!(authored, MirShapeExpr::ScalarArgument { argument: 0 });
+    assert_eq!(
+        authored_arguments,
+        vec![MirOperand::Place(MirPlace::local(builder.storage.params[1].local))]
+    );
 }
