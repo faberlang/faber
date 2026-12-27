@@ -158,7 +158,7 @@ space Patch8 = Patch<size 8>
         );
     }
 
-    // Specialized domains preserve method specifications and axis dependencies.
+    // Specialization preserves method identities and dependencies while binding Side.
     let (patch8_def, _) = find_space(&fixture, "Patch8");
     let patch8_spec = fixture
         .result
@@ -166,7 +166,35 @@ space Patch8 = Patch<size 8>
         .space_domain(patch8_def)
         .expect("Patch8 spec")
         .clone();
-    assert_eq!(patch8_spec.methods, patch_spec.methods);
+    fn assert_specialized_methods(
+        original: &[radix_types::SpaceMethodSpec],
+        actual: &[radix_types::SpaceMethodSpec],
+        types: &radix_types::TypeTable,
+        expected: u64,
+    ) {
+        assert_eq!(actual.len(), original.len());
+        for (before, after) in original.iter().zip(actual) {
+            assert_eq!(after.def_id, before.def_id);
+            assert_eq!(after.origin, before.origin);
+            assert_eq!(after.name, before.name);
+            assert_eq!(after.order, before.order);
+            assert_eq!(after.return_ty, before.return_ty);
+            assert_eq!(after.axis_deps, before.axis_deps);
+            assert_eq!(before.size_bindings.len(), 1);
+            assert_eq!(after.size_bindings.len(), 1);
+            let (name, original_index) = before.size_bindings[0];
+            let (actual_name, actual_index) = after.size_bindings[0];
+            assert_eq!(name, actual_name);
+            assert_eq!(types.get_index(original_index), &IndexExpr::Param(name));
+            assert_eq!(types.get_index(actual_index), &IndexExpr::Literal(expected));
+        }
+    }
+    assert_specialized_methods(
+        &patch_spec.methods,
+        &patch8_spec.methods,
+        &fixture.result.types,
+        8,
+    );
     let mut point_ref = radix_types::SpaceRef::Specialize {
         base: Box::new(radix_types::SpaceRef::Named(patch_def)),
         args: vec![radix_types::AppliedArg::Size(
@@ -179,7 +207,12 @@ space Patch8 = Patch<size 8>
         .resolve_space_ref_domain(&mut point_ref)
         .expect("specialization ok")
         .expect("specialized domain");
-    assert_eq!(specialized.methods, patch_spec.methods);
+    assert_specialized_methods(
+        &patch_spec.methods,
+        &specialized.methods,
+        &fixture.result.types,
+        16,
+    );
 }
 
 #[test]

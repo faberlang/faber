@@ -1,0 +1,169 @@
+//! Host JIT coverage for virtual space reductions using the production runtime symbols.
+
+use radix_hir::LibraryRegistry;
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use radix_semantic::analyzed_application::{AnalysisStamp, AnalyzedModuleApplicationView};
+use radix_semantic::capability::FunctionProvenanceTable;
+use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+use radix_semantic::{FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex};
+use radix_target::Target;
+
+#[test]
+fn space_reductions_match_explicit_enumeration() {
+    let source = r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+    fn samples() → size ∴ edge * edge * channels
+}
+space Patches = Patch<size 16>
+space Small { axis signed x ∈ [1, 2, 3] without x ≡ 2 }
+space Unsorted { axis signed x ∈ [3, 1, 2] without x ≡ 2 }
+space NoMembers { axis signed x ∈ [1, 2] without x ≻ 0 }
+space Empty { axis size x ∈ 0 ‥ 0 }
+fn pattern_probe() → signed { return ∑ from Small mut [x] { x ← x + 1 return x } }
+fn demo() {
+    assert (∑ from Patches let p ∴ p.samples()) ≡ 624
+    assert (reduce via sum from Patches let [edge, channels] ∴ edge * edge * channels) ≡ 624
+    assert (reduce via product from Small let p ∴ p.x) ≡ 3
+    assert (∏ from Small let [x] ∴ x) ≡ 3
+    assert pattern_probe() ≡ 6
+    assert (reduce via min from Small let p ∴ p.x) ≡ 1
+    assert (reduce via max from Small let p ∴ p.x) ≡ 3
+    assert (reduce via count from Small let p ∴ p.x ≻ 0) ≡ 2
+    assert (∀ from Small let p ∴ p.x ≻ 0)
+    assert (reduce via all from Small let p ∴ p.x ≻ 0)
+    assert (∃ from Small let p ∴ p.x ≡ 3)
+    assert (reduce via any from Small let p ∴ p.x ≡ 3)
+    assert (∑ from Small let [x] ∴ 10 / (x - 2)) ≡ 0
+    assert (∑ from Empty let p ∴ p.x) ≡ 0
+    assert (reduce via product from Empty let p ∴ p.x) ≡ 1
+    assert (reduce via count from Empty let p ∴ p.x ≻ 0) ≡ 0
+    assert (∀ from Empty let p ∴ p.x ≻ 0)
+    assert ¬(∃ from Empty let p ∴ p.x ≻ 0)
+    let point<Small> fallback ← point<Small> { x ← 1 }
+    let _ selected ← (reduce via first from Small let p ∴ p.x ≻ 1) ⁇ fallback
+    assert selected.x ≡ 3
+    let _ no_match ← reduce via first from Small let p ∴ p.x ≻ 3
+    assert no_match ≡ null
+    let point<Unsorted> unsorted_fallback ← point<Unsorted> { x ← 1 }
+    let _ earliest ← (reduce via first from Unsorted let p ∴ p.x ≻ 0) ⁇ unsorted_fallback
+    assert earliest.x ≡ 3
+    let _ no_max ← reduce via max from Small let p if false ∴ p.x
+    assert no_max ≡ null
+    let _ empty_min ← reduce via min from Empty let p ∴ p.x
+    assert empty_min ≡ null
+    let _ excluded_max ← reduce via max from NoMembers let p ∴ p.x
+    assert excluded_max ≡ null
+    assert (reduce via count from Small let p if false ∴ p.x ≻ 0) ≡ 0
+    assert (∑ from Small let p if false ∴ p.x) ≡ 0
+    assert (∏ from Small let p if false ∴ p.x) ≡ 1
+    assert (∀ from Small let p if false ∴ p.x ≻ 0)
+    assert ¬(∃ from Small let p if false ∴ p.x ≻ 0)
+    let _ empty_first ← reduce via first from Empty let p ∴ p.x ≻ 0
+    assert empty_first ≡ null
+    let _ ordinary_first ← reduce via first from 0 ‥ 4 let x ∴ x ≻ 1
+    assert (ordinary_first ⁇ 0) ≡ 2
+}
+"#;
+    let pack =
+        LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English locale");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "parse: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "analysis: {:?}", analysis.diagnostics);
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().unwrap(),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = radix_mir_lower::lower::lower_analyzed_unit(view, Default::default())
+        .expect("MIR lowering");
+    let dump = radix_mir::dump::dump_program(lowered.validated.program());
+    println!("{dump}");
+    assert!(
+        !dump.contains("construct tensor"),
+        "space walks must not materialize tensors: {dump}"
+    );
+    assert!(
+        !dump.contains("tensor_"),
+        "space walks must not call tensor operations: {dump}"
+    );
+    let pattern = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| parsed.interner.resolve(name) == "pattern_probe")
+        })
+        .expect("pattern probe");
+    assert!(
+        !pattern
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, radix_mir::MirStatementKind::Construct { aggregate, .. }
+            if aggregate.kind == radix_mir::MirAggregateKind::Point)
+            }),
+        "destructured reduction must not allocate points: {dump}"
+    );
+    let demo = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| parsed.interner.resolve(name) == "demo")
+        })
+        .expect("demo");
+    let image = radix_mir_clif::emit_jit_function(
+        &lowered.validated,
+        &parsed.interner,
+        &faber_rt_clif::runtime_symbols(),
+        None,
+        demo.id,
+    )
+    .expect("CLIF JIT");
+    // SAFETY: the image remains alive during the production runtime's arena callback.
+    let status = unsafe {
+        faber_rt_clif::with_run_arena(Vec::new(), |arena| (image.incipit())(arena.cast_mut()))
+    };
+    assert_eq!(status, 0);
+}
