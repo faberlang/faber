@@ -184,7 +184,6 @@
 4094 crates/radix-kir-lower/tests/grid_reduce.rs
 4025 crates/radix-kir/src/range_test.rs
 4347 crates/radix-mir-clif/src/lower/convert_test.rs
-6619 crates/radix-mir-clif/src/lower/jit_test.rs
 4819 crates/radix-mir-clif/src/lower/wide_limbs/wide_limbs_jit_test.rs
 7136 crates/radix-mir-clif/src/lower_test.rs
 5467 crates/radix-mir-clif/tests/link_and_run.rs
