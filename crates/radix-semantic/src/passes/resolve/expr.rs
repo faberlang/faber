@@ -63,6 +63,36 @@ pub(super) fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
+fn space_operand_namespace(
+    resolver: &Resolver,
+    expr: &Expr,
+) -> Option<Option<radix_lexer::Symbol>> {
+    let (def_id, namespace) = match &expr.kind {
+        ExprKind::Ident(ident) => (resolver.lookup(ident.name)?, None),
+        ExprKind::Member(member) => {
+            let ExprKind::Ident(base) = &member.object.kind else {
+                return None;
+            };
+            let namespace_def = resolver.lookup(base.name)?;
+            if resolver.get_symbol(namespace_def)?.kind != SymbolKind::Module {
+                return None;
+            }
+            (
+                resolver.namespace_file_type_def(base.name, member.member.name)?,
+                Some(base.name),
+            )
+        }
+        _ => return None,
+    };
+    (resolver.get_symbol(def_id)?.kind == SymbolKind::Space).then_some(namespace)
+}
+
+fn mark_space_operand(resolver: &mut Resolver, namespace: Option<radix_lexer::Symbol>) {
+    if let Some(namespace) = namespace {
+        resolver.mark_namespace_used(namespace);
+    }
+}
+
 /// Build the refusal for a shadowed built-in word in prefix or statement form.
 ///
 /// Operand and call uses resolve to the binding.
@@ -137,6 +167,31 @@ pub(super) fn resolve_expr(
             record_shadowed_marker(resolver, expr.id, keyword.ident.name);
         }
         ExprKind::Binary(binary) => {
+            let lhs_space = space_operand_namespace(resolver, &binary.lhs);
+            let rhs_space = space_operand_namespace(resolver, &binary.rhs);
+            if matches!(
+                binary.op,
+                radix_syntax::BinOp::Member | radix_syntax::BinOp::NotMember
+            ) && let Some(namespace) = rhs_space
+            {
+                resolve_expr(resolver, interner, &binary.lhs, errors);
+                mark_space_operand(resolver, namespace);
+                return;
+            }
+            if matches!(
+                binary.op,
+                radix_syntax::BinOp::Eq
+                    | radix_syntax::BinOp::NotEq
+                    | radix_syntax::BinOp::Subset
+                    | radix_syntax::BinOp::SubsetEq
+                    | radix_syntax::BinOp::Supset
+                    | radix_syntax::BinOp::SupsetEq
+            ) && let (Some(lhs), Some(rhs)) = (lhs_space, rhs_space)
+            {
+                mark_space_operand(resolver, lhs);
+                mark_space_operand(resolver, rhs);
+                return;
+            }
             // `P ≡ a` / `P ≢ a` on a bare enclosing `via` policy parameter tests a
             // bare domain member name at compile time; neither operand is a runtime
             // value binding, so skip value resolution here and let lowering/typecheck

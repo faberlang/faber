@@ -506,6 +506,54 @@ fn demo() {
 }
 
 #[test]
+fn space_relations_membership_and_widening_execute() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid { axis size x ∈ [1, 2, 3, 4] }
+space A = Grid { with x ≼ 2 }
+space Tiny = A { with x ≡ 1 }
+space B = Grid { with x ≻ 2 }
+space ACopy = Grid { with x ≼ 2 }
+fn parent(point<Grid> p) → unsigned ∴ p.x
+fn member(point<Grid> p) → bool ∴ p ∈ A
+fn not_member(point<Grid> p) → bool ∴ p ∉ A
+fn demo() {
+    let _ one ← point<Grid> { x ← 1 }
+    let _ three ← point<Grid> { x ← 3 }
+    let _ tiny ← point<Tiny> { x ← 1 }
+    assert member(one)
+    assert ¬member(three)
+    assert not_member(three)
+    assert ¬not_member(one)
+    assert parent(tiny) ≡ 1
+    assert A ⊂ Grid
+    assert A ⊆ Grid
+    assert Grid ⊃ A
+    assert Grid ⊇ A
+    assert ¬(A ⊃ Grid)
+    assert ¬(Grid ⊆ A)
+    assert A ≡ ACopy
+    assert A ⊆ ACopy
+    assert A ⊇ ACopy
+    assert ¬(A ⊂ ACopy)
+    assert ¬(A ⊃ ACopy)
+    assert A ≢ B
+    assert ¬(A ≡ B)
+    assert ¬(A ⊆ B)
+    assert ¬(B ⊆ A)
+}
+"#,
+    );
+    let member = find_mir_function(&lowered, "member");
+    let mir = format!("{member:#?}");
+    assert!(mir.contains("Field(") && mir.contains("LtEq"), "{mir}");
+    assert!(!mir.contains("Collection("), "membership must read coordinates directly: {mir}");
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
 fn runtime_point_construct_lowers_membership_checks_and_trap_cfg() {
     let lowered = lower_source_to_mir(
         r#"

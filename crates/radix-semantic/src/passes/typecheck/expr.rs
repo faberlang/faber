@@ -2644,8 +2644,11 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Resolve a bare or module-qualified space iteration source without treating it as a value.
-    fn space_iteration_source_type(&mut self, iter: &HirExpression) -> Option<TypeId> {
+    /// Resolve a bare or module-qualified space source or relation operand without treating it as a value.
+    pub(in crate::passes::typecheck) fn space_iteration_source_type(
+        &mut self,
+        iter: &HirExpression,
+    ) -> Option<TypeId> {
         let def_id = match &iter.kind {
             HirExpressionKind::Path(def_id) => *def_id,
             HirExpressionKind::Field(base, member) => {
