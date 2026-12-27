@@ -87,33 +87,82 @@ pub fn embedded_norma_module(path: &Path) -> Option<&'static StdlibModule> {
     stdlib_bundle()?.modules.get(&key)
 }
 
-/// Merge the installed Norma member fragment for the reader's locale, if present.
+use radix_module::locale::{LocalePack, LocalePackLoadError};
+
+#[derive(Default)]
+struct ReaderSlot {
+    fragment: OnceLock<LocalePack>,
+    // Keep both allocations alive. A locale ID alone cannot identify a local override.
+    prepared: OnceLock<(LocalePack, LocalePack)>,
+}
+
+impl ReaderSlot {
+    fn apply(&self, pack: &mut LocalePack, fragment: &LocalePack, embedded: bool) {
+        let pair = if embedded {
+            Some(self.prepared.get_or_init(|| {
+                let mut ready = pack.clone();
+                ready.merge_library_members_from(fragment);
+                (pack.clone(), ready)
+            }))
+        } else {
+            self.prepared.get()
+        };
+        if let Some((base, ready)) = pair {
+            // A second merge with the very same installed fragment is idempotent.
+            if std::ptr::eq(&**pack, &**ready) {
+                return;
+            }
+            if std::ptr::eq(&**pack, &**base) {
+                *pack = ready.clone();
+                return;
+            }
+        }
+        pack.merge_library_members_from(fragment);
+    }
+}
+
+/// Merge the installed Norma member fragment, preserving case-specific reader data.
 ///
 /// # Errors
 /// Returns an error if the bundled fragment is invalid.
-pub fn merge_norma_locale(
-    pack: &mut radix_module::locale::LocalePack,
-) -> Result<(), radix_module::locale::LocalePackLoadError> {
+pub fn merge_norma_locale(pack: &mut LocalePack) -> Result<(), LocalePackLoadError> {
+    apply_fragment(pack, false)
+}
+
+/// Remember one prepared reader per installed locale. Only pass embedded packs.
+///
+/// # Errors
+/// Returns an error if the bundled fragment is invalid.
+#[doc(hidden)]
+pub fn prepare_embedded_reader(pack: &mut LocalePack) -> Result<(), LocalePackLoadError> {
+    apply_fragment(pack, true)
+}
+
+fn apply_fragment(pack: &mut LocalePack, embedded: bool) -> Result<(), LocalePackLoadError> {
     let Some(source) = stdlib_bundle().and_then(|bundle| bundle.locales.get(&pack.metadata.id))
     else {
         return Ok(());
     };
-    use radix_module::locale::LocalePack;
-    // A reader may request the same fragment for every module in a package.
-    static FRAGMENTS: OnceLock<BTreeMap<String, OnceLock<LocalePack>>> = OnceLock::new();
+    static FRAGMENTS: OnceLock<BTreeMap<String, ReaderSlot>> = OnceLock::new();
     let slots = FRAGMENTS.get_or_init(|| {
         stdlib_bundle()
             .expect("installed bundle")
             .locales
             .keys()
-            .map(|id| (id.clone(), OnceLock::new()))
+            .map(|id| (id.clone(), ReaderSlot::default()))
             .collect()
     });
     let slot = &slots[&pack.metadata.id];
-    if slot.get().is_none() {
-        let _ = slot.set(LocalePack::from_library_members_str(source)?);
+    if slot.fragment.get().is_none() {
+        let _ = slot
+            .fragment
+            .set(LocalePack::from_library_members_str(source)?);
     }
-    pack.merge_library_members_from(slot.get().expect("initialized member fragment"));
+    slot.apply(
+        pack,
+        slot.fragment.get().expect("initialized member fragment"),
+        embedded,
+    );
     Ok(())
 }
 
@@ -125,4 +174,24 @@ fn decode_hir_bytes<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<Vec<u8>>, D::Error> {
     use serde::Deserialize as _;
     Ok(Option::<&[u8]>::deserialize(decoder)?.map(<[u8]>::to_vec))
+}
+
+#[cfg(test)]
+#[test]
+fn resident_reader_requires_the_same_allocation() {
+    let slot = ReaderSlot::default();
+    let base = radix_module::locale::latin_locale_pack();
+    let fragment = base.clone();
+    let mut first = base.clone();
+    slot.apply(&mut first, &fragment, true);
+    let mut second = base.clone();
+    slot.apply(&mut second, &fragment, true);
+    assert!(std::ptr::eq(&*first, &*second));
+    slot.apply(&mut first, &fragment, false);
+    assert!(std::ptr::eq(&*first, &*second));
+    let mut local = base.clone();
+    local.diagnostics.clear();
+    slot.apply(&mut local, &fragment, false);
+    assert!(local.diagnostics.is_empty());
+    assert!(!first.diagnostics.is_empty());
 }

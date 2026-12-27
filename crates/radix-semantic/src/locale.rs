@@ -214,9 +214,27 @@ pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 2;
 /// Treat `keywords`, `types`, and `intrinsics` as immutable after construction:
 /// their public mutability does not refresh private caches, and validation does
 /// not repair caches. Map keys must agree with each binding's `key`. Cloning
-/// copies rows and caches.
+/// shares immutable rows and lookups until a caller mutates its own copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalePack {
+pub struct LocalePack(std::sync::Arc<LocalePackData>);
+
+impl std::ops::Deref for LocalePack {
+    type Target = LocalePackData;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LocalePack {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+/// Owned rows and derived lookups of a reader pack.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalePackData {
     /// Pack identity, schema version, and explicitly declared fallback policy.
     pub metadata: LocalePackMetadata,
     /// Registry keyword key to canonical reader spelling and accepted aliases.
@@ -2532,7 +2550,7 @@ pub fn latin_locale_pack() -> LocalePack {
     let mut types = latin_spec_type_bindings();
     insert_latin_extra_types(&mut types);
 
-    let mut pack = LocalePack {
+    let data = LocalePackData {
         metadata: LocalePackMetadata {
             id: "la".to_string(),
             schema_version: LOCALE_PACK_SCHEMA_VERSION,
@@ -2569,6 +2587,7 @@ pub fn latin_locale_pack() -> LocalePack {
         deprecated_intrinsics_by_surface: HashMap::new(),
         deprecated_sermo_views_by_surface: HashMap::new(),
     };
+    let mut pack = LocalePack(std::sync::Arc::new(data));
     pack.rebuild_surfaces();
     pack
 }
@@ -3271,7 +3290,9 @@ fn inherited_pack_path(path: &Path, parent_id: &str) -> PathBuf {
 /// Member maps merge within each library identity. Diagnostic replacement is
 /// at code-row granularity, so a child code row does not inherit parent issue
 /// children or help. Rebuild caches only after all inherited rows are finalized.
-fn merge_inherited_pack(parent: LocalePack, mut child: LocalePack) -> LocalePack {
+fn merge_inherited_pack(parent: LocalePack, child: LocalePack) -> LocalePack {
+    let parent = std::sync::Arc::unwrap_or_clone(parent.0);
+    let mut child = std::sync::Arc::unwrap_or_clone(child.0);
     let mut keywords = parent.keywords;
     keywords.extend(child.keywords);
     child.keywords = keywords;
@@ -3324,6 +3345,7 @@ fn merge_inherited_pack(parent: LocalePack, mut child: LocalePack) -> LocalePack
 
     // WHY: merged keyword/type rows differ from either parent or child alone, so
     // the surface caches must be rebuilt against the merged surface.
+    let mut child = LocalePack(std::sync::Arc::new(child));
     child.rebuild_surfaces();
     child
 }
@@ -4391,7 +4413,7 @@ impl LocalePack {
             diagnostics,
             llm,
         } = image;
-        let mut pack = LocalePack {
+        let data = LocalePackData {
             metadata,
             keywords,
             types,
@@ -4418,6 +4440,7 @@ impl LocalePack {
             deprecated_intrinsics_by_surface: HashMap::new(),
             deprecated_sermo_views_by_surface: HashMap::new(),
         };
+        let mut pack = LocalePack(std::sync::Arc::new(data));
         pack.rebuild_surfaces();
         Ok(pack)
     }
@@ -4509,7 +4532,7 @@ impl ReaderPackToml {
             })
             .collect();
 
-        let mut pack = LocalePack {
+        let data = LocalePackData {
             metadata: LocalePackMetadata {
                 id: self.pack.id,
                 schema_version: self.pack.schema_version,
@@ -4545,6 +4568,7 @@ impl ReaderPackToml {
             deprecated_intrinsics_by_surface: HashMap::new(),
             deprecated_sermo_views_by_surface: HashMap::new(),
         };
+        let mut pack = LocalePack(std::sync::Arc::new(data));
         pack.rebuild_surfaces();
         pack
     }

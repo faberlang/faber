@@ -1908,7 +1908,7 @@ fn provider_unit_for_target_with_form(
         .flatten()
         .or_else(|| config.locale_pack.clone())
         .or_else(|| crate::driver::default_code_pack(&config).ok());
-    let pack_key = reader_pack.map(|pack| pack.metadata.id);
+    let pack_key = reader_pack.map(|pack| pack.metadata.id.clone());
     let path_key = std::fs::canonicalize(target_path).unwrap_or_else(|_| lexical_normalized_path(target_path));
     let key = (pack_key, source_form, path_key);
     if let Some(carried) = session.memos.provider_units.borrow().get(&key) {
