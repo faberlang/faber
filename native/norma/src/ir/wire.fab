@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # Checked access to the public, potentially caller-constructed sexp arena.
-import from "norma:sexp"
+import from "faber:sexp"
 
 @ public
 union WireError {
@@ -616,7 +616,7 @@ fn float_bits(ref sexp.Tree tree, signed id) → string ⇥ WireError {
 }
 
 +++ faber test
-import from "norma:sexp" let sexp
+import from "faber:sexp" let sexp
 import from "./wire" let wire
 
 fn tree(string source) → sexp.Tree {

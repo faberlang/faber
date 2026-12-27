@@ -80,12 +80,12 @@ plans (\texttt{norma:isa/calls}) and verified wasm32 stack plans
 #
 # Public import: import from "norma:isa/wasm_calls"
 # Depends on: norma:lir/types, norma:isa/{calls,ir,profile,stack_plan,stack_validate}
-import from "norma:lir/types"
-import from "norma:isa/calls"
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/stack_plan"
-import from "norma:isa/stack_validate"
+import from "faber:lir/types"
+import from "faber:isa/calls"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/stack_plan"
+import from "faber:isa/stack_validate"
 
 @ public
 enum MultiResultMode {

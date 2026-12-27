@@ -7,10 +7,10 @@ locale = "en"
 #
 # Public import: import from "faber:air" let air (or "norma:air")
 # Depends on: norma:air/{types,ir,decode,validate}, norma:ir/wire, norma:sexp
-import from "norma:air/types" public let types
-import from "norma:air/ir" public let ir
-import from "norma:air/decode" let decoder
-import from "norma:air/validate" let validator
+import from "faber:air/types" public let types
+import from "faber:air/ir" public let ir
+import from "faber:air/decode" let decoder
+import from "faber:air/validate" let validator
 
 @ public
 const signed SCHEMA_VERSION = 1

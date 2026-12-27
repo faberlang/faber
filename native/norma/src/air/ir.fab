@@ -6,7 +6,7 @@ locale = "en"
 # patterns, and match arms inside each AirFunction).
 #
 # Matches crates/radix-air-nodes/src/nodes.rs and sexp_expr.rs.
-import from "norma:air/types"
+import from "faber:air/types"
 
 @ public
 enum SymConst {

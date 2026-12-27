@@ -4,13 +4,13 @@ locale = "en"
 +++ faber
 # Target-independent command handling and output assembly for emitters.
 
-import from "norma:sexp"
+import from "faber:sexp"
 
-import from "norma:ir/document"
+import from "faber:ir/document"
 
-import from "norma:console"
+import from "faber:console"
 
-import from "norma:process"
+import from "faber:process"
 
 @ public
 class CodeWriter {
@@ -355,7 +355,7 @@ fn write_reply(Reply reply) → void {
 
 +++ faber test
 import from "./emitter" let emitter
-import from "norma:sexp"
+import from "faber:sexp"
 
 fn test_emit(sexp.Tree tree) → string ⇥ string {
     let _ ? ← tree

@@ -65,9 +65,9 @@ calling-convention semantics stay single-sourced with LIR.
 #
 # Public import: import from "norma:isa/calls"
 # Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:lir/types"
 
 @ public
 enum CallKind {
@@ -796,7 +796,7 @@ fn is_call_plan_proof_current(VerifiedCallPlan proof, ir.Func current) → bool 
 import from "./calls"
 import from "./ir"
 import from "./profile"
-import from "norma:lir/types"
+import from "faber:lir/types"
 
 fn test_orig(signed func_id, signed block_id, signed inst_id) → ir.Origin {
     return ir.origin(func_id, block_id, inst_id, 0)

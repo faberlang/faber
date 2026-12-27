@@ -11,9 +11,9 @@ locale = "en"
 # admission remain outside Norma: callers supply each stage's printed entry
 # symbol and bindings, and this module encodes the canonical `DispatchRecord`
 # JSON byte-compatible with `radix_kir::DispatchRecord`.
-import from "norma:kir/program"
-import from "norma:kir/target"
-import from "norma:sexp"
+import from "faber:kir/program"
+import from "faber:kir/target"
+import from "faber:sexp"
 
 @ public
 class ConstantValue {

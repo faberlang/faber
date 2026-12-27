@@ -10,7 +10,7 @@ locale = "en"
 # chunked framing: size-line + optional well-formed chunk-ext, exact-size
 # data, last-chunk, trailers. Fail-closed on malformed frames.
 
-import from "norma:http/headers"
+import from "faber:http/headers"
 
 # Wrap `data` as one chunk plus the terminating last-chunk.
 @ public

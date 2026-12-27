@@ -7,11 +7,11 @@ locale = "en"
 # Public import: import from "norma:kir/body_expr" let be
 # Depends on: norma:sexp, norma:ir/wire, norma:kir/wire_util, norma:kir/body,
 #             norma:kir/body_meta
-import from "norma:sexp"
-import from "norma:ir/wire"
-import from "norma:kir/wire_util" let wu
-import from "norma:kir/body"
-import from "norma:kir/body_meta" let bm
+import from "faber:sexp"
+import from "faber:ir/wire"
+import from "faber:kir/wire_util" let wu
+import from "faber:kir/body"
+import from "faber:kir/body_meta" let bm
 
 fn decode_named_place(sexp.Tree tree, string kind, string field_name, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     let signed depth ← item.depth + 1

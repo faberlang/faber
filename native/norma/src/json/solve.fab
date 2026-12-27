@@ -13,9 +13,9 @@ locale = "en"
 # every decoded byte then reads that list at O(1), so recursive descent never
 # rescans the whole input.
 
-import from "norma:json/cursor"
+import from "faber:json/cursor"
 
-import from "norma:json/lexer"
+import from "faber:json/lexer"
 
 # Keep byte-list helpers private so executable Rust packages can borrow the
 # shared input rather than cloning it at every recursive call.

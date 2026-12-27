@@ -64,10 +64,10 @@ dispatcher.
 #
 # Public import: import from "norma:isa/stack_structured"
 # Depends on: norma:isa/{ir,profile,stack_plan,validate}
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/stack_plan"
-import from "norma:isa/validate"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/stack_plan"
+import from "faber:isa/validate"
 
 @ public
 enum StructuredKind {
@@ -858,12 +858,12 @@ fn plan_module_structured(validate.VerifiedModule vm, profile.TargetProfile p, s
 }
 
 +++ faber test
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/stack_plan"
-import from "norma:isa/stack_structured"
-import from "norma:isa/stack_validate"
-import from "norma:isa/validate"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/stack_plan"
+import from "faber:isa/stack_structured"
+import from "faber:isa/stack_validate"
+import from "faber:isa/validate"
 
 fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
     return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }

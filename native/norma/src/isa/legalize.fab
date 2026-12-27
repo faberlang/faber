@@ -68,13 +68,13 @@ an empty list.
 #
 # Public import: import from "norma:isa/legalize"
 # Depends on: norma:isa/{ir,profile,validate,wide,float_ops,simd_atomic}, norma:lir/types
-import from "norma:isa/ir"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:isa/wide"
-import from "norma:isa/float_ops"
-import from "norma:isa/simd_atomic"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:isa/wide"
+import from "faber:isa/float_ops"
+import from "faber:isa/simd_atomic"
+import from "faber:lir/types"
 
 const signed V128_MIN_BYTES = 16
 
@@ -1094,11 +1094,11 @@ fn format_legalize_error(LegalizeError err) → string {
 }
 
 +++ faber test
-import from "norma:isa/ir"
-import from "norma:isa/legalize"
-import from "norma:isa/profile"
-import from "norma:isa/validate"
-import from "norma:lir/types"
+import from "faber:isa/ir"
+import from "faber:isa/legalize"
+import from "faber:isa/profile"
+import from "faber:isa/validate"
+import from "faber:lir/types"
 
 fn orig(signed f, signed b, signed i) → ir.Origin {
     return ir.origin(f, b, i, 0)

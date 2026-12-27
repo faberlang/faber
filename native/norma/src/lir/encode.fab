@@ -6,9 +6,9 @@ locale = "en"
 #
 # Matches crates/radix-lir/src/sexp.rs and crates/handroll/src/sexp.rs
 # (INDENT = 2, MAX_WIDTH = 72, identical escaping and symbol quoting).
-import from "norma:lir/types"
-import from "norma:lir/ir"
-import from "norma:lir/program"
+import from "faber:lir/types"
+import from "faber:lir/ir"
+import from "faber:lir/program"
 
 const signed INDENT = 2
 const signed MAX_WIDTH = 72
