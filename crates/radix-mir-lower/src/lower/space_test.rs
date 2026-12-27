@@ -283,6 +283,31 @@ fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
 }
 
 #[test]
+fn mixed_point_construction_declines_before_field_reads() {
+    for field in ["wide", "narrow"] {
+        let source = [
+            r#"
+space Mixed {
+    axis u128 wide ∈ [1, 2]
+    axis u32 narrow ∈ [3, 4]
+}
+"#,
+            &format!("fn demo() {{ let _ p ← point<Mixed> {{ wide ← 1, narrow ← 3 }} let _ value ← p.{field} }}"),
+        ]
+        .concat();
+        let lowered = lower_source_to_mir(&source);
+        let symbols = crate::clif_jit_test::clif_jit_symbols();
+        let function = find_mir_function(&lowered, "demo");
+        let result =
+            radix_mir_clif::emit_jit_function(&lowered.validated, &lowered.interner, &symbols, None, function.id);
+        match result {
+            Err(error) => assert!(format!("{error:?}").contains("point_wide_axis"), "{field}: {error:?}"),
+            Ok(_) => panic!("{field} must decline a point with a wide axis"),
+        }
+    }
+}
+
+#[test]
 fn point_construct_lowers_to_coordinate_only_aggregate_and_executes_via_clif_jit() {
     let lowered = lower_source_to_mir(
         r#"

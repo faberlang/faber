@@ -211,27 +211,18 @@ impl FunctionLower<'_, '_> {
         if items.len() != domain.axes.len() {
             return Err(Decline::new("point arity"));
         }
-        let mut wide_words = 0_i64;
         for axis in &domain.axes {
-            if let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(axis.ty))
-                && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
-            {
-                wide_words =
-                    wide_words.saturating_add(crate::lower::wide_limbs::wide_slot_words(bits));
+            let rep = rep_of(self.state.input.types, MirType::semantic(axis.ty))?;
+            if crate::lower::wide_limbs::is_wide_rep(rep) {
+                return Err(crate::lower::decline_not_yet!(
+                    "point_wide_axis",
+                    "point with wide axis"
+                ));
             }
         }
-        let list = if wide_words > 0 {
-            let cap_val = self
-                .builder
-                .ins()
-                .iconst(types::I64, i64::try_from(domain.axes.len()).unwrap_or(0));
-            let words_val = self.builder.ins().iconst(types::I64, wide_words);
-            self.call_runtime(&abi::LIST_NEW_WIDE, &[cap_val, words_val])?
-                .ok_or_else(|| Decline::new("point list new wide result"))?
-        } else {
-            self.call_runtime(&abi::LIST_NEW, &[])?
-                .ok_or_else(|| Decline::new("list new result"))?
-        };
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list new result"))?;
         for (item, axis) in items.iter().zip(&domain.axes) {
             let MirAggregateItem::Operand(operand) = item else {
                 return Err(crate::lower::decline_not_yet!(

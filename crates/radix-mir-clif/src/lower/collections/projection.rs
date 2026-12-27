@@ -424,6 +424,15 @@ impl FunctionLower<'_, '_> {
             let axis = domain
                 .axis(name)
                 .ok_or_else(|| Decline::new("point unknown axis"))?;
+            for member in &domain.axes {
+                let rep = rep_of(self.state.input.types, MirType::semantic(member.ty))?;
+                if crate::lower::wide_limbs::is_wide_rep(rep) {
+                    return Err(crate::lower::decline_not_yet!(
+                        "point_wide_axis",
+                        "point with wide axis"
+                    ));
+                }
+            }
             let index = self.builder.ins().iconst(types::I64, i64::from(axis.order));
             return self.inline_list_get_unchecked(current, index).map(Some);
         }
