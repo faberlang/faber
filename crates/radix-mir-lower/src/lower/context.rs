@@ -204,6 +204,8 @@ pub(super) struct ImportDeclarationMaps {
 /// test seam.
 #[derive(Clone, Default)]
 pub(super) struct FrozenDeclarationMaps<'a> {
+    pub(super) space_methods: FxHashMap<DefId, &'a radix_hir::HirSpaceMethod>,
+    pub(super) space_method_params: FxHashMap<DefId, &'a [radix_hir::HirTypeParam]>,
     pub(super) callables: CallableDeclarationMaps,
     pub(super) enums: EnumDeclarationMaps,
     /// Variant definition → ordered payload names, common fields before variant fields.
@@ -538,6 +540,32 @@ impl<'a> LoweringContextCollector<'a> {
         self.imports.gpu_builtins = self.gpu_builtins.into_iter().collect();
 
         let frozen = Arc::new(FrozenDeclarationMaps {
+            space_method_params: unit
+                .hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    HirItemKind::Space(space) => Some(
+                        space
+                            .methods
+                            .iter()
+                            .map(|method| (method.def_id, space.type_params.as_slice())),
+                    ),
+                    _ => None,
+                })
+                .flatten()
+                .collect(),
+            space_methods: unit
+                .hir
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    HirItemKind::Space(space) => Some(space.methods.iter()),
+                    _ => None,
+                })
+                .flatten()
+                .map(|method| (method.def_id, method))
+                .collect(),
             callables: self.callables,
             enums: self.enums,
             variant_fields: Arc::new(self.variant_fields),

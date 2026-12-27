@@ -1,5 +1,6 @@
 use super::*;
 use radix_hir::{HirItemKind, LibraryRegistry};
+use radix_mir::MirCallee;
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
 use radix_semantic::{
@@ -280,6 +281,104 @@ fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
             )
         })
         .count()
+}
+
+#[test]
+fn point_method_projects_axes_for_literal_and_runtime_receivers() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [4, 8]
+    axis size channels ∈ [1, 4]
+    fn samples() → size ∴ edge * edge * channels
+    fn edge_only() → size ∴ edge * edge
+    fn limit() → size ∴ Side
+    fn double_edge() → size ∴ edge_only() * 2
+}
+space P8 = Patch<size 8>
+space Modes { axis size mode ∈ [1, 2] fn tag() → size ∴ mode * 2 }
+space Product = P8 × Modes
+fn read(point<Patch<size 8>> p) → unsigned { return p.samples() }
+fn projection(point<Patch<size 8>> p) → unsigned { return p.edge_only() }
+fn extent<size Q>(tensor<f32, [size Q]> t) → unsigned { return Q }
+fn produce() → point<Patch<size 8>> { return point<Patch<size 8>> { edge ← 4, channels ← 1 } }
+fn demo() {
+    let _ a ← point<Patch<size 8>> { edge ← 4, channels ← 1 }
+    let _ b ← point<Patch<size 8>> { edge ← 8, channels ← 4 }
+    let _ c ← point<Patch<size 8>> { edge ← 8, channels ← 1 }
+    assert a.samples() ≡ 16
+    assert read(b) ≡ 256
+    assert b.edge_only() ≡ c.edge_only()
+    assert b.limit() ≡ 8
+    assert produce().double_edge() ≡ 32
+    let _ derived ← point<P8> { edge ← 4, channels ← 1 }
+    assert derived.limit() ≡ 8
+    let _ product ← point<Product> { edge ← 4, channels ← 1, mode ← 2 }
+    assert product.limit() ≡ 8
+    assert product.samples() ≡ 16
+    assert product.tag() ≡ 4
+}
+fn extent_demo(point<Patch<size 8>> a) {
+    let size Length ← a.samples()
+    let list<f32> flat ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    do {
+        let tensor<f32, [size Length]> data ← flat ↦ tensor<f32, [size Length]>
+        assert extent(data) ≡ 16
+    } catch err { assert false }
+}
+"#,
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    let produce = find_mir_function(&lowered, "produce");
+    let produce_calls = demo
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|stmt| match &stmt.kind {
+            MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => {
+                Some(*source) == produce.source
+            }
+            MirStatementKind::Call { callee: MirCallee::Function(id), .. } => *id == produce.id,
+            _ => false,
+        })
+        .count();
+    assert_eq!(produce_calls, 1, "method receiver must be evaluated once");
+    let projection = find_mir_function(&lowered, "projection");
+    let fields: Vec<_> = projection
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            let MirStatementKind::Assign { value, .. } = &stmt.kind else {
+                return None;
+            };
+            let MirValueKind::Operand(MirOperand::Place(place)) = &value.kind else {
+                return None;
+            };
+            let [MirProjection::Field(field)] = place.projections.as_slice() else {
+                return None;
+            };
+            Some(lowered.interner.resolve(*field))
+        })
+        .collect();
+    assert_eq!(fields, ["edge"]);
+    assert!(
+        projection
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .all(|stmt| !matches!(stmt.kind, MirStatementKind::Construct { .. } | MirStatementKind::Call { .. }))
+    );
+    let extent = find_mir_function(&lowered, "extent_demo");
+    assert!(
+        extent
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| matches!(stmt.kind, MirStatementKind::Call { .. }))
+    );
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
 }
 
 #[test]
@@ -641,6 +740,139 @@ fn demo() {
     );
 
     let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn space_loop_visits_members_and_executes_clif() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis size channels ∈ [1, 3, 4]
+    with Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 3
+}
+space Patches = Patch<size 16>
+space Empty {
+    axis size x ∈ 0 ‥ 0
+}
+space Stride {
+    axis signed x ∈ -2 ‥ 5 step 2
+}
+space Upper {
+    axis size x ∈ 9223372036854775808 ‥ 9223372036854775812 step 2
+}
+
+fn write_tensor(mut tensor<unsigned, [3, 3]> out) {
+    for from Patches at [i, j] let [edge, channels] {
+        out[[i, j]] ← edge * edge * channels
+    }
+}
+
+fn demo() {
+    mut unsigned c0 ← 99
+    mut unsigned c1 ← 99
+    mut unsigned c2 ← 99
+    mut unsigned c3 ← 99
+    mut unsigned c4 ← 99
+    mut unsigned c5 ← 99
+    mut unsigned c6 ← 99
+    mut unsigned c7 ← 99
+    mut unsigned c8 ← 99
+    mut unsigned count ← 0
+    for from Patches at [i, j] let [edge, channels] {
+        count ← count + 1
+        if edge ≡ 4 and channels ≡ 3 { assert false }
+        let signed index ← i * 3 + j
+        let unsigned value ← edge * edge * channels
+        if index ≡ 0 { c0 ← value }
+        if index ≡ 1 { c1 ← value }
+        if index ≡ 2 { c2 ← value }
+        if index ≡ 3 { c3 ← value }
+        if index ≡ 4 { c4 ← value }
+        if index ≡ 5 { c5 ← value }
+        if index ≡ 6 { c6 ← value }
+        if index ≡ 7 { c7 ← value }
+        if index ≡ 8 { c8 ← value }
+    }
+    assert count ≡ 8
+    assert c0 ≡ 4
+    assert c1 ≡ 12
+    assert c2 ≡ 16
+    assert c3 ≡ 16
+    assert c4 ≡ 99
+    assert c5 ≡ 64
+    assert c6 ≡ 64
+    assert c7 ≡ 192
+    assert c8 ≡ 256
+    mut unsigned sum ← 0
+    for from Patches let p {
+        sum ← sum + p.edge * p.edge * p.channels
+    }
+    assert sum ≡ 624
+    mut unsigned reference ← 0
+    for exclusive 3 let i {
+        mut unsigned edge ← 2
+        if i ≡ 1 { edge ← 4 }
+        if i ≡ 2 { edge ← 8 }
+        for exclusive 3 let j {
+            mut unsigned channels ← 1
+            if j ≡ 1 { channels ← 3 }
+            if j ≡ 2 { channels ← 4 }
+            if edge ≢ 4 or channels ≢ 3 {
+                reference ← reference + edge * edge * channels
+            }
+        }
+    }
+    assert sum ≡ reference
+    mut unsigned selected ← 0
+    for from Patches let p {
+        if p.edge ≡ 2 { continue }
+        if p.edge ≡ 8 { break }
+        selected ← selected + 1
+    }
+    assert selected ≡ 2
+    mut unsigned early_count ← 0
+    for from Patches at [i, j] let p {
+        if i ≡ 0 and j ≡ 1 { break }
+        early_count ← early_count + 1
+    }
+    assert early_count ≡ 1
+    mut unsigned outer_count ← 0
+    mut unsigned inner_count ← 0
+    for exclusive 2 let outer {
+        for from Patches at [i, j] let p {
+            if i ≡ 0 and j ≡ 1 { break }
+            inner_count ← inner_count + 1
+        }
+        outer_count ← outer_count + 1
+    }
+    assert outer_count ≡ 2
+    assert inner_count ≡ 2
+    for from Empty let p { assert false }
+    mut signed stride_sum ← 0
+    for from Stride let p { stride_sum ← stride_sum + p.x }
+    assert stride_sum ≡ 4
+    mut unsigned upper_count ← 0
+    for from Upper let p {
+        if p.x ≡ 9223372036854775808 { upper_count ← upper_count + 1 }
+        if p.x ≡ 9223372036854775810 { upper_count ← upper_count + 1 }
+    }
+    assert upper_count ≡ 2
+}
+"#,
+    );
+    let tensor = find_mir_function(&lowered, "write_tensor");
+    assert!(format!("{tensor:?}").contains("TensorSet"));
+    if std::env::var_os("FABER_DUMP_SPACE_LOOP_MIR").is_some() {
+        eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
+    }
+    let demo = find_mir_function(&lowered, "demo");
+    assert!(!demo.blocks.iter().flat_map(|block| &block.statements).any(|stmt| {
+        matches!(&stmt.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Array)
+    }), "space traversal must not construct a product array");
     let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
     assert!(stdout.is_empty());
 }

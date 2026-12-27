@@ -1203,6 +1203,36 @@ impl TypeChecker<'_> {
                 });
             self.check_expr_with_expected(receiver, receiver_expected)
         };
+        let receiver_payload = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(receiver_ty))
+            .1;
+        if let Type::Point(space_ref) = self.types.get(receiver_payload).clone()
+            && let Some(domain) = self.types.space_ref_base_domain(&space_ref)
+            && let Some(method) = domain.method(*name)
+        {
+            let return_ty = method.return_ty;
+            if self.reject_explicit_type_args_on_dynamic_callee(
+                explicit_type_args,
+                args,
+                receiver.span,
+                radix_diagnostics::DiagnosticId::MethodCallTypeArgs,
+            ) {
+                return self.error_type;
+            }
+            if !args.is_empty() {
+                self.typecheck_call_arg_exprs(args);
+                let label = self.method_display_name(*name);
+                self.wrong_arity_with_arg(
+                    radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+                    receiver.span,
+                    "method",
+                    &label,
+                );
+                return self.error_type;
+            }
+            return return_ty;
+        }
         if let Some(def_id) = self
             .struct_def_from_type(receiver_ty)
             .or_else(|| self.interface_def_from_type(receiver_ty))

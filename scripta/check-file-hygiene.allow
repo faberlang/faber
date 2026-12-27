@@ -111,7 +111,6 @@
 4567 crates/radix-module/src/driver/mod.rs
 4993 crates/radix-module/src/program/compile.rs
 5959 crates/radix-parser/src/decl.rs
-5971 crates/radix-parser/src/expr.rs
 3334 crates/radix-parser/src/lib.rs
 2261 crates/radix-parser/src/types.rs
 3847 crates/radix-program/src/analyze.rs
@@ -166,7 +165,6 @@
 2093 crates/radix-sexp/src/bfab.rs
 3738 crates/radix-syntax/src/ast.rs
 3408 crates/radix-types/src/numeric_width.rs
-5771 crates/radix-types/src/types.rs
 2236 runtime/clif/src/list.rs
 2982 runtime/clif/src/sermo.rs
 6854 runtime/clif/src/tensor.rs
@@ -176,7 +174,6 @@
 4387 crates/radix-air/src/reverse_ad_core_test.rs
 5176 crates/radix-device-core/src/span_test.rs
 6201 crates/radix-kir-lower/src/device_program/constructor_test.rs
-6584 crates/radix-kir-lower/src/device_program_plans_test.rs
 5396 crates/radix-kir-lower/src/kernel_decomposition_test.rs
 5638 crates/radix-kir-lower/src/kernel_plan/kernel_plan_test.rs
 4408 crates/radix-kir-lower/src/lane/nested_test.rs
@@ -191,7 +188,6 @@
 4188 crates/radix-mir-fmir/src/device_payload_test.rs
 5728 crates/radix-mir-lower/src/lower/control_test.rs
 6321 crates/radix-module/src/locale_test.rs
-7638 crates/radix-module/src/mir/lower_test.rs
 5587 crates/radix-module/src/program/compile_test.rs
 6093 crates/radix-parser/src/mod_test.rs
 4282 crates/radix-semantic/src/passes/resolve_test.rs

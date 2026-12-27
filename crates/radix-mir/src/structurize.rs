@@ -9,16 +9,18 @@
 //! uniqueness is a caller obligation, not checked here. Only reachable blocks are inspected;
 //! unreachable blocks are omitted. Reachable `Goto`, `Branch`, `Return`, `ReturnError`, and
 //! `Unreachable` terminators are supported. Other terminators, missing edge targets, irreducible loops,
-//! and jumps that require labelled outer-loop exits return
-//! `StructurizeError`. Neither the input function nor shared state is mutated; no diagnostics,
-//! files, or processes are produced.
+//! and jumps that require labelled outer-loop exits are emitted as `BreakOuter` /
+//! `ContinueOuter` relative to the innermost enclosing loop. Neither the input function nor
+//! shared state is mutated; no diagnostics, files, or processes are produced.
 //!
 //! A depth-first traversal separates back edges from a forward DAG. Reverse-topological
 //! reachability selects branch joins and loop continuations. Natural loops are built by
 //! walking predecessors from back-edge sources, then checked for a single entry. In a loop,
 //! an edge to its header becomes `Continue` and an edge to its chosen continuation becomes
-//! `Break`. Multiple exits use a common reachable continuation when available, otherwise a
-//! longest-continuation heuristic; the walker still refuses unplaceable/shared paths.
+//! `Break`; an edge to an enclosing outer loop's header or exit becomes `ContinueOuter(depth)`
+//! or `BreakOuter(depth)` where `depth >= 1` counts outer active loops (`1` is the parent of
+//! the innermost loop). Multiple exits use a common reachable continuation when available,
+//! otherwise a longest-continuation heuristic; the walker still refuses unplaceable/shared paths.
 //!
 //! The default mode selects the earliest common reachable branch join; this is not a general
 //! post-dominator computation. The tail-duplicating mode additionally computes must-pass
@@ -70,14 +72,21 @@ pub enum Region {
     /// A block that ends in `Unreachable`: its statements end the function (a panic call), so
     /// control never continues. A device emitter reports the panic through its fault site.
     Unreachable,
-    /// A natural loop, exited by `Break`, a return, or a fault.
+    /// A natural loop, exited by `Break`, `BreakOuter`, a return, or a fault.
     /// The `body` field is a boxed `Seq` starting with the loop header in generated trees;
-    /// `Continue` restarts it. Break and continue always refer to the innermost loop.
+    /// `Continue` restarts it. `Break` and `Continue` refer to the innermost loop;
+    /// `BreakOuter(depth)` and `ContinueOuter(depth)` target enclosing outer loops.
     Loop { body: Box<Region> },
     /// Leave the innermost enclosing `Loop`; control resumes after it.
     Break,
     /// Restart the innermost enclosing `Loop` at its header.
     Continue,
+    /// Leave an enclosing `Loop` outside the innermost loop; `depth >= 1` counts outer
+    /// active loops (`1` = parent of innermost, `2` = grandparent, etc.).
+    BreakOuter(usize),
+    /// Restart an enclosing `Loop` outside the innermost loop at its header; `depth >= 1`
+    /// counts outer active loops (`1` = parent of innermost, `2` = grandparent, etc.).
+    ContinueOuter(usize),
 }
 
 /// Structural refusal, with function-local block IDs for a caller's diagnostic context.
@@ -103,9 +112,8 @@ pub enum StructurizeError {
         /// Non-header member reachable from outside that natural loop.
         block: MirBlockId,
     },
-    /// An edge to the header or exit of an outer loop from inside an inner
-    /// loop; structured `break` / `continue` reach only the innermost loop.
-    /// The `target` field identifies the outer header or exit that would need a label.
+    /// Retained for compatibility; active outer-loop exits are now structured
+    /// as [`Region::BreakOuter`] / [`Region::ContinueOuter`].
     MultiLevelExit { target: MirBlockId },
     /// A terminator with no structured form here.
     UnsupportedTerminator {
@@ -138,7 +146,7 @@ const NOT_FOUND: usize = usize::MAX;
 ///
 /// # Errors
 /// Returns [`StructurizeError`] for an empty function, a missing reachable edge target,
-/// unsupported reachable terminators, irreducible loops, labelled-loop jumps, or a shared
+/// unsupported reachable terminators, irreducible loops, or a shared
 /// tail that cannot be placed once. Reducibility alone is not sufficient for acceptance.
 pub fn structurize(function: &MirFunction) -> Result<Region, StructurizeError> {
     structurize_with(function, false)
@@ -425,11 +433,11 @@ struct Walker<'a> {
 const DUPLICATION_FACTOR: usize = 24;
 
 impl Walker<'_> {
-    /// Whether an edge to `at` is a `Break` / `Continue` of the innermost loop.
+    /// Whether an edge to `at` is a `Break` / `Continue` of any active enclosing loop.
     fn is_jump(&self, at: usize) -> bool {
         self.active
-            .last()
-            .is_some_and(|ctx| ctx.header == at || ctx.exit == Some(at))
+            .iter()
+            .any(|ctx| ctx.header == at || ctx.exit == Some(at))
     }
 
     /// Earliest block reachable from both arms, if any. An arm that is itself a
@@ -474,36 +482,43 @@ impl Walker<'_> {
         self.must[then_at][x] || self.must[else_at][x]
     }
 
-    /// The `Break` / `Continue` an edge to `at` becomes, if it is one.
-    fn jump(&self, at: usize) -> Result<Option<Region>, StructurizeError> {
-        if let Some(ctx) = self.active.last() {
+    /// The `Break` / `Continue` (innermost or outer) an edge to `at` becomes, if it is one.
+    fn jump(&self, at: usize) -> Option<Region> {
+        for (depth, ctx) in self.active.iter().rev().enumerate() {
             if ctx.header == at {
-                return Ok(Some(Region::Continue));
+                return Some(if depth == 0 {
+                    Region::Continue
+                } else {
+                    Region::ContinueOuter(depth)
+                });
             }
             if ctx.exit == Some(at) {
-                return Ok(Some(Region::Break));
-            }
-        }
-        let outer = self.active.iter().rev().skip(1);
-        for ctx in outer {
-            if ctx.header == at || ctx.exit == Some(at) {
-                return Err(StructurizeError::MultiLevelExit {
-                    target: self.graph.ids[at],
+                return Some(if depth == 0 {
+                    Region::Break
+                } else {
+                    Region::BreakOuter(depth)
                 });
             }
         }
-        Ok(None)
+        None
     }
 
     /// Choose a continuation outside the loop: its sole exit target, the earliest common
-    /// reachable block of all exit targets, or a longest-continuation fallback. No exits
-    /// yields `None`, leaving the loop as the final region of this sequence.
+    /// reachable block of all exit targets, or a longest-continuation fallback. Targets
+    /// belonging to any enclosing active loop's header or exit are excluded so multi-level
+    /// jumps are not confused with this loop's own continuation. No local exits yields `None`,
+    /// leaving the loop as the final region of this sequence.
     fn loop_exit(&self, header: usize) -> Option<usize> {
         let body = &self.loops[header].as_ref()?.body;
+        let is_enclosing_jump = |target: usize| {
+            self.active
+                .iter()
+                .any(|ctx| ctx.header == target || ctx.exit == Some(target))
+        };
         let mut exits: Vec<usize> = Vec::new();
         for (block, _) in body.iter().enumerate().filter(|(_, member)| **member) {
             for &target in &self.graph.targets[block] {
-                if !body[target] && !exits.contains(&target) {
+                if !body[target] && !is_enclosing_jump(target) && !exits.contains(&target) {
                     exits.push(target);
                 }
             }
@@ -579,7 +594,7 @@ impl Walker<'_> {
             if self.entering == Some(at) {
                 self.entering = None;
             } else {
-                if let Some(jump) = self.jump(at)? {
+                if let Some(jump) = self.jump(at) {
                     out.push(jump);
                     break;
                 }

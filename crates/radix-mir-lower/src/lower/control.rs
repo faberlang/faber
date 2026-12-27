@@ -53,6 +53,7 @@ mod range_loop;
 pub(in crate::lower) mod reduction;
 mod regions;
 mod shaped_loop;
+mod space_loop;
 
 /// Read the last visited valued `redde` type, including nested HIR.
 /// `None` means no valued return or an untyped last one; not return-path analysis.
@@ -839,6 +840,14 @@ impl FunctionBuilder<'_> {
                 }
             }
             HirForMode::From | HirForMode::Ref => {
+                if matches!(mode, HirForMode::From)
+                    && iter
+                        .ty
+                        .is_some_and(|ty| matches!(self.normalized_type(ty), Type::Space(_)))
+                {
+                    self.lower_space_itera(coordinates, binding, name, iter, body, expr)?;
+                    return Some(MirOperand::Constant(MirConstant::Unit));
+                }
                 let captures =
                     if !self.is_device_lowering() && matches!(&expr.kind, HirExpressionKind::For { filum: None, .. }) {
                         let previous = std::iter::once(binding)

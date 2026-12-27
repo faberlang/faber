@@ -465,6 +465,78 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if let Some(ty) = receiver.ty
+            && let Type::Point(space_ref) = self
+                .normalized_type(self.method_receiver_payload_id(ty))
+                .clone()
+            && let Ok(Some(domain)) = self.types.resolve_space_ref_domain_readonly(&space_ref)
+            && let Some(spec) = domain.method(method)
+        {
+            let Some(body) = self.context.frozen.space_methods.get(&spec.def_id).copied() else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "point method body"));
+                return None;
+            };
+            let params = self
+                .context
+                .frozen
+                .space_method_params
+                .get(&spec.def_id)
+                .copied()
+                .unwrap_or_default();
+            let mut size_values = Vec::new();
+            for (name, index) in &spec.size_bindings {
+                let Some(param) = params.iter().find(|param| param.name == *name) else {
+                    self.errors
+                        .push(MirError::validation(expr.span, "point method size parameter"));
+                    return None;
+                };
+                let value = match radix_types::evaluate_index_dimension(*index, self.types) {
+                    Ok(Some(value)) => MirOperand::Constant(MirConstant::UInt(value)),
+                    Ok(None) if !index_contains_runtime_extent(self.types, *index, &mut FxHashSet::default()) => {
+                        MirOperand::Constant(MirConstant::ShapeSize { shape: *index, axis: None })
+                    }
+                    _ => continue,
+                };
+                size_values.push((param.def_id, value));
+            }
+            let recv = self.lower_expr_value(receiver)?;
+            let recv_ty = MirType::semantic(ty);
+            let place = self.assign_temp_place(MirValueKind::Operand(recv), recv_ty, receiver.span);
+            let mut saved = Vec::new();
+            for (def, value) in size_values {
+                let size_ty = MirType::semantic(self.types.primitive(Primitive::Unsigned));
+                let local = self.alloc_point_coord_local(size_ty, value, expr.span);
+                saved.push((
+                    def,
+                    self.bindings
+                        .insert(def, LocalBinding { local, ty: size_ty }),
+                ));
+            }
+            for axis in &domain.axes {
+                if !spec.axis_deps.contains(&axis.def_id) {
+                    continue;
+                }
+                let mut field = place.clone();
+                field.projections.push(MirProjection::Field(axis.name));
+                let axis_ty = MirType::semantic(axis.ty);
+                let local = self.alloc_point_coord_local(axis_ty, MirOperand::Place(field), expr.span);
+                saved.push((
+                    axis.def_id,
+                    self.bindings
+                        .insert(axis.def_id, LocalBinding { local, ty: axis_ty }),
+                ));
+            }
+            let result = self.lower_expr_value(&body.body);
+            for (def, previous) in saved {
+                if let Some(binding) = previous {
+                    self.bindings.insert(def, binding);
+                } else {
+                    self.bindings.remove(&def);
+                }
+            }
+            return result;
+        }
         if self.resolve_method_name(method) == Some(radix_intrinsics::IntrinsicId::Routed.canonical_key())
             && receiver
                 .ty
@@ -1672,6 +1744,11 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if let HirExpressionKind::Path(def) = callee.kind
+            && let Some(method) = self.context.frozen.space_methods.get(&def).copied()
+        {
+            return self.lower_expr_value(&method.body);
+        }
         if let HirExpressionKind::OptionalChain(object, HirOptionalChainKind::Member(method)) = &callee.kind
             && let Some(object_ty) = object.ty
             && let Type::Option(inner) = *self.types.get(self.method_receiver_payload_id(object_ty))
