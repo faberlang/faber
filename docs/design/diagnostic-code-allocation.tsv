@@ -2112,3 +2112,4 @@ E2027	SpacePointExcludedByPredicate	Error			active
 E2028	SpacePointCoordinateImmutable	Error			active
 E2029	SpaceLoopBinderArity	Error			active
 E2030	SpaceSetIncompatible	Error			active
+E2031	SpaceReductionBinderArity	Error			active

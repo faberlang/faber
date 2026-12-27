@@ -33,6 +33,7 @@ pub(super) struct CarriedReduceSpec<'a> {
 /// clauses unrepresentable.
 struct BinderBodyClause<'a> {
     binder: Symbol,
+    pattern: Option<&'a radix_hir::HirDestructurePattern>,
     extra_binders: &'a [(DefId, Symbol)],
     filter: Option<&'a HirExpression>,
     conversion: Option<&'a HirExpression>,
@@ -118,13 +119,27 @@ impl crate::FaberCodegen<'_> {
             body,
             identity,
             mutable,
+            prelude,
+            raw_binding,
             ..
         } = &expr.kind
         else {
             return;
         };
 
-        let (conversion, extra_conversions) = self.find_reduction_binder_conversions(expr);
+        let pattern = self
+            .destructure_run(prelude)
+            .and_then(|(witness, subject)| {
+                let (id, _) = (*binding)?;
+                (lockstep.is_empty() && raw_binding.is_none() && witness.stmt_ids.len() == prelude.len()
+                    && matches!(subject.kind, HirExpressionKind::Path(subject_id) if subject_id == id))
+                    .then_some(&witness.pattern)
+            });
+        let (conversion, extra_conversions) = if pattern.is_some() {
+            (None, vec![None; lockstep.len()])
+        } else {
+            self.find_reduction_binder_conversions(expr)
+        };
         self.write_reduction_head(
             *op,
             expr.id,
@@ -154,6 +169,7 @@ impl crate::FaberCodegen<'_> {
             self.write_binder_body_clause(
                 &BinderBodyClause {
                     binder,
+                    pattern,
                     extra_binders: &extra_binders,
                     filter: filter.as_deref(),
                     conversion,
@@ -598,6 +614,7 @@ impl crate::FaberCodegen<'_> {
             self.write_binder_body_clause(
                 &BinderBodyClause {
                     binder,
+                    pattern: None,
                     extra_binders: &[],
                     filter: None,
                     conversion: None,
@@ -622,7 +639,11 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(loop_binder_keyword(clause.mutable, env.surface));
         writer.write(" ");
-        writer.write(&self.symbol_to_string(clause.binder));
+        if let Some(pattern) = clause.pattern {
+            self.write_destructure_pattern(pattern, env.surface, writer);
+        } else {
+            writer.write(&self.symbol_to_string(clause.binder));
+        }
         if let Some(conversion) = clause.conversion {
             writer.write(" ↦ ");
             self.write_scan_conversion_tail(conversion, env, writer);

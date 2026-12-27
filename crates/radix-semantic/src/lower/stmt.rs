@@ -390,7 +390,7 @@ impl Lowerer<'_> {
     ///
     /// Also used by `itera` pattern binders with an already-bound synthetic element
     /// as `init` and `is_await: false`; the loop supplies the element each iteration.
-    fn lower_array_destructure_pattern(
+    pub(super) fn lower_array_destructure_pattern(
         &mut self,
         pattern: &radix_syntax::BindingPattern,
         init: &radix_syntax::Expr,
@@ -1337,7 +1337,7 @@ impl Lowerer<'_> {
     /// from shadowing their own synthetic subject. The search restarts at zero on
     /// each call and does not check enclosing scopes or coordinate/lane names;
     /// it is pattern-local collision avoidance, not a globally unique-name allocator.
-    fn fresh_itera_binding_name(
+    pub(super) fn fresh_itera_binding_name(
         &mut self,
         pattern: &radix_syntax::BindingPattern,
     ) -> radix_lexer::Symbol {

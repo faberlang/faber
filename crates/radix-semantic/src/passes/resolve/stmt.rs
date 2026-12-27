@@ -1220,7 +1220,7 @@ fn resolve_elige_case_value(
 /// Wildcards create no symbol, object keys use their local aliases when written,
 /// and nested arrays recurse. All introduced names inherit the declaration's
 /// mutability; duplicate names are reported by `define_symbol`.
-fn define_binding_pattern(
+pub(super) fn define_binding_pattern(
     resolver: &mut Resolver,
     pattern: &BindingPattern,
     mutable: bool,

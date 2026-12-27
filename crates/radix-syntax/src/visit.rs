@@ -902,6 +902,9 @@ fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReduceExpr) {
     if let Some(binding) = &reduction.binding {
         visitor.visit_ident(binding);
     }
+    if let Some(pattern) = &reduction.binding_pattern {
+        walk_binding_pattern(visitor, pattern);
+    }
     for binding in &reduction.lockstep_bindings {
         visitor.visit_ident(binding);
     }
