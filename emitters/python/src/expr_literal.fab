@@ -1,0 +1,250 @@
++++ toml
+locale = "en"
+
++++ faber
+# Literal expression lowering for the Python emitter.
+
+import from "./hir"
+import from "./state"
+import from "./expr_values"
+import from "./expr_methods"
+
+@ public
+fn emit(state.Emitter em, signed node, list<signed> ks, list<signed> parts) → string ⇥ string {
+    let _ lit ← em.kids(parts[1])
+
+    if lit.length() ≡ 1 and em.tag(parts[1]) ≡ "nil" {
+        return "None"
+    }
+
+    if lit.length() ≡ 1 and ["infinity", "nan"].contains(em.tag(parts[1])) {
+        return nonfinite(em, node, em.tag(parts[1]))
+    }
+
+    if lit.length() ≺ 2 then throw "malformed literal"
+
+    let _ ty ← em.tag(parts[1])
+    let _ raw ← em.atom(lit[1])
+
+    if ty ≡ "float" and em.tag(lit[1]) ≡ "f64-bits" {
+        return binary_float(em, node, lit)
+    }
+
+    if ty ≡ "float-text" and lit.length() ≡ 3 {
+        return text_float(em, node, ks, lit)
+    }
+
+    if ty ≡ "int" then return integer(em, node, ks, raw)
+
+    return other(em, ty, raw, lit)
+}
+
+fn binary_float(state.Emitter em, signed node, list<signed> lit) → string ⇥ string {
+    let _ bits ← em.kids(lit[1])
+
+    if bits.length() ≡ 2 {
+        let _ raw_bits ← em.atom(bits[1])
+
+        if raw_bits ≡ "0" then return "0.0"
+
+        let _ val ← "struct.unpack('<d', struct.pack('<Q', §))[0]"(raw_bits)
+
+        if em.expr_type(node) ≡ "f16" then return "_f16(§)"(val)
+
+        if em.expr_type(node) ≡ "bf16" then return "_bf16(§)"(val)
+
+        return when em.expr_type(node) ≡ "f32" then "_f32(§)"(val) else val
+    }
+
+    throw "unsupported binary float literal"
+}
+
+fn text_float(state.Emitter em, signed node, list<signed> ks, list<signed> lit) → string ⇥ string {
+    let _ number ← state.literal(em.atom(lit[2]))
+    mut signed width_atom ← ks[3]
+    mut string width ← em.expr_type(node)
+
+    if width ≡ "option" {
+        let _ opt_node ← em.type_node(ks[3])
+        let _ opt_kids ← em.kids(opt_node)
+
+        if opt_kids.length() ≡ 2 {
+            width_atom ← opt_kids[1]
+            width ← em.type_name(hir.parse_int_atom(em.tree, opt_kids[1]))
+        }
+    }
+
+    mut signed wn ← em.type_node(width_atom)
+
+    if ["policy-float", "ranged-float"].contains(em.tag(wn)) {
+        let _ wk ← em.kids(wn)
+
+        if wk.length() ≽ 3 {
+            width ← em.type_name(hir.parse_int_atom(em.tree, wk[2]))
+        }
+        else {
+            width ← "float"
+        }
+    }
+    elif em.tag(wn) ≡ "sized-numeric" {
+        let _ wk ← em.kids(wn)
+
+        if wk.length() ≡ 3 and em.atom(wk[1]) ≡ "float" and em.tag(wk[2]) ≡ "float-bits" {
+            width ← "float"
+        }
+    }
+
+    if width ≡ "d64" then return "Decimal(§)"(number)
+
+    if width ≡ "f16" then return "_f16(_frac_to_f64(Fraction(§)))"(number)
+
+    if width ≡ "bf16" then return "_bf16(_frac_to_f64(Fraction(§)))"(number)
+
+    if width ≡ "f32" then return "_frac_to_f32(Fraction(§))"(number)
+
+    if ["f64", "float", "policy-float", "ranged-float"].contains(width) then return "float(§)"(number)
+
+    throw "unsupported float width"
+}
+
+fn integer(state.Emitter em, signed node, list<signed> ks, string raw) → string ⇥ string {
+    if raw.length() ≡ 0 or raw.length() ≻ 78 {
+        throw "invalid integer"
+    }
+
+    for from raw let c {
+        if ¬ "0123456789".contains(c ↦ string) then throw "invalid integer digit"
+    }
+
+    if raw.length() ≻ 1 and raw.starts_with("0") {
+        throw "noncanonical integer"
+    }
+
+    mut string int_ty ← em.expr_type(node)
+    mut signed int_type_atom ← ks[3]
+
+    if int_ty ≡ "option" {
+        let _ opt_node ← em.type_node(ks[3])
+        let _ opt_kids ← em.kids(opt_node)
+
+        if opt_kids.length() ≡ 2 {
+            int_type_atom ← opt_kids[1]
+            int_ty ← em.type_name(hir.parse_int_atom(em.tree, opt_kids[1]))
+        }
+    }
+
+    if int_ty ≡ "b8" {
+        if raw.length() ≻ 3 or raw ↦ signed ⊥ 256 ≻ 255 {
+            throw "invalid byte"
+        }
+
+        return "_Byte(§)"(raw)
+    }
+
+    if int_ty ≡ "bits" {
+        let _ w ← expr_values.bits_width(em, int_type_atom)
+
+        if w ≻ 0 then return "_Bits(§, §)"(raw, w)
+    }
+
+    return raw
+}
+
+fn other(state.Emitter em, string ty, string raw, list<signed> lit) → string ⇥ string {
+    if ["string", "text", "ascii", "char"].contains(ty) then return expr_values.text_lit(raw)
+
+    if ty ≡ "bytes" then return bytes(raw)
+
+    if ty ≡ "big-int" then return expr_methods.big_int_literal(raw)
+
+    if ty ≡ "regex" then return expr_methods.regex_literal(raw, when lit.length() ≽ 3 and ¬ hir.is_nil(em.tree, lit[2]) then em.atom(lit[2]) else "")
+
+    if ty ≡ "json" then return expr_values.json_value(em, lit[1])
+
+    if ty ≡ "bool" {
+        if raw ≢ "#true" and raw ≢ "#false" {
+            throw "invalid boolean"
+        }
+
+        return when raw ≡ "#true" then "True" else "False"
+    }
+
+    throw "unsupported literal " + ty
+}
+
+@ public
+fn empty(state.Emitter em, signed node, list<signed> ks) → string ⇥ string {
+    if ["array", "bounded-array", "queue", "stack", "bounded-queue", "bounded-stack"].contains(em.expr_type(node)) then return "[]"
+
+    if em.expr_type(node) ≡ "map" then return "{}"
+
+    if em.expr_type(node) ≡ "set" then return "set()"
+
+    if em.expr_type(node) ≡ "vector" {
+        let _ el ← expr_values.vec_mat_elem(em, ks[3])
+        let _ n ← expr_values.vec_dim(em, ks[3])
+        return "[§] * §"(expr_values.elem_zero(el), n)
+    }
+
+    if em.expr_type(node) ≡ "matrix" {
+        let _ el ← expr_values.vec_mat_elem(em, ks[3])
+        let _ dims ← expr_values.mat_dims(em, ks[3])
+        return "[[§] * § for _ in range(§)]"(expr_values.elem_zero(el), dims[1], dims[0])
+    }
+
+    if em.expr_type(node) ≡ "sparse" then return "{}"
+
+    if em.expr_type(node) ≡ "tensor" {
+        let _ el ← expr_values.tensor_elem(em, ks[3])
+        let _ sh ← expr_values.tensor_shape_str(em, ks[3])
+        return "[§] * math.prod(§)"(expr_values.elem_zero(el), sh)
+    }
+
+    throw "unsupported empty value"
+}
+
+fn nonfinite(state.Emitter em, signed node, string tag) → string {
+    if tag ≡ "infinity" {
+        let _ ft ← em.expr_type(node)
+
+        if ft ≡ "f16" then return "_F16(math.inf)"
+
+        if ft ≡ "bf16" then return "_BF16(math.inf)"
+
+        if ft ≡ "f32" then return "_F32(math.inf)"
+
+        return "math.inf"
+    }
+
+    if tag ≡ "nan" {
+        let _ ft ← em.expr_type(node)
+
+        if ft ≡ "f16" then return "_F16(math.nan)"
+
+        if ft ≡ "bf16" then return "_BF16(math.nan)"
+
+        if ft ≡ "f32" then return "_F32(math.nan)"
+
+        return "math.nan"
+    }
+
+    return ""
+}
+
+fn bytes(string raw) → string ⇥ string {
+    if raw ≡ "" then return "[]"
+
+    mut list<string> items ← []
+
+    for from raw.split(" ") let part {
+        if part.length() ≢ 2 then throw "invalid byte literal"
+
+        for from part let c {
+            if ¬ "0123456789abcdefABCDEF".contains(c ↦ string) then throw "invalid hex byte digit"
+        }
+
+        items.append("_Byte(0x§)"(part))
+    }
+
+    return "[§]"(items.join(", "))
+}
