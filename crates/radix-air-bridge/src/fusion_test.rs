@@ -710,10 +710,9 @@ fn test_fusion_noop_multi_consumer() {
     );
 }
 
-/// T5.2: Result-path bindings only — all tensor ops contribute to the result,
-/// so no fusion should occur.
+/// T5.2: Single-use result-path intermediates can be grouped.
 #[test]
-fn test_fusion_noop_result_path_only() {
+fn test_fusion_result_path_intermediates() {
     let (_, tensor_ty) = setup_tensor_inner();
 
     // v0 = Mul(100, 101)   ← consumed by v1
@@ -722,7 +721,7 @@ fn test_fusion_noop_result_path_only() {
     // v3 = Copy(v2)        ← result is v3
     // result = v3
     //
-    // All bindings transitively contribute to the result → excluded from fusion.
+    // Result-path intermediates may be fused without changing the block result.
     let block = AirBlock::new(
         vec![
             AirBinding {
@@ -770,10 +769,11 @@ fn test_fusion_noop_result_path_only() {
     let binding_count = block.bindings.len();
     let (fused_block, table) = fuse_companion(block, false);
 
-    assert!(
-        table.is_empty(),
-        "result-path bindings should prevent fusion"
+    assert_eq!(
+        table.get(AirValueId(1)).unwrap().members,
+        vec![AirValueId(0), AirValueId(1)]
     );
+    assert_eq!(table.group_count(), 1);
     assert_eq!(
         fused_block.bindings.len(),
         binding_count,
@@ -1806,4 +1806,97 @@ fn test_fusion_companion_relation_success_only_boundary() {
             kind.label()
         );
     }
+}
+
+#[test]
+fn test_fusion_inference_patterns() {
+    use radix_air::fusion::count_kernels;
+    let (_, ty) = setup_tensor_inner();
+    let norm = AirTensorOp::RmsNorm {
+        axis: -1,
+        epsilon_bits: None,
+    };
+    let layer = AirTensorOp::LayerNorm {
+        axis: -1,
+        epsilon_bits: 42,
+        has_gamma: true,
+        has_beta: false,
+    };
+    let rope = AirTensorOp::Rope { pos: 0, dim: 8 };
+    let cases = vec![
+        (
+            AirTensorOp::Add,
+            norm.clone(),
+            FusedKernelKind::ResidualNorm,
+        ),
+        (
+            AirTensorOp::Sub,
+            layer.clone(),
+            FusedKernelKind::ResidualNorm,
+        ),
+        (
+            norm.clone(),
+            AirTensorOp::MatMul,
+            FusedKernelKind::NormMatmul,
+        ),
+        (layer, AirTensorOp::MatMul, FusedKernelKind::NormMatmul),
+        (norm.clone(), rope.clone(), FusedKernelKind::NormRope),
+        (
+            rope.clone(),
+            AirTensorOp::MatMul,
+            FusedKernelKind::RopeMatmul,
+        ),
+    ];
+    let mut cases = cases;
+    for epilogue in [
+        AirTensorOp::Add,
+        AirTensorOp::Gelu,
+        AirTensorOp::Relu,
+        AirTensorOp::Tanh,
+        AirTensorOp::Mul,
+    ] {
+        cases.push((
+            AirTensorOp::MatMul,
+            epilogue,
+            FusedKernelKind::MatmulEpilogue,
+        ));
+    }
+    let make = |id, op, args| AirBinding {
+        value: AirValueId(id),
+        expr: AirExpr::TensorOp { op, args },
+        ty,
+        span: make_span(),
+        role: AirOriginRole::Primal,
+    };
+    for (first, second, expected) in cases {
+        let block = AirBlock::new(
+            vec![
+                make(0, first, vec![AirValueId(100)]),
+                make(1, second, vec![AirValueId(0)]),
+            ],
+            Some(AirValueId(1)),
+            make_span(),
+        );
+        let (block, table) = fuse_companion(block, false);
+        let group = table.get(AirValueId(1)).unwrap();
+        assert_eq!(group.kind, expected);
+        assert_eq!(group.members, vec![AirValueId(0), AirValueId(1)]);
+        assert_eq!(count_kernels(&block, &table), 1);
+    }
+    let block = AirBlock::new(
+        vec![
+            make(0, AirTensorOp::Add, vec![AirValueId(100)]),
+            make(1, norm, vec![AirValueId(0)]),
+            make(2, rope, vec![AirValueId(1)]),
+            make(3, AirTensorOp::MatMul, vec![AirValueId(2)]),
+            make(4, AirTensorOp::Relu, vec![AirValueId(3)]),
+        ],
+        Some(AirValueId(4)),
+        make_span(),
+    );
+    let (block, table) = fuse_companion(block, false);
+    let group = table.get(AirValueId(4)).unwrap();
+    assert_eq!(group.kind, FusedKernelKind::InferenceChain);
+    assert_eq!(group.members, (0..5).map(AirValueId).collect::<Vec<_>>());
+    assert_eq!(count_kernels(&block, &table), 1);
 }
