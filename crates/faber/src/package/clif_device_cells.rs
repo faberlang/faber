@@ -1792,6 +1792,27 @@ fn tensor_set_at(
     })
 }
 
+/// Attempt one FP64 add on contiguous host-only backing.
+/// # Safety
+/// The arena is live and `index` names `count` initialized caller-owned coordinates.
+pub(super) unsafe extern "C" fn tensor_try_add_f64_coords(
+    arena: *const Arena,
+    handle: i64,
+    index: *const i64,
+    count: u64,
+    delta: f64,
+) -> i32 {
+    // SAFETY: the arena and coordinates remain live for the call.
+    let (arena, index) = unsafe { (&*arena, std::slice::from_raw_parts(index, count as usize)) };
+    let updated = with_bridge(arena, |state| {
+        let tensor = state.tensors.get(handle)?;
+        let tensor = tensor.borrow();
+        let (kind, offset) = index.dense_cell(arena, &tensor)?;
+        Some(kind == DenseKind::F64 && tensor.data.try_add_f64(offset, delta))
+    });
+    i32::from(updated.unwrap_or(false))
+}
+
 /// Write one element by MIR-proven linear logical index without a coordinate list or runtime
 /// value-tag check, preserving view strides, element-width validation, and device invalidation.
 ///

@@ -1437,6 +1437,10 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_set_coords as *const u8,
         ),
         (
+            device::TENSOR_TRY_ADD_F64_COORDS.name,
+            cells::tensor_try_add_f64_coords as *const u8,
+        ),
+        (
             device::TENSOR_SET_INDEX_UNCHECKED.name,
             tensor_set_index_unchecked as *const u8,
         ),

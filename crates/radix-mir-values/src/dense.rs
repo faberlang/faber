@@ -2066,6 +2066,30 @@ impl DenseCell {
         })
     }
 
+    /// Add to one FP64 cell under the ordinary dense write discipline. Refuse a nonfinite
+    /// result without storing so the caller can replay its original checked operation.
+    /// The caller must establish FP64 layout and a host-current, exclusively writable backing.
+    pub fn try_add_f64(&self, index: usize, delta: f64) -> bool {
+        if !delta.is_finite() {
+            return false;
+        }
+        self.write(|storage| {
+            let DenseStorage::F64(values) = storage else {
+                return false;
+            };
+            let Some(cell) = values.get_mut(index) else {
+                return false;
+            };
+            let sum = *cell + delta;
+            if !sum.is_finite() {
+                return false;
+            }
+            *cell = sum;
+            self.stored.fetch_add(1, Ordering::Relaxed);
+            true
+        })
+    }
+
     /// Collect [`DenseStorage::to_values`] and count logical elements boxed from non-boxed backings.
     /// Boxed/vector clones do not increment the counter; nested values can remain shared.
     pub fn to_values(&self) -> Vec<Value> {

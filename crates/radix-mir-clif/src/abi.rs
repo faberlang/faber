@@ -3600,6 +3600,13 @@ pub mod device {
         params: &[I64, Ptr, I64, I32, I64],
         ret: None,
     };
+    /// Attempt one finite FP64 read-add-write at caller-owned coordinates.
+    /// Returns zero without storing when the general checked sequence is required.
+    pub const TENSOR_TRY_ADD_F64_COORDS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_try_add_f64_coords",
+        params: &[I64, Ptr, I64, F64],
+        ret: Some(I32),
+    };
     /// Unchecked linear logical store (handle, index, value bits) for a MIR-proven index into
     /// a statically known dense scalar tensor. Omits coordinate-list allocation, contiguous
     /// bounds checks, and runtime value-tag checks while preserving view strides, element
@@ -5028,6 +5035,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
     device::TENSOR_SET_COORDS,
+    device::TENSOR_TRY_ADD_F64_COORDS,
     device::TENSOR_SET_INDEX_UNCHECKED,
     device::TENSOR_TRANSPOSE,
     device::TENSOR_COPY_INTO,

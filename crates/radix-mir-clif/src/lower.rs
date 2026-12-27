@@ -64,6 +64,7 @@ pub(crate) mod convert_bytes;
 mod convert_bytes_test;
 pub(crate) mod convert_words;
 mod decimal_methods;
+mod dense_rmw;
 mod device;
 mod display;
 mod entry_shims;
@@ -1326,8 +1327,8 @@ struct FunctionLower<'f, 'a> {
     /// Populated in `StructMeta::order` at `construct_stmt_idx` to preserve evaluation order
     /// and snapshot semantics; read directly by `read_projected`.
     scalar_pairs: FxHashMap<(Slot, radix_lexer::Symbol), (Value, Rep)>,
-    /// Function-local stack arrays for nonescaping fixed-arity tensor coordinates.
-    tensor_coordinate_words: FxHashMap<MirTempId, (Value, Value)>,
+    /// Snapshotted words for nonescaping fixed-arity tensor coordinates.
+    tensor_coordinate_words: FxHashMap<MirTempId, Vec<Value>>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1535,6 +1536,13 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
                 let statement = &block.statements[index];
+                if !self.device.shape_error.is_pending()
+                    && let Some(consumed) =
+                        self.try_dense_f64_add(&block.statements[index..], &temp_uses)?
+                {
+                    index += consumed;
+                    continue;
+                }
                 if let MirStatementKind::Construct {
                     destination,
                     aggregate,
