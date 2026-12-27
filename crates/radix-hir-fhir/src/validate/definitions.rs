@@ -407,7 +407,6 @@ pub(super) fn collect_space_expr_defs(
     }
 }
 
-/// Inventory complete yield-await runs and all path uses, including nested scopes.
 /// Register generic parameters, value parameters, and nested sites in defaults
 /// or the body; the caller registers the function and its annotations. Defaults
 /// can introduce closures, `itera` bindings, and `cape` bindings; skipping them

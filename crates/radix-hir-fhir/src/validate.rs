@@ -227,6 +227,7 @@ fn validate_external_def_entry(
     Ok(())
 }
 
+/// Inventory complete yield-await runs and all path uses, including nested scopes.
 #[derive(Default)]
 struct YieldAwaitInventory {
     runs: FxHashMap<radix_types::DefId, radix_lexer::Symbol>,
