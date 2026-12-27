@@ -1303,12 +1303,13 @@ fn imported_space_loop_destructures_in_provider_axis_order() {
     )
     .unwrap();
     let surface = radix_module::locale::KeywordSurface::new(&pack);
-    let error = radix_module::codegen::generate_from_analyzed(
+    let Err(error) = radix_module::codegen::generate_from_analyzed(
         radix_module::codegen::Target::HirRust,
         unit,
         &surface,
-    )
-    .expect_err("imported point must be refused before source emission");
+    ) else {
+        panic!("imported point must be refused before source emission");
+    };
     assert!(
         error
             .args
