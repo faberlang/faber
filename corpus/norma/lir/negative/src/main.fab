@@ -137,6 +137,23 @@ main {
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res) (call.import imp9)) (ret)))))», "unknown-import")
     assert has_val_err(«(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params i32 f64) (rets i32)) (block bb0 (params (v0 i32) (v1 f64)) (inst (res (v2 i32)) (int add v0 v1)) (ret v2)))))», "type-mismatch")
 
+    # Same symbol under distinct IDs must retain the entire signature.
+    let string import_base ← «(import imp0 "__faber_rt_v1_text_eq" (sig (cc c) (params ptr ptr) (rets i8)))»
+    let string import_same ← «(import imp1 "__faber_rt_v1_text_eq" (sig (cc c) (params ptr ptr) (rets i8)))»
+
+    do {
+        let _ same ← lir.decode(«(lir (schema 1) (name "x") (imports § §))»(import_base, import_same))
+        assert lir.validate(same).length() ≡ 0
+    }
+    catch err {
+        assert false
+    }
+
+    assert has_val_err(«(lir (schema 1) (name "x") (imports § (import imp1 "__faber_rt_v1_text_eq" (sig (cc c) (params ptr) (rets i8)))))»(import_base), "type-mismatch")
+    assert has_val_err(«(lir (schema 1) (name "x") (imports § (import imp1 "__faber_rt_v1_text_eq" (sig (cc c) (params ptr i64) (rets i8)))))»(import_base), "type-mismatch")
+    assert has_val_err(«(lir (schema 1) (name "x") (imports § (import imp1 "__faber_rt_v1_text_eq" (sig (cc c) (params ptr ptr) (rets i64)))))»(import_base), "type-mismatch")
+    assert has_val_err(«(lir (schema 1) (name "x") (imports § (import imp1 "__faber_rt_v1_text_eq" (sig (cc fast) (params ptr ptr) (rets i8)))))»(import_base), "type-mismatch")
+
     # Multiple phases retain their diagnostic order, including duplicate and unreachable blocks.
     do {
         let _ valid ← lir.decode(«(lir (schema 1) (name "x") (functions §))»(fn_ok))
