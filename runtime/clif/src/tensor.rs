@@ -6831,6 +6831,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_checked(
     unsafe { register(arena, converted, &[handle]) }
 }
 
+#[path = "tensor_store.rs"]
 mod store;
 use store::trap_store_element_kind;
 pub(crate) use store::{
