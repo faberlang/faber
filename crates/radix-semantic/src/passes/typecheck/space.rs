@@ -3017,7 +3017,9 @@ fn reconstruct_hir_space_expr(
         }
         HirSpaceExprKind::Binary { .. } => None,
     }
+}
 
+impl TypeChecker<'_> {
     pub(crate) fn space_def_display_name(&self, space_def_id: DefId) -> String {
         self.path_namespace_name(space_def_id)
             .and_then(|sym| self.interner.map(|i| i.resolve(sym).to_owned()))
