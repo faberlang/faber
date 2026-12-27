@@ -1108,6 +1108,16 @@ fn space_method_size_bindings_roundtrip_and_change_digest() {
     let encoded = original.to_canonical_json().unwrap();
     let decoded = DeclarationSummary::from_canonical_json(&encoded).unwrap();
     assert_eq!(original, decoded);
+    let reloaded = decoded.to_file_interface().unwrap();
+    let Some(FileExportKind::Space(space)) =
+        reloaded.exports.get("Product").map(|export| &export.kind)
+    else {
+        panic!("expected product space");
+    };
+    assert_eq!(
+        space.domain.as_ref().unwrap().methods[0].size_bindings,
+        vec![("Side".into(), InterfaceIndexSnapshot::Literal(16))]
+    );
     assert_ne!(
         expect_provable(&original),
         expect_provable(&make_summary(3))
