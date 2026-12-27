@@ -913,7 +913,7 @@ impl FnLowerer<'_> {
             );
         }
         let payload = self.lower_typed_operand(payload_op, cursor, completed, None)?;
-        let value_ptr = self.box_to_value(payload, &mut cursor.insts)?;
+        let value_ptr = self.box_to_value_typed(payload, None, cursor, completed, 0)?;
         let import = self.imports.channel_set_opener();
         self.call_rt_import_void(&mut cursor.insts, import, &[channel_ptr, value_ptr]);
         Ok(())

@@ -116,7 +116,7 @@ impl FnLowerer<'_> {
                 }
             }
             (ValueRepr::Handle(HandleKind::Value), other) => {
-                let boxed = self.box_to_value(other, &mut cursor.insts)?;
+                let boxed = self.box_to_value_typed(other, None, cursor, completed, 0)?;
                 Ok(self.emit_convert(&mut cursor.insts, ConvertOp::Bitcast, boxed, Ty::I64))
             }
             (ValueRepr::RuntimeArray(_), LoweredValue::RuntimeArray { handle }) => {
