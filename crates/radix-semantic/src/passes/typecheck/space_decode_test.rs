@@ -246,6 +246,8 @@ space E { axis size shared ∈ [1] }
 space MethodClash = C × D
 space AxisClash = C × E
 space AxisClashReverse = E × C
+space Generic<size N> { axis size g ∈ [1] }
+space MissingSpecialization = Generic × C
 "#,
         config,
     );
@@ -260,6 +262,10 @@ space AxisClashReverse = E × C
             )
             .count(),
         3
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch))
     );
 }
 

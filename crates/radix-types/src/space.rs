@@ -356,6 +356,8 @@ pub struct SpaceMethodSpec {
 /// Name collision in a Cartesian product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceProductError {
+    /// A generic operand has not been specialized.
+    Unspecialized,
     /// Both sides expose the same axis name or identity.
     Axis(LexSymbol),
     /// A method conflicts with another method or an axis.
@@ -1035,9 +1037,12 @@ impl SpaceDomainMetrics {
 }
 
 impl SpaceDomainSpec {
-    /// Combine independent axes and predicates in Cartesian product order.
-    /// Returns the first conflicting axis name when either identity or name overlaps.
+    /// Combine independent axes, methods, and predicates in Cartesian product order.
+    /// Rejects unspecialized operands and conflicting axis or method names.
     pub fn product(&self, right: &Self) -> Result<Self, SpaceProductError> {
+        if !self.type_param_names.is_empty() || !right.type_param_names.is_empty() {
+            return Err(SpaceProductError::Unspecialized);
+        }
         for axis in &right.axes {
             if self
                 .axes

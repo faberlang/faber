@@ -397,18 +397,29 @@ impl TypeChecker<'_> {
                                 .validate_space_domain_metrics(&product, span)
                                 .then_some(product);
                         }
-                        Err(error) => {
-                            let (id, name) = match error {
-                                radix_types::space::SpaceProductError::Axis(name) => {
-                                    (DiagnosticId::SpaceDuplicateAxis, name)
-                                }
-                                radix_types::space::SpaceProductError::Method(name) => {
-                                    (DiagnosticId::SpaceDuplicateMethod, name)
-                                }
-                            };
+                        Err(radix_types::space::SpaceProductError::Unspecialized) => {
+                            self.emit_space_specialize_error(
+                                space_name,
+                                &SpaceSpecializeError::ArityMismatch,
+                                span,
+                            );
+                        }
+                        Err(radix_types::space::SpaceProductError::Axis(name)) => {
                             self.error_id_with_args(
                                 SemanticErrorKind::DefinitionDuplicate,
-                                id,
+                                DiagnosticId::SpaceDuplicateAxis,
+                                span,
+                                &[(
+                                    "name",
+                                    self.interner
+                                        .map_or_else(String::new, |i| i.resolve(name).to_owned()),
+                                )],
+                            );
+                        }
+                        Err(radix_types::space::SpaceProductError::Method(name)) => {
+                            self.error_id_with_args(
+                                SemanticErrorKind::DefinitionDuplicate,
+                                DiagnosticId::SpaceDuplicateMethod,
                                 span,
                                 &[(
                                     "name",
