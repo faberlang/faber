@@ -52,12 +52,12 @@ pub fn embedded_conversion_locale_pack(locale: &str) -> Result<LocalePack, Box<D
     crate::library::install_stdlib_bundle();
     let mut pack = load_embedded_locale_pack(locale)
         .map_err(|err| Box::new(embedded_load_diagnostic(locale, &err)))?;
-    merge_embedded_norma_locale(&mut pack)?;
+    prepare_embedded_reader(&mut pack)?;
     Ok(pack)
 }
 
-fn merge_embedded_norma_locale(pack: &mut LocalePack) -> Result<(), Box<Diagnostic>> {
-    radix_program::stdlib_bundle::merge_norma_locale(pack).map_err(|err| {
+fn prepare_embedded_reader(pack: &mut LocalePack) -> Result<(), Box<Diagnostic>> {
+    radix_program::stdlib_bundle::prepare_embedded_reader(pack).map_err(|err| {
         Box::new(crate::exit_status::config_diagnostic_error(
             radix::module::locale::format_locale_pack_load_error(&err),
         ))
@@ -93,7 +93,7 @@ pub fn embedded_locale_pack_loader() -> LocalePackLoader {
     LocalePackLoader::new(|locale| {
         crate::library::install_stdlib_bundle();
         let mut pack = load_embedded_locale_pack(locale).map_err(|err| err.to_string())?;
-        radix_program::stdlib_bundle::merge_norma_locale(&mut pack)
+        radix_program::stdlib_bundle::prepare_embedded_reader(&mut pack)
             .map_err(|err| err.to_string())?;
         Ok(pack)
     })
@@ -389,7 +389,11 @@ fn load_selected_locale_pack(
     crate::library::install_stdlib_bundle();
     if let Some(pack_path) = file_locale_pack_path(package_root, locale, cli_locale, manifest) {
         let mut pack = load_locale_pack_from_file(input, locale, &pack_path)?;
-        merge_embedded_norma_locale(&mut pack)?;
+        radix_program::stdlib_bundle::merge_norma_locale(&mut pack).map_err(|err| {
+            Box::new(crate::exit_status::config_diagnostic_error(
+                radix::module::locale::format_locale_pack_load_error(&err),
+            ))
+        })?;
         return Ok(pack);
     }
     let mut pack = load_embedded_locale_pack(locale).map_err(|err| {
@@ -404,7 +408,7 @@ fn load_selected_locale_pack(
             .with_file(input.display().to_string()),
         ));
     }
-    merge_embedded_norma_locale(&mut pack)?;
+    prepare_embedded_reader(&mut pack)?;
     Ok(pack)
 }
 
