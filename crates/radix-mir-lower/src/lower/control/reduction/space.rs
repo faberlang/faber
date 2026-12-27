@@ -46,10 +46,10 @@ impl FunctionBuilder<'_> {
             || !reduction.lockstep.is_empty()
             || reduction.filum.is_some()
             || self.is_device_lowering()
-            || matches!(op, Op::ArgMax | Op::ArgMin | Op::Param(_))
+            || matches!(op, Op::Param(_))
         {
             self.errors
-                .push(MirError::not_yet(expr.span, "grouped, device, or arg-extremum space reduction"));
+                .push(MirError::not_yet(expr.span, "grouped, device, or custom space reduction"));
             return None;
         }
         let Type::Space(space) = self.normalized_type(source.ty?).clone() else {
@@ -97,9 +97,9 @@ impl FunctionBuilder<'_> {
         let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let accumulator_ty = match op {
             Op::All | Op::Any => boolean,
-            Op::Max | Op::Min => term_ty,
+            Op::Max | Op::Min | Op::ArgMax | Op::ArgMin => term_ty,
             Op::Sum | Op::Product | Op::Count | Op::First => result_ty,
-            Op::ArgMax | Op::ArgMin | Op::Param(_) => return None,
+            Op::Param(_) => return None,
         };
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
@@ -131,6 +131,9 @@ impl FunctionBuilder<'_> {
             None => None,
         };
         if descriptor.is_empty() || descriptor.is_constantly_false {
+            if matches!(op, Op::ArgMax | Op::ArgMin) {
+                return Some(identity.unwrap_or(MirOperand::Constant(MirConstant::Nil)));
+            }
             if op == Op::First {
                 return Some(MirOperand::Temp(buckets[0].accumulator));
             }
@@ -373,6 +376,17 @@ impl FunctionBuilder<'_> {
             Some(())
         })?;
         self.switch_to(after);
+        if matches!(op, Op::ArgMax | Op::ArgMin) {
+            return self.finish_space_arg_extremum(
+                &descriptor,
+                &buckets[0],
+                point_ty,
+                result_ty,
+                identity,
+                filter.is_none() && !matches!(self.types.get(result_ty.semantic_id()), Type::Option(_)),
+                expr.span,
+            );
+        }
         if op == Op::First {
             return Some(MirOperand::Temp(buckets[0].accumulator));
         }

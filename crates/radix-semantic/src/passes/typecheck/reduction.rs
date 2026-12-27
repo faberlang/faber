@@ -1446,15 +1446,22 @@ pub(super) fn check_reduction_expr(
         space_domain.is_some(),
         span,
     );
-    let result = reduction_result_type(
-        checker,
-        op,
-        element,
-        term_ty,
-        rank,
-        grouped,
-        grouped_arg_axis,
-    );
+    let result = if space_domain.is_some()
+        && !grouped
+        && matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin)
+    {
+        element
+    } else {
+        reduction_result_type(
+            checker,
+            op,
+            element,
+            term_ty,
+            rank,
+            grouped,
+            grouped_arg_axis,
+        )
+    };
     let extremum = matches!(
         op,
         HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::ArgMax | HirReductionOp::ArgMin

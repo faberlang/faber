@@ -23,8 +23,45 @@ space Small { axis signed x ∈ [1, 2, 3] without x ≡ 2 }
 space Unsorted { axis signed x ∈ [3, 1, 2] without x ≡ 2 }
 space NoMembers { axis signed x ∈ [1, 2] without x ≻ 0 }
 space Empty { axis size x ∈ 0 ‥ 0 }
+space Tied { axis signed x ∈ [9, -4, 2] axis signed y ∈ [3, 1] without x ≡ 9 }
+space FloatScores { axis signed x ∈ [0, 1, 2] }
 fn pattern_probe() → signed { return ∑ from Small mut [x] { x ← x + 1 return x } }
+fn arg_pattern_probe() → point<Small> { return reduce via argmax from Small let [x] ∴ x }
 fn demo() {
+    let point<Small> rank_one ← arg_pattern_probe()
+    assert rank_one.x ≡ 3
+    let point<Patches> high ← reduce via argmax from Patches let p ∴ p.samples()
+    let point<Patches> low ← reduce via argmin from Patches let [edge, channels] ∴ edge * edge * channels
+    assert high.edge ≡ 8
+    assert high.channels ≡ 4
+    assert high.samples() ≡ 256
+    assert low.edge ≡ 2
+    assert low.channels ≡ 1
+    mut unsigned reference_score ← 0
+    mut unsigned reference_edge ← 0
+    mut unsigned reference_channels ← 0
+    for from Patches let p {
+        if p.samples() ≻ reference_score {
+            reference_score ← p.samples()
+            reference_edge ← p.edge
+            reference_channels ← p.channels
+        }
+    }
+    assert high.edge ≡ reference_edge
+    assert high.channels ≡ reference_channels
+    let point<Tied> tied ← reduce via argmax from Tied let p ∴ when p.x ≡ 9 then 100 else 1
+    assert tied.x ≡ -4
+    assert tied.y ≡ 3
+    let _ no_arg ← reduce via argmax from Tied let p if false ∴ p.x
+    assert no_arg ≡ null
+    let _ empty_arg ← reduce via argmin from Empty let p ∴ p.x
+    assert empty_arg ≡ null
+    let _ excluded_arg ← reduce via argmax from NoMembers let p ∴ p.x
+    assert excluded_arg ≡ null
+    let point<FloatScores> float_high ← reduce via argmax from FloatScores let p ∴ when p.x ≡ 0 then NaN else (p.x ↦ f64)
+    let point<FloatScores> float_low ← reduce via argmin from FloatScores let p ∴ when p.x ≡ 0 then NaN else (p.x ↦ f64)
+    assert float_high.x ≡ 2
+    assert float_low.x ≡ 1
     assert (∑ from Patches let p ∴ p.samples()) ≡ 624
     assert (reduce via sum from Patches let [edge, channels] ∴ edge * edge * channels) ≡ 624
     assert (reduce via product from Small let p ∴ p.x) ≡ 3
@@ -141,6 +178,30 @@ fn demo() {
             if aggregate.kind == radix_mir::MirAggregateKind::Point)
             }),
         "destructured reduction must not allocate points: {dump}"
+    );
+    let arg_pattern = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| parsed.interner.resolve(name) == "arg_pattern_probe")
+        })
+        .expect("arg-pattern probe");
+    assert_eq!(
+        arg_pattern
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter(|statement| {
+                matches!(&statement.kind, radix_mir::MirStatementKind::Construct { aggregate, .. }
+                if aggregate.kind == radix_mir::MirAggregateKind::Point)
+            })
+            .count(),
+        1,
+        "the destructured fold must construct only the winning point: {dump}"
     );
     let demo = lowered
         .validated
