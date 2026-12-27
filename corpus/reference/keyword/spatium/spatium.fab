@@ -10,7 +10,7 @@ canonical = true
 summary = "Declare a finite space and visit typed points in it."
 syntax = "space Patch<size Side> { axis size edge ∈ [2, 4, 8] }"
 aliases = ["space", "point"]
-related = ["axis", "itera", "cum", "sine"]
+related = ["axis", "itera"]
 locale = "en"
 
 [case.expect]
