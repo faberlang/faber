@@ -1,4 +1,5 @@
 use crate::module::RustCodegen;
+use radix_codegen_shared::Codegen;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirItem, HirItemKind, HirModule,
     HirSpaceDecl, HirStatement, HirStatementKind,
