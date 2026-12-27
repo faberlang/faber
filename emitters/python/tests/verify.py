@@ -663,7 +663,19 @@ from contextlib import redirect_stderr
 m = runpy.run_path(sys.argv[1])
 _store, _store_inf, _store_ranged = m["_store"], m["_store_inf"], m["_store_ranged"]
 _shift, _show, _cell, _expand = m["_shift"], m["_show"], m["_cell"], m["_expand"]
+_Byte = m["_Byte"]
 words = ("true", "false", "none", "tuple")
+
+# Ranged integer slots display bytes and overflow values in decimal.
+assert _show(_store_ranged(_Byte(65), "u8", "trapping", 0, 255, ""), words) == "65"
+buf = io.StringIO()
+try:
+    with redirect_stderr(buf):
+        _store_ranged(_Byte(200), "i8", "trapping", -128, 127, " (declaration of `x`)")
+    raise AssertionError("expected ranged byte overflow trap")
+except SystemExit as exc:
+    assert exc.code == 70, exc.code
+assert buf.getvalue() == "error: 200 does not fit in `trapping<i8, -128‥128>` (declaration of `x`) (integer overflow)\n", buf.getvalue()
 
 # _show formatting for range values.
 assert _show(range(2, 5), words) == "2‥5"
