@@ -340,7 +340,8 @@ pub(super) fn classify_static_expr<'a>(
         | HirExpressionKind::Scan { .. }
         | HirExpressionKind::ShapedConversion(_)
         | HirExpressionKind::ShapedConversionAssign(_)
-        | HirExpressionKind::ShapedCompare { .. } => StaticExprAction::None,
+        | HirExpressionKind::ShapedCompare { .. }
+        | HirExpressionKind::PointConstruct { .. } => StaticExprAction::None,
     }
 }
 

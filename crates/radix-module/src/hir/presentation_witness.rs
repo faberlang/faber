@@ -284,6 +284,40 @@ impl HirVisitor for TypeSiteRegistry {
                 }
             }
             radix_hir::HirItemKind::Import(_) => {}
+            radix_hir::HirItemKind::Space(space) => {
+                for (ordinal, axis) in space.axes.iter().enumerate() {
+                    register_site(
+                        &mut self.sites,
+                        owner.clone(),
+                        radix_hir::HirTypeSlot::Field(u32::try_from(ordinal).unwrap_or(u32::MAX)),
+                        axis.ty,
+                    );
+                    register_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(axis.def_id),
+                        radix_hir::HirTypeSlot::Declared,
+                        axis.ty,
+                    );
+                    register_annotation_sites(
+                        &mut self.sites,
+                        &radix_hir::HirOwnerRef::Def(axis.def_id),
+                        &axis.annotations,
+                    );
+                }
+                for method in &space.methods {
+                    register_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(method.def_id),
+                        radix_hir::HirTypeSlot::Return,
+                        method.ret_ty,
+                    );
+                    register_annotation_sites(
+                        &mut self.sites,
+                        &radix_hir::HirOwnerRef::Def(method.def_id),
+                        &method.annotations,
+                    );
+                }
+            }
         }
         walk_item(self, item);
     }

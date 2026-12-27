@@ -438,7 +438,8 @@ impl<'a> LoweringContextCollector<'a> {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Import(_)
-                | HirItemKind::Schema(_) => {}
+                | HirItemKind::Schema(_)
+                | HirItemKind::Space(_) => {}
             }
         }
     }
@@ -1841,7 +1842,8 @@ pub(super) fn function_param_map(
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Import(_)
             | HirItemKind::Schema(_)
-            | HirItemKind::Constant(_) => {}
+            | HirItemKind::Constant(_)
+            | HirItemKind::Space(_) => {}
         }
     }
     params
@@ -1898,7 +1900,7 @@ impl HirVisitor for LoweringContextCollector<'_> {
             HirItemKind::Interface(interface) => {
                 self.record_interface_item(item.def_id, interface);
             }
-            HirItemKind::TypeAlias(_) | HirItemKind::Schema(_) | HirItemKind::Constant(_) => {}
+            HirItemKind::TypeAlias(_) | HirItemKind::Schema(_) | HirItemKind::Constant(_) | HirItemKind::Space(_) => {}
         }
     }
 }

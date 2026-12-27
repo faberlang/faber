@@ -545,6 +545,60 @@ fn collect_item_defs(items: &[radix_hir::HirItem], registry: &mut FxHashSet<radi
                     registry.insert(ii.def_id);
                 }
             }
+            HirItemKind::Space(space) => {
+                for tp in &space.type_params {
+                    registry.insert(tp.def_id);
+                }
+                for axis in &space.axes {
+                    registry.insert(axis.def_id);
+                    for ann in &axis.annotations {
+                        collect_annotation_defs(ann, registry);
+                    }
+                    collect_expr_defs(&axis.domain, registry);
+                }
+                if let Some(derived) = &space.derived {
+                    collect_space_expr_defs(derived, registry);
+                }
+                for constraint in &space.constraints {
+                    for ann in &constraint.annotations {
+                        collect_annotation_defs(ann, registry);
+                    }
+                    collect_expr_defs(&constraint.predicate, registry);
+                }
+                for method in &space.methods {
+                    registry.insert(method.def_id);
+                    for ann in &method.annotations {
+                        collect_annotation_defs(ann, registry);
+                    }
+                    collect_expr_defs(&method.body, registry);
+                }
+            }
+        }
+    }
+}
+
+fn collect_space_expr_defs(
+    space: &radix_hir::HirSpaceExpr,
+    registry: &mut FxHashSet<radix_types::DefId>,
+) {
+    match &space.kind {
+        radix_hir::HirSpaceExprKind::Named { .. } => {}
+        radix_hir::HirSpaceExprKind::Paren(inner)
+        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
+            collect_space_expr_defs(inner, registry);
+        }
+        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+            collect_space_expr_defs(base, registry);
+            for constraint in constraints {
+                for ann in &constraint.annotations {
+                    collect_annotation_defs(ann, registry);
+                }
+                collect_expr_defs(&constraint.predicate, registry);
+            }
+        }
+        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+            collect_space_expr_defs(left, registry);
+            collect_space_expr_defs(right, registry);
         }
     }
 }
@@ -1274,6 +1328,19 @@ fn collect_expr_defs(
                 }
             }
         }
+        HirExpressionKind::PointConstruct { space, fields, .. } => {
+            collect_space_expr_defs(space, registry);
+            for entry in fields {
+                if let radix_hir::HirObjectKey::Computed(ref e)
+                | radix_hir::HirObjectKey::Spread(ref e) = entry.key
+                {
+                    collect_expr_defs(e, registry);
+                }
+                if let Some(ref v) = entry.value {
+                    collect_expr_defs(v, registry);
+                }
+            }
+        }
         HirExpressionKind::Conversion {
             source, recovery, ..
         }
@@ -1845,6 +1912,45 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     }
                 }
             }
+            HirExpressionKind::PointConstruct { space, fields, .. } => {
+                fn collect_space_expr_ids(
+                    space: &radix_hir::HirSpaceExpr,
+                    registry: &mut FxHashSet<radix_hir::HirId>,
+                ) {
+                    registry.insert(space.id);
+                    match &space.kind {
+                        radix_hir::HirSpaceExprKind::Named { .. } => {}
+                        radix_hir::HirSpaceExprKind::Paren(inner)
+                        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
+                            collect_space_expr_ids(inner, registry);
+                        }
+                        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+                            collect_space_expr_ids(base, registry);
+                            for constraint in constraints {
+                                for ann in &constraint.annotations {
+                                    collect_annotation(ann, registry);
+                                }
+                                collect_expr(&constraint.predicate, registry);
+                            }
+                        }
+                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                            collect_space_expr_ids(left, registry);
+                            collect_space_expr_ids(right, registry);
+                        }
+                    }
+                }
+                collect_space_expr_ids(space, registry);
+                for entry in fields {
+                    if let radix_hir::HirObjectKey::Computed(ref e)
+                    | radix_hir::HirObjectKey::Spread(ref e) = entry.key
+                    {
+                        collect_expr(e, registry);
+                    }
+                    if let Some(ref v) = entry.value {
+                        collect_expr(v, registry);
+                    }
+                }
+            }
             HirExpressionKind::Conversion {
                 source, recovery, ..
             }
@@ -1967,6 +2073,26 @@ pub(crate) fn collect_hir_registry_for_hir<'a>(
                     && let Some(authored) = &statica.authored
                 {
                     collect_expr(authored, &mut registry);
+                }
+            }
+            radix_hir::HirItemKind::Space(space) => {
+                for axis in &space.axes {
+                    for ann in &axis.annotations {
+                        collect_annotation(ann, &mut registry);
+                    }
+                    collect_expr(&axis.domain, &mut registry);
+                }
+                for constraint in &space.constraints {
+                    for ann in &constraint.annotations {
+                        collect_annotation(ann, &mut registry);
+                    }
+                    collect_expr(&constraint.predicate, &mut registry);
+                }
+                for method in &space.methods {
+                    for ann in &method.annotations {
+                        collect_annotation(ann, &mut registry);
+                    }
+                    collect_expr(&method.body, &mut registry);
                 }
             }
             _ => {}
@@ -3015,6 +3141,79 @@ fn validate_referential_integrity_inner(
                     }
                 }
             }
+            HirItemKind::Space(space) => {
+                checks.check_symbol(space.name)?;
+                for tp in &space.type_params {
+                    validate_type_param(tp, checks)?;
+                }
+                if let Some(derived) = &space.derived {
+                    validate_space_expr(derived, checks)?;
+                }
+                for axis in &space.axes {
+                    checks.check_symbol(axis.name)?;
+                    checks.check_type(axis.ty)?;
+                    validate_expr(&axis.domain, checks)?;
+                }
+                for constraint in &space.constraints {
+                    validate_expr(&constraint.predicate, checks)?;
+                }
+                for method in &space.methods {
+                    checks.check_symbol(method.name)?;
+                    checks.check_type(method.ret_ty)?;
+                    validate_expr(&method.body, checks)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_space_expr(
+        space: &radix_hir::HirSpaceExpr,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        match &space.kind {
+            radix_hir::HirSpaceExprKind::Named { def_id, path } => {
+                if let Some(def_id) = def_id {
+                    checks.check_def(*def_id)?;
+                }
+                for sym in path {
+                    checks.check_symbol(*sym)?;
+                }
+            }
+            radix_hir::HirSpaceExprKind::Paren(inner) => {
+                validate_space_expr(inner, checks)?;
+            }
+            radix_hir::HirSpaceExprKind::Specialize { base, args } => {
+                validate_space_expr(base, checks)?;
+                for arg in args {
+                    match arg {
+                        radix_types::AppliedArg::Type(id) => checks.check_type(*id)?,
+                        radix_types::AppliedArg::Size(id) => checks.check_index(*id)?,
+                        radix_types::AppliedArg::Policy(
+                            radix_types::GenericPolicyArg::Policy(sym)
+                            | radix_types::GenericPolicyArg::Param(sym),
+                        ) => checks.check_symbol(*sym)?,
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
+                            _,
+                        )) => {
+                            return Err(HirArtifactError::MalformedSnapshot {
+                                kind: "types",
+                                detail: "unsolved policy hole in space specialization".to_owned(),
+                            });
+                        }
+                    }
+                }
+            }
+            radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+                validate_space_expr(base, checks)?;
+                for constraint in constraints {
+                    validate_expr(&constraint.predicate, checks)?;
+                }
+            }
+            radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                validate_space_expr(left, checks)?;
+                validate_space_expr(right, checks)?;
+            }
         }
         Ok(())
     }
@@ -3804,6 +4003,28 @@ fn validate_referential_integrity_inner(
                     }
                 }
             }
+            HirExpressionKind::PointConstruct {
+                space,
+                target,
+                fields,
+            } => {
+                validate_space_expr(space, checks)?;
+                checks.check_type(*target)?;
+                for entry in fields {
+                    match &entry.key {
+                        radix_hir::HirObjectKey::Ident(s) | radix_hir::HirObjectKey::String(s) => {
+                            checks.check_symbol(*s)?
+                        }
+                        radix_hir::HirObjectKey::Computed(e)
+                        | radix_hir::HirObjectKey::Spread(e) => {
+                            validate_expr(e, checks)?;
+                        }
+                    }
+                    if let Some(ref v) = entry.value {
+                        validate_expr(v, checks)?;
+                    }
+                }
+            }
             HirExpressionKind::Conversion {
                 route,
                 source,
@@ -4380,6 +4601,48 @@ fn validate_referential_integrity_inner(
                 for m in members {
                     checks.check_type(*m)?;
                 }
+            }
+            radix_types::Type::Space(def_id) => {
+                checks.check_def(*def_id)?;
+            }
+            radix_types::Type::Point(space) => {
+                fn check_space_ref(
+                    space: &radix_types::SpaceRef,
+                    checks: &IntegrityChecks<'_>,
+                ) -> Result<(), HirArtifactError> {
+                    match space {
+                        radix_types::SpaceRef::Named(def_id) => checks.check_def(*def_id),
+                        radix_types::SpaceRef::Specialize { base, args } => {
+                            check_space_ref(base, checks)?;
+                            for arg in args {
+                                match arg {
+                                    radix_types::AppliedArg::Type(id) => checks.check_type(*id)?,
+                                    radix_types::AppliedArg::Size(id) => checks.check_index(*id)?,
+                                    radix_types::AppliedArg::Policy(
+                                        radix_types::GenericPolicyArg::Policy(sym)
+                                        | radix_types::GenericPolicyArg::Param(sym),
+                                    ) => checks.check_symbol(*sym)?,
+                                    radix_types::AppliedArg::Policy(
+                                        radix_types::GenericPolicyArg::Infer(_),
+                                    ) => {
+                                        return Err(HirArtifactError::MalformedSnapshot {
+                                            kind: "types",
+                                            detail: "unsolved policy hole in space point type"
+                                                .to_owned(),
+                                        });
+                                    }
+                                }
+                            }
+                            Ok(())
+                        }
+                        radix_types::SpaceRef::Refine { base, .. } => check_space_ref(base, checks),
+                        radix_types::SpaceRef::Binary { left, right, .. } => {
+                            check_space_ref(left, checks)?;
+                            check_space_ref(right, checks)
+                        }
+                    }
+                }
+                check_space_ref(space, checks)?;
             }
         }
         Ok(())

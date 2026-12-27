@@ -34,6 +34,7 @@ use crate::nodes::{
     HirExpression, HirExpressionKind, HirField, HirFunction, HirImportItem, HirItem, HirItemKind,
     HirLocal, HirMatchArm, HirMethod, HirModule, HirNonNullKind, HirObjectField, HirObjectKey,
     HirOptionalChainKind, HirParam, HirPattern, HirShapedConversion, HirShapedConversionAssign,
+    HirSpaceAxis, HirSpaceConstraint, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind, HirSpaceMethod,
     HirStatement, HirStatementKind, HirTypeParam, HirVariant,
 };
 use radix_lexer::Symbol;
@@ -164,6 +165,31 @@ pub trait HirVisitor: Sized {
         walk_annotation(self, annotation);
     }
 
+    /// Visit a `spatium` declaration payload through [`walk_space`].
+    fn visit_space(&mut self, space: &HirSpaceDecl) {
+        walk_space(self, space);
+    }
+
+    /// Visit a `spatium` axis declaration through [`walk_space_axis`].
+    fn visit_space_axis(&mut self, axis: &HirSpaceAxis) {
+        walk_space_axis(self, axis);
+    }
+
+    /// Visit a `spatium` constraint predicate through [`walk_space_constraint`].
+    fn visit_space_constraint(&mut self, constraint: &HirSpaceConstraint) {
+        walk_space_constraint(self, constraint);
+    }
+
+    /// Visit a `spatium` method declaration through [`walk_space_method`].
+    fn visit_space_method(&mut self, method: &HirSpaceMethod) {
+        walk_space_method(self, method);
+    }
+
+    /// Visit a computational space domain algebra expression through [`walk_space_expr`].
+    fn visit_space_expr(&mut self, space: &HirSpaceExpr) {
+        walk_space_expr(self, space);
+    }
+
     /// Observe a definition event with its resolved identity and interned local name.
     ///
     /// Defaults report declarations, generic/value parameters, locals, pattern
@@ -262,6 +288,75 @@ pub fn walk_item<V: HirVisitor>(visitor: &mut V, item: &HirItem) {
             for item in &import.items {
                 visitor.visit_import_item(item);
             }
+        }
+        HirItemKind::Space(space) => {
+            visitor.visit_def(item.def_id, space.name);
+            visitor.visit_space(space);
+        }
+    }
+}
+
+/// Walk a `spatium` declaration's generic parameters, derived expression, axes, constraints, and methods.
+pub fn walk_space<V: HirVisitor>(visitor: &mut V, space: &HirSpaceDecl) {
+    for type_param in &space.type_params {
+        visitor.visit_type_param(type_param);
+    }
+    if let Some(derived) = &space.derived {
+        visitor.visit_space_expr(derived);
+    }
+    for axis in &space.axes {
+        visitor.visit_space_axis(axis);
+    }
+    for constraint in &space.constraints {
+        visitor.visit_space_constraint(constraint);
+    }
+    for method in &space.methods {
+        visitor.visit_space_method(method);
+    }
+}
+
+/// Report an axis definition, then visit its annotations and domain expression.
+pub fn walk_space_axis<V: HirVisitor>(visitor: &mut V, axis: &HirSpaceAxis) {
+    visitor.visit_def(axis.def_id, axis.name);
+    for annotation in &axis.annotations {
+        visitor.visit_annotation(annotation);
+    }
+    visitor.visit_expr(&axis.domain);
+}
+
+/// Visit a `spatium` constraint's annotations and predicate expression.
+pub fn walk_space_constraint<V: HirVisitor>(visitor: &mut V, constraint: &HirSpaceConstraint) {
+    for annotation in &constraint.annotations {
+        visitor.visit_annotation(annotation);
+    }
+    visitor.visit_expr(&constraint.predicate);
+}
+
+/// Report a `spatium` method definition, then visit its annotations and body expression.
+pub fn walk_space_method<V: HirVisitor>(visitor: &mut V, method: &HirSpaceMethod) {
+    visitor.visit_def(method.def_id, method.name);
+    for annotation in &method.annotations {
+        visitor.visit_annotation(annotation);
+    }
+    visitor.visit_expr(&method.body);
+}
+
+/// Walk a computational space domain algebra expression in source order.
+pub fn walk_space_expr<V: HirVisitor>(visitor: &mut V, space: &HirSpaceExpr) {
+    match &space.kind {
+        HirSpaceExprKind::Named { .. } => {}
+        HirSpaceExprKind::Paren(inner) | HirSpaceExprKind::Specialize { base: inner, .. } => {
+            visitor.visit_space_expr(inner);
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            visitor.visit_space_expr(base);
+            for constraint in constraints {
+                visitor.visit_space_constraint(constraint);
+            }
+        }
+        HirSpaceExprKind::Binary { left, right, .. } => {
+            visitor.visit_space_expr(left);
+            visitor.visit_space_expr(right);
         }
     }
 }
@@ -848,6 +943,12 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_expr(opener);
             }
         }
+        HirExpressionKind::PointConstruct { space, fields, .. } => {
+            visitor.visit_space_expr(space);
+            for field in fields {
+                visitor.visit_object_field(field);
+            }
+        }
     }
 }
 
@@ -1119,6 +1220,31 @@ pub trait HirVisitorMut: Sized {
         walk_annotation_mut(self, annotation);
     }
 
+    /// Visit a mutable `spatium` declaration payload through [`walk_space_mut`].
+    fn visit_space_mut(&mut self, space: &mut HirSpaceDecl) {
+        walk_space_mut(self, space);
+    }
+
+    /// Visit a mutable `spatium` axis declaration through [`walk_space_axis_mut`].
+    fn visit_space_axis_mut(&mut self, axis: &mut HirSpaceAxis) {
+        walk_space_axis_mut(self, axis);
+    }
+
+    /// Visit a mutable `spatium` constraint predicate through [`walk_space_constraint_mut`].
+    fn visit_space_constraint_mut(&mut self, constraint: &mut HirSpaceConstraint) {
+        walk_space_constraint_mut(self, constraint);
+    }
+
+    /// Visit a mutable `spatium` method declaration through [`walk_space_method_mut`].
+    fn visit_space_method_mut(&mut self, method: &mut HirSpaceMethod) {
+        walk_space_method_mut(self, method);
+    }
+
+    /// Visit a mutable space domain algebra expression through [`walk_space_expr_mut`].
+    fn visit_space_expr_mut(&mut self, space: &mut HirSpaceExpr) {
+        walk_space_expr_mut(self, space);
+    }
+
     /// Observe a copied definition identity/name with the same events as [`HirVisitor`].
     ///
     /// The default does nothing. Copies discourage rewriting identity through
@@ -1210,6 +1336,78 @@ pub fn walk_item_mut<V: HirVisitorMut>(visitor: &mut V, item: &mut HirItem) {
             for item in &mut import.items {
                 visitor.visit_import_item_mut(item);
             }
+        }
+        HirItemKind::Space(space) => {
+            visitor.visit_def(item.def_id, space.name);
+            visitor.visit_space_mut(space);
+        }
+    }
+}
+
+/// Walk a mutable `spatium` declaration's generic parameters, derived expression, axes, constraints, and methods.
+pub fn walk_space_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpaceDecl) {
+    for type_param in &mut space.type_params {
+        visitor.visit_type_param_mut(type_param);
+    }
+    if let Some(derived) = &mut space.derived {
+        visitor.visit_space_expr_mut(derived);
+    }
+    for axis in &mut space.axes {
+        visitor.visit_space_axis_mut(axis);
+    }
+    for constraint in &mut space.constraints {
+        visitor.visit_space_constraint_mut(constraint);
+    }
+    for method in &mut space.methods {
+        visitor.visit_space_method_mut(method);
+    }
+}
+
+/// Report an axis definition, then visit its mutable annotations and domain expression.
+pub fn walk_space_axis_mut<V: HirVisitorMut>(visitor: &mut V, axis: &mut HirSpaceAxis) {
+    visitor.visit_def(axis.def_id, axis.name);
+    for annotation in &mut axis.annotations {
+        visitor.visit_annotation_mut(annotation);
+    }
+    visitor.visit_expr_mut(&mut axis.domain);
+}
+
+/// Visit a mutable `spatium` constraint's annotations and predicate expression.
+pub fn walk_space_constraint_mut<V: HirVisitorMut>(
+    visitor: &mut V,
+    constraint: &mut HirSpaceConstraint,
+) {
+    for annotation in &mut constraint.annotations {
+        visitor.visit_annotation_mut(annotation);
+    }
+    visitor.visit_expr_mut(&mut constraint.predicate);
+}
+
+/// Report a `spatium` method definition, then visit its mutable annotations and body expression.
+pub fn walk_space_method_mut<V: HirVisitorMut>(visitor: &mut V, method: &mut HirSpaceMethod) {
+    visitor.visit_def(method.def_id, method.name);
+    for annotation in &mut method.annotations {
+        visitor.visit_annotation_mut(annotation);
+    }
+    visitor.visit_expr_mut(&mut method.body);
+}
+
+/// Walk a mutable space domain algebra expression in source order.
+pub fn walk_space_expr_mut<V: HirVisitorMut>(visitor: &mut V, space: &mut HirSpaceExpr) {
+    match &mut space.kind {
+        HirSpaceExprKind::Named { .. } => {}
+        HirSpaceExprKind::Paren(inner) | HirSpaceExprKind::Specialize { base: inner, .. } => {
+            visitor.visit_space_expr_mut(inner);
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            visitor.visit_space_expr_mut(base);
+            for constraint in constraints {
+                visitor.visit_space_constraint_mut(constraint);
+            }
+        }
+        HirSpaceExprKind::Binary { left, right, .. } => {
+            visitor.visit_space_expr_mut(left);
+            visitor.visit_space_expr_mut(right);
         }
     }
 }
@@ -1740,6 +1938,12 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         HirExpressionKind::Route { opener, .. } => {
             if let Some(opener) = opener {
                 visitor.visit_expr_mut(opener);
+            }
+        }
+        HirExpressionKind::PointConstruct { space, fields, .. } => {
+            visitor.visit_space_expr_mut(space);
+            for field in fields {
+                visitor.visit_object_field_mut(field);
             }
         }
     }

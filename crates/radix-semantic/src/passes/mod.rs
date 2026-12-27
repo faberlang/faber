@@ -504,6 +504,10 @@ mod return_path_test;
 mod schema_resolve_test;
 
 #[cfg(test)]
+#[path = "space_resolve_test.rs"]
+mod space_resolve_test;
+
+#[cfg(test)]
 #[path = "typecheck_test.rs"]
 mod typecheck_test;
 

@@ -1131,6 +1131,8 @@ pub enum SummaryNominalKind {
     Enum,
     /// Interface/contract nominal.
     Interface,
+    /// Computational space nominal (`spatium`).
+    Space,
 }
 
 /// Compiler-owned builtin nominal identity.
@@ -1546,6 +1548,45 @@ pub enum SummaryType {
         /// Pop direction.
         direction: HeapDirection,
     },
+    /// Computational space point (`punctum<S>` / `point<S>`).
+    Point {
+        /// Referenced space expression.
+        space: Box<SummarySpaceRef>,
+    },
+}
+
+/// Portable space reference inside a declaration summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceRef {
+    /// Nominal space reference.
+    Named {
+        /// Anchored nominal target.
+        nominal: SummaryNominalType,
+    },
+    /// Generic specialization.
+    Specialize {
+        /// Base space reference.
+        base: Box<SummarySpaceRef>,
+        /// Applied generic arguments.
+        args: Vec<SummaryAppliedArg>,
+    },
+    /// Inline refinement block.
+    Refine {
+        /// Base space reference.
+        base: Box<SummarySpaceRef>,
+        /// Refinement byte range.
+        span: (u32, u32),
+    },
+    /// Binary domain algebra operation.
+    Binary {
+        /// Left operand.
+        left: Box<SummarySpaceRef>,
+        /// Operator.
+        op: radix_module::syntax::SpaceBinOp,
+        /// Right operand.
+        right: Box<SummarySpaceRef>,
+    },
 }
 
 struct BuildContext<'a> {
@@ -1800,6 +1841,62 @@ impl BuildContext<'_> {
                 capacity: capacity.as_ref().map(build_index),
                 direction: *direction,
             },
+            InterfaceTypeSnapshot::Point(space) => SummaryType::Point {
+                space: Box::new(self.build_space_ref(label, space)),
+            },
+        }
+    }
+
+    fn build_space_ref(
+        &mut self,
+        label: &str,
+        space: &radix_semantic::file_interface::InterfaceSpaceRef,
+    ) -> SummarySpaceRef {
+        match space {
+            radix_semantic::file_interface::InterfaceSpaceRef::Named(nominal) => {
+                SummarySpaceRef::Named {
+                    nominal: self.anchor_nominal(label, nominal),
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Specialize { base, args } => {
+                SummarySpaceRef::Specialize {
+                    base: Box::new(self.build_space_ref(label, base)),
+                    args: args
+                        .iter()
+                        .map(|arg| match arg {
+                            InterfaceAppliedArg::Type(ty) => {
+                                SummaryAppliedArg::Type(self.build_type(label, ty))
+                            }
+                            InterfaceAppliedArg::Size(index) => {
+                                SummaryAppliedArg::Size(build_index(index))
+                            }
+                            InterfaceAppliedArg::Via(policy) => {
+                                SummaryAppliedArg::Via(match policy {
+                                    InterfacePolicyArg::Policy(name) => {
+                                        SummaryPolicyArg::Policy(name.clone())
+                                    }
+                                    InterfacePolicyArg::Param(name) => {
+                                        SummaryPolicyArg::Param(name.clone())
+                                    }
+                                })
+                            }
+                        })
+                        .collect(),
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Refine { base, span } => {
+                SummarySpaceRef::Refine {
+                    base: Box::new(self.build_space_ref(label, base)),
+                    span: *span,
+                }
+            }
+            radix_semantic::file_interface::InterfaceSpaceRef::Binary { left, op, right } => {
+                SummarySpaceRef::Binary {
+                    left: Box::new(self.build_space_ref(label, left)),
+                    op: *op,
+                    right: Box::new(self.build_space_ref(label, right)),
+                }
+            }
         }
     }
 
@@ -2046,6 +2143,7 @@ impl DeclarationSummary {
                 FileExportKind::Struct(_) => Some(SummaryNominalKind::Struct),
                 FileExportKind::Enum(_) => Some(SummaryNominalKind::Enum),
                 FileExportKind::Interface(_) => Some(SummaryNominalKind::Interface),
+                FileExportKind::Space(_) => Some(SummaryNominalKind::Space),
                 FileExportKind::Function(_)
                 | FileExportKind::TypeAlias(_)
                 | FileExportKind::Const(..) => None,
@@ -2322,6 +2420,13 @@ impl DeclarationSummary {
                         },
                         SummaryMemberMap::default(),
                     )
+                }
+                FileExportKind::Space(_) => {
+                    return Err(DeclarationSummaryError::InvalidSummary {
+                        detail: format!(
+                            "IR cache declaration summary does not yet support space export `{export_name}` (pending #3030)"
+                        ),
+                    });
                 }
             };
 
@@ -3523,6 +3628,57 @@ fn rebuild_type(ty: &SummaryType) -> InterfaceTypeSnapshot {
             capacity.as_ref().map(rebuild_index),
             *direction,
         ),
+        SummaryType::Point { space } => {
+            InterfaceTypeSnapshot::Point(Box::new(rebuild_space_ref(space)))
+        }
+    }
+}
+
+fn rebuild_space_ref(space: &SummarySpaceRef) -> radix_semantic::file_interface::InterfaceSpaceRef {
+    match space {
+        SummarySpaceRef::Named { nominal } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Named(InterfaceNominalType {
+                kind: nominal.kind.into(),
+                name: nominal.name.clone(),
+                identity: nominal.identity.clone(),
+                kind_guessed: nominal.kind_guessed,
+            })
+        }
+        SummarySpaceRef::Specialize { base, args } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Specialize {
+                base: Box::new(rebuild_space_ref(base)),
+                args: args
+                    .iter()
+                    .map(|arg| match arg {
+                        SummaryAppliedArg::Type(ty) => InterfaceAppliedArg::Type(rebuild_type(ty)),
+                        SummaryAppliedArg::Size(index) => {
+                            InterfaceAppliedArg::Size(rebuild_index(index))
+                        }
+                        SummaryAppliedArg::Via(policy) => InterfaceAppliedArg::Via(match policy {
+                            SummaryPolicyArg::Policy(name) => {
+                                InterfacePolicyArg::Policy(name.clone())
+                            }
+                            SummaryPolicyArg::Param(name) => {
+                                InterfacePolicyArg::Param(name.clone())
+                            }
+                        }),
+                    })
+                    .collect(),
+            }
+        }
+        SummarySpaceRef::Refine { base, span } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Refine {
+                base: Box::new(rebuild_space_ref(base)),
+                span: *span,
+            }
+        }
+        SummarySpaceRef::Binary { left, op, right } => {
+            radix_semantic::file_interface::InterfaceSpaceRef::Binary {
+                left: Box::new(rebuild_space_ref(left)),
+                op: *op,
+                right: Box::new(rebuild_space_ref(right)),
+            }
+        }
     }
 }
 
@@ -3681,6 +3837,7 @@ impl From<InterfaceNominalKind> for SummaryNominalKind {
             InterfaceNominalKind::Struct => Self::Struct,
             InterfaceNominalKind::Enum => Self::Enum,
             InterfaceNominalKind::Interface => Self::Interface,
+            InterfaceNominalKind::Space => Self::Space,
         }
     }
 }
@@ -3691,6 +3848,7 @@ impl From<SummaryNominalKind> for InterfaceNominalKind {
             SummaryNominalKind::Struct => Self::Struct,
             SummaryNominalKind::Enum => Self::Enum,
             SummaryNominalKind::Interface => Self::Interface,
+            SummaryNominalKind::Space => Self::Space,
         }
     }
 }

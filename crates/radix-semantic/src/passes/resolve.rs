@@ -205,6 +205,7 @@ pub fn resolve(
     // An imported type must be recognizable in annotations before statement
     // traversal, even when the selective import appears later in the source.
     stmt::resolve_selective_imports(program, resolver, interner, types, &mut errors);
+    resolve_space_derived_edges_and_cycles(program, resolver, interner, &mut errors);
     for statement in &program.statements {
         stmt::resolve_stmt(resolver, interner, statement, &mut errors);
     }
@@ -218,11 +219,99 @@ pub fn resolve(
         &mut errors,
     );
     lower_types::resolve_schema_decls(program, resolver, interner, types, &mut errors);
+    lower_types::resolve_space_decls(program, resolver, types);
 
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+fn collect_space_expr_deps(
+    resolver: &Resolver,
+    expr: &radix_syntax::SpaceExpr,
+    deps: &mut Vec<radix_types::DefId>,
+) {
+    match &expr.kind {
+        radix_syntax::SpaceExprKind::Named(path) => {
+            if let Some(def_id) = resolver.resolve_space_path_def_id(path) {
+                deps.push(def_id);
+            }
+        }
+        radix_syntax::SpaceExprKind::Paren(inner)
+        | radix_syntax::SpaceExprKind::Specialize { base: inner, .. }
+        | radix_syntax::SpaceExprKind::Refine { base: inner, .. } => {
+            collect_space_expr_deps(resolver, inner, deps);
+        }
+        radix_syntax::SpaceExprKind::Binary { left, right, .. } => {
+            collect_space_expr_deps(resolver, left, deps);
+            collect_space_expr_deps(resolver, right, deps);
+        }
+    }
+}
+
+fn resolve_space_derived_edges_and_cycles(
+    program: &Program,
+    resolver: &mut Resolver,
+    interner: &Interner,
+    errors: &mut Vec<SemanticError>,
+) {
+    let mut nodes = handroll::FxHashSet::default();
+    let mut edges: handroll::FxHashMap<radix_types::DefId, Vec<radix_types::DefId>> =
+        handroll::FxHashMap::default();
+    let mut spans: handroll::FxHashMap<
+        radix_types::DefId,
+        (radix_lexer::Symbol, radix_lexer::Span),
+    > = handroll::FxHashMap::default();
+
+    for statement in &program.statements {
+        let StmtKind::Space(decl) = &statement.kind else {
+            continue;
+        };
+        let Some(def_id) = resolver.lookup(decl.name.name).filter(|&id| {
+            resolver
+                .get_symbol(id)
+                .is_some_and(|s| s.kind == crate::SymbolKind::Space)
+        }) else {
+            continue;
+        };
+        nodes.insert(def_id);
+        spans.insert(def_id, (decl.name.name, decl.name.span));
+        if let Some(derived) = &decl.derived {
+            let mut deps = Vec::new();
+            collect_space_expr_deps(resolver, derived, &mut deps);
+            resolver.register_space_derived(def_id, deps.clone());
+            edges.insert(def_id, deps);
+        }
+    }
+
+    if nodes.is_empty() {
+        return;
+    }
+    let sccs = radix_types::type_graph::strongly_connected_components(&nodes, &edges);
+    let mut component_counts: handroll::FxHashMap<usize, usize> = handroll::FxHashMap::default();
+    for &comp in sccs.values() {
+        *component_counts.entry(comp).or_insert(0) += 1;
+    }
+    for (def_id, (name, span)) in spans {
+        let Some(&comp) = sccs.get(&def_id) else {
+            continue;
+        };
+        let is_self_cycle = edges
+            .get(&def_id)
+            .is_some_and(|deps| deps.contains(&def_id));
+        let in_multi_cycle = component_counts.get(&comp).copied().unwrap_or(0) > 1;
+        if is_self_cycle || in_multi_cycle {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceDerivedCycle,
+                    SemanticErrorKind::CircularDependency,
+                    span,
+                )
+                .with_arg("name", interner.resolve(name)),
+            );
+        }
     }
 }
 
@@ -235,6 +324,7 @@ pub(crate) fn named_type_decl_params(
         StmtKind::Class(decl) => Some((&decl.name, &decl.type_params)),
         StmtKind::Interface(decl) => Some((&decl.name, &decl.type_params)),
         StmtKind::Union(decl) => Some((&decl.name, &decl.type_params)),
+        StmtKind::Space(decl) => Some((&decl.name, &decl.type_params)),
         _ => None,
     }
 }

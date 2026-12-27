@@ -2979,7 +2979,8 @@ impl ReductionBodyState {
             | HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
-            | HirExpressionKind::Sort { .. } => {
+            | HirExpressionKind::Sort { .. }
+            | HirExpressionKind::PointConstruct { .. } => {
                 effect(checker, expr.span, "unapproved_effect");
             }
             HirExpressionKind::ShapedCompare(compare) => {

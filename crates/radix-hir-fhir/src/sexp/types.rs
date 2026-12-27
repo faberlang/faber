@@ -161,6 +161,11 @@ pub fn encode_type(value: &Type, interner: &Interner) -> Result<Sexp, HirArtifac
         Type::SymbolicUnsigned { width } => node("symbolic-unsigned", [ix(width)]),
         Type::SymbolicBits { width } => node("symbolic-bits", [ix(width)]),
         Type::SymbolicDecimal { width, scale } => node("symbolic-decimal", [ix(width), ix(scale)]),
+        Type::Space(_) | Type::Point(_) => {
+            return Err(invalid(
+                "space and point types are not yet supported in FHIR serialization",
+            ));
+        }
     })
 }
 

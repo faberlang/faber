@@ -1226,7 +1226,9 @@ fn layout_kind_for_type(
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
-        | Type::SymbolicDecimal { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::SymbolicDecimal { .. }
+        | Type::Space(_)
+        | Type::Point(_) => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());

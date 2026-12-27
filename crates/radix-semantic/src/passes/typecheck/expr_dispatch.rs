@@ -850,6 +850,45 @@ impl TypeChecker<'_> {
             {
                 self.check_expr_with_expected(source, Some(*target))
             }
+            HirExpressionKind::PointConstruct {
+                space,
+                target,
+                fields,
+            } => {
+                fn check_space_expr(tc: &mut TypeChecker<'_>, space: &mut radix_hir::HirSpaceExpr) {
+                    match &mut space.kind {
+                        radix_hir::HirSpaceExprKind::Named { .. } => {}
+                        radix_hir::HirSpaceExprKind::Paren(inner)
+                        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
+                            check_space_expr(tc, inner);
+                        }
+                        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
+                            check_space_expr(tc, base);
+                            for constraint in constraints {
+                                tc.check_expr(&mut constraint.predicate);
+                            }
+                        }
+                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
+                            check_space_expr(tc, left);
+                            check_space_expr(tc, right);
+                        }
+                    }
+                }
+                check_space_expr(self, space);
+                for field in fields {
+                    match &mut field.key {
+                        radix_hir::HirObjectKey::Ident(_) | radix_hir::HirObjectKey::String(_) => {}
+                        radix_hir::HirObjectKey::Computed(key_expr)
+                        | radix_hir::HirObjectKey::Spread(key_expr) => {
+                            self.check_expr(key_expr);
+                        }
+                    }
+                    if let Some(value) = &mut field.value {
+                        self.check_expr(value);
+                    }
+                }
+                *target
+            }
             HirExpressionKind::Ascribe {
                 source,
                 target,

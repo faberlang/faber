@@ -487,7 +487,7 @@ impl ProvenanceTable {
                 HirItemKind::Enum(enm) => (SummaryDeclarationKind::Enum, enm.name),
                 HirItemKind::Interface(iface) => (SummaryDeclarationKind::Interface, iface.name),
                 HirItemKind::Constant(constant) => (SummaryDeclarationKind::Const, constant.name),
-                HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
+                HirItemKind::Schema(_) | HirItemKind::Import(_) | HirItemKind::Space(_) => continue,
             };
             let name = analysis.interner.resolve(name_sym);
             if !allowed.contains(name) {
@@ -569,7 +569,8 @@ impl ProvenanceTable {
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Schema(_)
-                | HirItemKind::Import(_) => {}
+                | HirItemKind::Import(_)
+                | HirItemKind::Space(_) => {}
             }
         }
 
@@ -2017,6 +2018,47 @@ fn write_type<S: SemanticFrameSink>(
                 },
             )
         }
+        SummaryType::Point { space } => {
+            write_u8(sink, 43)?;
+            write_space_ref(sink, space)
+        }
+    }
+}
+
+fn write_space_ref<S: SemanticFrameSink>(
+    sink: &mut S,
+    space: &super::declaration_summary::SummarySpaceRef,
+) -> Result<(), SemanticDigestError> {
+    match space {
+        super::declaration_summary::SummarySpaceRef::Named { nominal } => {
+            write_u8(sink, 0)?;
+            write_nominal_type(sink, nominal)
+        }
+        super::declaration_summary::SummarySpaceRef::Specialize { base, args } => {
+            write_u8(sink, 1)?;
+            write_space_ref(sink, base)?;
+            write_slice(sink, args, write_applied_arg)
+        }
+        super::declaration_summary::SummarySpaceRef::Refine { base, span } => {
+            write_u8(sink, 2)?;
+            write_space_ref(sink, base)?;
+            write_u32(sink, span.0)?;
+            write_u32(sink, span.1)
+        }
+        super::declaration_summary::SummarySpaceRef::Binary { left, op, right } => {
+            write_u8(sink, 3)?;
+            write_space_ref(sink, left)?;
+            write_u8(
+                sink,
+                match op {
+                    radix_module::syntax::SpaceBinOp::Product => 0,
+                    radix_module::syntax::SpaceBinOp::Intersection => 1,
+                    radix_module::syntax::SpaceBinOp::Union => 2,
+                    radix_module::syntax::SpaceBinOp::Difference => 3,
+                },
+            )?;
+            write_space_ref(sink, right)
+        }
     }
 }
 
@@ -2059,6 +2101,7 @@ fn write_nominal_type<S: SemanticFrameSink>(
             SummaryNominalKind::Struct => 0,
             SummaryNominalKind::Enum => 1,
             SummaryNominalKind::Interface => 2,
+            SummaryNominalKind::Space => 3,
         },
     )?;
     write_str(sink, &nominal.name)?;

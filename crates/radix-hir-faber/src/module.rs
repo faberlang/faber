@@ -887,7 +887,8 @@ fn item_top_level_group(item: &HirItem) -> TopLevelGroup {
         | HirItemKind::Struct(_)
         | HirItemKind::Enum(_)
         | HirItemKind::Interface(_)
-        | HirItemKind::Schema(_) => TopLevelGroup::Standalone,
+        | HirItemKind::Schema(_)
+        | HirItemKind::Space(_) => TopLevelGroup::Standalone,
     }
 }
 

@@ -1,0 +1,598 @@
+//! Semantic resolution and HIR lowering tests for computational spaces (`spatium` / `space`).
+//!
+//! Covers issue #3029 requirements:
+//! - Imported domain resolution to its defining `DefId` across `FileInterface` boundaries,
+//!   including namespace alias unification and selective imports.
+//! - Same-named axis distinction: unrelated axes with identical spelling retain distinct
+//!   resolved `DefId`s within a module and across modules.
+//! - Targeted localized diagnostics (`E1995`–`E2000`, `E0559`): unknown space, non-space name
+//!   in space position, bare space in value type position, duplicate space/axis/method, and
+//!   cyclic derived space definitions.
+//! - HIR structure and visitor traversal: declaration-order axes separate from lookup maps,
+//!   constraint polarity, zero-arg methods, unexpanded derived algebra/refinements, point
+//!   constructors, and `HirVisitor` / `HirVisitorMut` coverage of constraints and methods.
+
+use std::collections::BTreeMap;
+
+use radix_diagnostics::DiagnosticId;
+use radix_hir::visit::{
+    HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_space, walk_space_constraint,
+    walk_space_constraint_mut, walk_space_expr, walk_space_expr_mut, walk_space_method,
+    walk_space_method_mut, walk_space_mut,
+};
+use radix_hir::{
+    DefId, HirExpression, HirExpressionKind, HirItemKind, HirSpaceConstraint, HirSpaceDecl,
+    HirSpaceExprKind, HirSpaceMethod,
+};
+use radix_syntax::{GenericParamKind, SpaceBinOp, SpaceConstraintPolarity};
+use radix_types::SpaceRef;
+
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceGenericParam, InterfaceLibraryIdentity,
+    InterfaceSpaceAxis, InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceTypeSnapshot,
+};
+use crate::passes::visibility_annotation::VisibilityTier;
+use crate::test_support::{
+    AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_import_contract_la,
+    args_have_no_legacy_message,
+};
+use crate::{Primitive, SymbolKind, Type};
+
+fn expect_diagnostic<'a>(
+    fixture: &'a AnalyzedFixture,
+    id: DiagnosticId,
+) -> &'a crate::SemanticError {
+    let diag = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(id))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected diagnostic {id:?}, got: {:?}",
+                fixture.result.diagnostics
+            )
+        });
+    assert!(
+        args_have_no_legacy_message(&diag.args),
+        "space diagnostic should use structured args without legacy prose: {:?}",
+        diag.args
+    );
+    diag
+}
+
+fn find_space<'a>(fixture: &'a AnalyzedFixture, name: &str) -> (DefId, &'a HirSpaceDecl) {
+    let hir = fixture.result.hir.as_ref().expect("expected lowered HIR");
+    for item in &hir.items {
+        if let HirItemKind::Space(space) = &item.kind
+            && fixture.interner.resolve(space.name) == name
+        {
+            return (item.def_id, space);
+        }
+    }
+    panic!("space `{name}` not found in HIR");
+}
+
+fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
+    let mut interface = FileInterface::new();
+    interface.identity = Some(InterfaceLibraryIdentity {
+        provider: "pkg".to_owned(),
+        package: Some("geom".to_owned()),
+        module_path: vec!["grid".to_owned()],
+    });
+    interface.insert(FileExport {
+        name: "Grid".to_owned(),
+        kind: FileExportKind::Space(InterfaceSpaceExport {
+            name: "Grid".to_owned(),
+            params: vec![InterfaceGenericParam {
+                name: "Tile".to_owned(),
+                kind: GenericParamKind::Size,
+                default: None,
+                domain: None,
+                domain_named: false,
+            }],
+            axes: vec![
+                InterfaceSpaceAxis {
+                    name: "row".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                },
+                InterfaceSpaceAxis {
+                    name: "col".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                },
+                InterfaceSpaceAxis {
+                    name: "step".to_owned(),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                },
+            ],
+            methods: vec![InterfaceSpaceMethod {
+                name: "area".to_owned(),
+                ret: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+            }],
+            is_derived: false,
+        }),
+    });
+    let exports = BTreeMap::from([("Grid".to_owned(), VisibilityTier::Public)]);
+    (interface, exports)
+}
+
+#[test]
+fn resolves_imported_space_across_modules_and_unifies_aliases() {
+    let (iface, exports) = make_geom_interface();
+    let fixture = analyze_source_with_import_contract_la(
+        r#"
+importa ex "./geom" g1
+importa ex "./geom" g2
+importa ex "./geom" sit { Grid }
+
+spatium Local = g1.Grid<magnitudo 8> {
+    cum col ≡ 2
+}
+
+functio make_point(punctum<g2.Grid<magnitudo 8>> p) → punctum<Grid<magnitudo 8>> {
+    redde punctum<g1.Grid<magnitudo 8>> { row ← 1, col ← 2 } ex p
+}
+"#,
+        BTreeMap::from([
+            ("g1".to_owned(), exports.clone()),
+            ("g2".to_owned(), exports.clone()),
+            ("./geom".to_owned(), exports),
+        ]),
+        BTreeMap::from([
+            ("g1".to_owned(), iface.clone()),
+            ("g2".to_owned(), iface.clone()),
+            ("./geom".to_owned(), iface),
+        ]),
+    );
+    assert!(
+        fixture.success(),
+        "expected imported space resolution to succeed, diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let g1_def = fixture
+        .result
+        .resolver
+        .namespace_file_type_def(
+            fixture.interner.lookup("g1").expect("g1"),
+            fixture.interner.lookup("Grid").expect("Grid"),
+        )
+        .expect("g1.Grid def");
+    let g2_def = fixture
+        .result
+        .resolver
+        .namespace_file_type_def(
+            fixture.interner.lookup("g2").expect("g2"),
+            fixture.interner.lookup("Grid").expect("Grid"),
+        )
+        .expect("g2.Grid def");
+    let direct_binding = fixture
+        .result
+        .resolver
+        .lookup(fixture.interner.lookup("Grid").expect("Grid"))
+        .expect("selective Grid binding");
+    let direct_def = fixture
+        .result
+        .resolver
+        .selective_import_nominal(direct_binding)
+        .expect("selective Grid defining DefId");
+
+    assert_eq!(
+        g1_def, g2_def,
+        "two aliases of same provider must share DefId"
+    );
+    assert_eq!(
+        g1_def, direct_def,
+        "selective import and namespace alias must resolve to same defining DefId"
+    );
+    assert_eq!(
+        fixture
+            .result
+            .resolver
+            .get_symbol(g1_def)
+            .expect("symbol")
+            .kind,
+        SymbolKind::Space
+    );
+
+    // Imported axes preserve declaration order from module A (`row`, `col`, `step`).
+    let axes = fixture.result.resolver.space_axes_for_def_id(g1_def);
+    let axis_names: Vec<&str> = axes
+        .iter()
+        .map(|(_, sym)| fixture.interner.resolve(*sym))
+        .collect();
+    assert_eq!(axis_names, vec!["row", "col", "step"]);
+
+    // Verify lowered HIR `Local` derived base points to `g1_def` without expanding combinations.
+    let (_, local_space) = find_space(&fixture, "Local");
+    let derived = local_space.derived.as_ref().expect("derived space expr");
+    let HirSpaceExprKind::Refine { base, constraints } = &derived.kind else {
+        panic!("expected Refine node, got {:?}", derived.kind);
+    };
+    assert_eq!(constraints.len(), 1);
+    let HirSpaceExprKind::Specialize {
+        base: spec_base, ..
+    } = &base.kind
+    else {
+        panic!(
+            "expected Specialize node inside Refine, got {:?}",
+            base.kind
+        );
+    };
+    let HirSpaceExprKind::Named { def_id, .. } = spec_base.kind else {
+        panic!("expected Named space node, got {:?}", spec_base.kind);
+    };
+    assert_eq!(def_id, Some(g1_def));
+}
+
+#[test]
+fn distinguishes_same_name_axes_across_spaces_and_modules() {
+    let (iface, exports) = make_geom_interface();
+    let fixture = analyze_source_with_import_contract_la(
+        r#"
+importa ex "./geom" geom
+
+spatium Alpha {
+    axis magnitudo step ∈ [1, 2, 4]
+    axis magnitudo rank ∈ [0, 1]
+    cum step ≻ rank
+    functio doubled() → magnitudo ∴ step * 2
+}
+
+spatium Beta {
+    axis magnitudo step ∈ [8, 16]
+    sine step ≡ 8
+    functio doubled() → magnitudo ∴ step + 1
+}
+
+spatium AlphaRef = Alpha {
+    cum step ≡ 2
+}
+
+spatium ImportedRef = geom.Grid<magnitudo 8> {
+    cum step ≡ 1
+}
+"#,
+        BTreeMap::from([("geom".to_owned(), exports)]),
+        BTreeMap::from([("geom".to_owned(), iface)]),
+    );
+    assert!(
+        fixture.success(),
+        "expected same-name axis fixture to succeed, diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+
+    let (alpha_def, alpha_hir) = find_space(&fixture, "Alpha");
+    let (beta_def, beta_hir) = find_space(&fixture, "Beta");
+    let geom_grid_def = fixture
+        .result
+        .resolver
+        .namespace_file_type_def(
+            fixture.interner.lookup("geom").expect("geom"),
+            fixture.interner.lookup("Grid").expect("Grid"),
+        )
+        .expect("geom.Grid");
+
+    let step_sym = fixture.interner.lookup("step").expect("step");
+    let alpha_step = alpha_hir.axis_lookup[&step_sym];
+    let beta_step = beta_hir.axis_lookup[&step_sym];
+    let geom_step = fixture
+        .result
+        .resolver
+        .space_axis_def_id(geom_grid_def, step_sym)
+        .expect("geom.Grid.step");
+
+    assert_ne!(
+        alpha_step, beta_step,
+        "Alpha.step and Beta.step must have distinct DefIds"
+    );
+    assert_ne!(
+        alpha_step, geom_step,
+        "Alpha.step and geom.Grid.step must have distinct DefIds"
+    );
+    assert_ne!(
+        beta_step, geom_step,
+        "Beta.step and geom.Grid.step must have distinct DefIds"
+    );
+
+    assert_eq!(alpha_hir.axes[0].def_id, alpha_step);
+    assert_eq!(beta_hir.axes[0].def_id, beta_step);
+
+    // Methods named identically across spaces also get distinct DefIds.
+    let doubled_sym = fixture.interner.lookup("doubled").expect("doubled");
+    assert_ne!(
+        alpha_hir.method_lookup[&doubled_sym], beta_hir.method_lookup[&doubled_sym],
+        "same-named methods in distinct spaces must have distinct DefIds"
+    );
+    assert_ne!(alpha_def, beta_def);
+}
+
+#[test]
+fn preserves_axis_order_constraints_derived_algebra_and_visitor_reach() {
+    let fixture = analyze_ok_la(
+        r#"
+spatium Ordered {
+    axis magnitudo zeta ∈ [10, 20]
+    axis magnitudo alpha ∈ [1, 2]
+    axis magnitudo mid ∈ [5, 6]
+
+    cum zeta ≻ alpha
+    sine mid ≡ 6 et alpha ≡ 1
+
+    functio span() → magnitudo ∴ zeta - alpha
+    functio check() → bivalens ∴ alpha ≺ mid
+}
+
+spatium Other {
+    axis magnitudo k ∈ [0, 1]
+}
+
+spatium Combined = (Ordered × Other ∪ (Ordered ∩ Other) ∖ Other) {
+    cum zeta ≡ 20
+}
+
+functio build_point() → punctum<Ordered> {
+    redde punctum<Ordered> { zeta ← 10, alpha ← 1, mid ← 5 }
+}
+"#,
+    );
+
+    let (_, ordered) = find_space(&fixture, "Ordered");
+
+    // 1. Axis declaration order preserved (`zeta`, `alpha`, `mid`) separately from lookup map.
+    let decl_order: Vec<&str> = ordered
+        .axes
+        .iter()
+        .map(|a| fixture.interner.resolve(a.name))
+        .collect();
+    assert_eq!(decl_order, vec!["zeta", "alpha", "mid"]);
+    assert_eq!(ordered.axes.len(), ordered.axis_lookup.len());
+    for (idx, axis) in ordered.axes.iter().enumerate() {
+        assert_eq!(axis.order as usize, idx);
+        assert_eq!(ordered.axis_lookup[&axis.name], axis.def_id);
+    }
+
+    // 2. Constraints retain polarity in source order.
+    assert_eq!(ordered.constraints.len(), 2);
+    assert_eq!(
+        ordered.constraints[0].polarity,
+        SpaceConstraintPolarity::With
+    );
+    assert_eq!(
+        ordered.constraints[1].polarity,
+        SpaceConstraintPolarity::Without
+    );
+
+    // 3. Methods retain distinct DefIds separately from lookup map.
+    assert_eq!(ordered.methods.len(), 2);
+    assert_eq!(ordered.method_lookup.len(), 2);
+    assert_ne!(ordered.methods[0].def_id, ordered.methods[1].def_id);
+
+    // 4. Derived domain algebra retains AST structure without expanding combinations.
+    let (_, combined) = find_space(&fixture, "Combined");
+    let derived = combined.derived.as_ref().expect("Combined derived expr");
+    let HirSpaceExprKind::Refine { base, constraints } = &derived.kind else {
+        panic!(
+            "expected top-level Refine in Combined, got {:?}",
+            derived.kind
+        );
+    };
+    assert_eq!(constraints.len(), 1);
+    let HirSpaceExprKind::Paren(inner) = &base.kind else {
+        panic!("expected Paren inside Refine, got {:?}", base.kind);
+    };
+    assert!(matches!(
+        inner.kind,
+        HirSpaceExprKind::Binary {
+            op: SpaceBinOp::Difference,
+            ..
+        }
+    ));
+
+    // 5. PointConstruct node & Type::Point retained cleanly in function body.
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let build_fn = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(f) if fixture.interner.resolve(f.name) == "build_point" => {
+                Some(f)
+            }
+            _ => None,
+        })
+        .expect("build_point function");
+    let ret_ty = build_fn.ret_ty.expect("return type");
+    assert!(
+        matches!(
+            fixture.result.types.get(ret_ty),
+            Type::Point(SpaceRef::Named(_))
+        ),
+        "expected Type::Point(Named), got {:?}",
+        fixture.result.types.get(ret_ty)
+    );
+
+    // 6. Both HirVisitor and HirVisitorMut reach space constraints, inline refinements, and methods.
+    struct ReadAudit {
+        constraints: usize,
+        methods: usize,
+        exprs_in_methods: usize,
+        point_constructs: usize,
+        in_method: bool,
+    }
+    impl HirVisitor for ReadAudit {
+        fn visit_space_constraint(&mut self, constraint: &HirSpaceConstraint) {
+            self.constraints += 1;
+            walk_space_constraint(self, constraint);
+        }
+        fn visit_space_method(&mut self, method: &HirSpaceMethod) {
+            self.methods += 1;
+            self.in_method = true;
+            walk_space_method(self, method);
+            self.in_method = false;
+        }
+        fn visit_space(&mut self, space: &HirSpaceDecl) {
+            walk_space(self, space);
+        }
+        fn visit_space_expr(&mut self, space: &radix_hir::HirSpaceExpr) {
+            walk_space_expr(self, space);
+        }
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.in_method {
+                self.exprs_in_methods += 1;
+            }
+            if matches!(expr.kind, HirExpressionKind::PointConstruct { .. }) {
+                self.point_constructs += 1;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut audit = ReadAudit {
+        constraints: 0,
+        methods: 0,
+        exprs_in_methods: 0,
+        point_constructs: 0,
+        in_method: false,
+    };
+    for item in &hir.items {
+        audit.visit_item(item);
+    }
+    assert_eq!(
+        audit.constraints, 3,
+        "2 constraints on Ordered + 1 inline refine on Combined"
+    );
+    assert_eq!(audit.methods, 2, "2 methods on Ordered");
+    assert!(
+        audit.exprs_in_methods >= 2,
+        "visitor must descend into method bodies"
+    );
+    assert_eq!(
+        audit.point_constructs, 1,
+        "visitor must visit PointConstruct"
+    );
+
+    struct MutAudit {
+        constraints: usize,
+        methods: usize,
+        point_constructs: usize,
+    }
+    impl HirVisitorMut for MutAudit {
+        fn visit_space_constraint_mut(&mut self, constraint: &mut HirSpaceConstraint) {
+            self.constraints += 1;
+            walk_space_constraint_mut(self, constraint);
+        }
+        fn visit_space_method_mut(&mut self, method: &mut HirSpaceMethod) {
+            self.methods += 1;
+            walk_space_method_mut(self, method);
+        }
+        fn visit_space_mut(&mut self, space: &mut HirSpaceDecl) {
+            walk_space_mut(self, space);
+        }
+        fn visit_space_expr_mut(&mut self, space: &mut radix_hir::HirSpaceExpr) {
+            walk_space_expr_mut(self, space);
+        }
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::PointConstruct { .. }) {
+                self.point_constructs += 1;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    let mut hir_mut = hir.clone();
+    let mut mut_audit = MutAudit {
+        constraints: 0,
+        methods: 0,
+        point_constructs: 0,
+    };
+    for item in &mut hir_mut.items {
+        mut_audit.visit_item_mut(item);
+    }
+    assert_eq!(mut_audit.constraints, 3);
+    assert_eq!(mut_audit.methods, 2);
+    assert_eq!(mut_audit.point_constructs, 1);
+}
+
+#[test]
+fn emits_diagnostics_for_unresolved_non_space_and_bare_space_types() {
+    let unknown = analyze_source_la(
+        r#"
+functio f(punctum<DoesNotExist> p) → vacuum {}
+"#,
+    );
+    expect_diagnostic(&unknown, DiagnosticId::SpaceUnknown);
+
+    let non_space = analyze_source_la(
+        r#"
+genus Box {}
+functio f(punctum<Box> p) → vacuum {}
+"#,
+    );
+    expect_diagnostic(&non_space, DiagnosticId::SpaceNameNotSpace);
+
+    let bare_space_param = analyze_source_la(
+        r#"
+spatium Grid {
+    axis magnitudo x ∈ [1, 2]
+}
+functio f(Grid g) → vacuum {}
+"#,
+    );
+    expect_diagnostic(&bare_space_param, DiagnosticId::SpaceRequiresPointType);
+}
+
+#[test]
+fn emits_diagnostics_for_duplicate_space_axis_method_and_derived_cycles() {
+    let dup_space = analyze_source_la(
+        r#"
+spatium Dup {
+    axis magnitudo x ∈ [1]
+}
+spatium Dup {
+    axis magnitudo y ∈ [2]
+}
+"#,
+    );
+    expect_diagnostic(&dup_space, DiagnosticId::DuplicateDefinition);
+
+    let dup_axis = analyze_source_la(
+        r#"
+spatium S {
+    axis magnitudo x ∈ [1, 2]
+    axis magnitudo x ∈ [3, 4]
+}
+"#,
+    );
+    expect_diagnostic(&dup_axis, DiagnosticId::SpaceDuplicateAxis);
+
+    let dup_method = analyze_source_la(
+        r#"
+spatium S {
+    axis magnitudo x ∈ [1, 2]
+    functio area() → magnitudo ∴ x
+    functio area() → magnitudo ∴ x * 2
+}
+"#,
+    );
+    expect_diagnostic(&dup_method, DiagnosticId::SpaceDuplicateMethod);
+
+    let self_cycle = analyze_source_la(
+        r#"
+spatium SelfRef = SelfRef
+"#,
+    );
+    expect_diagnostic(&self_cycle, DiagnosticId::SpaceDerivedCycle);
+
+    let mutual_cycle = analyze_source_la(
+        r#"
+spatium Leaf {
+    axis magnitudo x ∈ [1]
+}
+spatium A = B × Leaf
+spatium B = A {
+    cum x ≡ 1
+}
+"#,
+    );
+    expect_diagnostic(&mutual_cycle, DiagnosticId::SpaceDerivedCycle);
+}

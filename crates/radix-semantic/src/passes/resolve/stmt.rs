@@ -53,11 +53,8 @@ pub(super) fn resolve_stmt(
         // type is refused here exactly as it would be in any other type
         // position.
         StmtKind::Schema(decl) => resolve_schema_column_types(resolver, interner, decl, errors),
-        StmtKind::Space(_)
-        | StmtKind::Enum(_)
-        | StmtKind::Pass(_)
-        | StmtKind::Stop
-        | StmtKind::Import(_) => {}
+        StmtKind::Space(decl) => resolve_space_decl(resolver, interner, decl, errors),
+        StmtKind::Enum(_) | StmtKind::Pass(_) | StmtKind::Stop | StmtKind::Import(_) => {}
         StmtKind::Union(decl) => resolve_union_decl(resolver, interner, decl, errors),
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
         StmtKind::Expr(expr) => resolve_expr_stmt(resolver, interner, expr, errors),
@@ -1547,6 +1544,87 @@ fn resolve_contract_ref(
     for arg in &contract.args {
         resolve_type_expr(resolver, interner, arg, errors);
     }
+}
+
+/// Resolve a `spatium` declaration's generic parameters, derived expression, axes, constraints, and methods.
+fn resolve_space_decl(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    decl: &radix_syntax::SpaceDecl,
+    errors: &mut Vec<SemanticError>,
+) {
+    let space_def_id = resolver.lookup(decl.name.name).filter(|&def_id| {
+        resolver
+            .get_symbol(def_id)
+            .is_some_and(|sym| sym.kind == SymbolKind::Space)
+    });
+    resolver.enter_scope(ScopeKind::Module);
+    for param in &decl.type_params {
+        define_generic_param(resolver, param, errors);
+    }
+    resolve_generic_bounds(resolver, interner, &decl.type_params, errors);
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
+
+    let mut seen_axes = handroll::FxHashSet::default();
+    for axis in &decl.axes {
+        if !seen_axes.insert(axis.name.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceDuplicateAxis,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    axis.name.span,
+                )
+                .with_arg("name", interner.resolve(axis.name.name)),
+            );
+        }
+        resolve_type_expr(resolver, interner, &axis.ty, errors);
+        resolve_expr(resolver, interner, &axis.domain, errors);
+    }
+
+    if let Some(derived) = &decl.derived {
+        super::type_expr::resolve_space_expr(resolver, interner, derived, errors);
+    }
+
+    if let Some(space_def_id) = space_def_id {
+        for (axis_def_id, axis_name) in resolver.space_axes_for_def_id(space_def_id) {
+            let _ =
+                resolver.bind_name_in_current_scope(axis_name, axis_def_id, SymbolKind::SpaceAxis);
+        }
+        if let Some(methods) = resolver
+            .space_metadata(space_def_id)
+            .map(|meta| meta.methods.clone())
+        {
+            for (method_def_id, method_name) in methods {
+                let _ = resolver.bind_name_in_current_scope(
+                    method_name,
+                    method_def_id,
+                    SymbolKind::Method,
+                );
+            }
+        }
+    }
+
+    for constraint in &decl.constraints {
+        resolve_expr(resolver, interner, &constraint.predicate, errors);
+    }
+
+    let mut seen_methods = handroll::FxHashSet::default();
+    for method in &decl.methods {
+        if seen_axes.contains(&method.name.name) || !seen_methods.insert(method.name.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SpaceDuplicateMethod,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    method.name.span,
+                )
+                .with_arg("name", interner.resolve(method.name.name)),
+            );
+        }
+        resolve_type_expr(resolver, interner, &method.ret, errors);
+        resolve_expr(resolver, interner, &method.body, errors);
+    }
+
+    resolver.exit_scope();
 }
 
 #[cfg(test)]

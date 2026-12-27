@@ -152,6 +152,8 @@ fn is_arena_boundary_scalar_inner(
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
         | Type::SymbolicDecimal { .. }
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Rational => false,
     }
 }
@@ -271,6 +273,7 @@ impl ArenaTypeContext {
                 | HirItemKind::Interface(_)
                 | HirItemKind::TypeAlias(_)
                 | HirItemKind::Schema(_)
+                | HirItemKind::Space(_)
                 | HirItemKind::Constant(_)
                 | HirItemKind::Import(_) => {}
             }
@@ -709,6 +712,8 @@ impl<'a> PromotabilityState<'a> {
                 self.classify_applied(scoped.ty, *base, &args, env)
             }
             Type::Interface(_) => Promotability::Forbidden("interface"),
+            Type::Space(_) => Promotability::Forbidden("space"),
+            Type::Point(_) => Promotability::Promotable,
             Type::Func(_) => Promotability::Forbidden("closure or function value"),
             Type::Promise(_) | Type::PromiseFailable(_, _) => Promotability::Forbidden("promise"),
             Type::Cursor(_) | Type::AsyncCursor(_, _) => Promotability::Forbidden("cursor"),
@@ -792,6 +797,8 @@ fn find_forbidden_input_inner(
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
         | Type::SymbolicDecimal { .. }
+        | Type::Space(_)
+        | Type::Point(_)
         | Type::Rational => None,
         Type::Alias(_, inner)
         | Type::Ref(_, inner)
@@ -875,6 +882,7 @@ pub(crate) fn check(
         | HirItemKind::Interface(_)
         | HirItemKind::TypeAlias(_)
         | HirItemKind::Schema(_)
+        | HirItemKind::Space(_)
         | HirItemKind::Constant(_)
         | HirItemKind::Import(_) => false,
     });
@@ -959,6 +967,7 @@ pub(crate) fn check(
             | HirItemKind::Interface(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
+            | HirItemKind::Space(_)
             | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }

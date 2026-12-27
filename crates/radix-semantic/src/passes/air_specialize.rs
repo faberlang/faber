@@ -1627,8 +1627,51 @@ fn contains_unresolved_type(
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::SizedNumeric(_, _)
         | Type::Error => false,
+        Type::Point(space) => {
+            fn space_unresolved(
+                space: &radix_types::SpaceRef,
+                types: &TypeTable,
+                seen: &mut FxHashSet<TypeId>,
+                require_concrete_sizes: bool,
+            ) -> bool {
+                match space {
+                    radix_types::SpaceRef::Named(_) => false,
+                    radix_types::SpaceRef::Specialize { base, args } => {
+                        space_unresolved(base, types, seen, require_concrete_sizes)
+                            || args.iter().any(|arg| match arg {
+                                radix_types::AppliedArg::Type(ty) => contains_unresolved_type(
+                                    *ty,
+                                    types,
+                                    seen,
+                                    require_concrete_sizes,
+                                ),
+                                radix_types::AppliedArg::Size(size) => !index_is_specializable(
+                                    *size,
+                                    types,
+                                    &mut FxHashSet::default(),
+                                    require_concrete_sizes,
+                                ),
+                                radix_types::AppliedArg::Policy(policy) => matches!(
+                                    policy,
+                                    radix_types::GenericPolicyArg::Param(_)
+                                        | radix_types::GenericPolicyArg::Infer(_)
+                                ),
+                            })
+                    }
+                    radix_types::SpaceRef::Refine { base, .. } => {
+                        space_unresolved(base, types, seen, require_concrete_sizes)
+                    }
+                    radix_types::SpaceRef::Binary { left, right, .. } => {
+                        space_unresolved(left, types, seen, require_concrete_sizes)
+                            || space_unresolved(right, types, seen, require_concrete_sizes)
+                    }
+                }
+            }
+            space_unresolved(space, types, seen, require_concrete_sizes)
+        }
         Type::Array(inner)
         | Type::Queue(inner)
         | Type::Stack(inner)

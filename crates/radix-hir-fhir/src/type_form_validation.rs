@@ -232,6 +232,33 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                     );
                 }
             }
+            radix_hir::HirItemKind::Space(space) => {
+                for (ordinal, axis) in space.axes.iter().enumerate() {
+                    register_annotation_type_sites(&mut self.sites, &owner, &axis.annotations);
+                    register_type_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(axis.def_id),
+                        radix_hir::HirTypeSlot::Field(ordinal as u32),
+                        axis.ty,
+                    );
+                }
+                for constraint in &space.constraints {
+                    register_annotation_type_sites(
+                        &mut self.sites,
+                        &owner,
+                        &constraint.annotations,
+                    );
+                }
+                for method in &space.methods {
+                    register_annotation_type_sites(&mut self.sites, &owner, &method.annotations);
+                    register_type_site(
+                        &mut self.sites,
+                        radix_hir::HirOwnerRef::Def(method.def_id),
+                        radix_hir::HirTypeSlot::Return,
+                        method.ret_ty,
+                    );
+                }
+            }
             radix_hir::HirItemKind::Import(_) => {}
         }
         radix_hir::visit::walk_item(self, item);
@@ -267,7 +294,8 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         let previous = self.current_expr.replace(expr.id);
         match &expr.kind {
-            radix_hir::HirExpressionKind::Ascribe { target, .. } => {
+            radix_hir::HirExpressionKind::Ascribe { target, .. }
+            | radix_hir::HirExpressionKind::PointConstruct { target, .. } => {
                 register_type_site(
                     &mut self.sites,
                     radix_hir::HirOwnerRef::Hir(expr.id),
@@ -2758,6 +2786,8 @@ fn validate_type_form(
                 | radix_types::Type::Infer(_)
                 | radix_types::Type::InferUnion(_)
                 | radix_types::Type::MarkerHole { .. }
+                | radix_types::Type::Space(_)
+                | radix_types::Type::Point(_)
                 | radix_types::Type::Error => {
                     if level.0 != 0 || !form.args.is_empty() {
                         return Err(type_presentation_issue("opaque_shape", site));

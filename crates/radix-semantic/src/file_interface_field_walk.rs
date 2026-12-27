@@ -788,6 +788,7 @@ fn rewrite_template(
                 | HirExpressionKind::Deref(_)
                 | HirExpressionKind::CopyInto { .. }
                 | HirExpressionKind::SinkInto { .. }
+                | HirExpressionKind::PointConstruct { .. }
                 | HirExpressionKind::Error => {}
             }
             walk_expr_mut(self, expr);

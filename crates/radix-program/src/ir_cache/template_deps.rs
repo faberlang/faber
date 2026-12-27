@@ -1370,6 +1370,19 @@ fn index_module<'a>(
                 let sname = interner.resolve(schema.name).to_owned();
                 local_def_names.insert(item.def_id.0, format!("schema:{sname}"));
             }
+            HirItemKind::Space(space) => {
+                let sname = interner.resolve(space.name).to_owned();
+                local_def_names.insert(item.def_id.0, format!("space:{sname}"));
+                for axis in &space.axes {
+                    let aname = interner.resolve(axis.name);
+                    local_def_names.insert(axis.def_id.0, format!("space-axis:{sname}.{aname}"));
+                }
+                for method in &space.methods {
+                    let mname = interner.resolve(method.name);
+                    local_def_names
+                        .insert(method.def_id.0, format!("space-method:{sname}.{mname}"));
+                }
+            }
         }
     }
 
@@ -4341,6 +4354,11 @@ impl HirVisitor for BodyHashCtx<'_> {
                     self.str(self.analysis.interner.resolve(*param));
                 }
                 self.bool(assign.recovery.is_some());
+            }
+            HirExpressionKind::PointConstruct { target, fields, .. } => {
+                self.str("point_construct");
+                self.ty(*target);
+                self.usize(fields.len());
             }
         }
         walk_expr(self, expr);

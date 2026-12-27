@@ -66,6 +66,7 @@ fn carried_provider_export_surface(
             radix_module::hir::HirItemKind::Interface(interface) => Some(interface.name),
             radix_module::hir::HirItemKind::TypeAlias(alias) => Some(alias.name),
             radix_module::hir::HirItemKind::Constant(constant) => Some(constant.name),
+            radix_module::hir::HirItemKind::Space(space) => Some(space.name),
             radix_module::hir::HirItemKind::Schema(_)
             | radix_module::hir::HirItemKind::Import(_) => None,
         };

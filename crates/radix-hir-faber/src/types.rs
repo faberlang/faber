@@ -636,6 +636,65 @@ impl super::FaberCodegen<'_> {
                     format!("{head}[{width_s}, {scale_s}]")
                 }
             }
+            Type::Space(def_id) => self
+                .imported
+                .types
+                .get(&type_id)
+                .cloned()
+                .unwrap_or_else(|| self.name_for_def(*def_id, names)),
+            Type::Point(space) => {
+                let punctum = surface.contextual_keyword(radix_lexer::KeywordId::Punctum);
+                let inner = self.format_space_ref(space, names, surface);
+                format!("{punctum}<{inner}>")
+            }
+        }
+    }
+
+    fn format_space_ref(
+        &self,
+        space: &radix_types::SpaceRef,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+    ) -> String {
+        match space {
+            radix_types::SpaceRef::Named(def_id) => self.name_for_def(*def_id, names),
+            radix_types::SpaceRef::Specialize { base, args } => {
+                let base_s = self.format_space_ref(base, names, surface);
+                let via = surface.keyword(radix_lexer::TokenKind::Via);
+                let args_s: Vec<String> = args
+                    .iter()
+                    .map(|arg| match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            self.type_to_faber(*id, names, surface)
+                        }
+                        radix_types::AppliedArg::Size(id) => self.format_figura(*id, surface),
+                        radix_types::AppliedArg::Policy(
+                            radix_types::GenericPolicyArg::Policy(sym)
+                            | radix_types::GenericPolicyArg::Param(sym),
+                        ) => format!("{via} {}", self.symbol_to_string(*sym)),
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
+                            _,
+                        )) => {
+                            format!("{via} _")
+                        }
+                    })
+                    .collect();
+                format!("{base_s}<{}>", args_s.join(", "))
+            }
+            radix_types::SpaceRef::Refine { base, .. } => {
+                self.format_space_ref(base, names, surface)
+            }
+            radix_types::SpaceRef::Binary { left, op, right } => {
+                let l = self.format_space_ref(left, names, surface);
+                let r = self.format_space_ref(right, names, surface);
+                let op_s = match op {
+                    radix_syntax::SpaceBinOp::Product => "×",
+                    radix_syntax::SpaceBinOp::Intersection => "∩",
+                    radix_syntax::SpaceBinOp::Union => "∪",
+                    radix_syntax::SpaceBinOp::Difference => "∖",
+                };
+                format!("{l} {op_s} {r}")
+            }
         }
     }
 
@@ -1859,6 +1918,8 @@ impl super::FaberCodegen<'_> {
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)
+            | Type::Space(_)
+            | Type::Point(_)
             | Type::Infer(_)
             | Type::InferUnion(_)
             | Type::MarkerHole { .. } => {

@@ -548,10 +548,76 @@ impl Resolver {
                 }
                 Some(imported)
             }
+            FileExportKind::Space(space) => {
+                let name = interner.intern(&space.name);
+                if let Some(path) = local_key
+                    && let Some(&(existing_ty, existing_def)) =
+                        local_source_nominals.get(&(path, InterfaceNominalKind::Space, name))
+                {
+                    return Some(ImportedFileExport::Type(ImportedFileType {
+                        ty: existing_ty,
+                        def_id: Some(existing_def),
+                        methods: Vec::new(),
+                        decl_param_kinds: InterfaceGenericParam::kinds(&space.params),
+                    }));
+                }
+                let imported =
+                    self.install_space_file_export_shell(space, types, interner, export_identity);
+                if let Some(path) = local_key
+                    && let ImportedFileExport::Type(ImportedFileType {
+                        ty,
+                        def_id: Some(def_id),
+                        ..
+                    }) = &imported
+                {
+                    local_source_nominals
+                        .insert((path, InterfaceNominalKind::Space, name), (*ty, *def_id));
+                }
+                Some(imported)
+            }
             FileExportKind::TypeAlias(_)
             | FileExportKind::Const(..)
             | FileExportKind::Function(_) => None,
         }
+    }
+
+    /// Install an imported `spatium` shell and register its axes and methods under the canonical `DefId`.
+    fn install_space_file_export_shell(
+        &mut self,
+        space: &crate::file_interface::InterfaceSpaceExport,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> ImportedFileExport {
+        let imported = self.import_nominal_file_export(
+            interner.intern(&space.name),
+            SymbolKind::Space,
+            types,
+            Type::Space,
+            Vec::new(),
+            export_identity,
+            InterfaceGenericParam::kinds(&space.params),
+        );
+        if let ImportedFileExport::Type(ImportedFileType {
+            def_id: Some(def_id),
+            ..
+        }) = &imported
+            && !self.declarations.spaces.contains_key(def_id)
+        {
+            self.ensure_space_metadata(*def_id);
+            if space.is_derived {
+                self.register_space_derived(*def_id, Vec::new());
+            }
+            for axis in &space.axes {
+                let axis_name = interner.intern(&axis.name);
+                self.define_space_axis(*def_id, axis_name, Span::default());
+            }
+            for method in &space.methods {
+                let method_name = interner.intern(&method.name);
+                self.define_space_method(*def_id, method_name, Span::default());
+            }
+        }
+        imported
     }
 
     /// Install an imported `implendum` shell and record its parameter names and contract role.
@@ -764,7 +830,53 @@ impl Resolver {
                     same_package,
                     skipped,
                 ),
+                FileExportKind::Space(space) => {
+                    self.install_space_export_members(ctx, imported, space, &projected);
+                }
                 _ => {}
+            }
+        }
+    }
+
+    fn install_space_export_members(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &ImportedFileInterface,
+        space: &crate::file_interface::InterfaceSpaceExport,
+        projected: &ProjectedTopLevelMember,
+    ) {
+        let Some(space_def_id) = projected.projected_members.iter().find_map(|member| {
+            let member_sym = ctx.interner.intern(member);
+            match imported.exports.get(&member_sym) {
+                Some(ImportedFileExport::Type(ImportedFileType {
+                    def_id: Some(def_id),
+                    ..
+                })) => Some(*def_id),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        for axis in &space.axes {
+            let axis_name = ctx.interner.intern(&axis.name);
+            if let Some(axis_def_id) = self.space_axis_def_id(space_def_id, axis_name)
+                && let Ok(ty) =
+                    import_interface_type_with_resolver(&axis.ty, ctx.types, ctx.interner, self)
+                && let Some(sym) = self.get_symbol_mut(axis_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(ty);
+            }
+        }
+        for method in &space.methods {
+            let method_name = ctx.interner.intern(&method.name);
+            if let Some(method_def_id) = self.space_method_def_id(space_def_id, method_name)
+                && let Ok(ret) =
+                    import_interface_type_with_resolver(&method.ret, ctx.types, ctx.interner, self)
+                && let Some(sym) = self.get_symbol_mut(method_def_id)
+                && sym.ty.is_none()
+            {
+                sym.ty = Some(ret);
             }
         }
     }
@@ -1316,6 +1428,7 @@ impl Resolver {
             SymbolKind::Struct => Some(InterfaceNominalKind::Struct),
             SymbolKind::Enum => Some(InterfaceNominalKind::Enum),
             SymbolKind::Interface => Some(InterfaceNominalKind::Interface),
+            SymbolKind::Space => Some(InterfaceNominalKind::Space),
             _ => None,
         };
         // Canonical duplicate-reuse: the same module installed under a second
@@ -3427,6 +3540,40 @@ impl Resolver {
                 }
 
                 HirItemKind::Interface(def) => (def.name, SymbolKind::Interface),
+                HirItemKind::Space(def) => {
+                    self.ensure_space_metadata(item.def_id);
+                    for axis in &def.axes {
+                        self.symbols.entry(axis.def_id).or_insert(Symbol {
+                            def_id: axis.def_id,
+                            name: axis.name,
+                            kind: SymbolKind::SpaceAxis,
+                            ty: Some(axis.ty),
+                            mutable: false,
+                            span: axis.span,
+                        });
+                        let meta = self.declarations.spaces.entry(item.def_id).or_default();
+                        if !meta.axis_lookup.contains_key(&axis.name) {
+                            meta.axes.push((axis.def_id, axis.name));
+                            meta.axis_lookup.insert(axis.name, axis.def_id);
+                        }
+                    }
+                    for method in &def.methods {
+                        self.symbols.entry(method.def_id).or_insert(Symbol {
+                            def_id: method.def_id,
+                            name: method.name,
+                            kind: SymbolKind::Method,
+                            ty: Some(method.ret_ty),
+                            mutable: false,
+                            span: method.span,
+                        });
+                        let meta = self.declarations.spaces.entry(item.def_id).or_default();
+                        if !meta.method_lookup.contains_key(&method.name) {
+                            meta.methods.push((method.def_id, method.name));
+                            meta.method_lookup.insert(method.name, method.def_id);
+                        }
+                    }
+                    (def.name, SymbolKind::Space)
+                }
                 _ => continue,
             };
             let symbol = Symbol {
@@ -3471,6 +3618,9 @@ impl Resolver {
                     }
                     Type::Interface(id) if *id == def_id => {
                         (InterfaceNominalKind::Interface, SymbolKind::Interface)
+                    }
+                    Type::Space(id) if *id == def_id => {
+                        (InterfaceNominalKind::Space, SymbolKind::Space)
                     }
                     _ => continue,
                 };

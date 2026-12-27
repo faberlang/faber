@@ -1308,6 +1308,28 @@ impl TypeTable {
                 Type::Union(members) | Type::Tuple(members) | Type::Intersection(members) => {
                     members.iter().any(|member| child(*member, seen))
                 }
+                Type::Point(space) => {
+                    fn space_visit(
+                        types: &TypeTable,
+                        space: &SpaceRef,
+                        seen: &mut FxHashSet<TypeId>,
+                    ) -> bool {
+                        match space {
+                            SpaceRef::Named(_) => false,
+                            SpaceRef::Specialize { base, args } => {
+                                space_visit(types, base, seen)
+                                    || args.iter().any(|arg| {
+                                        matches!(arg, AppliedArg::Type(ty) if visit(types, *ty, seen))
+                                    })
+                            }
+                            SpaceRef::Refine { base, .. } => space_visit(types, base, seen),
+                            SpaceRef::Binary { left, right, .. } => {
+                                space_visit(types, left, seen) || space_visit(types, right, seen)
+                            }
+                        }
+                    }
+                    space_visit(types, space, seen)
+                }
                 Type::Rational
                 | Type::Primitive(_)
                 | Type::BoundedString { .. }
@@ -1331,6 +1353,7 @@ impl TypeTable {
                 | Type::Struct(_)
                 | Type::Enum(_)
                 | Type::Interface(_)
+                | Type::Space(_)
                 | Type::Param(_)
                 | Type::Infer(_)
                 | Type::InferUnion(_)
@@ -2053,6 +2076,68 @@ impl TypeTable {
     /// Allocate an `atomic<T>` storage-sensitive cell type.
     pub fn atomic(&mut self, element: TypeId) -> TypeId {
         self.intern(Type::Atomic(element))
+    }
+
+    /// Allocate a nominal computational space identity (`spatium`).
+    pub fn space(&mut self, def_id: DefId) -> TypeId {
+        self.intern(Type::Space(def_id))
+    }
+
+    /// Allocate a `punctum<S>` / `point<S>` type over a resolved space reference.
+    pub fn point(&mut self, space: SpaceRef) -> TypeId {
+        self.intern(Type::Point(space))
+    }
+
+    /// Structural equality for computational space references inside [`Type::Point`].
+    #[must_use]
+    pub fn space_refs_equal(&self, a: &SpaceRef, b: &SpaceRef) -> bool {
+        match (a, b) {
+            (SpaceRef::Named(a_def), SpaceRef::Named(b_def)) => a_def == b_def,
+            (
+                SpaceRef::Specialize {
+                    base: a_base,
+                    args: a_args,
+                },
+                SpaceRef::Specialize {
+                    base: b_base,
+                    args: b_args,
+                },
+            ) => {
+                a_args.len() == b_args.len()
+                    && self.space_refs_equal(a_base, b_base)
+                    && a_args
+                        .iter()
+                        .zip(b_args.iter())
+                        .all(|(a_arg, b_arg)| self.applied_args_equal(*a_arg, *b_arg))
+            }
+            (
+                SpaceRef::Refine {
+                    base: a_base,
+                    span: a_span,
+                },
+                SpaceRef::Refine {
+                    base: b_base,
+                    span: b_span,
+                },
+            ) => a_span == b_span && self.space_refs_equal(a_base, b_base),
+            (
+                SpaceRef::Binary {
+                    left: a_left,
+                    op: a_op,
+                    right: a_right,
+                },
+                SpaceRef::Binary {
+                    left: b_left,
+                    op: b_op,
+                    right: b_right,
+                },
+            ) => {
+                a_op == b_op
+                    && self.space_refs_equal(a_left, b_left)
+                    && self.space_refs_equal(a_right, b_right)
+            }
+            _ => false,
+        }
     }
 
     /// Allocate a `complex<T>` (`la`: `complexus<T>`) value type.
@@ -2919,7 +3004,9 @@ impl TypeTable {
             (Type::Ref(am, ai), Type::Ref(bm, bi)) => am == bm && self.equals(*ai, *bi),
             (Type::Struct(a_def), Type::Struct(b_def))
             | (Type::Enum(a_def), Type::Enum(b_def))
-            | (Type::Interface(a_def), Type::Interface(b_def)) => a_def == b_def,
+            | (Type::Interface(a_def), Type::Interface(b_def))
+            | (Type::Space(a_def), Type::Space(b_def)) => a_def == b_def,
+            (Type::Point(a_space), Type::Point(b_space)) => self.space_refs_equal(a_space, b_space),
             (Type::Alias(_, a_inner), _) => self.type_equal_with_seen(self.get(*a_inner), b, seen),
             (_, Type::Alias(_, b_inner)) => self.type_equal_with_seen(a, self.get(*b_inner), seen),
             (Type::Func(a_sig), Type::Func(b_sig)) => {
@@ -3554,6 +3641,63 @@ pub enum AppliedArg {
     Policy(GenericPolicyArg),
 }
 
+/// Semantic reference to a computational space domain inside [`Type::Point`].
+///
+/// Retains resolved declaration identities (`DefId`s), generic specializations,
+/// binary domain algebra operands, and inline refinement source anchors without
+/// expanding point combinations.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpaceRef {
+    /// Resolved named space declaration (`Patch` or `pkg.Patch`).
+    Named(DefId),
+    /// Postfix generic specialization (`Patch<size 8>`).
+    Specialize {
+        /// Base space reference being specialized.
+        base: Box<SpaceRef>,
+        /// Applied generic arguments in declaration order.
+        args: Vec<AppliedArg>,
+    },
+    /// Postfix inline constraint refinement (`Patches { with edge <= 4 }`).
+    Refine {
+        /// Base space reference being refined.
+        base: Box<SpaceRef>,
+        /// Refinement block byte range `(start, end)` distinguishing distinct inline refinements.
+        span: (u32, u32),
+    },
+    /// Binary set-algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
+    Binary {
+        /// Left operand.
+        left: Box<SpaceRef>,
+        /// Binary space operator.
+        op: radix_syntax::SpaceBinOp,
+        /// Right operand.
+        right: Box<SpaceRef>,
+    },
+}
+
+impl SpaceRef {
+    /// Check whether every `TypeId` and `IndexId` embedded in this space reference is in bounds.
+    #[must_use]
+    pub fn refs_in_bounds(&self, types_len: usize, indices_len: usize) -> bool {
+        match self {
+            Self::Named(_) => true,
+            Self::Specialize { base, args } => {
+                base.refs_in_bounds(types_len, indices_len)
+                    && args.iter().all(|arg| match arg {
+                        AppliedArg::Type(id) => (id.0 as usize) < types_len,
+                        AppliedArg::Size(id) => (id.0 as usize) < indices_len,
+                        AppliedArg::Policy(_) => true,
+                    })
+            }
+            Self::Refine { base, .. } => base.refs_in_bounds(types_len, indices_len),
+            Self::Binary { left, right, .. } => {
+                left.refs_in_bounds(types_len, indices_len)
+                    && right.refs_in_bounds(types_len, indices_len)
+            }
+        }
+    }
+}
+
 /// Semantic type shapes understood by Radix after parsing.
 ///
 /// Variants encode compiler meaning rather than one-to-one source spelling.
@@ -3874,6 +4018,10 @@ pub enum Type {
     },
     /// Host rational identity. Appended to preserve postcard discriminants of preceding variants.
     Rational,
+    /// Computational space declaration (`spatium`), by definition identity.
+    Space(DefId),
+    /// Typed point in a computational space (`punctum<S>` / `point<S>`).
+    Point(SpaceRef),
 }
 
 impl Hash for Type {
@@ -4022,6 +4170,8 @@ impl Hash for Type {
                 scale.hash(state);
             }
             Self::Complex(component) => component.hash(state),
+            Self::Space(def_id) => def_id.hash(state),
+            Self::Point(space) => space.hash(state),
             Self::Error | Self::Rational => {}
         }
     }
@@ -5291,6 +5441,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::SymbolicUnsigned { width }
         | Type::SymbolicBits { width } => index_in_bounds(width),
         Type::SymbolicDecimal { width, scale } => index_in_bounds(width) && index_in_bounds(scale),
+        Type::Point(space) => space.refs_in_bounds(types_len, indices_len),
         Type::Rational
         | Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
@@ -5306,6 +5457,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
+        | Type::Space(_)
         | Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)

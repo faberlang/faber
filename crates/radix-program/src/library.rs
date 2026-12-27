@@ -3919,7 +3919,7 @@ fn hir_item_name_and_kind(
             interner.resolve(konst.name).to_owned(),
             LibraryItemKind::Const,
         )),
-        HirItemKind::Schema(_) | HirItemKind::Import(_) => None,
+        HirItemKind::Schema(_) | HirItemKind::Import(_) | HirItemKind::Space(_) => None,
     }
 }
 

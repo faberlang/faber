@@ -135,6 +135,7 @@ fn expression_kind_name(kind: &HirExpressionKind) -> &'static str {
         K::ShapedCompare(_) => "shaped-compare",
         K::ShapedConversion(_) => "shaped-conversion",
         K::ShapedConversionAssign(_) => "shaped-conversion-assign",
+        K::PointConstruct { .. } => "point-construct",
     }
 }
 

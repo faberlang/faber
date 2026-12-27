@@ -49,11 +49,12 @@ use crate::presentation::HirBlockEnd;
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Span, Symbol, Token};
 use radix_syntax::{
-    CallablePosture, DoDiscipline, FieldModifier, GenericParamKind, JsonValue, Visibility,
+    CallablePosture, DoDiscipline, FieldModifier, GenericParamKind, JsonValue, SpaceBinOp,
+    SpaceConstraintPolarity, Visibility,
 };
 use radix_types::{
-    ContractRef, GenericParamDescriptor, GenericParamSort, SemanticGenericParamDefault, TypeId,
-    TypeParamConstraint,
+    AppliedArg, ContractRef, GenericParamDescriptor, GenericParamSort, SemanticGenericParamDefault,
+    TypeId, TypeParamConstraint,
 };
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
@@ -308,6 +309,9 @@ pub enum HirItemKind {
 
     /// Import declaration retained for diagnostics and public surface tracking.
     Import(HirImport),
+
+    /// Computational space declaration (`spatium`).
+    Space(HirSpaceDecl),
 }
 
 /// Normalized declaration metadata after lowering.
@@ -1370,6 +1374,153 @@ pub struct HirSchemaColumn {
 
     /// Canonical column order (source order index).
     pub order: u32,
+}
+
+/// Computational space declaration (`spatium Name<...> { ... }` or `spatium Name = space_expr`).
+///
+/// Axes preserve declaration order in `axes` separately from `axis_lookup` (`name -> DefId`).
+/// Predicates, methods, and domain algebra operands remain unexpanded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSpaceDecl {
+    /// Declared space name as interned from source.
+    pub name: Symbol,
+
+    /// Declared generic parameters in source order.
+    pub type_params: Vec<HirTypeParam>,
+
+    /// Derived domain algebra expression (`spatium Name = space_expr`), when present.
+    pub derived: Option<HirSpaceExpr>,
+
+    /// Ordered coordinate axes in declaration order.
+    pub axes: Vec<HirSpaceAxis>,
+
+    /// Lookup map from axis name to its resolved `DefId`, separate from declaration order.
+    pub axis_lookup: FxHashMap<Symbol, DefId>,
+
+    /// Stacked positive (`cum`/`with`) and negative (`sine`/`without`) constraints in order.
+    pub constraints: Vec<HirSpaceConstraint>,
+
+    /// Zero-argument expression methods in declaration order.
+    pub methods: Vec<HirSpaceMethod>,
+
+    /// Lookup map from method name to its resolved `DefId`.
+    pub method_lookup: FxHashMap<Symbol, DefId>,
+}
+
+/// One ordered typed coordinate axis in a `spatium` declaration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSpaceAxis {
+    /// Resolved definition identity of this axis.
+    pub def_id: DefId,
+
+    /// Axis coordinate name as interned from source.
+    pub name: Symbol,
+
+    /// Resolved coordinate type (`magnitudo` / `size` or an ordinary type).
+    pub ty: TypeId,
+
+    /// Finite domain expression after `∈`, lowered without expanding combinations.
+    pub domain: HirExpression,
+
+    /// Source-level annotations attached to this axis.
+    pub annotations: Vec<HirAnnotation>,
+
+    /// Zero-based declaration position matching `HirSpaceDecl::axes`.
+    pub order: u32,
+
+    /// Source span of the axis declaration.
+    pub span: Span,
+}
+
+/// One constraint predicate in a `spatium` declaration or inline refinement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSpaceConstraint {
+    /// Whether the constraint is positive (`cum`/`with`) or negative (`sine`/`without`).
+    pub polarity: SpaceConstraintPolarity,
+
+    /// Source-level annotations attached to this constraint.
+    pub annotations: Vec<HirAnnotation>,
+
+    /// Boolean predicate expression for this constraint.
+    pub predicate: HirExpression,
+
+    /// Source span of the constraint.
+    pub span: Span,
+}
+
+/// One zero-argument expression method in a `spatium` declaration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSpaceMethod {
+    /// Resolved definition identity of this method.
+    pub def_id: DefId,
+
+    /// Method name as interned from source.
+    pub name: Symbol,
+
+    /// Resolved explicit result type.
+    pub ret_ty: TypeId,
+
+    /// Expression body after `∴`.
+    pub body: HirExpression,
+
+    /// Source-level annotations attached to this method.
+    pub annotations: Vec<HirAnnotation>,
+
+    /// Source span of the method declaration.
+    pub span: Span,
+}
+
+/// Lowered computational space domain algebra expression (`space_expr`).
+///
+/// Named references carry resolved `DefId`s; algebra operands (`×`, `∩`, `∪`, `∖`)
+/// and refinements remain structured without expanding point combinations.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirSpaceExpr {
+    /// Node identity for analyses attaching facts to space expressions.
+    pub id: HirId,
+
+    /// Expression kind.
+    pub kind: HirSpaceExprKind,
+
+    /// Source span covering this space expression.
+    pub span: Span,
+}
+
+/// Lowered forms of a computational space expression.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum HirSpaceExprKind {
+    /// Resolved reference to a named space declaration (`Patch`, `pkg.Patch`).
+    Named {
+        /// Resolved space declaration identity (`None` on recovery after an error).
+        def_id: Option<DefId>,
+        /// Authored path segments in source order (`["Patch"]` or `["pkg", "Patch"]`).
+        path: Vec<Symbol>,
+    },
+    /// Parenthesized grouping (`(A ∪ B)`).
+    Paren(Box<HirSpaceExpr>),
+    /// Postfix generic specialization (`Patch<size 8>`, `Patch<16, 3>`).
+    Specialize {
+        /// Base space expression being specialized.
+        base: Box<HirSpaceExpr>,
+        /// Applied generic arguments in source order.
+        args: Vec<AppliedArg>,
+    },
+    /// Postfix inline constraint refinement (`Patches { with edge ≼ 4 }`).
+    Refine {
+        /// Base space expression being refined.
+        base: Box<HirSpaceExpr>,
+        /// Lowered inline constraint list in order.
+        constraints: Vec<HirSpaceConstraint>,
+    },
+    /// Binary set-algebra operation (`A × B`, `A ∩ B`, `A ∪ B`, `A ∖ B`).
+    Binary {
+        /// Left operand.
+        left: Box<HirSpaceExpr>,
+        /// Binary space operator.
+        op: SpaceBinOp,
+        /// Right operand.
+        right: Box<HirSpaceExpr>,
+    },
 }
 
 /// Top-level constant declaration.
@@ -3059,6 +3210,18 @@ pub enum HirExpressionKind {
     ShapedConversion(HirShapedConversion),
     /// Authored shaped assignment request (`↞`).
     ShapedConversionAssign(HirShapedConversionAssign),
+    /// Typed point constructor expression (`point<S> { axis <- value, ... }`).
+    ///
+    /// Retains the resolved space expression and coordinate entries without
+    /// expanding space combinations.
+    PointConstruct {
+        /// Resolved space expression inside `point<...>`.
+        space: HirSpaceExpr,
+        /// Resolved `Type::Point(...)` target type.
+        target: TypeId,
+        /// Coordinate field assignments and optional `from p` spread entries.
+        fields: Vec<HirObjectField>,
+    },
 }
 
 /// Sort direction; locale packs own the words.

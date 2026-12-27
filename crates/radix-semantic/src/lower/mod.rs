@@ -1411,6 +1411,7 @@ impl<'a> Lowerer<'a> {
             StmtKind::Interface(decl) => self.lower_implendum(stmt, decl).into_iter().collect(),
             StmtKind::TypeAlias(decl) => self.lower_typus(stmt, decl).into_iter().collect(),
             StmtKind::Schema(decl) => self.lower_schema(stmt, decl).into_iter().collect(),
+            StmtKind::Space(decl) => self.lower_space(stmt, decl).into_iter().collect(),
             StmtKind::Import(decl) => self.lower_importa(stmt, decl).into_iter().collect(),
             StmtKind::Test(case) => vec![self.lower_proba_item(case, &[], &[], &[])],
             StmtKind::Describe(suite) => {

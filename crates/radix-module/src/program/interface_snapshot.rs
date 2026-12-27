@@ -32,14 +32,14 @@ use radix_module::file_interface::{
     InterfaceAnnotationContractField, InterfaceBodyChannel, InterfaceDeviceContract, InterfaceDeviceRole,
     InterfaceDeviceVisibility, InterfaceEligibilityContract, InterfaceEligibilityProof, InterfaceEnumVariant,
     InterfaceFieldDefault, InterfaceFieldWalkTemplate, InterfaceGenericParam, InterfaceLibraryIdentity,
-    InterfaceMethodExport, InterfaceNominalExport, InterfaceQualifiedIdentity, InterfaceStructExport,
-    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable,
-    snapshot_interface_callable_with_identity, snapshot_interface_type_param_constraint_with_identity,
-    snapshot_interface_type_with_identity,
+    InterfaceMethodExport, InterfaceNominalExport, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
+    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceStructExport, InterfaceStructField,
+    InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable, snapshot_interface_callable_with_identity,
+    snapshot_interface_type_param_constraint_with_identity, snapshot_interface_type_with_identity,
 };
 use radix_module::hir::{
     DefId, HirConst, HirEnum, HirFunction, HirInterface, HirInterfaceMethod, HirItemKind, HirParam, HirParamMode,
-    HirStruct, HirTypeAlias, HirTypeParam,
+    HirSpaceDecl, HirStruct, HirTypeAlias, HirTypeParam,
 };
 use radix_module::semantic::passes::visibility_annotation::hir_member_visibility;
 use radix_module::semantic::{FuncSig, ParamType, SemanticParamMode, Type};
@@ -342,6 +342,7 @@ fn collect_exported_deprecations(
             HirItemKind::Interface(i) => analysis.interner.resolve(i.name),
             HirItemKind::TypeAlias(t) => analysis.interner.resolve(t.name),
             HirItemKind::Constant(c) => analysis.interner.resolve(c.name),
+            HirItemKind::Space(s) => analysis.interner.resolve(s.name),
             HirItemKind::Schema(s) => analysis.interner.resolve(s.name),
             HirItemKind::Import(_) => continue,
         };
@@ -590,6 +591,9 @@ fn insert_file_export_items(
                     &analysis.interner,
                 );
                 FileExportKind::Const(ty, value)
+            }
+            HirItemKind::Space(space) => {
+                FileExportKind::Space(snapshot_space(space, analysis, file_label, item.span, export_identity)?)
             }
             HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
         };
@@ -1403,6 +1407,51 @@ fn param_mode(mode: HirParamMode) -> SemanticParamMode {
     }
 }
 
+/// Snapshot one computational space declaration with ordered axes and zero-arg methods.
+fn snapshot_space(
+    space: &HirSpaceDecl,
+    analysis: &AnalyzedModule,
+    file_label: &str,
+    span: radix_module::lexer::Span,
+    export_identity: Option<&ExportIdentityContext>,
+) -> Result<InterfaceSpaceExport, Diagnostic> {
+    let name = analysis.interner.resolve(space.name).to_owned();
+    let def_id = analysis.resolver.lookup(space.name);
+    let mut axes = Vec::with_capacity(space.axes.len());
+    for axis in &space.axes {
+        let axis_name = analysis.interner.resolve(axis.name).to_owned();
+        let ty = snapshot_interface_type_with_identity(
+            axis.ty,
+            &analysis.types,
+            &analysis.interner,
+            &analysis.resolver,
+            export_identity.map(identity_for).as_ref(),
+        )
+        .map_err(|err| interface_error(file_label, &format!("{name}.{axis_name}"), &err, Some(span)))?;
+        axes.push(InterfaceSpaceAxis { name: axis_name, ty });
+    }
+    let mut methods = Vec::with_capacity(space.methods.len());
+    for method in &space.methods {
+        let method_name = analysis.interner.resolve(method.name).to_owned();
+        let ret = snapshot_interface_type_with_identity(
+            method.ret_ty,
+            &analysis.types,
+            &analysis.interner,
+            &analysis.resolver,
+            export_identity.map(identity_for).as_ref(),
+        )
+        .map_err(|err| interface_error(file_label, &format!("{name}.{method_name}"), &err, Some(method.span)))?;
+        methods.push(InterfaceSpaceMethod { name: method_name, ret });
+    }
+    Ok(InterfaceSpaceExport {
+        name,
+        params: interface_generic_params(def_id, &space.type_params, analysis, export_identity),
+        axes,
+        methods,
+        is_derived: space.derived.is_some(),
+    })
+}
+
 /// Resolve a declaration's name with its own interner; schemas and imports have no export here.
 fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String> {
     let name = match item {
@@ -1411,6 +1460,7 @@ fn hir_item_name(item: &HirItemKind, analysis: &AnalyzedModule) -> Option<String
         HirItemKind::Enum(enm) => analysis.interner.resolve(enm.name),
         HirItemKind::Interface(interface) => analysis.interner.resolve(interface.name),
         HirItemKind::TypeAlias(alias) => analysis.interner.resolve(alias.name),
+        HirItemKind::Space(space) => analysis.interner.resolve(space.name),
         HirItemKind::Schema(_) | HirItemKind::Import(_) => return None,
         HirItemKind::Constant(konst) => analysis.interner.resolve(konst.name),
     };

@@ -1252,7 +1252,9 @@ impl Validator<'_, '_> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
-            | Type::SymbolicDecimal { .. } => {}
+            | Type::SymbolicDecimal { .. }
+            | Type::Space(_)
+            | Type::Point(_) => {}
         }
     }
 

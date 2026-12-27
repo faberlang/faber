@@ -41,6 +41,8 @@ pub enum NominalKind {
     Enum,
     /// A contract/interface declaration.
     Interface,
+    /// A computational space declaration.
+    Space,
 }
 
 /// Persisted compiler route for a function, not evidence that a backend is available.
