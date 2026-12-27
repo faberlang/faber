@@ -1442,6 +1442,35 @@ pub unsafe extern "C" fn __faber_clif_v1_wide_limbs_index(
     }
 }
 
+/// Failure to represent a wide integer as a natural shape extent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WideExtentError {
+    /// A signed integer was negative.
+    Negative,
+    /// A nonnegative integer exceeded the `u64` extent carrier.
+    Overflow,
+    /// The wide value was a bits value rather than an integer.
+    NotInteger,
+}
+
+/// Read a wide integer as an exact natural extent without changing runtime status.
+///
+/// # Safety
+/// `operand` must point to an initialized wide value for the duration of this call.
+pub unsafe fn wide_integer_extent(operand: *const u8) -> Result<u64, WideExtentError> {
+    let (header, limbs) = unsafe { header_and_limbs(operand) };
+    if header.is_bits != 0 {
+        return Err(WideExtentError::NotInteger);
+    }
+    let signed = header.signed != 0;
+    if signed && core_limbs::is_negative_signed(limbs, header.bits) {
+        return Err(WideExtentError::Negative);
+    }
+    core_limbs::limbs_narrow_store(limbs, header.bits, signed, 0, i128::from(u64::MAX), 0)
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or(WideExtentError::Overflow)
+}
+
 /// Compare two wide-limbs values (`-1`, `0`, `1`).
 ///
 /// # Safety

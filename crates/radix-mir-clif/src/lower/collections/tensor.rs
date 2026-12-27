@@ -1427,10 +1427,22 @@ impl FunctionLower<'_, '_> {
             let read = self.scalar(argument);
             self.optional_reads.restore(previous);
             let (value, rep) = read?;
-            let tag = self
-                .builder
-                .ins()
-                .iconst(types::I32, Self::element_tag(rep)?);
+            // Shape scalars must retain u64's unsigned tag, including its high bit.
+            let tag = match self.operand_type(argument) {
+                Ok(ty) => self.cell_tag_value(rep, ty)?,
+                Err(_)
+                    if matches!(
+                        argument,
+                        MirOperand::Constant(radix_mir::MirConstant::UInt(_))
+                    ) =>
+                {
+                    self.builder.ins().iconst(types::I32, abi::TAG_U64)
+                }
+                Err(_) => self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, Self::element_tag(rep)?),
+            };
             self.push_list_element(list, tag, value, rep)?;
         }
         self.call_runtime(symbol, &[descriptor, length, list])
