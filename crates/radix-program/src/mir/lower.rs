@@ -1523,8 +1523,9 @@ pub(super) fn rewrite_lowered_type_ids<'a>(
             rewrite_type_id(ty, rewrites);
         }
     }
-    let target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
+    let mut target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
         .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
+    target_snapshot.copy_space_metadata_from(target_types);
     let target_snapshot: &'static TypeTable = Box::leak(Box::new(target_snapshot));
     let mut context = context.with_types(target_snapshot);
     rewrite_validation_type_ids(&mut context, rewrites);
@@ -1608,8 +1609,9 @@ fn rewrite_lowered_shape_size_indices<'a>(
             *shape = radix_mir::generic::canonical_index(target_types, remapped);
         }
     }
-    let target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
+    let mut target_snapshot = TypeTable::from_snapshot(target_types.snapshot())
         .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
+    target_snapshot.copy_space_metadata_from(target_types);
     let target_snapshot: &'static TypeTable = Box::leak(Box::new(target_snapshot));
     let mut context = context.with_types(target_snapshot);
     remapped.apply(&mut context);
@@ -2287,6 +2289,9 @@ fn instantiate_package_generics<'a>(
     let mut types =
         radix_types::TypeTable::from_snapshot(merged.validated.validation().types.snapshot())
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
+    // The portable snapshot omits checked space facts; this is an in-memory clone of the
+    // same arena and identity space, so validation still needs those facts.
+    types.copy_space_metadata_from(merged.validated.validation().types);
     // Specialization needs the joined imported-device index to register concrete instances
     // and reject signature-only routes. Consumer-local roles and launch entries join the
     // same composition call, so there is no second, competing source of device facts.
@@ -3313,6 +3318,7 @@ fn append_shifted_library_parts<'a>(
         generic_params.extend(library.generic_params.clone());
         let mut types = TypeTable::from_snapshot(context.types.snapshot())
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
+        types.copy_space_metadata_from(context.types);
         let (monomorphizations, registrations) =
             radix_mir_lower::lower::instantiate_merged_generic_calls_with_existing_monomorphizations(
                 &mut merged_program,
