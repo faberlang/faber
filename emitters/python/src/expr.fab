@@ -10,6 +10,7 @@ import from "./expr_values"
 import from "./expr_methods"
 import from "./expr_endian"
 import from "./expr_tensor"
+import from "./block"
 
 fn rounding_conversion(mut state.Emitter em, signed source, signed target, string hint, string context) → string ⇥ string {
     if ¬ ["floor", "ceil", "trunc", "half_even"].contains(hint) then throw "unsupported conversion policy"
@@ -1598,51 +1599,6 @@ fn emit_block_expr(mut state.Emitter em, signed block_node) → string ⇥ strin
     return emit_block_stmts(mut em, stmts, 1, tail_node)
 }
 
-fn block_tail_type(state.Emitter em, signed block_node) → string {
-    let _ parts ← em.kids(block_node)
-
-    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 then return ""
-
-    if ¬ hir.is_nil(em.tree, parts[2]) then return em.expr_type(parts[2])
-
-    let _ stmts ← em.kids(parts[1])
-
-    for range 1 ‥ stmts.length() let step {
-        let _ idx ← stmts.length() - step
-        let _ st ← em.kids(stmts[idx])
-
-        if st.length() ≽ 4 and em.tag(st[3]) ≡ "return" {
-            let _ ret ← em.kids(st[3])
-
-            if ret.length() ≡ 2 then return em.expr_type(ret[1])
-        }
-    }
-
-    return ""
-}
-
-fn block_value_expr(state.Emitter em, signed block_node) → signed ⇥ string {
-    let _ parts ← em.kids(block_node)
-
-    if em.tag(block_node) ≢ "block" or parts.length() ≺ 3 then throw "malformed block"
-
-    let _ stmts ← em.kids(parts[1])
-
-    if stmts.length() ≡ 1 and ¬ hir.is_nil(em.tree, parts[2]) then return parts[2]
-
-    if stmts.length() ≡ 2 and hir.is_nil(em.tree, parts[2]) {
-        let _ st ← em.kids(stmts[1])
-
-        if st.length() ≽ 4 and em.tag(st[3]) ≡ "return" {
-            let _ ret ← em.kids(st[3])
-
-            if ret.length() ≡ 2 then return ret[1]
-        }
-    }
-
-    throw "unsupported expression block"
-}
-
 fn non_null_expr(mut state.Emitter em, list<signed> parts) → string ⇥ string {
     if parts.length() ≢ 3 then throw "malformed non-null"
 
@@ -2238,7 +2194,7 @@ fn reduction_expr(mut state.Emitter em, signed expr_node, signed type_atom, list
         mut string body_ty ← ""
 
         if ¬ hir.is_nil(em.tree, parts[10]) {
-            body_ty ← block_tail_type(em, parts[10])
+            body_ty ← block.tail(em, parts[10])
             body ← emit_block_expr(mut em, parts[10])
         }
 
@@ -2381,7 +2337,7 @@ fn reduction_expr(mut state.Emitter em, signed expr_node, signed type_atom, list
         mut string body_ty ← ""
 
         if ¬ hir.is_nil(em.tree, parts[10]) {
-            body_ty ← block_tail_type(em, parts[10])
+            body_ty ← block.tail(em, parts[10])
             body ← emit_block_expr(mut em, parts[10])
         }
 
@@ -2490,7 +2446,7 @@ fn reduction_expr(mut state.Emitter em, signed expr_node, signed type_atom, list
         mut string body_ty ← ""
 
         if ¬ hir.is_nil(em.tree, parts[10]) {
-            body_ty ← block_tail_type(em, parts[10])
+            body_ty ← block.tail(em, parts[10])
             body ← emit_block_expr(mut em, parts[10])
         }
 
@@ -2549,7 +2505,7 @@ fn reduction_expr(mut state.Emitter em, signed expr_node, signed type_atom, list
     mut string body_ty ← ""
 
     if ¬ hir.is_nil(em.tree, parts[10]) {
-        body_ty ← block_tail_type(em, parts[10])
+        body_ty ← block.tail(em, parts[10])
         body ← emit_block_expr(mut em, parts[10])
     }
 
@@ -3845,7 +3801,7 @@ fn emit_expr(mut state.Emitter em, signed node) → string ⇥ string {
         let _ ret_label ← when em.classes.has(ret_kind) then em.classes[ret_kind] else "returned"
         let _ thr_label ← when em.classes.has(thr_kind) then em.classes[thr_kind] else "thrown"
         let _ body ← emit_block_expr(mut em, parts[1])
-        return "_recover(lambda: _Object(§, {'value': (§)}, §, True), lambda: _Object(§, {'error': str(sys.exc_info()[1])}, §, True))"(state.literal(ret_kind), body, state.literal(ret_label), state.literal(thr_kind), state.literal(thr_label))
+        return block.trap(ret_kind, body, ret_label, thr_kind, thr_label)
     }
 
     if tag ≡ "assign" and parts.length() ≡ 3 {
