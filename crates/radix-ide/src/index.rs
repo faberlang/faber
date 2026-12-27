@@ -2235,7 +2235,9 @@ impl HirIndexer<'_> {
     fn register_self_program_member(&mut self, struct_def: DefId, name: &str, span: Span) {
         if let Some(owner) =
             def_name_in_resolver(struct_def, &self.semantic.resolver, self.interner)
+            && self.type_defs_by_name.get(&owner) == Some(&struct_def)
             && let Some(&member) = self.space_member_aliases.get(&format!("{owner}.{name}"))
+            && self.defs.contains_key(&member.0)
         {
             self.register_ref(member, span);
             return;

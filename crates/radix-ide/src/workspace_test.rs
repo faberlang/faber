@@ -562,7 +562,7 @@ fn imported_space_point_members_navigate_to_declarations() {
         );
     }
     let qualified = src.join("qualified.fab");
-    let qualified_text = "import from \"./domain\" let domain\n\nclass Other { fn samples() → unsigned { return 7 } }\nfn read(point<domain.Patch<size 16>> p) → unsigned { return p.samples() + p.edge }\nfn derived(point<domain.Small> q) → unsigned { return q.samples() + q.edge }\nfn other(Other p) → unsigned { return p.samples() }\nmain {}\n";
+    let qualified_text = "import from \"./domain\" let domain\n\nclass Other { fn samples() → unsigned { return 7 } }\nspace Local { axis size edge ∈ [1, 2] fn samples() → size ∴ edge }\nspace Small = Local { with edge ≼ 2 }\nfn read(point<domain.Patch<size 16>> p) → unsigned { return p.samples() + p.edge }\nfn local_derived(point<Small> x) → unsigned { return x.samples() + x.edge }\nfn derived(point<domain.Small> q) → unsigned { return q.samples() + q.edge }\nfn other(Other p) → unsigned { return p.samples() }\nmain {}\n";
     fs::write(&qualified, qualified_text).unwrap();
     let (_, analysis) = session.analyze_file(&qualified).unwrap();
     assert!(
