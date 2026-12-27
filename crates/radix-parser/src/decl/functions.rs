@@ -644,7 +644,7 @@ impl Parser {
                 let name = self.parse_ident()?;
                 modifiers.push(FuncModifier::Arguments(name));
             } else if self.at_retired_curata_modifier() {
-                return Err(self.allocator_surface_removed_error(super::stmt::RETIRED_CURATA));
+                return Err(self.allocator_surface_removed_error(crate::stmt::RETIRED_CURATA));
             } else if self.eat_keyword_ident(TokenKind::Errata) {
                 let name = self.parse_ident()?;
                 modifiers.push(FuncModifier::Errors(name));
