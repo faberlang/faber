@@ -518,7 +518,7 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
     impl HirVisitor for Escapes {
         /// Keep device admission aligned with the host rule, including escapes in inner loops.
         fn visit_stmt(&mut self, statement: &HirStatement) {
-            if matches!(statement.kind, HirStatementKind::Continue | HirStatementKind::Break) {
+            if matches!(statement.kind, HirStatementKind::Continue(_) | HirStatementKind::Break(_)) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);

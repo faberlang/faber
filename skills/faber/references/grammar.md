@@ -22,6 +22,7 @@ are Latin (`functio`, `itera`, `summa`, `dum`, `donec`, `si`).
 | `reduce via sum from a with b let x with y { … }` | `reducta via summa ex a cum b sit x cum y { … }` | Lockstep reduction over provably equal-extent sources sharing one `at [i]` (body required `E0231`, 1 binder/source `E0227`, no comma/`per`/`thread` `E0226`/`E0228`/`E0229`). |
 | `for ∞ while <cond> { … }` | `itera ∞ dum <cond> { … }` | Unbounded iteration with continuation guard (`W0072` if walking a unit-step counter over a known range). |
 | `if` / `elif` / `else` / `then` | `si` / `sin` / `secus` / `ergo` | Conditionals and one-statement body joint. |
+| `break at [i]` / `continue at [row, col]` | `rumpe apud [i]` / `perge apud [row, col]` | Targeted jump to an enclosing `at` coordinate or atomic group (`NO_NEWLINE` before `at`/`apud`; brackets required; `E2032` shadowing, `E2033` unknown/non-coordinate, `E2034` partial/reordered group, `E2035` boundary crossing, `E0847` breaking `thread lane`). |
 | `let` / `mut` / `ref` / `const` | `sit` / `varia` / `de` / `fixum` | Write-once, writable, read-only alias/view, and compile-time `=` constant. |
 | `fn` / `kernel` / `answer` / `main` | `functio` / `nucleum` / `responsum` / `incipit` | Function, compute kernel, route handler, entry block. |
 | `class` / `interface` / `implements` | `genus` / `implendum` / `implet` | Classes and contracts. |
@@ -568,6 +569,18 @@ main {
     (`inclusive 0` visits `0`). `for reverse a ‥ b [step k]` / `a … b [step k]`
     walks downward from `b - 1` or `b` while `≥ a`. Explicit `step k` evaluates
     once at entry and traps unconditionally if `k ≤ 0`, even on an empty range.
+  - `at […]` coordinates bind across nonzero, stepped, and reverse ranges,
+    `ref` sources, and unindexed iterables as well as shaped collections,
+    composite-key maps, field walks, and spaces; shadowing an active enclosing
+    `at` coordinate is refused (`E2032`).
+  - Targeted `break at [coords]` / `continue at [coords]` (la
+    `rumpe apud [coords]` / `perge apud [coords]`) require `NO_NEWLINE` before
+    `at`/`apud` and brackets (never bare `continue at i`). Sequential loop axes
+    target individually (`break at [i]`); composite-key maps and `thread lane`
+    domains are atomic groups requiring all coordinates in authored order
+    (`E2034`). Breaking a `thread lane` is `E0847`; unknown or non-coordinate
+    names are `E2033`; crossing a closure, reduction, or outer `thread lane`
+    boundary is `E2035`.
   - `for from obj at [name] let v { … }` with one `at` coordinate unrolls over
     immediate non-`const` instance fields at compile time (no field order
     promised).

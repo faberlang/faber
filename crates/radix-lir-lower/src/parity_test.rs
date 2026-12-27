@@ -3393,3 +3393,353 @@ fn full_width_ranged_i128_wrapping_handles_out_of_range_and_non_finite_floats() 
         );
     }
 }
+
+use radix_lir::{Import, TrapKind};
+use radix_lir_oracle::{OracleMemory, RuntimeHost};
+struct ArenaHost;
+
+impl RuntimeHost for ArenaHost {
+    fn call_import(
+        &mut self,
+        import: &Import,
+        args: &[Scalar],
+        memory: &mut OracleMemory,
+    ) -> Result<Option<Scalar>, TrapKind> {
+        if import.name == radix_abi::SYMBOL_ARENA_ALLOC {
+            if args.len() < 2 {
+                return Err(TrapKind::ProgramLogic);
+            }
+            let (Scalar::I64(size), Scalar::I64(align)) =
+                (args[args.len() - 2], args[args.len() - 1])
+            else {
+                return Err(TrapKind::ProgramLogic);
+            };
+            let sz = usize::try_from(size.max(1)).unwrap_or(1);
+            let al = usize::try_from(align.max(1)).unwrap_or(1);
+            return Ok(Some(Scalar::Ptr(memory.alloc_bytes(sz, al))));
+        }
+        if import.name == radix_abi::SYMBOL_CALL_ENTER
+            || import.name == radix_abi::SYMBOL_CALL_LEAVE
+        {
+            return Ok(None);
+        }
+        Err(TrapKind::ProgramLogic)
+    }
+}
+
+#[test]
+fn capturing_closure_indirect_call_parity() {
+    use radix_hir::DefId;
+    use radix_mir::{
+        MirAggregate, MirAggregateFields, MirAggregateKind, MirCaptureMode, MirClosureCapture,
+        MirClosureEnvironment, MirClosureEnvironmentId, MirClosureValue, MirNamedOperand,
+        MirPlaceBase, MirProjection, MirTemp, MirTempId,
+    };
+    use radix_types::{FuncSig, ParamType, Primitive, SemanticParamMode, TypeId};
+    fn param(id: u32, ty: MirType) -> MirParam {
+        MirParam {
+            local: MirLocalId(id),
+            name: None,
+            ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }
+    }
+
+    fn temp(id: u32, ty: MirType) -> MirTemp {
+        MirTemp {
+            id: MirTempId(id),
+            ty,
+            span: span(),
+        }
+    }
+
+    fn assign(id: u32, local_id: u32, kind: MirValueKind, ty: MirType) -> MirStatement {
+        MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(local_id)),
+                value: MirValue {
+                    id: MirValueId(id),
+                    kind,
+                    ty,
+                    span: span(),
+                },
+            },
+            span: span(),
+        }
+    }
+
+    fn fn_type(
+        types: &mut TypeTable,
+        params: Vec<TypeId>,
+        ret: TypeId,
+        err: Option<TypeId>,
+        capturing: bool,
+    ) -> MirType {
+        let id = types.function(FuncSig {
+            type_params: vec![],
+            params: params
+                .into_iter()
+                .map(|ty| ParamType {
+                    ty,
+                    mode: SemanticParamMode::Owned,
+                    optional: false,
+                    sponte: false,
+                })
+                .collect(),
+            ret,
+            err,
+            is_async: false,
+            is_generator: false,
+            is_capturing: capturing,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        });
+        MirType::semantic(id)
+    }
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let k_sym = interner.intern("k");
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let unknown = MirType::semantic(types.primitive(Primitive::Unknown));
+    let cb_ty = fn_type(
+        &mut types,
+        vec![int.semantic_id()],
+        int.semantic_id(),
+        None,
+        true,
+    );
+    let env_id = MirClosureEnvironmentId(0);
+    let k_def = DefId(10);
+
+    // Closure body: fn(x: int) -> int { return x + env.k }
+    let closure_body = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![param(0, int)],
+        locals: vec![local(1, cb_ty), local(2, int)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![assign(
+                0,
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(1)),
+                        projections: vec![MirProjection::ClosureCapture {
+                            environment: env_id,
+                            source: k_def,
+                        }],
+                    }),
+                },
+                int,
+            )],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    // fn make_adder(k: int) -> (int) capture -> int { return fn(x) capture -> int { x + k } }
+    let make_adder = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![param(0, int)],
+        locals: vec![local(1, cb_ty)],
+        temps: vec![temp(0, unknown)],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::temp(MirTempId(0)),
+                        aggregate: MirAggregate {
+                            kind: MirAggregateKind::ClosureEnvironment(env_id),
+                            ty: unknown,
+                            fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                                name: k_sym,
+                                value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            }]),
+                        },
+                    },
+                    span: span(),
+                },
+                assign(
+                    0,
+                    1,
+                    MirValueKind::Closure(MirClosureValue {
+                        function: MirFunctionId(0),
+                        environment: MirOperand::Temp(MirTempId(0)),
+                        environment_id: env_id,
+                    }),
+                    cb_ty,
+                ),
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: cb_ty,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    // fn apply(cb: (int) capture -> int, x: int) -> int { return cb(x) }
+    let apply_fn = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: None,
+        params: vec![param(0, cb_ty), param(1, int)],
+        locals: vec![local(2, int)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    callee: MirCallee::Value(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                },
+                span: span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    // fn main(k: int, x: int) -> int { let f = make_adder(k); return apply(f, x) }
+    let main_fn = MirFunction {
+        id: MirFunctionId(3),
+        source: None,
+        name: None,
+        params: vec![param(0, int), param(1, int)],
+        locals: vec![local(2, cb_ty), local(3, int)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::local(MirLocalId(2))),
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    },
+                    span: span(),
+                },
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::local(MirLocalId(3))),
+                        callee: MirCallee::Function(MirFunctionId(2)),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                    },
+                    span: span(),
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(3),
+                )))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: int,
+        error_ty: None,
+        is_async: false,
+        is_arena: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let env = MirClosureEnvironment {
+        id: env_id,
+        function: MirFunctionId(0),
+        value_ty: cb_ty,
+        environment_local: MirLocalId(1),
+        captures: vec![MirClosureCapture {
+            source: k_def,
+            name: k_sym,
+            ty: int,
+            source_place: MirPlace::local(MirLocalId(0)),
+            mode: MirCaptureMode::Value,
+        }],
+    };
+
+    // A zero-argument entry allows both harnesses to execute the same MIR.
+    let mut entry = main_fn.clone();
+    entry.id = MirFunctionId(4);
+    entry.params.clear();
+    entry.blocks[0].statements = vec![MirStatement {
+        kind: MirStatementKind::Call {
+            destination: Some(MirPlace::local(MirLocalId(3))),
+            callee: MirCallee::Function(MirFunctionId(3)),
+            args: vec![
+                MirOperand::Constant(MirConstant::Int(5)),
+                MirOperand::Constant(MirConstant::Int(37)),
+            ],
+        },
+        span: span(),
+    }];
+    let program = MirProgram {
+        functions: vec![closure_body, make_adder, apply_fn, main_fn, entry],
+        ..MirProgram::default()
+    };
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.closure_environments.insert(env.id, env);
+    let mir = ValidatedMir::new(program, ctx).expect("validated closure MIR");
+    let lir = lower_program_with_config(&mir, LowerConfig::canonical()).expect("lower closure");
+    let valid = validate(&lir).expect("validate closure LIR");
+    let outcome = run(&valid, FuncId(4), &[Scalar::Ptr(0)], &mut ArenaHost).expect("oracle");
+    let Outcome::Returned(values) = outcome else {
+        panic!("oracle trapped: {outcome:?}")
+    };
+    assert_eq!(values, vec![Scalar::I64(42)]);
+    let clif = clif_jit::eval_value(&mir, &interner, MirFunctionId(4));
+    assert!(
+        clif_jit::values_match(clif, &values[0]),
+        "CLIF {clif:?}, LIR {values:?}"
+    );
+}

@@ -15,6 +15,7 @@ locale = "en"
 # - digest: hash (digerere = to digest) - native body below
 # - hmac: HMAC (authenticare = to authenticate)
 # - verify_ed25519: RFC 8032 Ed25519 signature verification (public inputs only)
+# - ed25519_public_key: derive a public key from a caller-supplied seed
 # Secret-key encryption, signing, and key generation remain outside core.
 #
 # Algorithms (via Alg ∈ DigestAlg):
@@ -833,6 +834,36 @@ fn point_eq(EdPoint p, EdPoint q) → bool {
     let bool x_ok ← fe_eq(fe_mul(p.x, q.z), fe_mul(q.x, p.z))
     let bool y_ok ← fe_eq(fe_mul(p.y, q.z), fe_mul(q.y, p.z))
     return x_ok and y_ok
+}
+
+# Derive an RFC 8032 public key from a 32-byte seed. This pure Faber
+# implementation is not constant-time and must not be used where timing leaks
+# of secret key material are a concern.
+@ public
+fn ed25519_public_key(list<b8> seed) → list<b8> ⇥ string {
+    if seed.length() ≢ 32 then throw "norma:crypto.ed25519_public_key: seed must be 32 bytes"
+
+    let list<b8> hash ← sha512(seed)
+    mut list<signed> scalar ← bytes32_to_limbs(hash, 0)
+    scalar[0] ← scalar[0] - scalar[0] % 8
+    scalar[15] ← scalar[15] % 16384 + 16384
+    let EdPoint point ← point_double_mul(scalar, ed_base(), fe_zero(), ed_identity())
+    # z^(p-2) = (z^(2^252-3))^8 * z^3.
+    let list<signed> inv ← fe_mul(fe_sqn(fe_pow2523(point.z), 3), fe_mul(fe_sq(point.z), point.z))
+    let list<signed> x ← fe_canonical(fe_mul(point.x, inv))
+    let list<signed> y ← fe_canonical(fe_mul(point.y, inv))
+    mut list<b8> out ← []
+
+    for exclusive 16 let i {
+        out.append((y[i] % 256 ↦ u8 ⊥ 0) ↦ b8)
+        mut signed hi ← y[i] / 256
+
+        if i ≡ 15 then hi ← hi + (x[0] % 2) * 128
+
+        out.append((hi ↦ u8 ⊥ 0) ↦ b8)
+    }
+
+    return out
 }
 
 # Verify a pure Ed25519 signature (RFC 8032 §5.1.7) over public inputs.

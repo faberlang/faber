@@ -678,7 +678,7 @@ impl HirVisitor for Effects<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::IncDec(inc_dec) => self.write(&inc_dec.target),
-            HirStatementKind::Continue if self.nested_loops == 0 => self.continues = true,
+            HirStatementKind::Continue(_) if self.nested_loops == 0 => self.continues = true,
             _ => {}
         }
         walk_stmt(self, stmt);

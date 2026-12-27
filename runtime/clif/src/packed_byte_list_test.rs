@@ -344,6 +344,26 @@ fn packed_byte_list_decode_scalar_encode_and_rewidth() {
 }
 
 #[test]
+fn packed_byte_view_survives_source_growth() {
+    let arena = Arena::new();
+    let a = std::ptr::from_ref(&arena);
+    let src = make_bytes(a, &[0, 10, 20, 30]);
+
+    unsafe {
+        let view = __faber_clif_v1_packed_byte_view(a, src, 1, 2);
+        assert!(!view.is_null());
+        let old_capacity = (*src).items.capacity();
+        let old_ptr = (*src).items.as_slice().as_ptr();
+        while (*src).items.capacity() == old_capacity {
+            __faber_clif_v1_packed_byte_list_push(a, src, 42);
+        }
+        assert_ne!((*src).items.as_slice().as_ptr(), old_ptr);
+        assert_eq!(__faber_clif_v1_byte_view_get(a, view, 0), 10);
+        assert_eq!(__faber_clif_v1_byte_view_get(a, view, 1), 20);
+    }
+}
+
+#[test]
 fn byte_view_and_carrier_packed_zero_copy_and_nested_windows() {
     let arena = Arena::new();
     let a = std::ptr::from_ref(&arena);

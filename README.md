@@ -864,6 +864,25 @@ faber lsp                                  # Language Server Protocol server
 faber mcp serve                            # read-only Model Context Protocol server
 ```
 
+For shared modules across `fsh` script directories, use a library provider rather
+than `../`: parent traversal is rejected even within a package root. For example:
+
+```text
+scripts/
+  faber.toml
+  stage/run.fab
+  libhome/shared/faber.toml
+  libhome/shared/src/helper.fab
+```
+
+In `scripts/faber.toml`, set `[paths]` `library_home = "libhome"`. Give the
+library its own manifest with `[package]` name and version, `[library]`
+`provider = "shared"`, `[paths]` `source = "src"`, and `[build]` `kind = "lib"`.
+Then `stage/run.fab` can use `import from "shared:helper"`; public declarations
+in `helper.fab` are available to it. `--library-home` can override the manifest
+setting. A kebab-case script imported from its co-located `+++ faber test`
+section needs an explicit binding: `import from "./review-history" review_history`.
+
 </details>
 
 <details>

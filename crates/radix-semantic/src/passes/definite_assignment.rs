@@ -106,6 +106,7 @@ pub(crate) fn analyze_with_throw_sites(
 
 #[derive(Default)]
 struct PromiseLoopFrame {
+    owner: Option<radix_hir::HirId>,
     breaks: Option<FxHashMap<DefId, PromiseState>>,
     continues: Option<FxHashMap<DefId, PromiseState>>,
 }
@@ -309,20 +310,33 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop
             | HirStatementKind::Pass => {}
-            HirStatementKind::Break | HirStatementKind::Continue => {
-                if self.promise_reachable
-                    && let Some(frame) = self.promise_loops.last_mut()
-                {
-                    let slot = if matches!(stmt.kind, HirStatementKind::Break) {
-                        &mut frame.breaks
-                    } else {
-                        &mut frame.continues
+            HirStatementKind::Break(target) | HirStatementKind::Continue(target) => {
+                if self.promise_reachable {
+                    let is_break = matches!(stmt.kind, HirStatementKind::Break(_));
+                    let frame = match target {
+                        None => self.promise_loops.last_mut(),
+                        Some(target) => target.target_id.and_then(|id| {
+                            let owner = super::normal_exit::control_target_owner(id);
+                            self.promise_loops
+                                .iter_mut()
+                                .rev()
+                                .find(|frame| frame.owner == Some(owner))
+                        }),
                     };
-                    *slot = Some(match slot.take() {
-                        Some(previous) => join_promise_maps(previous, self.promises.clone()),
-                        None => self.promises.clone(),
-                    });
-                    self.promise_reachable = false;
+                    if let Some(frame) = frame {
+                        let slot = if is_break {
+                            &mut frame.breaks
+                        } else {
+                            &mut frame.continues
+                        };
+                        *slot = Some(match slot.take() {
+                            Some(previous) => join_promise_maps(previous, self.promises.clone()),
+                            None => self.promises.clone(),
+                        });
+                        self.promise_reachable = false;
+                    } else if target.is_some() {
+                        self.promise_reachable = false;
+                    }
                 }
             }
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
@@ -449,10 +463,18 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     // Replay a loop body with obligations carried from a prior iteration. The
     // ordinary initialization walk remains single-pass; replay retains only
     // promise diagnostics and restores its other mutable analysis state.
-    fn promise_loop(&mut self, zero_trip: bool, mut body: impl FnMut(&mut Self)) {
+    fn promise_loop(
+        &mut self,
+        owner: Option<radix_hir::HirId>,
+        zero_trip: bool,
+        mut body: impl FnMut(&mut Self),
+    ) {
         let incoming = self.promises.clone();
         let incoming_reachable = self.promise_reachable;
-        self.promise_loops.push(PromiseLoopFrame::default());
+        self.promise_loops.push(PromiseLoopFrame {
+            owner,
+            ..Default::default()
+        });
         body(self);
         let mut carried = self.promise_reachable.then(|| self.promises.clone());
         if let Some(continued) = self
@@ -1091,7 +1113,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 if let Some(guard) = guard {
                     self.visit_expr(&guard.cond);
                 }
-                self.promise_loop(may_exit_at_head, |checker| {
+                self.promise_loop(Some(expr.id), may_exit_at_head, |checker| {
                     if let Some(filter) = filter {
                         checker.visit_expr(filter);
                     }
@@ -1181,7 +1203,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 if let Some(guard) = guard {
                     self.visit_expr(&guard.cond);
                 }
-                self.promise_loop(true, |checker| {
+                self.promise_loop(Some(expr.id), true, |checker| {
                     if let Some(filter) = filter {
                         checker.visit_expr(filter);
                     }
@@ -1258,7 +1280,10 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.write_once.insert(binding);
                     self.mark_assigned(binding);
                 }
-                self.promise_loops.push(PromiseLoopFrame::default());
+                self.promise_loops.push(PromiseLoopFrame {
+                    owner: Some(expr.id),
+                    ..Default::default()
+                });
                 for step in steps {
                     if let Some(guard) = guard {
                         self.visit_expr(&guard.cond);
@@ -1350,7 +1375,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(*binding);
                 }
-                self.promise_loop(true, |checker| checker.visit_block(body));
+                self.promise_loop(Some(expr.id), true, |checker| checker.visit_block(body));
             }
             HirExpressionKind::Reduction {
                 source,
@@ -1385,7 +1410,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(extra.binding.0);
                 }
-                self.promise_loop(true, |checker| {
+                self.promise_loop(None, true, |checker| {
                     for stmt in prelude {
                         checker.visit_stmt(stmt);
                     }
@@ -1431,7 +1456,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.track_binding(binding.0);
                 self.write_once.insert(binding.0);
                 self.mark_assigned(binding.0);
-                self.promise_loop(true, |checker| {
+                self.promise_loop(None, true, |checker| {
                     if let Some(group) = group {
                         checker.visit_expr(group);
                     }
@@ -1454,7 +1479,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.mark_assigned(*def_id);
                 }
                 if let Some(body) = body {
-                    self.promise_loop(true, |checker| checker.visit_block(body));
+                    self.promise_loop(None, true, |checker| checker.visit_block(body));
                 }
             }
             HirExpressionKind::Closure(params, _, _, body) => {

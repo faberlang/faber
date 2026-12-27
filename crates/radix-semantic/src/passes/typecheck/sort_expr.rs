@@ -114,9 +114,13 @@ pub(super) fn check_sort_expr(
         // The outer scope holds the term binder; check_block opens the body's inner scope.
         checker.push_scope();
         checker.insert_binding(binding.0, element);
+        checker
+            .control_stack
+            .push(super::expr::ControlFrame::Boundary);
         let ((), inferred) = checker.with_inferred_return(|tc| {
             tc.check_block(body, None);
         });
+        checker.control_stack.pop();
         checker.pop_scope();
         let Some(key) = inferred else {
             checker.error_id(

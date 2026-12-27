@@ -179,3 +179,86 @@ fn forwarded_size_supplies_hidden_scalar_carrier() {
     )
     .expect("link fixture");
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn imported_owner_keeps_private_field_before_public_field() {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private-field-order/probe.fab");
+    let path = PathBuf::from(format!("{}::test", root.display()));
+    let config = Config::default();
+    let mut package = crate::analyze::analyze_package_for_tests(
+        &config,
+        &root,
+        None,
+        &crate::test_support::test_analysis_seams(),
+    )
+    .expect("analyze fixture");
+    let (id, unit) = package.node_by_path(&path).expect("test unit");
+    let case = proba::inventory_cases(&unit.analysis.hir, &unit.analysis.interner)
+        .into_iter()
+        .find(|case| case.name == "private list before public scalar")
+        .unwrap();
+    let id = id.clone();
+    let included = package.imports.local_closure(std::iter::once(&id));
+    package.nodes.retain(|key, _| included.contains(key));
+    package.entry = Some(id.clone());
+    package.roots = vec![id];
+    let scope = TestPackageScope::for_program(&package, vec![(path.clone(), case.def_id)]);
+    with_linked_test_package_lowered_mir(
+        package,
+        &scope,
+        &config,
+        &crate::test_support::test_mir_seams(),
+        |lowered, ids| {
+            let entry = ids[&(path.clone(), case.def_id)];
+            let session = faber_cli::package::CaseDeviceSession::Absent;
+            let mut executor = faber_cli::package::JitCaseExecutor::new(
+                |_| Some(entry),
+                |id| {
+                    faber_cli::package::run_test_case(
+                        &lowered.validated,
+                        &lowered.interner,
+                        id,
+                        &session,
+                    )
+                },
+            );
+            let attempt = proba::CaseExecutor::run_attempt(
+                &mut executor,
+                &case,
+                Some(std::time::Duration::from_secs(20)),
+            );
+            assert!(
+                matches!(attempt.verdict, proba::AttemptVerdict::Completed),
+                "{attempt:?}"
+            );
+        },
+    )
+    .expect("link fixture");
+}
+
+#[test]
+fn imported_owner_private_field_remains_inaccessible() {
+    let dir = crate::test_support::test_temp_dir("private-field-access");
+    let owner =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/private-field-order/owner.fab");
+    fs::copy(owner, dir.join("owner.fab")).unwrap();
+    let input = dir.join("main.fab");
+    fs::write(&input, "import from \"./owner\"\nmain {\n    let _ catalog ← owner.make_catalog()\n    let _ entries ← catalog.entries\n}\n").unwrap();
+    let diagnostics = crate::analyze::check_package(
+        &Config::default(),
+        &input,
+        &crate::test_support::test_analysis_seams(),
+    );
+    assert!(
+        diagnostics.iter().any(|diagnostic| matches!(
+            diagnostic.diagnostic_id,
+            Some(
+                radix_module::diagnostics::DiagnosticId::UnknownStructField
+                    | radix_module::diagnostics::DiagnosticId::MemberPrivateRead
+            )
+        )),
+        "private field read must remain inaccessible: {diagnostics:?}"
+    );
+}

@@ -1,0 +1,28 @@
++++ toml
+embed = true
+term = "targeted-control-crosses-boundary"
+kind = "reject"
+category = "jump"
+grammar = ["rumpe_stmt", "itera_stmt", "apud_clause", "filum_clause"]
+canonical = false
+summary = "Targeted jump crossing an inner thread lane boundary is refused."
+no_expected = "rejects"
+diagnostic = "E2035"
+diagnostics = ["E2035"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn run(tf32[2, 2] src, mut tf32[2, 2] dst) → void {
+    for range 0 ‥ 2 at [outer] {
+        for from src at [row, col] thread lane let v {
+            if outer ≡ 1 {
+                continue at [outer]
+            }
+
+            dst[[row, col]] ← v
+        }
+    }
+}

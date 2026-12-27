@@ -166,6 +166,82 @@ fn decode_local(
         },
     })
 }
+pub(super) fn encode_control_target_id(id: ControlTargetId) -> Sexp {
+    match id {
+        ControlTargetId::Sequential(owner, level) => node(
+            "sequential",
+            [encode_u64(owner.0.into()), encode_u64(level as u64)],
+        ),
+        ControlTargetId::Lane(owner) => node("lane", [encode_u64(owner.0.into())]),
+        ControlTargetId::Breakable(owner) => node("breakable", [encode_u64(owner.0.into())]),
+    }
+}
+fn decode_control_target_id(v: &Sexp) -> Result<ControlTargetId, HirArtifactError> {
+    let (tag, args) = index_tag(v)?;
+    match (tag, args) {
+        ("sequential", [owner, level]) => {
+            let owner = u32::try_from(decode_u64(owner)?)
+                .map_err(|_| invalid("control target owner id overflows u32"))?;
+            let level = usize::try_from(decode_u64(level)?)
+                .map_err(|_| invalid("control target level overflows usize"))?;
+            Ok(ControlTargetId::Sequential(HirId(owner), level))
+        }
+        ("lane", [owner]) => {
+            let owner = u32::try_from(decode_u64(owner)?)
+                .map_err(|_| invalid("control target owner id overflows u32"))?;
+            Ok(ControlTargetId::Lane(HirId(owner)))
+        }
+        ("breakable", [owner]) => {
+            let owner = u32::try_from(decode_u64(owner)?)
+                .map_err(|_| invalid("control target owner id overflows u32"))?;
+            Ok(ControlTargetId::Breakable(HirId(owner)))
+        }
+        _ => Err(invalid("unknown control target id")),
+    }
+}
+fn encode_control_target(t: &HirControlTarget, i: &Interner) -> Result<Sexp, HirArtifactError> {
+    let coords = t
+        .coordinates
+        .iter()
+        .map(|(def_id, sym)| {
+            Ok(node(
+                "coord",
+                [encode_def_id(*def_id)?, encode_symbol(*sym, i)],
+            ))
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    Ok(node(
+        "target",
+        [
+            node("coords", coords),
+            opt(&t.target_id, |id| Ok(encode_control_target_id(*id)))?,
+        ],
+    ))
+}
+fn decode_control_target(v: &Sexp, i: &mut Interner) -> Result<HirControlTarget, HirArtifactError> {
+    let a = children(v, "target", 2)?;
+    let raw_coords = match &a[0] {
+        Sexp::List(items) if matches!(items.first(), Some(Sexp::Symbol(s)) if s == "coords") => {
+            &items[1..]
+        }
+        _ => return Err(invalid("expected control target coords list")),
+    };
+    if raw_coords.is_empty() {
+        return Err(invalid("control target coordinates must be non-empty"));
+    }
+    let coordinates = raw_coords
+        .iter()
+        .map(|item| {
+            let c = children(item, "coord", 2)?;
+            Ok((decode_def_id(&c[0])?, decode_symbol(&c[1], i)?))
+        })
+        .collect::<Result<Vec<_>, HirArtifactError>>()?;
+    let target_id = unopt(&a[1], decode_control_target_id)?;
+    Ok(HirControlTarget {
+        coordinates,
+        target_id,
+    })
+}
 pub(super) fn encode_statement(
     v: &HirStatement,
     i: &Interner,
@@ -180,8 +256,10 @@ pub(super) fn encode_statement(
         K::ReduceNext(x) => node("reduce-next", [e(x)?]),
         K::ReduceStop => node("reduce-stop", []),
         K::UnsupportedReduceStop => node("unsupported-reduce-stop", []),
-        K::Break => node("break", []),
-        K::Continue => node("continue", []),
+        K::Break(None) => node("break", []),
+        K::Break(Some(t)) => node("break", [encode_control_target(t, i)?]),
+        K::Continue(None) => node("continue", []),
+        K::Continue(Some(t)) => node("continue", [encode_control_target(t, i)?]),
         K::Pass => node("pass", []),
         K::IncDec(x) => node(
             "inc-dec",
@@ -235,8 +313,10 @@ fn decode_statement(
         ("reduce-next", [v]) => K::ReduceNext(d(v, i)?),
         ("reduce-stop", []) => K::ReduceStop,
         ("unsupported-reduce-stop", []) => K::UnsupportedReduceStop,
-        ("break", []) => K::Break,
-        ("continue", []) => K::Continue,
+        ("break", []) => K::Break(None),
+        ("break", [t]) => K::Break(Some(decode_control_target(t, i)?)),
+        ("continue", []) => K::Continue(None),
+        ("continue", [t]) => K::Continue(Some(decode_control_target(t, i)?)),
         ("pass", []) => K::Pass,
         ("inc-dec", [target, op]) => K::IncDec(HirIncDec {
             target: d(target, i)?,

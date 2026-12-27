@@ -284,8 +284,8 @@ impl HirVisitor for LaneBodyScan<'_> {
         match &stmt.kind {
             // `perge`, `rumpe` and `redde filum` target the lane walk itself,
             // which the chunk executor's per-lane closure does not model.
-            HirStatementKind::Continue
-            | HirStatementKind::Break
+            HirStatementKind::Continue(_)
+            | HirStatementKind::Break(_)
             | HirStatementKind::ReturnThread(_) => self.valid = false,
             HirStatementKind::IncDec(inc_dec) => self.check_store(&inc_dec.target),
             _ => {}

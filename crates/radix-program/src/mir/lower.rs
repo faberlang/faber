@@ -203,10 +203,32 @@ impl RemappedValidation {
 
     /// Union another already-remapped supplement into this one without detecting conflicts.
     ///
-    /// Existing field types, orders, signatures, names, parents, and routes win duplicate keys;
-    /// contract and field-flag sets are extended. Callers must establish identity coherence first.
+    /// Existing entries win duplicate keys, except that a compatible longer struct field order
+    /// supplies its field types. Contract and field-flag sets are extended. Callers must establish
+    /// identity coherence first.
     fn merge(&mut self, other: &Self) {
+        let promoted_orders: Vec<_> = other
+            .struct_field_order
+            .iter()
+            .filter_map(|(def, incoming)| {
+                self.struct_field_order
+                    .get(def)
+                    .filter(|current| {
+                        current.len() < incoming.len()
+                            && field_order_is_subsequence(current, incoming)
+                    })
+                    .map(|_| *def)
+            })
+            .collect();
         union_field_maps(&mut self.struct_fields, &other.struct_fields);
+        for def in promoted_orders {
+            if let Some(fields) = other.struct_fields.get(&def) {
+                self.struct_fields
+                    .entry(def)
+                    .or_default()
+                    .extend(fields.iter().map(|(name, ty)| (*name, *ty)));
+            }
+        }
         for (def, rows) in &other.assoc_size_supplies {
             self.assoc_size_supplies
                 .entry(*def)
@@ -230,6 +252,11 @@ impl RemappedValidation {
         for (def, order) in &other.struct_field_order {
             self.struct_field_order
                 .entry(*def)
+                .and_modify(|current| {
+                    if current.len() < order.len() && field_order_is_subsequence(current, order) {
+                        *current = order.clone();
+                    }
+                })
                 .or_insert_with(|| order.clone());
         }
         for (def, order) in &other.variant_field_order {
@@ -297,18 +324,48 @@ impl RemappedValidation {
 
     /// Install the supplement into a context already using the destination arenas.
     ///
-    /// Struct field maps, orders, display names, and variant parents replace matching entries.
+    /// Struct field maps and orders preserve compatible fuller views; display names and variant
+    /// parents replace matching entries.
     /// Other signature/variant-field entries fill gaps, while contract and field-flag sets union.
     /// This is not collision validation; the caller must rebuild `ValidatedMir` after applying it.
     fn apply(&self, context: &mut radix_mir::MirValidationContext<'_>) {
         context.norma_symbols.extend(self.norma_symbols.clone());
         for (def, fields) in &self.struct_fields {
-            context
-                .struct_fields
-                .insert(*def, fields.iter().map(|(name, ty)| (*name, *ty)).collect());
+            let orders = context
+                .struct_field_order
+                .get(def)
+                .zip(self.struct_field_order.get(def));
+            let keep_existing = orders.is_some_and(|(current, incoming)| {
+                current.len() > incoming.len() && field_order_is_subsequence(incoming, current)
+            });
+            let compatible = orders.is_some_and(|(current, incoming)| {
+                field_order_is_subsequence(current, incoming)
+                    || field_order_is_subsequence(incoming, current)
+            });
+            if keep_existing {
+                let existing = context.struct_fields.entry(*def).or_default();
+                for (name, ty) in fields {
+                    existing.entry(*name).or_insert(*ty);
+                }
+            } else if compatible {
+                context
+                    .struct_fields
+                    .entry(*def)
+                    .or_default()
+                    .extend(fields.iter().map(|(name, ty)| (*name, *ty)));
+            } else {
+                context
+                    .struct_fields
+                    .insert(*def, fields.iter().map(|(name, ty)| (*name, *ty)).collect());
+            }
         }
         for (def, order) in &self.struct_field_order {
-            context.struct_field_order.insert(*def, order.clone());
+            let keep_existing = context.struct_field_order.get(def).is_some_and(|current| {
+                current.len() > order.len() && field_order_is_subsequence(order, current)
+            });
+            if !keep_existing {
+                context.struct_field_order.insert(*def, order.clone());
+            }
         }
         for (def, order) in &self.variant_field_order {
             context.variant_field_order.insert(*def, order.clone());
@@ -388,6 +445,14 @@ impl RemappedValidation {
             .wasm_route_aliases
             .extend(self.wasm_route_aliases.clone());
     }
+}
+
+/// Test whether a partial imported field view preserves a complete declaration's order.
+fn field_order_is_subsequence(partial: &[Symbol], complete: &[Symbol]) -> bool {
+    let mut fields = complete.iter();
+    partial
+        .iter()
+        .all(|field| fields.any(|candidate| candidate == field))
 }
 
 /// Fill missing owner/field entries without replacing destination types.

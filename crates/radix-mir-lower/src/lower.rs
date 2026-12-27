@@ -660,8 +660,7 @@ pub fn lower_analyzed_unit(
     // The scaled-view evidence is keyed by HIR identity and is not in the arena snapshot.
     types.scaled_contractions = unit.types.scaled_contractions.clone();
     // Checked space domain specs and inline refinements live on the analyzed TypeTable and must travel to MIR/CLIF.
-    types.space_domains = unit.types.space_domains.clone();
-    types.space_refinements = unit.types.space_refinements.clone();
+    types.copy_space_metadata_from(unit.types);
     // Same law for the interner: lowering-added runtime and diagnostic symbols intern into this
     // clone, so the analyzed unit's interner keeps exactly the symbols upstream phases produced.
     let mut interner = unit.interner.clone();
@@ -3501,6 +3500,8 @@ struct BreakableContext {
     /// Source HIR id of the loop expression that pushed this context, when it came from an
     /// `Itera*` expression. Carried reductions match this to continue their innermost nest loop.
     hir_id: Option<HirId>,
+    /// Logical control destination owned by this breakable scope for targeted jumps.
+    target_id: Option<radix_hir::ControlTargetId>,
 }
 
 /// Active carried-state reduction fold (`reduce <head> with <init> as <carry> { ... }`).
@@ -4655,3 +4656,7 @@ mod slice_lowering_test;
 #[cfg(test)]
 #[path = "lower/arena_test.rs"]
 mod arena_test;
+
+#[cfg(test)]
+#[path = "lower/targeted_control_test.rs"]
+mod targeted_control_test;

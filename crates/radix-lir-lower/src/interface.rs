@@ -162,7 +162,7 @@ pub(crate) fn classify_intersection(
     build_interface_union(ctx, &implementors, placeholder, context)
 }
 
-/// Expand `Type::Interface` or `Type::Intersection` into concrete implementor `DefId`s
+/// Expand an interface (including applied interfaces) or `Type::Intersection` into concrete implementor `DefId`s
 /// for `adt.rs::collect_target_atoms_rec`.
 pub(crate) fn expand_interface_target_defs(
     ctx: &MirValidationContext<'_>,
@@ -174,6 +174,10 @@ pub(crate) fn expand_interface_target_defs(
         Type::Intersection(members) => Some(
             collect_intersection_implementors(ctx, members, context).map(Option::unwrap_or_default),
         ),
+        Type::Applied(..) => match ctx.types.as_table().get(peel_applied_nominal(ctx, peeled)) {
+            Type::Interface(contract) => Some(Ok(collect_interface_implementors(ctx, *contract))),
+            _ => None,
+        },
         _ => None,
     }
 }

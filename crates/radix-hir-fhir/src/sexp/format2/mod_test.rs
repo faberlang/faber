@@ -903,7 +903,7 @@ fn unsupported_shapes_return_path_qualified_errors() {
         panic!("sample fixture carries a function");
     };
     let block = function.body.as_mut().expect("body");
-    block.statements[0].kind = HirStatementKind::Break;
+    block.statements[0].kind = HirStatementKind::Break(None);
     let error = encode_format2_sexp(&artifact).expect_err("break rejected");
     assert!(matches!(
         error,

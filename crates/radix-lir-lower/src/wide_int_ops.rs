@@ -268,7 +268,7 @@ fn is_wide_constant_shl(lhs: &MirOperand, rhs: &MirOperand) -> bool {
     exact > i128::from(i64::MAX) && exact <= i128::from(u64::MAX)
 }
 
-fn is_wide_propagating_binop(op: MirBinOp) -> bool {
+pub(crate) fn is_wide_propagating_binop(op: MirBinOp) -> bool {
     matches!(
         op.without_word_route(),
         MirBinOp::Add

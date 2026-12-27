@@ -854,7 +854,7 @@ impl FunctionBuilder<'_> {
         let capture_entry = self.fresh_block(span);
         let capture_exit = self.fresh_block(span);
         self.storage.frontier.restore_current(Some(capture_entry));
-        self.with_breakable(Some(capture_exit), capture_exit, None, |builder| {
+        self.with_breakable(Some(capture_exit), capture_exit, None, None, |builder| {
             builder.with_return_target(
                 super::super::ReturnTarget::ThreadCapture(FilumCapture { term_result, ty: term_mir_ty }),
                 |builder| {

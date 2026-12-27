@@ -212,7 +212,9 @@ fn block_diverges(block: &HirBlock) -> bool {
         return false;
     };
     match &last.kind {
-        HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue => true,
+        HirStatementKind::Return(_)
+        | HirStatementKind::Break(_)
+        | HirStatementKind::Continue(_) => true,
         HirStatementKind::Expr(expr) => {
             matches!(
                 expr.kind,

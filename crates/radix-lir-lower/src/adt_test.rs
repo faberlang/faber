@@ -1827,3 +1827,86 @@ fn valor_type_check_matches_boxed_ledger_struct_fields_on_oracle() {
     assert!(!run_check(sub_ty));
     assert!(!run_check(i64_t));
 }
+
+#[test]
+fn value_runtime_array_repr_from_block_type() {
+    use crate::lifecycle::LifecycleState;
+    use crate::structural_eq_helper::AuxFuncs;
+    use std::collections::{HashMap, HashSet};
+    let mut types = TypeTable::new();
+    let elem = types.intern(Type::SizedNumeric(
+        Primitive::Int,
+        NumericWidth::SignedBits(128),
+    ));
+    let array = types.intern(Type::Array(elem));
+    let mir_ctx = MirValidationContext::new(&types);
+    let fn_map = HashMap::new();
+    let def_index = HashMap::new();
+    let closure_envs = HashMap::new();
+    let channel_handles = HashSet::new();
+    let handler_targets = HashMap::new();
+    let handler_routes = HashSet::new();
+    let mut aux = AuxFuncs::new(0);
+    let mut data = DataTable::new();
+    let mut imports = ImportTable::new(true);
+    let mut lowerer = FnLowerer {
+        name: "unwrap_nil_test".into(),
+        mir_ctx: &mir_ctx,
+        types: &types,
+        fn_map: &fn_map,
+        def_index: &def_index,
+        closure_envs: &closure_envs,
+        aux: &mut aux,
+        lifecycle: LifecycleState::default(),
+        lifecycle_has_error: false,
+        lifecycle_err_reg_ty: None,
+        ret_repr: ValueRepr::Void,
+        err_repr: None,
+        err_ty: None,
+        err_out: false,
+        is_generator: false,
+        thread_arena: true,
+        inline_host_rt: false,
+        channel_handles: &channel_handles,
+        handler_targets: &handler_targets,
+        handler_routes: &handler_routes,
+        channel_handlers: HashMap::new(),
+        cur_channel_site: None,
+        interner: None,
+        data: &mut data,
+        imports: &mut imports,
+        arena_val: Some(ValId(0)),
+        ret_out_ptr: None,
+        err_ptr: None,
+        mut_ref_out_slots: vec![],
+        next_val: 1,
+        next_block: 1,
+        slots: vec![],
+        local_storage: HashMap::new(),
+        temp_storage: HashMap::new(),
+        local_tys: HashMap::new(),
+        temp_tys: HashMap::new(),
+        wrapping_temps: HashMap::new(),
+        proven_int_ranges: None,
+        record_field_orders: HashMap::new(),
+        val_reprs: HashMap::new(),
+        block_val_tys: HashMap::new(),
+        block_map: HashMap::new(),
+        extra_blocks: vec![],
+        known_variants: HashMap::new(),
+    };
+    let id = MirValueId(0);
+    lowerer.block_val_tys.insert(id, array);
+    let mut values = HashMap::new();
+    values.insert(id, LoweredValue::RuntimeArray { handle: ValId(0) });
+    let actual = lowerer.peek_operand_repr(&MirOperand::Value(id), &values);
+    let expected = crate::layout::classify_repr_with_channels(
+        &mir_ctx,
+        MirType::semantic(array),
+        &lowerer.name,
+        &channel_handles,
+    )
+    .unwrap();
+    assert!(matches!(expected, ValueRepr::RuntimeArray(_)));
+    assert_eq!(actual, Some(expected));
+}

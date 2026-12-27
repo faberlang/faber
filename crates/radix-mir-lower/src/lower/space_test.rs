@@ -506,6 +506,54 @@ fn demo() {
 }
 
 #[test]
+fn space_relations_membership_and_widening_execute() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Grid { axis size x ∈ [1, 2, 3, 4] }
+space A = Grid { with x ≼ 2 }
+space Tiny = A { with x ≡ 1 }
+space B = Grid { with x ≻ 2 }
+space ACopy = Grid { with x ≼ 2 }
+fn parent(point<Grid> p) → unsigned ∴ p.x
+fn member(point<Grid> p) → bool ∴ p ∈ A
+fn not_member(point<Grid> p) → bool ∴ p ∉ A
+fn demo() {
+    let _ one ← point<Grid> { x ← 1 }
+    let _ three ← point<Grid> { x ← 3 }
+    let _ tiny ← point<Tiny> { x ← 1 }
+    assert member(one)
+    assert ¬member(three)
+    assert not_member(three)
+    assert ¬not_member(one)
+    assert parent(tiny) ≡ 1
+    assert A ⊂ Grid
+    assert A ⊆ Grid
+    assert Grid ⊃ A
+    assert Grid ⊇ A
+    assert ¬(A ⊃ Grid)
+    assert ¬(Grid ⊆ A)
+    assert A ≡ ACopy
+    assert A ⊆ ACopy
+    assert A ⊇ ACopy
+    assert ¬(A ⊂ ACopy)
+    assert ¬(A ⊃ ACopy)
+    assert A ≢ B
+    assert ¬(A ≡ B)
+    assert ¬(A ⊆ B)
+    assert ¬(B ⊆ A)
+}
+"#,
+    );
+    let member = find_mir_function(&lowered, "member");
+    let mir = format!("{member:#?}");
+    assert!(mir.contains("Field(") && mir.contains("LtEq"), "{mir}");
+    assert!(!mir.contains("Collection("), "membership must read coordinates directly: {mir}");
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
 fn runtime_point_construct_lowers_membership_checks_and_trap_cfg() {
     let lowered = lower_source_to_mir(
         r#"
@@ -945,4 +993,153 @@ fn demo() {
         eprintln!("{}", radix_mir::dump_program(lowered.validated.program()));
     }
     assert!(crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id).is_empty());
+}
+
+#[test]
+fn space_size_witnesses_lower_into_generic_tensor_work() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Sizes {
+    axis size edge ∈ [0, 2, 4]
+    fn samples() → size ∴ edge * edge
+}
+
+fn copy_plus_one<size N>(tensor<u32, [N]> src, mut tensor<u32, [N]> dst) {
+    for exclusive N at [i] {
+        dst[[i]] ← src[[i]] + 1
+    }
+}
+
+fn run() {
+    for from Sizes let p {
+        let size Side ← p.edge
+        let size Arithmetic ← p.edge * p.edge
+        let unsigned typed ← p.samples()
+        let size Typed ← typed
+        let size Direct ← p.samples()
+        let tensor<u32, [size Side]> side ← tu32[size Side] {}
+        let tensor<u32, [size Arithmetic]> input ← tu32[size Arithmetic] {}
+        mut tensor<u32, [size Typed]> typed_output ← tu32[size Typed] {}
+        mut tensor<u32, [size Direct]> direct_output ← tu32[size Direct] {}
+        copy_plus_one(input, mut typed_output)
+        copy_plus_one(input, mut direct_output)
+        assert side.length() ≡ p.edge
+        assert typed_output.length() ≡ direct_output.length()
+    }
+}
+"#,
+    );
+    let function = find_mir_function(&lowered, "run");
+    assert!(
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| matches!(stmt.kind, MirStatementKind::Call { .. }))
+    );
+    assert!(
+        function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.store.is_some()))
+            }),
+        "unsigned constructor extents must retain a checked store"
+    );
+}
+
+#[test]
+fn space_size_witness_non_space_control() {
+    let _ = analyze_source_for_lowering(
+        r#"
+fn control(signed n) {
+    let size N ← n
+    let tensor<f32, [size N]> scratch ← tf32[size N] {}
+    assert scratch.length() ≡ N
+}
+"#,
+    );
+}
+
+#[test]
+fn space_size_witness_non_space_unsigned() {
+    let _ = analyze_source_for_lowering(
+        r#"
+fn control(unsigned n, signed m) {
+    let size N ← n
+    let size M ← m
+    let tensor<f32, [size N]> scratch ← tf32[size N] {}
+    let tensor<f32, [size N, size M]> grid ← tf32[size N, size M] {}
+    assert scratch.length() ≡ N
+}
+"#,
+    );
+}
+
+#[test]
+fn space_size_witness_non_space_u32() {
+    let _ = analyze_source_for_lowering(
+        r#"
+fn control(signed n) {
+    let size N ← n
+    let tensor<u32, [size N]> scratch ← tu32[size N] {}
+    assert scratch.length() ≡ N
+}
+"#,
+    );
+}
+
+#[test]
+fn space_size_witness_image_lowers_with_runtime_and_literal_sizes() {
+    let case = include_str!("../../../../corpus/behavior/space-size-witness-image/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .expect("Faber section")
+        .1
+        .split_once("\n+++ text stdout")
+        .expect("stdout section")
+        .0;
+    let lowered = lower_source_to_mir(source);
+    let dump = radix_mir::dump_program(lowered.validated.program());
+    let types = lowered.validated.validation().types.as_table();
+    let shape_arguments = lowered
+        .monomorphizations
+        .iter()
+        .flat_map(|instance| &instance.key.shape_args)
+        .map(|id| types.get_index(*id))
+        .collect::<Vec<_>>();
+    assert!(
+        shape_arguments
+            .iter()
+            .any(|shape| matches!(shape, IndexExpr::Literal(4)))
+    );
+    assert!(
+        shape_arguments
+            .iter()
+            .any(|shape| matches!(shape, IndexExpr::Literal(16)))
+    );
+    assert!(
+        shape_arguments
+            .iter()
+            .any(|shape| matches!(shape, IndexExpr::Runtime(_))),
+        "the space loop must keep a runtime witness rather than specializing each axis value"
+    );
+    if std::env::var_os("FABER_DUMP_SIZE_WITNESS_MIR").is_some() {
+        eprintln!("{dump}");
+        for instance in &lowered.monomorphizations {
+            eprintln!(
+                "shape arguments: {:?}",
+                instance
+                    .key
+                    .shape_args
+                    .iter()
+                    .map(|id| types.get_index(*id))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    assert!(dump.contains("tensor_create"), "runtime-sized scratch tensors must reach MIR");
 }

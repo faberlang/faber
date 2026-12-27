@@ -32,6 +32,87 @@ fn analyze_ok_en(source: &str) -> AnalyzedFixture {
     fixture
 }
 
+#[test]
+fn point_widening_requires_proven_containment() {
+    let prefix = r#"
+space Grid { axis size x ∈ [1, 2, 3, 4] }
+space Small = Grid { with x ≼ 2 }
+space Tiny = Small { with x ≡ 1 }
+space Other = Grid { with x ≻ 2 }
+fn accepts_parent(point<Grid> p) → unsigned ∴ p.x
+"#;
+    let accepted = analyze_source_en(&format!(
+        "{prefix}\nfn use_tiny(point<Tiny> p) → unsigned ∴ accepts_parent(p)"
+    ));
+    assert!(accepted.success(), "{:?}", accepted.result.diagnostics);
+    for body in [
+        "fn reverse(point<Grid> p) → point<Tiny> ∴ p",
+        "fn disjoint(point<Other> p) → point<Small> ∴ p",
+    ] {
+        let rejected = analyze_source_en(&format!("{prefix}\n{body}"));
+        assert!(
+            rejected
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.is_error() && d.kind == crate::SemanticErrorKind::TypeMismatch),
+            "must reject {body}: {:?}",
+            rejected.result.diagnostics
+        );
+    }
+    let unknown = analyze_source_en(
+        r#"
+space Huge { axis size x ∈ 0 ‥ 100000 }
+space A = Huge { with x ≺ 1 }
+space B = Huge { with x ≺ 2 }
+fn uncertain(point<A> p) → point<B> ∴ p
+"#,
+    );
+    assert!(
+        !unknown.success(),
+        "budget-exceeded containment must not grant conversion"
+    );
+    let hir = unknown.result.hir.as_ref().expect("partial HIR");
+    let id = |name| {
+        hir.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                radix_hir::HirItemKind::Space(space)
+                    if unknown.interner.resolve(space.name) == name =>
+                {
+                    Some(item.def_id)
+                }
+                _ => None,
+            })
+            .expect("named space")
+    };
+    assert_eq!(
+        unknown.result.types.space_ref_subset(
+            &radix_types::SpaceRef::Named(id("A")),
+            &radix_types::SpaceRef::Named(id("B"))
+        ),
+        None
+    );
+}
+
+#[test]
+fn space_relations_reject_unrelated_axes_and_bare_values() {
+    let prefix = r#"
+space A { axis size x ∈ [1, 2] }
+space B { axis size x ∈ [1, 2] }
+"#;
+    for body in [
+        "fn member(point<A> p) → bool ∴ p ∈ B",
+        "fn subset() → bool ∴ A ⊆ B",
+        "fn equal() → bool ∴ A ≡ B",
+    ] {
+        let unit = analyze_source_en(&format!("{prefix}\n{body}"));
+        expect_error_diag(&unit, DiagnosticId::SpaceSetIncompatible);
+    }
+    let bare = analyze_source_en(&format!("{prefix}\nfn f() {{ let _ x ← A }}"));
+    expect_error_diag(&bare, DiagnosticId::NameNotValue);
+}
+
 fn expect_error_diag<'a>(
     fixture: &'a AnalyzedFixture,
     id: DiagnosticId,
@@ -53,6 +134,53 @@ fn expect_error_diag<'a>(
         diag.args
     );
     diag
+}
+
+#[test]
+fn space_reduction_accepts_whole_and_positional_points() {
+    analyze_ok_en(
+        r#"
+space Grid { axis size x ∈ [2, 4, 8] axis size y ∈ [1, 2] }
+fn whole() → unsigned { return ∑ from Grid let p ∴ p.x * p.y }
+fn positional() → unsigned { return reduce via sum from Grid let [x, y] if x ≻ 2 ∴ x * y }
+fn mutable() → unsigned { return ∑ from Grid mut [x, y] { x ← x + 1 return x * y } }
+fn rows() → tensor<unsigned, [3]> {
+    return ∑ from Grid at [i, j] per i let [x, y] ∴ x * y
+}
+"#,
+    );
+}
+
+#[test]
+fn space_reduction_rejects_bad_patterns_and_effects() {
+    let prefix = "space Grid { axis size x ∈ [2, 4] axis size y ∈ [1, 2] }\n";
+    for (body, expected) in [
+        (
+            "∑ from Grid let [x] ∴ x",
+            DiagnosticId::SpaceReductionBinderArity,
+        ),
+        (
+            "∑ from Grid let [x, x] ∴ x",
+            DiagnosticId::DuplicateDefinition,
+        ),
+        (
+            "∑ from Grid at [i] let [x, y] ∴ x",
+            DiagnosticId::ForLoopApudArityMismatch,
+        ),
+        (
+            "∑ from Grid let [x, y] { print x return y }",
+            DiagnosticId::ReductionBodyEffect,
+        ),
+    ] {
+        let fixture = analyze_source_en(&format!(
+            "{prefix} fn test() → unsigned {{ return {body} }}"
+        ));
+        expect_error_diag(&fixture, expected);
+    }
+    let joined = analyze_source_en(&format!(
+        "{prefix} fn test(tensor<unsigned, [2, 2]> xs) → unsigned {{ return ∑ from Grid with xs let p with x ∴ x }}"
+    ));
+    expect_error_diag(&joined, DiagnosticId::ReductionLockstepUnsupported);
 }
 
 #[test]

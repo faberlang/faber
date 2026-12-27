@@ -887,12 +887,12 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
             },
             HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Break,
+                kind: HirStatementKind::Break(None),
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(4),
-                kind: HirStatementKind::Continue,
+                kind: HirStatementKind::Continue(None),
                 span: Span::default(),
             },
             HirStatement {
@@ -958,6 +958,34 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
             WalkEvent::Expr(10),
         ]
     );
+}
+
+#[test]
+fn targeted_jump_payloads_clone_compare_and_walk_cleanly() {
+    let target = crate::HirControlTarget {
+        coordinates: vec![(DefId(10), Symbol(1)), (DefId(11), Symbol(2))],
+        target_id: Some(crate::ControlTargetId::Sequential(HirId(42), 1)),
+    };
+    let brk = HirStatement {
+        id: HirId(90),
+        kind: HirStatementKind::Break(Some(target.clone())),
+        span: Span::default(),
+    };
+    let cont = HirStatement {
+        id: HirId(91),
+        kind: HirStatementKind::Continue(Some(crate::HirControlTarget {
+            coordinates: vec![(DefId(12), Symbol(3))],
+            target_id: Some(crate::ControlTargetId::Lane(HirId(50))),
+        })),
+        span: Span::default(),
+    };
+    assert_eq!(brk.clone(), brk);
+    assert_ne!(brk.kind, HirStatementKind::Break(None));
+    assert_ne!(cont.kind, HirStatementKind::Continue(None));
+    let mut events = EventCollector::default();
+    events.visit_stmt(&brk);
+    events.visit_stmt(&cont);
+    assert!(events.0.is_empty());
 }
 
 #[test]

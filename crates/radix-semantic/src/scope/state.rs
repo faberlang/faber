@@ -41,6 +41,8 @@ pub(super) struct LexicalScopes {
     /// Nearest visible name -> `DefId` for the current scope chain (O(1) lookup).
     /// Maintained eagerly on bind and restored in LIFO order on `exit_scope`.
     lookup_shadow: FxHashMap<LexSymbol, DefId>,
+    /// Active `apud` coordinate spelling -> owning `ScopeId`, restored in LIFO order on `exit_scope`.
+    apud_shadow: FxHashMap<LexSymbol, ScopeId>,
 }
 
 impl LexicalScopes {
@@ -50,6 +52,7 @@ impl LexicalScopes {
             scopes: vec![global],
             current_scope: ScopeId(0),
             lookup_shadow: FxHashMap::default(),
+            apud_shadow: FxHashMap::default(),
         }
     }
 
@@ -97,7 +100,32 @@ impl LexicalScopes {
                     }
                 }
             }
+            let apud_deltas =
+                std::mem::take(&mut self.scopes[dropped_scope.0 as usize].apud_deltas);
+            for (name, previous) in apud_deltas.into_iter().rev() {
+                match previous {
+                    Some(owner) => {
+                        self.apud_shadow.insert(name, owner);
+                    }
+                    None => {
+                        self.apud_shadow.remove(&name);
+                    }
+                }
+            }
         }
+    }
+
+    pub(super) fn record_apud_coordinate(&mut self, name: LexSymbol) {
+        let previous = self.apud_shadow.insert(name, self.current_scope);
+        self.scopes[self.current_scope.0 as usize]
+            .apud_deltas
+            .push((name, previous));
+    }
+
+    pub(super) fn is_enclosing_apud_coordinate(&self, name: LexSymbol) -> bool {
+        self.apud_shadow
+            .get(&name)
+            .is_some_and(|&owner| owner != self.current_scope)
     }
 
     /// Bind `name` in the active frame, honoring same-frame reader-pack and module replacement rules.

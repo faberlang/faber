@@ -2418,7 +2418,7 @@ help = "each import field may appear once; remove the repeated field"
 
 [diagnostics.E0442]
 message = "could not infer import name from {path}"
-help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding after the path"
+help = "provide a non-empty source path; if its name cannot be inferred, add an explicit binding, e.g. `import from \"./review-history\" review_history`"
 
 [diagnostics.E0443]
 message = "`{privata}` on imports was removed; imports do not re-export by default"
@@ -2948,7 +2948,7 @@ help = "use at most one hole in an import path"
 
 [diagnostics.E0570]
 message = "import path traverses to a parent directory"
-help = "import from inside the package root"
+help = "parent traversal is not supported; configure [paths] library_home and import a library provider, e.g. `import from \"shared:helper\"`"
 
 [diagnostics.E0571]
 message = "positional hole in import path"
@@ -9223,3 +9223,23 @@ help = "bind one value for each axis in declaration order"
 [diagnostics.E2030]
 message = "space set operands have incompatible coordinates or method bindings"
 help = "combine spaces with the same axes, coordinate positions, and method bindings"
+
+[diagnostics.E2031]
+message = "space reduction binder has the wrong number of axis values"
+help = "bind one value for each axis in declaration order"
+
+[diagnostics.E2032]
+message = "cannot shadow enclosing `at` coordinate"
+help = "rename the inner binding so the enclosing `at` coordinate stays unambiguous"
+
+[diagnostics.E2033]
+message = "target coordinate does not name an enclosing `at` coordinate"
+help = "target an enclosing loop's `at` coordinate"
+
+[diagnostics.E2034]
+message = "targeted control transfer does not match the destination coordinate group"
+help = "list the destination's complete `at` coordinate tuple in declaration order"
+
+[diagnostics.E2035]
+message = "targeted control transfer cannot cross a control-flow boundary"
+help = "keep targeted control transfers inside the enclosing boundary"

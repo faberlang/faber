@@ -508,12 +508,15 @@ pub fn generate_stmt(
                 write_return_expr(codegen, expr.as_ref(), writer)?;
             }
         }
-        HirStatementKind::Break => {
+        HirStatementKind::Break(None) => {
             if !write_jump(codegen, Jump::Break, writer)? {
                 writer.writeln("break;");
             }
         }
-        HirStatementKind::Continue => {
+        HirStatementKind::Break(Some(_)) | HirStatementKind::Continue(Some(_)) => {
+            return Err(radix_codegen_shared::targeted_control_target_unsupported_named("ts"));
+        }
+        HirStatementKind::Continue(None) => {
             write_perge(codegen, writer, codegen.perge_routes().route(stmt.id))?;
         }
         HirStatementKind::Pass => writer.writeln("{ /* tacet: explicit noop */ }"),
@@ -2222,7 +2225,7 @@ fn block_contains_escaping_break(block: &HirBlock) -> bool {
             if self.found {
                 return;
             }
-            if matches!(stmt.kind, HirStatementKind::Break) {
+            if matches!(stmt.kind, HirStatementKind::Break(_)) {
                 self.found = true;
                 return;
             }

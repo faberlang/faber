@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class Data<size T> {
+    let list<tensor<i32, [T]>> ids
+}
+
+@ public
+class Engine<size T, size V, size D, size QD, size KVD, size F, size H, size HKV, size DH, size P, size R> {
+    let tensor<f32, [V, D]> weights
+    let tensor<f32, [T, P]> cos
+    let tensor<f32, [T, P]> sin
+
+    fn inner(Data<size T> data, signed n, f32 rate, tensor<f32, [T, P]> x, tensor<f32, [T, P]> y) → signed ⇥ string {
+        return data.ids.length() + n
+    }
+
+    fn outer(Data<size T> data, signed n, f32 rate) → signed ⇥ string {
+        return self.inner(data, n, rate, self.cos, self.sin)
+    }
+}
+
++++ faber test
+test "generic method forwarding" {
+    do {
+        let tf32[6, 4] weights ← tf32[6, 4] {}
+        let tf32[4, 1] cos ← tf32[4, 1] {}
+        let tf32[4, 1] sin ← tf32[4, 1] {}
+        let tensor<i32, [4]> ids ← tensor<i32, [4]> {}
+        let Data<size 4> data ← Data<size 4> { ids ← [ids] }
+        let Engine<size 4, size 6, size 4, size 4, size 2, size 6, size 2, size 1, size 2, size 1, size 2> engine ← Engine<size 4, size 6, size 4, size 4, size 2, size 6, size 2, size 1, size 2, size 1, size 2> { weights ← weights, cos ← cos, sin ← sin }
+        let signed result ← engine.outer(data, 2, 0.02 ∷ f32)
+        assert result ≡ 3
+    }
+    catch err {
+        assert false
+    }
+}
