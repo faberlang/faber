@@ -1,4 +1,5 @@
 use super::*;
+use radix_hir::HirExpressionKind;
 
 /// Check owner/attachment coherence and selected authored-form witnesses.
 ///
