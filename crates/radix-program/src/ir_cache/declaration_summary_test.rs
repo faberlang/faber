@@ -1024,6 +1024,7 @@ fn space_export_roundtrips_preserving_axis_and_method_order() {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Int),
             }],
             is_derived: false,
+            domain: None,
         }),
     });
     iface

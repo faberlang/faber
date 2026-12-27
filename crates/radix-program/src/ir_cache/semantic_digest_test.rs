@@ -1006,6 +1006,7 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
                     axes,
                     methods,
                     is_derived,
+                    domain: None,
                 }),
             });
             iface

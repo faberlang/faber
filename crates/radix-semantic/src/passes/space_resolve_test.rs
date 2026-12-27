@@ -110,6 +110,7 @@ fn make_geom_interface() -> (FileInterface, BTreeMap<String, VisibilityTier>) {
                 ret: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
             }],
             is_derived: false,
+            domain: None,
         }),
     });
     let exports = BTreeMap::from([("Grid".to_owned(), VisibilityTier::Public)]);

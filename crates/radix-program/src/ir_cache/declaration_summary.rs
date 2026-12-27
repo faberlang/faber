@@ -31,15 +31,18 @@ use radix_semantic::file_interface::{
     InterfaceGenericParamDefault, InterfaceIndexSnapshot, InterfaceLibraryIdentity,
     InterfaceMethodExport, InterfaceNominalExport, InterfaceNominalKind, InterfaceNominalType,
     InterfaceParam, InterfacePolicyArg, InterfaceQualifiedIdentity, InterfaceSpaceAxis,
-    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceStructExport, InterfaceStructField,
-    InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint, InterfaceTypeSnapshot,
-    InterfaceUnavailable, RouteExport, RouteHandlerKind,
+    InterfaceSpaceAxisDomain, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
+    InterfaceSpaceDomainAxis, InterfaceSpaceDomainMethod, InterfaceSpaceEnumVariant,
+    InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceSpacePredicateExpr, InterfaceStructExport,
+    InterfaceStructField, InterfaceTensorEdgePolicyRequirement, InterfaceTypeParamConstraint,
+    InterfaceTypeSnapshot, InterfaceUnavailable, RouteExport, RouteHandlerKind,
 };
 use radix_semantic::scope::FileInterfaceSkippedExport;
 use radix_semantic::{Resolver, TypeTable};
 use radix_types::{
     BitsWidth, BuiltinTensorEdgePolicy, DeviceMode, FloatPolicy, HeapDirection, InstansPrecision,
-    IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode,
+    IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode, SpacePredicateBinOp,
+    SpacePredicateUnOp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -918,6 +921,164 @@ pub struct SummarySpaceExport {
     pub methods: Vec<SummarySpaceMethod>,
     /// Whether this space is derived from another space expression.
     pub is_derived: bool,
+    /// Checked domain facts (finite axes, extents, method axis dependencies, predicate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<SummarySpaceDomain>,
+}
+
+/// Checked finite domain specification for a summarized `spatium`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceDomain {
+    /// Generic parameter names in declaration order.
+    pub type_param_names: Vec<String>,
+    /// Checked axes in declaration order.
+    pub axes: Vec<SummarySpaceDomainAxis>,
+    /// Checked methods with axis dependencies.
+    pub methods: Vec<SummarySpaceDomainMethod>,
+    /// Normalized static membership predicate.
+    pub predicate: SummarySpacePredicateExpr,
+}
+
+/// Summarized checked axis domain metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceDomainAxis {
+    /// Coordinate name.
+    pub name: String,
+    /// Resolved coordinate type.
+    pub ty: SummaryType,
+    /// Finite domain definition.
+    pub domain: SummarySpaceAxisDomain,
+    /// Symbolic or concrete axis extent.
+    pub extent: SummaryIndex,
+    /// Whether runtime duplicate checking is required.
+    pub requires_runtime_uniqueness_check: bool,
+}
+
+/// Summarized checked space method metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceDomainMethod {
+    /// Method name.
+    pub name: String,
+    /// Resolved return type.
+    pub return_ty: SummaryType,
+    /// Axis dependencies encoded as zero-based axis ordinals.
+    pub axis_deps: Vec<u32>,
+}
+
+/// Summarized unit enum variant used as a constant axis value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummarySpaceEnumVariant {
+    /// Enclosing enum nominal identity.
+    pub enum_type: SummaryNominalType,
+    /// Variant name within the enum.
+    pub variant_name: String,
+}
+
+/// Summarized compile-time axis value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum SummarySpaceAxisValue {
+    /// Exact integer constant.
+    Int(#[serde(with = "i128_str")] i128),
+    /// Parameter-dependent natural expression.
+    SizeExpr(SummaryIndex),
+    /// Canonicalized finite IEEE-754 float bits.
+    FloatBits(u64),
+    /// Boolean literal value.
+    Bool(bool),
+    /// String or ASCII literal text.
+    Text(String),
+    /// Unit enum variant value.
+    EnumVariant(SummarySpaceEnumVariant),
+    /// Explicit `nil` literal.
+    Nil,
+}
+
+/// Summarized finite domain of one space axis.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpaceAxisDomain {
+    /// Explicit coordinate list.
+    Values {
+        /// Ordered coordinate values.
+        values: Vec<SummarySpaceAxisValue>,
+    },
+    /// Bounded integer range.
+    IntRange {
+        /// Lower bound expression.
+        start: SummarySpaceAxisValue,
+        /// Upper bound expression.
+        end: SummarySpaceAxisValue,
+        /// Inclusive upper bound flag.
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+    },
+}
+
+/// Summarized normalized space membership predicate expression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummarySpacePredicateExpr {
+    /// Constant scalar or `size`-parameterized value.
+    Value {
+        /// Constant value.
+        value: SummarySpaceAxisValue,
+    },
+    /// Reference to axis coordinate by zero-based declaration order.
+    Axis {
+        /// Axis ordinal.
+        order: u32,
+    },
+    /// Unary operator application.
+    Unary {
+        /// Unary operator.
+        op: SpacePredicateUnOp,
+        /// Operand expression.
+        operand: Box<Self>,
+    },
+    /// Binary operator application.
+    Binary {
+        /// Binary operator.
+        op: SpacePredicateBinOp,
+        /// Left operand.
+        lhs: Box<Self>,
+        /// Right operand.
+        rhs: Box<Self>,
+    },
+    /// Static integer range membership.
+    InRange {
+        /// Candidate expression.
+        value: Box<Self>,
+        /// Lower bound.
+        start: Box<Self>,
+        /// Upper bound.
+        end: Box<Self>,
+        /// Inclusive upper bound flag.
+        inclusive: bool,
+        /// Positive stride.
+        step: u64,
+        /// Negated membership (`∉`).
+        negated: bool,
+    },
+    /// Static finite list membership.
+    InList {
+        /// Candidate expression.
+        value: Box<Self>,
+        /// Candidate set elements.
+        elements: Vec<Self>,
+        /// Negated membership (`∉`).
+        negated: bool,
+    },
 }
 
 /// One coordinate axis summary in a computational space.
@@ -1294,6 +1455,20 @@ pub enum SummaryIndex {
         base: Box<SummaryIndex>,
         /// Multiplicative factor.
         factor: u64,
+    },
+    /// Symbolic or checked index addition.
+    Add {
+        /// Left-hand summand.
+        lhs: Box<SummaryIndex>,
+        /// Right-hand summand.
+        rhs: Box<SummaryIndex>,
+    },
+    /// Symbolic or checked index subtraction.
+    Subtract {
+        /// Left-hand minuend.
+        lhs: Box<SummaryIndex>,
+        /// Right-hand subtrahend.
+        rhs: Box<SummaryIndex>,
     },
     /// Ordered shape tuple.
     Tuple {
@@ -2137,6 +2312,142 @@ impl BuildContext<'_> {
         }
     }
 
+    fn build_space_domain(
+        &mut self,
+        owner_name: &str,
+        domain: &InterfaceSpaceDomain,
+    ) -> SummarySpaceDomain {
+        SummarySpaceDomain {
+            type_param_names: domain.type_param_names.clone(),
+            axes: domain
+                .axes
+                .iter()
+                .map(|axis| SummarySpaceDomainAxis {
+                    name: axis.name.clone(),
+                    ty: self.build_type(&format!("{owner_name}.{}", axis.name), &axis.ty),
+                    domain: self.build_space_axis_domain(owner_name, &axis.domain),
+                    extent: build_index(&axis.extent),
+                    requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
+                })
+                .collect(),
+            methods: domain
+                .methods
+                .iter()
+                .map(|method| SummarySpaceDomainMethod {
+                    name: method.name.clone(),
+                    return_ty: self
+                        .build_type(&format!("{owner_name}.{}", method.name), &method.return_ty),
+                    axis_deps: method.axis_deps.clone(),
+                })
+                .collect(),
+            predicate: self.build_space_predicate_expr(owner_name, &domain.predicate),
+        }
+    }
+
+    fn build_space_axis_value(
+        &mut self,
+        owner_name: &str,
+        value: &InterfaceSpaceAxisValue,
+    ) -> SummarySpaceAxisValue {
+        match value {
+            InterfaceSpaceAxisValue::Int(v) => SummarySpaceAxisValue::Int(*v),
+            InterfaceSpaceAxisValue::SizeExpr(index) => {
+                SummarySpaceAxisValue::SizeExpr(build_index(index))
+            }
+            InterfaceSpaceAxisValue::FloatBits(bits) => SummarySpaceAxisValue::FloatBits(*bits),
+            InterfaceSpaceAxisValue::Bool(b) => SummarySpaceAxisValue::Bool(*b),
+            InterfaceSpaceAxisValue::Text(text) => SummarySpaceAxisValue::Text(text.clone()),
+            InterfaceSpaceAxisValue::EnumVariant(variant) => {
+                SummarySpaceAxisValue::EnumVariant(SummarySpaceEnumVariant {
+                    enum_type: self.anchor_nominal(owner_name, &variant.enum_type),
+                    variant_name: variant.variant_name.clone(),
+                })
+            }
+            InterfaceSpaceAxisValue::Nil => SummarySpaceAxisValue::Nil,
+        }
+    }
+
+    fn build_space_axis_domain(
+        &mut self,
+        owner_name: &str,
+        domain: &InterfaceSpaceAxisDomain,
+    ) -> SummarySpaceAxisDomain {
+        match domain {
+            InterfaceSpaceAxisDomain::Values(values) => SummarySpaceAxisDomain::Values {
+                values: values
+                    .iter()
+                    .map(|value| self.build_space_axis_value(owner_name, value))
+                    .collect(),
+            },
+            InterfaceSpaceAxisDomain::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => SummarySpaceAxisDomain::IntRange {
+                start: self.build_space_axis_value(owner_name, start),
+                end: self.build_space_axis_value(owner_name, end),
+                inclusive: *inclusive,
+                step: *step,
+            },
+        }
+    }
+
+    fn build_space_predicate_expr(
+        &mut self,
+        owner_name: &str,
+        expr: &InterfaceSpacePredicateExpr,
+    ) -> SummarySpacePredicateExpr {
+        match expr {
+            InterfaceSpacePredicateExpr::Value(value) => SummarySpacePredicateExpr::Value {
+                value: self.build_space_axis_value(owner_name, value),
+            },
+            InterfaceSpacePredicateExpr::Axis(order) => {
+                SummarySpacePredicateExpr::Axis { order: *order }
+            }
+            InterfaceSpacePredicateExpr::Unary { op, operand } => {
+                SummarySpacePredicateExpr::Unary {
+                    op: *op,
+                    operand: Box::new(self.build_space_predicate_expr(owner_name, operand)),
+                }
+            }
+            InterfaceSpacePredicateExpr::Binary { op, lhs, rhs } => {
+                SummarySpacePredicateExpr::Binary {
+                    op: *op,
+                    lhs: Box::new(self.build_space_predicate_expr(owner_name, lhs)),
+                    rhs: Box::new(self.build_space_predicate_expr(owner_name, rhs)),
+                }
+            }
+            InterfaceSpacePredicateExpr::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => SummarySpacePredicateExpr::InRange {
+                value: Box::new(self.build_space_predicate_expr(owner_name, value)),
+                start: Box::new(self.build_space_predicate_expr(owner_name, start)),
+                end: Box::new(self.build_space_predicate_expr(owner_name, end)),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            },
+            InterfaceSpacePredicateExpr::InList {
+                value,
+                elements,
+                negated,
+            } => SummarySpacePredicateExpr::InList {
+                value: Box::new(self.build_space_predicate_expr(owner_name, value)),
+                elements: elements
+                    .iter()
+                    .map(|elem| self.build_space_predicate_expr(owner_name, elem))
+                    .collect(),
+                negated: *negated,
+            },
+        }
+    }
+
     fn declaration_id(
         &self,
         kind: SummaryDeclarationKind,
@@ -2504,6 +2815,10 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        domain: space
+                            .domain
+                            .as_ref()
+                            .map(|domain| ctx.build_space_domain(export_name, domain)),
                     };
                     let comparable_type_params = presence_from_opt(
                         interface.comparable_type_params.get(export_name).cloned(),
@@ -3022,6 +3337,7 @@ impl DeclarationSummary {
                             })
                             .collect(),
                         is_derived: space.is_derived,
+                        domain: space.domain.as_ref().map(rebuild_space_domain),
                     })
                 }
                 SummaryExportKind::Const { ty, value } => FileExportKind::Const(
@@ -3511,6 +3827,14 @@ fn build_index(index: &InterfaceIndexSnapshot) -> SummaryIndex {
             base: Box::new(build_index(base)),
             factor: *factor,
         },
+        InterfaceIndexSnapshot::Add { lhs, rhs } => SummaryIndex::Add {
+            lhs: Box::new(build_index(lhs)),
+            rhs: Box::new(build_index(rhs)),
+        },
+        InterfaceIndexSnapshot::Subtract { lhs, rhs } => SummaryIndex::Subtract {
+            lhs: Box::new(build_index(lhs)),
+            rhs: Box::new(build_index(rhs)),
+        },
         InterfaceIndexSnapshot::Tuple(dims) => SummaryIndex::Tuple {
             dims: dims.iter().map(build_index).collect(),
         },
@@ -3569,6 +3893,14 @@ fn rebuild_index(index: &SummaryIndex) -> InterfaceIndexSnapshot {
             base: Box::new(rebuild_index(base)),
             factor: *factor,
         },
+        SummaryIndex::Add { lhs, rhs } => InterfaceIndexSnapshot::Add {
+            lhs: Box::new(rebuild_index(lhs)),
+            rhs: Box::new(rebuild_index(rhs)),
+        },
+        SummaryIndex::Subtract { lhs, rhs } => InterfaceIndexSnapshot::Subtract {
+            lhs: Box::new(rebuild_index(lhs)),
+            rhs: Box::new(rebuild_index(rhs)),
+        },
         SummaryIndex::Tuple { dims } => {
             InterfaceIndexSnapshot::Tuple(dims.iter().map(rebuild_index).collect())
         }
@@ -3599,6 +3931,118 @@ fn rebuild_index(index: &SummaryIndex) -> InterfaceIndexSnapshot {
             }
         }
         SummaryIndex::Unspecified => InterfaceIndexSnapshot::Unspecified,
+    }
+}
+
+fn rebuild_space_domain(domain: &SummarySpaceDomain) -> InterfaceSpaceDomain {
+    InterfaceSpaceDomain {
+        type_param_names: domain.type_param_names.clone(),
+        axes: domain
+            .axes
+            .iter()
+            .map(|axis| InterfaceSpaceDomainAxis {
+                name: axis.name.clone(),
+                ty: rebuild_type(&axis.ty),
+                domain: rebuild_space_axis_domain(&axis.domain),
+                extent: rebuild_index(&axis.extent),
+                requires_runtime_uniqueness_check: axis.requires_runtime_uniqueness_check,
+            })
+            .collect(),
+        methods: domain
+            .methods
+            .iter()
+            .map(|method| InterfaceSpaceDomainMethod {
+                name: method.name.clone(),
+                return_ty: rebuild_type(&method.return_ty),
+                axis_deps: method.axis_deps.clone(),
+            })
+            .collect(),
+        predicate: rebuild_space_predicate_expr(&domain.predicate),
+    }
+}
+
+fn rebuild_space_axis_value(value: &SummarySpaceAxisValue) -> InterfaceSpaceAxisValue {
+    match value {
+        SummarySpaceAxisValue::Int(v) => InterfaceSpaceAxisValue::Int(*v),
+        SummarySpaceAxisValue::SizeExpr(index) => {
+            InterfaceSpaceAxisValue::SizeExpr(rebuild_index(index))
+        }
+        SummarySpaceAxisValue::FloatBits(bits) => InterfaceSpaceAxisValue::FloatBits(*bits),
+        SummarySpaceAxisValue::Bool(b) => InterfaceSpaceAxisValue::Bool(*b),
+        SummarySpaceAxisValue::Text(text) => InterfaceSpaceAxisValue::Text(text.clone()),
+        SummarySpaceAxisValue::EnumVariant(variant) => {
+            InterfaceSpaceAxisValue::EnumVariant(InterfaceSpaceEnumVariant {
+                enum_type: InterfaceNominalType {
+                    kind: variant.enum_type.kind.into(),
+                    name: variant.enum_type.name.clone(),
+                    identity: variant.enum_type.identity.clone(),
+                    kind_guessed: variant.enum_type.kind_guessed,
+                },
+                variant_name: variant.variant_name.clone(),
+            })
+        }
+        SummarySpaceAxisValue::Nil => InterfaceSpaceAxisValue::Nil,
+    }
+}
+
+fn rebuild_space_axis_domain(domain: &SummarySpaceAxisDomain) -> InterfaceSpaceAxisDomain {
+    match domain {
+        SummarySpaceAxisDomain::Values { values } => {
+            InterfaceSpaceAxisDomain::Values(values.iter().map(rebuild_space_axis_value).collect())
+        }
+        SummarySpaceAxisDomain::IntRange {
+            start,
+            end,
+            inclusive,
+            step,
+        } => InterfaceSpaceAxisDomain::IntRange {
+            start: rebuild_space_axis_value(start),
+            end: rebuild_space_axis_value(end),
+            inclusive: *inclusive,
+            step: *step,
+        },
+    }
+}
+
+fn rebuild_space_predicate_expr(expr: &SummarySpacePredicateExpr) -> InterfaceSpacePredicateExpr {
+    match expr {
+        SummarySpacePredicateExpr::Value { value } => {
+            InterfaceSpacePredicateExpr::Value(rebuild_space_axis_value(value))
+        }
+        SummarySpacePredicateExpr::Axis { order } => InterfaceSpacePredicateExpr::Axis(*order),
+        SummarySpacePredicateExpr::Unary { op, operand } => InterfaceSpacePredicateExpr::Unary {
+            op: *op,
+            operand: Box::new(rebuild_space_predicate_expr(operand)),
+        },
+        SummarySpacePredicateExpr::Binary { op, lhs, rhs } => InterfaceSpacePredicateExpr::Binary {
+            op: *op,
+            lhs: Box::new(rebuild_space_predicate_expr(lhs)),
+            rhs: Box::new(rebuild_space_predicate_expr(rhs)),
+        },
+        SummarySpacePredicateExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => InterfaceSpacePredicateExpr::InRange {
+            value: Box::new(rebuild_space_predicate_expr(value)),
+            start: Box::new(rebuild_space_predicate_expr(start)),
+            end: Box::new(rebuild_space_predicate_expr(end)),
+            inclusive: *inclusive,
+            step: *step,
+            negated: *negated,
+        },
+        SummarySpacePredicateExpr::InList {
+            value,
+            elements,
+            negated,
+        } => InterfaceSpacePredicateExpr::InList {
+            value: Box::new(rebuild_space_predicate_expr(value)),
+            elements: elements.iter().map(rebuild_space_predicate_expr).collect(),
+            negated: *negated,
+        },
     }
 }
 

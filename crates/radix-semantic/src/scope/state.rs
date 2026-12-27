@@ -592,6 +592,10 @@ impl VariantRegistry {
             .copied()
     }
 
+    pub(super) fn parent_of(&self, variant_def_id: DefId) -> Option<DefId> {
+        self.parents.get(&variant_def_id).copied()
+    }
+
     pub(super) fn all_parents(&self) -> Vec<(DefId, DefId)> {
         self.parents
             .iter()

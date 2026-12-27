@@ -753,6 +753,8 @@ fn render_index(index: &InterfaceIndexSnapshot) -> String {
         }
         InterfaceIndexSnapshot::Scale { base, factor } => format!("({}) * {factor}", render_index(base)),
         InterfaceIndexSnapshot::Divide { numerator, divisor } => format!("({}) / {divisor}", render_index(numerator)),
+        InterfaceIndexSnapshot::Add { lhs, rhs } => format!("{} + {}", render_index(lhs), render_index(rhs)),
+        InterfaceIndexSnapshot::Subtract { lhs, rhs } => format!("{} - {}", render_index(lhs), render_index(rhs)),
         InterfaceIndexSnapshot::RuntimeTensorParameterAxis { .. }
         | InterfaceIndexSnapshot::RuntimeTensorParameterFieldAxis { .. }
         | InterfaceIndexSnapshot::RuntimeListElementParameterAxis { .. }

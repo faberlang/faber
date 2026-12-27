@@ -29,12 +29,17 @@ use radix_module::syntax::{FieldModifier, GenericParamKind, MemberVisibility};
 use radix_semantic::file_interface::{FileInterface, InterfaceLibraryIdentity};
 use radix_types::{
     BitsWidth, BuiltinTensorEdgePolicy, DeviceMode, FloatPolicy, HeapDirection, InstansPrecision,
-    IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode,
+    IntPolicy, NumericWidth, Primitive, SemanticMutability, SemanticParamMode, SpacePredicateBinOp,
+    SpacePredicateUnOp,
 };
 use serde::de::{SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::declaration_summary::{
+    SummarySpaceAxisDomain, SummarySpaceAxisValue, SummarySpaceDomain, SummarySpaceDomainAxis,
+    SummarySpaceDomainMethod, SummarySpaceEnumVariant, SummarySpacePredicateExpr,
+};
 use super::{
     DeclarationId, DeclarationInventory, DeclarationSummary, DeclarationSummaryError,
     LiveProviderRequirement, LogicalModuleId, MemberId, MetadataPresence, Sha256Hex,
@@ -1238,7 +1243,184 @@ fn write_space<S: SemanticFrameSink>(
         write_str(s, &method.name)?;
         write_type(s, &method.ret)
     })?;
-    write_bool(sink, space.is_derived)
+    write_bool(sink, space.is_derived)?;
+    write_opt(sink, space.domain.as_ref(), write_space_domain)
+}
+
+fn write_space_domain<S: SemanticFrameSink>(
+    sink: &mut S,
+    domain: &SummarySpaceDomain,
+) -> Result<(), SemanticDigestError> {
+    write_slice(sink, &domain.type_param_names, |s, name: &String| {
+        write_str(s, name)
+    })?;
+    write_slice(sink, &domain.axes, write_space_domain_axis)?;
+    write_slice(sink, &domain.methods, write_space_domain_method)?;
+    write_space_predicate_expr(sink, &domain.predicate)
+}
+
+fn write_space_domain_axis<S: SemanticFrameSink>(
+    sink: &mut S,
+    axis: &SummarySpaceDomainAxis,
+) -> Result<(), SemanticDigestError> {
+    write_str(sink, &axis.name)?;
+    write_type(sink, &axis.ty)?;
+    write_space_axis_domain(sink, &axis.domain)?;
+    write_index(sink, &axis.extent)?;
+    write_bool(sink, axis.requires_runtime_uniqueness_check)
+}
+
+fn write_space_domain_method<S: SemanticFrameSink>(
+    sink: &mut S,
+    method: &SummarySpaceDomainMethod,
+) -> Result<(), SemanticDigestError> {
+    write_str(sink, &method.name)?;
+    write_type(sink, &method.return_ty)?;
+    write_slice(sink, &method.axis_deps, |s, ord| write_u32(s, *ord))
+}
+
+fn write_space_axis_value<S: SemanticFrameSink>(
+    sink: &mut S,
+    value: &SummarySpaceAxisValue,
+) -> Result<(), SemanticDigestError> {
+    match value {
+        SummarySpaceAxisValue::Int(v) => {
+            write_u8(sink, 0)?;
+            write_i128(sink, *v)
+        }
+        SummarySpaceAxisValue::SizeExpr(index) => {
+            write_u8(sink, 1)?;
+            write_index(sink, index)
+        }
+        SummarySpaceAxisValue::FloatBits(bits) => {
+            write_u8(sink, 2)?;
+            write_u64(sink, *bits)
+        }
+        SummarySpaceAxisValue::Bool(b) => {
+            write_u8(sink, 3)?;
+            write_bool(sink, *b)
+        }
+        SummarySpaceAxisValue::Text(text) => {
+            write_u8(sink, 4)?;
+            write_str(sink, text)
+        }
+        SummarySpaceAxisValue::EnumVariant(SummarySpaceEnumVariant {
+            enum_type,
+            variant_name,
+        }) => {
+            write_u8(sink, 5)?;
+            write_nominal_type(sink, enum_type)?;
+            write_str(sink, variant_name)
+        }
+        SummarySpaceAxisValue::Nil => write_u8(sink, 6),
+    }
+}
+
+fn write_space_axis_domain<S: SemanticFrameSink>(
+    sink: &mut S,
+    domain: &SummarySpaceAxisDomain,
+) -> Result<(), SemanticDigestError> {
+    match domain {
+        SummarySpaceAxisDomain::Values { values } => {
+            write_u8(sink, 0)?;
+            write_slice(sink, values, write_space_axis_value)
+        }
+        SummarySpaceAxisDomain::IntRange {
+            start,
+            end,
+            inclusive,
+            step,
+        } => {
+            write_u8(sink, 1)?;
+            write_space_axis_value(sink, start)?;
+            write_space_axis_value(sink, end)?;
+            write_bool(sink, *inclusive)?;
+            write_u64(sink, *step)
+        }
+    }
+}
+
+fn write_space_predicate_expr<S: SemanticFrameSink>(
+    sink: &mut S,
+    expr: &SummarySpacePredicateExpr,
+) -> Result<(), SemanticDigestError> {
+    match expr {
+        SummarySpacePredicateExpr::Value { value } => {
+            write_u8(sink, 0)?;
+            write_space_axis_value(sink, value)
+        }
+        SummarySpacePredicateExpr::Axis { order } => {
+            write_u8(sink, 1)?;
+            write_u32(sink, *order)
+        }
+        SummarySpacePredicateExpr::Unary { op, operand } => {
+            write_u8(sink, 2)?;
+            write_u8(
+                sink,
+                match op {
+                    SpacePredicateUnOp::Not => 0,
+                    SpacePredicateUnOp::Neg => 1,
+                    SpacePredicateUnOp::BitNot => 2,
+                },
+            )?;
+            write_space_predicate_expr(sink, operand)
+        }
+        SummarySpacePredicateExpr::Binary { op, lhs, rhs } => {
+            write_u8(sink, 3)?;
+            write_u8(
+                sink,
+                match op {
+                    SpacePredicateBinOp::And => 0,
+                    SpacePredicateBinOp::Or => 1,
+                    SpacePredicateBinOp::Add => 2,
+                    SpacePredicateBinOp::Sub => 3,
+                    SpacePredicateBinOp::Mul => 4,
+                    SpacePredicateBinOp::Div => 5,
+                    SpacePredicateBinOp::TrueDiv => 6,
+                    SpacePredicateBinOp::Mod => 7,
+                    SpacePredicateBinOp::BitAnd => 8,
+                    SpacePredicateBinOp::BitOr => 9,
+                    SpacePredicateBinOp::BitXor => 10,
+                    SpacePredicateBinOp::Shl => 11,
+                    SpacePredicateBinOp::Shr => 12,
+                    SpacePredicateBinOp::Eq => 13,
+                    SpacePredicateBinOp::NotEq => 14,
+                    SpacePredicateBinOp::Lt => 15,
+                    SpacePredicateBinOp::LtEq => 16,
+                    SpacePredicateBinOp::Gt => 17,
+                    SpacePredicateBinOp::GtEq => 18,
+                },
+            )?;
+            write_space_predicate_expr(sink, lhs)?;
+            write_space_predicate_expr(sink, rhs)
+        }
+        SummarySpacePredicateExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => {
+            write_u8(sink, 4)?;
+            write_space_predicate_expr(sink, value)?;
+            write_space_predicate_expr(sink, start)?;
+            write_space_predicate_expr(sink, end)?;
+            write_bool(sink, *inclusive)?;
+            write_u64(sink, *step)?;
+            write_bool(sink, *negated)
+        }
+        SummarySpacePredicateExpr::InList {
+            value,
+            elements,
+            negated,
+        } => {
+            write_u8(sink, 5)?;
+            write_space_predicate_expr(sink, value)?;
+            write_slice(sink, elements, write_space_predicate_expr)?;
+            write_bool(sink, *negated)
+        }
+    }
 }
 
 fn write_bool_slice<S: SemanticFrameSink>(
@@ -1781,6 +1963,16 @@ fn write_index<S: SemanticFrameSink>(
             write_u8(sink, 5)?;
             write_index(sink, base)?;
             write_u64(sink, *factor)
+        }
+        SummaryIndex::Add { lhs, rhs } => {
+            write_u8(sink, 12)?;
+            write_index(sink, lhs)?;
+            write_index(sink, rhs)
+        }
+        SummaryIndex::Subtract { lhs, rhs } => {
+            write_u8(sink, 13)?;
+            write_index(sink, lhs)?;
+            write_index(sink, rhs)
         }
         SummaryIndex::Tuple { dims } => {
             write_u8(sink, 6)?;
