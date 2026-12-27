@@ -83,8 +83,11 @@ main {
     let string ok_v4 ← wrap_v4(ok_fn, ok_types, ok_layouts, empty_meta(), "()")
 
     # Optional authored width wrapper must contain exactly one valid first field.
-    for from ["((first #nil))", "((first I64))"] let payload {
-        let string type_snapshot ← «((authored_over_128_int §) (assoc_size_value_indices ()) (authored_bits 0) (authored_page_width #false) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape #nil))»(payload)
+    let string first_nil ← «((first §))»(n)
+    let string first_i64 ← "((first I64))"
+
+    for from [first_nil, first_i64] let payload {
+        let string type_snapshot ← «((authored_over_128_int §) (assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(payload, f, n)
 
         do {
             let _ ? ← mir.decode(wrap_v4(ok_fn, type_snapshot, ok_layouts, empty_meta(), "()"))
@@ -95,12 +98,12 @@ main {
     }
 
     let string type_prefix ← "((authored_over_128_int "
-    let string type_suffix ← ") (assoc_size_value_indices ()) (authored_bits 0) (authored_page_width #false) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape #nil))"
+    let string type_suffix ← «) (assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))»(f, n)
     expect_codec_err(wrap_v4(ok_fn, type_prefix + "((first Bogus))" + type_suffix, ok_layouts, empty_meta(), "()"), "invalid-variant")
-    expect_codec_err(wrap_v4(ok_fn, type_prefix + "((first #nil #nil))" + type_suffix, ok_layouts, empty_meta(), "()"), "wrong-arity")
+    expect_codec_err(wrap_v4(ok_fn, type_prefix + «((first § §))»(n, n) + type_suffix, ok_layouts, empty_meta(), "()"), "wrong-arity")
     expect_codec_err(wrap_v4(ok_fn, type_prefix + "()" + type_suffix, ok_layouts, empty_meta(), "()"), "missing-field")
-    expect_codec_err(wrap_v4(ok_fn, type_prefix + "((first #nil) (extra #nil))" + type_suffix, ok_layouts, empty_meta(), "()"), "unknown-field")
-    expect_codec_err(wrap_v4(ok_fn, type_prefix + "((first #nil) (first #nil))" + type_suffix, ok_layouts, empty_meta(), "()"), "duplicate-field")
+    expect_codec_err(wrap_v4(ok_fn, type_prefix + «((first §) (extra §))»(n, n) + type_suffix, ok_layouts, empty_meta(), "()"), "unknown-field")
+    expect_codec_err(wrap_v4(ok_fn, type_prefix + «((first §) (first §))»(n, n) + type_suffix, ok_layouts, empty_meta(), "()"), "duplicate-field")
 
     # Unsupported schema versions (1, 3, 5).
     expect_codec_err("(mir (schema 1) (program ((functions ()))))", "unsupported-schema")
