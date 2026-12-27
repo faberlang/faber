@@ -60,7 +60,9 @@ use super::{
     normalize_source_path,
 };
 use crate::analyze::{AnalyzedProgram, ModuleId};
-use crate::library::{LibraryInterfaceCache, library_cached_file_interface};
+use crate::library::{
+    LibraryInterfaceCache, library_cached_analysis, library_cached_file_interface,
+};
 
 /// Schema version of the internal v1 invalidation plan payload.
 pub const INVALIDATION_PLAN_SCHEMA_VERSION: u32 = 1;
@@ -1445,38 +1447,71 @@ pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
                     library_cache,
                 )
                 .ok();
-                let (lib_freshness, lib_eligibility, lib_exports) = match lib_iface {
-                    Some(iface) => {
-                        let lib_summary =
-                            DeclarationSummary::from_file_interface(lib_logical.clone(), &iface)
-                                .map_err(|err| {
-                                    format!(
-                                        "failed to summarize external library `{}`: {err}",
-                                        lib_logical.canonical_label()
-                                    )
-                                })?;
-                        let freshness = compute_semantic_digest(&lib_summary);
-                        let elig = lib_summary.eligibility.clone();
-                        let exports: Vec<String> = lib_summary.exports.keys().cloned().collect();
-                        (freshness, elig, exports)
-                    }
-                    None => (
-                        DigestFreshness::Unprovable(
-                            super::semantic_digest::UnprovableFreshnessReason::InvalidSummary {
-                                detail: "external library interface missing from library cache"
-                                    .to_owned(),
+                let lib_analysis =
+                    library_cached_analysis(lib_binding, &program.library_resolver, library_cache)
+                        .ok();
+                let (lib_freshness, lib_eligibility, lib_exports, lib_space_bodies_digest) =
+                    match lib_iface {
+                        Some(iface) => {
+                            let lib_summary = DeclarationSummary::from_file_interface(
+                                lib_logical.clone(),
+                                &iface,
+                            )
+                            .map_err(|err| {
+                                format!(
+                                    "failed to summarize external library `{}`: {err}",
+                                    lib_logical.canonical_label()
+                                )
+                            })?;
+                            let exports: Vec<String> =
+                                lib_summary.exports.keys().cloned().collect();
+                            if let Some(analysis) = lib_analysis {
+                                let freshness = compute_semantic_digest(&lib_summary);
+                                let elig = lib_summary.eligibility.clone();
+                                let space_bodies = compute_space_bodies_digest(
+                                    &analysis.hir,
+                                    &analysis.types,
+                                    &analysis.interner,
+                                )?;
+                                (freshness, elig, exports, space_bodies)
+                            } else {
+                                (
+                                    DigestFreshness::Unprovable(
+                                        super::semantic_digest::UnprovableFreshnessReason::InvalidSummary {
+                                            detail: "external library analysis missing from library cache"
+                                                .to_owned(),
+                                        },
+                                    ),
+                                    SummaryEligibility::RequiresLiveProvider {
+                                        reasons: vec![LiveProviderRequirement::UnsupportedConstruct {
+                                            export_name: lib_logical.canonical_label(),
+                                            detail: "external library analysis missing from library cache"
+                                                .to_owned(),
+                                        }],
+                                    },
+                                    exports,
+                                    None,
+                                )
+                            }
+                        }
+                        None => (
+                            DigestFreshness::Unprovable(
+                                super::semantic_digest::UnprovableFreshnessReason::InvalidSummary {
+                                    detail: "external library interface missing from library cache"
+                                        .to_owned(),
+                                },
+                            ),
+                            SummaryEligibility::RequiresLiveProvider {
+                                reasons: vec![LiveProviderRequirement::UnsupportedConstruct {
+                                    export_name: lib_logical.canonical_label(),
+                                    detail: "external library interface missing from library cache"
+                                        .to_owned(),
+                                }],
                             },
+                            Vec::new(),
+                            None,
                         ),
-                        SummaryEligibility::RequiresLiveProvider {
-                            reasons: vec![LiveProviderRequirement::UnsupportedConstruct {
-                                export_name: lib_logical.canonical_label(),
-                                detail: "external library interface missing from library cache"
-                                    .to_owned(),
-                            }],
-                        },
-                        Vec::new(),
-                    ),
-                };
+                    };
 
                 let mut lib_unknown_reads = Vec::new();
                 if let Some(map) = extra_unknown_body_reads
@@ -1512,7 +1547,7 @@ pub fn capture_snapshot_from_analyzed_program_with_comptime_reads(
                         unknown_body_reads: lib_unknown_reads,
                         comptime_reads: comptime_reads
                             .and_then(|map| map.get(&lib_logical).cloned()),
-                        space_bodies_digest: None,
+                        space_bodies_digest: lib_space_bodies_digest,
                         export_names: lib_exports,
                         namespace_exports: BTreeMap::new(),
                     },

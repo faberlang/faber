@@ -36,6 +36,7 @@ use radix_module::file_interface::{
     InterfaceSpaceExport, InterfaceSpaceMethod, InterfaceStructExport, InterfaceStructField,
     InterfaceTensorEdgePolicyRequirement, InterfaceUnavailable, snapshot_interface_callable_with_identity,
     snapshot_interface_type_param_constraint_with_identity, snapshot_interface_type_with_identity,
+    snapshot_space_domain_with_identity,
 };
 use radix_module::hir::{
     DefId, HirConst, HirEnum, HirFunction, HirInterface, HirInterfaceMethod, HirItemKind, HirParam, HirParamMode,
@@ -593,9 +594,14 @@ fn insert_file_export_items(
                 );
                 FileExportKind::Const(ty, value)
             }
-            HirItemKind::Space(space) => {
-                FileExportKind::Space(snapshot_space(space, analysis, file_label, item.span, export_identity)?)
-            }
+            HirItemKind::Space(space) => FileExportKind::Space(snapshot_space(
+                item.def_id,
+                space,
+                analysis,
+                file_label,
+                item.span,
+                export_identity,
+            )?),
             HirItemKind::Schema(_) | HirItemKind::Import(_) => continue,
         };
 
@@ -1410,6 +1416,7 @@ fn param_mode(mode: HirParamMode) -> SemanticParamMode {
 
 /// Snapshot one computational space declaration with ordered axes and zero-arg methods.
 fn snapshot_space(
+    item_def_id: DefId,
     space: &HirSpaceDecl,
     analysis: &AnalyzedModule,
     file_label: &str,
@@ -1444,12 +1451,27 @@ fn snapshot_space(
         .map_err(|err| interface_error(file_label, &format!("{name}.{method_name}"), &err, Some(method.span)))?;
         methods.push(InterfaceSpaceMethod { name: method_name, ret });
     }
+    let domain = analysis
+        .types
+        .space_domain(item_def_id)
+        .map(|spec| {
+            snapshot_space_domain_with_identity(
+                spec,
+                &analysis.types,
+                &analysis.interner,
+                &analysis.resolver,
+                export_identity.map(identity_for).as_ref(),
+            )
+            .map_err(|err| interface_error(file_label, &name, &err, Some(span)))
+        })
+        .transpose()?;
     Ok(InterfaceSpaceExport {
         name,
         params: interface_generic_params(def_id, &space.type_params, analysis, export_identity),
         axes,
         methods,
         is_derived: space.derived.is_some(),
+        domain,
     })
 }
 

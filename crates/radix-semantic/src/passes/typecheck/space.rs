@@ -769,192 +769,28 @@ impl TypeChecker<'_> {
         expr: &HirExpression,
         axis_ty: TypeId,
     ) -> Result<SpaceAxisValue, StaticValueError> {
-        let inner = peel_implicit_store_wrappers(expr);
-        if self.is_integer_step_carrier(axis_ty) {
-            return self.extract_static_int_axis_value(inner);
-        }
-        match &inner.kind {
-            HirExpressionKind::Literal(HirLiteral::Infinity | HirLiteral::NaN) => {
-                Err(StaticValueError::Unbounded)
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, operand)
-                if matches!(
-                    operand.kind,
-                    HirExpressionKind::Literal(HirLiteral::Infinity)
-                ) =>
-            {
-                Err(StaticValueError::Unbounded)
-            }
-            HirExpressionKind::Literal(
-                HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
-            ) => {
-                if v.is_finite() {
-                    Ok(SpaceAxisValue::FloatBits(
-                        SpaceAxisValue::canonical_f64_bits(*v),
-                    ))
-                } else {
-                    Err(StaticValueError::Unbounded)
-                }
-            }
-            HirExpressionKind::Unary(HirUnOp::Neg, operand) => match &operand.kind {
-                HirExpressionKind::Literal(
-                    HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
-                ) => {
-                    let negated = -*v;
-                    if negated.is_finite() {
-                        Ok(SpaceAxisValue::FloatBits(
-                            SpaceAxisValue::canonical_f64_bits(negated),
-                        ))
-                    } else {
-                        Err(StaticValueError::Unbounded)
-                    }
-                }
-                _ => Err(StaticValueError::RuntimeDependent),
-            },
-            HirExpressionKind::Literal(HirLiteral::Bool(b)) => Ok(SpaceAxisValue::Bool(*b)),
-            HirExpressionKind::Literal(HirLiteral::String(sym) | HirLiteral::Ascii(sym)) => {
-                Ok(SpaceAxisValue::Text(*sym))
-            }
-            HirExpressionKind::Literal(HirLiteral::Nil) => Ok(SpaceAxisValue::Nil),
-            HirExpressionKind::Path(def_id) => {
-                if let Some(&f) = self.const_values.const_float_values.get(def_id) {
-                    if f.is_finite() {
-                        Ok(SpaceAxisValue::FloatBits(
-                            SpaceAxisValue::canonical_f64_bits(f),
-                        ))
-                    } else {
-                        Err(StaticValueError::Unbounded)
-                    }
-                } else if self.variants.variant_parent.contains_key(def_id) {
-                    Ok(SpaceAxisValue::EnumVariant(*def_id))
-                } else {
-                    Err(StaticValueError::RuntimeDependent)
-                }
-            }
-            _ => Err(StaticValueError::RuntimeDependent),
-        }
+        let is_int_carrier = self.is_integer_step_carrier(axis_ty);
+        extract_static_axis_value_with(
+            expr,
+            is_int_carrier,
+            self.types,
+            &|def_id| self.fn_scope.size_params.name_for_def(def_id),
+            &self.const_values.const_int_values,
+            &self.const_values.const_float_values,
+            &|def_id| self.variants.variant_parent.contains_key(&def_id),
+        )
     }
 
     fn extract_static_int_axis_value(
         &mut self,
         expr: &HirExpression,
     ) -> Result<SpaceAxisValue, StaticValueError> {
-        let inner = peel_implicit_store_wrappers(expr);
-        if is_unbounded_or_nonfinite_expr(inner) {
-            return Err(StaticValueError::Unbounded);
-        }
-        if let Some(val) = super::integer_range::const_int_value_resolved(
-            inner,
+        extract_static_int_axis_value_with(
+            expr,
+            self.types,
+            &|def_id| self.fn_scope.size_params.name_for_def(def_id),
             &self.const_values.const_int_values,
-        ) {
-            return Ok(SpaceAxisValue::Int(val));
-        }
-        let idx = self.expr_to_size_index(inner)?;
-        Ok(SpaceAxisValue::SizeExpr(idx))
-    }
-
-    fn expr_to_size_index(&mut self, expr: &HirExpression) -> Result<IndexId, StaticValueError> {
-        let inner = peel_implicit_store_wrappers(expr);
-        if is_unbounded_or_nonfinite_expr(inner) {
-            return Err(StaticValueError::Unbounded);
-        }
-        if let Some(val) = super::integer_range::const_int_value_resolved(
-            inner,
-            &self.const_values.const_int_values,
-        ) {
-            let natural = u64::try_from(val).map_err(|_| {
-                if val < 0 {
-                    StaticValueError::Arithmetic(IndexArithmeticError::Negative)
-                } else {
-                    StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
-                }
-            })?;
-            return Ok(self.types.intern_index(IndexExpr::Literal(natural)));
-        }
-        match &inner.kind {
-            HirExpressionKind::Literal(
-                HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. },
-            ) => Ok(self.types.intern_index(IndexExpr::Literal(*v))),
-            HirExpressionKind::Path(def_id) => {
-                if let Some(name) = self.fn_scope.size_params.name_for_def(*def_id) {
-                    Ok(self.types.intern_index(IndexExpr::Param(name)))
-                } else if let Some(&val) = self.const_values.const_int_values.get(def_id) {
-                    let natural = u64::try_from(val).map_err(|_| {
-                        if val < 0 {
-                            StaticValueError::Arithmetic(IndexArithmeticError::Negative)
-                        } else {
-                            StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
-                        }
-                    })?;
-                    Ok(self.types.intern_index(IndexExpr::Literal(natural)))
-                } else {
-                    Err(StaticValueError::RuntimeDependent)
-                }
-            }
-            HirExpressionKind::Binary(op, lhs, rhs) => match op {
-                HirBinOp::Add => {
-                    let l = self.expr_to_size_index(lhs)?;
-                    let r = self.expr_to_size_index(rhs)?;
-                    add_index_terms(self.types, l, r).map_err(StaticValueError::Arithmetic)
-                }
-                HirBinOp::Sub => {
-                    let l = self.expr_to_size_index(lhs)?;
-                    let r = self.expr_to_size_index(rhs)?;
-                    subtract_index_terms(self.types, l, r).map_err(StaticValueError::Arithmetic)
-                }
-                HirBinOp::Mul => {
-                    if let Some(factor) = super::integer_range::const_int_value_resolved(
-                        peel_implicit_store_wrappers(rhs),
-                        &self.const_values.const_int_values,
-                    ) {
-                        let factor = u64::try_from(factor).map_err(|_| {
-                            if factor < 0 {
-                                StaticValueError::Arithmetic(IndexArithmeticError::Negative)
-                            } else {
-                                StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
-                            }
-                        })?;
-                        let base = self.expr_to_size_index(lhs)?;
-                        scale_index(self.types, base, factor).map_err(StaticValueError::Arithmetic)
-                    } else if let Some(factor) = super::integer_range::const_int_value_resolved(
-                        peel_implicit_store_wrappers(lhs),
-                        &self.const_values.const_int_values,
-                    ) {
-                        let factor = u64::try_from(factor).map_err(|_| {
-                            if factor < 0 {
-                                StaticValueError::Arithmetic(IndexArithmeticError::Negative)
-                            } else {
-                                StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
-                            }
-                        })?;
-                        let base = self.expr_to_size_index(rhs)?;
-                        scale_index(self.types, base, factor).map_err(StaticValueError::Arithmetic)
-                    } else {
-                        Err(StaticValueError::RuntimeDependent)
-                    }
-                }
-                HirBinOp::Div => {
-                    let Some(divisor) = super::integer_range::const_int_value_resolved(
-                        peel_implicit_store_wrappers(rhs),
-                        &self.const_values.const_int_values,
-                    ) else {
-                        return Err(StaticValueError::RuntimeDependent);
-                    };
-                    let divisor = u64::try_from(divisor).map_err(|_| {
-                        if divisor < 0 {
-                            StaticValueError::Arithmetic(IndexArithmeticError::Negative)
-                        } else {
-                            StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
-                        }
-                    })?;
-                    let numerator = self.expr_to_size_index(lhs)?;
-                    divide_index_exact(self.types, numerator, divisor)
-                        .map_err(StaticValueError::Arithmetic)
-                }
-                _ => Err(StaticValueError::RuntimeDependent),
-            },
-            _ => Err(StaticValueError::RuntimeDependent),
-        }
+        )
     }
 
     fn emit_axis_error(
@@ -1700,429 +1536,114 @@ impl TypeChecker<'_> {
         expr: &HirExpression,
         axis_map: Option<&FxHashMap<DefId, u32>>,
     ) -> Result<Option<SpacePredicateExpr>, ()> {
-        let inner = peel_implicit_store_wrappers(expr);
-        if is_unbounded_or_nonfinite_expr(inner) {
-            self.error_id(
-                SemanticErrorKind::TypeMismatch,
-                DiagnosticId::SpacePredicateUnsupportedExpr,
-                inner.span,
-            );
-            return Err(());
-        }
-        match &inner.kind {
-            HirExpressionKind::Literal(lit) => match lit {
-                HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. } => Ok(Some(
-                    SpacePredicateExpr::Value(SpaceAxisValue::Int(i128::from(*v))),
-                )),
-                HirLiteral::BigInt(digits) => {
-                    let Some(val) = radix_types::big_literal::parse_big_literal(digits)
-                        .and_then(|m| m.to_i128())
-                    else {
-                        self.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            DiagnosticId::SpacePredicateUnsupportedExpr,
-                            inner.span,
-                        );
-                        return Err(());
-                    };
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))))
+        let mut numeric_tys = FxHashSet::default();
+        self.collect_predicate_cmp_numeric_tys_expr(expr, &mut numeric_tys);
+        let mut errors_to_emit: Vec<(DiagnosticId, Span)> = Vec::new();
+        let error_type = self.error_type;
+        let result = normalize_space_predicate_with(
+            expr,
+            axis_map,
+            self.types,
+            &SpacePredicateEnv {
+                size_param_for_def: &|def_id| self.fn_scope.size_params.name_for_def(def_id),
+                const_int_values: &self.const_values.const_int_values,
+                is_static_const_int: &|def_id| {
+                    (self.const_values.module_const_ints.contains(&def_id)
+                        || self.const_values.compile_time_locals.contains(&def_id))
+                        && self.const_values.const_int_values.contains_key(&def_id)
+                },
+                const_float_values: &self.const_values.const_float_values,
+                const_bool_values: &self.const_values.const_bool_values,
+                const_text_values: &self.const_values.const_text_values,
+                is_variant: &|def_id| self.variants.variant_parent.contains_key(&def_id),
+                is_space_axis: &|def_id| {
+                    self.resolver
+                        .get_symbol(def_id)
+                        .is_some_and(|s| s.kind == crate::SymbolKind::SpaceAxis)
+                },
+                is_numeric: &|_, ty| numeric_tys.contains(&ty),
+                is_missing_symbol: &|def_id| self.resolver.get_symbol(def_id).is_none(),
+                error_type,
+            },
+            &mut |fail, span| match fail {
+                SpacePredicateFail::UnsupportedExpr => {
+                    errors_to_emit.push((DiagnosticId::SpacePredicateUnsupportedExpr, span));
                 }
-                HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => {
-                    if v.is_finite() {
-                        Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(
-                            SpaceAxisValue::canonical_f64_bits(*v),
-                        ))))
+                SpacePredicateFail::RuntimeInput => {
+                    errors_to_emit.push((DiagnosticId::SpacePredicateRuntimeInput, span));
+                }
+                SpacePredicateFail::CallForbidden => {
+                    errors_to_emit.push((DiagnosticId::SpacePredicateCallForbidden, span));
+                }
+                SpacePredicateFail::MethodCall(hir_id, name) => {
+                    let is_inclusion_glyph = self.glyph_ids.contains(&hir_id)
+                        && self
+                            .interner
+                            .and_then(|i| super::ops::InclusionOp::from_marker(i.resolve(name)))
+                            .is_some();
+                    let id = if is_inclusion_glyph {
+                        DiagnosticId::SpacePredicateUnsupportedExpr
                     } else {
-                        self.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            DiagnosticId::SpacePredicateUnsupportedExpr,
-                            inner.span,
-                        );
-                        Err(())
-                    }
+                        DiagnosticId::SpacePredicateCallForbidden
+                    };
+                    errors_to_emit.push((id, span));
                 }
-                HirLiteral::Bool(b) => {
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Bool(*b))))
-                }
-                HirLiteral::String(sym) | HirLiteral::Ascii(sym) => {
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Text(*sym))))
-                }
-                HirLiteral::Nil => Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Nil))),
-                HirLiteral::Infinity
-                | HirLiteral::NaN
-                | HirLiteral::Bytes(_)
-                | HirLiteral::JsonValue(_)
-                | HirLiteral::Regex(..) => {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        DiagnosticId::SpacePredicateUnsupportedExpr,
-                        inner.span,
-                    );
-                    Err(())
+                SpacePredicateFail::MutationForbidden => {
+                    errors_to_emit.push((DiagnosticId::SpacePredicateMutationForbidden, span));
                 }
             },
-            HirExpressionKind::Path(def_id) => {
-                if let Some(order) = axis_map.and_then(|m| m.get(def_id).copied()) {
-                    Ok(Some(SpacePredicateExpr::Axis(order)))
-                } else if axis_map.is_none()
-                    && self
-                        .resolver
-                        .get_symbol(*def_id)
-                        .is_some_and(|s| s.kind == crate::SymbolKind::SpaceAxis)
-                {
-                    Ok(None)
-                } else if let Some(param_name) = self.fn_scope.size_params.name_for_def(*def_id) {
-                    let idx = self.types.intern_index(IndexExpr::Param(param_name));
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(
-                        idx,
-                    ))))
-                } else if (self.const_values.module_const_ints.contains(def_id)
-                    || self.const_values.compile_time_locals.contains(def_id))
-                    && let Some(&val) = self.const_values.const_int_values.get(def_id)
-                {
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))))
-                } else if let Some(&f) = self.const_values.const_float_values.get(def_id) {
-                    if f.is_finite() {
-                        Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(
-                            SpaceAxisValue::canonical_f64_bits(f),
-                        ))))
-                    } else {
-                        self.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            DiagnosticId::SpacePredicateUnsupportedExpr,
-                            inner.span,
-                        );
-                        Err(())
-                    }
-                } else if let Some(&b) = self.const_values.const_bool_values.get(def_id) {
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Bool(b))))
-                } else if let Some(&sym) = self.const_values.const_text_values.get(def_id) {
-                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Text(sym))))
-                } else if self.variants.variant_parent.contains_key(def_id) {
-                    Ok(Some(SpacePredicateExpr::Value(
-                        SpaceAxisValue::EnumVariant(*def_id),
-                    )))
-                } else {
-                    if !(inner.ty == Some(self.error_type)
-                        && self.resolver.get_symbol(*def_id).is_none())
-                    {
-                        self.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            DiagnosticId::SpacePredicateRuntimeInput,
-                            inner.span,
-                        );
-                    }
-                    Err(())
-                }
-            }
-            HirExpressionKind::Unary(op, operand) => {
-                if *op == HirUnOp::Neg
-                    && let Some(val) = self.static_const_int_expr(inner)
-                {
-                    return Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))));
-                }
-                let pred_op = match op {
-                    HirUnOp::Not => SpacePredicateUnOp::Not,
-                    HirUnOp::Neg => SpacePredicateUnOp::Neg,
-                    HirUnOp::BitNot => SpacePredicateUnOp::BitNot,
-                };
-                let inner_pred = self.validate_and_normalize_predicate(operand, axis_map)?;
-                Ok(inner_pred.map(|op_expr| SpacePredicateExpr::Unary {
-                    op: pred_op,
-                    operand: Box::new(op_expr),
-                }))
+        );
+        for (id, span) in errors_to_emit {
+            self.error_id(SemanticErrorKind::TypeMismatch, id, span);
+        }
+        result
+    }
+
+    fn collect_predicate_cmp_numeric_tys_expr(
+        &self,
+        expr: &HirExpression,
+        out: &mut FxHashSet<TypeId>,
+    ) {
+        let inner = peel_implicit_store_wrappers(expr);
+        match &inner.kind {
+            HirExpressionKind::Unary(_, op) => {
+                self.collect_predicate_cmp_numeric_tys_expr(op, out);
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
-                if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
-                    let negated = matches!(op, HirBinOp::NotInRange);
-                    let lhs_norm = self.validate_and_normalize_predicate(lhs, axis_map);
-                    let rhs_inner = peel_implicit_store_wrappers(rhs);
-                    let rhs_norm = match &rhs_inner.kind {
-                        HirExpressionKind::Range {
-                            start,
-                            end,
-                            step,
-                            kind,
-                            ..
-                        } => {
-                            if radix_hir::unbounded_range_direction(end).is_some() {
-                                self.error_id(
-                                    SemanticErrorKind::TypeMismatch,
-                                    DiagnosticId::SpacePredicateUnsupportedExpr,
-                                    end.span,
-                                );
-                                Err(())
-                            } else {
-                                let s = self.validate_and_normalize_predicate(start, axis_map);
-                                let e = self.validate_and_normalize_predicate(end, axis_map);
-                                let step_val = if let Some(step_expr) = step.as_deref() {
-                                    if let Some(v) = self.static_const_int_expr(step_expr)
-                                        && let Ok(parsed) = u64::try_from(v)
-                                        && parsed > 0
-                                    {
-                                        Ok(parsed)
-                                    } else {
-                                        self.error_id(
-                                            SemanticErrorKind::TypeMismatch,
-                                            DiagnosticId::SpacePredicateRuntimeInput,
-                                            step_expr.span,
-                                        );
-                                        Err(())
-                                    }
-                                } else {
-                                    Ok(1)
-                                };
-                                match (s, e, step_val) {
-                                    (Ok(start_opt), Ok(end_opt), Ok(step_num)) => Ok(Some((
-                                        start_opt,
-                                        end_opt,
-                                        matches!(kind, HirRangeKind::Inclusive),
-                                        step_num,
-                                    ))),
-                                    _ => Err(()),
-                                }
-                            }
-                        }
-                        HirExpressionKind::Path(_) => {
-                            self.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                DiagnosticId::SpacePredicateRuntimeInput,
-                                rhs_inner.span,
-                            );
-                            Err(())
-                        }
-                        _ => {
-                            self.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                DiagnosticId::SpacePredicateUnsupportedExpr,
-                                rhs_inner.span,
-                            );
-                            Err(())
-                        }
-                    };
-                    return match (lhs_norm, rhs_norm) {
-                        (Ok(Some(value)), Ok(Some((Some(start), Some(end), inclusive, step)))) => {
-                            Ok(Some(SpacePredicateExpr::InRange {
-                                value: Box::new(value),
-                                start: Box::new(start),
-                                end: Box::new(end),
-                                inclusive,
-                                step,
-                                negated,
-                            }))
-                        }
-                        (Ok(_), Ok(_)) => Ok(None),
-                        _ => Err(()),
-                    };
-                }
-
-                if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
-                    let negated = matches!(op, HirBinOp::NotBetween);
-                    let lhs_norm = self.validate_and_normalize_predicate(lhs, axis_map);
-                    let rhs_inner = peel_implicit_store_wrappers(rhs);
-                    let rhs_norm = match &rhs_inner.kind {
-                        HirExpressionKind::Array(elements) => {
-                            let mut elems = Vec::with_capacity(elements.len());
-                            let mut all_present = true;
-                            let mut ok = true;
-                            for element in elements {
-                                match element {
-                                    HirArrayElement::Expr(elem_expr) => {
-                                        match self
-                                            .validate_and_normalize_predicate(elem_expr, axis_map)
-                                        {
-                                            Ok(Some(norm)) => elems.push(norm),
-                                            Ok(None) => all_present = false,
-                                            Err(()) => ok = false,
-                                        }
-                                    }
-                                    HirArrayElement::Spread(spread_expr) => {
-                                        self.error_id(
-                                            SemanticErrorKind::TypeMismatch,
-                                            DiagnosticId::SpacePredicateRuntimeInput,
-                                            spread_expr.span,
-                                        );
-                                        ok = false;
-                                    }
-                                    HirArrayElement::Infer(span) => {
-                                        self.error_id(
-                                            SemanticErrorKind::TypeMismatch,
-                                            DiagnosticId::SpacePredicateUnsupportedExpr,
-                                            *span,
-                                        );
-                                        ok = false;
-                                    }
-                                }
-                            }
-                            if ok {
-                                Ok(all_present.then_some(elems))
-                            } else {
-                                Err(())
-                            }
-                        }
-                        HirExpressionKind::Path(_) => {
-                            self.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                DiagnosticId::SpacePredicateRuntimeInput,
-                                rhs_inner.span,
-                            );
-                            Err(())
-                        }
-                        _ => {
-                            self.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                DiagnosticId::SpacePredicateUnsupportedExpr,
-                                rhs_inner.span,
-                            );
-                            Err(())
-                        }
-                    };
-                    return match (lhs_norm, rhs_norm) {
-                        (Ok(Some(value)), Ok(Some(elements))) => {
-                            Ok(Some(SpacePredicateExpr::InList {
-                                value: Box::new(value),
-                                elements,
-                                negated,
-                            }))
-                        }
-                        (Ok(_), Ok(_)) => Ok(None),
-                        _ => Err(()),
-                    };
-                }
-
-                let lhs_norm = self.validate_and_normalize_predicate(lhs, axis_map);
-                let rhs_norm = self.validate_and_normalize_predicate(rhs, axis_map);
-                let (lhs_opt, rhs_opt) = match (lhs_norm, rhs_norm) {
-                    (Ok(l), Ok(r)) => (l, r),
-                    _ => return Err(()),
-                };
-
-                let pred_op = match op {
-                    HirBinOp::And => SpacePredicateBinOp::And,
-                    HirBinOp::Or => SpacePredicateBinOp::Or,
-                    HirBinOp::Add => SpacePredicateBinOp::Add,
-                    HirBinOp::Sub => SpacePredicateBinOp::Sub,
-                    HirBinOp::Mul => SpacePredicateBinOp::Mul,
-                    HirBinOp::Div => SpacePredicateBinOp::Div,
-                    HirBinOp::TrueDiv => SpacePredicateBinOp::TrueDiv,
-                    HirBinOp::Mod => SpacePredicateBinOp::Mod,
-                    HirBinOp::BitAnd => SpacePredicateBinOp::BitAnd,
-                    HirBinOp::BitOr => SpacePredicateBinOp::BitOr,
-                    HirBinOp::BitXor => SpacePredicateBinOp::BitXor,
-                    HirBinOp::Shl => SpacePredicateBinOp::Shl,
-                    HirBinOp::Shr => SpacePredicateBinOp::Shr,
-                    HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq | HirBinOp::Is => {
-                        SpacePredicateBinOp::Eq
+                if matches!(
+                    op,
+                    HirBinOp::Lt | HirBinOp::LtEq | HirBinOp::Gt | HirBinOp::GtEq
+                ) {
+                    if let Some(ty) = lhs.ty
+                        && self.is_numeric(ty)
+                    {
+                        out.insert(ty);
                     }
-                    HirBinOp::NotEq
-                    | HirBinOp::StrictNotEq
-                    | HirBinOp::ApproxNotEq
-                    | HirBinOp::IsNot => SpacePredicateBinOp::NotEq,
-                    HirBinOp::Lt | HirBinOp::LtEq | HirBinOp::Gt | HirBinOp::GtEq => {
-                        let lhs_numeric = lhs.ty.is_some_and(|ty| self.is_numeric(ty));
-                        let rhs_numeric = rhs.ty.is_some_and(|ty| self.is_numeric(ty));
-                        if !lhs_numeric || !rhs_numeric {
-                            self.error_id(
-                                SemanticErrorKind::TypeMismatch,
-                                DiagnosticId::SpacePredicateUnsupportedExpr,
-                                inner.span,
-                            );
-                            return Err(());
-                        }
-                        match op {
-                            HirBinOp::Lt => SpacePredicateBinOp::Lt,
-                            HirBinOp::LtEq => SpacePredicateBinOp::LtEq,
-                            HirBinOp::Gt => SpacePredicateBinOp::Gt,
-                            HirBinOp::GtEq => SpacePredicateBinOp::GtEq,
-                            _ => unreachable!(),
+                    if let Some(ty) = rhs.ty
+                        && self.is_numeric(ty)
+                    {
+                        out.insert(ty);
+                    }
+                }
+                self.collect_predicate_cmp_numeric_tys_expr(lhs, out);
+                self.collect_predicate_cmp_numeric_tys_expr(rhs, out);
+                if let HirExpressionKind::Range { start, end, .. } =
+                    &peel_implicit_store_wrappers(rhs).kind
+                {
+                    self.collect_predicate_cmp_numeric_tys_expr(start, out);
+                    self.collect_predicate_cmp_numeric_tys_expr(end, out);
+                } else if let HirExpressionKind::Array(elems) =
+                    &peel_implicit_store_wrappers(rhs).kind
+                {
+                    for elem in elems {
+                        if let HirArrayElement::Expr(e) = elem {
+                            self.collect_predicate_cmp_numeric_tys_expr(e, out);
                         }
                     }
-                    HirBinOp::FuzzyEq
-                    | HirBinOp::FuzzyNotEq
-                    | HirBinOp::Coalesce
-                    | HirBinOp::Dot
-                    | HirBinOp::Cross
-                    | HirBinOp::TensorProduct
-                    | HirBinOp::Hadamard
-                    | HirBinOp::HadamardDiv => {
-                        self.error_id(
-                            SemanticErrorKind::TypeMismatch,
-                            DiagnosticId::SpacePredicateUnsupportedExpr,
-                            inner.span,
-                        );
-                        return Err(());
-                    }
-                    HirBinOp::InRange
-                    | HirBinOp::NotInRange
-                    | HirBinOp::Between
-                    | HirBinOp::NotBetween => unreachable!("handled above"),
-                };
-                match (lhs_opt, rhs_opt) {
-                    (Some(l), Some(r)) => Ok(Some(SpacePredicateExpr::Binary {
-                        op: pred_op,
-                        lhs: Box::new(l),
-                        rhs: Box::new(r),
-                    })),
-                    _ => Ok(None),
                 }
-            }
-            HirExpressionKind::Call(..) => {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    DiagnosticId::SpacePredicateCallForbidden,
-                    inner.span,
-                );
-                Err(())
-            }
-            HirExpressionKind::MethodCall(_, name, _, _, _) => {
-                let is_inclusion_glyph = self.glyph_ids.contains(&inner.id)
-                    && self
-                        .interner
-                        .and_then(|i| super::ops::InclusionOp::from_marker(i.resolve(*name)))
-                        .is_some();
-                let id = if is_inclusion_glyph {
-                    DiagnosticId::SpacePredicateUnsupportedExpr
-                } else {
-                    DiagnosticId::SpacePredicateCallForbidden
-                };
-                self.error_id(SemanticErrorKind::TypeMismatch, id, inner.span);
-                Err(())
-            }
-            HirExpressionKind::Assign(..)
-            | HirExpressionKind::ConversionAssign { .. }
-            | HirExpressionKind::ShapedConversionAssign(_)
-            | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::SinkInto { .. } => {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    DiagnosticId::SpacePredicateMutationForbidden,
-                    inner.span,
-                );
-                Err(())
-            }
-            HirExpressionKind::ReadLine
-            | HirExpressionKind::Field(..)
-            | HirExpressionKind::Index(..)
-            | HirExpressionKind::OptionalChain(..)
-            | HirExpressionKind::NonNull(..)
-            | HirExpressionKind::Ref(..)
-            | HirExpressionKind::Deref(..) => {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    DiagnosticId::SpacePredicateRuntimeInput,
-                    inner.span,
-                );
-                Err(())
             }
             HirExpressionKind::Block(block) => {
-                if !self.scan_block_for_predicate_errors(block, axis_map) {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        DiagnosticId::SpacePredicateUnsupportedExpr,
-                        inner.span,
-                    );
-                }
-                Err(())
+                self.collect_predicate_cmp_numeric_tys_block(block, out);
             }
             HirExpressionKind::If {
                 cond,
@@ -2130,188 +1651,1343 @@ impl TypeChecker<'_> {
                 else_block,
                 ..
             } => {
-                let mut reported = self
-                    .validate_and_normalize_predicate(cond, axis_map)
-                    .is_err();
-                reported |= self.scan_block_for_predicate_errors(then_block, axis_map);
+                self.collect_predicate_cmp_numeric_tys_expr(cond, out);
+                self.collect_predicate_cmp_numeric_tys_block(then_block, out);
                 if let Some(else_block) = else_block {
-                    reported |= self.scan_block_for_predicate_errors(else_block, axis_map);
+                    self.collect_predicate_cmp_numeric_tys_block(else_block, out);
                 }
-                if !reported {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        DiagnosticId::SpacePredicateUnsupportedExpr,
-                        inner.span,
-                    );
-                }
-                Err(())
             }
-            HirExpressionKind::Error => Err(()),
-            HirExpressionKind::Empty
-            | HirExpressionKind::Gradient { .. }
-            | HirExpressionKind::Match { .. }
-            | HirExpressionKind::PolicyDispatch { .. }
-            | HirExpressionKind::PolicyTest { .. }
-            | HirExpressionKind::For { .. }
-            | HirExpressionKind::ForLockstep { .. }
-            | HirExpressionKind::ForFields { .. }
-            | HirExpressionKind::MapFields { .. }
-            | HirExpressionKind::ForRange { .. }
-            | HirExpressionKind::Range { .. }
-            | HirExpressionKind::Marked { .. }
-            | HirExpressionKind::Array(_)
-            | HirExpressionKind::Struct(..)
-            | HirExpressionKind::Tuple(..)
-            | HirExpressionKind::FormatCall(..)
-            | HirExpressionKind::Comptime(_)
-            | HirExpressionKind::Embed(_)
-            | HirExpressionKind::Assert(..)
-            | HirExpressionKind::Panic(_)
-            | HirExpressionKind::Throw(_)
-            | HirExpressionKind::Handled { .. }
-            | HirExpressionKind::Trap(_)
-            | HirExpressionKind::CallDefault { .. }
-            | HirExpressionKind::Closure(..)
-            | HirExpressionKind::LegacySuspend(_)
-            | HirExpressionKind::ReturnAwait(_)
-            | HirExpressionKind::Await(_)
-            | HirExpressionKind::Yield(_)
-            | HirExpressionKind::Ascribe { .. }
-            | HirExpressionKind::Conversion { .. }
-            | HirExpressionKind::Widen { .. }
-            | HirExpressionKind::Route { .. }
-            | HirExpressionKind::TypeCheck { .. }
-            | HirExpressionKind::Format { .. }
-            | HirExpressionKind::Reduction { .. }
-            | HirExpressionKind::CarriedReduction { .. }
-            | HirExpressionKind::CarriedReduce { .. }
-            | HirExpressionKind::Scan { .. }
-            | HirExpressionKind::Sort { .. }
-            | HirExpressionKind::ShapedCompare(_)
-            | HirExpressionKind::ShapedConversion(_)
-            | HirExpressionKind::PointConstruct { .. } => {
-                self.error_id(
-                    SemanticErrorKind::TypeMismatch,
-                    DiagnosticId::SpacePredicateUnsupportedExpr,
-                    inner.span,
-                );
-                Err(())
-            }
+            _ => {}
         }
     }
 
-    fn scan_block_for_predicate_errors(
-        &mut self,
+    fn collect_predicate_cmp_numeric_tys_block(
+        &self,
         block: &HirBlock,
-        axis_map: Option<&FxHashMap<DefId, u32>>,
-    ) -> bool {
-        let mut reported = false;
+        out: &mut FxHashSet<TypeId>,
+    ) {
         for stmt in &block.statements {
             match &stmt.kind {
-                HirStatementKind::IncDec(_) => {
-                    self.error_id(
-                        SemanticErrorKind::TypeMismatch,
-                        DiagnosticId::SpacePredicateMutationForbidden,
-                        stmt.span,
-                    );
-                    reported = true;
-                }
                 HirStatementKind::Local(local) => {
-                    if let Some(init) = local.init.as_ref()
-                        && matches!(
-                            peel_implicit_store_wrappers(init).kind,
-                            HirExpressionKind::Call(..)
-                                | HirExpressionKind::MethodCall(..)
-                                | HirExpressionKind::Assign(..)
-                                | HirExpressionKind::ConversionAssign { .. }
-                                | HirExpressionKind::CopyInto { .. }
-                                | HirExpressionKind::SinkInto { .. }
-                                | HirExpressionKind::ReadLine
-                        )
-                        && self
-                            .validate_and_normalize_predicate(init, axis_map)
-                            .is_err()
-                    {
-                        reported = true;
+                    if let Some(init) = local.init.as_ref() {
+                        self.collect_predicate_cmp_numeric_tys_expr(init, out);
                     }
                 }
                 HirStatementKind::Expr(expr)
                 | HirStatementKind::Return(Some(expr))
                 | HirStatementKind::ReturnThread(Some(expr))
                 | HirStatementKind::ReduceNext(expr) => {
-                    if self
-                        .validate_and_normalize_predicate(expr, axis_map)
+                    self.collect_predicate_cmp_numeric_tys_expr(expr, out);
+                }
+                HirStatementKind::Guard(guard) => {
+                    for clause in &guard.clauses {
+                        self.collect_predicate_cmp_numeric_tys_expr(&clause.cond, out);
+                        self.collect_predicate_cmp_numeric_tys_block(&clause.body, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(tail) = block.expr.as_deref() {
+            self.collect_predicate_cmp_numeric_tys_expr(tail, out);
+        }
+    }
+}
+
+enum SpacePredicateFail {
+    UnsupportedExpr,
+    RuntimeInput,
+    CallForbidden,
+    MethodCall(radix_hir::HirId, Symbol),
+    MutationForbidden,
+}
+
+struct SpacePredicateEnv<'a> {
+    size_param_for_def: &'a dyn Fn(DefId) -> Option<Symbol>,
+    const_int_values: &'a FxHashMap<DefId, i128>,
+    is_static_const_int: &'a dyn Fn(DefId) -> bool,
+    const_float_values: &'a FxHashMap<DefId, f64>,
+    const_bool_values: &'a FxHashMap<DefId, bool>,
+    const_text_values: &'a FxHashMap<DefId, Symbol>,
+    is_variant: &'a dyn Fn(DefId) -> bool,
+    is_space_axis: &'a dyn Fn(DefId) -> bool,
+    is_numeric: &'a dyn Fn(&TypeTable, TypeId) -> bool,
+    is_missing_symbol: &'a dyn Fn(DefId) -> bool,
+    error_type: TypeId,
+}
+
+fn extract_static_axis_value_with(
+    expr: &HirExpression,
+    is_int_carrier: bool,
+    types: &mut TypeTable,
+    size_param_for_def: &dyn Fn(DefId) -> Option<Symbol>,
+    const_int_values: &FxHashMap<DefId, i128>,
+    const_float_values: &FxHashMap<DefId, f64>,
+    is_variant: &dyn Fn(DefId) -> bool,
+) -> Result<SpaceAxisValue, StaticValueError> {
+    let inner = peel_implicit_store_wrappers(expr);
+    if is_int_carrier {
+        return extract_static_int_axis_value_with(
+            inner,
+            types,
+            size_param_for_def,
+            const_int_values,
+        );
+    }
+    match &inner.kind {
+        HirExpressionKind::Literal(HirLiteral::Infinity | HirLiteral::NaN) => {
+            Err(StaticValueError::Unbounded)
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand)
+            if matches!(
+                operand.kind,
+                HirExpressionKind::Literal(HirLiteral::Infinity)
+            ) =>
+        {
+            Err(StaticValueError::Unbounded)
+        }
+        HirExpressionKind::Literal(
+            HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+        ) => {
+            if v.is_finite() {
+                Ok(SpaceAxisValue::FloatBits(
+                    SpaceAxisValue::canonical_f64_bits(*v),
+                ))
+            } else {
+                Err(StaticValueError::Unbounded)
+            }
+        }
+        HirExpressionKind::Unary(HirUnOp::Neg, operand) => match &operand.kind {
+            HirExpressionKind::Literal(
+                HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+            ) => {
+                let negated = -*v;
+                if negated.is_finite() {
+                    Ok(SpaceAxisValue::FloatBits(
+                        SpaceAxisValue::canonical_f64_bits(negated),
+                    ))
+                } else {
+                    Err(StaticValueError::Unbounded)
+                }
+            }
+            _ => Err(StaticValueError::RuntimeDependent),
+        },
+        HirExpressionKind::Literal(HirLiteral::Bool(b)) => Ok(SpaceAxisValue::Bool(*b)),
+        HirExpressionKind::Literal(HirLiteral::String(sym) | HirLiteral::Ascii(sym)) => {
+            Ok(SpaceAxisValue::Text(*sym))
+        }
+        HirExpressionKind::Literal(HirLiteral::Nil) => Ok(SpaceAxisValue::Nil),
+        HirExpressionKind::Path(def_id) => {
+            if let Some(&f) = const_float_values.get(def_id) {
+                if f.is_finite() {
+                    Ok(SpaceAxisValue::FloatBits(
+                        SpaceAxisValue::canonical_f64_bits(f),
+                    ))
+                } else {
+                    Err(StaticValueError::Unbounded)
+                }
+            } else if is_variant(*def_id) {
+                Ok(SpaceAxisValue::EnumVariant(*def_id))
+            } else {
+                Err(StaticValueError::RuntimeDependent)
+            }
+        }
+        _ => Err(StaticValueError::RuntimeDependent),
+    }
+}
+
+fn extract_static_int_axis_value_with(
+    expr: &HirExpression,
+    types: &mut TypeTable,
+    size_param_for_def: &dyn Fn(DefId) -> Option<Symbol>,
+    const_int_values: &FxHashMap<DefId, i128>,
+) -> Result<SpaceAxisValue, StaticValueError> {
+    let inner = peel_implicit_store_wrappers(expr);
+    if is_unbounded_or_nonfinite_expr(inner) {
+        return Err(StaticValueError::Unbounded);
+    }
+    if let Some(val) = super::integer_range::const_int_value_resolved(inner, const_int_values) {
+        return Ok(SpaceAxisValue::Int(val));
+    }
+    let idx = expr_to_size_index_with(inner, types, size_param_for_def, const_int_values)?;
+    Ok(SpaceAxisValue::SizeExpr(idx))
+}
+
+fn expr_to_size_index_with(
+    expr: &HirExpression,
+    types: &mut TypeTable,
+    size_param_for_def: &dyn Fn(DefId) -> Option<Symbol>,
+    const_int_values: &FxHashMap<DefId, i128>,
+) -> Result<IndexId, StaticValueError> {
+    let inner = peel_implicit_store_wrappers(expr);
+    if is_unbounded_or_nonfinite_expr(inner) {
+        return Err(StaticValueError::Unbounded);
+    }
+    if let Some(val) = super::integer_range::const_int_value_resolved(inner, const_int_values) {
+        let natural = u64::try_from(val).map_err(|_| {
+            if val < 0 {
+                StaticValueError::Arithmetic(IndexArithmeticError::Negative)
+            } else {
+                StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
+            }
+        })?;
+        return Ok(types.intern_index(IndexExpr::Literal(natural)));
+    }
+    match &inner.kind {
+        HirExpressionKind::Literal(HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. }) => {
+            Ok(types.intern_index(IndexExpr::Literal(*v)))
+        }
+        HirExpressionKind::Path(def_id) => {
+            if let Some(name) = size_param_for_def(*def_id) {
+                Ok(types.intern_index(IndexExpr::Param(name)))
+            } else if let Some(&val) = const_int_values.get(def_id) {
+                let natural = u64::try_from(val).map_err(|_| {
+                    if val < 0 {
+                        StaticValueError::Arithmetic(IndexArithmeticError::Negative)
+                    } else {
+                        StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
+                    }
+                })?;
+                Ok(types.intern_index(IndexExpr::Literal(natural)))
+            } else {
+                Err(StaticValueError::RuntimeDependent)
+            }
+        }
+        HirExpressionKind::Binary(op, lhs, rhs) => match op {
+            HirBinOp::Add => {
+                let l = expr_to_size_index_with(lhs, types, size_param_for_def, const_int_values)?;
+                let r = expr_to_size_index_with(rhs, types, size_param_for_def, const_int_values)?;
+                add_index_terms(types, l, r).map_err(StaticValueError::Arithmetic)
+            }
+            HirBinOp::Sub => {
+                let l = expr_to_size_index_with(lhs, types, size_param_for_def, const_int_values)?;
+                let r = expr_to_size_index_with(rhs, types, size_param_for_def, const_int_values)?;
+                subtract_index_terms(types, l, r).map_err(StaticValueError::Arithmetic)
+            }
+            HirBinOp::Mul => {
+                if let Some(factor) = super::integer_range::const_int_value_resolved(
+                    peel_implicit_store_wrappers(rhs),
+                    const_int_values,
+                ) {
+                    let factor = u64::try_from(factor).map_err(|_| {
+                        if factor < 0 {
+                            StaticValueError::Arithmetic(IndexArithmeticError::Negative)
+                        } else {
+                            StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
+                        }
+                    })?;
+                    let base =
+                        expr_to_size_index_with(lhs, types, size_param_for_def, const_int_values)?;
+                    scale_index(types, base, factor).map_err(StaticValueError::Arithmetic)
+                } else if let Some(factor) = super::integer_range::const_int_value_resolved(
+                    peel_implicit_store_wrappers(lhs),
+                    const_int_values,
+                ) {
+                    let factor = u64::try_from(factor).map_err(|_| {
+                        if factor < 0 {
+                            StaticValueError::Arithmetic(IndexArithmeticError::Negative)
+                        } else {
+                            StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
+                        }
+                    })?;
+                    let base =
+                        expr_to_size_index_with(rhs, types, size_param_for_def, const_int_values)?;
+                    scale_index(types, base, factor).map_err(StaticValueError::Arithmetic)
+                } else {
+                    Err(StaticValueError::RuntimeDependent)
+                }
+            }
+            HirBinOp::Div => {
+                let Some(divisor) = super::integer_range::const_int_value_resolved(
+                    peel_implicit_store_wrappers(rhs),
+                    const_int_values,
+                ) else {
+                    return Err(StaticValueError::RuntimeDependent);
+                };
+                let divisor = u64::try_from(divisor).map_err(|_| {
+                    if divisor < 0 {
+                        StaticValueError::Arithmetic(IndexArithmeticError::Negative)
+                    } else {
+                        StaticValueError::Arithmetic(IndexArithmeticError::Overflow)
+                    }
+                })?;
+                let numerator =
+                    expr_to_size_index_with(lhs, types, size_param_for_def, const_int_values)?;
+                divide_index_exact(types, numerator, divisor).map_err(StaticValueError::Arithmetic)
+            }
+            _ => Err(StaticValueError::RuntimeDependent),
+        },
+        _ => Err(StaticValueError::RuntimeDependent),
+    }
+}
+
+fn static_const_int_expr_with(
+    expr: &HirExpression,
+    const_int_values: &FxHashMap<DefId, i128>,
+    is_static_const_int: &dyn Fn(DefId) -> bool,
+) -> Option<i128> {
+    let inner = peel_implicit_store_wrappers(expr);
+    if !expr_uses_only_static_int_leaves_with(inner, is_static_const_int) {
+        return None;
+    }
+    super::integer_range::const_int_value_resolved(inner, const_int_values)
+}
+
+fn expr_uses_only_static_int_leaves_with(
+    expr: &HirExpression,
+    is_static_const_int: &dyn Fn(DefId) -> bool,
+) -> bool {
+    let inner = peel_implicit_store_wrappers(expr);
+    match &inner.kind {
+        HirExpressionKind::Literal(
+            HirLiteral::Int(_) | HirLiteral::IntText { .. } | HirLiteral::BigInt(_),
+        ) => true,
+        HirExpressionKind::Path(def_id) => is_static_const_int(*def_id),
+        HirExpressionKind::Unary(_, operand) => {
+            expr_uses_only_static_int_leaves_with(operand, is_static_const_int)
+        }
+        HirExpressionKind::Binary(_, lhs, rhs) => {
+            expr_uses_only_static_int_leaves_with(lhs, is_static_const_int)
+                && expr_uses_only_static_int_leaves_with(rhs, is_static_const_int)
+        }
+        _ => false,
+    }
+}
+
+fn normalize_space_predicate_with(
+    expr: &HirExpression,
+    axis_map: Option<&FxHashMap<DefId, u32>>,
+    types: &mut TypeTable,
+    env: &SpacePredicateEnv<'_>,
+    report: &mut dyn FnMut(SpacePredicateFail, Span),
+) -> Result<Option<SpacePredicateExpr>, ()> {
+    let inner = peel_implicit_store_wrappers(expr);
+    if is_unbounded_or_nonfinite_expr(inner) {
+        report(SpacePredicateFail::UnsupportedExpr, inner.span);
+        return Err(());
+    }
+    match &inner.kind {
+        HirExpressionKind::Literal(lit) => match lit {
+            HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. } => Ok(Some(
+                SpacePredicateExpr::Value(SpaceAxisValue::Int(i128::from(*v))),
+            )),
+            HirLiteral::BigInt(digits) => {
+                let Some(val) =
+                    radix_types::big_literal::parse_big_literal(digits).and_then(|m| m.to_i128())
+                else {
+                    report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                    return Err(());
+                };
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))))
+            }
+            HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => {
+                if v.is_finite() {
+                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(
+                        SpaceAxisValue::canonical_f64_bits(*v),
+                    ))))
+                } else {
+                    report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                    Err(())
+                }
+            }
+            HirLiteral::Bool(b) => Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Bool(*b)))),
+            HirLiteral::String(sym) | HirLiteral::Ascii(sym) => {
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Text(*sym))))
+            }
+            HirLiteral::Nil => Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Nil))),
+            HirLiteral::Infinity
+            | HirLiteral::NaN
+            | HirLiteral::Bytes(_)
+            | HirLiteral::JsonValue(_)
+            | HirLiteral::Regex(..) => {
+                report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                Err(())
+            }
+        },
+        HirExpressionKind::Path(def_id) => {
+            if let Some(order) = axis_map.and_then(|m| m.get(def_id).copied()) {
+                Ok(Some(SpacePredicateExpr::Axis(order)))
+            } else if axis_map.is_none() && (env.is_space_axis)(*def_id) {
+                Ok(None)
+            } else if let Some(param_name) = (env.size_param_for_def)(*def_id) {
+                let idx = types.intern_index(IndexExpr::Param(param_name));
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(
+                    idx,
+                ))))
+            } else if (env.is_static_const_int)(*def_id)
+                && let Some(&val) = env.const_int_values.get(def_id)
+            {
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))))
+            } else if let Some(&f) = env.const_float_values.get(def_id) {
+                if f.is_finite() {
+                    Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(
+                        SpaceAxisValue::canonical_f64_bits(f),
+                    ))))
+                } else {
+                    report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                    Err(())
+                }
+            } else if let Some(&b) = env.const_bool_values.get(def_id) {
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Bool(b))))
+            } else if let Some(&sym) = env.const_text_values.get(def_id) {
+                Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Text(sym))))
+            } else if (env.is_variant)(*def_id) {
+                Ok(Some(SpacePredicateExpr::Value(
+                    SpaceAxisValue::EnumVariant(*def_id),
+                )))
+            } else {
+                if !(inner.ty == Some(env.error_type) && (env.is_missing_symbol)(*def_id)) {
+                    report(SpacePredicateFail::RuntimeInput, inner.span);
+                }
+                Err(())
+            }
+        }
+        HirExpressionKind::Unary(op, operand) => {
+            if *op == HirUnOp::Neg
+                && let Some(val) =
+                    static_const_int_expr_with(inner, env.const_int_values, env.is_static_const_int)
+            {
+                return Ok(Some(SpacePredicateExpr::Value(SpaceAxisValue::Int(val))));
+            }
+            let pred_op = match op {
+                HirUnOp::Not => SpacePredicateUnOp::Not,
+                HirUnOp::Neg => SpacePredicateUnOp::Neg,
+                HirUnOp::BitNot => SpacePredicateUnOp::BitNot,
+            };
+            let inner_pred = normalize_space_predicate_with(operand, axis_map, types, env, report)?;
+            Ok(inner_pred.map(|op_expr| SpacePredicateExpr::Unary {
+                op: pred_op,
+                operand: Box::new(op_expr),
+            }))
+        }
+        HirExpressionKind::Binary(op, lhs, rhs) => {
+            if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
+                let negated = matches!(op, HirBinOp::NotInRange);
+                let lhs_norm = normalize_space_predicate_with(lhs, axis_map, types, env, report);
+                let rhs_inner = peel_implicit_store_wrappers(rhs);
+                let rhs_norm = match &rhs_inner.kind {
+                    HirExpressionKind::Range {
+                        start,
+                        end,
+                        step,
+                        kind,
+                        ..
+                    } => {
+                        if radix_hir::unbounded_range_direction(end).is_some() {
+                            report(SpacePredicateFail::UnsupportedExpr, end.span);
+                            Err(())
+                        } else {
+                            let s =
+                                normalize_space_predicate_with(start, axis_map, types, env, report);
+                            let e =
+                                normalize_space_predicate_with(end, axis_map, types, env, report);
+                            let step_val = if let Some(step_expr) = step.as_deref() {
+                                if let Some(v) = static_const_int_expr_with(
+                                    step_expr,
+                                    env.const_int_values,
+                                    env.is_static_const_int,
+                                ) && let Ok(parsed) = u64::try_from(v)
+                                    && parsed > 0
+                                {
+                                    Ok(parsed)
+                                } else {
+                                    report(SpacePredicateFail::RuntimeInput, step_expr.span);
+                                    Err(())
+                                }
+                            } else {
+                                Ok(1)
+                            };
+                            match (s, e, step_val) {
+                                (Ok(start_opt), Ok(end_opt), Ok(step_num)) => Ok(Some((
+                                    start_opt,
+                                    end_opt,
+                                    matches!(kind, HirRangeKind::Inclusive),
+                                    step_num,
+                                ))),
+                                _ => Err(()),
+                            }
+                        }
+                    }
+                    HirExpressionKind::Path(_) => {
+                        report(SpacePredicateFail::RuntimeInput, rhs_inner.span);
+                        Err(())
+                    }
+                    _ => {
+                        report(SpacePredicateFail::UnsupportedExpr, rhs_inner.span);
+                        Err(())
+                    }
+                };
+                return match (lhs_norm, rhs_norm) {
+                    (Ok(Some(value)), Ok(Some((Some(start), Some(end), inclusive, step)))) => {
+                        Ok(Some(SpacePredicateExpr::InRange {
+                            value: Box::new(value),
+                            start: Box::new(start),
+                            end: Box::new(end),
+                            inclusive,
+                            step,
+                            negated,
+                        }))
+                    }
+                    (Ok(_), Ok(_)) => Ok(None),
+                    _ => Err(()),
+                };
+            }
+
+            if matches!(op, HirBinOp::Between | HirBinOp::NotBetween) {
+                let negated = matches!(op, HirBinOp::NotBetween);
+                let lhs_norm = normalize_space_predicate_with(lhs, axis_map, types, env, report);
+                let rhs_inner = peel_implicit_store_wrappers(rhs);
+                let rhs_norm = match &rhs_inner.kind {
+                    HirExpressionKind::Array(elements) => {
+                        let mut elems = Vec::with_capacity(elements.len());
+                        let mut all_present = true;
+                        let mut ok = true;
+                        for element in elements {
+                            match element {
+                                HirArrayElement::Expr(elem_expr) => {
+                                    match normalize_space_predicate_with(
+                                        elem_expr, axis_map, types, env, report,
+                                    ) {
+                                        Ok(Some(norm)) => elems.push(norm),
+                                        Ok(None) => all_present = false,
+                                        Err(()) => ok = false,
+                                    }
+                                }
+                                HirArrayElement::Spread(spread_expr) => {
+                                    report(SpacePredicateFail::RuntimeInput, spread_expr.span);
+                                    ok = false;
+                                }
+                                HirArrayElement::Infer(span) => {
+                                    report(SpacePredicateFail::UnsupportedExpr, *span);
+                                    ok = false;
+                                }
+                            }
+                        }
+                        if ok {
+                            Ok(all_present.then_some(elems))
+                        } else {
+                            Err(())
+                        }
+                    }
+                    HirExpressionKind::Path(_) => {
+                        report(SpacePredicateFail::RuntimeInput, rhs_inner.span);
+                        Err(())
+                    }
+                    _ => {
+                        report(SpacePredicateFail::UnsupportedExpr, rhs_inner.span);
+                        Err(())
+                    }
+                };
+                return match (lhs_norm, rhs_norm) {
+                    (Ok(Some(value)), Ok(Some(elements))) => Ok(Some(SpacePredicateExpr::InList {
+                        value: Box::new(value),
+                        elements,
+                        negated,
+                    })),
+                    (Ok(_), Ok(_)) => Ok(None),
+                    _ => Err(()),
+                };
+            }
+
+            let lhs_norm = normalize_space_predicate_with(lhs, axis_map, types, env, report);
+            let rhs_norm = normalize_space_predicate_with(rhs, axis_map, types, env, report);
+            let (lhs_opt, rhs_opt) = match (lhs_norm, rhs_norm) {
+                (Ok(l), Ok(r)) => (l, r),
+                _ => return Err(()),
+            };
+
+            let pred_op = match op {
+                HirBinOp::And => SpacePredicateBinOp::And,
+                HirBinOp::Or => SpacePredicateBinOp::Or,
+                HirBinOp::Add => SpacePredicateBinOp::Add,
+                HirBinOp::Sub => SpacePredicateBinOp::Sub,
+                HirBinOp::Mul => SpacePredicateBinOp::Mul,
+                HirBinOp::Div => SpacePredicateBinOp::Div,
+                HirBinOp::TrueDiv => SpacePredicateBinOp::TrueDiv,
+                HirBinOp::Mod => SpacePredicateBinOp::Mod,
+                HirBinOp::BitAnd => SpacePredicateBinOp::BitAnd,
+                HirBinOp::BitOr => SpacePredicateBinOp::BitOr,
+                HirBinOp::BitXor => SpacePredicateBinOp::BitXor,
+                HirBinOp::Shl => SpacePredicateBinOp::Shl,
+                HirBinOp::Shr => SpacePredicateBinOp::Shr,
+                HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq | HirBinOp::Is => {
+                    SpacePredicateBinOp::Eq
+                }
+                HirBinOp::NotEq
+                | HirBinOp::StrictNotEq
+                | HirBinOp::ApproxNotEq
+                | HirBinOp::IsNot => SpacePredicateBinOp::NotEq,
+                HirBinOp::Lt | HirBinOp::LtEq | HirBinOp::Gt | HirBinOp::GtEq => {
+                    let lhs_numeric = lhs.ty.is_some_and(|ty| (env.is_numeric)(types, ty));
+                    let rhs_numeric = rhs.ty.is_some_and(|ty| (env.is_numeric)(types, ty));
+                    if !lhs_numeric || !rhs_numeric {
+                        report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                        return Err(());
+                    }
+                    match op {
+                        HirBinOp::Lt => SpacePredicateBinOp::Lt,
+                        HirBinOp::LtEq => SpacePredicateBinOp::LtEq,
+                        HirBinOp::Gt => SpacePredicateBinOp::Gt,
+                        HirBinOp::GtEq => SpacePredicateBinOp::GtEq,
+                        _ => unreachable!(),
+                    }
+                }
+                HirBinOp::FuzzyEq
+                | HirBinOp::FuzzyNotEq
+                | HirBinOp::Coalesce
+                | HirBinOp::Dot
+                | HirBinOp::Cross
+                | HirBinOp::TensorProduct
+                | HirBinOp::Hadamard
+                | HirBinOp::HadamardDiv => {
+                    report(SpacePredicateFail::UnsupportedExpr, inner.span);
+                    return Err(());
+                }
+                HirBinOp::InRange
+                | HirBinOp::NotInRange
+                | HirBinOp::Between
+                | HirBinOp::NotBetween => unreachable!("handled above"),
+            };
+            match (lhs_opt, rhs_opt) {
+                (Some(l), Some(r)) => Ok(Some(SpacePredicateExpr::Binary {
+                    op: pred_op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                })),
+                _ => Ok(None),
+            }
+        }
+        HirExpressionKind::Call(..) => {
+            report(SpacePredicateFail::CallForbidden, inner.span);
+            Err(())
+        }
+        HirExpressionKind::MethodCall(_, name, _, _, _) => {
+            report(SpacePredicateFail::MethodCall(inner.id, *name), inner.span);
+            Err(())
+        }
+        HirExpressionKind::Assign(..)
+        | HirExpressionKind::ConversionAssign { .. }
+        | HirExpressionKind::ShapedConversionAssign(_)
+        | HirExpressionKind::CopyInto { .. }
+        | HirExpressionKind::SinkInto { .. } => {
+            report(SpacePredicateFail::MutationForbidden, inner.span);
+            Err(())
+        }
+        HirExpressionKind::ReadLine
+        | HirExpressionKind::Field(..)
+        | HirExpressionKind::Index(..)
+        | HirExpressionKind::OptionalChain(..)
+        | HirExpressionKind::NonNull(..)
+        | HirExpressionKind::Ref(..)
+        | HirExpressionKind::Deref(..) => {
+            report(SpacePredicateFail::RuntimeInput, inner.span);
+            Err(())
+        }
+        HirExpressionKind::Block(block) => {
+            if !scan_block_for_predicate_errors_with(block, axis_map, types, env, report) {
+                report(SpacePredicateFail::UnsupportedExpr, inner.span);
+            }
+            Err(())
+        }
+        HirExpressionKind::If {
+            cond,
+            then_block,
+            else_block,
+            ..
+        } => {
+            let mut reported =
+                normalize_space_predicate_with(cond, axis_map, types, env, report).is_err();
+            reported |=
+                scan_block_for_predicate_errors_with(then_block, axis_map, types, env, report);
+            if let Some(else_block) = else_block {
+                reported |=
+                    scan_block_for_predicate_errors_with(else_block, axis_map, types, env, report);
+            }
+            if !reported {
+                report(SpacePredicateFail::UnsupportedExpr, inner.span);
+            }
+            Err(())
+        }
+        HirExpressionKind::Error => Err(()),
+        HirExpressionKind::Empty
+        | HirExpressionKind::Gradient { .. }
+        | HirExpressionKind::Match { .. }
+        | HirExpressionKind::PolicyDispatch { .. }
+        | HirExpressionKind::PolicyTest { .. }
+        | HirExpressionKind::For { .. }
+        | HirExpressionKind::ForLockstep { .. }
+        | HirExpressionKind::ForFields { .. }
+        | HirExpressionKind::MapFields { .. }
+        | HirExpressionKind::ForRange { .. }
+        | HirExpressionKind::Range { .. }
+        | HirExpressionKind::Marked { .. }
+        | HirExpressionKind::Array(_)
+        | HirExpressionKind::Struct(..)
+        | HirExpressionKind::Tuple(..)
+        | HirExpressionKind::FormatCall(..)
+        | HirExpressionKind::Comptime(_)
+        | HirExpressionKind::Embed(_)
+        | HirExpressionKind::Assert(..)
+        | HirExpressionKind::Panic(_)
+        | HirExpressionKind::Throw(_)
+        | HirExpressionKind::Handled { .. }
+        | HirExpressionKind::Trap(_)
+        | HirExpressionKind::CallDefault { .. }
+        | HirExpressionKind::Closure(..)
+        | HirExpressionKind::LegacySuspend(_)
+        | HirExpressionKind::ReturnAwait(_)
+        | HirExpressionKind::Await(_)
+        | HirExpressionKind::Yield(_)
+        | HirExpressionKind::Ascribe { .. }
+        | HirExpressionKind::Conversion { .. }
+        | HirExpressionKind::Widen { .. }
+        | HirExpressionKind::Route { .. }
+        | HirExpressionKind::TypeCheck { .. }
+        | HirExpressionKind::Format { .. }
+        | HirExpressionKind::Reduction { .. }
+        | HirExpressionKind::CarriedReduction { .. }
+        | HirExpressionKind::CarriedReduce { .. }
+        | HirExpressionKind::Scan { .. }
+        | HirExpressionKind::Sort { .. }
+        | HirExpressionKind::ShapedCompare(_)
+        | HirExpressionKind::ShapedConversion(_)
+        | HirExpressionKind::PointConstruct { .. } => {
+            report(SpacePredicateFail::UnsupportedExpr, inner.span);
+            Err(())
+        }
+    }
+}
+
+fn scan_block_for_predicate_errors_with(
+    block: &HirBlock,
+    axis_map: Option<&FxHashMap<DefId, u32>>,
+    types: &mut TypeTable,
+    env: &SpacePredicateEnv<'_>,
+    report: &mut dyn FnMut(SpacePredicateFail, Span),
+) -> bool {
+    let mut reported = false;
+    for stmt in &block.statements {
+        match &stmt.kind {
+            HirStatementKind::IncDec(_) => {
+                report(SpacePredicateFail::MutationForbidden, stmt.span);
+                reported = true;
+            }
+            HirStatementKind::Local(local) => {
+                if let Some(init) = local.init.as_ref()
+                    && matches!(
+                        peel_implicit_store_wrappers(init).kind,
+                        HirExpressionKind::Call(..)
+                            | HirExpressionKind::MethodCall(..)
+                            | HirExpressionKind::Assign(..)
+                            | HirExpressionKind::ConversionAssign { .. }
+                            | HirExpressionKind::CopyInto { .. }
+                            | HirExpressionKind::SinkInto { .. }
+                            | HirExpressionKind::ReadLine
+                    )
+                    && normalize_space_predicate_with(init, axis_map, types, env, report).is_err()
+                {
+                    reported = true;
+                }
+            }
+            HirStatementKind::Expr(expr)
+            | HirStatementKind::Return(Some(expr))
+            | HirStatementKind::ReturnThread(Some(expr))
+            | HirStatementKind::ReduceNext(expr) => {
+                if normalize_space_predicate_with(expr, axis_map, types, env, report).is_err() {
+                    reported = true;
+                }
+            }
+            HirStatementKind::Guard(guard) => {
+                for clause in &guard.clauses {
+                    if normalize_space_predicate_with(&clause.cond, axis_map, types, env, report)
                         .is_err()
                     {
                         reported = true;
                     }
+                    reported |= scan_block_for_predicate_errors_with(
+                        &clause.body,
+                        axis_map,
+                        types,
+                        env,
+                        report,
+                    );
                 }
-                HirStatementKind::Guard(guard) => {
-                    for clause in &guard.clauses {
-                        if self
-                            .validate_and_normalize_predicate(&clause.cond, axis_map)
-                            .is_err()
-                        {
-                            reported = true;
-                        }
-                        reported |= self.scan_block_for_predicate_errors(&clause.body, axis_map);
-                    }
-                }
-                HirStatementKind::Return(None)
-                | HirStatementKind::ReturnThread(None)
-                | HirStatementKind::ReduceStop
-                | HirStatementKind::UnsupportedReduceStop
-                | HirStatementKind::Break
-                | HirStatementKind::Continue
-                | HirStatementKind::Pass => {}
+            }
+            HirStatementKind::Return(None)
+            | HirStatementKind::ReturnThread(None)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
+        }
+    }
+    if let Some(tail) = block.expr.as_deref()
+        && matches!(
+            peel_implicit_store_wrappers(tail).kind,
+            HirExpressionKind::Call(..)
+                | HirExpressionKind::MethodCall(..)
+                | HirExpressionKind::Assign(..)
+                | HirExpressionKind::ConversionAssign { .. }
+                | HirExpressionKind::CopyInto { .. }
+                | HirExpressionKind::SinkInto { .. }
+                | HirExpressionKind::ReadLine
+        )
+        && normalize_space_predicate_with(tail, axis_map, types, env, report).is_err()
+    {
+        reported = true;
+    }
+    reported
+}
+
+struct HirStaticConstEnv {
+    int_consts: FxHashMap<DefId, i128>,
+    float_consts: FxHashMap<DefId, f64>,
+    bool_consts: FxHashMap<DefId, bool>,
+    text_consts: FxHashMap<DefId, Symbol>,
+    local_variants: FxHashSet<DefId>,
+}
+
+fn collect_hir_static_const_env(hir: &HirModule) -> HirStaticConstEnv {
+    let mut env = HirStaticConstEnv {
+        int_consts: FxHashMap::default(),
+        float_consts: FxHashMap::default(),
+        bool_consts: FxHashMap::default(),
+        text_consts: FxHashMap::default(),
+        local_variants: FxHashSet::default(),
+    };
+    for item in &hir.items {
+        if let HirItemKind::Enum(enm) = &item.kind {
+            for variant in &enm.variants {
+                env.local_variants.insert(variant.def_id);
             }
         }
-        if let Some(tail) = block.expr.as_deref() {
-            if matches!(
-                peel_implicit_store_wrappers(tail).kind,
-                HirExpressionKind::Call(..)
-                    | HirExpressionKind::MethodCall(..)
-                    | HirExpressionKind::Assign(..)
-                    | HirExpressionKind::ConversionAssign { .. }
-                    | HirExpressionKind::CopyInto { .. }
-                    | HirExpressionKind::SinkInto { .. }
-                    | HirExpressionKind::ReadLine
-            ) && self
-                .validate_and_normalize_predicate(tail, axis_map)
-                .is_err()
+    }
+    loop {
+        let mut progressed = false;
+        for item in &hir.items {
+            let HirItemKind::Constant(const_item) = &item.kind else {
+                continue;
+            };
+            if const_item.statica.is_none() || const_item.mutable {
+                continue;
+            }
+            let inner = peel_implicit_store_wrappers(&const_item.value);
+            if !env.float_consts.contains_key(&item.def_id) {
+                let float_val = match &inner.kind {
+                    HirExpressionKind::Literal(
+                        HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+                    ) if v.is_finite() => Some(*v),
+                    HirExpressionKind::Unary(HirUnOp::Neg, op) => match &op.kind {
+                        HirExpressionKind::Literal(
+                            HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+                        ) if (-*v).is_finite() => Some(-*v),
+                        _ => None,
+                    },
+                    HirExpressionKind::Path(target) => env.float_consts.get(target).copied(),
+                    _ => None,
+                };
+                if let Some(value) = float_val {
+                    env.float_consts.insert(item.def_id, value);
+                    progressed = true;
+                }
+            }
+            if !env.bool_consts.contains_key(&item.def_id) {
+                let bool_val = match &inner.kind {
+                    HirExpressionKind::Literal(HirLiteral::Bool(b)) => Some(*b),
+                    HirExpressionKind::Unary(HirUnOp::Not, op) => match &op.kind {
+                        HirExpressionKind::Literal(HirLiteral::Bool(b)) => Some(!*b),
+                        HirExpressionKind::Path(target) => env.bool_consts.get(target).map(|b| !*b),
+                        _ => None,
+                    },
+                    HirExpressionKind::Path(target) => env.bool_consts.get(target).copied(),
+                    _ => None,
+                };
+                if let Some(value) = bool_val {
+                    env.bool_consts.insert(item.def_id, value);
+                    progressed = true;
+                }
+            }
+            if !env.text_consts.contains_key(&item.def_id) {
+                let text_val = match &inner.kind {
+                    HirExpressionKind::Literal(
+                        HirLiteral::String(sym) | HirLiteral::Ascii(sym),
+                    ) => Some(*sym),
+                    HirExpressionKind::Path(target) => env.text_consts.get(target).copied(),
+                    _ => None,
+                };
+                if let Some(value) = text_val {
+                    env.text_consts.insert(item.def_id, value);
+                    progressed = true;
+                }
+            }
+            if !env.int_consts.contains_key(&item.def_id)
+                && let Some(value) = super::integer_range::const_int_value_resolved(
+                    &const_item.value,
+                    &env.int_consts,
+                )
             {
-                reported = true;
+                env.int_consts.insert(item.def_id, value);
+                progressed = true;
             }
         }
-        reported
+        if !progressed {
+            break;
+        }
+    }
+    env
+}
+
+fn is_integer_standalone(
+    types: &TypeTable,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    ty: TypeId,
+) -> bool {
+    let (_, mut payload) = types.peel_access_marker(ty);
+    let mut depth = 0;
+    while let Type::Alias(_, inner) = types.get(payload) {
+        if depth > 64 {
+            break;
+        }
+        depth += 1;
+        payload = *inner;
+    }
+    matches!(
+        types.get(payload),
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, _)
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
+    ) || matches!(
+        types.get(payload),
+        Type::Param(sym)
+            if matches!(
+                numeric_params.get(sym),
+                Some(
+                    radix_syntax::NumericParamKind::Signed
+                        | radix_syntax::NumericParamKind::Unsigned
+                )
+            )
+    )
+}
+
+fn is_integer_step_carrier_standalone(
+    types: &TypeTable,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    ty: TypeId,
+) -> bool {
+    let (_, payload) = types.peel_access_marker(ty);
+    !matches!(
+        types.get(payload),
+        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+    ) && is_integer_standalone(types, numeric_params, payload)
+}
+
+fn is_numeric_standalone(
+    types: &TypeTable,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    ty: TypeId,
+) -> bool {
+    if is_integer_standalone(types, numeric_params, ty) {
+        return true;
+    }
+    let (_, mut payload) = types.peel_access_marker(ty);
+    let mut depth = 0;
+    while let Type::Alias(_, inner) = types.get(payload) {
+        if depth > 64 {
+            break;
+        }
+        depth += 1;
+        payload = *inner;
+    }
+    matches!(
+        types.get(payload),
+        Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
+            | Type::PolicyFloat(..)
+    ) || matches!(
+        types.get(payload),
+        Type::Param(sym)
+            if matches!(
+                numeric_params.get(sym),
+                Some(
+                    radix_syntax::NumericParamKind::Float
+                        | radix_syntax::NumericParamKind::Decimal
+                )
+            )
+    )
+}
+
+/// Deterministically reconstruct [`TypeTable::space_domains`] entries for all checked
+/// `spatium` declarations in `hir`.
+///
+/// Reuses the shared axis, constraint, method, and domain-expression normalization rules from
+/// semantic checking so HIR reloads and package reconstruction observe identical shapes,
+/// capacities, predicates, and `axis_deps` without changing wire schemas. Any imported base
+/// spaces must already be present in `types.space_domains` before calling this function.
+pub fn reconstruct_space_domains_from_hir(
+    hir: &HirModule,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+) {
+    let env = collect_hir_static_const_env(hir);
+    let error_type = types.intern(Type::Error);
+
+    for item in &hir.items {
+        let HirItemKind::Space(space) = &item.kind else {
+            continue;
+        };
+        if space.derived.is_some() || types.space_domain(item.def_id).is_some() {
+            continue;
+        }
+        if let Some(spec) =
+            reconstruct_base_space_domain(item.def_id, space, &env, types, resolver, error_type)
+            && spec.metrics(types).is_ok()
+        {
+            types.register_space_domain(item.def_id, spec);
+        }
     }
 
-    fn static_const_int_expr(&self, expr: &HirExpression) -> Option<i128> {
-        let inner = peel_implicit_store_wrappers(expr);
-        if !self.expr_uses_only_static_int_leaves(inner) {
-            return None;
+    let mut derived_indices: Vec<usize> = hir
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            matches!(&item.kind, HirItemKind::Space(space) if space.derived.is_some())
+                .then_some(idx)
+        })
+        .collect();
+    let max_rounds = derived_indices.len();
+    for round in 0..=max_rounds {
+        let final_pass = round == max_rounds;
+        let mut remaining = Vec::new();
+        for idx in derived_indices {
+            let def_id = hir.items[idx].def_id;
+            let HirItemKind::Space(space) = &hir.items[idx].kind else {
+                continue;
+            };
+            if types.space_domain(def_id).is_some() {
+                continue;
+            }
+            let Some(derived) = &space.derived else {
+                continue;
+            };
+            if !final_pass && !hir_space_expr_bases_ready(derived, resolver, types) {
+                remaining.push(idx);
+                continue;
+            }
+            let size_params: FxHashMap<DefId, Symbol> = space
+                .type_params
+                .iter()
+                .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+                .map(|p| (p.def_id, p.name))
+                .collect();
+            let numeric_params = super::item::numeric_type_param_families(&space.type_params);
+            if let Some(mut spec) = reconstruct_hir_space_expr(
+                derived,
+                &size_params,
+                &numeric_params,
+                &env,
+                types,
+                resolver,
+                error_type,
+            ) {
+                spec.space_def_id = def_id;
+                spec.type_param_names = space.type_params.iter().map(|p| p.name).collect();
+                types.register_space_domain(def_id, spec);
+            }
         }
-        super::integer_range::const_int_value_resolved(inner, &self.const_values.const_int_values)
+        derived_indices = remaining;
+        if derived_indices.is_empty() {
+            break;
+        }
+    }
+}
+
+fn hir_space_expr_bases_ready(expr: &HirSpaceExpr, resolver: &Resolver, types: &TypeTable) -> bool {
+    match &expr.kind {
+        HirSpaceExprKind::Named {
+            def_id: Some(def_id),
+            ..
+        } => !resolver
+            .space_metadata(*def_id)
+            .is_some_and(|meta| meta.is_derived && !types.space_domains.contains_key(def_id)),
+        HirSpaceExprKind::Named { def_id: None, .. } => true,
+        HirSpaceExprKind::Paren(inner)
+        | HirSpaceExprKind::Specialize { base: inner, .. }
+        | HirSpaceExprKind::Refine { base: inner, .. } => {
+            hir_space_expr_bases_ready(inner, resolver, types)
+        }
+        HirSpaceExprKind::Binary { left, right, .. } => {
+            hir_space_expr_bases_ready(left, resolver, types)
+                && hir_space_expr_bases_ready(right, resolver, types)
+        }
+    }
+}
+
+fn reconstruct_base_space_domain(
+    space_def_id: DefId,
+    space: &HirSpaceDecl,
+    env: &HirStaticConstEnv,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+    error_type: TypeId,
+) -> Option<SpaceDomainSpec> {
+    let size_params: FxHashMap<DefId, Symbol> = space
+        .type_params
+        .iter()
+        .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+        .map(|p| (p.def_id, p.name))
+        .collect();
+    let numeric_params = super::item::numeric_type_param_families(&space.type_params);
+
+    let mut axis_specs = Vec::with_capacity(space.axes.len());
+    let mut axis_map = FxHashMap::default();
+    for axis in &space.axes {
+        axis_map.insert(axis.def_id, axis.order);
+        let spec =
+            reconstruct_space_axis(axis, &size_params, &numeric_params, env, types, resolver)?;
+        axis_specs.push(spec);
     }
 
-    fn expr_uses_only_static_int_leaves(&self, expr: &HirExpression) -> bool {
-        let inner = peel_implicit_store_wrappers(expr);
-        match &inner.kind {
-            HirExpressionKind::Literal(
-                HirLiteral::Int(_) | HirLiteral::IntText { .. } | HirLiteral::BigInt(_),
-            ) => true,
-            HirExpressionKind::Path(def_id) => {
-                (self.const_values.module_const_ints.contains(def_id)
-                    || self.const_values.compile_time_locals.contains(def_id))
-                    && self.const_values.const_int_values.contains_key(def_id)
+    let method_specs: Vec<SpaceMethodSpec> = space
+        .methods
+        .iter()
+        .enumerate()
+        .map(|(idx, method)| SpaceMethodSpec {
+            def_id: method.def_id,
+            name: method.name,
+            order: u32::try_from(idx).unwrap_or(u32::MAX),
+            return_ty: method.ret_ty,
+            axis_deps: method.axis_deps.clone(),
+        })
+        .collect();
+
+    let predicate = reconstruct_space_constraints(
+        &space.constraints,
+        Some(&axis_map),
+        &size_params,
+        &numeric_params,
+        env,
+        types,
+        resolver,
+        error_type,
+    )?;
+
+    Some(SpaceDomainSpec {
+        space_def_id,
+        type_param_names: space.type_params.iter().map(|p| p.name).collect(),
+        axes: axis_specs,
+        methods: method_specs,
+        predicate,
+    })
+}
+
+fn reconstruct_space_axis(
+    axis: &HirSpaceAxis,
+    size_params: &FxHashMap<DefId, Symbol>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    env: &HirStaticConstEnv,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+) -> Option<SpaceAxisSpec> {
+    let is_int_carrier = is_integer_step_carrier_standalone(types, numeric_params, axis.ty);
+    let domain = match &axis.domain.kind {
+        HirExpressionKind::Array(elements) => {
+            let mut values = Vec::with_capacity(elements.len());
+            for element in elements {
+                let HirArrayElement::Expr(elem_expr) = element else {
+                    return None;
+                };
+                let val = extract_static_axis_value_with(
+                    elem_expr,
+                    is_int_carrier,
+                    types,
+                    &|def_id| size_params.get(&def_id).copied(),
+                    &env.int_consts,
+                    &env.float_consts,
+                    &|def_id| {
+                        env.local_variants.contains(&def_id)
+                            || resolver.variant_parent(def_id).is_some()
+                    },
+                )
+                .ok()?;
+                values.push(val);
             }
-            HirExpressionKind::Unary(_, operand) => self.expr_uses_only_static_int_leaves(operand),
-            HirExpressionKind::Binary(_, lhs, rhs) => {
-                self.expr_uses_only_static_int_leaves(lhs)
-                    && self.expr_uses_only_static_int_leaves(rhs)
+            let domain = SpaceAxisDomain::Values(values);
+            if domain.find_static_duplicate(types).is_some() {
+                return None;
             }
-            _ => false,
+            domain
         }
+        HirExpressionKind::Range {
+            start,
+            end,
+            step,
+            kind,
+            ..
+        } => {
+            if radix_hir::unbounded_range_direction(end).is_some() || !is_int_carrier {
+                return None;
+            }
+            let start_val = extract_static_int_axis_value_with(
+                start,
+                types,
+                &|def_id| size_params.get(&def_id).copied(),
+                &env.int_consts,
+            )
+            .ok()?;
+            let end_val = extract_static_int_axis_value_with(
+                end,
+                types,
+                &|def_id| size_params.get(&def_id).copied(),
+                &env.int_consts,
+            )
+            .ok()?;
+            let step_val = if let Some(step_expr) = step.as_deref() {
+                let v = super::integer_range::const_int_value_resolved(step_expr, &env.int_consts)?;
+                u64::try_from(v).ok().filter(|&s| s > 0)?
+            } else {
+                1
+            };
+            SpaceAxisDomain::IntRange {
+                start: start_val,
+                end: end_val,
+                inclusive: matches!(kind, HirRangeKind::Inclusive),
+                step: step_val,
+            }
+        }
+        _ => return None,
+    };
+
+    let extent = domain.compute_extent(types).ok()?;
+    let requires_runtime_uniqueness_check = domain.has_symbolic_list_values();
+    Some(SpaceAxisSpec {
+        def_id: axis.def_id,
+        name: axis.name,
+        order: axis.order,
+        ty: axis.ty,
+        domain,
+        extent,
+        requires_runtime_uniqueness_check,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconstruct_space_constraints(
+    constraints: &[HirSpaceConstraint],
+    axis_map: Option<&FxHashMap<DefId, u32>>,
+    size_params: &FxHashMap<DefId, Symbol>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    env: &HirStaticConstEnv,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+    error_type: TypeId,
+) -> Option<SpacePredicateExpr> {
+    let pred_env = SpacePredicateEnv {
+        size_param_for_def: &|def_id| size_params.get(&def_id).copied(),
+        const_int_values: &env.int_consts,
+        is_static_const_int: &|def_id| env.int_consts.contains_key(&def_id),
+        const_float_values: &env.float_consts,
+        const_bool_values: &env.bool_consts,
+        const_text_values: &env.text_consts,
+        is_variant: &|def_id| {
+            env.local_variants.contains(&def_id) || resolver.variant_parent(def_id).is_some()
+        },
+        is_space_axis: &|def_id| {
+            resolver
+                .get_symbol(def_id)
+                .is_some_and(|s| s.kind == crate::SymbolKind::SpaceAxis)
+        },
+        is_numeric: &|t, ty| is_numeric_standalone(t, numeric_params, ty),
+        is_missing_symbol: &|def_id| resolver.get_symbol(def_id).is_none(),
+        error_type,
+    };
+    let mut clauses = Vec::with_capacity(constraints.len());
+    for constraint in constraints {
+        let normalized = normalize_space_predicate_with(
+            &constraint.predicate,
+            axis_map,
+            types,
+            &pred_env,
+            &mut |_, _| {},
+        )
+        .ok()??;
+        let clause = match constraint.polarity {
+            SpaceConstraintPolarity::With => normalized,
+            SpaceConstraintPolarity::Without => SpacePredicateExpr::not(normalized),
+        };
+        clauses.push(clause);
+    }
+    Some(SpacePredicateExpr::conjunction(clauses))
+}
+
+fn reconstruct_hir_space_expr(
+    expr: &HirSpaceExpr,
+    size_params: &FxHashMap<DefId, Symbol>,
+    numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+    env: &HirStaticConstEnv,
+    types: &mut TypeTable,
+    resolver: &Resolver,
+    error_type: TypeId,
+) -> Option<SpaceDomainSpec> {
+    match &expr.kind {
+        HirSpaceExprKind::Named { def_id, .. } => {
+            def_id.and_then(|id| types.space_domain(id).cloned())
+        }
+        HirSpaceExprKind::Paren(inner) => reconstruct_hir_space_expr(
+            inner,
+            size_params,
+            numeric_params,
+            env,
+            types,
+            resolver,
+            error_type,
+        ),
+        HirSpaceExprKind::Specialize { base, args } => {
+            let base_spec = reconstruct_hir_space_expr(
+                base,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            )?;
+            let spec = base_spec.specialize(args, types).ok()?;
+            spec.metrics(types).is_ok().then_some(spec)
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            let mut spec = reconstruct_hir_space_expr(
+                base,
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            )?;
+            let axis_map: FxHashMap<DefId, u32> = spec
+                .axes
+                .iter()
+                .map(|axis| (axis.def_id, axis.order))
+                .collect();
+            let pred = reconstruct_space_constraints(
+                constraints,
+                Some(&axis_map),
+                size_params,
+                numeric_params,
+                env,
+                types,
+                resolver,
+                error_type,
+            )?;
+            spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
+            spec.metrics(types).is_ok().then_some(spec)
+        }
+        HirSpaceExprKind::Binary { .. } => None,
     }
 }
 

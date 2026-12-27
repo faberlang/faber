@@ -316,6 +316,8 @@ pub use numeric_width::{
     TENSOR_INDEX_VECTOR_MSG,
 };
 use passes::companion_predeclare::CompanionPredeclarations;
+/// Deterministic [`TypeTable::space_domains`] reconstruction from validated HIR.
+pub use passes::typecheck::space::reconstruct_space_domains_from_hir;
 /// Portable identity builders/carriers owned by [`qualified_identity`].
 pub use qualified_identity::{
     QualifiedDeclKind, QualifiedIdentity, QualifiedIdentityTable, build_qualified_identities,

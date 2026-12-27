@@ -1026,6 +1026,21 @@ pub enum QualifiedVariantPathLookup {
     UnknownVariant,
 }
 
+/// Imported `spatium` surface row exposed for post-reload domain reconstruction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedSpaceImportSurface {
+    /// Namespace binding key in `file_interfaces`.
+    pub namespace: LexSymbol,
+    /// Producer module identity, when available.
+    pub identity: Option<InterfaceLibraryIdentity>,
+    /// Consumer-local `DefId` of the imported space.
+    pub space_def_id: DefId,
+    /// Canonical space declaration name in its home module.
+    pub canonical_name: LexSymbol,
+    /// Exported surface spellings in `namespace` for fallback provider matching.
+    pub export_surfaces: Vec<LexSymbol>,
+}
+
 /// Start of resolver-allocated declaration IDs; owned by `radix_types` alongside `DefId` ranges.
 pub use radix_types::USER_DEF_ID_BASE;
 /// Zero is not allocated: builtin registration begins at the first nonzero identity.
@@ -2595,6 +2610,12 @@ impl Resolver {
         self.variants.all_parents()
     }
 
+    /// Return the parent enum/union definition identity for `variant_def_id`, if registered.
+    #[must_use]
+    pub fn variant_parent(&self, variant_def_id: DefId) -> Option<DefId> {
+        self.variants.parent_of(variant_def_id)
+    }
+
     /// Keep the identity map and first-registration-order mirror coherent on insert or update.
     pub(crate) fn register_gpu_builtin(
         &mut self,
@@ -2998,7 +3019,10 @@ impl Resolver {
         {
             return None;
         }
-        let def_id = self.fresh_def_id();
+        let mut def_id = self.fresh_def_id();
+        while self.symbols.contains_key(&def_id) {
+            def_id = self.fresh_def_id();
+        }
         self.symbols.insert(
             def_id,
             Symbol {
@@ -3031,7 +3055,10 @@ impl Resolver {
         {
             return None;
         }
-        let def_id = self.fresh_def_id();
+        let mut def_id = self.fresh_def_id();
+        while self.symbols.contains_key(&def_id) {
+            def_id = self.fresh_def_id();
+        }
         self.symbols.insert(
             def_id,
             Symbol {
