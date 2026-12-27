@@ -9215,3 +9215,7 @@ help = "choose coordinates that satisfy the `with` and `without` constraints of 
 [diagnostics.E2028]
 message = "cannot mutate coordinate `{axis}` on a point value"
 help = "construct a new point with a `from` spread expression instead"
+
+[diagnostics.E2029]
+message = "space loop binder has the wrong number of axis values"
+help = "bind one value for each axis in declaration order"

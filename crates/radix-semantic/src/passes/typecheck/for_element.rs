@@ -52,6 +52,7 @@ impl TypeChecker<'_> {
             // Enum value iteration binds members as their own nominal type;
             // key/index iteration has no corresponding enum surface.
             Type::Enum(_) if ex => dispatch_ty,
+            Type::Space(def_id) if ex => self.types.point(radix_types::SpaceRef::Named(def_id)),
             Type::Cursor(_) | Type::AsyncCursor(_, _) => {
                 self.error_id(
                     SemanticErrorKind::TypeMismatch,

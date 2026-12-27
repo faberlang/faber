@@ -845,6 +845,7 @@ pub(crate) fn typecheck_with_config(
     // Lowering retains authored distinctions outside HIR. Read the ones needed by checking
     // before any rewrite, then publish normalized witnesses only after inference has settled.
     if let Some(presentation) = presentation.as_deref() {
+        checker.presentation.destructures = presentation.bindings.destructures.clone();
         checker.const_values.compile_time_locals.extend(
             presentation
                 .decls
@@ -1089,6 +1090,7 @@ impl<'a> TypeChecker<'a> {
                 const_text_lengths: FxHashMap::default(),
             },
             presentation: PresentationOutputs {
+                destructures: Vec::new(),
                 numeric_twin_ids: Vec::new(),
                 empty_dense_ids: Vec::new(),
                 inferred_constructor_ids: Vec::new(),

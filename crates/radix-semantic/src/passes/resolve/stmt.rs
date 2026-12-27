@@ -975,6 +975,15 @@ fn resolve_clause_sources(
         if enum_source && is_enum_iteration_source(resolver, source) {
             continue;
         }
+        if matches!(clause.mode, radix_syntax::ForMode::From)
+            && let ExprKind::Ident(ident) = &source.kind
+            && resolver
+                .lookup(ident.name)
+                .and_then(|id| resolver.get_symbol(id))
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Space)
+        {
+            continue;
+        }
         resolve_expr(resolver, interner, source, errors);
     }
 }
