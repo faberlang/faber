@@ -4044,6 +4044,24 @@ main {
             "0xde 0xad 0xbe 0xef\n0xef 0xbe 0xad 0xde\n",
         ),
         (
+            "lists_to_value_and_json",
+            """+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+main {
+    let list<signed> ints ← [5, 7]
+    let list<string> strings ← ["hello", "world"]
+    let list<value> iv ← ints ↦ list<value>
+    let list<json> ij ← ints ↦ list<json>
+    let list<value> sv ← strings ↦ list<value>
+    let list<json> sj ← strings ↦ list<json>
+    console.out ⇇ "§\\n§\\n§\\n§\\n"(iv, ij, sv, sj)
+}
+""",
+            '[5, 7]\n[5, 7]\n[hello, world]\n["hello", "world"]\n',
+        ),
+        (
             "valor_list_to_int_list_strict",
             """+++ toml
 locale = "la"
