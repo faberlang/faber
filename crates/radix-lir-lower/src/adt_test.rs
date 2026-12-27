@@ -1839,6 +1839,8 @@ fn value_runtime_array_repr_from_block_type() {
         NumericWidth::SignedBits(128),
     ));
     let array = types.intern(Type::Array(elem));
+    let int = types.intern(Type::Primitive(Primitive::Int));
+    let list_int = types.intern(Type::Array(int));
     let mir_ctx = MirValidationContext::new(&types);
     let fn_map = HashMap::new();
     let def_index = HashMap::new();
@@ -1897,6 +1899,7 @@ fn value_runtime_array_repr_from_block_type() {
     };
     let id = MirValueId(0);
     lowerer.block_val_tys.insert(id, array);
+    lowerer.val_reprs.insert(id, ValueRepr::Void);
     let mut values = HashMap::new();
     values.insert(id, LoweredValue::RuntimeArray { handle: ValId(0) });
     let actual = lowerer.peek_operand_repr(&MirOperand::Value(id), &values);
@@ -1909,4 +1912,50 @@ fn value_runtime_array_repr_from_block_type() {
     .unwrap();
     assert!(matches!(expected, ValueRepr::RuntimeArray(_)));
     assert_eq!(actual, Some(expected));
+
+    // Exercise dispatch with a runtime array whose element type is unavailable.
+    let unknown = MirValueId(1);
+    let known = MirValueId(2);
+    lowerer.block_val_tys.insert(known, list_int);
+    let mut cursor = BlockCursor {
+        cur_bb_id: BlockId(0),
+        cur_bb_params: vec![],
+        insts: vec![],
+        block_vals: HashMap::from([
+            (unknown, LoweredValue::RuntimeArray { handle: ValId(0) }),
+            (known, LoweredValue::RuntimeArray { handle: ValId(0) }),
+        ]),
+    };
+    use radix_types::MirCollectionOp;
+    for (op, args) in [
+        (MirCollectionOp::Sort, vec![unknown]),
+        (MirCollectionOp::SortByKeys, vec![known, unknown]),
+        (MirCollectionOp::Compare, vec![unknown, known]),
+        (MirCollectionOp::Compare, vec![known, unknown]),
+        (MirCollectionOp::Sum, vec![unknown]),
+        (MirCollectionOp::ArgMax, vec![unknown]),
+        (MirCollectionOp::ArgMin, vec![unknown]),
+    ] {
+        let args: Vec<_> = args.into_iter().map(MirOperand::Value).collect();
+        let err = lowerer
+            .lower_collection_op(
+                &None,
+                &op,
+                &args,
+                MirType::semantic(int),
+                &mut cursor,
+                &mut vec![],
+            )
+            .expect_err("unknown element representation must refuse");
+        assert!(
+            matches!(
+                err,
+                LowerError::Unsupported {
+                    feature: "runtime-call-collection",
+                    ..
+                }
+            ),
+            "{op:?}: {err:?}"
+        );
+    }
 }

@@ -30,13 +30,13 @@ import from "norma:console"
 #     `const u8 d = 300` is a compile error, even for `saturating<u8>`.
 #   • The constant is an ordinary immutable local of type `T`: it works in
 #     arithmetic like any other `T` value.
-#   • `const _ x = 10` infers `int` for an integer constant.
+#   • `const _ x = 10` infers `signed` for an integer constant.
 #
 # Common mistakes:
-#   • `const int k = p + 1` where `p` is a parameter — SEM060
+#   • `const signed k = p + 1` where `p` is a parameter — SEM060
 #     `constant_initializer_not_constant`; a runtime value is stored with `←`.
-#   • `mut int n = 3` — `mut` is a runtime binding, so `=` is a parse error
-#     (`varia_compile_time_initializer`); write `mut int n ← 3`.
+#   • `mut signed n = 3` — `mut` is a runtime binding, so `=` is a parse error
+#     (`varia_compile_time_initializer`); write `mut signed n ← 3`.
 #   • `const u8 d = 300` — the constant does not fit `u8`
 #     (`store_constant_out_of_range`).
 #

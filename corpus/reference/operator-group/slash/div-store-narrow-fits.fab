@@ -4,8 +4,8 @@ term = "/"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "multiplicative_expr", "assignment", "expr_stmt"]
 category = "arithmetic"
-summary = "An `int` division whose quotient fits `i32` stores the exact floor quotient."
-syntax = "<int> / <int>"
+summary = "A `signed` division whose quotient fits `i32` stores the exact floor quotient."
+syntax = "<signed> / <signed>"
 related = ["/", "%"]
 locale = "en"
 

@@ -105,6 +105,61 @@ main { console.out ⇇ "§\\n"(greeting()) }
         assert result.returncode == status, (name, result)
         return result.stdout, result.stderr
 
+    # Exercise real HIR lowerings and compare observable output with clif-jit.
+    def parity(name, body, expected, hir_tags):
+        generated = execute(name, body)
+        src = root / (name + ".fab")
+        hir = run(FABER, "emit", "--target", "hir", src).stdout
+        for tag in hir_tags:
+            assert tag in hir, (name, tag)
+        reference = run(FABER, "run", src)
+        assert generated == (reference.stdout.encode(), b"") == (expected, b"")
+
+    # This corpus scan has block expressions inside its scan term bodies.
+    scan_case = (ROOT.parents[1] / "corpus/behavior/scan/inclusive-exclusive-and-descending-sum-scans-keep-source-order/main.fab")
+    # Keep the Latin locale metadata used by this case.
+    scan_source = scan_case.read_text().split("+++ text stdout")[0]
+    scan_src = root / "scan_parity.fab"
+    scan_src.write_text(scan_source)
+    scan_hir = run(FABER, "emit", "--target", "hir", scan_src).stdout
+    assert "block-expr" in scan_hir and "scan" in scan_hir
+    scan_py = root / "scan_parity.py"
+    scan_py.write_text(run(PLUGIN, "emit", data=scan_hir).stdout)
+    scan_output = "[1.0, 3.0, 6.0, 10.0]\n[0.0, 1.0, 3.0, 6.0]\n[10.0, 9.0, 7.0, 4.0]\n[9.0, 7.0, 4.0, 0.0]\n"
+    assert run("python3", scan_py).stdout == run(FABER, "run", scan_src).stdout == scan_output
+
+    parity("indexed_parity", r'''
+
+@ radix { lane = "air" }
+fn gather_signed(tf32[2, 3] x, tensor<i32, [2]> ids) → tf32[2, 2] {
+    return x.gather(axis 1, ids)
+}
+@ radix { lane = "air" }
+fn overwrite(tf32[2, 3] x, tensor<i32, [2]> ids, tf32[2, 2] updates) → tf32[2, 3] {
+    return x.scatter(axis 1, ids, updates)
+}
+main {
+    let tf32[2, 3] x ← [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [1, 1] ↦ tensor<i32, [2]>
+    let tf32[2, 2] updates ← [[2.0, 3.0], [4.0, 5.0]] ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] a ← gather_signed(x, ids)
+    let tf32[2, 3] b ← overwrite(x, ids, updates)
+    console.out ⇇ "§ §\n"(a[[1, 1]], b[[0, 1]])
+}
+''', b"50.0 3.0\n", ("gather", "scatter"))
+
+    parity("cross_entropy_parity", r'''
+@ public
+kernel loss(tf32[2, 3] logits, tensor<i32, [2]> ids) → f32 {
+    return logits.cross_entropy(ids)
+}
+main {
+    let tf32[2, 3] logits ← [[1000.0, 1000.0, -1000.0], [1000.0, -1000.0, 1000.0]] ↦ tensor<f32, [2, 3]>
+    let tensor<i32, [2]> ids ← [0, 1] ↦ tensor<i32, [2]>
+    if (loss(logits, ids) - 1000.693147).abs() ≺ 0.0002 then console.out ⇇ "ok\n"
+}
+''', b"ok\n", ("cross_entropy",))
+
     assert execute("decimal_sqrt", r'''
 main {
     let d64 two ← 2
@@ -266,6 +321,7 @@ _Failure, _recover, _tensor = m["_Failure"], m["_recover"], m["_tensor"]
 _lockstep, _range_len = m["_lockstep"], m["_range_len"]
 _order, _show, _equal = m["_order"], m["_show"], m["_equal"]
 _cell, _expand, _Byte, _Bits = m["_cell"], m["_expand"], m["_Byte"], m["_Bits"]
+_f32, _get, _filled = m["_f32"], m["_get"], m["_filled"]
 
 calls = 0
 def _foo_defaults():
@@ -323,6 +379,24 @@ assert _cell(-5, "saturating-word:u8") == 0
 assert isinstance(_cell(7, "b8"), _Byte)
 assert _expand({}, [2], "d64") == [Decimal(0), Decimal(0)]
 assert _expand({}, [2], "string") == ["", ""]
+vector = "vector:4:f32"
+matrix = "matrix:2:3:f32"
+assert _get(_expand({}, [2], vector), [2], [1]) == [_f32(0)] * 4
+assert _expand({}, [1], matrix) == [[[_f32(0)] * 3 for _ in range(2)]]
+for kind, value in [(vector, [1.1] * 4), (matrix, [[1.1] * 3 for _ in range(2)])]:
+    cell = _cell(value, kind)
+    lane = cell[0] if kind == vector else cell[0][0]
+    assert lane == _f32(1.1) and lane != 1.1
+    filled = _filled(value, [2], [2], kind)
+    value[0] = None
+    if kind == vector:
+        filled[0][0] = 7
+    else:
+        filled[0][0][0] = 7
+    assert filled[1] == cell
+zeros = _expand({}, [2], matrix)
+zeros[0][0][0] = 7
+assert zeros[1][0][0] == _f32(0)
 
 assert isinstance(_METHODS, dict)
 assert _tensor([1, 2, 3, 4], [2, 2]) == [1, 2, 3, 4]

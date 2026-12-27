@@ -604,7 +604,7 @@ impl FunctionBuilder<'_> {
     /// Decode one concrete axis without constructing the Cartesian product. An
     /// explicit value domain uses a switch; an integer range uses checked
     /// host-width arithmetic and refuses ranges it cannot represent exactly.
-    fn lower_space_axis_at(
+    pub(super) fn lower_space_axis_at(
         &mut self,
         axis: &radix_types::SpaceAxisSpec,
         position: MirOperand,

@@ -26,8 +26,8 @@ import from "norma:console"
 #   • One endian host — endian windows stay on list<b8>; lists are for element work.
 #
 # Common mistakes:
-#   • Detouring through valor (`list<b8> ↦ value ↦ list<int>`) instead of the bulk bridge.
-#   • Treating `list<b8> ↦ list<int>` (unsized) as the same convert — only u8 elements.
+#   • Detouring through valor (`list<b8> ↦ value ↦ list<signed>`) instead of the bulk bridge.
+#   • Treating `list<b8> ↦ list<signed>` (unsized) as the same convert — only u8 elements.
 #
 # See also: ↦, list<b8>, lista, numerus
 # =============================================================================
@@ -35,7 +35,7 @@ import from "norma:console"
 # conversio — list<b8> ↦ lista<u8>
 #
 # GRAMMAR:
-#   convertExpr :← expr '↦' 'list' '<' 'int' '<' 'u8' '>' '>'
+#   convertExpr :← expr '↦' 'list' '<' 'u8' '>'
 #
 # EXPECTED OUTPUT:
 #   4

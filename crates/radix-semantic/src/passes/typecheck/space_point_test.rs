@@ -247,6 +247,19 @@ fn rank(tensor<f32, [2]> t) → signed { return t.rank() }
 }
 
 #[test]
+fn point_method_admission_does_not_broaden_tensor_reductions() {
+    let fixture = analyze_source_en(
+        r#"
+space S { axis signed x ∈ [1, 2] fn value() → signed ∴ x }
+fn test(point<S> p, tensor<signed, [2]> xs) → signed {
+    return ∑ from xs let x ∴ x + p.value()
+}
+"#,
+    );
+    expect_error_diag(&fixture, DiagnosticId::ReductionBodyContext);
+}
+
+#[test]
 fn space_loop_whole_point_with_and_without_positions() {
     analyze_ok_en(
         r#"

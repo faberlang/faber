@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "arithmetic"
 canonical = false
 summary = "d64 comparisons join the exact expression scales — 5×10⁻⁹ is greater than 0, and a scale-16 product equals its scale-8 literal."
-syntax = "d64 x ≻ d64 y | d64 x ≻ int n"
+syntax = "d64 x ≻ d64 y | d64 x ≻ signed n"
 related = ["d64", "numerus", "≻", "≅", "≡"]
 locale = "en"
 
@@ -35,7 +35,7 @@ import from "norma:console"
 #     `0.5 * 0.5 ≅ 0.25` and `4.2 * 4.2 ≻ 17.6` compare the true values.
 #   • A decimal joins an integer peer exactly: the integer is a scale-0 value,
 #     so `4.2 ≻ 4` and `4.2 ≺ 5` hold without a `↦` conversion, matching the
-#     cross-family ordering rule (`int × decimal` compares, it does not mix
+#     cross-family ordering rule (`signed × decimal` compares, it does not mix
 #     arithmetically).
 #   • A written constant beside a `d64` is a decimal at the d64 scale, so
 #     `4.2 ≻ 4.1`, `4.2 ≺ 4.3` and `4.2 ≅ 4.2` are exact.

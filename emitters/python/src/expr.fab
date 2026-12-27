@@ -2007,6 +2007,9 @@ fn dispatch_member_on_var(mut state.Emitter em, signed inner_atom, string var_na
         elif ["f64", "float"].contains(elem) {
             z_expr ← "0.0"
         }
+        elif elem.starts_with("vector:") or elem.starts_with("matrix:") {
+            z_expr ← "_expand({}, [1], §)[0]"(state.literal(elem))
+        }
 
         if args.length() ≡ 1 and ["accipe", "get"].contains(operation) {
             return "(lambda _m, _s, _c: _m.get(§, §) if len(_s) == len(_cs := ([_c] if isinstance(_c, int) else _c)) else (_ for _ in ()).throw(_Failure('sparse get invalid index', 70, 'ERR024')))(§, §, §)"(flat_fn, z_expr, var_name, shape, args[0])
@@ -3969,6 +3972,9 @@ fn method_call(mut state.Emitter em, signed call_node, signed result_type, list<
         }
         elif ["f64", "float"].contains(elem) {
             z_expr ← "0.0"
+        }
+        elif elem.starts_with("vector:") or elem.starts_with("matrix:") {
+            z_expr ← "_expand({}, [1], §)[0]"(state.literal(elem))
         }
 
         if args.length() ≡ 1 and ["accipe", "get"].contains(operation) {

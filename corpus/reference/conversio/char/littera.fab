@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "A char (littera) is a one-letter string: numbers convert to their digits, and code points use the code hint."
-syntax = "<n> ↦ string | ascii | char, <char> ↦ int | string, <string> ↦ char, <char> ↦ u32 via code, <n> ↦ char via code"
+syntax = "<n> ↦ string | ascii | char, <char> ↦ signed | string, <string> ↦ char, <char> ↦ u32 via code, <n> ↦ char via code"
 related = ["↦", "char", "string", "ascii", "list<b8>", "code"]
 locale = "en"
 
@@ -25,7 +25,7 @@ import from "norma:console"
 #     is its digits: `7 ↦ string` is "7", `7 ↦ ascii` is "7", `7 ↦ char` is '7'.
 #   • `n ↦ char` fails unless n is a single digit 0–9; `42 ↦ char` fails
 #     because "42" is two letters.
-#   • `c ↦ int` parses the digit and fails otherwise; `c ↦ string` is the
+#   • `c ↦ signed` parses the digit and fails otherwise; `c ↦ string` is the
 #     one-letter string and never fails.
 #   • `s ↦ char` is the only letter of s and fails unless s has exactly one.
 #   • `list<b8> ↦ string` decodes UTF-8 and can fail; `list<b8> ↦ ascii` checks every
