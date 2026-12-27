@@ -1049,7 +1049,9 @@ fn composed_spaces_match_reference_on_host_routes() {
     }
     let lowered = lower_source_to_mir(source);
     radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("native CLIF object");
-    let lir = radix_lir_lower::lower_program(&lowered.validated).expect("LIR lowering");
+    let lir =
+        radix_lir_lower::lower_program_with_config(&lowered.validated, radix_lir_lower::LowerConfig::native_host())
+            .expect("LIR host lowering");
     let checked = radix_lir::validate(&lir).expect("LIR validation");
     let func = lir
         .functions
