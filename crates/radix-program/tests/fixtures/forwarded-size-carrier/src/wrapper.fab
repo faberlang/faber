@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./alloc" let a
+
+@ public
+class Bundle<size A, size B, size C, size D, size E> {
+    let a.Bank<size A, size B, size C, size D, size E> first
+    let a.Bank<size A, size B, size C, size D, size E> second
+    let a.Bank<size A, size B, size C, size D, size E> third
+}
+
+@ public
+fn construct<size A, size B, size C, size D, size E>(tensor<f32, [A]> witness, signed count) → Bundle<size A, size B, size C, size D, size E> ⇥ a.AllocError {
+    let _ x ← a.allocate<size A, size B, size C, size D, size E>(count)
+    let _ y ← a.allocate<size A, size B, size C, size D, size E>(count)
+    let _ z ← a.allocate<size A, size B, size C, size D, size E>(count)
+    return Bundle<size A, size B, size C, size D, size E> { first ← x, second ← y, third ← z }
+}
