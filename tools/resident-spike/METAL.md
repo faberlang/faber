@@ -51,3 +51,22 @@ bash tools/resident-spike/build --no-default-features --features bootstrap --bin
 bash tools/resident-spike/build --bin compiler
 tools/resident-spike/target/debug/compiler 3 target/spike/gpu3 >target/spike/isagpu.frames
 ```
+
+## Scheduling comparison
+
+Build the same two binaries for all modes. The coordinator gives each process one case at a time. `static` assigns indices by stride and `queue` gives the next index to whichever process finishes first. The original list determines reporting order. Workers share a Metal context across their own cases, with a fresh dispatcher per case. Each worker opens its context after launch. A dedicated pipe carries verdicts separately from the fixture's captured stdout.
+
+```sh
+bash tools/resident-spike/build --no-default-features --bin metal --bin metal_pool
+mkdir -p target/spike
+bash tools/resident-spike/metal-select >target/spike/all-metal
+bin=tools/resident-spike/target/debug/metal_pool
+"$bin" static 8 1 target/spike/all-metal 30000 >target/spike/static.tsv 2>target/spike/static.log
+"$bin" queue 8 1 target/spike/all-metal 30000 >target/spike/queue.tsv 2>target/spike/queue.log
+sort -k4,4nr target/spike/static.tsv | cut -f2 >target/spike/expensive-first
+"$bin" queue 8 1 target/spike/expensive-first 30000 >target/spike/priority.tsv 2>target/spike/priority.log
+```
+
+Arguments are policy, worker count, repetitions, list and per-request timeout in milliseconds. The TSV columns are verdict, path, worker number, request duration and completion time since pool start (both in microseconds). Request duration includes process launch for the first case on a worker. The log records GPU receipts, individual worker peak RSS in bytes on macOS and total wall time through shutdown. First completion is measured internally. Rows print after all workers finish.
+
+A failed check or worker loss gives a nonzero overall exit. The broad selection includes known failures. Compare sorted verdict/path pairs and per-path launch counts across modes, including all failures. A worker exit or timeout marks its current case EXIT. The next case gets a new worker. The trusted small-output restriction still applies. For a warm scheduling trial, save one timing order, then alternate modes without retraining it.

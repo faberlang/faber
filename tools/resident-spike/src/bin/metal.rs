@@ -8,11 +8,23 @@ use radix::program::mir::DeviceSelection;
 use radix_device_metal::{MetalRuntime, SharedMetalContext, SystemMetalDriver};
 use std::{
     fs,
-    io::{ErrorKind, Read, Write},
-    os::{fd::AsRawFd, unix::net::UnixStream},
+    io::{BufRead, ErrorKind, Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::net::UnixStream,
+    },
     path::Path,
     time::Instant,
 };
+// Write each diagnostic in one operation when workers share a redirected log.
+macro_rules! receipt {
+    ($($arg:tt)*) => {{
+        let mut line = format!($($arg)*);
+        line.push(char::from(10));
+        std::io::stderr().write_all(line.as_bytes()).unwrap();
+    }};
+}
+
 fn run(
     p: &Path,
     context: &SharedMetalContext,
@@ -111,7 +123,7 @@ fn run(
             }
             before = stats;
         }
-        eprintln!("PASS {} prepare_us={} first_us={cold} warm_us={warm} gpu={} cpu={} submits={} timed={} busy_ns={} buffers={initial_buffers}->{}",p.display(),prepared.as_micros(),before.gpu_launch_count,before.cpu_launch_count,before.command_submit_count,before.timed_launch_count,before.gpu_busy_ns,before.live_buffers);
+        receipt!("PASS {} prepare_us={} first_us={cold} warm_us={warm} gpu={} cpu={} submits={} timed={} busy_ns={} buffers={initial_buffers}->{}",p.display(),prepared.as_micros(),before.gpu_launch_count,before.cpu_launch_count,before.command_submit_count,before.timed_launch_count,before.gpu_busy_ns,before.live_buffers);
         Ok(Ok(()))
     });
     result.map_err(|ds| radix::module::diagnostics::render_expanded_diagnostics(&ds))?
@@ -134,9 +146,10 @@ fn main() {
         .into_iter()
         .next()
         .unwrap();
-    let ctx =
-        SharedMetalContext::open_for_partitions(info.registry_id, files.len() as u32).unwrap();
-    eprintln!(
+    let worker = args.get(3).is_some_and(|v| v == "--worker");
+    let partitions = if worker { 1 } else { files.len() as u32 };
+    let ctx = SharedMetalContext::open_for_partitions(info.registry_id, partitions).unwrap();
+    receipt!(
         "METAL {} pid={} cases={} reps={reps}",
         info.name,
         std::process::id(),
@@ -145,19 +158,45 @@ fn main() {
     let (mut cap, send) = UnixStream::pair().unwrap();
     cap.set_nonblocking(true).unwrap();
     std::io::stdout().flush().unwrap();
+    // Keep the control pipe separate from captured program output.
+    let mut replies = worker.then(|| {
+        // SAFETY: dup returns a fresh descriptor owned by the file.
+        let fd = unsafe { libc::dup(1) };
+        assert!(fd >= 0);
+        unsafe { fs::File::from_raw_fd(fd) }
+    });
     unsafe {
         assert_eq!(libc::dup2(send.as_raw_fd(), 1), 1);
     }
-    let mut failures = 0;
-    for (slot, p) in files.iter().enumerate() {
-        eprintln!("BEGIN {p}");
+    let mut execute = |index: usize| {
+        let p = files[index];
+        let slot = if worker { 0 } else { index };
+        receipt!("BEGIN {p}");
         if let Err(e) = objc::rc::autoreleasepool(|| run(Path::new(p), &ctx, slot, reps, &mut cap))
         {
-            eprintln!("FAIL {p}: {e}");
-            failures += 1;
+            receipt!("FAIL {p}: {e}");
+            return true;
         }
+        false
+    };
+    if let Some(pipe) = &mut replies {
+        for line in std::io::stdin().lock().lines() {
+            let failed = execute(line.unwrap().parse().unwrap());
+            pipe.write_all(&[u8::from(failed)]).unwrap();
+        }
+        let mut usage = std::mem::MaybeUninit::uninit();
+        // SAFETY: a successful getrusage initializes the entire result.
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
+            receipt!(
+                "PEAK {} {}",
+                std::process::id(),
+                unsafe { usage.assume_init() }.ru_maxrss
+            );
+        }
+        return;
     }
-    eprintln!(
+    let failures = (0..files.len()).filter(|&i| execute(i)).count();
+    receipt!(
         "END cases={} failures={failures} elapsed={:?}",
         files.len(),
         start.elapsed()
