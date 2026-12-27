@@ -3501,6 +3501,8 @@ struct BreakableContext {
     /// Source HIR id of the loop expression that pushed this context, when it came from an
     /// `Itera*` expression. Carried reductions match this to continue their innermost nest loop.
     hir_id: Option<HirId>,
+    /// Logical control destination owned by this breakable scope for targeted jumps.
+    target_id: Option<radix_hir::ControlTargetId>,
 }
 
 /// Active carried-state reduction fold (`reduce <head> with <init> as <carry> { ... }`).
@@ -4655,3 +4657,7 @@ mod slice_lowering_test;
 #[cfg(test)]
 #[path = "lower/arena_test.rs"]
 mod arena_test;
+
+#[cfg(test)]
+#[path = "lower/targeted_control_test.rs"]
+mod targeted_control_test;

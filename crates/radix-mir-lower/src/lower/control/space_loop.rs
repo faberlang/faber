@@ -17,6 +17,7 @@ impl FunctionBuilder<'_> {
         iter: &HirExpression,
         body: &HirBlock,
         expr: &HirExpression,
+        target_id: Option<radix_hir::ControlTargetId>,
     ) -> Option<()> {
         if self.is_device_lowering() {
             self.errors
@@ -161,15 +162,58 @@ impl FunctionBuilder<'_> {
         let value = self.construct_temp(MirAggregateKind::Point, MirAggregateFields::Ordered(fields), point, expr.span);
         self.assign(MirPlace::local(point_local), value, point, expr.span);
         let (guard_prelude_len, guard, filter) = loop_guards(expr);
-        self.scopes.breakables.push(BreakableContext {
-            perge_target: Some(increment),
-            rumpe_target: after,
-            rumpe_used: false,
-            resource_depth: self.scopes.resource_scopes.len(),
-            hir_id: Some(expr.id),
-        });
-        self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
-        self.scopes.breakables.pop();
+        let resource_depth = self.scopes.resource_scopes.len();
+        let multi_axis = matches!(target_id, Some(radix_hir::ControlTargetId::Sequential(..))) && coordinates.len() > 1;
+        let advance_blocks: Vec<_> = if multi_axis {
+            (0..coordinates.len() - 1)
+                .map(|_| self.fresh_block(expr.span))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pushed = if multi_axis {
+            for level in 0..coordinates.len() {
+                let rumpe_target = if level == 0 { after } else { advance_blocks[level - 1] };
+                let perge_target = if level + 1 == coordinates.len() {
+                    Some(increment)
+                } else {
+                    Some(advance_blocks[level])
+                };
+                self.scopes.breakables.push(BreakableContext {
+                    perge_target,
+                    rumpe_target,
+                    rumpe_used: false,
+                    resource_depth,
+                    hir_id: None,
+                    target_id: Some(radix_hir::ControlTargetId::Sequential(expr.id, level)),
+                });
+            }
+            // Innermost unlabeled context preserves bare `break`/`continue` semantics on the flat walk.
+            self.scopes.breakables.push(BreakableContext {
+                perge_target: Some(increment),
+                rumpe_target: after,
+                rumpe_used: false,
+                resource_depth,
+                hir_id: Some(expr.id),
+                target_id: None,
+            });
+            coordinates.len() + 1
+        } else {
+            self.scopes.breakables.push(BreakableContext {
+                perge_target: Some(increment),
+                rumpe_target: after,
+                rumpe_used: false,
+                resource_depth,
+                hir_id: Some(expr.id),
+                target_id,
+            });
+            1
+        };
+        let body_result = self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter);
+        for _ in 0..pushed {
+            self.scopes.breakables.pop();
+        }
+        body_result?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment), expr.span);
         self.switch_to(increment);
         let next = self.binary_temp(
@@ -181,6 +225,37 @@ impl FunctionBuilder<'_> {
         );
         self.assign(MirPlace::local(index), next, index_ty, expr.span);
         self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+        for (axis, block) in advance_blocks.into_iter().enumerate() {
+            if self.range_increment_has_predecessor(block) {
+                self.switch_to(block);
+                let stride = i64::try_from(descriptor.dense_strides()[axis]).ok()?;
+                let row = self.binary_temp(
+                    MirBinOp::Div,
+                    MirOperand::Place(MirPlace::local(index)),
+                    MirOperand::Constant(MirConstant::Int(stride)),
+                    index_ty,
+                    expr.span,
+                );
+                let next_row = self.binary_temp(
+                    MirBinOp::Add,
+                    row,
+                    MirOperand::Constant(MirConstant::Int(1)),
+                    index_ty,
+                    expr.span,
+                );
+                let next_index = self.binary_temp(
+                    MirBinOp::Mul,
+                    next_row,
+                    MirOperand::Constant(MirConstant::Int(stride)),
+                    index_ty,
+                    expr.span,
+                );
+                self.assign(MirPlace::local(index), next_index, index_ty, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
+            } else {
+                self.seal_unreachable(block, expr.span);
+            }
+        }
         self.switch_to(after);
         Some(())
     }

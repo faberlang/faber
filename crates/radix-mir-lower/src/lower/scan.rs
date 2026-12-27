@@ -392,7 +392,7 @@ impl FunctionBuilder<'_> {
         self.assign(MirPlace::local(element_local), loaded, MirType::semantic(element), span);
         // A term's `redde` must rejoin this loop, never return from the enclosing function or
         // leak into an enclosing reduction fold.
-        self.with_breakable(Some(yielded), after, None, |builder| {
+        self.with_breakable(Some(yielded), after, None, None, |builder| {
             builder.with_return_target(
                 super::ReturnTarget::ThreadCapture(FilumCapture { term_result: term_local, ty: term_ty }),
                 |builder| builder.visit_block(body),

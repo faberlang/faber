@@ -831,7 +831,7 @@ impl FunctionBuilder<'_> {
         }
         let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
-            builder.with_breakable(Some(done_id), done_id, None, |builder| {
+            builder.with_breakable(Some(done_id), done_id, None, None, |builder| {
                 if builder
                     .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                     .is_none()
@@ -1030,7 +1030,7 @@ impl FunctionBuilder<'_> {
             }
         }
         let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
-        self.with_breakable(Some(latch_id), done_id, None, |builder| {
+        self.with_breakable(Some(latch_id), done_id, None, None, |builder| {
             if builder
                 .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                 .is_none()

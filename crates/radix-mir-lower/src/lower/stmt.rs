@@ -175,14 +175,8 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirStatementKind::UnsupportedReduceStop => self
                 .errors
                 .push(MirError::unsupported(stmt.span, "carried_stop_source_shape_not_lowered")),
-            HirStatementKind::Break(None) => self.lower_rumpe(stmt.span),
-            HirStatementKind::Break(Some(_)) => self
-                .errors
-                .push(MirError::unsupported(stmt.span, "targeted_break_lowering_pending")),
-            HirStatementKind::Continue(None) => self.lower_perge(stmt.span),
-            HirStatementKind::Continue(Some(_)) => self
-                .errors
-                .push(MirError::unsupported(stmt.span, "targeted_continue_lowering_pending")),
+            HirStatementKind::Break(target) => self.lower_rumpe(target.as_ref(), stmt.span),
+            HirStatementKind::Continue(target) => self.lower_perge(target.as_ref(), stmt.span),
             HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.id, stmt.span, inc_dec),
             HirStatementKind::Guard(custodi) => {
