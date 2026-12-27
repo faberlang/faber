@@ -664,7 +664,7 @@ fn emit_json_or_value_conversion(
         let string sek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem)
         let string dek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem)
 
-        if (sek ≡ "value" or sek ≡ "json") and dek ≢ "value" and dek ≢ "json" {
+        if (sek ∈ ["value", "json"]) ≢ (dek ∈ ["value", "json"]) {
             let string sdesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, src_ty)
             let string ddesc ← type_desc(htree, type_nodes, mut resolved_types, mut type_kinds, units, mod, uid, dst_ty)
             let signed strict ← when sek ≡ "json" then 1 else 0
