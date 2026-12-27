@@ -94,7 +94,6 @@
 3105 crates/radix-mir-lower/src/lower/control/collection_loop.rs
 2795 crates/radix-mir-lower/src/lower/control/range_loop.rs
 2711 crates/radix-mir-lower/src/lower/control/reduction.rs
-6192 crates/radix-mir-lower/src/lower/monomorphize.rs
 3559 crates/radix-mir-lower/src/lower/package_instantiate.rs
 2126 crates/radix-mir-lower/src/lower/place.rs
 3038 crates/radix-mir-lower/src/lower/runtime.rs
