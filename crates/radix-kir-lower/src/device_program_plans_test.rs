@@ -1551,3 +1551,5 @@ mod planning_test;
 mod runtime_test;
 
 use inference_test::rope_function;
+
+pub(crate) use inference_test::gather_function;
