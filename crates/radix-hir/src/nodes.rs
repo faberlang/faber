@@ -1468,6 +1468,10 @@ pub struct HirSpaceMethod {
 
     /// Source span of the method declaration.
     pub span: Span,
+
+    /// Resolved `DefId`s of enclosing space axes referenced by this method.
+    #[serde(default)]
+    pub axis_deps: Vec<DefId>,
 }
 
 /// Lowered computational space domain algebra expression (`space_expr`).

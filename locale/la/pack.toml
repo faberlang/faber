@@ -8815,3 +8815,39 @@ help = "fac ut quaeque coordinata aut finis intervalli cum typo declarato axis c
 [diagnostics.E2007]
 message = "specializatio invalida `{spatium}` in axe `{axis}`: {reason}"
 help = "praebe argumenta `{magnitudo}` quae omnem expressionem dominii axis validam servent"
+
+[diagnostics.E2008]
+message = "typus exitus invalidus `{ty}` pro methodo `{spatium}` `{method}`"
+help = "redde typum valoris concretum ut `{magnitudo}`, integrum, fractum, bivalens, aut textum"
+
+[diagnostics.E2009]
+message = "discordia typi exitus methodi `{spatium}`"
+help = "fac ut expressio post `∴` cum typo reditus declarato congruat"
+
+[diagnostics.E2010]
+message = "vocatio cyclica in methodo `{spatium}` `{method}`"
+help = "remove recursionem directam aut mutuam inter methodos `{spatium}`"
+
+[diagnostics.E2011]
+message = "vocatio arbitraria in methodo `{spatium}` `{method}` non licet"
+help = "computa methodos `{spatium}` ex axibus, parametris `{magnitudo}`, literalibus, et operatoribus puris"
+
+[diagnostics.E2012]
+message = "methodus `{spatium}` `{method}` nomen externum `{name}` capere non potest"
+help = "refer tantum ad axes et parametra `{magnitudo}` eiusdem `{spatium}`"
+
+[diagnostics.E2013]
+message = "mutatio in methodo `{spatium}` `{method}` non licet"
+help = "serva corpora methodorum `{spatium}` ut expressiones puras sine effectibus lateralibus"
+
+[diagnostics.E2014]
+message = "allocatio in methodo `{spatium}` `{method}` non licet"
+help = "vita allocationes acervorum aut aggregatorum intra expressiones methodorum `{spatium}`"
+
+[diagnostics.E2015]
+message = "forma fluxus imperii aut sententiae non sustenta in methodo `{spatium}` `{method}`"
+help = "utere una expressione pura intra methodos `{spatium}`"
+
+[diagnostics.E2016]
+message = "methodus `{spatium}` `{method}` ut campus coordinatae assignari aut initiari non potest"
+help = "assigna tantum axes coordinatarum declaratos illius `{spatium}`"

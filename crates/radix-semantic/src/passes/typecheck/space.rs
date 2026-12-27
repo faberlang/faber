@@ -14,13 +14,14 @@ use super::*;
 use radix_diagnostics::DiagnosticId;
 use radix_hir::{
     HirArrayElement, HirExpression, HirExpressionKind, HirLiteral, HirRangeKind, HirRangeStepFact,
-    HirSpaceAxis, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind, HirStoreKind, HirUnOp,
+    HirSpaceAxis, HirSpaceDecl, HirSpaceExpr, HirSpaceExprKind, HirSpaceMethod, HirStoreKind,
+    HirUnOp,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::{
     IndexArithmeticError, IndexExpr, IndexId, SpaceAxisDomain, SpaceAxisSpec, SpaceAxisValue,
-    SpaceDomainSpec, SpaceRef, SpaceSpecializeError, add_index_terms, divide_index_exact,
-    scale_index, subtract_index_terms,
+    SpaceDomainSpec, SpaceMethodSpec, SpaceRef, SpaceSpecializeError, add_index_terms,
+    divide_index_exact, scale_index, subtract_index_terms,
 };
 
 enum StaticValueError {
@@ -50,8 +51,8 @@ impl TypeChecker<'_> {
         result
     }
 
-    /// Check a non-derived `spatium` declaration's finite axes and record its
-    /// [`SpaceDomainSpec`] on [`TypeTable::space_domains`].
+    /// Check a non-derived `spatium` declaration's finite axes and expression-only
+    /// methods, then record its [`SpaceDomainSpec`] on [`TypeTable::space_domains`].
     pub(crate) fn check_base_space_decl(&mut self, space_def_id: DefId, space: &mut HirSpaceDecl) {
         if space.derived.is_some() {
             return;
@@ -72,11 +73,14 @@ impl TypeChecker<'_> {
                     all_valid = false;
                 }
             }
+            let method_specs =
+                tc.check_space_methods(&type_params, &space.axes, &mut space.methods);
             if all_valid {
                 let spec = SpaceDomainSpec {
                     space_def_id,
                     type_param_names: type_params.iter().map(|p| p.name).collect(),
                     axes: axis_specs,
+                    methods: method_specs,
                 };
                 tc.types.register_space_domain(space_def_id, spec);
             }
@@ -896,6 +900,567 @@ impl TypeChecker<'_> {
             }
         }
     }
+
+    fn check_space_methods(
+        &mut self,
+        type_params: &[radix_hir::HirTypeParam],
+        axes: &[HirSpaceAxis],
+        methods: &mut Vec<HirSpaceMethod>,
+    ) -> Vec<SpaceMethodSpec> {
+        if methods.is_empty() {
+            return Vec::new();
+        }
+
+        let axis_order_by_def: FxHashMap<DefId, u32> =
+            axes.iter().map(|axis| (axis.def_id, axis.order)).collect();
+        let size_param_defs: FxHashSet<DefId> = type_params
+            .iter()
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
+            .map(|param| param.def_id)
+            .collect();
+        let mut method_index_by_def = FxHashMap::default();
+        let mut method_defs = FxHashSet::default();
+        for (idx, method) in methods.iter().enumerate() {
+            method_index_by_def.entry(method.def_id).or_insert(idx);
+            method_defs.insert(method.def_id);
+        }
+
+        self.push_scope();
+        let size_ty = self.types.primitive(Primitive::Unsigned);
+        for param in type_params {
+            if param.kind == radix_syntax::GenericParamKind::Size {
+                self.insert_binding(param.def_id, size_ty);
+            }
+        }
+        for axis in axes {
+            self.insert_binding(axis.def_id, axis.ty);
+        }
+
+        let mut temp_sigs = Vec::with_capacity(methods.len());
+        for method in methods.iter() {
+            let sig = FuncSig {
+                type_params: Vec::new(),
+                params: Vec::new(),
+                ret: method.ret_ty,
+                err: None,
+                is_async: false,
+                is_generator: false,
+                is_capturing: false,
+                is_pure: true,
+                is_readonly: true,
+                is_static: false,
+            };
+            let prev = self.callables.functions.insert(method.def_id, sig);
+            temp_sigs.push((method.def_id, prev));
+        }
+
+        let mut slots: Vec<Option<HirSpaceMethod>> =
+            std::mem::take(methods).into_iter().map(Some).collect();
+        let count = slots.len();
+        let mut ctx = SpaceMethodCheckCtx {
+            axis_order_by_def: &axis_order_by_def,
+            size_param_defs: &size_param_defs,
+            method_index_by_def: &method_index_by_def,
+            method_defs: &method_defs,
+            states: vec![SpaceMethodVisitState::Unvisited; count],
+            deps_by_idx: vec![Vec::new(); count],
+            specs: vec![None; count],
+            slots: &mut slots,
+        };
+
+        for idx in 0..count {
+            self.check_space_method_at(idx, &mut ctx);
+        }
+
+        let specs: Vec<SpaceMethodSpec> = ctx.specs.into_iter().flatten().collect();
+        *methods = slots
+            .into_iter()
+            .map(|slot| slot.expect("checked method slot must be restored"))
+            .collect();
+
+        for (def_id, prev) in temp_sigs {
+            if let Some(prev_sig) = prev {
+                self.callables.functions.insert(def_id, prev_sig);
+            } else {
+                self.callables.functions.remove(&def_id);
+            }
+        }
+        self.pop_scope();
+
+        specs
+    }
+
+    fn check_space_method_at(&mut self, idx: usize, ctx: &mut SpaceMethodCheckCtx<'_>) {
+        if ctx.states[idx] != SpaceMethodVisitState::Unvisited {
+            return;
+        }
+        ctx.states[idx] = SpaceMethodVisitState::Visiting;
+        let mut method = ctx.slots[idx]
+            .take()
+            .expect("space method slot must be present on first visit");
+
+        self.reject_tensor_edge_policy_value_type(method.ret_ty, method.span);
+        self.validate_applied_policy_args(method.ret_ty, method.span);
+        self.validate_point_types_in_type(method.ret_ty, method.span);
+        let valid_ret =
+            self.validate_space_method_return_type(method.name, method.ret_ty, method.span);
+
+        let mut raw_deps = FxHashSet::default();
+        let restricted_ok =
+            self.validate_space_method_expr(method.name, &method.body, ctx, &mut raw_deps);
+
+        let mut ordered_deps: Vec<DefId> = raw_deps.into_iter().collect();
+        ordered_deps.sort_by_key(|def_id| {
+            ctx.axis_order_by_def
+                .get(def_id)
+                .copied()
+                .unwrap_or(u32::MAX)
+        });
+        method.axis_deps = ordered_deps.clone();
+        ctx.deps_by_idx[idx] = ordered_deps.clone();
+
+        if restricted_ok && valid_ret {
+            let site = StoreSite::new(HirStoreKind::Return)
+                .named(method.name)
+                .with_mismatch_issue(DiagnosticId::SpaceMethodReturnTypeMismatch);
+            let _ = self.check_store_expr(&mut method.body, method.ret_ty, site);
+        }
+
+        let resolved_ret = self.resolve_inferred_type(method.ret_ty);
+        ctx.specs[idx] = Some(SpaceMethodSpec {
+            def_id: method.def_id,
+            name: method.name,
+            order: u32::try_from(idx).unwrap_or(u32::MAX),
+            return_ty: resolved_ret,
+            axis_deps: ordered_deps,
+        });
+        ctx.slots[idx] = Some(method);
+        ctx.states[idx] = SpaceMethodVisitState::Done;
+    }
+
+    fn validate_space_method_return_type(
+        &mut self,
+        method_name: Symbol,
+        ret_ty: TypeId,
+        span: Span,
+    ) -> bool {
+        let mut current = self.resolve_inferred_type(ret_ty);
+        let mut depth = 0;
+        while let Type::Alias(_, inner) = self.types.get(current) {
+            if depth > 64 {
+                break;
+            }
+            depth += 1;
+            current = self.resolve_inferred_type(*inner);
+        }
+        match self.types.get(current) {
+            Type::Error => false,
+            Type::Primitive(Primitive::Void | Primitive::Never | Primitive::Unknown)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::Ref(..)
+            | Type::Func(..)
+            | Type::Promise(..)
+            | Type::PromiseFailable(..)
+            | Type::Cursor(..)
+            | Type::AsyncCursor(..)
+            | Type::Atomic(..) => {
+                let method = self.member_display_name(method_name);
+                let ty = self.format_type_for_diagnostic(ret_ty);
+                self.errors.push(
+                    SemanticError::from_id(
+                        DiagnosticId::SpaceMethodInvalidReturnType,
+                        SemanticErrorKind::TypeMismatch,
+                        span,
+                    )
+                    .with_arg("method", method)
+                    .with_arg("ty", ty),
+                );
+                false
+            }
+            _ => true,
+        }
+    }
+
+    fn validate_space_method_expr(
+        &mut self,
+        method_name: Symbol,
+        expr: &HirExpression,
+        ctx: &mut SpaceMethodCheckCtx<'_>,
+        deps: &mut FxHashSet<DefId>,
+    ) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Regex(..)) => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodAllocationDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                false
+            }
+            HirExpressionKind::Literal(_) => true,
+            HirExpressionKind::Path(def_id) => {
+                if ctx.axis_order_by_def.contains_key(def_id) {
+                    deps.insert(*def_id);
+                    true
+                } else if ctx.size_param_defs.contains(def_id)
+                    || self.variants.variant_parent.contains_key(def_id)
+                {
+                    true
+                } else if ctx.method_defs.contains(def_id) {
+                    self.emit_space_method_error(
+                        DiagnosticId::SpaceMethodCallDisallowed,
+                        SemanticErrorKind::TypeMismatch,
+                        method_name,
+                        expr.span,
+                    );
+                    false
+                } else if self.resolver.get_symbol(*def_id).is_some()
+                    || self.const_values.consts.contains_key(def_id)
+                    || self.callables.functions.contains_key(def_id)
+                    || self.imports.import_receivers.contains(def_id)
+                {
+                    let name = self.resolver.get_symbol(*def_id).map_or_else(
+                        || String::from("<unknown>"),
+                        |sym| self.member_display_name(sym.name),
+                    );
+                    let method = self.member_display_name(method_name);
+                    self.errors.push(
+                        SemanticError::from_id(
+                            DiagnosticId::SpaceMethodExternalCapture,
+                            SemanticErrorKind::TypeMismatch,
+                            expr.span,
+                        )
+                        .with_arg("method", method)
+                        .with_arg("name", name),
+                    );
+                    false
+                } else {
+                    true
+                }
+            }
+            HirExpressionKind::Unary(_, operand) => {
+                self.validate_space_method_expr(method_name, operand, ctx, deps)
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let lhs_ok = self.validate_space_method_expr(method_name, lhs, ctx, deps);
+                let rhs_ok = if matches!(
+                    op,
+                    HirBinOp::Between
+                        | HirBinOp::NotBetween
+                        | HirBinOp::InRange
+                        | HirBinOp::NotInRange
+                ) && let HirExpressionKind::Range {
+                    start, end, step, ..
+                } = &rhs.kind
+                {
+                    let start_ok = self.validate_space_method_expr(method_name, start, ctx, deps);
+                    let end_ok = self.validate_space_method_expr(method_name, end, ctx, deps);
+                    let step_ok = step
+                        .as_deref()
+                        .is_none_or(|s| self.validate_space_method_expr(method_name, s, ctx, deps));
+                    start_ok && end_ok && step_ok
+                } else {
+                    self.validate_space_method_expr(method_name, rhs, ctx, deps)
+                };
+                lhs_ok && rhs_ok
+            }
+            HirExpressionKind::Call(callee, type_args, args, _) => {
+                if let HirExpressionKind::Path(callee_def) = callee.kind
+                    && let Some(&callee_idx) = ctx.method_index_by_def.get(&callee_def)
+                {
+                    let mut ok = true;
+                    match ctx.states[callee_idx] {
+                        SpaceMethodVisitState::Visiting => {
+                            self.emit_space_method_error(
+                                DiagnosticId::SpaceMethodCycle,
+                                SemanticErrorKind::TypeMismatch,
+                                method_name,
+                                expr.span,
+                            );
+                            ok = false;
+                        }
+                        SpaceMethodVisitState::Unvisited => {
+                            self.check_space_method_at(callee_idx, ctx);
+                            deps.extend(ctx.deps_by_idx[callee_idx].iter().copied());
+                        }
+                        SpaceMethodVisitState::Done => {
+                            deps.extend(ctx.deps_by_idx[callee_idx].iter().copied());
+                        }
+                    }
+                    if !args.is_empty() || !type_args.is_empty() {
+                        self.emit_space_method_error(
+                            DiagnosticId::SpaceMethodCallDisallowed,
+                            SemanticErrorKind::TypeMismatch,
+                            method_name,
+                            expr.span,
+                        );
+                        ok = false;
+                    }
+                    for arg in args {
+                        if !self.validate_space_method_expr(method_name, &arg.expr, ctx, deps) {
+                            ok = false;
+                        }
+                    }
+                    return ok;
+                }
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodCallDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                if !matches!(callee.kind, HirExpressionKind::Path(_)) {
+                    self.validate_space_method_expr(method_name, callee, ctx, deps);
+                }
+                for arg in args {
+                    self.validate_space_method_expr(method_name, &arg.expr, ctx, deps);
+                }
+                false
+            }
+            HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodCallDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                self.validate_space_method_expr(method_name, receiver, ctx, deps);
+                for arg in args {
+                    self.validate_space_method_expr(method_name, &arg.expr, ctx, deps);
+                }
+                false
+            }
+            HirExpressionKind::Field(object, _) => {
+                if let HirExpressionKind::Path(def) = object.kind
+                    && self.resolver.width_marker(def).is_some()
+                {
+                    return true;
+                }
+                self.validate_space_method_expr(method_name, object, ctx, deps)
+            }
+            HirExpressionKind::Index(object, index) => {
+                let obj_ok = self.validate_space_method_expr(method_name, object, ctx, deps);
+                let idx_ok = self.validate_space_method_expr(method_name, index, ctx, deps);
+                obj_ok && idx_ok
+            }
+            HirExpressionKind::If {
+                cond,
+                then_block,
+                then_catch,
+                else_block,
+            } => {
+                let mut ok = self.validate_space_method_expr(method_name, cond, ctx, deps);
+                if then_catch.is_some()
+                    || !then_block.statements.is_empty()
+                    || then_block.expr.is_none()
+                {
+                    self.emit_space_method_error(
+                        DiagnosticId::SpaceMethodControlFlowDisallowed,
+                        SemanticErrorKind::TypeMismatch,
+                        method_name,
+                        then_block.span,
+                    );
+                    ok = false;
+                }
+                if let Some(then_expr) = then_block.expr.as_deref()
+                    && !self.validate_space_method_expr(method_name, then_expr, ctx, deps)
+                {
+                    ok = false;
+                }
+                match else_block {
+                    Some(else_blk) => {
+                        if !else_blk.statements.is_empty() || else_blk.expr.is_none() {
+                            self.emit_space_method_error(
+                                DiagnosticId::SpaceMethodControlFlowDisallowed,
+                                SemanticErrorKind::TypeMismatch,
+                                method_name,
+                                else_blk.span,
+                            );
+                            ok = false;
+                        }
+                        if let Some(else_expr) = else_blk.expr.as_deref()
+                            && !self.validate_space_method_expr(method_name, else_expr, ctx, deps)
+                        {
+                            ok = false;
+                        }
+                    }
+                    None => {
+                        self.emit_space_method_error(
+                            DiagnosticId::SpaceMethodControlFlowDisallowed,
+                            SemanticErrorKind::TypeMismatch,
+                            method_name,
+                            expr.span,
+                        );
+                        ok = false;
+                    }
+                }
+                ok
+            }
+            HirExpressionKind::Block(block) => {
+                if block.breakable.is_some() || !block.statements.is_empty() || block.expr.is_none()
+                {
+                    self.emit_space_method_error(
+                        DiagnosticId::SpaceMethodControlFlowDisallowed,
+                        SemanticErrorKind::TypeMismatch,
+                        method_name,
+                        block.span,
+                    );
+                    return false;
+                }
+                block.expr.as_deref().is_none_or(|tail| {
+                    self.validate_space_method_expr(method_name, tail, ctx, deps)
+                })
+            }
+            HirExpressionKind::Conversion {
+                source, recovery, ..
+            } => {
+                let src_ok = self.validate_space_method_expr(method_name, source, ctx, deps);
+                let rec_ok = recovery
+                    .as_deref()
+                    .is_none_or(|r| self.validate_space_method_expr(method_name, r, ctx, deps));
+                src_ok && rec_ok
+            }
+            HirExpressionKind::Ascribe {
+                source,
+                entries: None,
+                ..
+            } => self.validate_space_method_expr(method_name, source, ctx, deps),
+            HirExpressionKind::Widen { operand, .. }
+            | HirExpressionKind::TypeCheck { expr: operand, .. }
+            | HirExpressionKind::OptionalChain(operand, _)
+            | HirExpressionKind::NonNull(operand, _)
+            | HirExpressionKind::Deref(operand) => {
+                self.validate_space_method_expr(method_name, operand, ctx, deps)
+            }
+            HirExpressionKind::Ref(kind, inner) => {
+                if matches!(kind, radix_hir::HirRefKind::Mutable) {
+                    self.emit_space_method_error(
+                        DiagnosticId::SpaceMethodMutationDisallowed,
+                        SemanticErrorKind::TypeMismatch,
+                        method_name,
+                        expr.span,
+                    );
+                    let _ = self.validate_space_method_expr(method_name, inner, ctx, deps);
+                    return false;
+                }
+                self.validate_space_method_expr(method_name, inner, ctx, deps)
+            }
+            HirExpressionKind::Assign(target, value)
+            | HirExpressionKind::CopyInto { target, value } => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodMutationDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                let _ = self.validate_space_method_expr(method_name, target, ctx, deps);
+                let _ = self.validate_space_method_expr(method_name, value, ctx, deps);
+                false
+            }
+            HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodMutationDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                let _ = self.validate_space_method_expr(method_name, target, ctx, deps);
+                let _ = self.validate_space_method_expr(method_name, source, ctx, deps);
+                if let Some(rec) = recovery.as_deref() {
+                    let _ = self.validate_space_method_expr(method_name, rec, ctx, deps);
+                }
+                false
+            }
+            HirExpressionKind::SinkInto { sink, item } => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodMutationDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                let _ = self.validate_space_method_expr(method_name, sink, ctx, deps);
+                let _ = self.validate_space_method_expr(method_name, item, ctx, deps);
+                false
+            }
+            HirExpressionKind::Array(_)
+            | HirExpressionKind::Struct(..)
+            | HirExpressionKind::Tuple(..)
+            | HirExpressionKind::Ascribe {
+                entries: Some(_), ..
+            }
+            | HirExpressionKind::PointConstruct { .. }
+            | HirExpressionKind::FormatCall(..)
+            | HirExpressionKind::Format { .. }
+            | HirExpressionKind::Closure(..) => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodAllocationDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                false
+            }
+            HirExpressionKind::Route { .. }
+            | HirExpressionKind::CallDefault { .. }
+            | HirExpressionKind::Gradient { .. }
+            | HirExpressionKind::ReadLine => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodCallDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                false
+            }
+            HirExpressionKind::Error => false,
+            _ => {
+                self.emit_space_method_error(
+                    DiagnosticId::SpaceMethodControlFlowDisallowed,
+                    SemanticErrorKind::TypeMismatch,
+                    method_name,
+                    expr.span,
+                );
+                false
+            }
+        }
+    }
+
+    fn emit_space_method_error(
+        &mut self,
+        id: DiagnosticId,
+        kind: SemanticErrorKind,
+        method_name: Symbol,
+        span: Span,
+    ) {
+        let method = self.member_display_name(method_name);
+        self.errors
+            .push(SemanticError::from_id(id, kind, span).with_arg("method", method));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpaceMethodVisitState {
+    Unvisited,
+    Visiting,
+    Done,
+}
+
+struct SpaceMethodCheckCtx<'a> {
+    axis_order_by_def: &'a FxHashMap<DefId, u32>,
+    size_param_defs: &'a FxHashSet<DefId>,
+    method_index_by_def: &'a FxHashMap<DefId, usize>,
+    method_defs: &'a FxHashSet<DefId>,
+    states: Vec<SpaceMethodVisitState>,
+    deps_by_idx: Vec<Vec<DefId>>,
+    specs: Vec<Option<SpaceMethodSpec>>,
+    slots: &'a mut Vec<Option<HirSpaceMethod>>,
 }
 
 /// Convert a lowered [`HirSpaceExpr`] into a [`SpaceRef`] for domain specialization.

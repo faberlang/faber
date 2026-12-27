@@ -9131,3 +9131,39 @@ help = "make each coordinate or range bound match the axis's declared type"
 [diagnostics.E2007]
 message = "invalid `{spatium}` specialization on axis `{axis}`: {reason}"
 help = "supply `{magnitudo}` arguments that keep every axis domain expression valid"
+
+[diagnostics.E2008]
+message = "invalid result type `{ty}` for `{spatium}` method `{method}`"
+help = "return a concrete value type such as `{magnitudo}`, an integer, float, boolean, or text type"
+
+[diagnostics.E2009]
+message = "`{spatium}` method result type mismatch"
+help = "make the expression after `∴` match the declared return type"
+
+[diagnostics.E2010]
+message = "cyclic call in `{spatium}` method `{method}`"
+help = "remove direct or mutual recursion between `{spatium}` methods"
+
+[diagnostics.E2011]
+message = "arbitrary call is not allowed in `{spatium}` method `{method}`"
+help = "compute `{spatium}` methods from axes, `{magnitudo}` parameters, literals, and pure operators"
+
+[diagnostics.E2012]
+message = "`{spatium}` method `{method}` cannot capture external name `{name}`"
+help = "reference only axes and `{magnitudo}` parameters of the enclosing `{spatium}`"
+
+[diagnostics.E2013]
+message = "mutation is not allowed in `{spatium}` method `{method}`"
+help = "keep `{spatium}` method bodies as pure side-effect-free expressions"
+
+[diagnostics.E2014]
+message = "allocation is not allowed in `{spatium}` method `{method}`"
+help = "avoid heap or aggregate allocations inside `{spatium}` method expressions"
+
+[diagnostics.E2015]
+message = "unsupported control-flow or statement form in `{spatium}` method `{method}`"
+help = "use a single pure expression inside `{spatium}` methods"
+
+[diagnostics.E2016]
+message = "`{spatium}` method `{method}` cannot be assigned or initialized as a coordinate field"
+help = "assign only declared coordinate axes of the `{spatium}`"

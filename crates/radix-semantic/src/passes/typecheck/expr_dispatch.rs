@@ -876,9 +876,32 @@ impl TypeChecker<'_> {
                 }
                 check_space_expr(self, space);
                 self.validate_point_types_in_type(*target, expr.span);
+                let point_domain = match self.types.get(self.resolve_inferred_type(*target)).clone()
+                {
+                    Type::Point(space_ref) => self
+                        .types
+                        .resolve_space_ref_domain(&space_ref)
+                        .ok()
+                        .flatten(),
+                    _ => None,
+                };
                 for field in fields {
                     match &mut field.key {
-                        radix_hir::HirObjectKey::Ident(_) | radix_hir::HirObjectKey::String(_) => {}
+                        radix_hir::HirObjectKey::Ident(name) => {
+                            if let Some(domain) = &point_domain
+                                && domain.axis(*name).is_none()
+                                && domain.method(*name).is_some()
+                            {
+                                let field_span = field.value.as_ref().map_or(expr.span, |v| v.span);
+                                self.error_id_with_args(
+                                    SemanticErrorKind::AssignmentTargetInvalid,
+                                    radix_diagnostics::DiagnosticId::SpaceMethodNotWritableField,
+                                    field_span,
+                                    &[("method", self.member_display_name(*name))],
+                                );
+                            }
+                        }
+                        radix_hir::HirObjectKey::String(_) => {}
                         radix_hir::HirObjectKey::Computed(key_expr)
                         | radix_hir::HirObjectKey::Spread(key_expr) => {
                             self.check_expr(key_expr);
