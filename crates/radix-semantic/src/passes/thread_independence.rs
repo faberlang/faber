@@ -2362,6 +2362,24 @@ impl HirVisitor for BodyProof<'_> {
                     self.visit_expr(&arg.expr);
                 }
             }
+            // Space methods are statically checked expressions over point
+            // coordinates, not arbitrary user methods with unknown effects.
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if args.is_empty()
+                    && receiver.ty.is_some_and(|ty| {
+                        let ty = self.types.peel_access_marker(ty).1;
+                        let Type::Point(space) = self.types.get(ty) else {
+                            return false;
+                        };
+                        self.types
+                            .resolve_space_ref_domain_readonly(space)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|domain| domain.method(*name).is_some())
+                    }) =>
+            {
+                self.receiver(receiver);
+            }
             HirExpressionKind::MethodCall(receiver, name, _, args, _) => {
                 if is_access_intrinsic(
                     receiver,

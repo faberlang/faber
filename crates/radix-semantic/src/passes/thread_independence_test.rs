@@ -95,8 +95,7 @@ fn space_lane_positions_prove_permuted_shapes_and_reject_collisions() {
 
     let analyze = |index: &str| {
         let source = format!(
-            r#"+++ faber
-space Pixels {{
+            r#"space Pixels {{
     axis u32 row ∈ [2, 4]
     axis u32 col ∈ [1, 3, 4]
 }}
