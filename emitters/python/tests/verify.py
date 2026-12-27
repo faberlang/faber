@@ -266,6 +266,7 @@ _Failure, _recover, _tensor = m["_Failure"], m["_recover"], m["_tensor"]
 _lockstep, _range_len = m["_lockstep"], m["_range_len"]
 _order, _show, _equal = m["_order"], m["_show"], m["_equal"]
 _cell, _expand, _Byte, _Bits = m["_cell"], m["_expand"], m["_Byte"], m["_Bits"]
+_f32, _get, _filled = m["_f32"], m["_get"], m["_filled"]
 
 calls = 0
 def _foo_defaults():
@@ -323,6 +324,24 @@ assert _cell(-5, "saturating-word:u8") == 0
 assert isinstance(_cell(7, "b8"), _Byte)
 assert _expand({}, [2], "d64") == [Decimal(0), Decimal(0)]
 assert _expand({}, [2], "string") == ["", ""]
+vector = "vector:4:f32"
+matrix = "matrix:2:3:f32"
+assert _get(_expand({}, [2], vector), [2], [1]) == [_f32(0)] * 4
+assert _expand({}, [1], matrix) == [[[_f32(0)] * 3 for _ in range(2)]]
+for kind, value in [(vector, [1.1] * 4), (matrix, [[1.1] * 3 for _ in range(2)])]:
+    cell = _cell(value, kind)
+    lane = cell[0] if kind == vector else cell[0][0]
+    assert lane == _f32(1.1) and lane != 1.1
+    filled = _filled(value, [2], [2], kind)
+    value[0] = None
+    if kind == vector:
+        filled[0][0] = 7
+    else:
+        filled[0][0][0] = 7
+    assert filled[1] == cell
+zeros = _expand({}, [2], matrix)
+zeros[0][0][0] = 7
+assert zeros[1][0][0] == _f32(0)
 
 assert isinstance(_METHODS, dict)
 assert _tensor([1, 2, 3, 4], [2, 2]) == [1, 2, 3, 4]
