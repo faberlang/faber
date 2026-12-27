@@ -343,6 +343,17 @@ pub enum FileExportSnapshot {
         /// contract implementations.
         implements: Vec<radix_types::ContractRef>,
     },
+    /// Computational space identity and its imported axes and methods in declaration order.
+    Space {
+        /// Imported space definition in the consumer's definition namespace.
+        def_id: DefId,
+        /// Resolved space type in the consumer's type snapshot.
+        ty: TypeId,
+        /// Imported axes `(name, def_id)` in declaration order.
+        axes: Vec<(Symbol, DefId)>,
+        /// Imported methods `(name, def_id)` in declaration order.
+        methods: Vec<(Symbol, DefId)>,
+    },
 }
 
 /// Imported enum variant identity and payload contract.
@@ -1031,7 +1042,8 @@ pub struct FunctionProvenanceTableWire {
 /// Version 168 adds `proven_slices`, `proven_ats`, and `suffix_slices` to `ShapeObligationTableWire`
 /// and retires `Primitive::Char`.
 /// Version 169 adds `is_arena` to `HirFunction` flags in the FHIR sexp wire format.
-pub const SCHEMA_VERSION: u32 = 169;
+/// Version 170 serializes space declarations, space expressions, `PointConstruct`, and `Type::Space` / `Type::Point`.
+pub const SCHEMA_VERSION: u32 = 170;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

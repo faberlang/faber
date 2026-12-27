@@ -318,7 +318,25 @@ pub fn encode_hir_expression(v: &HirExpression, i: &Interner) -> Result<Sexp, Hi
         | K::ShapedConversion(_)
         | K::ShapedConversionAssign(_)
         | K::ShapedCompare(..) => super::hir_expr_places::encode(&v.kind, i)?,
-        K::PointConstruct { .. } | K::Error => {
+        K::PointConstruct {
+            space,
+            target,
+            fields,
+        } => node(
+            "point-construct",
+            [
+                super::hir_decl::encode_space_expr(space, i)?,
+                encode_u64(target.0.into()),
+                node(
+                    "fields",
+                    fields
+                        .iter()
+                        .map(|field| encode_object_field(field, i))
+                        .collect::<Result<Vec<_>, HirArtifactError>>()?,
+                ),
+            ],
+        ),
+        K::Error => {
             return Err(invalid("unsupported expression kind"));
         }
     };
@@ -670,6 +688,20 @@ pub fn decode_hir_expression(
                 source: Box::new(decode_hir_expression(source, i, types)?),
                 target,
                 entries,
+            }
+        }
+        ("point-construct", [space, target, fields]) => {
+            let (fields_tag, field_items) = index_tag(fields)?;
+            if fields_tag != "fields" {
+                return Err(invalid("expected fields list in point-construct"));
+            }
+            K::PointConstruct {
+                space: super::hir_decl::decode_space_expr(space, i, types)?,
+                target: super::hir_expr_scope::read_type(target, types)?,
+                fields: field_items
+                    .iter()
+                    .map(|field| decode_object_field(field, i, types))
+                    .collect::<Result<Vec<_>, _>>()?,
             }
         }
         (tag, args) => super::hir_expr_places::decode(tag, args, i, types)?,

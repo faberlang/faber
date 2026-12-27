@@ -208,6 +208,10 @@ pub enum RelocationDeclKind {
     Variant,
     /// Exported interface/contract (`implendum`) declaration.
     Interface,
+    /// Exported computational space (`spatium`) declaration.
+    Space,
+    /// Coordinate axis on a computational space (`owner_path` non-empty).
+    Axis,
     /// Exported transparent type alias (`typus`).
     TypeAlias,
     /// Exported constant / `praefixum` binding.
@@ -231,6 +235,8 @@ impl RelocationDeclKind {
             Self::Enum => "enum",
             Self::Variant => "variant",
             Self::Interface => "interface",
+            Self::Space => "space",
+            Self::Axis => "axis",
             Self::TypeAlias => "type_alias",
             Self::Const => "const",
             Self::Field => "field",
@@ -242,7 +248,10 @@ impl RelocationDeclKind {
     /// Returns `true` when this kind represents a member that requires a non-empty `owner_path`.
     #[must_use]
     pub const fn requires_owner_path(self) -> bool {
-        matches!(self, Self::Method | Self::Variant | Self::Field)
+        matches!(
+            self,
+            Self::Method | Self::Variant | Self::Field | Self::Axis
+        )
     }
 
     const fn tag_byte(self) -> u8 {
@@ -258,6 +267,8 @@ impl RelocationDeclKind {
             Self::Field => 9,
             Self::Route => 10,
             Self::Synthetic => 11,
+            Self::Space => 12,
+            Self::Axis => 13,
         }
     }
 }
@@ -1504,6 +1515,7 @@ fn collect_export_entries(
         SummaryExportKind::Struct { .. } => RelocationDeclKind::Struct,
         SummaryExportKind::Enum { .. } => RelocationDeclKind::Enum,
         SummaryExportKind::Interface { .. } => RelocationDeclKind::Interface,
+        SummaryExportKind::Space { .. } => RelocationDeclKind::Space,
         SummaryExportKind::Const { .. } => RelocationDeclKind::Const,
     };
 
@@ -1595,6 +1607,30 @@ fn collect_export_entries(
         }
         SummaryExportKind::Interface { nominal, .. } => {
             for method in &nominal.methods {
+                insert_summary_member(
+                    summary,
+                    RelocationDeclKind::Method,
+                    vec![decl_name.clone()],
+                    &method.name,
+                    method,
+                    local_ids,
+                    table,
+                )?;
+            }
+        }
+        SummaryExportKind::Space { space, .. } => {
+            for axis in &space.axes {
+                insert_summary_member(
+                    summary,
+                    RelocationDeclKind::Axis,
+                    vec![decl_name.clone()],
+                    &axis.name,
+                    axis,
+                    local_ids,
+                    table,
+                )?;
+            }
+            for method in &space.methods {
                 insert_summary_member(
                     summary,
                     RelocationDeclKind::Method,

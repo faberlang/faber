@@ -54,6 +54,10 @@ pub enum ExternalDefKind {
     Variant,
     /// Exported interface/contract (`implendum`) declaration.
     Interface,
+    /// Exported computational space (`spatium`) declaration.
+    Space,
+    /// Coordinate axis declared on a computational space.
+    Axis,
     /// Exported free function or callable declaration.
     Function,
     /// Method declared on a struct, enum, or interface.
@@ -417,6 +421,20 @@ fn collect_def_registry_for_parts(
                     registry.insert(*def_id);
                     for variant in variants {
                         registry.insert(variant.def_id);
+                    }
+                }
+                crate::artifact::FileExportSnapshot::Space {
+                    def_id,
+                    axes,
+                    methods,
+                    ..
+                } => {
+                    registry.insert(*def_id);
+                    for (_, axis_def) in axes {
+                        registry.insert(*axis_def);
+                    }
+                    for (_, method_def) in methods {
+                        registry.insert(*method_def);
                     }
                 }
                 crate::artifact::FileExportSnapshot::Type {
@@ -3153,21 +3171,67 @@ fn validate_referential_integrity_inner(
                 if let Some(derived) = &space.derived {
                     validate_space_expr(derived, checks)?;
                 }
-                for axis in &space.axes {
+                for (idx, axis) in space.axes.iter().enumerate() {
+                    checks.check_def(axis.def_id)?;
                     checks.check_symbol(axis.name)?;
                     checks.check_type(axis.ty)?;
+                    if axis.order as usize != idx {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "hir",
+                            detail: format!(
+                                "space axis order {} does not match declaration index {}",
+                                axis.order, idx
+                            ),
+                        });
+                    }
+                    if space.axis_lookup.get(&axis.name) != Some(&axis.def_id) {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "hir",
+                            detail: "space axis_lookup does not match declared axes".to_owned(),
+                        });
+                    }
+                    for ann in &axis.annotations {
+                        validate_annotation(ann, checks)?;
+                    }
                     validate_expr(&axis.domain, checks)?;
                 }
+                if space.axis_lookup.len() != space.axes.len() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "space axis_lookup count does not match declared axes".to_owned(),
+                    });
+                }
                 for constraint in &space.constraints {
+                    for ann in &constraint.annotations {
+                        validate_annotation(ann, checks)?;
+                    }
                     validate_expr(&constraint.predicate, checks)?;
                 }
                 for method in &space.methods {
+                    checks.check_def(method.def_id)?;
                     checks.check_symbol(method.name)?;
                     checks.check_type(method.ret_ty)?;
                     for &dep in &method.axis_deps {
                         checks.check_def(dep)?;
                     }
+                    if space.method_lookup.get(&method.name) != Some(&method.def_id) {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "hir",
+                            detail: "space method_lookup does not match declared methods"
+                                .to_owned(),
+                        });
+                    }
+                    for ann in &method.annotations {
+                        validate_annotation(ann, checks)?;
+                    }
                     validate_expr(&method.body, checks)?;
+                }
+                if space.method_lookup.len() != space.methods.len() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "space method_lookup count does not match declared methods"
+                            .to_owned(),
+                    });
                 }
             }
         }
@@ -3181,8 +3245,18 @@ fn validate_referential_integrity_inner(
         checks.check_hir(space.id)?;
         match &space.kind {
             radix_hir::HirSpaceExprKind::Named { def_id, path } => {
+                if path.is_empty() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "space named reference path must not be empty".to_owned(),
+                    });
+                }
                 if let Some(def_id) = def_id {
-                    checks.check_def(*def_id)?;
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Space],
+                        "space reference",
+                    )?;
                 }
                 for sym in path {
                     checks.check_symbol(*sym)?;
@@ -3215,6 +3289,9 @@ fn validate_referential_integrity_inner(
             radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
                 validate_space_expr(base, checks)?;
                 for constraint in constraints {
+                    for ann in &constraint.annotations {
+                        validate_annotation(ann, checks)?;
+                    }
                     validate_expr(&constraint.predicate, checks)?;
                 }
             }
@@ -4611,7 +4688,7 @@ fn validate_referential_integrity_inner(
                 }
             }
             radix_types::Type::Space(def_id) => {
-                checks.check_def(*def_id)?;
+                checks.check_def_with_kinds(*def_id, &[ExternalDefKind::Space], "type space")?;
             }
             radix_types::Type::Point(space) => {
                 fn check_space_ref(
@@ -4619,7 +4696,11 @@ fn validate_referential_integrity_inner(
                     checks: &IntegrityChecks<'_>,
                 ) -> Result<(), HirArtifactError> {
                     match space {
-                        radix_types::SpaceRef::Named(def_id) => checks.check_def(*def_id),
+                        radix_types::SpaceRef::Named(def_id) => checks.check_def_with_kinds(
+                            *def_id,
+                            &[ExternalDefKind::Space],
+                            "point space",
+                        ),
                         radix_types::SpaceRef::Specialize { base, args } => {
                             check_space_ref(base, checks)?;
                             for arg in args {
@@ -5017,6 +5098,7 @@ fn validate_referential_integrity_inner(
                                 ExternalDefKind::Interface,
                                 ExternalDefKind::TypeAlias,
                                 ExternalDefKind::Const,
+                                ExternalDefKind::Space,
                             ],
                             "file export type",
                         )?;
@@ -5124,6 +5206,47 @@ fn validate_referential_integrity_inner(
                         for param in &method.sig.params {
                             checks.check_type(param.ty)?;
                         }
+                    }
+                }
+                FileExportSnapshot::Space {
+                    def_id,
+                    ty,
+                    axes,
+                    methods,
+                } => {
+                    checks.check_def_with_kinds(
+                        *def_id,
+                        &[ExternalDefKind::Space],
+                        "file export space",
+                    )?;
+                    checks.check_type(*ty)?;
+                    if !matches!(
+                        checks.types.get(ty.0 as usize),
+                        Some(radix_types::Type::Space(type_def)) if type_def == def_id
+                    ) {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "resolver",
+                            detail: format!(
+                                "space export definition id {} does not match its space type",
+                                def_id.0
+                            ),
+                        });
+                    }
+                    for (axis_name, axis_def) in axes {
+                        checks.check_symbol(*axis_name)?;
+                        checks.check_def_with_kinds(
+                            *axis_def,
+                            &[ExternalDefKind::Axis],
+                            "file export space axis",
+                        )?;
+                    }
+                    for (method_name, method_def) in methods {
+                        checks.check_symbol(*method_name)?;
+                        checks.check_def_with_kinds(
+                            *method_def,
+                            &[ExternalDefKind::Method],
+                            "file export space method",
+                        )?;
                     }
                 }
             }

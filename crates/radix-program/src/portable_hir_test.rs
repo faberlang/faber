@@ -781,3 +781,107 @@ fn mounted_commands_retain_global_bindings_and_implicit_console_in_portable_hir(
         }
     }
 }
+
+#[test]
+fn multi_module_space_portable_hir_roundtrip_preserves_identities_and_order() {
+    let dir = temp_root("portable-hir-spaces");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"spaces-demo\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/geom.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nspace Grid<size N> {\n    axis size row ∈ [0, 1]\n    axis size col ∈ [0, 1]\n    with row ≺ col\n    without col ≡ 0\n    fn score() → size ∴ row + col\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./geom\" let geom\n\n@ public\nspace Local = geom.Grid<size 8> {\n    with col ≡ 1\n}\n\n@ public\nfn id_point(point<geom.Grid<size 8>> p) → point<geom.Grid<size 8>> {\n    return p\n}\n",
+    )
+    .unwrap();
+
+    let config = Config::default()
+        .with_target(radix_module::codegen::Target::HirFhir)
+        .with_locale_pack(
+            radix_module::locale::LocalePack::from_toml_path(
+                radix_module::locale::workspace_locale_pack_path("en"),
+            )
+            .expect("en pack"),
+        );
+    let package = analyze_package(&config, &dir.join("src/main.fab"), &test_seams())
+        .expect("multi-module space package must analyze");
+    assert_eq!(package.nodes.len(), 2);
+
+    for node in package.nodes.values() {
+        let unit = &node.analysis;
+        let rel = if node.is_entry {
+            "src/main.fab"
+        } else {
+            "src/geom.fab"
+        };
+        let artifact = radix_module::hir::serialize::from_analyzed(unit, "", rel);
+
+        let wire = radix_hir_fhir::encode_sexp(&artifact).expect("encode space sexp");
+        let restored = radix_hir_fhir::decode_sexp(&wire).expect("decode space sexp");
+        assert_eq!(restored.hir, unit.hir, "legacy sexp HIR mismatch for {rel}");
+        assert_eq!(
+            restored.types,
+            unit.types.snapshot(),
+            "legacy sexp types mismatch for {rel}"
+        );
+
+        let canon =
+            radix_hir_fhir::encode_canonical_sexp(&artifact).expect("encode canonical space sexp");
+        let canon_doc =
+            radix_hir_fhir::decode_canonical_sexp(&canon).expect("decode canonical space sexp");
+        assert_eq!(
+            canon_doc.artifact.hir, unit.hir,
+            "canonical HIR mismatch for {rel}"
+        );
+        assert_eq!(
+            canon_doc.artifact.types,
+            unit.types.snapshot(),
+            "canonical types mismatch for {rel}"
+        );
+
+        let mut fmt2_artifact = artifact.clone();
+        if !node.is_entry {
+            assert!(
+                fmt2_artifact.provider_units.is_empty(),
+                "leaf module should have no carried provider units"
+            );
+        } else {
+            fmt2_artifact.provider_units.clear();
+        }
+        fmt2_artifact
+            .hir
+            .items
+            .retain(|item| !matches!(item.kind, radix_hir::HirItemKind::Import(_)));
+        for item in &mut fmt2_artifact.hir.items {
+            item.annotations.clear();
+        }
+        fmt2_artifact.resolver.namespace_exports.clear();
+        fmt2_artifact.resolver.file_interfaces.clear();
+        fmt2_artifact.resolver.used_namespaces.clear();
+        fmt2_artifact.resolver.imported_nominal_types.clear();
+        fmt2_artifact
+            .resolver
+            .ambiguous_imported_nominal_types
+            .clear();
+        fmt2_artifact.resolver.module_bindings.clear();
+        let fmt2 =
+            radix_hir_fhir::encode_format2_sexp(&fmt2_artifact).expect("encode format2 space");
+        assert!(
+            fmt2.contains("space-decl"),
+            "format2 must serialize space-decl for {rel}: {fmt2}"
+        );
+        if node.is_entry {
+            assert!(
+                fmt2.contains("(point "),
+                "format2 must serialize point<...> type for {rel}: {fmt2}"
+            );
+        }
+    }
+}
