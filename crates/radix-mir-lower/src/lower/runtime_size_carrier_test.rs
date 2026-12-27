@@ -69,3 +69,40 @@ fn only_unwitnessed_size_parameters_get_hidden_scalar_formals() {
         Some(&hidden_witness)
     );
 }
+
+#[test]
+fn method_hidden_size_witness_uses_absolute_parameter_ordinal() {
+    use radix_hir::shape_obligations::ShapeRelationBoundary;
+    use radix_mir::{MirOperand, MirPlace, MirShapeExpr};
+
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter: 2 }));
+    let mut builder = super::super::FunctionBuilder::new(&types);
+    builder.signature.formal_parameter_offset = 1;
+    for id in [100, 101] {
+        builder.add_param(
+            radix_hir::DefId(id),
+            Symbol(id),
+            number,
+            radix_hir::HirParamMode::Owned,
+            Span::default(),
+        );
+    }
+    builder.add_missing_size_carrier_params(&[&size_param(1, 1)], Span::default());
+    let mut arguments = Vec::new();
+    let shape = builder
+        .lower_runtime_shape_source(
+            RuntimeExtentId::ScalarParameter { parameter: 2 },
+            &mut arguments,
+            None,
+            ShapeRelationBoundary::FunctionEntry,
+            0,
+        )
+        .expect("hidden size carrier should resolve");
+    assert_eq!(shape, MirShapeExpr::ScalarArgument { argument: 0 });
+    assert_eq!(
+        arguments,
+        vec![MirOperand::Place(MirPlace::local(builder.storage.params[2].local))]
+    );
+}

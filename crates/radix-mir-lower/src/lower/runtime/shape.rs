@@ -513,6 +513,22 @@ impl FunctionBuilder<'_> {
                 }
                 Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis })
             }
+            RuntimeExtentId::ScalarParameter { parameter }
+                if boundary != ShapeRelationBoundary::Call
+                    && self
+                        .signature
+                        .hidden_size_start
+                        .is_some_and(|start| parameter >= start) =>
+            {
+                let operand = self
+                    .storage
+                    .params
+                    .get(parameter as usize)
+                    .map(|param| MirOperand::Place(MirPlace::local(param.local)))
+                    .ok_or_else(|| "runtime shape hidden size parameter is out of range".to_owned())?;
+                let argument = append_runtime_shape_argument(arguments, operand)?;
+                Ok(MirShapeExpr::ScalarArgument { argument })
+            }
             RuntimeExtentId::ScalarParameter { parameter } => parameter_shape(self, arguments, parameter, None),
             RuntimeExtentId::FunctionParameterAxis { parameter, axis } => {
                 if boundary == ShapeRelationBoundary::Call {
