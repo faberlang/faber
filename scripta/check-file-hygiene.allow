@@ -187,7 +187,6 @@
 5467 crates/radix-mir-clif/tests/link_and_run.rs
 4188 crates/radix-mir-fmir/src/device_payload_test.rs
 5728 crates/radix-mir-lower/src/lower/control_test.rs
-6321 crates/radix-module/src/locale_test.rs
 5587 crates/radix-module/src/program/compile_test.rs
 6093 crates/radix-parser/src/mod_test.rs
 4282 crates/radix-semantic/src/passes/resolve_test.rs
