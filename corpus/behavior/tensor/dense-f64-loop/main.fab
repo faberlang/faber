@@ -37,12 +37,14 @@ main {
     for exclusive 3 {
         cells[[0, 0]] ← cells[[0, 0]] + alias[[0, 0]]
     }
+
     assert alias[[0, 0]] ≡ 32.0
 
     for exclusive 2 {
         bump(mut cells)
         cells[[0, 0]] ← cells[[0, 0]] + alias[[0, 0]]
     }
+
     assert alias[[0, 0]] ≡ 134.0
     console.out ⇇ "ok\n"
 }
