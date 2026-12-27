@@ -1,0 +1,14 @@
+#!/bin/bash
+# Usage from the checkout root: bash tools/resident-spike/compare-bfab <baseline-ref> <save-directory>
+# Build both implementations with the same reader and digest code. Use trusted revisions only.
+set -euo pipefail
+base=$(git rev-parse --verify "$1^{commit}")
+cargo build --locked -p handroll --release
+out=${CARGO_TARGET_DIR:-target}
+dir=$(mktemp -d "$out/bfab.XXXXXXXX")
+git show "$base:crates/radix-sexp/src/bfab.rs" > "$dir/before.rs"
+cp crates/radix-sexp/src/bfab.rs "$dir/after.rs"
+cp crates/radix-sexp/src/sexp.rs "$dir/sexp.rs"
+cp tools/resident-spike/paired-encode.rs "$dir/main.rs"
+rustc --edition 2024 -O -L "dependency=$out/release/deps" --extern "handroll=$out/release/libhandroll.rlib" "$dir/main.rs" -o "$dir/compare"
+"$dir/compare" "$2"
