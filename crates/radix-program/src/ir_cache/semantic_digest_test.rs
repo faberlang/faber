@@ -882,7 +882,7 @@ fn injected_serialization_failures_fail_closed_and_never_hash_error_text() {
     ));
 
     // Also verify schema version constant is pinned at v1.
-    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 1);
+    assert_eq!(SEMANTIC_DIGEST_SCHEMA_VERSION, 2);
     assert_eq!(
         SummaryConstValue::FloatBits(0.0_f64.to_bits()),
         SummaryConstValue::FloatBits(0)
@@ -1062,4 +1062,54 @@ fn space_semantic_digest_invalidates_on_axis_method_order_and_derived_changes() 
     )
     .expect("derived summary");
     assert_ne!(base_digest, expect_provable(&derived_sum));
+}
+
+#[test]
+fn space_method_size_bindings_roundtrip_and_change_digest() {
+    use radix_semantic::file_interface::{
+        InterfaceIndexSnapshot, InterfaceSpaceAxisValue, InterfaceSpaceDomain,
+        InterfaceSpaceDomainMethod, InterfaceSpaceExport, InterfaceSpacePredicateExpr,
+    };
+    let make_summary = |value| {
+        let mut iface = FileInterface::new();
+        iface.insert(FileExport {
+            name: "Product".into(),
+            kind: FileExportKind::Space(InterfaceSpaceExport {
+                name: "Product".into(),
+                params: vec![],
+                axes: vec![],
+                methods: vec![],
+                is_derived: true,
+                domain: Some(InterfaceSpaceDomain {
+                    type_param_names: vec![],
+                    axes: vec![],
+                    methods: vec![InterfaceSpaceDomainMethod {
+                        name: "limit".into(),
+                        return_ty: InterfaceTypeSnapshot::Primitive(Primitive::Unsigned),
+                        axis_deps: vec![],
+                        size_bindings: vec![(
+                            "Side".into(),
+                            InterfaceIndexSnapshot::Literal(value),
+                        )],
+                    }],
+                    predicate: InterfaceSpacePredicateExpr::Value(InterfaceSpaceAxisValue::Bool(
+                        true,
+                    )),
+                }),
+            }),
+        });
+        DeclarationSummary::from_file_interface(
+            module_id("spaces", "1", "root", "grid.fab"),
+            &iface,
+        )
+        .unwrap()
+    };
+    let original = make_summary(16);
+    let encoded = original.to_canonical_json().unwrap();
+    let decoded = DeclarationSummary::from_canonical_json(&encoded).unwrap();
+    assert_eq!(original, decoded);
+    assert_ne!(
+        expect_provable(&original),
+        expect_provable(&make_summary(3))
+    );
 }

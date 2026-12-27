@@ -349,6 +349,17 @@ pub struct SpaceMethodSpec {
     /// Enclosing space axes referenced by this method (direct or transitive),
     /// deduplicated and ordered by axis declaration order.
     pub axis_deps: Vec<DefId>,
+    /// Original method size parameters and their current specialized index expressions.
+    pub size_bindings: Vec<(LexSymbol, IndexId)>,
+}
+
+/// Name collision in a Cartesian product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceProductError {
+    /// Both sides expose the same axis name or identity.
+    Axis(LexSymbol),
+    /// A method conflicts with another method or an axis.
+    Method(LexSymbol),
 }
 
 /// Unary operator in a normalized static `spatium` membership predicate.
@@ -1026,17 +1037,29 @@ impl SpaceDomainMetrics {
 impl SpaceDomainSpec {
     /// Combine independent axes and predicates in Cartesian product order.
     /// Returns the first conflicting axis name when either identity or name overlaps.
-    pub fn product_axes_and_predicate(
-        &self,
-        right: &Self,
-    ) -> Result<(Vec<SpaceAxisSpec>, SpacePredicateExpr), LexSymbol> {
+    pub fn product(&self, right: &Self) -> Result<Self, SpaceProductError> {
         for axis in &right.axes {
             if self
                 .axes
                 .iter()
                 .any(|left| left.name == axis.name || left.def_id == axis.def_id)
             {
-                return Err(axis.name);
+                return Err(SpaceProductError::Axis(axis.name));
+            }
+        }
+        for method in &self.methods {
+            if right.axes.iter().any(|axis| axis.name == method.name)
+                || right
+                    .methods
+                    .iter()
+                    .any(|other| other.name == method.name || other.def_id == method.def_id)
+            {
+                return Err(SpaceProductError::Method(method.name));
+            }
+        }
+        for method in &right.methods {
+            if self.axes.iter().any(|axis| axis.name == method.name) {
+                return Err(SpaceProductError::Method(method.name));
             }
         }
         let mut axes = self.axes.clone();
@@ -1047,10 +1070,19 @@ impl SpaceDomainSpec {
         }));
         let mut predicate = right.predicate.clone();
         predicate.offset_axes(offset);
-        Ok((
+        let mut methods = self.methods.clone();
+        let method_offset = methods.len() as u32;
+        methods.extend(right.methods.iter().cloned().map(|mut method| {
+            method.order += method_offset;
+            method
+        }));
+        Ok(Self {
+            space_def_id: self.space_def_id,
+            type_param_names: self.type_param_names.clone(),
             axes,
-            SpacePredicateExpr::conjoin(self.predicate.clone(), predicate),
-        ))
+            methods,
+            predicate: SpacePredicateExpr::conjoin(self.predicate.clone(), predicate),
+        })
     }
 
     /// Number of coordinate axes (rank) in this space.
@@ -1228,11 +1260,19 @@ impl SpaceDomainSpec {
             .substitute(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
 
+        let mut methods = self.methods.clone();
+        for method in &mut methods {
+            for (_, index) in &mut method.size_bindings {
+                *index = substitute_index_expr(types, *index, &subst)
+                    .map_err(SpaceSpecializeError::PredicateArithmetic)?;
+            }
+        }
+
         Ok(Self {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
-            methods: self.methods.clone(),
+            methods,
             predicate,
         })
     }
@@ -1365,11 +1405,24 @@ impl SpaceDomainSpec {
             .substitute_readonly(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
 
+        let mut methods = self.methods.clone();
+        for method in &mut methods {
+            for (_, index) in &mut method.size_bindings {
+                if let IndexExpr::Param(name) = types.get_index(*index) {
+                    *index = subst.get(name).copied().unwrap_or(*index);
+                } else if index_expr_references_subst(*index, types, &subst) {
+                    return Err(SpaceSpecializeError::PredicateArithmetic(
+                        IndexArithmeticError::NotScalar,
+                    ));
+                }
+            }
+        }
+
         Ok(Self {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
-            methods: self.methods.clone(),
+            methods,
             predicate,
         })
     }

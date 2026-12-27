@@ -388,30 +388,35 @@ impl TypeChecker<'_> {
                 let left = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
                 let right =
                     self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
-                if let (radix_syntax::SpaceBinOp::Product, Some(mut left), Some(right)) =
+                if let (radix_syntax::SpaceBinOp::Product, Some(left), Some(right)) =
                     (op, left, right)
                 {
-                    match left.product_axes_and_predicate(&right) {
-                        Ok((axes, predicate))
-                            if left.methods.is_empty() && right.methods.is_empty() =>
-                        {
-                            left.axes = axes;
-                            left.predicate = predicate;
+                    match left.product(&right) {
+                        Ok(product) => {
                             return self
-                                .validate_space_domain_metrics(&left, span)
-                                .then_some(left);
+                                .validate_space_domain_metrics(&product, span)
+                                .then_some(product);
                         }
-                        Err(name) => self.error_id_with_args(
-                            SemanticErrorKind::DefinitionDuplicate,
-                            DiagnosticId::SpaceDuplicateAxis,
-                            span,
-                            &[(
-                                "name",
-                                self.interner
-                                    .map_or_else(String::new, |i| i.resolve(name).to_owned()),
-                            )],
-                        ),
-                        _ => {}
+                        Err(error) => {
+                            let (id, name) = match error {
+                                radix_types::space::SpaceProductError::Axis(name) => {
+                                    (DiagnosticId::SpaceDuplicateAxis, name)
+                                }
+                                radix_types::space::SpaceProductError::Method(name) => {
+                                    (DiagnosticId::SpaceDuplicateMethod, name)
+                                }
+                            };
+                            self.error_id_with_args(
+                                SemanticErrorKind::DefinitionDuplicate,
+                                id,
+                                span,
+                                &[(
+                                    "name",
+                                    self.interner
+                                        .map_or_else(String::new, |i| i.resolve(name).to_owned()),
+                                )],
+                            );
+                        }
                     }
                 }
                 None
@@ -1047,7 +1052,15 @@ impl TypeChecker<'_> {
             self.check_space_method_at(idx, &mut ctx);
         }
 
-        let specs: Vec<SpaceMethodSpec> = ctx.specs.into_iter().flatten().collect();
+        let mut specs: Vec<SpaceMethodSpec> = ctx.specs.into_iter().flatten().collect();
+        let size_bindings: Vec<_> = type_params
+            .iter()
+            .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+            .map(|p| (p.name, self.types.intern_index(IndexExpr::Param(p.name))))
+            .collect();
+        for spec in &mut specs {
+            spec.size_bindings = size_bindings.clone();
+        }
         *methods = slots
             .into_iter()
             .map(|slot| slot.expect("checked method slot must be restored"))
@@ -1108,6 +1121,7 @@ impl TypeChecker<'_> {
             order: u32::try_from(idx).unwrap_or(u32::MAX),
             return_ty: resolved_ret,
             axis_deps: ordered_deps,
+            size_bindings: Vec::new(),
         });
         ctx.slots[idx] = Some(method);
         ctx.states[idx] = SpaceMethodVisitState::Done;
@@ -2807,6 +2821,12 @@ fn reconstruct_base_space_domain(
         axis_specs.push(spec);
     }
 
+    let size_bindings: Vec<_> = space
+        .type_params
+        .iter()
+        .filter(|p| p.kind == radix_syntax::GenericParamKind::Size)
+        .map(|p| (p.name, types.intern_index(IndexExpr::Param(p.name))))
+        .collect();
     let method_specs: Vec<SpaceMethodSpec> = space
         .methods
         .iter()
@@ -2817,6 +2837,7 @@ fn reconstruct_base_space_domain(
             order: u32::try_from(idx).unwrap_or(u32::MAX),
             return_ty: method.ret_ty,
             axis_deps: method.axis_deps.clone(),
+            size_bindings: size_bindings.clone(),
         })
         .collect();
 
@@ -3047,7 +3068,7 @@ fn reconstruct_hir_space_expr(
             op: radix_syntax::SpaceBinOp::Product,
             right,
         } => {
-            let mut left = reconstruct_hir_space_expr(
+            let left = reconstruct_hir_space_expr(
                 left,
                 size_params,
                 numeric_params,
@@ -3065,13 +3086,8 @@ fn reconstruct_hir_space_expr(
                 resolver,
                 error_type,
             )?;
-            if !left.methods.is_empty() || !right.methods.is_empty() {
-                return None;
-            }
-            let (axes, predicate) = left.product_axes_and_predicate(&right).ok()?;
-            left.axes = axes;
-            left.predicate = predicate;
-            left.metrics(types).is_ok().then_some(left)
+            let product = left.product(&right).ok()?;
+            product.metrics(types).is_ok().then_some(product)
         }
         HirSpaceExprKind::Binary { .. } => None,
     }
