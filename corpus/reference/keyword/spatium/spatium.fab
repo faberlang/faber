@@ -12,6 +12,7 @@ syntax = "space Patch<size Side> { axis size edge ∈ [2, 4, 8] }"
 aliases = ["space", "point"]
 related = ["axis", "itera"]
 locale = "en"
+no_expected = "prints-nothing"
 
 [case.expect]
 check_only = true
@@ -56,6 +57,7 @@ fn visit() → void {
     for from Patches at [i, j] let [e, c] {
         let unsigned ? ← e * e * c
     }
+
     for from Patches let p {
         let unsigned ? ← inspect(p)
     }
