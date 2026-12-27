@@ -311,7 +311,11 @@ impl FunctionBuilder<'_> {
                     .map(Vec::len)
                     .or_else(|| self.tensor_shape_rank(*shape));
                 match rank {
-                    Some(rank) if matches!(mode, HirForMode::From) && has_coordinates && rank == coordinate_count => {
+                    Some(rank)
+                        if matches!(mode, HirForMode::From | HirForMode::Ref)
+                            && has_coordinates
+                            && rank == coordinate_count =>
+                    {
                         CollectionIteraKind::Shaped { element: *elem, rank, literal, matrix: false }
                     }
                     Some(1) if matches!(mode, HirForMode::From) && !has_coordinates => {
@@ -325,7 +329,11 @@ impl FunctionBuilder<'_> {
                 let literal_matrix = dimensions
                     .as_ref()
                     .is_some_and(|dims| dims.len() == 2 && dims.iter().all(|dim| u8::try_from(*dim).is_ok()));
-                if matches!(mode, HirForMode::From) && has_coordinates && coordinate_count == 2 && literal_matrix {
+                if matches!(mode, HirForMode::From | HirForMode::Ref)
+                    && has_coordinates
+                    && coordinate_count == 2
+                    && literal_matrix
+                {
                     CollectionIteraKind::Shaped { element: *elem, rank: 2, literal: dimensions, matrix: true }
                 } else {
                     CollectionIteraKind::Unsupported
@@ -809,7 +817,20 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
-        if let (CollectionIteraKind::Array(_), [(coordinate, _)]) = (&collection_kind, iter.coordinates) {
+        if let (
+            CollectionIteraKind::Array(_)
+            | CollectionIteraKind::Queue(_)
+            | CollectionIteraKind::Stack(_)
+            | CollectionIteraKind::SetElements(_)
+            | CollectionIteraKind::Text(_)
+            | CollectionIteraKind::Bytes(_)
+            | CollectionIteraKind::Cursor(_)
+            | CollectionIteraKind::AsyncCursor(_)
+            | CollectionIteraKind::MapValues(_)
+            | CollectionIteraKind::Tensor(_, _),
+            [(coordinate, _)],
+        ) = (&collection_kind, iter.coordinates)
+        {
             self.bindings
                 .insert(*coordinate, LocalBinding { local: index, ty: numerus });
         }
@@ -897,6 +918,15 @@ impl FunctionBuilder<'_> {
                     .projections
                     .push(MirProjection::Index(source_index));
                 self.lower_map_entry_key_binding(iter, *key, key_place, map_place)
+            } else if let CollectionIteraKind::MapKeys(key) = &collection_kind
+                && !iter.coordinates.is_empty()
+            {
+                let mut key_place = iteration_place;
+                key_place
+                    .projections
+                    .push(MirProjection::Index(source_index));
+                let key_local = self.bind_map_key_coordinates(iter, *key, key_place);
+                MirOperand::Place(MirPlace::local(key_local))
             } else if matches!(&collection_kind, CollectionIteraKind::Queue(_) | CollectionIteraKind::Stack(_)) {
                 // Opaque queue/stack handles need runtime indexing, not physical projections.
                 self.runtime_call_value(
@@ -2866,6 +2896,22 @@ impl FunctionBuilder<'_> {
         });
         self.bindings
             .insert(iter.binding, LocalBinding { local: binding, ty: binding_ty });
+        let coordinate_local = match iter.coordinates {
+            [(coordinate, coord_name)] => {
+                let local = self.next_local_id();
+                self.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: Some(*coord_name),
+                    ty: numerus,
+                    mutable: false,
+                    span: iter.span,
+                });
+                self.bindings
+                    .insert(*coordinate, LocalBinding { local, ty: numerus });
+                Some(local)
+            }
+            _ => None,
+        };
 
         let after_id = self.fresh_block(iter.span);
         let mut cases = Vec::new();
@@ -2889,6 +2935,14 @@ impl FunctionBuilder<'_> {
                     .projections
                     .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
                 self.assign(MirPlace::local(binding), MirOperand::Place(indexed), binding_ty, iter.span);
+                if let Some(coord_local) = coordinate_local {
+                    self.assign(
+                        MirPlace::local(coord_local),
+                        MirOperand::Constant(MirConstant::Int(lane)),
+                        numerus,
+                        iter.span,
+                    );
+                }
                 let lane_end = self.fresh_block(iter.span);
                 self.scopes.breakables.push(BreakableContext {
                     perge_target: Some(lane_end),
@@ -2919,16 +2973,15 @@ impl FunctionBuilder<'_> {
         Some(())
     }
 
-    /// Bind a snapshotted map key, then return the live map's value projection.
+    /// Bind a snapshotted map key into `iter.coordinates`, returning the local holding the key.
     /// A tuple key is destructured even with one part, matching analyzed coordinate
     /// types. Analysis must establish coordinate/key-part arity; this helper uses zip.
-    pub(super) fn lower_map_entry_key_binding(
+    fn bind_map_key_coordinates(
         &mut self,
         iter: &ArrayIteraLowering<'_>,
         key: TypeId,
         key_read: MirPlace,
-        map_place: MirPlace,
-    ) -> MirOperand {
+    ) -> MirLocalId {
         let key_ty = MirType::semantic(key);
         let key_local = self.next_local_id();
         let key_is_tuple = matches!(self.normalized_type(key), Type::Tuple(_));
@@ -2940,7 +2993,7 @@ impl FunctionBuilder<'_> {
             id: key_local,
             name: single.map(|(_, name)| name),
             ty: key_ty,
-            mutable: true,
+            mutable: false,
             span: iter.span,
         });
         self.assign(MirPlace::local(key_local), MirOperand::Place(key_read), key_ty, iter.span);
@@ -2959,7 +3012,7 @@ impl FunctionBuilder<'_> {
                     id: part_local,
                     name: Some(*name),
                     ty: part_ty,
-                    mutable: true,
+                    mutable: false,
                     span: iter.span,
                 });
                 let mut part_read = MirPlace::local(key_local);
@@ -2973,6 +3026,20 @@ impl FunctionBuilder<'_> {
                     .insert(*coordinate, LocalBinding { local: part_local, ty: part_ty });
             }
         }
+        key_local
+    }
+
+    /// Bind a snapshotted map key, then return the live map's value projection.
+    /// A tuple key is destructured even with one part, matching analyzed coordinate
+    /// types. Analysis must establish coordinate/key-part arity; this helper uses zip.
+    pub(super) fn lower_map_entry_key_binding(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        key: TypeId,
+        key_read: MirPlace,
+        map_place: MirPlace,
+    ) -> MirOperand {
+        let key_local = self.bind_map_key_coordinates(iter, key, key_read);
         let mut value_read = map_place;
         value_read
             .projections

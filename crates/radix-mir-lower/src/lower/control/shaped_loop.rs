@@ -30,7 +30,11 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let element_ty = MirType::semantic(element);
+        let element_ty = if matches!(iter.mode, super::HirForMode::Ref) {
+            MirType::semantic(self.types.primitive(Primitive::Int))
+        } else {
+            MirType::semantic(element)
+        };
         let binding = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
             id: binding,
@@ -187,7 +191,29 @@ impl FunctionBuilder<'_> {
         loop_after_id: MirBlockId,
     ) -> Option<()> {
         let numerus = self.bindings.get(&iter.coordinates.first()?.0)?.ty;
-        if self.is_device_lowering() {
+        if matches!(iter.mode, super::HirForMode::Ref) {
+            let mut coordinate_locals = Vec::with_capacity(iter.coordinates.len());
+            for (def_id, _) in iter.coordinates {
+                let Some(coord) = self.bindings.get(def_id) else {
+                    self.errors
+                        .push(MirError::validation(iter.iter.span, "shaped itera coordinate has no binding"));
+                    return None;
+                };
+                coordinate_locals.push(coord.local);
+            }
+            let mut linear = MirOperand::Place(MirPlace::local(coordinate_locals[0]));
+            for (axis, coord_local) in coordinate_locals.iter().enumerate().skip(1) {
+                let scaled = self.binary_temp(MirBinOp::Mul, linear, bounds[axis].clone(), numerus, iter.span);
+                linear = self.binary_temp(
+                    MirBinOp::Add,
+                    scaled,
+                    MirOperand::Place(MirPlace::local(*coord_local)),
+                    numerus,
+                    iter.span,
+                );
+            }
+            self.assign(MirPlace::local(binding), linear, numerus, iter.span);
+        } else if self.is_device_lowering() {
             // A device body reads its element through one linear place projection;
             // the host index list (`TensorGet`) has no device form.
             let mut coordinate_locals = Vec::with_capacity(iter.coordinates.len());
@@ -308,31 +334,36 @@ impl FunctionBuilder<'_> {
             iter.span,
         );
         let body_id = self.fresh_block(iter.body.span);
-        let cases = (0..u16::from(rows) * u16::from(columns))
-            .map(|offset| MirSwitchCase {
-                value: MirConstant::Int(i64::from(offset)),
-                target: self.fresh_block(iter.span),
-            })
-            .collect::<Vec<_>>();
-        let cell_blocks = cases.iter().map(|case| case.target).collect::<Vec<_>>();
-        self.terminate_current(
-            MirTerminatorKind::Switch { value: linear, cases, default: increment_id },
-            iter.span,
-        );
-        for (offset, cell_id) in cell_blocks.into_iter().enumerate() {
-            let matrix_row = u8::try_from(offset / usize::from(columns)).ok()?;
-            let matrix_column = u8::try_from(offset % usize::from(columns)).ok()?;
-            self.switch_to(cell_id);
-            let mut cell = collection.clone();
-            cell.projections
-                .push(MirProjection::MatrixCell { row: matrix_row, column: matrix_column });
-            self.assign(
-                MirPlace::local(binding),
-                MirOperand::Place(cell),
-                MirType::semantic(element),
+        if matches!(iter.mode, super::HirForMode::Ref) {
+            self.assign(MirPlace::local(binding), linear, numerus, iter.span);
+            self.terminate_current(MirTerminatorKind::Goto(body_id), iter.span);
+        } else {
+            let cases = (0..u16::from(rows) * u16::from(columns))
+                .map(|offset| MirSwitchCase {
+                    value: MirConstant::Int(i64::from(offset)),
+                    target: self.fresh_block(iter.span),
+                })
+                .collect::<Vec<_>>();
+            let cell_blocks = cases.iter().map(|case| case.target).collect::<Vec<_>>();
+            self.terminate_current(
+                MirTerminatorKind::Switch { value: linear, cases, default: increment_id },
                 iter.span,
             );
-            self.terminate_current(MirTerminatorKind::Goto(body_id), iter.span);
+            for (offset, cell_id) in cell_blocks.into_iter().enumerate() {
+                let matrix_row = u8::try_from(offset / usize::from(columns)).ok()?;
+                let matrix_column = u8::try_from(offset % usize::from(columns)).ok()?;
+                self.switch_to(cell_id);
+                let mut cell = collection.clone();
+                cell.projections
+                    .push(MirProjection::MatrixCell { row: matrix_row, column: matrix_column });
+                self.assign(
+                    MirPlace::local(binding),
+                    MirOperand::Place(cell),
+                    MirType::semantic(element),
+                    iter.span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(body_id), iter.span);
+            }
         }
         self.switch_to(body_id);
         self.scopes.breakables.push(BreakableContext {

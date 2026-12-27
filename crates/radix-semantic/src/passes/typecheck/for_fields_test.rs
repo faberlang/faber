@@ -304,7 +304,7 @@ functio f(ratio<left: signatus> a, ratio<right: signatus> b) → vacuum {
 fn non_indexed_non_record_field_walk_falls_back_to_indexed_refusal() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(copia<signatus> s) → vacuum {
+functio f(sparsa<f32, [2, 3]> s) → vacuum {
     itera ex s apud [k] sit x {
         tacet
     }
@@ -315,6 +315,26 @@ functio f(copia<signatus> s) → vacuum {
         find_id(&result, DiagnosticId::ForLoopApudRequiresIndexedIterable),
         "diagnostics: {:?}",
         result.result.diagnostics
+    );
+
+    // Unindexed iterables like sets take a rank-1 dense ordinal, never a field walk.
+    let set_result = test_support::analyze_source_la(
+        r#"
+functio g(copia<signatus> s) → vacuum {
+    itera ex s apud [k] sit x {
+        tacet
+    }
+}
+"#,
+    );
+    assert!(
+        set_result.is_ok(),
+        "diagnostics: {:?}",
+        set_result.result.diagnostics
+    );
+    assert!(
+        field_walks(&set_result).is_empty(),
+        "set apud [k] must not unroll as a field walk"
     );
 }
 
