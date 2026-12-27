@@ -424,11 +424,12 @@ pub fn fuse_companion(block: AirBlock, verbose: bool) -> (AirBlock, FusionTable)
         };
         let mut end = i + 1;
         while end + 1 < block.bindings.len() && can_absorb(&block.bindings[end]) {
-            let Some(next_kind) = try_match(&block.bindings[end], &block.bindings[end + 1]) else {
+            if try_match(&block.bindings[end], &block.bindings[end + 1]).is_none() {
                 break;
-            };
-            // Preserve legacy pairwise grouping unless an inference transition
-            // participates in the chain.
+            }
+            // Preserve legacy pairwise grouping: a legacy pairwise kind
+            // (Elementwise, TransposedMatmul, ScatterWithNormalization) must
+            // not be extended into an InferenceChain.
             let legacy = |k| {
                 matches!(
                     k,
@@ -437,7 +438,7 @@ pub fn fuse_companion(block: AirBlock, verbose: bool) -> (AirBlock, FusionTable)
                         | FusedKernelKind::ScatterWithNormalization
                 )
             };
-            if legacy(kind) && legacy(next_kind) {
+            if legacy(kind) {
                 break;
             }
             kind = FusedKernelKind::InferenceChain;

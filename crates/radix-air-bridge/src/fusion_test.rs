@@ -1275,18 +1275,18 @@ fn test_fusion_arc8_softmax_default_route() {
         }
     }
 
-    // Regression 4 (measured): 26 tensor-op bindings, one fused pair (the
-    // scalar elementwise Mul→Div pair off the result path) → 25 kernels.
+    // Regression 4 (measured): 26 tensor-op bindings, four fused elementwise
+    // pairs (single-use result-path intermediates now eligible) → 22 kernels.
     assert_eq!(tensor_ops_before, 26, "softmax companion: 26 tensor ops");
     assert_eq!(
         table.group_count(),
-        1,
-        "softmax companion: one fusion group"
+        4,
+        "softmax companion: four fusion groups"
     );
     assert_eq!(
         count_kernels(&fused_body, &table),
-        25,
-        "softmax companion: 25 kernels on the default route"
+        22,
+        "softmax companion: 22 kernels on the default route"
     );
 }
 
@@ -1371,7 +1371,7 @@ fn combine_kernel_surface(combine: &AirFunction, tensor_ty: TypeId) -> usize {
 }
 
 /// T7.1: softmax-MSE shape — all three fork options yield the same kernel
-/// count (25) because the combine contributes no tensor-shaped kernels.
+/// count (22) because the combine contributes no tensor-shaped kernels.
 #[test]
 fn test_fusion_arc8_fork_evidence_softmax() {
     let (types, tensor_ty, scalar_ty, int_ty) = setup_masked_driver_types(ARC8_N as u64);
@@ -1389,18 +1389,18 @@ fn test_fusion_arc8_fork_evidence_softmax() {
         0,
         "ARC-7 combine body carries no tensor-shaped device kernels"
     );
-    assert_eq!(lifted_kernels, 25, "lifted-companion default: 25 kernels");
+    assert_eq!(lifted_kernels, 22, "lifted-companion default: 22 kernels");
     // The splice delta and the look-through delta are both zero (the
     // combine adds no tensor-shaped kernels), so all three options land on
     // the same count.
     assert_eq!(
         lifted_kernels + combine_kernel_surface(&combine, tensor_ty),
-        25,
+        22,
         "inline splice changes no kernel count on the softmax shape"
     );
     assert_eq!(
         lifted_kernels + combine_kernel_surface(&combine, tensor_ty),
-        25,
+        22,
         "fuser look-through changes no kernel count on the softmax shape"
     );
 }
@@ -1886,8 +1886,8 @@ fn test_fusion_inference_patterns() {
     let block = AirBlock::new(
         vec![
             make(0, AirTensorOp::Add, vec![AirValueId(100)]),
-            make(1, norm, vec![AirValueId(0)]),
-            make(2, rope, vec![AirValueId(1)]),
+            make(1, norm.clone(), vec![AirValueId(0)]),
+            make(2, rope.clone(), vec![AirValueId(1)]),
             make(3, AirTensorOp::MatMul, vec![AirValueId(2)]),
             make(4, AirTensorOp::Relu, vec![AirValueId(3)]),
         ],
@@ -1899,4 +1899,49 @@ fn test_fusion_inference_patterns() {
     assert_eq!(group.kind, FusedKernelKind::InferenceChain);
     assert_eq!(group.members, (0..5).map(AirValueId).collect::<Vec<_>>());
     assert_eq!(count_kernels(&block, &table), 1);
+
+    // Negative: an intermediate consumed twice (Add → RmsNorm, with the Add
+    // also consumed by Mul) forms no group and leaves the kernel count intact.
+    let block = AirBlock::new(
+        vec![
+            make(0, AirTensorOp::Add, vec![AirValueId(100), AirValueId(101)]),
+            make(1, norm.clone(), vec![AirValueId(0)]),
+            make(2, AirTensorOp::Mul, vec![AirValueId(0), AirValueId(102)]),
+        ],
+        Some(AirValueId(2)),
+        make_span(),
+    );
+    let (block, table) = fuse_companion(block, false);
+    assert!(
+        table.is_empty(),
+        "two-consumer intermediate must not form a fusion group"
+    );
+    assert_eq!(count_kernels(&block, &table), 3);
+
+    // Negative: a chain containing a `Call` member forms no group and keeps
+    // the kernel count unchanged.
+    let block = AirBlock::new(
+        vec![
+            make(0, AirTensorOp::Add, vec![AirValueId(100), AirValueId(101)]),
+            AirBinding {
+                value: AirValueId(1),
+                expr: AirExpr::Call {
+                    callee: DefId(100),
+                    args: vec![AirValueId(0)],
+                },
+                ty,
+                span: make_span(),
+                role: AirOriginRole::Primal,
+            },
+            make(2, norm, vec![AirValueId(1)]),
+        ],
+        Some(AirValueId(2)),
+        make_span(),
+    );
+    let (block, table) = fuse_companion(block, false);
+    assert!(
+        table.is_empty(),
+        "a chain containing a Call member must not form a fusion group"
+    );
+    assert_eq!(count_kernels(&block, &table), 2);
 }
