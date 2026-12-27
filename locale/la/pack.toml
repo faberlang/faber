@@ -338,6 +338,9 @@ meus = "meus"
 tuus = "tuus"
 
 [intrinsics]
+capacitas = "capacitas"
+ordinalis = "ordinalis"
+indices = "indices"
 determinans = "determinans"
 clz = "clz"
 ctz = "ctz"
