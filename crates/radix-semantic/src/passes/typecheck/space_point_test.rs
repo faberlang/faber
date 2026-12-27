@@ -1,0 +1,412 @@
+//! Typechecking tests for typed space point construction, member reads, spread updates,
+//! domain/predicate validation, and coordinate immutability (`#3038`).
+
+use radix_diagnostics::DiagnosticId;
+use radix_types::{Primitive, Type};
+
+use super::test_support::{
+    AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_config,
+    args_have_no_legacy_message,
+};
+use crate::PassConfig;
+use crate::locale::LocalePack;
+
+fn en_pack() -> LocalePack {
+    LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("workspace en locale pack")
+}
+
+fn analyze_source_en(source: &str) -> AnalyzedFixture {
+    let mut config = PassConfig::for_checking();
+    config.locale_pack = Some(en_pack());
+    analyze_source_with_config(source, config)
+}
+
+fn analyze_ok_en(source: &str) -> AnalyzedFixture {
+    let fixture = analyze_source_en(source);
+    assert!(
+        fixture.success(),
+        "expected English source to analyze cleanly, got diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    fixture
+}
+
+fn expect_error_diag<'a>(
+    fixture: &'a AnalyzedFixture,
+    id: DiagnosticId,
+) -> &'a crate::SemanticError {
+    let diag = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|d| d.is_error() && d.diagnostic_id == Some(id))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected error diagnostic {id:?}, got: {:?}",
+                fixture.result.diagnostics
+            )
+        });
+    assert!(
+        args_have_no_legacy_message(&diag.args),
+        "space point diagnostic should use structured args without legacy prose: {:?}",
+        diag.args
+    );
+    diag
+}
+
+#[test]
+fn valid_point_construction_pass_return_storage_and_typed_reads() {
+    let fixture = analyze_ok_en(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    without edge ≡ 4 and channels ≡ 2
+}
+
+fn make_patch() → point<Patch<size 8>> {
+    let point<Patch<size 8>> p ← point<Patch<size 8>> { edge ← 4, channels ← 1 }
+    return p
+}
+
+fn read_edge(point<Patch<size 8>> p) → unsigned {
+    return p.edge
+}
+
+fn read_channels(point<Patch<size 8>> p) → u32 {
+    return p.channels
+}
+
+fn roundtrip() → unsigned {
+    let point<Patch<size 8>> q ← make_patch()
+    let unsigned e ← read_edge(q)
+    let u32 c ← read_channels(q)
+    let point<Patch<size 8>> updated ← point<Patch<size 8>> { edge ← 8 } from q
+    return (updated.channels ↦ unsigned) + (c ↦ unsigned) + e
+}
+"#,
+    );
+
+    let hir = fixture.result.hir.as_ref().expect("HIR present");
+    let roundtrip = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func)
+                if fixture.interner.resolve(func.name) == "roundtrip" =>
+            {
+                Some(func)
+            }
+            _ => None,
+        })
+        .expect("roundtrip function");
+    let body = roundtrip.body.as_ref().expect("body");
+    assert!(body.statements.iter().any(|stmt| {
+        if let radix_hir::HirStatementKind::Local(local) = &stmt.kind
+            && let Some(init) = &local.init
+        {
+            matches!(
+                fixture.types.get(init.ty.unwrap()),
+                Type::Point(radix_types::SpaceRef::Specialize { .. })
+            )
+        } else {
+            false
+        }
+    }));
+
+    // Also verify Latin syntax (`spatium` / `punctum` / `ex`).
+    let _la = analyze_ok_la(
+        r#"
+spatium Patch {
+    axis u32 edge ∈ [2, 4, 8]
+    axis bivalens active ∈ [verum, falsum]
+}
+
+functio make() → punctum<Patch> {
+    sit punctum<Patch> p ← punctum<Patch> { edge ← 4, active ← verum }
+    redde punctum<Patch> { edge ← 8 } ex p
+}
+
+functio main() → u32 {
+    sit punctum<Patch> p ← make()
+    si p.active {
+        redde p.edge
+    }
+    redde 0
+}
+"#,
+    );
+}
+
+#[test]
+fn runtime_coordinates_always_have_point_type_and_defer_to_runtime() {
+    let fixture = analyze_ok_en(
+        r#"
+space Grid {
+    axis u32 x ∈ 0 ‥ 10 step 2
+    axis u32 y ∈ [1, 2, 4]
+    with x + y ≺ 12
+}
+
+fn from_runtime(u32 a, u32 b) → point<Grid> {
+    let point<Grid> p ← point<Grid> { x ← a, y ← b }
+    return p
+}
+"#,
+    );
+    let hir = fixture.result.hir.as_ref().expect("HIR");
+    let f = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(func)
+                if fixture.interner.resolve(func.name) == "from_runtime" =>
+            {
+                Some(func)
+            }
+            _ => None,
+        })
+        .expect("from_runtime");
+    assert!(matches!(
+        fixture.types.get(f.ret_ty.expect("return type")),
+        Type::Point(_)
+    ));
+    assert!(!matches!(
+        fixture.types.get(f.ret_ty.expect("return type")),
+        Type::Option(_) | Type::Union(_)
+    ));
+    let _ = Primitive::Bool;
+}
+
+#[test]
+fn rejects_missing_unknown_and_duplicate_coordinates() {
+    let missing = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn bad() → point<Patch> {
+    return point<Patch> { edge ← 4 }
+}
+"#,
+    );
+    expect_error_diag(&missing, DiagnosticId::SpacePointMissingCoordinate);
+
+    let unknown_literal = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn bad() → point<Patch> {
+    return point<Patch> { edge ← 4, channels ← 2, extra ← 1 }
+}
+"#,
+    );
+    expect_error_diag(&unknown_literal, DiagnosticId::SpacePointUnknownAxis);
+
+    let unknown_read = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+}
+
+fn bad(point<Patch> p) → unsigned {
+    return p.missing_axis
+}
+"#,
+    );
+    expect_error_diag(&unknown_read, DiagnosticId::SpacePointUnknownAxis);
+
+    let duplicate = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn bad() → point<Patch> {
+    return point<Patch> { edge ← 4, edge ← 8, channels ← 2 }
+}
+"#,
+    );
+    expect_error_diag(&duplicate, DiagnosticId::SpacePointDuplicateCoordinate);
+}
+
+#[test]
+fn rejects_out_of_domain_and_predicate_excluded_constant_coordinates() {
+    let out_of_list = analyze_source_en(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn bad() → point<Patch<size 8>> {
+    return point<Patch<size 8>> { edge ← 3, channels ← 2 }
+}
+"#,
+    );
+    expect_error_diag(&out_of_list, DiagnosticId::SpacePointCoordinateOutOfDomain);
+
+    let out_of_step_range = analyze_source_en(
+        r#"
+space EvenRange {
+    axis i32 x ∈ 0 ‥ 10 step 2
+}
+
+fn bad() → point<EvenRange> {
+    return point<EvenRange> { x ← 5 }
+}
+"#,
+    );
+    expect_error_diag(
+        &out_of_step_range,
+        DiagnosticId::SpacePointCoordinateOutOfDomain,
+    );
+
+    let excluded_full = analyze_source_en(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    without edge ≡ 4 and channels ≡ 2
+}
+
+fn bad() → point<Patch<size 8>> {
+    return point<Patch<size 8>> { edge ← 4, channels ← 2 }
+}
+"#,
+    );
+    expect_error_diag(&excluded_full, DiagnosticId::SpacePointExcludedByPredicate);
+
+    // Partial constant evaluation: `edge ≡ 4` violates `without edge ≡ 4` even when `channels`
+    // comes from runtime or a spread.
+    let excluded_partial = analyze_source_en(
+        r#"
+space Constrained {
+    axis u32 edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    without edge ≡ 4
+}
+
+fn bad_runtime(u32 c) → point<Constrained> {
+    return point<Constrained> { edge ← 4, channels ← c }
+}
+
+fn bad_spread(point<Constrained> p) → point<Constrained> {
+    return point<Constrained> { edge ← 4 } from p
+}
+"#,
+    );
+    let count = excluded_partial
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            d.is_error() && d.diagnostic_id == Some(DiagnosticId::SpacePointExcludedByPredicate)
+        })
+        .count();
+    assert_eq!(
+        count, 2,
+        "expected 2 E2027 diagnostics, got: {:?}",
+        excluded_partial.result.diagnostics
+    );
+
+    // Inline `with` refinement checked statically when constant.
+    let excluded_inline_refine = analyze_source_en(
+        r#"
+space Patch {
+    axis u32 edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn bad() → point<Patch { with edge ≢ 2 }> {
+    return point<Patch { with edge ≢ 2 }> { edge ← 2, channels ← 1 }
+}
+"#,
+    );
+    expect_error_diag(
+        &excluded_inline_refine,
+        DiagnosticId::SpacePointExcludedByPredicate,
+    );
+
+    // Latin diagnostic check on E2026.
+    let bad_la = analyze_source_la(
+        r#"
+spatium S {
+    axis u32 x ∈ [1, 2]
+}
+
+functio f() → punctum<S> {
+    redde punctum<S> { x ← 3 }
+}
+"#,
+    );
+    expect_error_diag(&bad_la, DiagnosticId::SpacePointCoordinateOutOfDomain);
+}
+
+#[test]
+fn rejects_mutating_point_coordinate_fields_and_bad_spread_source() {
+    let mutate_assign = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn mutate_param(mut point<Patch> p) {
+    p.edge ← 8
+}
+"#,
+    );
+    expect_error_diag(&mutate_assign, DiagnosticId::SpacePointCoordinateImmutable);
+
+    let mutate_local = analyze_source_en(
+        r#"
+space Patch {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+}
+
+fn mutate_local() {
+    mut point<Patch> p ← point<Patch> { edge ← 4, channels ← 2 }
+    p.edge ← 8
+}
+"#,
+    );
+    expect_error_diag(&mutate_local, DiagnosticId::SpacePointCoordinateImmutable);
+
+    let mutate_inc = analyze_source_en(
+        r#"
+space Counter {
+    axis u32 idx ∈ 0 ‥ 10
+}
+
+fn inc_coord() {
+    mut point<Counter> p ← point<Counter> { idx ← 1 }
+    p.idx↑
+}
+"#,
+    );
+    expect_error_diag(&mutate_inc, DiagnosticId::SpacePointCoordinateImmutable);
+
+    let bad_spread_src = analyze_source_en(
+        r#"
+space A { axis u32 x ∈ [1, 2] }
+space B { axis u32 x ∈ [1, 2] }
+
+fn bad(point<B> b) → point<A> {
+    return point<A> { x ← 1 } from b
+}
+"#,
+    );
+    expect_error_diag(
+        &bad_spread_src,
+        DiagnosticId::ConstructionSourceTypeMismatch,
+    );
+}

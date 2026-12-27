@@ -724,7 +724,15 @@ impl FunctionLower<'_, '_> {
             MirProjection::Field(name) if self.message_projection(ty, *name) => Ok(
                 MirType::semantic(self.state.input.types.primitive(Primitive::String)),
             ),
-            MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
+            MirProjection::Field(name) => {
+                if let Type::Point(space_ref) = resolve(self.state.input.types, ty.semantic_id())
+                    && let Some(domain) = self.state.input.types.space_ref_base_domain(space_ref)
+                    && let Some(axis) = domain.axis(*name)
+                {
+                    return Ok(MirType::semantic(axis.ty));
+                }
+                Ok(self.field_slot(ty, *name)?.1)
+            }
             MirProjection::VariantField { variant, field } => {
                 Ok(self.variant_slot_for_type(ty, *variant, *field)?.1)
             }
@@ -844,7 +852,12 @@ impl FunctionLower<'_, '_> {
         Ok(match rep {
             Rep::Unit => abi::TAG_UNIT,
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
-            Rep::Tuple if matches!(resolve(table, ty.semantic_id()), Type::Tuple(_)) => {
+            Rep::Tuple
+                if matches!(
+                    resolve(table, ty.semantic_id()),
+                    Type::Tuple(_) | Type::Point(_)
+                ) =>
+            {
                 abi::TAG_TUPLE
             }
             rep => Self::element_tag(rep)?,

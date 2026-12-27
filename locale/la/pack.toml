@@ -8875,3 +8875,27 @@ help = "adhibe operationes arithmeticas, comparationes, pertinentias, et operati
 [diagnostics.E2022]
 message = "capacitas rectangula `{spatium}` modum repraesentabilem superat"
 help = "minue mensuras axium ut productum omnium magnitudinum axium intra integros 128-bit sine signo maneat"
+
+[diagnostics.E2023]
+message = "coordinata `{axis}` pro puncto `{spatium}` deest"
+help = "praebe `{axis}` in litterali puncti aut utere `ex` ut reliquae coordinatae transcribantur"
+
+[diagnostics.E2024]
+message = "`{spatium}` nullum axem nomine `{axis}` habet"
+help = "utere uno ex axibus in `{spatium}` declaratis"
+
+[diagnostics.E2025]
+message = "coordinata duplicata `{axis}` in litterali puncti `{spatium}`"
+help = "indica quemque axem semel tantum in litterali puncti"
+
+[diagnostics.E2026]
+message = "valor `{value}` coordinatae `{axis}` extra dominium axis `{spatium}` est"
+help = "elige valorem intra dominium declaratum axis `{axis}`"
+
+[diagnostics.E2027]
+message = "punctum praedicatum membrorum `{spatium}` violat"
+help = "elige coordinatas quae condicionibus `cum` et `sine` `{spatium}` satisfaciant"
+
+[diagnostics.E2028]
+message = "coordinata `{axis}` in valore puncti mutari non potest"
+help = "construe novum punctum cum expressione propagationis `ex`"

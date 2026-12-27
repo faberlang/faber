@@ -2104,3 +2104,9 @@ E2019	SpacePredicateMutationForbidden	Error			active
 E2020	SpacePredicateNotBoolean	Error			active
 E2021	SpacePredicateUnsupportedExpr	Error			active
 E2022	SpaceCapacityOverflow	Error			active
+E2023	SpacePointMissingCoordinate	Error			active
+E2024	SpacePointUnknownAxis	Error			active
+E2025	SpacePointDuplicateCoordinate	Error			active
+E2026	SpacePointCoordinateOutOfDomain	Error			active
+E2027	SpacePointExcludedByPredicate	Error			active
+E2028	SpacePointCoordinateImmutable	Error			active

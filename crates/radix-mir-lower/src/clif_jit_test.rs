@@ -1351,6 +1351,7 @@ pub(crate) fn clif_jit_symbols() -> Vec<(&'static str, *const u8)> {
         (abi::CONVERT_MESSAGE.name, convert_message as *const u8),
         (abi::PARSE_STATUS.name, parse_status as *const u8),
         (abi::TRAP.name, trap as *const u8),
+        (abi::TRAP_TEXT.name, abort_text as *const u8),
         (abi::TRAP_CONVERSION.name, trap as *const u8),
         (abi::TRAP_CONVERSION_STATUS.name, trap_conversion_status as *const u8),
         (abi::TRAP_STORE.name, trap_store as *const u8),

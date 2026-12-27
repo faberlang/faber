@@ -87,6 +87,42 @@ impl SpaceAxisValue {
         }
     }
 
+    /// Substitute `size` parameters into this coordinate value without mutating `types`.
+    ///
+    /// Concrete results fold into [`Self::Int`]; bare parameter references map directly to
+    /// their bound [`IndexId`]s.
+    ///
+    /// # Errors
+    /// Returns [`IndexArithmeticError`] if parameter substitution produces invalid arithmetic.
+    pub fn substitute_readonly(
+        &self,
+        subst: &FxHashMap<LexSymbol, IndexId>,
+        types: &TypeTable,
+    ) -> Result<Self, IndexArithmeticError> {
+        match self {
+            Self::SizeExpr(index_id) => {
+                match evaluate_index_dimension_with_subst(*index_id, types, subst)? {
+                    Some(concrete) => i128::try_from(concrete)
+                        .map(Self::Int)
+                        .map_err(|_| IndexArithmeticError::Overflow),
+                    None => {
+                        if let IndexExpr::Param(sym) = types.get_index(*index_id)
+                            && let Some(&replacement) = subst.get(sym)
+                        {
+                            return Ok(Self::SizeExpr(replacement));
+                        }
+                        if index_expr_references_subst(*index_id, types, subst) {
+                            Err(IndexArithmeticError::NotScalar)
+                        } else {
+                            Ok(Self::SizeExpr(*index_id))
+                        }
+                    }
+                }
+            }
+            other => Ok(other.clone()),
+        }
+    }
+
     /// Format this value for diagnostic reporting.
     #[must_use]
     pub fn display_key(&self, interner: &Interner, types: &TypeTable) -> String {
@@ -532,6 +568,79 @@ impl SpacePredicateExpr {
                     negated: *negated,
                 })
             }
+        }
+    }
+
+    /// Substitute `size` parameters into this predicate expression without mutating `types`.
+    ///
+    /// # Errors
+    /// Returns [`IndexArithmeticError`] if substituting a `size` argument triggers invalid
+    /// index arithmetic or overflow.
+    pub fn substitute_readonly(
+        &self,
+        subst: &FxHashMap<LexSymbol, IndexId>,
+        types: &TypeTable,
+    ) -> Result<Self, IndexArithmeticError> {
+        match self {
+            Self::Value(val) => val.substitute_readonly(subst, types).map(Self::Value),
+            Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Unary { op, operand } => Ok(Self::Unary {
+                op: *op,
+                operand: Box::new(operand.substitute_readonly(subst, types)?),
+            }),
+            Self::Binary { op, lhs, rhs } => Ok(Self::Binary {
+                op: *op,
+                lhs: Box::new(lhs.substitute_readonly(subst, types)?),
+                rhs: Box::new(rhs.substitute_readonly(subst, types)?),
+            }),
+            Self::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => Ok(Self::InRange {
+                value: Box::new(value.substitute_readonly(subst, types)?),
+                start: Box::new(start.substitute_readonly(subst, types)?),
+                end: Box::new(end.substitute_readonly(subst, types)?),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            }),
+            Self::InList {
+                value,
+                elements,
+                negated,
+            } => {
+                let mut next_elements = Vec::with_capacity(elements.len());
+                for elem in elements {
+                    next_elements.push(elem.substitute_readonly(subst, types)?);
+                }
+                Ok(Self::InList {
+                    value: Box::new(value.substitute_readonly(subst, types)?),
+                    elements: next_elements,
+                    negated: *negated,
+                })
+            }
+        }
+    }
+
+    /// Partially evaluate this predicate with known constant coordinates (`Some`) and
+    /// runtime/unknown coordinates (`None`), respecting left-to-right short-circuiting.
+    ///
+    /// Returns `Some(true)` if statically guaranteed satisfied, `Some(false)` if statically
+    /// guaranteed violated, or `None` if evaluation depends on an unknown coordinate or
+    /// runtime-trapping arithmetic.
+    #[must_use]
+    pub fn eval_partial(
+        &self,
+        coords: &[Option<SpaceAxisValue>],
+        types: Option<&TypeTable>,
+    ) -> Option<bool> {
+        match eval_predicate_expr_partial(self, coords, types) {
+            Some(SpaceAxisValue::Bool(result)) => Some(result),
+            _ => None,
         }
     }
 
@@ -1060,6 +1169,143 @@ impl SpaceDomainSpec {
         let predicate = self
             .predicate
             .substitute(&subst, types)
+            .map_err(SpaceSpecializeError::PredicateArithmetic)?;
+
+        Ok(Self {
+            space_def_id: self.space_def_id,
+            type_param_names: Vec::new(),
+            axes: specialized_axes,
+            methods: self.methods.clone(),
+            predicate,
+        })
+    }
+
+    /// Specialize this parameterized domain without mutating `types` (preserving symbolic
+    /// `axis.extent` handles when reading from immutable type tables).
+    ///
+    /// # Errors
+    /// Returns [`SpaceSpecializeError`] under the same conditions as [`Self::specialize`].
+    pub fn specialize_readonly(
+        &self,
+        args: &[AppliedArg],
+        types: &TypeTable,
+    ) -> Result<Self, SpaceSpecializeError> {
+        if self.type_param_names.len() != args.len() {
+            return Err(SpaceSpecializeError::ArityMismatch);
+        }
+        let mut subst = FxHashMap::default();
+        for (&param_name, arg) in self.type_param_names.iter().zip(args.iter()) {
+            match arg {
+                AppliedArg::Size(index_id) => {
+                    subst.insert(param_name, *index_id);
+                }
+                AppliedArg::Type(_) | AppliedArg::Policy(_) => {
+                    return Err(SpaceSpecializeError::SortMismatch);
+                }
+            }
+        }
+
+        let mut specialized_axes = Vec::with_capacity(self.axes.len());
+        for axis in &self.axes {
+            let specialized_domain = match &axis.domain {
+                SpaceAxisDomain::Values(values) => {
+                    let mut new_values = Vec::with_capacity(values.len());
+                    for value in values {
+                        let next_value =
+                            value.substitute_readonly(&subst, types).map_err(|error| {
+                                SpaceSpecializeError::Arithmetic {
+                                    axis_name: axis.name,
+                                    axis_order: axis.order,
+                                    error,
+                                }
+                            })?;
+                        if let Some(concrete) = next_value.as_i128(types)
+                            && !value_fits_axis_type(types, axis.ty, concrete)
+                        {
+                            return Err(SpaceSpecializeError::ValueOutOfTypeRange {
+                                axis_name: axis.name,
+                                axis_order: axis.order,
+                                value: concrete,
+                                ty: axis.ty,
+                            });
+                        }
+                        new_values.push(next_value);
+                    }
+                    SpaceAxisDomain::Values(new_values)
+                }
+                SpaceAxisDomain::IntRange {
+                    start,
+                    end,
+                    inclusive,
+                    step,
+                } => {
+                    let next_start = start.substitute_readonly(&subst, types).map_err(|error| {
+                        SpaceSpecializeError::Arithmetic {
+                            axis_name: axis.name,
+                            axis_order: axis.order,
+                            error,
+                        }
+                    })?;
+                    let next_end = end.substitute_readonly(&subst, types).map_err(|error| {
+                        SpaceSpecializeError::Arithmetic {
+                            axis_name: axis.name,
+                            axis_order: axis.order,
+                            error,
+                        }
+                    })?;
+                    if let Some(concrete) = next_start.as_i128(types)
+                        && !value_fits_axis_type(types, axis.ty, concrete)
+                    {
+                        return Err(SpaceSpecializeError::ValueOutOfTypeRange {
+                            axis_name: axis.name,
+                            axis_order: axis.order,
+                            value: concrete,
+                            ty: axis.ty,
+                        });
+                    }
+                    if let Some(concrete) = next_end.as_i128(types)
+                        && !value_fits_axis_type(types, axis.ty, concrete)
+                    {
+                        return Err(SpaceSpecializeError::ValueOutOfTypeRange {
+                            axis_name: axis.name,
+                            axis_order: axis.order,
+                            value: concrete,
+                            ty: axis.ty,
+                        });
+                    }
+                    SpaceAxisDomain::IntRange {
+                        start: next_start,
+                        end: next_end,
+                        inclusive: *inclusive,
+                        step: *step,
+                    }
+                }
+            };
+
+            if let Some((_, dup_value)) = specialized_domain.find_static_duplicate(types) {
+                return Err(SpaceSpecializeError::DuplicateCoordinate {
+                    axis_name: axis.name,
+                    axis_order: axis.order,
+                    value: dup_value,
+                });
+            }
+
+            let requires_runtime_uniqueness_check = specialized_domain.has_symbolic_list_values();
+
+            specialized_axes.push(SpaceAxisSpec {
+                def_id: axis.def_id,
+                name: axis.name,
+                order: axis.order,
+                ty: axis.ty,
+                domain: specialized_domain,
+                extent: axis.extent,
+                requires_runtime_uniqueness_check,
+            });
+        }
+
+        let predicate = self
+            .predicate
+            .substitute_readonly(&subst, types)
             .map_err(SpaceSpecializeError::PredicateArithmetic)?;
 
         Ok(Self {
@@ -2267,6 +2513,100 @@ impl SpaceAxisDomain {
         }
     }
 
+    /// Check statically whether a constant `val` belongs to this axis domain.
+    ///
+    /// Returns `Ok(Some(true))` if statically guaranteed present, `Ok(Some(false))` if
+    /// statically guaranteed absent, or `Ok(None)` if symbolic domain terms prevent a
+    /// definitive static decision.
+    ///
+    /// # Errors
+    /// Returns [`SpaceDecodeError`] if evaluating concrete arithmetic bounds fails.
+    pub fn contains_value_static(
+        &self,
+        val: &SpaceAxisValue,
+        types: Option<&TypeTable>,
+    ) -> Result<Option<bool>, SpaceDecodeError> {
+        let candidate = match resolve_concrete_axis_value(val, types) {
+            Ok(v) => v,
+            Err(SpaceDecodeError::SymbolicDomain) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        match self {
+            Self::Values(values) => {
+                let mut has_symbolic = false;
+                for elem in values {
+                    match resolve_concrete_axis_value(elem, types) {
+                        Ok(resolved_elem) => {
+                            if axis_values_strictly_equal(&resolved_elem, &candidate) {
+                                return Ok(Some(true));
+                            }
+                        }
+                        Err(SpaceDecodeError::SymbolicDomain) => {
+                            has_symbolic = true;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+                if has_symbolic {
+                    Ok(None)
+                } else {
+                    Ok(Some(false))
+                }
+            }
+            Self::IntRange {
+                start,
+                end,
+                inclusive,
+                step,
+            } => {
+                if *step == 0 {
+                    return Err(SpaceDecodeError::Arithmetic(
+                        IndexArithmeticError::DivideByZero,
+                    ));
+                }
+                let SpaceAxisValue::Int(v) = candidate else {
+                    return Ok(Some(false));
+                };
+                let lo = match resolve_concrete_int(start, types) {
+                    Ok(v) => Some(v),
+                    Err(SpaceDecodeError::SymbolicDomain) => None,
+                    Err(err) => return Err(err),
+                };
+                if let Some(lo_val) = lo
+                    && v < lo_val
+                {
+                    return Ok(Some(false));
+                }
+                let hi = match resolve_concrete_int(end, types) {
+                    Ok(v) => Some(v),
+                    Err(SpaceDecodeError::SymbolicDomain) => None,
+                    Err(err) => return Err(err),
+                };
+                if let Some(hi_val) = hi {
+                    let above = if *inclusive { v > hi_val } else { v >= hi_val };
+                    if above {
+                        return Ok(Some(false));
+                    }
+                }
+                let (Some(lo_val), Some(hi_val)) = (lo, hi) else {
+                    return Ok(None);
+                };
+                let extent = compute_int_range_count(lo_val, hi_val, *inclusive, *step)
+                    .map_err(map_index_error)?;
+                if extent == 0 {
+                    return Ok(Some(false));
+                }
+                let diff = lo_val.abs_diff(v);
+                if diff % u128::from(*step) != 0 {
+                    return Ok(Some(false));
+                }
+                let idx = u64::try_from(diff / u128::from(*step))
+                    .map_err(|_| SpaceDecodeError::Overflow)?;
+                Ok(Some(idx < extent))
+            }
+        }
+    }
+
     /// Encode a typed coordinate value into its zero-based axis index (`0..extent`).
     ///
     /// # Errors
@@ -3041,6 +3381,110 @@ fn eval_predicate_expr(
     }
 }
 
+fn eval_predicate_expr_partial(
+    expr: &SpacePredicateExpr,
+    coords: &[Option<SpaceAxisValue>],
+    types: Option<&TypeTable>,
+) -> Option<SpaceAxisValue> {
+    match expr {
+        SpacePredicateExpr::Value(val) => resolve_predicate_value(val, types).ok(),
+        SpacePredicateExpr::Axis(order) => {
+            let coord = coords.get(*order as usize)?.as_ref()?;
+            resolve_predicate_value(coord, types).ok()
+        }
+        SpacePredicateExpr::Unary { op, operand } => {
+            let val = eval_predicate_expr_partial(operand, coords, types)?;
+            match (op, val) {
+                (SpacePredicateUnOp::Not, SpaceAxisValue::Bool(b)) => {
+                    Some(SpaceAxisValue::Bool(!b))
+                }
+                (SpacePredicateUnOp::Neg, SpaceAxisValue::Int(v)) => {
+                    v.checked_neg().map(SpaceAxisValue::Int)
+                }
+                (SpacePredicateUnOp::Neg, SpaceAxisValue::FloatBits(bits)) => {
+                    let negated = -f64::from_bits(bits);
+                    if negated.is_finite() {
+                        Some(SpaceAxisValue::FloatBits(
+                            SpaceAxisValue::canonical_f64_bits(negated),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                (SpacePredicateUnOp::BitNot, SpaceAxisValue::Int(v)) => {
+                    Some(SpaceAxisValue::Int(!v))
+                }
+                _ => None,
+            }
+        }
+        SpacePredicateExpr::Binary { op, lhs, rhs } => match op {
+            SpacePredicateBinOp::And => match eval_predicate_expr_partial(lhs, coords, types)? {
+                SpaceAxisValue::Bool(false) => Some(SpaceAxisValue::Bool(false)),
+                SpaceAxisValue::Bool(true) => eval_predicate_expr_partial(rhs, coords, types),
+                _ => None,
+            },
+            SpacePredicateBinOp::Or => match eval_predicate_expr_partial(lhs, coords, types)? {
+                SpaceAxisValue::Bool(true) => Some(SpaceAxisValue::Bool(true)),
+                SpaceAxisValue::Bool(false) => eval_predicate_expr_partial(rhs, coords, types),
+                _ => None,
+            },
+            _ => {
+                let lval = eval_predicate_expr_partial(lhs, coords, types)?;
+                let rval = eval_predicate_expr_partial(rhs, coords, types)?;
+                eval_predicate_binary(*op, &lval, &rval).ok()
+            }
+        },
+        SpacePredicateExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => {
+            if *step == 0 {
+                return None;
+            }
+            let SpaceAxisValue::Int(v) = eval_predicate_expr_partial(value, coords, types)? else {
+                return None;
+            };
+            let SpaceAxisValue::Int(lo) = eval_predicate_expr_partial(start, coords, types)? else {
+                return None;
+            };
+            let SpaceAxisValue::Int(hi) = eval_predicate_expr_partial(end, coords, types)? else {
+                return None;
+            };
+            let in_bounds = if *inclusive {
+                lo <= v && v <= hi
+            } else {
+                lo <= v && v < hi
+            };
+            let in_range = in_bounds && (lo.abs_diff(v) % u128::from(*step)) == 0;
+            Some(SpaceAxisValue::Bool(if *negated {
+                !in_range
+            } else {
+                in_range
+            }))
+        }
+        SpacePredicateExpr::InList {
+            value,
+            elements,
+            negated,
+        } => {
+            let candidate = eval_predicate_expr_partial(value, coords, types)?;
+            let mut found = false;
+            for elem in elements {
+                let elem_val = eval_predicate_expr_partial(elem, coords, types)?;
+                if values_equal(&candidate, &elem_val).ok()? {
+                    found = true;
+                    break;
+                }
+            }
+            Some(SpaceAxisValue::Bool(if *negated { !found } else { found }))
+        }
+    }
+}
+
 fn eval_predicate_binary(
     op: SpacePredicateBinOp,
     lhs: &SpaceAxisValue,
@@ -3420,6 +3864,107 @@ fn format_index_expr(types: &TypeTable, idx: IndexId, interner: &Interner) -> St
     }
 }
 
+fn evaluate_index_dimension_with_subst(
+    id: IndexId,
+    types: &TypeTable,
+    subst: &FxHashMap<LexSymbol, IndexId>,
+) -> Result<Option<u64>, IndexArithmeticError> {
+    match types.get_index(id) {
+        IndexExpr::Literal(value) => Ok(Some(*value)),
+        IndexExpr::Param(sym) => match subst.get(sym) {
+            Some(&replacement) => {
+                let empty = FxHashMap::default();
+                evaluate_index_dimension_with_subst(replacement, types, &empty)
+            }
+            None => Ok(None),
+        },
+        IndexExpr::Affine { base, offset } => {
+            let Some(base) = evaluate_index_dimension_with_subst(*base, types, subst)? else {
+                return Ok(None);
+            };
+            let value = i128::from(base)
+                .checked_add(*offset)
+                .ok_or(IndexArithmeticError::Overflow)?;
+            if value < 0 {
+                return Err(IndexArithmeticError::Negative);
+            }
+            Ok(Some(
+                u64::try_from(value).map_err(|_| IndexArithmeticError::Overflow)?,
+            ))
+        }
+        IndexExpr::Divide { numerator, divisor } => {
+            if *divisor == 0 {
+                return Err(IndexArithmeticError::DivideByZero);
+            }
+            let Some(numerator) = evaluate_index_dimension_with_subst(*numerator, types, subst)?
+            else {
+                return Ok(None);
+            };
+            if numerator % *divisor != 0 {
+                return Err(IndexArithmeticError::NonIntegral);
+            }
+            Ok(Some(numerator / *divisor))
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = evaluate_index_dimension_with_subst(*lhs, types, subst)?;
+            let rhs = evaluate_index_dimension_with_subst(*rhs, types, subst)?;
+            let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+                return Ok(None);
+            };
+            lhs.checked_add(rhs)
+                .ok_or(IndexArithmeticError::Overflow)
+                .map(Some)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = evaluate_index_dimension_with_subst(*lhs, types, subst)?;
+            let rhs = evaluate_index_dimension_with_subst(*rhs, types, subst)?;
+            let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+                return Ok(None);
+            };
+            lhs.checked_sub(rhs)
+                .ok_or(IndexArithmeticError::Negative)
+                .map(Some)
+        }
+        IndexExpr::Scale { base, factor } => {
+            let Some(base) = evaluate_index_dimension_with_subst(*base, types, subst)? else {
+                return Ok(None);
+            };
+            base.checked_mul(*factor)
+                .ok_or(IndexArithmeticError::Overflow)
+                .map(Some)
+        }
+        IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } | IndexExpr::Infer(_) => Ok(None),
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified => Err(IndexArithmeticError::NotScalar),
+    }
+}
+
+fn index_expr_references_subst(
+    id: IndexId,
+    types: &TypeTable,
+    subst: &FxHashMap<LexSymbol, IndexId>,
+) -> bool {
+    match types.get_index(id) {
+        IndexExpr::Param(sym) => subst.contains_key(sym),
+        IndexExpr::Affine { base, .. }
+        | IndexExpr::Divide {
+            numerator: base, ..
+        }
+        | IndexExpr::Scale { base, .. } => index_expr_references_subst(*base, types, subst),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_expr_references_subst(*lhs, types, subst)
+                || index_expr_references_subst(*rhs, types, subst)
+        }
+        IndexExpr::Tuple(items) => items
+            .iter()
+            .any(|item| index_expr_references_subst(*item, types, subst)),
+        IndexExpr::Literal(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => false,
+    }
+}
+
 impl TypeTable {
     /// Register checked declaration-ordered axis domains for `space_def_id`.
     pub fn register_space_domain(&mut self, space_def_id: DefId, spec: SpaceDomainSpec) {
@@ -3430,6 +3975,45 @@ impl TypeTable {
     #[must_use]
     pub fn space_domain(&self, space_def_id: DefId) -> Option<&SpaceDomainSpec> {
         self.space_domains.get(&space_def_id)
+    }
+
+    /// Look up the base declared [`SpaceDomainSpec`] referenced by `space`, ignoring
+    /// specialization/refinement transforms (axis names, declaration order, and axis types
+    /// are invariant across `Specialize`/`Refine`).
+    #[must_use]
+    pub fn space_ref_base_domain(&self, space: &SpaceRef) -> Option<&SpaceDomainSpec> {
+        match space {
+            SpaceRef::Named(def_id) => self.space_domains.get(def_id),
+            SpaceRef::Specialize { base, .. } | SpaceRef::Refine { base, .. } => {
+                self.space_ref_base_domain(base)
+            }
+            SpaceRef::Binary { .. } => None,
+        }
+    }
+
+    /// Read-only equivalent of [`Self::resolve_space_ref_domain`].
+    ///
+    /// # Errors
+    /// Returns [`SpaceSpecializeError`] if specializing a parameterized space fails.
+    pub fn resolve_space_ref_domain_readonly(
+        &self,
+        space: &SpaceRef,
+    ) -> Result<Option<SpaceDomainSpec>, SpaceSpecializeError> {
+        match space {
+            SpaceRef::Named(def_id) => Ok(self.space_domains.get(def_id).cloned()),
+            SpaceRef::Specialize { base, args } => {
+                let Some(base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
+                    return Ok(None);
+                };
+                base_spec.specialize_readonly(args, self).map(Some)
+            }
+            SpaceRef::Refine { base, .. } => self.resolve_space_ref_domain_readonly(base),
+            SpaceRef::Binary { left, right, .. } => {
+                let _ = self.resolve_space_ref_domain_readonly(left)?;
+                let _ = self.resolve_space_ref_domain_readonly(right)?;
+                Ok(None)
+            }
+        }
     }
 
     /// Resolve a [`SpaceRef`] (named, specialized, or refined) to its specialized [`SpaceDomainSpec`].

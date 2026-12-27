@@ -9191,3 +9191,27 @@ help = "use compiler-visible arithmetic, comparison, membership, and boolean ope
 [diagnostics.E2022]
 message = "`{spatium}` rectangular capacity overflows representable range"
 help = "reduce axis extents so the product of all axis sizes fits within 128-bit unsigned integers"
+
+[diagnostics.E2023]
+message = "missing coordinate `{axis}` for `{spatium}` point"
+help = "provide `{axis}` in the point literal or use `from` to copy remaining coordinates"
+
+[diagnostics.E2024]
+message = "`{spatium}` has no axis named `{axis}`"
+help = "use one of the axes declared on `{spatium}`"
+
+[diagnostics.E2025]
+message = "duplicate coordinate `{axis}` in `{spatium}` point literal"
+help = "specify each axis at most once in a point literal"
+
+[diagnostics.E2026]
+message = "coordinate `{axis}` value `{value}` is outside `{spatium}` axis domain"
+help = "choose a value within the declared domain of `{axis}`"
+
+[diagnostics.E2027]
+message = "point violates membership predicate of `{spatium}`"
+help = "choose coordinates that satisfy the `with` and `without` constraints of `{spatium}`"
+
+[diagnostics.E2028]
+message = "cannot mutate coordinate `{axis}` on a point value"
+help = "construct a new point with a `from` spread expression instead"

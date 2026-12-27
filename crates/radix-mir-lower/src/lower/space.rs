@@ -281,6 +281,718 @@ impl SpaceLoweringDescriptor {
     }
 }
 
+use super::expr::HirExpressionLoweringVisitor;
+use super::{
+    FunctionBuilder, HirExpression, HirExpressionKind, HirLiteral, HirObjectField, HirObjectKey, HirUnOp, LocalBinding,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirConstant, MirConversion,
+    MirConversionFlavor, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirUnOp, MirValueKind, Primitive, Span,
+    Type, TypeId,
+};
+use radix_hir::{HirSpaceConstraint, HirSpaceExpr, HirSpaceExprKind};
+use radix_syntax::SpaceConstraintPolarity;
+use radix_types::{
+    SpaceAxisDomain, SpaceAxisSpec, SpacePredicateBinOp, SpacePredicateExpr, SpacePredicateUnOp,
+    evaluate_index_dimension,
+};
+
+impl FunctionBuilder<'_> {
+    /// Lower `point<S> { ... } [from src]` into coordinate-only `MirAggregateKind::Point`
+    /// construction preceded by runtime axis-domain and predicate membership checks (trapping
+    /// on failure).
+    pub(super) fn lower_point_construct(
+        &mut self,
+        space: &HirSpaceExpr,
+        target: TypeId,
+        fields: &[HirObjectField],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let point_ty = self
+            .expr_ty(expr)
+            .unwrap_or_else(|| MirType::semantic(target));
+        let Type::Point(space_ref) = self.normalized_type(point_ty.semantic_id()).clone() else {
+            self.errors
+                .push(MirError::not_yet(expr.span, "point construction non-point type"));
+            return None;
+        };
+        let domain = match self.types.resolve_space_ref_domain_readonly(&space_ref) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "point construction missing space domain"));
+                return None;
+            }
+            Err(_) => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "point construction invalid space specialization"));
+                return None;
+            }
+        };
+
+        let mut coord_locals: Vec<Option<MirLocalId>> = vec![None; domain.axes.len()];
+        let mut const_coords: Vec<Option<SpaceAxisValue>> = vec![None; domain.axes.len()];
+        let mut needs_domain_check: Vec<bool> = vec![true; domain.axes.len()];
+        let mut spread_place: Option<MirPlace> = None;
+
+        for field in fields {
+            match &field.key {
+                HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
+                    let Some(axis_idx) = domain.axes.iter().position(|axis| axis.name == *name) else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "point construction unknown axis"));
+                        return None;
+                    };
+                    let axis = &domain.axes[axis_idx];
+                    let Some(val_expr) = &field.value else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "point construction missing value"));
+                        return None;
+                    };
+                    let value_op = self.lower_expr_value(val_expr)?;
+                    let axis_mir_ty = MirType::semantic(axis.ty);
+                    let local = self.alloc_point_coord_local(axis_mir_ty, value_op, val_expr.span);
+                    coord_locals[axis_idx] = Some(local);
+                    if let Some(const_val) = self.extract_mir_const_axis_value(val_expr, axis.ty) {
+                        if let Ok(Some(true)) = axis
+                            .domain
+                            .contains_value_static(&const_val, Some(self.types))
+                        {
+                            const_coords[axis_idx] = Some(const_val);
+                            needs_domain_check[axis_idx] = false;
+                        }
+                    }
+                }
+                HirObjectKey::Spread(source_expr) => {
+                    let src_op = self.lower_expr_value(source_expr)?;
+                    let src_ty = self.expr_ty(source_expr).unwrap_or(point_ty);
+                    let src_place = match src_op {
+                        MirOperand::Place(place) => place,
+                        other => self.assign_temp_place(MirValueKind::Operand(other), src_ty, source_expr.span),
+                    };
+                    spread_place = Some(src_place);
+                }
+                HirObjectKey::Computed(_) => {
+                    self.errors
+                        .push(MirError::not_yet(expr.span, "point construction computed key"));
+                    return None;
+                }
+            }
+        }
+
+        let has_spread = spread_place.is_some();
+        if let Some(src_place) = &spread_place {
+            for (idx, axis) in domain.axes.iter().enumerate() {
+                if coord_locals[idx].is_none() {
+                    let mut field_place = src_place.clone();
+                    field_place
+                        .projections
+                        .push(MirProjection::Field(axis.name));
+                    let axis_mir_ty = MirType::semantic(axis.ty);
+                    let local = self.alloc_point_coord_local(axis_mir_ty, MirOperand::Place(field_place), expr.span);
+                    coord_locals[idx] = Some(local);
+                    // Base point coordinates from spread already satisfy axis domains.
+                    needs_domain_check[idx] = false;
+                }
+            }
+        }
+
+        let finalized_locals: Vec<MirLocalId> = match coord_locals.into_iter().collect() {
+            Some(locals) => locals,
+            None => {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "point construction incomplete coordinates"));
+                return None;
+            }
+        };
+        let coord_places: Vec<MirPlace> = finalized_locals
+            .iter()
+            .copied()
+            .map(MirPlace::local)
+            .collect();
+
+        let mut trap_block: Option<MirBlockId> = None;
+
+        for (idx, axis) in domain.axes.iter().enumerate() {
+            if needs_domain_check[idx] {
+                self.emit_axis_domain_check(axis, &coord_places[idx], &mut trap_block, expr.span)?;
+            }
+        }
+
+        let predicate_statically_true = !has_spread
+            && domain
+                .predicate
+                .eval_partial(&const_coords, Some(self.types))
+                == Some(true);
+        if !predicate_statically_true {
+            let pred_ok = self.lower_space_predicate_bool(&domain.predicate, &domain, &coord_places, expr.span)?;
+            self.emit_branch_or_trap(pred_ok, &mut trap_block, expr.span);
+        }
+
+        let mut refine_layers: Vec<&[HirSpaceConstraint]> = Vec::new();
+        collect_hir_space_refine_constraints(space, &mut refine_layers);
+        if !refine_layers.is_empty() {
+            let mut saved_bindings: Vec<(DefId, Option<LocalBinding>)> = Vec::with_capacity(domain.axes.len());
+            for (idx, axis) in domain.axes.iter().enumerate() {
+                let binding = LocalBinding { local: finalized_locals[idx], ty: MirType::semantic(axis.ty) };
+                let prev = self.bindings.insert(axis.def_id, binding);
+                saved_bindings.push((axis.def_id, prev));
+            }
+            let mut refine_ok = true;
+            'refine: for constraints in refine_layers {
+                for constraint in constraints {
+                    let Some(mut cond) = self.lower_expr_value(&constraint.predicate) else {
+                        refine_ok = false;
+                        break 'refine;
+                    };
+                    if constraint.polarity == SpaceConstraintPolarity::Without {
+                        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+                        cond = self.assign_temp(
+                            MirValueKind::Unary { op: MirUnOp::Not, operand: cond },
+                            bool_ty,
+                            constraint.span,
+                        );
+                    }
+                    self.emit_branch_or_trap(cond, &mut trap_block, constraint.span);
+                }
+            }
+            for (def_id, prev) in saved_bindings {
+                if let Some(prev_binding) = prev {
+                    self.bindings.insert(def_id, prev_binding);
+                } else {
+                    self.bindings.remove(&def_id);
+                }
+            }
+            if !refine_ok {
+                return None;
+            }
+        }
+
+        if let Some(trap) = trap_block {
+            let resume = self.storage.frontier.current();
+            self.switch_to(trap);
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.point_membership_failed));
+            let never = MirType::semantic(self.types.primitive(Primitive::Never));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: never },
+                },
+                span: expr.span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, expr.span);
+            if let Some(resume_block) = resume {
+                self.switch_to(resume_block);
+            }
+        }
+
+        let ordered_coords = coord_places
+            .into_iter()
+            .map(|place| MirAggregateItem::Operand(MirOperand::Place(place)))
+            .collect();
+        Some(self.construct_temp(
+            MirAggregateKind::Point,
+            MirAggregateFields::Ordered(ordered_coords),
+            point_ty,
+            expr.span,
+        ))
+    }
+
+    fn alloc_point_coord_local(&mut self, ty: MirType, value: MirOperand, span: Span) -> MirLocalId {
+        let local = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
+        self.assign(MirPlace::local(local), value, ty, span);
+        local
+    }
+
+    fn emit_branch_or_trap(&mut self, condition: MirOperand, trap_block: &mut Option<MirBlockId>, span: Span) {
+        let pass_block = self.fresh_block(span);
+        let trap = *trap_block.get_or_insert_with(|| self.fresh_block(span));
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: pass_block, else_block: trap },
+            span,
+        );
+        self.switch_to(pass_block);
+    }
+
+    fn emit_axis_domain_check(
+        &mut self,
+        axis: &SpaceAxisSpec,
+        coord_place: &MirPlace,
+        trap_block: &mut Option<MirBlockId>,
+        span: Span,
+    ) -> Option<()> {
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let coord_op = MirOperand::Place(coord_place.clone());
+        match &axis.domain {
+            SpaceAxisDomain::Values(values) => {
+                if values.is_empty() {
+                    self.emit_branch_or_trap(MirOperand::Constant(MirConstant::Bool(false)), trap_block, span);
+                    return Some(());
+                }
+                let ok_block = self.fresh_block(span);
+                let trap = *trap_block.get_or_insert_with(|| self.fresh_block(span));
+                for (i, val) in values.iter().enumerate() {
+                    let elem_op = self.space_axis_value_operand(val, axis.ty, span)?;
+                    let eq = self.binary_temp(MirBinOp::Eq, coord_op.clone(), elem_op, bool_ty, span);
+                    let next_block = if i + 1 < values.len() {
+                        self.fresh_block(span)
+                    } else {
+                        trap
+                    };
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: eq, then_block: ok_block, else_block: next_block },
+                        span,
+                    );
+                    if i + 1 < values.len() {
+                        self.switch_to(next_block);
+                    }
+                }
+                self.switch_to(ok_block);
+                Some(())
+            }
+            SpaceAxisDomain::IntRange { start, end, inclusive, step } => {
+                if *step == 0 {
+                    self.emit_branch_or_trap(MirOperand::Constant(MirConstant::Bool(false)), trap_block, span);
+                    return Some(());
+                }
+                let lo = self.space_axis_value_operand(start, axis.ty, span)?;
+                let hi = self.space_axis_value_operand(end, axis.ty, span)?;
+                let ge_lo = self.binary_temp(MirBinOp::GtEq, coord_op.clone(), lo.clone(), bool_ty, span);
+                self.emit_branch_or_trap(ge_lo, trap_block, span);
+
+                let upper_op = if *inclusive { MirBinOp::LtEq } else { MirBinOp::Lt };
+                let upper_ok = self.binary_temp(upper_op, coord_op.clone(), hi, bool_ty, span);
+                self.emit_branch_or_trap(upper_ok, trap_block, span);
+
+                if *step > 1 {
+                    let (diff_coord, diff_lo, diff_ty) = if self.literal_ty_is_unsigned(Some(axis.ty)) {
+                        (coord_op, lo, MirType::semantic(axis.ty))
+                    } else {
+                        let int_ty = self.types.primitive(Primitive::Int);
+                        let int_mir = MirType::semantic(int_ty);
+                        let c_wide = self.widen_int_operand_for_space(coord_op, axis.ty, int_mir, span);
+                        let lo_wide = self.widen_int_operand_for_space(lo, axis.ty, int_mir, span);
+                        (c_wide, lo_wide, int_mir)
+                    };
+                    let diff = self.binary_temp(MirBinOp::Sub, diff_coord, diff_lo, diff_ty, span);
+                    let step_op = self.space_axis_int_constant(i128::from(*step), diff_ty.semantic_id(), span)?;
+                    let rem = self.binary_temp(MirBinOp::Mod, diff, step_op, diff_ty, span);
+                    let zero = self.space_axis_int_constant(0, diff_ty.semantic_id(), span)?;
+                    let aligned = self.binary_temp(MirBinOp::Eq, rem, zero, bool_ty, span);
+                    self.emit_branch_or_trap(aligned, trap_block, span);
+                }
+                Some(())
+            }
+        }
+    }
+
+    fn widen_int_operand_for_space(
+        &mut self,
+        operand: MirOperand,
+        from_ty: TypeId,
+        to_ty: MirType,
+        span: Span,
+    ) -> MirOperand {
+        if self.types.equals(from_ty, to_ty.semantic_id())
+            || matches!(operand, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_)))
+        {
+            return operand;
+        }
+        self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: MirType::semantic(from_ty),
+                target_ty: to_ty,
+                params: Vec::new(),
+                struct_defaults: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+            }),
+            vec![operand],
+            to_ty,
+            span,
+        )
+    }
+
+    fn lower_space_predicate_bool(
+        &mut self,
+        pred: &SpacePredicateExpr,
+        domain: &SpaceDomainSpec,
+        coord_places: &[MirPlace],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let bool_ty = self.types.primitive(Primitive::Bool);
+        let (val, _) = self.lower_space_predicate_expr(pred, bool_ty, domain, coord_places, span)?;
+        Some(val)
+    }
+
+    fn lower_space_predicate_expr(
+        &mut self,
+        expr: &SpacePredicateExpr,
+        hint_ty: TypeId,
+        domain: &SpaceDomainSpec,
+        coord_places: &[MirPlace],
+        span: Span,
+    ) -> Option<(MirOperand, TypeId)> {
+        let bool_ty = self.types.primitive(Primitive::Bool);
+        let bool_mir = MirType::semantic(bool_ty);
+        match expr {
+            SpacePredicateExpr::Value(val) => {
+                let target_ty = match val {
+                    SpaceAxisValue::Bool(_) => bool_ty,
+                    SpaceAxisValue::FloatBits(_) => self.types.primitive(Primitive::Float),
+                    SpaceAxisValue::Text(_) => self.types.primitive(Primitive::String),
+                    SpaceAxisValue::Nil => self.types.primitive(Primitive::None),
+                    _ => hint_ty,
+                };
+                let op = self.space_axis_value_operand(val, target_ty, span)?;
+                Some((op, target_ty))
+            }
+            SpacePredicateExpr::Axis(order) => {
+                let Some(axis) = domain.axes.get(*order as usize) else {
+                    self.errors
+                        .push(MirError::not_yet(span, "space predicate axis out of range"));
+                    return None;
+                };
+                let place = coord_places[*order as usize].clone();
+                Some((MirOperand::Place(place), axis.ty))
+            }
+            SpacePredicateExpr::Unary { op, operand } => {
+                let (val, val_ty) = self.lower_space_predicate_expr(operand, hint_ty, domain, coord_places, span)?;
+                let (mir_op, res_ty) = match op {
+                    SpacePredicateUnOp::Not => (MirUnOp::Not, bool_ty),
+                    SpacePredicateUnOp::Neg => (MirUnOp::Neg, val_ty),
+                    SpacePredicateUnOp::BitNot => (MirUnOp::BitNot, val_ty),
+                };
+                let res = self.assign_temp(
+                    MirValueKind::Unary { op: mir_op, operand: val },
+                    MirType::semantic(res_ty),
+                    span,
+                );
+                Some((res, res_ty))
+            }
+            SpacePredicateExpr::Binary { op, lhs, rhs } => match op {
+                SpacePredicateBinOp::And => {
+                    let out_local =
+                        self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(false)), span);
+                    let (lhs_val, _) = self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, span)?;
+                    let rhs_block = self.fresh_block(span);
+                    let join_block = self.fresh_block(span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: lhs_val, then_block: rhs_block, else_block: join_block },
+                        span,
+                    );
+                    self.switch_to(rhs_block);
+                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, span)?;
+                    self.assign(MirPlace::local(out_local), rhs_val, bool_mir, span);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+                    self.switch_to(join_block);
+                    Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty))
+                }
+                SpacePredicateBinOp::Or => {
+                    let out_local =
+                        self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(true)), span);
+                    let (lhs_val, _) = self.lower_space_predicate_expr(lhs, bool_ty, domain, coord_places, span)?;
+                    let rhs_block = self.fresh_block(span);
+                    let join_block = self.fresh_block(span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: lhs_val, then_block: join_block, else_block: rhs_block },
+                        span,
+                    );
+                    self.switch_to(rhs_block);
+                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, bool_ty, domain, coord_places, span)?;
+                    self.assign(MirPlace::local(out_local), rhs_val, bool_mir, span);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+                    self.switch_to(join_block);
+                    Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty))
+                }
+                SpacePredicateBinOp::TrueDiv => {
+                    let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
+                    let (lhs_val, lhs_ty) =
+                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
+                    let (rhs_val, rhs_ty) = self.lower_space_predicate_expr(rhs, lhs_ty, domain, coord_places, span)?;
+                    let float_ty = self.types.primitive(Primitive::Float);
+                    let float_mir = MirType::semantic(float_ty);
+                    let lhs_f = self.widen_int_operand_for_space(lhs_val, lhs_ty, float_mir, span);
+                    let rhs_f = self.widen_int_operand_for_space(rhs_val, rhs_ty, float_mir, span);
+                    let res = self.binary_temp(MirBinOp::Div, lhs_f, rhs_f, float_mir, span);
+                    Some((res, float_ty))
+                }
+                _ => {
+                    let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
+                    let (lhs_val, lhs_ty) =
+                        self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
+                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, lhs_ty, domain, coord_places, span)?;
+                    let (mir_op, res_ty) = match op {
+                        SpacePredicateBinOp::Eq => (MirBinOp::Eq, bool_ty),
+                        SpacePredicateBinOp::NotEq => (MirBinOp::NotEq, bool_ty),
+                        SpacePredicateBinOp::Lt => (MirBinOp::Lt, bool_ty),
+                        SpacePredicateBinOp::LtEq => (MirBinOp::LtEq, bool_ty),
+                        SpacePredicateBinOp::Gt => (MirBinOp::Gt, bool_ty),
+                        SpacePredicateBinOp::GtEq => (MirBinOp::GtEq, bool_ty),
+                        SpacePredicateBinOp::Add => (MirBinOp::Add, lhs_ty),
+                        SpacePredicateBinOp::Sub => (MirBinOp::Sub, lhs_ty),
+                        SpacePredicateBinOp::Mul => (MirBinOp::Mul, lhs_ty),
+                        SpacePredicateBinOp::Div => (MirBinOp::Div, lhs_ty),
+                        SpacePredicateBinOp::Mod => (MirBinOp::Mod, lhs_ty),
+                        SpacePredicateBinOp::BitAnd => (MirBinOp::BitAnd, lhs_ty),
+                        SpacePredicateBinOp::BitOr => (MirBinOp::BitOr, lhs_ty),
+                        SpacePredicateBinOp::BitXor => (MirBinOp::BitXor, lhs_ty),
+                        SpacePredicateBinOp::Shl => (MirBinOp::Shl, lhs_ty),
+                        SpacePredicateBinOp::Shr => (MirBinOp::Shr, lhs_ty),
+                        SpacePredicateBinOp::And | SpacePredicateBinOp::Or | SpacePredicateBinOp::TrueDiv => {
+                            unreachable!()
+                        }
+                    };
+                    let res = self.binary_temp(mir_op, lhs_val, rhs_val, MirType::semantic(res_ty), span);
+                    Some((res, res_ty))
+                }
+            },
+            SpacePredicateExpr::InRange { value, start, end, inclusive, step, negated } => {
+                let int_ty = self.types.primitive(Primitive::Int);
+                let hint = self
+                    .infer_predicate_expr_type(value, domain)
+                    .unwrap_or(int_ty);
+                let (val, val_ty) = self.lower_space_predicate_expr(value, hint, domain, coord_places, span)?;
+                let (lo, _) = self.lower_space_predicate_expr(start, val_ty, domain, coord_places, span)?;
+                let (hi, _) = self.lower_space_predicate_expr(end, val_ty, domain, coord_places, span)?;
+                let out_local =
+                    self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(*negated)), span);
+                if *step == 0 {
+                    return Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty));
+                }
+                let upper_check = self.fresh_block(span);
+                let join_block = self.fresh_block(span);
+                let ge_lo = self.binary_temp(MirBinOp::GtEq, val.clone(), lo.clone(), bool_mir, span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: ge_lo, then_block: upper_check, else_block: join_block },
+                    span,
+                );
+                self.switch_to(upper_check);
+                let cmp = if *inclusive { MirBinOp::LtEq } else { MirBinOp::Lt };
+                let upper_ok = self.binary_temp(cmp, val.clone(), hi, bool_mir, span);
+                if *step > 1 {
+                    let step_check = self.fresh_block(span);
+                    self.terminate_current(
+                        MirTerminatorKind::Branch {
+                            condition: upper_ok,
+                            then_block: step_check,
+                            else_block: join_block,
+                        },
+                        span,
+                    );
+                    self.switch_to(step_check);
+                    let int_mir = MirType::semantic(int_ty);
+                    let v_w = self.widen_int_operand_for_space(val, val_ty, int_mir, span);
+                    let lo_w = self.widen_int_operand_for_space(lo, val_ty, int_mir, span);
+                    let diff = self.binary_temp(MirBinOp::Sub, v_w, lo_w, int_mir, span);
+                    let step_op = self.space_axis_int_constant(i128::from(*step), int_ty, span)?;
+                    let rem = self.binary_temp(MirBinOp::Mod, diff, step_op, int_mir, span);
+                    let zero = self.space_axis_int_constant(0, int_ty, span)?;
+                    let aligned = self.binary_temp(MirBinOp::Eq, rem, zero, bool_mir, span);
+                    let final_val = if *negated {
+                        self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: aligned }, bool_mir, span)
+                    } else {
+                        aligned
+                    };
+                    self.assign(MirPlace::local(out_local), final_val, bool_mir, span);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+                } else {
+                    let final_val = if *negated {
+                        self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: upper_ok }, bool_mir, span)
+                    } else {
+                        upper_ok
+                    };
+                    self.assign(MirPlace::local(out_local), final_val, bool_mir, span);
+                    self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+                }
+                self.switch_to(join_block);
+                Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty))
+            }
+            SpacePredicateExpr::InList { value, elements, negated } => {
+                let int_ty = self.types.primitive(Primitive::Int);
+                let hint = self
+                    .infer_predicate_expr_type(value, domain)
+                    .unwrap_or(int_ty);
+                let (candidate, cand_ty) = self.lower_space_predicate_expr(value, hint, domain, coord_places, span)?;
+                let out_local =
+                    self.alloc_point_coord_local(bool_mir, MirOperand::Constant(MirConstant::Bool(*negated)), span);
+                if elements.is_empty() {
+                    return Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty));
+                }
+                let matched_block = self.fresh_block(span);
+                let join_block = self.fresh_block(span);
+                for (i, elem) in elements.iter().enumerate() {
+                    let (elem_val, _) = self.lower_space_predicate_expr(elem, cand_ty, domain, coord_places, span)?;
+                    let eq = self.binary_temp(MirBinOp::Eq, candidate.clone(), elem_val, bool_mir, span);
+                    let next_block = if i + 1 < elements.len() {
+                        self.fresh_block(span)
+                    } else {
+                        join_block
+                    };
+                    self.terminate_current(
+                        MirTerminatorKind::Branch { condition: eq, then_block: matched_block, else_block: next_block },
+                        span,
+                    );
+                    if i + 1 < elements.len() {
+                        self.switch_to(next_block);
+                    }
+                }
+                self.switch_to(matched_block);
+                self.assign(
+                    MirPlace::local(out_local),
+                    MirOperand::Constant(MirConstant::Bool(!*negated)),
+                    bool_mir,
+                    span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(join_block), span);
+                self.switch_to(join_block);
+                Some((MirOperand::Place(MirPlace::local(out_local)), bool_ty))
+            }
+        }
+    }
+
+    fn infer_predicate_expr_type(&self, expr: &SpacePredicateExpr, domain: &SpaceDomainSpec) -> Option<TypeId> {
+        match expr {
+            SpacePredicateExpr::Axis(order) => domain.axes.get(*order as usize).map(|a| a.ty),
+            SpacePredicateExpr::Unary { op: SpacePredicateUnOp::Not, .. } => {
+                Some(self.types.primitive(Primitive::Bool))
+            }
+            SpacePredicateExpr::Unary { operand, .. } => self.infer_predicate_expr_type(operand, domain),
+            SpacePredicateExpr::Binary { lhs, rhs, .. } => self
+                .infer_predicate_expr_type(lhs, domain)
+                .or_else(|| self.infer_predicate_expr_type(rhs, domain)),
+            _ => None,
+        }
+    }
+
+    fn infer_predicate_operand_hint(
+        &self,
+        lhs: &SpacePredicateExpr,
+        rhs: &SpacePredicateExpr,
+        domain: &SpaceDomainSpec,
+    ) -> TypeId {
+        self.infer_predicate_expr_type(lhs, domain)
+            .or_else(|| self.infer_predicate_expr_type(rhs, domain))
+            .unwrap_or_else(|| self.types.primitive(Primitive::Int))
+    }
+
+    fn space_axis_int_constant(&mut self, value: i128, target_ty: TypeId, span: Span) -> Option<MirOperand> {
+        if self.literal_ty_is_unsigned(Some(target_ty)) {
+            if let Ok(u) = u64::try_from(value) {
+                return Some(MirOperand::Constant(MirConstant::UInt(u)));
+            }
+        }
+        if let Ok(i) = i64::try_from(value) {
+            return Some(MirOperand::Constant(MirConstant::Int(i)));
+        }
+        if let Ok(u) = u64::try_from(value) {
+            return Some(MirOperand::Constant(MirConstant::UInt(u)));
+        }
+        self.errors
+            .push(MirError::not_yet(span, "space axis integer constant out of 64-bit range"));
+        None
+    }
+
+    fn space_axis_value_operand(&mut self, val: &SpaceAxisValue, target_ty: TypeId, span: Span) -> Option<MirOperand> {
+        match val {
+            SpaceAxisValue::Int(v) => self.space_axis_int_constant(*v, target_ty, span),
+            SpaceAxisValue::SizeExpr(idx) => match evaluate_index_dimension(*idx, self.types) {
+                Ok(Some(concrete)) => self.space_axis_int_constant(i128::from(concrete), target_ty, span),
+                Ok(None) => {
+                    self.errors
+                        .push(MirError::not_yet(span, "symbolic size expression in point domain"));
+                    None
+                }
+                Err(_) => {
+                    self.errors
+                        .push(MirError::not_yet(span, "invalid size expression in point domain"));
+                    None
+                }
+            },
+            SpaceAxisValue::FloatBits(bits) => Some(MirOperand::Constant(MirConstant::Float(f64::from_bits(*bits)))),
+            SpaceAxisValue::Bool(b) => Some(MirOperand::Constant(MirConstant::Bool(*b))),
+            SpaceAxisValue::Text(sym) => Some(MirOperand::Constant(MirConstant::String(*sym))),
+            SpaceAxisValue::EnumVariant(def_id) => Some(self.construct_temp(
+                MirAggregateKind::EnumVariant(*def_id),
+                MirAggregateFields::Ordered(Vec::new()),
+                MirType::semantic(target_ty),
+                span,
+            )),
+            SpaceAxisValue::Nil => Some(MirOperand::Constant(MirConstant::Nil)),
+        }
+    }
+
+    fn extract_mir_const_axis_value(&self, mut expr: &HirExpression, axis_ty: TypeId) -> Option<SpaceAxisValue> {
+        loop {
+            match &expr.kind {
+                HirExpressionKind::Conversion { implicit: Some(_), source, .. } => expr = source,
+                HirExpressionKind::Widen { operand, .. } => expr = operand,
+                _ => break,
+            }
+        }
+        match &expr.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. }) => {
+                i128::try_from(*v).ok().map(SpaceAxisValue::Int)
+            }
+            HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
+                HirExpressionKind::Literal(HirLiteral::Int(v) | HirLiteral::IntText { value: v, .. }) => {
+                    i128::try_from(*v)
+                        .ok()
+                        .and_then(|x| x.checked_neg())
+                        .map(SpaceAxisValue::Int)
+                }
+                HirExpressionKind::Literal(HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. })
+                    if v.is_finite() =>
+                {
+                    Some(SpaceAxisValue::FloatBits(SpaceAxisValue::canonical_f64_bits(-*v)))
+                }
+                _ => None,
+            },
+            HirExpressionKind::Literal(HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. })
+                if v.is_finite() =>
+            {
+                Some(SpaceAxisValue::FloatBits(SpaceAxisValue::canonical_f64_bits(*v)))
+            }
+            HirExpressionKind::Literal(HirLiteral::Bool(b)) => Some(SpaceAxisValue::Bool(*b)),
+            HirExpressionKind::Literal(HirLiteral::String(sym) | HirLiteral::Ascii(sym)) => {
+                Some(SpaceAxisValue::Text(*sym))
+            }
+            HirExpressionKind::Literal(HirLiteral::Nil) => Some(SpaceAxisValue::Nil),
+            HirExpressionKind::Path(def_id)
+                if self
+                    .context
+                    .frozen
+                    .enums
+                    .variant_parents
+                    .contains_key(def_id) =>
+            {
+                let _ = axis_ty;
+                Some(SpaceAxisValue::EnumVariant(*def_id))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn collect_hir_space_refine_constraints<'a>(space: &'a HirSpaceExpr, out: &mut Vec<&'a [HirSpaceConstraint]>) {
+    match &space.kind {
+        HirSpaceExprKind::Named { .. } => {}
+        HirSpaceExprKind::Paren(inner) => collect_hir_space_refine_constraints(inner, out),
+        HirSpaceExprKind::Specialize { base, .. } => {
+            collect_hir_space_refine_constraints(base, out);
+        }
+        HirSpaceExprKind::Refine { base, constraints } => {
+            collect_hir_space_refine_constraints(base, out);
+            out.push(constraints);
+        }
+        HirSpaceExprKind::Binary { .. } => {}
+    }
+}
+
 #[cfg(test)]
 #[path = "space_test.rs"]
 mod tests;

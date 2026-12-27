@@ -792,6 +792,14 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
             Ok(Rep::Tuple)
         }
+        Type::Point(space_ref) => {
+            if let Some(domain) = table.space_ref_base_domain(space_ref) {
+                for axis in &domain.axes {
+                    rep_of(table, MirType::semantic(axis.ty))?;
+                }
+            }
+            Ok(Rep::Tuple)
+        }
         Type::Record(fields) => {
             for field in fields.values() {
                 rep_of(table, MirType::semantic(*field))?;
@@ -2042,6 +2050,7 @@ impl FunctionLower<'_, '_> {
                 | MirAggregateKind::EnumVariant(_)
                 | MirAggregateKind::Record => self.construct_struct(destination, aggregate),
                 MirAggregateKind::Tuple => self.construct_tuple(destination, aggregate),
+                MirAggregateKind::Point => self.construct_point(destination, aggregate),
                 MirAggregateKind::Interval { .. } => {
                     self.construct_interval(destination, aggregate)
                 }

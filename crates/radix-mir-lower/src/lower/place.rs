@@ -1988,6 +1988,11 @@ impl FunctionBuilder<'_> {
                 Type::Struct(def_id) => *def_id,
                 _ => return None,
             },
+            Type::Point(space_ref) => {
+                let domain = self.types.space_ref_base_domain(space_ref)?;
+                let axis = domain.axis(name)?;
+                return Some(MirType::semantic(axis.ty));
+            }
             Type::Ref(_, inner) => return self.struct_field_storage_ty(MirType::semantic(*inner), name),
             _ => return None,
         };

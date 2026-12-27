@@ -184,6 +184,74 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    pub(in crate::lower) fn construct_point(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &MirAggregate,
+    ) -> Lowered<()> {
+        let Type::Point(space_ref) = resolve(self.state.input.types, aggregate.ty.semantic_id())
+        else {
+            return Err(crate::lower::decline_not_yet!("point_type", "point type"));
+        };
+        let Some(domain) = self
+            .state
+            .input
+            .types
+            .space_ref_base_domain(space_ref)
+            .cloned()
+        else {
+            return Err(crate::lower::decline_not_yet!(
+                "point_domain",
+                "point space domain"
+            ));
+        };
+        let MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err(Decline::new("point fields"));
+        };
+        if items.len() != domain.axes.len() {
+            return Err(Decline::new("point arity"));
+        }
+        let mut wide_words = 0_i64;
+        for axis in &domain.axes {
+            if let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(axis.ty))
+                && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
+            {
+                wide_words =
+                    wide_words.saturating_add(crate::lower::wide_limbs::wide_slot_words(bits));
+            }
+        }
+        let list = if wide_words > 0 {
+            let cap_val = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(domain.axes.len()).unwrap_or(0));
+            let words_val = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::LIST_NEW_WIDE, &[cap_val, words_val])?
+                .ok_or_else(|| Decline::new("point list new wide result"))?
+        } else {
+            self.call_runtime(&abi::LIST_NEW, &[])?
+                .ok_or_else(|| Decline::new("list new result"))?
+        };
+        for (item, axis) in items.iter().zip(&domain.axes) {
+            let MirAggregateItem::Operand(operand) = item else {
+                return Err(crate::lower::decline_not_yet!(
+                    "point_spread",
+                    "point spread"
+                ));
+            };
+            let element_ty = MirType::semantic(axis.ty);
+            let (value, rep) = self.element_operand(operand, element_ty)?;
+            let tag = self.cell_tag_value(rep, element_ty)?;
+            self.push_list_element(list, tag, value, rep)?;
+        }
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tuple {
+            return Err(Decline::new("point destination representation"));
+        }
+        self.define_slot(variable, list);
+        Ok(())
+    }
+
     pub(super) fn collection_sincos(
         &mut self,
         destination: Option<&MirPlace>,

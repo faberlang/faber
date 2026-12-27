@@ -210,3 +210,248 @@ space TwelveByTen {
         Some(Err(SpaceDecodeError::SymbolicDomain))
     );
 }
+
+fn lower_source_to_mir(source: &str) -> crate::lower::LoweredMirUnit<'static> {
+    use crate::lower::lower_analyzed_unit;
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed program");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+
+    let analysis_box = Box::leak(Box::new(analysis));
+    let interner_box = Box::leak(Box::new(parsed.interner));
+    let libraries = Box::leak(Box::new(LibraryRegistry::default()));
+    let function_facts = Box::leak(Box::new(FunctionFactTable::default()));
+    let resolved_uses = Box::leak(Box::new(ResolvedUseIndex::default()));
+    let qualified_identities = Box::leak(Box::new(QualifiedIdentityTable::default()));
+    let provenance = Box::leak(Box::new(FunctionProvenanceTable::default()));
+    let display_tokens = Box::leak(Box::new(DisplayTokens::latin()));
+    let hir = analysis_box.hir.as_ref().expect("analyzed HIR");
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis_box.types,
+        shape_obligations: &analysis_box.shape_obligations,
+        kernel_requirements: &analysis_box.kernel_requirements,
+        kernel_eligibility: &analysis_box.kernel_eligibility,
+        tensor_edge_policies: &analysis_box.tensor_edge_policies,
+        resolver: &analysis_box.resolver,
+        annotation_contracts: &analysis_box.annotation_contracts,
+        libraries,
+        function_facts,
+        resolved_uses,
+        qualified_identities,
+        package_import_identities: None,
+        provenance,
+        radix_lanes: &analysis_box.radix_lanes,
+        gpu_builtins: &analysis_box.gpu_builtins,
+        cli_program: None,
+        display_tokens,
+        interner: interner_box,
+    };
+    lower_analyzed_unit(view, crate::lower::MirLoweringOptions::default()).expect("MIR lowering")
+}
+
+fn find_mir_function<'a>(unit: &'a crate::lower::LoweredMirUnit<'_>, name: &str) -> &'a crate::lower::MirFunction {
+    unit.validated
+        .program()
+        .functions
+        .iter()
+        .find(|func| {
+            func.name
+                .is_some_and(|sym| unit.interner.resolve(sym) == name)
+        })
+        .unwrap_or_else(|| panic!("MIR function `{name}` not found"))
+}
+
+fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
+    func.blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Panic
+            )
+        })
+        .count()
+}
+
+#[test]
+fn point_construct_lowers_to_coordinate_only_aggregate_and_executes_via_clif_jit() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    fn volume() → size ∴ edge * edge * (channels ↦ size)
+}
+
+fn make_swapped() → point<Patch<size 8>> {
+    return point<Patch<size 8>> { channels ← 2, edge ← 4 }
+}
+
+fn read_coords(point<Patch<size 8>> p) → unsigned {
+    return p.edge * 10 + (p.channels ↦ unsigned)
+}
+
+fn demo() {
+    let point<Patch<size 8>> p ← make_swapped()
+    let point<Patch<size 8>> q ← point<Patch<size 8>> { edge ← 8 } from p
+    assert read_coords(p) ≡ 42
+    assert q.edge ≡ 8
+    assert q.channels ≡ 2
+}
+"#,
+    );
+
+    let make_swapped = find_mir_function(&lowered, "make_swapped");
+    assert_eq!(
+        count_panic_traps(make_swapped),
+        0,
+        "constant valid point should emit zero runtime panic traps"
+    );
+
+    // Verify aggregate stores ONLY ordered coordinates [edge, channels] (no methods/closures).
+    let constructs: Vec<_> = make_swapped
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter_map(|stmt| match &stmt.kind {
+            MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Point => {
+                Some(aggregate)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(constructs.len(), 1);
+    let MirAggregateFields::Ordered(items) = &constructs[0].fields else {
+        panic!("expected ordered coordinate fields for MirAggregateKind::Point");
+    };
+    assert_eq!(
+        items.len(),
+        2,
+        "point aggregate must hold ONLY the 2 coordinates (edge, channels), got: {items:?}"
+    );
+
+    // Verify authored axis order (`edge` first, `channels` second) despite reversed literal order.
+    let mut const_values = Vec::new();
+    for item in items {
+        let MirAggregateItem::Operand(MirOperand::Place(place)) = item else {
+            panic!("expected coordinate place operand, got {item:?}");
+        };
+        let assign_val = make_swapped
+            .blocks
+            .iter()
+            .flat_map(|b| b.statements.iter())
+            .find_map(|stmt| match &stmt.kind {
+                MirStatementKind::Assign { place: assign_place, value } if assign_place == place => Some(&value.kind),
+                _ => None,
+            })
+            .expect("coordinate local assignment");
+        match assign_val {
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(v))) => {
+                const_values.push(*v);
+            }
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(v))) => {
+                const_values.push(*v as u64);
+            }
+            other => panic!("expected constant coordinate assignment, got {other:?}"),
+        }
+    }
+    assert_eq!(const_values, vec![4, 2]);
+
+    // Verify read_coords reads directly via MirProjection::Field.
+    let read_coords = find_mir_function(&lowered, "read_coords");
+    let has_field_proj = read_coords
+        .blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .any(|stmt| format!("{stmt:?}").contains("Field("));
+    assert!(has_field_proj, "expected MirProjection::Field coordinate reads");
+
+    // Verify end-to-end execution on Cranelift JIT!
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn runtime_point_construct_lowers_membership_checks_and_trap_cfg() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    with edge ≢ 0 and Side % edge ≡ 0
+    without edge ≡ 4 and channels ≡ 2
+}
+
+space EvenGrid {
+    axis i32 x ∈ 0 ‥ 10 step 2
+    axis i32 y ∈ [1, 2, 4]
+}
+
+fn build_runtime(unsigned e, u32 c) → point<Patch<size 8>> {
+    return point<Patch<size 8>> { edge ← e, channels ← c }
+}
+
+fn build_step_range(i32 x, i32 y) → point<EvenGrid> {
+    return point<EvenGrid> { x ← x, y ← y }
+}
+
+fn build_spread_and_refine(point<Patch<size 8>> p, unsigned next_edge) → unsigned {
+    let _ c ← point<Patch<size 8> { with edge ≢ 2 }> { edge ← next_edge } from p
+    return c.edge * 10 + (c.channels ↦ unsigned)
+}
+
+fn demo() {
+    let unsigned e0 ← 4
+    let u32 c0 ← 1
+    let unsigned e1 ← 8
+    let point<Patch<size 8>> a ← build_runtime(e0, c0)
+    let point<EvenGrid> b ← build_step_range(6, 4)
+    let unsigned refined ← build_spread_and_refine(a, e1)
+    assert a.edge ≡ 4
+    assert a.channels ≡ 1
+    assert b.x ≡ 6
+    assert b.y ≡ 4
+    assert refined ≡ 81
+}
+"#,
+    );
+
+    let build_runtime = find_mir_function(&lowered, "build_runtime");
+    assert!(
+        count_panic_traps(build_runtime) >= 1,
+        "runtime point coordinates must lower membership check + Panic trap"
+    );
+    assert!(
+        build_runtime
+            .blocks
+            .iter()
+            .any(|b| matches!(b.terminator.kind, MirTerminatorKind::Unreachable)),
+        "trap block must terminate with Unreachable"
+    );
+
+    let build_step_range = find_mir_function(&lowered, "build_step_range");
+    assert!(
+        count_panic_traps(build_step_range) >= 1,
+        "runtime stepped IntRange coordinates must lower membership check + Panic trap"
+    );
+
+    let build_spread_and_refine = find_mir_function(&lowered, "build_spread_and_refine");
+    assert!(
+        count_panic_traps(build_spread_and_refine) >= 1,
+        "spread + inline refine point construction must lower membership check + Panic trap"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
