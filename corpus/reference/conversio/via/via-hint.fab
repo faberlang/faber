@@ -37,7 +37,7 @@ clause.
 \texttt{via} is contextual and has other jobs: it declares and supplies policy
 parameters (\texttt{<via P>}, \texttt{f<via half>(x)}) and names the operator of
 \texttt{reduce}, \texttt{scan} and \texttt{sort} heads. Where no clause can
-start it is an ordinary name, as in \texttt{let int via ← 7}.
+start it is an ordinary name, as in \texttt{let signed via ← 7}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -54,7 +54,7 @@ start it is an ordinary name, as in \texttt{let int via ← 7}.
   \item \textbf{A hint on a target that takes none (\texttt{E1361}):}
         \texttt{n ↦ string via hex}. An unknown word is \texttt{E1362}.
   \item \textbf{Using the retired type-argument form (\texttt{E0429}):}
-        \texttt{int<u32, be>}; write \texttt{u32 via be}.
+        Use \texttt{u32 via be} instead.
   \item \textbf{Writing the default first:} in
         \texttt{s ↦ i32 ⊥ -1 via hex} the \texttt{via} cannot start a clause
         and reads as a name (\texttt{E0510}).

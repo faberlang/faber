@@ -24,7 +24,7 @@ import from "norma:console"
 #     statements, and calling it is a statement
 #   • The closure writes the binding it captured, so the effect shows
 #     after the call
-#   • A parameter list still works: `fn (int k) { … }` takes a value and
+#   • A parameter list still works: `fn (signed k) { … }` takes a value and
 #     returns nothing
 #
 # Common mistakes:

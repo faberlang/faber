@@ -5,8 +5,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "redde_stmt", "iace_stmt", "si_stmt", "fac_stmt", "cape_clause", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "scriptum_expr", "equality", "equality_tail", "comparison", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "logic"
 canonical = false
-summary = "`valor est inf` holds for every integer; `est int` and `est int<w>` hold only for an integer inside `i64`, so a type test agrees with the extraction that follows it."
-syntax = "<valor> is inf | <valor> is int | <valor> is int<w> | <valor> not is inf"
+summary = "`valor est inf` holds for every integer; `est signed` and `est u64` hold only for an integer inside `i64`, so a type test agrees with the extraction that follows it."
+syntax = "<valor> is inf | <valor> is signed | <valor> is u64 | <valor> not is inf"
 related = ["inf", "valor", "est", "↦", "⊥"]
 locale = "en"
 
@@ -23,20 +23,20 @@ import from "norma:console"
 # What this teaches:
 #   • `v is inf` is true for every integer a `valor` holds, of any size. A
 #     float, text or boolean is not an integer: false.
-#   • `v is int` is true only when the integer fits `int` (inside `i64`).
-#     Past `i64` it is false, so `if v is int { v ↦ int }` never falls onto
+#   • `v is signed` is true only when the integer fits `signed` (inside `i64`).
+#     Past `i64` it is false, so `if v is signed { v ↦ signed }` never falls onto
 #     the failing conversion; test `is inf` and take `v ↦ inf` beyond it.
-#   • A width on `int` does not change the test: `v is int<u64>` reads the
-#     same tag as `v is int`, exactly as `v ↦ int<u64>` extracts through
-#     `i64`. A `u64` above `i64::MAX` is therefore not `is int<u64>`.
+#   • The `v is u64` test reads the
+#     same tag as `v is signed`, exactly as `v ↦ u64` extracts through
+#     `i64`. A `u64` above `i64::MAX` is therefore not `is u64`.
 #   • The test is carrier-independent. The same program gives the same
 #     answers on the MIR runner and in generated Rust.
 #
 # Common mistakes:
-#   • Treating `is int` as "this is some integer" — past `i64` that is
-#     `is inf`, and `is int` is false.
-#   • Reading the `int<u64>` column as a range check — widths are erased in
-#     a `valor`, so it matches the `int` column.
+#   • Treating `is signed` as "this is some integer" — past `i64` that is
+#     `is inf`, and `is signed` is false.
+#   • Reading the `u64` column as a range check — integer carriers are erased in
+#     a `valor`, so it matches the `signed` column.
 #
 # See also: inf, valor, est, ↦, ⊥
 # =============================================================================
@@ -44,7 +44,7 @@ import from "norma:console"
 # operatores/inf-est — the `valor` integer tag law on every carrier
 #
 # WHY: pins the isint-carrier law: `is inf` ⇔ the valor holds an integer;
-# `is int` / `is int<w>` ⇔ it holds one inside `i64` (⇔ `↦ int` succeeds).
+# `is signed` / `is u64` ⇔ it holds one inside `i64` (⇔ `↦ signed` succeeds).
 # The last section keeps `do { return … } catch { }` inside a failable
 # function, which Rust once emitted as an untyped `Ok(())` handler arm.
 #
@@ -56,7 +56,7 @@ fn probe(value v) → string {
     return "int=§ inf=§ u64=§ not-inf=§"(v ⊨ signed, v ⊨ inf, v ⊨ u64, v ⊭ inf)
 }
 
-# `is int` guards the narrowing, so the fallback never triggers for an integer.
+# `is signed` guards the narrowing, so the fallback never triggers for an integer.
 fn narrow(value v) → signed {
     if v ⊨ signed then return v ↦ signed ⊥ (-2)
 
@@ -122,7 +122,7 @@ main {
     console.out ⇇ "§\n"(past_int_value ⊭ u64)
     console.out ⇇ "§\n"(text_value ⊭ u64)
 
-    # 3. `is int` guards `↦ int`; `is inf` guards `↦ inf`.
+    # 3. `is signed` guards `↦ signed`; `is inf` guards `↦ inf`.
     console.out ⇇ "§\n"(narrow(small ↦ value))
     console.out ⇇ "§\n"(narrow(int_min ↦ value))
     console.out ⇇ "§\n"(narrow(past_int ↦ value))
