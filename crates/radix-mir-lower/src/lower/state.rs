@@ -639,6 +639,8 @@ pub(in crate::lower) struct CallableSignatureFacts {
     pub(in crate::lower) declared_return: Option<MirType>,
     pub(in crate::lower) parent_function_id: MirFunctionId,
     pub(in crate::lower) formal_parameter_offset: u32,
+    /// First compiler-added size carrier, indexed in MIR parameter space.
+    pub(in crate::lower) hidden_size_start: Option<u32>,
     pub(in crate::lower) function_shape_relations: Vec<ShapeRelation>,
     /// Enclosing callable's `magnitudo` parameters, def → name. A body path to one of these defs
     /// lowers to the symbolic size operand, never a runtime local.
@@ -662,6 +664,7 @@ impl CallableSignatureFacts {
             declared_return: None,
             parent_function_id,
             formal_parameter_offset: 0,
+            hidden_size_start: None,
             function_shape_relations: Vec::new(),
             size_params: FxHashMap::default(),
             numeric_params: FxHashMap::default(),
