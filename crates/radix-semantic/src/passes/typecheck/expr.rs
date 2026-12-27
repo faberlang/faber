@@ -417,14 +417,19 @@ impl TypeChecker<'_> {
         self.types.array(coordinate);
         self.types.array(number);
         let peeled = self.types.peel_access_marker(dispatch_ty).1;
-        let shape = match self.types.get(peeled) {
-            Type::Tensor(_, shape) | Type::Matrix(_, shape) => *shape,
+        let dims: Vec<IndexId> = match self.types.get(peeled) {
+            Type::Space(def_id) => {
+                let Some(domain) = self.types.space_domain(*def_id) else {
+                    return;
+                };
+                domain.axes.iter().map(|axis| axis.extent).collect()
+            }
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) => match self.types.get_index(*shape) {
+                IndexExpr::Tuple(parts) => parts.clone(),
+                IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
+                _ => vec![*shape],
+            },
             _ => return,
-        };
-        let dims: Vec<IndexId> = match self.types.get_index(shape) {
-            IndexExpr::Tuple(parts) => parts.clone(),
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => return,
-            _ => vec![shape],
         };
         if dims.len() != coordinate_types.len() {
             // A strict-prefix group head or its suffix lane head binds part of

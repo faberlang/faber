@@ -2051,6 +2051,19 @@ impl BodyProof<'_> {
             self.stack.pop();
             return;
         }
+        if source
+            .ty
+            .is_some_and(|ty| matches!(self.types.get(ty), Type::Space(_)))
+        {
+            if thread {
+                self.enter_loop(coords, binding, source, body);
+                self.visit_block(body);
+                self.stack.pop();
+            } else {
+                self.visit_block(body);
+            }
+            return;
+        }
         self.fetch(source, coords.clone());
         self.receiver(source);
         if !thread {
@@ -2675,7 +2688,12 @@ fn collect_accesses(proof: &mut BodyProof<'_>, input: &ProveInput<'_, '_>) {
     } else {
         let own = coordinates_of(coords);
         proof.enter_loop(own.clone(), binding, source, body);
-        proof.fetch(source, own);
+        if !source
+            .ty
+            .is_some_and(|ty| matches!(proof.types.get(ty), Type::Space(_)))
+        {
+            proof.fetch(source, own);
+        }
         if let Some(filter) = filter {
             proof.visit_expr(filter);
         }

@@ -132,7 +132,7 @@ pub(crate) fn ensure_lane_word_type(types: &mut TypeTable) {
 ///
 /// `None` means arena preparation omitted `ensure_lane_word_type`, not that another carrier
 /// should be selected. Region preparation reports that missing-type condition explicitly.
-fn lane_word(types: &TypeTable) -> Option<TypeId> {
+pub(super) fn lane_word(types: &TypeTable) -> Option<TypeId> {
     types.find_sized_numeric(Primitive::Int, NumericWidth::U32)
 }
 

@@ -135,3 +135,18 @@ fn permute_wire_projection_preserves_axis_order() {
         wire
     );
 }
+
+#[test]
+fn source_free_lane_grid_is_refused_by_legacy_wire_format() {
+    let plan = CollectionKernelPlan::LaneGrid {
+        source_resource: None,
+        rank: 2,
+        nested_workgroup: None,
+        group_outer_axes: None,
+        head_axes: vec![
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(2),
+            radix_kir_lower::kernel_plan::LaneGridAxis::Literal(3),
+        ],
+    };
+    assert!(wire_plan(&plan, None).is_err());
+}

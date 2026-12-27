@@ -175,7 +175,8 @@ pub enum CollectionKernelPlan {
     ///   the value must be in `1..=rank` and never combine with `nested_workgroup`, both checked at
     ///   plan admission.
     LaneGrid {
-        source_resource: usize,
+        /// Source storage ordinal, or `None` when `head_axes` describe a source-free domain.
+        source_resource: Option<usize>,
         rank: u8,
         nested_workgroup: Option<u32>,
         group_outer_axes: Option<u8>,

@@ -515,9 +515,29 @@ pub fn geometry_for_call(
             group_outer_axes,
             head_axes,
         } => {
+            let Some(source_resource) = *source_resource else {
+                if head_axes.is_empty()
+                    || head_axes.len() != usize::from(*rank)
+                    || nested_workgroup.is_some()
+                    || group_outer_axes.is_some()
+                {
+                    return Err(GeometryError::new(
+                        GEOMETRY_SHAPE_NOT_COVERED,
+                        vec![(
+                            "reason",
+                            "source-free lane requires a nonempty head domain".to_owned(),
+                        )],
+                    ));
+                }
+                let elements = lane_head_elements(head_axes, shapes)?;
+                return refuse_nonempty_lane_with_empty_resource(
+                    generic_1d(unit, elements)?,
+                    shapes,
+                );
+            };
             // The lowering-carried source resource defines the lane domain; choosing the first
             // read or written buffer instead can dispatch the wrong number of lanes.
-            let Some(shape) = shapes.get(*source_resource) else {
+            let Some(shape) = shapes.get(source_resource) else {
                 return Err(GeometryError::new(
                     GEOMETRY_SHAPE_NOT_COVERED,
                     vec![("reason", "lane source resource out of range".to_owned())],
@@ -525,7 +545,7 @@ pub fn geometry_for_call(
             };
             if shape.len() != usize::from(*rank) {
                 return Err(rank_mismatch(
-                    *source_resource,
+                    source_resource,
                     usize::from(*rank),
                     shape.len(),
                 ));
@@ -537,7 +557,7 @@ pub fn geometry_for_call(
                 // unlike the generic policy there is no tail to guard, because every coordinate
                 // owns a whole workgroup.
                 let geometry = cooperative_outer_geometry(
-                    *source_resource,
+                    source_resource,
                     shape,
                     usize::from(*rank),
                     *workgroup,
@@ -551,7 +571,7 @@ pub fn geometry_for_call(
                 // (workgroups × width), while the KIR group count stays the outer product;
                 // Cranelift executes each workgroup as one thread.
                 let geometry = cooperative_outer_geometry(
-                    *source_resource,
+                    source_resource,
                     shape,
                     usize::from(*outer_axes),
                     crate::kernel_plan::GRID_REDUCE_WORKGROUP,
@@ -560,7 +580,7 @@ pub fn geometry_for_call(
                 return refuse_nonempty_lane_with_empty_resource(geometry, shapes);
             }
             let elements = if head_axes.is_empty() {
-                counts[*source_resource]
+                counts[source_resource]
             } else {
                 lane_head_elements(head_axes, shapes)?
             };
@@ -2167,34 +2187,51 @@ pub fn launch_stages_for_call(
                 group_outer_axes,
                 head_axes,
             } => {
-                let shape = shapes.get(*source_resource).ok_or_else(|| {
-                    GeometryError::new(
-                        GEOMETRY_SHAPE_NOT_COVERED,
-                        vec![("reason", "lane source resource out of range".to_owned())],
-                    )
-                })?;
-                if shape.len() != usize::from(*rank) {
-                    return Err(rank_mismatch(
-                        *source_resource,
-                        usize::from(*rank),
-                        shape.len(),
-                    ));
-                }
-                if nested_workgroup == &Some(0) {
-                    return Err(GeometryError::new(
-                        GEOMETRY_SHAPE_NOT_COVERED,
-                        vec![("reason", "zero workgroup".to_owned())],
-                    ));
-                }
-                if nested_workgroup.is_some() || group_outer_axes.is_some() {
-                    let axes = group_outer_axes.map_or(usize::from(*rank), usize::from);
-                    let prefix = shape
-                        .get(..axes)
-                        .ok_or_else(|| rank_mismatch(*source_resource, axes, shape.len()))?;
-                    prefix.contains(&0)
-                } else if head_axes.is_empty() {
-                    counts[*source_resource] == 0
+                if let Some(source_resource) = *source_resource {
+                    let shape = shapes.get(source_resource).ok_or_else(|| {
+                        GeometryError::new(
+                            GEOMETRY_SHAPE_NOT_COVERED,
+                            vec![("reason", "lane source resource out of range".to_owned())],
+                        )
+                    })?;
+                    if shape.len() != usize::from(*rank) {
+                        return Err(rank_mismatch(
+                            source_resource,
+                            usize::from(*rank),
+                            shape.len(),
+                        ));
+                    }
+                    if nested_workgroup == &Some(0) {
+                        return Err(GeometryError::new(
+                            GEOMETRY_SHAPE_NOT_COVERED,
+                            vec![("reason", "zero workgroup".to_owned())],
+                        ));
+                    }
+                    if nested_workgroup.is_some() || group_outer_axes.is_some() {
+                        let axes = group_outer_axes.map_or(usize::from(*rank), usize::from);
+                        let prefix = shape
+                            .get(..axes)
+                            .ok_or_else(|| rank_mismatch(source_resource, axes, shape.len()))?;
+                        prefix.contains(&0)
+                    } else if head_axes.is_empty() {
+                        counts[source_resource] == 0
+                    } else {
+                        lane_head_elements(head_axes, shapes)? == 0
+                    }
                 } else {
+                    if head_axes.is_empty()
+                        || head_axes.len() != usize::from(*rank)
+                        || nested_workgroup.is_some()
+                        || group_outer_axes.is_some()
+                    {
+                        return Err(GeometryError::new(
+                            GEOMETRY_SHAPE_NOT_COVERED,
+                            vec![(
+                                "reason",
+                                "source-free lane requires a nonempty head domain".to_owned(),
+                            )],
+                        ));
+                    }
                     lane_head_elements(head_axes, shapes)? == 0
                 }
             }
