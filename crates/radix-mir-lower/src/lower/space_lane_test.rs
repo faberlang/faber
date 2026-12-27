@@ -101,9 +101,14 @@ fn run_space_grid(source: &str, expected_value: impl Fn(&radix_types::space::Dec
         .chunks_exact(4)
         .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
         .collect();
-    let domain = types
-        .space_domains
-        .values()
+    let domain = (0..types.type_count())
+        .filter_map(|index| {
+            let id = radix_types::TypeId(u32::try_from(index).ok()?);
+            let radix_types::Type::Space(def) = types.get(id) else {
+                return None;
+            };
+            types.space_domain(*def)
+        })
         .find(|domain| domain.axes.len() == 2 && radix_types::space::SpaceCoordinateCodec::new(domain, &types).is_ok())
         .unwrap();
     let oracle = radix_types::space::SpaceCoordinateCodec::new(domain, &types).unwrap();

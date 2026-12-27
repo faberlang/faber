@@ -5636,3 +5636,30 @@ fn crux_entropia_requires_scalar_output_and_targets_extra_input() {
         "a wrong targets count must not plan"
     );
 }
+
+#[test]
+fn source_free_lane_grid_requires_exact_noncooperative_axes() {
+    use crate::kernel_plan::LaneGridAxis;
+    let make =
+        |rank, head_axes, nested_workgroup, group_outer_axes| CollectionKernelPlan::LaneGrid {
+            source_resource: None,
+            rank,
+            nested_workgroup,
+            group_outer_axes,
+            head_axes,
+        };
+    let axes = vec![LaneGridAxis::Literal(2), LaneGridAxis::Literal(3)];
+    assert!(make(2, axes.clone(), None, None).validate().is_ok());
+    assert_eq!(
+        make(2, vec![], None, None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+    );
+    assert_eq!(
+        make(1, axes.clone(), None, None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+    );
+    assert_eq!(
+        make(2, axes, Some(256), None).validate(),
+        Err(PlanValidationError::LaneGridVirtualDomainInvalid)
+    );
+}
