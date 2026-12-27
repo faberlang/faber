@@ -671,7 +671,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn convert_space_operand(
+    pub(super) fn convert_space_operand(
         &mut self,
         operand: MirOperand,
         from_ty: TypeId,
@@ -720,7 +720,7 @@ impl FunctionBuilder<'_> {
         ))
     }
 
-    fn lower_space_predicate_bool(
+    pub(super) fn lower_space_predicate_bool(
         &mut self,
         pred: &SpacePredicateExpr,
         domain: &SpaceDomainSpec,
@@ -1055,7 +1055,12 @@ impl FunctionBuilder<'_> {
         None
     }
 
-    fn space_axis_value_operand(&mut self, val: &SpaceAxisValue, target_ty: TypeId, span: Span) -> Option<MirOperand> {
+    pub(super) fn space_axis_value_operand(
+        &mut self,
+        val: &SpaceAxisValue,
+        target_ty: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
         match val {
             SpaceAxisValue::Int(v) => self.space_axis_int_constant(*v, target_ty, span),
             SpaceAxisValue::SizeExpr(idx) => match evaluate_index_dimension(*idx, self.types) {
