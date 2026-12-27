@@ -44,6 +44,7 @@ fn prelude() → string {
         # Keep decimal intermediates exact past 128-bit carriers until store time.
         getcontext().prec = max(getcontext().prec, 1024)
 
+        _UNSET = object()
         _CLASS_DEFAULTS = {}
         _METHODS = {}
 

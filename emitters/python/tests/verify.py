@@ -1205,18 +1205,20 @@ fi
     # Both libraries export the same spelling and use module-local DefIds.
     for module, delta in [("first", 1), ("second", 2)]:
         (package / f"src/{module}.fab").write_text(
-            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n")
+            f"module {module}\n@ public\nfn shift(signed x) → signed {{ return x + {delta} }}\n@ public\nfn default_shift(signed x coalesce 10) → signed {{ return x + {delta} }}\n")
     (package / "src/main.fab").write_text(r'''import from "norma:console"
 import from "./first"
 import from "./second"
 main {
-    console.out ⇇ "§/§\n"(first.shift(10), second.shift(10))
+    console.out ⇇ "§/§\n"(first.default_shift(), second.shift(10))
 }
 ''')
     bundle = root / "linked"
     env["CAPTURE"] = str(bundle)
     linked = run(FABER, "emit", "--package", "--target", "pyprobe", package, env=env)
     assert linked.stdout == run(PLUGIN, "build", bundle).stdout
+    assert linked.stdout.count("_UNSET = object()") == 1
+    assert linked.stdout.index("_UNSET = object()") < linked.stdout.index("=_UNSET")
     script.write_text(linked.stdout)
     assert run("python3", script).stdout == "11/12\n"
     assert run(FABER, "run", package).stdout == "11/12\n"
@@ -1226,6 +1228,11 @@ main {
     def package_files(directory, expected, stdout, status=0, stderr=""):
         result = json.loads(run(PLUGIN, "build-files", directory).stdout)
         assert result["entry"] == "main.py"
+        texts = {item["path"]: item["text"] for item in result["files"]}
+        assert sum(text.count("_UNSET = object()") for text in texts.values()) == 1
+        assert "_UNSET = object()" in texts["_faber_error.py"]
+        if directory == bundle:
+            assert any("=_UNSET" in text for path, text in texts.items() if path != "main.py")
         assert sorted(f["path"] for f in result["files"]) == sorted(expected)
         with tempfile.TemporaryDirectory() as temp:
             for item in result["files"]:
