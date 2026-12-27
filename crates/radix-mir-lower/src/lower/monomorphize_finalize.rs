@@ -477,7 +477,7 @@ pub(super) fn finalize_instance_function(
 
 /// Extract a bare storage key for an operand when it reads an unprojected
 /// local or temporary.
-pub(super) fn operand_place_key(operand: &MirOperand) -> Option<PlaceKey> {
+fn operand_place_key(operand: &MirOperand) -> Option<PlaceKey> {
     match operand {
         MirOperand::Temp(temp) => Some(PlaceKey::Temp(*temp)),
         MirOperand::Place(place) if place.projections.is_empty() => Some(PlaceKey::of(&place.base)),
@@ -487,7 +487,7 @@ pub(super) fn operand_place_key(operand: &MirOperand) -> Option<PlaceKey> {
 
 /// Collect bare locals/temps whose values reach non-conversion runtime
 /// intrinsics directly or through copy assignments.
-pub(super) fn collect_intrinsic_fed_places(function: &MirFunction) -> FxHashSet<PlaceKey> {
+fn collect_intrinsic_fed_places(function: &MirFunction) -> FxHashSet<PlaceKey> {
     let mut intrinsic_fed: FxHashSet<PlaceKey> = FxHashSet::default();
     for statement in function.blocks.iter().flat_map(|block| &block.statements) {
         if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
@@ -532,7 +532,7 @@ pub(super) fn literal_tensor_extent(
 
 /// Return the constant integer extent if `statement` assigns an eligible bare
 /// tensor local's static extent into a non-intrinsic-fed place.
-pub(super) fn foldable_tensor_extent(
+fn foldable_tensor_extent(
     types: &TypeTable,
     function: &MirFunction,
     statement: &MirStatement,
