@@ -395,6 +395,29 @@ except SystemExit as exc:
     assert exc.code == 70, exc.code
 assert buf.getvalue() == "error: 3 does not fit in `trapping<i32, -2‥3>` (declaration of `boom`) (integer overflow)\n", buf.getvalue()
 
+# The same formatting applies to ordinary, shifted, witness and collection stores.
+def trapped(fn):
+    buf = io.StringIO()
+    try:
+        with redirect_stderr(buf):
+            fn()
+        raise AssertionError("expected trap")
+    except SystemExit as exc:
+        assert exc.code == 70, exc.code
+    return buf.getvalue()
+
+note = " (a negative value cannot be stored in an unsigned slot)"
+for context in (" (declaration of `x`)", " (assignment to `x`)", " (collection element)"):
+    suffix = note + " (integer overflow)" if context.startswith(" (declaration of ") else " (integer overflow)" + note
+    expected = "error: -1 does not fit in `trapping<u8, 0‥11>`" + context + suffix + "\n"
+    assert trapped(lambda: _store_ranged(-1, "u8", "trapping", 0, 10, context)) == expected
+    assert trapped(lambda: _store_ranged(_shift(-1, 1025, True), "u8", "trapping", 0, 10, context)).endswith(context + suffix + "\n")
+assert trapped(lambda: _cell(-1, "ranged:trapping:u8:0:10")) == (
+    "error: -1 does not fit in `trapping<u8, 0‥11>` (collection element) (integer overflow)" + note + "\n")
+_store_witness_ranged = m["_store_witness_ranged"]
+assert trapped(lambda: _store_witness_ranged(-1, "u8", "trapping", 300, 400, " (declaration of `x`)")) == (
+    "error: -1 does not fit in `trapping<u8, witness range>` (declaration of `x`)" + note + " (integer overflow)\n")
+
 u64_max = (1 << 64) - 1
 u64_hi = 1 << 63
 buf = io.StringIO()
