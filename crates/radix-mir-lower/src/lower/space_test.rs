@@ -1197,3 +1197,64 @@ fn space_size_witness_image_lowers_with_runtime_and_literal_sizes() {
     }
     assert!(dump.contains("tensor_create"), "runtime-sized scratch tensors must reach MIR");
 }
+
+#[test]
+fn composed_spaces_match_reference_on_host_routes() {
+    let fixture = include_str!("../../../../corpus/behavior/space-composed-host/main.fab");
+    let source = fixture.split_once("+++ faber\n").expect("fixture source").1;
+    let (analysis, _) = analyze_source_for_lowering(source);
+    for target in [
+        Target::HirRust,
+        Target::HirC,
+        Target::HirGo,
+        Target::HirPython,
+        Target::HirSwift,
+        Target::HirTypeScript,
+    ] {
+        let err = radix_codegen_shared::reject_space_loop(analysis.hir.as_ref().expect("HIR"), &analysis.types, target)
+            .expect_err("source target must refuse spaces");
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| { arg.name == "issue" && arg.value == "space_loop_target_unsupported_not_yet" })
+        );
+    }
+    let lowered = lower_source_to_mir(source);
+    radix_mir_clif::emit_object(&lowered.validated, &lowered.interner).expect("native CLIF object");
+    let lir =
+        radix_lir_lower::lower_program_with_config(&lowered.validated, radix_lir_lower::LowerConfig::native_host())
+            .expect("LIR host lowering");
+    let checked = radix_lir::validate(&lir).expect("LIR validation");
+    let func = lir
+        .functions
+        .iter()
+        .find(|f| f.name == "verify")
+        .expect("verify function");
+    let result = radix_lir_oracle::run(
+        &checked,
+        func.id,
+        &[radix_lir::semantics::Scalar::Ptr(0)],
+        &mut radix_lir_oracle::NoopHost,
+    )
+    .expect("LIR execution");
+    assert_eq!(result, radix_lir_oracle::Outcome::Returned(vec![]));
+    let verify = find_mir_function(&lowered, "verify");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, verify.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn wide_space_axis_is_refused_by_host_lowerers() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Wide { axis u128 x ∈ [1, 2] }
+fn demo() { for from Wide let p { assert p.x ≡ 1 } }
+"#,
+    );
+    let err = radix_lir_lower::lower_program(&lowered.validated).expect_err("wide point axis");
+    assert!(format!("{err:?}").contains("point-axis-type"), "{err:?}");
+    let demo = find_mir_function(&lowered, "demo");
+    let symbols = crate::clif_jit_test::clif_jit_symbols();
+    let error = radix_mir_clif::emit_jit_function(&lowered.validated, &lowered.interner, &symbols, None, demo.id);
+    assert!(matches!(error, Err(error) if format!("{error:?}").contains("point_wide_axis")));
+}
