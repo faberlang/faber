@@ -68,6 +68,8 @@ mod tensor_topk;
 
 #[path = "clif_tensor_indexed.rs"]
 mod tensor_indexed;
+#[path = "clif_tensor_loop.rs"]
+mod tensor_loop;
 
 #[path = "clif_device_cells.rs"]
 mod cells;
@@ -98,10 +100,10 @@ use cells::{
     tensor_copy_into, tensor_create, tensor_create_lanes, tensor_empty, tensor_extremum,
     tensor_fill, tensor_fill_row, tensor_flat_failure, tensor_flatten, tensor_from_bytes,
     tensor_from_flat, tensor_from_flat_lanes, tensor_from_flat_record, tensor_from_record_bytes,
-    tensor_get, tensor_get_coords, tensor_get_opt, tensor_get_rank1, tensor_handle, tensor_index,
+    tensor_get, tensor_get_opt, tensor_get_rank1, tensor_handle, tensor_index,
     tensor_index_unchecked, tensor_kind_from_code, tensor_length, tensor_pin, tensor_rank,
-    tensor_set, tensor_set_coords, tensor_set_index_unchecked, tensor_slice_view_copy_into,
-    tensor_sum, tensor_to_bytes, text_cell, value_cell,
+    tensor_set, tensor_set_index_unchecked, tensor_slice_view_copy_into, tensor_sum,
+    tensor_to_bytes, text_cell, value_cell,
 };
 #[allow(unused_imports)]
 use lift::{
@@ -1416,10 +1418,6 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         ),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
-        (
-            device::TENSOR_GET_COORDS.name,
-            tensor_get_coords as *const u8,
-        ),
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
         (device::TENSOR_INDEX.name, tensor_index as *const u8),
         (
@@ -1432,14 +1430,6 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         ),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
-        (
-            device::TENSOR_SET_COORDS.name,
-            tensor_set_coords as *const u8,
-        ),
-        (
-            device::TENSOR_TRY_ADD_F64_COORDS.name,
-            cells::tensor_try_add_f64_coords as *const u8,
-        ),
         (
             device::TENSOR_SET_INDEX_UNCHECKED.name,
             tensor_set_index_unchecked as *const u8,
@@ -1540,6 +1530,7 @@ pub fn host_tensor_bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::ENTRY_ARGS.name, entry_args as *const u8),
     ];
     symbols.extend(packed_byte_bridge_symbols());
+    symbols.extend(tensor_loop::symbols());
     symbols
 }
 

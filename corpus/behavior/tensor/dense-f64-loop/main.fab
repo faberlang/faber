@@ -1,0 +1,51 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn accumulate(mut tensor<f64, [2, 2]> cells, tensor<f64, [2, 2]> input) → void {
+    for exclusive 8 let step {
+        let signed row ← (step / 2) % 2
+        let signed column ← step % 2
+        let f64 increment ← input[[row, column]]
+        cells[[row, column]] ← cells[[row, column]] + increment
+    }
+}
+
+fn bump(mut tensor<f64, [2, 2]> cells) → void {
+    cells[[0, 0]] ← cells[[0, 0]] + 1.0
+}
+
+main {
+    let tensor<f64, [2, 2]> input ↤ [[1.0, 2.0], [3.0, 4.0]]
+    mut tensor<f64, [2, 2]> cells ← empty
+    let _ alias ← cells
+    accumulate(mut cells, input)
+    assert alias[[0, 1]] ≡ 4.0
+    assert alias[[1, 0]] ≡ 6.0
+
+    # A transposed read must respect the view strides.
+    accumulate(mut cells, input ⊺)
+    assert alias[[0, 1]] ≡ 10.0
+    assert alias[[1, 0]] ≡ 10.0
+
+    # Each iteration must see earlier writes through another handle to the same data.
+    for exclusive 3 {
+        cells[[0, 0]] ← cells[[0, 0]] + alias[[0, 0]]
+    }
+    assert alias[[0, 0]] ≡ 32.0
+
+    for exclusive 2 {
+        bump(mut cells)
+        cells[[0, 0]] ← cells[[0, 0]] + alias[[0, 0]]
+    }
+    assert alias[[0, 0]] ≡ 134.0
+    console.out ⇇ "ok\n"
+}
+
++++ text stdout
+ok

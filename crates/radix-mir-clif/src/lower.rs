@@ -64,6 +64,7 @@ pub(crate) mod convert_bytes;
 mod convert_bytes_test;
 pub(crate) mod convert_words;
 mod decimal_methods;
+mod dense_loop;
 mod dense_rmw;
 mod device;
 mod display;
@@ -1481,6 +1482,7 @@ impl FunctionLower<'_, '_> {
 
         let reachable = self.reachable_blocks(function);
         let temp_uses = fast_store::TempUses::collect(function);
+        let dense_loops = self.dense_loops(function, &temp_uses, &reachable);
         let scalar_pair_plan = pair_scalar::ScalarPairPlan::for_function(
             function,
             self.state.input.types,
@@ -1536,6 +1538,12 @@ impl FunctionLower<'_, '_> {
                     continue;
                 }
                 let statement = &block.statements[index];
+                if let Some(plan) = dense_loops.bodies.get(&block.id)
+                    && self.dense_loop_access(plan, statement)?
+                {
+                    index += 1;
+                    continue;
+                }
                 if !self.device.shape_error.is_pending()
                     && let Some(consumed) =
                         self.try_dense_f64_add(&block.statements[index..], &temp_uses)?
@@ -1580,6 +1588,16 @@ impl FunctionLower<'_, '_> {
                     self.statement(statement)?;
                 }
                 index += 1;
+            }
+            if let Some(plan) = dense_loops.bodies.get(&block.id) {
+                self.finish_dense_iteration(plan)?;
+            }
+            if let Some(plan) = dense_loops
+                .entries
+                .get(&block.id)
+                .and_then(|id| dense_loops.bodies.get(id))
+            {
+                self.start_dense_loop(plan);
             }
             self.terminator(&block.terminator)?;
         }

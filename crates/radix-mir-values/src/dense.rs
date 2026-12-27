@@ -2066,6 +2066,26 @@ impl DenseCell {
         })
     }
 
+    /// Return an already materialized FP64 allocation without borrowing its elements.
+    /// As with Vec::as_ptr / as_mut_ptr, aliases may coexist. The caller of the generated
+    /// loop must keep the allocation live and serialize writes until the last pointer use.
+    /// Deferred zeros must not allocate just because a loop is entered.
+    pub fn f64_loop_base(&self, writable: bool) -> Option<*mut f64> {
+        if !writable {
+            return self.read(|storage| match storage {
+                DenseStorage::F64(values) => Some(values.as_ptr().cast_mut()),
+                _ => None,
+            });
+        }
+        if self.is_deferred_zeros() {
+            return None;
+        }
+        self.write(|storage| match storage {
+            DenseStorage::F64(values) => Some(values.as_mut_ptr()),
+            _ => None,
+        })
+    }
+
     /// Add to one FP64 cell under the ordinary dense write discipline. Refuse a nonfinite
     /// result without storing so the caller can replay its original checked operation.
     /// The caller must establish FP64 layout and a host-current, exclusively writable backing.
