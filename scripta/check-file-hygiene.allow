@@ -174,7 +174,6 @@
 4387 crates/radix-air/src/reverse_ad_core_test.rs
 5176 crates/radix-device-core/src/span_test.rs
 6201 crates/radix-kir-lower/src/device_program/constructor_test.rs
-6584 crates/radix-kir-lower/src/device_program_plans_test.rs
 5396 crates/radix-kir-lower/src/kernel_decomposition_test.rs
 5638 crates/radix-kir-lower/src/kernel_plan/kernel_plan_test.rs
 4408 crates/radix-kir-lower/src/lane/nested_test.rs
