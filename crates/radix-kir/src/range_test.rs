@@ -1039,10 +1039,8 @@ fn inner_counted_loop_preserves_invariant_locals_params_coordinates_and_guards()
     assert_eq!(facts.range(&var(10)), (Some(1), Some(15)));
     assert_eq!(facts.range(&var(11)), (Some(0), Some(11)));
     assert_eq!(facts.range(&var(12)), (Some(0), Some(7)));
-    assert_eq!(
-        facts.range(&expr::scalar_of("narrow")),
-        (Some(1), Some(i128::from(i32::MAX)))
-    );
+    // `v10 = (i64)narrow` with `0 <= v10 < 16` and `narrow >= 1` tightens `narrow` to `[1, 15]`.
+    assert_eq!(facts.range(&expr::scalar_of("narrow")), (Some(1), Some(15)));
     assert_eq!(facts.range(&expr::thread_x()), (Some(0), Some(63)));
     assert_eq!(facts.range(&expr::group_x()), (Some(0), Some(3)));
     assert_eq!(facts.range(&expr::group_size(Axis::X)), (Some(1), Some(64)));
@@ -4022,4 +4020,153 @@ fn bounded_row_times_distinct_extent_preserves_signed_route_bound() {
         extent(2),
     );
     assert!(!facts.proven_in(&negative, 0, i128::from(i64::MAX)));
+}
+
+#[test]
+fn select_bool_wrapper_and_sum_flow_guard_prove_offset_slice_bounds() {
+    let offset = expr::scalar_of("offset");
+    let base_var = VarId(1);
+    let cond_ge = Expr::compare(CompareOp::Ge, offset.clone(), i64_lit(0));
+    let cond_le = Expr::compare(CompareOp::Le, offset.clone(), i64_lit(16_777_215));
+    let wrapped = Expr::Select {
+        cond: Box::new(Expr::Select {
+            cond: Box::new(Expr::arith(ArithOp::And, cond_ge, cond_le)),
+            then: Box::new(Expr::Const(Constant::Bool(true))),
+            otherwise: Box::new(Expr::Const(Constant::Bool(false))),
+        }),
+        then: Box::new(Expr::Const(Constant::Bool(true))),
+        otherwise: Box::new(Expr::Const(Constant::Bool(false))),
+    };
+    let mut facts = Facts::analyze(&Block::new(), &params(), None);
+    let m1 = facts.push_flow_guard(&wrapped, true);
+    assert_eq!(facts.range(&offset), (Some(0), Some(16_777_215)));
+    let base_expr = expr::add(offset.clone(), i64_lit(0));
+    facts.pin_let(base_var, &base_expr);
+    let sum_guard = Expr::compare(
+        CompareOp::Le,
+        expr::add(Expr::Var(base_var), i64_lit(128)),
+        i64_lit(8192),
+    );
+    let m2 = facts.push_flow_guard(&sum_guard, true);
+    assert_eq!(facts.range(&Expr::Var(base_var)), (Some(0), Some(8064)));
+    facts.pop_guards(m2);
+    facts.pop_guards(m1);
+}
+
+#[test]
+fn chained_short_circuit_guard_narrows_scalar_param() {
+    let b2_i32 = Param::Scalar {
+        name: "b2".into(),
+        ty: Type::Scalar(ScalarType::I32),
+    };
+    let s_b2 = expr::scalar_of("b2");
+    let conv_b2 = Expr::Convert {
+        value: Box::new(s_b2.clone()),
+        to: ScalarType::I64,
+        policy: StorePolicy::Plain,
+        rounding: crate::ir::Rounding::NearestEven,
+    };
+    let body = vec![
+        Stmt::Var {
+            var: VarId(14),
+            ty: Type::Scalar(ScalarType::Bool),
+        },
+        Stmt::Var {
+            var: VarId(17),
+            ty: Type::Scalar(ScalarType::Bool),
+        },
+        Stmt::Var {
+            var: VarId(21),
+            ty: Type::Scalar(ScalarType::Bool),
+        },
+        Stmt::Var {
+            var: VarId(29),
+            ty: Type::Scalar(ScalarType::Bool),
+        },
+        Stmt::Let {
+            var: VarId(7),
+            value: conv_b2.clone(),
+        },
+        Stmt::Let {
+            var: VarId(8),
+            value: Expr::compare(CompareOp::Ge, Expr::Var(VarId(7)), i64_lit(0)),
+        },
+        Stmt::Let {
+            var: VarId(9),
+            value: Expr::Var(VarId(8)),
+        },
+        Stmt::If {
+            cond: Expr::Var(VarId(9)),
+            then_block: vec![
+                Stmt::Let {
+                    var: VarId(10),
+                    value: conv_b2.clone(),
+                },
+                Stmt::Let {
+                    var: VarId(11),
+                    value: Expr::Var(VarId(10)),
+                },
+                Stmt::Let {
+                    var: VarId(12),
+                    value: Expr::compare(CompareOp::Le, Expr::Var(VarId(11)), i64_lit(16_777_215)),
+                },
+                Stmt::Let {
+                    var: VarId(13),
+                    value: Expr::Var(VarId(12)),
+                },
+                Stmt::Assign {
+                    var: VarId(14),
+                    value: Expr::Var(VarId(13)),
+                },
+            ],
+            else_block: vec![Stmt::Assign {
+                var: VarId(14),
+                value: Expr::Const(Constant::Bool(false)),
+            }],
+        },
+        Stmt::If {
+            cond: Expr::Var(VarId(14)),
+            then_block: vec![Stmt::Assign {
+                var: VarId(17),
+                value: Expr::Const(Constant::Bool(true)),
+            }],
+            else_block: vec![Stmt::Assign {
+                var: VarId(17),
+                value: Expr::Const(Constant::Bool(false)),
+            }],
+        },
+        Stmt::If {
+            cond: Expr::Var(VarId(17)),
+            then_block: vec![Stmt::Assign {
+                var: VarId(21),
+                value: Expr::Const(Constant::Bool(true)),
+            }],
+            else_block: vec![Stmt::Assign {
+                var: VarId(21),
+                value: Expr::Const(Constant::Bool(false)),
+            }],
+        },
+        Stmt::If {
+            cond: Expr::Var(VarId(21)),
+            then_block: vec![Stmt::Assign {
+                var: VarId(29),
+                value: Expr::Const(Constant::Bool(true)),
+            }],
+            else_block: vec![Stmt::Assign {
+                var: VarId(29),
+                value: Expr::Const(Constant::Bool(false)),
+            }],
+        },
+    ];
+    let mut facts = Facts::analyze_without_checks(&body, &[b2_i32], None);
+    facts.pin_let(VarId(7), &conv_b2);
+    facts.pin_let(
+        VarId(8),
+        &Expr::compare(CompareOp::Ge, Expr::Var(VarId(7)), i64_lit(0)),
+    );
+    facts.pin_let(VarId(9), &Expr::Var(VarId(8)));
+    let m = facts.push_flow_guard(&Expr::Var(VarId(29)), true);
+    assert_eq!(facts.range(&s_b2), (Some(0), Some(16_777_215)));
+    assert_eq!(facts.range(&conv_b2), (Some(0), Some(16_777_215)));
+    facts.pop_guards(m);
 }

@@ -21,13 +21,13 @@
 use crate::LowerError;
 use crate::row_stats::size_expr;
 use radix_kir::build::expr::{
-    add, and, convert, div, eq, group_x, gt, lit_bool, lit_float, lit_int, lit_u32, lit_u64, lt,
-    mul, ne, not, or, rem,
+    add, and, bit_xor, convert, div, eq, group_x, gt, lit_bool, lit_float, lit_int, lit_u32,
+    lit_u64, lt, mul, ne, not, or, rem, select, subgroup_shuffle, thread_x,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::ArithOp;
 use radix_kir::{
-    Access, Determinism, Expr, KernelTier, Launch, Program, ScalarType, Size, SpanReason,
+    Access, Determinism, Expr, Feature, KernelTier, Launch, Program, ScalarType, Size, SpanReason,
     StageSpan, Target,
 };
 
@@ -131,6 +131,24 @@ fn better_expr(
     } else {
         or(dir_cmp, tie)
     }
+}
+
+/// Maximum `K` for subgroup-parallel top-k selection (`K` butterfly shuffle rounds).
+const SUBGROUP_TOPK_MAX_K: u64 = 64;
+
+/// Whether `spec` on `target` should execute one subgroup per slice with
+/// butterfly xor-shuffle reductions instead of a single serial lane per slice.
+fn use_subgroup_topk(spec: &TopkSpec, target: &Target) -> bool {
+    let w = target.subgroup_width;
+    w > 1
+        && w.is_power_of_two()
+        && w <= target.max_workgroup
+        && target.supports(Feature::SubgroupShuffle)
+        && spec.runtime_width.is_none()
+        && spec.k > 0
+        && spec.k <= SUBGROUP_TOPK_MAX_K
+        && spec.width >= u64::from(w)
+        && spec.width <= u64::from(u32::MAX)
 }
 
 /// Build the KIR selection program for `spec`.
@@ -270,11 +288,11 @@ fn build_ordering(
 
     let inner64 = {
         let expr = size_expr(&mut k, &spec.inner)?;
-        k.bind(expr)
+        k.bind(convert(expr, ScalarType::U64))
     };
     let slices64 = {
         let expr = size_expr(&mut k, &slices)?;
-        k.bind(expr)
+        k.bind(convert(expr, ScalarType::U64))
     };
     let runtime_width = spec
         .runtime_width
@@ -288,90 +306,207 @@ fn build_ordering(
     let count64 = runtime_width
         .as_ref()
         .map_or_else(|| lit_u64(spec.k), |w| convert(w.clone(), ScalarType::U64));
+    let subgroup_parallel = use_subgroup_topk(spec, target);
+    let subgroup_w = target.subgroup_width;
     let slice64 = k.bind(convert(group_x(), ScalarType::U64));
     let in_bounds = lt(slice64.clone(), slices64);
     k.if_then(in_bounds, |k| {
-        let outer_idx = k.bind(div(slice64.clone(), inner64.clone()));
-        let inner_idx = k.bind(rem(slice64, inner64.clone()));
-        let src_outer_stride = k.bind(mul(width64, inner64.clone()));
-        let dst_outer_stride = k.bind(mul(count64, inner64.clone()));
-        let src_base = k.bind(add(
-            mul(outer_idx.clone(), src_outer_stride),
-            inner_idx.clone(),
-        ));
-        let dst_base = k.bind(add(mul(outer_idx, dst_outer_stride), inner_idx));
+        let (src_base, dst_base) = if spec.inner == Size::Literal(1) {
+            (
+                k.bind(mul(slice64.clone(), width64)),
+                k.bind(mul(slice64, count64)),
+            )
+        } else {
+            let outer_idx = k.bind(div(slice64.clone(), inner64.clone()));
+            let inner_idx = k.bind(rem(slice64, inner64.clone()));
+            let src_outer_stride = k.bind(mul(width64, inner64.clone()));
+            let dst_outer_stride = k.bind(mul(count64, inner64.clone()));
+            (
+                k.bind(add(
+                    mul(outer_idx.clone(), src_outer_stride),
+                    inner_idx.clone(),
+                )),
+                k.bind(add(mul(outer_idx, dst_outer_stride), inner_idx)),
+            )
+        };
 
         let has_prev = k.var(ScalarType::Bool, lit_bool(false));
         let prev_val = k.var(spec.elem, zero_val.clone());
         let prev_idx = k.var(ScalarType::U32, lit_u32(0));
 
-        let order_step = |k: &mut KernelBuilder, step: Expr| {
-            let has_best = k.var(ScalarType::Bool, lit_bool(false));
-            let best_val = k.var(spec.elem, zero_val.clone());
-            let best_idx = k.var(ScalarType::U32, lit_u32(0));
+        if subgroup_parallel {
+            let lane = k.bind(thread_x());
+            let is_lane0 = eq(lane.clone(), lit_u32(0));
+            let n_iters = spec.width.div_ceil(u64::from(subgroup_w));
+            let width_u64 = lit_u64(spec.width);
+            let stride_u64 = lit_u64(u64::from(subgroup_w));
 
-            let scan = |k: &mut KernelBuilder, j: Expr| {
-                let src_off = Expr::arith(
-                    ArithOp::WrapAdd,
-                    src_base.clone(),
-                    mul(convert(j.clone(), ScalarType::U64), inner64.clone()),
-                );
-                let cand_val = k.bind(input.load(src_off));
-                let after_prev = better_expr(
-                    spec.elem,
-                    spec.descending,
-                    prev_val.get(),
-                    prev_idx.get(),
-                    cand_val.clone(),
-                    j.clone(),
-                );
-                let eligible = or(not(has_prev.get()), after_prev);
-                k.if_then(eligible, |k| {
-                    let beats_best = better_expr(
+            for_coordinates(k, spec.k, |k, step| {
+                let has_best = k.var(ScalarType::U32, lit_u32(0));
+                let best_val = k.var(spec.elem, zero_val.clone());
+                let best_idx = k.var(ScalarType::U32, lit_u32(0));
+
+                for_coordinates(k, n_iters, |k, iter| {
+                    let j64 = k.bind(add(
+                        convert(lane.clone(), ScalarType::U64),
+                        mul(convert(iter, ScalarType::U64), stride_u64.clone()),
+                    ));
+                    k.if_then(lt(j64.clone(), width_u64.clone()), |k| {
+                        let j = k.bind(convert(j64, ScalarType::U32));
+                        let src_off = Expr::arith(
+                            ArithOp::WrapAdd,
+                            src_base.clone(),
+                            mul(convert(j.clone(), ScalarType::U64), inner64.clone()),
+                        );
+                        let cand_val = k.bind(input.load(src_off));
+                        let after_prev = better_expr(
+                            spec.elem,
+                            spec.descending,
+                            prev_val.get(),
+                            prev_idx.get(),
+                            cand_val.clone(),
+                            j.clone(),
+                        );
+                        let eligible = or(not(has_prev.get()), after_prev);
+                        k.if_then(eligible, |k| {
+                            let beats_best = better_expr(
+                                spec.elem,
+                                spec.descending,
+                                cand_val.clone(),
+                                j.clone(),
+                                best_val.get(),
+                                best_idx.get(),
+                            );
+                            let take = or(eq(has_best.get(), lit_u32(0)), beats_best);
+                            k.if_then(take, |k| {
+                                k.assign(best_val, cand_val);
+                                k.assign(best_idx, j);
+                                k.assign(has_best, lit_u32(1));
+                            });
+                        });
+                    });
+                });
+
+                // Butterfly xor-shuffle reduction under subgroup-uniform control:
+                // every lane converges to the exact global winner for `step`.
+                let mut delta = subgroup_w / 2;
+                while delta >= 1 {
+                    let peer_lane = k.bind(bit_xor(lane.clone(), lit_u32(delta)));
+                    let peer_has = k.bind(subgroup_shuffle(has_best.get(), peer_lane.clone()));
+                    let peer_val = k.bind(subgroup_shuffle(best_val.get(), peer_lane.clone()));
+                    let peer_idx = k.bind(subgroup_shuffle(best_idx.get(), peer_lane));
+                    let peer_ok = ne(peer_has, lit_u32(0));
+                    let self_ok = ne(has_best.get(), lit_u32(0));
+                    let peer_beats = better_expr(
                         spec.elem,
                         spec.descending,
-                        cand_val.clone(),
-                        j.clone(),
+                        peer_val.clone(),
+                        peer_idx.clone(),
                         best_val.get(),
                         best_idx.get(),
                     );
-                    let take = or(not(has_best.get()), beats_best);
-                    k.if_then(take, |k| {
-                        k.assign(best_val, cand_val);
-                        k.assign(best_idx, j);
-                        k.assign(has_best, lit_bool(true));
-                    });
+                    let take_peer = k.bind(and(peer_ok, or(not(self_ok), peer_beats)));
+                    k.assign(
+                        best_val,
+                        select(take_peer.clone(), peer_val, best_val.get()),
+                    );
+                    k.assign(
+                        best_idx,
+                        select(take_peer.clone(), peer_idx, best_idx.get()),
+                    );
+                    k.assign(has_best, select(take_peer, lit_u32(1), has_best.get()));
+                    delta /= 2;
+                }
+
+                k.if_then(is_lane0.clone(), |k| {
+                    let dst_off = Expr::arith(
+                        ArithOp::WrapAdd,
+                        dst_base.clone(),
+                        mul(convert(step, ScalarType::U64), inner64.clone()),
+                    );
+                    if let Some(values_out) = &values_buf {
+                        k.store(values_out.at(dst_off.clone()), best_val.get());
+                    }
+                    k.store(indices_out.at(dst_off), best_idx.get());
                 });
+                k.assign(prev_val, best_val.get());
+                k.assign(prev_idx, best_idx.get());
+                k.assign(has_prev, lit_bool(true));
+            });
+        } else {
+            let order_step = |k: &mut KernelBuilder, step: Expr| {
+                let has_best = k.var(ScalarType::Bool, lit_bool(false));
+                let best_val = k.var(spec.elem, zero_val.clone());
+                let best_idx = k.var(ScalarType::U32, lit_u32(0));
+
+                let scan = |k: &mut KernelBuilder, j: Expr| {
+                    let src_off = Expr::arith(
+                        ArithOp::WrapAdd,
+                        src_base.clone(),
+                        mul(convert(j.clone(), ScalarType::U64), inner64.clone()),
+                    );
+                    let cand_val = k.bind(input.load(src_off));
+                    let after_prev = better_expr(
+                        spec.elem,
+                        spec.descending,
+                        prev_val.get(),
+                        prev_idx.get(),
+                        cand_val.clone(),
+                        j.clone(),
+                    );
+                    let eligible = or(not(has_prev.get()), after_prev);
+                    k.if_then(eligible, |k| {
+                        let beats_best = better_expr(
+                            spec.elem,
+                            spec.descending,
+                            cand_val.clone(),
+                            j.clone(),
+                            best_val.get(),
+                            best_idx.get(),
+                        );
+                        let take = or(not(has_best.get()), beats_best);
+                        k.if_then(take, |k| {
+                            k.assign(best_val, cand_val);
+                            k.assign(best_idx, j);
+                            k.assign(has_best, lit_bool(true));
+                        });
+                    });
+                };
+                if let Some(width) = &runtime_width {
+                    k.for_range(lit_u32(0), width.clone(), Size::lit(1), scan);
+                } else {
+                    for_coordinates(k, spec.width, scan);
+                }
+
+                let dst_off = Expr::arith(
+                    ArithOp::WrapAdd,
+                    dst_base.clone(),
+                    mul(convert(step, ScalarType::U64), inner64.clone()),
+                );
+                if let Some(values_out) = &values_buf {
+                    k.store(values_out.at(dst_off.clone()), best_val.get());
+                }
+                k.store(indices_out.at(dst_off), best_idx.get());
+                k.assign(prev_val, best_val.get());
+                k.assign(prev_idx, best_idx.get());
+                k.assign(has_prev, lit_bool(true));
             };
             if let Some(width) = &runtime_width {
-                k.for_range(lit_u32(0), width.clone(), Size::lit(1), scan);
+                k.for_range(lit_u32(0), width.clone(), Size::lit(1), order_step);
             } else {
-                for_coordinates(k, spec.width, scan);
+                for_coordinates(k, spec.k, order_step);
             }
-
-            let dst_off = Expr::arith(
-                ArithOp::WrapAdd,
-                dst_base.clone(),
-                mul(convert(step, ScalarType::U64), inner64.clone()),
-            );
-            if let Some(values_out) = &values_buf {
-                k.store(values_out.at(dst_off.clone()), best_val.get());
-            }
-            k.store(indices_out.at(dst_off), best_idx.get());
-            k.assign(prev_val, best_val.get());
-            k.assign(prev_idx, best_idx.get());
-            k.assign(has_prev, lit_bool(true));
-        };
-        if let Some(width) = &runtime_width {
-            k.for_range(lit_u32(0), width.clone(), Size::lit(1), order_step);
-        } else {
-            for_coordinates(k, spec.k, order_step);
         }
     });
 
+    let launch_lanes = if subgroup_parallel {
+        u64::from(subgroup_w)
+    } else {
+        1
+    };
     let mut p = ProgramBuilder::new(&spec.name, target, tier);
     p.determinism(spec.determinism);
-    p.stage(k.finish(), Launch::linear(Size::lit(1), slices));
+    p.stage(k.finish(), Launch::linear(Size::lit(launch_lanes), slices));
     p.span(StageSpan::First {
         reason: SpanReason::Staged,
     });

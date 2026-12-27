@@ -432,12 +432,12 @@ impl Facts {
     }
 
     fn collect_if_guards(&mut self, cond: &Expr, branch: bool, depth: usize) {
-        if depth >= 8 {
+        if depth >= 32 {
             return;
         }
         match classify_bool_cond(cond, branch) {
             BoolCondStep::Var(var) => {
-                if let Some(value) = self.defs.single_plain_let(var).cloned() {
+                if let Some(value) = self.defs.single_immutable_def(var).cloned() {
                     self.collect_if_guards(&value, branch, depth + 1);
                 }
             }
@@ -467,12 +467,12 @@ impl Facts {
         if let Some(iv) = imp.left_bound
             && left_immutable
         {
-            self.flow.push_scoped_guard(left.clone(), iv);
+            self.push_scoped_guard_chain(left, iv);
         }
         if let Some(iv) = imp.right_bound
             && right_immutable
         {
-            self.flow.push_scoped_guard(right.clone(), iv);
+            self.push_scoped_guard_chain(right, iv);
         }
         if left_immutable && right_immutable {
             if let Some((lhs, rhs, inclusive)) = imp.symbolic {
@@ -486,19 +486,20 @@ impl Facts {
     }
 
     fn collect_flow_guards(&mut self, cond: &Expr, branch: bool, depth: usize) {
-        if depth >= 8 {
+        if depth >= 32 {
             return;
         }
         match classify_bool_cond(cond, branch) {
             BoolCondStep::Var(var) => {
-                let expanded = match self.flow.lookup_flow_predicate(var) {
-                    FlowPredicateLookup::Live(value) => Some((value.clone(), Vec::new())),
+                let expanded: Option<Vec<(Expr, bool)>> = match self.flow.lookup_flow_predicate(var)
+                {
+                    FlowPredicateLookup::Live(value) => Some(vec![(value.clone(), branch)]),
                     FlowPredicateLookup::Invalidated => None,
                     FlowPredicateLookup::Unpinned => self
                         .defs
-                        .single_plain_let(var)
+                        .single_immutable_def(var)
                         .filter(|value| is_immutable_expr(value, &self.defs))
-                        .map(|value| (value.clone(), Vec::new()))
+                        .map(|value| vec![(value.clone(), branch)])
                         // The lowering writes a chained condition per arm of a
                         // guard (`if c { v = e } else { v = false }`), so no
                         // single def remains; under the branch the constant
@@ -508,24 +509,21 @@ impl Facts {
                         .or_else(|| {
                             self.defs
                                 .branch_value_with_guards(var, branch)
-                                // The value and every replayed guard must read
-                                // only what no later write can change: a
-                                // mutable variable in a guard would assert a
-                                // def-time value past its write.
-                                .filter(|(value, guards)| {
-                                    is_immutable_expr(value, &self.defs)
-                                        && guards
-                                            .iter()
-                                            .all(|(cond, _)| is_immutable_expr(cond, &self.defs))
+                                // Every replayed guard must read only what no
+                                // later write can change: a mutable variable
+                                // in a guard would assert a def-time value
+                                // past its write.
+                                .filter(|guards| {
+                                    guards
+                                        .iter()
+                                        .all(|(cond, _)| is_immutable_expr(cond, &self.defs))
                                 })
-                                .map(|(value, guards)| (value.clone(), guards))
                         }),
                 };
-                if let Some((value, guards)) = expanded {
+                if let Some(guards) = expanded {
                     for (cond, held) in &guards {
                         self.collect_flow_guards(cond, *held, depth + 1);
                     }
-                    self.collect_flow_guards(&value, branch, depth + 1);
                 }
             }
             BoolCondStep::Not(inner) => self.collect_flow_guards(inner, !branch, depth + 1),
@@ -555,16 +553,98 @@ impl Facts {
         collect_vars_in_expr(right, &mut vars);
 
         if let Some(iv) = imp.left_bound {
-            self.flow.push_flow_guard(left.clone(), iv, vars.clone());
+            self.push_flow_guard_chain(left, iv, &vars);
             self.push_product_flow_guard(left, iv, &vars);
+            self.push_sum_flow_guard(left, iv, &vars);
         }
         if let Some(iv) = imp.right_bound {
-            self.flow.push_flow_guard(right.clone(), iv, vars.clone());
+            self.push_flow_guard_chain(right, iv, &vars);
             self.push_product_flow_guard(right, iv, &vars);
+            self.push_sum_flow_guard(right, iv, &vars);
         }
         if let Some((lhs, rhs, inclusive)) = imp.symbolic {
             self.flow
                 .push_flow_symbolic(lhs.clone(), rhs.clone(), inclusive, vars);
+        }
+    }
+
+    /// Push a scoped immutable guard on `target` plus underlying expressions
+    /// reached through plain `let` aliases and lossless integer widenings.
+    fn push_scoped_guard_chain(&mut self, target: &Expr, iv: Interval) {
+        self.flow.push_scoped_guard(target.clone(), iv);
+        let mut cursor = target.clone();
+        for _ in 0..8 {
+            let next = match cursor {
+                Expr::Var(var) => self
+                    .defs
+                    .single_immutable_def(var)
+                    .filter(|value| is_immutable_expr(value, &self.defs))
+                    .cloned(),
+                Expr::Convert {
+                    value, to, policy, ..
+                } if matches!(
+                    policy.kind(),
+                    StorePolicyKind::Plain | StorePolicyKind::Trapping
+                ) =>
+                {
+                    let val_range = self.range(&value);
+                    let fits = integer_range(to)
+                        .zip(val_range.0.zip(val_range.1))
+                        .is_some_and(|((t_lo, t_hi), (v_lo, v_hi))| v_lo >= t_lo && v_hi <= t_hi);
+                    fits.then(|| (*value).clone())
+                }
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            if !is_immutable_expr(&next, &self.defs) {
+                break;
+            }
+            self.flow.push_scoped_guard(next.clone(), iv);
+            cursor = next;
+        }
+    }
+
+    /// Push a flow guard on `target` plus underlying expressions reached
+    /// through plain `let` aliases and lossless integer widenings (so guards
+    /// on widened scalar parameters propagate to later conversions of the same
+    /// parameter).
+    fn push_flow_guard_chain(&mut self, target: &Expr, iv: Interval, vars: &BTreeSet<VarId>) {
+        self.flow.push_flow_guard(target.clone(), iv, vars.clone());
+        let mut cursor = target.clone();
+        for _ in 0..8 {
+            let next = match cursor {
+                Expr::Var(var) => match self.flow.lookup_flow_predicate(var) {
+                    FlowPredicateLookup::Live(value) => Some(value.clone()),
+                    FlowPredicateLookup::Invalidated => None,
+                    FlowPredicateLookup::Unpinned => self
+                        .defs
+                        .single_immutable_def(var)
+                        .filter(|value| is_immutable_expr(value, &self.defs))
+                        .cloned(),
+                },
+                Expr::Convert {
+                    value, to, policy, ..
+                } if matches!(
+                    policy.kind(),
+                    StorePolicyKind::Plain | StorePolicyKind::Trapping
+                ) =>
+                {
+                    let val_range = self.range(&value);
+                    let fits = integer_range(to)
+                        .zip(val_range.0.zip(val_range.1))
+                        .is_some_and(|((t_lo, t_hi), (v_lo, v_hi))| v_lo >= t_lo && v_hi <= t_hi);
+                    fits.then(|| (*value).clone())
+                }
+                _ => None,
+            };
+            let Some(next) = next else { break };
+            if next.reads_memory() {
+                break;
+            }
+            let mut next_vars = vars.clone();
+            collect_vars_in_expr(&next, &mut next_vars);
+            self.flow.push_flow_guard(next.clone(), iv, next_vars);
+            cursor = next;
         }
     }
 
@@ -582,7 +662,7 @@ impl Facts {
                         FlowPredicateLookup::Invalidated => None,
                         FlowPredicateLookup::Unpinned => self
                             .defs
-                            .single_plain_let(var)
+                            .single_immutable_def(var)
                             .filter(|value| is_immutable_expr(value, &self.defs))
                             .cloned(),
                     };
@@ -645,6 +725,68 @@ impl Facts {
         }
     }
 
+    /// Tighten a flow guard on an exact sum `a + b` or difference `a - b` to
+    /// interval bounds on its operands (for example `if base + key_dim <= N`
+    /// proves `base <= N - key_dim_lo`, enabling loop bounds-check elision and
+    /// vector load promotion inside the guarded body).
+    fn push_sum_flow_guard(&mut self, target: &Expr, iv: Interval, vars: &BTreeSet<VarId>) {
+        let mut cursor = target.clone();
+        for _ in 0..8 {
+            match cursor {
+                Expr::Arith(ArithOp::Add | ArithOp::Sub, _, _) => break,
+                Expr::Var(var) => {
+                    let next = match self.flow.lookup_flow_predicate(var) {
+                        FlowPredicateLookup::Live(value) => Some(value.clone()),
+                        FlowPredicateLookup::Invalidated => None,
+                        FlowPredicateLookup::Unpinned => self
+                            .defs
+                            .single_immutable_def(var)
+                            .filter(|value| is_immutable_expr(value, &self.defs))
+                            .cloned(),
+                    };
+                    let Some(next) = next else { return };
+                    cursor = next;
+                }
+                _ => return,
+            }
+        }
+        let Expr::Arith(op @ (ArithOp::Add | ArithOp::Sub), a, b) = cursor else {
+            return;
+        };
+        let a_iv = self.range(&a);
+        let b_iv = self.range(&b);
+        let (new_a, new_b) = match op {
+            ArithOp::Add => (
+                (
+                    iv.0.zip(b_iv.1).and_then(|(lo, bhi)| lo.checked_sub(bhi)),
+                    iv.1.zip(b_iv.0).and_then(|(hi, blo)| hi.checked_sub(blo)),
+                ),
+                (
+                    iv.0.zip(a_iv.1).and_then(|(lo, ahi)| lo.checked_sub(ahi)),
+                    iv.1.zip(a_iv.0).and_then(|(hi, alo)| hi.checked_sub(alo)),
+                ),
+            ),
+            ArithOp::Sub => (
+                (
+                    iv.0.zip(b_iv.0).and_then(|(lo, blo)| lo.checked_add(blo)),
+                    iv.1.zip(b_iv.1).and_then(|(hi, bhi)| hi.checked_add(bhi)),
+                ),
+                (
+                    a_iv.0.zip(iv.1).and_then(|(alo, hi)| alo.checked_sub(hi)),
+                    a_iv.1.zip(iv.0).and_then(|(ahi, lo)| ahi.checked_sub(lo)),
+                ),
+            ),
+            _ => return,
+        };
+        for (operand, bound) in [(a.as_ref(), new_a), (b.as_ref(), new_b)] {
+            if bound != UNBOUNDED && bound.0.zip(bound.1).is_none_or(|(lo, hi)| lo <= hi) {
+                let mut gvars = vars.clone();
+                collect_vars_in_expr(operand, &mut gvars);
+                self.push_flow_guard_chain(operand, bound, &gvars);
+            }
+        }
+    }
+
     fn seed_assumptions(&mut self, assumptions: &[Expr]) {
         if assumptions.is_empty() {
             return;
@@ -680,7 +822,7 @@ impl Facts {
     }
 
     fn collect_assumption(&mut self, cond: &Expr, branch: bool, depth: usize) -> bool {
-        if depth >= 8 {
+        if depth >= 32 {
             return false;
         }
         match classify_bool_cond(cond, branch) {
@@ -2580,13 +2722,27 @@ fn classify_bool_cond(cond: &Expr, branch: bool) -> BoolCondStep<'_> {
         Expr::Arith(ArithOp::And, a, b) if branch => BoolCondStep::Both(a, b),
         Expr::Arith(ArithOp::Or, a, b) if !branch => BoolCondStep::Both(a, b),
         Expr::Compare(op, left, right) => BoolCondStep::Compare(*op, left, right),
+        Expr::Select {
+            cond,
+            then,
+            otherwise,
+        } => match (then.as_ref(), otherwise.as_ref()) {
+            (Expr::Const(Constant::Bool(true)), Expr::Const(Constant::Bool(false))) => {
+                classify_bool_cond(cond, branch)
+            }
+            (Expr::Const(Constant::Bool(false)), Expr::Const(Constant::Bool(true))) => {
+                BoolCondStep::Not(cond)
+            }
+            (t, Expr::Const(Constant::Bool(false))) if branch => BoolCondStep::Both(cond, t),
+            (Expr::Const(Constant::Bool(true)), e) if !branch => BoolCondStep::Both(cond, e),
+            _ => BoolCondStep::Other,
+        },
         Expr::Unary(UnaryOp::Neg | UnaryOp::BitNot, _)
         | Expr::Arith(_, _, _)
         | Expr::Const(_)
         | Expr::ScalarOf(_)
         | Expr::FieldOf { .. }
         | Expr::Fma(_, _, _)
-        | Expr::Select { .. }
         | Expr::Convert { .. }
         | Expr::Math { .. }
         | Expr::Load { .. }

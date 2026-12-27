@@ -67,10 +67,11 @@ const GROUP: i128 = 4;
 /// body over this count (or any body that itself loops) stays scalar: the
 /// copy would multiply code size and live register pressure by the group
 /// width to save at most three scalar loads per walk and iteration
-/// (`PERF`, prior work). Elementwise bodies are a handful of statements; the
-/// nested-loop group kernels that motivated the cap run two orders of
-/// magnitude above it.
-const UNROLL_BODY_STATEMENTS: usize = 64;
+/// (`PERF`, prior work). Elementwise bodies are a handful of statements, and
+/// 4-way tiled multi-row inner loops (e.g. 4-row dot products or weighted
+/// accumulations over 2D slices) sit around 70-95 statements; nested-loop
+/// group kernels are excluded by `body_has_nested_loop` and sit far above it.
+const UNROLL_BODY_STATEMENTS: usize = 128;
 
 /// Which tensor reads the lowering proved in range, and which it did not.
 ///
@@ -958,21 +959,9 @@ impl Cx<'_> {
         {
             return None;
         }
-        let (base, wrapping) = match env.subst(index)? {
-            Expr::Var(var) if var == counter => (expr::lit_int(ScalarType::I64, 0), false),
-            Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b)
-                if *b == Expr::Var(counter) =>
-            {
-                (*a, op == ArithOp::WrapAdd)
-            }
-            Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b)
-                if *a == Expr::Var(counter) =>
-            {
-                (*b, op == ArithOp::WrapAdd)
-            }
-            _ => return None,
-        };
-        invariant(&base, summary, counter).then(|| (param.clone(), base, wrapping))
+        let substituted = env.subst(index)?;
+        let (base, wrapping) = decompose_unit_stride(&substituted, counter, summary)?;
+        Some((param.clone(), base, wrapping))
     }
 
     /// One copy of the iteration's statements for `lane`: the loads of a walk
@@ -1077,6 +1066,48 @@ fn writes_var(stmt: &Stmt, var: VarId) -> bool {
             .any(|s| writes_var(s, var)),
         Stmt::Loop { body } => body.iter().any(|s| writes_var(s, var)),
         _ => false,
+    }
+}
+
+/// Decompose an additive index expression into `(invariant_base, wrapping)`
+/// for a unit-stride walk on `counter`, reassociating nested invariant offsets
+/// such as `(row * stride) + (col_base + counter)` into `((row * stride) + col_base) + counter`.
+fn decompose_unit_stride(expr: &Expr, counter: VarId, summary: &Summary) -> Option<(Expr, bool)> {
+    match expr {
+        Expr::Var(var) if *var == counter => Some((expr::lit_int(ScalarType::I64, 0), false)),
+        Expr::Arith(op @ (ArithOp::Add | ArithOp::WrapAdd), a, b) => {
+            let wrap = *op == ArithOp::WrapAdd;
+            if **b == Expr::Var(counter) && invariant(a, summary, counter) {
+                return Some((a.as_ref().clone(), wrap));
+            }
+            if **a == Expr::Var(counter) && invariant(b, summary, counter) {
+                return Some((b.as_ref().clone(), wrap));
+            }
+            if invariant(a, summary, counter)
+                && let Some((inner_base, inner_wrap)) = decompose_unit_stride(b, counter, summary)
+                && inner_wrap == wrap
+            {
+                let base = if matches!(inner_base, Expr::Const(Constant::Int { value: 0, .. })) {
+                    a.as_ref().clone()
+                } else {
+                    Expr::Arith(*op, a.clone(), Box::new(inner_base))
+                };
+                return Some((base, wrap));
+            }
+            if invariant(b, summary, counter)
+                && let Some((inner_base, inner_wrap)) = decompose_unit_stride(a, counter, summary)
+                && inner_wrap == wrap
+            {
+                let base = if matches!(inner_base, Expr::Const(Constant::Int { value: 0, .. })) {
+                    b.as_ref().clone()
+                } else {
+                    Expr::Arith(*op, b.clone(), Box::new(inner_base))
+                };
+                return Some((base, wrap));
+            }
+            None
+        }
+        _ => None,
     }
 }
 
