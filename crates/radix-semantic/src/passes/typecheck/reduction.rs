@@ -1396,9 +1396,13 @@ pub(super) fn check_reduction_expr(
         }
         // A term's `redde` infers the fold value, not the enclosing function's return type.
         // Restore these channels before checking an identity in the outer scope.
+        checker
+            .control_stack
+            .push(super::expr::ControlFrame::Boundary);
         let ((), inferred) = checker.with_inferred_return(|tc| {
             tc.check_block(body, None);
         });
+        checker.control_stack.pop();
         let term = inferred.unwrap_or(checker.error_type);
         check_term_body_laws(
             checker,
@@ -2013,9 +2017,13 @@ fn check_range_reduction_expr(
                 checker.check_condition(filter);
             }
             // A term's `redde` infers the fold value, not the enclosing function's return type.
+            checker
+                .control_stack
+                .push(super::expr::ControlFrame::Boundary);
             let ((), inferred) = checker.with_inferred_return(|tc| {
                 tc.check_block(body, None);
             });
+            checker.control_stack.pop();
             let term = inferred.unwrap_or(checker.error_type);
             check_reducta_body_laws(checker, &[], binding, body);
             let mut term_ty = checker.resolve_inferred_type(term);
@@ -2542,7 +2550,7 @@ fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) 
 impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
-            HirStatementKind::Break(_) if self.scope.is_body() => {
+            HirStatementKind::Break(None) if self.scope.is_body() => {
                 Some(radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak)
             }
             HirStatementKind::Return(None) if self.scope.is_body() => {
@@ -2626,7 +2634,11 @@ pub(super) fn check_carried_reduction_expr(
         .loop_facts
         .carried_reduce_stack
         .push((state, vec![walk.id]));
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
+    checker.control_stack.pop();
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     if let Some(term) = term {
@@ -2679,7 +2691,11 @@ pub(super) fn check_carried_reduce_expr(
         state,
         super::expr::collect_comma_head_clause_ids(nest, levels),
     ));
+    checker
+        .control_stack
+        .push(super::expr::ControlFrame::Boundary);
     checker.check_expr(nest);
+    checker.control_stack.pop();
     checker.loop_facts.carried_reduce_stack.pop();
     checker.pop_scope();
     state
@@ -2893,11 +2909,12 @@ impl ReductionBodyState {
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
             HirStatementKind::Break(_) if self.machine.permits_break() => {}
-            HirStatementKind::Break(_) => checker.error_id(
+            HirStatementKind::Break(None) => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
                 radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
                 stmt.span,
             ),
+            HirStatementKind::Break(Some(_)) => {}
             HirStatementKind::Continue(_) | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.walk_place(checker, &inc_dec.target),
             HirStatementKind::Guard(custodi) => {

@@ -8915,3 +8915,15 @@ help = "vinculum unum pro quoque axe ordine declarationis scribe"
 [diagnostics.E2032]
 message = "coordinata `apud` circumdans obumbrari non potest"
 help = "renomina vinculum interius ut coordinata `apud` circumdans clara maneat"
+
+[diagnostics.E2033]
+message = "coordinata destinata coordinatam `apud` circumdantem non nominat"
+help = "destina coordinatam `apud` circuli circumdantis"
+
+[diagnostics.E2034]
+message = "translatio imperii destinata gregi coordinatarum non congruit"
+help = "scribe totum gregem coordinatarum `apud` ordine declarationis"
+
+[diagnostics.E2035]
+message = "translatio imperii destinata limitem imperii transire non potest"
+help = "contine translationem imperii destinatam intra limitem circumdantem"

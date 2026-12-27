@@ -200,6 +200,7 @@ fn check_region(env: &Env<'_>, sink: &mut Sink, body: &RegionBody<'_>, depth: u3
     let mut exits = ExitScan {
         sink,
         loops: 0,
+        inner_loops: Vec::new(),
         closures: 0,
     };
     scan(&mut exits, body);
@@ -236,6 +237,8 @@ struct ExitScan<'a> {
     sink: &'a mut Sink,
     /// Internal loop or breakable-scope depth; the region's enclosing loop is deliberately absent.
     loops: u32,
+    /// Expression IDs of loops opened inside the region (for targeted jump legality).
+    inner_loops: Vec<radix_hir::HirId>,
     /// Closure-like body depth, where return/break/continue are not attributed to the region.
     closures: u32,
 }
@@ -250,19 +253,45 @@ impl HirVisitor for ExitScan<'_> {
                     &[("construct", "redde")],
                 );
             }
-            HirStatementKind::Break(_) if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Break(None) if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
                     &[("construct", "rumpe")],
                 );
             }
-            HirStatementKind::Continue(_) if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Break(Some(target)) if self.closures == 0 => {
+                if let Some(id) = target.target_id
+                    && !self
+                        .inner_loops
+                        .contains(&super::normal_exit::control_target_owner(id))
+                {
+                    self.sink.report(
+                        ISSUE_EXIT_CROSSES_BOUNDARY,
+                        stmt.span,
+                        &[("construct", "rumpe")],
+                    );
+                }
+            }
+            HirStatementKind::Continue(None) if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
                     &[("construct", "perge")],
                 );
+            }
+            HirStatementKind::Continue(Some(target)) if self.closures == 0 => {
+                if let Some(id) = target.target_id
+                    && !self
+                        .inner_loops
+                        .contains(&super::normal_exit::control_target_owner(id))
+                {
+                    self.sink.report(
+                        ISSUE_EXIT_CROSSES_BOUNDARY,
+                        stmt.span,
+                        &[("construct", "perge")],
+                    );
+                }
             }
             _ => {}
         }
@@ -276,7 +305,9 @@ impl HirVisitor for ExitScan<'_> {
             | HirExpressionKind::ForFields { .. }
             | HirExpressionKind::ForRange { .. } => {
                 self.loops += 1;
+                self.inner_loops.push(expr.id);
                 walk_expr(self, expr);
+                self.inner_loops.pop();
                 self.loops -= 1;
             }
             HirExpressionKind::Block(block) if block.breakable.is_some() => {
