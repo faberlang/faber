@@ -885,6 +885,145 @@ fn rejects_malformed_itera_apud_clauses_with_structured_errors() {
 }
 
 #[test]
+fn targeted_break_and_continue_parse_in_en_and_la_with_no_newline_rule() {
+    for (source, is_en, expected_break, expected_continue) in [
+        ("rumpe apud [i]", false, vec!["i"], vec![]),
+        ("perge apud [row, col]", false, vec![], vec!["row", "col"]),
+        ("break at [i]", true, vec!["i"], vec![]),
+        ("continue at [row, col]", true, vec![], vec!["row", "col"]),
+    ] {
+        let result = if is_en {
+            parse_ok_en(source)
+        } else {
+            parse_ok_la(source)
+        };
+        assert_eq!(
+            result.program.as_ref().expect("program").statements.len(),
+            1
+        );
+        match &result.program.as_ref().expect("program").statements[0].kind {
+            StmtKind::Break(stmt) => {
+                let coords: Vec<_> = stmt
+                    .target
+                    .as_ref()
+                    .expect("targeted break")
+                    .iter()
+                    .map(|id| symbol_name(&result, id.name))
+                    .collect();
+                assert_eq!(coords, expected_break);
+            }
+            StmtKind::Continue(stmt) => {
+                let coords: Vec<_> = stmt
+                    .target
+                    .as_ref()
+                    .expect("targeted continue")
+                    .iter()
+                    .map(|id| symbol_name(&result, id.name))
+                    .collect();
+                assert_eq!(coords, expected_continue);
+            }
+            other => panic!("expected break/continue, got {other:?}"),
+        }
+    }
+
+    // Bare forms remain untargeted.
+    for (source, is_en) in [
+        ("rumpe", false),
+        ("perge", false),
+        ("break", true),
+        ("continue", true),
+    ] {
+        let result = if is_en {
+            parse_ok_en(source)
+        } else {
+            parse_ok_la(source)
+        };
+        match &result.program.as_ref().expect("program").statements[0].kind {
+            StmtKind::Break(stmt) => assert!(stmt.target.is_none()),
+            StmtKind::Continue(stmt) => assert!(stmt.target.is_none()),
+            other => panic!("expected bare break/continue, got {other:?}"),
+        }
+    }
+
+    // A newline before `at [...]` / `apud [...]` leaves the jump bare and does not consume `at`.
+    let split_en = parse_en("break\nat [i]");
+    assert_eq!(
+        split_en.program.as_ref().expect("program").statements.len(),
+        2
+    );
+    match &split_en.program.as_ref().expect("program").statements[0].kind {
+        StmtKind::Break(stmt) => assert!(stmt.target.is_none(), "newline must split break and at"),
+        other => panic!("expected bare break, got {other:?}"),
+    }
+    let split_la = parse_program_la("perge\napud [row, col]");
+    let split_la_stmts = &split_la.program.as_ref().expect("program").statements;
+    assert!(!split_la_stmts.is_empty());
+    match &split_la_stmts[0].kind {
+        StmtKind::Continue(stmt) => {
+            assert!(
+                stmt.target.is_none(),
+                "newline must split continue and apud"
+            )
+        }
+        other => panic!("expected bare continue, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_malformed_targeted_break_and_continue_clauses() {
+    for (source, is_en, id) in [
+        (
+            "continue at i",
+            true,
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
+        ),
+        (
+            "rumpe apud i",
+            false,
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
+        ),
+        (
+            "break at []",
+            true,
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
+        ),
+        (
+            "break at [i",
+            true,
+            radix_diagnostics::DiagnosticId::ApudCoordinatesEnd,
+        ),
+        (
+            "perge apud [row,]",
+            false,
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
+        ),
+        (
+            "continue at (row, col)",
+            true,
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
+        ),
+        (
+            "break at",
+            true,
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
+        ),
+    ] {
+        let result = if is_en {
+            parse_en(source)
+        } else {
+            parse_program_la(source)
+        };
+        assert!(
+            result.errors.iter().any(|error| {
+                error.kind == ParseErrorKind::Expected && error.diagnostic_id == Some(id)
+            }),
+            "expected structured targeted-control rejection for {source:?}, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
 fn sit_destructuring_parses_as_an_immutable_pattern_binding() {
     for source in [r"sit [a, b] ← [1, 2]", r"sit { a, b } ← point"] {
         let result = parse_ok_la(source);
@@ -2715,6 +2854,8 @@ impl KeywordPack for EnGuardPack {
             "from" => Some("ex"),
             "range" => Some("ab"),
             "at" => Some("apud"),
+            "break" => Some("rumpe"),
+            "continue" => Some("perge"),
             "mut" => Some("varia"),
             "const" => Some("fixum"),
             "let" => Some("sit"),

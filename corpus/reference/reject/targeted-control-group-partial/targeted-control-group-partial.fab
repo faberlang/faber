@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "targeted-control-group-partial"
+kind = "reject"
+category = "jump"
+grammar = ["perge_stmt", "itera_stmt", "apud_clause", "filum_clause"]
+canonical = false
+summary = "Targeted continue naming only part of an atomic thread lane group is refused."
+no_expected = "rejects"
+diagnostic = "E2034"
+diagnostics = ["E2034"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn run(tf32[2, 2] src, mut tf32[2, 2] dst) → void {
+    for from src at [row, col] thread lane let v {
+        if row ≡ 0 {
+            continue at [row]
+        }
+
+        dst[[row, col]] ← v
+    }
+}
