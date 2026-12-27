@@ -330,10 +330,22 @@ main {
     heads only), followed by optional `if <cond>` filter (acts as `continue`).
   - **Multi-clause & binders:** commas nest loops outer-to-inner; `with` joins
     lockstep equal-length sources in one clause (`for from a with b let x with y`);
-    `at [i, j]` binds coordinates outer-first; written binders open with `let`
-    or `mut` (omit entire series to discard); `let j ↦ f32` converts each
-    binder while stepping in integers. Mutating the shape/order of a walked
-    collection inside the loop is `E1192`.
+    `at [i, j]` binds coordinates outer-first (admitted on nonzero, stepped, and
+    reverse ranges, `ref` sources, and unindexed iterables as well as shaped
+    collections, composite-key maps, field walks, and spaces; shadowing an active
+    enclosing `at` coordinate is `E2032`); written binders open with `let` or
+    `mut` (omit entire series to discard); `let j ↦ f32` converts each binder
+    while stepping in integers. Mutating the shape/order of a walked collection
+    inside the loop is `E1192`.
+  - **Targeted jumps:** `break at [coords]` / `continue at [coords]` (la
+    `rumpe apud […]` / `perge apud […]`, `NO_NEWLINE` before `at`/`apud`,
+    brackets required) jump directly to an enclosing `at` destination. Each
+    sequential axis/loop coordinate is addressed individually (`break at [i]`),
+    while composite-key maps and `thread lane` domains are atomic coordinate
+    groups (must list all coordinates in authored order, `E2034`); `break`
+    targeting a `thread lane` is `E0847`, unknown or ordinary-local targets are
+    `E2033`, and crossing a closure, reduction, or outer `thread lane` boundary
+    is `E2035`.
 - **Reductions & scans:**
   - `reduce via <op> from xs [at [i]] [per key] [let x [↦ T]] [if cond] { return … }`
     (or `∴ expr`). Glyphs: `∑` (`sum`), `∏` (`product`), `∀` (`all`), `∃`
@@ -481,6 +493,9 @@ test "clamps negative inputs to zero" {
 - **Lane & group loops:** `for from xs at [r, c] thread lane let v { … }` maps
   independent coordinates across device lanes; `thread group` admits a top-level
   single-source full-rank group loop (`E0883` nested, `E0628` in reduce/scan).
+  `continue at [r, c]` ends only the current lane using its full atomic
+  coordinate group (partial/reordered is `E2034`, `break at [r, c]` is `E0847`,
+  targeting an outer coordinate is `E2035`).
   `return thread` ends only the current lane (no value; outside a lane is
   `E1038`, with value `E1039`, in closure/reduction `E1036`, lowering pending
   `E1037`).

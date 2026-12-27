@@ -1,0 +1,26 @@
++++ toml
+embed = true
+term = "targeted-control-thread-break"
+kind = "reject"
+category = "jump"
+grammar = ["rumpe_stmt", "itera_stmt", "apud_clause", "filum_clause"]
+canonical = false
+summary = "Targeted break naming a thread lane coordinate group is refused."
+no_expected = "rejects"
+diagnostic = "E0847"
+diagnostics = ["E0847"]
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn run(tf32[2, 2] src, mut tf32[2, 2] dst) → void {
+    for from src at [row, col] thread lane let v {
+        if row ≡ 0 {
+            break at [row, col]
+        }
+
+        dst[[row, col]] ← v
+    }
+}
