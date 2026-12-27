@@ -1,0 +1,478 @@
++++ toml
+locale = "en"
+
++++ faber
+# Stateful lowering of tensor, vector, and matrix expressions.
+import from "norma:sexp"
+import from "./binary"
+import from "./emit_collections" let ecol
+import from "./emit_control" let ectrl
+import from "./emit_decimal" let ed
+import from "./emit_state" let es
+import from "./emit_tensor" let eten
+import from "./emit_types" let et
+import from "./emit_vector" let ev
+import from "./hir"
+import from "./module_builder" let mb
+import from "./units" let ug
+
+@ public
+class ShapedEmitter {
+    mut list<sexp.Tree> trees
+    mut signed tree_idx
+    mut list<ug.UnitInfo> units
+    mut signed cur_unit
+    mut list<signed> type_nodes
+    mut list<signed> resolved_types
+    mut list<string> type_kinds
+    mut mb.WasmModule mod
+    let (signed) capture → void emit_expr
+    let (signed, signed) capture → void emit_block_value
+    let (string, string, string) capture → void set_err
+
+    fn map_key_kind(signed ty_id) → string {
+        return et.map_key_kind(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, ty_id)
+    }
+
+    fn expr_type(signed expr) → signed {
+        return when hir.kid_count(self.trees[self.tree_idx], expr) ≽ 4 then hir.parse_int_atom(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], expr, 3)) else -1
+    }
+
+    fn type_kind(signed ty_id) → string {
+        return et.type_kind(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, ty_id)
+    }
+
+    fn emit_arg_value(signed arg_node) → void {
+        if hir.kid_count(self.trees[self.tree_idx], arg_node) ≽ 5 {
+            self.emit_expr(hir.kid_at(self.trees[self.tree_idx], arg_node, 4))
+        }
+    }
+
+    fn emit_int_operand(mut es.FnState st, signed expr) → void {
+        self.emit_expr(expr)
+        if self.type_kind(self.expr_type(expr)) ≡ "wide" {
+            st.i32_const(64)
+            st.call(self.mod.imp_wide_narrow)
+            es.emit_post_failable_check(mut st, self.mod, binary.VAL_I64)
+        }
+    }
+
+    fn emit_vec_pack(mut es.FnState st, signed ty) → signed {
+        let string k ← self.type_kind(ty)
+        return ev.emit_pack_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, k, ty)
+    }
+
+    fn emit_vec_arg(mut es.FnState st, signed arg) → signed {
+        let signed loc ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_arg_value(arg)
+        let signed k ← self.emit_vec_pack(mut st, ev.arg_expr_ty(self.trees[self.tree_idx], arg))
+        st.local_set(loc)
+        return loc * 16 + k
+    }
+
+    @ public
+    fn emit_vec_coords(mut es.FnState st, string ckind, signed idx_expr) → void {
+        if ckind ≡ "vector" {
+            st.i64_const(-1)
+            self.emit_int_operand(mut st, ev.vector_index_single(self.trees[self.tree_idx], idx_expr))
+            return
+        }
+
+        let list<signed> rc ← ev.matrix_index_pair(self.trees[self.tree_idx], idx_expr)
+
+        if rc.length() ≡ 2 {
+            self.emit_int_operand(mut st, rc[0])
+            self.emit_int_operand(mut st, rc[1])
+            return
+        }
+
+        self.emit_expr(idx_expr)
+        ev.emit_mat_coord_from_list(mut st, self.mod)
+    }
+
+    @ public
+    fn emit_vec_select(mut es.FnState st, signed cond, signed th, signed el_n, signed ty_id) → void {
+        let signed ml ← st.alloc_local(-1, binary.VAL_I32)
+        let signed al ← st.alloc_local(-1, binary.VAL_I64)
+        let signed bl ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(cond)
+        st.local_set(ml)
+        let signed tty ← ev.expr_or_block_ty(self.trees[self.tree_idx], th, ty_id)
+        self.emit_block_value(th, tty)
+        let signed ak ← self.emit_vec_pack(mut st, tty)
+        st.local_set(al)
+        let signed ety ← ev.expr_or_block_ty(self.trees[self.tree_idx], el_n, ty_id)
+
+        if hir.head_sym(self.trees[self.tree_idx], el_n) ≡ "block" {
+            self.emit_block_value(el_n, ety)
+        }
+        else {
+            self.emit_expr(el_n)
+        }
+
+        let signed bk ← self.emit_vec_pack(mut st, ety)
+        st.local_set(bl)
+        ev.emit_select_tail(mut st, self.mod, ml, al, ak, bl, bk)
+    }
+
+    @ public
+    fn emit_tensor_idx_list(mut es.FnState st, signed idx_expr) → void {
+        if self.type_kind(self.expr_type(idx_expr)) ≡ "array" {
+            self.emit_expr(idx_expr)
+            return
+        }
+
+        let list<signed> slots ← eten.index_expr_slots(self.trees[self.tree_idx], idx_expr)
+        mut list<signed> slocs ← []
+        mut list<bool> srngs ← []
+
+        for range 0 ‥ slots.length() let i {
+            let bool r ← eten.is_range_tensor_slice_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, slots[i])
+            let signed sl ← st.alloc_local(-1, when r then binary.VAL_I32 else binary.VAL_I64)
+
+            if r {
+                self.emit_expr(slots[i])
+            }
+            else {
+                self.emit_int_operand(mut st, slots[i])
+            }
+
+            st.local_set(sl)
+            slocs.append(sl)
+            srngs.append(r)
+        }
+
+        eten.emit_tensor_idx_slot_finish(mut st, self.mod, slocs, srngs)
+    }
+
+    fn emit_tensor_pack(mut es.FnState st, signed ty) → signed {
+        let string k ← self.type_kind(ty)
+        return eten.emit_pack_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, k, ty)
+    }
+
+    @ public
+    fn emit_tensor_binary(mut es.FnState st, string op, signed l, signed r, signed lty, signed rty, string tk, string rtk, signed res_ty) → void {
+        let signed al ← st.alloc_local(-1, binary.VAL_I64)
+        let signed bl ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(l)
+        let signed ak ← eten.emit_pack_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, tk, lty)
+        st.local_set(al)
+        self.emit_expr(r)
+        let signed bk ← eten.emit_pack_arg(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, rtk, rty)
+        st.local_set(bl)
+        let string rk ← self.type_kind(res_ty)
+        eten.emit_tensor_bin_from_locs(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, al, ak, bl, bk, op, lty, rty, res_ty, tk, rk)
+    }
+
+    @ public
+    fn emit_tensor_method(mut es.FnState st, signed mc_node, signed recv, signed recv_ty, string mname, list<signed> aks, signed res_ty) → void {
+        if eten.is_crea_method(mname) and aks.length() ≽ 3 {
+            let string fk ← self.type_kind(self.expr_type(hir.kid_at(self.trees[self.tree_idx], aks[1], 4)))
+            let signed fl ← st.alloc_local(-1, et.wasm_val_type_of_kind(fk))
+            self.emit_arg_value(aks[1])
+            st.local_set(fl)
+            let signed sl ← self.emit_arg_i32val(mut st, aks[2])
+            eten.emit_tensor_crea(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, fl, fk, sl, res_ty)
+            return
+        }
+
+        let signed rl ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(recv)
+        st.local_set(rl)
+        let string rk ← self.type_kind(res_ty)
+        let signed tnode ← hir.kid_at(self.trees[self.tree_idx], mc_node, 3)
+
+        if eten.emit_tensor_dispatch_simple(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, rl, mname, aks.length(), tnode, res_ty, rk) then return
+
+        if eten.is_get_method(mname) and aks.length() ≽ 2 {
+            let signed il ← st.alloc_local(-1, binary.VAL_I32)
+            self.emit_tensor_idx_list(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+            st.local_set(il)
+            eten.emit_tensor_index_get_from_locs(mut st, self.mod, rl, il, rk)
+            return
+        }
+
+        if eten.is_set_method(mname) and aks.length() ≽ 3 {
+            let signed il ← st.alloc_local(-1, binary.VAL_I32)
+            self.emit_tensor_idx_list(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+            st.local_set(il)
+            eten.emit_tensor_method_get_set_prep(mut st, rl, il)
+            self.emit_arg_value(aks[2])
+            eten.emit_tensor_set_from_locs(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, rl, il, recv_ty, false)
+            return
+        }
+
+        if eten.is_norm_or_rope(mname, aks.length()) {
+            self.emit_tensor_norm(mut st, rl, mname, aks, tnode)
+            return
+        }
+
+        if eten.is_tensor_reduce_call(self.trees[self.tree_idx], mname, aks) {
+            let signed axl ← when aks.length() ≽ 2 then self.emit_arg_i32_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4)) else -1
+            eten.emit_reduce_tail(mut st, mut self.mod, rl, mname, axl, aks.length() ≽ 2, 0, rk)
+            return
+        }
+
+        if eten.is_binary_method(mname) and aks.length() ≽ 2 {
+            let signed bl ← st.alloc_local(-1, binary.VAL_I64)
+            self.emit_arg_value(aks[1])
+            let signed bk ← self.emit_tensor_pack(mut st, self.expr_type(hir.kid_at(self.trees[self.tree_idx], aks[1], 4)))
+            st.local_set(bl)
+            eten.emit_tensor_method_bin_from_locs(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut st, mut self.mod, rl, bl, bk, mname, recv_ty, res_ty, rk)
+            return
+        }
+
+        if eten.is_view_or_perm_method(mname) {
+            if aks.length() ≡ 1 and eten.emit_tensor_view_or_permute_typed(self.trees[self.tree_idx], self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, mut st, self.mod, rl, recv_ty, res_ty, mname) {
+                return
+            }
+
+            if aks.length() ≽ 2 {
+                let signed sl ← self.emit_arg_i32val(mut st, aks[1])
+                eten.emit_slice_from_array_loc(mut st, self.mod, rl, sl, eten.tensor_slice_mode(mname))
+                return
+            }
+        }
+
+        if eten.is_concat_or_gather(mname) and aks.length() ≽ 2 {
+            let signed al ← self.emit_arg_i32val(mut st, aks[1])
+            let signed axl ← when aks.length() ≽ 3 then self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[2], 4)) else st.alloc_local(-1, binary.VAL_I64)
+
+            if aks.length() ≺ 3 {
+                st.i64_const(0)
+                st.local_set(axl)
+            }
+
+            eten.emit_tensor_concat_or_gather_tail(mut st, self.mod, rl, al, axl, mname)
+            return
+        }
+
+        if eten.is_slice_method(mname) and aks.length() ≽ 2 {
+            self.emit_tensor_slice_method(mut st, rl, aks)
+            return
+        }
+
+        if eten.is_fill_method(mname) and aks.length() ≽ 2 {
+            let signed vl ← st.alloc_local(-1, binary.VAL_I64)
+            self.emit_arg_value(aks[1])
+            let signed ? ← self.emit_tensor_pack(mut st, self.expr_type(hir.kid_at(self.trees[self.tree_idx], aks[1], 4)))
+            st.local_set(vl)
+            eten.emit_tensor_fill_call(mut st, mut self.mod, rl, mname, vl, rk)
+            return
+        }
+
+        if mname ≡ "transpose" and aks.length() ≽ 3 {
+            let signed a0 ← self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+            let signed a1 ← self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[2], 4))
+            eten.emit_tensor_transpose_axes(mut st, mut self.mod, rl, a0, a1, rk)
+            return
+        }
+
+        self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on tensor"(mname))
+    }
+
+    fn emit_tensor_slice_method(mut es.FnState st, signed rl, list<signed> aks) → void {
+        if aks.length() ≽ 3 {
+            let signed s0 ← self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+            let signed s1 ← self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[2], 4))
+            let signed s2 ← when aks.length() ≽ 4 then self.emit_arg_i64_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[3], 4)) else -1
+            eten.emit_tensor_sectio_range_loc(mut st, self.mod, rl, s0, s1, s2)
+            return
+        }
+
+        let signed rarg ← self.emit_arg_i32val(mut st, aks[1])
+        eten.emit_tensor_slice_single_range(mut st, self.mod, rl, rarg)
+    }
+
+    fn emit_arg_i64_loc(mut es.FnState st, signed expr) → signed {
+        let signed l ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_int_operand(mut st, expr)
+        st.local_set(l)
+        return l
+    }
+
+    fn emit_tensor_norm(mut es.FnState st, signed rl, string mname, list<signed> aks, signed tnode) → void {
+        if mname ≡ "rope" {
+            let signed dim ← eten.method_rope_size(self.trees[self.tree_idx], self.units[self.cur_unit].root_node, self.type_nodes, mut self.resolved_types, tnode)
+            let signed posl ← self.emit_arg_i32_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+            let signed tbll ← self.emit_arg_i32val(mut st, aks[2])
+            eten.emit_tensor_norm_rope_tail(mut st, mut self.mod, rl, posl, tbll, dim)
+            return
+        }
+
+        let signed axl ← self.emit_arg_i32_loc(mut st, hir.kid_at(self.trees[self.tree_idx], aks[1], 4))
+        let signed epsl ← st.alloc_local(-1, binary.VAL_F64)
+        self.emit_arg_value(aks[2])
+        st.local_set(epsl)
+        let signed wl ← self.emit_arg_i32val(mut st, aks[3])
+        let signed bl ← when aks.length() ≽ 5 then self.emit_arg_i32val(mut st, aks[4]) else -1
+        eten.emit_tensor_norm_call(mut st, mut self.mod, rl, wl, bl, epsl, axl, mname)
+    }
+
+    fn emit_arg_i32_loc(mut es.FnState st, signed expr) → signed {
+        let signed l ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_int_operand(mut st, expr)
+        st.op(binary.OP_I32_WRAP_I64)
+        st.local_set(l)
+        return l
+    }
+
+    fn emit_arg_i32val(mut es.FnState st, signed arg) → signed {
+        let signed l ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_arg_value(arg)
+        st.local_set(l)
+        return l
+    }
+
+    @ public
+    fn emit_vec_binary(mut es.FnState st, string op, signed l, signed r, signed lty, signed rty, string tk, string rtk, signed res_ty) → void {
+        let signed al ← st.alloc_local(-1, binary.VAL_I64)
+        let signed bl ← st.alloc_local(-1, binary.VAL_I64)
+        self.emit_expr(l)
+        let signed ak ← self.emit_vec_pack(mut st, lty)
+        st.local_set(al)
+        self.emit_expr(r)
+        let signed bk ← self.emit_vec_pack(mut st, rty)
+        st.local_set(bl)
+        ev.emit_vec_bin_from_stack(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, al, ak, bl, bk, op, lty, rty, res_ty)
+    }
+
+    @ public
+    fn emit_vec_method(mut es.FnState st, signed recv, signed recv_ty, string mname, list<signed> aks, signed res_ty) → void {
+        if mname ≡ "to_list" or mname ≡ "ad_listam" {
+            self.emit_expr(recv)
+            ev.emit_vec_to_list(mut st, self.mod)
+            return
+        }
+
+        let signed rl ← st.alloc_local(-1, binary.VAL_I32)
+        self.emit_expr(recv)
+        st.local_set(rl)
+
+        let string rk ← self.type_kind(res_ty)
+
+        if ev.is_unary_method(mname) and aks.length() ≡ 1 {
+            ev.emit_method_unary_tail(mut st, mut self.mod, rl, mname, rk)
+            return
+        }
+
+        if ev.is_binary_method(mname) and aks.length() ≽ 2 {
+            let signed b ← self.emit_vec_arg(mut st, aks[1])
+            ev.emit_method_binary_from_locs(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, rl, b / 16, b % 16, mname, recv_ty, res_ty)
+            return
+        }
+
+        if ev.is_ternary_method(mname) and aks.length() ≽ 3 {
+            let signed a1 ← self.emit_vec_arg(mut st, aks[1])
+            let signed a2 ← self.emit_vec_arg(mut st, aks[2])
+            ev.emit_method_ternary_tail(mut st, mut self.mod, rl, a1 / 16, a1 % 16, a2 / 16, a2 % 16, mname, rk)
+            return
+        }
+
+        self.set_err("wasm_unsupported_method_not_yet", mname, "unsupported method '§' on vector/matrix"(mname))
+    }
+
+    @ public
+    fn emit_index_on_loaded(mut es.FnState st, signed cty, signed idx_expr, signed res_ty) → void {
+        let string ckind ← self.type_kind(cty)
+        let bool is_range_idx ← self.type_kind(self.expr_type(idx_expr)) ≡ "range" or (hir.kid_count(self.trees[self.tree_idx], idx_expr) ≽ 5 and hir.head_sym(self.trees[self.tree_idx], hir.kid_at(self.trees[self.tree_idx], idx_expr, 4)) ≡ "range")
+
+        if is_range_idx {
+            let signed recv_loc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(recv_loc)
+
+            if ckind ≡ "string" and ed.is_direct_range_expr(self.trees[self.tree_idx], idx_expr) {
+                let signed rn ← hir.kid_at(self.trees[self.tree_idx], idx_expr, 4)
+                let signed sl ← st.alloc_local(-1, binary.VAL_I64)
+                let signed el ← st.alloc_local(-1, binary.VAL_I64)
+                self.emit_int_operand(mut st, hir.kid_at(self.trees[self.tree_idx], rn, 1))
+                st.local_set(sl)
+                self.emit_int_operand(mut st, hir.kid_at(self.trees[self.tree_idx], rn, 2))
+                st.local_set(el)
+                ed.emit_direct_string_slice_tail(self.trees[self.tree_idx], mut st, self.mod, recv_loc, sl, el, rn)
+                return
+            }
+
+            let signed range_loc ← st.alloc_local(-1, binary.VAL_I32)
+            self.emit_expr(idx_expr)
+            st.local_set(range_loc)
+
+            ectrl.emit_range_slice_dispatch(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, cty, ckind, recv_loc, range_loc)
+            return
+        }
+
+        if ckind ≡ "map" {
+            let string kkind ← self.map_key_kind(cty)
+            let string rk ← self.type_kind(res_ty)
+            self.emit_expr(idx_expr)
+            let signed i_ty ← self.expr_type(idx_expr)
+            ectrl.emit_map_key_pack(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, i_ty, kkind)
+            ecol.emit_index_map_get_tail(mut st, self.mod, rk)
+            return
+        }
+
+        if ckind ≡ "tuple" {
+            self.emit_int_operand(mut st, idx_expr)
+            ectrl.emit_index_tuple_tail(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, res_ty)
+            return
+        }
+
+        if eten.is_tensor_kind(ckind) {
+            let signed tloc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(tloc)
+            self.emit_tensor_idx_list(mut st, idx_expr)
+            let signed iloc ← st.alloc_local(-1, binary.VAL_I32)
+            st.local_set(iloc)
+            let string result_kind ← self.type_kind(res_ty)
+            eten.emit_tensor_index_get_from_locs(mut st, self.mod, tloc, iloc, result_kind)
+            return
+        }
+
+        if ev.is_vec_kind(ckind) {
+            if ckind ≡ "matrix" {
+                let list<signed> rc ← ev.matrix_index_pair(self.trees[self.tree_idx], idx_expr)
+
+                if rc.length() ≡ 2 {
+                    let bool r_is_rng ← ectrl.is_range_expr(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, rc[0])
+                    let bool c_is_rng ← ectrl.is_range_expr(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, rc[1])
+
+                    if r_is_rng or c_is_rng {
+                        let signed mat_loc ← st.alloc_local(-1, binary.VAL_I32)
+                        let signed r_loc ← st.alloc_local(-1, binary.VAL_I64)
+                        let signed c_loc ← st.alloc_local(-1, binary.VAL_I64)
+                        st.local_set(mat_loc)
+                        self.emit_expr(rc[0])
+
+                        if r_is_rng {
+                            st.op(binary.OP_I64_EXTEND_I32_U)
+                        }
+
+                        st.local_set(r_loc)
+                        self.emit_expr(rc[1])
+
+                        if c_is_rng {
+                            st.op(binary.OP_I64_EXTEND_I32_U)
+                        }
+
+                        st.local_set(c_loc)
+                        ev.emit_matrix_slot_slice_tail(mut st, mut self.mod, mat_loc, r_loc, when r_is_rng then 0 else 1, c_loc, when c_is_rng then 0 else 1)
+                        return
+                    }
+                }
+            }
+
+            self.emit_vec_coords(mut st, ckind, idx_expr)
+            ectrl.emit_index_vec_tail(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, res_ty)
+            return
+        }
+
+        if ckind ≡ "string" {
+            self.emit_int_operand(mut st, idx_expr)
+            st.call(self.mod.imp_text_at)
+            return
+        }
+
+        self.emit_int_operand(mut st, idx_expr)
+        ectrl.emit_index_array_tail(self.trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, res_ty)
+    }
+}
