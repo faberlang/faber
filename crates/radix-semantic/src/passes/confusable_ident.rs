@@ -228,6 +228,7 @@ impl Checker<'_> {
             StmtKind::Interface(decl) => self.declare_ident(&decl.name),
             StmtKind::TypeAlias(decl) => self.declare_ident(&decl.name),
             StmtKind::Schema(decl) => self.declare_ident(&decl.name),
+            StmtKind::Space(decl) => self.declare_ident(&decl.name),
             StmtKind::Enum(decl) => self.declare_ident(&decl.name),
             StmtKind::Union(decl) => self.declare_ident(&decl.name),
             StmtKind::Import(decl) => self.declare_import(decl),
@@ -265,6 +266,22 @@ impl Checker<'_> {
                 self.push_scope();
                 for column in &decl.columns {
                     self.declare_ident(&column.name);
+                }
+                self.pop_scope();
+            }
+            StmtKind::Space(decl) => {
+                self.push_scope();
+                self.declare_type_params(&decl.type_params);
+                for axis in &decl.axes {
+                    self.declare_ident(&axis.name);
+                    self.visit_expr(&axis.domain);
+                }
+                for constraint in &decl.constraints {
+                    self.visit_expr(&constraint.predicate);
+                }
+                for method in &decl.methods {
+                    self.declare_ident(&method.name);
+                    self.visit_expr(&method.body);
                 }
                 self.pop_scope();
             }
@@ -494,6 +511,23 @@ impl Checker<'_> {
                 self.push_scope();
                 for column in &decl.columns {
                     self.declare_ident(&column.name);
+                }
+                self.pop_scope();
+            }
+            StmtKind::Space(decl) => {
+                self.declare_ident(&decl.name);
+                self.push_scope();
+                self.declare_type_params(&decl.type_params);
+                for axis in &decl.axes {
+                    self.declare_ident(&axis.name);
+                    self.visit_expr(&axis.domain);
+                }
+                for constraint in &decl.constraints {
+                    self.visit_expr(&constraint.predicate);
+                }
+                for method in &decl.methods {
+                    self.declare_ident(&method.name);
+                    self.visit_expr(&method.body);
                 }
                 self.pop_scope();
             }

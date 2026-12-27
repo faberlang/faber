@@ -76,9 +76,17 @@ fn is_top_level_only_declaration(kind: &StmtKind) -> bool {
             | StmtKind::Interface(_)
             | StmtKind::TypeAlias(_)
             | StmtKind::Schema(_)
+            | StmtKind::Space(_)
             | StmtKind::Enum(_)
             | StmtKind::Union(_)
     )
+}
+
+/// Parsed member produced by [`Parser::parse_space_member`].
+enum SpaceMemberKind {
+    Axis(SpaceAxis),
+    Constraint(SpaceConstraint),
+    Method(SpaceMethod),
 }
 
 // STATEMENT DISPATCH
@@ -261,6 +269,7 @@ impl Parser {
                     Some(TokenKind::Sit) => self.parse_let_decl()?,
                     Some(TokenKind::Typus) => self.parse_type_alias_decl()?,
                     Some(TokenKind::Schema) => self.parse_schema_decl()?,
+                    None if self.at_space_decl_head() => self.parse_space_decl()?,
                     Some(TokenKind::Importa) => self.parse_import_decl()?,
                     Some(TokenKind::Proba) => StmtKind::Test(self.parse_test_case()?),
                     Some(TokenKind::Probandum) => self.parse_describe_decl()?,
@@ -2899,6 +2908,357 @@ impl Parser {
             columns,
             end_trivia,
         }))
+    }
+
+    // SPACE DECLARATIONS
+
+    /// Whether the current token opens a named `spatium` declaration (`spatium Name ...`).
+    pub(super) fn at_space_decl_head(&self) -> bool {
+        if !self.is_keyword_key(radix_lexer::KeywordId::Spatium)
+            || self.raw_newline_between_words(0, 1)
+        {
+            return false;
+        }
+        if self.peek_at(1).kind == TokenKind::LBrace
+            && !self.looks_like_typed_constructor_fields_at(1)
+        {
+            return true;
+        }
+        matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            && !self.active_infix_keyword_at(1)
+            && !matches!(
+                self.keyword_ident_at(1),
+                Some(TokenKind::Est | TokenKind::Ut)
+            )
+            && !self.is_keyword_key_at(1, radix_lexer::KeywordId::Inter)
+            && !self.is_keyword_key_at(1, radix_lexer::KeywordId::Intra)
+    }
+
+    /// Whether the cursor sits at a `spatium` member introducer (`axis`,
+    /// `cum`/`with`, `sine`/`without`, or `functio`/`fn` method).
+    pub(super) fn at_space_member_head(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Axis)
+            || self.is_keyword_key(radix_lexer::KeywordId::Cum)
+            || self.is_keyword_key(radix_lexer::KeywordId::Sine)
+            || (self.check_keyword_ident(TokenKind::Functio)
+                && self.peek_at(1).kind != TokenKind::LParen)
+    }
+
+    /// Whether the cursor sits at a top-level-only declaration that cannot
+    /// be a `spatium` member, used to break out when a closing `}` was omitted.
+    fn at_space_closing_recovery_boundary(&self) -> bool {
+        if self.at_space_decl_head() {
+            return true;
+        }
+        matches!(
+            self.current_keyword_ident(),
+            Some(
+                TokenKind::Genus
+                    | TokenKind::Implendum
+                    | TokenKind::Typus
+                    | TokenKind::Schema
+                    | TokenKind::Ordo
+                    | TokenKind::Discretio
+                    | TokenKind::Importa
+                    | TokenKind::Incipit
+                    | TokenKind::Probandum
+                    | TokenKind::Proba
+            )
+        )
+    }
+
+    /// Whether a required space-member expression (`domain`, `predicate`, or
+    /// `∴` method body) is absent before the next boundary.
+    fn at_space_expr_missing(&self) -> bool {
+        self.is_at_end()
+            || self.check(&TokenKind::RBrace)
+            || self.check(&TokenKind::At)
+            || (self.raw_newline_before_next_word()
+                && (self.at_space_member_head() || self.at_space_closing_recovery_boundary()))
+    }
+
+    /// Parse a named computational space declaration (`spatium Name<magnitudo Side> { ... }`).
+    ///
+    /// Grammar sketch:
+    ///
+    /// ```text
+    /// spatium-decl     := 'spatium' ident generic-params? '{' space-member* '}'
+    /// space-member     := annotation* (space-axis | space-constraint | space-method)
+    /// space-axis       := 'axis' ('magnitudo' | type) ident '∈' expr
+    /// space-constraint := ('cum' | 'sine') expr
+    /// space-method     := 'functio' ident '(' ')' '→' ('magnitudo' | type) '∴' expr
+    /// ```
+    fn parse_space_decl(&mut self) -> Result<StmtKind, ParseError> {
+        self.advance(); // consume `spatium` / `space`
+        let name = self.parse_decl_name()?;
+        let type_params = self.parse_generic_params()?;
+
+        if !self.check(&TokenKind::LBrace) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceBodyStart,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        self.advance();
+        let opener_comment = self.parse_inline_comment();
+
+        let mut axes = Vec::new();
+        let mut constraints = Vec::new();
+        let mut methods = Vec::new();
+
+        while !self.check(&TokenKind::RBrace) && !self.is_at_end() && !self.budget_exhausted {
+            if self.at_space_closing_recovery_boundary() {
+                break;
+            }
+            let member_start_pos = self.pos;
+            match self.parse_space_member() {
+                Ok(SpaceMemberKind::Axis(axis)) => axes.push(axis),
+                Ok(SpaceMemberKind::Constraint(constraint)) => constraints.push(constraint),
+                Ok(SpaceMemberKind::Method(method)) => methods.push(method),
+                Err(err) => {
+                    self.errors.push(err);
+                    if self.pos == member_start_pos && !self.is_at_end() {
+                        self.advance_non_keyword();
+                    }
+                    self.synchronize_space_member();
+                }
+            }
+        }
+
+        if self.budget_exhausted {
+            return Ok(StmtKind::Space(SpaceDecl {
+                name,
+                type_params,
+                axes,
+                constraints,
+                methods,
+                end_trivia: Vec::new(),
+                opener_comment,
+            }));
+        }
+
+        let end_trivia = self.parse_block_end_trivia();
+        self.expect_issue(&TokenKind::RBrace, DiagnosticId::SpaceBodyEnd)?;
+
+        Ok(StmtKind::Space(SpaceDecl {
+            name,
+            type_params,
+            axes,
+            constraints,
+            methods,
+            end_trivia,
+            opener_comment,
+        }))
+    }
+
+    /// Synchronize inside a `spatium` body after a malformed member.
+    fn synchronize_space_member(&mut self) {
+        let mut brace_depth: u32 = 0;
+        while !self.is_at_end() {
+            if brace_depth == 0
+                && (self.check(&TokenKind::RBrace)
+                    || self.at_space_member_head()
+                    || self.at_space_closing_recovery_boundary())
+            {
+                return;
+            }
+            match self.peek().kind {
+                TokenKind::LBrace => {
+                    brace_depth = brace_depth.saturating_add(1);
+                    self.advance_non_keyword();
+                }
+                TokenKind::RBrace => {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    self.advance_non_keyword();
+                }
+                _ => {
+                    self.advance_non_keyword();
+                }
+            }
+        }
+    }
+
+    /// Parse one annotated `spatium` member (`axis`, `cum`/`sine`, or `functio`).
+    fn parse_space_member(&mut self) -> Result<SpaceMemberKind, ParseError> {
+        let leading_trivia = self.parse_leading_trivia();
+        let start = self.current_span();
+        let annotations = self.parse_annotations()?;
+
+        if self.check_keyword_ident(TokenKind::Axis) {
+            self.parse_space_axis(leading_trivia, annotations, start)
+                .map(SpaceMemberKind::Axis)
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Cum) {
+            self.parse_space_constraint(
+                SpaceConstraintPolarity::With,
+                leading_trivia,
+                annotations,
+                start,
+            )
+            .map(SpaceMemberKind::Constraint)
+        } else if self.is_keyword_key(radix_lexer::KeywordId::Sine) {
+            self.parse_space_constraint(
+                SpaceConstraintPolarity::Without,
+                leading_trivia,
+                annotations,
+                start,
+            )
+            .map(SpaceMemberKind::Constraint)
+        } else if self.check_keyword_ident(TokenKind::Functio) {
+            self.parse_space_method(leading_trivia, annotations, start)
+                .map(SpaceMemberKind::Method)
+        } else {
+            Err(ParseError::from_id(
+                DiagnosticId::SpaceUnexpectedMember,
+                ParseErrorKind::DeclarationInvalid,
+                self.current_span(),
+            ))
+        }
+    }
+
+    /// Parse `axis ('magnitudo' | type) IDENTIFIER '∈' expr`.
+    fn parse_space_axis(
+        &mut self,
+        leading_trivia: Vec<Trivia>,
+        annotations: Vec<Annotation>,
+        start: Span,
+    ) -> Result<SpaceAxis, ParseError> {
+        self.expect_keyword_ident(TokenKind::Axis)?;
+        let ty = self.parse_space_type()?;
+        let name = self.parse_param_name()?;
+        if !self.eat(&TokenKind::ElementOf) {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceAxisMembershipExpected,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        if self.at_space_expr_missing() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceAxisMissingDomain,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let domain = Box::new(self.parse_space_member_expr()?);
+        let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
+        Ok(SpaceAxis {
+            leading_trivia,
+            trailing_comment,
+            annotations,
+            ty,
+            name,
+            domain,
+            span,
+        })
+    }
+
+    /// Parse `('cum' | 'sine') expr`.
+    fn parse_space_constraint(
+        &mut self,
+        polarity: SpaceConstraintPolarity,
+        leading_trivia: Vec<Trivia>,
+        annotations: Vec<Annotation>,
+        start: Span,
+    ) -> Result<SpaceConstraint, ParseError> {
+        let keyword_span = self.advance().span;
+        if self.at_space_expr_missing() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceConstraintMissingPredicate,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
+        }
+        let predicate = Box::new(self.parse_space_member_expr()?);
+        let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
+        Ok(SpaceConstraint {
+            leading_trivia,
+            trailing_comment,
+            annotations,
+            polarity,
+            keyword_span,
+            predicate,
+            span,
+        })
+    }
+
+    /// Parse `functio IDENTIFIER '(' ')' '→' ('magnitudo' | type) '∴' expr`.
+    fn parse_space_method(
+        &mut self,
+        leading_trivia: Vec<Trivia>,
+        annotations: Vec<Annotation>,
+        start: Span,
+    ) -> Result<SpaceMethod, ParseError> {
+        self.expect_keyword_ident(TokenKind::Functio)?;
+        let name = self.parse_member_ident()?;
+
+        self.expect_issue(
+            &TokenKind::LParen,
+            DiagnosticId::FunctionDeclarationParametersStart,
+        )?;
+        let params_start = self.current_span();
+        let params = self.parse_param_list()?;
+        let params_end = self.previous_span();
+        self.expect_issue(
+            &TokenKind::RParen,
+            DiagnosticId::FunctionDeclarationParametersEnd,
+        )?;
+        if !params.is_empty() {
+            self.errors.push(ParseError::from_id(
+                DiagnosticId::SpaceMethodParamsNotAllowed,
+                ParseErrorKind::DeclarationInvalid,
+                params_start.merge(params_end),
+            ));
+        }
+
+        if !self.eat(&TokenKind::Arrow) {
+            let err_span = self.current_span();
+            if self.check(&TokenKind::LBrace) {
+                let _ = self.parse_block();
+            }
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceMethodReturnTypeRequired,
+                ParseErrorKind::DeclarationInvalid,
+                err_span,
+            ));
+        }
+
+        let ret = self.parse_space_type()?;
+
+        if !self.eat(&TokenKind::Therefore) {
+            let err_span = self.current_span();
+            if self.check(&TokenKind::LBrace) {
+                let _ = self.parse_block();
+            }
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceMethodThereforeBodyRequired,
+                ParseErrorKind::DeclarationInvalid,
+                err_span,
+            ));
+        }
+
+        if self.at_space_expr_missing() {
+            return Err(ParseError::from_id(
+                DiagnosticId::SpaceMethodThereforeBodyRequired,
+                ParseErrorKind::DeclarationInvalid,
+                self.current_span(),
+            ));
+        }
+
+        let body = Box::new(self.parse_space_member_expr()?);
+        let span = start.merge(self.previous_span());
+        let trailing_comment = self.parse_inline_comment();
+        Ok(SpaceMethod {
+            leading_trivia,
+            trailing_comment,
+            annotations,
+            name,
+            ret,
+            body,
+            span,
+        })
     }
 
     // ENUM AND UNION DECLARATIONS

@@ -720,6 +720,7 @@ impl<'a> Lowerer<'a> {
                             | StmtKind::Interface(_)
                             | StmtKind::TypeAlias(_)
                             | StmtKind::Schema(_)
+                            | StmtKind::Space(_)
                             | StmtKind::Import(_)
                             | StmtKind::Test(_)
                             | StmtKind::Describe(_)

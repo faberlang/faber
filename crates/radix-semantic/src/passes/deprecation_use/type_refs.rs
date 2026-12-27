@@ -87,6 +87,14 @@ impl DeprecationUseChecker<'_> {
                     self.walk_type_expr(&col.ty);
                 }
             }
+            StmtKind::Space(decl) => {
+                for axis in &decl.axes {
+                    self.walk_type_expr(&axis.ty);
+                }
+                for method in &decl.methods {
+                    self.walk_type_expr(&method.ret);
+                }
+            }
             StmtKind::Union(decl) => {
                 for shared in &decl.shared_fields {
                     self.walk_type_expr(&shared.field.ty);

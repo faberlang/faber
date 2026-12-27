@@ -273,6 +273,10 @@ pub struct Parser {
     /// enclosing statement's body block (`if`, `while`, `for`, `switch`, `guard`).
     /// Parenthesized expressions open a deeper context and stay unrestricted.
     block_brace_barred_at: Option<u32>,
+    /// Expression-context depth at which a newline-prefixed `space` member
+    /// introducer (`axis`, `cum`/`with`, `sine`/`without`, `functio`/`fn`) ends
+    /// the enclosing space member expression instead of parsing as an operand.
+    space_member_expr_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
     /// body.
@@ -592,6 +596,7 @@ impl Parser {
             sort_body_barred_at: None,
             conversion_rhs_allows_via_at: None,
             block_brace_barred_at: None,
+            space_member_expr_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,
             next_answer_decl_ordinal: 0,
@@ -2649,6 +2654,10 @@ impl Parser {
             return true;
         }
         if let TokenKind::Ident(sym) = kind {
+            if self.keyword_claim_id(*sym) == Some(KeywordId::Spatium) && self.at_space_decl_head()
+            {
+                return true;
+            }
             let Some(latin) = self.keyword_claim_key(*sym) else {
                 // Undeclared under a pack-authoritative surface: an ordinary
                 // identifier is never a statement-start boundary.
@@ -3327,6 +3336,10 @@ mod three_shape_test;
 #[cfg(test)]
 #[path = "describe_placement_test.rs"]
 mod describe_placement_test;
+
+#[cfg(test)]
+#[path = "space_decl_test.rs"]
+mod space_decl_test;
 
 #[cfg(test)]
 mod assoc_size_projection_test;

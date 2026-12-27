@@ -249,6 +249,22 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
                 claim_trivia(&column.leading_trivia, claimed);
             }
         }
+        StmtKind::Space(space) => {
+            claim_trivia(&space.end_trivia, claimed);
+            claim_comment(space.opener_comment.as_ref(), claimed);
+            for axis in &space.axes {
+                claim_trivia(&axis.leading_trivia, claimed);
+                claim_comment(axis.trailing_comment.as_ref(), claimed);
+            }
+            for constraint in &space.constraints {
+                claim_trivia(&constraint.leading_trivia, claimed);
+                claim_comment(constraint.trailing_comment.as_ref(), claimed);
+            }
+            for method in &space.methods {
+                claim_trivia(&method.leading_trivia, claimed);
+                claim_comment(method.trailing_comment.as_ref(), claimed);
+            }
+        }
         // These forms add no carriers to this explicit walk. Their expression
         // children are considered separately where the syntax visitor covers them.
         StmtKind::Var(_)

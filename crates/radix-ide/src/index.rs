@@ -3080,6 +3080,17 @@ fn ast_stmt_symbol(
             ),
             children: Vec::new(),
         }),
+        StmtKind::Space(space) => Some(OutlineSymbol {
+            name: interner.resolve(space.name.name).to_owned(),
+            detail: None,
+            kind: SymbolKind::Struct,
+            full_span,
+            selection_span: clamp_selection_span(
+                full_span,
+                body_span_to_raw(body_coords, space.name.span),
+            ),
+            children: Vec::new(),
+        }),
         StmtKind::Var(var) => {
             let BindingPattern::Ident(ident) = &var.binding else {
                 return None;

@@ -166,6 +166,17 @@ impl Parser {
         result
     }
 
+    /// Parse a domain, constraint predicate, or method body expression inside a
+    /// `spatium` declaration without letting a newline-led space member head
+    /// act as a missing operand.
+    pub(super) fn parse_space_member_expr(&mut self) -> Result<Expr, ParseError> {
+        let previous = self.space_member_expr_at;
+        self.space_member_expr_at = Some(self.expression_contexts.saturating_add(1));
+        let result = self.parse_expression();
+        self.space_member_expr_at = previous;
+        result
+    }
+
     /// Run a sub-parser (such as an implied range or conversion tail) at the
     /// current expression depth while reserving `{` for the enclosing block body.
     pub(super) fn with_block_brace_barred<T>(
@@ -4158,6 +4169,12 @@ impl Parser {
             }
 
             TokenKind::Ident(_) | TokenKind::Tag | TokenKind::Solum => {
+                if self.space_member_expr_at == Some(self.expression_contexts)
+                    && self.raw_newline_before_next_word()
+                    && self.at_space_member_head()
+                {
+                    return Err(self.invalid_expression_error(DiagnosticId::ExpectedExpression));
+                }
                 // `iuncta` is tokenless, so the constructor slot claims the
                 // spelling here — Latin text or a reader-pack surface.
                 if self.check_keyword_ident(TokenKind::Iuncta) {
@@ -5718,7 +5735,7 @@ impl Parser {
     /// Lookahead is narrower than
     /// `parse_object_fields`, which can parse shorthand and computed keys after
     /// constructor dispatch has committed.
-    fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
+    pub(super) fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
         // A leading `sparge` routes here so retired construction spread gets
         // its named diagnostic instead of a generic parse error.
         matches!(self.peek_at(brace + 1).kind, TokenKind::RBrace)

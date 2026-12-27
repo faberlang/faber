@@ -8707,3 +8707,39 @@ help = "plugin emissorem renova aut structuras quae `{missing}` requirunt remove
 [diagnostics.E1980]
 message = "nomen generis numeri `{spelling}` antiquatum est"
 help = "adhibe `{signatus}` si valor negativus esse potest, aut `{insignatus}` pro numeris, magnitudinibus, et spatiis quae negativa esse non possunt; nomen antiquum signum cum latitudine non definita miscuit, cum valores Faber in expressionibus exacti sint sine latitudine et latitudo cum politia `trapping`, `wrapping`, aut `saturating` in destinatione applicetur"
+
+[diagnostics.E1981]
+message = "exspectabatur `{{` ad corpus declarationis `{spatium}` aperiendum"
+help = "corpus `{spatium}` per `{{ ... }}` incipe"
+
+[diagnostics.E1982]
+message = "exspectabatur `}}` ad corpus declarationis `{spatium}` claudendum"
+help = "claude corpus `{spatium}` per `}}` post membra eius"
+
+[diagnostics.E1983]
+message = "membrum inopinatum intra declarationem `{spatium}`"
+help = "declara `{axis}`, condicionem `{cum}` aut `{sine}`, aut methodum `{functio}`"
+
+[diagnostics.E1984]
+message = "exspectabatur `∈` post nomen coordinatae `{axis}`"
+help = "da dominium finitum per `∈`, ut in `{axis} {magnitudo} edge ∈ [2, 4, 8]`"
+
+[diagnostics.E1985]
+message = "deest expressio dominii post `∈` in declaratione `{axis}`"
+help = "praebe expressionem dominii finiti post `∈`, ut `[2, 4, 8]`"
+
+[diagnostics.E1986]
+message = "deest expressio praedicati in condicione `{spatium}`"
+help = "praebe praedicatum bivalens post `{cum}` aut `{sine}`"
+
+[diagnostics.E1987]
+message = "methodi `{spatium}` parametra non accipiunt"
+help = "remove parametra ex `()` et lege coordinatas axium directe in expressione `∴`"
+
+[diagnostics.E1988]
+message = "methodus `{spatium}` typum reditus explicitum `→` requirit"
+help = "adde `→` et typum reditus ante `∴`, ut `→ {magnitudo} ∴ ...`"
+
+[diagnostics.E1989]
+message = "methodus `{spatium}` corpus expressionis `∴` requirit"
+help = "scribe `∴` sequente una expressione pro trunco aut corpore omisso"

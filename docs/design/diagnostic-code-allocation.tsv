@@ -2062,3 +2062,12 @@ E1977	SectionAfterSignature	Error	PARSE052	section_after_signature	active
 E1978	SignedDocumentImmutable	Error	PARSE052	signed_document_immutable	active
 E1979	EmitterMissingFeatures	Error			active
 E1980	IntTypeSpellingRetired	Error			active
+E1981	SpaceBodyStart	Error			active
+E1982	SpaceBodyEnd	Error			active
+E1983	SpaceUnexpectedMember	Error			active
+E1984	SpaceAxisMembershipExpected	Error			active
+E1985	SpaceAxisMissingDomain	Error			active
+E1986	SpaceConstraintMissingPredicate	Error			active
+E1987	SpaceMethodParamsNotAllowed	Error			active
+E1988	SpaceMethodReturnTypeRequired	Error			active
+E1989	SpaceMethodThereforeBodyRequired	Error			active

@@ -77,6 +77,17 @@ impl Parser {
         Ok(ty)
     }
 
+    /// Parse a coordinate or result type inside a `spatium` declaration,
+    /// admitting `magnitudo` (`size`) alongside ordinary types.
+    pub(super) fn parse_space_type(&mut self) -> Result<TypeExpr, ParseError> {
+        let size_type = self.check_keyword_ident(TokenKind::Magnitudo);
+        let mut ty = self.parse_type()?;
+        if size_type && matches!(&ty.kind, TypeExprKind::Named(_, args) if args.is_empty()) {
+            ty.builtin_head = Some(radix_syntax::SyntaxBuiltinTypeHead::Unsigned);
+        }
+        Ok(ty)
+    }
+
     /// Returns structured errors for missing type components, malformed lists/shapes,
     /// invalid local forms, or exhausted depth. Recoverable locale and numeric-wrapper
     /// diagnostics may also be appended while returning a type; callers must retain them.
