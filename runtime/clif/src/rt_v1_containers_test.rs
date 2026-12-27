@@ -207,3 +207,49 @@ fn ledger_equality_is_order_sensitive_and_duplicate_preserves_flag() {
         assert_eq!(unsafe { __faber_rt_v1_map_eq(arena, m1, m2) }, 1);
     });
 }
+
+#[test]
+fn set_enum_membership_matches_tag_and_payload() {
+    #[repr(C)]
+    struct Key {
+        tag: u32,
+        padding: u32,
+        payload: i64,
+    }
+    let words: [u32; 17] = [6, 2, 0, 2, 1, 8, 1, 4, 1, 2, 1, 8, 1, 4, 0, 0, 0];
+    let desc: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    with_arena(|arena| unsafe {
+        let set = __faber_rt_v1_set_new(arena, KIND_I64);
+        crate::rt_v1::__faber_rt_v1_map_set_key_desc(arena, set, desc.as_ptr());
+        let a = Key {
+            tag: 0,
+            padding: 9,
+            payload: 42,
+        };
+        let same = Key {
+            tag: 0,
+            padding: 0,
+            payload: 42,
+        };
+        let other_payload = Key {
+            tag: 0,
+            padding: 0,
+            payload: 43,
+        };
+        let other_tag = Key {
+            tag: 1,
+            padding: 0,
+            payload: 42,
+        };
+        let word = |k: &Key| k as *const Key as i64;
+        __faber_rt_v1_set_add(arena, set, word(&a));
+        assert_eq!(__faber_rt_v1_set_contains(arena, set, word(&same)), 1);
+        assert_eq!(
+            __faber_rt_v1_set_contains(arena, set, word(&other_payload)),
+            0
+        );
+        assert_eq!(__faber_rt_v1_set_contains(arena, set, word(&other_tag)), 0);
+        assert_eq!(__faber_rt_v1_set_delete(arena, set, word(&same)), 1);
+        assert_eq!(__faber_rt_v1_set_contains(arena, set, word(&a)), 0);
+    });
+}

@@ -440,9 +440,14 @@ impl FnLowerer<'_> {
                     let MirAggregateItem::Operand(op) = item else {
                         return Err(refuse("set-spread", &self.name));
                     };
-                    let val = self.lower_typed_operand(op, cursor, completed, Some(&elem_repr))?;
-                    let encoded =
-                        self.encode_array_elem_value(val, &elem_repr, cursor, completed)?;
+                    let (encoded, ptr) = self.prepare_container_key_ext(
+                        handle,
+                        op,
+                        Some(&(*elem_ty, elem_repr.clone())),
+                        cursor,
+                        completed,
+                    )?;
+                    handle = ptr;
                     let add_imp = self.imports.set_add();
                     handle = self.call_rt_import_val(
                         &mut cursor.insts,

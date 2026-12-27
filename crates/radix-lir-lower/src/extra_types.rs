@@ -1233,6 +1233,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
                         | AggregateLayoutKind::Option { .. }
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 encode_key_desc_node_ext(self, key_repr, &mut buf, 0)
@@ -1284,6 +1286,8 @@ impl FnLowerer<'_> {
                     AggregateLayoutKind::Option { .. }
                         | AggregateLayoutKind::Struct { .. }
                         | AggregateLayoutKind::Tuple(_)
+                        | AggregateLayoutKind::Enum { .. }
+                        | AggregateLayoutKind::Union { .. }
                 ) =>
             {
                 self.encode_array_elem_value(key, key_repr, cursor, completed)?
@@ -1844,6 +1848,43 @@ fn encode_key_desc_node_ext(
                     out.extend_from_slice(&m.offset.to_le_bytes());
                     if !encode_key_desc_node_ext(lowerer, &m.repr, out, depth + 1) {
                         return false;
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Enum { variants, .. } => {
+                out.extend_from_slice(&6u32.to_le_bytes()); // KEY_DESC_TAGGED
+                out.extend_from_slice(&(variants.len() as u32).to_le_bytes());
+                for variant in variants {
+                    out.extend_from_slice(&variant.tag.to_le_bytes());
+                    out.extend_from_slice(&2u32.to_le_bytes()); // structural fields
+                    out.extend_from_slice(&(variant.fields.len() as u32).to_le_bytes());
+                    for field in &variant.fields {
+                        out.extend_from_slice(&field.offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &field.repr, out, depth + 1) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            AggregateLayoutKind::Union {
+                payload_offset,
+                members,
+            } => {
+                out.extend_from_slice(&6u32.to_le_bytes());
+                out.extend_from_slice(&(members.len() as u32).to_le_bytes());
+                for member in members {
+                    out.extend_from_slice(&member.tag.to_le_bytes());
+                    out.extend_from_slice(&2u32.to_le_bytes());
+                    if member.ty.is_none() {
+                        out.extend_from_slice(&0u32.to_le_bytes());
+                    } else {
+                        out.extend_from_slice(&1u32.to_le_bytes());
+                        out.extend_from_slice(&payload_offset.to_le_bytes());
+                        if !encode_key_desc_node_ext(lowerer, &member.repr, out, depth + 1) {
+                            return false;
+                        }
                     }
                 }
                 true

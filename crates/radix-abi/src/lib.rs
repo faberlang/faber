@@ -730,7 +730,6 @@ abi_string_family! {
         SYMBOL_LAST_REGEX_ERROR = "__faber_rt_v1_last_regex_error",
         SYMBOL_SET_ALGEBRA = "__faber_rt_v1_set_algebra",
         SYMBOL_SET_SUBSET = "__faber_rt_v1_set_subset",
-        SYMBOL_SET_DISJOINT = "__faber_rt_v1_set_disjoint",
         SYMBOL_SET_DUPLICATE = "__faber_rt_v1_set_duplicate",
         SYMBOL_LEDGER_NEW = "__faber_rt_v1_ledger_new",
         SYMBOL_MAP_EQ = "__faber_rt_v1_map_eq",

@@ -746,3 +746,74 @@ fn regex_compile_null_routes_to_error_channel_or_traps() {
     assert!(val_imports.contains(SYMBOL_VALOR_TEXT));
     assert!(!val_imports.contains(SYMBOL_BOUNDED_ARRAY_TRAP));
 }
+
+#[test]
+fn enum_set_construct_and_ops_share_tagged_union_key() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let field = interner.intern("payload");
+    let enum_def = DefId(9001);
+    let variant = DefId(9002);
+    let int = types.primitive(Primitive::Int);
+    let enum_t = MirType::semantic(types.intern(Type::Enum(enum_def)));
+    let set_t = MirType::semantic(types.intern(Type::Set(enum_t.semantic_id())));
+    let void_t = MirType::semantic(types.primitive(Primitive::Void));
+    let bool_t = MirType::semantic(types.primitive(Primitive::Bool));
+    let mut ctx = MirValidationContext::new(&types);
+    ctx.interner = MirInterner::Borrowed(&interner);
+    ctx.enum_variants.insert(enum_def, vec![variant]);
+    ctx.variant_parents.insert(variant, enum_def);
+    ctx.variant_field_order.insert(variant, vec![field]);
+    ctx.variant_fields.insert(
+        variant,
+        [(field, MirType::semantic(int))].into_iter().collect(),
+    );
+    let elem = MirOperand::Place(place(0));
+    let set = MirOperand::Place(place(1));
+    let mut statements = vec![stmt(MirStatementKind::Construct {
+        destination: place(1),
+        aggregate: MirAggregate {
+            ty: set_t,
+            kind: MirAggregateKind::Set,
+            fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(elem.clone())]),
+        },
+    })];
+    for (op, dest, ty) in [
+        (MirCollectionOp::Append, None, void_t),
+        (MirCollectionOp::Contains, Some(place(2)), bool_t),
+        (MirCollectionOp::Delete, Some(place(2)), bool_t),
+    ] {
+        statements.push(stmt(MirStatementKind::RuntimeCall {
+            destination: dest,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args: vec![set.clone(), elem.clone()],
+                return_ty: ty,
+            },
+        }));
+    }
+    let lir = lower_and_validate(
+        single_fn(
+            vec![local(0, enum_t), local(1, set_t), local(2, bool_t)],
+            statements,
+            void_t,
+        ),
+        ctx,
+    );
+    let expected: Vec<u8> = [6u32, 1, 0, 2, 1, 8, 1, 4]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    assert!(
+        lir.data
+            .iter()
+            .any(|d| d.bytes.windows(expected.len()).any(|w| w == expected))
+    );
+    for name in [
+        "__faber_rt_v1_set_add",
+        "__faber_rt_v1_set_contains",
+        "__faber_rt_v1_set_delete",
+    ] {
+        assert!(lir.imports.iter().any(|i| i.name == name));
+    }
+}
