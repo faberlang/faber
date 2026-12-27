@@ -1,5 +1,6 @@
 use super::*;
 use radix_hir::{HirItemKind, LibraryRegistry};
+use radix_mir::MirCallee;
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
 use radix_semantic::{
@@ -280,6 +281,95 @@ fn count_panic_traps(func: &crate::lower::MirFunction) -> usize {
             )
         })
         .count()
+}
+
+#[test]
+fn point_method_projects_axes_for_literal_and_runtime_receivers() {
+    let lowered = lower_source_to_mir(
+        r#"
+space Patch<size Side> {
+    axis size edge ∈ [4, 8]
+    axis size channels ∈ [1, 4]
+    fn samples() → size ∴ edge * edge * channels
+    fn edge_only() → size ∴ edge * edge
+    fn limit() → size ∴ Side
+    fn double_edge() → size ∴ edge_only() * 2
+}
+fn read(point<Patch<size 8>> p) → unsigned { return p.samples() }
+fn projection(point<Patch<size 8>> p) → unsigned { return p.edge_only() }
+fn extent<size Q>(tensor<f32, [size Q]> t) → unsigned { return Q }
+fn produce() → point<Patch<size 8>> { return point<Patch<size 8>> { edge ← 4, channels ← 1 } }
+fn demo() {
+    let _ a ← point<Patch<size 8>> { edge ← 4, channels ← 1 }
+    let _ b ← point<Patch<size 8>> { edge ← 8, channels ← 4 }
+    let _ c ← point<Patch<size 8>> { edge ← 8, channels ← 1 }
+    assert a.samples() ≡ 16
+    assert read(b) ≡ 256
+    assert b.edge_only() ≡ c.edge_only()
+    assert b.limit() ≡ 8
+    assert produce().double_edge() ≡ 32
+}
+fn extent_demo(point<Patch<size 8>> a) {
+    let size Length ← a.samples()
+    let list<f32> flat ← [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    do {
+        let tensor<f32, [size Length]> data ← flat ↦ tensor<f32, [size Length]>
+        assert extent(data) ≡ 16
+    } catch err { assert false }
+}
+"#,
+    );
+    let demo = find_mir_function(&lowered, "demo");
+    let produce = find_mir_function(&lowered, "produce");
+    let produce_calls = demo
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|stmt| match &stmt.kind {
+            MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } => {
+                Some(*source) == produce.source
+            }
+            MirStatementKind::Call { callee: MirCallee::Function(id), .. } => *id == produce.id,
+            _ => false,
+        })
+        .count();
+    assert_eq!(produce_calls, 1, "method receiver must be evaluated once");
+    let projection = find_mir_function(&lowered, "projection");
+    let fields: Vec<_> = projection
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|stmt| {
+            let MirStatementKind::Assign { value, .. } = &stmt.kind else {
+                return None;
+            };
+            let MirValueKind::Operand(MirOperand::Place(place)) = &value.kind else {
+                return None;
+            };
+            let [MirProjection::Field(field)] = place.projections.as_slice() else {
+                return None;
+            };
+            Some(lowered.interner.resolve(*field))
+        })
+        .collect();
+    assert_eq!(fields, ["edge"]);
+    assert!(
+        projection
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .all(|stmt| !matches!(stmt.kind, MirStatementKind::Construct { .. } | MirStatementKind::Call { .. }))
+    );
+    let extent = find_mir_function(&lowered, "extent_demo");
+    assert!(
+        extent
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| matches!(stmt.kind, MirStatementKind::Call { .. }))
+    );
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
 }
 
 #[test]

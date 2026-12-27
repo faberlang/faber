@@ -243,6 +243,35 @@ spatium Grid<magnitudo Side> {
 }
 
 #[test]
+fn point_method_constant_size_is_not_yet_folded() {
+    let fixture = analyze_source_en(
+        r#"
+space Patch { axis size edge ∈ [4, 8] fn samples() → size ∴ edge * edge }
+const size N = point<Patch> { edge ← 4 }.samples()
+"#,
+    );
+    expect_error_diag(&fixture, DiagnosticId::SizeStaticRequiresLiteral);
+}
+
+#[test]
+fn point_method_calls_reject_arguments_and_type_arguments() {
+    let args = analyze_source_en(
+        r#"
+space Patch { axis size edge ∈ [4, 8] fn samples() → size ∴ edge * edge }
+fn bad(point<Patch> p) → unsigned { return p.samples(1) }
+"#,
+    );
+    expect_error_diag(&args, DiagnosticId::MethodAcceptsNoArguments);
+    let generics = analyze_source_en(
+        r#"
+space Patch { axis size edge ∈ [4, 8] fn samples() → size ∴ edge * edge }
+fn bad(point<Patch> p) → unsigned { return p.samples<u32>() }
+"#,
+    );
+    expect_error_diag(&generics, DiagnosticId::MethodCallTypeArgs);
+}
+
+#[test]
 fn rejects_methods_as_writable_fields_or_point_constructor_coordinates() {
     let write_point_field = analyze_source_en(
         r#"
