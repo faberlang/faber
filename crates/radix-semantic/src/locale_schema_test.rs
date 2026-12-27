@@ -1520,3 +1520,36 @@ fn reader_clones_share_storage_until_a_writer_detaches() {
     assert_eq!(postcard::to_allocvec(&original.to_image()).unwrap(), image);
     assert_eq!(LocalePack::from_postcard(&image).unwrap(), original);
 }
+
+#[test]
+fn import_guidance_renders_in_core_locales() {
+    use radix_diagnostics::{Diagnostic, DiagnosticId};
+    for (source, alias, provider) in [
+        (
+            include_str!("../../../locale/en/pack.toml"),
+            "import from \"./review-history\" review_history",
+            "import from \"shared:helper\"",
+        ),
+        (
+            include_str!("../../../locale/la/pack.toml"),
+            "importa ex \"./review-history\" review_history",
+            "importa ex \"shared:helper\"",
+        ),
+    ] {
+        let pack = LocalePack::from_toml_str(source).unwrap();
+        let diagnostic = Diagnostic::from_id(DiagnosticId::ImportNameInferenceFailed, "")
+            .with_arg("path", "./review-history");
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        assert!(rendered.message.contains("./review-history"));
+        assert!(rendered.help.unwrap().contains(alias));
+        let diagnostic = Diagnostic::from_id(DiagnosticId::ImportParentTraversal, "");
+        let help = pack
+            .render_diagnostic_text(&diagnostic)
+            .unwrap()
+            .unwrap()
+            .help
+            .unwrap();
+        assert!(help.contains("library_home"));
+        assert!(help.contains(provider));
+    }
+}

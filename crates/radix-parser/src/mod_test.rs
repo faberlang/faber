@@ -1658,6 +1658,20 @@ fn import_duplicate_nomen_field_rejected_at_second_field() {
 
 #[test]
 fn import_name_inference_failed_rejected() {
+    let kebab = parse_program_la(r#"importa ex "./review-history""#);
+    let error = kebab
+        .errors
+        .iter()
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportNameInferenceFailed)
+        })
+        .expect("kebab-case import must require an alias");
+    assert!(has_arg(error, "path", "./review-history"));
+    assert!(
+        parse_program_la(r#"importa ex "./review-history" review_history"#)
+            .errors
+            .is_empty()
+    );
     let result = parse_program_la(r#"importa ex "faber:*""#);
     let err = result
         .errors
