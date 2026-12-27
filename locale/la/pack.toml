@@ -8851,3 +8851,23 @@ help = "utere una expressione pura intra methodos `{spatium}`"
 [diagnostics.E2016]
 message = "methodus `{spatium}` `{method}` ut campus coordinatae assignari aut initiari non potest"
 help = "assigna tantum axes coordinatarum declaratos illius `{spatium}`"
+
+[diagnostics.E2017]
+message = "vocatio functionis aut methodi intra praedicatum `{spatium}` non licet"
+help = "exprime regulam membrorum tantum per coordinatas axium, constantes, parametra `{magnitudo}`, et operatores scalares"
+
+[diagnostics.E2018]
+message = "praedicatum `{spatium}` ex datis temporis executionis pendere non potest"
+help = "substitue variabiles aut campos temporis executionis per coordinatas axium, constantes temporis compilationis, aut parametra `{magnitudo}`"
+
+[diagnostics.E2019]
+message = "mutatio intra praedicatum `{spatium}` non licet"
+help = "tolle adsignationes aut renovationes et scribe expressionem bivalens puram super coordinatis axium et parametris `{magnitudo}`"
+
+[diagnostics.E2020]
+message = "praedicatum `{spatium}` ad `{bivalens}` aestimari debet"
+help = "adhibe comparationem bivalens, expressionem logicam, aut praedicatum axis `{bivalens}`"
+
+[diagnostics.E2021]
+message = "expressio intra praedicatum `{spatium}` non sustinetur"
+help = "adhibe operationes arithmeticas, comparationes, pertinentias, et operationes logicas compilatori visibiles super axibus, constantibus, et parametris `{magnitudo}`"

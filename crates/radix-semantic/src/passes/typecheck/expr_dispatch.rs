@@ -855,26 +855,7 @@ impl TypeChecker<'_> {
                 target,
                 fields,
             } => {
-                fn check_space_expr(tc: &mut TypeChecker<'_>, space: &mut radix_hir::HirSpaceExpr) {
-                    match &mut space.kind {
-                        radix_hir::HirSpaceExprKind::Named { .. } => {}
-                        radix_hir::HirSpaceExprKind::Paren(inner)
-                        | radix_hir::HirSpaceExprKind::Specialize { base: inner, .. } => {
-                            check_space_expr(tc, inner);
-                        }
-                        radix_hir::HirSpaceExprKind::Refine { base, constraints } => {
-                            check_space_expr(tc, base);
-                            for constraint in constraints {
-                                tc.check_expr(&mut constraint.predicate);
-                            }
-                        }
-                        radix_hir::HirSpaceExprKind::Binary { left, right, .. } => {
-                            check_space_expr(tc, left);
-                            check_space_expr(tc, right);
-                        }
-                    }
-                }
-                check_space_expr(self, space);
+                self.validate_hir_space_expr(space);
                 self.validate_point_types_in_type(*target, expr.span);
                 let point_domain = match self.types.get(self.resolve_inferred_type(*target)).clone()
                 {

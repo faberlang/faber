@@ -433,6 +433,9 @@ mod space_axis_type_test;
 #[cfg(test)]
 #[path = "space_method_test.rs"]
 mod space_method_test;
+#[cfg(test)]
+#[path = "space_predicate_test.rs"]
+mod space_predicate_test;
 /// Block scopes, local stores, returns, and other statement checks.
 pub mod stmt;
 /// Tensor shape relations and index constraints used by operator/intrinsic checks.
@@ -1065,6 +1068,8 @@ impl<'a> TypeChecker<'a> {
                 consts: FxHashMap::default(),
                 const_int_values: FxHashMap::default(),
                 const_float_values: FxHashMap::default(),
+                const_bool_values: FxHashMap::default(),
+                const_text_values: FxHashMap::default(),
                 float_store_int_values: FxHashMap::default(),
                 module_const_ints: FxHashSet::default(),
                 static_size_values: FxHashMap::default(),

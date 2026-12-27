@@ -1806,6 +1806,10 @@ pub(crate) struct ConstValueDecls {
     pub(crate) const_int_values: FxHashMap<radix_hir::DefId, i128>,
     /// Stored values of known compile-time float bindings.
     pub(crate) const_float_values: FxHashMap<DefId, f64>,
+    /// Stored values of known compile-time boolean constants.
+    pub(crate) const_bool_values: FxHashMap<DefId, bool>,
+    /// Stored values of known compile-time string/ASCII constants.
+    pub(crate) const_text_values: FxHashMap<DefId, Symbol>,
     /// Stored integer values known specifically for float-store checks.
     pub(crate) float_store_int_values: FxHashMap<DefId, i128>,
     /// The module constants among `const_int_values`: with the

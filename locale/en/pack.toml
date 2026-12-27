@@ -9167,3 +9167,23 @@ help = "use a single pure expression inside `{spatium}` methods"
 [diagnostics.E2016]
 message = "`{spatium}` method `{method}` cannot be assigned or initialized as a coordinate field"
 help = "assign only declared coordinate axes of the `{spatium}`"
+
+[diagnostics.E2017]
+message = "function or method call is not allowed inside a `{spatium}` predicate"
+help = "express the membership rule using only axis coordinates, constants, `{magnitudo}` parameters, and scalar operators"
+
+[diagnostics.E2018]
+message = "`{spatium}` predicate cannot depend on runtime inputs"
+help = "replace runtime variables or fields with axis coordinates, compile-time constants, or `{magnitudo}` parameters"
+
+[diagnostics.E2019]
+message = "mutation is not allowed inside a `{spatium}` predicate"
+help = "remove assignments or updates and write a pure boolean expression over axis coordinates and `{magnitudo}` parameters"
+
+[diagnostics.E2020]
+message = "`{spatium}` predicate must evaluate to `{bivalens}`"
+help = "use a boolean comparison, logical expression, or `{bivalens}` axis predicate"
+
+[diagnostics.E2021]
+message = "expression is not supported inside a `{spatium}` predicate"
+help = "use compiler-visible arithmetic, comparison, membership, and boolean operations over axes, constants, and `{magnitudo}` parameters"

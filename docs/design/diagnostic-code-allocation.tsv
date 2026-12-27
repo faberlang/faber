@@ -2098,3 +2098,8 @@ E2013	SpaceMethodMutationDisallowed	Error			active
 E2014	SpaceMethodAllocationDisallowed	Error			active
 E2015	SpaceMethodControlFlowDisallowed	Error			active
 E2016	SpaceMethodNotWritableField	Error			active
+E2017	SpacePredicateCallForbidden	Error			active
+E2018	SpacePredicateRuntimeInput	Error			active
+E2019	SpacePredicateMutationForbidden	Error			active
+E2020	SpacePredicateNotBoolean	Error			active
+E2021	SpacePredicateUnsupportedExpr	Error			active
