@@ -13,7 +13,7 @@ use radix_kir::ir::{
 use radix_kir::lane_expr;
 use radix_kir::types::AccessWidth;
 use radix_kir::{ScalarType, Size, Stage, StageSpan};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Affine interval of an index expression relative to the linear lane position:
 /// `lane_coeff * lane + c`, with `c in [const_min, const_max]`.
@@ -631,12 +631,14 @@ pub(super) fn runtime_row_stripes(stage: &Stage) -> HashMap<(MemorySpace, String
     let mut rows: HashMap<(MemorySpace, String), Option<Size>> = HashMap::new();
     let mut active_aliases = HashMap::new();
     let mut loop_bounds = HashMap::new();
+    let mut nonneg_vars = HashSet::new();
     scan_runtime_block(
         &kernel.body,
         stage,
         window,
         &mut active_aliases,
         &mut loop_bounds,
+        &mut nonneg_vars,
         &mut rows,
     );
 
@@ -685,6 +687,7 @@ fn scan_runtime_block(
     window: Option<&str>,
     active_aliases: &mut HashMap<VarId, Expr>,
     loop_bounds: &mut HashMap<VarId, Size>,
+    nonneg_vars: &mut HashSet<VarId>,
     rows: &mut HashMap<(MemorySpace, String), Option<Size>>,
 ) {
     for stmt in block {
@@ -692,8 +695,23 @@ fn scan_runtime_block(
             Stmt::Let { var, value } => {
                 active_aliases.insert(*var, value.clone());
             }
-            Stmt::Var { var, .. } | Stmt::Assign { var, .. } => {
+            Stmt::Var { var, .. } => {
                 evict_var(active_aliases, *var);
+                nonneg_vars.remove(var);
+            }
+            Stmt::Assign { var, value } => {
+                if const_int(value, active_aliases).is_some_and(|c| c >= 0) {
+                    nonneg_vars.insert(*var);
+                } else {
+                    nonneg_vars.remove(var);
+                }
+                evict_var(active_aliases, *var);
+                if stage.launch.workgroup[0].literal().ok().flatten().is_some()
+                    && !contains_var(value)
+                    && is_linear_lane(value, stage, window, active_aliases)
+                {
+                    active_aliases.insert(*var, value.clone());
+                }
             }
             Stmt::Store { target, width, .. } => {
                 record_runtime_store(
@@ -712,6 +730,7 @@ fn scan_runtime_block(
                 }
                 if let Some(var) = result {
                     evict_var(active_aliases, *var);
+                    nonneg_vars.remove(var);
                 }
             }
             Stmt::FragStore { to, .. } => {
@@ -722,9 +741,12 @@ fn scan_runtime_block(
             Stmt::Fold(fold) => {
                 evict_var(active_aliases, fold.domain.index);
                 evict_var(active_aliases, fold.result);
+                nonneg_vars.remove(&fold.domain.index);
+                nonneg_vars.remove(&fold.result);
             }
             Stmt::Scan(scan) => {
                 evict_var(active_aliases, scan.domain.index);
+                nonneg_vars.remove(&scan.domain.index);
                 if let Some(key) = row_key(&scan.output) {
                     rows.insert(key, None);
                 }
@@ -735,23 +757,28 @@ fn scan_runtime_block(
                 ..
             } => {
                 let mut then_aliases = active_aliases.clone();
+                let mut then_nonneg = nonneg_vars.clone();
                 scan_runtime_block(
                     then_block,
                     stage,
                     window,
                     &mut then_aliases,
                     loop_bounds,
+                    &mut then_nonneg,
                     rows,
                 );
                 let mut else_aliases = active_aliases.clone();
+                let mut else_nonneg = nonneg_vars.clone();
                 scan_runtime_block(
                     else_block,
                     stage,
                     window,
                     &mut else_aliases,
                     loop_bounds,
+                    &mut else_nonneg,
                     rows,
                 );
+                *nonneg_vars = then_nonneg.intersection(&else_nonneg).copied().collect();
                 evict_assigned_in(then_block, active_aliases);
                 evict_assigned_in(else_block, active_aliases);
             }
@@ -773,8 +800,18 @@ fn scan_runtime_block(
                     .and_then(|size| loop_bounds.insert(*var, size.clone()));
                 evict_var(active_aliases, *var);
                 evict_assigned_in(body, active_aliases);
+                nonneg_vars.retain(|v| *v != *var && !assigns_var(body, *v));
                 let mut body_aliases = active_aliases.clone();
-                scan_runtime_block(body, stage, window, &mut body_aliases, loop_bounds, rows);
+                let mut body_nonneg = nonneg_vars.clone();
+                scan_runtime_block(
+                    body,
+                    stage,
+                    window,
+                    &mut body_aliases,
+                    loop_bounds,
+                    &mut body_nonneg,
+                    rows,
+                );
                 if bound.is_some() {
                     if let Some(prev) = prev {
                         loop_bounds.insert(*var, prev);
@@ -785,8 +822,43 @@ fn scan_runtime_block(
             }
             Stmt::Loop { body } => {
                 evict_assigned_in(body, active_aliases);
-                let mut body_aliases = active_aliases.clone();
-                scan_runtime_block(body, stage, window, &mut body_aliases, loop_bounds, rows);
+                if let Some((var, stride, mut then_aliases, then_prefix)) =
+                    counted_runtime_loop(body, active_aliases, nonneg_vars)
+                {
+                    let prev = loop_bounds.insert(var, stride);
+                    nonneg_vars.retain(|v| !assigns_var(body, *v));
+                    let mut body_nonneg = nonneg_vars.clone();
+                    scan_runtime_block(
+                        then_prefix,
+                        stage,
+                        window,
+                        &mut then_aliases,
+                        loop_bounds,
+                        &mut body_nonneg,
+                        rows,
+                    );
+                    if let Some(prev) = prev {
+                        loop_bounds.insert(var, prev);
+                    } else {
+                        loop_bounds.remove(&var);
+                    }
+                    // `var` entered >= 0 and only stepped by +1 while `< stride - margin`,
+                    // so it exits in `[0, stride]` and stays non-negative for a tail loop.
+                    nonneg_vars.insert(var);
+                } else {
+                    nonneg_vars.retain(|v| !assigns_var(body, *v));
+                    let mut body_aliases = active_aliases.clone();
+                    let mut body_nonneg = nonneg_vars.clone();
+                    scan_runtime_block(
+                        body,
+                        stage,
+                        window,
+                        &mut body_aliases,
+                        loop_bounds,
+                        &mut body_nonneg,
+                        rows,
+                    );
+                }
             }
             Stmt::Break
             | Stmt::Return
@@ -799,6 +871,161 @@ fn scan_runtime_block(
             | Stmt::Matmul2d { .. } => {}
         }
     }
+}
+
+/// Recognize a lowered counted loop over a runtime-extent bound: `var` enters `>= 0`,
+/// `if var < S { ...; var = var + 1 } else { break }`, or a vectorized group loop
+/// `if var < S - m { /* <= m + 1 unit increments */ } else { break }` with `1 <= m <= 64`.
+fn counted_runtime_loop<'a>(
+    body: &'a KirBlock,
+    active_aliases: &HashMap<VarId, Expr>,
+    nonneg_vars: &HashSet<VarId>,
+) -> Option<(VarId, Size, HashMap<VarId, Expr>, &'a [Stmt])> {
+    let mut loop_aliases = active_aliases.clone();
+    let mut iter = body.iter().peekable();
+    while let Some(Stmt::Let { var, value }) = iter.peek() {
+        loop_aliases.insert(*var, value.clone());
+        iter.next();
+    }
+    let Some(Stmt::If {
+        cond,
+        then_block,
+        else_block,
+    }) = iter.next()
+    else {
+        return None;
+    };
+    if iter.next().is_some() || !matches!(else_block.as_slice(), [Stmt::Break]) {
+        return None;
+    }
+    let Expr::Compare(CompareOp::Lt, lhs, rhs) = lane_expr::resolve(cond, &loop_aliases) else {
+        return None;
+    };
+    let Expr::Var(var) = lane_expr::resolve(lhs, &loop_aliases) else {
+        return None;
+    };
+    let var = *var;
+    if !nonneg_vars.contains(&var) {
+        return None;
+    }
+    let (stride, margin) = runtime_upper_bound(rhs, &loop_aliases)?;
+    let max_steps = usize::try_from(margin + 1).ok()?;
+    let mut step_aliases = loop_aliases.clone();
+    let mut steps = 0usize;
+    for stmt in then_block {
+        match stmt {
+            Stmt::Let { var: v, value } => {
+                if *v == var {
+                    return None;
+                }
+                step_aliases.insert(*v, value.clone());
+            }
+            Stmt::Var { var: v, .. } => {
+                if *v == var {
+                    return None;
+                }
+                evict_var(&mut step_aliases, *v);
+            }
+            Stmt::Assign { var: v, value } if *v == var => {
+                if !is_unit_step(value, var, &step_aliases) {
+                    return None;
+                }
+                steps += 1;
+                if steps > max_steps {
+                    return None;
+                }
+                evict_var(&mut step_aliases, var);
+            }
+            Stmt::Assign { var: v, .. } => evict_var(&mut step_aliases, *v),
+            Stmt::If {
+                then_block: tb,
+                else_block: eb,
+                ..
+            } => {
+                if assigns_var(tb, var) || assigns_var(eb, var) {
+                    return None;
+                }
+                evict_assigned_in(tb, &mut step_aliases);
+                evict_assigned_in(eb, &mut step_aliases);
+            }
+            Stmt::For {
+                var: v, body: b, ..
+            } => {
+                if *v == var || assigns_var(b, var) {
+                    return None;
+                }
+                evict_var(&mut step_aliases, *v);
+                evict_assigned_in(b, &mut step_aliases);
+            }
+            Stmt::Loop { body: b } => {
+                if assigns_var(b, var) {
+                    return None;
+                }
+                evict_assigned_in(b, &mut step_aliases);
+            }
+            Stmt::Atomic {
+                result: Some(v), ..
+            } => {
+                if *v == var {
+                    return None;
+                }
+                evict_var(&mut step_aliases, *v);
+            }
+            Stmt::Fold(fold) => {
+                if fold.domain.index == var || fold.result == var {
+                    return None;
+                }
+                evict_var(&mut step_aliases, fold.domain.index);
+                evict_var(&mut step_aliases, fold.result);
+            }
+            Stmt::Scan(scan) => {
+                if scan.domain.index == var {
+                    return None;
+                }
+                evict_var(&mut step_aliases, scan.domain.index);
+            }
+            _ => {}
+        }
+    }
+    if steps == 0 {
+        return None;
+    }
+    let then_prefix = if steps == max_steps {
+        if !matches!(then_block.last(), Some(Stmt::Assign { var: v, .. }) if *v == var) {
+            return None;
+        }
+        &then_block[..then_block.len() - 1]
+    } else {
+        then_block.as_slice()
+    };
+    Some((var, stride, loop_aliases, then_prefix))
+}
+
+fn runtime_upper_bound(expr: &Expr, aliases: &HashMap<VarId, Expr>) -> Option<(Size, i128)> {
+    if let Some(size) = size_expr(expr, aliases, 64) {
+        return Some((size, 0));
+    }
+    let Expr::Arith(ArithOp::Sub, a, b) = lane_expr::resolve(expr, aliases) else {
+        return None;
+    };
+    let size = size_expr(a, aliases, 64)?;
+    let margin = const_int(b, aliases)?;
+    (1..=64).contains(&margin).then_some((size, margin))
+}
+
+fn is_unit_step(expr: &Expr, var: VarId, aliases: &HashMap<VarId, Expr>) -> bool {
+    let Expr::Arith(ArithOp::Add, a, b) = lane_expr::resolve(expr, aliases) else {
+        return false;
+    };
+    matches!(
+        (
+            lane_expr::resolve(a, aliases),
+            const_int(b, aliases),
+            const_int(a, aliases),
+            lane_expr::resolve(b, aliases),
+        ),
+        (Expr::Var(v), Some(1), _, _) | (_, _, Some(1), Expr::Var(v)) if *v == var
+    )
 }
 
 fn peel_plain_int_convert<'a>(expr: &'a Expr, aliases: &'a HashMap<VarId, Expr>) -> &'a Expr {

@@ -1714,3 +1714,41 @@ fn lowered_lane_hypot_emits_kir_math_hypot_across_widths_and_modes() {
         }
     }
 }
+
+#[test]
+fn tensor_topk_lowers_to_subgroup_butterfly_shuffle_msl() {
+    use radix_kir_lower::tensor_topk::{TopkParam, TopkSpec, build};
+
+    let spec = TopkSpec {
+        name: "topk_256_8".into(),
+        outer: Size::lit(1),
+        width: 256,
+        inner: Size::lit(1),
+        k: 8,
+        runtime_width: None,
+        descending: true,
+        elem: ScalarType::F32,
+        params: vec![
+            TopkParam::Input("x".into(), ScalarType::F32),
+            TopkParam::ValuesOut("vals".into(), ScalarType::F32),
+            TopkParam::IndicesOut("idxs".into()),
+        ],
+        determinism: Determinism::Bounded,
+    };
+    let program = build(&spec, &Target::metal(), KernelTier::Default)
+        .expect("topk lowers")
+        .expect("non-empty topk");
+    let msl = print_msl(&program);
+    assert!(
+        msl.contains("simd_shuffle"),
+        "subgroup-parallel topk must emit Metal SIMD shuffle:\n{msl}"
+    );
+    assert!(
+        !msl.contains("threadgroup_barrier"),
+        "single-subgroup topk should stay in SIMD registers without threadgroup barriers:\n{msl}"
+    );
+    assert!(
+        !msl.contains("kir_fault_write"),
+        "static topk(256, 8) should emit zero bounds fault checks:\n{msl}"
+    );
+}

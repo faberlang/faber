@@ -55,8 +55,8 @@ use radix_kir::ir::{ArithOp, CompareOp};
 use radix_kir::program::{ReadWindow, RelativeRead};
 use radix_kir::types::AccessWidth;
 use radix_kir::{
-    Access, AlignFact, ClassPredicate, Determinism, Expr, FoldOp, FoldOrder, FoldScope, KernelTier,
-    Launch, OwnedWrite, Program, ScalarType, Size, StageSpan, Target, WriteTarget,
+    Access, AlignFact, ClassPredicate, Determinism, Expr, Feature, FoldOp, FoldOrder, FoldScope,
+    KernelTier, Launch, OwnedWrite, Program, ScalarType, Size, StageSpan, Target, WriteTarget,
 };
 use std::collections::BTreeSet;
 
@@ -192,6 +192,19 @@ pub const fn max_storage_buffers(target: &Target) -> usize {
     }
 }
 
+/// Maximum total literal output rows for which workgroup-per-row GEMV
+/// (`FoldScope::Workgroup`, [`GROUP_LANES`] lanes/row) replaces subgroup-per-row
+/// (`FoldScope::Subgroup`) on wide GPU contractions (`K >= WORKGROUP_GEMV_MIN_WIDTH`).
+///
+/// PERF: Small-`M` wide-`K` matrices such as `[256, 8192]` launch only 64–65
+/// workgroups at 4 rows/workgroup, starving wide GPUs.
+/// Giving each row a full 128-lane workgroup raises grid occupancy 4× while
+/// keeping `FoldOrder::defined(GEMV_FOLD_PARTIALS)` bit-for-bit identical.
+pub const WORKGROUP_GEMV_MAX_ROWS: u64 = 512;
+
+/// Minimum literal contracted width `K` for workgroup-per-row GEMV.
+pub const WORKGROUP_GEMV_MIN_WIDTH: u64 = 1024;
+
 /// Rows folded per workgroup for `target`, or `None` when `target` cannot host
 /// a GEMV workgroup (`subgroup_width` does not divide [`GROUP_LANES`] or
 /// [`GROUP_LANES`] exceeds `target.max_workgroup`).
@@ -202,6 +215,35 @@ pub const fn rows_per_group(target: &Target) -> Option<u32> {
         return None;
     }
     Some(GROUP_LANES / lanes)
+}
+
+/// Whether `spec` on `target` should assign one full [`GROUP_LANES`]-lane
+/// workgroup to each output row instead of one subgroup per row.
+fn use_workgroup_per_row(spec: &GemvSpec, target: &Target) -> bool {
+    if target.subgroup_width <= 1
+        || spec.scaled.is_some()
+        || !target.supports(Feature::WorkgroupBarrier)
+        || !target.supports(Feature::SharedMemory)
+    {
+        return false;
+    }
+    let Some(width) = spec.width.literal().ok().flatten() else {
+        return false;
+    };
+    if width < WORKGROUP_GEMV_MIN_WIDTH {
+        return false;
+    }
+    let Some(total_rows) = spec.products.iter().try_fold(0u64, |acc, product| {
+        product
+            .rows
+            .literal()
+            .ok()
+            .flatten()
+            .and_then(|rows| acc.checked_add(rows))
+    }) else {
+        return false;
+    };
+    total_rows > 0 && total_rows <= WORKGROUP_GEMV_MAX_ROWS && total_rows <= target.max_grid[0]
 }
 
 /// Build the GEMV program for `target` at `tier`.
@@ -271,9 +313,20 @@ fn build_with_alignment(
             return Err(shape("a gemv whose operands share a buffer"));
         }
     }
-    let lanes = target.subgroup_width;
-    let Some(rows_per_group) = rows_per_group(target) else {
+    let Some(subgroup_rows) = rows_per_group(target) else {
         return Err(shape("a subgroup width that does not divide the workgroup"));
+    };
+    let workgroup_per_row = use_workgroup_per_row(spec, target);
+    let rows_per_group = if workgroup_per_row { 1 } else { subgroup_rows };
+    let row_lanes = if workgroup_per_row {
+        GROUP_LANES
+    } else {
+        target.subgroup_width
+    };
+    let fold_scope = if workgroup_per_row {
+        FoldScope::Workgroup
+    } else {
+        FoldScope::Subgroup
     };
     // `f16` and `bf16` are storage only: a load widens either to `f32`
     // exactly, so every operand is computed as `f32`.
@@ -380,10 +433,14 @@ fn build_with_alignment(
     let mut total = lit_u32(0);
     let mut total_size = Size::lit(0);
     let ceil_rows = |rows: Expr| {
-        div(
-            index(add(rows, lit_u32(rows_per_group - 1))),
-            lit_u32(rows_per_group),
-        )
+        if rows_per_group == 1 {
+            rows
+        } else {
+            div(
+                index(add(rows, lit_u32(rows_per_group - 1))),
+                lit_u32(rows_per_group),
+            )
+        }
     };
     for product in &spec.products {
         let rows = size_expr(&mut kernel, &product.rows)?;
@@ -393,13 +450,15 @@ fn build_with_alignment(
         total = kernel.bind(index(add(total, units.clone())));
         units_len.push(units);
         rows_of.push(rows);
-        total_size = Size::Add(
-            Box::new(total_size),
-            Box::new(Size::DivCeil(
+        let product_units = if rows_per_group == 1 {
+            product.rows.clone()
+        } else {
+            Size::DivCeil(
                 Box::new(product.rows.clone()),
                 Box::new(Size::lit(u64::from(rows_per_group))),
-            )),
-        );
+            )
+        };
+        total_size = Size::Add(Box::new(total_size), Box::new(product_units));
     }
     match total_size.literal() {
         Ok(Some(grid)) if grid > target.max_grid[0] => {
@@ -416,7 +475,11 @@ fn build_with_alignment(
     };
     let unit = kernel.bind(index(add(window_lane(0), group_x())));
     let end = kernel.bind(min(window_lane(1), total));
-    let row_of_group = kernel.bind(div(thread_x(), lit_u32(lanes)));
+    let row_of_group = if rows_per_group == 1 {
+        lit_u32(0)
+    } else {
+        kernel.bind(div(thread_x(), lit_u32(row_lanes)))
+    };
     // The single-product form splits whole workgroups over its output rows
     // (`span_of`): its weight and output address partition-local slabs through
     // the runtime's per-partition `[origin, stride]` words. The replica origin
@@ -468,7 +531,7 @@ fn build_with_alignment(
         lit_u64(4),
     )));
     let cross_lane = spec.cross_lane;
-    let first_lane = radix_kir::build::expr::eq(rem(thread_x(), lit_u32(lanes)), lit_u32(0));
+    let first_lane = radix_kir::build::expr::eq(rem(thread_x(), lit_u32(row_lanes)), lit_u32(0));
 
     for product in 0..spec.products.len() {
         let (weight, output) = (&buffers[product].0, &buffers[product].1);
@@ -552,7 +615,7 @@ fn build_with_alignment(
                 let blocks_sum = k.fold(
                     FoldOp::Sum,
                     ScalarType::F32,
-                    FoldScope::Subgroup,
+                    fold_scope,
                     cross_lane.order(),
                     blocks,
                     element,
@@ -713,7 +776,7 @@ fn build_with_alignment(
                 k.fold(
                     FoldOp::Sum,
                     ScalarType::F32,
-                    FoldScope::Subgroup,
+                    fold_scope,
                     cross_lane.order(),
                     spec.width.clone(),
                     element,
@@ -732,7 +795,7 @@ fn build_with_alignment(
                 k.fold(
                     FoldOp::Sum,
                     ScalarType::F32,
-                    FoldScope::Subgroup,
+                    fold_scope,
                     cross_lane.order(),
                     spec.width.clone(),
                     element,

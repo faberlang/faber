@@ -117,6 +117,12 @@ impl VarDef {
             && (self.flags.is_let() || !self.flags.is_loop_assigned())
     }
 
+    fn single_immutable_def(&self) -> Option<&Expr> {
+        (self.is_immutable_var() && self.guarded.is_empty())
+            .then(|| self.single_value())
+            .flatten()
+    }
+
     fn single_non_loop_value(&self) -> Option<&Expr> {
         (self.counters.is_empty() && !self.flags.is_opaque() && self.guarded.is_empty())
             .then(|| self.single_value())
@@ -146,6 +152,10 @@ impl Defs {
         self.vars.get(&var).and_then(VarDef::single_plain_let)
     }
 
+    pub(crate) fn single_immutable_def(&self, var: VarId) -> Option<&Expr> {
+        self.vars.get(&var).and_then(VarDef::single_immutable_def)
+    }
+
     /// The value and implied guards a bool variable's defs give under a guard
     /// that says the variable equals `branch`.
     ///
@@ -162,24 +172,37 @@ impl Defs {
     /// def-time value past its write. Without an opposite-constant def
     /// nothing is excluded, so no def context is implied; when the
     /// remaining defs disagree, no single value is implied, and neither is
-    /// any guard: the live write could be either. A variable with any other
+    /// The immutable leaf guards a bool variable's defs imply when the
+    /// variable equals `branch`.
+    ///
+    /// A bool slot the lowering writes per arm of a condition (`if c {
+    /// v = e } else { v = false }`) has two defs, one of them the constant
+    /// opposite of the arm. Under the guard that constant def cannot hold,
+    /// so the remaining def is the value the guard asserts, written under
+    /// the guards its def context records. Both the def's context guards and
+    /// its written value (which may itself be a nested short-circuit slot,
+    /// such as `h in 0..=1023` inside an `and` chain) resolve through their
+    /// own defs into immutable leaf conditions. A variable with any other
     /// def shape — a loop write, an opaque or counted write — never
     /// expands.
     pub(crate) fn branch_value_with_guards(
         &self,
         var: VarId,
         branch: bool,
-    ) -> Option<(&Expr, Vec<(Expr, bool)>)> {
-        self.resolve_branch_value(var, branch, 0)
+    ) -> Option<Vec<(Expr, bool)>> {
+        let mut guards = Vec::new();
+        self.resolve_branch_guards(var, branch, 0, &mut guards)?;
+        Some(guards)
     }
 
-    fn resolve_branch_value(
+    fn resolve_branch_guards(
         &self,
         var: VarId,
         branch: bool,
         depth: usize,
-    ) -> Option<(&Expr, Vec<(Expr, bool)>)> {
-        if depth >= 8 {
+        guards: &mut Vec<(Expr, bool)>,
+    ) -> Option<()> {
+        if depth >= 32 {
             return None;
         }
         let def = self.vars.get(&var)?;
@@ -214,53 +237,91 @@ impl Defs {
         if second.is_some() {
             return None;
         }
-        let value = &def.values[first];
-        let mut guards: Vec<(Expr, bool)> = Vec::new();
         for (cond, held) in &def.guards[first] {
-            match cond {
+            self.resolve_guard_cond(cond, *held, depth + 1, guards)?;
+        }
+        self.resolve_guard_cond(&def.values[first], branch, depth + 1, guards)
+    }
+
+    /// Resolve one recorded guard `(cond, held)` from a def context into
+    /// immutable leaf conditions, unwrapping plain `let` aliases, `Select`
+    /// boolean wrappers, negations, and chained two-arm short-circuit slots.
+    fn resolve_guard_cond(
+        &self,
+        cond: &Expr,
+        held: bool,
+        depth: usize,
+        guards: &mut Vec<(Expr, bool)>,
+    ) -> Option<()> {
+        if depth >= 32 {
+            return None;
+        }
+        match cond {
+            Expr::Const(Constant::Bool(b)) if *b == held => Some(()),
+            Expr::Var(hop) => {
+                // Single-definition immutable alias or boolean wrapper (a plain
+                // `let` or single-assign non-loop `var`, e.g. `v9 = v8` or
+                // `v21 = select(v17, true, false)`): unwrap through its single
+                // definition so chains of short-circuit guards reach their leaf
+                // comparisons and prior two-arm slots even before `if_convert`
+                // promotes single-assign vars to `let`.
+                if let Some(def_val) = self.single_immutable_def(*hop) {
+                    return self.resolve_guard_cond(def_val, held, depth + 1, guards);
+                }
                 // A chain hop: the slot this def was written under resolves
                 // through its own arm-written defs, and its leaf conditions
-                // join ours. The hop asserts the slot's value, never a
-                // bound, so a slot rewritten later cannot smuggle one in.
-                Expr::Var(hop) => {
-                    let (inner_value, inner_guards) =
-                        self.resolve_branch_value(*hop, *held, depth + 1)?;
-                    if !super::is_immutable_expr(inner_value, self) {
+                // join ours. The hop asserts the slot's value, never a bound,
+                // so a slot rewritten later cannot smuggle one in.
+                self.resolve_branch_guards(*hop, held, depth + 1, guards)
+            }
+            Expr::Unary(UnaryOp::Not, inner) => {
+                self.resolve_guard_cond(inner, !held, depth + 1, guards)
+            }
+            Expr::Arith(ArithOp::And, a, b) if held => {
+                self.resolve_guard_cond(a, true, depth + 1, guards)?;
+                self.resolve_guard_cond(b, true, depth + 1, guards)
+            }
+            Expr::Arith(ArithOp::Or, a, b) if !held => {
+                self.resolve_guard_cond(a, false, depth + 1, guards)?;
+                self.resolve_guard_cond(b, false, depth + 1, guards)
+            }
+            Expr::Select {
+                cond: sc,
+                then,
+                otherwise,
+            } => match (then.as_ref(), otherwise.as_ref(), held) {
+                (Expr::Const(Constant::Bool(true)), Expr::Const(Constant::Bool(false)), _) => {
+                    self.resolve_guard_cond(sc, held, depth + 1, guards)
+                }
+                (Expr::Const(Constant::Bool(false)), Expr::Const(Constant::Bool(true)), _) => {
+                    self.resolve_guard_cond(sc, !held, depth + 1, guards)
+                }
+                (t, Expr::Const(Constant::Bool(false)), true) => {
+                    self.resolve_guard_cond(sc, true, depth + 1, guards)?;
+                    self.resolve_guard_cond(t, true, depth + 1, guards)
+                }
+                (Expr::Const(Constant::Bool(true)), e, false) => {
+                    self.resolve_guard_cond(sc, false, depth + 1, guards)?;
+                    self.resolve_guard_cond(e, false, depth + 1, guards)
+                }
+                _ => {
+                    if !super::is_immutable_expr(cond, self) {
                         return None;
                     }
-                    guards.extend(inner_guards);
-                    guards.push((inner_value.clone(), *held));
+                    guards.push((cond.clone(), held));
+                    Some(())
                 }
-                Expr::Unary(UnaryOp::Not, inner) => match &**inner {
-                    Expr::Var(hop) => {
-                        let (inner_value, inner_guards) =
-                            self.resolve_branch_value(*hop, !*held, depth + 1)?;
-                        if !super::is_immutable_expr(inner_value, self) {
-                            return None;
-                        }
-                        guards.extend(inner_guards);
-                        guards.push((inner_value.clone(), !*held));
-                    }
-                    // A negated condition is not a hop; it is replayed as a
-                    // leaf, where its own immutability is checked.
-                    _ => {
-                        if !super::is_immutable_expr(cond, self) {
-                            return None;
-                        }
-                        guards.push((cond.clone(), *held));
-                    }
-                },
-                other => {
-                    // A leaf condition over anything a later write can change
-                    // would assert a def-time value past that write.
-                    if !super::is_immutable_expr(other, self) {
-                        return None;
-                    }
-                    guards.push((other.clone(), *held));
+            },
+            other => {
+                // A leaf condition over anything a later write can change
+                // would assert a def-time value past that write.
+                if !super::is_immutable_expr(other, self) {
+                    return None;
                 }
+                guards.push((other.clone(), held));
+                Some(())
             }
         }
-        Some((value, guards))
     }
 
     pub(crate) fn single_unguarded_let(&self, var: VarId) -> Option<&Expr> {
