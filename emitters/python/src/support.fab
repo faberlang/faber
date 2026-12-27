@@ -374,6 +374,24 @@ fn prelude() → string {
                 return width
             return f"{'signed' if width[0] == 'i' else 'unsigned'}[{bits}]"
 
+        def _store_trap(value, width, spec, context, overflow=True):
+            if not context:
+                raise _Failure('integer conversion out of range', 65, 'ERR017')
+            if isinstance(value, _Shifted):
+                top_s, top_c = value.terms[-1]
+                display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
+                negative = top_c < 0
+            else:
+                value = int(value) if isinstance(value, _Byte) else value
+                display = str(value)
+                negative = value < 0
+            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
+            detail = f'{display} does not fit in `{spec}`{rendered}'
+            note = ' (a negative value cannot be stored in an unsigned slot)' if negative and width[0] == 'u' else ''
+            suffix = ' (integer overflow)' if overflow else ''
+            detail += note + suffix if context.startswith(' (declaration of ') else suffix + note
+            _trap(detail)
+
         def _store(value, width, policy, context):
             bits = int(width[1:])
             size = 1 << bits
@@ -393,19 +411,7 @@ fn prelude() → string {
                         return upper
                     return value._materialize()
                 if not (lower <= value <= upper):
-                    if not context:
-                        raise _Failure('integer conversion out of range', 65, 'ERR017')
-                    label = _width_label(width)
-                    rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    detail = f'{display} does not fit in `{label}`{rendered}'
-                    neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if top_c < 0 and not signed else ''
-                    if context.startswith(' (declaration of '):
-                        detail += neg_unsigned + ' (integer overflow)'
-                    else:
-                        detail += ' (integer overflow)' + neg_unsigned
-                    _trap(detail)
+                    _store_trap(value, width, _width_label(width), context)
                 value = value._materialize()
             if isinstance(value, _Byte):
                 value = int(value)
@@ -415,17 +421,7 @@ fn prelude() → string {
                 return (value - lower) % size + lower
             if policy == 'saturating-word':
                 return min(upper, max(lower, value))
-            if not context:
-                raise _Failure('integer conversion out of range', 65, 'ERR017')
-            label = _width_label(width)
-            rendered = context.replace(' was inferred from ', f' was inferred as `{label}` from ', 1)
-            detail = f'{value} does not fit in `{label}`{rendered}'
-            neg_unsigned = ' (a negative value cannot be stored in an unsigned slot)' if value < 0 and width[0] == 'u' else ''
-            if context.startswith(' (declaration of '):
-                detail += neg_unsigned + ' (integer overflow)'
-            else:
-                detail += ' (integer overflow)' + neg_unsigned
-            _trap(detail)
+            _store_trap(value, width, _width_label(width), context)
 
         def _store_inf(value):
             if isinstance(value, _Shifted):
@@ -455,14 +451,9 @@ fn prelude() → string {
                 else:
                     if lo <= value <= hi:
                         return value._materialize()
-                    if not context:
-                        raise _Failure('integer conversion out of range', 65, 'ERR017')
                     label = _width_label(width)
                     spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
-                    rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                    _trap(f'{display} does not fit in `{spec}`{rendered} (integer overflow)')
+                    _store_trap(value, width, spec, context)
             if isinstance(value, _Byte):
                 value = int(value)
             if lo <= value <= hi:
@@ -472,12 +463,9 @@ fn prelude() → string {
             if policy == 'wrapping':
                 span = hi - lo + 1
                 return lo + ((value - lo) % span)
-            if not context:
-                raise _Failure('integer conversion out of range', 65, 'ERR017')
             label = _width_label(width)
             spec = f'trapping<{label}, {range_label}>' if range_label else f'trapping<{label}, {lo}‥{hi + 1}>'
-            rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-            _trap(f'{value} does not fit in `{spec}`{rendered} (integer overflow)')
+            _store_trap(value, width, spec, context)
 
         def _store_witness_ranged(value, width, policy, lo, hi, context):
             bits = int(width[1:])
@@ -488,18 +476,9 @@ fn prelude() → string {
             eff_lo = max(lo, width_lo)
             eff_hi = min(hi, width_hi)
             if eff_lo > eff_hi:
-                if not context:
-                    raise _Failure('integer conversion out of range', 65, 'ERR017')
                 label = _width_label(width)
                 spec = f'{policy}<{label}, witness range>'
-                rendered = context.replace(' was inferred from ', f' was inferred as `{spec}` from ', 1)
-                if isinstance(value, _Shifted):
-                    top_s, top_c = value.terms[-1]
-                    display = str(value._materialize()) if top_s <= 4096 else f'{top_c}<<{top_s}'
-                else:
-                    display = str(int(value) if isinstance(value, _Byte) else value)
-                suffix = ' (integer overflow)' if policy == 'trapping' else ''
-                _trap(f'{display} does not fit in `{spec}`{rendered}{suffix}')
+                _store_trap(value, width, spec, context, policy == 'trapping')
             return _store_ranged(value, width, policy, eff_lo, eff_hi, context, 'witness range')
 
         class _Range:
