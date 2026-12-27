@@ -149,17 +149,14 @@ def make_mode_env(
     home_dir: pathlib.Path,
     mode: TransportMode,
     phase_counts_path: pathlib.Path | None,
-    *,
-    enable_ir_cache: bool = False,
 ) -> dict[str, str]:
-    """Build a clean subprocess env with exact BFAB and IR-cache flags."""
+    """Build a clean subprocess env with the requested BFAB mode."""
     env = os.environ.copy()
     env["HOME"] = str(home_dir)
     if mode.experimental_bfab:
         env[EXPERIMENTAL_BFAB_ENV] = "1"
     else:
         env.pop(EXPERIMENTAL_BFAB_ENV, None)
-    _ = enable_ir_cache
     if phase_counts_path is not None:
         env[PHASE_COUNTS_ENV] = str(phase_counts_path)
     else:
@@ -784,7 +781,7 @@ def _run_cache_lifecycle(
             out_dir = root / f"out-{step_name}"
             out_dir.mkdir(parents=True)
             pc_path = root / f"pc-{step_name}.json"
-            env = make_mode_env(home_dir, MODE_BY_NAME["compact"], pc_path, enable_ir_cache=True)
+            env = make_mode_env(home_dir, MODE_BY_NAME["compact"], pc_path)
             cmd = [
                 faber_path,
                 "build",
@@ -870,6 +867,8 @@ def _run_cache_lifecycle(
 
 def evaluate_decision(report: dict[str, Any]) -> dict[str, Any]:
     """Compute a strictly evidence-backed SHIP / REVISE / STOP verdict from measured data."""
+    if report.get("cold_ir_cache_mode") != "disabled":
+        raise ValueError("cold measurements must have IR cache disabled")
     targets = report["targets"]
     all_parity_ok = all(
         t["parity"]["all_modes_byte_identical"] and t["parity"]["runtime_all_ok"]
@@ -1045,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
         "sample_ms": args.sample_ms,
         "max_rss_gib": args.max_rss_gib,
         "max_swap_delta_mib": args.max_swap_delta_mib,
+        "cold_ir_cache_mode": "disabled",
         "targets": [],
         "cache_lifecycle": None,
         "decision": None,
