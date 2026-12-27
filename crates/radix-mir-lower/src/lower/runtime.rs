@@ -503,6 +503,14 @@ impl FunctionBuilder<'_> {
             let ty = self.expr_ty(expr)?;
             return match name.as_str() {
                 "rank" => Some(MirOperand::Constant(MirConstant::Int(i64::try_from(descriptor.rank()).ok()?))),
+                "capacitas" => match i64::try_from(descriptor.capacity()) {
+                    Ok(value) => Some(MirOperand::Constant(MirConstant::Int(value))),
+                    Err(_) => {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space capacity exceeds host index range"));
+                        None
+                    }
+                },
                 "shape" => {
                     let fields = descriptor
                         .extents()
@@ -512,7 +520,12 @@ impl FunctionBuilder<'_> {
                                 .ok()
                                 .map(|n| MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(n))))
                         })
-                        .collect::<Option<Vec<_>>>()?;
+                        .collect::<Option<Vec<_>>>();
+                    let Some(fields) = fields else {
+                        self.errors
+                            .push(MirError::not_yet(expr.span, "space extent exceeds host index range"));
+                        return None;
+                    };
                     Some(self.construct_temp(
                         MirAggregateKind::Array,
                         MirAggregateFields::Ordered(fields),
@@ -526,6 +539,14 @@ impl FunctionBuilder<'_> {
                         Some(count) => Some(MirOperand::Constant(MirConstant::Int(count))),
                         None => self.lower_space_cardinality(&descriptor, expr),
                     }
+                }
+                "ordinalis" | "indices" => {
+                    let [arg] = args else {
+                        self.errors
+                            .push(MirError::validation(expr.span, "space point query arity mismatch"));
+                        return None;
+                    };
+                    self.lower_space_point_query(&descriptor, &arg.expr, expr, name == "indices")
                 }
                 _ => {
                     self.errors

@@ -184,6 +184,69 @@ fn space_reduction_rejects_bad_patterns_and_effects() {
 }
 
 #[test]
+fn space_domain_queries_do_not_make_class_names_value_receivers() {
+    let prefix = r#"
+genus Tab {
+    fixum signatus Z = 3
+    functio f() → signatus { redde 1 }
+}
+spatium S { axis magnitudo x ∈ [1, 2] }
+functio good(Tab t) → signatus { redde t.f() + Tab.Z + S.longitudo() }
+"#;
+    let _ = analyze_ok_la(prefix);
+    let bad = analyze_source_la(&format!(
+        "{prefix}\nfunctio bad() → signatus {{ redde Tab.f() }}"
+    ));
+    expect_error_diag(&bad, DiagnosticId::NameNotValue);
+}
+
+#[test]
+fn domain_point_queries_reject_unrelated_points() {
+    let bad = analyze_source_en(
+        r#"
+space A { axis size x ∈ [1, 2] }
+space B { axis size x ∈ [1, 2] }
+fn bad(point<B> p) → signed { return A.ordinal(p) }
+"#,
+    );
+    expect_error_diag(&bad, DiagnosticId::SemanticArgumentTypeMismatch);
+}
+
+#[test]
+fn domain_point_queries_admit_proven_widening_only() {
+    let prefix = r#"
+space Grid { axis size x ∈ [1, 2, 3] }
+space Small = Grid { with x ≼ 2 }
+fn wide(point<Small> p) → signed { return Grid.ordinal(p) }
+"#;
+    let _ = analyze_ok_en(prefix);
+    let bad = analyze_source_en(&format!(
+        "{prefix}\nfn narrow(point<Grid> p) → signed {{ return Small.ordinal(p) }}"
+    ));
+    expect_error_diag(&bad, DiagnosticId::SemanticArgumentTypeMismatch);
+    let bad_indices = analyze_source_en(&format!(
+        "{prefix}\nfn narrow_indices(point<Grid> p) → list<signed, [1]> {{ return Small.indices(p) }}"
+    ));
+    expect_error_diag(&bad_indices, DiagnosticId::SemanticArgumentTypeMismatch);
+}
+
+#[test]
+fn tensor_values_do_not_acquire_space_queries() {
+    let prefix = r#"
+space A { axis size x ∈ [1, 2] }
+fn rank(tensor<f32, [2]> t) → signed { return t.rank() }
+"#;
+    let _ = analyze_ok_en(prefix);
+    let bad = analyze_source_en(&format!(
+        "{prefix}\nfn invalid(tensor<f32, [2]> t, point<A> p) → signed {{ return t.ordinal(p) }}"
+    ));
+    assert!(
+        !bad.success(),
+        "tensor values are not implicitly space domains"
+    );
+}
+
+#[test]
 fn space_loop_whole_point_with_and_without_positions() {
     analyze_ok_en(
         r#"

@@ -3191,6 +3191,15 @@ fn resolve_param_kind(
     ctx: &IntrinsicTypeContext,
 ) -> TypeId {
     match kind {
+        IntrinsicParamKind::SpacePoint => {
+            let Some(receiver) = ctx.receiver_ty else {
+                return checker.error_type;
+            };
+            let Type::Space(def_id) = checker.types.get(receiver) else {
+                return checker.error_type;
+            };
+            checker.types.point(radix_types::SpaceRef::Named(*def_id))
+        }
         IntrinsicParamKind::Inner => ctx
             .components
             .inner()
@@ -3606,8 +3615,10 @@ fn resolve_return_type(
                 radix_intrinsics::IntrinsicReceiver::Tensor
                     | radix_intrinsics::IntrinsicReceiver::Sparse
                     | radix_intrinsics::IntrinsicReceiver::Space
-            ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Shape)
-            {
+            ) && matches!(
+                IntrinsicId::from_canonical_key(entry.faber_name),
+                Some(IntrinsicId::Shape | IntrinsicId::Indices)
+            ) {
                 // A known rank fixes the shape list's capacity even when the
                 // dimension values are runtime data. A whole-shape parameter or
                 // unresolved rank must keep the unbounded list result.

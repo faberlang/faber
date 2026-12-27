@@ -10,6 +10,11 @@ impl FunctionBuilder<'_> {
         descriptor: &SpaceLoweringDescriptor,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device space cardinality scan"));
+            return None;
+        }
         let capacity = match i64::try_from(descriptor.capacity()) {
             Ok(value) => value,
             Err(_) => {
@@ -21,6 +26,15 @@ impl FunctionBuilder<'_> {
         if capacity == 0 {
             return Some(MirOperand::Constant(MirConstant::Int(0)));
         }
+        self.lower_space_count_before(descriptor, MirOperand::Constant(MirConstant::Int(capacity)), expr)
+    }
+
+    pub(in crate::lower) fn lower_space_count_before(
+        &mut self,
+        descriptor: &SpaceLoweringDescriptor,
+        end: MirOperand,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
         let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let dense = self.next_local_id();
@@ -48,13 +62,7 @@ impl FunctionBuilder<'_> {
         let after = self.fresh_block(expr.span);
         self.terminate_current(MirTerminatorKind::Goto(condition), expr.span);
         self.switch_to(condition);
-        let live = self.binary_temp(
-            MirBinOp::Lt,
-            MirOperand::Place(MirPlace::local(dense)),
-            MirOperand::Constant(MirConstant::Int(capacity)),
-            bool_ty,
-            expr.span,
-        );
+        let live = self.binary_temp(MirBinOp::Lt, MirOperand::Place(MirPlace::local(dense)), end, bool_ty, expr.span);
         self.terminate_current(
             MirTerminatorKind::Branch { condition: live, then_block: decode, else_block: after },
             expr.span,
@@ -124,6 +132,11 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if self.is_device_lowering() {
+            self.errors
+                .push(MirError::not_yet(expr.span, "device space ordinal lookup"));
+            return None;
+        }
         let Type::Space(space) = self.normalized_type(object.ty?).clone() else {
             return None;
         };
