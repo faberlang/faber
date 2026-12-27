@@ -315,6 +315,277 @@ pub struct SpaceMethodSpec {
     pub axis_deps: Vec<DefId>,
 }
 
+/// Unary operator in a normalized static `spatium` membership predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpacePredicateUnOp {
+    /// Logical negation (`!` / `non`).
+    Not,
+    /// Arithmetic negation (`-`).
+    Neg,
+    /// Bitwise complement (`~`).
+    BitNot,
+}
+
+/// Binary operator in a normalized static `spatium` membership predicate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpacePredicateBinOp {
+    /// Short-circuit logical conjunction (`&&` / `and` / `et`).
+    And,
+    /// Short-circuit logical disjunction (`||` / `or` / `aut`).
+    Or,
+    /// Addition (`+`).
+    Add,
+    /// Subtraction (`-`).
+    Sub,
+    /// Multiplication (`*`).
+    Mul,
+    /// Division (`/`): floor division on integers, IEEE-754 division on floats.
+    Div,
+    /// True division (`÷`): produces IEEE-754 `f64`.
+    TrueDiv,
+    /// Remainder (`%`): floor remainder on integers, IEEE-754 remainder on floats.
+    Mod,
+    /// Bitwise AND (`&`).
+    BitAnd,
+    /// Bitwise OR (`|`).
+    BitOr,
+    /// Bitwise XOR (`^`).
+    BitXor,
+    /// Left shift (`<<`).
+    Shl,
+    /// Right shift (`>>`).
+    Shr,
+    /// Value equality (`==` / `≡` / `===` / `≅` / `is`).
+    Eq,
+    /// Negated value equality (`!=` / `≢` / `!==` / `≇` / `is not`).
+    NotEq,
+    /// Less than (`<` / `≺`).
+    Lt,
+    /// Less than or equal (`<=` / `≼`).
+    LtEq,
+    /// Greater than (`>` / `≻`).
+    Gt,
+    /// Greater than or equal (`>=` / `≽`).
+    GtEq,
+}
+
+/// Normalized static membership predicate expression over space axes, constants, and `size` params.
+///
+/// A constrained space domain represents the conjunction of every `with` (`cum`) predicate
+/// and the negation of every whole `without` (`sine`) predicate. Unconstrained spaces use
+/// `SpacePredicateExpr::bool(true)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SpacePredicateExpr {
+    /// Compile-time constant scalar or `size`-parameterized value.
+    Value(SpaceAxisValue),
+    /// Reference to an axis coordinate by zero-based declaration order (`0..axes.len()`).
+    Axis(u32),
+    /// Unary operator application.
+    Unary {
+        /// Unary operator.
+        op: SpacePredicateUnOp,
+        /// Operand expression.
+        operand: Box<Self>,
+    },
+    /// Binary operator application.
+    Binary {
+        /// Binary operator.
+        op: SpacePredicateBinOp,
+        /// Left operand expression.
+        lhs: Box<Self>,
+        /// Right operand expression.
+        rhs: Box<Self>,
+    },
+    /// Static integer range membership (`value ∈ start‥end [per step]` or `∉`).
+    InRange {
+        /// Candidate scalar expression.
+        value: Box<Self>,
+        /// Range lower bound expression.
+        start: Box<Self>,
+        /// Range upper bound expression.
+        end: Box<Self>,
+        /// `true` for inclusive (`…`), `false` for exclusive (`‥`).
+        inclusive: bool,
+        /// Positive integer stride.
+        step: u64,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+    /// Static finite list membership (`value ∈ [e1, e2, ...]` or `∉`).
+    InList {
+        /// Candidate scalar expression.
+        value: Box<Self>,
+        /// Candidate set elements.
+        elements: Vec<Self>,
+        /// `true` for `∉`, `false` for `∈`.
+        negated: bool,
+    },
+}
+
+impl SpacePredicateExpr {
+    /// Construct a constant boolean predicate leaf.
+    #[must_use]
+    pub const fn bool(value: bool) -> Self {
+        Self::Value(SpaceAxisValue::Bool(value))
+    }
+
+    /// Construct a logical negation (`!operand`).
+    #[must_use]
+    pub fn not(operand: Self) -> Self {
+        Self::Unary {
+            op: SpacePredicateUnOp::Not,
+            operand: Box::new(operand),
+        }
+    }
+
+    /// Construct a short-circuit logical conjunction (`lhs && rhs`).
+    #[must_use]
+    pub fn and(lhs: Self, rhs: Self) -> Self {
+        Self::Binary {
+            op: SpacePredicateBinOp::And,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        }
+    }
+
+    /// Construct a short-circuit logical disjunction (`lhs || rhs`).
+    #[must_use]
+    pub fn or(lhs: Self, rhs: Self) -> Self {
+        Self::Binary {
+            op: SpacePredicateBinOp::Or,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        }
+    }
+
+    /// Combine two predicates by conjunction, eliding trivial `true` identity operands.
+    #[must_use]
+    pub fn conjoin(lhs: Self, rhs: Self) -> Self {
+        if matches!(lhs, Self::Value(SpaceAxisValue::Bool(true))) {
+            rhs
+        } else if matches!(rhs, Self::Value(SpaceAxisValue::Bool(true))) {
+            lhs
+        } else {
+            Self::and(lhs, rhs)
+        }
+    }
+
+    /// Combine an ordered sequence of normalized constraint predicates into one conjunction.
+    #[must_use]
+    pub fn conjunction(clauses: impl IntoIterator<Item = Self>) -> Self {
+        let mut iter = clauses.into_iter();
+        let Some(first) = iter.next() else {
+            return Self::bool(true);
+        };
+        iter.fold(first, Self::and)
+    }
+
+    /// Substitute `size` generic parameters into this predicate expression.
+    ///
+    /// # Errors
+    /// Returns [`IndexArithmeticError`] if substituting a `size` argument triggers invalid
+    /// index arithmetic or overflow.
+    pub fn substitute(
+        &self,
+        subst: &FxHashMap<LexSymbol, IndexId>,
+        types: &mut TypeTable,
+    ) -> Result<Self, IndexArithmeticError> {
+        match self {
+            Self::Value(val) => val.substitute(subst, types).map(Self::Value),
+            Self::Axis(order) => Ok(Self::Axis(*order)),
+            Self::Unary { op, operand } => Ok(Self::Unary {
+                op: *op,
+                operand: Box::new(operand.substitute(subst, types)?),
+            }),
+            Self::Binary { op, lhs, rhs } => Ok(Self::Binary {
+                op: *op,
+                lhs: Box::new(lhs.substitute(subst, types)?),
+                rhs: Box::new(rhs.substitute(subst, types)?),
+            }),
+            Self::InRange {
+                value,
+                start,
+                end,
+                inclusive,
+                step,
+                negated,
+            } => Ok(Self::InRange {
+                value: Box::new(value.substitute(subst, types)?),
+                start: Box::new(start.substitute(subst, types)?),
+                end: Box::new(end.substitute(subst, types)?),
+                inclusive: *inclusive,
+                step: *step,
+                negated: *negated,
+            }),
+            Self::InList {
+                value,
+                elements,
+                negated,
+            } => {
+                let mut next_elements = Vec::with_capacity(elements.len());
+                for elem in elements {
+                    next_elements.push(elem.substitute(subst, types)?);
+                }
+                Ok(Self::InList {
+                    value: Box::new(value.substitute(subst, types)?),
+                    elements: next_elements,
+                    negated: *negated,
+                })
+            }
+        }
+    }
+
+    /// Check whether every embedded [`IndexId`] is in bounds of `indices_len`.
+    #[must_use]
+    pub fn refs_in_bounds(&self, indices_len: usize) -> bool {
+        match self {
+            Self::Value(val) => val.refs_in_bounds(indices_len),
+            Self::Axis(_) => true,
+            Self::Unary { operand, .. } => operand.refs_in_bounds(indices_len),
+            Self::Binary { lhs, rhs, .. } => {
+                lhs.refs_in_bounds(indices_len) && rhs.refs_in_bounds(indices_len)
+            }
+            Self::InRange {
+                value, start, end, ..
+            } => {
+                value.refs_in_bounds(indices_len)
+                    && start.refs_in_bounds(indices_len)
+                    && end.refs_in_bounds(indices_len)
+            }
+            Self::InList {
+                value, elements, ..
+            } => {
+                value.refs_in_bounds(indices_len)
+                    && elements.iter().all(|elem| elem.refs_in_bounds(indices_len))
+            }
+        }
+    }
+}
+
+/// Failure while evaluating a [`SpaceDomainSpec`]'s normalized membership predicate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpacePredicateEvalError {
+    /// Coordinate slice length did not match `axes.len()`.
+    ArityMismatch {
+        /// Expected axis count.
+        expected: usize,
+        /// Provided coordinate count.
+        actual: usize,
+    },
+    /// Predicate or coordinate referenced an unbound `size` generic parameter.
+    UnboundSizeParam,
+    /// Predicate referenced an axis ordinal outside `coords`.
+    InvalidAxis(u32),
+    /// Evaluation encountered division or modulo by zero.
+    DivideByZero,
+    /// Evaluation encountered integer overflow, non-finite float, or invalid shift count.
+    ArithmeticOverflow,
+    /// Operand values were incompatible with the operator.
+    TypeMismatch,
+    /// Root predicate did not evaluate to a Boolean value.
+    NonBooleanResult,
+}
+
 /// Typed axis-domain signature of a `spatium` (declaration or specialized domain).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SpaceDomainSpec {
@@ -326,6 +597,8 @@ pub struct SpaceDomainSpec {
     pub axes: Vec<SpaceAxisSpec>,
     /// Zero-argument expression methods in declaration order (`0..methods.len()`).
     pub methods: Vec<SpaceMethodSpec>,
+    /// Normalized static membership predicate (`Bool(true)` when unconstrained).
+    pub predicate: SpacePredicateExpr,
 }
 
 /// Failure while specializing a parameterized `spatium` domain.
@@ -344,6 +617,8 @@ pub enum SpaceSpecializeError {
         /// Underlying arithmetic failure.
         error: IndexArithmeticError,
     },
+    /// Substituting a `size` parameter into the space predicate caused invalid index arithmetic.
+    PredicateArithmetic(IndexArithmeticError),
     /// A concrete coordinate or range bound fell outside the axis's declared numeric type.
     ValueOutOfTypeRange {
         /// Name of the failing axis.
@@ -405,9 +680,10 @@ impl SpaceDomainSpec {
 
     /// Specialize this parameterized domain with concrete or symbolic applied arguments.
     ///
-    /// Substitutes every `size` parameter in each axis's domain, checks concrete integer
-    /// values against the axis's declared numeric type, rejects duplicate coordinates as
-    /// soon as known, and recomputes per-axis extents in declaration order.
+    /// Substitutes every `size` parameter in each axis's domain and in the normalized
+    /// membership predicate, checks concrete integer values against each axis's declared
+    /// numeric type, rejects duplicate coordinates as soon as known, and recomputes
+    /// per-axis extents in declaration order.
     ///
     /// # Errors
     /// Returns [`SpaceSpecializeError`] if arity/sorts mismatch, arithmetic fails, a concrete
@@ -536,13 +812,421 @@ impl SpaceDomainSpec {
             });
         }
 
+        let predicate = self
+            .predicate
+            .substitute(&subst, types)
+            .map_err(SpaceSpecializeError::PredicateArithmetic)?;
+
         Ok(Self {
             space_def_id: self.space_def_id,
             type_param_names: Vec::new(),
             axes: specialized_axes,
             methods: self.methods.clone(),
+            predicate,
         })
     }
+
+    /// Evaluate the normalized membership predicate at concrete axis coordinates `coords`
+    /// (in declaration order `0..axes.len()`).
+    ///
+    /// Returns `Err(SpacePredicateEvalError::UnboundSizeParam)` if the domain or coordinates
+    /// still contain unresolved `size`-parameterized expressions.
+    ///
+    /// # Errors
+    /// Returns [`SpacePredicateEvalError`] if `coords` arity mismatches, an unbound `size`
+    /// parameter remains, evaluation divides by zero or overflows, or types mismatch.
+    pub fn eval_predicate(
+        &self,
+        coords: &[SpaceAxisValue],
+    ) -> Result<bool, SpacePredicateEvalError> {
+        self.eval_predicate_inner(coords, None)
+    }
+
+    /// Evaluate the normalized membership predicate at `coords`, resolving any [`SpaceAxisValue::SizeExpr`]
+    /// nodes through `types`.
+    ///
+    /// # Errors
+    /// Returns [`SpacePredicateEvalError`] under the same conditions as [`Self::eval_predicate`].
+    pub fn eval_predicate_with_types(
+        &self,
+        coords: &[SpaceAxisValue],
+        types: &TypeTable,
+    ) -> Result<bool, SpacePredicateEvalError> {
+        self.eval_predicate_inner(coords, Some(types))
+    }
+
+    fn eval_predicate_inner(
+        &self,
+        coords: &[SpaceAxisValue],
+        types: Option<&TypeTable>,
+    ) -> Result<bool, SpacePredicateEvalError> {
+        if coords.len() != self.axes.len() {
+            return Err(SpacePredicateEvalError::ArityMismatch {
+                expected: self.axes.len(),
+                actual: coords.len(),
+            });
+        }
+        match eval_predicate_expr(&self.predicate, coords, types)? {
+            SpaceAxisValue::Bool(result) => Ok(result),
+            _ => Err(SpacePredicateEvalError::NonBooleanResult),
+        }
+    }
+}
+
+fn resolve_predicate_value(
+    value: &SpaceAxisValue,
+    types: Option<&TypeTable>,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    match value {
+        SpaceAxisValue::SizeExpr(index_id) => {
+            let Some(types) = types else {
+                return Err(SpacePredicateEvalError::UnboundSizeParam);
+            };
+            match evaluate_index_dimension(*index_id, types) {
+                Ok(Some(concrete)) => i128::try_from(concrete)
+                    .map(SpaceAxisValue::Int)
+                    .map_err(|_| SpacePredicateEvalError::ArithmeticOverflow),
+                Ok(None) => Err(SpacePredicateEvalError::UnboundSizeParam),
+                Err(IndexArithmeticError::DivideByZero) => {
+                    Err(SpacePredicateEvalError::DivideByZero)
+                }
+                Err(_) => Err(SpacePredicateEvalError::ArithmeticOverflow),
+            }
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+fn eval_predicate_expr(
+    expr: &SpacePredicateExpr,
+    coords: &[SpaceAxisValue],
+    types: Option<&TypeTable>,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    match expr {
+        SpacePredicateExpr::Value(val) => resolve_predicate_value(val, types),
+        SpacePredicateExpr::Axis(order) => {
+            let coord = coords
+                .get(*order as usize)
+                .ok_or(SpacePredicateEvalError::InvalidAxis(*order))?;
+            resolve_predicate_value(coord, types)
+        }
+        SpacePredicateExpr::Unary { op, operand } => {
+            let val = eval_predicate_expr(operand, coords, types)?;
+            match (op, val) {
+                (SpacePredicateUnOp::Not, SpaceAxisValue::Bool(b)) => Ok(SpaceAxisValue::Bool(!b)),
+                (SpacePredicateUnOp::Neg, SpaceAxisValue::Int(v)) => v
+                    .checked_neg()
+                    .map(SpaceAxisValue::Int)
+                    .ok_or(SpacePredicateEvalError::ArithmeticOverflow),
+                (SpacePredicateUnOp::Neg, SpaceAxisValue::FloatBits(bits)) => {
+                    let negated = -f64::from_bits(bits);
+                    if negated.is_finite() {
+                        Ok(SpaceAxisValue::FloatBits(
+                            SpaceAxisValue::canonical_f64_bits(negated),
+                        ))
+                    } else {
+                        Err(SpacePredicateEvalError::ArithmeticOverflow)
+                    }
+                }
+                (SpacePredicateUnOp::BitNot, SpaceAxisValue::Int(v)) => Ok(SpaceAxisValue::Int(!v)),
+                _ => Err(SpacePredicateEvalError::TypeMismatch),
+            }
+        }
+        SpacePredicateExpr::Binary { op, lhs, rhs } => match op {
+            SpacePredicateBinOp::And => {
+                let SpaceAxisValue::Bool(lb) = eval_predicate_expr(lhs, coords, types)? else {
+                    return Err(SpacePredicateEvalError::TypeMismatch);
+                };
+                if !lb {
+                    return Ok(SpaceAxisValue::Bool(false));
+                }
+                let SpaceAxisValue::Bool(rb) = eval_predicate_expr(rhs, coords, types)? else {
+                    return Err(SpacePredicateEvalError::TypeMismatch);
+                };
+                Ok(SpaceAxisValue::Bool(rb))
+            }
+            SpacePredicateBinOp::Or => {
+                let SpaceAxisValue::Bool(lb) = eval_predicate_expr(lhs, coords, types)? else {
+                    return Err(SpacePredicateEvalError::TypeMismatch);
+                };
+                if lb {
+                    return Ok(SpaceAxisValue::Bool(true));
+                }
+                let SpaceAxisValue::Bool(rb) = eval_predicate_expr(rhs, coords, types)? else {
+                    return Err(SpacePredicateEvalError::TypeMismatch);
+                };
+                Ok(SpaceAxisValue::Bool(rb))
+            }
+            _ => {
+                let lval = eval_predicate_expr(lhs, coords, types)?;
+                let rval = eval_predicate_expr(rhs, coords, types)?;
+                eval_predicate_binary(*op, &lval, &rval)
+            }
+        },
+        SpacePredicateExpr::InRange {
+            value,
+            start,
+            end,
+            inclusive,
+            step,
+            negated,
+        } => {
+            if *step == 0 {
+                return Err(SpacePredicateEvalError::DivideByZero);
+            }
+            let SpaceAxisValue::Int(v) = eval_predicate_expr(value, coords, types)? else {
+                return Err(SpacePredicateEvalError::TypeMismatch);
+            };
+            let SpaceAxisValue::Int(lo) = eval_predicate_expr(start, coords, types)? else {
+                return Err(SpacePredicateEvalError::TypeMismatch);
+            };
+            let SpaceAxisValue::Int(hi) = eval_predicate_expr(end, coords, types)? else {
+                return Err(SpacePredicateEvalError::TypeMismatch);
+            };
+            let in_bounds = if *inclusive {
+                lo <= v && v <= hi
+            } else {
+                lo <= v && v < hi
+            };
+            let in_range = in_bounds && (lo.abs_diff(v) % u128::from(*step)) == 0;
+            Ok(SpaceAxisValue::Bool(if *negated {
+                !in_range
+            } else {
+                in_range
+            }))
+        }
+        SpacePredicateExpr::InList {
+            value,
+            elements,
+            negated,
+        } => {
+            let candidate = eval_predicate_expr(value, coords, types)?;
+            let mut found = false;
+            for elem in elements {
+                let elem_val = eval_predicate_expr(elem, coords, types)?;
+                if values_equal(&candidate, &elem_val)? {
+                    found = true;
+                    break;
+                }
+            }
+            Ok(SpaceAxisValue::Bool(if *negated { !found } else { found }))
+        }
+    }
+}
+
+fn eval_predicate_binary(
+    op: SpacePredicateBinOp,
+    lhs: &SpaceAxisValue,
+    rhs: &SpaceAxisValue,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    match op {
+        SpacePredicateBinOp::Eq => values_equal(lhs, rhs).map(SpaceAxisValue::Bool),
+        SpacePredicateBinOp::NotEq => values_equal(lhs, rhs).map(|eq| SpaceAxisValue::Bool(!eq)),
+        SpacePredicateBinOp::Lt
+        | SpacePredicateBinOp::LtEq
+        | SpacePredicateBinOp::Gt
+        | SpacePredicateBinOp::GtEq => eval_predicate_order(op, lhs, rhs).map(SpaceAxisValue::Bool),
+        SpacePredicateBinOp::TrueDiv => {
+            let lf = value_to_f64(lhs)?;
+            let rf = value_to_f64(rhs)?;
+            if rf == 0.0 {
+                return Err(SpacePredicateEvalError::DivideByZero);
+            }
+            let out = lf / rf;
+            if out.is_finite() {
+                Ok(SpaceAxisValue::FloatBits(
+                    SpaceAxisValue::canonical_f64_bits(out),
+                ))
+            } else {
+                Err(SpacePredicateEvalError::ArithmeticOverflow)
+            }
+        }
+        SpacePredicateBinOp::Add
+        | SpacePredicateBinOp::Sub
+        | SpacePredicateBinOp::Mul
+        | SpacePredicateBinOp::Div
+        | SpacePredicateBinOp::Mod => eval_predicate_arith(op, lhs, rhs),
+        SpacePredicateBinOp::BitAnd
+        | SpacePredicateBinOp::BitOr
+        | SpacePredicateBinOp::BitXor
+        | SpacePredicateBinOp::Shl
+        | SpacePredicateBinOp::Shr => eval_predicate_bitwise(op, lhs, rhs),
+        SpacePredicateBinOp::And | SpacePredicateBinOp::Or => {
+            unreachable!("short-circuit logical operators handled before binary evaluation")
+        }
+    }
+}
+
+fn eval_predicate_arith(
+    op: SpacePredicateBinOp,
+    lhs: &SpaceAxisValue,
+    rhs: &SpaceAxisValue,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    match (lhs, rhs) {
+        (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => {
+            let out = match op {
+                SpacePredicateBinOp::Add => a.checked_add(*b),
+                SpacePredicateBinOp::Sub => a.checked_sub(*b),
+                SpacePredicateBinOp::Mul => a.checked_mul(*b),
+                SpacePredicateBinOp::Div => {
+                    if *b == 0 {
+                        return Err(SpacePredicateEvalError::DivideByZero);
+                    }
+                    floor_div_i128(*a, *b)
+                }
+                SpacePredicateBinOp::Mod => {
+                    if *b == 0 {
+                        return Err(SpacePredicateEvalError::DivideByZero);
+                    }
+                    let q = floor_div_i128(*a, *b)
+                        .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?;
+                    b.checked_mul(q).and_then(|prod| a.checked_sub(prod))
+                }
+                _ => unreachable!("non-arithmetic op"),
+            };
+            out.map(SpaceAxisValue::Int)
+                .ok_or(SpacePredicateEvalError::ArithmeticOverflow)
+        }
+        (SpaceAxisValue::FloatBits(abits), SpaceAxisValue::FloatBits(bbits)) => {
+            let a = f64::from_bits(*abits);
+            let b = f64::from_bits(*bbits);
+            if matches!(op, SpacePredicateBinOp::Div | SpacePredicateBinOp::Mod) && b == 0.0 {
+                return Err(SpacePredicateEvalError::DivideByZero);
+            }
+            let out = match op {
+                SpacePredicateBinOp::Add => a + b,
+                SpacePredicateBinOp::Sub => a - b,
+                SpacePredicateBinOp::Mul => a * b,
+                SpacePredicateBinOp::Div => a / b,
+                SpacePredicateBinOp::Mod => a % b,
+                _ => unreachable!("non-arithmetic op"),
+            };
+            if out.is_finite() {
+                Ok(SpaceAxisValue::FloatBits(
+                    SpaceAxisValue::canonical_f64_bits(out),
+                ))
+            } else {
+                Err(SpacePredicateEvalError::ArithmeticOverflow)
+            }
+        }
+        _ => Err(SpacePredicateEvalError::TypeMismatch),
+    }
+}
+
+fn eval_predicate_bitwise(
+    op: SpacePredicateBinOp,
+    lhs: &SpaceAxisValue,
+    rhs: &SpaceAxisValue,
+) -> Result<SpaceAxisValue, SpacePredicateEvalError> {
+    let (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) = (lhs, rhs) else {
+        return Err(SpacePredicateEvalError::TypeMismatch);
+    };
+    let out = match op {
+        SpacePredicateBinOp::BitAnd => a & b,
+        SpacePredicateBinOp::BitOr => a | b,
+        SpacePredicateBinOp::BitXor => a ^ b,
+        SpacePredicateBinOp::Shl => {
+            let shift =
+                u32::try_from(*b).map_err(|_| SpacePredicateEvalError::ArithmeticOverflow)?;
+            if shift >= 128 {
+                if *a == 0 {
+                    0
+                } else {
+                    return Err(SpacePredicateEvalError::ArithmeticOverflow);
+                }
+            } else {
+                a.checked_mul(1_i128 << shift)
+                    .ok_or(SpacePredicateEvalError::ArithmeticOverflow)?
+            }
+        }
+        SpacePredicateBinOp::Shr => {
+            let shift =
+                u32::try_from(*b).map_err(|_| SpacePredicateEvalError::ArithmeticOverflow)?;
+            if shift >= 127 {
+                if *a < 0 { -1 } else { 0 }
+            } else {
+                a >> shift
+            }
+        }
+        _ => unreachable!("non-bitwise op"),
+    };
+    Ok(SpaceAxisValue::Int(out))
+}
+
+fn eval_predicate_order(
+    op: SpacePredicateBinOp,
+    lhs: &SpaceAxisValue,
+    rhs: &SpaceAxisValue,
+) -> Result<bool, SpacePredicateEvalError> {
+    let cmp = match (lhs, rhs) {
+        (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => a.cmp(b),
+        (SpaceAxisValue::FloatBits(abits), SpaceAxisValue::FloatBits(bbits)) => {
+            let a = f64::from_bits(*abits);
+            let b = f64::from_bits(*bbits);
+            a.partial_cmp(&b)
+                .ok_or(SpacePredicateEvalError::TypeMismatch)?
+        }
+        (SpaceAxisValue::Int(a), SpaceAxisValue::FloatBits(bbits)) => {
+            let b = f64::from_bits(*bbits);
+            (*a as f64)
+                .partial_cmp(&b)
+                .ok_or(SpacePredicateEvalError::TypeMismatch)?
+        }
+        (SpaceAxisValue::FloatBits(abits), SpaceAxisValue::Int(b)) => {
+            let a = f64::from_bits(*abits);
+            a.partial_cmp(&(*b as f64))
+                .ok_or(SpacePredicateEvalError::TypeMismatch)?
+        }
+        _ => return Err(SpacePredicateEvalError::TypeMismatch),
+    };
+    Ok(match op {
+        SpacePredicateBinOp::Lt => cmp.is_lt(),
+        SpacePredicateBinOp::LtEq => cmp.is_le(),
+        SpacePredicateBinOp::Gt => cmp.is_gt(),
+        SpacePredicateBinOp::GtEq => cmp.is_ge(),
+        _ => unreachable!("non-ordering op"),
+    })
+}
+
+fn values_equal(
+    lhs: &SpaceAxisValue,
+    rhs: &SpaceAxisValue,
+) -> Result<bool, SpacePredicateEvalError> {
+    match (lhs, rhs) {
+        (SpaceAxisValue::Int(a), SpaceAxisValue::Int(b)) => Ok(a == b),
+        (SpaceAxisValue::FloatBits(a), SpaceAxisValue::FloatBits(b)) => {
+            Ok(f64::from_bits(*a) == f64::from_bits(*b))
+        }
+        (SpaceAxisValue::Int(a), SpaceAxisValue::FloatBits(b)) => {
+            Ok((*a as f64) == f64::from_bits(*b))
+        }
+        (SpaceAxisValue::FloatBits(a), SpaceAxisValue::Int(b)) => {
+            Ok(f64::from_bits(*a) == (*b as f64))
+        }
+        (SpaceAxisValue::Bool(a), SpaceAxisValue::Bool(b)) => Ok(a == b),
+        (SpaceAxisValue::Text(a), SpaceAxisValue::Text(b)) => Ok(a == b),
+        (SpaceAxisValue::EnumVariant(a), SpaceAxisValue::EnumVariant(b)) => Ok(a == b),
+        (SpaceAxisValue::Nil, SpaceAxisValue::Nil) => Ok(true),
+        (SpaceAxisValue::Nil, _) | (_, SpaceAxisValue::Nil) => Ok(false),
+        _ => Err(SpacePredicateEvalError::TypeMismatch),
+    }
+}
+
+fn value_to_f64(value: &SpaceAxisValue) -> Result<f64, SpacePredicateEvalError> {
+    match value {
+        SpaceAxisValue::Int(v) => Ok(*v as f64),
+        SpaceAxisValue::FloatBits(bits) => Ok(f64::from_bits(*bits)),
+        _ => Err(SpacePredicateEvalError::TypeMismatch),
+    }
+}
+
+fn floor_div_i128(a: i128, b: i128) -> Option<i128> {
+    let q = a.checked_div(b)?;
+    Some(if a % b != 0 && ((a < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    })
 }
 
 /// Compute the exact element count of an integer range with positive stride `step`.

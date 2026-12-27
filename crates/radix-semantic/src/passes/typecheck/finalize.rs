@@ -1238,11 +1238,17 @@ impl HirVisitorMut for TypeChecker<'_> {
                 self.finalize_non_inferred_policy_slot(&mut alias_item.ty, item.span);
             }
             HirItemKind::Space(space) => {
+                if let Some(derived) = &mut space.derived {
+                    self.visit_space_expr_mut(derived);
+                }
                 for axis in &mut space.axes {
                     self.visit_space_axis_mut(axis);
                 }
                 for method in &mut space.methods {
                     self.visit_space_method_mut(method);
+                }
+                for constraint in &mut space.constraints {
+                    self.visit_space_constraint_mut(constraint);
                 }
             }
             _ => {}

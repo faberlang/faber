@@ -787,6 +787,55 @@ impl TypeChecker<'_> {
                         .insert(item.def_id, value);
                     progressed = true;
                 }
+                if !self
+                    .const_values
+                    .const_bool_values
+                    .contains_key(&item.def_id)
+                {
+                    let bool_val = match &const_item.value.kind {
+                        HirExpressionKind::Literal(HirLiteral::Bool(b)) => Some(*b),
+                        HirExpressionKind::Unary(radix_hir::HirUnOp::Not, inner) => {
+                            if let HirExpressionKind::Literal(HirLiteral::Bool(b)) = &inner.kind {
+                                Some(!*b)
+                            } else if let HirExpressionKind::Path(target) = &inner.kind {
+                                self.const_values.const_bool_values.get(target).map(|b| !*b)
+                            } else {
+                                None
+                            }
+                        }
+                        HirExpressionKind::Path(target) => {
+                            self.const_values.const_bool_values.get(target).copied()
+                        }
+                        _ => None,
+                    };
+                    if let Some(value) = bool_val {
+                        self.const_values
+                            .const_bool_values
+                            .insert(item.def_id, value);
+                        progressed = true;
+                    }
+                }
+                if !self
+                    .const_values
+                    .const_text_values
+                    .contains_key(&item.def_id)
+                {
+                    let text_val = match &const_item.value.kind {
+                        HirExpressionKind::Literal(
+                            HirLiteral::String(sym) | HirLiteral::Ascii(sym),
+                        ) => Some(*sym),
+                        HirExpressionKind::Path(target) => {
+                            self.const_values.const_text_values.get(target).copied()
+                        }
+                        _ => None,
+                    };
+                    if let Some(value) = text_val {
+                        self.const_values
+                            .const_text_values
+                            .insert(item.def_id, value);
+                        progressed = true;
+                    }
+                }
                 if self
                     .const_values
                     .const_int_values
