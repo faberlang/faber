@@ -21,6 +21,11 @@ fn with_lowered_source<R>(source: &str, inspect: impl FnOnce(&ValidatedMir<'_>, 
     let program = parsed.program.as_ref().expect("parsed source");
     let mut config = PassConfig::for_target(Target::MirClif);
     config.locale_pack = Some(pack);
+    for name in [radix_semantic::deprecated_io::CONSOLE, "console"] {
+        config
+            .file_interfaces
+            .insert(name.to_owned(), radix_semantic::test_support::console_stand_in());
+    }
     let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
     assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
     let hir = analysis.hir.as_ref().expect("analyzed HIR");
@@ -107,7 +112,7 @@ fn walk(signed limit) → signed {
 }
 
 main {
-    print walk(3)
+    let signed result ← walk(3)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -126,14 +131,14 @@ fn wide_range_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
 fn walk(signed limit) → signed {
     for exclusive limit + 1 {
-        print "unreachable"
+        let signed unused ← 0
     }
 
     return 0
 }
 
 main {
-    print walk(9223372036854775807)
+    let signed result ← walk(9223372036854775807)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -222,7 +227,7 @@ fn walk(signed step) → signed {
 }
 
 main {
-    print walk(3)
+    let signed result ← walk(3)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -244,7 +249,8 @@ fn wide_call_exit_emits_status_return() {
         .split_once("\n+++ ")
         .unwrap()
         .0;
-    with_lowered_source(source, |validated, _| {
+    let source = source.replace("    console.out ⇇ \"§\\n\"(\"cli\")", "    let signed unused ← 0");
+    with_lowered_source(&source, |validated, _| {
         let entry = validated
             .program()
             .functions
@@ -297,7 +303,7 @@ fn norma_json_unicode_arithmetic_emits_clif() {
     let source = include_str!("../../../../native/norma/src/json/solve.fab");
     let start = source.find("fn scalar_to_string(").unwrap();
     let end = source.find("fn parse_number(").unwrap();
-    let source = format!("{}\nmain {{ print scalar_to_string(65) }}", &source[start..end]);
+    let source = format!("{}\nmain {{ let string result ← scalar_to_string(65) }}", &source[start..end]);
     with_lowered_source(&source, |_, _| ());
 }
 
@@ -312,7 +318,18 @@ fn wide_remainder_emits_clif() {
         let source = source
             .split_once("\n+++ ")
             .map_or(source, |(source, _)| source);
-        with_lowered_source(source, |_, _| ());
+        let source = source
+            .lines()
+            .map(|line| {
+                if line.contains("console.out") {
+                    "    let signed unused ← 0"
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        with_lowered_source(&source, |_, _| ());
     }
 }
 
@@ -333,7 +350,7 @@ fn walk(signed limit) → signed {
 }
 
 main {
-    print walk(10)
+    let signed result ← walk(10)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
@@ -354,14 +371,14 @@ fn wide_dynamic_lockstep_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
 fn walk(signed limit) → signed {
     for exclusive limit + 1 with inclusive limit + 1 let i with j {
-        print "unreachable"
+        let signed unused ← 0
     }
 
     return 0
 }
 
 main {
-    print walk(9223372036854775807)
+    let signed result ← walk(9223372036854775807)
 }
 "#;
     let conversions = with_lowered_source(source, |validated, _| wide_int_narrowing_conversions(validated));
