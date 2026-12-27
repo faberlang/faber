@@ -294,16 +294,30 @@ impl TypeChecker<'_> {
         expr: &mut HirSpaceExpr,
         space_name: Option<Symbol>,
     ) -> Option<SpaceDomainSpec> {
+        self.resolve_and_check_hir_space_expr_inner(expr, space_name, None)
+    }
+
+    fn resolve_and_check_hir_space_expr_inner(
+        &mut self,
+        expr: &mut HirSpaceExpr,
+        space_name: Option<Symbol>,
+        space_ref: Option<&SpaceRef>,
+    ) -> Option<SpaceDomainSpec> {
         let span = expr.span;
         match &mut expr.kind {
             HirSpaceExprKind::Named { def_id, .. } => {
                 def_id.and_then(|id| self.types.space_domain(id).cloned())
             }
             HirSpaceExprKind::Paren(inner) => {
-                self.resolve_and_check_hir_space_expr(inner, space_name)
+                self.resolve_and_check_hir_space_expr_inner(inner, space_name, space_ref)
             }
             HirSpaceExprKind::Specialize { base, args } => {
-                let base_spec = self.resolve_and_check_hir_space_expr(base, space_name)?;
+                let inner_ref = match space_ref {
+                    Some(SpaceRef::Specialize { base: ref_base, .. }) => Some(ref_base.as_ref()),
+                    _ => None,
+                };
+                let base_spec =
+                    self.resolve_and_check_hir_space_expr_inner(base, space_name, inner_ref)?;
                 match base_spec.specialize(args, self.types) {
                     Ok(spec) => self
                         .validate_space_domain_metrics(&spec, span)
@@ -315,7 +329,15 @@ impl TypeChecker<'_> {
                 }
             }
             HirSpaceExprKind::Refine { base, constraints } => {
-                let base_spec = self.resolve_and_check_hir_space_expr(base, space_name);
+                let (inner_ref, refine_span) = match space_ref {
+                    Some(SpaceRef::Refine {
+                        base: ref_base,
+                        span: ref_span,
+                    }) => (Some(ref_base.as_ref()), Some(*ref_span)),
+                    _ => (None, None),
+                };
+                let base_spec =
+                    self.resolve_and_check_hir_space_expr_inner(base, space_name, inner_ref);
                 let (axis_bindings, axis_map) = if let Some(spec) = &base_spec {
                     let bindings: Vec<(DefId, Symbol, TypeId)> = spec
                         .axes
@@ -341,6 +363,10 @@ impl TypeChecker<'_> {
                     self.check_and_normalize_space_constraints(constraints, axis_map.as_ref());
                 self.pop_scope();
 
+                if let (Some(ref_span), Some(pred)) = (refine_span, &refined_pred) {
+                    self.types.register_space_refinement(ref_span, pred.clone());
+                }
+
                 match (base_spec, refined_pred) {
                     (Some(mut spec), Some(pred)) => {
                         spec.predicate = SpacePredicateExpr::conjoin(spec.predicate, pred);
@@ -351,8 +377,16 @@ impl TypeChecker<'_> {
                 }
             }
             HirSpaceExprKind::Binary { left, right, .. } => {
-                let _ = self.resolve_and_check_hir_space_expr(left, space_name);
-                let _ = self.resolve_and_check_hir_space_expr(right, space_name);
+                let (left_ref, right_ref) = match space_ref {
+                    Some(SpaceRef::Binary {
+                        left: ref_left,
+                        right: ref_right,
+                        ..
+                    }) => (Some(ref_left.as_ref()), Some(ref_right.as_ref())),
+                    _ => (None, None),
+                };
+                let _ = self.resolve_and_check_hir_space_expr_inner(left, space_name, left_ref);
+                let _ = self.resolve_and_check_hir_space_expr_inner(right, space_name, right_ref);
                 None
             }
         }
@@ -2321,14 +2355,16 @@ impl TypeChecker<'_> {
         fields: &mut [radix_hir::HirObjectField],
         expr_span: Span,
     ) -> TypeId {
-        let resolved_domain = self.resolve_and_check_hir_space_expr(space, None);
+        let target_space_ref = match self.types.get(self.resolve_inferred_type(target)).clone() {
+            Type::Point(space_ref) => Some(space_ref),
+            _ => None,
+        };
+        let resolved_domain =
+            self.resolve_and_check_hir_space_expr_inner(space, None, target_space_ref.as_ref());
         let domain = match resolved_domain {
             Some(spec) => Some(spec),
             None => {
-                if !matches!(
-                    self.types.get(self.resolve_inferred_type(target)),
-                    Type::Point(_)
-                ) {
+                if target_space_ref.is_none() {
                     self.validate_point_types_in_type(target, expr_span);
                 }
                 None

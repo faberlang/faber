@@ -3418,14 +3418,24 @@ fn eval_predicate_expr_partial(
             }
         }
         SpacePredicateExpr::Binary { op, lhs, rhs } => match op {
-            SpacePredicateBinOp::And => match eval_predicate_expr_partial(lhs, coords, types)? {
-                SpaceAxisValue::Bool(false) => Some(SpaceAxisValue::Bool(false)),
-                SpaceAxisValue::Bool(true) => eval_predicate_expr_partial(rhs, coords, types),
+            SpacePredicateBinOp::And => match eval_predicate_expr_partial(lhs, coords, types) {
+                Some(SpaceAxisValue::Bool(false)) => Some(SpaceAxisValue::Bool(false)),
+                Some(SpaceAxisValue::Bool(true)) => eval_predicate_expr_partial(rhs, coords, types),
+                None => match eval_predicate_expr_partial(rhs, coords, types) {
+                    Some(SpaceAxisValue::Bool(false)) => Some(SpaceAxisValue::Bool(false)),
+                    _ => None,
+                },
                 _ => None,
             },
-            SpacePredicateBinOp::Or => match eval_predicate_expr_partial(lhs, coords, types)? {
-                SpaceAxisValue::Bool(true) => Some(SpaceAxisValue::Bool(true)),
-                SpaceAxisValue::Bool(false) => eval_predicate_expr_partial(rhs, coords, types),
+            SpacePredicateBinOp::Or => match eval_predicate_expr_partial(lhs, coords, types) {
+                Some(SpaceAxisValue::Bool(true)) => Some(SpaceAxisValue::Bool(true)),
+                Some(SpaceAxisValue::Bool(false)) => {
+                    eval_predicate_expr_partial(rhs, coords, types)
+                }
+                None => match eval_predicate_expr_partial(rhs, coords, types) {
+                    Some(SpaceAxisValue::Bool(true)) => Some(SpaceAxisValue::Bool(true)),
+                    _ => None,
+                },
                 _ => None,
             },
             _ => {
@@ -3977,6 +3987,17 @@ impl TypeTable {
         self.space_domains.get(&space_def_id)
     }
 
+    /// Register a normalized static membership predicate for a [`SpaceRef::Refine`] span.
+    pub fn register_space_refinement(&mut self, span: (u32, u32), predicate: SpacePredicateExpr) {
+        self.space_refinements.insert(span, predicate);
+    }
+
+    /// Look up the normalized predicate recorded for a [`SpaceRef::Refine`] span, if any.
+    #[must_use]
+    pub fn space_refinement(&self, span: (u32, u32)) -> Option<&SpacePredicateExpr> {
+        self.space_refinements.get(&span)
+    }
+
     /// Look up the base declared [`SpaceDomainSpec`] referenced by `space`, ignoring
     /// specialization/refinement transforms (axis names, declaration order, and axis types
     /// are invariant across `Specialize`/`Refine`).
@@ -4007,7 +4028,16 @@ impl TypeTable {
                 };
                 base_spec.specialize_readonly(args, self).map(Some)
             }
-            SpaceRef::Refine { base, .. } => self.resolve_space_ref_domain_readonly(base),
+            SpaceRef::Refine { base, span } => {
+                let Some(mut base_spec) = self.resolve_space_ref_domain_readonly(base)? else {
+                    return Ok(None);
+                };
+                if let Some(refine_pred) = self.space_refinements.get(span).cloned() {
+                    base_spec.predicate =
+                        SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
+                }
+                Ok(Some(base_spec))
+            }
             SpaceRef::Binary { left, right, .. } => {
                 let _ = self.resolve_space_ref_domain_readonly(left)?;
                 let _ = self.resolve_space_ref_domain_readonly(right)?;
@@ -4037,7 +4067,16 @@ impl TypeTable {
                 };
                 base_spec.specialize(args, self).map(Some)
             }
-            SpaceRef::Refine { base, .. } => self.resolve_space_ref_domain(base),
+            SpaceRef::Refine { base, span } => {
+                let Some(mut base_spec) = self.resolve_space_ref_domain(base)? else {
+                    return Ok(None);
+                };
+                if let Some(refine_pred) = self.space_refinements.get(span).cloned() {
+                    base_spec.predicate =
+                        SpacePredicateExpr::conjoin(base_spec.predicate, refine_pred);
+                }
+                Ok(Some(base_spec))
+            }
             SpaceRef::Binary { left, right, .. } => {
                 let _ = self.resolve_space_ref_domain(left)?;
                 let _ = self.resolve_space_ref_domain(right)?;

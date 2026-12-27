@@ -317,6 +317,46 @@ fn bad_spread(point<Constrained> p) → point<Constrained> {
         excluded_partial.result.diagnostics
     );
 
+    // Kleene 3-valued short-circuiting: unknown LHS (`channels` from spread) must not
+    // suppress a statically false RHS (`And(None, Some(false))` / `Or(None, Some(true))`).
+    let excluded_kleene_spread = analyze_source_en(
+        r#"
+space MultiClause {
+    axis u32 channels ∈ [1, 2, 4]
+    axis u32 edge ∈ [2, 4, 8]
+    with channels ≻ 0
+    without edge ≡ 4
+}
+
+space DisjunctiveExclude {
+    axis u32 channels ∈ [1, 2, 4]
+    axis u32 edge ∈ [2, 4, 8]
+    without channels ≡ 2 or edge ≡ 4
+}
+
+fn bad_and_rhs(point<MultiClause> p) → point<MultiClause> {
+    return point<MultiClause> { edge ← 4 } from p
+}
+
+fn bad_or_rhs(point<DisjunctiveExclude> p) → point<DisjunctiveExclude> {
+    return point<DisjunctiveExclude> { edge ← 4 } from p
+}
+"#,
+    );
+    let kleene_count = excluded_kleene_spread
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            d.is_error() && d.diagnostic_id == Some(DiagnosticId::SpacePointExcludedByPredicate)
+        })
+        .count();
+    assert_eq!(
+        kleene_count, 2,
+        "expected 2 E2027 diagnostics for Kleene RHS falsification, got: {:?}",
+        excluded_kleene_spread.result.diagnostics
+    );
+
     // Inline `with` refinement checked statically when constant.
     let excluded_inline_refine = analyze_source_en(
         r#"

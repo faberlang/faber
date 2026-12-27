@@ -428,42 +428,44 @@ impl FunctionBuilder<'_> {
             self.emit_branch_or_trap(pred_ok, &mut trap_block, expr.span);
         }
 
-        let mut refine_layers: Vec<&[HirSpaceConstraint]> = Vec::new();
-        collect_hir_space_refine_constraints(space, &mut refine_layers);
-        if !refine_layers.is_empty() {
-            let mut saved_bindings: Vec<(DefId, Option<LocalBinding>)> = Vec::with_capacity(domain.axes.len());
-            for (idx, axis) in domain.axes.iter().enumerate() {
-                let binding = LocalBinding { local: finalized_locals[idx], ty: MirType::semantic(axis.ty) };
-                let prev = self.bindings.insert(axis.def_id, binding);
-                saved_bindings.push((axis.def_id, prev));
-            }
-            let mut refine_ok = true;
-            'refine: for constraints in refine_layers {
-                for constraint in constraints {
-                    let Some(mut cond) = self.lower_expr_value(&constraint.predicate) else {
-                        refine_ok = false;
-                        break 'refine;
-                    };
-                    if constraint.polarity == SpaceConstraintPolarity::Without {
-                        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
-                        cond = self.assign_temp(
-                            MirValueKind::Unary { op: MirUnOp::Not, operand: cond },
-                            bool_ty,
-                            constraint.span,
-                        );
+        if !all_space_ref_refinements_recorded(self.types, &space_ref) {
+            let mut refine_layers: Vec<&[HirSpaceConstraint]> = Vec::new();
+            collect_hir_space_refine_constraints(space, &mut refine_layers);
+            if !refine_layers.is_empty() {
+                let mut saved_bindings: Vec<(DefId, Option<LocalBinding>)> = Vec::with_capacity(domain.axes.len());
+                for (idx, axis) in domain.axes.iter().enumerate() {
+                    let binding = LocalBinding { local: finalized_locals[idx], ty: MirType::semantic(axis.ty) };
+                    let prev = self.bindings.insert(axis.def_id, binding);
+                    saved_bindings.push((axis.def_id, prev));
+                }
+                let mut refine_ok = true;
+                'refine: for constraints in refine_layers {
+                    for constraint in constraints {
+                        let Some(mut cond) = self.lower_expr_value(&constraint.predicate) else {
+                            refine_ok = false;
+                            break 'refine;
+                        };
+                        if constraint.polarity == SpaceConstraintPolarity::Without {
+                            let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+                            cond = self.assign_temp(
+                                MirValueKind::Unary { op: MirUnOp::Not, operand: cond },
+                                bool_ty,
+                                constraint.span,
+                            );
+                        }
+                        self.emit_branch_or_trap(cond, &mut trap_block, constraint.span);
                     }
-                    self.emit_branch_or_trap(cond, &mut trap_block, constraint.span);
                 }
-            }
-            for (def_id, prev) in saved_bindings {
-                if let Some(prev_binding) = prev {
-                    self.bindings.insert(def_id, prev_binding);
-                } else {
-                    self.bindings.remove(&def_id);
+                for (def_id, prev) in saved_bindings {
+                    if let Some(prev_binding) = prev {
+                        self.bindings.insert(def_id, prev_binding);
+                    } else {
+                        self.bindings.remove(&def_id);
+                    }
                 }
-            }
-            if !refine_ok {
-                return None;
+                if !refine_ok {
+                    return None;
+                }
             }
         }
 
@@ -567,15 +569,16 @@ impl FunctionBuilder<'_> {
                 self.emit_branch_or_trap(upper_ok, trap_block, span);
 
                 if *step > 1 {
-                    let (diff_coord, diff_lo, diff_ty) = if self.literal_ty_is_unsigned(Some(axis.ty)) {
-                        (coord_op, lo, MirType::semantic(axis.ty))
-                    } else {
-                        let int_ty = self.types.primitive(Primitive::Int);
-                        let int_mir = MirType::semantic(int_ty);
-                        let c_wide = self.widen_int_operand_for_space(coord_op, axis.ty, int_mir, span);
-                        let lo_wide = self.widen_int_operand_for_space(lo, axis.ty, int_mir, span);
-                        (c_wide, lo_wide, int_mir)
-                    };
+                    let (diff_coord, diff_lo, diff_ty) =
+                        if self.is_unsigned_space_int_type(axis.ty) || self.is_i64_space_int_type(axis.ty) {
+                            (coord_op, lo, MirType::semantic(axis.ty))
+                        } else {
+                            let int_ty = self.types.primitive(Primitive::Int);
+                            let int_mir = MirType::semantic(int_ty);
+                            let c_wide = self.convert_space_operand(coord_op, axis.ty, int_mir, span)?;
+                            let lo_wide = self.convert_space_operand(lo, axis.ty, int_mir, span)?;
+                            (c_wide, lo_wide, int_mir)
+                        };
                     let diff = self.binary_temp(MirBinOp::Sub, diff_coord, diff_lo, diff_ty, span);
                     let step_op = self.space_axis_int_constant(i128::from(*step), diff_ty.semantic_id(), span)?;
                     let rem = self.binary_temp(MirBinOp::Mod, diff, step_op, diff_ty, span);
@@ -588,19 +591,119 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn widen_int_operand_for_space(
+    fn is_unsigned_space_int_type(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Unsigned) | Type::Bits(_) => return true,
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                | Type::RangedInt { width: w, .. }
+                | Type::WitnessRangedInt { width: w, .. } => return w.is_unsigned_int(),
+                _ => return false,
+            }
+        }
+    }
+
+    fn is_i64_space_int_type(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Int | Primitive::Signed)
+                | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64) => {
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn is_float_space_type(&self, mut ty: TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(..)
+                | Type::RangedFloat { .. } => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    fn space_int_width_info(&self, mut ty: TypeId) -> Option<(bool, u16)> {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Unsigned) => return Some((true, 64)),
+                Type::Primitive(Primitive::Int | Primitive::Signed) => return Some((false, 64)),
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                | Type::RangedInt { width: w, .. }
+                | Type::WitnessRangedInt { width: w, .. } => {
+                    return w.int_bit_width().map(|bits| (w.is_unsigned_int(), bits));
+                }
+                Type::Bits(bw) => return u16::try_from(bw.bits()).ok().map(|bits| (true, bits)),
+                _ => return None,
+            }
+        }
+    }
+
+    fn join_predicate_operand_type(&self, lhs_ty: TypeId, rhs_ty: TypeId) -> TypeId {
+        if self.types.equals(lhs_ty, rhs_ty) {
+            return lhs_ty;
+        }
+        if self.is_float_space_type(lhs_ty) || self.is_float_space_type(rhs_ty) {
+            return self.types.primitive(Primitive::Float);
+        }
+        match (self.space_int_width_info(lhs_ty), self.space_int_width_info(rhs_ty)) {
+            (Some((true, lw)), Some((true, rw))) => {
+                if lw >= rw {
+                    lhs_ty
+                } else {
+                    rhs_ty
+                }
+            }
+            (Some(_), Some(_)) => self.types.primitive(Primitive::Int),
+            _ => lhs_ty,
+        }
+    }
+
+    fn convert_space_operand(
         &mut self,
         operand: MirOperand,
         from_ty: TypeId,
         to_ty: MirType,
         span: Span,
-    ) -> MirOperand {
-        if self.types.equals(from_ty, to_ty.semantic_id())
-            || matches!(operand, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_)))
-        {
-            return operand;
+    ) -> Option<MirOperand> {
+        let target_id = to_ty.semantic_id();
+        if self.types.equals(from_ty, target_id) {
+            return Some(operand);
         }
-        self.runtime_call_value(
+        match &operand {
+            MirOperand::Constant(MirConstant::Float(_)) if self.is_float_space_type(target_id) => {
+                return Some(operand);
+            }
+            MirOperand::Constant(MirConstant::Int(v)) => {
+                if self.is_float_space_type(target_id) {
+                    return Some(MirOperand::Constant(MirConstant::Float(*v as f64)));
+                }
+                return self.space_axis_int_constant(i128::from(*v), target_id, span);
+            }
+            MirOperand::Constant(MirConstant::UInt(v)) => {
+                if self.is_float_space_type(target_id) {
+                    return Some(MirOperand::Constant(MirConstant::Float(*v as f64)));
+                }
+                return self.space_axis_int_constant(i128::from(*v), target_id, span);
+            }
+            _ => {}
+        }
+        if self.is_float_space_type(from_ty) && self.is_float_space_type(target_id) {
+            return Some(operand);
+        }
+        Some(self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
                 flavor: MirConversionFlavor::Runtime,
@@ -614,7 +717,7 @@ impl FunctionBuilder<'_> {
             vec![operand],
             to_ty,
             span,
-        )
+        ))
     }
 
     fn lower_space_predicate_bool(
@@ -645,6 +748,7 @@ impl FunctionBuilder<'_> {
                     SpaceAxisValue::Bool(_) => bool_ty,
                     SpaceAxisValue::FloatBits(_) => self.types.primitive(Primitive::Float),
                     SpaceAxisValue::Text(_) => self.types.primitive(Primitive::String),
+                    SpaceAxisValue::SizeExpr(_) => self.types.primitive(Primitive::Unsigned),
                     SpaceAxisValue::Nil => self.types.primitive(Primitive::None),
                     _ => hint_ty,
                 };
@@ -713,11 +817,17 @@ impl FunctionBuilder<'_> {
                     let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
                     let (lhs_val, lhs_ty) =
                         self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
-                    let (rhs_val, rhs_ty) = self.lower_space_predicate_expr(rhs, lhs_ty, domain, coord_places, span)?;
+                    let rhs_hint = if self.infer_predicate_expr_type(lhs, domain).is_some() {
+                        lhs_ty
+                    } else {
+                        child_hint
+                    };
+                    let (rhs_val, rhs_ty) =
+                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, span)?;
                     let float_ty = self.types.primitive(Primitive::Float);
                     let float_mir = MirType::semantic(float_ty);
-                    let lhs_f = self.widen_int_operand_for_space(lhs_val, lhs_ty, float_mir, span);
-                    let rhs_f = self.widen_int_operand_for_space(rhs_val, rhs_ty, float_mir, span);
+                    let lhs_f = self.convert_space_operand(lhs_val, lhs_ty, float_mir, span)?;
+                    let rhs_f = self.convert_space_operand(rhs_val, rhs_ty, float_mir, span)?;
                     let res = self.binary_temp(MirBinOp::Div, lhs_f, rhs_f, float_mir, span);
                     Some((res, float_ty))
                 }
@@ -725,7 +835,17 @@ impl FunctionBuilder<'_> {
                     let child_hint = self.infer_predicate_operand_hint(lhs, rhs, domain);
                     let (lhs_val, lhs_ty) =
                         self.lower_space_predicate_expr(lhs, child_hint, domain, coord_places, span)?;
-                    let (rhs_val, _) = self.lower_space_predicate_expr(rhs, lhs_ty, domain, coord_places, span)?;
+                    let rhs_hint = if self.infer_predicate_expr_type(lhs, domain).is_some() {
+                        lhs_ty
+                    } else {
+                        child_hint
+                    };
+                    let (rhs_val, rhs_ty) =
+                        self.lower_space_predicate_expr(rhs, rhs_hint, domain, coord_places, span)?;
+                    let op_ty = self.join_predicate_operand_type(lhs_ty, rhs_ty);
+                    let op_mir = MirType::semantic(op_ty);
+                    let lhs_val = self.convert_space_operand(lhs_val, lhs_ty, op_mir, span)?;
+                    let rhs_val = self.convert_space_operand(rhs_val, rhs_ty, op_mir, span)?;
                     let (mir_op, res_ty) = match op {
                         SpacePredicateBinOp::Eq => (MirBinOp::Eq, bool_ty),
                         SpacePredicateBinOp::NotEq => (MirBinOp::NotEq, bool_ty),
@@ -733,16 +853,16 @@ impl FunctionBuilder<'_> {
                         SpacePredicateBinOp::LtEq => (MirBinOp::LtEq, bool_ty),
                         SpacePredicateBinOp::Gt => (MirBinOp::Gt, bool_ty),
                         SpacePredicateBinOp::GtEq => (MirBinOp::GtEq, bool_ty),
-                        SpacePredicateBinOp::Add => (MirBinOp::Add, lhs_ty),
-                        SpacePredicateBinOp::Sub => (MirBinOp::Sub, lhs_ty),
-                        SpacePredicateBinOp::Mul => (MirBinOp::Mul, lhs_ty),
-                        SpacePredicateBinOp::Div => (MirBinOp::Div, lhs_ty),
-                        SpacePredicateBinOp::Mod => (MirBinOp::Mod, lhs_ty),
-                        SpacePredicateBinOp::BitAnd => (MirBinOp::BitAnd, lhs_ty),
-                        SpacePredicateBinOp::BitOr => (MirBinOp::BitOr, lhs_ty),
-                        SpacePredicateBinOp::BitXor => (MirBinOp::BitXor, lhs_ty),
-                        SpacePredicateBinOp::Shl => (MirBinOp::Shl, lhs_ty),
-                        SpacePredicateBinOp::Shr => (MirBinOp::Shr, lhs_ty),
+                        SpacePredicateBinOp::Add => (MirBinOp::Add, op_ty),
+                        SpacePredicateBinOp::Sub => (MirBinOp::Sub, op_ty),
+                        SpacePredicateBinOp::Mul => (MirBinOp::Mul, op_ty),
+                        SpacePredicateBinOp::Div => (MirBinOp::Div, op_ty),
+                        SpacePredicateBinOp::Mod => (MirBinOp::Mod, op_ty),
+                        SpacePredicateBinOp::BitAnd => (MirBinOp::BitAnd, op_ty),
+                        SpacePredicateBinOp::BitOr => (MirBinOp::BitOr, op_ty),
+                        SpacePredicateBinOp::BitXor => (MirBinOp::BitXor, op_ty),
+                        SpacePredicateBinOp::Shl => (MirBinOp::Shl, op_ty),
+                        SpacePredicateBinOp::Shr => (MirBinOp::Shr, op_ty),
                         SpacePredicateBinOp::And | SpacePredicateBinOp::Or | SpacePredicateBinOp::TrueDiv => {
                             unreachable!()
                         }
@@ -785,13 +905,20 @@ impl FunctionBuilder<'_> {
                         span,
                     );
                     self.switch_to(step_check);
-                    let int_mir = MirType::semantic(int_ty);
-                    let v_w = self.widen_int_operand_for_space(val, val_ty, int_mir, span);
-                    let lo_w = self.widen_int_operand_for_space(lo, val_ty, int_mir, span);
-                    let diff = self.binary_temp(MirBinOp::Sub, v_w, lo_w, int_mir, span);
-                    let step_op = self.space_axis_int_constant(i128::from(*step), int_ty, span)?;
-                    let rem = self.binary_temp(MirBinOp::Mod, diff, step_op, int_mir, span);
-                    let zero = self.space_axis_int_constant(0, int_ty, span)?;
+                    let (v_w, lo_w, diff_ty) =
+                        if self.is_unsigned_space_int_type(val_ty) || self.is_i64_space_int_type(val_ty) {
+                            (val, lo, val_ty)
+                        } else {
+                            let int_mir = MirType::semantic(int_ty);
+                            let v_w = self.convert_space_operand(val, val_ty, int_mir, span)?;
+                            let lo_w = self.convert_space_operand(lo, val_ty, int_mir, span)?;
+                            (v_w, lo_w, int_ty)
+                        };
+                    let diff_mir = MirType::semantic(diff_ty);
+                    let diff = self.binary_temp(MirBinOp::Sub, v_w, lo_w, diff_mir, span);
+                    let step_op = self.space_axis_int_constant(i128::from(*step), diff_ty, span)?;
+                    let rem = self.binary_temp(MirBinOp::Mod, diff, step_op, diff_mir, span);
+                    let zero = self.space_axis_int_constant(0, diff_ty, span)?;
                     let aligned = self.binary_temp(MirBinOp::Eq, rem, zero, bool_mir, span);
                     let final_val = if *negated {
                         self.assign_temp(MirValueKind::Unary { op: MirUnOp::Not, operand: aligned }, bool_mir, span)
@@ -858,14 +985,40 @@ impl FunctionBuilder<'_> {
     fn infer_predicate_expr_type(&self, expr: &SpacePredicateExpr, domain: &SpaceDomainSpec) -> Option<TypeId> {
         match expr {
             SpacePredicateExpr::Axis(order) => domain.axes.get(*order as usize).map(|a| a.ty),
-            SpacePredicateExpr::Unary { op: SpacePredicateUnOp::Not, .. } => {
-                Some(self.types.primitive(Primitive::Bool))
-            }
+            SpacePredicateExpr::Value(SpaceAxisValue::SizeExpr(_)) => Some(self.types.primitive(Primitive::Unsigned)),
+            SpacePredicateExpr::Value(SpaceAxisValue::FloatBits(_)) => Some(self.types.primitive(Primitive::Float)),
+            SpacePredicateExpr::Value(SpaceAxisValue::Bool(_)) => Some(self.types.primitive(Primitive::Bool)),
+            SpacePredicateExpr::Value(SpaceAxisValue::Text(_)) => Some(self.types.primitive(Primitive::String)),
+            SpacePredicateExpr::Value(_) => None,
+            SpacePredicateExpr::Unary { op: SpacePredicateUnOp::Not, .. }
+            | SpacePredicateExpr::InRange { .. }
+            | SpacePredicateExpr::InList { .. } => Some(self.types.primitive(Primitive::Bool)),
             SpacePredicateExpr::Unary { operand, .. } => self.infer_predicate_expr_type(operand, domain),
-            SpacePredicateExpr::Binary { lhs, rhs, .. } => self
-                .infer_predicate_expr_type(lhs, domain)
-                .or_else(|| self.infer_predicate_expr_type(rhs, domain)),
-            _ => None,
+            SpacePredicateExpr::Binary { op: SpacePredicateBinOp::TrueDiv, .. } => {
+                Some(self.types.primitive(Primitive::Float))
+            }
+            SpacePredicateExpr::Binary {
+                op:
+                    SpacePredicateBinOp::And
+                    | SpacePredicateBinOp::Or
+                    | SpacePredicateBinOp::Eq
+                    | SpacePredicateBinOp::NotEq
+                    | SpacePredicateBinOp::Lt
+                    | SpacePredicateBinOp::LtEq
+                    | SpacePredicateBinOp::Gt
+                    | SpacePredicateBinOp::GtEq,
+                ..
+            } => Some(self.types.primitive(Primitive::Bool)),
+            SpacePredicateExpr::Binary { lhs, rhs, .. } => {
+                match (
+                    self.infer_predicate_expr_type(lhs, domain),
+                    self.infer_predicate_expr_type(rhs, domain),
+                ) {
+                    (Some(l), Some(r)) => Some(self.join_predicate_operand_type(l, r)),
+                    (Some(t), None) | (None, Some(t)) => Some(t),
+                    (None, None) => None,
+                }
+            }
         }
     }
 
@@ -875,9 +1028,14 @@ impl FunctionBuilder<'_> {
         rhs: &SpacePredicateExpr,
         domain: &SpaceDomainSpec,
     ) -> TypeId {
-        self.infer_predicate_expr_type(lhs, domain)
-            .or_else(|| self.infer_predicate_expr_type(rhs, domain))
-            .unwrap_or_else(|| self.types.primitive(Primitive::Int))
+        match (
+            self.infer_predicate_expr_type(lhs, domain),
+            self.infer_predicate_expr_type(rhs, domain),
+        ) {
+            (Some(l), Some(r)) => self.join_predicate_operand_type(l, r),
+            (Some(t), None) | (None, Some(t)) => t,
+            (None, None) => self.types.primitive(Primitive::Int),
+        }
     }
 
     fn space_axis_int_constant(&mut self, value: i128, target_ty: TypeId, span: Span) -> Option<MirOperand> {
@@ -974,6 +1132,19 @@ impl FunctionBuilder<'_> {
                 Some(SpaceAxisValue::EnumVariant(*def_id))
             }
             _ => None,
+        }
+    }
+}
+
+fn all_space_ref_refinements_recorded(types: &TypeTable, space: &SpaceRef) -> bool {
+    match space {
+        SpaceRef::Named(_) => true,
+        SpaceRef::Specialize { base, .. } => all_space_ref_refinements_recorded(types, base),
+        SpaceRef::Refine { base, span } => {
+            types.space_refinement(*span).is_some() && all_space_ref_refinements_recorded(types, base)
+        }
+        SpaceRef::Binary { left, right, .. } => {
+            all_space_ref_refinements_recorded(types, left) && all_space_ref_refinements_recorded(types, right)
         }
     }
 }

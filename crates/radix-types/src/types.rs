@@ -257,6 +257,11 @@ pub struct TypeTable {
     /// specialization read one shared domain model.
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub space_domains: FxHashMap<DefId, crate::space::SpaceDomainSpec>,
+    /// Normalized static membership predicates for [`SpaceRef::Refine`] spans `(start, end)`.
+    /// Populated during typechecking so MIR lowering and `resolve_space_ref_domain*`
+    /// preserve refinements across type aliases, return types, and specialization.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub space_refinements: FxHashMap<(u32, u32), crate::space::SpacePredicateExpr>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -535,6 +540,7 @@ impl TypeTable {
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
+            space_refinements: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -1219,6 +1225,7 @@ impl TypeTable {
             scaled_contractions: FxHashMap::default(),
             tensor_permutations: FxHashMap::default(),
             space_domains: FxHashMap::default(),
+            space_refinements: FxHashMap::default(),
         })
     }
 

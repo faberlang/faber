@@ -455,3 +455,167 @@ fn demo() {
     let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
     assert!(stdout.is_empty());
 }
+
+#[test]
+fn unsigned_u32_step_and_predicate_div_mod_execute_without_signed_widening() {
+    let lowered = lower_source_to_mir(
+        r#"
+space UnsignedGrid<size Side> {
+    axis u32 ch ∈ 2 ‥ 10 step 2
+    axis size edge ∈ 2 ‥ 10 step 2
+    with ch % 2 ≡ 0 and ch / 2 ≽ 1
+    with edge % 2 ≡ 0 and Side / edge ≽ 1
+    with ch ∈ 2 ‥ 10 step 2
+}
+
+space TrueDivGrid {
+    axis u32 ch ∈ [2, 4, 6]
+    axis size edge ∈ [2, 4, 6]
+    with ch ÷ 2 ≽ 1.0 and edge ÷ 2 ≽ 1.0
+}
+
+fn make_unsigned(u32 ch, unsigned edge) → point<UnsignedGrid<size 8>> {
+    return point<UnsignedGrid<size 8>> { ch ← ch, edge ← edge }
+}
+
+fn make_truediv(u32 ch, unsigned edge) → point<TrueDivGrid> {
+    return point<TrueDivGrid> { ch ← ch, edge ← edge }
+}
+
+fn demo() {
+    let u32 c0 ← 4
+    let unsigned e0 ← 8
+    let unsigned e1 ← 6
+    let _ u ← make_unsigned(c0, e0)
+    let _ t ← make_truediv(c0, e1)
+    assert u.ch ≡ 4
+    assert u.edge ≡ 8
+    assert t.ch ≡ 4
+    assert t.edge ≡ 6
+}
+"#,
+    );
+
+    let make_unsigned = find_mir_function(&lowered, "make_unsigned");
+    assert!(
+        count_panic_traps(make_unsigned) >= 1,
+        "runtime u32/size coordinates must lower membership check + Panic trap"
+    );
+    let convert_count = make_unsigned
+        .blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .filter(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Convert(_))
+            )
+        })
+        .count();
+    assert_eq!(
+        convert_count, 0,
+        "u32 and size step/mod/div checks should not emit Convert widening"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
+
+#[test]
+fn derived_and_type_level_space_refinements_preserve_runtime_checks() {
+    let lowered = lower_source_to_mir(
+        r#"
+space BasePatch<size Side> {
+    axis size edge ∈ [2, 4, 8]
+    axis u32 channels ∈ [1, 2, 4]
+    with Side % edge ≡ 0
+}
+
+space EvenNoTwo = BasePatch<size 8> { with edge ≢ 2 }
+
+fn make_derived(unsigned e, u32 c) → point<EvenNoTwo> {
+    return point<EvenNoTwo> { edge ← e, channels ← c }
+}
+
+fn read_inline(unsigned e, u32 c) → unsigned {
+    let _ p ← point<BasePatch<size 8> { with edge ≢ 2 }> { edge ← e, channels ← c }
+    return p.edge
+}
+
+fn demo() {
+    let unsigned e0 ← 4
+    let u32 c0 ← 2
+    let _ d ← make_derived(e0, c0)
+    let unsigned r ← read_inline(e0, c0)
+    assert d.edge ≡ 4
+    assert r ≡ 4
+}
+"#,
+    );
+
+    let make_derived = find_mir_function(&lowered, "make_derived");
+    assert!(
+        count_panic_traps(make_derived) >= 1,
+        "derived refined space must lower membership trap"
+    );
+
+    let read_inline = find_mir_function(&lowered, "read_inline");
+    assert!(
+        count_panic_traps(read_inline) >= 1,
+        "inline refined space must lower membership trap"
+    );
+    // Verify SpaceRef::Refine on the constructed Point aggregate retains its predicate in TypeTable!
+    let construct_ty = read_inline
+        .blocks
+        .iter()
+        .flat_map(|b| b.statements.iter())
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::Construct { destination, aggregate } if aggregate.kind == MirAggregateKind::Point => {
+                match destination.base {
+                    radix_mir::MirPlaceBase::Temp(temp_id) => read_inline
+                        .temps
+                        .iter()
+                        .find(|t| t.id == temp_id)
+                        .map(|t| t.ty),
+                    radix_mir::MirPlaceBase::Local(local_id) => read_inline
+                        .locals
+                        .iter()
+                        .find(|l| l.id == local_id)
+                        .map(|l| l.ty),
+                }
+            }
+            _ => None,
+        })
+        .expect("MirAggregateKind::Point construct");
+    let types = lowered.validated.validation().types.as_table();
+    let Type::Point(ref space_ref) = *types.get(construct_ty.semantic_id()) else {
+        panic!("expected Type::Point construct type");
+    };
+    let domain = types
+        .resolve_space_ref_domain_readonly(space_ref)
+        .expect("domain specialization")
+        .expect("domain present");
+    assert!(
+        !matches!(
+            domain.predicate,
+            radix_types::SpacePredicateExpr::Value(SpaceAxisValue::Bool(true))
+        ),
+        "resolve_space_ref_domain_readonly must conjoin SpaceRef::Refine predicate: {:?}",
+        domain.predicate
+    );
+    let edge_val = SpaceAxisValue::Int(2);
+    let ch_val = SpaceAxisValue::Int(1);
+    assert_eq!(
+        domain
+            .predicate
+            .eval_partial(&[Some(edge_val), Some(ch_val)], Some(types)),
+        Some(false),
+        "resolved SpaceRef::Refine domain must reject edge=2"
+    );
+
+    let demo = find_mir_function(&lowered, "demo");
+    let stdout = crate::clif_jit_test::run_clif_jit_function(&lowered.validated, &lowered.interner, demo.id);
+    assert!(stdout.is_empty());
+}
