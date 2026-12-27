@@ -218,6 +218,7 @@ pub(super) struct Body<'a> {
     consts: ConstTrack,
     facts: LoweringFacts,
     call_stack: Vec<radix_mir::MirFunctionId>,
+    loop_stack: Vec<LoopFrame>,
     vector_result: Option<(super::types::VectorShape, Vec<VarId>)>,
     record_result: Option<(MirType, Vec<record::InlineRecordLeaf>)>,
 }
@@ -312,6 +313,7 @@ impl<'a> Body<'a> {
                 group_axes,
             },
             call_stack: vec![kernel.function.id],
+            loop_stack: Vec::new(),
             vector_result: None,
             record_result: None,
             emit: KirEmitter::new(0, ProvenIndexCapture::enabled_from(u32::MAX)),
@@ -352,6 +354,7 @@ impl<'a> Body<'a> {
                 cpu: cursor.cpu,
             },
             call_stack: cursor.call_stack,
+            loop_stack: Vec::new(),
             vector_result: None,
             record_result: None,
             emit: KirEmitter::new(cursor.first_var, cursor.proven),
@@ -655,18 +658,215 @@ impl<'a> Body<'a> {
                         "a prefix thread group body containing a loop that is not a counted row pass",
                     ));
                 }
-                let block = self.nested(|this| this.region(body, true))?;
-                self.push(Stmt::Loop { body: block });
-                Ok(())
+                self.lower_loop(body)
             }
             Region::Break => {
+                let frame = self
+                    .loop_stack
+                    .last()
+                    .copied()
+                    .ok_or_else(|| internal("a loop break outside any loop"))?;
+                if frame.wrapped {
+                    let var = frame
+                        .exit_state
+                        .ok_or_else(|| internal("a wrapped loop break with no exit state"))?;
+                    self.push(Stmt::Assign {
+                        var,
+                        value: expr::lit_u64(break_code(frame.id)),
+                    });
+                }
                 self.push(Stmt::Break);
                 Ok(())
             }
             Region::Continue if tail => Ok(()),
-            Region::Continue => Err(not_yet(
-                "a loop continue that is not at the end of its body",
-            )),
+            Region::Continue => {
+                let frame = self
+                    .loop_stack
+                    .last()
+                    .copied()
+                    .ok_or_else(|| internal("a loop continue outside any loop"))?;
+                if !frame.wrapped {
+                    return Err(internal("a non-tail continue in an unwrapped loop"));
+                }
+                self.push(Stmt::Break);
+                Ok(())
+            }
+            Region::BreakOuter(depth) => self.emit_outer_loop_jump(*depth, false),
+            Region::ContinueOuter(depth) => self.emit_outer_loop_jump(*depth, true),
+        }
+    }
+
+    fn lower_loop(&mut self, body: &Region) -> Result<(), LowerError> {
+        let mut scan = LoopScan::default();
+        scan_loop_body(body, 0, true, &mut scan);
+        let inherited = self.loop_stack.last().and_then(|frame| frame.exit_state);
+        if !scan.needs_wrapper() && !scan.needs_exit_state() {
+            let id = self.loop_stack.last().map_or(0, |frame| frame.id + 1);
+            self.loop_stack.push(LoopFrame {
+                id,
+                exit_state: inherited,
+                wrapped: false,
+                targeted_by_inner_break: false,
+                max_escape: 0,
+            });
+            let block = self.nested(|this| this.region(body, true));
+            self.loop_stack.pop();
+            self.push(Stmt::Loop { body: block? });
+            return Ok(());
+        }
+
+        let (exit_state, id) = if scan.needs_exit_state() {
+            if let Some(var) = inherited {
+                let id = self.loop_stack.last().map_or(0, |frame| frame.id + 1);
+                (Some(var), id)
+            } else {
+                let var = self.declare_var(Carrier::UInt);
+                self.push(Stmt::Assign {
+                    var,
+                    value: expr::lit_u64(0),
+                });
+                (Some(var), 0)
+            }
+        } else {
+            (
+                inherited,
+                self.loop_stack.last().map_or(0, |frame| frame.id + 1),
+            )
+        };
+
+        let wrapped = scan.needs_wrapper();
+        let frame = LoopFrame {
+            id,
+            exit_state,
+            wrapped,
+            targeted_by_inner_break: scan.targeted_by_inner_break,
+            max_escape: scan.max_escape,
+        };
+        self.loop_stack.push(frame);
+        let body_result = self.nested(|this| this.region(body, true));
+        self.loop_stack.pop();
+        let mut inner_block = body_result?;
+
+        if wrapped {
+            if !matches!(
+                inner_block.last(),
+                Some(Stmt::Break | Stmt::Return | Stmt::Fault(_))
+            ) {
+                inner_block.push(Stmt::Break);
+            }
+            let mut outer_body = vec![Stmt::Loop { body: inner_block }];
+            if let Some(var) = exit_state {
+                Self::push_post_wrapper_dispatch(&mut outer_body, var, frame, scan);
+            }
+            self.push(Stmt::Loop { body: outer_body });
+        } else {
+            self.push(Stmt::Loop { body: inner_block });
+        }
+
+        if scan.max_escape > 0
+            && let Some(parent) = self.loop_stack.last().copied()
+            && let Some(var) = parent.exit_state
+        {
+            self.push_parent_exit_dispatch(var, parent);
+        }
+        Ok(())
+    }
+
+    fn emit_outer_loop_jump(&mut self, depth: usize, is_continue: bool) -> Result<(), LowerError> {
+        let target_index = self
+            .loop_stack
+            .len()
+            .checked_sub(depth + 1)
+            .ok_or_else(|| internal("multi-level loop exit exceeds enclosing loop depth"))?;
+        let target = self.loop_stack[target_index];
+        let var = target
+            .exit_state
+            .ok_or_else(|| internal("multi-level loop exit target has no exit state"))?;
+        let code = if is_continue {
+            continue_code(target.id)
+        } else {
+            break_code(target.id)
+        };
+        self.push(Stmt::Assign {
+            var,
+            value: expr::lit_u64(code),
+        });
+        self.push(Stmt::Break);
+        Ok(())
+    }
+
+    fn push_post_wrapper_dispatch(
+        out: &mut Vec<Stmt>,
+        var: VarId,
+        frame: LoopFrame,
+        scan: LoopScan,
+    ) {
+        let mut else_block = Vec::new();
+        if scan.max_escape > 0 {
+            else_block.push(Stmt::If {
+                cond: expr::ne(Expr::Var(var), expr::lit_u64(0)),
+                then_block: vec![Stmt::Break],
+                else_block: Vec::new(),
+            });
+        }
+        if scan.targeted_by_inner_continue {
+            else_block = vec![Stmt::If {
+                cond: expr::eq(Expr::Var(var), expr::lit_u64(continue_code(frame.id))),
+                then_block: vec![Stmt::Assign {
+                    var,
+                    value: expr::lit_u64(0),
+                }],
+                else_block,
+            }];
+        }
+        if scan.has_break || scan.targeted_by_inner_break {
+            else_block = vec![Stmt::If {
+                cond: expr::eq(Expr::Var(var), expr::lit_u64(break_code(frame.id))),
+                then_block: vec![
+                    Stmt::Assign {
+                        var,
+                        value: expr::lit_u64(0),
+                    },
+                    Stmt::Break,
+                ],
+                else_block,
+            }];
+        }
+        out.extend(else_block);
+    }
+
+    fn push_parent_exit_dispatch(&mut self, var: VarId, parent: LoopFrame) {
+        if parent.wrapped {
+            self.push(Stmt::If {
+                cond: expr::ne(Expr::Var(var), expr::lit_u64(0)),
+                then_block: vec![Stmt::Break],
+                else_block: Vec::new(),
+            });
+            return;
+        }
+        let mut else_block = Vec::new();
+        if parent.max_escape > 0 {
+            else_block.push(Stmt::If {
+                cond: expr::ne(Expr::Var(var), expr::lit_u64(0)),
+                then_block: vec![Stmt::Break],
+                else_block: Vec::new(),
+            });
+        }
+        if parent.targeted_by_inner_break {
+            else_block = vec![Stmt::If {
+                cond: expr::eq(Expr::Var(var), expr::lit_u64(break_code(parent.id))),
+                then_block: vec![
+                    Stmt::Assign {
+                        var,
+                        value: expr::lit_u64(0),
+                    },
+                    Stmt::Break,
+                ],
+                else_block,
+            }];
+        }
+        for stmt in else_block {
+            self.push(stmt);
         }
     }
 
@@ -746,6 +946,24 @@ impl<'a> Body<'a> {
         let Some((Region::Block(latch_id), body_regions)) = without_continue.split_last() else {
             return Ok(false);
         };
+        // A counted row pass lowers to `Stmt::For` followed by a workgroup
+        // `Stmt::Barrier`: refuse multi-level exits targeting or escaping the
+        // pass so no divergent thread skips the barrier, and treat a direct
+        // `Break` or header-jumping `Continue` (bypassing `latch_id`) as not a
+        // counted row pass.
+        let mut body_scan = LoopScan::default();
+        for region in body_regions {
+            scan_loop_body(region, 0, false, &mut body_scan);
+        }
+        if body_scan.targeted_by_inner_break
+            || body_scan.targeted_by_inner_continue
+            || body_scan.max_escape > 0
+        {
+            return Err(not_yet("a thread group pass with a multi-level loop exit"));
+        }
+        if body_scan.has_break || body_scan.has_non_tail_continue {
+            return Ok(false);
+        }
         let Some(latch_block) = function.block_by_id(*latch_id) else {
             return Ok(false);
         };
@@ -1163,6 +1381,88 @@ impl<'a> Body<'a> {
     }
 }
 
+/// Summary of non-trivial control flow inside one `Region::Loop` body.
+#[derive(Debug, Default, Clone, Copy)]
+struct LoopScan {
+    has_break: bool,
+    has_non_tail_continue: bool,
+    targeted_by_inner_break: bool,
+    targeted_by_inner_continue: bool,
+    max_escape: usize,
+}
+
+impl LoopScan {
+    fn needs_wrapper(self) -> bool {
+        self.has_non_tail_continue || self.targeted_by_inner_continue
+    }
+
+    fn needs_exit_state(self) -> bool {
+        self.targeted_by_inner_break
+            || self.targeted_by_inner_continue
+            || self.max_escape > 0
+            || (self.has_non_tail_continue && self.has_break)
+    }
+}
+
+/// Active loop lowering state on [`Body::loop_stack`].
+#[derive(Debug, Clone, Copy)]
+struct LoopFrame {
+    id: u64,
+    exit_state: Option<VarId>,
+    wrapped: bool,
+    targeted_by_inner_break: bool,
+    max_escape: usize,
+}
+
+fn break_code(id: u64) -> u64 {
+    2 * id + 1
+}
+
+fn continue_code(id: u64) -> u64 {
+    2 * id + 2
+}
+
+fn scan_loop_body(region: &Region, depth: usize, tail: bool, out: &mut LoopScan) {
+    match region {
+        Region::Seq(items) => {
+            for (index, item) in items.iter().enumerate() {
+                scan_loop_body(item, depth, tail && index + 1 == items.len(), out);
+            }
+        }
+        Region::If {
+            then_region,
+            else_region,
+            ..
+        } => {
+            scan_loop_body(then_region, depth, tail, out);
+            scan_loop_body(else_region, depth, tail, out);
+        }
+        Region::Loop { body } => scan_loop_body(body, depth + 1, true, out),
+        Region::Break if depth == 0 => out.has_break = true,
+        Region::Continue if depth == 0 && !tail => out.has_non_tail_continue = true,
+        Region::BreakOuter(d) => {
+            if *d == depth {
+                out.targeted_by_inner_break = true;
+            } else if *d > depth {
+                out.max_escape = out.max_escape.max(*d - depth);
+            }
+        }
+        Region::ContinueOuter(d) => {
+            if *d == depth {
+                out.targeted_by_inner_continue = true;
+            } else if *d > depth {
+                out.max_escape = out.max_escape.max(*d - depth);
+            }
+        }
+        Region::Block(_)
+        | Region::Return(_)
+        | Region::Fault(_)
+        | Region::Unreachable
+        | Region::Break
+        | Region::Continue => {}
+    }
+}
+
 /// Whether a workgroup-strided pass holds a statement that can take a thread
 /// out of it for good: a fault, a return, a trapping store, or a break (each
 /// thread would stop at its own cell). Such a thread never reaches the pass's
@@ -1211,6 +1511,10 @@ fn pass_reassigns(
         _ => false,
     })
 }
+
+#[cfg(test)]
+#[path = "body_loop_test.rs"]
+mod loop_tests;
 
 #[cfg(test)]
 #[path = "body_proof_test.rs"]
