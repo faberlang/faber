@@ -35,7 +35,7 @@ use radix_mir::{
     MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirValidationContext,
 };
 use radix_types::{Type, TypeId, TypeTable};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Bytes per producer environment word: wide enough for an `i128` argument carrier.
 const ENV_WORD_BYTES: u32 = 16;
@@ -55,7 +55,7 @@ pub(crate) struct LifecycleState {
     pub(crate) collector_slot: Option<SlotId>,
     pub(crate) generator_ret_repr: Option<ValueRepr>,
     pub(crate) arena_prev_slot: Option<SlotId>,
-    pub(crate) stepped: HashMap<MirTempId, SteppedCursorState>,
+    pub(crate) stepped: BTreeMap<MirTempId, SteppedCursorState>,
 }
 
 /// Slot state for one lazy stepped cursor walk in a consuming function.
@@ -200,7 +200,7 @@ fn element_read_temp(place: &MirPlace) -> Option<MirTempId> {
 
 /// Identify stepped cursor temps whose only uses are the walk's `Length`, element
 /// reads (`temp[i]`), and optional trailing settlement `TryCall`.
-pub(crate) fn stepped_walk_temps(function: &MirFunction) -> HashMap<MirTempId, DefId> {
+pub(crate) fn stepped_walk_temps(function: &MirFunction) -> BTreeMap<MirTempId, DefId> {
     let mut candidates: HashMap<MirTempId, (DefId, usize)> = HashMap::new();
     for statement in function.blocks.iter().flat_map(|block| &block.statements) {
         if let MirStatementKind::RuntimeCall {
@@ -220,7 +220,7 @@ pub(crate) fn stepped_walk_temps(function: &MirFunction) -> HashMap<MirTempId, D
     }
     candidates.retain(|_, (_, writes)| *writes == 1);
     if candidates.is_empty() {
-        return HashMap::new();
+        return BTreeMap::new();
     }
 
     let mut allowed: HashMap<MirTempId, usize> = HashMap::new();

@@ -2001,3 +2001,362 @@ fn native_host_inlines_call_depth_balances_fib_and_traps_at_limit() {
         )]
     );
 }
+
+#[test]
+fn stepped_cursor_slots_and_finish_order_are_deterministic() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let i64_id = types.primitive(Primitive::Int);
+    let i64_t = MirType::semantic(i64_id);
+    let arr_t = MirType::semantic(types.array(i64_id));
+    let gen_one_def = DefId(901);
+    let gen_zero_def = DefId(902);
+
+    // One-arg generator (env size = (1 + 2) * 16 = 48 bytes).
+    let gen_one_fn = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(gen_one_def),
+        name: None,
+        params: vec![MirParam {
+            name: None,
+            local: MirLocalId(0),
+            mode: MirParamMode::Owned,
+            ty: i64_t,
+            span: sp(),
+        }],
+        locals: vec![loc(0, i64_t)],
+        temps: vec![tmp(0, i64_t)],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Suspend,
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: i64_t,
+                    },
+                },
+                span: sp(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: true,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    // Zero-arg generator (env size = (0 + 2) * 16 = 32 bytes).
+    let gen_zero_fn = MirFunction {
+        id: MirFunctionId(1),
+        source: Some(gen_zero_def),
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![tmp(0, i64_t)],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Suspend,
+                        args: vec![MirOperand::Constant(MirConstant::Int(10))],
+                        return_ty: i64_t,
+                    },
+                },
+                span: sp(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: true,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    // Seven stepped cursor walks with scrambled MirTempIds (mirrors multi-walk
+    // consumers in `corpus/behavior/lazy-cursor/`).
+    let walk_specs: [(u32, DefId, bool); 7] = [
+        (10, gen_one_def, true),
+        (3, gen_zero_def, false),
+        (27, gen_one_def, true),
+        (1, gen_zero_def, false),
+        (14, gen_one_def, true),
+        (7, gen_zero_def, false),
+        (2, gen_one_def, true),
+    ];
+
+    let mut locals = vec![loc(0, i64_t), loc(1, i64_t)];
+    let mut temps = Vec::new();
+    let mut stmts = Vec::new();
+    let mut next_val = 0u32;
+    let mut next_temp = 100u32;
+    // Initialize accumulator local 1 to 0.
+    stmts.push(MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(next_val),
+                kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                ty: i64_t,
+                span: sp(),
+            },
+        },
+        span: sp(),
+    });
+    next_val += 1;
+
+    for (temp_id, callee, takes_arg) in walk_specs {
+        let walk_t = MirTempId(temp_id);
+        let elem_l = MirLocalId(u32::try_from(locals.len()).expect("local count"));
+        locals.push(loc(elem_l.0, i64_t));
+        temps.push(tmp(temp_id, arr_t));
+        let args = if takes_arg {
+            vec![MirOperand::Constant(MirConstant::Int(10))]
+        } else {
+            vec![]
+        };
+        stmts.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::temp(walk_t)),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::CursorStream(MirCursorStream {
+                        callee,
+                        stepped: true,
+                    }),
+                    args,
+                    return_ty: arr_t,
+                },
+            },
+            span: sp(),
+        });
+        stmts.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(0))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                    args: vec![MirOperand::Place(MirPlace::temp(walk_t))],
+                    return_ty: i64_t,
+                },
+            },
+            span: sp(),
+        });
+        stmts.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(elem_l),
+                value: MirValue {
+                    id: MirValueId(next_val),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Temp(walk_t),
+                        projections: vec![MirProjection::Index(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))],
+                    })),
+                    ty: i64_t,
+                    span: sp(),
+                },
+            },
+            span: sp(),
+        });
+        next_val += 1;
+        let sum_t = MirTempId(next_temp);
+        next_temp += 1;
+        temps.push(tmp(sum_t.0, i64_t));
+        stmts.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(sum_t),
+                value: MirValue {
+                    id: MirValueId(next_val),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Add,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        rhs: MirOperand::Place(MirPlace::local(elem_l)),
+                    },
+                    ty: i64_t,
+                    span: sp(),
+                },
+            },
+            span: sp(),
+        });
+        next_val += 1;
+        stmts.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(next_val),
+                    kind: MirValueKind::Operand(MirOperand::Temp(sum_t)),
+                    ty: i64_t,
+                    span: sp(),
+                },
+            },
+            span: sp(),
+        });
+        next_val += 1;
+    }
+
+    let consumer_fn = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: None,
+        params: vec![],
+        locals,
+        temps,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: stmts,
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span: sp(),
+            },
+            span: sp(),
+        }],
+        return_ty: i64_t,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: sp(),
+    };
+
+    // 1. `stepped_walk_temps` must yield walks in strictly ascending MirTempId order.
+    let discovered: Vec<(MirTempId, DefId)> = crate::lifecycle::stepped_walk_temps(&consumer_fn)
+        .into_iter()
+        .collect();
+    assert_eq!(
+        discovered,
+        vec![
+            (MirTempId(1), gen_zero_def),
+            (MirTempId(2), gen_one_def),
+            (MirTempId(3), gen_zero_def),
+            (MirTempId(7), gen_zero_def),
+            (MirTempId(10), gen_one_def),
+            (MirTempId(14), gen_one_def),
+            (MirTempId(27), gen_one_def),
+        ],
+        "stepped_walk_temps must be ordered by MirTempId"
+    );
+
+    let program = MirProgram {
+        functions: vec![gen_one_fn, gen_zero_fn, consumer_fn],
+    };
+    let lir_a = lower_ok(&types, &interner, program.clone());
+    let lir_b = lower_ok(&types, &interner, program);
+    let text_a = radix_lir::sexp::format_section(&lir_a);
+    let text_b = radix_lir::sexp::format_section(&lir_b);
+    assert_eq!(text_a, text_b, "repeated LIR lowerings must be identical");
+
+    let consumer_lir = &lir_a.functions[2];
+
+    // 2. Env slots (align 16, size 32 or 48) must be allocated in ascending MirTempId
+    //    order, spaced 8 slots apart (handle..out_cell).
+    let env_slots: Vec<(u32, u32)> = consumer_lir
+        .slots
+        .iter()
+        .filter(|s| s.align == 16 && (s.size == 32 || s.size == 48))
+        .map(|s| (s.id.0, s.size))
+        .collect();
+    assert_eq!(env_slots.len(), 7, "expected one env slot per walk");
+    assert_eq!(
+        env_slots.iter().map(|(_, size)| *size).collect::<Vec<_>>(),
+        vec![32, 48, 32, 32, 48, 48, 48],
+        "env slot sizes must follow sorted MirTempId order, not statement or hash order"
+    );
+    for pair in env_slots.windows(2) {
+        assert_eq!(
+            pair[1].0 - pair[0].0,
+            8,
+            "each stepped walk must reserve 8 consecutive stack slots"
+        );
+    }
+
+    // 3. `producer_finish` calls in the exit block (`emit_finish_stepped_cursors`)
+    //    must visit handle slots in strictly ascending SlotId order.
+    let finish_imp = lir_a
+        .imports
+        .iter()
+        .find(|i| i.name == SYMBOL_PRODUCER_FINISH)
+        .expect("producer_finish import")
+        .id;
+    let mut stack_addr_slot = std::collections::HashMap::new();
+    let mut loaded_from_slot = std::collections::HashMap::new();
+    for block in &consumer_lir.blocks {
+        for inst in &block.insts {
+            match &inst.op {
+                Op::StackAddr(slot) => {
+                    if let Some((val, _)) = inst.results.first() {
+                        stack_addr_slot.insert(*val, slot.0);
+                    }
+                }
+                Op::Load { addr, .. } => {
+                    if let (Some((val, _)), Some(&slot)) =
+                        (inst.results.first(), stack_addr_slot.get(addr))
+                    {
+                        loaded_from_slot.insert(*val, slot);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let exit_block = consumer_lir
+        .blocks
+        .iter()
+        .find(|b| matches!(b.term, radix_lir::Term::Return { .. }))
+        .expect("consumer exit block");
+    let finish_slots: Vec<u32> = exit_block
+        .insts
+        .iter()
+        .filter_map(|inst| match &inst.op {
+            Op::CallImport { import, args } if *import == finish_imp => {
+                args.get(1).and_then(|v| loaded_from_slot.get(v).copied())
+            }
+            _ => None,
+        })
+        .collect();
+    let expected_handles: Vec<u32> = env_slots.iter().map(|(env_id, _)| env_id - 6).collect();
+    assert_eq!(
+        finish_slots, expected_handles,
+        "producer_finish calls in exit block must follow deterministic ascending handle SlotId order"
+    );
+
+    // 4. Oracle execution returns the exact sum across all 7 walks and finishes all 7.
+    let checked = validate(&lir_a).expect("valid LIR");
+    let mut host = LifecycleHost::new();
+    host.producer_items = vec![10];
+    let out = run(&checked, FuncId(2), &[Scalar::Ptr(0x1000)], &mut host).expect("oracle run");
+    assert_eq!(out, Outcome::Returned(vec![Scalar::I64(70)]));
+    assert_eq!(
+        host.events
+            .iter()
+            .filter(|e| e.as_str() == "producer_start")
+            .count(),
+        7
+    );
+    // 7 pre-start handle resets (one per CursorStream start) + 7 exit cleanups.
+    assert_eq!(
+        host.events
+            .iter()
+            .filter(|e| e.as_str() == "producer_finish")
+            .count(),
+        14
+    );
+}
