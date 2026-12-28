@@ -18,7 +18,7 @@ fn metal_coordinate_gate_survives_package_lowering() {
                 "main {",
                 "main {\n    let trapping<i32, 0 ‥ 10> checked ← 3\n    print checked",
             ),
-            true,
+            false,
         ),
     ] {
         std::fs::write(&path, source).unwrap();
@@ -53,7 +53,7 @@ fn metal_coordinate_gate_product_emit_package_and_isolated_file() {
                 "main {",
                 "main {\n    let trapping<i32, 0 ‥ 10> checked ← 3\n    print checked",
             ),
-            true,
+            false,
         ),
     ] {
         std::fs::write(&path, source).unwrap();

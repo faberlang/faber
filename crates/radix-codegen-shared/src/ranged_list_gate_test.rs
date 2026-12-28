@@ -102,7 +102,7 @@ fn witness_ended_ranges_follow_the_run_time_store_check_targets() {
 fn supported_target_lists_match_target_capabilities_and_omit_stepper() {
     assert_eq!(
         supported_target_list(Target::lowers_ranged_int),
-        "`clif`, `rust`, `go`, `c`, and `faber`"
+        "`clif`, `rust`, `go`, `c`, `faber`, and `metal`"
     );
     assert_eq!(
         supported_target_list(Target::lowers_ranged_float),

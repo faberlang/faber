@@ -286,3 +286,38 @@ main args args {
         "expected the CLI operand entry's MSL kernels, got:\n{code}"
     );
 }
+
+#[cfg(feature = "mir-metal")]
+#[test]
+fn emit_metal_text_package_accepts_static_ranged_integer_policies() {
+    let _metal_emitter = faber_device_runtime::device_kernels_metal::replay::enter();
+    for policy in ["saturating", "wrapping"] {
+        let source = format!(
+            r#"+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel k<size N>(tensor<u32, [N]> a, mut tensor<u32, [N]> o) → void {{
+    for from a at [i] thread lane let v {{
+        let {policy}<u8, 10 … 240> s ← (v ↦ i32 ⊥ 0) ↦ {policy}<u8, 10 … 240>
+        o[[i]] ← (s ↦ u8) ↦ u32
+    }}
+}}
+main {{
+    let tu32[4] a ← tu32[4] {{}}
+    mut tu32[4] o ← tu32[4] {{}}
+    do device {{ k<size 4>(a, mut o) }}
+}}
+"#
+        );
+        let (entry, _dir) = metal_kernel_package("emit-metal-ranged", &source);
+        let (config, _) = crate::package::config_with_locale(Target::MirMetal, &entry, None, None)
+            .expect("config");
+        let code = super::compile_package_metal_text(&config, &entry).expect("ranged kernel emits");
+        assert!(
+            code.contains("kernel void") && code.contains("10") && code.contains("240"),
+            "{policy}: {code}"
+        );
+    }
+}

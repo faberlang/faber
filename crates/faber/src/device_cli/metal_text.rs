@@ -85,8 +85,7 @@ fn metal_text_kir_checked_library(
     input_path: &Path,
     determinism: radix_kir::Determinism,
 ) -> Result<MetalTextLibrary, Vec<radix::module::Diagnostic>> {
-    // KIR has no ranged-store policy lowering. Coordinate refinements are erased
-    // during Metal analysis, but authored ranged cells must still fail closed.
+    // Keep unsupported witness-ended ranges gated before KIR lowering.
     radix_codegen_shared::reject_ranged_int_type(
         &lowered.validated.validation().types,
         radix::Target::MirMetal,
